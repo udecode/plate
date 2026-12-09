@@ -909,7 +909,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'guardrails',
     type: 'registry:component',
     description:
-      'Evasion-resistant terminology, banned-claim, and DLP guardrails over BaseLintPlugin with AI draft preview gating and a live compliance panel.',
+      'Evasion-resistant terminology, banned-claim, and DLP guardrails over platejs/diagnostics with DiagnosticStore, resilient anchors, lazy quick-fixes, AI draft preview gating, and a live compliance panel.',
     title: 'Compliance Guardrails',
     meta: {
       docs: [{ route: '/docs/lint' }],

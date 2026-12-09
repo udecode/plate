@@ -31,6 +31,11 @@ type InternalStoreExtras = Readonly<{
   ) => readonly Diagnostic[];
   getCheckedBlock: (diagnosticId: string) => Element | undefined;
   setCheckedBlock: (diagnosticId: string, block: Element) => void;
+  updateBlockTarget: (
+    diagnosticId: string,
+    block: Element,
+    target: Diagnostic['target']
+  ) => Diagnostic | undefined;
 }>;
 
 const STORE_EXTRAS = new WeakMap<DiagnosticStore, InternalStoreExtras>();
@@ -747,6 +752,39 @@ export const createDiagnosticStore = (): DiagnosticStore => {
         if (byId.has(diagnosticId)) {
           checkedBlockById.set(diagnosticId, block);
         }
+      },
+      updateBlockTarget: (
+        diagnosticId: string,
+        block: Element,
+        target: Diagnostic['target']
+      ) => {
+        const prev = byId.get(diagnosticId);
+
+        if (!prev) return undefined;
+        const bucket = byOwnerDoc.get(ownerDocKey(prev.owner, prev.docId));
+
+        if (!bucket) return undefined;
+
+        for (const [scopeKey, list] of bucket.scopes.entries()) {
+          const idx = list.indexOf(prev);
+
+          if (idx === -1) continue;
+          indexRemove(prev, bucket);
+          const updated: Diagnostic = Object.freeze({ ...prev, target });
+          const nextList = [...list];
+
+          nextList[idx] = updated;
+          bucket.scopes.set(scopeKey, Object.freeze(nextList));
+          indexAdd(updated, bucket);
+          checkedBlockById.set(updated.id, block);
+          const bk = targetBlockKey(updated.target);
+
+          emitOrQueue(prev.owner, prev.docId, bk !== undefined ? [bk] : 'all');
+
+          return updated;
+        }
+
+        return undefined;
       },
     })
   );

@@ -29,6 +29,7 @@ import {
   getDurableElementId,
   locatePointInBlock,
   sameNode,
+  shiftBlockTextTarget,
 } from './projection';
 import { createDiagnosticStore, getDiagnosticStoreExtras } from './store';
 import type {
@@ -779,26 +780,39 @@ export const createControllerContext = (
     const hits = hitsOf(view, key, block, blockPath, text, local, true);
 
     if (previous && keepsGroup(previous, text, hits)) {
-      const items = previous.items.map((item, index) => {
-        const hit = hits[index];
+      const items = diagnosticStore.batch(() =>
+        previous.items.map((item, index) => {
+          const hit = hits[index];
+          let { diagnostic } = item;
 
-        extras?.setCheckedBlock(item.diagnostic.id, block);
+          if (
+            extras &&
+            diagnostic.target.kind === 'block-text' &&
+            (diagnostic.target.start !== hit.start ||
+              diagnostic.target.end !== hit.end)
+          ) {
+            const nextTarget = shiftBlockTextTarget(
+              diagnostic.target,
+              projection,
+              block,
+              hit.start,
+              hit.end,
+              captureQuotes,
+              targetRoot
+            );
 
-        return {
-          diagnostic: item.diagnostic,
-          end: hit.end,
-          start: hit.start,
-        };
-      });
+            diagnostic =
+              extras.updateBlockTarget(diagnostic.id, block, nextTarget) ??
+              diagnostic;
+          } else {
+            extras?.setCheckedBlock(diagnostic.id, block);
+          }
 
-      return {
-        block,
-        group: previous.group,
-        items,
-        local,
-        projection,
-        text,
-      };
+          return { diagnostic, end: hit.end, start: hit.start };
+        })
+      );
+
+      return { block, group: previous.group, items, local, projection, text };
     }
 
     if (previous) {

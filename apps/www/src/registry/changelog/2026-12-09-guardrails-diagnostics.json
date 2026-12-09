@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-guardrails-diagnostics",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-guardrails-diagnostics.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Migrate guardrails onto platejs/diagnostics DiagnosticStore with resilient spans and lazy quick-fixes",
+  "targets": [
+    {
+      "name": "guardrails",
+      "files": ["apps/www/src/registry/components/editor/guardrails.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "guardrails-demo",
+      "files": ["apps/www/src/registry/examples/guardrails-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-guardrails-migrate-onto-platejs-diagnostics-e066c536",
+      "kind": "wiring",
+      "summary": "Migrate guardrails onto platejs/diagnostics DiagnosticStore with resilient spans and lazy quick-fixes",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["guardrails", "guardrails-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-guardrails-diagnostics",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

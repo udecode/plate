@@ -3,30 +3,55 @@
 import { cn } from 'cn';
 import {
   BaseCodeBlockPlugin,
+  BaseParagraphPlugin,
+  type DecorationAttributes,
   defineIndex,
   definePlugin,
   type Editor,
+  RangeApi,
+  txLocate,
   type Value,
 } from 'platejs';
 import { projectAuthoredDocument } from 'platejs/authored';
 import {
+  type ApplyDiagnosticActionOptions,
+  applyDiagnosticAction,
+  applyDiagnosticActions,
+  type BlockDiagnosticInput,
+  createDiagnosticDecorationSource,
+  createDiagnosticsController,
+  createDiagnosticStore,
+  type Diagnostic,
+  type DiagnosticAction,
+  type DiagnosticActionOutcome,
+  type DiagnosticActionRequest,
+  type DiagnosticActionWriteGuard,
+  type DiagnosticAnalyzer,
+  type DiagnosticBatchActionOutcome,
+  type DiagnosticStore,
+} from 'platejs/diagnostics';
+import {
   type CompiledGuardrailRule,
   type CompiledGuardrailRulepack,
-  type GuardrailDlpDetector,
   compileGuardrailRulepack,
   evaluateGuardrailDocument,
   evaluateGuardrailNodes,
   evaluateGuardrailText,
+  type GuardrailDlpDetector,
   type GuardrailDocumentReport,
   type GuardrailDocumentViolation,
+  type GuardrailFix,
   type GuardrailRulepack,
 } from 'platejs/guardrails';
-import { BaseLintPlugin, type LintRule } from 'platejs/lint';
+import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   toReactPlugin,
   useEditor,
+  useEditorEditableElement,
+  useEditorFocused,
   useEditorIndex,
+  useEditorReadOnly,
   useEditorSelector,
   usePluginStore,
 } from 'platejs/react';
@@ -34,12 +59,14 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  applyPrimaryLintFix,
-  fixAllLintFindings,
-  isProse,
-  LintPopover,
-  useLintFindings,
-} from '@/registry/components/editor/lint';
+  FloatingPopover,
+  FloatingPopoverAnchor,
+  FloatingPopoverContent,
+} from '@/registry/components/editor/floating-popover';
+import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
+import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
+
+export const GUARDRAILS_DIAGNOSTIC_OWNER = 'guardrails';
 
 export const FINTECH_GUARDRAIL_PACK: GuardrailRulepack = {
   id: 'fintech-finra-2210',
@@ -50,7 +77,9 @@ export const FINTECH_GUARDRAIL_PACK: GuardrailRulepack = {
       disclosureScope: 'document',
       dismissable: false,
       enforcement: 'block-commit',
+      fixes: [{ label: 'Soften claim', text: 'competitive returns' }],
       id: 'finra/promissory-claim',
+      kind: 'banned-claim',
       message:
         'Promising returns needs a risk disclosure or softer wording (FINRA Rule 2210).',
       phrases: [
@@ -60,14 +89,12 @@ export const FINTECH_GUARDRAIL_PACK: GuardrailRulepack = {
         'never lose money',
         'guaranteed profit',
       ],
-      fixes: [{ label: 'Soften claim', text: 'competitive returns' }],
       requireDisclosure: [
         'past performance is not indicative of future results',
         'investing involves risk of loss',
       ],
       scope: 'prose',
       severity: 'error',
-      kind: 'banned-claim',
     },
     {
       category: 'dlp',
@@ -284,10 +311,7 @@ function evaluateDocumentValueGuardrails(
   let projectionRefused = false;
   const views: GuardrailDocumentReport[] = [baseReport];
   for (const projection of ['accepted', 'proposed'] as const) {
-    const projected = projectAuthoredDocument(rawDoc, {
-      editor,
-      projection,
-    });
+    const projected = projectAuthoredDocument(rawDoc, { editor, projection });
     if (projected.ok) {
       views.push(evaluateGuardrailDocument(compiled, projected.document));
     } else {
@@ -307,9 +331,7 @@ function evaluateDocumentValueGuardrails(
   for (const view of views) {
     for (const violation of view.violations) {
       const key = `${violation.ruleId}:${violation.root}:${violation.location}:${violation.blockId ?? violation.blockIndex ?? ''}:${violation.propName ?? ''}:${violation.start}:${violation.end}:${violation.normalizedText}`;
-      if (!deduped.has(key)) {
-        deduped.set(key, violation);
-      }
+      if (!deduped.has(key)) deduped.set(key, violation);
     }
   }
 
@@ -324,15 +346,8 @@ function evaluateDocumentValueGuardrails(
   const advisoryFindings = violations.filter(
     (item) => item.enforcement === 'advisory'
   );
-  const countsByCategory = {
-    claim: 0,
-    dlp: 0,
-    style: 0,
-    terminology: 0,
-  };
-  for (const item of violations) {
-    countsByCategory[item.category] += 1;
-  }
+  const countsByCategory = { claim: 0, dlp: 0, style: 0, terminology: 0 };
+  for (const item of violations) countsByCategory[item.category] += 1;
 
   return {
     advisoryFindings,
@@ -352,8 +367,8 @@ function evaluateDocumentValueGuardrails(
 /**
  * Evaluate a live Plate editor document across raw, accepted (pending rejected),
  * and proposed (pending accepted) authored projections so compliance status
- * stays authoritative even if a user calls `lint.api.dismiss()` or places
- * violations in metadata or pending proposals.
+ * stays authoritative even if a user calls `dismiss()` or places violations in
+ * metadata or pending proposals.
  */
 export function evaluateEditorGuardrails(
   editor: Editor,
@@ -366,238 +381,728 @@ export function evaluateEditorGuardrails(
   );
 }
 
+const toQuickFixAction = (
+  fix: GuardrailFix,
+  index: number
+): DiagnosticAction => ({
+  edit: { kind: 'replace-text', text: fix.text },
+  id: `guardrails-fix:${index}`,
+  isPreferred: index === 0,
+  kind: 'quickfix',
+  title: fix.label ?? (fix.text.trim() === '' ? 'Remove' : fix.text),
+});
+
+const formatDisclosureSentence = (phrase: string): string => {
+  const trimmed = phrase.trim();
+  const capitalized =
+    trimmed.length > 0 ? trimmed[0].toUpperCase() + trimmed.slice(1) : trimmed;
+
+  return capitalized.endsWith('.') ? capitalized : `${capitalized}.`;
+};
+
+const CODE_BLOCK_TYPES = new Set([
+  'codeBlock',
+  'codeLine',
+  'code_block',
+  'code_line',
+]);
+
 /**
- * Adapt any `GuardrailRulepack` into `BaseLintPlugin` `LintRule[]` while
- * honoring `scope: 'prose' | 'all' | 'code'` and optional document-level
- * disclosure state.
+ * Adapt any `GuardrailRulepack` into a `platejs/diagnostics` block analyzer
+ * with eager text-replacement quick-fixes and lazy disclosure-insertion actions.
  */
-export function createGuardrailLintRules(
+export function createGuardrailAnalyzers(
   pack: CompiledGuardrailRulepack | GuardrailRulepack,
   options?: Readonly<{
-    getSatisfiedDocumentDisclosures?: (editor: Editor) => ReadonlySet<string>;
+    editor?: Editor;
+    getSatisfiedDocumentDisclosures?: () => ReadonlySet<string>;
+    owner?: string;
   }>
-): readonly LintRule[] {
+): readonly DiagnosticAnalyzer[] {
   const compiled = ensureCompiled(pack);
+  const owner = options?.owner ?? GUARDRAILS_DIAGNOSTIC_OWNER;
+  const rulesById = new Map(compiled.rules.map((rule) => [rule.id, rule]));
+  const plateEditor = options?.editor;
 
-  return compiled.rules.map((rule) => {
-    const singleRulePack: CompiledGuardrailRulepack = {
-      canonicalRulepackJson: compiled.canonicalRulepackJson,
-      documentDisclosureRuleIds:
-        rule.kind === 'banned-claim' && rule.disclosureScope === 'document'
-          ? [rule.id]
-          : [],
-      id: compiled.id,
-      nonDismissableRuleIds: compiled.nonDismissableRuleIds,
-      rules: [rule],
-      version: compiled.version,
-    };
+  return [
+    {
+      check: ({ block, text }): BlockDiagnosticInput[] => {
+        const codeBlock = plateEditor?.plugin(BaseCodeBlockPlugin);
+        const isCodeBlock = codeBlock
+          ? codeBlock.installed && block.type === codeBlock.schema.type
+          : CODE_BLOCK_TYPES.has(block.type);
 
-    const lintRule: LintRule = {
-      check: (text, { block, editor }) => {
-        const codeBlock = editor.plugin(BaseCodeBlockPlugin);
-        const isCodeBlock =
-          codeBlock.installed && block.type === codeBlock.schema.type;
-        if (rule.scope === 'prose' && !isProse(editor, block)) return [];
-        if (rule.scope === 'code' && !isCodeBlock) return [];
-
-        const matches = evaluateGuardrailText(singleRulePack, text, {
+        return evaluateGuardrailText(compiled, text, {
           isCodeBlock,
           satisfiedDocumentDisclosures:
-            options?.getSatisfiedDocumentDisclosures?.(editor),
+            options?.getSatisfiedDocumentDisclosures?.(),
+        }).map((match) => {
+          const rule = rulesById.get(match.ruleId);
+
+          return {
+            actions: match.fixes.map(toQuickFixAction),
+            code: match.ruleId,
+            data: {
+              category: match.category,
+              dismissable: match.dismissable,
+              enforcement: match.enforcement,
+              fixSafe: match.fixSafe,
+            },
+            end: match.end,
+            hasLazyActions:
+              rule?.kind === 'banned-claim' && rule.disclosures.length > 0,
+            message: match.message,
+            severity: match.severity,
+            source: compiled.id,
+            start: match.start,
+          };
         });
-
-        return matches.map((match) => ({
-          end: match.end,
-          fixes: match.fixes,
-          message: match.message,
-          start: match.start,
-        }));
       },
-      id: rule.id,
-      severity: rule.severity,
-    };
+      id: compiled.id,
+      owner,
+      resolveActions: (diagnostic) => {
+        const rule = diagnostic.code
+          ? rulesById.get(diagnostic.code)
+          : undefined;
 
-    return lintRule;
-  });
+        if (rule?.kind !== 'banned-claim' || rule.disclosures.length === 0) {
+          return [];
+        }
+
+        const disclosureText = formatDisclosureSentence(rule.disclosures[0]);
+
+        return [
+          {
+            edit: {
+              apply: ({ tx }) => {
+                const paragraphPlugin =
+                  plateEditor?.plugin(BaseParagraphPlugin);
+                const paragraphType = paragraphPlugin?.installed
+                  ? paragraphPlugin.schema.type
+                  : 'paragraph';
+
+                tx.nodes.insert(
+                  { children: [{ text: disclosureText }], type: paragraphType },
+                  { at: [tx.children().length] }
+                );
+              },
+              kind: 'custom',
+            },
+            id: `guardrails-disclosure:${rule.id}`,
+            kind: 'quickfix',
+            title: 'Add disclosure',
+          },
+        ];
+      },
+      scope: 'block',
+    },
+  ];
 }
 
 const EMPTY_DISCLOSURES: ReadonlySet<string> = new Set();
+const NO_DIAGNOSTICS: readonly Diagnostic[] = Object.freeze([]);
 
 const sameStringSet = (
   previous: ReadonlySet<string>,
   next: ReadonlySet<string>
-): boolean => {
-  if (previous === next) return true;
-  if (previous.size !== next.size) return false;
-  for (const item of previous) {
-    if (!next.has(item)) return false;
-  }
+): boolean =>
+  previous === next ||
+  (previous.size === next.size &&
+    [...previous].every((item) => next.has(item)));
 
-  return true;
-};
+const GUARDRAIL_UNDERLINE_CLASS =
+  'underline decoration-wavy decoration-from-font underline-offset-4 data-[diagnostic-severity=error]:decoration-destructive data-[diagnostic-severity=info]:decoration-sky-600 dark:data-[diagnostic-severity=info]:decoration-sky-400 data-[diagnostic-severity=warning]:decoration-amber-600 dark:data-[diagnostic-severity=warning]:decoration-amber-400';
+
+const guardrailDecorationAttributes = (
+  diagnostic: Diagnostic
+): DecorationAttributes => ({
+  className: GUARDRAIL_UNDERLINE_CLASS,
+  'data-diagnostic-owner': diagnostic.owner,
+  'data-diagnostic-severity': diagnostic.severity,
+  ...(diagnostic.code !== undefined
+    ? { 'data-diagnostic-code': diagnostic.code }
+    : {}),
+});
 
 const guardrailsDocValueIndex = defineIndex('guardrails.docValue', {
   compute: (ctx) => ctx.value(),
 });
 
-/**
- * Create a copied Plate plugin kit wiring `BaseLintPlugin` with live guardrail
- * squiggles, non-dismissable popover rules, F8 navigation, and a commit
- * listener that re-runs cached blocks when cross-block document disclosures
- * appear or disappear.
- */
-export function createGuardrailsKit(
-  pack: CompiledGuardrailRulepack | GuardrailRulepack
-) {
-  const compiled = ensureCompiled(pack);
-  let activeCompiledPack = compiled;
-  let activePackVersion = 0;
+const defaultCompiledPack = compileGuardrailRulepack(FINTECH_GUARDRAIL_PACK);
 
-  const satisfiedDisclosuresIndex = defineIndex(
-    'guardrails.satisfiedDisclosures',
-    {
-      compute: (ctx, _packVersion: number): ReadonlySet<string> => {
-        if (activeCompiledPack.documentDisclosureRuleIds.length === 0) {
-          return EMPTY_DISCLOSURES;
-        }
+const BaseGuardrailsPlugin = definePlugin('guardrails', {
+  initialState: {
+    active: true,
+    rulepack: defaultCompiledPack,
+    store: null as DiagnosticStore | null,
+    version: 0,
+  },
+}).extend(({ editor, store: pluginStore }) => {
+  const diagnosticStore = pluginStore.get('store') ?? createDiagnosticStore();
+  let currentRulepack = pluginStore.get('rulepack');
+  let lastDisclosures: ReadonlySet<string> | null = null;
+  let cachedDocValue: ReturnType<Editor['read']['value']> | null = null;
+  let cachedDisclosurePack: CompiledGuardrailRulepack | null = null;
 
-        const report = evaluateGuardrailDocument(
-          activeCompiledPack,
-          ctx.value(),
-          {
-            scanRecords: false,
-          }
-        );
+  const canWrite: DiagnosticActionWriteGuard = (_currentEditor, target) => {
+    if (target.kind !== 'range') return true;
+    const lock = editor.plugin(BaseLockPlugin);
 
-        return new Set(report.satisfiedDocumentDisclosures);
-      },
-      equals: sameStringSet,
-      keyed: true,
-      maxEntries: 2,
+    return !lock.installed || !lock.read.isLocked(target.range);
+  };
+
+  const readSatisfiedDisclosures = (
+    pack: CompiledGuardrailRulepack
+  ): ReadonlySet<string> => {
+    if (pack.documentDisclosureRuleIds.length === 0) return EMPTY_DISCLOSURES;
+
+    const docValue = editor.read.value();
+    if (
+      lastDisclosures !== null &&
+      cachedDocValue === docValue &&
+      cachedDisclosurePack === pack
+    ) {
+      return lastDisclosures;
     }
-  );
 
-  const disclosureSyncPlugin = definePlugin('guardrailsDisclosureSync', {
-    initialState: {
-      lastDisclosures: null as ReadonlySet<string> | null,
-      rulepack: compiled,
+    const report = evaluateGuardrailDocument(pack, docValue, {
+      scanRecords: false,
+    });
+    cachedDocValue = docValue;
+    cachedDisclosurePack = pack;
+    lastDisclosures = new Set(report.satisfiedDocumentDisclosures);
+
+    return lastDisclosures;
+  };
+
+  const buildAnalyzers = (pack: CompiledGuardrailRulepack) =>
+    createGuardrailAnalyzers(pack, {
+      editor,
+      getSatisfiedDocumentDisclosures: () => readSatisfiedDisclosures(pack),
+      owner: GUARDRAILS_DIAGNOSTIC_OWNER,
+    });
+
+  const controller = createDiagnosticsController(editor, {
+    analyzers: buildAnalyzers(currentRulepack),
+    attributes: guardrailDecorationAttributes,
+    canWrite,
+    captureQuotes: true,
+    store: diagnosticStore,
+  });
+
+  const decorationSource = createDiagnosticDecorationSource(diagnosticStore, {
+    attributes: guardrailDecorationAttributes,
+    docId: editor.id,
+    id: 'guardrails',
+    owner: GUARDRAILS_DIAGNOSTIC_OWNER,
+  });
+
+  const syncFromController = () => {
+    const { active, version } = controller.state();
+    if (
+      pluginStore.get('active') !== active ||
+      pluginStore.get('version') !== version
+    ) {
+      pluginStore.set({ active, version });
+    }
+  };
+
+  const stopStateSync = controller.subscribeState(syncFromController);
+
+  return {
+    activate: ({ acquire, beforePublish, onCleanup }) => {
+      beforePublish(() => controller.beforePublish());
+      acquire(() => {
+        const release = controller.acquire();
+        diagnosticStore.batch(() => {
+          controller.diagnostics();
+        });
+        syncFromController();
+        return release;
+      });
+      onCleanup(() => {
+        stopStateSync();
+        controller.dispose();
+      });
     },
-  }).extend(({ editor, store }) => ({
     api: () => ({
+      applyAction: (
+        diagnosticOrId: Diagnostic | string,
+        actionOrIndex?: DiagnosticAction | number | string,
+        options?: ApplyDiagnosticActionOptions
+      ): DiagnosticActionOutcome =>
+        pluginStore.get('active')
+          ? applyDiagnosticAction(editor, diagnosticOrId, actionOrIndex, {
+              canWrite,
+              store: diagnosticStore,
+              ...options,
+            })
+          : Object.freeze({
+              diagnosticId:
+                typeof diagnosticOrId === 'string'
+                  ? diagnosticOrId
+                  : diagnosticOrId.id,
+              reason: 'declined',
+              status: 'refused',
+            }),
+      applyActions: (
+        requests: readonly DiagnosticActionRequest[],
+        options?: ApplyDiagnosticActionOptions
+      ): DiagnosticBatchActionOutcome =>
+        pluginStore.get('active')
+          ? applyDiagnosticActions(editor, requests, {
+              canWrite,
+              store: diagnosticStore,
+              ...options,
+            })
+          : Object.freeze({
+              appliedCount: 0,
+              outcomes: Object.freeze([]),
+              skippedCount: requests.length,
+            }),
+      at: () => (pluginStore.get('active') ? controller.at() : NO_DIAGNOSTICS),
+      clear: () => {
+        controller.clear();
+        syncFromController();
+      },
+      clearDismissals: () => controller.clearDismissals(),
+      diagnostics: () =>
+        pluginStore.get('active') ? controller.diagnostics() : NO_DIAGNOSTICS,
+      dismiss: (id: string) =>
+        pluginStore.get('active') ? controller.dismiss(id) : false,
+      docId: () => controller.docId(),
+      range: (id: string) =>
+        pluginStore.get('active') ? controller.range(id) : null,
+      rulepack: () => currentRulepack,
+      run: () => {
+        lastDisclosures = null;
+        cachedDocValue = null;
+        diagnosticStore.batch(() => controller.run());
+        syncFromController();
+      },
       setRulepack: (
         nextPack: CompiledGuardrailRulepack | GuardrailRulepack
       ) => {
         const nextCompiled = ensureCompiled(nextPack);
-
-        activeCompiledPack = nextCompiled;
-        activePackVersion += 1;
-        const nextDisclosures = editor.read.index(
-          satisfiedDisclosuresIndex,
-          activePackVersion
-        );
-        store.set({
-          lastDisclosures: nextDisclosures,
-          rulepack: nextCompiled,
+        if (
+          nextCompiled.canonicalRulepackJson ===
+          currentRulepack.canonicalRulepackJson
+        ) {
+          return;
+        }
+        currentRulepack = nextCompiled;
+        lastDisclosures = null;
+        cachedDocValue = null;
+        cachedDisclosurePack = null;
+        pluginStore.set({ rulepack: nextCompiled });
+        diagnosticStore.batch(() => {
+          controller.run(buildAnalyzers(nextCompiled));
         });
-        editor.plugin(BaseLintPlugin).api.run(
-          createGuardrailLintRules(nextCompiled, {
-            getSatisfiedDocumentDisclosures: (currentEditor) =>
-              readActiveDisclosures(currentEditor),
-          })
-        );
+        syncFromController();
       },
+      store: () => diagnosticStore,
     }),
+    decorate: {
+      observe: ({ refresh }) =>
+        decorationSource.observe?.({ editor, refresh }) ?? (() => undefined),
+      read: ({ editor: view, entry }) =>
+        pluginStore.get('active')
+          ? decorationSource.read({ editor: view, entry })
+          : [],
+      static: false,
+    },
     on: {
       commit: ({ commit }) => {
-        if (!commit.changed.has('document')) return;
-        const activePack = store.get('rulepack');
-        if (activePack.documentDisclosureRuleIds.length === 0) return;
-
-        const nextDisclosures = editor.read.index(
-          satisfiedDisclosuresIndex,
-          activePackVersion
-        );
-        if (nextDisclosures !== store.get('lastDisclosures')) {
-          store.set({ lastDisclosures: nextDisclosures });
-          editor.plugin(BaseLintPlugin).api.run();
+        if (!pluginStore.get('active')) return;
+        if (
+          commit.changed.has('document') &&
+          currentRulepack.documentDisclosureRuleIds.length > 0
+        ) {
+          const previousDisclosures = lastDisclosures;
+          const nextDisclosures = readSatisfiedDisclosures(currentRulepack);
+          if (
+            previousDisclosures !== null &&
+            !sameStringSet(previousDisclosures, nextDisclosures)
+          ) {
+            diagnosticStore.batch(() => controller.run());
+            syncFromController();
+            return;
+          }
         }
+        controller.handleCommit(commit);
       },
     },
-  }));
-
-  const readActiveDisclosures = (
-    currentEditor: Editor
-  ): ReadonlySet<string> => {
-    const sync = currentEditor.plugin(disclosureSyncPlugin);
-
-    if (sync.installed) {
-      const syncedPack = sync.store.get('rulepack');
-
-      if (syncedPack !== activeCompiledPack) {
-        activeCompiledPack = syncedPack;
-        activePackVersion += 1;
-      }
-    }
-
-    return currentEditor.read.index(
-      satisfiedDisclosuresIndex,
-      activePackVersion
-    );
-  };
-
-  const GuardrailsPopover = (props: EditableSiblingProps) => {
-    const activeRulepack = usePluginStore(disclosureSyncPlugin, 'rulepack');
-    return (
-      <LintPopover
-        {...props}
-        nonDismissableRuleIds={activeRulepack.nonDismissableRuleIds}
-      />
-    );
-  };
-
-  const initialRules = createGuardrailLintRules(compiled, {
-    getSatisfiedDocumentDisclosures: (currentEditor) =>
-      readActiveDisclosures(currentEditor),
-  });
-
-  return [
-    toReactPlugin(BaseLintPlugin).configure({
-      decorate: {
-        attributes: {
-          className:
-            'underline decoration-wavy decoration-from-font underline-offset-4 data-[lint-severity=error]:decoration-destructive data-[lint-severity=info]:decoration-sky-600 dark:data-[lint-severity=info]:decoration-sky-400 data-[lint-severity=warning]:decoration-amber-600 dark:data-[lint-severity=warning]:decoration-amber-400',
-        },
-      },
-      initialState: { rules: initialRules },
-      shortcuts: {
-        fix: {
-          handler: ({ editor }) => applyPrimaryLintFix(editor),
-          keys: 'alt+enter',
-        },
-        next: {
-          handler: ({ editor }) => {
-            editor.plugin(BaseLintPlugin).update.move(1);
-          },
-          keys: 'f8',
-        },
-        previous: {
-          handler: ({ editor }) => {
-            editor.plugin(BaseLintPlugin).update.move(-1);
-          },
-          keys: 'shift+f8',
-        },
-      },
-      slots: { afterEditable: GuardrailsPopover },
+    update: ({ editor: view, tx }) => ({
+      move: txLocate(false, (delta: -1 | 1): boolean =>
+        pluginStore.get('active') ? controller.moveInTx(view, tx, delta) : false
+      ),
+      select: txLocate(false, (id: string): boolean =>
+        pluginStore.get('active') ? controller.selectInTx(view, tx, id) : false
+      ),
     }),
-    toReactPlugin(disclosureSyncPlugin),
-  ] as const;
-}
+  };
+});
 
-const SEVERITY_DOT: Record<'error' | 'info' | 'warning', string> = {
+const SEVERITY_DOT: Record<'error' | 'hint' | 'info' | 'warning', string> = {
   error: 'bg-destructive',
+  hint: 'bg-muted-foreground',
   info: 'bg-sky-600 dark:bg-sky-400',
   warning: 'bg-amber-600 dark:bg-amber-400',
 };
+
+/** Live guardrail diagnostics subscribed directly to the `DiagnosticStore`. */
+export function useGuardrailDiagnostics(): readonly Diagnostic[] {
+  const editor = useEditor();
+  const guardrails = editor.plugin(BaseGuardrailsPlugin);
+
+  const subscribe = React.useCallback(
+    (onChange: () => void) =>
+      guardrails.installed
+        ? guardrails.api.store().subscribe(onChange)
+        : () => undefined,
+    [guardrails]
+  );
+  const getSnapshot = React.useCallback(
+    () =>
+      guardrails.installed
+        ? guardrails.api.store().snapshot({
+            docId: guardrails.api.docId(),
+            owner: GUARDRAILS_DIAGNOSTIC_OWNER,
+          }).diagnostics
+        : NO_DIAGNOSTICS,
+    [guardrails]
+  );
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** Guardrail diagnostics under the selection focus, ordered by severity descending. */
+export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
+  const editor = useEditor();
+  const guardrails = editor.plugin(BaseGuardrailsPlugin);
+  const subscribe = React.useCallback(
+    (onChange: () => void) => {
+      if (!guardrails.installed) return () => undefined;
+      const offStore = guardrails.store.subscribe(onChange);
+      const offCommit = editor.subscribeCommit(onChange);
+
+      return () => {
+        offStore();
+        offCommit();
+      };
+    },
+    [editor, guardrails]
+  );
+  const getSnapshot = React.useCallback(
+    () => (guardrails.installed ? guardrails.api.at() : NO_DIAGNOSTICS),
+    [guardrails]
+  );
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
+  const editor = useEditor();
+  const guardrails = editor.plugin(BaseGuardrailsPlugin);
+  const diagnostics = useGuardrailDiagnosticsAt();
+  const version = usePluginStore(BaseGuardrailsPlugin, 'version');
+  const activeRulepack = usePluginStore(BaseGuardrailsPlugin, 'rulepack');
+  const focused = useEditorFocused();
+  const readOnly = useEditorReadOnly();
+  const editableElement = useEditorEditableElement(editor);
+  const primary = diagnostics[0];
+  const primaryId = primary?.id;
+
+  const { locked, manualRange } = useEditorSelector(
+    (current) => {
+      const selection = current.read.selection();
+      const currentGuardrails = current.plugin(BaseGuardrailsPlugin);
+      const range =
+        primaryId === undefined ? null : currentGuardrails.api.range(primaryId);
+      const lock = current.plugin(BaseLockPlugin);
+      const expanded =
+        selection !== null &&
+        RangeApi.isRange(selection) &&
+        !RangeApi.isCollapsed(selection);
+      const matchesDiagnostic =
+        expanded &&
+        currentGuardrails.api.at().some((item) => {
+          const itemRange = currentGuardrails.api.range(item.id);
+
+          return itemRange !== null && RangeApi.equals(selection, itemRange);
+        });
+
+      return {
+        locked: Boolean(lock.installed && range && lock.read.isLocked(range)),
+        manualRange: expanded && !matchesDiagnostic,
+      };
+    },
+    {
+      equalityFn: (a, b) =>
+        a.locked === b.locked && a.manualRange === b.manualRange,
+    }
+  );
+
+  const [dismissedId, setDismissedId] = React.useState<string | null>(null);
+  const [layoutTick, setLayoutTick] = React.useState(0);
+  const [resolvedActionsById, setResolvedActionsById] = React.useState<
+    Readonly<Record<string, readonly DiagnosticAction[]>>
+  >({});
+
+  React.useEffect(() => {
+    if (!dismissedId) return undefined;
+
+    const editable = editableRef.current;
+    const reset = () => setDismissedId(null);
+    const reconcile = () => {
+      if (guardrails.api.at()[0]?.id !== dismissedId) setDismissedId(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'F8') setDismissedId(null);
+    };
+    const offStore = guardrails.store.subscribe(reconcile);
+    const offCommit = editor.subscribeCommit(reconcile);
+
+    editable?.addEventListener('keydown', onKeyDown);
+    editable?.addEventListener('focusout', reset);
+
+    return () => {
+      offStore();
+      offCommit();
+      editable?.removeEventListener('keydown', onKeyDown);
+      editable?.removeEventListener('focusout', reset);
+    };
+  }, [dismissedId, editableRef, editor, guardrails]);
+
+  const isOpen =
+    primary !== undefined &&
+    focused &&
+    !readOnly &&
+    !manualRange &&
+    dismissedId !== primary.id;
+
+  useYieldFloatingToolbar(isOpen, {
+    dismissOnClose: true,
+    mode: 'desktop',
+  });
+
+  React.useEffect(() => {
+    if (!isOpen || !guardrails.installed) return undefined;
+
+    const lazy = diagnostics.filter((diag) => diag.hasLazyActions);
+    if (lazy.length === 0) return undefined;
+
+    const ac = new AbortController();
+    const store = guardrails.api.store();
+
+    void Promise.all(
+      lazy.map(
+        async (diag) =>
+          [
+            diag.id,
+            await store.resolveActions(diag, { editor, signal: ac.signal }),
+          ] as const
+      )
+    ).then((entries) => {
+      if (!ac.signal.aborted) {
+        setResolvedActionsById(Object.fromEntries(entries));
+      }
+    });
+
+    return () => ac.abort();
+  }, [diagnostics, editor, guardrails, isOpen]);
+
+  React.useEffect(() => {
+    if (!isOpen) return undefined;
+
+    return editor.subscribeCommit((commit) => {
+      if (commit.changed.has('document')) setLayoutTick((tick) => tick + 1);
+    });
+  }, [editor, isOpen]);
+
+  const measure = React.useMemo(
+    () =>
+      !isOpen || primaryId === undefined
+        ? null
+        : () => {
+            void layoutTick;
+            void version;
+            const range = guardrails.api.range(primaryId);
+            const domRange = range && editor.api.dom.resolveDOMRange(range);
+
+            if (domRange) {
+              const rects = Array.from(domRange.getClientRects()).filter(
+                (rect) => rect.width > 0 && rect.height > 0
+              );
+              if (rects.length > 0) return rects;
+
+              const bounding = domRange.getBoundingClientRect();
+              if (bounding.width > 0 && bounding.height > 0) return [bounding];
+            }
+
+            const selection = editor.read.selection();
+            const caretRange =
+              selection && editor.api.dom.resolveDOMRange(selection);
+
+            return caretRange ? [caretRange.getBoundingClientRect()] : [];
+          },
+    [editor, guardrails, isOpen, layoutTick, primaryId, version]
+  );
+  const { anchor, hidden } = useVisibleAnchor({ editableRef, measure });
+
+  if (!isOpen || !primary) return null;
+
+  return (
+    <FloatingPopover
+      isInside={(target) => Boolean(editableRef.current?.contains(target))}
+      onOpenChange={() => undefined}
+      open
+    >
+      <FloatingPopoverAnchor element={anchor} />
+      <FloatingPopoverContent
+        align="start"
+        anchorHidden={hidden}
+        boundary={editableElement}
+        className="flex w-auto max-w-80 flex-col gap-2 divide-y p-3"
+        data-severity={primary.severity}
+        data-slot="guardrails-popover"
+        onEscapeKeyDown={() => setDismissedId(primary.id)}
+        onFinalFocus={(event) => event.preventDefault()}
+        onInitialFocus={(event) => event.preventDefault()}
+        onMouseDown={(event) => event.preventDefault()}
+        side="bottom"
+      >
+        {diagnostics.map((diagnostic, index) => {
+          const actions =
+            resolvedActionsById[diagnostic.id] ?? diagnostic.actions;
+          const nonDismissable =
+            (diagnostic.code !== undefined &&
+              activeRulepack.nonDismissableRuleIds.has(diagnostic.code)) ||
+            diagnostic.data?.dismissable === false;
+
+          return (
+            <div
+              className={
+                index > 0 ? 'flex flex-col gap-2 pt-2' : 'flex flex-col gap-2'
+              }
+              data-diagnostic-severity={diagnostic.severity}
+              key={diagnostic.id}
+            >
+              <div className="flex items-start gap-2">
+                <span
+                  aria-hidden="true"
+                  className={`mt-1.5 size-2 shrink-0 rounded-full ${SEVERITY_DOT[diagnostic.severity]}`}
+                />
+                <p className="text-sm">{diagnostic.message}</p>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {!locked &&
+                  actions.map((action, actionIndex) => (
+                    <Button
+                      key={action.id}
+                      onClick={() =>
+                        guardrails.api.applyAction(diagnostic.id, action)
+                      }
+                      size="sm"
+                      variant={actionIndex === 0 ? 'default' : 'secondary'}
+                    >
+                      {action.title}
+                    </Button>
+                  ))}
+                {!locked && actions.length > 0 && (
+                  <Button
+                    onClick={() => {
+                      if (
+                        guardrails.api.applyAction(diagnostic.id, actions[0])
+                          .status === 'applied'
+                      ) {
+                        guardrails.update.move(1);
+                      }
+                    }}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    Fix and next
+                  </Button>
+                )}
+                {nonDismissable ? (
+                  <span
+                    className="inline-flex items-center rounded bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive"
+                    data-slot="guardrails-required-badge"
+                  >
+                    Required
+                  </span>
+                ) : (
+                  <Button
+                    onClick={() => guardrails.api.dismiss(diagnostic.id)}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    Dismiss
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </FloatingPopoverContent>
+    </FloatingPopover>
+  );
+}
+
+/**
+ * React plugin wiring `platejs/diagnostics` (`DiagnosticStore`, dirty-block
+ * incremental analysis, `#22` resilient quote anchors, lazy quick-fixes, and
+ * `#5` decoration bridging) with `GuardrailsPopover`, `Alt+Enter`, and F8
+ * navigation.
+ */
+export const GuardrailsPlugin = toReactPlugin(BaseGuardrailsPlugin).extend({
+  shortcuts: {
+    fix: {
+      handler: ({ editor }) => {
+        const guardrails = editor.plugin(BaseGuardrailsPlugin);
+        const primary = guardrails.api
+          .at()
+          .find((diag) => diag.actions.length > 0);
+
+        if (!primary) return;
+        guardrails.api.applyAction(primary.id, primary.actions[0]);
+      },
+      keys: 'alt+enter',
+    },
+    next: {
+      handler: ({ editor }) => {
+        editor.plugin(BaseGuardrailsPlugin).update.move(1);
+      },
+      keys: 'f8',
+    },
+    previous: {
+      handler: ({ editor }) => {
+        editor.plugin(BaseGuardrailsPlugin).update.move(-1);
+      },
+      keys: 'shift+f8',
+    },
+  },
+  slots: { afterEditable: GuardrailsPopover },
+});
+
+/**
+ * Create a copied Plate plugin kit configured with a guardrail rulepack and an
+ * optional shared `DiagnosticStore`.
+ */
+export function createGuardrailsKit(
+  pack: CompiledGuardrailRulepack | GuardrailRulepack,
+  options?: Readonly<{ store?: DiagnosticStore }>
+) {
+  return [
+    GuardrailsPlugin.configure({
+      initialState: {
+        rulepack: ensureCompiled(pack),
+        ...(options?.store ? { store: options.store } : {}),
+      },
+    }),
+  ] as const;
+}
 
 /**
  * Evaluate a candidate AI draft (`AIPlugin.draftNodes` or preview `Value`)
@@ -701,208 +1206,72 @@ export function GuardrailsDraftBanner({
   );
 }
 
-type LintFindingMatchMeta = Readonly<{
-  ancestorIds: ReadonlySet<string>;
-  blockPath: string | undefined;
-  blockStartOffset: number | undefined;
-  finding: ReturnType<typeof useLintFindings>[number];
-  topBlockIndex: number | undefined;
-}>;
-
-const INLINE_VOID_TYPES = new Set([
-  'date',
-  'emoji',
-  'footnote',
-  'footnote_reference',
-  'inline_equation',
-  'mention',
-  'reference',
-]);
-
-function isTextNode(node: unknown): node is Readonly<{ text: string }> {
-  return (
-    typeof node === 'object' &&
-    node !== null &&
-    'text' in node &&
-    typeof (node as { text?: unknown }).text === 'string'
-  );
-}
-
-function isElementWithChildren(node: unknown): node is Readonly<{
-  children: readonly unknown[];
-  id?: unknown;
-  type?: unknown;
-}> {
-  return (
-    typeof node === 'object' &&
-    node !== null &&
-    'children' in node &&
-    Array.isArray((node as { children?: unknown }).children)
-  );
-}
-
-function measureInlineOffset(
-  nodes: readonly unknown[],
-  targetRelPath: readonly number[],
-  targetOffset: number
-): { found: boolean; length: number } {
-  let total = 0;
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (i === targetRelPath[0]) {
-      if (targetRelPath.length === 1) {
-        return { found: true, length: total + targetOffset };
-      }
-      if (isElementWithChildren(node)) {
-        const inner = measureInlineOffset(
-          node.children,
-          targetRelPath.slice(1),
-          targetOffset
-        );
-        return { found: inner.found, length: total + inner.length };
-      }
-      return { found: false, length: total };
-    }
-    if (isTextNode(node)) {
-      total += node.text.length;
-    } else if (isElementWithChildren(node)) {
-      const type = typeof node.type === 'string' ? node.type : '';
-      if (INLINE_VOID_TYPES.has(type)) {
-        total += 1;
-      } else {
-        total += measureInlineOffset(node.children, [], 0).length;
-      }
-    }
-  }
-  return { found: false, length: total };
-}
-
-function resolveAnchorMeta(
-  children: readonly unknown[],
-  path: readonly number[],
-  offset: number
-): Readonly<{
-  ancestorIds: ReadonlySet<string>;
-  blockPath: string | undefined;
-  blockStartOffset: number | undefined;
-}> {
-  const ids = new Set<string>();
-  let currentList: readonly unknown[] | undefined = children;
-  let blockDepth = -1;
-  let blockChildren: readonly unknown[] | undefined;
-
-  for (let depth = 0; depth < path.length; depth += 1) {
-    const idx = path[depth];
-    if (!currentList || idx < 0 || idx >= currentList.length) break;
-    const node: unknown = currentList[idx];
-    if (!node || typeof node !== 'object') break;
-    if ('id' in node && typeof node.id === 'string' && node.id.length > 0) {
-      ids.add(node.id);
-    }
-    if (isElementWithChildren(node)) {
-      if (
-        blockDepth < 0 &&
-        node.children.some(
-          (child) =>
-            isTextNode(child) ||
-            (isElementWithChildren(child) &&
-              typeof child.type === 'string' &&
-              INLINE_VOID_TYPES.has(child.type))
-        )
-      ) {
-        blockDepth = depth;
-        blockChildren = node.children;
-      }
-      currentList = node.children;
-    } else {
-      currentList = undefined;
-    }
-  }
-
-  if (blockDepth < 0 || !blockChildren) {
-    return {
-      ancestorIds: ids,
-      blockPath: undefined,
-      blockStartOffset: undefined,
-    };
-  }
-
-  const relPath = path.slice(blockDepth + 1);
-  const measured = measureInlineOffset(blockChildren, relPath, offset);
-  return {
-    ancestorIds: ids,
-    blockPath: path.slice(0, blockDepth + 1).join('.'),
-    blockStartOffset: measured.found ? measured.length : undefined,
-  };
-}
-
 /**
- * Match panel rows to exact live `BaseLintPlugin` findings in main-root text
- * blocks by block identity and UTF-16 offset so repeated or dismissed
+ * Match panel rows to exact live `DiagnosticStore` block-text diagnostics in
+ * main-root blocks by block identity and UTF-16 span so repeated or dismissed
  * violations never target the wrong occurrence and metadata rows never attach
  * body fixes.
  */
-export function resolveGuardrailLintMatches(
+export function resolveGuardrailDiagnosticMatches(
   editor: Editor,
   violations: readonly GuardrailDocumentViolation[],
-  lintFindings: ReturnType<typeof useLintFindings>
-): ReadonlyArray<ReturnType<typeof useLintFindings>[number] | undefined> {
-  const lint = editor.plugin(BaseLintPlugin);
-  const children = editor.read.children();
-  const metaList: LintFindingMatchMeta[] = lintFindings.map((finding) => {
-    const range = lint.api.range(finding.id);
-    const resolved = range
-      ? resolveAnchorMeta(children, range.anchor.path, range.anchor.offset)
-      : {
-          ancestorIds: new Set<string>(),
-          blockPath: undefined,
-          blockStartOffset: undefined,
-        };
-    return {
-      ancestorIds: resolved.ancestorIds,
-      blockPath: resolved.blockPath,
-      blockStartOffset: resolved.blockStartOffset,
-      finding,
-      topBlockIndex: range?.anchor.path[0],
-    };
+  diagnostics: readonly Diagnostic[]
+): ReadonlyArray<Diagnostic | undefined> {
+  const entries = diagnostics.flatMap((diagnostic) => {
+    if (diagnostic.target.kind !== 'block-text') return [];
+    const found = editor.read.nodes.get(diagnostic.target.blockKey);
+    const path = found?.[1];
+
+    return [
+      {
+        blockId: diagnostic.target.blockId,
+        blockIndex: path?.at(-1),
+        blockPath: path?.join('.'),
+        diagnostic,
+        end: diagnostic.target.end,
+        start: diagnostic.target.start,
+      },
+    ];
   });
 
-  const usedLintIds = new Set<string>();
+  const usedIds = new Set<string>();
+
   return violations.map((item) => {
     if (item.location !== 'block' || item.root !== 'main') return undefined;
 
-    const candidates = metaList.filter(
+    const candidates = entries.filter(
       (entry) =>
-        !usedLintIds.has(entry.finding.id) &&
-        entry.finding.ruleId === item.ruleId &&
-        entry.finding.text === item.matchedText &&
-        (entry.blockStartOffset === undefined ||
-          entry.blockStartOffset === item.start)
+        !usedIds.has(entry.diagnostic.id) &&
+        entry.diagnostic.code === item.ruleId &&
+        entry.start === item.start &&
+        entry.end === item.end &&
+        (entry.diagnostic.matchedText === undefined ||
+          entry.diagnostic.matchedText === item.matchedText)
     );
+
     if (candidates.length === 0) return undefined;
 
-    const { blockId, blockPath } = item;
+    const { blockId, blockIndex, blockPath } = item;
     const picked =
       (blockId
-        ? candidates.find((entry) => entry.ancestorIds.has(blockId))
+        ? candidates.find((entry) => entry.blockId === blockId)
         : undefined) ??
       (blockPath
         ? candidates.find((entry) => entry.blockPath === blockPath)
         : undefined) ??
-      (item.blockIndex === undefined
-        ? undefined
-        : candidates.find(
-            (entry) => entry.topBlockIndex === item.blockIndex
-          )) ??
+      (blockIndex !== undefined
+        ? candidates.find((entry) => entry.blockIndex === blockIndex)
+        : undefined) ??
       (blockId === undefined &&
       blockPath === undefined &&
-      item.blockIndex === undefined
+      blockIndex === undefined
         ? candidates[0]
         : undefined);
 
     if (!picked) return undefined;
-    usedLintIds.add(picked.finding.id);
-    return picked.finding;
+    usedIds.add(picked.diagnostic.id);
+
+    return picked.diagnostic;
   });
 }
 
@@ -925,8 +1294,7 @@ const ruleTitle = (rule: CompiledGuardrailRule | undefined) => {
 
 /**
  * Live compliance panel reading `evaluateEditorGuardrails` (raw + accepted +
- * proposed views), with one human title, one status pill and one fix button
- * per finding.
+ * proposed views) alongside live `DiagnosticStore` quick-fix actions.
  */
 export function GuardrailsPanel({
   className,
@@ -936,8 +1304,8 @@ export function GuardrailsPanel({
   pack: CompiledGuardrailRulepack | GuardrailRulepack;
 }>) {
   const editor = useEditor();
-  const lint = editor.plugin(BaseLintPlugin);
-  const lintFindings = useLintFindings();
+  const guardrails = editor.plugin(BaseGuardrailsPlugin);
+  const diagnostics = useGuardrailDiagnostics();
   const compiled = React.useMemo(() => ensureCompiled(pack), [pack]);
   const rulesById = React.useMemo(
     () => new Map(compiled.rules.map((rule) => [rule.id, rule])),
@@ -958,22 +1326,25 @@ export function GuardrailsPanel({
     () => report.violations.slice(0, 25),
     [report.violations]
   );
-  const matchedLintByRow = useEditorSelector(
+  const matchedDiagnosticByRow = useEditorSelector(
     (current) =>
-      resolveGuardrailLintMatches(current, visibleViolations, lintFindings),
+      resolveGuardrailDiagnosticMatches(
+        current,
+        visibleViolations,
+        diagnostics
+      ),
     {
       equalityFn: (a, b) =>
         a.length === b.length && a.every((item, idx) => item === b[idx]),
     }
   );
-
-  const fixableMatchedFindings = React.useMemo(
+  const fixableMatchedDiagnostics = React.useMemo(
     () =>
-      matchedLintByRow.filter(
-        (finding): finding is ReturnType<typeof useLintFindings>[number] =>
-          finding !== undefined && finding.fixes.length > 0
+      matchedDiagnosticByRow.filter(
+        (diag): diag is Diagnostic =>
+          diag !== undefined && diag.actions.length > 0
       ),
-    [matchedLintByRow]
+    [matchedDiagnosticByRow]
   );
 
   return (
@@ -1002,11 +1373,16 @@ export function GuardrailsPanel({
               : `${issueCount} ${issueCount === 1 ? 'issue' : 'issues'} to review`}
           </h3>
         </div>
-        {fixableMatchedFindings.length > 1 && (
+        {fixableMatchedDiagnostics.length > 1 && (
           <Button
             className="h-6 px-2 text-xs text-muted-foreground"
             onClick={() => {
-              fixAllLintFindings(editor, fixableMatchedFindings);
+              guardrails.api.applyActions(
+                fixableMatchedDiagnostics.map((diag) => ({
+                  action: 0,
+                  diagnosticId: diag.id,
+                }))
+              );
               editor.api.dom.focus();
             }}
             onMouseDown={(event) => event.preventDefault()}
@@ -1031,9 +1407,9 @@ export function GuardrailsPanel({
       ) : (
         <ul className="flex max-h-[340px] flex-col gap-2 overflow-y-auto">
           {visibleViolations.map((item, idx) => {
-            const matchingLint = matchedLintByRow[idx];
+            const matchingDiag = matchedDiagnosticByRow[idx];
             const blocking = item.enforcement !== 'advisory';
-            const fix = matchingLint?.fixes[0];
+            const primaryAction = matchingDiag?.actions[0];
 
             return (
               <li
@@ -1056,13 +1432,13 @@ export function GuardrailsPanel({
                     {blocking ? 'Blocks sending' : 'Suggestion'}
                   </span>
                 </div>
-                {matchingLint ? (
+                {matchingDiag ? (
                   <button
                     className="truncate text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                     onClick={() => {
-                      const range = lint.api.range(matchingLint.id);
+                      const range = guardrails.api.range(matchingDiag.id);
 
-                      lint.update.select(matchingLint.id);
+                      guardrails.update.select(matchingDiag.id);
                       if (range) {
                         editor.api.dom.scrollIntoView(range, {
                           scrollMode: 'if-needed',
@@ -1080,19 +1456,22 @@ export function GuardrailsPanel({
                     “{item.matchedText}”
                   </p>
                 )}
-                {matchingLint && (
+                {matchingDiag && (
                   <Button
                     className="h-7 self-start text-xs"
                     onClick={() =>
-                      fix
-                        ? lint.update.fix(matchingLint.id, 0)
-                        : lint.update.select(matchingLint.id)
+                      primaryAction
+                        ? guardrails.api.applyAction(
+                            matchingDiag.id,
+                            primaryAction
+                          )
+                        : guardrails.update.select(matchingDiag.id)
                     }
                     onMouseDown={(event) => event.preventDefault()}
                     size="sm"
-                    variant={fix ? 'default' : 'outline'}
+                    variant={primaryAction ? 'default' : 'outline'}
                   >
-                    {fix ? (fix.label ?? 'Fix') : 'Show'}
+                    {primaryAction ? primaryAction.title : 'Show'}
                   </Button>
                 )}
               </li>

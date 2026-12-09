@@ -14,6 +14,7 @@ import {
   TextApi,
   type TextQuoteAnchor,
 } from '../index';
+import type { DiagnosticBlockTextTarget } from './types';
 
 type ProjectedLeaf = Readonly<{
   end: number;
@@ -274,4 +275,25 @@ export const diffSpan = (before: string, after: string) => {
   }
 
   return { prefix, shift: after.length - before.length, suffix };
+};
+
+export const shiftBlockTextTarget = (
+  target: DiagnosticBlockTextTarget,
+  projection: BlockProjection,
+  block: Element,
+  start: number,
+  end: number,
+  captureQuotes: boolean,
+  root?: RootKey
+): DiagnosticBlockTextTarget => {
+  const quote = captureQuotes
+    ? captureSingleBlockQuote(projection, block, start, end, root)
+    : null;
+
+  return Object.freeze({
+    ...target,
+    end,
+    ...(quote !== null ? { quote } : {}),
+    start,
+  });
 };

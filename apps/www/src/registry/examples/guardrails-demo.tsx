@@ -30,6 +30,7 @@ import {
   FINTECH_GUARDRAIL_PACK,
   GUARDRAIL_PRESETS,
   GuardrailsPanel,
+  GuardrailsPlugin,
 } from '@/registry/components/editor/guardrails';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { EditorKit } from '@/registry/components/editor/plugins';
@@ -119,8 +120,8 @@ export default function GuardrailsDemo() {
   });
 
   React.useEffect(() => {
-    editor.plugin(guardrailsKit[1]).api.setRulepack(compiledPack);
-  }, [compiledPack, editor, guardrailsKit]);
+    editor.plugin(GuardrailsPlugin).api.setRulepack(compiledPack);
+  }, [compiledPack, editor]);
 
   const insertAiDraft = () => {
     editor.update((tx) => {
