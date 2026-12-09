@@ -462,12 +462,14 @@ export const propertyDeltaFromModifications = (
     }
   }
 
-  return freeze({
-    ...(Object.keys(add).length > 0 ? { add: freeze(add) } : {}),
-    ...(Object.keys(remove).length > 0 ? { remove: freeze(remove) } : {}),
-    ...(Object.keys(set).length > 0 ? { set: freeze(set) } : {}),
-    ...(unset.length > 0 ? { unset: freeze(unset) } : {}),
-  });
+  const delta: Record<string, unknown> = {};
+
+  if (Object.keys(add).length > 0) delta.add = Object.freeze(add);
+  if (Object.keys(remove).length > 0) delta.remove = Object.freeze(remove);
+  if (Object.keys(set).length > 0) delta.set = Object.freeze(set);
+  if (unset.length > 0) delta.unset = Object.freeze(unset);
+
+  return Object.freeze(delta);
 };
 
 const applyPropertyModificationsToSlice = (
@@ -4003,11 +4005,11 @@ export class RootChange {
       newLength += sections[i + 1] < 0 ? sections[i] : sections[i + 1];
     }
 
-    this.sections = freeze(sections);
-    this.data = freeze(data);
+    this.sections = Object.freeze(sections);
+    this.data = Object.freeze(data);
     this.length = length;
     this.newLength = newLength;
-    freeze(this);
+    Object.freeze(this);
   }
 
   static create(

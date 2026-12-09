@@ -65,48 +65,6 @@ export const getRenderOnlyBasePlugin = (
   plugin: AnyBasePlugin
 ): AnyBasePlugin | undefined => RENDER_ONLY_BASE_PLUGIN.get(plugin);
 
-export type PublishedBaseDescriptorEntry = Readonly<{
-  enumerable: boolean | undefined;
-  isRenderKey: boolean;
-  isTopologyKey: boolean;
-  key: PropertyKey;
-  value: unknown;
-}>;
-
-const PUBLISHED_BASE_DESCRIPTOR_ENTRIES = new WeakMap<
-  AnyBasePlugin,
-  readonly PublishedBaseDescriptorEntry[]
->();
-
-export const getPublishedBaseDescriptorEntries = (
-  basePublished: AnyBasePlugin,
-  renderOnlySnapshotKeys: ReadonlySet<PropertyKey>
-): readonly PublishedBaseDescriptorEntry[] => {
-  let entries = PUBLISHED_BASE_DESCRIPTOR_ENTRIES.get(basePublished);
-
-  if (entries) return entries;
-
-  const keys = Reflect.ownKeys(basePublished);
-  const built: PublishedBaseDescriptorEntry[] = [];
-
-  for (const key of keys) {
-    const desc = Object.getOwnPropertyDescriptor(basePublished, key);
-
-    if (!desc) continue;
-    built.push({
-      enumerable: desc.enumerable,
-      isRenderKey: renderOnlySnapshotKeys.has(key),
-      isTopologyKey: key === 'dependencies' || key === 'conflicts',
-      key,
-      value: desc.value,
-    });
-  }
-  entries = built;
-  PUBLISHED_BASE_DESCRIPTOR_ENTRIES.set(basePublished, entries);
-
-  return entries;
-};
-
 export const markRenderOnlyBasePlugin = (
   plugin: AnyBasePlugin,
   base: AnyBasePlugin

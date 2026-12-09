@@ -122,16 +122,16 @@ export const classifyRootChangeWithRuntimeCandidates = (
   let text = false;
 
   if (movedNode) {
-    paths.set(pathKey(movedNode.path), freezeInternal([...movedNode.path]));
+    paths.set(pathKey(movedNode.path), Object.freeze([...movedNode.path]));
     paths.set(
       pathKey(movedNode.targetPath),
-      freezeInternal([...movedNode.targetPath])
+      Object.freeze([...movedNode.targetPath])
     );
     runtimeCandidates.set(
       pathKey(movedNode.targetPath),
       freezeInternal({
         node: after.node(movedNode.targetPath),
-        path: freezeInternal([...movedNode.targetPath]),
+        path: Object.freeze([...movedNode.targetPath]),
       })
     );
   }
@@ -163,13 +163,13 @@ export const classifyRootChangeWithRuntimeCandidates = (
         if (entry.from >= toBefore || fromBefore >= entry.to) continue;
         const key = pathKey(entry.path);
 
-        if (!paths.has(key)) paths.set(key, freezeInternal([...entry.path]));
+        if (!paths.has(key)) paths.set(key, Object.freeze([...entry.path]));
       }
     }
 
     for (const entry of after.nodeRangesTouching(fromAfter, toAfter)) {
       const key = pathKey(entry.path);
-      const frozenPath = paths.get(key) ?? freezeInternal([...entry.path]);
+      const frozenPath = paths.get(key) ?? Object.freeze([...entry.path]);
 
       if (
         fromAfter !== toAfter &&
@@ -243,8 +243,8 @@ export const classifyRootChangeWithRuntimeCandidates = (
     }
   }
 
-  const classification = freezeInternal({
-    paths: freezeInternal([...paths.values()]),
+  const classification = Object.freeze({
+    paths: Object.freeze([...paths.values()]),
     properties,
     structure,
     text,

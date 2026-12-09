@@ -211,8 +211,6 @@ const readStructuralSet = (value: unknown): readonly unknown[] | null => {
   }
 };
 
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
-
 class FrozenDocumentChangeMap<K, V> extends Map<K, V> {
   override clear(): void {
     throw new TypeError('Cannot mutate a published DocumentChange map.');
@@ -342,7 +340,7 @@ const freezeRootClassification = (
   root: string,
   classification: DocumentChangeRootClassification
 ): DocumentChangeRootClassification => {
-  if (IS_PRODUCTION && isTrustedRootClassification(classification)) {
+  if (isTrustedRootClassification(classification)) {
     return classification;
   }
   assertEditorJsonValue(
@@ -744,7 +742,7 @@ export const attachV4Steps = (
 ): DocumentChange => {
   const state = requireDocumentChangeState(change);
 
-  state.steps = IS_PRODUCTION ? [...steps] : Object.freeze([...steps]);
+  state.steps = Object.freeze([...steps]);
   state.lazySteps = null;
   state.authoritative = true;
   if (options?.fromLoweredV4) {

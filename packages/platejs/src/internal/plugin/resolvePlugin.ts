@@ -22,6 +22,7 @@ import {
 } from '../utils/mergePlugins';
 import { snapshotApiValue } from '../utils/snapshotApiValue';
 import {
+  createTrackedFormatContext,
   getCandidateApplicationElementType,
   withResolvingPlatePlugin,
 } from './compilePlateModel';
@@ -613,100 +614,27 @@ const applyStage = (
     }
   }
   if (formats !== undefined) {
-    let formatActive = true;
-    let schemaTouched = false;
-    let schemaReadSync = false;
-    let schemaFormatRead = false;
-    let liveSchema: object | null = pluginContext.schema as object;
-    let liveEditor: Editor | null = editor;
-    let liveNext: AnyBasePlugin | null = next;
-    let detachedKey: unknown;
-    let detachedType: unknown;
-    const markSchemaFormatRead = () => {
-      schemaFormatRead = true;
-      onSchemaFormatRead?.();
-    };
-    const formatSchemaProxy = onSchemaFormatRead
-      ? new Proxy(Object.create(null) as Record<PropertyKey, unknown>, {
-          get(_target, key) {
-            if (!formatActive) {
-              if (!liveSchema) {
-                if (key === 'key') return detachedKey;
-                if (key === 'type') return detachedType;
-
-                return undefined;
-              }
-              markSchemaFormatRead();
-
-              return Reflect.get(liveSchema, key);
-            }
-            schemaReadSync = true;
-            if (
-              (key !== 'type' && key !== 'key') ||
-              (key === 'type' &&
-                liveEditor &&
-                liveNext &&
-                getCandidateApplicationElementType(liveEditor, liveNext) !==
-                  undefined)
-            ) {
-              markSchemaFormatRead();
-            }
-
-            return liveSchema ? Reflect.get(liveSchema, key) : undefined;
-          },
-          getOwnPropertyDescriptor(_target, key) {
-            markSchemaFormatRead();
-
-            return liveSchema
-              ? Object.getOwnPropertyDescriptor(liveSchema, key)
-              : undefined;
-          },
-          has(_target, key) {
-            markSchemaFormatRead();
-
-            return liveSchema ? Reflect.has(liveSchema, key) : false;
-          },
-          ownKeys() {
-            markSchemaFormatRead();
-
-            return liveSchema ? Reflect.ownKeys(liveSchema) : [];
-          },
-        })
+    const tracked = onSchemaFormatRead
+      ? createTrackedFormatContext(
+          editor,
+          next,
+          pluginContext,
+          onSchemaFormatRead
+        )
       : null;
-    const formatContext = onSchemaFormatRead
-      ? Object.freeze({
-          defineFormats: pluginContext.defineFormats,
-          get schema() {
-            schemaTouched = true;
-
-            return formatSchemaProxy;
-          },
-        })
-      : Object.freeze({
-          defineFormats: pluginContext.defineFormats,
-          schema: pluginContext.schema,
-        });
+    const formatContext =
+      tracked?.context ??
+      Object.freeze({
+        defineFormats: pluginContext.defineFormats,
+        schema: pluginContext.schema,
+      });
     const resolvedFormats =
       typeof formats === 'function'
         ? (() => {
             try {
               return Reflect.apply(formats, undefined, [formatContext]);
             } finally {
-              formatActive = false;
-              if (onSchemaFormatRead) {
-                if (schemaTouched && !schemaReadSync) {
-                  markSchemaFormatRead();
-                }
-                if (!schemaFormatRead) {
-                  if (schemaTouched && liveSchema) {
-                    detachedKey = Reflect.get(liveSchema, 'key');
-                    detachedType = Reflect.get(liveSchema, 'type');
-                  }
-                  liveSchema = null;
-                  liveEditor = null;
-                  liveNext = null;
-                }
-              }
+              tracked?.finish();
             }
           })()
         : formats;

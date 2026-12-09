@@ -1239,6 +1239,23 @@ const SHARED_BOUNDARY_HUBS = new WeakMap<
   Map<string, SharedBoundaryHub>
 >();
 
+const findInheritedDescriptor = (
+  target: object,
+  key: PropertyKey
+): PropertyDescriptor | undefined => {
+  for (
+    let cursor = Object.getPrototypeOf(target) as object | null;
+    cursor !== null;
+    cursor = Object.getPrototypeOf(cursor) as object | null
+  ) {
+    const descriptor = Object.getOwnPropertyDescriptor(cursor, key);
+
+    if (descriptor) return descriptor;
+  }
+
+  return undefined;
+};
+
 const runWithImmediateStopTracking = (
   event: Event,
   trackStop: boolean,
@@ -1270,20 +1287,35 @@ const runWithImmediateStopTracking = (
     return;
   }
 
-  const ownGetter = ownDescriptor
-    ? (Reflect.get(ownDescriptor, 'get') as (() => unknown) | undefined)
+  const resolvedDescriptor =
+    ownDescriptor ?? findInheritedDescriptor(event, 'stopImmediatePropagation');
+  const resolvedGetter = resolvedDescriptor
+    ? (Reflect.get(resolvedDescriptor, 'get') as (() => unknown) | undefined)
     : undefined;
-  const original = ownGetter
-    ? undefined
-    : ownDescriptor && Object.hasOwn(ownDescriptor, 'value')
-      ? ownDescriptor.value
-      : Reflect.get(event, 'stopImmediatePropagation');
-  const wrapper = function wrapper(this: Event) {
-    immediateStopped = true;
-    const targetFn = ownGetter ? Reflect.apply(ownGetter, this, []) : original;
+  const original =
+    resolvedGetter || !resolvedDescriptor
+      ? undefined
+      : Object.hasOwn(resolvedDescriptor, 'value')
+        ? resolvedDescriptor.value
+        : undefined;
 
-    if (typeof targetFn === 'function') {
-      Reflect.apply(targetFn, this, []);
+  if (!resolvedGetter && typeof original !== 'function') {
+    invoke(() => false);
+
+    return;
+  }
+
+  const wrapper = function wrapper(this: Event) {
+    const targetFn = resolvedGetter
+      ? Reflect.apply(resolvedGetter, this, [])
+      : original;
+
+    if (typeof targetFn !== 'function') {
+      throw new TypeError('stopImmediatePropagation is not a function');
+    }
+    Reflect.apply(targetFn, this, []);
+    if (this === event) {
+      immediateStopped = true;
     }
   };
   const patched = canRedefine

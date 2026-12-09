@@ -643,6 +643,185 @@ export const getAuthoredPluginPropertyHandle = (
   );
 };
 
+const createDetachedPluginSchemaView = (
+  editor: Editor,
+  plugin: AnyBasePlugin,
+  liveSchema: object
+): Readonly<Record<PropertyKey, unknown>> | null => {
+  if (typeof plugin.schema === 'function') return null;
+
+  const declaration = evaluatePluginSchemaDeclaration(editor, plugin);
+
+  if (
+    declaration?.properties &&
+    Object.keys(declaration.properties).length > 0
+  ) {
+    return null;
+  }
+
+  const properties: Record<string, SchemaPropertyHandle> = Object.create(null);
+
+  if (declaration?.element?.properties) {
+    for (const localId of Object.keys(declaration.element.properties)) {
+      const handle = getAuthoredPluginPropertyHandle(editor, plugin, localId);
+
+      if (handle) properties[localId] = handle;
+    }
+  }
+
+  const detached: Record<PropertyKey, unknown> = Object.create(null);
+
+  if (declaration?.element) {
+    detached.type = Reflect.get(liveSchema, 'type');
+  }
+  if (declaration?.mark) {
+    detached.key = Reflect.get(liveSchema, 'key');
+  }
+  detached.properties = Object.freeze(properties);
+
+  return Object.freeze(detached);
+};
+
+export const createTrackedFormatContext = (
+  editor: Editor,
+  next: AnyBasePlugin,
+  pluginContext: {
+    readonly defineFormats: unknown;
+    readonly schema?: unknown;
+  },
+  onSchemaFormatRead: () => void
+) => {
+  const cell: {
+    active: boolean;
+    detachedSchema: Readonly<Record<PropertyKey, unknown>> | null;
+    liveEditor: Editor | null;
+    liveNext: AnyBasePlugin | null;
+    liveSchema: object | null;
+    onSchemaFormatRead: (() => void) | null;
+    schemaFormatRead: boolean;
+    schemaReadSync: boolean;
+    schemaTouched: boolean;
+  } = {
+    active: true,
+    detachedSchema: null,
+    liveEditor: editor,
+    liveNext: next,
+    liveSchema: pluginContext.schema as object,
+    onSchemaFormatRead,
+    schemaFormatRead: false,
+    schemaReadSync: false,
+    schemaTouched: false,
+  };
+  const markSchemaFormatRead = () => {
+    cell.schemaFormatRead = true;
+    cell.onSchemaFormatRead?.();
+  };
+  const formatSchemaProxy = new Proxy(
+    Object.create(null) as Record<PropertyKey, unknown>,
+    {
+      get(_target, key) {
+        if (!cell.active) {
+          if (!cell.liveSchema) {
+            return cell.detachedSchema
+              ? Reflect.get(cell.detachedSchema, key)
+              : undefined;
+          }
+          markSchemaFormatRead();
+
+          return Reflect.get(cell.liveSchema, key);
+        }
+        cell.schemaReadSync = true;
+        if (
+          (key !== 'type' && key !== 'key') ||
+          (key === 'type' &&
+            cell.liveEditor &&
+            cell.liveNext &&
+            getCandidateApplicationElementType(
+              cell.liveEditor,
+              cell.liveNext
+            ) !== undefined)
+        ) {
+          markSchemaFormatRead();
+        }
+
+        return cell.liveSchema ? Reflect.get(cell.liveSchema, key) : undefined;
+      },
+      getOwnPropertyDescriptor(_target, key) {
+        if (!cell.liveSchema) {
+          const descriptor = cell.detachedSchema
+            ? Object.getOwnPropertyDescriptor(cell.detachedSchema, key)
+            : undefined;
+
+          return descriptor ? { ...descriptor, configurable: true } : undefined;
+        }
+        markSchemaFormatRead();
+
+        return Object.getOwnPropertyDescriptor(cell.liveSchema, key);
+      },
+      has(_target, key) {
+        if (!cell.liveSchema) {
+          return cell.detachedSchema
+            ? Reflect.has(cell.detachedSchema, key)
+            : false;
+        }
+        markSchemaFormatRead();
+
+        return Reflect.has(cell.liveSchema, key);
+      },
+      ownKeys() {
+        if (!cell.liveSchema) {
+          return cell.detachedSchema
+            ? Reflect.ownKeys(cell.detachedSchema)
+            : [];
+        }
+        markSchemaFormatRead();
+
+        return Reflect.ownKeys(cell.liveSchema);
+      },
+    }
+  );
+  const context = Object.freeze({
+    defineFormats: pluginContext.defineFormats,
+    get schema() {
+      cell.schemaTouched = true;
+
+      return formatSchemaProxy;
+    },
+  });
+  const finish = () => {
+    cell.active = false;
+    if (cell.schemaTouched && !cell.schemaReadSync) {
+      markSchemaFormatRead();
+    }
+    if (
+      !cell.schemaFormatRead &&
+      cell.liveSchema &&
+      cell.liveEditor &&
+      cell.liveNext
+    ) {
+      const detached = createDetachedPluginSchemaView(
+        cell.liveEditor,
+        cell.liveNext,
+        cell.liveSchema
+      );
+
+      if (detached === null && cell.schemaTouched) {
+        markSchemaFormatRead();
+      } else {
+        cell.detachedSchema = detached;
+      }
+    }
+    if (!cell.schemaFormatRead) {
+      cell.liveSchema = null;
+      cell.liveEditor = null;
+      cell.liveNext = null;
+      cell.onSchemaFormatRead = null;
+    }
+  };
+
+  return { context, finish };
+};
+
 type AuthoredElementSource = Readonly<{
   family: object | null;
   type: string | null;

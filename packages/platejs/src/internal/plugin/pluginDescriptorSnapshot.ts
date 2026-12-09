@@ -10,11 +10,7 @@ import {
   isOpaquePluginSlotKey,
 } from '../utils/mergePlugins';
 import type { CompiledPlateModel } from './compilePlateModel';
-import {
-  getPublishedBaseDescriptorEntries,
-  getRenderOnlyBasePlugin,
-  getRenderOnlyStaticBaseDescriptor,
-} from './pluginResolutionCache.internal';
+import { getRenderOnlyStaticBaseDescriptor } from './pluginResolutionCache.internal';
 import { snapshotPluginState } from './pluginStore';
 
 type PluginDescriptorSnapshotContext = Readonly<{
@@ -486,14 +482,6 @@ export const snapshotPlatePluginSources = (
   return result;
 };
 
-const RENDER_ONLY_SNAPSHOT_KEYS = new Set<PropertyKey>([
-  'component',
-  'decorate',
-  'render',
-  'shortcuts',
-  'slots',
-]);
-
 const SNAPSHOT_FROZEN_PLUGIN_CACHE = new WeakMap<
   AnyBasePlugin,
   AnyBasePlugin
@@ -522,25 +510,40 @@ type CachedSinglePublishedPlugin = Readonly<{
   hasSelfRef: boolean;
   propertyKey: string | null | undefined;
   published: AnyBasePlugin;
-  referencedEntries: ReadonlyArray<
-    readonly [string, AnyBasePlugin | undefined]
-  >;
-  valueReferencedEntries: ReadonlyArray<
-    readonly [string, AnyBasePlugin | undefined]
-  >;
 }>;
+
+type PublishedSinglePluginTrieNode = {
+  children?: WeakMap<object, PublishedSinglePluginTrieNode>;
+  entries?: CachedSinglePublishedPlugin[];
+};
+
+type PublishedSinglePluginCacheBucket = {
+  byRefNames: Map<string, PublishedSinglePluginTrieNode>;
+  refNameLists: Array<readonly string[]>;
+};
+
+const UNINSTALLED_PLUGIN_REF_KEY = Object.freeze({});
 
 const PUBLISHED_SINGLE_PLUGIN_CACHE = new WeakMap<
   AnyBasePlugin,
-  CachedSinglePublishedPlugin[]
+  PublishedSinglePluginCacheBucket
 >();
 
-const PUBLISHED_RENDER_BASE_CACHE = new WeakMap<
-  AnyBasePlugin,
-  CachedSinglePublishedPlugin[]
->();
+const lookupSinglePublishedEntry = (
+  node: PublishedSinglePluginTrieNode | undefined,
+  propertyKey: string | null | undefined
+): AnyBasePlugin | undefined => {
+  const entries = node?.entries;
 
-const RENDER_ONLY_OMITTED = Symbol('renderOnlyOmitted');
+  if (!entries) return undefined;
+  for (const candidate of entries) {
+    if (!candidate.hasSelfRef && candidate.propertyKey === propertyKey) {
+      return candidate.published;
+    }
+  }
+
+  return undefined;
+};
 
 export const publishPlatePluginDescriptors = (
   pluginList: readonly AnyBasePlugin[],
@@ -584,21 +587,11 @@ export const publishPlatePluginDescriptors = (
   // Pass 1a: reuse cached single-plugin snapshots that have zero cross-plugin references.
   for (const plugin of pluginList) {
     const propertyKey = model.byName[plugin.name]?.propertyKey;
-    const candidates = PUBLISHED_SINGLE_PLUGIN_CACHE.get(plugin);
-    let hit: AnyBasePlugin | undefined;
+    const hit = lookupSinglePublishedEntry(
+      PUBLISHED_SINGLE_PLUGIN_CACHE.get(plugin)?.byRefNames.get(''),
+      propertyKey
+    );
 
-    if (candidates) {
-      for (const candidate of candidates) {
-        if (
-          !candidate.hasSelfRef &&
-          candidate.propertyKey === propertyKey &&
-          candidate.referencedEntries.length === 0
-        ) {
-          hit = candidate.published;
-          break;
-        }
-      }
-    }
     if (hit) {
       publishedByName.set(plugin.name, hit);
       reusedNames.add(plugin.name);
@@ -617,22 +610,36 @@ export const publishPlatePluginDescriptors = (
     promoted = false;
     for (const plugin of pluginList) {
       if (reusedNames.has(plugin.name)) continue;
-      const propertyKey = model.byName[plugin.name]?.propertyKey;
-      const candidates = PUBLISHED_SINGLE_PLUGIN_CACHE.get(plugin);
+      const bucket = PUBLISHED_SINGLE_PLUGIN_CACHE.get(plugin);
 
-      if (!candidates) continue;
-      for (const candidate of candidates) {
-        if (
-          !candidate.hasSelfRef &&
-          candidate.propertyKey === propertyKey &&
-          candidate.referencedEntries.every(
-            ([refName, refPublished]) =>
-              (refPublished === undefined && !publishedByName.has(refName)) ||
-              (reusedNames.has(refName) &&
-                publishedByName.get(refName) === refPublished)
-          )
-        ) {
-          publishedByName.set(plugin.name, candidate.published);
+      if (!bucket || bucket.refNameLists.length === 0) continue;
+      const propertyKey = model.byName[plugin.name]?.propertyKey;
+
+      for (const refNames of bucket.refNameLists) {
+        if (refNames.length === 0) continue;
+        let node = bucket.byRefNames.get(refNames.join('\0'));
+
+        if (!node) continue;
+        let allMatched = true;
+
+        for (const refName of refNames) {
+          const refPublished = publishedByName.get(refName);
+
+          if (refPublished !== undefined && !reusedNames.has(refName)) {
+            allMatched = false;
+            break;
+          }
+          node = node.children?.get(refPublished ?? UNINSTALLED_PLUGIN_REF_KEY);
+          if (!node) {
+            allMatched = false;
+            break;
+          }
+        }
+        if (!allMatched) continue;
+        const hit = lookupSinglePublishedEntry(node, propertyKey);
+
+        if (hit) {
+          publishedByName.set(plugin.name, hit);
           reusedNames.add(plugin.name);
           promoted = true;
           break;
@@ -640,36 +647,6 @@ export const publishPlatePluginDescriptors = (
       }
     }
   }
-
-  const findMatchingCachedPublished = (
-    source: AnyBasePlugin,
-    propertyKey: string | null | undefined
-  ): AnyBasePlugin | undefined => {
-    for (const cache of [
-      PUBLISHED_SINGLE_PLUGIN_CACHE,
-      PUBLISHED_RENDER_BASE_CACHE,
-    ]) {
-      const candidates = cache.get(source);
-
-      if (!candidates) continue;
-      for (const candidate of candidates) {
-        if (
-          !candidate.hasSelfRef &&
-          candidate.propertyKey === propertyKey &&
-          candidate.valueReferencedEntries.every(
-            ([refName, refPublished]) =>
-              (refPublished === undefined && !publishedByName.has(refName)) ||
-              (reusedNames.has(refName) &&
-                publishedByName.get(refName) === refPublished)
-          )
-        ) {
-          return candidate.published;
-        }
-      }
-    }
-
-    return undefined;
-  };
 
   const resolveTopologyReferences = (
     pluginName: string,
@@ -701,27 +678,6 @@ export const publishPlatePluginDescriptors = (
     );
   };
 
-  const hasOnlyRenderKeyDiff = (
-    plugin: AnyBasePlugin,
-    renderBase: AnyBasePlugin,
-    expectedKeyCount: number
-  ) => {
-    const pluginKeys = Reflect.ownKeys(plugin);
-
-    if (pluginKeys.length !== expectedKeyCount) return false;
-    for (const key of pluginKeys) {
-      if (
-        !RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
-        (!Object.hasOwn(renderBase, key) ||
-          Reflect.get(plugin, key) !== Reflect.get(renderBase, key))
-      ) {
-        return false;
-      }
-    }
-
-    return true;
-  };
-
   const assignPublishedProperty = (
     target: AnyBasePlugin,
     key: PropertyKey,
@@ -735,81 +691,15 @@ export const publishPlatePluginDescriptors = (
     }
   };
 
-  const snapshots = new WeakMap<object, unknown>();
-
   pluginList.forEach((plugin) => {
     if (reusedNames.has(plugin.name)) return;
+    const snapshots = new WeakMap<object, unknown>();
     const published =
       publishedByName.get(plugin.name) ??
       failInvariant('Expected value to be defined');
-    const renderBase = getRenderOnlyBasePlugin(plugin);
-
-    if (renderBase) {
-      const basePublished = findMatchingCachedPublished(
-        renderBase,
-        model.byName[plugin.name]?.propertyKey
-      );
-
-      if (basePublished) {
-        const baseEntries = getPublishedBaseDescriptorEntries(
-          basePublished,
-          RENDER_ONLY_SNAPSHOT_KEYS
-        );
-
-        if (hasOnlyRenderKeyDiff(plugin, renderBase, baseEntries.length)) {
-          for (const entry of baseEntries) {
-            const { key } = entry;
-            let nextValue: unknown;
-
-            if (entry.isTopologyKey) {
-              nextValue = resolveTopologyReferences(
-                plugin.name,
-                key as 'conflicts' | 'dependencies',
-                Reflect.get(plugin, key),
-                publishedByName
-              );
-            } else if (
-              entry.isRenderKey &&
-              (Reflect.get(plugin, key) !== Reflect.get(renderBase, key) ||
-                entry.value === RENDER_ONLY_OMITTED)
-            ) {
-              const rawValue = Reflect.get(plugin, key);
-
-              nextValue =
-                key === 'component' ||
-                !rawValue ||
-                typeof rawValue !== 'object' ||
-                isImmutablePluginData(rawValue)
-                  ? rawValue
-                  : snapshotPluginDescriptorValue(
-                      rawValue,
-                      snapshots,
-                      { name: plugin.name, path: [key] },
-                      publishedByName
-                    );
-            } else {
-              nextValue = entry.value;
-            }
-
-            assignPublishedProperty(
-              published,
-              key,
-              entry.enumerable,
-              nextValue
-            );
-          }
-          Object.freeze(published);
-
-          return;
-        }
-      }
-    }
     const trackedRefs = new Map<string, AnyBasePlugin | undefined>();
-    const trackedValueRefs = new Map<string, AnyBasePlugin | undefined>();
     let hasSelfRef = false;
-    const createTrackingLookup = (
-      recordValueRef: boolean
-    ): ReadonlyMap<string, AnyBasePlugin> => ({
+    const trackingPublishedByName: ReadonlyMap<string, AnyBasePlugin> = {
       [Symbol.iterator]: () => publishedByName[Symbol.iterator](),
       entries: () => publishedByName.entries(),
       forEach: (cb, thisArg) => publishedByName.forEach(cb, thisArg),
@@ -818,13 +708,8 @@ export const publishPlatePluginDescriptors = (
 
         if (name === plugin.name) {
           hasSelfRef = true;
-        } else {
-          if (!trackedRefs.has(name)) {
-            trackedRefs.set(name, result);
-          }
-          if (recordValueRef && !trackedValueRefs.has(name)) {
-            trackedValueRefs.set(name, result);
-          }
+        } else if (!trackedRefs.has(name)) {
+          trackedRefs.set(name, result);
         }
 
         return result;
@@ -833,9 +718,7 @@ export const publishPlatePluginDescriptors = (
       keys: () => publishedByName.keys(),
       size: publishedByName.size,
       values: () => publishedByName.values(),
-    });
-    const trackingTopologyPublishedByName = createTrackingLookup(false);
-    const trackingPublishedByName = createTrackingLookup(true);
+    };
 
     for (const key of Reflect.ownKeys(plugin)) {
       const descriptor = Object.getOwnPropertyDescriptor(plugin, key);
@@ -855,7 +738,7 @@ export const publishPlatePluginDescriptors = (
           plugin.name,
           key,
           descriptor.value,
-          trackingTopologyPublishedByName
+          trackingPublishedByName
         );
       } else if (key === 'initialState') {
         value = snapshotPluginState(descriptor.value);
@@ -908,58 +791,53 @@ export const publishPlatePluginDescriptors = (
 
     Object.freeze(published);
 
-    const entry: CachedSinglePublishedPlugin = Object.freeze({
-      hasSelfRef,
-      propertyKey: model.byName[plugin.name]?.propertyKey,
-      published,
-      referencedEntries: Object.freeze([...trackedRefs.entries()]),
-      valueReferencedEntries: Object.freeze([...trackedValueRefs.entries()]),
-    });
+    if (!hasSelfRef) {
+      const refNames = Object.freeze([...trackedRefs.keys()].sort());
+      const refNamesKey = refNames.join('\0');
+      let bucket = PUBLISHED_SINGLE_PLUGIN_CACHE.get(plugin);
 
-    if (
-      renderBase &&
-      hasOnlyRenderKeyDiff(
-        plugin,
-        renderBase,
-        Reflect.ownKeys(renderBase).length
-      )
-    ) {
-      const template = brandPluginDescriptor({} as AnyBasePlugin, renderBase);
-
-      for (const key of Reflect.ownKeys(published)) {
-        const desc = Object.getOwnPropertyDescriptor(published, key);
-
-        if (!desc) continue;
-        const value =
-          RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
-          Reflect.get(plugin, key) !== Reflect.get(renderBase, key)
-            ? RENDER_ONLY_OMITTED
-            : desc.value;
-
-        assignPublishedProperty(template, key, desc.enumerable, value);
+      if (!bucket) {
+        bucket = { byRefNames: new Map(), refNameLists: [] };
+        PUBLISHED_SINGLE_PLUGIN_CACHE.set(plugin, bucket);
       }
-      Object.freeze(template);
-      const templateEntry: CachedSinglePublishedPlugin = Object.freeze({
-        hasSelfRef,
-        propertyKey: model.byName[plugin.name]?.propertyKey,
-        published: template,
-        referencedEntries: entry.referencedEntries,
-        valueReferencedEntries: entry.valueReferencedEntries,
-      });
-      const renderList = PUBLISHED_RENDER_BASE_CACHE.get(renderBase);
+      let refTrieNode = bucket.byRefNames.get(refNamesKey);
 
-      if (renderList) {
-        if (renderList.length < 4) renderList.push(templateEntry);
-      } else {
-        PUBLISHED_RENDER_BASE_CACHE.set(renderBase, [templateEntry]);
+      if (!refTrieNode && bucket.refNameLists.length < 8) {
+        refTrieNode = {};
+        bucket.byRefNames.set(refNamesKey, refTrieNode);
+        bucket.refNameLists.push(refNames);
       }
-    }
-    const list = PUBLISHED_SINGLE_PLUGIN_CACHE.get(plugin);
+      if (refTrieNode) {
+        let currentNode: PublishedSinglePluginTrieNode = refTrieNode;
 
-    if (list) {
-      if (list.length < 4) list.push(entry);
-    } else {
-      PUBLISHED_SINGLE_PLUGIN_CACHE.set(plugin, [entry]);
+        for (const refName of refNames) {
+          let { children } = currentNode;
+
+          if (!children) {
+            children = new WeakMap();
+            currentNode.children = children;
+          }
+          const key = trackedRefs.get(refName) ?? UNINSTALLED_PLUGIN_REF_KEY;
+          let next = children.get(key);
+
+          if (!next) {
+            next = {};
+            children.set(key, next);
+          }
+          currentNode = next;
+        }
+        const entry: CachedSinglePublishedPlugin = Object.freeze({
+          hasSelfRef,
+          propertyKey: model.byName[plugin.name]?.propertyKey,
+          published,
+        });
+
+        if (currentNode.entries) {
+          if (currentNode.entries.length < 4) currentNode.entries.push(entry);
+        } else {
+          currentNode.entries = [entry];
+        }
+      }
     }
   });
 

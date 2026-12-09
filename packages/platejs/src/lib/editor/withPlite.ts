@@ -90,6 +90,8 @@ import {
 import {
   collectRenderOnlyDescriptorAliases,
   getRenderOnlyBasePlugin,
+  getRenderOnlyStaticBaseDescriptor,
+  isStaticPluginDescriptor,
 } from '../../internal/plugin/pluginResolutionCache.internal';
 import {
   clearPluginStores,
@@ -548,10 +550,15 @@ const getPluginTupleKey = (plugins: readonly BasePluginInput[]): object => {
   let node = PLUGIN_TUPLE_TRIE_ROOT;
 
   for (const plugin of plugins) {
+    const descriptor = isNominalPluginDescriptor(plugin)
+      ? (plugin as AnyBasePlugin)
+      : undefined;
     const key =
-      (isNominalPluginDescriptor(plugin)
-        ? getPluginSchemaFamily(plugin)
-        : undefined) ?? plugin;
+      descriptor &&
+      (!isStaticPluginDescriptor(descriptor) ||
+        getRenderOnlyStaticBaseDescriptor(descriptor) !== undefined)
+        ? (getPluginSchemaFamily(descriptor) ?? descriptor)
+        : plugin;
     let next = node.children.get(key);
 
     if (!next) {

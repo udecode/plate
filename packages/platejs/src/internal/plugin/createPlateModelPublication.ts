@@ -476,6 +476,7 @@ export const createPlateModelPublication = (
     ?.get(updateMethods);
   let coreExactMatch = Boolean(core);
   let coreTrieNode: PublicationCoreTrieNode | undefined;
+  let hasSharedCoreKey = false;
 
   if (!core) {
     let node = PUBLICATION_CORE_TRIE_ROOT;
@@ -485,6 +486,10 @@ export const createPlateModelPublication = (
         pluginList[i],
         publishedPluginList[i]
       );
+
+      if (key !== pluginList[i]) {
+        hasSharedCoreKey = true;
+      }
       let { children } = node;
 
       if (!children) {
@@ -788,6 +793,7 @@ export const createPlateModelPublication = (
       (plugin) => getRenderOnlyBasePlugin(plugin) !== undefined
     );
     const hasPerEditorPlugins =
+      hasSharedCoreKey ||
       hasRenderOnlyOverrides ||
       pluginList.some((plugin) => !isStaticResolvedPlugin(plugin));
     const inputRuleSourcePlugins = hasRenderOnlyOverrides
