@@ -271,7 +271,19 @@ export const failuresOf = (output, root, step) => {
       continue;
     }
     const smokeFailed = /(?:^|--message )(Smoke failed: .+)$/u.exec(line);
-    if (smokeFailed) add(null, smokeFailed[1]);
+    if (smokeFailed) {
+      add(null, smokeFailed[1]);
+      continue;
+    }
+    const perfFailedCase = /^\[FAILED\] (.+?) \(/u.exec(line);
+    if (perfFailedCase) {
+      add(null, `perf: ${perfFailedCase[1]}`);
+      continue;
+    }
+    const perfRegression = /^\s*-\s+([a-z0-9-]+:[^\s]+)\s+(.+)$/u.exec(line);
+    if (perfRegression && step === 'cross-editor-perf-gate') {
+      add(null, `${perfRegression[1]} ${perfRegression[2]}`);
+    }
   }
   return failures;
 };

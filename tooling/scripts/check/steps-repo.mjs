@@ -108,6 +108,27 @@ export const steps = [
     key: [],
   },
   {
+    name: 'paired-entrypoints',
+    land: true,
+    quick: true,
+    private: true,
+    run: 'node tooling/scripts/check-plite-docs.mjs --paired-only',
+    fix: 'Classify dropped plitejs/platejs exports in packages/cli/src/codemod/transforms/plite-to-plate-classification.ts or update PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS in tooling/scripts/check-plite-release-artifacts.mjs, then rerun node tooling/scripts/check-plite-docs.mjs --paired-only',
+    invariant:
+      'Every dropped or rebound paired plitejs/platejs export is classified in PLITE_TO_PLATE_CLASSIFICATION and PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS.',
+    affected: touches(
+      'packages/plitejs/src/',
+      'packages/plitejs/package.json',
+      'packages/platejs/src/',
+      'packages/platejs/package.json',
+      'packages/cli/src/codemod/transforms/plite-to-plate-classification.ts',
+      'tooling/scripts/check-plite-docs.mjs',
+      'tooling/scripts/check-plite-release-artifacts.mjs',
+      'tooling/scripts/export-targets.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'plite-docs',
     private: true,
     run: 'node tooling/scripts/check-plite-docs.mjs',
