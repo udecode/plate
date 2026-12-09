@@ -14,10 +14,10 @@ docs:
 
 - **Inline Ask AI** (`AIKit`, `AIPlugin`, `AIMenu`, `AILoadingBar`) with detached Markdown draft previews for generation and minimal-diff suggestions for selection and multi-cell table edits.
 - **Sidebar `AgentChat`** built with AI SDK v7 `useChat`, `@` block mentions through `PromptEditor`, and tool call markers backed by editor tools.
-- **Headless document tools** (`getEditorTools`, `createEditorAgent`, `createSyncServerAgent`) and **transport-agnostic workspace protocol** (`serializeAIWorkspaceContext`, `resolveAIContextRecords`, `getAIEditPatchSchema`, `parseAIEditPatches`, `applyAIEditPatches`, `createAIEditPatchSession`) in `platejs/ai` with zero AI SDK or React dependencies.
+- **Headless document tools** (`getEditorTools`, `createEditorAgent`, `createSyncServerAgent`) and **transport-agnostic workspace protocol** (`serializeAIWorkspaceContext`, `resolveAIContextRecords`, `getAIEditPatchSchema`, `parseAIEditPatches`, `applyAIEditPatches`, `commitAIEditBranch`) in `platejs/ai` with zero AI SDK or React dependencies.
 - **WebMCP registration** (`registerEditorTools`, `useWebMCP`) exposing a multiplexed tool catalog to browser agents and in-app MCP clients.
 - **Refreshable AI blocks and page AI chrome** (`AIBlockKit`, `AiBlockStaticKit`, `PageAiMenu`) for saved block prompts that refresh into tracked `AuthoredPlugin` suggestions and `CloudSafe`-gated Markdown copy/AI actions.
-- **Safety boundaries** including recursive visibility filtering (`filter`), `<Locked ref="lN" />` placeholders for locked blocks, and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`).
+- **Safety boundaries** including recursive `EditorLens` visibility confinement (`lens`), `<Locked ref="lN" />` placeholders for locked blocks, and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`).
 
 </PackageInfo>
 
@@ -306,24 +306,28 @@ Customize the copied client modules directly when changing prompts, transports, 
 | `editor_comment` | Yes | `comments: true` | Manage comments via `action` (`'create'`, `'reply'`, `'edit'`, `'delete'`, `'resolve'`, `'reopen'`). `edit` and `delete` require `messageId` and apply only to the agent's own messages (`delete` removes only that message, preserving other replies). Under `access: 'suggest'` and WebMCP, `resolve` and `reopen` apply only to threads authored by the agent. |
 | `editor_read_ink` | No | `ink: true` | Read handwritten ink passages and rendered `inkAlone` / `inkOnText` PNG images when `InkPlugin` is mounted. |
 | `editor_set_ink_digitized` | Yes | `ink: true` | Mark addressed ink strokes as digitized after proposing text edits or comments. |
-| `editor_debug_inspect` | No | `debug: true` | Inspect filtered editor structure, revision, and selection. |
 
 Every tool includes a human-readable `title`, marks document text as untrusted data, sets `annotations.untrustedContentHint: true`, and keeps `idempotent: false` on write tools.
 
 ### Executing tools headlessly
 
-Create an agent with `createEditorAgent(editor, options)`. It requires an explicit `authorId` and `filter`, defaults to `access: 'suggest'` (running writes through a confined `propose-only` view when `AuthoredPlugin` is installed), denies remote media URLs by default unless `allowRemoteMediaUrl` permits them, tracks live `presence()`, and returns structured `EditorToolResult` receipts.
+Create an agent with `createEditorAgent(editor, options)`. It requires an explicit `authorId` and `lens` (or an already lens-confined `EditorView`), defaults to `access: 'suggest'` (running writes through a confined `propose-only` view when `AuthoredPlugin` is installed), denies remote media URLs by default unless `allowRemoteMediaUrl` permits them, tracks live `presence()`, and returns structured `EditorToolResult` receipts.
 
 Pass `access: 'edit'` for trusted first-party agents that edit directly without pending suggestion marks:
 
 ```ts
+import { defineLens } from 'platejs';
 import { createEditorAgent, registerEditorTools } from 'platejs/ai';
+
+const visibilityLens = defineLens({
+  blocks: { where: (block) => block.type !== 'secretNote' },
+});
 
 const agent = createEditorAgent(editor, {
   access: 'edit',
   authorId: 'ai',
   comments: true,
-  filter: ({ block }) => block.type !== 'secretNote',
+  lens: visibilityLens,
 });
 
 const readResult = await agent.execute('editor_read', { limit: 10 });
@@ -354,12 +358,17 @@ agent.dispose();
 To run a background agent directly against a collaborative room on `createSyncServer` (`platejs/sync/server`), pass the server instance to `createSyncServerAgent`. Pass `access: 'suggest'` (default) or `access: 'edit'`. Every call runs inside one serialized room turn under `{ access, actor: authorId, decide: false }`, publishes versioned presence leases (`server.setPresence`) while reading or writing, and persists accepted commits and `authored-meta` rationale through server admission.
 
 ```ts
+import { defineLens } from 'platejs';
 import { createSyncServerAgent } from 'platejs/ai';
+
+const visibilityLens = defineLens({
+  blocks: { where: (block) => block.type !== 'secretNote' },
+});
 
 const serverAgent = createSyncServerAgent(syncServer, {
   access: 'edit',
   authorId: 'review-bot',
-  filter: ({ block }) => block.type !== 'secretNote',
+  lens: visibilityLens,
   room: 'article-1',
 });
 
@@ -370,19 +379,25 @@ Browser-side agents sharing a human collaborator's sync session use `SyncGrant.d
 
 ### Workspace context and edit-patch protocol
 
-When an app drives AI over a custom HTTP route, structured output response, or companion drawer without a live `editor_*` tool-calling loop, use the transport-agnostic workspace protocol in `platejs/ai`. It shares the same visibility filter, `AuthoredPlugin` proposed projection, and revision checks as `editor_read` and `editor_edit` while staying independent of any model SDK or schema library.
+When an app drives AI over a custom HTTP route, structured output response, or companion drawer without a live `editor_*` tool-calling loop, use the transport-agnostic workspace protocol in `platejs/ai`. It shares the same `EditorLens` visibility confinement, `AuthoredPlugin` proposed projection, and revision checks as `editor_read` and `editor_edit` while staying independent of any model SDK or schema library.
 
-Serialize visible blocks and AST-extracted record references on the client, hydrate external records with `resolveAIContextRecords` (on the client or a zero-editor server route under your own ACL), request structured patches with `getAIEditPatchSchema`, validate untrusted model output with `parseAIEditPatches`, and either apply atomically with `applyAIEditPatches` or stage live non-mutating previews with `createAIEditPatchSession`:
+Serialize visible blocks and AST-extracted record references on the client, hydrate external records with `resolveAIContextRecords` (on the client or a zero-editor server route under your own ACL), request structured patches with `getAIEditPatchSchema`, validate untrusted model output with `parseAIEditPatches`, and either apply atomically with `applyAIEditPatches` or stage on an isolated `editor.branch()` and merge on approval with `commitAIEditBranch`:
 
 ```ts
+import { createEditorView, defineLens } from 'platejs';
 import {
   type AIContextRecordProvider,
-  createAIEditPatchSession,
+  applyAIEditPatches,
+  commitAIEditBranch,
   getAIEditPatchSchema,
   parseAIEditPatches,
   resolveAIContextRecords,
   serializeAIWorkspaceContext,
 } from 'platejs/ai';
+
+const visibilityLens = defineLens({
+  blocks: { where: (block) => block.type !== 'secretNote' },
+});
 
 const databaseProvider: AIContextRecordProvider = {
   extract: ({ blockId, node }) =>
@@ -400,8 +415,8 @@ const databaseProvider: AIContextRecordProvider = {
 };
 
 const snapshot = serializeAIWorkspaceContext(editor, {
-  filter: ({ block }) => block.type !== 'secretNote',
   includeSelection: true,
+  lens: visibilityLens,
   recordProviders: [databaseProvider],
 });
 
@@ -416,32 +431,42 @@ const rawOutput = await callModelWithSchema({ patchSchema, records, snapshot });
 const parsed = parseAIEditPatches(rawOutput);
 
 if (parsed.ok) {
-  const session = createAIEditPatchSession(editor, {
+  const confinedView = createEditorView(editor, { lens: visibilityLens });
+  const branch = confinedView.branch();
+  const staged = applyAIEditPatches(branch, parsed.patches, {
+    access: 'edit',
     authorId: 'ai',
-    filter: ({ block }) => block.type !== 'secretNote',
+    delivery: 'direct',
+    lens: 'allow-all',
   });
 
-  const staged = session.stage(parsed.patches);
-
-  if (staged.status === 'staged') {
-    const receipt = session.commit({ reason: 'Apply workspace AI edits' });
+  if (staged.ok) {
+    const receipt = commitAIEditBranch(confinedView, branch, {
+      authorId: 'ai',
+      expectedRevisions: Object.fromEntries(
+        parsed.patches
+          .filter((p) => p.expectedRevision)
+          .map((p) => [p.blockId, p.expectedRevision!])
+      ),
+      reason: 'Apply workspace AI edits',
+    });
     void receipt;
   }
 
-  session.dispose();
+  branch.destroy();
 }
 ```
 
 Key protocol guarantees:
 
-- **Read-only AST extraction:** `AIContextRecordProvider.extract` receives the visibility-pruned, proposed-projected element and `editor.read` rather than the mutable `Editor`, so hidden blocks never leak record references.
+- **Read-only AST extraction:** `AIContextRecordProvider.extract` receives the lens-projected, proposed-projected element and `editor.read` rather than the mutable `Editor`, so hidden blocks never leak record references.
 - **Zero-dependency strict validation:** `parseAIEditPatches` accepts an array of patches, `{ patches }`, `{ edits }`, or a single patch object with `blockId`, enforces the 50-patch batch cap, rejects unexpected keys, and strips nullish optional fields emitted by structured-output models while failing closed on missing required fields.
-- **Safe delivery defaults:** `applyAIEditPatches` and `session.commit()` default to `delivery: 'suggest'` (tracked `AuthoredPlugin` suggestions) and return `code: 'denied'` if `delivery: 'direct'` is requested without `access: 'edit'`.
-- **Conflict-aware speculative staging:** `createAIEditPatchSession` opens one `SpeculativeLane` per targeted block without writing canonical mutations or sync outbox entries. If a user or remote peer edits or removes a targeted block before `commit()`, the affected preview and session transition to `'stale'` and `commit()` returns `code: 'stale'`.
+- **Safe delivery defaults:** `applyAIEditPatches` and `commitAIEditBranch` default to `delivery: 'suggest'` (tracked `AuthoredPlugin` suggestions) and return `code: 'denied'` if `delivery: 'direct'` is requested without `access: 'edit'`.
+- **Conflict-aware branch staging:** Staging on `confinedView.branch()` mutates only the isolated branch without writing canonical mutations or sync outbox entries. On approval, `commitAIEditBranch` rechecks `expectedRevisions` and lock policy against the live target, returning `code: 'stale'` if any targeted block changed concurrently and merging via `branch.merge({ proposal })` when clean.
 
 ### React hooks for agents, presence, and WebMCP
 
-Inside an `EditorRoot`, use `useEditorAgent`, `useEditorAgentPresence`, `useEditorAgentCaretGeometry`, and `useWebMCP` from `platejs/ai/react`. Hooks keep callback props (`allow`, `allowRemoteMediaUrl`, `filter`, `onError`) fresh without recreating the agent and clean up automatically on unmount. `registerEditorTools` and `useWebMCP` always enforce a `'suggest'` ceiling across every `modelContext`, omitting `delivery` from the WebMCP schema and refusing `delivery: 'direct'` even when the underlying agent uses `access: 'edit'`.
+Inside an `EditorRoot`, use `useEditorAgent`, `useEditorAgentPresence`, `useEditorAgentCaretGeometry`, and `useWebMCP` from `platejs/ai/react`. Hooks keep callback props (`allow`, `allowRemoteMediaUrl`, `onError`) fresh without recreating the agent and clean up automatically on unmount. `registerEditorTools` and `useWebMCP` always enforce a `'suggest'` ceiling across every `modelContext`, omitting `delivery` from the WebMCP schema and refusing `delivery: 'direct'` even when the underlying agent uses `access: 'edit'`.
 
 ```tsx
 import {
@@ -457,7 +482,7 @@ export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
     authorId: 'ai',
     comments: true,
     editorId,
-    filter: 'allow-all',
+    lens: 'allow-all',
   });
   const presence = useEditorAgentPresence(agent);
 
@@ -476,7 +501,7 @@ export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
 }
 ```
 
-When multiple editors register against the same `(modelContext, prefix)` pair, `registerEditorTools` multiplexes them behind one dispatcher and routes calls by `editorId`. Multiplexed editors under one prefix must share matching `exposedTo`, `comments`, `debug`, and `ink` options, or use distinct `prefix` values.
+When multiple editors register against the same `(modelContext, prefix)` pair, `registerEditorTools` multiplexes them behind one dispatcher and routes calls by `editorId`. Multiplexed editors under one prefix must share matching `exposedTo`, `comments`, and `ink` options, or use distinct `prefix` values.
 
 ## Framework recipes
 
@@ -494,7 +519,7 @@ import { useEditorAgent } from 'platejs/ai/react';
 import * as React from 'react';
 
 export function DurableAgentChat() {
-  const agent = useEditorAgent({ authorId: 'ai', filter: 'allow-all' });
+  const agent = useEditorAgent({ authorId: 'ai', lens: 'allow-all' });
   const [transport] = React.useState(
     () =>
       new WorkflowChatTransport({
@@ -921,10 +946,10 @@ React hook from `platejs/ai/react` that registers an `EditorAgent` with one or m
 
 Headless exports from `platejs/ai`:
 
-- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` builds the JSON Schema tool list (`access` defaults to `'suggest'`, `prefix` defaults to `'editor'`, and `comments`, `debug`, and `ink` default to `false`).
-- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` executes those tools serially against `editor` with required `authorId` and `filter`, plus optional `onTrace?: (event: EditorAgentTraceEvent) => void`.
+- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` builds the JSON Schema tool list (`access` defaults to `'suggest'`, `prefix` defaults to `'editor'`, and `comments` and `ink` default to `false`).
+- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` executes those tools serially against `editor` with required `authorId` and `lens` (optional when `editor` is already a lens-confined `EditorView`), optional `budget?: MutationBudget`, and optional `onTrace?: (event: EditorAgentTraceEvent) => void`.
 - `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` executes those tools against an authoritative sync server room (`server.run`) under a fixed `{ access, actor: authorId, decide: false }` grant (`access` defaults to `'suggest'`; `comments` is always `false`) with optional `onTrace?: (event: EditorAgentTraceEvent) => void`.
-- `EditorVisibilityFilter` accepts `'allow-all'`, a per-block `EditorVisibilityPredicate` (`({ block, path, root? }) => boolean`), or `{ forDocument: (document: EditorDocumentValue) => EditorVisibilityPredicate }`. Document-scoped `{ forDocument }` filters compile once per document revision and cache their predicate across block lookups, which supports section-wide heading inheritance and owned `childRoots` checks without rescanning the tree per block.
+- `AIVisibilityLens` accepts `'allow-all'` or an `EditorLens` created with `defineLens` or `composeLenses` (supporting per-stage `prepare`, `roots.allow`, `blocks.where`, recursive `elements.where`, and `text.mask`).
 - `EditorAgentTraceEvent` is the structured lifecycle trace payload (`'running' | 'done' | 'denied' | 'error'`) emitted by `onTrace`.
 - `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` registers the agent on `document.modelContext`, `navigator.modelContext`, or explicit `modelContext` targets (no-op on SSR) and returns an idempotent teardown function.
 
@@ -934,19 +959,19 @@ Headless exports from `platejs/ai` for client-side selection serialization aroun
 
 - `LOCKED_BLOCK_PLACEHOLDER_TAG`: Constant `'Locked'` used in `<Locked ref="lN" />` placeholders.
 - `hasEditableAISelection(editor, refs?)`: Returns `true` when at least one visible, writable block or table cell is selected.
-- `serializeAIEditContext(editor, { filter, lockedBlocks? })`: Returns `{ lockedContext, markdown, refs }` for multi-block edits.
-- `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers? })`: Serializes the visible selection without mutating the editor.
+- `serializeAIEditContext(editor, { lens, lockedBlocks? })`: Returns `{ lockedContext, markdown, refs }` for multi-block edits.
+- `serializeAISelectionMarkdown(editor, { lens, includeSelectionMarkers? })`: Serializes the visible selection without mutating the editor.
 
 ### Workspace context and patch protocol
 
 Headless exports from `platejs/ai` for transport-agnostic context serialization, record hydration, and block-addressed edit patches:
 
-- `serializeAIWorkspaceContext(editor, options: SerializeAIWorkspaceContextOptions): AIWorkspaceContext` serializes visibility-pruned blocks (`filter`, optional `blockIds`, `blocks`, `cursor`, `includeSelection`, `limit`, `maxChars`, `offset`, `outline`, `recordProviders`) into `{ blocks, more, nextCursor, recordRefs, revision, selection, truncated }`.
+- `serializeAIWorkspaceContext(editor, options: SerializeAIWorkspaceContextOptions): AIWorkspaceContext` serializes lens-confined blocks (`lens`, optional `blockIds`, `blocks`, `cursor`, `includeSelection`, `limit`, `maxChars`, `offset`, `outline`, `recordProviders`) into `{ blocks, more, nextCursor, recordRefs, revision, selection, truncated }`.
 - `resolveAIContextRecords(refs, providers, options?: ResolveAIContextRecordsOptions): Promise<readonly AIContextRecord[]>` deduplicates `AIContextRecordRef` entries, matches each `provider.kind`, enforces `maxRecords` (default `50`), and honors `signal?: AbortSignal`.
 - `getAIEditPatchSchema(options?: { blocks? }): Readonly<Record<string, unknown>>` returns the JSON Schema (`{ patches, reason? }`, `minItems: 1`, `maxItems: 50`, `additionalProperties: false`) aligned with `editor_edit`.
 - `parseAIEditPatches(input, blocks?): ParseAIEditPatchesResult` parses untrusted model output into frozen `AIEditPatch[]` (`replace`, `insert_before`, `insert_after`, `delete`, text diff, or registered custom `block` adapter payloads) with zero external schema dependencies.
-- `applyAIEditPatches(editor, patches, options: ApplyAIEditPatchesOptions): EditorWriteReceipt` validates and commits a patch batch atomically (`authorId` and `filter` required; `access` and `delivery` default to `'suggest'`).
-- `createAIEditPatchSession(editor, options: CreateAIEditPatchSessionOptions): AIEditPatchSession` creates a stateful staging session (`stage`, `commit`, `discard`, `dispose`, `getSnapshot`, `subscribe`) backed by ephemeral `SpeculativeLane` previews that transition to `'stale'` on concurrent edits to targeted blocks.
+- `applyAIEditPatches(editor, patches, options: ApplyAIEditPatchesOptions): EditorWriteReceipt` validates and commits a patch batch atomically (`authorId` and `lens` required unless `editor` is already lens-confined; `access` and `delivery` default to `'suggest'`).
+- `commitAIEditBranch(target, branch, options: CommitAIEditBranchOptions): EditorWriteReceipt` verifies `expectedRevisions` and lock policy against `target`, merges a staged `EditorBranch` via `branch.merge({ proposal })`, and builds a landed `EditorWriteReceipt` with target block revisions and `changeId`.
 
 ## Customization
 

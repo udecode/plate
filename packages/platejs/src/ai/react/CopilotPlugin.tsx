@@ -36,7 +36,7 @@ import {
 } from '../../features/prompt-editor';
 import { MarkdownPlugin, type MarkdownStream } from '../../markdown';
 import { type Editor, definePlugin } from '../../react/core';
-import type { EditorVisibilityFilter } from '../lib/editorAgent';
+import type { AIVisibilityLens } from '../lib/aiPolicy.internal';
 import { isAIPathNonWritable } from '../lib/lockedContext.internal';
 import { AIPlugin } from './AIPlugin';
 import {
@@ -132,13 +132,13 @@ export type CopilotPluginState = {
   completion: string | null;
   debounceDelay: number;
   error: Error | null;
-  filter: EditorVisibilityFilter;
   getNextWord: (options: { text: string }) => {
     firstWord: string;
     remainingText: string;
   };
   getPrompt: (options: { editor: Editor }) => string;
   isLoading: boolean;
+  lens: AIVisibilityLens;
   renderGhostText: (() => React.ReactNode) | null;
   shouldAbort: boolean;
   suggestionNodeKey: NodeKey | null;
@@ -195,7 +195,6 @@ const initialState: CopilotPluginState = {
   completion: '',
   debounceDelay: 0,
   error: null,
-  filter: 'allow-all',
   getNextWord: ({ text }) => {
     if (!text) return { firstWord: '', remainingText: '' };
 
@@ -223,6 +222,7 @@ const initialState: CopilotPluginState = {
     };
   },
   isLoading: false,
+  lens: 'allow-all',
   renderGhostText: null,
   shouldAbort: true,
   suggestionNodeKey: null,
@@ -250,9 +250,9 @@ const initialState: CopilotPluginState = {
     );
   },
   getPrompt: ({ editor }) => {
-    const filter = editor.plugin(CopilotPlugin).store.get('filter');
+    const lens = editor.plugin(CopilotPlugin).store.get('lens');
 
-    return buildCopilotFIMPrompt(editor, filter);
+    return buildCopilotFIMPrompt(editor, lens);
   },
   triggerQuery: ({ editor }) => {
     const selection = editor.read.selection();

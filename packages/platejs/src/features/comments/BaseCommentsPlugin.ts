@@ -6,6 +6,8 @@ import {
   ElementApi,
   fractionalKeyBetween,
   HistoryPlugin,
+  isLensPathPrunedContainer,
+  isLensRangeVisible,
   nanoid,
   NodeApi,
   PathApi,
@@ -37,6 +39,7 @@ import {
   type HistoryRangeAnchor,
   isDocumentView,
   isEditorClosingOrDestroyed,
+  isEditorLensView,
   isProposeOnlyView,
   isRangeReplacedAsSlice,
   liftAuthoredRange,
@@ -4727,6 +4730,16 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             ) {
               return { ok: false, reason: 'wrong-root' };
             }
+            if (
+              isEditorLensView(commandEditor) &&
+              isLensPathPrunedContainer(
+                commandEditor,
+                viewRange.anchor.path,
+                viewRoot
+              )
+            ) {
+              return { ok: false, reason: 'invalid-range' };
+            }
             const lifted = liftAuthoredViewRange(commandEditor, viewRange);
             if (!lifted) return { ok: false, reason: 'empty-range' };
             storedRange = lifted;
@@ -4758,12 +4771,16 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               targetRoot
             );
           } else {
-            children = withStoredAuthoredRead(editor, () => {
-              if (targetRoot === undefined) return editor.read.children();
-              const exists = editor.read
+            const readSource = isEditorLensView(commandEditor)
+              ? commandEditor
+              : editor;
+
+            children = withStoredAuthoredRead(readSource, () => {
+              if (targetRoot === undefined) return readSource.read.children();
+              const exists = readSource.read
                 .roots()
                 .some((entry) => entry.root === targetRoot);
-              return exists ? editor.read.root(targetRoot) : null;
+              return exists ? readSource.read.root(targetRoot) : null;
             });
           }
           if (!children) return { ok: false, reason: 'root-not-found' };
@@ -4779,12 +4796,26 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           );
           if (!resolved.ok) return resolved;
           const viewRange = resolved.range;
+          if (
+            isEditorLensView(commandEditor) &&
+            isLensPathPrunedContainer(
+              commandEditor,
+              viewRange.anchor.path,
+              targetRoot
+            )
+          ) {
+            return { ok: false, reason: 'invalid-range' };
+          }
           if (projection === 'proposed' || projection === 'accepted') {
             const lifted = liftAuthoredRange(
               commandEditor,
               projection,
               viewRange
             );
+            if (!lifted) return { ok: false, reason: 'empty-range' };
+            storedRange = lifted;
+          } else if (isEditorLensView(commandEditor)) {
+            const lifted = liftAuthoredViewRange(commandEditor, viewRange);
             if (!lifted) return { ok: false, reason: 'empty-range' };
             storedRange = lifted;
           } else {
@@ -4993,6 +5024,36 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         attachment: (id: string): CommentAttachment | null => {
           const thread = threads.get(id);
           if (!thread) return null;
+          if (isEditorLensView(commandEditor)) {
+            if (thread.target.type === 'change') {
+              const bridge = readAuthoredChangeBridge(commandEditor);
+              const memberIds =
+                thread.target.members && thread.target.members.length > 0
+                  ? thread.target.members.map((member) => member.id)
+                  : [thread.target.id];
+
+              if (
+                !bridge ||
+                !memberIds.every((memberId) => Boolean(bridge.change(memberId)))
+              ) {
+                return null;
+              }
+            } else {
+              const anchor = anchors.get(id);
+              const canonicalRange = anchor ? resolveIn(editor, anchor) : null;
+
+              if (
+                !canonicalRange ||
+                !isLensRangeVisible(
+                  commandEditor,
+                  canonicalRange,
+                  SelectionApi.root(canonicalRange)
+                )
+              ) {
+                return null;
+              }
+            }
+          }
           if (thread.target.type === 'change') {
             return resolveChangeTarget(commandEditor, thread.target);
           }
@@ -5190,10 +5251,75 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             ? documentViewSnapshot()
             : snapshot,
         /** Read immutable conversation data; document mapping preserves identity. */
-        getThread: (id: string) => threads.get(id),
+        getThread: (id: string) => {
+          const thread = threads.get(id);
+
+          if (!thread || !isEditorLensView(commandEditor)) return thread;
+          if (thread.target.type === 'change') {
+            const bridge = readAuthoredChangeBridge(commandEditor);
+            const memberIds =
+              thread.target.members && thread.target.members.length > 0
+                ? thread.target.members.map((member) => member.id)
+                : [thread.target.id];
+
+            return bridge &&
+              memberIds.every((memberId) => Boolean(bridge.change(memberId)))
+              ? thread
+              : undefined;
+          }
+          const anchor = anchors.get(id);
+          const canonicalRange = anchor ? resolveIn(editor, anchor) : null;
+
+          return canonicalRange &&
+            isLensRangeVisible(
+              commandEditor,
+              canonicalRange,
+              SelectionApi.root(canonicalRange)
+            )
+            ? thread
+            : undefined;
+        },
         /** Read live semantic records. Save `anchors()` with the document. */
-        getThreads: (): readonly CommentThread[] =>
-          Object.freeze([...threads.values()]),
+        getThreads: (): readonly CommentThread[] => {
+          if (!isEditorLensView(commandEditor)) {
+            return Object.freeze([...threads.values()]);
+          }
+
+          const visible: CommentThread[] = [];
+          const bridge = readAuthoredChangeBridge(commandEditor);
+
+          for (const thread of threads.values()) {
+            if (thread.target.type === 'change') {
+              const memberIds =
+                thread.target.members && thread.target.members.length > 0
+                  ? thread.target.members.map((member) => member.id)
+                  : [thread.target.id];
+
+              if (
+                bridge &&
+                memberIds.every((memberId) => Boolean(bridge.change(memberId)))
+              ) {
+                visible.push(thread);
+              }
+              continue;
+            }
+            const anchor = anchors.get(thread.id);
+            const canonicalRange = anchor ? resolveIn(editor, anchor) : null;
+
+            if (
+              canonicalRange &&
+              isLensRangeVisible(
+                commandEditor,
+                canonicalRange,
+                SelectionApi.root(canonicalRange)
+              )
+            ) {
+              visible.push(thread);
+            }
+          }
+
+          return Object.freeze(visible);
+        },
         idsAt: (location: Location) =>
           threadIndex.idsAt(commandEditor, location),
         /** Resolve the pending selection without exposing its native handle. */

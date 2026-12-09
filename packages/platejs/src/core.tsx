@@ -80,6 +80,8 @@ export {
   invertSchemaLens,
   isEditor,
   isEditorBranch,
+  isLensPathPrunedContainer,
+  isLensRangeVisible,
   isRelativeAnchorOffset,
   isSchemaLens,
   isSchemaLensGraph,

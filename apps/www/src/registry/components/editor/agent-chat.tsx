@@ -46,10 +46,9 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { InputGroup, InputGroupAddon } from '@/components/ui/input-group';
 import {
-  aiVisibilityFilter,
+  aiVisibilityLens,
   getAIConfig,
-  isAIVisiblePath,
-  pruneAIHidden,
+  resolveAIVisibleView,
 } from '@/registry/components/editor/ai-config';
 import { Bubble, BubbleContent } from '@/registry/components/editor/bubble';
 import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
@@ -959,9 +958,8 @@ function ManagedAgentChat(props: AgentChatProps) {
     access: props.access ?? 'suggest',
     authorId: aiUser.id,
     comments: true,
-    debug: process.env.NODE_ENV === 'development',
     ...(props.editorId === undefined ? {} : { editorId: props.editorId }),
-    filter: aiVisibilityFilter,
+    lens: aiVisibilityLens,
     ink: true,
     ...(props.prefix === undefined ? {} : { prefix: props.prefix }),
   });
@@ -1053,7 +1051,6 @@ function AgentChatSession({
             agent: {
               access: agent.access,
               comments: agent.comments,
-              debug: agent.debug,
               ink: agent.ink,
               prefix: agent.prefix,
             },
@@ -1223,41 +1220,21 @@ function AgentChatSession({
 
       if (candidates.length === 0) return null;
 
-      const root = editor.read.view.root();
-      const viewRoot = root ?? 'main';
-      const isVisibleCommentRange = (range: Range): boolean => {
-        if ((SelectionApi.root(range) ?? 'main') !== viewRoot) return false;
+      const view = resolveAIVisibleView(editor);
 
-        const localRange: Range = {
-          anchor: { offset: range.anchor.offset, path: range.anchor.path },
-          focus: { offset: range.focus.offset, path: range.focus.path },
-        };
+      if (!view) return null;
 
-        if (
-          !isAIVisiblePath(editor, localRange.anchor.path) ||
-          !isAIVisiblePath(editor, localRange.focus.path)
-        ) {
-          return false;
-        }
-
-        for (const [, path] of editor.read.nodes.entries({
-          at: localRange,
-          match: ElementApi.isElement,
-        })) {
-          if (!isAIVisiblePath(editor, path)) {
-            return false;
-          }
-        }
-
-        return true;
-      };
+      const viewComments = view.plugin(BaseCommentsPlugin);
+      const viewRoot = view.read.view.root() ?? 'main';
+      const isVisibleCommentRange = (range: Range): boolean =>
+        (SelectionApi.root(range) ?? 'main') === viewRoot;
 
       for (const candidateId of candidates) {
-        const thread = commentsPlugin.api.getThread(candidateId);
+        const thread = viewComments.api.getThread(candidateId);
 
         if (!thread) continue;
 
-        const attachment = commentsPlugin.api.attachment(candidateId);
+        const attachment = viewComments.api.attachment(candidateId);
 
         if (!attachment) continue;
 
@@ -1286,21 +1263,16 @@ function AgentChatSession({
 
   const mentionItems = useEditorSelector(
     (currentEditor) => {
-      const root = currentEditor.read.view.root();
+      const view = resolveAIVisibleView(currentEditor);
 
-      return currentEditor.read.children().flatMap((node, index) => {
-        if (
-          !ElementApi.isElement(node) ||
-          !isAIVisiblePath(currentEditor, [index])
-        ) {
+      if (!view) return [];
+
+      return view.read.children().flatMap((node, index) => {
+        if (!ElementApi.isElement(node)) {
           return [];
         }
 
-        const pruned = pruneAIHidden(node, [index], root, currentEditor);
-
-        if (!pruned) return [];
-
-        const label = NodeApi.string(pruned)
+        const label = NodeApi.string(node)
           .replace(/\s+/g, ' ')
           .trim()
           .slice(0, 48);
@@ -1330,41 +1302,36 @@ function AgentChatSession({
   );
   const activeSelection = useEditorSelector(
     (currentEditor) => {
-      const selection = currentEditor.read.selection();
+      const view = resolveAIVisibleView(currentEditor);
+
+      if (!view) return null;
+
+      const selection = view.read.selection();
 
       if (!selection || RangeApi.isCollapsed(selection)) return null;
 
-      const root = currentEditor.read.view.root();
       const [start, end] = RangeApi.edges(selection);
       const startIndex = start.path[0];
       const endIndex = end.path[0];
 
       if (startIndex === undefined || endIndex === undefined) return null;
 
-      const children = currentEditor.read.children();
+      const children = view.read.children();
       const blockIds: string[] = [];
       const textParts: string[] = [];
 
       for (let index = startIndex; index <= endIndex; index += 1) {
         const node = children[index];
 
-        if (
-          !node ||
-          !ElementApi.isElement(node) ||
-          !isAIVisiblePath(currentEditor, [index])
-        ) {
+        if (!node || !ElementApi.isElement(node)) {
           continue;
         }
-
-        const pruned = pruneAIHidden(node, [index], root, currentEditor);
-
-        if (!pruned) continue;
 
         if (typeof node.id === 'string' && node.id.length > 0) {
           blockIds.push(node.id);
         }
 
-        const text = NodeApi.string(pruned).replace(/\s+/g, ' ').trim();
+        const text = NodeApi.string(node).replace(/\s+/g, ' ').trim();
 
         if (text) textParts.push(text);
       }
@@ -1376,11 +1343,11 @@ function AgentChatSession({
       const selectedParts: string[] = [];
       let lastBlockIndex: number | undefined;
 
-      for (const [node, path] of currentEditor.read.nodes.entries({
+      for (const [node, path] of view.read.nodes.entries({
         at: selection,
         match: TextApi.isText,
       })) {
-        if (!TextApi.isText(node) || !isAIVisiblePath(currentEditor, path)) {
+        if (!TextApi.isText(node)) {
           continue;
         }
 

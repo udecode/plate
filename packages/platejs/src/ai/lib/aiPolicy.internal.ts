@@ -2,86 +2,84 @@ import {
   createEditorView,
   type Descendant,
   type Editor,
+  type EditorLens,
+  EditorLensError,
   type Element,
   ElementApi,
-  type Path,
   PLUGINS,
-  type Range,
-  type RootKey,
-  SelectionApi,
   TextApi,
 } from '../../core';
-import type {
-  EditorVisibilityFilter,
-  EditorVisibilityPredicate,
-} from './editorAgent';
+import { isEditorLensView } from '../../facade';
 
-/** Resolved per-block visibility filter for the active document revision. */
-export type ResolvedVisibilityFilter = 'allow-all' | EditorVisibilityPredicate;
-
-type CachedVisibilityPredicate = Readonly<{
-  predicate: EditorVisibilityPredicate;
-  revision: string;
-}>;
-
-const visibilityFilterCache = new WeakMap<
-  object,
-  WeakMap<object, CachedVisibilityPredicate>
->();
+/** Visibility policy option accepted by Plate AI entrypoints. */
+export type AIVisibilityLens = 'allow-all' | EditorLens;
 
 /**
- * Validate that `value` is a supported `EditorVisibilityFilter` (`'allow-all'`,
- * a per-block predicate, or `{ forDocument }`).
+ * Validate that `value` is `'allow-all'` or an `EditorLens` handle created
+ * with `defineLens` or `composeLenses`.
  *
  * @internal
  */
-export const isEditorVisibilityFilter = (
-  value: unknown
-): value is EditorVisibilityFilter =>
+export const isAIVisibilityLens = (value: unknown): value is AIVisibilityLens =>
   value === 'allow-all' ||
-  typeof value === 'function' ||
   (typeof value === 'object' &&
     value !== null &&
-    typeof (value as Readonly<{ forDocument?: unknown }>).forDocument ===
-      'function');
+    (value as Readonly<{ '~lens.handle'?: unknown }>)['~lens.handle'] === true);
 
 /**
- * Compile a document-scoped `{ forDocument }` visibility filter once per stored
- * document revision and cache the resulting predicate per `(filter, editor)`.
+ * Resolve a lens-confined view for an AI entrypoint. Fails closed when an
+ * unconfined editor omits `lens`; accepts `lens: undefined` when `editor` is
+ * already a lens-confined `EditorView`.
  *
  * @internal
  */
-export const resolveVisibilityFilter = (
+export const resolveAILensView = (
   editor: Editor,
-  filter: EditorVisibilityFilter
-): ResolvedVisibilityFilter => {
-  if (filter === 'allow-all' || typeof filter === 'function') {
-    return filter;
-  }
+  lens: AIVisibilityLens | undefined,
+  apiName: string
+): Editor => {
+  if (lens === undefined) {
+    if (isEditorLensView(editor)) return editor;
 
-  const revision = editor.read.revision();
-  let perEditor = visibilityFilterCache.get(filter);
-  const cached = perEditor?.get(editor);
-
-  if (cached && cached.revision === revision) {
-    return cached.predicate;
-  }
-
-  const predicate = filter.forDocument(editor.read.value());
-
-  if (typeof predicate !== 'function') {
     throw new TypeError(
-      'EditorVisibilityFilter.forDocument must return a predicate function.'
+      `${apiName} requires lens to be "allow-all" or an EditorLens when given an unconfined editor.`
     );
   }
-
-  if (!perEditor) {
-    perEditor = new WeakMap();
-    visibilityFilterCache.set(filter, perEditor);
+  if (!isAIVisibilityLens(lens)) {
+    throw new TypeError(
+      `${apiName} requires lens to be "allow-all" or an EditorLens.`
+    );
   }
-  perEditor.set(editor, { predicate, revision });
+  if (lens === 'allow-all') return editor;
 
-  return predicate;
+  const currentRoot = editor.read.view.root();
+
+  return createEditorView(editor, {
+    lens,
+    ...(currentRoot && currentRoot !== 'main' ? { root: currentRoot } : {}),
+  });
+};
+
+/**
+ * Same as `resolveAILensView`, except returns `null` when the active root is
+ * hidden by `lens` (still throwing `TypeError` on invalid or missing `lens`).
+ *
+ * @internal
+ */
+export const tryResolveAILensView = (
+  editor: Editor,
+  lens: AIVisibilityLens | undefined,
+  apiName: string
+): Editor | null => {
+  try {
+    return resolveAILensView(editor, lens, apiName);
+  } catch (error) {
+    if (error instanceof EditorLensError && error.code === 'hidden-target') {
+      return null;
+    }
+
+    throw error;
+  }
 };
 
 const REMOTE_URL_SCHEME_RE = /^(?:https?:|[/\\]{2})/i;
@@ -130,248 +128,6 @@ const MEDIA_ELEMENT_TYPES = new Set<string>([
 
 const URL_PROP_KEYS = ['url', 'src', 'poster'] as const;
 
-/**
- * Return `true` when `filter` permits reading `block` at `path`.
- *
- * @internal
- */
-export const isElementAllowed = (
-  filter: ResolvedVisibilityFilter,
-  block: Element,
-  path: Path,
-  root?: RootKey
-): boolean => {
-  if (filter === 'allow-all') return true;
-
-  return Boolean(
-    filter(root !== undefined ? { block, path, root } : { block, path })
-  );
-};
-
-/**
- * Return `true` when `path` and every element ancestor above it pass `filter`.
- *
- * @internal
- */
-export const isPathVisible = (
-  editor: Editor,
-  filter: EditorVisibilityFilter,
-  path: Path,
-  root?: RootKey
-): boolean => {
-  if (filter === 'allow-all') return true;
-
-  const resolved = resolveVisibilityFilter(editor, filter);
-
-  if (resolved === 'allow-all') return true;
-
-  for (let depth = 1; depth <= path.length; depth += 1) {
-    const ancestorPath = path.slice(0, depth);
-    const entry = editor.read.nodes.get(ancestorPath, {
-      match: ElementApi.isElement,
-    });
-
-    if (entry && !isElementAllowed(resolved, entry[0], entry[1], root)) {
-      return false;
-    }
-  }
-
-  return true;
-};
-
-/**
- * Recursively prune hidden element descendants from `node` using `path` as the
- * node's document path. Returns `null` when `node` itself is hidden or when all
- * element children of a block container are hidden.
- *
- * @internal
- */
-export const pruneHiddenDescendants = (
-  filter: ResolvedVisibilityFilter,
-  node: Element,
-  path: Path,
-  root?: RootKey
-): Element | null => {
-  if (filter === 'allow-all') return node;
-  if (!isElementAllowed(filter, node, path, root)) return null;
-
-  let changed = false;
-  let hadElementChildren = false;
-  let hadTextChildren = false;
-  const nextChildren: Descendant[] = [];
-
-  for (let index = 0; index < node.children.length; index += 1) {
-    const child = node.children[index];
-
-    if (!child) continue;
-    if (TextApi.isText(child)) {
-      hadTextChildren = true;
-      nextChildren.push(child);
-      continue;
-    }
-
-    hadElementChildren = true;
-    const pruned = pruneHiddenDescendants(
-      filter,
-      child,
-      [...path, index],
-      root
-    );
-
-    if (pruned === null) {
-      changed = true;
-      continue;
-    }
-
-    if (pruned !== child) changed = true;
-    nextChildren.push(pruned);
-  }
-
-  if (nextChildren.length === 0 && node.children.length > 0) {
-    if (hadElementChildren && !hadTextChildren) return null;
-
-    return {
-      ...node,
-      children: [{ text: '' }],
-    };
-  }
-
-  if (!changed) return node;
-
-  return {
-    ...node,
-    children: nextChildren,
-  };
-};
-
-/**
- * Return `true` when `node`, any element descendant, or any element inside an
- * owned named `childRoots` entry fails `filter`.
- *
- * @internal
- */
-export const hasHiddenDescendant = (
-  filter: ResolvedVisibilityFilter,
-  node: Element,
-  path: Path,
-  root?: RootKey,
-  roots?: Readonly<Record<string, readonly Element[]>>,
-  visitedRoots?: Set<string>
-): boolean => {
-  if (filter === 'allow-all') return false;
-  if (!isElementAllowed(filter, node, path, root)) return true;
-
-  for (let index = 0; index < node.children.length; index += 1) {
-    const child = node.children[index];
-
-    if (
-      child &&
-      ElementApi.isElement(child) &&
-      hasHiddenDescendant(
-        filter,
-        child,
-        [...path, index],
-        root,
-        roots,
-        visitedRoots
-      )
-    ) {
-      return true;
-    }
-  }
-
-  if (roots) {
-    const { childRoots } = node as { childRoots?: Record<string, unknown> };
-
-    if (childRoots && typeof childRoots === 'object') {
-      const seen = visitedRoots ?? new Set<string>();
-
-      for (const childRootKey of Object.values(childRoots)) {
-        if (
-          typeof childRootKey !== 'string' ||
-          seen.has(childRootKey) ||
-          !Object.hasOwn(roots, childRootKey)
-        ) {
-          continue;
-        }
-
-        seen.add(childRootKey);
-        const rootNodes = roots[childRootKey];
-
-        if (!rootNodes) continue;
-
-        for (let index = 0; index < rootNodes.length; index += 1) {
-          const rootNode = rootNodes[index];
-
-          if (
-            rootNode &&
-            ElementApi.isElement(rootNode) &&
-            hasHiddenDescendant(
-              filter,
-              rootNode,
-              [index],
-              childRootKey,
-              roots,
-              seen
-            )
-          ) {
-            return true;
-          }
-        }
-      }
-    }
-  }
-
-  return false;
-};
-
-/**
- * Return `true` when `range` endpoints and every intersecting element (block or
- * inline) pass `filter` within the range's actual root.
- *
- * @internal
- */
-export const isRangeVisible = (
-  editor: Editor,
-  filter: EditorVisibilityFilter,
-  range: Range,
-  root?: RootKey
-): boolean => {
-  if (filter === 'allow-all') return true;
-
-  const rangeRoot = SelectionApi.root(range) ?? root;
-  const view =
-    rangeRoot !== undefined && rangeRoot !== editor.read.view.root()
-      ? createEditorView(editor, { root: rangeRoot })
-      : editor;
-  const localRange: Range = {
-    anchor: { offset: range.anchor.offset, path: range.anchor.path },
-    focus: { offset: range.focus.offset, path: range.focus.path },
-  };
-
-  const resolved = resolveVisibilityFilter(editor, filter);
-
-  if (resolved === 'allow-all') return true;
-
-  if (!isPathVisible(view, resolved, localRange.anchor.path, rangeRoot)) {
-    return false;
-  }
-  if (!isPathVisible(view, resolved, localRange.focus.path, rangeRoot)) {
-    return false;
-  }
-
-  for (const [node, path] of view.read.nodes.entries({
-    at: localRange,
-    match: ElementApi.isElement,
-  })) {
-    if (!isElementAllowed(resolved, node, path, rangeRoot)) {
-      return false;
-    }
-  }
-
-  return true;
-};
-
 const hasChildRootRefs = (items: readonly Descendant[]): boolean => {
   for (const item of items) {
     if (!ElementApi.isElement(item)) continue;
@@ -395,16 +151,15 @@ const hasChildRootRefs = (items: readonly Descendant[]): boolean => {
 };
 
 /**
- * Build a Markdown serialization document for `nodes` whose referenced named
- * `childRoots` are recursively pruned with `filter` under their own root keys
- * and paths.
+ * Build a Markdown serialization document for `nodes` from an already
+ * lens-confined `editor` view, carrying only visible referenced `childRoots`
+ * and visible records.
  *
  * @internal
  */
-export const buildFilteredSerializeDocument = (
+export const buildSerializeDocument = (
   editor: Editor,
   nodes: readonly Element[],
-  filter: EditorVisibilityFilter,
   options?: Readonly<{ includeRecords?: boolean }>
 ) => {
   const includeRecords = options?.includeRecords !== false;
@@ -415,7 +170,6 @@ export const buildFilteredSerializeDocument = (
   }
 
   const value = editor.read.value();
-  const resolved = resolveVisibilityFilter(editor, filter);
   const root = editor.read.view.root();
   let roots: Record<string, Element[]> | undefined;
 
@@ -454,21 +208,17 @@ export const buildFilteredSerializeDocument = (
 
       if (!rootNodes) continue;
 
-      const filteredRootNodes: Element[] = [];
+      const elementNodes: Element[] = [];
 
-      for (let index = 0; index < rootNodes.length; index += 1) {
-        const child = rootNodes[index];
-
-        if (!child || !ElementApi.isElement(child)) continue;
-
-        const pruned = pruneHiddenDescendants(resolved, child, [index], key);
-
-        if (pruned) filteredRootNodes.push(pruned);
+      for (const child of rootNodes) {
+        if (ElementApi.isElement(child)) {
+          elementNodes.push(child);
+        }
       }
 
       roots ??= {};
-      roots[key] = filteredRootNodes;
-      collectChildRoots(filteredRootNodes);
+      roots[key] = elementNodes;
+      collectChildRoots(elementNodes);
     }
   }
 

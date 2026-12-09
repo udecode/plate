@@ -4,7 +4,6 @@ import React from 'react';
 
 import {
   type Editor,
-  type EditorDocumentValue,
   type RangeGeometry,
   type RangeRects,
   useEditor,
@@ -13,14 +12,13 @@ import {
   type ViewportRect,
 } from '../../react/core';
 import { InkPlugin } from '../../react/features/ink';
+import type { AIVisibilityLens } from '../lib/aiPolicy.internal';
 import {
   type EditorAgent,
   type EditorAgentAccess,
   type EditorAgentOptions,
   type EditorAgentPresence,
   type EditorBlockToolAdapter,
-  type EditorVisibilityFilter,
-  type EditorVisibilityPredicate,
   createEditorAgent,
 } from '../lib/editorAgent';
 import { canonicalJson } from '../lib/editorAgentDispatcher.internal';
@@ -49,12 +47,11 @@ type AgentHandleConfig = Readonly<{
   authorId: string;
   blockFingerprint: string;
   comments?: boolean;
-  debug?: boolean;
   editorId?: string;
   hasIdempotencyStore: boolean;
   hasOnTrace: boolean;
   ink?: boolean;
-  isAllowAllFilter: boolean;
+  lens?: AIVisibilityLens;
   prefix?: string;
 }>;
 
@@ -124,10 +121,6 @@ const createManagedEditorAgent = (
   };
 
   const createInner = () => {
-    let cachedSourceFilter: EditorVisibilityFilter | null = null;
-    let cachedDocument: EditorDocumentValue | null = null;
-    let cachedPredicate: EditorVisibilityPredicate | null = null;
-
     let proxyBlocks: Record<string, EditorBlockToolAdapter> | undefined;
 
     if (config.blockFingerprint) {
@@ -184,32 +177,12 @@ const createManagedEditorAgent = (
           : false,
       authorId: config.authorId,
       ...(proxyBlocks !== undefined ? { blocks: proxyBlocks } : {}),
+      ...(latestOptions?.budget !== undefined
+        ? { budget: latestOptions.budget }
+        : {}),
       ...(config.comments !== undefined ? { comments: config.comments } : {}),
-      ...(config.debug !== undefined ? { debug: config.debug } : {}),
       ...(config.editorId !== undefined ? { editorId: config.editorId } : {}),
-      filter: config.isAllowAllFilter
-        ? 'allow-all'
-        : {
-            forDocument: (document) => (ctx) => {
-              if (!latestOptions) return false;
-
-              const current = latestOptions.filter;
-
-              if (current === 'allow-all') return true;
-              if (typeof current === 'function') return current(ctx);
-              if (
-                cachedSourceFilter !== current ||
-                cachedDocument !== document ||
-                !cachedPredicate
-              ) {
-                cachedSourceFilter = current;
-                cachedDocument = document;
-                cachedPredicate = current.forDocument(document);
-              }
-
-              return cachedPredicate(ctx);
-            },
-          },
+      ...(config.lens !== undefined ? { lens: config.lens } : {}),
       ...(config.hasIdempotencyStore
         ? {
             idempotencyStore: {
@@ -258,7 +231,6 @@ const createManagedEditorAgent = (
     access: inner.access,
     authorId: inner.authorId,
     comments: inner.comments,
-    debug: inner.debug,
     dispose: () => {
       explicitlyDisposed = true;
       innerDisposed = true;
@@ -341,16 +313,15 @@ const areModelContextsEqual = (
 
 /**
  * Create and memoize a headless `EditorAgent` bound to the active React editor.
- * Keeps callback options (`allow`, `allowRemoteMediaUrl`, `filter`, and
+ * Keeps callback options (`allow`, `allowRemoteMediaUrl`, and
  * `idempotencyStore`) fresh without recreating the agent on re-render,
  * and disposes the agent on unmount or identity option change.
  */
 export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
   const editor = useEditor();
-  const { access, authorId, comments, debug, editorId, ink, prefix } = options;
+  const { access, authorId, comments, editorId, ink, lens, prefix } = options;
   const hasIdempotencyStore = options.idempotencyStore !== undefined;
   const hasOnTrace = options.onTrace !== undefined;
-  const isAllowAllFilter = options.filter === 'allow-all';
   const blockFingerprint = fingerprintBlockAdapters(options.blocks).fingerprint;
 
   const handle = React.useMemo(
@@ -360,12 +331,11 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
         authorId,
         blockFingerprint,
         comments,
-        debug,
         editorId,
         hasIdempotencyStore,
         hasOnTrace,
         ink,
-        isAllowAllFilter,
+        lens,
         prefix,
       }),
     [
@@ -373,13 +343,12 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
       authorId,
       blockFingerprint,
       comments,
-      debug,
       editor,
       editorId,
       hasIdempotencyStore,
       hasOnTrace,
       ink,
-      isAllowAllFilter,
+      lens,
       prefix,
     ]
   );

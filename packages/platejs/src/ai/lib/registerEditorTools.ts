@@ -53,7 +53,6 @@ type PrefixDispatcher = {
   blocksFingerprint: string;
   comments: boolean;
   controller: AbortController;
-  debug: boolean;
   entries: RegisteredAgentEntry[];
   exposedToKey: string;
   failed: boolean;
@@ -309,7 +308,6 @@ export const registerEditorTools = (
         : getEditorTools({
             access: 'suggest',
             comments: agent.comments,
-            debug: agent.debug,
             ink: agent.ink,
             prefix: agent.prefix,
           }));
@@ -330,13 +328,12 @@ export const registerEditorTools = (
 
       if (
         existing.comments !== agent.comments ||
-        existing.debug !== agent.debug ||
         existing.ink !== agent.ink ||
         existing.blocksFingerprint !== blocksFingerprint
       ) {
         rollbackCleanups();
         throw new Error(
-          `Cannot multiplex agent under prefix "${agent.prefix}" with mismatched catalog options (comments/debug/ink/blocks). Use matching catalog options or a distinct prefix.`
+          `Cannot multiplex agent under prefix "${agent.prefix}" with mismatched catalog options (comments/ink/blocks). Use matching catalog options or a distinct prefix.`
         );
       }
 
@@ -395,7 +392,6 @@ export const registerEditorTools = (
       blocksFingerprint,
       comments: agent.comments,
       controller: new AbortController(),
-      debug: agent.debug,
       entries: [entry],
       exposedToKey: normalizedExposed.key,
       failed: false,
@@ -467,7 +463,6 @@ export const registerEditorTools = (
       getEditorTools({
         access: 'suggest',
         comments: agent.comments,
-        debug: agent.debug,
         ink: agent.ink,
         prefix: agent.prefix,
       });

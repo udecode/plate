@@ -6,7 +6,7 @@ import { usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
 import {
-  aiVisibilityFilter,
+  aiVisibilityLens,
   DEFAULT_AI_MODEL_ID,
   getAIConfig,
   resolveAiGatewayModelId,
@@ -377,7 +377,7 @@ export const CopilotKit = [
         fetch: copilotRateLimit.wrapFetch(),
       },
       debounceDelay: 500,
-      filter: aiVisibilityFilter,
+      lens: aiVisibilityLens,
       renderGhostText: GhostText,
     },
     shortcuts: {

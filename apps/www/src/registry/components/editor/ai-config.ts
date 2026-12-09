@@ -1,17 +1,15 @@
 import {
+  createEditorView,
   type Descendant,
   type Editor,
+  EditorLensError,
   type Element,
   ElementApi,
   type Path,
   PathApi,
   RangeApi,
-  type RootKey,
 } from 'platejs';
-import type {
-  EditorVisibilityFilter,
-  EditorVisibilityPredicate,
-} from 'platejs/ai';
+import type { AIVisibilityLens } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
 import * as React from 'react';
@@ -198,122 +196,32 @@ export const useWorkspaceAiHandoff = (): WorkspaceAiHandoffHandler | null =>
 
 /**
  * Which blocks AI may read. Every request serializes document content through
- * it, so a block it hides never reaches the model. Return `false` for a block
- * to keep it and its descendants out of every prompt.
+ * this `EditorLens`, so blocks or descendants it hides never reach the model.
  */
-export const aiVisibilityFilter: EditorVisibilityFilter = () => true;
+export const aiVisibilityLens: AIVisibilityLens = 'allow-all';
 
-type ResolvedAIFilter = 'allow-all' | EditorVisibilityPredicate;
+/**
+ * Resolve the lens-confined view for `aiVisibilityLens`, or `null` when the
+ * active root is hidden by the lens.
+ */
+export const resolveAIVisibleView = (editor: Editor): Editor | null => {
+  if (aiVisibilityLens === 'allow-all') return editor;
 
-const aiFilterCache = new WeakMap<
-  object,
-  WeakMap<
-    object,
-    Readonly<{ predicate: EditorVisibilityPredicate; revision: string }>
-  >
->();
-
-const resolveAIFilter = (
-  filter: EditorVisibilityFilter,
-  editor?: Editor
-): ResolvedAIFilter => {
-  if (filter === 'allow-all' || typeof filter === 'function') return filter;
-  if (!editor) return () => false;
-
-  const revision = editor.read.revision();
-  let perEditor = aiFilterCache.get(filter);
-  const cached = perEditor?.get(editor);
-
-  if (cached && cached.revision === revision) return cached.predicate;
-
-  const predicate = filter.forDocument(editor.read.value());
-
-  if (!perEditor) {
-    perEditor = new WeakMap();
-    aiFilterCache.set(filter, perEditor);
-  }
-  perEditor.set(editor, { predicate, revision });
-
-  return predicate;
-};
-
-const passes = (
-  filter: ResolvedAIFilter,
-  block: Element,
-  path: Path,
-  root: RootKey | undefined
-) => filter === 'allow-all' || filter({ block, path, root });
-
-/** Whether the element at `path` and every element above it pass the filter. */
-export const isAIVisiblePath = (editor: Editor, path: Path): boolean => {
   const root = editor.read.view.root();
-  const resolved = resolveAIFilter(aiVisibilityFilter, editor);
 
-  for (let depth = 1; depth <= path.length; depth += 1) {
-    const at = path.slice(0, depth);
-    const node = editor.read.nodes.get(at)?.[0];
-
-    if (ElementApi.isElement(node) && !passes(resolved, node, at, root)) {
-      return false;
-    }
-  }
-
-  return true;
-};
-
-const pruneWithResolvedFilter = (
-  resolved: ResolvedAIFilter,
-  node: Element,
-  path: Path,
-  root: RootKey | undefined
-): Element | null => {
-  if (!passes(resolved, node, path, root)) return null;
-
-  let hadElementChildren = false;
-  let hadTextChildren = false;
-  const children: Descendant[] = [];
-
-  node.children.forEach((child, index) => {
-    if (!ElementApi.isElement(child)) {
-      hadTextChildren = true;
-      children.push(child);
-
-      return;
+  try {
+    return createEditorView(editor, {
+      lens: aiVisibilityLens,
+      ...(root && root !== 'main' ? { root } : {}),
+    });
+  } catch (error) {
+    if (error instanceof EditorLensError && error.code === 'hidden-target') {
+      return null;
     }
 
-    hadElementChildren = true;
-    const pruned = pruneWithResolvedFilter(
-      resolved,
-      child,
-      [...path, index],
-      root
-    );
-
-    if (pruned) children.push(pruned);
-  });
-
-  if (children.length === 0 && node.children.length > 0) {
-    if (hadElementChildren && !hadTextChildren) return null;
-
-    return { ...node, children: [{ text: '' }] };
+    throw error;
   }
-
-  return { ...node, children };
 };
-
-/** Copies `node` without the descendants the filter hides, or `null` when it hides `node`. */
-export const pruneAIHidden = (
-  node: Element,
-  path: Path,
-  root: RootKey | undefined,
-  editor?: Editor
-): Element | null =>
-  pruneWithResolvedFilter(
-    resolveAIFilter(aiVisibilityFilter, editor),
-    node,
-    path,
-    root
-  );
 
 /**
  * Serializes the visible part of each entry to Markdown, reading pending
@@ -323,25 +231,28 @@ export const serializeAIVisibleMarkdown = (
   editor: Editor,
   entries: Iterable<readonly [Element, Path]>
 ): string => {
-  const markdown = editor.plugin(MarkdownPlugin);
+  const view = resolveAIVisibleView(editor);
+
+  if (!view) return '';
+
+  const markdown = view.plugin(MarkdownPlugin);
 
   if (!markdown.installed) return '';
 
-  const root = editor.read.view.root();
-  const resolved = resolveAIFilter(aiVisibilityFilter, editor);
+  const root = view.read.view.root();
   const children: Element[] = [];
 
-  for (const [node, path] of entries) {
-    const pruned = isAIVisiblePath(editor, path.slice(0, -1))
-      ? pruneWithResolvedFilter(resolved, node, path, root)
-      : null;
+  for (const [, path] of entries) {
+    const visible = view.read.nodes.get(path);
 
-    if (pruned) children.push(pruned);
+    if (visible && ElementApi.isElement(visible[0])) {
+      children.push(visible[0]);
+    }
   }
 
   if (children.length === 0) return '';
 
-  const value = editor.read.value();
+  const value = view.read.value();
   let roots: Record<string, Element[]> | undefined;
 
   if (value.roots) {
@@ -377,22 +288,9 @@ export const serializeAIVisibleMarkdown = (
 
       if (!rootNodes) continue;
 
-      const filteredRootNodes: Element[] = [];
-
-      for (let index = 0; index < rootNodes.length; index += 1) {
-        const child = rootNodes[index];
-
-        if (!child || !ElementApi.isElement(child)) continue;
-
-        const pruned = pruneWithResolvedFilter(
-          resolved,
-          child,
-          [index],
-          rootId
-        );
-
-        if (pruned) filteredRootNodes.push(pruned);
-      }
+      const filteredRootNodes = rootNodes.filter((child) =>
+        ElementApi.isElement(child)
+      ) as Element[];
 
       roots ??= {};
       roots[rootId] = filteredRootNodes;
@@ -409,7 +307,7 @@ export const serializeAIVisibleMarkdown = (
       ...(roots ? { roots } : {}),
     },
     lossPolicy: 'allow',
-    ...(editor.plugin(AuthoredPlugin).installed
+    ...(view.plugin(AuthoredPlugin).installed
       ? { projection: 'proposed' as const }
       : {}),
   });
@@ -425,8 +323,12 @@ export const serializeAIVisibleMarkdown = (
 export const readAISelectionExcerpt = (
   editor: Editor
 ): Readonly<{ blockIds: readonly string[]; markdown: string }> => {
-  const selection = editor.read.selection();
-  const selected = editor.read.selection
+  const view = resolveAIVisibleView(editor);
+
+  if (!view) return { blockIds: [], markdown: '' };
+
+  const selection = view.read.selection();
+  const selected = view.read.selection
     .nodes()
     .flatMap(([node, path]) =>
       ElementApi.isElement(node) ? [[node, path] as const] : []
@@ -435,13 +337,11 @@ export const readAISelectionExcerpt = (
     selected.length > 0
       ? selected
       : selection
-        ? [...editor.read.nodes.blocks({ at: selection, mode: 'highest' })]
+        ? [...view.read.nodes.blocks({ at: selection, mode: 'highest' })]
         : [];
   // A container and its own child blocks would serialize the same text twice.
   const entries = touched.filter(
-    ([, path]) =>
-      !touched.some(([, other]) => PathApi.isAncestor(other, path)) &&
-      isAIVisiblePath(editor, path)
+    ([, path]) => !touched.some(([, other]) => PathApi.isAncestor(other, path))
   );
   const blockIds = entries.flatMap(([node]) =>
     typeof node.id === 'string' ? [node.id] : []
@@ -453,10 +353,10 @@ export const readAISelectionExcerpt = (
     selection &&
     RangeApi.isExpanded(selection)
   ) {
-    const text = editor.read.text.string(selection).trim();
+    const text = view.read.text.string(selection).trim();
 
     if (text) return { blockIds, markdown: text };
   }
 
-  return { blockIds, markdown: serializeAIVisibleMarkdown(editor, entries) };
+  return { blockIds, markdown: serializeAIVisibleMarkdown(view, entries) };
 };

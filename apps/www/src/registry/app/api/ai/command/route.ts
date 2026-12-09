@@ -39,7 +39,6 @@ export type AIInlineCommandContext = {
 export type AIAgentRouteConfig = {
   access?: 'edit' | 'suggest';
   comments?: boolean;
-  debug?: boolean;
   ink?: boolean;
   prefix?: string;
 };
@@ -95,7 +94,6 @@ const stripPartProviderMetadata = <T>(part: T): T => {
 const agentConfigSchema = z.strictObject({
   access: z.enum(['edit', 'suggest']).optional(),
   comments: z.boolean().optional(),
-  debug: z.boolean().optional(),
   ink: z.boolean().optional(),
   prefix: z
     .string()
@@ -502,7 +500,6 @@ export async function POST(req: NextRequest) {
       const editorToolDefs = getEditorTools({
         access: agentAccess,
         comments: Boolean(agentConfig.comments),
-        debug: Boolean(agentConfig.debug),
         ink: Boolean(agentConfig.ink),
         prefix: agentPrefix,
       });

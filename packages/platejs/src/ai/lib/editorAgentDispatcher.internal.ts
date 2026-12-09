@@ -14,7 +14,6 @@ import type {
 
 export type ShortToolName =
   | 'comment'
-  | 'debug_inspect'
   | 'edit'
   | 'find'
   | 'list_comments'

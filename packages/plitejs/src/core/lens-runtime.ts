@@ -912,8 +912,16 @@ export class LensSession {
   private prepareMemo = new WeakMap<
     InternalLensStage,
     WeakMap<
-      EditorDocumentValue,
-      WeakMap<RecordStore, WeakMap<RecordStore, Readonly<{ value: unknown }>>>
+      object,
+      Array<
+        Readonly<{
+          docRecords: RecordStore;
+          meta: unknown;
+          roots: EditorDocumentValue['roots'];
+          sessionRecords: RecordStore;
+          value: unknown;
+        }>
+      >
     >
   >();
 
@@ -1716,37 +1724,62 @@ export class LensSession {
   ): unknown {
     if (!stage.prepare) return undefined;
 
-    let byDoc = this.prepareMemo.get(stage);
+    let byChildren = this.prepareMemo.get(stage);
 
-    if (!byDoc) {
-      byDoc = new WeakMap();
-      this.prepareMemo.set(stage, byDoc);
+    if (!byChildren) {
+      byChildren = new WeakMap();
+      this.prepareMemo.set(stage, byChildren);
     }
 
-    let byDocRecords = byDoc.get(stageDoc);
+    let entries = byChildren.get(stageDoc.children);
 
-    if (!byDocRecords) {
-      byDocRecords = new WeakMap();
-      byDoc.set(stageDoc, byDocRecords);
+    if (!entries) {
+      entries = [];
+      byChildren.set(stageDoc.children, entries);
     }
 
-    let bySession = byDocRecords.get(stageDocRecords);
+    const rootsShallowEqual = (
+      a: EditorDocumentValue['roots'],
+      b: EditorDocumentValue['roots']
+    ): boolean => {
+      if (a === b) return true;
+      if (!a || !b) return false;
+      const aKeys = Object.keys(a);
+      const bKeys = Object.keys(b);
 
-    if (!bySession) {
-      bySession = new WeakMap();
-      byDocRecords.set(stageDocRecords, bySession);
+      if (aKeys.length !== bKeys.length) return false;
+      for (const key of aKeys) {
+        if (a[key] !== b[key]) return false;
+      }
+
+      return true;
+    };
+
+    for (const entry of entries) {
+      if (
+        entry.docRecords === stageDocRecords &&
+        entry.sessionRecords === stageSessionRecords &&
+        entry.meta === stageDoc.meta &&
+        rootsShallowEqual(entry.roots, stageDoc.roots)
+      ) {
+        return entry.value;
+      }
     }
-
-    const cached = bySession.get(stageSessionRecords);
-
-    if (cached) return cached.value;
 
     const value = stage.prepare(
       stageDoc,
       baseCtx as LensReadContext<undefined>
     );
 
-    bySession.set(stageSessionRecords, Object.freeze({ value }));
+    entries.push(
+      Object.freeze({
+        docRecords: stageDocRecords,
+        meta: stageDoc.meta,
+        roots: stageDoc.roots,
+        sessionRecords: stageSessionRecords,
+        value,
+      })
+    );
 
     return value;
   }
@@ -5769,6 +5802,24 @@ export class LensSession {
 
             if (hiddenNode) {
               collectAuthoredIdsInNodes([hiddenNode], hiddenChangeIds);
+            }
+            for (let depth = hPath.length - 1; depth >= 1; depth -= 1) {
+              const ancestor = docIndex.node(hPath.slice(0, depth)) as
+                | Readonly<{ authored?: unknown }>
+                | undefined;
+              const marks = ancestor?.authored;
+
+              if (Array.isArray(marks)) {
+                for (const mark of marks) {
+                  if (
+                    mark &&
+                    typeof mark === 'object' &&
+                    typeof (mark as { change?: unknown }).change === 'string'
+                  ) {
+                    hiddenChangeIds.add((mark as { change: string }).change);
+                  }
+                }
+              }
             }
           }
         }

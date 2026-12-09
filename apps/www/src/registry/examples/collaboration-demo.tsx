@@ -109,7 +109,7 @@ const createDemoRuntime = () => {
     access: 'edit',
     authorId: AI_ID,
     editorId: 'main-coauthor',
-    filter: 'allow-all',
+    lens: 'allow-all',
     room: ROOM,
   });
   // Park each teammate's caret on its own block so each pane opens with the other's live cursor.

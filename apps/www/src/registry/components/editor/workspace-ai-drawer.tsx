@@ -62,6 +62,8 @@ import {
 import {
   type Value,
   BaseLinkPlugin,
+  createEditorView,
+  type EditorBranch,
   ElementApi,
   NodeApi,
   RangeApi,
@@ -72,12 +74,11 @@ import {
   type AIDiffSegment,
   type AIContextRecordRef,
   type AIEditPatch,
-  type AIEditPatchSession,
+  type AIVisibilityLens,
   applyAIEditPatches,
+  commitAIEditBranch,
   computeAIDraftDiff,
-  createAIEditPatchSession,
   type EditorReadBlock,
-  type EditorVisibilityFilter,
   serializeAIWorkspaceContext,
 } from 'platejs/ai';
 import {
@@ -165,8 +166,7 @@ import {
 } from '@/registry/components/editor/agent-memory';
 import {
   AI_MODEL_CATALOG,
-  isAIVisiblePath,
-  pruneAIHidden,
+  resolveAIVisibleView,
 } from '@/registry/components/editor/ai-config';
 import {
   type DeckLayoutPlan,
@@ -1111,7 +1111,7 @@ export function applyWorkspaceAiEdits(
   options: {
     access?: 'edit' | 'suggest';
     authorId: string;
-    filter?: EditorVisibilityFilter;
+    lens?: AIVisibilityLens;
     mode: 'edit' | 'suggest';
     reason?: string;
   }
@@ -1122,7 +1122,7 @@ export function applyWorkspaceAiEdits(
     access: options.access ?? options.mode,
     authorId: options.authorId,
     delivery: options.mode === 'edit' ? 'direct' : 'suggest',
-    filter: options.filter ?? 'allow-all',
+    lens: options.lens ?? 'allow-all',
     ...(options.reason ? { reason: options.reason } : {}),
   });
 
@@ -3465,24 +3465,20 @@ const blockKind = (node: { level?: unknown; type: string }) =>
 
 /** The page's non-empty top-level blocks the agent may read, as `@` items. */
 const listPageBlocks = (editor: Editor, query: string): PromptEditorItem[] => {
+  const view = resolveAIVisibleView(editor);
+
+  if (!view) return [];
+
   const needle = query.trim().toLowerCase();
-  const root = editor.read.view.root();
   const items: PromptEditorItem[] = [];
 
-  for (const [index, node] of editor.read.children().entries()) {
+  for (const node of view.read.children()) {
     if (items.length >= BLOCK_ITEM_LIMIT) break;
-    if (
-      !ElementApi.isElement(node) ||
-      typeof node.id !== 'string' ||
-      !isAIVisiblePath(editor, [index])
-    ) {
+    if (!ElementApi.isElement(node) || typeof node.id !== 'string') {
       continue;
     }
 
-    const pruned = pruneAIHidden(node, [index], root, editor);
-    const text = pruned
-      ? NodeApi.string(pruned).replaceAll(/\s+/g, ' ').trim()
-      : '';
+    const text = NodeApi.string(node).replaceAll(/\s+/g, ' ').trim();
 
     if (!text || (needle && !text.toLowerCase().includes(needle))) continue;
     items.push({
@@ -3997,7 +3993,7 @@ export function WorkspaceAiDrawer({
   defaultSkillPageIds = EMPTY_IDS,
   defaultTasks = EMPTY_TASKS,
   demoBadge,
-  editFilter = 'allow-all',
+  editLens = 'allow-all',
   editor,
   embedded = false,
   headerLeading,
@@ -4067,8 +4063,8 @@ export function WorkspaceAiDrawer({
   defaultTasks?: readonly ScheduledAiTask[];
   /** Small note under the composer, such as "Demo preview". */
   demoBadge?: string;
-  /** Visibility filter constraining which blocks Workspace AI can edit. */
-  editFilter?: EditorVisibilityFilter;
+  /** Visibility lens constraining which blocks Workspace AI can edit. */
+  editLens?: AIVisibilityLens;
   /**
    * Editor of the active page, or `null` while none is open. Without it the
    * drawer still chats, searches, and mentions pages, but cannot edit.
@@ -4262,33 +4258,39 @@ export function WorkspaceAiDrawer({
     messageId: string;
     threadId: string;
   }> | null>(null);
-  const stagedSessionsRef = React.useRef(
-    new Map<string, Readonly<{ editor: Editor; session: AIEditPatchSession }>>()
+  const stagedBranchesRef = React.useRef(
+    new Map<
+      string,
+      Readonly<{
+        branch: EditorBranch;
+        editor: Editor;
+        expectedRevisions: Readonly<Record<string, string>>;
+      }>
+    >()
   );
   const markdownEditor = useCreateEditor({ plugins: REPLY_MARKDOWN_PLUGINS });
 
-  // A staged session pins a speculative lane on its page's editor, so leaving
-  // that page disposes it. The pending card stays, and approving it after
-  // returning applies the edits afresh.
+  // A staged branch forks its page's editor, so leaving that page destroys it.
+  // The pending card stays, and approving it after returning applies the edits afresh.
   React.useEffect(() => {
-    const sessions = stagedSessionsRef.current;
+    const branches = stagedBranchesRef.current;
 
-    for (const [messageId, entry] of sessions) {
+    for (const [messageId, entry] of branches) {
       if (entry.editor === editor) continue;
 
-      entry.session.dispose();
-      sessions.delete(messageId);
+      entry.branch.destroy();
+      branches.delete(messageId);
     }
   }, [activePageId, editor]);
 
   React.useEffect(() => {
-    const sessions = stagedSessionsRef.current;
+    const branches = stagedBranchesRef.current;
 
     return () => {
-      for (const entry of sessions.values()) {
-        entry.session.dispose();
+      for (const entry of branches.values()) {
+        entry.branch.destroy();
       }
-      sessions.clear();
+      branches.clear();
     };
   }, []);
 
@@ -4761,17 +4763,43 @@ export function WorkspaceAiDrawer({
 
     if (requiresPreToolApproval || !targetMounted) {
       if (targetMounted) {
-        const session = createAIEditPatchSession(target, {
-          access: effectiveMode,
-          authorId: access.agentId,
-          filter: editFilter,
-        });
-        const staged = session.stage(edits);
+        let confinedTarget: Editor | null = target;
 
-        if (staged.status === 'staged') {
-          stagedSessionsRef.current.set(messageId, { editor: target, session });
-        } else {
-          session.dispose();
+        if (editLens !== 'allow-all') {
+          try {
+            const root = target.read.view.root();
+            confinedTarget = createEditorView(target, {
+              lens: editLens,
+              ...(root && root !== 'main' ? { root } : {}),
+            });
+          } catch {
+            confinedTarget = null;
+          }
+        }
+
+        if (confinedTarget) {
+          const branch = confinedTarget.branch();
+          const staged = applyAIEditPatches(branch, edits, {
+            access: 'edit',
+            authorId: access.agentId,
+            delivery: 'direct',
+            lens: 'allow-all',
+          });
+
+          if (staged.ok) {
+            const expectedRevisions: Record<string, string> = {};
+
+            for (const edit of edits) {
+              expectedRevisions[edit.blockId] = edit.expectedRevision;
+            }
+            stagedBranchesRef.current.set(messageId, {
+              branch,
+              editor: target,
+              expectedRevisions,
+            });
+          } else {
+            branch.destroy();
+          }
         }
       }
 
@@ -4791,7 +4819,7 @@ export function WorkspaceAiDrawer({
       access: effectiveMode,
       authorId: access.agentId,
       delivery: effectiveMode === 'edit' ? 'direct' : 'suggest',
-      filter: editFilter,
+      lens: editLens,
       ...(replyMeta?.reason ? { reason: replyMeta.reason } : {}),
     });
 
@@ -5033,7 +5061,7 @@ export function WorkspaceAiDrawer({
       const workspaceSnapshot =
         pageId && target
           ? serializeAIWorkspaceContext(target, {
-              filter: editFilter,
+              lens: editLens,
               ...(recordProviders ? { recordProviders } : {}),
             })
           : null;
@@ -5239,14 +5267,13 @@ export function WorkspaceAiDrawer({
   ) => {
     if (approve && (pending.pageId !== activePageId || !editor)) return;
 
-    const stagedEntry = stagedSessionsRef.current.get(messageId);
+    const stagedEntry = stagedBranchesRef.current.get(messageId);
     let outcome: Outcome;
 
     const discardStaged = () => {
       if (!stagedEntry) return;
-      stagedEntry.session.discard();
-      stagedEntry.session.dispose();
-      stagedSessionsRef.current.delete(messageId);
+      stagedEntry.branch.destroy();
+      stagedBranchesRef.current.delete(messageId);
     };
 
     if (!approve) {
@@ -5279,8 +5306,12 @@ export function WorkspaceAiDrawer({
         const delivery = effectiveMode === 'edit' ? 'direct' : 'suggest';
         const receipt =
           stagedEntry && stagedEntry.editor === editor
-            ? stagedEntry.session.commit({
+            ? commitAIEditBranch(stagedEntry.branch, editor, {
+                access: effectiveMode,
+                authorId: access.agentId,
                 delivery,
+                expectedRevisions: stagedEntry.expectedRevisions,
+                lens: editLens,
                 ...(pending.reason ? { reason: pending.reason } : {}),
               })
             : editor
@@ -5288,7 +5319,7 @@ export function WorkspaceAiDrawer({
                   access: effectiveMode,
                   authorId: access.agentId,
                   delivery,
-                  filter: editFilter,
+                  lens: editLens,
                   ...(pending.reason ? { reason: pending.reason } : {}),
                 })
               : ({
@@ -5297,8 +5328,8 @@ export function WorkspaceAiDrawer({
                 } as const);
 
         if (stagedEntry) {
-          stagedEntry.session.dispose();
-          stagedSessionsRef.current.delete(messageId);
+          stagedEntry.branch.destroy();
+          stagedBranchesRef.current.delete(messageId);
         }
 
         outcome = receipt.ok
@@ -5909,7 +5940,7 @@ export function WorkspaceAiDrawer({
       task.skillPageIds
     );
     const workspaceSnapshot = serializeAIWorkspaceContext(target, {
-      filter: editFilter,
+      lens: editLens,
       ...(recordProviders ? { recordProviders } : {}),
     });
     const reply = await readReply(
@@ -5940,7 +5971,7 @@ export function WorkspaceAiDrawer({
     const count = applyWorkspaceAiEdits(target, reply?.edits ?? [], {
       access: 'suggest',
       authorId: access.agentId,
-      filter: editFilter,
+      lens: editLens,
       mode: 'suggest',
       ...(reply?.reason ? { reason: reply.reason } : {}),
     });

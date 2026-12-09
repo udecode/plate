@@ -1,6 +1,10 @@
-import type { Descendant, Editor, Path } from '../../core';
-import { openSpeculativeLane, type SpeculativeLane } from '../../facade';
+import { type Editor, type EditorBranch, ElementApi } from '../../core';
+import { createAuthoredEditorView } from '../../facade';
 import { normalizeEscapedAIEditNewlines } from './aiEditNewlines.internal';
+import {
+  type AIVisibilityLens,
+  tryResolveAILensView,
+} from './aiPolicy.internal';
 import type {
   AIContextRecordProvider,
   AIContextRecordRef,
@@ -13,9 +17,7 @@ import type {
   EditorReadBlock,
   EditorReadResult,
   EditorReadSelection,
-  EditorToolErrorCode,
   EditorToolResult,
-  EditorVisibilityFilter,
   EditorWriteReceipt,
 } from './editorAgent';
 
@@ -29,7 +31,7 @@ export type AIEditPatchMode =
   | 'insert_before'
   | 'replace';
 
-/** Write delivery mode for `applyAIEditPatches` and `AIEditPatchSession.commit`. */
+/** Write delivery mode for `applyAIEditPatches` and `commitAIEditBranch`. */
 export type AIEditPatchDelivery = 'direct' | 'suggest';
 
 /** Structured block payload accepted by `AIEditPatch` when block adapters are registered. */
@@ -91,8 +93,8 @@ export type SerializeAIWorkspaceContextOptions = Readonly<{
   blockIds?: readonly string[];
   blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;
   cursor?: string;
-  filter: EditorVisibilityFilter;
   includeSelection?: boolean;
+  lens?: AIVisibilityLens;
   limit?: number;
   maxChars?: number;
   offset?: number;
@@ -107,90 +109,18 @@ export type ApplyAIEditPatchesOptions = Readonly<{
   authorId: string;
   blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;
   delivery?: AIEditPatchDelivery;
-  filter: EditorVisibilityFilter;
+  lens?: AIVisibilityLens;
   reason?: string;
 }>;
 
-/** Preview entry for one staged patch inside `AIEditPatchSession`. */
-export type AIEditPatchPreview = Readonly<{
-  afterText: string;
-  beforeText: string;
-  blockId: string;
-  errorReason?: string;
-  mode: AIEditPatchMode;
-  status: 'ready' | EditorToolErrorCode;
-}>;
-
-/** Lifecycle status of an `AIEditPatchSession`. */
-export type AIEditPatchSessionStatus =
-  | 'committed'
-  | 'discarded'
-  | 'idle'
-  | 'staged'
-  | 'stale';
-
-/** Immutable snapshot emitted by `AIEditPatchSession`. */
-export type AIEditPatchSessionSnapshot = Readonly<{
-  patches: readonly AIEditPatchPreview[];
-  preRevision: string | null;
-  receipt: EditorWriteReceipt | null;
-  status: AIEditPatchSessionStatus;
-}>;
-
-/** Options for `createAIEditPatchSession`. */
-export type CreateAIEditPatchSessionOptions = Readonly<{
+/** Options for committing a staged `EditorBranch` onto a target editor via `commitAIEditBranch`. */
+export type CommitAIEditBranchOptions = Readonly<{
   access?: EditorAgentAccess;
-  allowRemoteMediaUrl?: (url: string) => boolean;
   authorId: string;
-  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;
-  filter: EditorVisibilityFilter;
-}>;
-
-/** Commit options for `AIEditPatchSession.commit`. */
-export type CommitAIEditPatchSessionOptions = Readonly<{
   delivery?: AIEditPatchDelivery;
+  expectedRevisions?: Readonly<Record<string, string>>;
+  lens?: AIVisibilityLens;
   reason?: string;
-}>;
-
-/**
- * Stateful patch staging session backed by ephemeral `SpeculativeLane` drafts
- * and `AuthoredPlugin`. Staged patches emit zero canonical mutations or sync
- * outbox commits, detect concurrent edits inside targeted blocks via singleton
- * `blocks` anchors, and promote atomically on `commit`.
- */
-export type AIEditPatchSession = Readonly<{
-  commit: (options?: CommitAIEditPatchSessionOptions) => EditorWriteReceipt;
-  discard: () => void;
-  dispose: () => void;
-  getSnapshot: () => AIEditPatchSessionSnapshot;
-  stage: (patches: readonly AIEditPatch[]) => AIEditPatchSessionSnapshot;
-  subscribe: (
-    listener: (snapshot: AIEditPatchSessionSnapshot) => void
-  ) => () => void;
-}>;
-
-/** Metadata stored on each `SpeculativeLane` opened by `createAIEditPatchSession`. */
-export type AIEditPatchLaneMeta = Readonly<{
-  afterText: string;
-  beforeText: string;
-  blockId: string;
-  kind: 'ai-patch';
-  mode: AIEditPatchMode;
-}>;
-
-/**
- * Internal summary of one prepared patch item returned by `editorAgent.ts`'s
- * `prepareEdit` bridge for `SpeculativeLane` staging.
- *
- * @internal
- */
-export type PreparedEditSummary = Readonly<{
-  afterText: string;
-  beforeText: string;
-  blockId: string;
-  mode: AIEditPatchMode;
-  path: Path;
-  previewNodes: readonly Descendant[];
 }>;
 
 /**
@@ -208,34 +138,13 @@ export type WorkspaceProtocolBridge = Readonly<{
     options: EditorAgentOptions,
     runtimeConfig?: Readonly<{ ephemeral?: boolean }>
   ) => Readonly<{
-    commitEditsWithLanes: (
-      input: Readonly<Record<string, unknown>>,
-      effectiveDelivery: AIEditPatchDelivery,
-      lanes: ReadonlyArray<
-        SpeculativeLane<readonly Descendant[], AIEditPatchLaneMeta>
-      >
-    ) => EditorWriteReceipt;
     executeSync: (
       shortName: 'edit' | 'read',
       input: Readonly<Record<string, unknown>>,
       forcedAccess?: EditorAgentAccess
     ) => EditorToolResult;
-    prepareEditsSummary: (
-      input: Readonly<Record<string, unknown>>,
-      effectiveDelivery: AIEditPatchDelivery
-    ) =>
-      | Readonly<{
-          items: readonly PreparedEditSummary[];
-          ok: true;
-          preRevision: string;
-        }>
-      | Readonly<{
-          code: EditorToolErrorCode;
-          ok: false;
-          preRevision: string;
-          reason: string;
-        }>;
   }>;
+  readBlockRevision: (editor: Editor, blockId: string) => string | null;
   validateEditPayload: (
     item: Readonly<Record<string, unknown>>,
     label: string,
@@ -430,7 +339,7 @@ export const serializeAIWorkspaceContextInternal = (
     {
       authorId: WORKSPACE_READ_AUTHOR_ID,
       ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
-      filter: options.filter,
+      ...(options.lens !== undefined ? { lens: options.lens } : {}),
       ...(options.recordProviders !== undefined
         ? { recordProviders: options.recordProviders }
         : {}),
@@ -536,7 +445,7 @@ export const applyAIEditPatchesInternal = (
         : {}),
       authorId: options.authorId,
       ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
-      filter: options.filter,
+      ...(options.lens !== undefined ? { lens: options.lens } : {}),
     },
     { ephemeral: true }
   );
@@ -548,354 +457,160 @@ export const applyAIEditPatchesInternal = (
   ) as EditorWriteReceipt;
 };
 
-type StagedLaneRecord = Readonly<{
-  lane: SpeculativeLane<readonly Descendant[], AIEditPatchLaneMeta>;
-  preview: AIEditPatchPreview;
-  unsubscribe: () => void;
-}>;
-
-export const createAIEditPatchSessionInternal = (
+export const commitAIEditBranchInternal = (
   bridge: WorkspaceProtocolBridge,
+  branch: EditorBranch,
   editor: Editor,
-  options: CreateAIEditPatchSessionOptions
-): AIEditPatchSession => {
+  options: CommitAIEditBranchOptions
+): EditorWriteReceipt => {
+  const preRevision = editor.read.revision();
   const access: EditorAgentAccess = options.access ?? 'suggest';
-  const pinnedRoot = editor.read.view.root();
-  const listeners = new Set<(snapshot: AIEditPatchSessionSnapshot) => void>();
+  const delivery: AIEditPatchDelivery = options.delivery ?? 'suggest';
 
-  let disposed = false;
-  let stagedPatches: readonly AIEditPatch[] = Object.freeze([]);
-  let stagedLanes: StagedLaneRecord[] = [];
-  let snapshot: AIEditPatchSessionSnapshot = Object.freeze({
-    patches: Object.freeze([]),
-    preRevision: null,
-    receipt: null,
-    status: 'idle',
-  });
-
-  const emit = () => {
-    for (const listener of [...listeners]) {
-      listener(snapshot);
-    }
-  };
-
-  const setSnapshot = (next: AIEditPatchSessionSnapshot) => {
-    snapshot = Object.freeze(next);
-    emit();
-  };
-
-  const clearLanes = (abort: boolean) => {
-    const previous = stagedLanes;
-
-    stagedLanes = [];
-    stagedPatches = Object.freeze([]);
-
-    for (const entry of previous) {
-      entry.unsubscribe();
-      if (abort) {
-        const laneStatus = entry.lane.snapshot(editor).status;
-
-        if (laneStatus === 'active' || laneStatus === 'stale') {
-          entry.lane.abort();
-        }
-      }
-    }
-  };
-
-  const refreshStagedLaneState = () => {
-    if (disposed || stagedLanes.length === 0) return;
-
-    let anyStale = false;
-    const nextPreviews: AIEditPatchPreview[] = stagedLanes.map((entry) => {
-      const laneSnapshot = entry.lane.snapshot(editor);
-
-      if (laneSnapshot.status === 'active') {
-        return entry.preview;
-      }
-
-      anyStale = true;
-
-      return Object.freeze({
-        ...entry.preview,
-        errorReason:
-          laneSnapshot.staleReason === 'anchor-deleted'
-            ? `Block "${entry.preview.blockId}" was removed while staged.`
-            : `Block "${entry.preview.blockId}" changed while staged.`,
-        status: 'stale' as const,
-      });
+  if (access === 'suggest' && delivery === 'direct') {
+    return Object.freeze({
+      code: 'denied',
+      ok: false,
+      postRevision: preRevision,
+      preRevision,
+      reason: 'Direct edits require access: "edit".',
     });
+  }
 
-    const nextStatus: AIEditPatchSessionStatus = anyStale ? 'stale' : 'staged';
+  const confinedTarget = tryResolveAILensView(
+    editor,
+    options.lens,
+    'commitAIEditBranch'
+  );
 
-    if (
-      snapshot.status !== nextStatus ||
-      nextPreviews.some(
-        (item, index) => item.status !== snapshot.patches[index]?.status
-      )
-    ) {
-      setSnapshot({
-        patches: Object.freeze(nextPreviews),
-        preRevision: snapshot.preRevision,
-        receipt: null,
-        status: nextStatus,
-      });
-    }
-  };
-
-  const buildRuntime = () =>
-    bridge.createRuntime(
-      editor,
-      {
-        access,
-        ...(options.allowRemoteMediaUrl !== undefined
-          ? { allowRemoteMediaUrl: options.allowRemoteMediaUrl }
-          : {}),
-        authorId: options.authorId,
-        ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
-        filter: options.filter,
-      },
-      { ephemeral: true }
-    );
-
-  const stage = (
-    patches: readonly AIEditPatch[]
-  ): AIEditPatchSessionSnapshot => {
-    if (disposed) return snapshot;
-
-    clearLanes(true);
-
-    const parsed = parseAIEditPatchesInternal(bridge, patches, options.blocks);
-    const preRevision = editor.read.revision();
-
-    if (!parsed.ok) {
-      setSnapshot({
-        patches: Object.freeze(
-          patches.map((patch, index) =>
-            Object.freeze({
-              afterText: '',
-              beforeText: '',
-              blockId: typeof patch?.blockId === 'string' ? patch.blockId : '',
-              errorReason: parsed.errors[index] ?? parsed.errors[0],
-              mode: patch?.mode ?? 'replace',
-              status: 'invalid' as const,
-            })
-          )
-        ),
-        preRevision,
-        receipt: null,
-        status: 'stale',
-      });
-
-      return snapshot;
-    }
-
-    if (parsed.patches.length === 0) {
-      setSnapshot({
-        patches: Object.freeze([]),
-        preRevision,
-        receipt: null,
-        status: 'idle',
-      });
-
-      return snapshot;
-    }
-
-    const runtime = buildRuntime();
-    const defaultDelivery: AIEditPatchDelivery =
-      access === 'edit' ? 'direct' : 'suggest';
-    const prepared = runtime.prepareEditsSummary(
-      toEditToolInput(parsed.patches, defaultDelivery),
-      defaultDelivery
-    );
-
-    if (!prepared.ok) {
-      setSnapshot({
-        patches: Object.freeze(
-          parsed.patches.map((patch) =>
-            Object.freeze({
-              afterText: '',
-              beforeText: '',
-              blockId: patch.blockId,
-              errorReason: prepared.reason,
-              mode: patch.mode ?? 'replace',
-              status: prepared.code,
-            })
-          )
-        ),
-        preRevision: prepared.preRevision,
-        receipt: null,
-        status: 'stale',
-      });
-
-      return snapshot;
-    }
-
-    const opened: StagedLaneRecord[] = [];
-    const previews: AIEditPatchPreview[] = [];
-
-    for (const item of prepared.items) {
-      const preview: AIEditPatchPreview = Object.freeze({
-        afterText: item.afterText,
-        beforeText: item.beforeText,
-        blockId: item.blockId,
-        mode: item.mode,
-        status: 'ready',
-      });
-
-      // Singleton `blocks` anchors trigger Plite's covered-node JSON comparison
-      // on every commit, catching both in-block edits and target deletions.
-      const lane = openSpeculativeLane<
-        readonly Descendant[],
-        AIEditPatchLaneMeta
-      >(editor, {
-        anchor: {
-          from: item.path,
-          kind: 'blocks',
-          ...(pinnedRoot !== undefined && pinnedRoot !== 'main'
-            ? { root: pinnedRoot }
-            : {}),
-          to: item.path,
-        },
-        meta: Object.freeze({
-          afterText: item.afterText,
-          beforeText: item.beforeText,
-          blockId: item.blockId,
-          kind: 'ai-patch' as const,
-          mode: item.mode,
-        }),
-        onConflict: 'stale',
-        scheduler: 'sync',
-        stablePrefix: item.previewNodes,
-      });
-
-      const unsubscribe = lane.subscribe(() => {
-        refreshStagedLaneState();
-      });
-
-      opened.push({ lane, preview, unsubscribe });
-      previews.push(preview);
-    }
-
-    stagedPatches = parsed.patches;
-    stagedLanes = opened;
-
-    setSnapshot({
-      patches: Object.freeze(previews),
-      preRevision: prepared.preRevision,
-      receipt: null,
-      status: 'staged',
+  if (!confinedTarget) {
+    return Object.freeze({
+      code: 'denied',
+      ok: false,
+      postRevision: preRevision,
+      preRevision,
+      reason: 'Target root is hidden by the active lens.',
     });
+  }
 
-    return snapshot;
-  };
+  // Enforce approval-time per-block revision staleness before 3-way merge.
+  const expectedEntries = Object.entries(options.expectedRevisions ?? {});
 
-  const commit = (
-    commitOptions: CommitAIEditPatchSessionOptions = {}
-  ): EditorWriteReceipt => {
-    const preRevision = editor.read.revision();
+  for (const [blockId, expectedRevision] of expectedEntries) {
+    const liveRevision = bridge.readBlockRevision(confinedTarget, blockId);
 
-    if (disposed) {
-      return Object.freeze({
-        code: 'aborted',
-        ok: false,
-        postRevision: preRevision,
-        preRevision,
-        reason: 'Patch session has been disposed.',
-      });
-    }
-
-    const delivery: AIEditPatchDelivery = commitOptions.delivery ?? 'suggest';
-
-    if (access === 'suggest' && delivery === 'direct') {
-      return Object.freeze({
-        code: 'denied',
-        ok: false,
-        postRevision: preRevision,
-        preRevision,
-        reason: 'Direct edits require access: "edit".',
-      });
-    }
-
-    if (stagedLanes.length === 0 || stagedPatches.length === 0) {
-      return Object.freeze({
-        code: 'unchanged',
-        ok: false,
-        postRevision: preRevision,
-        preRevision,
-        reason: 'No staged patches to commit.',
-      });
-    }
-
-    refreshStagedLaneState();
-
-    if (
-      stagedLanes.some(
-        (entry) => entry.lane.snapshot(editor).status !== 'active'
-      )
-    ) {
+    if (liveRevision === null || liveRevision !== expectedRevision) {
       return Object.freeze({
         code: 'stale',
         ok: false,
-        postRevision: editor.read.revision(),
+        postRevision: confinedTarget.read.revision(),
         preRevision,
-        reason: 'One or more staged patches became stale before commit.',
+        reason: `Block "${blockId}" changed before approval.`,
       });
     }
+  }
 
-    const runtime = buildRuntime();
-    const receipt = runtime.commitEditsWithLanes(
-      toEditToolInput(stagedPatches, delivery, commitOptions.reason),
-      delivery,
-      stagedLanes.map((entry) => entry.lane)
-    );
+  const beforeBlockRevisions = new Map<string, string>();
+  const beforeBlockIds = new Set<string>();
 
-    if (receipt.ok) {
-      const committedPreviews = snapshot.patches;
+  for (const child of confinedTarget.read.children()) {
+    if (!ElementApi.isElement(child)) continue;
+    const { id } = child as Readonly<{ id?: unknown }>;
 
-      clearLanes(false);
-      setSnapshot({
-        patches: committedPreviews,
-        preRevision: receipt.preRevision,
-        receipt,
-        status: 'committed',
-      });
+    if (typeof id === 'string' && id.length > 0) {
+      beforeBlockIds.add(id);
+      const rev = bridge.readBlockRevision(confinedTarget, id);
+
+      if (rev !== null) beforeBlockRevisions.set(id, rev);
     }
+  }
 
-    return receipt;
-  };
+  const targetRoot = confinedTarget.read.view.root();
+  const mergeTarget =
+    delivery === 'suggest'
+      ? createAuthoredEditorView(confinedTarget, {
+          authorId: options.authorId,
+          authored: { intent: 'propose' },
+          ...(targetRoot && targetRoot !== 'main' ? { root: targetRoot } : {}),
+          writePolicy: 'propose-only',
+        })
+      : confinedTarget;
 
-  const discard = () => {
-    if (disposed) return;
+  const mergeResult = branch.merge({
+    ...(delivery === 'suggest' && options.reason
+      ? { proposal: { data: { reason: options.reason } } }
+      : {}),
+    target: mergeTarget,
+  });
 
-    clearLanes(true);
-    setSnapshot({
-      patches: Object.freeze([]),
-      preRevision: null,
-      receipt: null,
-      status: 'discarded',
+  if (mergeResult.status === 'conflict') {
+    return Object.freeze({
+      code: 'stale',
+      ok: false,
+      postRevision: confinedTarget.read.revision(),
+      preRevision,
+      reason: 'Staged branch conflicted with concurrent document edits.',
     });
-  };
+  }
 
-  const dispose = () => {
-    if (disposed) return;
+  if (mergeResult.status === 'blocked') {
+    return Object.freeze({
+      code: 'denied',
+      ok: false,
+      postRevision: confinedTarget.read.revision(),
+      preRevision,
+      reason: `Merge blocked by target policy (${mergeResult.reason}).`,
+    });
+  }
 
-    disposed = true;
-    clearLanes(true);
-    listeners.clear();
-  };
+  if (mergeResult.status === 'unchanged') {
+    return Object.freeze({
+      code: 'unchanged',
+      ok: false,
+      postRevision: confinedTarget.read.revision(),
+      preRevision,
+      reason: 'Staged branch produced no changes.',
+    });
+  }
+
+  // Build receipt from the landed target so reminted IDs and post-proposal revisions are exact.
+  const postRevision = confinedTarget.read.revision();
+  const affectedBlockIds: string[] = [];
+  const blockRevisions: Record<string, string> = {};
+  const afterBlockIds = new Set<string>();
+
+  for (const child of confinedTarget.read.children()) {
+    if (!ElementApi.isElement(child)) continue;
+    const { id } = child as Readonly<{ id?: unknown }>;
+
+    if (typeof id !== 'string' || id.length === 0) continue;
+    afterBlockIds.add(id);
+    const rev = bridge.readBlockRevision(confinedTarget, id);
+
+    if (rev === null) continue;
+    if (!beforeBlockIds.has(id) || beforeBlockRevisions.get(id) !== rev) {
+      affectedBlockIds.push(id);
+      blockRevisions[id] = rev;
+    }
+  }
+
+  for (const id of beforeBlockIds) {
+    if (!afterBlockIds.has(id)) {
+      affectedBlockIds.push(id);
+    }
+  }
 
   return Object.freeze({
-    commit,
-    discard,
-    dispose,
-    getSnapshot: () => snapshot,
-    stage,
-    subscribe: (listener: (next: AIEditPatchSessionSnapshot) => void) => {
-      listeners.add(listener);
-
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    affectedBlockIds: Object.freeze(affectedBlockIds),
+    blockRevisions: Object.freeze(blockRevisions),
+    ...(mergeResult.changeId !== undefined
+      ? { changeId: mergeResult.changeId }
+      : {}),
+    code: 'applied' as const,
+    delivery,
+    kind: 'write' as const,
+    ok: true as const,
+    postRevision,
+    preRevision,
   });
 };

@@ -1,8 +1,10 @@
 import {
+  defineLens,
   definePlugin,
   type Descendant,
   type Editor,
   type EditorDocumentValue,
+  type EditorLens,
   type Element,
   ElementApi,
   HistoryPlugin,
@@ -12,7 +14,6 @@ import {
   property,
   TextApi,
 } from 'platejs';
-import type { EditorVisibilityFilter } from 'platejs/ai';
 import {
   BaseInkPlugin,
   type InkCopy,
@@ -291,20 +292,15 @@ export const isFullyRedactedBlock = (block: Element): boolean => {
 };
 
 /**
- * Visibility filter that hides every fully redacted block from AI agents, draft
- * sessions, and the client projection.
+ * Visibility lens that hides every fully redacted block from AI agents and
+ * draft sessions.
  */
-export const createRedactionVisibilityFilter = (): EditorVisibilityFilter => ({
-  forDocument: () => (ctx) => !isFullyRedactedBlock(ctx.block),
-});
-
-const visibilityPredicate = (document: EditorDocumentValue) => {
-  const filter = createRedactionVisibilityFilter();
-
-  if (filter === 'allow-all') return () => true;
-
-  return typeof filter === 'function' ? filter : filter.forDocument(document);
-};
+export const createRedactionVisibilityLens = (): EditorLens =>
+  defineLens({
+    blocks: {
+      where: (block) => !isFullyRedactedBlock(block),
+    },
+  });
 
 const withoutInk = <T>(
   entries: Readonly<Record<string, T>> | undefined
@@ -351,9 +347,8 @@ export const projectClientDocument = (
     return out;
   };
 
-  const visible = visibilityPredicate(document);
-  const kept = document.children.filter((block, index) =>
-    visible({ block, path: [index] })
+  const kept = document.children.filter(
+    (block) => !isFullyRedactedBlock(block)
   );
   const children = kept.map((block) => ({
     ...block,

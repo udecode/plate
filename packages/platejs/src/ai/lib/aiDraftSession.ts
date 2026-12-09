@@ -10,6 +10,7 @@ import {
   type Editor,
   type Element,
   ElementApi,
+  isLensPathPrunedContainer,
   NodeApi,
   type NodeKey,
   type Path,
@@ -41,16 +42,11 @@ import {
   suggestionBlocks,
 } from './aiOutputLanding.internal';
 import {
+  type AIVisibilityLens,
   findDisallowedRemoteMediaUrlsInMarkdown,
-  hasHiddenDescendant,
-  isEditorVisibilityFilter,
-  isPathVisible,
-  isRangeVisible,
-  pruneHiddenDescendants,
-  resolveVisibilityFilter,
   sanitizeRemoteMediaNodes,
+  tryResolveAILensView,
 } from './aiPolicy.internal';
-import type { EditorVisibilityFilter } from './editorAgent';
 import {
   type AILockedBlockRef,
   LOCKED_BLOCK_PLACEHOLDER_TAG,
@@ -103,7 +99,7 @@ export type AIDraftCommentMatch = Readonly<{
 export type AIDraftSessionOptions = Readonly<{
   allowRemoteMediaUrl?: (url: string) => boolean;
   authorId: string;
-  filter: EditorVisibilityFilter;
+  lens?: AIVisibilityLens;
   lockedBlocks?: readonly AILockedBlockRef[];
   mode: AIDraftMode;
   tableCells?: readonly AILockedBlockRef[];
@@ -274,7 +270,7 @@ const toElementValue = (nodes: readonly Descendant[]): Value =>
  * selection, visibility filter, and remote-media policy.
  */
 export const createAIDraftSession = (
-  editor: Editor,
+  rawEditor: Editor,
   options: AIDraftSessionOptions
 ): AIDraftSession => {
   if (
@@ -283,39 +279,39 @@ export const createAIDraftSession = (
   ) {
     throw new TypeError('createAIDraftSession requires a non-empty authorId.');
   }
-  if (!isEditorVisibilityFilter(options.filter)) {
-    throw new TypeError(
-      'createAIDraftSession requires filter to be "allow-all", a function, or { forDocument }.'
-    );
-  }
 
-  const { authorId } = options;
-  const { filter } = options;
-  const currentFilter = (target: Editor = editor) =>
-    resolveVisibilityFilter(target, filter);
-  const { mode } = options;
-  const pinnedRoot = editor.read.view.root();
+  const confinedEditor = tryResolveAILensView(
+    rawEditor,
+    options.lens,
+    'createAIDraftSession'
+  );
+  const editor = confinedEditor ?? rawEditor;
+  const { authorId, mode } = options;
+  const pinnedRoot = rawEditor.read.view.root();
   const baselineRevision = editor.read.revision();
-  const currentSelection = editor.read.selection();
+  const currentSelection = confinedEditor ? editor.read.selection() : null;
   const capturedSelection = currentSelection
     ? cloneDeep(currentSelection)
     : null;
-  const resolvedSelection = resolveAISelectedBlocks(editor);
-  const initialRoots = editor.read.value().roots;
-  const initialFilter = currentFilter(editor);
-  const selectionContainsHiddenBlocks = resolvedSelection.entries.some(
-    ([node, path]) =>
-      !isPathVisible(editor, initialFilter, path, pinnedRoot) ||
-      hasHiddenDescendant(initialFilter, node, path, pinnedRoot, initialRoots)
-  );
-  const visibleEntries = resolvedSelection.entries.filter(
-    ([node, path]) =>
-      isPathVisible(editor, initialFilter, path, pinnedRoot) &&
-      pruneHiddenDescendants(initialFilter, node, path, pinnedRoot) !== null
-  );
+  const rawSelectedEntries = resolveAISelectedBlocks(rawEditor).entries;
+  const resolvedSelection = confinedEditor
+    ? resolveAISelectedBlocks(editor)
+    : {
+        entries: [] as ReadonlyArray<readonly [Element, Path]>,
+        partialLockedContainer: false,
+      };
+  const selectionContainsHiddenBlocks =
+    !confinedEditor ||
+    resolvedSelection.entries.length < rawSelectedEntries.length ||
+    resolvedSelection.entries.some(([, path]) =>
+      isLensPathPrunedContainer(editor, path, pinnedRoot)
+    );
+  const visibleEntries = resolvedSelection.entries;
 
   const selectionAnchor =
-    capturedSelection && RangeApi.isExpanded(capturedSelection)
+    confinedEditor &&
+    capturedSelection &&
+    RangeApi.isExpanded(capturedSelection)
       ? editor.anchor(capturedSelection, {
           association: 'inward',
           deletion: 'drop',
@@ -330,13 +326,10 @@ export const createAIDraftSession = (
     if (key) targetNodeKeys.push(key);
   }
 
-  if (targetNodeKeys.length === 0 && capturedSelection) {
+  if (confinedEditor && targetNodeKeys.length === 0 && capturedSelection) {
     const currentBlock = editor.read.nodes.block({ at: capturedSelection });
 
-    if (
-      currentBlock &&
-      isPathVisible(editor, filter, currentBlock[1], pinnedRoot)
-    ) {
+    if (currentBlock) {
       const key = editor.key(currentBlock[0]);
 
       if (key) targetNodeKeys.push(key);
@@ -347,9 +340,11 @@ export const createAIDraftSession = (
   const expectedLockedRefs: string[] = [];
 
   for (const lockedRef of options.lockedBlocks ?? []) {
-    const entry = editor.read.nodes.get(lockedRef.path, {
-      match: ElementApi.isElement,
-    });
+    const entry = confinedEditor
+      ? editor.read.nodes.get(lockedRef.path, {
+          match: ElementApi.isElement,
+        })
+      : undefined;
     const key = entry ? editor.key(entry[0]) : undefined;
 
     if (key) {
@@ -361,7 +356,7 @@ export const createAIDraftSession = (
   const tableCellAllowlist = new Map<string, NodeKey>();
 
   for (const cellRef of options.tableCells ?? []) {
-    if (!isPathVisible(editor, filter, cellRef.path, pinnedRoot)) continue;
+    if (!confinedEditor) continue;
 
     const entry = editor.read.nodes.get(cellRef.path, {
       match: ElementApi.isElement,
@@ -681,7 +676,7 @@ export const createAIDraftSession = (
 
   const resolveOrderedTargetsFromNodes = (
     nodesApi: Pick<Editor['read']['nodes'], 'get'>,
-    view: Editor
+    _view: Editor
   ): Array<readonly [Element, Path]> | null => {
     if (targetNodeKeys.length === 0) return null;
 
@@ -691,7 +686,6 @@ export const createAIDraftSession = (
       const entry = nodesApi.get(key, { match: ElementApi.isElement });
 
       if (!entry) return null;
-      if (!isPathVisible(view, filter, entry[1], pinnedRoot)) return null;
       entries.push([entry[0], entry[1]]);
     }
 
@@ -854,22 +848,12 @@ export const createAIDraftSession = (
 
   const hasHiddenEditableTarget = (
     entries: ReadonlyArray<readonly [Element, Path]>
-  ): boolean => {
-    const { roots } = editor.read.value();
-
-    return (
-      selectionContainsHiddenBlocks ||
-      entries.some(([node, path]) =>
-        hasHiddenDescendant(
-          currentFilter(editor),
-          node,
-          path,
-          pinnedRoot,
-          roots
-        )
-      )
+  ): boolean =>
+    selectionContainsHiddenBlocks ||
+    !confinedEditor ||
+    entries.some(([, path]) =>
+      isLensPathPrunedContainer(editor, path, pinnedRoot)
     );
-  };
 
   const isRevisionCurrent = (): boolean => isTargetAnchorCurrent(getRootView());
 
@@ -2093,22 +2077,11 @@ export const createAIDraftSession = (
       match: ElementApi.isElement,
     });
 
-    if (
-      !cellEntry ||
-      !isPathVisible(proposeView, filter, cellEntry[1], pinnedRoot)
-    ) {
+    if (!confinedEditor || !cellEntry) {
       return Object.freeze({ status: 'stale' });
     }
 
-    if (
-      hasHiddenDescendant(
-        currentFilter(proposeView),
-        cellEntry[0],
-        cellEntry[1],
-        pinnedRoot,
-        editor.read.value().roots
-      )
-    ) {
+    if (isLensPathPrunedContainer(proposeView, cellEntry[1], pinnedRoot)) {
       return Object.freeze({
         refusal: { reason: 'hidden-content', ref: record.ref },
         status: 'refused',
@@ -2260,27 +2233,18 @@ export const createAIDraftSession = (
     }> = [];
     let flat = '';
 
+    if (!confinedEditor) return null;
+
     const appendBlockTexts = (
       node: Element,
       blockPath: Path,
       clipStart?: Readonly<{ offset: number; path: Path }>,
       clipEnd?: Readonly<{ offset: number; path: Path }>
     ) => {
-      const pruned = pruneHiddenDescendants(
-        currentFilter(rootView),
-        node,
-        blockPath,
-        pinnedRoot
-      );
-
-      if (!pruned) return;
-
       let addedAny = false;
 
       for (const [textNode, relPath] of NodeApi.texts(node)) {
         const leafPath = [...blockPath, ...relPath];
-
-        if (!isPathVisible(rootView, filter, leafPath, pinnedRoot)) continue;
 
         if (clipStart && PathApi.compare(leafPath, clipStart.path) < 0) {
           continue;
@@ -2354,7 +2318,7 @@ export const createAIDraftSession = (
         }
       }
 
-      if (entry && isPathVisible(rootView, filter, entry[1], pinnedRoot)) {
+      if (entry) {
         const startPath = entry[1];
         const parentPath = startPath.slice(0, -1);
         const startIndex = startPath.at(-1) ?? 0;
@@ -2375,10 +2339,6 @@ export const createAIDraftSession = (
 
           const siblingPath = [...parentPath, index];
 
-          if (!isPathVisible(rootView, filter, siblingPath, pinnedRoot)) {
-            continue;
-          }
-
           appendBlockTexts(sibling, siblingPath);
         }
       }
@@ -2391,7 +2351,6 @@ export const createAIDraftSession = (
       const blocks = [...rootView.read.nodes.blocks({ at: liveRange })];
 
       for (const [node, path] of blocks) {
-        if (!isPathVisible(rootView, filter, path, pinnedRoot)) continue;
         appendBlockTexts(node, path, clipStart, clipEnd);
       }
     } else {
@@ -2486,10 +2445,6 @@ export const createAIDraftSession = (
     if (!anchor || !focus) return null;
 
     const candidateRange: Range = { anchor, focus };
-
-    if (!isRangeVisible(rootView, filter, candidateRange, pinnedRoot)) {
-      return null;
-    }
 
     return pinnedRoot !== undefined
       ? {

@@ -42,11 +42,11 @@ import * as React from 'react';
 import { toast } from 'sonner';
 
 import {
-  aiVisibilityFilter,
+  aiVisibilityLens,
   getAIConfig,
-  isAIVisiblePath,
   readAISelectionExcerpt,
   resolveAiGatewayModelId,
+  resolveAIVisibleView,
   serializeAIVisibleMarkdown,
 } from '@/registry/components/editor/ai-config';
 import { createCommentValue } from '@/registry/components/editor/comment';
@@ -285,9 +285,9 @@ const buildInlineRequest = (
   requested: InlineAIIntent | undefined
 ): InlineAIRequest => {
   const intent = resolveIntent(editor, requested);
-  const filter = aiVisibilityFilter;
+  const lens = aiVisibilityLens;
   const { recordRefs } = serializeAIWorkspaceContext(editor, {
-    filter,
+    lens,
     limit: 200,
     recordProviders: [DATABASE_RECORD_PROVIDER],
   });
@@ -313,34 +313,33 @@ const buildInlineRequest = (
     }
 
     if (intent === 'table') {
+      const view = resolveAIVisibleView(editor);
       const lockedBlocks: AILockedBlockRef[] = [];
       const tableCells: BlockRef[] = [];
 
-      selectedTableCells(editor).forEach(([cell, path], index) => {
-        if (!isAIVisiblePath(editor, path)) return;
+      if (view) {
+        selectedTableCells(view as Editor).forEach(([cell, path], index) => {
+          const ref = `c${index + 1}`;
+          const cellRef = { path, ref };
 
-        const ref = `c${index + 1}`;
-        const cellRef = { path, ref };
+          if (
+            !hasEditableAISelection(editor, { lens, tableCells: [cellRef] })
+          ) {
+            return;
+          }
 
-        if (
-          !hasEditableAISelection(editor, { filter, tableCells: [cellRef] })
-        ) {
-          return;
-        }
-
-        lockedBlocks.push(cellRef);
-        tableCells.push({
-          markdown: serializeAIVisibleMarkdown(
-            editor,
-            elementEntries(cell.children, path)
-          ),
-          ref,
+          lockedBlocks.push(cellRef);
+          tableCells.push({
+            markdown: serializeAIVisibleMarkdown(
+              view,
+              elementEntries(cell.children, path)
+            ),
+            ref,
+          });
         });
-      });
+      }
 
-      if (
-        !hasEditableAISelection(editor, { filter, tableCells: lockedBlocks })
-      ) {
+      if (!hasEditableAISelection(editor, { lens, tableCells: lockedBlocks })) {
         return { error: 'AI cannot edit the selected cells.', ok: false };
       }
 
@@ -353,14 +352,14 @@ const buildInlineRequest = (
     }
 
     if (intent === 'edit') {
-      if (!hasEditableAISelection(editor, { filter })) {
+      if (!hasEditableAISelection(editor, { lens })) {
         return {
           error: 'AI cannot edit this selection: it is locked or hidden.',
           ok: false,
         };
       }
 
-      const edit = serializeAIEditContext(editor, { filter });
+      const edit = serializeAIEditContext(editor, { lens });
 
       return {
         ctx: {
@@ -381,8 +380,8 @@ const buildInlineRequest = (
     const block = editor.read.nodes.block();
     const selectionMarkdown = isSelecting(editor)
       ? serializeAISelectionMarkdown(editor, {
-          filter,
           includeSelectionMarkers: true,
+          lens,
         })
       : block
         ? serializeAIVisibleMarkdown(editor, [block])
@@ -921,7 +920,7 @@ export function useInlineAIChat(): InlineAIChat {
       setAsk(null);
       ai.api.start({
         authorId: aiUser.id,
-        filter: aiVisibilityFilter,
+        lens: aiVisibilityLens,
         mode: request.mode,
         preserveShowChanges: options.preserveShowChanges ?? isFollowUp,
         ...(request.lockedBlocks ? { lockedBlocks: request.lockedBlocks } : {}),
@@ -1014,7 +1013,7 @@ export function useInlineAIChat(): InlineAIChat {
       // drops what model output may not carry and anchors below the selection.
       ai.api.start({
         authorId: aiUser.id,
-        filter: aiVisibilityFilter,
+        lens: aiVisibilityLens,
         mode: 'detached',
       });
       ai.api.set(answer);

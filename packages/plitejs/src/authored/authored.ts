@@ -3489,8 +3489,11 @@ export const createAuthoredPlugin = (
         if (!('change' in decided)) return decided.result;
 
         const owner = getEditorRuntimeOwner(editor);
+        const lensed = isEditorLensView(editor);
+        const readCanonicalTxValue = () =>
+          lensed ? owner.read.value() : tx.value();
         const update = getActiveEditorUpdateId(editor);
-        const beforeDoc = tx.value();
+        const beforeDoc = readCanonicalTxValue();
         const before = beforeDoc as JsonEditorValue;
 
         if (update) {
@@ -3511,7 +3514,7 @@ export const createAuthoredPlugin = (
           }
 
           if (withdraws) {
-            const afterDecide = tx.value();
+            const afterDecide = readCanonicalTxValue();
             const relink = relinkCuts(
               decided.change,
               before,
@@ -3539,7 +3542,7 @@ export const createAuthoredPlugin = (
                     phase.initialBefore
                   )
                 : appliedChange;
-              phase.postWithdrawValue = tx.value();
+              phase.postWithdrawValue = readCanonicalTxValue();
               for (const id of decided.result.ids) phase.withdrawnIds.add(id);
             }
           } else if (update) {
@@ -3547,7 +3550,7 @@ export const createAuthoredPlugin = (
           }
           if (update) {
             phaseOf(stateOf(editor), update).decisionSpans.push({
-              after: tx.value(),
+              after: readCanonicalTxValue(),
               before: beforeDoc,
             });
           }
@@ -3576,14 +3579,17 @@ export const createAuthoredPlugin = (
             }
           : undefined;
 
+        const owner = getEditorRuntimeOwner(editor);
+        const lensed = isEditorLensView(editor);
+
         return decideOn(
           editor,
-          tx.value(),
+          lensed ? owner.read.value() : tx.value(),
           decisions,
           withdraws,
           (decided) => apply(decided, withdraws),
           token,
-          (key) => tx.nodes.path(key)
+          (key) => (lensed ? owner.read.nodes.path(key) : tx.nodes.path(key))
         );
       };
 

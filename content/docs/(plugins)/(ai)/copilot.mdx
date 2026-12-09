@@ -136,7 +136,7 @@ const plugins = [
   - `onError`: Handles a current request failure.
   - `onFinish`: Runs after a completion finishes. An empty HTTP 200 stream or a `null`/`undefined`/`''` callback return ends cleanly with no completion and no error.
 - `debounceDelay`: Delay in milliseconds for auto-triggering suggestions after typing stops.
-- `filter`: Visibility filter (`EditorVisibilityFilter`) applied to every block read by the default FIM `getPrompt`.
+- `lens`: Visibility lens (`AIVisibilityLens`) applied to every block read by the default FIM `getPrompt`.
 - `renderGhostText`: React component that renders `suggestionNodes` inline after the caret.
 - `shortcuts`: Keyboard shortcuts for accepting, rejecting, and triggering completions.
 
@@ -563,9 +563,9 @@ Plugin for streaming inline AI text completions.
 
   Delay in milliseconds before debounced triggers run.
   - **Default:** `0`
-- `filter` (`EditorVisibilityFilter` *(optional)*):
+- `lens` (`AIVisibilityLens` *(optional)*):
 
-  Visibility filter applied to every block read by the default FIM `getPrompt`.
+  Visibility lens applied to every block read by the default FIM `getPrompt`.
   - **Default:** `'allow-all'`
 - `getNextWord` (`(options: { text: string }) => { firstWord: string; remainingText: string }` *(optional)*): Word-boundary splitter used for text leaves inside `acceptNextWord` (handles Latin and CJK boundaries).
 - `getPrompt` (`(options: { editor: Editor }) => string` *(optional)*):

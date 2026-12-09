@@ -9,7 +9,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { AgentChat } from '@/registry/components/editor/agent-chat';
 import { AiCaret } from '@/registry/components/editor/ai-caret';
-import { aiVisibilityFilter } from '@/registry/components/editor/ai-config';
+import { aiVisibilityLens } from '@/registry/components/editor/ai-config';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
   Editor,
@@ -56,9 +56,8 @@ function AIDemoWorkspace({
     access,
     authorId: aiUser.id,
     comments: true,
-    debug: process.env.NODE_ENV === 'development',
-    filter: aiVisibilityFilter,
     ink: true,
+    lens: aiVisibilityLens,
   });
 
   return (

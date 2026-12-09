@@ -1,5 +1,7 @@
 import {
+  composeLenses,
   createEditorView,
+  defineLens,
   type Editor,
   type Element,
   type Path,
@@ -7,7 +9,11 @@ import {
   type RootKey,
 } from '../../core';
 import { type MutationBudget, snapshotEditorJsonValue } from '../../facade';
-import { isEditorVisibilityFilter, isPathVisible } from './aiPolicy.internal';
+import {
+  type AIVisibilityLens,
+  isAIVisibilityLens,
+  tryResolveAILensView,
+} from './aiPolicy.internal';
 import type {
   EditorAgent,
   EditorAgentAccess,
@@ -22,7 +28,6 @@ import type {
   EditorToolErrorCode,
   EditorToolErrorResult,
   EditorToolResult,
-  EditorVisibilityFilter,
   GetEditorToolsOptions,
 } from './editorAgent';
 import {
@@ -60,19 +65,23 @@ export type SyncServerAgentPresenceSelection = Readonly<{
 /** Ephemeral non-socket presence payload passed to `SyncServerAgentHost.setPresence`. */
 export type SyncServerAgentPresenceInput = Readonly<{
   epoch?: string;
+  followPeerId?: string;
   meta?: Readonly<Record<string, unknown>>;
   pointer?: Readonly<{
     surface?: string;
     x: number;
     y: number;
   }>;
+  reservation?: Readonly<Record<string, unknown>>;
   selection?: SyncServerAgentPresenceSelection | null;
   ttlMs?: number;
   version?: number;
+  viewport?: Readonly<Record<string, unknown>>;
 }>;
 
 /** Optional lease slot options passed to `SyncServerAgentHost.setPresence`. */
 export type SyncServerAgentPresenceOptions = Readonly<{
+  expectedGeneration?: number;
   leaseId?: string;
 }>;
 
@@ -161,19 +170,28 @@ export type SyncServerAgentOptions = Readonly<{
   blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;
   /** Optional deterministic per-turn mutation ceiling forwarded to `server.run`. */
   budget?: MutationBudget;
-  debug?: boolean;
   editorId?: string;
+  /** Optional monotonic generation CAS fence forwarded to `server.setPresence`. */
+  expectedGeneration?: number;
   expiresAt?: number;
-  filter: EditorVisibilityFilter;
+  /** Optional 1-hop peer follow target forwarded to `server.setPresence`. */
+  followPeerId?: string;
   grantMeta?: Readonly<Record<string, unknown>>;
   idempotencyStore?: EditorIdempotencyStore;
   ink?: boolean;
+  /** Optional presence lease slot id and TTL forwarded to `server.setPresence`. */
+  lease?: Readonly<{ id?: string; ttlMs?: number }>;
+  lens: AIVisibilityLens;
   onTrace?: (event: EditorAgentTraceEvent) => void;
   prefix?: string;
+  /** Optional soft block/range reservation forwarded to `server.setPresence`. */
+  reservation?: Readonly<Record<string, unknown>>;
   /** When `true`, turns refuse with `'stale'` if touching blocks exclusively reserved by another peer's lease. */
   respectReservations?: boolean;
   room: string;
   root?: RootKey;
+  /** Optional collaborative viewport forwarded to `server.setPresence`. */
+  viewport?: Readonly<Record<string, unknown>>;
 }>;
 
 type EphemeralSyncRuntime = Readonly<{
@@ -212,6 +230,8 @@ export type SyncServerAgentRuntimeDeps = Readonly<{
   ) => string | null;
 }>;
 
+const PER_TURN_FRESH_LENS = defineLens({});
+
 const mapSyncRefusalCode = (reason?: string): EditorToolErrorCode => {
   switch (reason) {
     case 'expired':
@@ -247,18 +267,24 @@ export const createSyncServerAgentInternal = (
   if (typeof options.room !== 'string' || options.room.trim().length === 0) {
     throw new TypeError('createSyncServerAgent requires a non-empty room.');
   }
-  if (!isEditorVisibilityFilter(options.filter)) {
+  if (!isAIVisibilityLens(options.lens)) {
     throw new TypeError(
-      'createSyncServerAgent requires filter to be "allow-all", a function, or { forDocument }.'
+      'createSyncServerAgent requires lens to be "allow-all" or an EditorLens.'
     );
   }
 
   const access = deps.validateAccess(options.access);
-  const { authorId, filter, room, root } = options;
-  const debugEnabled = Boolean(options.debug);
+  const { authorId, lens, room, root } = options;
   const inkEnabled = Boolean(options.ink);
   const prefix = deps.validatePrefix(options.prefix ?? DEFAULT_PREFIX);
-  const leaseId = sanitizeLeaseId(options.editorId);
+  const leaseId = sanitizeLeaseId(options.lease?.id ?? options.editorId);
+  const leaseTtlMs = options.lease?.ttlMs;
+  const presenceOptions: SyncServerAgentPresenceOptions = Object.freeze({
+    ...(options.expectedGeneration !== undefined
+      ? { expectedGeneration: options.expectedGeneration }
+      : {}),
+    leaseId,
+  });
   const runTurnOptions: SyncServerAgentTurnOptions | undefined =
     options.budget !== undefined || options.respectReservations === true
       ? Object.freeze({
@@ -272,7 +298,6 @@ export const createSyncServerAgentInternal = (
     access,
     ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
     comments: false,
-    debug: debugEnabled,
     ink: inkEnabled,
     prefix,
   });
@@ -283,7 +308,6 @@ export const createSyncServerAgentInternal = (
           access: 'suggest',
           ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
           comments: false,
-          debug: debugEnabled,
           ink: inkEnabled,
           prefix,
         });
@@ -331,10 +355,29 @@ export const createSyncServerAgentInternal = (
   ): Promise<void> => {
     if (!server.setPresence) return Promise.resolve();
 
-    return server.setPresence(room, fixedGrant, payload, { leaseId }).then(
-      () => undefined,
-      () => undefined
-    );
+    const enrichedPayload =
+      payload === null
+        ? null
+        : {
+            ...(options.followPeerId !== undefined
+              ? { followPeerId: options.followPeerId }
+              : {}),
+            ...(options.reservation !== undefined
+              ? { reservation: options.reservation }
+              : {}),
+            ...(leaseTtlMs !== undefined ? { ttlMs: leaseTtlMs } : {}),
+            ...(options.viewport !== undefined
+              ? { viewport: options.viewport }
+              : {}),
+            ...payload,
+          };
+
+    return server
+      .setPresence(room, fixedGrant, enrichedPayload, presenceOptions)
+      .then(
+        () => undefined,
+        () => undefined
+      );
   };
 
   const clearOuterPresence = (notifyServer: boolean) => {
@@ -429,6 +472,10 @@ export const createSyncServerAgentInternal = (
   ) => {
     const targetEditor =
       root !== undefined ? createEditorView(roomView, { root }) : roomView;
+    // Mint a fresh lens handle per server turn so live external ACL revocations
+    // re-evaluate immediately instead of reusing a cached LensSession across turns.
+    const turnLens =
+      lens === 'allow-all' ? lens : composeLenses(lens, PER_TURN_FRESH_LENS);
     const runtime = deps.createRuntime(
       targetEditor,
       {
@@ -438,13 +485,13 @@ export const createSyncServerAgentInternal = (
           : {}),
         authorId,
         ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
+        ...(options.budget !== undefined ? { budget: options.budget } : {}),
         comments: false,
-        debug: debugEnabled,
         ...(options.editorId !== undefined
           ? { editorId: options.editorId }
           : {}),
-        filter,
         ink: inkEnabled,
+        lens: turnLens,
         prefix,
       },
       { ephemeral: true }
@@ -629,15 +676,23 @@ export const createSyncServerAgentInternal = (
             let wireSelection: SyncServerAgentPresenceSelection | null = null;
 
             if (nextPresenceState !== null && targetBlockId) {
-              const entry = deps.findBlockById(targetEditor, targetBlockId);
+              const confinedTarget = tryResolveAILensView(
+                targetEditor,
+                lens,
+                'createSyncServerAgent'
+              );
+              const visibleInLens =
+                confinedTarget !== null &&
+                deps.findBlockById(confinedTarget, targetBlockId) !== null;
+              // Encode wire selection from `targetEditor` (roomView coordinates), never lens coordinates.
+              const roomEntry = visibleInLens
+                ? deps.findBlockById(targetEditor, targetBlockId)
+                : null;
 
-              if (
-                entry &&
-                isPathVisible(targetEditor, filter, entry[1], root)
-              ) {
+              if (roomEntry) {
                 presenceRange = resolveBlockPresenceRange(
                   targetEditor,
-                  entry[1],
+                  roomEntry[1],
                   placement,
                   root
                 );
@@ -742,7 +797,6 @@ export const createSyncServerAgentInternal = (
     access,
     authorId,
     comments: false,
-    debug: debugEnabled,
     dispose: () => {
       if (disposed) return;
       disposed = true;

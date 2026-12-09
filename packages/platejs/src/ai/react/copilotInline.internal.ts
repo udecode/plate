@@ -16,13 +16,11 @@ import {
 } from '../../core';
 import { MarkdownPlugin } from '../../markdown';
 import {
-  buildFilteredSerializeDocument,
-  isPathVisible,
-  pruneHiddenDescendants,
-  resolveVisibilityFilter,
+  type AIVisibilityLens,
+  buildSerializeDocument,
   sanitizeRemoteMediaNodes,
+  tryResolveAILensView,
 } from '../lib/aiPolicy.internal';
-import type { EditorVisibilityFilter } from '../lib/editorAgent';
 import { isAIPathNonWritable } from '../lib/lockedContext.internal';
 
 const MAX_FIM_SIBLINGS = 3;
@@ -484,20 +482,19 @@ export const subtractConsumedInlineNodes = (
 };
 
 const serializeFIMBlocks = (
-  editor: Editor,
-  nodes: readonly Element[],
-  filter: EditorVisibilityFilter
+  view: Editor,
+  nodes: readonly Element[]
 ): string => {
   if (nodes.length === 0) return '';
 
-  const markdown = editor.plugin(MarkdownPlugin);
+  const markdown = view.plugin(MarkdownPlugin);
 
   if (!markdown.installed) return '';
 
   const result = markdown.api.serialize({
-    document: buildFilteredSerializeDocument(editor, nodes, filter),
+    document: buildSerializeDocument(view, nodes),
     lossPolicy: 'allow',
-    ...(editor.plugin(AuthoredPlugin).installed
+    ...(view.plugin(AuthoredPlugin).installed
       ? { projection: 'proposed' as const }
       : {}),
   });
@@ -514,19 +511,25 @@ const serializeFIMBlocks = (
  */
 export const buildCopilotFIMPrompt = (
   editor: Editor,
-  filter: EditorVisibilityFilter
+  lens?: AIVisibilityLens
 ): string => {
-  const selection = editor.read.selection();
+  const rawSelection = editor.read.selection();
 
-  if (!selection) return '';
+  if (!rawSelection) return '';
 
-  const selectionRoot = SelectionApi.root(selection);
-  const view =
+  const selectionRoot = SelectionApi.root(rawSelection);
+  const rootScoped =
     selectionRoot !== undefined && selectionRoot !== editor.read.view.root()
       ? createEditorView(editor, { root: selectionRoot })
       : editor;
-  const root = view.read.view.root();
-  const resolvedFilter = resolveVisibilityFilter(view, filter);
+  const view = tryResolveAILensView(rootScoped, lens, 'buildCopilotFIMPrompt');
+
+  if (!view) return '';
+
+  const selection = view.read.selection();
+
+  if (!selection) return '';
+
   const currentEntry = view.read.nodes.block({ at: selection });
 
   if (!currentEntry) return '';
@@ -535,20 +538,10 @@ export const buildCopilotFIMPrompt = (
 
   if (
     isCopilotCodeBlock(view, currentBlock) ||
-    isAIPathNonWritable(view, currentPath) ||
-    !isPathVisible(view, resolvedFilter, currentPath, root)
+    isAIPathNonWritable(view, currentPath)
   ) {
     return '';
   }
-
-  const visibleCurrent = pruneHiddenDescendants(
-    resolvedFilter,
-    currentBlock,
-    currentPath,
-    root
-  );
-
-  if (!visibleCurrent) return '';
 
   const parentPath = PathApi.parent(currentPath);
   const parentChildren =
@@ -573,20 +566,12 @@ export const buildCopilotFIMPrompt = (
 
     if (
       isCopilotCodeBlock(view, sibling) ||
-      isAIPathNonWritable(view, siblingPath) ||
-      !isPathVisible(view, filter, siblingPath, root)
+      isAIPathNonWritable(view, siblingPath)
     ) {
       continue;
     }
 
-    const visibleSibling = pruneHiddenDescendants(
-      resolvedFilter,
-      sibling,
-      siblingPath,
-      root
-    );
-
-    if (visibleSibling) prefixSiblings.unshift(visibleSibling);
+    prefixSiblings.unshift(sibling);
   }
 
   const suffixSiblings: Element[] = [];
@@ -604,34 +589,22 @@ export const buildCopilotFIMPrompt = (
 
     if (
       isCopilotCodeBlock(view, sibling) ||
-      isAIPathNonWritable(view, siblingPath) ||
-      !isPathVisible(view, filter, siblingPath, root)
+      isAIPathNonWritable(view, siblingPath)
     ) {
       continue;
     }
 
-    const visibleSibling = pruneHiddenDescendants(
-      resolvedFilter,
-      sibling,
-      siblingPath,
-      root
-    );
-
-    if (visibleSibling) suffixSiblings.push(visibleSibling);
+    suffixSiblings.push(sibling);
   }
 
-  let prefix = serializeFIMBlocks(
-    view,
-    [...prefixSiblings, visibleCurrent],
-    filter
-  );
+  let prefix = serializeFIMBlocks(view, [...prefixSiblings, currentBlock]);
 
   if (!prefix) return '';
   if (prefix.length > MAX_FIM_PREFIX_CHARS) {
     prefix = prefix.slice(-MAX_FIM_PREFIX_CHARS);
   }
 
-  let suffix = serializeFIMBlocks(view, suffixSiblings, filter);
+  let suffix = serializeFIMBlocks(view, suffixSiblings);
 
   if (suffix.length > MAX_FIM_SUFFIX_CHARS) {
     suffix = suffix.slice(0, MAX_FIM_SUFFIX_CHARS);
