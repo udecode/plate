@@ -10,6 +10,7 @@ import {
   getPackageRuntimeTestFiles,
 } from '../../entrypoints/entrypoint-turbo.mjs';
 import {
+  directPackageImporters,
   FORMATTER_ONLY,
   isProse,
   matches,
@@ -197,6 +198,9 @@ const collapseTargetPaths = (targets) => {
   }
   return kept;
 };
+const PLITEJS_PUBLIC_SURFACE_RE =
+  /^packages\/plitejs\/src\/(?:(?:.*\/)?index\.tsx?$|interfaces\/)/u;
+const MAX_LINT_TYPE_AWARE_IMPORTERS = 250;
 export const lintTypeAwareAffected = (files, retargeted = []) => {
   const relevant = files.filter(
     (file) =>
@@ -216,7 +220,34 @@ export const lintTypeAwareAffected = (files, retargeted = []) => {
   const targets = new Set();
   for (const file of relevant) {
     if (file.startsWith('packages/plitejs/src/') && !TEST.test(file)) {
-      return true;
+      if (
+        !existsSync(join(root, file)) ||
+        PLITEJS_PUBLIC_SURFACE_RE.test(file)
+      ) {
+        targets.add('packages/plitejs');
+        targets.add('packages/platejs');
+        targets.add('packages/cli');
+        targets.add('packages/test');
+        targets.add('apps/plite');
+        targets.add('apps/www');
+        continue;
+      }
+      const importers = directPackageImporters(file).filter(
+        (importer) =>
+          !isOxlintIgnored(importer) && existsSync(join(root, importer))
+      );
+      if (importers.length > MAX_LINT_TYPE_AWARE_IMPORTERS) {
+        targets.add('packages/plitejs');
+        targets.add('packages/platejs');
+        targets.add('packages/cli');
+        targets.add('packages/test');
+        continue;
+      }
+      targets.add(file);
+      for (const importer of importers) {
+        targets.add(importer);
+      }
+      continue;
     }
     if (TEST.test(file) && existsSync(join(root, file))) {
       targets.add(file);
