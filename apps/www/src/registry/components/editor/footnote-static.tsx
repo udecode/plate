@@ -9,9 +9,10 @@ export function FootnoteReferenceElementStatic(
   props: EditorElementProps<typeof BaseFootnotePlugin>
 ) {
   const { element } = props;
-  const anchor = props.editor
-    .plugin(BaseFootnotePlugin)
-    .read.anchor({ path: props.path });
+  const footnote = props.editor.plugin(BaseFootnotePlugin).read;
+  const anchor = footnote.anchor({ path: props.path });
+  const ref = element.ref ?? '';
+  const label = footnote.label({ ref }) ?? ref;
 
   return (
     <EditorElement
@@ -25,7 +26,7 @@ export function FootnoteReferenceElementStatic(
         href={anchor?.target ? `#${anchor.target}` : undefined}
         id={anchor?.id}
       >
-        [{element.ref ?? ''}]
+        [{label}]
       </a>
     </EditorElement>
   );
@@ -35,9 +36,10 @@ export function FootnoteDefinitionElementStatic(
   props: EditorElementProps<typeof BaseFootnoteDefinitionPlugin>
 ) {
   const { element } = props;
-  const anchor = props.editor
-    .plugin(BaseFootnotePlugin)
-    .read.anchor({ path: props.path });
+  const footnote = props.editor.plugin(BaseFootnotePlugin).read;
+  const anchor = footnote.anchor({ path: props.path });
+  const ref = element.ref ?? '';
+  const label = footnote.label({ ref }) ?? ref;
 
   return (
     <EditorElement
@@ -54,14 +56,14 @@ export function FootnoteDefinitionElementStatic(
         className="mt-0.5 min-w-4 text-sm text-muted-foreground tabular-nums"
         data-editor-html-footnote-chrome="label"
       >
-        {element.ref ?? ''}
+        {label}
       </div>
       <div className="min-w-0 flex-1" data-editor-footnote-body="">
         {props.children}
       </div>
       {anchor?.target && (
         <a
-          aria-label={`Back to reference ${element.ref}`}
+          aria-label={`Back to reference ${label}`}
           data-editor-html-footnote-chrome=""
           href={`#${anchor.target}`}
         >
@@ -75,6 +77,7 @@ export function FootnoteDefinitionElementStatic(
 export const BaseFootnoteKit = [
   BaseFootnotePlugin.configure({
     component: FootnoteReferenceElementStatic,
+    initialState: { numbering: 'document' },
   }),
   BaseFootnoteDefinitionPlugin.configure({
     component: FootnoteDefinitionElementStatic,

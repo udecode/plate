@@ -39,6 +39,7 @@ import {
   resolveContributedFootnotesRenderer,
   resolveContributedPaginationFlow,
   setPagedFootnoteHostActive,
+  setPagedFootnoteOrdinals,
 } from '../../internal/plugin/pagedFootnotes.internal';
 import {
   definePlugin,
@@ -321,6 +322,50 @@ export function useIsInsidePagination(): boolean {
  * `PaginationSurface` and passes unmatched or nested roots straight through
  * untouched.
  */
+function PaginationFootnoteOrdinalsBridge({
+  editableRef,
+  enabled,
+}: Readonly<{
+  editableRef: React.RefObject<HTMLElement | null>;
+  enabled: boolean;
+}>) {
+  const editor = useEditor();
+  const layout = usePlitePageLayout(editableRef);
+
+  useLayoutEffect(() => {
+    if (!enabled || !layout) {
+      setPagedFootnoteOrdinals(editor, null);
+
+      return undefined;
+    }
+
+    const ordinals = new Map<string, number>();
+
+    for (const page of layout.pages) {
+      let pageOrdinal = 1;
+
+      for (const item of page.footnotes ?? []) {
+        if (item.continuedFromPrev && ordinals.has(item.id)) continue;
+        ordinals.set(item.id, pageOrdinal);
+        pageOrdinal += 1;
+      }
+    }
+
+    setPagedFootnoteOrdinals(editor, ordinals);
+
+    return undefined;
+  }, [editor, enabled, layout]);
+
+  useLayoutEffect(
+    () => () => {
+      setPagedFootnoteOrdinals(editor, null);
+    },
+    [editor]
+  );
+
+  return null;
+}
+
 export function PaginationContent({
   budget,
   children,
@@ -426,6 +471,10 @@ export function PaginationContent({
 
   return (
     <PaginationContentNestingContext value={true}>
+      <PaginationFootnoteOrdinalsBridge
+        editableRef={editableRef}
+        enabled={enabled}
+      />
       {fitToContainer ? (
         <PaginationFitContainer
           editableRef={editableRef}

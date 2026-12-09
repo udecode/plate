@@ -17,6 +17,7 @@ Footnote turns GFM footnote markup (`[^1]` references and `[^1]: text` definitio
 ## Features
 
 - GFM-compatible footnote references and definitions as dedicated Plate nodes.
+- Derived sequential display numbering (`literal`, `document`, or per-page `page`) with typographic formats (`decimal`, `lower-roman`, `upper-roman`, `lower-alpha`, `upper-alpha`, `symbol`) that keeps stored `ref` keys stable for CRDT sync and GFM Markdown, plus an explicit `tx.footnote.renumber()` command.
 - One-transform insertion (`Mod+Alt+F` or `tx.footnote.insert`) with automatic numeric ref allocation; press `Escape` inside a definition to jump back to its reference.
 - Typing `[^` opens an inline picker for existing footnotes or creating numeric and named (`[A-Za-z0-9_-]+`) refs.
 - Click, tap, Enter, or hover opens a preview card with Jump, inline `Edit`, and Create actions; `Mod+click` jumps directly.
@@ -116,6 +117,34 @@ editor.update((tx) => tx.footnote.insert({ focusDefinition: false }));
 ```
 
 Pass `ref` to reuse an existing ref; the transform skips creating a duplicate definition when one already exists.
+
+### Configure numbering and format
+
+Stored `ref` strings stay immutable on every edit so collaborative sync peers and named GFM references (`[^note]`) never collide. `BaseFootnotePlugin` defaults to `numbering: 'literal'` (showing stored `ref` directly), while `FootnoteKit` and `BaseFootnoteKit` default to `numbering: 'document'` (deriving reading-order labels `1, 2, 3` even when you insert a footnote ahead of `[1]`).
+
+Configure `numbering` (`'literal' | 'document' | 'page'`) and `numberingFormat` (`'decimal' | 'lower-roman' | 'upper-roman' | 'lower-alpha' | 'upper-alpha' | 'symbol'`) through `initialState`, or update them at runtime via `store.set(...)`:
+
+```tsx
+import { FootnotePlugin } from 'platejs/footnote/react';
+
+FootnotePlugin.configure({
+  initialState: {
+    numbering: 'page',
+    numberingFormat: 'symbol',
+  },
+});
+
+// Switch format at runtime without mutating document nodes:
+editor.plugin(FootnotePlugin).store.set({ numberingFormat: 'lower-roman' });
+```
+
+In `'page'` mode with `PaginationPlugin` active, each paginated page restarts numbering at `1` (or `*`), footnotes continuing from the previous page keep their origin ordinal, and Pageless or static views fall back to `'document'` numbering. Raw Markdown surfaces that want literal `[^note]` labels override `FootnotePlugin.configure({ initialState: { numbering: 'literal' } })`.
+
+When you want to rewrite stored `ref` IDs to sequential `'1'`, `'2'`, `'3'` in a single-author session, call `tx.footnote.renumber()`. It refuses by default when `SyncPlugin` is installed (pass `{ allowSynced: true }` to override) or in suggestion (`propose`) views, pins locked or tracked-deletion ref groups so links never split, and keeps `reorderDefinitions` opt-in (`{ reorderDefinitions: true }`):
+
+```tsx
+editor.update((tx) => tx.footnote.renumber({ reorderDefinitions: true }));
+```
 
 ### Repair an unresolved reference
 
@@ -458,6 +487,22 @@ Renumber a later duplicate definition so the canonical definition stays intact. 
 | Name | Type | Description |
 | --- | --- | --- |
 | `return` | `false \| string` | The assigned ref on success, or `false` when the path isn't a duplicate definition or the target ref is already taken. |
+
+### `editor.update.footnote.renumber`
+
+Rewrite stored footnote `ref` strings to canonical sequential integers (`'1'`, `'2'`, `'3'`, ...) in first-reference reading order in one undo step. Refuses (`false`) when `SyncPlugin` is installed (unless `allowSynced: true`) or in `propose` suggestion views, and pins any ref group containing locked or tracked-deletion nodes.
+
+**Parameters**
+
+- `allowSynced` (`boolean` *(optional)*): Allow rewriting stored refs when `SyncPlugin` is installed. Default: `false`.
+- `preserveNamed` (`boolean` *(optional)*): Keep non-numeric stored refs (such as `note`) untouched and renumber numeric refs only. Default: `false`.
+- `reorderDefinitions` (`boolean` *(optional)*): Permute unlocked root-level footnote definitions into reading order when canonical-safe (preserving nested duplicates and non-footnote blocks). Default: `false`.
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `true` when any ref or definition order changed, or `false` when already canonical or refused. |
 
 ### `editor.update.footnote.selectDefinition`
 

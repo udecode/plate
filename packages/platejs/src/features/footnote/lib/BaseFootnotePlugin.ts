@@ -28,7 +28,12 @@ import {
   cloneEditorJsonValue,
   MAIN_ROOT_KEY,
   findEndMatterLandingIndex,
+  getPluginContributions,
   getUpdateStartValue,
+  isProposeOnlyView,
+  nodeWriteVeto,
+  nonWritableRoot,
+  readAuthoredView,
   readDocumentRootChildren,
   withStoredAuthoredRead,
 } from '../../../facade';
@@ -39,7 +44,10 @@ import {
   getMarkdownParagraphType,
   groupMarkdownInlineRuns,
 } from '../../../internal/plugin/markdownParagraph';
-import { paginationFlowSource } from '../../../internal/plugin/pagedFootnotes.internal';
+import {
+  getPagedFootnoteOrdinals,
+  paginationFlowSource,
+} from '../../../internal/plugin/pagedFootnotes.internal';
 import {
   type StaticReuseKeyReader,
   withStaticReuseKey,
@@ -52,6 +60,115 @@ const NUMERIC_REF_REGEX = /^\d+$/;
 const isNonBlankRef = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
+/** Controls how footnote references and definitions derive their displayed label. */
+export type FootnoteNumbering = 'document' | 'literal' | 'page';
+
+/** Formatting style applied to derived sequential footnote ordinals. */
+export type FootnoteNumberingFormat =
+  | 'decimal'
+  | 'lower-alpha'
+  | 'lower-roman'
+  | 'symbol'
+  | 'upper-alpha'
+  | 'upper-roman';
+
+/** Configurable plugin store state for `BaseFootnotePlugin`. */
+export type FootnotePluginState = {
+  numbering: FootnoteNumbering;
+  numberingFormat: FootnoteNumberingFormat;
+};
+
+/** Options for `tx.footnote.renumber()`. */
+export type RenumberFootnotesOptions = {
+  /** Allow rewriting stored refs when a collaborative sync plugin is installed. */
+  allowSynced?: boolean;
+  /** Keep non-numeric stored refs (such as `note`) untouched and renumber numeric refs only. */
+  preserveNamed?: boolean;
+  /** Reorder unlocked root-level footnote definitions into reading order when canonical-safe. */
+  reorderDefinitions?: boolean;
+};
+
+const FOOTNOTE_SYMBOLS = ['*', '†', '‡', '§', '‖', '¶'] as const;
+
+const ROMAN_NUMERALS: ReadonlyArray<readonly [number, string]> = [
+  [1000, 'm'],
+  [900, 'cm'],
+  [500, 'd'],
+  [400, 'cd'],
+  [100, 'c'],
+  [90, 'xc'],
+  [50, 'l'],
+  [40, 'xl'],
+  [10, 'x'],
+  [9, 'ix'],
+  [5, 'v'],
+  [4, 'iv'],
+  [1, 'i'],
+];
+
+const formatAlphaOrdinal = (ordinal: number): string => {
+  if (!Number.isSafeInteger(ordinal) || ordinal <= 0) return String(ordinal);
+  let remaining = ordinal;
+  let result = '';
+
+  while (remaining > 0) {
+    remaining -= 1;
+    result = String.fromCharCode(97 + (remaining % 26)) + result;
+    remaining = Math.floor(remaining / 26);
+  }
+
+  return result;
+};
+
+const formatRomanOrdinal = (ordinal: number): string => {
+  if (!Number.isSafeInteger(ordinal) || ordinal <= 0 || ordinal >= 4000) {
+    return String(ordinal);
+  }
+  let remaining = ordinal;
+  let result = '';
+
+  for (const [value, numeral] of ROMAN_NUMERALS) {
+    while (remaining >= value) {
+      result += numeral;
+      remaining -= value;
+    }
+  }
+
+  return result;
+};
+
+/** Format a 1-based footnote ordinal using the configured typographic format. */
+export const formatFootnoteOrdinal = (
+  ordinal: number,
+  format: FootnoteNumberingFormat
+): string => {
+  if (!Number.isSafeInteger(ordinal) || ordinal <= 0) return String(ordinal);
+
+  switch (format) {
+    case 'lower-alpha': {
+      return formatAlphaOrdinal(ordinal);
+    }
+    case 'upper-alpha': {
+      return formatAlphaOrdinal(ordinal).toUpperCase();
+    }
+    case 'lower-roman': {
+      return formatRomanOrdinal(ordinal);
+    }
+    case 'upper-roman': {
+      return formatRomanOrdinal(ordinal).toUpperCase();
+    }
+    case 'symbol': {
+      const symbol = FOOTNOTE_SYMBOLS[(ordinal - 1) % FOOTNOTE_SYMBOLS.length];
+      const repeat = Math.floor((ordinal - 1) / FOOTNOTE_SYMBOLS.length) + 1;
+
+      return symbol.repeat(repeat);
+    }
+    default: {
+      return String(ordinal);
+    }
+  }
+};
+
 type FootnoteAnchor = { id: string; target?: string };
 type FootnoteNode = Element & { ref: string };
 type FootnoteIndex = {
@@ -59,6 +176,7 @@ type FootnoteIndex = {
   definitions: Array<NodeEntry<FootnoteNode>>;
   definitionsByRef: Map<string, Array<NodeEntry<FootnoteNode>>>;
   footnotes: Array<NodeEntry<FootnoteNode>>;
+  ordinalsByRef: Map<string, number>;
   referencesByRef: Map<string, Array<NodeEntry<FootnoteNode>>>;
 };
 
@@ -121,6 +239,16 @@ const finalizeFootnoteIndex = (
       id: occurrence > 1 ? `${idPrefix}:${occurrence}` : idPrefix,
       ...(hasTarget ? { target: targetId } : {}),
     });
+
+    if (!isDefinition && !index.ordinalsByRef.has(footnote.ref)) {
+      index.ordinalsByRef.set(footnote.ref, index.ordinalsByRef.size + 1);
+    }
+  }
+
+  for (const [definition] of index.definitions) {
+    if (definition.ref && !index.ordinalsByRef.has(definition.ref)) {
+      index.ordinalsByRef.set(definition.ref, index.ordinalsByRef.size + 1);
+    }
   }
 
   return index;
@@ -137,6 +265,7 @@ const buildFootnoteIndex = (
     definitions: [],
     definitionsByRef: new Map(),
     footnotes: [],
+    ordinalsByRef: new Map(),
     referencesByRef: new Map(),
   };
   const walk = (nodes: readonly Descendant[], parent: Path) => {
@@ -177,6 +306,7 @@ const footnoteContentIndex = defineIndex('footnote.content', {
       definitions: [],
       definitionsByRef: new Map(),
       footnotes: [],
+      ordinalsByRef: new Map(),
       referencesByRef: new Map(),
     };
     const types: string[] = [];
@@ -553,12 +683,22 @@ const trimBackrefSeparator = (node: ChildNode | null) => {
   }
 };
 
-const readFootnoteStaticReuseKey: StaticReuseKeyReader = ({ editor, path }) => {
+const readFootnoteStaticReuseKey: StaticReuseKeyReader = ({
+  editor,
+  element,
+  path,
+}) => {
   if (!getCompiledPlatePlugin(editor, PLUGINS.footnote)) return undefined;
 
-  const anchor = editor.plugin(BaseFootnotePlugin).read.anchor({ path });
+  const { read } = editor.plugin(BaseFootnotePlugin);
+  const anchor = read.anchor({ path });
+  const ref =
+    ElementApi.isElement(element) && typeof element.ref === 'string'
+      ? element.ref
+      : '';
+  const label = ref ? (read.label({ ref }) ?? '') : '';
 
-  return anchor ? `${anchor.id}|${anchor.target ?? ''}` : '';
+  return anchor ? `${anchor.id}|${anchor.target ?? ''}|${label}` : '';
 };
 
 /** Enables support for block footnote definitions. */
@@ -866,10 +1006,16 @@ type CreateFootnoteDefinitionOptions = {
   ref: string;
 };
 
+const initialState: FootnotePluginState = {
+  numbering: 'literal',
+  numberingFormat: 'decimal',
+};
+
 /** Enables footnote references and their document-level operations. */
 export const BaseFootnotePlugin = withStaticReuseKey(
   definePlugin('footnote', {
     dependencies: [BaseFootnoteDefinitionPlugin],
+    initialState,
     formats: ({ defineFormats, schema: { type } }) =>
       defineFormats({
         docx: {
@@ -991,7 +1137,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
           encode: ({ node }) => `[${node.ref}]`,
         },
       }),
-    read: ({ editor, schema, state }) => {
+    read: ({ editor, schema, state, store }) => {
       const definitionType = editor.plugin(BaseFootnoteDefinitionPlugin).schema
         .type;
       const referenceType = schema.type;
@@ -1068,6 +1214,51 @@ export const BaseFootnotePlugin = withStaticReuseKey(
             ([, definitionPath], index) =>
               index > 0 && PathApi.equals(definitionPath, path)
           );
+        },
+        label: ({ ref }: { ref: string }): string | undefined => {
+          if (!isNonBlankRef(ref)) return undefined;
+
+          const current = getRegistry();
+
+          if (
+            !current.referencesByRef.has(ref) &&
+            !current.definitionsByRef.has(ref)
+          ) {
+            return undefined;
+          }
+
+          const numbering = store.get('numbering');
+
+          if (numbering === 'literal') return ref;
+
+          const numberingFormat = store.get('numberingFormat');
+
+          if (numbering === 'page') {
+            const pagedOrdinals = getPagedFootnoteOrdinals(editor);
+
+            if (pagedOrdinals !== null) {
+              const canonicalDef = current.definitionsByRef.get(ref)?.[0];
+
+              if (canonicalDef && canonicalDef[1].length === 1) {
+                const defKey = state.key(canonicalDef[1]);
+                const pageOrdinal = defKey
+                  ? pagedOrdinals.get(defKey)
+                  : undefined;
+
+                if (pageOrdinal !== undefined) {
+                  return formatFootnoteOrdinal(pageOrdinal, numberingFormat);
+                }
+              }
+
+              return ref;
+            }
+          }
+
+          const ordinal = current.ordinalsByRef.get(ref);
+
+          return ordinal !== undefined
+            ? formatFootnoteOrdinal(ordinal, numberingFormat)
+            : ref;
         },
         nextRef: () => {
           const used = new Set<number>();
@@ -1243,7 +1434,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
         };
       }),
     ],
-    update: ({ tx }) => {
+    update: ({ editor: updateEditor, tx }) => {
       const definitionType = editor.plugin(BaseFootnoteDefinitionPlugin).schema
         .type;
       const normalizeDuplicateDefinition = ({
@@ -1630,6 +1821,209 @@ export const BaseFootnotePlugin = withStaticReuseKey(
         selectAfterInline(tx, finalReferencePath);
       };
 
+      const renumber = (options?: RenumberFootnotesOptions): boolean => {
+        if (!options?.allowSynced && getCompiledPlatePlugin(editor, 'sync')) {
+          return false;
+        }
+
+        const authored = readAuthoredView(updateEditor);
+
+        if (
+          isProposeOnlyView(updateEditor) ||
+          (authored !== undefined &&
+            ('preview' in authored || authored.intent === 'propose'))
+        ) {
+          return false;
+        }
+
+        const root = tx.view.root() ?? MAIN_ROOT_KEY;
+        const rootVetoes = getPluginContributions(editor, nonWritableRoot);
+
+        if (rootVetoes.some((isLocked) => isLocked(root, editor))) {
+          return false;
+        }
+
+        const live = tx.index(footnoteContentIndex);
+
+        if (live.footnotes.length === 0) return false;
+
+        const pinnedRefs = new Set<string>();
+        const takenRefs = new Set<string>();
+        const livePaths = new Set(
+          live.footnotes.map(([, path]) => path.join(','))
+        );
+
+        const markNonContentRefs = (children: readonly Descendant[]) => {
+          const unfiltered = getFootnoteIndex(
+            children,
+            type,
+            definitionType,
+            root
+          );
+
+          for (const [node, path] of unfiltered.footnotes) {
+            if (!node.ref) continue;
+            if (!livePaths.has(path.join(','))) {
+              pinnedRefs.add(node.ref);
+              takenRefs.add(node.ref);
+            }
+          }
+        };
+
+        const currentChildren = tx.children();
+        const storedChildren = getStoredRootChildren(editor, root);
+
+        markNonContentRefs(currentChildren);
+        if (storedChildren !== currentChildren) {
+          markNonContentRefs(storedChildren);
+        }
+
+        if (options?.preserveNamed === true) {
+          for (const ref of live.ordinalsByRef.keys()) {
+            if (!NUMERIC_REF_REGEX.test(ref)) {
+              pinnedRefs.add(ref);
+              takenRefs.add(ref);
+            }
+          }
+        }
+
+        const writeVetoes = getPluginContributions(editor, nodeWriteVeto);
+        const isWriteVetoed = (node: Element, path: Path) =>
+          writeVetoes.length > 0 &&
+          updateEditor.read((state) =>
+            writeVetoes.some((veto) =>
+              veto({ kind: 'wrap', node, path, root }, state)
+            )
+          );
+
+        if (writeVetoes.length > 0) {
+          for (const [node, path] of live.footnotes) {
+            if (!node.ref || pinnedRefs.has(node.ref)) continue;
+            if (isWriteVetoed(node, path)) {
+              pinnedRefs.add(node.ref);
+              takenRefs.add(node.ref);
+            }
+          }
+        }
+
+        const remap = new Map<string, string>();
+        let nextNumeric = 1;
+
+        for (const ref of live.ordinalsByRef.keys()) {
+          if (pinnedRefs.has(ref)) continue;
+          while (takenRefs.has(String(nextNumeric))) nextNumeric += 1;
+          const nextRef = String(nextNumeric);
+
+          takenRefs.add(nextRef);
+          nextNumeric += 1;
+          if (nextRef !== ref) {
+            remap.set(ref, nextRef);
+          }
+        }
+
+        let changed = false;
+
+        if (remap.size > 0) {
+          for (const [node, path] of live.footnotes) {
+            const nextRef = remap.get(node.ref);
+
+            if (nextRef !== undefined && nextRef !== node.ref) {
+              tx.nodes.set({ ref: nextRef }, { at: path });
+              changed = true;
+            }
+          }
+        }
+
+        if (options?.reorderDefinitions === true) {
+          const rankByOrigRef = new Map<string, number>();
+          let rank = 0;
+
+          for (const ref of live.ordinalsByRef.keys()) {
+            rankByOrigRef.set(ref, rank);
+            rank += 1;
+          }
+
+          const refsWithNestedDef = new Set<string>();
+
+          for (const [ref, entries] of live.definitionsByRef) {
+            if (entries.some(([, path]) => path.length > 1)) {
+              refsWithNestedDef.add(ref);
+            }
+          }
+
+          const seenCanonicalRootRef = new Set<string>();
+          const movableSlots: number[] = [];
+          const movableEntries: Array<{
+            isDuplicate: boolean;
+            key: NodeKey;
+            origIndex: number;
+            rank: number;
+          }> = [];
+
+          for (const [node, path] of live.definitions) {
+            if (path.length !== 1 || !node.ref) continue;
+            const origIndex = path[0];
+            const isDuplicate = seenCanonicalRootRef.has(node.ref);
+
+            seenCanonicalRootRef.add(node.ref);
+            if (refsWithNestedDef.has(node.ref)) continue;
+
+            const isLocked = isWriteVetoed(node, path);
+
+            if (isLocked) continue;
+
+            const key = tx.key(path);
+
+            if (!key) continue;
+
+            movableSlots.push(origIndex);
+            movableEntries.push({
+              isDuplicate,
+              key,
+              origIndex,
+              rank: rankByOrigRef.get(node.ref) ?? Number.MAX_SAFE_INTEGER,
+            });
+          }
+
+          if (movableEntries.length > 1) {
+            const sorted = movableEntries
+              .slice()
+              .sort(
+                (left, right) =>
+                  left.rank - right.rank ||
+                  Number(left.isDuplicate) - Number(right.isDuplicate) ||
+                  left.origIndex - right.origIndex
+              );
+            const alreadySorted = sorted.every(
+              (entry, index) => entry.key === movableEntries[index].key
+            );
+
+            if (!alreadySorted) {
+              for (let i = 0; i < movableSlots.length; i += 1) {
+                const targetIndex = movableSlots[i];
+                const desiredKey = sorted[i].key;
+                const currentPath = tx.nodes.path(desiredKey);
+
+                if (!currentPath || currentPath[0] === targetIndex) continue;
+
+                const currentIndex = currentPath[0];
+
+                tx.nodes.move({ at: [currentIndex], to: [targetIndex] });
+                if (currentIndex > targetIndex + 1) {
+                  tx.nodes.move({
+                    at: [targetIndex + 1],
+                    to: [currentIndex],
+                  });
+                }
+                changed = true;
+              }
+            }
+          }
+        }
+
+        return changed;
+      };
+
       return {
         createDefinition: txLocate(false, createDefinition),
         insert: txLocate(locateAt(1), insert),
@@ -1637,6 +2031,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
           locateAt(0, 'path'),
           normalizeDuplicateDefinition
         ),
+        renumber: txLocate(false, renumber),
         selectDefinition: txSelection(selectDefinition),
         selectReference: txSelection(selectReference),
       };

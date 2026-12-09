@@ -26,7 +26,7 @@ import {
   parseBibTeX,
 } from 'platejs/citations';
 import { createPageFootnotesLens } from 'platejs/footnote';
-import { FootnotePlugin } from 'platejs/footnote/react';
+import { FootnotePlugin, useFootnoteLabel } from 'platejs/footnote/react';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditableSiblingProps,
@@ -628,6 +628,12 @@ function SidenoteInlineEditor({
   );
 }
 
+function SidenoteLabel({ refId }: { refId: string }) {
+  const label = useFootnoteLabel({ ref: refId });
+
+  return <span className="font-semibold text-foreground">[{label}]</span>;
+}
+
 /**
  * Tufte margin sidenote layout over live `BaseFootnotePlugin` definitions.
  *
@@ -707,7 +713,7 @@ export function TufteSidenoteLayout({
     const containerRect = container.getBoundingClientRect();
     const measured = definitions.map((def, idx) => {
       const anchorEl = container.querySelector(
-        `[data-editor-html-footnote-ref="${CSS.escape(def.ref)}"], button[aria-label="Footnote [${CSS.escape(def.ref)}]"]`
+        `[data-footnote-ref="${CSS.escape(def.ref)}"], [data-editor-html-footnote-ref="${CSS.escape(def.ref)}"]`
       );
       let desiredTop = Number.POSITIVE_INFINITY;
       if (anchorEl instanceof HTMLElement) {
@@ -805,9 +811,7 @@ export function TufteSidenoteLayout({
                 style={{ top }}
               >
                 <div className="mb-1 flex items-center justify-between gap-2">
-                  <span className="font-semibold text-foreground">
-                    [{def.ref}]
-                  </span>
+                  <SidenoteLabel refId={def.ref} />
                   <div className="flex items-center gap-1">
                     <button
                       className="rounded px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"

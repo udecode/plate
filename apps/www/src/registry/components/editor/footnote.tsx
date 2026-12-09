@@ -11,6 +11,7 @@ import {
   type PagedFootnotesBandProps,
   resolveFootnoteTargetDOMNode,
   useFootnoteHostEditor,
+  useFootnoteLabel,
 } from 'platejs/footnote/react';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
@@ -25,6 +26,7 @@ import {
   useEditorSelector,
   useModelEditor,
   usePath,
+  usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -54,7 +56,9 @@ const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 200;
 
 type FootnoteOptions = Readonly<{
-  footnotes: ReadonlyArray<Readonly<{ ref: string; text?: string }>>;
+  footnotes: ReadonlyArray<
+    Readonly<{ label: string; ref: string; text?: string }>
+  >;
   nextRef: string;
 }>;
 
@@ -94,6 +98,7 @@ const sameOptions = (left: FootnoteOptions | null, right: FootnoteOptions) =>
   left.footnotes.length === right.footnotes.length &&
   left.footnotes.every(
     (footnote, index) =>
+      footnote.label === right.footnotes[index].label &&
       footnote.ref === right.footnotes[index].ref &&
       footnote.text === right.footnotes[index].text
   );
@@ -216,6 +221,7 @@ export function FootnoteReferenceElement(
   const readOnly = useEditorReadOnly();
   const footnote = editor.plugin(FootnotePlugin);
   const ref = element.ref ?? '';
+  const label = useFootnoteLabel({ ref });
   const [anchor, setAnchor] = React.useState<HTMLButtonElement | null>(null);
   // `hover` closes when the pointer leaves; `pointer` and `keyboard` stay open
   // until dismissed, and `keyboard` moves focus into the card.
@@ -334,7 +340,8 @@ export function FootnoteReferenceElement(
               type="button"
               aria-expanded={readOnly ? undefined : open}
               aria-haspopup={readOnly ? undefined : 'dialog'}
-              aria-label={`Footnote [${ref}]`}
+              aria-label={`Footnote [${label}]`}
+              data-footnote-ref={ref}
               data-slot="footnote-reference"
               data-state={isResolved ? 'resolved' : 'unresolved'}
               title={isResolved ? undefined : 'No definition'}
@@ -385,7 +392,7 @@ export function FootnoteReferenceElement(
               onPointerEnter={onHoverStart}
               onPointerLeave={onHoverEnd}
             >
-              [{ref}]
+              [{label}]
             </button>
           }
         />
@@ -425,8 +432,13 @@ export function FootnoteReferenceElement(
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2">
                 <span className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                  [^{ref}]
+                  {label === ref ? `[^${ref}]` : `[${label}]`}
                 </span>
+                {label !== ref ? (
+                  <span className="font-mono text-xs text-muted-foreground/70">
+                    [^{ref}]
+                  </span>
+                ) : null}
                 {isResolved ? null : (
                   <span className="text-xs font-medium text-amber-800 dark:text-amber-300">
                     No definition
@@ -534,6 +546,7 @@ export function FootnoteDefinitionElement(
   const isProjected = hostEditor !== editor;
   const footnote = hostEditor.plugin(FootnotePlugin);
   const ref = element.ref ?? '';
+  const label = useFootnoteLabel({ ref });
   const [referencePickerOpen, setReferencePickerOpen] = React.useState(false);
   // Pointer opens keep the caret in the editor; keyboard opens and Escape
   // move focus so arrow keys reach the picker.
@@ -608,7 +621,7 @@ export function FootnoteDefinitionElement(
       <div contentEditable={false}>
         {isDuplicateDefinition ? (
           <span className="min-w-3 text-xs text-amber-800 tabular-nums dark:text-amber-300">
-            {ref}
+            {label}
           </span>
         ) : referenceCount === 0 ? (
           <span
@@ -617,13 +630,13 @@ export function FootnoteDefinitionElement(
             className="min-w-3 text-xs text-muted-foreground/70 tabular-nums"
             title="No reference cites this footnote"
           >
-            {ref}
+            {label}
           </span>
         ) : !hasMultipleReferences ? (
           <button
             ref={backlinkRef}
             type="button"
-            aria-label={`Back to reference ${ref}`}
+            aria-label={`Back to reference ${label}`}
             data-slot="footnote-backlink"
             className="min-w-3 cursor-pointer rounded-xs text-xs text-muted-foreground tabular-nums underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
             onClick={(event) => {
@@ -640,7 +653,7 @@ export function FootnoteDefinitionElement(
               if (!readOnly) event.preventDefault();
             }}
           >
-            {ref}
+            {label}
           </button>
         ) : (
           <FloatingPopover
@@ -654,7 +667,7 @@ export function FootnoteDefinitionElement(
                   type="button"
                   aria-expanded={referencePickerOpen}
                   aria-haspopup="dialog"
-                  aria-label={`Back to reference ${ref}`}
+                  aria-label={`Back to reference ${label}`}
                   data-slot="footnote-backlink"
                   className="min-w-3 cursor-pointer rounded-xs text-xs text-muted-foreground tabular-nums underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
                   onClick={(event) => {
@@ -673,7 +686,7 @@ export function FootnoteDefinitionElement(
                     if (!readOnly) event.preventDefault();
                   }}
                 >
-                  {ref}
+                  {label}
                 </button>
               }
             />
@@ -787,16 +800,25 @@ export function FootnoteCombobox({ editableRef }: EditableSiblingProps) {
 }
 
 const footnoteMatchBand = (
+  label: string,
   ref: string,
   text: string | undefined,
   foldedQuery: string,
   queryWords: readonly string[]
 ) => {
+  const foldedLabel = foldSearchText(label);
   const foldedRef = foldSearchText(ref);
 
-  if (foldedRef === foldedQuery) return 0;
-  if (foldedRef.startsWith(foldedQuery)) return 1;
-  if (foldedRef.includes(foldedQuery)) return 2;
+  if (foldedLabel === foldedQuery || foldedRef === foldedQuery) return 0;
+  if (
+    foldedLabel.startsWith(foldedQuery) ||
+    foldedRef.startsWith(foldedQuery)
+  ) {
+    return 1;
+  }
+  if (foldedLabel.includes(foldedQuery) || foldedRef.includes(foldedQuery)) {
+    return 2;
+  }
 
   const foldedText = text ? foldSearchText(text) : '';
 
@@ -827,10 +849,16 @@ const footnoteMatchBand = (
 
 function FootnoteComboboxContent() {
   const { read: footnoteApi } = useEditor().plugin(FootnotePlugin);
+  const numbering = usePluginStore(FootnotePlugin, (state) => state.numbering);
+  const numberingFormat = usePluginStore(
+    FootnotePlugin,
+    (state) => state.numberingFormat
+  );
   const query = useInlineComboboxQuery().trim();
   const { footnotes, nextRef } = useEditorSelector<FootnoteOptions>(
     () => ({
       footnotes: footnoteApi.refs().map((ref) => ({
+        label: footnoteApi.label({ ref }) ?? ref,
         ref,
         text: getDefinitionPreviewText(footnoteApi.definition({ ref })),
       })),
@@ -838,6 +866,8 @@ function FootnoteComboboxContent() {
     }),
     { dependsOn: FOOTNOTE_DEPENDENCIES, equalityFn: sameOptions }
   );
+  void numbering;
+  void numberingFormat;
   const createdRef = CREATABLE_FOOTNOTE_REF.test(query) ? query : '';
   const proposedRef = createdRef || nextRef;
   const lowerQuery = query.toLowerCase();
@@ -854,6 +884,7 @@ function FootnoteComboboxContent() {
     ? footnotes
         .flatMap((footnote) => {
           const band = footnoteMatchBand(
+            footnote.label,
             footnote.ref,
             footnote.text,
             foldedQuery,
@@ -900,7 +931,7 @@ function FootnoteComboboxContent() {
           </InlineComboboxItem>
         ) : null}
 
-        {filteredFootnotes.map(({ ref, text }) => (
+        {filteredFootnotes.map(({ label, ref, text }) => (
           <InlineComboboxItem
             key={ref}
             onSelect={(tx) => {
@@ -908,7 +939,14 @@ function FootnoteComboboxContent() {
             }}
           >
             <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-              <span className="font-mono text-muted-foreground">[^{ref}]</span>
+              <span className="font-mono text-muted-foreground">
+                {label === ref ? `[^${ref}]` : `[${label}]`}
+              </span>
+              {label !== ref ? (
+                <span className="font-mono text-xs text-muted-foreground/70">
+                  [^{ref}]
+                </span>
+              ) : null}
               <span className="truncate">
                 : {getFootnotePreviewLabel(text)}
               </span>
@@ -937,6 +975,7 @@ export function PageFootnotesBand(props: PagedFootnotesBandProps) {
 export const FootnoteKit = [
   FootnotePlugin.configure({
     component: FootnoteReferenceElement,
+    initialState: { numbering: 'document' },
     slots: { afterEditable: FootnoteCombobox },
   }),
   FootnoteDefinitionPlugin.configure({ component: FootnoteDefinitionElement }),

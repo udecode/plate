@@ -8,11 +8,13 @@ import {
   BaseFootnoteDefinitionPlugin,
   BaseFootnotePlugin,
   createPageFootnotesLens,
+  formatFootnoteOrdinal,
 } from '../../../features/footnote/lib';
 import { getFootnoteTarget } from '../../../features/footnote/lib/internal/getFootnoteTarget';
 import {
   consumePendingPagedFootnoteFocus,
   getPagedFootnoteHostEditor,
+  getPagedFootnoteOrdinals,
   getProjectedFootnoteTarget,
   isPagedFootnoteHostActive,
   type PagedFootnoteRenderContext,
@@ -20,6 +22,7 @@ import {
   registerPagedFootnoteHostLink,
   registerProjectedFootnoteTargets,
   setPendingPagedFootnoteFocus,
+  subscribePagedFootnoteOrdinals,
 } from '../../../internal/plugin/pagedFootnotes.internal';
 import {
   type Editor,
@@ -29,7 +32,9 @@ import {
   toReactPlugin,
   useEditor,
   useEditorReadOnly,
+  useEditorSelector,
   useModelEditor,
+  usePluginStore,
 } from '../../core';
 
 const FootnoteHostContext = React.createContext<Editor | null>(null);
@@ -40,6 +45,72 @@ export function useFootnoteHostEditor(): Editor {
 
   return (
     React.useContext(FootnoteHostContext) ?? getPagedFootnoteHostEditor(editor)
+  );
+}
+
+/**
+ * Return the derived display label for a footnote `ref`, subscribing to
+ * document changes, `BaseFootnotePlugin` store changes (`numbering` and
+ * `numberingFormat`), and live per-page pagination ordinals in `'page'` mode.
+ */
+export function useFootnoteLabel({ ref }: { ref: string }): string {
+  const hostEditor = useFootnoteHostEditor();
+  const modelEditor = useModelEditor();
+  const documentEditor = isEditorLensView(hostEditor)
+    ? modelEditor
+    : hostEditor;
+
+  const numbering = usePluginStore(
+    documentEditor,
+    BaseFootnotePlugin,
+    (state) => state.numbering
+  );
+  const numberingFormat = usePluginStore(
+    documentEditor,
+    BaseFootnotePlugin,
+    (state) => state.numberingFormat
+  );
+
+  const subscribeOrdinals = React.useCallback(
+    (listener: () => void) =>
+      numbering === 'page'
+        ? subscribePagedFootnoteOrdinals(hostEditor, listener)
+        : () => {},
+    [hostEditor, numbering]
+  );
+
+  const pagedOrdinals = React.useSyncExternalStore(
+    subscribeOrdinals,
+    () => (numbering === 'page' ? getPagedFootnoteOrdinals(hostEditor) : null),
+    () => null
+  );
+
+  return useEditorSelector(
+    documentEditor,
+    (current) => {
+      if (!ref) return '';
+      if (numbering === 'literal') return ref;
+
+      if (numbering === 'page' && pagedOrdinals !== null) {
+        const canonicalDef = current
+          .plugin(BaseFootnotePlugin)
+          .read.definition({ ref });
+
+        if (canonicalDef && canonicalDef[1].length === 1) {
+          const defKey = current.key(canonicalDef[1]);
+          const pageOrdinal = defKey ? pagedOrdinals.get(defKey) : undefined;
+
+          if (pageOrdinal !== undefined) {
+            return formatFootnoteOrdinal(pageOrdinal, numberingFormat);
+          }
+        }
+
+        return ref;
+      }
+
+      return current.plugin(BaseFootnotePlugin).read.label({ ref }) ?? ref;
+    },
+    { dependsOn: ['document', 'state'] }
   );
 }
 
@@ -108,9 +179,83 @@ const focusProjectedDefinition = (
 };
 
 type PagedFootnoteEntry = Readonly<{
+  blockIndex: number;
   definitionKey: string;
   ref: string;
 }>;
+
+const samePagedEntries = (
+  left: readonly PagedFootnoteEntry[],
+  right: readonly PagedFootnoteEntry[]
+): boolean => {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (
+      left[i].blockIndex !== right[i].blockIndex ||
+      left[i].definitionKey !== right[i].definitionKey ||
+      left[i].ref !== right[i].ref
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+function PagedFootnoteRun({
+  containerRef,
+  editorClassName,
+  entries,
+  hostEditor,
+  hostRoot,
+  modelEditor,
+  pageIndex,
+  readOnly,
+  runIndex,
+}: Readonly<{
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  editorClassName?: string;
+  entries: readonly PagedFootnoteEntry[];
+  hostEditor: Editor;
+  hostRoot: string;
+  modelEditor: Editor;
+  pageIndex: number;
+  readOnly: boolean;
+  runIndex: number;
+}>) {
+  const refsKey = entries.map((entry) => entry.ref).join('\0');
+  const lens = React.useMemo(
+    () =>
+      createPageFootnotesLens(refsKey ? refsKey.split('\0') : [], {
+        name: `footnote:page:${pageIndex}:${runIndex}:${refsKey}`,
+        readOnly,
+        root: hostRoot,
+      }),
+    [hostRoot, pageIndex, readOnly, refsKey, runIndex]
+  );
+
+  return (
+    <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
+      <PagedFootnoteLensBridge
+        containerRef={containerRef}
+        entries={entries}
+        hostEditor={hostEditor}
+        readOnly={readOnly}
+      />
+      <EditorContent
+        aria-label={`Page ${pageIndex + 1} footnotes`}
+        className={editorClassName}
+        data-slot="page-footnotes-editor"
+        readOnly={readOnly}
+        root={hostRoot === MAIN_ROOT_KEY ? undefined : hostRoot}
+        style={editorClassName ? undefined : { outline: 'none' }}
+        onMouseDown={(event) => event.stopPropagation()}
+        onPointerDown={(event) => event.stopPropagation()}
+      />
+    </EditorRoot>
+  );
+}
 
 function PagedFootnoteLensBridge({
   containerRef,
@@ -238,48 +383,69 @@ export function PagedFootnotesBand({
   const readOnly = useEditorReadOnly();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
 
-  const hostRoot =
-    hostEditor.read((state) => state.view.root()) ?? MAIN_ROOT_KEY;
+  const hostRoot = useEditorSelector(
+    hostEditor,
+    (current) => current.read((state) => state.view.root()) ?? MAIN_ROOT_KEY,
+    { dependsOn: ['state'] }
+  );
   const definitionType = hostEditor.plugin(BaseFootnoteDefinitionPlugin).schema
     .type;
 
-  const entries = React.useMemo<readonly PagedFootnoteEntry[]>(() => {
-    const resolved: PagedFootnoteEntry[] = [];
-    const seen = new Set<string>();
+  const entries = useEditorSelector(
+    hostEditor,
+    (current): readonly PagedFootnoteEntry[] => {
+      const resolved: PagedFootnoteEntry[] = [];
+      const seen = new Set<string>();
 
-    hostEditor.read((state) => {
-      for (const item of footnotes) {
-        if (seen.has(item.id)) continue;
-        const path = state.nodes.path(item.id as NodeKey);
-        const node = path ? state.nodes.get(path)?.[0] : undefined;
+      current.read((state) => {
+        for (const item of footnotes) {
+          if (seen.has(item.id)) continue;
+          const path = state.nodes.path(item.id as NodeKey);
+          const node = path ? state.nodes.get(path)?.[0] : undefined;
 
-        if (
-          !node ||
-          !ElementApi.isElement(node) ||
-          node.type !== definitionType ||
-          typeof node.ref !== 'string' ||
-          node.ref.trim().length === 0
-        ) {
-          continue;
+          if (
+            !path ||
+            path.length !== 1 ||
+            !node ||
+            !ElementApi.isElement(node) ||
+            node.type !== definitionType ||
+            typeof node.ref !== 'string' ||
+            node.ref.trim().length === 0
+          ) {
+            continue;
+          }
+          seen.add(item.id);
+          resolved.push({
+            blockIndex: path[0],
+            definitionKey: item.id,
+            ref: node.ref,
+          });
         }
-        seen.add(item.id);
-        resolved.push({ definitionKey: item.id, ref: node.ref });
-      }
-    });
+      });
 
-    return resolved;
-  }, [definitionType, footnotes, hostEditor]);
-
-  const refsKey = entries.map((entry) => entry.ref).join('\0');
-  const lens = React.useMemo(
-    () =>
-      createPageFootnotesLens(refsKey ? refsKey.split('\0') : [], {
-        name: `footnote:page:${pageIndex}:${refsKey}`,
-        readOnly,
-        root: hostRoot,
-      }),
-    [hostRoot, pageIndex, readOnly, refsKey]
+      return resolved;
+    },
+    { dependsOn: ['document'], equalityFn: samePagedEntries }
   );
+
+  const runs = React.useMemo<
+    ReadonlyArray<readonly PagedFootnoteEntry[]>
+  >(() => {
+    const grouped: PagedFootnoteEntry[][] = [];
+
+    for (const entry of entries) {
+      const current = grouped.at(-1);
+      const prev = current?.at(-1);
+
+      if (current && prev && entry.blockIndex > prev.blockIndex) {
+        current.push(entry);
+      } else {
+        grouped.push([entry]);
+      }
+    }
+
+    return grouped;
+  }, [entries]);
 
   React.useEffect(() => {
     const el = containerRef.current;
@@ -372,24 +538,20 @@ export function PagedFootnotesBand({
         }
       />
       <FootnoteHostContext value={hostEditor}>
-        <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
-          <PagedFootnoteLensBridge
+        {runs.map((runEntries, runIndex) => (
+          <PagedFootnoteRun
+            key={runEntries.map((entry) => entry.definitionKey).join('\0')}
             containerRef={containerRef}
-            entries={entries}
+            editorClassName={editorClassName}
+            entries={runEntries}
             hostEditor={hostEditor}
+            hostRoot={hostRoot}
+            modelEditor={modelEditor}
+            pageIndex={pageIndex}
             readOnly={readOnly}
+            runIndex={runIndex}
           />
-          <EditorContent
-            aria-label={`Page ${pageIndex + 1} footnotes`}
-            className={editorClassName}
-            data-slot="page-footnotes-editor"
-            readOnly={readOnly}
-            root={hostRoot === MAIN_ROOT_KEY ? undefined : hostRoot}
-            style={editorClassName ? undefined : { outline: 'none' }}
-            onMouseDown={(event) => event.stopPropagation()}
-            onPointerDown={(event) => event.stopPropagation()}
-          />
-        </EditorRoot>
+        ))}
       </FootnoteHostContext>
     </aside>
   );

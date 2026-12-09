@@ -316,12 +316,27 @@ export type PendingPagedFootnoteFocus = Readonly<{
 
 type HostFootnoteRegistry = {
   active: boolean;
+  ordinalListeners: Set<() => void>;
+  ordinals: ReadonlyMap<string, number> | null;
   pendingFocus: PendingPagedFootnoteFocus | null;
   targets: Map<string, ProjectedFootnoteTarget>;
 };
 
 const HOST_REGISTRIES = new WeakMap<object, HostFootnoteRegistry>();
 const LENS_TO_HOST = new WeakMap<object, Editor>();
+
+const sameOrdinalMap = (
+  left: ReadonlyMap<string, number> | null,
+  right: ReadonlyMap<string, number> | null
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right || left.size !== right.size) return false;
+  for (const [key, value] of left) {
+    if (right.get(key) !== value) return false;
+  }
+
+  return true;
+};
 
 const getHostRegistry = (editor: Editor): HostFootnoteRegistry => {
   const presentation = getViewPresentation(editor);
@@ -330,6 +345,8 @@ const getHostRegistry = (editor: Editor): HostFootnoteRegistry => {
   if (!entry) {
     entry = {
       active: false,
+      ordinalListeners: new Set(),
+      ordinals: null,
       pendingFocus: null,
       targets: new Map(),
     };
@@ -337,6 +354,38 @@ const getHostRegistry = (editor: Editor): HostFootnoteRegistry => {
   }
 
   return entry;
+};
+
+export const setPagedFootnoteOrdinals = (
+  editor: Editor,
+  next: ReadonlyMap<string, number> | null
+): void => {
+  const registry = getHostRegistry(getPagedFootnoteHostEditor(editor));
+
+  if (sameOrdinalMap(registry.ordinals, next)) return;
+  registry.ordinals = next;
+  for (const listener of registry.ordinalListeners) {
+    listener();
+  }
+};
+
+export const getPagedFootnoteOrdinals = (
+  editor: Editor
+): ReadonlyMap<string, number> | null =>
+  HOST_REGISTRIES.get(getViewPresentation(getPagedFootnoteHostEditor(editor)))
+    ?.ordinals ?? null;
+
+export const subscribePagedFootnoteOrdinals = (
+  editor: Editor,
+  listener: () => void
+): (() => void) => {
+  const registry = getHostRegistry(getPagedFootnoteHostEditor(editor));
+
+  registry.ordinalListeners.add(listener);
+
+  return () => {
+    registry.ordinalListeners.delete(listener);
+  };
 };
 
 export const setPagedFootnoteHostActive = (
@@ -348,6 +397,7 @@ export const setPagedFootnoteHostActive = (
   registry.active = active;
   if (!active) {
     registry.pendingFocus = null;
+    setPagedFootnoteOrdinals(editor, null);
   }
 };
 
