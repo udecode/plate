@@ -128,6 +128,7 @@ export const steps = [
   {
     name: 'test',
     land: true,
+    after: ['www-registry'],
     cores: 4,
     holds: ['apps/www/.source'],
     private: true,

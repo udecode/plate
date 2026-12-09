@@ -15,14 +15,6 @@ import {
 } from '../entrypoints/entrypoint-turbo.mjs';
 import { hasPrivateHalf } from './private-files.mjs';
 
-const bunGenericAnyBug =
-  'Bun reports assignability errors that tsc does not on generic editor types compared with `any` type arguments';
-
-const tscReasons = new Map([
-  ['packages/plitejs/tsconfig.entrypoints/tests.json', bunGenericAnyBug],
-  ['packages/plitejs/test/react/tsconfig.json', bunGenericAnyBug],
-]);
-
 const handWrittenProjects = {
   '@platejs/cli': [
     {
@@ -66,19 +58,17 @@ const selectProjects = (packageNames, withPrivateHalf) => {
   const selected = (
     packageNames.length > 0 ? packageNames : packageNamesInOrder
   ).flatMap(packageProjects);
-  const laneOf = (project) => {
-    if (project.readsPrivateHalf && !withPrivateHalf) return 'skipped';
+  const bun = selected.filter(
+    (project) => !(project.readsPrivateHalf && !withPrivateHalf)
+  );
+  const skipped = selected.filter(
+    (project) => project.readsPrivateHalf && !withPrivateHalf
+  );
 
-    return tscReasons.has(project.config) ? 'tsc' : 'bun';
-  };
-  const inLane = (lane) =>
-    selected.filter((project) => laneOf(project) === lane);
-
-  return { bun: inLane('bun'), skipped: inLane('skipped'), tsc: inLane('tsc') };
+  return { bun, skipped };
 };
 
 const bunExecutable = path.join(repoRoot, 'node_modules/.bin/bun');
-const tscExecutable = path.join(repoRoot, 'node_modules/.bin/tsc');
 
 const perCheckoutCacheDirectory = path.join(
   repoRoot,
@@ -173,16 +163,6 @@ const workspaceSourceConfig = (config) => {
   });
 };
 
-// tsc --project reads a referenced project's declarations, which nothing
-// builds. A config that only extends the project has no references, so tsc
-// checks their source instead.
-const sourceOnlyConfig = (config) =>
-  readConfig(config).references
-    ? writeGenerated(`tsc-${generatedName(config)}`, {
-        extends: path.join(repoRoot, config),
-      })
-    : path.join(repoRoot, config);
-
 const solutionConfig = (packageNames, bunProjects) =>
   writeGenerated(
     `bun-${packageNames.join('+').replaceAll(/[\\/@]/gu, '_') || 'all'}.json`,
@@ -206,7 +186,7 @@ const run = (label, executable, args) =>
 
 const main = async (packageNames) => {
   const projects = selectProjects(packageNames, hasPrivateHalf(repoRoot));
-  const stale = staleTestLists([...projects.bun, ...projects.tsc]);
+  const stale = staleTestLists(projects.bun);
 
   for (const { config, extra, missing } of stale) {
     console.error(
@@ -236,39 +216,28 @@ const main = async (packageNames) => {
     console.info(`skip ${config}: it reads udecode/plate-private's files`);
   }
 
-  const runs = projects.tsc.map(({ config }) => {
-    console.info(`tsc checks ${config}: ${tscReasons.get(config)}`);
+  if (projects.bun.length === 0) return 0;
 
-    return run(`tsc ${config}`, tscExecutable, [
-      '--project',
-      sourceOnlyConfig(config),
-      '--pretty',
-      'false',
-    ]);
-  });
+  const result = await run(
+    `bun check of ${projects.bun.length} projects`,
+    bunExecutable,
+    [
+      'check',
+      // The root package.json has a check script, which bun check would run.
+      '--no-script',
+      '-b',
+      '-p',
+      solutionConfig(packageNames, projects.bun),
+      '--no-pretty',
+    ]
+  );
 
-  if (projects.bun.length > 0) {
-    runs.push(
-      run(`bun check of ${projects.bun.length} projects`, bunExecutable, [
-        'check',
-        // The root package.json has a check script, which bun check would run.
-        '--no-script',
-        '-b',
-        '-p',
-        solutionConfig(packageNames, projects.bun),
-        '--no-pretty',
-      ])
-    );
+  if (result.status !== 0) {
+    console.error(`typecheck failed: ${result.label} exited ${result.status}`);
+    return 1;
   }
 
-  const results = await Promise.all(runs);
-  const failed = results.filter(({ status }) => status !== 0);
-
-  for (const { label, status } of failed) {
-    console.error(`typecheck failed: ${label} exited ${status}`);
-  }
-
-  return failed.length > 0 ? 1 : 0;
+  return 0;
 };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
