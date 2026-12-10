@@ -821,7 +821,8 @@ export function createHistoryCoordinator(
             direction,
             item,
             scopedOptionsFor(ctx.replayOptions),
-            ctx.focusPolicy
+            ctx.focusPolicy,
+            ctx.repeat
           ),
         dispatchFromEditable: (direction, ctx) => {
           if (destroyed) return false;

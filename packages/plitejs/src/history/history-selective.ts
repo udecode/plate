@@ -23,6 +23,7 @@ import {
   peekLazyInverseSource,
   valueRootIndex,
 } from '../core/change/document-change';
+import { jsonEqual } from '../core/change/json';
 import { visitRootNames } from '../core/change/lazy-root';
 import type { DocumentSetPropertyResolver } from '../core/change/root-change';
 import {
@@ -414,10 +415,16 @@ const tryDeduplicatePeerTextRestore = (
     const myText = stepInsert.text;
     const adjBefore = boundary.adjacentBefore;
     const adjAfter = boundary.adjacentAfter;
+    const junctionStart = boundary.offset;
+    const junctionEnd = boundary.offset + (boundary.junctionSpan ?? 0);
+    const inJunction =
+      matchingEdit.offset >= junctionStart &&
+      matchingEdit.offset <= junctionEnd;
     let handled = false;
 
     // Case 1: Proven adjacent deletion match (both sides deleted overlapping spans)
     if (
+      inJunction &&
       adjBefore.length > 0 &&
       adjAfter.length > 0 &&
       editText === adjBefore + myText + adjAfter
@@ -425,7 +432,12 @@ const tryDeduplicatePeerTextRestore = (
       dedupedAny = true;
       handled = true;
     }
-    if (!handled && adjBefore.length > 0 && editText.startsWith(adjBefore)) {
+    if (
+      !handled &&
+      inJunction &&
+      adjBefore.length > 0 &&
+      editText.startsWith(adjBefore)
+    ) {
       const overlap = editText.slice(adjBefore.length);
 
       if (overlap.length > 0 && myText.startsWith(overlap)) {
@@ -453,7 +465,12 @@ const tryDeduplicatePeerTextRestore = (
         }
       }
     }
-    if (!handled && adjAfter.length > 0 && editText.endsWith(adjAfter)) {
+    if (
+      !handled &&
+      inJunction &&
+      adjAfter.length > 0 &&
+      editText.endsWith(adjAfter)
+    ) {
       const overlap = editText.slice(0, editText.length - adjAfter.length);
 
       if (overlap.length > 0 && myText.endsWith(overlap)) {
@@ -489,18 +506,10 @@ const tryDeduplicatePeerTextRestore = (
     // which rejects disjoint deletes of identical text elsewhere in the block.
     // Skip when the peer deleted that exact text at our junction (e.g. adjacent
     // duplicate words/chars): the peer is restoring its own delete, not ours.
-    const junctionStart = boundary.offset;
-    const junctionEnd = boundary.offset + (boundary.junctionSpan ?? 0);
     const peerDeletedSameAtJunction =
       boundary.peerDeletesAtJunction?.includes(editText) === true;
 
-    if (
-      !handled &&
-      isRestore &&
-      !peerDeletedSameAtJunction &&
-      matchingEdit.offset >= junctionStart &&
-      matchingEdit.offset <= junctionEnd
-    ) {
+    if (!handled && isRestore && !peerDeletedSameAtJunction && inJunction) {
       if (editText === myText) {
         dedupedAny = true;
         handled = true;
@@ -1025,6 +1034,22 @@ export const mapSelectiveHistoryMapping = <
     rest: DocumentChange;
   }>;
 
+  let nextRefusal: HistoryEntryRefusal | undefined = previousRefusal;
+  const isForeignRootDeleteConflict =
+    !deduped &&
+    !isRestore &&
+    replayDirection === 'undo' &&
+    replayChange.deleteRoots.size > 0 &&
+    [...replayChange.deleteRoots].some(
+      (root) =>
+        !mappingChange.deleteRoots.has(root) &&
+        !mappingChange.createRoots.has(root) &&
+        !jsonEqual(
+          readNamedRootChildren(batchBase.roots, root),
+          readNamedRootChildren(mappingAfter.roots, root)
+        )
+    );
+
   if (deduped) {
     nextBoundaries = deduped.boundaries;
     const dedupedAfter = deduped.b.empty
@@ -1038,6 +1063,24 @@ export const mapSelectiveHistoryMapping = <
       replay: recordDedupReplay(mappingAfter, deduped.b, dedupedAfter),
       rest: deduped.a,
     };
+  } else if (isForeignRootDeleteConflict) {
+    mapped = {
+      keptWrap: null,
+      projected: false,
+      readBack: false,
+      replay: recordDedupReplay(
+        mappingAfter,
+        DocumentChange.empty,
+        mappingAfter
+      ),
+      rest: DocumentChange.empty,
+    };
+    nextRefusal ??= Object.freeze({
+      missingParents: Object.freeze([]),
+      reason: 'root-content-diverged',
+      salvagedBase: batchBase,
+      salvagedChange: replayChange,
+    });
   } else {
     if (replayDirection === 'undo' && currentBoundaries && !isRestore) {
       nextBoundaries = advanceDeleteBoundaries(
@@ -1051,10 +1094,9 @@ export const mapSelectiveHistoryMapping = <
     mapped = mapDefault();
   }
 
-  let nextRefusal: HistoryEntryRefusal | undefined = previousRefusal;
-
   if (
     !deduped &&
+    !isForeignRootDeleteConflict &&
     !replayChange.empty &&
     (batchEffectsCount === 0 || hasSessionEffect) &&
     !isInternalTextOnlyDocumentChange(mappingChange)

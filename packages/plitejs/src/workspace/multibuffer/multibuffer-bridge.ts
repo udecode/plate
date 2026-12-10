@@ -4,6 +4,7 @@ import { isEditorDryRun, peekOwnerStore } from '../../core/owner-store';
 import { definePlugin } from '../../core/plugin-definition';
 import { registerEditorHistoryCoordinator } from '../../core/public-state';
 import { createEditor } from '../../create-editor';
+import { isProposeOnlyView } from '../../editor-runtime-view';
 import type { Editor, PluginInput } from '../../interfaces/editor';
 import type { Descendant } from '../../interfaces/node';
 import type { Point } from '../../interfaces/point';
@@ -401,6 +402,12 @@ export const createMultiBufferCompositeEditor = <
   }
 
   if (undoManager) {
+    const isMultiBufferReadOnly = (): boolean =>
+      state.disposed ||
+      state.bufferReadOnly ||
+      compositeEditor.read.view.isReadOnly() ||
+      isProposeOnlyView(compositeEditor);
+
     unregisterUndoEditor = registerWorkspaceUndoEditor(
       undoManager,
       compositeEditor
@@ -409,7 +416,10 @@ export const createMultiBufferCompositeEditor = <
       compositeEditor,
       {
         canRun: (direction, replayOptions) => {
-          if (state.disposed || isWorkspaceUndoManagerBusy(undoManager)) {
+          if (
+            isMultiBufferReadOnly() ||
+            isWorkspaceUndoManagerBusy(undoManager)
+          ) {
             return false;
           }
 
@@ -421,16 +431,17 @@ export const createMultiBufferCompositeEditor = <
           return ready ? 'action' : false;
         },
         dispatchControl: (direction, ctx) => {
-          if (state.disposed) return false;
+          if (isMultiBufferReadOnly()) return false;
 
           return runWorkspaceUndoShortcut(undoManager, direction, {
             ...(ctx.replayOptions !== undefined
               ? { filter: ctx.replayOptions }
               : {}),
+            ...(ctx.repeat ? { repeat: true } : {}),
           });
         },
         dispatchFromEditable: (direction, ctx) => {
-          if (state.disposed) return false;
+          if (isMultiBufferReadOnly()) return false;
 
           runWorkspaceUndoShortcut(undoManager, direction, {
             ...(ctx.editorId !== undefined ? { editorId: ctx.editorId } : {}),

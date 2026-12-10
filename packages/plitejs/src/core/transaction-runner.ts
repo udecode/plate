@@ -1174,6 +1174,7 @@ type EditorHistoryCoordinatorBinding = Readonly<{
     direction: 'redo' | 'undo',
     options: Readonly<{
       focusPolicy: CoordinatorHistoryFocusPolicy;
+      repeat?: boolean;
       replayOptions?: HistoryReplayOptions;
     }>
   ) => boolean;

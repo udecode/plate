@@ -341,13 +341,14 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   const redoReady = isReady(gates?.redo);
 
   const applyHistory = useCallback(
-    (direction: HistoryDirection) => {
+    (direction: HistoryDirection, repeat = false) => {
       if (usesCoordinator) {
         const coord = getEditorHistoryCoordinator(source);
 
         if (coord) {
           return coord.dispatchControl(direction, {
             focusPolicy,
+            ...(repeat ? { repeat: true } : {}),
             replayOptions,
           });
         }
@@ -492,7 +493,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       ) {
         return;
       }
-      if (!applyHistory(direction)) return;
+      if (!applyHistory(direction, Boolean(event.repeat))) return;
 
       // native-override: model history handled the undo or redo shortcut so the browser must not also run native undo
       event.preventDefault();

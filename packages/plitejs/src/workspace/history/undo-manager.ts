@@ -349,14 +349,6 @@ export const createWorkspaceUndoManager = <
     for (const editor of boundEditors) {
       if (editorMatchesId(editor, editorId)) return true;
     }
-    if (!host.isAlive()) return false;
-    for (const summary of workspace.list()) {
-      const live = workspace
-        .doc(summary.id)
-        .editor() as unknown as AnyEditor | null;
-
-      if (live && editorMatchesId(live, editorId)) return true;
-    }
 
     return false;
   };
