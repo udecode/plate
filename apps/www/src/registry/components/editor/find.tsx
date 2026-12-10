@@ -373,6 +373,7 @@ type FindOverlayRect = Readonly<{
 
 type FindPortalState = Readonly<{
   rect: FindOverlayRect | null;
+  scaleY: number;
   target: Element | DocumentFragment;
 }>;
 
@@ -596,13 +597,22 @@ const useFindPortalOverlay = (
       attachResize(trap);
 
       const rect = measureFindOverlayRect(trap);
+      const trapRect = trap.getBoundingClientRect();
+      const rawScaleY =
+        trap.offsetHeight > 0 && trapRect.height > 0
+          ? trapRect.height / trap.offsetHeight
+          : 1;
+      const scaleY = Number.isFinite(rawScaleY)
+        ? Math.max(0.1, Math.round(rawScaleY * 10_000) / 10_000)
+        : 1;
 
       setPortalState((current) =>
         current &&
         current.target === target &&
+        current.scaleY === scaleY &&
         isSameOverlayRect(current.rect, rect)
           ? current
-          : { rect, target }
+          : { rect, scaleY, target }
       );
     }
 
@@ -659,6 +669,7 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
   const openState = activeOpenRoot === id ? state : null;
   const isOpen = openState !== null;
   const showFindButton = !openState && !hasToolbarOpener;
+  const [portaledBarHeight, setPortaledBarHeight] = React.useState(84);
   const portalOverlay = useFindPortalOverlay(
     editableRef,
     isOpen || showFindButton
@@ -984,7 +995,12 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
         }}
       >
         {openState && (
-          <FindBar isPortaled setState={setState} state={openState} />
+          <FindBar
+            isPortaled
+            onHeightChange={setPortaledBarHeight}
+            setState={setState}
+            state={openState}
+          />
         )}
         {showFindButton && (
           <FindButton isPortaled onOpen={() => openFromActive()} />
@@ -1011,6 +1027,18 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
       >
         {!portalOverlay && openState && (
           <FindBar setState={setState} state={openState} />
+        )}
+        {portalOverlay?.rect && openState && (
+          <div
+            aria-hidden="true"
+            className="sm:hidden print:hidden"
+            data-slot="find-bar-spacer"
+            style={{
+              height: Math.ceil(
+                (portaledBarHeight + 12) / portalOverlay.scaleY
+              ),
+            }}
+          />
         )}
         {children}
         {portalOverlay
@@ -1145,10 +1173,12 @@ const hasDynamicCaptureReference = (template: string) => {
 
 function FindBar({
   isPortaled = false,
+  onHeightChange,
   setState,
   state,
 }: {
   isPortaled?: boolean;
+  onHeightChange?: (height: number) => void;
   setState: React.Dispatch<React.SetStateAction<FindBarState | null>>;
   state: FindBarState;
 }) {
@@ -1226,6 +1256,30 @@ function FindBar({
     input?.focus();
     input?.select();
   }, [focus]);
+
+  React.useLayoutEffect(() => {
+    if (!isPortaled || !onHeightChange) return undefined;
+
+    const bar = barRef.current;
+
+    if (!bar) return undefined;
+
+    const syncHeight = () => {
+      const next = Math.ceil(bar.offsetHeight);
+
+      if (next > 0) onHeightChange(next);
+    };
+
+    syncHeight();
+    const observer =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(syncHeight)
+        : null;
+
+    observer?.observe(bar);
+
+    return () => observer?.disconnect();
+  }, [isPortaled, onHeightChange, showReplace]);
 
   React.useEffect(() => {
     if (!deferredDraft || deferredDraft !== draft) return;
