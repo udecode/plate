@@ -125,18 +125,16 @@ export const runTopLevelCommandUpdate = <TEditor extends BaseEditor<any, any>>(
   editor: TEditor,
   fn: (
     tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
-  ) => boolean
-): boolean => {
+  ) => boolean | undefined
+): boolean | undefined => {
   try {
-    return (
-      editor.update((tx) => {
-        if (!fn(tx)) {
-          throw LIVE_COMMAND_CANCELLED;
-        }
+    return editor.update((tx) => {
+      if (!fn(tx)) {
+        throw LIVE_COMMAND_CANCELLED;
+      }
 
-        return true;
-      }) === true
-    );
+      return true;
+    });
   } catch (error) {
     if (error === LIVE_COMMAND_CANCELLED) return false;
     throw error;
@@ -154,7 +152,7 @@ export const applyCommandEvaluationResult = <
     result: EditorCommandResult;
   }>,
   activeTx?: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
-): boolean => {
+): boolean | undefined => {
   const owner = getEditorRuntimeOwner(editor);
 
   if (evaluation.liveWriter) {
@@ -196,7 +194,7 @@ const runLiveWriterInTransaction = <
   command: EditorCommand<Input, TEditor>,
   writer: CommandLiveWriter,
   activeTx?: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
-): boolean => {
+): boolean | undefined => {
   const selectionOnly = getCommandRuntime(command).selection;
   const runInTx = (
     tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>

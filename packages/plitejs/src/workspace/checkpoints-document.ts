@@ -175,14 +175,20 @@ export const createDocumentCheckpoints = (
       throw new ContextValidationError('Checkpoint name must be non-empty.');
     }
 
-    seq += 1;
-    const id =
-      createOptions?.id !== undefined
-        ? validateNonEmptyId(createOptions.id, 'Checkpoint id')
-        : `cp-${Date.now()}-${seq}`;
+    let id: string;
 
-    if (records.has(id)) {
-      throw new ContextValidationError(`Checkpoint "${id}" already exists.`);
+    if (createOptions?.id !== undefined) {
+      id = validateNonEmptyId(createOptions.id, 'Checkpoint id');
+      if (records.has(id)) {
+        throw new ContextValidationError(`Checkpoint "${id}" already exists.`);
+      }
+    } else {
+      const now = Date.now();
+
+      do {
+        seq += 1;
+        id = `cp-${now}-${seq}`;
+      } while (records.has(id));
     }
 
     const branchId =
