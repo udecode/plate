@@ -115,7 +115,8 @@ export type MemoryDatabaseStore = {
   write: (
     databaseId: string,
     rows: readonly DatabaseRowValues[],
-    additions?: DatabaseAdditions
+    additions?: DatabaseAdditions,
+    reorder?: { afterRowId: string | null; rowId: string }
   ) => { old: DatabaseRowValues[] };
 };
 
@@ -542,7 +543,22 @@ export function createMemoryDatabaseStore(
         }
       }
 
-      commit({ ...current, rows: nextRows });
+      const nextSnapshot = { ...current, rows: nextRows };
+      const { reorder } = request;
+      const canReorder =
+        reorder !== undefined &&
+        nextRows.some((row) => row.id === reorder.rowId) &&
+        (reorder.afterRowId === null ||
+          nextRows.some((row) => row.id === reorder.afterRowId));
+      commit(
+        canReorder
+          ? reorderDatabaseSnapshotRows(
+              nextSnapshot,
+              reorder.rowId,
+              reorder.afterRowId
+            )
+          : nextSnapshot
+      );
     },
     setSnapshot: (snapshot) => {
       commit(snapshot);
@@ -599,7 +615,12 @@ export function createMemoryDatabaseStore(
 
       return updated;
     },
-    write: (databaseId, rows, { added = [], options = [] } = {}) => {
+    write: (
+      databaseId,
+      rows,
+      { added = [], options = [] } = {},
+      reorder?: { afterRowId: string | null; rowId: string }
+    ) => {
       const current = snapshots.get(databaseId);
       if (!current) {
         throw new MemoryDatabaseStoreError(
@@ -684,11 +705,20 @@ export function createMemoryDatabaseStore(
         now
       );
 
-      commit({
+      const nextSnapshot = {
         ...current,
         properties: nextProperties,
         rows: updatedRows,
-      });
+      };
+      commit(
+        reorder
+          ? reorderDatabaseSnapshotRows(
+              nextSnapshot,
+              reorder.rowId,
+              reorder.afterRowId
+            )
+          : nextSnapshot
+      );
 
       return { old: oldValues };
     },

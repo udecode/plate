@@ -48,7 +48,6 @@ export type HistoryCoordinatorActionResult =
   | 'skipped'
   | boolean
   | void;
-
 /** External undoable action interleaved with attached editors on one timeline. */
 export type HistoryCoordinatorAction = Readonly<{
   id?: string;
@@ -60,7 +59,6 @@ export type HistoryCoordinatorAction = Readonly<{
     | HistoryCoordinatorActionResult
     | Promise<HistoryCoordinatorActionResult>;
 }>;
-
 /** Read-only summary of one entry on a history coordinator stack. */
 export type HistoryCoordinatorEntry = Readonly<{
   id: string;
@@ -69,24 +67,20 @@ export type HistoryCoordinatorEntry = Readonly<{
   label?: string;
   timestamp: number;
 }>;
-
 /** Notification emitted after a coordinated undo or redo step settles. */
 export type HistoryCoordinatorStepEvent = Readonly<{
   direction: 'redo' | 'undo';
   entry: HistoryCoordinatorEntry;
   status: 'applied' | 'blocked' | 'failed' | 'skipped';
 }>;
-
 /** Options for attaching an editor to a history coordinator. */
 export type HistoryCoordinatorAttachOptions = Readonly<{
   label?: string;
   preserve?: boolean;
 }>;
-
 /** Options for replaying one coordinated undo or redo step. */
 export type HistoryCoordinatorReplayOptions = HistoryReplayOptions &
   Readonly<{ editorId?: string }>;
-
 /** Configuration options for {@link createHistoryCoordinator}. */
 export type HistoryCoordinatorOptions = Readonly<{
   id?: string;
@@ -95,13 +89,11 @@ export type HistoryCoordinatorOptions = Readonly<{
   maxRetainedEditors?: number;
   onStep?: (event: HistoryCoordinatorStepEvent) => void;
 }>;
-
 /** Settled result returned by `HistoryCoordinator.undo` and `redo`. */
 export type HistoryCoordinatorResult = Readonly<{
   entry?: HistoryCoordinatorEntry;
   status: 'applied' | 'blocked' | 'busy' | 'empty' | 'failed' | 'skipped';
 }>;
-
 /** Coordinates one undo and redo timeline across mounted editors and app actions. */
 export interface HistoryCoordinator {
   readonly attach: (
@@ -159,6 +151,7 @@ type Retained = {
   schema: EditorSchemaIdentity;
 };
 type StepOutcome = {
+  cascade?: false;
   movedStepId?: string;
   status: HistoryCoordinatorResult['status'];
 };
@@ -229,6 +222,8 @@ export function createHistoryCoordinator(
   let undos: TimelineNode[] = [];
   let redos: TimelineNode[] = [];
   let busy = false;
+  let activeRunId = 0;
+  let stepRunId = 0;
   let destroyed = false;
   let mutationEpoch = 0;
   let clearAllEpoch = 0;
@@ -239,6 +234,20 @@ export function createHistoryCoordinator(
 
   const notify = () => {
     for (const listener of [...listeners]) listener();
+  };
+  const subscribeListener = (listener: () => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+  const clearRun = (runId: number) => {
+    if (activeRunId !== runId) return false;
+    activeRunId = 0;
+    inFlightNode = null;
+    inFlightRemoved = false;
+    busy = false;
+    return true;
   };
   const trim = (stack: TimelineNode[]) => {
     if (stack.length > maxDepth) stack.splice(0, stack.length - maxDepth);
@@ -315,7 +324,7 @@ export function createHistoryCoordinator(
       reconcileKey(item.key, decodeStepIds(decoded));
       dropRetained(item.key);
       if (bytes > maxRetainedBytes) {
-        reconcileKey(item.key);
+        dropRetained(item.key, true);
         return;
       }
       retained.set(item.key, {
@@ -376,13 +385,15 @@ export function createHistoryCoordinator(
     kind: 'editor',
     stepId,
   });
+  const reconcileLive = (item: Attachment) =>
+    reconcileKey(item.key, readLiveEditorHistoryStepIds(item.editor));
   const handleCommit = (item: Attachment, commit?: EditorCommit) => {
     if (destroyed || !commit) return;
     if (
       isEditorHistoryRestore(item.editor, commit) ||
       commit.annotations[documentReplacement.key] === true
     ) {
-      reconcileKey(item.key, readLiveEditorHistoryStepIds(item.editor));
+      reconcileLive(item);
       notify();
       return;
     }
@@ -407,7 +418,7 @@ export function createHistoryCoordinator(
         dst.push(moved);
         trim(dst);
       }
-      reconcileKey(item.key, readLiveEditorHistoryStepIds(item.editor));
+      reconcileLive(item);
       notify();
       return;
     }
@@ -431,71 +442,51 @@ export function createHistoryCoordinator(
         : makeEditorNode(item, stepId)
     );
     trim(undos);
-    reconcileKey(item.key, readLiveEditorHistoryStepIds(item.editor));
+    reconcileLive(item);
     redos = [];
     mutationEpoch += 1;
     notify();
   };
+  const doneTarget = (status: 'busy' | 'empty') => ({
+    kind: 'done' as const,
+    status,
+  });
   const resolveTarget = (
     direction: 'redo' | 'undo',
-    replayOptions?: HistoryCoordinatorReplayOptions
+    opts?: HistoryCoordinatorReplayOptions
   ) => {
-    if (replayOptions?.editorId !== undefined) {
-      const target = findByEditorId(replayOptions.editorId);
-      if (!target) return { kind: 'done' as const, status: 'empty' as const };
-      if (hasEditorPendingHistoryReplay(target.editor)) {
-        return { kind: 'done' as const, status: 'busy' as const };
-      }
-      return editorCanRun(target.editor, direction, replayOptions)
-        ? { kind: 'editor' as const, node: null, target }
-        : { kind: 'done' as const, status: 'empty' as const };
+    const check = (target: Attachment, node: EditorNode | null) =>
+      hasEditorPendingHistoryReplay(target.editor)
+        ? doneTarget('busy')
+        : editorCanRun(target.editor, direction, opts)
+          ? { kind: 'editor' as const, node, target }
+          : null;
+    if (opts?.editorId !== undefined) {
+      const target = findByEditorId(opts.editorId);
+      return (target && check(target, null)) ?? doneTarget('empty');
     }
+    const hasFilter = Boolean(
+      opts?.authors || opts?.origins || opts?.ignoredOrigins
+    );
     const active = activeAttachment();
     const stack = direction === 'undo' ? undos : redos;
     for (let i = stack.length - 1; i >= 0; i -= 1) {
       const node = stack[i];
-      if (node.kind === 'action') return { kind: 'action' as const, node };
+      if (node.kind === 'action') {
+        if (!hasFilter) return { kind: 'action' as const, node };
+        continue;
+      }
       if (!active || node.key !== active.key) continue;
-      if (hasEditorPendingHistoryReplay(active.editor)) {
-        return { kind: 'done' as const, status: 'busy' as const };
-      }
-      if (editorCanRun(active.editor, direction, replayOptions)) {
-        return { kind: 'editor' as const, node, target: active };
-      }
+      const found = check(active, node);
+      if (found) return found;
     }
-    if (active && hasEditorPendingHistoryReplay(active.editor)) {
-      return { kind: 'done' as const, status: 'busy' as const };
-    }
-    if (active && editorCanRun(active.editor, direction, replayOptions)) {
-      return { kind: 'editor' as const, node: null, target: active };
-    }
-    return { kind: 'done' as const, status: 'empty' as const };
+    return (active && check(active, null)) ?? doneTarget('empty');
   };
   const isCleared = (node: TimelineNode, clearAll: number, keyClear: number) =>
     destroyed ||
     clearAllEpoch !== clearAll ||
     (node.kind === 'editor' &&
       (keyClearEpochs.get(node.key) ?? 0) !== keyClear);
-  const pushSettled = (
-    direction: 'redo' | 'undo',
-    node: TimelineNode,
-    startEpoch: number,
-    clearAll: number,
-    keyClear: number,
-    anchor: TimelineNode | null
-  ) => {
-    if (inFlightRemoved || isCleared(node, clearAll, keyClear)) return;
-    if (direction === 'undo') {
-      if (mutationEpoch === startEpoch) {
-        redos.push(node);
-        trim(redos);
-      }
-      return;
-    }
-    if (mutationEpoch === startEpoch) undos.push(node);
-    else undos.splice(anchor ? undos.indexOf(anchor) + 1 : 0, 0, node);
-    trim(undos);
-  };
   const finishEditorOutcome = (
     outcome: MountedEditorHistoryOutcome
   ): StepOutcome => {
@@ -508,16 +499,15 @@ export function createHistoryCoordinator(
       };
     }
     if (outcome.status === 'unavailable') {
-      return {
-        status:
-          outcome.reason === 'composing' ||
-          outcome.reason === 'hidden' ||
-          outcome.reason === 'read-only'
-            ? 'blocked'
-            : 'empty',
-      };
+      const blocked =
+        outcome.reason === 'composing' ||
+        outcome.reason === 'hidden' ||
+        outcome.reason === 'read-only';
+      return { status: blocked ? 'blocked' : 'empty' };
     }
-    return { status: outcome.status };
+    return outcome.status === 'skipped' && outcome.cascade === false
+      ? { cascade: false, status: 'skipped' }
+      : { status: outcome.status };
   };
   const startEditorReplay = (
     target: Attachment,
@@ -536,9 +526,8 @@ export function createHistoryCoordinator(
     };
     try {
       const mounted = dispatchMountedEditorHistory(target.editor, direction, {
-        focusPolicy: ctx.focusPolicy,
+        ...ctx,
         onStarted,
-        origin: ctx.origin,
         replayOptions,
         singleStep: true,
       });
@@ -562,9 +551,8 @@ export function createHistoryCoordinator(
         ? raw.settled.then(finishEditorOutcome, onErr)
         : Promise.resolve(finishEditorOutcome(raw));
     } catch {
-      replayingKey = null;
       onStarted?.(false);
-      return Promise.resolve({ status: 'failed' });
+      return Promise.resolve(onErr());
     }
   };
   const runAction = async (
@@ -574,18 +562,20 @@ export function createHistoryCoordinator(
     try {
       const raw =
         direction === 'undo' ? node.action.undo() : node.action.redo();
-      const res =
+      const isAsync = Boolean(
         raw && typeof (raw as PromiseLike<unknown>).then === 'function'
-          ? await (raw as PromiseLike<HistoryCoordinatorActionResult>)
-          : (raw as HistoryCoordinatorActionResult);
-      return {
-        status:
-          res === 'blocked'
-            ? 'blocked'
-            : res === false || res === 'skipped'
-              ? 'skipped'
-              : 'applied',
-      };
+      );
+      if (isAsync) notify();
+      const res = isAsync
+        ? await (raw as PromiseLike<HistoryCoordinatorActionResult>)
+        : (raw as HistoryCoordinatorActionResult);
+      const status =
+        res === 'blocked'
+          ? 'blocked'
+          : res === false || res === 'skipped'
+            ? 'skipped'
+            : 'applied';
+      return { status };
     } catch {
       return { status: 'failed' };
     }
@@ -602,10 +592,12 @@ export function createHistoryCoordinator(
       ? withPreFlushedHistorySession(editor, 'undo', fn)
       : fn();
   const settle = (
+    runId: number,
     direction: 'redo' | 'undo',
     status: HistoryCoordinatorStepEvent['status'],
     entry?: HistoryCoordinatorEntry
   ) => {
+    clearRun(runId);
     if (entry) options.onStep?.({ direction, entry, status });
     notify();
     return Object.freeze({ ...(entry ? { entry } : {}), status });
@@ -615,14 +607,13 @@ export function createHistoryCoordinator(
     replayOptions?: HistoryCoordinatorReplayOptions,
     onStarted?: (s: boolean) => void
   ): Promise<HistoryCoordinatorResult> => {
-    if (destroyed) {
+    if (destroyed || busy) {
       onStarted?.(false);
-      return Object.freeze({ status: 'empty' });
+      return Object.freeze({ status: destroyed ? 'empty' : 'busy' });
     }
-    if (busy) {
-      onStarted?.(false);
-      return Object.freeze({ status: 'busy' });
-    }
+    stepRunId += 1;
+    const runId = stepRunId;
+    activeRunId = runId;
     busy = true;
     let firstPass = true;
     try {
@@ -666,11 +657,11 @@ export function createHistoryCoordinator(
         if (picked.kind === 'done') {
           return Object.freeze({ status: picked.status });
         }
-        const { movedStepId, status } = await picked.promise;
+        const { cascade, movedStepId, status } = await picked.promise;
         const { startKeyClear } = picked;
         if (status === 'busy' || status === 'blocked') {
           if (picked.kind === 'action' && status === 'blocked') {
-            return settle(direction, 'blocked', picked.node.entry);
+            return settle(runId, direction, 'blocked', picked.node.entry);
           }
           return Object.freeze({
             ...(picked.node ? { entry: picked.node.entry } : {}),
@@ -681,12 +672,7 @@ export function createHistoryCoordinator(
         const idx = picked.node ? src.indexOf(picked.node) : -1;
         if (idx !== -1) src.splice(idx, 1);
         if (status === 'skipped' || status === 'empty') {
-          if (picked.kind === 'editor') {
-            reconcileKey(
-              picked.target.key,
-              readLiveEditorHistoryStepIds(picked.target.editor)
-            );
-          }
+          if (picked.kind === 'editor') reconcileLive(picked.target);
           if (status === 'skipped') {
             if (picked.kind === 'action') {
               options.onStep?.({
@@ -694,6 +680,9 @@ export function createHistoryCoordinator(
                 entry: picked.node.entry,
                 status: 'skipped',
               });
+            }
+            if (cascade === false) {
+              return settle(runId, direction, 'skipped', picked.node?.entry);
             }
             notify();
             if (
@@ -712,7 +701,7 @@ export function createHistoryCoordinator(
           return Object.freeze({ status: 'empty' });
         }
         if (status !== 'applied') {
-          return settle(direction, 'failed', picked.node?.entry);
+          return settle(runId, direction, 'failed', picked.node?.entry);
         }
         let settledNode: TimelineNode;
         if (picked.kind === 'action') settledNode = picked.node;
@@ -728,20 +717,31 @@ export function createHistoryCoordinator(
           if (movedStepId) edNode.stepId = movedStepId;
           settledNode = edNode;
         }
-        pushSettled(
-          direction,
-          settledNode,
-          startEpoch,
-          startClearAll,
-          startKeyClear,
-          anchor
-        );
-        return settle(direction, 'applied', settledNode.entry);
+        if (
+          !inFlightRemoved &&
+          !isCleared(settledNode, startClearAll, startKeyClear)
+        ) {
+          if (direction === 'undo') {
+            if (mutationEpoch === startEpoch) {
+              redos.push(settledNode);
+              trim(redos);
+            }
+          } else {
+            if (mutationEpoch === startEpoch) undos.push(settledNode);
+            else {
+              undos.splice(
+                anchor ? undos.indexOf(anchor) + 1 : 0,
+                0,
+                settledNode
+              );
+            }
+            trim(undos);
+          }
+        }
+        return settle(runId, direction, 'applied', settledNode.entry);
       }
     } finally {
-      inFlightNode = null;
-      inFlightRemoved = false;
-      busy = false;
+      if (clearRun(runId)) notify();
     }
   };
   const clearAllState = () => {
@@ -750,6 +750,30 @@ export function createHistoryCoordinator(
     retainedBytes = 0;
     undos = [];
     redos = [];
+  };
+  const runControlledStep = (
+    direction: 'redo' | 'undo',
+    preTarget: Attachment | null,
+    replayOptions: HistoryCoordinatorReplayOptions | undefined,
+    focusPolicy: 'none' | 'preserve' | 'restore-root'
+  ): boolean => {
+    if (destroyed || busy) return false;
+    if (preTarget && isWritable(preTarget.editor)) {
+      settleMountedEditorHistoryInput(preTarget.editor);
+    }
+    return withPreFlush(preTarget?.editor, direction, () => {
+      if (resolveTarget(direction, replayOptions).kind === 'done') return false;
+      let started = false;
+      withCoordinatorHistoryReplayContext(
+        { focusPolicy, origin: 'control' },
+        () => {
+          void step(direction, replayOptions, (didStart) => {
+            started = didStart;
+          });
+        }
+      );
+      return started;
+    });
   };
   const detachItem = (item: Attachment, retain: boolean) => {
     item.unsubscribe();
@@ -782,7 +806,27 @@ export function createHistoryCoordinator(
       item.unsubscribe = editor.subscribeCommit((commit) =>
         handleCommit(item, commit)
       );
+      const scopedOptionsFor = (replayOptions?: HistoryReplayOptions) =>
+        attached.size > 1 && focusOrder.at(-1) !== key
+          ? { ...replayOptions, editorId: editor.id }
+          : replayOptions;
       item.unregister = registerEditorHistoryCoordinator(editor, {
+        canRun: (direction, replayOptions) => {
+          if (destroyed || busy) return false;
+          const target = resolveTarget(
+            direction,
+            scopedOptionsFor(replayOptions)
+          );
+          if (target.kind === 'done') return false;
+          return target.kind === 'action' ? 'action' : 'editor';
+        },
+        dispatchControl: (direction, ctx) =>
+          runControlledStep(
+            direction,
+            item,
+            scopedOptionsFor(ctx.replayOptions),
+            ctx.focusPolicy
+          ),
         dispatchFromEditable: (direction, ctx) => {
           if (destroyed) return false;
           if (!ctx.editorId) touchFocus(key);
@@ -797,6 +841,8 @@ export function createHistoryCoordinator(
           );
           return true;
         },
+        isBusy: () => busy,
+        subscribe: subscribeListener,
       });
       attached.set(key, item);
       touchFocus(key);
@@ -812,14 +858,10 @@ export function createHistoryCoordinator(
         notify();
       };
     },
-    canRedo: (replayOptions) =>
-      !destroyed &&
-      !busy &&
-      resolveTarget('redo', replayOptions).kind !== 'done',
-    canUndo: (replayOptions) =>
-      !destroyed &&
-      !busy &&
-      resolveTarget('undo', replayOptions).kind !== 'done',
+    canRedo: (opts) =>
+      !destroyed && !busy && resolveTarget('redo', opts).kind !== 'done',
+    canUndo: (opts) =>
+      !destroyed && !busy && resolveTarget('undo', opts).kind !== 'done',
     clear: (key) => {
       if (key !== undefined) {
         keyClearEpochs.set(key, (keyClearEpochs.get(key) ?? 0) + 1);
@@ -865,17 +907,18 @@ export function createHistoryCoordinator(
       }
       for (const [k, saved] of [...retained.entries()]) {
         if (saved.json.redos.length === 0) continue;
-        if (saved.json.undos.length === 0) dropRetained(k);
-        else {
-          const nextJson: HistoryJSON = Object.freeze({
-            ...saved.json,
-            redos: [],
-          });
-          const nextBytes = snapshotBytes(saved.document, nextJson);
-          retainedBytes = Math.max(0, retainedBytes - saved.bytes + nextBytes);
-          saved.json = nextJson;
-          saved.bytes = nextBytes;
+        if (saved.json.undos.length === 0) {
+          dropRetained(k);
+          continue;
         }
+        const nextJson: HistoryJSON = Object.freeze({
+          ...saved.json,
+          redos: [],
+        });
+        const nextBytes = snapshotBytes(saved.document, nextJson);
+        retainedBytes = Math.max(0, retainedBytes - saved.bytes + nextBytes);
+        saved.json = nextJson;
+        saved.bytes = nextBytes;
       }
       const id = action.id ?? `action:${(nextSeq += 1)}`;
       const entry = Object.freeze({
@@ -914,43 +957,20 @@ export function createHistoryCoordinator(
       else if (attached.has(key)) touchFocus(key);
       notify();
     },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: subscribeListener,
     undo: (replayOptions) => step('undo', replayOptions),
   });
 
   registerHistoryCoordinatorShortcutBridge(coordinator, {
-    runShortcut: (direction, { editorId, filter, focusPolicy }) => {
-      if (destroyed || busy) return false;
-      const replayOptions: HistoryCoordinatorReplayOptions | undefined =
+    runShortcut: (direction, { editorId, filter, focusPolicy }) =>
+      runControlledStep(
+        direction,
+        editorId !== undefined ? findByEditorId(editorId) : activeAttachment(),
         filter !== undefined || editorId !== undefined
           ? { ...filter, ...(editorId !== undefined ? { editorId } : {}) }
-          : undefined;
-      const preTarget =
-        editorId !== undefined ? findByEditorId(editorId) : activeAttachment();
-      if (preTarget && isWritable(preTarget.editor)) {
-        settleMountedEditorHistoryInput(preTarget.editor);
-      }
-      return withPreFlush(preTarget?.editor, direction, () => {
-        if (resolveTarget(direction, replayOptions).kind === 'done') {
-          return false;
-        }
-        let started = false;
-        withCoordinatorHistoryReplayContext(
-          { focusPolicy, origin: 'control' },
-          () => {
-            void step(direction, replayOptions, (didStart) => {
-              started = didStart;
-            });
-          }
-        );
-        return started;
-      });
-    },
+          : undefined,
+        focusPolicy
+      ),
   });
 
   return coordinator;

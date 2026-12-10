@@ -16,9 +16,12 @@ import type {
   NamedRootKey,
   RootKey,
 } from '../..';
+import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import {
+  getEditorHistoryCoordinator,
   hasEditorHistorySessionFlushOwners,
   readEditorHistoryHeadRoots,
+  subscribeEditorHistoryCoordinator,
   withPreFlushedEditorHistorySession,
 } from '../../core/public-state';
 import { subscribeRootViewPresentation } from '../../core/root-target';
@@ -141,6 +144,25 @@ const selectHistoryPending = (state: unknown): HistoryDirection | null =>
  */
 const serializeScopeList = (list: readonly string[] | undefined) =>
   list ? list.map((item) => JSON.stringify(item)).join(',') : '';
+
+const subscribeEditorCoordinator = (
+  source: Editor,
+  listener: () => void
+): (() => void) => {
+  let stopInner = getEditorHistoryCoordinator(source)?.subscribe(listener);
+  const stopBinding = subscribeEditorHistoryCoordinator(source, () => {
+    stopInner?.();
+    stopInner = getEditorHistoryCoordinator(source)?.subscribe(listener);
+    listener();
+  });
+  const stopCommits = source.subscribeCommit(listener);
+
+  return () => {
+    stopInner?.();
+    stopBinding();
+    stopCommits();
+  };
+};
 
 export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   editor: providedEditor,
@@ -275,11 +297,62 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   const pending = useEditorSelector(source, (current) =>
     current.read(selectHistoryPending)
   );
+  const usesCoordinator =
+    !fixedRoot &&
+    !replayOptions &&
+    (!providedEditor ||
+      providedEditor === getEditorRuntimeOwner(providedEditor));
+  const subscribeCoordinator = useCallback(
+    (listener: () => void) =>
+      usesCoordinator ? subscribeEditorCoordinator(source, listener) : () => {},
+    [source, usesCoordinator]
+  );
+  const readCoordinatorState = useCallback((): string => {
+    if (!usesCoordinator) return '';
+    const coord = getEditorHistoryCoordinator(source);
+    if (!coord) return '';
+    const busy = coord.isBusy() ? '1' : '0';
+    const u = coord.canRun('undo', replayOptions) || '0';
+    const r = coord.canRun('redo', replayOptions) || '0';
+
+    return `${busy}:${u}:${r}`;
+  }, [replayOptions, source, usesCoordinator]);
+  const coordinatorState = useSyncExternalStore(
+    subscribeCoordinator,
+    readCoordinatorState,
+    readCoordinatorState
+  );
+  const [coordBusyFlag, coordUndoRaw, coordRedoRaw] = coordinatorState
+    ? coordinatorState.split(':')
+    : [];
+  const coordBusy = coordBusyFlag === '1';
+  const coordUndoKind: 'action' | 'editor' | false | null =
+    coordUndoRaw === undefined
+      ? null
+      : coordUndoRaw === '0'
+        ? false
+        : (coordUndoRaw as 'action' | 'editor');
+  const coordRedoKind: 'action' | 'editor' | false | null =
+    coordRedoRaw === undefined
+      ? null
+      : coordRedoRaw === '0'
+        ? false
+        : (coordRedoRaw as 'action' | 'editor');
   const undoReady = isReady(gates?.undo);
   const redoReady = isReady(gates?.redo);
 
   const applyHistory = useCallback(
     (direction: HistoryDirection) => {
+      if (usesCoordinator) {
+        const coord = getEditorHistoryCoordinator(source);
+
+        if (coord) {
+          return coord.dispatchControl(direction, {
+            focusPolicy,
+            replayOptions,
+          });
+        }
+      }
       const flushTarget = providedEditor ?? source;
       const run = () => {
         const editor = follows
@@ -315,6 +388,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       replayOptions,
       source,
       targetContext,
+      usesCoordinator,
     ]
   );
   const revert = useCallback(
@@ -396,13 +470,21 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
 
       if (!direction) return;
 
+      const coordKind = direction === 'undo' ? coordUndoKind : coordRedoKind;
       const branchReadOnly = direction === 'undo' ? undoReadOnly : redoReadOnly;
       const branchComposing =
         direction === 'undo' ? undoComposing : redoComposing;
 
-      if (branchReadOnly || branchComposing) return;
+      if (branchComposing || (coordKind !== 'action' && branchReadOnly)) return;
 
-      const ready = direction === 'undo' ? undoReady : redoReady;
+      const ready =
+        coordKind === null
+          ? direction === 'undo'
+            ? undoReady
+            : redoReady
+          : coordKind === 'action' ||
+            (coordKind === 'editor' &&
+              (direction === 'undo' ? undoReady : redoReady));
 
       if (
         !pending &&
@@ -419,6 +501,8 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
     },
     [
       applyHistory,
+      coordRedoKind,
+      coordUndoKind,
       pending,
       providedEditor,
       redoComposing,
@@ -435,16 +519,20 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
     () => ({
       canRedo:
         shown &&
-        !redoReadOnly &&
         !redoComposing &&
         pending === null &&
-        redoReady,
+        !coordBusy &&
+        (coordRedoKind === 'action'
+          ? true
+          : !redoReadOnly && redoReady && coordRedoKind !== false),
       canUndo:
         shown &&
-        !undoReadOnly &&
         !undoComposing &&
         pending === null &&
-        undoReady,
+        !coordBusy &&
+        (coordUndoKind === 'action'
+          ? true
+          : !undoReadOnly && undoReady && coordUndoKind !== false),
       onKeyDown,
       pending,
       redo,
@@ -452,6 +540,9 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       undo,
     }),
     [
+      coordBusy,
+      coordRedoKind,
+      coordUndoKind,
       onKeyDown,
       pending,
       redo,

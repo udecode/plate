@@ -768,30 +768,37 @@ export function DatabaseBoard({
       const changedColumn = target.columnKey !== sourceColumnKey;
 
       if (changedColumn) {
-        const wrote = edit.write([
+        const cellChange = [
           {
             cells: {
               [groupBy.id]: target.columnKey ? [target.columnKey] : null,
             },
             rowId,
           },
-        ]);
+        ];
+        const reorder =
+          canReorder && targetShown.length > 0
+            ? resolveBoardAfterRowId(
+                database.rows,
+                targetShown,
+                rowId,
+                target.index
+              )
+            : null;
+        const wrote =
+          reorder?.needsReorder && edit.writeAndReorder
+            ? edit.writeAndReorder(cellChange, {
+                afterRowId: reorder.afterRowId,
+                rowId,
+              })
+            : edit.write(cellChange);
 
         if (!wrote) return;
 
         pin(rowId);
 
-        if (canReorder && targetShown.length > 0) {
-          const { afterRowId, needsReorder } = resolveBoardAfterRowId(
-            database.rows,
-            targetShown,
-            rowId,
-            target.index
-          );
-
-          if (needsReorder) {
-            edit.reorderRows(rowId, afterRowId);
-          }
+        if (reorder?.needsReorder && !edit.writeAndReorder) {
+          edit.reorderRows(rowId, reorder.afterRowId);
         }
 
         flashDropped(rowId);

@@ -19,6 +19,7 @@ export const DATABASE_REPLAY_TAG_PREFIX = 'undo:';
 export type DatabaseReplayRequest = {
   databaseId: string;
   expect?: DatabaseRowValues[];
+  reorder?: { afterRowId: string | null; rowId: string };
   replayTag?: string;
   restore?: DatabaseRowValues[];
   rows?: DatabaseRowValues[];
@@ -72,6 +73,14 @@ const buildRequest = (step: Step): DatabaseReplayRequest => {
   if (step.added.length) {
     req.replayTag = `${DATABASE_REPLAY_TAG_PREFIX}${step.writeId}`;
     req[undo ? 'trash' : 'restore'] = step.added;
+  }
+  if (step.reorder) {
+    req.reorder = {
+      afterRowId: undo
+        ? step.reorder.beforeAfterRowId
+        : step.reorder.afterRowId,
+      rowId: step.reorder.rowId,
+    };
   }
   return req;
 };

@@ -153,6 +153,56 @@ export function useMemoryDatabase(
           return false;
         }
       },
+      writeAndReorder: (rows, reorderInput, additions) => {
+        const added = additions?.added ?? [];
+        if (rows.length + added.length === 0) return false;
+
+        try {
+          const prevRows = store.getSnapshot(databaseId)?.rows ?? [];
+          const prevIdx = prevRows.findIndex(
+            (row) => row.id === reorderInput.rowId
+          );
+          const beforeAfterRowId =
+            prevIdx > 0 ? (prevRows[prevIdx - 1]?.id ?? null) : null;
+          const stepReorder =
+            prevIdx !== -1 &&
+            reorderInput.rowId !== reorderInput.afterRowId &&
+            beforeAfterRowId !== reorderInput.afterRowId
+              ? {
+                  afterRowId: reorderInput.afterRowId,
+                  beforeAfterRowId,
+                  rowId: reorderInput.rowId,
+                }
+              : undefined;
+          const result = store.write(
+            databaseId,
+            rows,
+            additions,
+            stepReorder
+              ? { afterRowId: stepReorder.afterRowId, rowId: stepReorder.rowId }
+              : undefined
+          );
+          history.record({
+            editor,
+            save: () => Promise.resolve(result),
+            step: {
+              added,
+              after: rows,
+              before: null,
+              databaseId,
+              ...(stepReorder ? { reorder: stepReorder } : {}),
+              target: 'after',
+              writeId: createDatabaseKey(),
+            },
+          });
+
+          return true;
+        } catch (error) {
+          if (error instanceof Error) notify(error.message);
+
+          return false;
+        }
+      },
     }),
     [databaseId, editor, history, notify, store]
   );

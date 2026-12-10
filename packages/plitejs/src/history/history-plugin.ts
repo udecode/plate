@@ -990,6 +990,10 @@ const RECORDED_HISTORY_RESULT = Object.freeze({
 const SKIPPED_HISTORY_RESULT = Object.freeze({
   status: 'skipped',
 }) as unknown as HistorySettlement;
+const SKIPPED_NO_CASCADE_HISTORY_RESULT = Object.freeze({
+  cascade: false,
+  status: 'skipped',
+}) as unknown as HistorySettlement;
 type HistoryCoordinatorControlAction = 'all' | 'redos';
 const historyCoordinatorControl =
   defineUpdateAnnotation<HistoryCoordinatorControlAction>({
@@ -3231,7 +3235,11 @@ const createHistoryPlugin = <
                 settleStatus('blocked');
                 return FAILED_HISTORY_RESULT;
               }
-              if (singleStep) return SKIPPED_HISTORY_RESULT;
+              if (singleStep) {
+                return editedDuringClaim || ownerResult.cascade === false
+                  ? SKIPPED_NO_CASCADE_HISTORY_RESULT
+                  : SKIPPED_HISTORY_RESULT;
+              }
               return editedDuringClaim || ownerResult.cascade === false
                 ? EMPTY_HISTORY_RESULT
                 : scopedReplayOptions &&

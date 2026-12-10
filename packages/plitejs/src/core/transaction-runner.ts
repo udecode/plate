@@ -1135,7 +1135,11 @@ type CoordinatorHistoryReplayContext = Readonly<{
 
 export type MountedEditorHistoryOutcome =
   | HistoryOutcome
-  | Readonly<{ reason?: string; status: 'skipped' | 'unavailable' }>;
+  | Readonly<{
+      cascade?: false;
+      reason?: string;
+      status: 'skipped' | 'unavailable';
+    }>;
 
 type MountedEditorHistoryBridge = Readonly<{
   dispatch: (
@@ -1153,6 +1157,17 @@ type MountedEditorHistoryBridge = Readonly<{
 }>;
 
 type EditorHistoryCoordinatorBinding = Readonly<{
+  canRun: (
+    direction: 'redo' | 'undo',
+    replayOptions?: HistoryReplayOptions
+  ) => 'action' | 'editor' | false;
+  dispatchControl: (
+    direction: 'redo' | 'undo',
+    options: Readonly<{
+      focusPolicy: CoordinatorHistoryFocusPolicy;
+      replayOptions?: HistoryReplayOptions;
+    }>
+  ) => boolean;
   dispatchFromEditable: (
     direction: 'redo' | 'undo',
     options: Readonly<{
@@ -1161,6 +1176,8 @@ type EditorHistoryCoordinatorBinding = Readonly<{
       origin: CoordinatorHistoryReplayOrigin;
     }>
   ) => boolean;
+  isBusy: () => boolean;
+  subscribe: (listener: () => void) => () => void;
 }>;
 
 type CoordinatorShortcutBridge = Readonly<{
@@ -1179,6 +1196,7 @@ const EDITOR_COORDINATOR_BINDINGS = new WeakMap<
   object,
   EditorHistoryCoordinatorBinding
 >();
+const EDITOR_COORDINATOR_LISTENERS = new WeakMap<object, Set<() => void>>();
 const COORDINATOR_SHORTCUT_BRIDGES = new WeakMap<
   object,
   CoordinatorShortcutBridge
@@ -1221,6 +1239,15 @@ export const dispatchMountedEditorHistory = (
 export const settleMountedEditorHistoryInput = (editor: Editor): boolean =>
   mountedEditorHistoryBridge?.settleInput(editor) ?? false;
 
+const notifyEditorHistoryCoordinatorListeners = (owner: object) => {
+  const listeners = EDITOR_COORDINATOR_LISTENERS.get(owner);
+
+  if (!listeners) return;
+  for (const listener of [...listeners]) {
+    listener();
+  }
+};
+
 export const registerEditorHistoryCoordinator = (
   editor: Editor,
   binding: EditorHistoryCoordinatorBinding
@@ -1228,10 +1255,12 @@ export const registerEditorHistoryCoordinator = (
   const owner = getEditorRuntimeOwner(editor);
 
   EDITOR_COORDINATOR_BINDINGS.set(owner, binding);
+  notifyEditorHistoryCoordinatorListeners(owner);
 
   return () => {
     if (EDITOR_COORDINATOR_BINDINGS.get(owner) === binding) {
       EDITOR_COORDINATOR_BINDINGS.delete(owner);
+      notifyEditorHistoryCoordinatorListeners(owner);
     }
   };
 };
@@ -1240,6 +1269,27 @@ export const getEditorHistoryCoordinator = (
   editor: Editor
 ): EditorHistoryCoordinatorBinding | null =>
   EDITOR_COORDINATOR_BINDINGS.get(getEditorRuntimeOwner(editor)) ?? null;
+
+export const subscribeEditorHistoryCoordinator = (
+  editor: Editor,
+  listener: () => void
+): (() => void) => {
+  const owner = getEditorRuntimeOwner(editor);
+  let listeners = EDITOR_COORDINATOR_LISTENERS.get(owner);
+
+  if (!listeners) {
+    listeners = new Set();
+    EDITOR_COORDINATOR_LISTENERS.set(owner, listeners);
+  }
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      EDITOR_COORDINATOR_LISTENERS.delete(owner);
+    }
+  };
+};
 
 export const registerHistoryCoordinatorShortcutBridge = (
   target: object,

@@ -42,6 +42,11 @@ export type DatabaseEdit = {
   reorderViews: (viewIds: readonly string[]) => void;
   setView: (viewId: string, patch: DatabaseViewPatch) => void;
   write: (rows: DatabaseRowValues[], additions?: DatabaseAdditions) => boolean;
+  writeAndReorder?: (
+    rows: DatabaseRowValues[],
+    reorder: { afterRowId: string | null; rowId: string },
+    additions?: DatabaseAdditions
+  ) => boolean;
   createRowFromTemplate?: (
     templateId: string,
     overrides?: {
@@ -75,6 +80,11 @@ export type DatabaseWriteStep = {
   databaseId: string;
   target: 'after' | 'before';
   writeId: string;
+  reorder?: {
+    afterRowId: string | null;
+    beforeAfterRowId: string | null;
+    rowId: string;
+  };
   seq?: number;
   unanswered?: boolean;
 };

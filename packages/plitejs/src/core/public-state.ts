@@ -315,6 +315,7 @@ export {
   getHistoryCoordinatorShortcutBridge,
   isSingleStepHistoryReplay,
   settleMountedEditorHistoryInput,
+  subscribeEditorHistoryCoordinator,
   withCoordinatorHistoryReplayContext,
   withSingleStepHistoryReplay,
   undoEditorHistoryStepById,
