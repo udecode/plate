@@ -86,6 +86,7 @@
       "platejs/guardrails": ["../platejs/src/guardrails/index.ts"],
       "platejs/history": ["../platejs/src/history/index.ts"],
       "platejs/html": ["../platejs/src/html/index.ts"],
+      "platejs/html/parse5": ["../platejs/src/html/parse5/index.ts"],
       "platejs/html/server": ["../platejs/src/html/server/index.ts"],
       "platejs/hyperscript": ["../platejs/src/hyperscript/index.ts"],
       "platejs/ink": ["../platejs/src/features/ink/index.ts"],

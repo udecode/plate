@@ -2,7 +2,9 @@ import { createPlatePackageConfig } from '../../tooling/config/tsdown.config.ts'
 import { plateAdditionalEntries } from './tsdown.config.mts';
 
 export default createPlatePackageConfig({
-  additionalEntries: [...plateAdditionalEntries],
+  additionalEntries: plateAdditionalEntries.filter(
+    (entry) => !entry.endsWith('.internal.ts')
+  ),
   bundleDeclarationDependencies: [
     /^mdast-util-to-markdown(?:\/|$)/,
     /^plitejs(?:\/|$)/,

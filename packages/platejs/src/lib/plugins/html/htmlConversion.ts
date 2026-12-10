@@ -7,6 +7,7 @@ import {
 } from '../../../internal/plugin/conversionLaws';
 import { withPlateFormatCompilation } from '../../editor/withPlite';
 import { createBrowserHtmlDocument } from './htmlLimits.internal';
+import type { ParseHtmlToRoot } from './htmlParserBackend.types.internal';
 import {
   HtmlPlugin,
   parseHtmlWithEditor,
@@ -23,7 +24,8 @@ import type {
 export const parseHtmlWithDocument = (
   source: string,
   options: HtmlParseOptions,
-  getOwnerDocument: () => Document
+  getOwnerDocument: () => Document,
+  parseRoot?: ParseHtmlToRoot
 ): HtmlDocumentParseResult => {
   assertDetachedPlugins('HTML parse', options);
   resolveLossPolicy(options.lossPolicy);
@@ -36,7 +38,14 @@ export const parseHtmlWithDocument = (
       ...(options.schema ? { schema: options.schema } : {}),
     },
     ({ editor, readState }) =>
-      parseHtmlWithEditor(editor, source, options, ownerDocument, readState)
+      parseHtmlWithEditor(
+        editor,
+        source,
+        options,
+        ownerDocument,
+        readState,
+        parseRoot
+      )
   );
 };
 

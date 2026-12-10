@@ -578,29 +578,11 @@
     ],
     "platejs/html": [
       "HtmlApi",
-      "HtmlDiagnostic",
-      "HtmlDocumentParseResult",
       "HtmlEditorParseOptions",
       "HtmlEditorSerializeOptions",
-      "HtmlErrorDiagnostic",
-      "HtmlModelLocation",
-      "HtmlParseLimits",
-      "HtmlParseOptions",
       "HtmlPlugin",
       "HtmlSliceParseResult",
-      "HtmlSourceLocation",
-      "HtmlWarningDiagnostic",
       "parseHtml"
-    ],
-    "platejs/html/server": [
-      "HtmlDiagnostic",
-      "HtmlDocumentParseResult",
-      "HtmlErrorDiagnostic",
-      "HtmlModelLocation",
-      "HtmlParseLimits",
-      "HtmlParseOptions",
-      "HtmlSourceLocation",
-      "HtmlWarningDiagnostic"
     ],
     "platejs/hyperscript": ["HyperscriptEditorFixture"],
     "platejs/markdown": [

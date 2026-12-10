@@ -1,6 +1,6 @@
 'use client';
 
-import { defineEditorSchema, schema } from 'plitejs';
+import { defineEditorSchema, type EditorDocumentValue, schema } from 'plitejs';
 import { history } from 'plitejs/history';
 import {
   EditorContent,
@@ -24,7 +24,7 @@ const UNKNOWN_PRESERVE_SCHEMA = defineEditorSchema('unknownPreserveExample', {
   version: 1,
 });
 
-const INITIAL_VALUE = {
+const INITIAL_VALUE: EditorDocumentValue = {
   children: [
     {
       children: [
@@ -100,7 +100,7 @@ const renderUnknownElement = ({
 
 const UnknownPreserveExample = () => {
   const editor = useCreateEditor({
-    initialValue: INITIAL_VALUE as never,
+    initialValue: INITIAL_VALUE,
     plugins: [UNKNOWN_PRESERVE_SCHEMA, history()],
   });
   const [lastError, setLastError] = useState<string>('');

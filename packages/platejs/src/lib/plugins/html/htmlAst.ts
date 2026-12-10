@@ -17,8 +17,6 @@ import {
   domDocumentBody,
 } from './htmlDom';
 import {
-  createBrowserHtmlDocument,
-  fitsHtmlByteLimit,
   getHtmlByteLength,
   MATHML_FIRST_CHILD_DRAWN,
 } from './htmlLimits.internal';
@@ -36,8 +34,6 @@ import type {
   HtmlSourceLocation,
   HtmlWarningDiagnostic,
 } from './htmlTypes';
-
-export { createBrowserHtmlDocument, fitsHtmlByteLimit };
 
 type HtmlAstNode = DefaultTreeAdapterTypes.Node;
 type HtmlAstChildNode = DefaultTreeAdapterTypes.ChildNode;

@@ -6,7 +6,7 @@ import {
   sameDOMSelectionPoints,
 } from '../../dom/utils/selection-writes';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
-import { type ModelStamp, readModelStamp } from './input-state';
+import { type ModelStamp, readModelStamp } from './model-stamp';
 
 type Seen = ModelStamp &
   Readonly<{ page: DOMSelectionPoints | null; turn: boolean }>;

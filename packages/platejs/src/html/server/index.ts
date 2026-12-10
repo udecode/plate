@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 
+import { parseHtmlToRoot } from '../../lib/plugins/html/htmlAstBackend.internal';
 import {
   parseHtmlWithDocument,
   serializeHtml,
@@ -40,7 +41,12 @@ export const parseHtml = (
   source: string,
   options: HtmlParseOptions
 ): HtmlDocumentParseResult =>
-  parseHtmlWithDocument(source, options, createServerHtmlDocument);
+  parseHtmlWithDocument(
+    source,
+    options,
+    createServerHtmlDocument,
+    parseHtmlToRoot
+  );
 
 export { serializeHtml };
 

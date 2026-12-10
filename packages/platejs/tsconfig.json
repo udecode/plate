@@ -4,6 +4,7 @@
     "ignoreDeprecations": "6.0",
     "jsx": "react-jsx",
     "paths": {
+      "#html-parser": ["./src/lib/plugins/html/htmlAstBackend.internal.ts"],
       "#platejs-test-internal": ["./test/testing/index.ts"],
       "platejs": ["./src/index.tsx"],
       "platejs/ai": ["./src/ai/index.ts"],
@@ -71,6 +72,7 @@
       "platejs/guardrails": ["./src/guardrails/index.ts"],
       "platejs/history": ["./src/history/index.ts"],
       "platejs/html": ["./src/html/index.ts"],
+      "platejs/html/parse5": ["./src/html/parse5/index.ts"],
       "platejs/html/server": ["./src/html/server/index.ts"],
       "platejs/hyperscript": ["./src/hyperscript/index.ts"],
       "platejs/ink": ["./src/features/ink/index.ts"],

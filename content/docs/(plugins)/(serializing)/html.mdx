@@ -8,7 +8,7 @@ HTML conversion has two jobs:
 - Parse semantic HTML into a complete `EditorDocumentValue` or a closed insertion `ContentSlice`.
 - Serialize a schema-valid Plate document into semantic HTML.
 
-Use `platejs/html` in the browser. Use `platejs/html/server` in Node.js to parse or serialize HTML. Static React rendering is a separate presentation job owned by [`platejs/static`](/docs/static).
+Use `platejs/html` in the browser (powered by native inert `DOMParser` / `<template>` so browser bundles do not include `parse5`), `platejs/html/parse5` when a browser caller explicitly wants `parse5` parser-recovery diagnostics and UTF-16 code-unit source locations, and `platejs/html/server` in Node.js. Static React rendering is a separate presentation job owned by [`platejs/static`](/docs/static).
 
 ## Parse HTML
 
@@ -70,9 +70,21 @@ the temporary target afterward. They do not activate plugin handlers, effects,
 or React hooks. Slices belong to an insertion target, so parse them with the
 installed `editor.api.html.parseSlice`.
 
+### Strict `parse5` in the browser
+
+Browser builds resolve `platejs/html` and `HtmlPlugin` to native inert `DOMParser` / `<template>` parsing with Plate's CSS style inliner, sanitization, and byte/node/depth limits. That browser path omits `html-parser-recovery` diagnostics and reports tree-path locations for `html-unsafe-content`. Import `platejs/html/parse5` when you need `parse5` recovery diagnostics, UTF-16 code-unit source locations, or Trusted Types CSP compatibility without a default policy:
+
+```ts
+import { parseHtml } from 'platejs/html/parse5';
+
+const strictResult = parseHtml(source, {
+  plugins: EditorKit,
+});
+```
+
 ### Node.js
 
-Node.js parsing and serialization use the same parse5 tree and diagnostics through the server entrypoint:
+Node.js parsing and serialization use `parse5` with `linkedom` through the server entrypoint:
 
 ```ts
 import { BaseBoldPlugin, BaseParagraphPlugin } from 'platejs';
@@ -395,15 +407,17 @@ Parsing defaults to these limits:
 | Tree depth | `256` |
 
 Override them with `limits`. Each override must be a positive safe integer;
-invalid values throw a `TypeError`. Plate enforces the byte limit before parsing
-and the node/depth limits while parse5 builds the tree.
+invalid values throw a `TypeError`. Plate enforces the byte limit before parsing.
+`platejs/html/server` and `platejs/html/parse5` enforce node and depth limits while `parse5` builds the tree; browser `platejs/html` enforces them in a post-parse walk over the inert DOM tree.
 
 ## API Reference
 
 | API | Import | Purpose |
 | --- | --- | --- |
-| `parseHtml(source, options)` | `platejs/html` | Parse one complete document in a browser. |
+| `parseHtml(source, options)` | `platejs/html` | Parse one complete document in a browser using inert `DOMParser` / `<template>`. |
 | `serializeHtml(document, options)` | `platejs/html` | Serialize a detached document. |
+| `parseHtml(source, options)` | `platejs/html/parse5` | Parse one complete document in a browser with strict `parse5` recovery diagnostics and UTF-16 code-unit source locations. |
+| `serializeHtml(document, options)` | `platejs/html/parse5` | Serialize a detached document. |
 | `parseHtml(source, options)` | `platejs/html/server` | Parse one complete document in Node.js. |
 | `serializeHtml(document, options)` | `platejs/html/server` | Serialize a detached document in Node.js. |
 | `editor.api.html.parse(source, options?)` | `HtmlPlugin` | Parse with the installed target. |

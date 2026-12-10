@@ -10,13 +10,15 @@ import type {
 import type { EditorJsonValue } from '../interfaces/json';
 import { type Range, RangeApi } from '../interfaces/range';
 import type { DocumentChange } from './change/document-change';
-import { cloneFrozen } from './clone';
 import {
+  createEditorEffect,
   getEffectTypeRuntime,
   registerEffectTypeRuntime,
   registerUpdateAnnotationRuntime,
 } from './state-handles';
 import { normalizeEditorValuePersistence } from './value-codec';
+
+export { createEditorEffect };
 
 type DefineEffectBaseOptions<
   TValue,
@@ -111,18 +113,6 @@ export function defineEffect<
 
   return handle;
 }
-
-export const createEditorEffect = <
-  TValue,
-  THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind,
->(
-  type: EditorEffectType<TValue, THistory>,
-  value: TValue
-): EditorEffect<TValue, THistory> =>
-  Object.freeze({
-    type,
-    value: cloneFrozen(value),
-  });
 
 export const mapEffect = <TValue>(
   effect: EditorEffect<TValue>,

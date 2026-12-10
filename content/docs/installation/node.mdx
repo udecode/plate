@@ -109,7 +109,7 @@ const output = serializeHtml(result.document, {
 });
 ```
 
-The server parser and browser parser share one parse5 tree and safety policy.
+The server parser shares the same `parse5` tree as `platejs/html/parse5` and the same CSS inlining, safety, and limit policy as `platejs/html`.
 The server adapter does not install ambient DOM globals, execute scripts, or
 load resources.
 

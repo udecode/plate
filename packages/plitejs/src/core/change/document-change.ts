@@ -85,14 +85,14 @@ import {
   type ValueElementLocation,
   type ValueIdLookup,
 } from './v4/lower';
+import { rebaseV4Changes } from './v4/rebase';
+import { collapseHistoryRecordSteps } from './v4/record-steps';
 import {
   hasV4ReplayCandidateSteps,
-  rebaseV4Changes,
-  resolveV4HistorySteps,
-  resolveV4Replay,
+  rebaseV4ForReplay as resolveV4Replay,
+  resolveV4HistoryStepsInternal as resolveV4HistorySteps,
   type ValidateReplayChildren,
-} from './v4/rebase';
-import { collapseHistoryRecordSteps } from './v4/record-steps';
+} from './v4/resolve-batch';
 import type { V4EscalationReason, V4StepOutcome } from './v4/text-ot';
 import {
   assertV4Steps,

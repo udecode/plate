@@ -529,6 +529,7 @@ const config = defineConfig({
       excludeFiles: [
         'packages/platejs/src/docx/**',
         'packages/platejs/src/lib/plugins/html/browserDomParser.internal.ts',
+        'packages/platejs/src/lib/plugins/html/htmlBrowserBackend.internal.ts',
         'packages/platejs/src/**/*.spec.*',
         'packages/platejs/src/**/*.test.*',
         'packages/platejs/src/**/__tests__/**',
@@ -575,6 +576,7 @@ const config = defineConfig({
       files: [
         'packages/platejs/src/docx/html/domParser.internal.ts',
         'packages/platejs/src/lib/plugins/html/browserDomParser.internal.ts',
+        'packages/platejs/src/lib/plugins/html/htmlBrowserBackend.internal.ts',
       ],
       rules: {
         'no-restricted-globals': ['error', structuredCloneGlobalRestriction],

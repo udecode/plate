@@ -29,6 +29,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
     partitions: [
       'code-block-codemirror',
       'html',
+      'html-parse5',
       'html-server',
       'markdown',
       'standard-basic-nodes',

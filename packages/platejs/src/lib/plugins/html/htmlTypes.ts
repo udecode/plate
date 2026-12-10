@@ -10,12 +10,14 @@ import type {
 } from '../../../facade';
 import type { EditorApplicationSchema } from '../../editor/editorApplicationSchema';
 
+/** Resource limits enforced when parsing HTML into Plate documents or slices. */
 export type HtmlParseLimits = Readonly<{
   maxBytes: number;
   maxDepth: number;
   maxNodes: number;
 }>;
 
+/** Source offset or tree path describing where an HTML diagnostic originated. */
 export type HtmlSourceLocation =
   | Readonly<{
       endCodeUnit: number;
@@ -32,6 +34,7 @@ export type HtmlSourceLocation =
       tag?: string;
     }>;
 
+/** Plate model path, root, or property linked to an HTML diagnostic. */
 export type HtmlModelLocation = Readonly<{
   path?: readonly number[];
   property?: string;
@@ -51,6 +54,7 @@ type HtmlPolicyDiagnostic<T extends object> =
   | Readonly<T & { severity: 'error' }>
   | Readonly<T & { severity: 'warning' }>;
 
+/** Structured warning or error reported while parsing or serializing HTML. */
 export type HtmlDiagnostic =
   | AuthoredProjectionDiagnostic
   | (HtmlDiagnosticContext &
@@ -139,16 +143,19 @@ export type HtmlDiagnostic =
       severity: 'warning';
     }>;
 
+/** Non-fatal HTML conversion diagnostic. */
 export type HtmlWarningDiagnostic = Extract<
   HtmlDiagnostic,
   { severity: 'warning' }
 >;
 
+/** Fatal HTML conversion diagnostic returned when `ok` is `false`. */
 export type HtmlErrorDiagnostic = Extract<
   HtmlDiagnostic,
   { severity: 'error' }
 >;
 
+/** Result returned by `parseHtml` and `editor.api.html.parse`. */
 export type HtmlDocumentParseResult<V extends Value = Value> =
   | Readonly<{
       diagnostics: readonly HtmlWarningDiagnostic[];
@@ -183,6 +190,7 @@ export type HtmlSerializeResult =
       ok: false;
     }>;
 
+/** Options for standalone HTML parsing via `parseHtml`. */
 export type HtmlParseOptions = Readonly<{
   collapseWhitespace?: boolean;
   limits?: Partial<HtmlParseLimits>;

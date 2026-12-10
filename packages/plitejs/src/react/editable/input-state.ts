@@ -5,7 +5,6 @@ import {
   type Range,
   RangeApi,
 } from '../..';
-import { lazyRootOf } from '../../core/change/lazy-root';
 import { setEditorCompositionPending } from '../../core/public-state';
 import { getPlacementGeneration, placedSince } from '../../core/view-carets';
 import { containsShadowAware, type DOMElement, getSelection } from '../../dom';
@@ -32,6 +31,7 @@ import {
 } from '../../dom/utils/selection-writes';
 import type { OpenedInput } from '../../dom/utils/weak-maps';
 import { createNativeGroupingId } from './input-history';
+import { readModelStamp } from './model-stamp';
 import {
   type AnyEditor,
   type getEditorCurrentMarks,
@@ -788,21 +788,6 @@ export const getEditableInputTimestamp = () =>
   globalThis.performance?.now?.() ?? Date.now();
 
 const USER_GESTURE_FRESHNESS_MS = 500;
-
-export type ModelStamp = Readonly<{ document: unknown; placement: number }>;
-
-/**
- * Identity token for the current document and placement generation without
- * materializing lazy root arrays on hot keydown and selectionchange paths.
- */
-export const readModelStamp = (editor: AnyEditor): ModelStamp => {
-  const snapshot = editor.read.runtime.snapshot();
-
-  return {
-    document: lazyRootOf(snapshot, 'children') ?? snapshot.children,
-    placement: getPlacementGeneration(editor),
-  };
-};
 
 export const recordEditableUserGesture = (
   inputController: EditableInputController,

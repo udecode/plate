@@ -2,6 +2,9 @@
   "compilerOptions": {
     "paths": {
       "#platejs-test-internal": ["./packages/platejs/test/testing/index.ts"],
+      "#html-parser": [
+        "./packages/platejs/src/lib/plugins/html/htmlAstBackend.internal.ts"
+      ],
       "platejs": ["./packages/platejs/src/index.tsx"],
       "platejs/ai": ["./packages/platejs/src/ai/index.ts"],
       "platejs/ai/artifacts": ["./packages/platejs/src/ai/artifacts/index.ts"],
@@ -100,6 +103,7 @@
       "platejs/guardrails": ["./packages/platejs/src/guardrails/index.ts"],
       "platejs/history": ["./packages/platejs/src/history/index.ts"],
       "platejs/html": ["./packages/platejs/src/html/index.ts"],
+      "platejs/html/parse5": ["./packages/platejs/src/html/parse5/index.ts"],
       "platejs/html/server": ["./packages/platejs/src/html/server/index.ts"],
       "platejs/hyperscript": ["./packages/platejs/src/hyperscript/index.ts"],
       "platejs/ink": ["./packages/platejs/src/features/ink/index.ts"],

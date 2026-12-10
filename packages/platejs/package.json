@@ -33,6 +33,16 @@
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "imports": {
+    "#html-parser": {
+      "types": "./src/lib/plugins/html/htmlAstBackend.internal.ts",
+      "workerd": "./dist/lib/plugins/html/htmlAstBackend.internal.js",
+      "worker": "./dist/lib/plugins/html/htmlAstBackend.internal.js",
+      "node": "./dist/lib/plugins/html/htmlAstBackend.internal.js",
+      "browser": "./dist/lib/plugins/html/htmlBrowserBackend.internal.js",
+      "default": "./dist/lib/plugins/html/htmlAstBackend.internal.js"
+    }
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -353,6 +363,11 @@
       "types": "./dist/html/index.d.ts",
       "import": "./dist/html/index.js",
       "default": "./dist/html/index.js"
+    },
+    "./html/parse5": {
+      "types": "./dist/html/parse5/index.d.ts",
+      "import": "./dist/html/parse5/index.js",
+      "default": "./dist/html/parse5/index.js"
     },
     "./html/server": {
       "types": "./dist/html/server/index.d.ts",

@@ -14,9 +14,17 @@ const sourceEntryBySpecifier = new Map(
   sourceEntries.map(({ sourceEntry, specifier }) => [specifier, sourceEntry])
 );
 
+const plateHtmlParserSourceEntry = path.join(
+  repoRoot,
+  'packages/platejs/src/lib/plugins/html/htmlAstBackend.internal.ts'
+);
+
 Bun.plugin({
   name: 'plite-source-aliases',
   setup(build) {
+    build.onResolve({ filter: /^#html-parser$/ }, () => ({
+      path: plateHtmlParserSourceEntry,
+    }));
     build.onResolve({ filter: workspaceSpecifierFilter }, (args) => {
       const sourceEntry = sourceEntryBySpecifier.get(args.path);
 

@@ -83,7 +83,10 @@ export const plateAdditionalEntries = [
   'src/guardrails/index.ts',
   'src/history/index.ts',
   'src/html/index.ts',
+  'src/html/parse5/index.ts',
   'src/html/server/index.ts',
+  'src/lib/plugins/html/htmlAstBackend.internal.ts',
+  'src/lib/plugins/html/htmlBrowserBackend.internal.ts',
   'src/hyperscript/index.ts',
   'src/interchange/index.ts',
   'src/markdown/index.ts',
@@ -142,10 +145,24 @@ export default createPlatePackageConfig({
   directDeclarations: false,
   runtimeImportBoundaries: [
     {
+      entry: 'dist/lib/plugins/html/htmlBrowserBackend.internal.js',
+      forbiddenPackages: ['entities', 'parse5', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/html/index.js',
+      forbiddenPackages: ['entities', 'parse5', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/docx/paste/index.js',
+      forbiddenPackages: ['entities', 'parse5', 'react', 'react-dom'],
+    },
+    {
       entry: 'dist/index.js',
       forbiddenPackages: [
         'diff-match-patch-ts',
+        'entities',
         'lodash',
+        'parse5',
         'react',
         'react-dom',
       ],

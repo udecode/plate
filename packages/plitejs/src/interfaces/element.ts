@@ -2,15 +2,17 @@ import type {
   EditorSchemaPluginProvider,
   SchemaElementInNode,
 } from '../core/schema-source.internal';
+import { isEditor as editorIsEditor } from '../editor/is-editor';
 import { isObject } from '../utils/is-object';
 import type { BaseEditor, EditorNodeTypeProvider } from './editor';
-import { type Ancestor, type Descendant, NodeApi } from './node';
+import type { Ancestor, Descendant } from './node';
 import type { Path } from './path';
 import type {
   EditorSchemaSource,
   SchemaElementFor,
   SchemaElementTypes,
 } from './schema';
+import { TextApi } from './text';
 
 /**
  * `Element` objects are nodes in a document that contain other
@@ -136,6 +138,15 @@ export interface ElementInterface {
 /**
  * Shared the function with isElementType utility
  */
+const isNodeListValue = (value: unknown, deep = false): boolean =>
+  Array.isArray(value) &&
+  value.every(
+    (val) =>
+      TextApi.isText(val) ||
+      isElement(val, { deep }) ||
+      editorIsEditor(val, { deep })
+  );
+
 const isElement = (
   value: unknown,
   options?: ElementIsElementOptions
@@ -154,7 +165,7 @@ const isElement = (
   }
 
   return options?.deep
-    ? NodeApi.isNodeList(record.children)
+    ? isNodeListValue(record.children)
     : Array.isArray(record.children);
 };
 
@@ -163,7 +174,7 @@ export const ElementApi: Readonly<ElementInterface> = Object.freeze({
     value: unknown,
     { deep = false }: ElementIsElementOptions = {}
   ): value is Ancestor {
-    return isObject(value) && NodeApi.isNodeList(value.children, { deep });
+    return isObject(value) && isNodeListValue(value.children, deep);
   },
 
   isElement,

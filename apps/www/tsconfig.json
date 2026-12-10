@@ -26,6 +26,9 @@
       "@platejs/test/react": ["../../packages/test/src/react"],
       "collections/browser": ["./.source/browser"],
       "collections/server": ["./.source/server"],
+      "#html-parser": [
+        "../../packages/platejs/src/lib/plugins/html/htmlAstBackend.internal.ts"
+      ],
       "platejs": ["../../packages/platejs/src/index.tsx"],
       "platejs/ai": ["../../packages/platejs/src/ai/index.ts"],
       "platejs/ai/artifacts": [
@@ -146,6 +149,9 @@
       "platejs/guardrails": ["../../packages/platejs/src/guardrails/index.ts"],
       "platejs/history": ["../../packages/platejs/src/history/index.ts"],
       "platejs/html": ["../../packages/platejs/src/html/index.ts"],
+      "platejs/html/parse5": [
+        "../../packages/platejs/src/html/parse5/index.ts"
+      ],
       "platejs/html/server": [
         "../../packages/platejs/src/html/server/index.ts"
       ],

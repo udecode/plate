@@ -15,8 +15,7 @@ import {
   isOwnedJsonValue,
   ownJsonValue,
 } from './clone';
-import { getEffectTypeRuntime } from './state-handles';
-import { createEditorEffect } from './transaction-values';
+import { createEditorEffect, getEffectTypeRuntime } from './state-handles';
 
 const hasIntrinsicConstructor = (prototype: object): boolean => {
   const descriptor = Object.getOwnPropertyDescriptor(prototype, 'constructor');

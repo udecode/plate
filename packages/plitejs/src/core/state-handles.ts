@@ -12,6 +12,7 @@ import type {
 } from '../interfaces/editor';
 import type { EditorJsonValue } from '../interfaces/json';
 import type { DocumentChange } from './change/document-change';
+import { cloneFrozen } from './clone';
 
 export type EffectTypeRuntime<
   TValue = unknown,
@@ -194,3 +195,15 @@ export const getUpdateAnnotationRuntime = <TValue>(
 
   return runtime;
 };
+
+export const createEditorEffect = <
+  TValue,
+  THistory extends EditorEffectHistoryKind = EditorEffectHistoryKind,
+>(
+  type: EditorEffectType<TValue, THistory>,
+  value: TValue
+): EditorEffect<TValue, THistory> =>
+  Object.freeze({
+    type,
+    value: cloneFrozen(value),
+  });

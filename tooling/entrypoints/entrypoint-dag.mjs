@@ -474,6 +474,7 @@ export const entrypointDags = {
           runtimeProof: 'plate-plugin-client',
         })
       ),
+      'html/parse5': client(directory('html/parse5', ['core'])),
       'html/server': ssr(
         directory('html/server', ['core'], [], {
           peerDependencies: ['linkedom'],
@@ -785,6 +786,7 @@ export const entrypointDags = {
         'format-blocks',
         'guardrails',
         'html',
+        'html/parse5',
         'html/server',
         'markdown',
         'math',

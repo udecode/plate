@@ -297,6 +297,7 @@ export const steps = [
       'packages/platejs/src/lib/plugins/html/htmlRules.internal.ts',
       'packages/platejs/src/lib/plugins/html/htmlSerialize.internal.ts',
       'packages/platejs/src/lib/plugins/html/htmlStyleInline.internal.ts',
+      'packages/platejs/src/lib/plugins/html/htmlStyleInlineCore.internal.ts',
       'packages/platejs/src/markdown/lib/internal/markdownAttributes.ts',
       'packages/platejs/src/markdown/lib/internal/markdownMappings.ts',
       'packages/platejs/src/markdown/lib/serializer/convertPhrasingSerialize.ts',

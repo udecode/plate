@@ -1,3 +1,5 @@
+import { parseHtmlToRoot } from '#html-parser';
+
 import type {
   DataTransferFormat,
   DataTransferDecodeContext,
@@ -42,13 +44,6 @@ import type { Editor } from '../../editor';
 import { withProjectedFormatEditor } from '../../editor/withPlite';
 import type { AnyBasePlugin } from '../../plugin';
 import { definePlugin } from '../../plugin';
-import {
-  createBrowserHtmlDocument,
-  fitsHtmlByteLimit,
-  getHtmlAstPlainText,
-  materializeHtmlAst,
-  parseHtmlAst,
-} from './htmlAst';
 import { decodeCompiledHtml, prepareHtmlDocument } from './htmlDecode.internal';
 import {
   domCreateElement,
@@ -58,6 +53,11 @@ import {
   restoreAppleConvertedSpaces,
   withinDomParseLimits,
 } from './htmlDom';
+import {
+  createBrowserHtmlDocument,
+  fitsHtmlByteLimit,
+} from './htmlLimits.internal';
+import type { ParseHtmlToRoot } from './htmlParserBackend.types.internal';
 import {
   COMPILED_PLATE_HTML,
   type CompiledHtmlRule,
@@ -86,7 +86,7 @@ import {
   ReportedHtmlEncodeError,
   encodeCompiledHtml,
 } from './htmlSerialize.internal';
-import { inlineHtmlDocumentStyleRules } from './htmlStyleInline.internal';
+import { inlineHtmlDocumentStyleRules } from './htmlStyleInlineCore.internal';
 import type {
   HtmlApi,
   HtmlDiagnostic,
@@ -234,27 +234,25 @@ const decodeHtmlTransferWithArtifact = (
     );
   }
 
-  const parsed = parseHtmlAst(context.data, 'slice', {
-    admitsMathml: artifact.matcherIndex.tags.has('math'),
-    skipMaxBytes,
-  });
+  const parsed = parseHtmlToRoot(
+    context.data,
+    'slice',
+    createBrowserHtmlDocument,
+    {
+      admitsMathml: artifact.matcherIndex.tags.has('math'),
+      skipMaxBytes,
+      ...(plainText && isTransferHtml
+        ? { skipWhenPlainTextEquals: plainText }
+        : {}),
+    }
+  );
 
-  if (!parsed.ok) return null;
-
-  if (
-    plainText &&
-    isTransferHtml &&
-    getHtmlAstPlainText(parsed.ast) === plainText
-  ) {
-    return null;
-  }
-  const targetDocument = createBrowserHtmlDocument();
-  const root = materializeHtmlAst(parsed.ast, targetDocument);
+  if (!parsed.ok || parsed.skippedPlainTextMatch) return null;
 
   return finishDecodedTransferRoot(
     editor,
-    root,
-    parsed.ast.diagnostics,
+    parsed.root,
+    parsed.diagnostics,
     context,
     '',
     false
@@ -806,28 +804,31 @@ const decodeHtmlAstWithEditor = (
   kind: 'document' | 'slice',
   ownerDocument: Document | undefined,
   options: HtmlEditorParseOptions,
-  readState: HtmlStateReader
+  readState: HtmlStateReader,
+  parseRoot: ParseHtmlToRoot = parseHtmlToRoot
 ): HtmlDocumentParseResult | HtmlSliceParseResult => {
   assertOptionsObject('HTML parse', options, true);
   resolveLossPolicy(options.lossPolicy);
   const limits = resolveTextParseLimits('HTML', options.limits);
-  const targetDocument = ownerDocument ?? createBrowserHtmlDocument();
   const artifact = ensureCompiledPlateHtml(editor, undefined, readState);
 
   if (!artifact) throw new Error('Plate HTML format is not compiled.');
-  const parsed = parseHtmlAst(source, kind, {
-    limits,
+  const getTargetDocument = () => ownerDocument ?? createBrowserHtmlDocument();
+  const parsed = parseRoot(source, kind, getTargetDocument, {
     admitsMathml: artifact.matcherIndex.tags.has('math'),
+    limits,
   });
 
-  if (!parsed.ok) return parsed;
-  const root = materializeHtmlAst(parsed.ast, targetDocument);
+  if (!parsed.ok || parsed.skippedPlainTextMatch) {
+    if (!parsed.ok) return parsed;
+    throw new Error('Unexpected plain-text skip during HTML parse.');
+  }
 
   return decodeMaterializedHtmlWithEditor(
     editor,
     kind,
-    root,
-    parsed.ast.diagnostics,
+    parsed.root,
+    parsed.diagnostics,
     options,
     readState
   );
@@ -838,7 +839,8 @@ export const parseHtmlWithEditor = (
   source: string,
   options: HtmlEditorParseOptions = {},
   ownerDocument?: Document,
-  readState: HtmlStateReader = (read) => editor.read(read)
+  readState: HtmlStateReader = (read) => editor.read(read),
+  parseRoot: ParseHtmlToRoot = parseHtmlToRoot
 ): HtmlDocumentParseResult =>
   decodeHtmlAstWithEditor(
     editor,
@@ -846,7 +848,8 @@ export const parseHtmlWithEditor = (
     'document',
     ownerDocument,
     options,
-    readState
+    readState,
+    parseRoot
   ) as HtmlDocumentParseResult;
 
 const parseHtmlSliceWithEditor = (

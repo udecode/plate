@@ -30,7 +30,11 @@ export default {
   workspaces: {
     '.': { entry: [], project: [] },
     'packages/platejs': {
-      entry: [...entriesFor('platejs', 'packages/platejs'), 'src/facade.ts!'],
+      entry: [
+        ...entriesFor('platejs', 'packages/platejs'),
+        'src/facade.ts!',
+        'src/lib/plugins/html/htmlBrowserBackend.internal.ts!',
+      ],
       ignore: ['dist/**', 'scripts/**', 'test/**', 'type-tests/**'],
       // Emitted dist/*.d.ts imports Properties from csstype via plitejs types;
       // ignoring it keeps check-knip.mjs deterministic before packages/platejs/dist is built.

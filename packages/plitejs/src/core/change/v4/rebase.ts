@@ -3336,10 +3336,3 @@ export function rebaseV4Changes(
     ok: true,
   };
 }
-
-export {
-  hasV4ReplayCandidateSteps,
-  rebaseV4ForReplay as resolveV4Replay,
-  resolveV4HistoryStepsInternal as resolveV4HistorySteps,
-  type ValidateReplayChildren,
-} from './resolve-batch';
