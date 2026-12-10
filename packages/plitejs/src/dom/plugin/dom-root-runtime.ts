@@ -2357,8 +2357,10 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     };
   }
 
-  prepareHostCommit() {
+  prepareHostCommit(activeOnly = false): boolean {
+    if (activeOnly && !this._obs && !this._own) return false;
     if (
+      !activeOnly &&
       this._opts.deferObserver &&
       !this._active &&
       this.connected &&
@@ -2368,6 +2370,8 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     }
     this._obs?.pauseForHostCommit();
     this._own?.pauseForHostCommit();
+
+    return true;
   }
 
   completeHostCommit() {

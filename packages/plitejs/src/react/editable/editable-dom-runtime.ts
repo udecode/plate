@@ -1821,9 +1821,10 @@ export class EditableDOMRuntime {
     return this.rootRuntime.installDisposable(key, dispose);
   }
 
-  prepareReactCommit() {
+  prepareReactCommit(activeOnly = false): boolean {
     this.importUnreadPressCaret();
-    this.rootRuntime.prepareHostCommit();
+
+    return this.rootRuntime.prepareHostCommit(activeOnly);
   }
 
   // React must not remove a line WebKit already removed, so the integrity
@@ -1850,10 +1851,10 @@ export class EditableDOMRuntime {
     });
   }
 
-  completeReactCommit() {
-    this.compositionLease.completeRender();
+  completeReactCommit(surfaceOnly = false) {
+    if (!surfaceOnly) this.compositionLease.completeRender();
     this.rootRuntime.completeHostCommit();
-    IS_NODE_MAP_DIRTY.set(this.editorValue, false);
+    if (!surfaceOnly) IS_NODE_MAP_DIRTY.set(this.editorValue, false);
   }
 
   prepareImperativeRootCommit() {

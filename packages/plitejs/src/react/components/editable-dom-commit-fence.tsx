@@ -2,7 +2,7 @@ import React, {
   Component,
   type ReactNode,
   useCallback,
-  useMemo,
+  useRef,
   useSyncExternalStore,
 } from 'react';
 
@@ -20,40 +20,43 @@ import { recordPliteReactRender } from '../render-profiler';
 
 const subscribeEmpty = () => () => {};
 const getEmptyDecorationVersion = () => 0;
-
-const createVersionStore = (initialVersion: number) => {
-  let version = initialVersion;
-
-  return {
-    getSnapshot: () => version,
-    setVersion: (nextVersion: number) => {
-      version = nextVersion;
-    },
-  };
-};
+const recordFenceTime = (id: string) =>
+  recordPliteReactRender({ id, kind: 'runtime-time' });
 
 // oxlint-disable-next-line react/prefer-function-component -- [P0 React lifecycle] getSnapshotBeforeUpdate has no function-component equivalent.
-class EditableDOMCommitFenceComponent extends Component<
+export class EditableDOMHostCommitFence extends Component<
   {
+    activeOnly?: boolean;
     children?: ReactNode;
+    commitVersion?: number;
+    decorationVersion?: number;
     runtime: EditableDOMRuntime;
-  } & {
-    commitVersion: number;
-    decorationVersion: number;
-  }
+  },
+  Record<string, never>,
+  EditableDOMRuntime | null
 > {
   componentDidMount() {
-    this.props.runtime.completeReactCommit();
+    if (!this.props.activeOnly) this.props.runtime.completeReactCommit();
   }
 
-  getSnapshotBeforeUpdate() {
-    this.props.runtime.prepareReactCommit();
+  getSnapshotBeforeUpdate(prevProps: {
+    activeOnly?: boolean;
+    runtime: EditableDOMRuntime;
+  }) {
+    const { activeOnly, runtime } = this.props;
+    const rt = activeOnly ? prevProps.runtime : runtime;
 
-    return null;
+    return rt.prepareReactCommit(activeOnly) ? rt : null;
   }
 
-  componentDidUpdate() {
-    this.props.runtime.completeReactCommit();
+  componentDidUpdate(
+    _prevProps: unknown,
+    _prevState: unknown,
+    prepared: EditableDOMRuntime | null
+  ) {
+    const { activeOnly, runtime } = this.props;
+
+    (activeOnly ? prepared : runtime)?.completeReactCommit(Boolean(activeOnly));
   }
 
   render() {
@@ -74,59 +77,37 @@ export const EditableDOMCommitFence = ({
   useIsomorphicLayoutEffect(() => {
     runtime.externalText.setDecorationStore(decorationStore);
   }, [decorationStore, runtime]);
-  const commitVersionStore = useMemo(
-    () =>
-      createVersionStore(
-        getLastDeliveredCommitVersion(getEditorRuntimeOwner(runtime.editor))
-      ),
-    [runtime]
-  );
-  const decorationVersionStore = useMemo(
-    () => createVersionStore(decorationStore?.getVersion() ?? 0),
-    [decorationStore]
-  );
+  const commitVersionRef = useRef(0);
+  const decorationVersionRef = useRef(0);
   const subscribeCommit = useCallback(
     (listener: () => void) => {
-      recordPliteReactRender({
-        id: 'commit-fence-subscribe',
-        kind: 'runtime-time',
-      });
+      recordFenceTime('commit-fence-subscribe');
       let lastDeliveredVersion = getLastDeliveredCommitVersion(
         getEditorRuntimeOwner(runtime.editor)
       );
-      const deliverCommit = (commit: EditorCommit) => {
+      const onCommit = (commit: EditorCommit) => {
+        if (commit.version <= lastDeliveredVersion) return;
+        lastDeliveredVersion = commit.version;
         if (!skipRootImperativeCommit) {
           runtime.externalText.commit(commit);
           if (runtime.tryImperativeRootCommit(commit)) {
-            recordPliteReactRender({
-              id: 'commit-fence-skip',
-              kind: 'runtime-time',
-            });
+            recordFenceTime('commit-fence-skip');
             return;
           }
         }
         const requiresReactCommit = runtime.requiresReactCommit(commit);
 
-        recordPliteReactRender({
-          id: requiresReactCommit ? 'commit-fence-render' : 'commit-fence-skip',
-          kind: 'runtime-time',
-        });
+        recordFenceTime(
+          requiresReactCommit ? 'commit-fence-render' : 'commit-fence-skip'
+        );
         if (!requiresReactCommit) return;
 
-        commitVersionStore.setVersion(commit.version);
+        commitVersionRef.current += 1;
         listener();
       };
       const unsubscribe = skipRootImperativeCommit
-        ? runtime.subscribeIslandCommitFence((commit) => {
-            if (commit.version <= lastDeliveredVersion) return;
-            lastDeliveredVersion = commit.version;
-            deliverCommit(commit);
-          })
-        : getEditorRuntime(runtime.editor).subscribeFence((commit) => {
-            if (commit.version <= lastDeliveredVersion) return;
-            lastDeliveredVersion = commit.version;
-            deliverCommit(commit);
-          });
+        ? runtime.subscribeIslandCommitFence(onCommit)
+        : getEditorRuntime(runtime.editor).subscribeFence(onCommit);
       const unsubscribeView = skipRootImperativeCommit
         ? () => {}
         : subscribeEditorViewState(runtime.editor, (change) => {
@@ -135,21 +116,15 @@ export const EditableDOMCommitFence = ({
       return () => {
         unsubscribeView();
         unsubscribe();
-        recordPliteReactRender({
-          id: 'commit-fence-unsubscribe',
-          kind: 'runtime-time',
-        });
+        recordFenceTime('commit-fence-unsubscribe');
       };
     },
-    [commitVersionStore, runtime, skipRootImperativeCommit]
+    [runtime, skipRootImperativeCommit]
   );
   const subscribeDecorations = useCallback(
     (listener: () => void) => {
       if (!decorationStore) return subscribeEmpty();
-      recordPliteReactRender({
-        id: 'decoration-fence-subscribe',
-        kind: 'runtime-time',
-      });
+      recordFenceTime('decoration-fence-subscribe');
       const unsubscribe = decorationStore.subscribe((changedNodeKeys) => {
         if (!skipRootImperativeCommit) {
           runtime.externalText.decorationsChanged(changedNodeKeys);
@@ -157,47 +132,43 @@ export const EditableDOMCommitFence = ({
         const retained =
           !runtime.hasMountedUnretainedDecorationNodeKey(changedNodeKeys);
 
-        recordPliteReactRender({
-          id: retained ? 'decoration-fence-skip' : 'decoration-fence-render',
-          kind: 'runtime-time',
-        });
+        recordFenceTime(
+          retained ? 'decoration-fence-skip' : 'decoration-fence-render'
+        );
         if (retained) return;
 
-        decorationVersionStore.setVersion(decorationStore.getVersion());
+        decorationVersionRef.current += 1;
         listener();
       });
       return () => {
         unsubscribe();
-        recordPliteReactRender({
-          id: 'decoration-fence-unsubscribe',
-          kind: 'runtime-time',
-        });
+        recordFenceTime('decoration-fence-unsubscribe');
       };
     },
-    [decorationStore, decorationVersionStore, runtime, skipRootImperativeCommit]
+    [decorationStore, runtime, skipRootImperativeCommit]
   );
+  const getCommitSnapshot = () => commitVersionRef.current;
   const commitVersion = useSyncExternalStore(
     subscribeCommit,
-    commitVersionStore.getSnapshot,
-    commitVersionStore.getSnapshot
+    getCommitSnapshot,
+    getCommitSnapshot
   );
+  const getDecoSnapshot = decorationStore
+    ? () => decorationVersionRef.current
+    : getEmptyDecorationVersion;
   const decorationVersion = useSyncExternalStore(
     decorationStore ? subscribeDecorations : subscribeEmpty,
-    decorationStore
-      ? decorationVersionStore.getSnapshot
-      : getEmptyDecorationVersion,
-    decorationStore
-      ? decorationVersionStore.getSnapshot
-      : getEmptyDecorationVersion
+    getDecoSnapshot,
+    getDecoSnapshot
   );
 
   return (
-    <EditableDOMCommitFenceComponent
+    <EditableDOMHostCommitFence
       commitVersion={commitVersion}
       decorationVersion={decorationVersion}
       runtime={runtime}
     >
       {children}
-    </EditableDOMCommitFenceComponent>
+    </EditableDOMHostCommitFence>
   );
 };

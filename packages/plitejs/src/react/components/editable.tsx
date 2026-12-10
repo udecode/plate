@@ -78,7 +78,10 @@ import { recordPliteReactRender } from '../render-profiler';
 import { useOptionalPliteViewContext } from '../view-context';
 import { usePliteViewSelectionPresence } from '../view-selection-decoration';
 import type { MountedTopLevelRange } from '../viewport-commands';
-import { EditableDOMCommitFence } from './editable-dom-commit-fence';
+import {
+  EditableDOMCommitFence,
+  EditableDOMHostCommitFence,
+} from './editable-dom-commit-fence';
 
 export type EditableViewportScrollAlign = 'auto' | 'center' | 'end' | 'start';
 
@@ -127,6 +130,14 @@ export type EditableKeyDownHandler = (
 // pane after them, so the history step recorder credits the edits its
 // children make on mount to this pane. A pane that Activity hides runs no
 // layout effect, so it never takes that credit.
+const readEditableReadOnly = (
+  editor: ReactRuntimeEditor,
+  readOnlyProp: boolean
+) =>
+  readOnlyProp ||
+  editor.read.view.isReadOnly() ||
+  Boolean(getViewLensSession(editor)?.isBlocksReadOnly());
+
 const HistoryStepPane = ({ runtime }: { runtime: EditableDOMRuntime }) => {
   const register = useOptionalPliteRuntimeContext()?.registerHistoryStepPane;
 
@@ -207,25 +218,18 @@ export const EditableDOMRoot = (
   const hasViewSelection = usePliteViewSelectionPresence(editor);
 
   const readOnlyPropRef = useRef(readOnlyProp);
-  const committedReadOnlyRef = useRef(
-    readOnlyProp ||
-      editor.read.view.isReadOnly() ||
-      Boolean(getViewLensSession(editor)?.isBlocksReadOnly())
-  );
-  const readReadOnly = () =>
-    readOnlyProp ||
-    editor.read.view.isReadOnly() ||
-    Boolean(getViewLensSession(editor)?.isBlocksReadOnly());
+  const committedReadOnlyRef = useRef<boolean | null>(null);
+  const readReadOnly = () => readEditableReadOnly(editor, readOnlyProp);
   const readOnly = useSyncExternalStore(
     useCallback(
       (listener) =>
         subscribeSharedEditorViewState(editor, 'readOnly', () => {
-          const nextReadOnly =
-            readOnlyPropRef.current ||
-            editor.read.view.isReadOnly() ||
-            Boolean(getViewLensSession(editor)?.isBlocksReadOnly());
-
-          if (nextReadOnly === committedReadOnlyRef.current) return;
+          if (
+            readEditableReadOnly(editor, readOnlyPropRef.current) ===
+            committedReadOnlyRef.current
+          ) {
+            return;
+          }
 
           listener();
         }),
@@ -446,7 +450,9 @@ export const EditableDOMRoot = (
       <ComposingContext value={isComposing}>
         <EditableDOMRuntimeContext value={runtime}>
           <HistoryStepPane runtime={runtime} />
-          {surfaceElement}
+          <EditableDOMHostCommitFence activeOnly runtime={runtime}>
+            {surfaceElement}
+          </EditableDOMHostCommitFence>
         </EditableDOMRuntimeContext>
       </ComposingContext>
     </ReadOnlyScopeContext>
