@@ -494,18 +494,17 @@ const extractTextElementDiff = (
     return;
   }
 
-  const sameUnitChar = (left: V4TextUnit, right: V4TextUnit): boolean => {
-    if (left.kind !== right.kind) return false;
-    if (left.kind === 'inline') {
-      return left.node.id === (right as typeof left).node.id;
-    }
-    if (left.ch !== (right as typeof left).ch) return false;
-    const afterAuthored = (right as typeof left).marks.authored;
+  const gainsAuthoredInsert = (
+    left: V4TextUnit,
+    right: V4TextUnit
+  ): boolean => {
+    if (left.kind !== 'char' || right.kind !== 'char') return false;
+    const afterAuthored = right.marks.authored;
 
-    if (!Array.isArray(afterAuthored)) return true;
+    if (!Array.isArray(afterAuthored)) return false;
     const beforeAuthored = left.marks.authored;
 
-    return !afterAuthored.some(
+    return afterAuthored.some(
       (entry) =>
         isRecord(entry) &&
         entry.kind === 'insert' &&
@@ -513,6 +512,12 @@ const extractTextElementDiff = (
           !beforeAuthored.some((prev) => jsonEqual(prev, entry)))
     );
   };
+
+  const sameUnitChar = (left: V4TextUnit, right: V4TextUnit): boolean =>
+    left.kind === right.kind &&
+    (left.kind === 'inline'
+      ? left.node.id === (right as typeof left).node.id
+      : left.ch === (right as typeof left).ch);
 
   const emitFormatRuns = (
     beforeStart: number,
@@ -582,28 +587,40 @@ const extractTextElementDiff = (
   }
 
   // Do not let a mark-mismatched boundary unit stay in prefix/suffix when the
-  // changed window contains an exact-mark match for it (for example deleting a
-  // struck `B` adjacent to a surviving unmarked `B`).
-  const hasMidExactMatch = (bUnit: V4TextUnit, aUnit: V4TextUnit): boolean => {
+  // changed window contains an exact-mark match or a non-insert match for a
+  // boundary unit that gained an authored insert mark.
+  const hasMidExactMatch = (
+    bUnit: V4TextUnit,
+    aUnit: V4TextUnit,
+    fromEnd: boolean
+  ): boolean => {
     if (sameExactUnit(bUnit, aUnit)) return false;
-    const bMidEnd = beforeStream.units.length - suffix;
-    const aMidEnd = afterStream.units.length - suffix;
+    const sliceOf = (units: readonly V4TextUnit[]) => {
+      const end = units.length - suffix;
 
-    if (bMidEnd - prefix > 256 || aMidEnd - prefix > 256) return false;
-    for (let j = prefix; j < bMidEnd; j += 1) {
-      if (sameExactUnit(beforeStream.units[j], aUnit)) return true;
-    }
-    for (let j = prefix; j < aMidEnd; j += 1) {
-      if (sameExactUnit(bUnit, afterStream.units[j])) return true;
-    }
-    return false;
+      return units.slice(
+        fromEnd ? Math.max(prefix, end - 256) : prefix,
+        fromEnd ? end : Math.min(end, prefix + 256)
+      );
+    };
+    const gained = gainsAuthoredInsert(bUnit, aUnit);
+
+    return (
+      sliceOf(beforeStream.units).some((u) => sameExactUnit(u, aUnit)) ||
+      sliceOf(afterStream.units).some(
+        (u) =>
+          sameExactUnit(bUnit, u) ||
+          (gained && sameUnitChar(bUnit, u) && !gainsAuthoredInsert(bUnit, u))
+      )
+    );
   };
 
   while (
     prefix > 0 &&
     hasMidExactMatch(
       beforeStream.units[prefix - 1],
-      afterStream.units[prefix - 1]
+      afterStream.units[prefix - 1],
+      false
     )
   ) {
     prefix -= 1;
@@ -613,7 +630,8 @@ const extractTextElementDiff = (
     suffix > 0 &&
     hasMidExactMatch(
       beforeStream.units[beforeStream.units.length - suffix],
-      afterStream.units[afterStream.units.length - suffix]
+      afterStream.units[afterStream.units.length - suffix],
+      true
     )
   ) {
     suffix -= 1;
@@ -707,6 +725,9 @@ const extractTextElementDiff = (
   }
 
   let handledInlineWrap = false;
+  const sameExactUnits = (a: readonly V4TextUnit[], b: readonly V4TextUnit[]) =>
+    a.length === b.length &&
+    a.every((unit, index) => sameExactUnit(unit, getDefined(b[index])));
 
   if (
     deleteLen > 0 &&
@@ -715,13 +736,11 @@ const extractTextElementDiff = (
     isTextBearingElement(insertSlice[0].node)
   ) {
     const wrapper = insertSlice[0].node;
-    const innerUnits = toV4TextStream(wrapper.children).units;
-    const deletedUnits = beforeStream.units.slice(prefix, prefix + deleteLen);
 
     if (
-      innerUnits.length === deletedUnits.length &&
-      innerUnits.every((unit, index) =>
-        sameExactUnit(unit, getDefined(deletedUnits[index]))
+      sameExactUnits(
+        toV4TextStream(wrapper.children).units,
+        beforeStream.units.slice(prefix, prefix + deleteLen)
       )
     ) {
       steps.push({
@@ -735,28 +754,25 @@ const extractTextElementDiff = (
     }
   } else if (deleteLen === 1) {
     const candidate = beforeStream.units[prefix];
+    const inlineId =
+      candidate?.kind === 'inline' && isTextBearingElement(candidate.node)
+        ? elementIdOf(candidate.node)
+        : null;
 
-    if (candidate?.kind === 'inline' && isTextBearingElement(candidate.node)) {
-      const unwrapped = candidate.node;
-      const inlineId = elementIdOf(unwrapped);
-
-      if (inlineId !== null) {
-        const innerUnits = toV4TextStream(unwrapped.children).units;
-
-        if (
-          innerUnits.length === insertSlice.length &&
-          innerUnits.every((unit, index) =>
-            sameExactUnit(unit, getDefined(insertSlice[index]))
-          )
-        ) {
-          steps.push({
-            id: inlineId,
-            op: 'unwrap_inline',
-            parent: targetId,
-          });
-          handledInlineWrap = true;
-        }
-      }
+    if (
+      inlineId !== null &&
+      sameExactUnits(
+        toV4TextStream((candidate as { node: JsonElementNode }).node.children)
+          .units,
+        insertSlice
+      )
+    ) {
+      steps.push({
+        id: inlineId,
+        op: 'unwrap_inline',
+        parent: targetId,
+      });
+      handledInlineWrap = true;
     }
   }
 
@@ -862,7 +878,13 @@ const extractTextElementDiff = (
       aMid.every((u) => u.kind === 'char')
     ) {
       if (mLen <= 256 && nLen <= 256) {
-        const charWeight = Math.max(mLen, nLen) + 2;
+        const charWeight = 2 * Math.max(mLen, nLen) + 3;
+        const matchBonus = (left: V4TextUnit, right: V4TextUnit) =>
+          sameExactUnit(left, right)
+            ? 2
+            : gainsAuthoredInsert(left, right)
+              ? 0
+              : 1;
         const dp = new Int32Array((mLen + 1) * (nLen + 1));
         const stride = nLen + 1;
 
@@ -876,7 +898,7 @@ const extractTextElementDiff = (
               const diag =
                 dp[(bi + 1) * stride + (ai + 1)] +
                 charWeight +
-                (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0);
+                matchBonus(bMid[bi], aMid[ai]);
 
               if (diag > best) best = diag;
             }
@@ -907,7 +929,7 @@ const extractTextElementDiff = (
             dp[bi * stride + ai] ===
               dp[(bi + 1) * stride + (ai + 1)] +
                 charWeight +
-                (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0);
+                matchBonus(bMid[bi], aMid[ai]);
 
           while (bi < mLen || ai < nLen) {
             if (isDiag()) {
@@ -1669,7 +1691,6 @@ const extractV4BetweenSparse = (
   if (createdRoots.length === 0 && deletedRoots.length === 0) {
     const allBeforeSets: Array<Set<string>> = [];
     const allAfterSets: Array<Set<string>> = [];
-    let crossSliceOverlap = false;
 
     for (const item of changedRoots) {
       for (let k = 0; k < item.beforeSlices.length; k += 1) {
@@ -1678,25 +1699,21 @@ const extractV4BetweenSparse = (
       }
     }
 
-    for (let i = 0; i < allBeforeSets.length && !crossSliceOverlap; i += 1) {
-      const bIds = getDefined(allBeforeSets[i]);
-
-      for (let j = 0; j < allAfterSets.length; j += 1) {
-        if (i === j) continue;
-        const aIds = getDefined(allAfterSets[j]);
-
-        for (const id of bIds) {
-          if (aIds.has(id)) {
-            crossSliceOverlap = true;
-            break;
-          }
-        }
-        if (crossSliceOverlap) break;
-      }
-    }
+    const crossSliceOverlap = allBeforeSets.some((bIds, i) =>
+      allAfterSets.some(
+        (aIds, j) => i !== j && [...bIds].some((id) => aIds.has(id))
+      )
+    );
 
     if (!crossSliceOverlap) {
       const steps: V4Step[] = [];
+      const toMini = (
+        root: string,
+        slice: readonly JsonNode[]
+      ): JsonEditorValue =>
+        root === 'main'
+          ? { children: slice }
+          : { children: [], roots: { [root]: slice } };
 
       for (const item of changedRoots) {
         for (let k = 0; k < item.beforeSlices.length; k += 1) {
@@ -1704,21 +1721,15 @@ const extractV4BetweenSparse = (
           const offsets = new Map<string, number>();
 
           if (offset !== 0) offsets.set(item.root, offset);
-          const sliceBefore = getDefined(item.beforeSlices[k]);
-          const sliceAfter = getDefined(item.afterSlices[k]);
-          const miniBefore: JsonEditorValue =
-            item.root === 'main'
-              ? { children: sliceBefore }
-              : { children: [], roots: { [item.root]: sliceBefore } };
-          const miniAfter: JsonEditorValue =
-            item.root === 'main'
-              ? { children: sliceAfter }
-              : { children: [], roots: { [item.root]: sliceAfter } };
-          const rangeSteps = extractV4BetweenCore(miniBefore, miniAfter, {
-            allowPartialJoins: options.allowPartialJoins,
-            isSetValued: options.isSetValued,
-            rootOffsets: offsets,
-          });
+          const rangeSteps = extractV4BetweenCore(
+            toMini(item.root, getDefined(item.beforeSlices[k])),
+            toMini(item.root, getDefined(item.afterSlices[k])),
+            {
+              allowPartialJoins: options.allowPartialJoins,
+              isSetValued: options.isSetValued,
+              rootOffsets: offsets,
+            }
+          );
 
           steps.push(...shiftTopLevelSteps(rangeSteps, offsets));
         }
@@ -2516,34 +2527,41 @@ const extractV4BetweenCore = (
         // `targetNode` are present, and any dead inline children are removed.
         const currentNode = getDefined(state.idMap.get(targetId)).node;
 
-        if (!jsonEqual(currentNode.children, targetNode.children)) {
+        const emitTextDiff = (
+          id: string,
+          current: JsonElementNode,
+          target: JsonElementNode,
+          nodePath: readonly number[],
+          liveIds?: ReadonlyMap<string, unknown>
+        ) => {
+          if (jsonEqual(current.children, target.children)) return;
           const textSteps: V4Step[] = [];
-          const sampleTextNode = currentNode.children.find(isTextNode);
-          const textPropContext =
-            isSetValued && sampleTextNode
+          const sample = current.children.find(isTextNode);
+          const ctx =
+            isSetValued && sample
               ? buildV4PropertyContext(
                   state,
-                  targetId,
+                  id,
                   rootName,
-                  [...path, 0],
+                  [...nodePath, 0],
                   'text'
                 )
               : null;
 
           extractTextElementDiff(
-            targetId,
-            currentNode,
-            targetNode,
+            id,
+            current,
+            target,
             textSteps,
-            isSetValued && sampleTextNode && textPropContext
-              ? (key) => isSetValued(sampleTextNode, key, textPropContext)
+            isSetValued && sample && ctx
+              ? (key) => isSetValued(sample, key, ctx)
               : undefined,
-            state.idMap
+            liveIds
           );
-          for (const textStep of textSteps) {
-            emit(textStep);
-          }
-        }
+          for (const textStep of textSteps) emit(textStep);
+        };
+
+        emitTextDiff(targetId, currentNode, targetNode, path, state.idMap);
 
         // Reconcile inline elements inside `targetNode` (props + text).
         const inlineAfter = targetNode.children.filter(isElementNode);
@@ -2578,33 +2596,12 @@ const extractV4BetweenCore = (
             emit({ ...inlinePropDelta, id: inlineId, op: 'set_props' });
           }
 
-          const refreshedInline = getDefined(state.idMap.get(inlineId)).node;
-
-          if (!jsonEqual(refreshedInline.children, inlineTarget.children)) {
-            const innerSteps: V4Step[] = [];
-            const inlineSampleText = refreshedInline.children.find(isTextNode);
-            const inlineTextContext =
-              isSetValued && inlineSampleText
-                ? buildV4PropertyContext(
-                    state,
-                    inlineId,
-                    rootName,
-                    [...inlinePath, 0],
-                    'text'
-                  )
-                : null;
-
-            extractTextElementDiff(
-              inlineId,
-              refreshedInline,
-              inlineTarget,
-              innerSteps,
-              isSetValued && inlineSampleText && inlineTextContext
-                ? (key) => isSetValued(inlineSampleText, key, inlineTextContext)
-                : undefined
-            );
-            for (const innerStep of innerSteps) emit(innerStep);
-          }
+          emitTextDiff(
+            inlineId,
+            getDefined(state.idMap.get(inlineId)).node,
+            inlineTarget,
+            inlinePath
+          );
         }
       } else {
         reconcileElementList(
