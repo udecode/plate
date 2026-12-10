@@ -504,15 +504,9 @@ export function ToolbarGroup({
                     createPortal(
                       <div
                         {...overflow.overflowTreeProps}
-                        className="flex shrink-0 items-center gap-0.5"
+                        className="flex shrink-0 items-center"
                         style={{ order: overflowItem.order }}
                       >
-                        {overflowItem.separatorBefore && (
-                          <div
-                            className="mx-0.5 h-5 w-px bg-border"
-                            aria-hidden="true"
-                          />
-                        )}
                         {node}
                       </div>,
                       overflow.overflowContainer

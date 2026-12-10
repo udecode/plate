@@ -1128,7 +1128,6 @@ export function HomeCommentView() {
     </div>
   );
 }
-
 const INTAKE_FIELDS = [
   ['Client', 'Halcyon Bank, N.A.'],
   ['Matter type', 'Commercial contract'],
@@ -1136,8 +1135,41 @@ const INTAKE_FIELDS = [
   ['Effective date', 'Jan 15, 2027'],
 ] as const;
 
+function BasicViewTab({
+  active,
+  children,
+  controls,
+  onSelect,
+}: {
+  active: boolean;
+  children: React.ReactNode;
+  controls: string;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      aria-controls={controls}
+      aria-selected={active}
+      className={cn(
+        'h-8 flex-1 cursor-pointer rounded-md px-3 text-sm font-medium transition-[color,background-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none',
+        active
+          ? 'bg-background text-foreground shadow-xs'
+          : 'text-muted-foreground hover:text-foreground'
+      )}
+      role="tab"
+      type="button"
+      onClick={onSelect}
+    >
+      {children}
+    </button>
+  );
+}
+
 export function HomeBasicView() {
   const [value, setValue] = React.useState<Value>(HOME_BASIC_VALUE);
+  const [tab, setTab] = React.useState<'form' | 'json'>('form');
+  const formId = React.useId();
+  const jsonId = React.useId();
 
   return (
     <div
@@ -1146,41 +1178,85 @@ export function HomeBasicView() {
         CANVAS
       )}
     >
-      <section className="flex min-h-0 min-w-0 flex-col gap-4 rounded-xl border bg-background p-5">
-        <PanelLabel>New matter</PanelLabel>
-        <dl className="grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2 2xl:grid-cols-4">
-          {INTAKE_FIELDS.map(([label, fieldValue]) => (
-            <div key={label} className="min-w-0">
-              <dt className="text-xs text-muted-foreground">{label}</dt>
-              <dd className="mt-1 truncate rounded-md border bg-muted/30 px-2.5 py-1.5">
-                {fieldValue}
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-          <span className="text-xs text-muted-foreground">Summary</span>
-          <LazyBasicEditor
-            className="min-h-0 flex-1 shadow-none [&_[data-editor=true]]:px-4 [&_[data-editor=true]]:pb-5 [&_[data-editor=true]>:first-child]:mt-0 [&_[data-slot=editor-container]]:min-h-0 [&_[data-slot=editor-container]]:[mask-image:linear-gradient(to_bottom,black_86%,transparent_100%)]"
-            initialValue={HOME_BASIC_VALUE}
-            onValueChange={setValue}
-          />
+      <div
+        aria-label="Basic editor view"
+        className="flex gap-1 rounded-lg border border-border/80 bg-muted/90 p-1 lg:hidden"
+        role="tablist"
+      >
+        <BasicViewTab
+          active={tab === 'form'}
+          controls={formId}
+          onSelect={() => setTab('form')}
+        >
+          Form
+        </BasicViewTab>
+        <BasicViewTab
+          active={tab === 'json'}
+          controls={jsonId}
+          onSelect={() => setTab('json')}
+        >
+          JSON
+        </BasicViewTab>
+      </div>
+
+      <section
+        className={cn(
+          'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background',
+          tab === 'json' && 'hidden lg:flex'
+        )}
+        id={formId}
+      >
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5">
+          <PanelLabel>New matter</PanelLabel>
+        </header>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 p-3.5 sm:gap-3 sm:p-4">
+          <dl className="grid grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] gap-2 text-[13px] sm:grid-cols-2 sm:gap-2.5 sm:text-sm xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1.35fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
+            {INTAKE_FIELDS.map(([label, fieldValue]) => (
+              <div key={label} className="min-w-0">
+                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dd className="mt-1 truncate rounded-md border bg-muted/30 px-2 py-1.5 sm:px-2.5">
+                  {fieldValue}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+            <span className="text-xs text-muted-foreground">Summary</span>
+            <LazyBasicEditor
+              className="min-h-[260px] flex-1 shadow-none lg:min-h-0 [&_[data-editor=true]]:pb-5 [&_[data-slot=editor-container]]:min-h-[200px] lg:[&_[data-slot=editor-container]]:min-h-0 lg:[&_[data-slot=editor-container]]:[mask-image:linear-gradient(to_bottom,black_94%,transparent_100%)]"
+              initialValue={HOME_BASIC_VALUE}
+              onValueChange={setValue}
+            />
+          </div>
         </div>
       </section>
 
-      <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background">
-        <header className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
+      <section
+        className={cn(
+          'flex min-h-[340px] min-w-0 flex-col overflow-hidden rounded-xl border bg-background lg:min-h-0',
+          tab === 'form' && 'hidden lg:flex'
+        )}
+        id={jsonId}
+      >
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5">
           <PanelLabel>Stored value</PanelLabel>
-          <span className="font-mono text-xs text-muted-foreground">
-            {value.length} blocks · JSON
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            {value.length} blocks
+            <span className="hidden lg:inline"> · JSON</span>
           </span>
         </header>
-        <pre
-          className="min-h-0 flex-1 overflow-auto [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-4 py-3 font-mono text-xs leading-[1.65] break-words whitespace-pre-wrap text-foreground/90"
-          data-slot="home-basic-json"
-        >
-          {JSON.stringify(value, null, 2)}
-        </pre>
+        <div className="relative flex min-h-0 flex-1">
+          <pre
+            className="min-h-0 flex-1 overflow-auto [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] py-3 ps-4 pe-6 font-mono text-xs leading-[1.65] whitespace-pre text-foreground/90"
+            data-slot="home-basic-json"
+          >
+            {JSON.stringify(value, null, 2)}
+          </pre>
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-y-0 end-0 w-7 bg-gradient-to-l from-background to-transparent"
+          />
+        </div>
       </section>
     </div>
   );

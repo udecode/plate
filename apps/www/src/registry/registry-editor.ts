@@ -109,6 +109,22 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'A toolbar button that wraps or unwraps the selected blocks in a blockquote.',
+    files: [
+      {
+        path: 'components/editor/blockquote-toolbar-button.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/blockquote' }],
+    },
+    name: 'blockquote-toolbar-button',
+    title: 'Blockquote Toolbar Button',
+    type: 'registry:component',
+  },
+  {
+    description:
       'A dropdown toolbar control to add, rename, copy, remove, and jump to named document bookmarks.',
     files: [
       {

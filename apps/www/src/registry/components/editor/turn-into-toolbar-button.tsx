@@ -539,7 +539,16 @@ export function TurnIntoToolbarButton({
   ];
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+    <DropdownMenu
+      open={open}
+      onOpenChange={(next) => {
+        if (next && !readOnly && !editor.read.selection()) {
+          editor.api.dom.focus();
+        }
+        setOpen(next);
+      }}
+      modal={false}
+    >
       <DropdownMenuTrigger>
         {card ? (
           <ToolbarButton
@@ -558,8 +567,8 @@ export function TurnIntoToolbarButton({
         ) : (
           <ToolbarButton
             aria-label={`Turn into: ${triggerLabel}`}
-            className="w-auto min-w-0 gap-1 px-2"
-            disabled={readOnly || !hasSelection}
+            className="w-auto min-w-0 gap-1 px-2 text-foreground [&_[data-icon]]:text-foreground/70"
+            disabled={readOnly}
             pressed={open}
             tooltip="Turn into"
             isDropdown

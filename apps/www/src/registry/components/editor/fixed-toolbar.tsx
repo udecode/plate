@@ -295,7 +295,7 @@ export function FixedToolbar({
       </FixedToolbarOverflowContext.Provider>
       {hasOverflow && (
         <div
-          className="flex shrink-0 items-center"
+          className="ms-auto flex shrink-0 items-center"
           data-slot="fixed-toolbar-overflow"
         >
           <div
@@ -324,10 +324,10 @@ export function FixedToolbar({
               </ToolbarButton>
             </FloatingPopoverTrigger>
             <FloatingPopoverContent
-              className="ignore-click-outside/toolbar w-auto max-w-[min(22rem,calc(100vw-1rem))] rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md"
+              className="ignore-click-outside/toolbar w-auto max-w-[min(19.5rem,calc(100vw-2.5rem))] rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md"
               align="end"
               side="bottom"
-              sideOffset={6}
+              sideOffset={10}
               onInitialFocus={(event) => {
                 if (!pointerOpenedRef.current) return;
                 pointerOpenedRef.current = false;

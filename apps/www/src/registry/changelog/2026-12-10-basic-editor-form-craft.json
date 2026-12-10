@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-basic-editor-form-craft",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-basic-editor-form-craft.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Extract BlockquoteToolbarButton and add inline code, strikethrough, floating toolbar, and live word/character count to editor-basic",
+  "targets": [
+    {
+      "name": "blockquote-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/blockquote-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-basic",
+      "files": [
+        "apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-basic/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "fixed-toolbar",
+      "files": ["apps/www/src/registry/components/editor/fixed-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toolbar-overlay",
+      "files": ["apps/www/src/registry/components/editor/toolbar-overlay.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "turn-into-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-blockquote-toolbar-extract-blockquotetoolbarbutton-inline-code-6278bf65",
+      "kind": "new",
+      "summary": "Extract BlockquoteToolbarButton, add inline code, strikethrough, floating toolbar, form-field inset, and live word/character count to editor-basic, keep FixedToolbar overflow popovers single-row and offset on narrow mobile screens, and keep TurnIntoToolbarButton active at rest before editor focus",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "blockquote-toolbar-button",
+        "editor-basic",
+        "fixed-toolbar",
+        "toolbar-overlay",
+        "turn-into-toolbar-button"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-basic-editor-form-craft",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

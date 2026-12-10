@@ -1,21 +1,28 @@
 'use client';
 
 import { cn } from 'cn';
-import { BoldIcon, ItalicIcon, QuoteIcon, UnderlineIcon } from 'lucide-react';
-import { TrailingBlockPlugin, type Value } from 'platejs';
 import {
-  BlockquotePlugin,
+  BoldIcon,
+  Code2Icon,
+  ItalicIcon,
+  StrikethroughIcon,
+  UnderlineIcon,
+} from 'lucide-react';
+import { NodeApi, TrailingBlockPlugin, type Value } from 'platejs';
+import {
   BoldPlugin,
+  CodePlugin,
+  definePlugin,
   EditorRoot,
   ItalicPlugin,
+  StrikethroughPlugin,
   UnderlinePlugin,
   useCreateEditor,
-  useEditor,
-  useEditorReadOnly,
   useEditorSelector,
 } from 'platejs/react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
+import { BlockquoteToolbarButton } from '@/registry/components/editor/blockquote-toolbar-button';
 import {
   Editor,
   EditorContainer,
@@ -23,6 +30,7 @@ import {
 } from '@/registry/components/editor/editor';
 import { ExitBreakKit } from '@/registry/components/editor/exit-break';
 import { FixedToolbar } from '@/registry/components/editor/fixed-toolbar';
+import { FloatingToolbar } from '@/registry/components/editor/floating-toolbar';
 import {
   RedoToolbarButton,
   UndoToolbarButton,
@@ -35,12 +43,48 @@ import {
   NumberedListToolbarButton,
 } from '@/registry/components/editor/list-toolbar-button';
 import { MarkToolbarButton } from '@/registry/components/editor/mark-toolbar-button';
-import {
-  ToolbarButton,
-  ToolbarGroup,
-} from '@/registry/components/editor/toolbar';
+import { ToolbarGroup } from '@/registry/components/editor/toolbar';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-toolbar-button';
+
+function renderMarkButtons() {
+  return [
+    <MarkToolbarButton key="bold" plugin={BoldPlugin} tooltip="Bold">
+      <BoldIcon />
+    </MarkToolbarButton>,
+    <MarkToolbarButton key="italic" plugin={ItalicPlugin} tooltip="Italic">
+      <ItalicIcon />
+    </MarkToolbarButton>,
+    <MarkToolbarButton
+      key="underline"
+      plugin={UnderlinePlugin}
+      tooltip="Underline"
+    >
+      <UnderlineIcon />
+    </MarkToolbarButton>,
+    <MarkToolbarButton
+      key="strikethrough"
+      plugin={StrikethroughPlugin}
+      tooltip="Strikethrough"
+    >
+      <StrikethroughIcon />
+    </MarkToolbarButton>,
+    <MarkToolbarButton key="code" plugin={CodePlugin} tooltip="Code">
+      <Code2Icon />
+    </MarkToolbarButton>,
+  ];
+}
+
+function BasicFloatingToolbar() {
+  return (
+    <FloatingToolbar>
+      <ToolbarGroup>{renderMarkButtons()}</ToolbarGroup>
+      <ToolbarGroup>
+        <LinkToolbarButton />
+      </ToolbarGroup>
+    </FloatingToolbar>
+  );
+}
 
 const BasicEditorKit = [
   ...BasicNodesKit,
@@ -48,30 +92,48 @@ const BasicEditorKit = [
   ...LinkKit,
   ...ExitBreakKit,
   TrailingBlockPlugin,
+  definePlugin('basicFloatingToolbar', {
+    slots: { caret: BasicFloatingToolbar },
+  }),
 ] as const;
 
-function QuoteToolbarButton() {
-  const editor = useEditor();
-  const readOnly = useEditorReadOnly();
-  const pressed = useEditorSelector(
-    (current) =>
-      current.read.nodes.above({
-        match: (node) => 'type' in node && node.type === BlockquotePlugin.name,
-      }) !== undefined,
-    { dependsOn: ['document', 'selection'] }
+const pluralRules = new Intl.PluralRules('en');
+
+function countLabel(count: number, one: string, other: string) {
+  return `${count.toLocaleString('en')} ${pluralRules.select(count) === 'one' ? one : other}`;
+}
+
+function EditorCountFooter() {
+  const count = useEditorSelector(
+    (current) => {
+      let characters = 0;
+      let words = 0;
+
+      for (const node of current.read.children()) {
+        const text = NodeApi.string(node);
+
+        characters += text.length;
+        words += text.split(/\s+/).filter(Boolean).length;
+      }
+
+      return { characters, words };
+    },
+    {
+      dependsOn: ['document'],
+      equalityFn: (a, b) =>
+        a.characters === b.characters && a.words === b.words,
+    }
   );
 
   return (
-    <ToolbarButton
-      disabled={readOnly}
-      pressed={pressed}
-      tooltip="Blockquote"
-      onClick={() => {
-        editor.plugin(BlockquotePlugin).update.toggle();
-      }}
+    <div
+      className="flex shrink-0 items-center justify-end gap-2 border-t bg-muted/20 px-4 py-1.5 text-xs text-muted-foreground tabular-nums"
+      data-slot="basic-editor-footer"
     >
-      <QuoteIcon />
-    </ToolbarButton>
+      <span>{countLabel(count.words, 'word', 'words')}</span>
+      <span aria-hidden>·</span>
+      <span>{countLabel(count.characters, 'character', 'characters')}</span>
+    </div>
   );
 }
 
@@ -80,11 +142,13 @@ export function RichTextEditor({
   initialValue = defaultValue,
   onValueChange,
   placeholder = 'Write something...',
+  showCount = true,
 }: {
   className?: string;
   initialValue?: Value;
   onValueChange?: (value: Value) => void;
   placeholder?: string;
+  showCount?: boolean;
 }) {
   const editor = useCreateEditor({
     initialValue,
@@ -95,7 +159,7 @@ export function RichTextEditor({
     <TooltipProvider>
       <div
         className={cn(
-          'flex min-h-[360px] w-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-xs',
+          'flex min-h-[360px] w-full flex-col overflow-clip rounded-xl border bg-card text-card-foreground shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:ring-[3px] focus-within:ring-ring/15',
           className
         )}
         data-slot="basic-editor"
@@ -104,7 +168,7 @@ export function RichTextEditor({
           editor={editor}
           onValueChange={({ value }) => onValueChange?.(value.children)}
         >
-          <FixedToolbar className="justify-start gap-1 rounded-none border-b bg-background/95 px-2 py-1.5 backdrop-blur-sm">
+          <FixedToolbar className="justify-start gap-1 rounded-none rounded-t-[11px] border-b bg-background px-2 py-1.5">
             <ToolbarGroup>
               <UndoToolbarButton />
               <RedoToolbarButton />
@@ -112,38 +176,27 @@ export function RichTextEditor({
             <ToolbarGroup>
               <TurnIntoToolbarButton />
             </ToolbarGroup>
-            <ToolbarGroup>
-              <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold (⌘+B)">
-                <BoldIcon />
-              </MarkToolbarButton>
-              <MarkToolbarButton plugin={ItalicPlugin} tooltip="Italic (⌘+I)">
-                <ItalicIcon />
-              </MarkToolbarButton>
-              <MarkToolbarButton
-                plugin={UnderlinePlugin}
-                tooltip="Underline (⌘+U)"
-              >
-                <UnderlineIcon />
-              </MarkToolbarButton>
-            </ToolbarGroup>
+            <ToolbarGroup>{renderMarkButtons()}</ToolbarGroup>
             <ToolbarGroup>
               <BulletedListToolbarButton />
               <NumberedListToolbarButton />
             </ToolbarGroup>
             <ToolbarGroup>
               <LinkToolbarButton />
-              <QuoteToolbarButton />
+              <BlockquoteToolbarButton />
             </ToolbarGroup>
           </FixedToolbar>
           <EditorFrame className="flex-1">
             <EditorContainer className="h-full min-h-[300px]">
               <Editor
                 aria-label="Rich text editor"
-                className="px-5 py-4 text-base sm:text-sm"
+                className="size-full px-4 py-4 text-base sm:px-5 sm:text-sm [&>:first-child]:mt-0"
                 placeholder={placeholder}
+                variant="none"
               />
             </EditorContainer>
           </EditorFrame>
+          {showCount && <EditorCountFooter />}
         </EditorRoot>
       </div>
     </TooltipProvider>
@@ -166,13 +219,17 @@ const defaultValue: Value = [
       { italic: true, text: 'italic' },
       { text: ', ' },
       { text: 'underline', underline: true },
+      { text: ', ' },
+      { strikethrough: true, text: 'strikethrough' },
+      { text: ', ' },
+      { code: true, text: 'inline code' },
       { text: ', and ' },
       {
         children: [{ text: 'inline links' }],
         type: 'link',
         url: 'https://platejs.org',
       },
-      { text: '.' },
+      { text: '. Select any text to format it from the floating toolbar.' },
     ],
     type: 'paragraph',
   },
