@@ -23,7 +23,6 @@ export {
 export type {
   DOMCoverageBoundary,
   DOMCoverageCopyPolicy,
-  DOMCoverageMaterializeOptions,
   DOMCoverageMaterializeRangeRole,
   DOMCoverageMaterializeReason,
   DOMCoverageReason,

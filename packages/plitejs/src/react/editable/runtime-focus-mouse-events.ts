@@ -1,10 +1,4 @@
-import {
-  type FocusEvent,
-  type MouseEvent,
-  useCallback,
-  useEffect,
-  useRef,
-} from 'react';
+import type { FocusEvent, MouseEvent } from 'react';
 
 import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
@@ -16,26 +10,27 @@ import {
   resolveLiveCaret,
 } from '../../core/view-carets';
 import { getSelection, isDOMNode } from '../../dom';
-import type { DOMPhaseScheduler } from '../../dom/internal';
 import {
   isElementFocused,
   isSelectionOwnedByEditable,
 } from '../../dom/plugin/dom-root-runtime';
 import { ensureFocusCaret } from '../../dom/plugin/dom-view-caret';
-import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
+import { ReactEditor } from '../plugin/react-editor';
 import { readPliteViewSelection } from '../view-selection';
-import { findMountedEditableDOMRuntime } from './editable-dom-runtime';
+import {
+  type EditableDOMRuntime,
+  findMountedEditableDOMRuntime,
+} from './editable-dom-runtime';
 import { prepareEditableFocusMouseKernel } from './editing-kernel';
 import {
   isNativeDraggableTarget,
   setEditableModelSelectionPreference,
 } from './input-controller';
 import {
-  useEditableFocusHandler,
-  useEditableMouseHandler,
+  wrapEditableFocusHandler,
+  wrapEditableMouseHandler,
 } from './input-router';
 import {
-  type EditableInputController,
   endSelectionImport,
   getDeferredSelectionWriteStatus,
   isSelectionHeldForPendingImport,
@@ -47,14 +42,14 @@ import {
   isInteractiveEditableTarget,
   resolveEditableEventTarget,
 } from './interaction-owner';
-import type { EditableEventRuntime } from './runtime-event-engine';
+import type { EditableKernelTraceRuntime } from './runtime-kernel-trace';
+import type { RuntimeSelectionImportController } from './runtime-selection-engine';
 import { readRuntimeSelection } from './runtime-selection-state';
 import {
   applyEditableBlur,
   applyEditableClick,
   applyEditableFocus,
   applyEditableMouseDown,
-  type EditableSelectionReconcilerState,
   preferNativePressSelection,
   selectEditableSelectableOwnerTarget,
   selectEditableVoidTarget,
@@ -91,613 +86,527 @@ const watchControlFallbackBlur = (
   };
 };
 
-export const useRuntimeFocusMouseEvents = ({
-  cancelNativeSelectionImport,
-  clearVerticalGoal,
-  domPhaseScheduler,
-  editor,
-  flushPendingNativeTextInput,
-  inputController,
-  onBlur,
-  onClick,
-  onFocus,
-  onMouseDown,
-  onMouseUp,
-  readOnly,
-  selection,
-  state,
-  syncDOMSelectionToEditor,
-  trace,
-}: {
-  cancelNativeSelectionImport: () => void;
-  clearVerticalGoal: () => void;
-  domPhaseScheduler: DOMPhaseScheduler;
-  editor: ReactRuntimeEditor;
-  flushPendingNativeTextInput?: () => void;
-  inputController: EditableInputController;
-  onBlur?: FocusHandler;
-  onClick?: MouseHandler;
-  onFocus?: FocusHandler;
-  onMouseDown?: MouseHandler;
-  onMouseUp?: MouseHandler;
-  readOnly: boolean;
-  selection: EditableEventRuntime['selection'];
-  state: EditableSelectionReconcilerState;
-  syncDOMSelectionToEditor: () => void;
-  trace: EditableEventRuntime['trace'];
-}) => {
-  const nativePointerFocusRef = useRef(false);
-  const lastPointerFocusEventRef = useRef<globalThis.MouseEvent | null>(null);
-  const externalMouseGestureRef = useRef(false);
-  const interactiveControlMouseDownRef = useRef<globalThis.MouseEvent | null>(
-    null
-  );
-  const suppressingControlFallbackBlurRef = useRef(false);
-  const cancelControlFallbackBlurRef = useRef<(() => void) | null>(null);
+export const createRuntimeFocusMouseEvents = (
+  runtime: EditableDOMRuntime,
+  selection: RuntimeSelectionImportController,
+  trace: EditableKernelTraceRuntime,
+  syncDOMSelectionToEditor: () => void,
+  cancelNativeSelectionImport: () => void,
+  flushPendingNativeTextInput: (() => void) | undefined,
+  getProps: () => {
+    callbacks: {
+      onBlur?: FocusHandler;
+      onClick?: MouseHandler;
+      onFocus?: FocusHandler;
+      onMouseDown?: MouseHandler;
+      onMouseUp?: MouseHandler;
+    };
+    readOnly: boolean;
+  }
+) => {
+  const {
+    clearVerticalGoal,
+    domPhaseScheduler,
+    editor,
+    inputController,
+    state,
+  } = runtime;
+  const getCallbacks = () => getProps().callbacks;
+  const getReadOnly = () => getProps().readOnly;
+  let nativePointerFocus = false;
+  let lastPointerFocusEvent: globalThis.MouseEvent | null = null;
+  let externalMouseGesture = false;
+  let interactiveControlMouseDown: globalThis.MouseEvent | null = null;
+  let suppressingControlFallbackBlur = false;
+  let cancelControlFallbackBlur: (() => void) | null = null;
 
-  const clearControlFallbackBlur = useCallback(() => {
-    cancelControlFallbackBlurRef.current?.();
-    cancelControlFallbackBlurRef.current = null;
-  }, []);
+  const clearControlFallbackBlur = () => {
+    cancelControlFallbackBlur?.();
+    cancelControlFallbackBlur = null;
+  };
 
-  useEffect(() => clearControlFallbackBlur, [clearControlFallbackBlur]);
+  const scheduleControlFallbackBlur = (editorElement: HTMLElement) => {
+    clearControlFallbackBlur();
 
-  const scheduleControlFallbackBlur = useCallback(
-    (editorElement: HTMLElement) => {
+    const flush = () => {
       clearControlFallbackBlur();
-
-      const flush = () => {
-        clearControlFallbackBlur();
-        if (!ReactEditor.isFocused(editor) && isElementFocused(editorElement)) {
-          suppressingControlFallbackBlurRef.current = true;
-          try {
-            editorElement.blur();
-          } finally {
-            suppressingControlFallbackBlurRef.current = false;
-          }
+      if (!ReactEditor.isFocused(editor) && isElementFocused(editorElement)) {
+        suppressingControlFallbackBlur = true;
+        try {
+          editorElement.blur();
+        } finally {
+          suppressingControlFallbackBlur = false;
         }
-      };
-
-      cancelControlFallbackBlurRef.current = watchControlFallbackBlur(
-        editorElement.ownerDocument,
-        flush
-      );
-    },
-    [clearControlFallbackBlur, editor]
-  );
-
-  const isPointerFocus = useCallback(
-    (event: FocusEvent<HTMLDivElement>) =>
-      nativePointerFocusRef.current ||
-      findMountedEditableDOMRuntime(event.currentTarget)?.longPressSelected ===
-        true,
-    []
-  );
-
-  const markNativePointerFocus = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      if (
-        event.nativeEvent &&
-        lastPointerFocusEventRef.current === event.nativeEvent
-      ) {
-        return;
       }
-      lastPointerFocusEventRef.current = event.nativeEvent ?? null;
-      const interactive = isInteractiveEditableTarget(
-        editor,
-        resolveEditableEventTarget(event).target,
-        event.currentTarget
-      );
-      nativePointerFocusRef.current = !interactive;
-      interactiveControlMouseDownRef.current =
-        interactive && !isElementFocused(event.currentTarget)
-          ? event.nativeEvent
-          : null;
-      domPhaseScheduler.schedule(
-        'model',
-        'clear-native-pointer-focus',
-        () => {
-          nativePointerFocusRef.current = false;
-          interactiveControlMouseDownRef.current = null;
-          lastPointerFocusEventRef.current = null;
-        },
-        { timing: 'timeout' }
-      );
-    },
-    [domPhaseScheduler, editor]
-  );
+    };
 
-  const handleBlur = useCallback(
-    (event: FocusEvent<HTMLDivElement>) => {
-      if (suppressingControlFallbackBlurRef.current) {
-        return;
-      }
-      clearControlFallbackBlur();
-      nativePointerFocusRef.current = false;
-      interactiveControlMouseDownRef.current = null;
-      flushPendingNativeTextInput?.();
-      const decision = prepareEditableFocusMouseKernel({
-        editor,
-        event,
-        inputController,
-      });
-      trace.recordKernelEventTrace({
-        family: 'blur',
-        intent: decision.intent,
-        ownership: decision.ownership,
-        target: event.target,
-      });
-      const { target: blurTarget } = resolveEditableEventTarget(event);
-      if (blurTarget === event.currentTarget) {
-        findMountedEditableDOMRuntime(
-          event.currentTarget
-        )?.externalText.clearRootFocusHold();
-      }
-      const { relatedTarget } = event;
-      const movingWithinEditor =
-        relatedTarget != null &&
-        isDOMNode(relatedTarget) &&
-        ReactEditor.hasDOMNode(editor, relatedTarget);
+    cancelControlFallbackBlur = watchControlFallbackBlur(
+      editorElement.ownerDocument,
+      flush
+    );
+  };
 
-      const blurKind = classifyEditorEditableTarget(
-        editor,
-        blurTarget,
-        event.currentTarget
-      ).kind;
+  const isPointerFocus = (event: FocusEvent<HTMLDivElement>) =>
+    nativePointerFocus ||
+    findMountedEditableDOMRuntime(event.currentTarget)?.longPressSelected ===
+      true;
 
-      // Writing a selection into the editor focuses its root, which would
-      // pull focus back from an outside target or another internal control.
-      if (
-        (blurKind === 'external-text' ||
-          blurKind === 'foreign-surface' ||
-          blurKind === 'control' ||
-          blurKind === 'chrome-ignore') &&
-        !isPointerFocus(event) &&
-        (relatedTarget == null ||
-          (movingWithinEditor &&
-            !isInteractiveEditableTarget(
-              editor,
-              relatedTarget,
-              event.currentTarget
-            )))
-      ) {
-        syncDOMSelectionToEditor();
-      }
-
-      applyEditableBlur({
-        editor,
-        event,
-        onBlur,
-        readOnly,
-        state,
-      });
-
-      if (
-        !readOnly &&
-        ReactEditor.hasEditableTarget(editor, blurTarget) &&
-        !movingWithinEditor
-      ) {
-        if (!ReactEditor.isFocused(editor)) {
-          endSelectionImport(inputController);
-        }
-        setEditableModelSelectionPreference({
-          inputController,
-          preferModelSelection: true,
-          reason: 'model-command',
-          selectionSource: 'model-owned',
-        });
-      }
-    },
-    [
-      clearControlFallbackBlur,
+  const markNativePointerFocus = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.nativeEvent && lastPointerFocusEvent === event.nativeEvent) {
+      return;
+    }
+    lastPointerFocusEvent = event.nativeEvent ?? null;
+    const interactive = isInteractiveEditableTarget(
       editor,
-      flushPendingNativeTextInput,
+      resolveEditableEventTarget(event).target,
+      event.currentTarget
+    );
+    nativePointerFocus = !interactive;
+    interactiveControlMouseDown =
+      interactive && !isElementFocused(event.currentTarget)
+        ? event.nativeEvent
+        : null;
+    domPhaseScheduler.schedule(
+      'model',
+      'clear-native-pointer-focus',
+      () => {
+        nativePointerFocus = false;
+        interactiveControlMouseDown = null;
+        lastPointerFocusEvent = null;
+      },
+      { timing: 'timeout' }
+    );
+  };
+
+  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (suppressingControlFallbackBlur) {
+      return;
+    }
+    clearControlFallbackBlur();
+    nativePointerFocus = false;
+    interactiveControlMouseDown = null;
+    flushPendingNativeTextInput?.();
+    const readOnly = getReadOnly();
+    const { onBlur } = getCallbacks();
+    const decision = prepareEditableFocusMouseKernel({
+      editor,
+      event,
       inputController,
-      isPointerFocus,
+    });
+    trace.recordKernelEventTrace(
+      'blur',
+      decision.intent,
+      event.target,
+      decision.ownership
+    );
+    const { target: blurTarget } = resolveEditableEventTarget(event);
+    if (blurTarget === event.currentTarget) {
+      findMountedEditableDOMRuntime(
+        event.currentTarget
+      )?.externalText.clearRootFocusHold();
+    }
+    const { relatedTarget } = event;
+    const movingWithinEditor =
+      relatedTarget != null &&
+      isDOMNode(relatedTarget) &&
+      ReactEditor.hasDOMNode(editor, relatedTarget);
+
+    const blurKind = classifyEditorEditableTarget(
+      editor,
+      blurTarget,
+      event.currentTarget
+    ).kind;
+
+    // Writing a selection into the editor focuses its root, which would
+    // pull focus back from an outside target or another internal control.
+    if (
+      (blurKind === 'external-text' ||
+        blurKind === 'foreign-surface' ||
+        blurKind === 'control' ||
+        blurKind === 'chrome-ignore') &&
+      !isPointerFocus(event) &&
+      (relatedTarget == null ||
+        (movingWithinEditor &&
+          !isInteractiveEditableTarget(
+            editor,
+            relatedTarget,
+            event.currentTarget
+          )))
+    ) {
+      syncDOMSelectionToEditor();
+    }
+
+    applyEditableBlur({
+      editor,
+      event,
       onBlur,
       readOnly,
       state,
-      syncDOMSelectionToEditor,
-      trace,
-    ]
-  );
-  const onRuntimeBlur = useEditableFocusHandler({ handleFocus: handleBlur });
+    });
 
-  const handleFocus = useCallback(
-    (event: FocusEvent<HTMLDivElement>) => {
-      const decision = prepareEditableFocusMouseKernel({
-        editor,
-        event,
+    if (
+      !readOnly &&
+      ReactEditor.hasEditableTarget(editor, blurTarget) &&
+      !movingWithinEditor
+    ) {
+      if (!ReactEditor.isFocused(editor)) {
+        endSelectionImport(inputController);
+      }
+      setEditableModelSelectionPreference({
         inputController,
+        preferModelSelection: true,
+        reason: 'model-command',
+        selectionSource: 'model-owned',
       });
-      trace.recordKernelEventTrace({
-        family: 'focus',
-        intent: decision.intent,
-        ownership: decision.ownership,
-        target: event.target,
-      });
-      const eventTarget = resolveEditableEventTarget(event).target;
-      const focusTarget = classifyEditorEditableTarget(
-        editor,
-        eventTarget,
-        event.currentTarget
-      );
+    }
+  };
+  const onRuntimeBlur = wrapEditableFocusHandler(handleBlur);
 
-      if (
-        focusTarget.kind === 'external-text' ||
-        focusTarget.kind === 'foreign-surface' ||
-        focusTarget.kind === 'control' ||
-        focusTarget.kind === 'chrome-ignore'
-      ) {
-        setEditableModelSelectionPreference({
-          inputController,
-          preferModelSelection: true,
-          selectionSource: 'internal-control',
-        });
-        return;
-      }
-
-      if (focusTarget.kind === 'nested-editor') {
-        return;
-      }
-
-      const editorElement = ReactEditor.editable(editor);
-      const pressedInteractiveMouseDown =
-        interactiveControlMouseDownRef.current;
-
-      // WebKit skips mouse-focusing buttons and falls through to the enclosing
-      // contenteditable host; deflect that fallback and defer blur until the
-      // press finishes so draggable controls still initiate native drags.
-      if (
-        editorElement &&
-        eventTarget === editorElement &&
-        pressedInteractiveMouseDown &&
-        pressedInteractiveMouseDown.eventPhase === 0 &&
-        !pressedInteractiveMouseDown.defaultPrevented
-      ) {
-        interactiveControlMouseDownRef.current = null;
-        setEditableModelSelectionPreference({
-          inputController,
-          preferModelSelection: true,
-          selectionSource: 'internal-control',
-        });
-        if (isElementFocused(editorElement)) {
-          scheduleControlFallbackBlur(editorElement);
-        }
-        return;
-      }
-
-      if (
-        editorElement &&
-        eventTarget === editorElement &&
-        findSelectionNestedEditable(editorElement)
-      ) {
-        // While this editor holds the caret, the nested editor's DOM
-        // selection no longer marks where typing goes.
-        if (holdsCaret(editor) && !readPliteViewSelection(editor)) {
-          syncDOMSelectionToEditor();
-        }
-        return;
-      }
-
-      const handled = applyEditableFocus({
-        editor,
-        event,
-        onFocus,
-        readOnly,
-        state,
-      });
-
-      if (handled) {
-        clearControlFallbackBlur();
-        if (editorElement && eventTarget === editorElement) {
-          findMountedEditableDOMRuntime(
-            editorElement
-          )?.externalText.holdRootFocus();
-        }
-      }
-
-      if (
-        handled &&
-        editorElement &&
-        eventTarget === editorElement &&
-        !nativePointerFocusRef.current
-      ) {
-        if (findMountedEditableDOMRuntime(editorElement)?.longPressSelected) {
-          preferNativePressSelection(inputController);
-          return;
-        }
-        const syncProgrammaticFocusSelection = () => {
-          if (
-            ReactEditor.isFocused(editor) &&
-            isElementFocused(editorElement) &&
-            !isSelectionHeldForPendingImport(
-              inputController,
-              editor,
-              editorElement
-            )
-          ) {
-            syncDOMSelectionToEditor();
-          }
-        };
-        let placedStartCaret = false;
-        let receipt = getPlacementGeneration(editor);
-        const lacksAnyCaret = () =>
-          mayClearCaret(editor) &&
-          !resolveLiveCaret(editor) &&
-          !readPliteViewSelection(editor) &&
-          !hasDOMCaretIn(editorElement);
-        // WebKit puts no caret of its own when the root's first content is
-        // not editable, such as a block's drag handle, and drops the typing.
-        const fillStartCaretOnceFocusSettles = () => {
-          if (!isElementFocused(editorElement)) return;
-          if (
-            getDeferredSelectionWriteStatus({
-              editable: editorElement,
-              editor,
-              inputController,
-              receipt,
-            }) !== 'ready'
-          ) {
-            return;
-          }
-          if (!readOnly && !placedStartCaret && lacksAnyCaret()) {
-            receipt = capturePlacement(
-              editor,
-              () => {
-                editor.update({ tags: 'skip-scroll-into-view' }, () => {
-                  placedStartCaret =
-                    !ensureFocusCaret(editor, editorElement) &&
-                    Boolean(resolveLiveCaret(editor));
-                });
-              },
-              receipt
-            );
-            if (placedSince(editor, receipt)) return;
-          }
-          if (!placedStartCaret || !hasDOMCaretIn(editorElement)) {
-            syncDOMSelectionToEditor();
-          }
-        };
-
-        syncProgrammaticFocusSelection();
-        domPhaseScheduler.schedule(
-          'selection-repair',
-          'programmatic-focus-selection-microtask',
-          fillStartCaretOnceFocusSettles,
-          { timing: 'microtask' }
-        );
-        domPhaseScheduler.schedule(
-          'selection-repair',
-          'programmatic-focus-selection-timeout',
-          fillStartCaretOnceFocusSettles,
-          { timing: 'timeout' }
-        );
-      }
-    },
-    [
-      clearControlFallbackBlur,
+  const handleFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const readOnly = getReadOnly();
+    const { onFocus } = getCallbacks();
+    const decision = prepareEditableFocusMouseKernel({
       editor,
-      domPhaseScheduler,
+      event,
       inputController,
-      onFocus,
-      readOnly,
-      scheduleControlFallbackBlur,
-      state,
-      syncDOMSelectionToEditor,
-      trace,
-    ]
-  );
-  const onRuntimeFocus = useEditableFocusHandler({ handleFocus });
+    });
+    trace.recordKernelEventTrace(
+      'focus',
+      decision.intent,
+      event.target,
+      decision.ownership
+    );
+    const eventTarget = resolveEditableEventTarget(event).target;
+    const focusTarget = classifyEditorEditableTarget(
+      editor,
+      eventTarget,
+      event.currentTarget
+    );
 
-  const handleClick = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      interactiveControlMouseDownRef.current = null;
-      const mountedRuntime = findMountedEditableDOMRuntime(event.currentTarget);
+    if (
+      focusTarget.kind === 'external-text' ||
+      focusTarget.kind === 'foreign-surface' ||
+      focusTarget.kind === 'control' ||
+      focusTarget.kind === 'chrome-ignore'
+    ) {
+      setEditableModelSelectionPreference({
+        inputController,
+        preferModelSelection: true,
+        selectionSource: 'internal-control',
+      });
+      return;
+    }
 
-      if (
-        externalMouseGestureRef.current ||
-        mountedRuntime?.takeOwnedPressClick()
-      ) {
-        externalMouseGestureRef.current = false;
-        onClick?.(event);
-        return;
+    if (focusTarget.kind === 'nested-editor') {
+      return;
+    }
+
+    const editorElement = ReactEditor.editable(editor);
+    const pressedInteractiveMouseDown = interactiveControlMouseDown;
+
+    // WebKit skips mouse-focusing buttons and falls through to the enclosing
+    // contenteditable host; deflect that fallback and defer blur until the
+    // press finishes so draggable controls still initiate native drags.
+    if (
+      editorElement &&
+      eventTarget === editorElement &&
+      pressedInteractiveMouseDown &&
+      pressedInteractiveMouseDown.eventPhase === 0 &&
+      !pressedInteractiveMouseDown.defaultPrevented
+    ) {
+      interactiveControlMouseDown = null;
+      setEditableModelSelectionPreference({
+        inputController,
+        preferModelSelection: true,
+        selectionSource: 'internal-control',
+      });
+      if (isElementFocused(editorElement)) {
+        scheduleControlFallbackBlur(editorElement);
       }
+      return;
+    }
 
-      const decision = prepareEditableFocusMouseKernel({
-        editor,
-        event,
-        inputController,
-      });
-      trace.recordKernelEventTrace({
-        family: 'click',
-        intent: decision.intent,
-        ownership: decision.ownership,
-        target: event.target,
-      });
-      applyEditableClick({
-        domPhaseScheduler,
-        editor,
-        event,
-        inputController,
-        onClick,
-        readOnly,
-      });
-      if (isModelOnlySelection(readRuntimeSelection(editor))) {
+    if (
+      editorElement &&
+      eventTarget === editorElement &&
+      findSelectionNestedEditable(editorElement)
+    ) {
+      // While this editor holds the caret, the nested editor's DOM
+      // selection no longer marks where typing goes.
+      if (holdsCaret(editor) && !readPliteViewSelection(editor)) {
         syncDOMSelectionToEditor();
       }
-    },
-    [
+      return;
+    }
+
+    const handled = applyEditableFocus({
+      editor,
+      event,
+      onFocus,
+      readOnly,
+      state,
+    });
+
+    if (handled) {
+      clearControlFallbackBlur();
+      if (editorElement && eventTarget === editorElement) {
+        findMountedEditableDOMRuntime(
+          editorElement
+        )?.externalText.holdRootFocus();
+      }
+    }
+
+    if (
+      handled &&
+      editorElement &&
+      eventTarget === editorElement &&
+      !nativePointerFocus
+    ) {
+      if (findMountedEditableDOMRuntime(editorElement)?.longPressSelected) {
+        preferNativePressSelection(inputController);
+        return;
+      }
+      const syncProgrammaticFocusSelection = () => {
+        if (
+          ReactEditor.isFocused(editor) &&
+          isElementFocused(editorElement) &&
+          !isSelectionHeldForPendingImport(
+            inputController,
+            editor,
+            editorElement
+          )
+        ) {
+          syncDOMSelectionToEditor();
+        }
+      };
+      let placedStartCaret = false;
+      let receipt = getPlacementGeneration(editor);
+      const lacksAnyCaret = () =>
+        mayClearCaret(editor) &&
+        !resolveLiveCaret(editor) &&
+        !readPliteViewSelection(editor) &&
+        !hasDOMCaretIn(editorElement);
+      // WebKit puts no caret of its own when the root's first content is
+      // not editable, such as a block's drag handle, and drops the typing.
+      const fillStartCaretOnceFocusSettles = () => {
+        if (!isElementFocused(editorElement)) return;
+        if (
+          getDeferredSelectionWriteStatus({
+            editable: editorElement,
+            editor,
+            inputController,
+            receipt,
+          }) !== 'ready'
+        ) {
+          return;
+        }
+        if (!readOnly && !placedStartCaret && lacksAnyCaret()) {
+          receipt = capturePlacement(
+            editor,
+            () => {
+              editor.update({ tags: 'skip-scroll-into-view' }, () => {
+                placedStartCaret =
+                  !ensureFocusCaret(editor, editorElement) &&
+                  Boolean(resolveLiveCaret(editor));
+              });
+            },
+            receipt
+          );
+          if (placedSince(editor, receipt)) return;
+        }
+        if (!placedStartCaret || !hasDOMCaretIn(editorElement)) {
+          syncDOMSelectionToEditor();
+        }
+      };
+
+      syncProgrammaticFocusSelection();
+      domPhaseScheduler.schedule(
+        'selection-repair',
+        'programmatic-focus-selection-microtask',
+        fillStartCaretOnceFocusSettles,
+        { timing: 'microtask' }
+      );
+      domPhaseScheduler.schedule(
+        'selection-repair',
+        'programmatic-focus-selection-timeout',
+        fillStartCaretOnceFocusSettles,
+        { timing: 'timeout' }
+      );
+    }
+  };
+  const onRuntimeFocus = wrapEditableFocusHandler(handleFocus);
+
+  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
+    interactiveControlMouseDown = null;
+    const { onClick } = getCallbacks();
+    const readOnly = getReadOnly();
+    const mountedRuntime = findMountedEditableDOMRuntime(event.currentTarget);
+
+    if (externalMouseGesture || mountedRuntime?.takeOwnedPressClick()) {
+      externalMouseGesture = false;
+      onClick?.(event);
+      return;
+    }
+
+    const decision = prepareEditableFocusMouseKernel({
+      editor,
+      event,
+      inputController,
+    });
+    trace.recordKernelEventTrace(
+      'click',
+      decision.intent,
+      event.target,
+      decision.ownership
+    );
+    applyEditableClick({
       domPhaseScheduler,
       editor,
+      event,
       inputController,
       onClick,
       readOnly,
-      syncDOMSelectionToEditor,
-      trace,
-    ]
-  );
-  const onRuntimeClick = useEditableMouseHandler({ handleMouse: handleClick });
+    });
+    if (isModelOnlySelection(readRuntimeSelection(editor))) {
+      syncDOMSelectionToEditor();
+    }
+  };
+  const onRuntimeClick = wrapEditableMouseHandler(handleClick);
 
-  const handleMouseDownCapture = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      cancelNativeSelectionImport();
-      externalMouseGestureRef.current = event.defaultPrevented;
+  const handleMouseDownCapture = (event: MouseEvent<HTMLDivElement>) => {
+    const readOnly = getReadOnly();
+    cancelNativeSelectionImport();
+    externalMouseGesture = event.defaultPrevented;
 
-      if (externalMouseGestureRef.current) {
-        return;
-      }
+    if (externalMouseGesture) {
+      return;
+    }
 
-      clearVerticalGoal();
-      markNativePointerFocus(event);
-      const { target } = resolveEditableEventTarget(event);
-      const interactiveTarget = isInteractiveEditableTarget(
+    clearVerticalGoal();
+    markNativePointerFocus(event);
+    const { target } = resolveEditableEventTarget(event);
+    const interactiveTarget = isInteractiveEditableTarget(
+      editor,
+      target,
+      event.currentTarget
+    );
+
+    if (!interactiveTarget) {
+      recordEditableUserGesture(inputController, editor);
+    }
+
+    if (readOnly || interactiveTarget || (event.button ?? 0) !== 0) {
+      return;
+    }
+
+    const nativeDraggable = isNativeDraggableTarget(editor, target);
+    const selectedPath =
+      selectEditableSelectableOwnerTarget({
         editor,
+        inputController,
         target,
-        event.currentTarget
-      );
-
-      if (!interactiveTarget) {
-        recordEditableUserGesture(inputController, editor);
-      }
-
-      if (readOnly || interactiveTarget || (event.button ?? 0) !== 0) {
-        return;
-      }
-
-      const nativeDraggable = isNativeDraggableTarget(editor, target);
-      const selectedPath =
-        selectEditableSelectableOwnerTarget({
-          editor,
-          inputController,
-          target,
-        }) ??
-        selectEditableVoidTarget({
-          editor,
-          inputController,
-          target,
-        });
-
-      if (selectedPath && !nativeDraggable) {
-        // native-override: primary press selected a non-draggable void or object owner in the model so the browser must not place a DOM caret
-        event.preventDefault();
-      }
-    },
-    [
-      cancelNativeSelectionImport,
-      clearVerticalGoal,
-      editor,
-      inputController,
-      markNativePointerFocus,
-      readOnly,
-    ]
-  );
-  const onRuntimeMouseDownCapture = useEditableMouseHandler({
-    handleMouse: handleMouseDownCapture,
-  });
-
-  const handleMouseDown = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      if (
-        externalMouseGestureRef.current ||
-        findMountedEditableDOMRuntime(
-          event.currentTarget
-        )?.takeOwnedPressMouseDown()
-      ) {
-        onMouseDown?.(event);
-        return;
-      }
-
-      flushPendingNativeTextInput?.();
-      const decision = prepareEditableFocusMouseKernel({
+      }) ??
+      selectEditableVoidTarget({
         editor,
-        event,
         inputController,
+        target,
       });
-      markNativePointerFocus(event);
-      if (
-        !isInteractiveEditableTarget(
-          editor,
-          resolveEditableEventTarget(event).target,
-          event.currentTarget
-        )
-      ) {
-        recordEditableUserGesture(inputController, editor);
-      }
-      trace.recordKernelEventTrace({
-        family: 'mousedown',
-        intent: decision.intent,
-        ownership: decision.ownership,
-        target: event.target,
-      });
-      applyEditableMouseDown({
-        editor,
-        event,
-        inputController,
-        onMouseDown,
-      });
-    },
-    [
-      editor,
-      flushPendingNativeTextInput,
-      inputController,
-      markNativePointerFocus,
-      onMouseDown,
-      trace,
-    ]
+
+    if (selectedPath && !nativeDraggable) {
+      // native-override: primary press selected a non-draggable void or object owner in the model so the browser must not place a DOM caret
+      event.preventDefault();
+    }
+  };
+  const onRuntimeMouseDownCapture = wrapEditableMouseHandler(
+    handleMouseDownCapture
   );
-  const onRuntimeMouseDown = useEditableMouseHandler({
-    handleMouse: handleMouseDown,
-  });
 
-  const handleMouseUp = useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      interactiveControlMouseDownRef.current = null;
-      if (externalMouseGestureRef.current) {
-        onMouseUp?.(event);
-        domPhaseScheduler.schedule(
-          'model',
-          'clear-external-mouse-gesture',
-          () => {
-            externalMouseGestureRef.current = false;
-          },
-          { timing: 'timeout' }
-        );
-        return;
-      }
-
-      if (
-        isInteractiveEditableTarget(
-          editor,
-          resolveEditableEventTarget(event).target,
-          event.currentTarget
-        )
-      ) {
-        onMouseUp?.(event);
-        return;
-      }
-
-      const handled = onMouseUp?.(event) ?? event.defaultPrevented;
-
-      if (isModelOnlySelection(readRuntimeSelection(editor))) {
-        syncDOMSelectionToEditor();
-        return;
-      }
-
-      if (!handled) {
-        selection.syncDOMSelectionFromRuntime();
-      }
+  const handleMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+    const { onMouseDown } = getCallbacks();
+    if (
+      externalMouseGesture ||
       findMountedEditableDOMRuntime(
         event.currentTarget
-      )?.unreadPress.released();
-    },
-    [domPhaseScheduler, editor, onMouseUp, selection, syncDOMSelectionToEditor]
-  );
-  const onRuntimeMouseUp = useEditableMouseHandler({
-    handleMouse: handleMouseUp,
-  });
+      )?.takeOwnedPressMouseDown()
+    ) {
+      onMouseDown?.(event);
+      return;
+    }
+
+    flushPendingNativeTextInput?.();
+    const decision = prepareEditableFocusMouseKernel({
+      editor,
+      event,
+      inputController,
+    });
+    markNativePointerFocus(event);
+    if (
+      !isInteractiveEditableTarget(
+        editor,
+        resolveEditableEventTarget(event).target,
+        event.currentTarget
+      )
+    ) {
+      recordEditableUserGesture(inputController, editor);
+    }
+    trace.recordKernelEventTrace(
+      'mousedown',
+      decision.intent,
+      event.target,
+      decision.ownership
+    );
+    applyEditableMouseDown({
+      editor,
+      event,
+      inputController,
+      onMouseDown,
+    });
+  };
+  const onRuntimeMouseDown = wrapEditableMouseHandler(handleMouseDown);
+
+  const handleMouseUp = (event: MouseEvent<HTMLDivElement>) => {
+    const { onMouseUp } = getCallbacks();
+    interactiveControlMouseDown = null;
+    if (externalMouseGesture) {
+      onMouseUp?.(event);
+      domPhaseScheduler.schedule(
+        'model',
+        'clear-external-mouse-gesture',
+        () => {
+          externalMouseGesture = false;
+        },
+        { timing: 'timeout' }
+      );
+      return;
+    }
+
+    if (
+      isInteractiveEditableTarget(
+        editor,
+        resolveEditableEventTarget(event).target,
+        event.currentTarget
+      )
+    ) {
+      onMouseUp?.(event);
+      return;
+    }
+
+    const handled = onMouseUp?.(event) ?? event.defaultPrevented;
+
+    if (isModelOnlySelection(readRuntimeSelection(editor))) {
+      syncDOMSelectionToEditor();
+      return;
+    }
+
+    if (!handled) {
+      selection.syncDOMSelectionFromRuntime();
+    }
+    findMountedEditableDOMRuntime(event.currentTarget)?.unreadPress.released();
+  };
+  const onRuntimeMouseUp = wrapEditableMouseHandler(handleMouseUp);
 
   return {
+    dispose: clearControlFallbackBlur,
     onBlur: onRuntimeBlur,
     onClick: onRuntimeClick,
     onFocus: onRuntimeFocus,

@@ -649,297 +649,305 @@ const dispatchNestedHostUndo = (
   }
 };
 
-export const useNestedEditorSurface = ({
+export const createNestedEditorSurfaceController = ({
   childEditor,
   childRuntime,
-  nestedHost,
-  readOnly,
+  getReadOnly,
 }: Readonly<{
   childEditor: ReactRuntimeEditor;
   childRuntime: EditableDOMRuntime;
-  nestedHost: NestedEditorHostBinding | null | undefined;
-  readOnly: boolean;
+  getReadOnly: () => boolean;
 }>) => {
-  const nestedHostRef = useRef(nestedHost);
-  const [attachedChildRoot, setAttachedChildRoot] =
-    useState<HTMLElement | null>(null);
+  let currentNestedHost: NestedEditorHostBinding | null | undefined = null;
+  let unsubParent: (() => void) | null = null;
+  let unsubChild: (() => void) | null = null;
+  let disposeSurface: (() => void) | null = null;
+  let boundChildRoot: HTMLElement | null = null;
+  let boundParentRuntime: EditableDOMRuntime | null = null;
+  let boundHostNodeKey: NodeKey | null | undefined = undefined;
 
-  useIsomorphicLayoutEffect(() => {
-    nestedHostRef.current = nestedHost;
-  });
+  const onBeforeInputCapture = (event: Event) => {
+    const current = currentNestedHost;
 
-  useIsomorphicLayoutEffect(() => {
-    if (!nestedHost) return undefined;
-    const { hostNodeKey, parentRuntime } = nestedHost;
-    let dispose: (() => void) | null = null;
+    if (!current || current.options?.undo !== 'host') return;
+    if (childRuntime.readOnly || childRuntime.state.isComposing) return;
+    const inputEvent = event as InputEvent;
+    const direction =
+      inputEvent.inputType === 'historyUndo'
+        ? 'undo'
+        : inputEvent.inputType === 'historyRedo'
+          ? 'redo'
+          : null;
 
-    const sync = (
+    if (!direction) return;
+    if (event.defaultPrevented || HANDLED_UNDO_EVENTS.has(event)) return;
+    const target =
+      (typeof event.composedPath === 'function'
+        ? event.composedPath()[0]
+        : null) ?? event.target;
+
+    if (
+      !boundChildRoot ||
+      !isDOMNode(target) ||
+      !containsShadowAware(boundChildRoot, target)
+    ) {
+      return;
+    }
+    if (isTextFieldTarget(target)) return;
+
+    HANDLED_UNDO_EVENTS.add(event);
+    dispatchNestedHostUndo(current.parentRuntime, direction);
+    // native-override: route nested editor beforeinput historyUndo/historyRedo to parent when undo is host
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const detachChildRoot = () => {
+    if (boundChildRoot) {
+      boundChildRoot.removeEventListener(
+        'beforeinput',
+        onBeforeInputCapture,
+        true
+      );
+      boundChildRoot = null;
+    }
+    disposeSurface?.();
+    disposeSurface = null;
+  };
+
+  const detachHost = () => {
+    unsubParent?.();
+    unsubParent = null;
+    unsubChild?.();
+    unsubChild = null;
+    detachChildRoot();
+    boundParentRuntime = null;
+    boundHostNodeKey = undefined;
+  };
+
+  const syncNestedHost = (
+    nestedHost: NestedEditorHostBinding | null | undefined
+  ) => {
+    currentNestedHost = nestedHost;
+    const nextParent = nestedHost?.parentRuntime ?? null;
+    const nextKey = nestedHost?.hostNodeKey;
+
+    if (nextParent === boundParentRuntime && nextKey === boundHostNodeKey) {
+      return;
+    }
+
+    detachHost();
+    if (!nestedHost || !nextParent) return;
+
+    boundParentRuntime = nextParent;
+    boundHostNodeKey = nextKey;
+
+    const syncRoots = (
       parentRoot: HTMLElement | null,
       childRoot: HTMLElement | null
     ) => {
-      dispose?.();
-      dispose = null;
+      detachChildRoot();
       if (
         !parentRoot ||
         !childRoot ||
         parentRoot === childRoot ||
         !containsShadowAware(parentRoot, childRoot)
       ) {
-        setAttachedChildRoot(null);
         return;
       }
 
-      setAttachedChildRoot(childRoot);
-      dispose = registerNestedEditorSurface({
+      boundChildRoot = childRoot;
+      childRoot.addEventListener('beforeinput', onBeforeInputCapture, true);
+      disposeSurface = registerNestedEditorSurface({
         host: childRoot,
         isComposing: () => childRuntime.state.isComposing,
-        nodeKey: hostNodeKey ?? undefined,
+        nodeKey: nextKey ?? undefined,
         ownerRoot: parentRoot,
         shouldCaptureEvent: (event) =>
-          nestedHostRef.current?.options?.shouldCaptureEvent
-            ? nestedHostRef.current.options.shouldCaptureEvent(event)
+          currentNestedHost?.options?.shouldCaptureEvent
+            ? currentNestedHost.options.shouldCaptureEvent(event)
             : true,
         undo: () =>
-          nestedHostRef.current?.options?.undo === 'host'
+          currentNestedHost?.options?.undo === 'host'
             ? { focusPolicy: 'preserve', mode: 'host' }
             : undefined,
       });
     };
 
-    sync(parentRuntime.rootElement, childRuntime.rootElement);
-    const unsubParent = parentRuntime.subscribeRootChange((nextParent) => {
-      sync(nextParent, childRuntime.rootElement);
+    syncRoots(nextParent.rootElement, childRuntime.rootElement);
+    unsubParent = nextParent.subscribeRootChange((nextParentRoot) => {
+      syncRoots(nextParentRoot, childRuntime.rootElement);
     });
-    const unsubChild = childRuntime.subscribeRootChange((nextChild) => {
-      sync(parentRuntime.rootElement, nextChild);
+    unsubChild = childRuntime.subscribeRootChange((nextChildRoot) => {
+      syncRoots(nextParent.rootElement, nextChildRoot);
     });
+  };
 
-    return () => {
-      unsubParent();
-      unsubChild();
-      setAttachedChildRoot(null);
-      dispose?.();
-      dispose = null;
-    };
-  }, [
-    childEditor,
-    childRuntime,
-    nestedHost?.parentRuntime,
-    nestedHost?.hostNodeKey,
-  ]);
+  const handleNestedBeforeKeyDown = (
+    event: ReactKeyboardEvent<HTMLDivElement>
+  ): boolean => {
+    const current = currentNestedHost;
 
-  useIsomorphicLayoutEffect(() => {
-    if (!attachedChildRoot || !nestedHost) return undefined;
-    const { parentRuntime } = nestedHost;
+    if (!current) return false;
+    const { hostNodeKey, options, parentRuntime } = current;
+    const parentRoot = parentRuntime.rootElement;
+    const childRoot = childRuntime.rootElement;
 
-    const onBeforeInputCapture = (event: Event) => {
-      const { current } = nestedHostRef;
-
-      if (!current || current.options?.undo !== 'host') return;
-      if (childRuntime.readOnly || childRuntime.state.isComposing) return;
-      const inputEvent = event as InputEvent;
-      const direction =
-        inputEvent.inputType === 'historyUndo'
-          ? 'undo'
-          : inputEvent.inputType === 'historyRedo'
-            ? 'redo'
-            : null;
-
-      if (!direction) return;
-      if (event.defaultPrevented || HANDLED_UNDO_EVENTS.has(event)) return;
-      const target =
-        (typeof event.composedPath === 'function'
-          ? event.composedPath()[0]
-          : null) ?? event.target;
-
-      if (
-        !isDOMNode(target) ||
-        !containsShadowAware(attachedChildRoot, target)
-      ) {
-        return;
-      }
-      if (isTextFieldTarget(target)) return;
-
-      HANDLED_UNDO_EVENTS.add(event);
-      dispatchNestedHostUndo(parentRuntime, direction);
-      // native-override: route nested editor beforeinput historyUndo/historyRedo to parent when undo is host
-      event.preventDefault();
-      event.stopPropagation();
-    };
-
-    attachedChildRoot.addEventListener(
-      'beforeinput',
-      onBeforeInputCapture,
-      true
-    );
-
-    return () => {
-      attachedChildRoot.removeEventListener(
-        'beforeinput',
-        onBeforeInputCapture,
-        true
-      );
-    };
-  }, [attachedChildRoot, childRuntime, nestedHost?.parentRuntime]);
-
-  const handleNestedBeforeKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>): boolean => {
-      const { current } = nestedHostRef;
-
-      if (!current) return false;
-      const { hostNodeKey, options, parentRuntime } = current;
-      const parentRoot = parentRuntime.rootElement;
-      const childRoot = childRuntime.rootElement;
-
-      if (
-        !parentRoot ||
-        !childRoot ||
-        !containsShadowAware(parentRoot, childRoot)
-      ) {
-        return false;
-      }
-      if (
-        event.isDefaultPrevented() ||
-        event.nativeEvent.defaultPrevented ||
-        childRuntime.state.isComposing ||
-        isComposingKeyEvent(event)
-      ) {
-        return false;
-      }
-
-      const { target } = resolveEditableEventTarget(event, childRoot);
-
-      if (isDOMNode(target) && !containsShadowAware(childRoot, target)) {
-        return false;
-      }
-
-      if (options?.undo === 'host' && !readOnly && !isTextFieldTarget(target)) {
-        const direction = getHistoryDirectionFromNativeEvent(event.nativeEvent);
-
-        if (direction && !HANDLED_UNDO_EVENTS.has(event.nativeEvent)) {
-          HANDLED_UNDO_EVENTS.add(event.nativeEvent);
-          dispatchNestedHostUndo(parentRuntime, direction);
-          // native-override: route nested editor undo/redo to parent #14 history before child history handler runs
-          event.preventDefault();
-          event.stopPropagation();
-          return true;
-        }
-      }
-
-      if (
-        options?.exitOnEdge &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.shiftKey
-      ) {
-        const edgeDirection = resolveEdgeArrowDirection(childRoot, event.key);
-
-        if (
-          edgeDirection &&
-          isCollapsedAtChildEdge(childEditor, edgeDirection) &&
-          exitSurfaceToRuntime(
-            parentRuntime,
-            undefined,
-            hostNodeKey,
-            edgeDirection,
-            options.onExit
-          )
-        ) {
-          // native-override: opt-in nested editor edge arrow exits across boundary before child caret handler swallows it
-          event.preventDefault();
-          event.stopPropagation();
-          return true;
-        }
-      }
-
+    if (
+      !parentRoot ||
+      !childRoot ||
+      !containsShadowAware(parentRoot, childRoot)
+    ) {
       return false;
-    },
-    [childEditor, childRuntime, readOnly]
-  );
+    }
+    if (
+      event.isDefaultPrevented() ||
+      event.nativeEvent.defaultPrevented ||
+      childRuntime.state.isComposing ||
+      isComposingKeyEvent(event)
+    ) {
+      return false;
+    }
 
-  const handleNestedAfterKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      const { current } = nestedHostRef;
+    const { target } = resolveEditableEventTarget(event, childRoot);
 
-      if (!current) return;
-      const { hostNodeKey, options, parentRuntime } = current;
-      const parentRoot = parentRuntime.rootElement;
-      const childRoot = childRuntime.rootElement;
+    if (isDOMNode(target) && !containsShadowAware(childRoot, target)) {
+      return false;
+    }
+
+    if (
+      options?.undo === 'host' &&
+      !getReadOnly() &&
+      !isTextFieldTarget(target)
+    ) {
+      const direction = getHistoryDirectionFromNativeEvent(event.nativeEvent);
+
+      if (direction && !HANDLED_UNDO_EVENTS.has(event.nativeEvent)) {
+        HANDLED_UNDO_EVENTS.add(event.nativeEvent);
+        dispatchNestedHostUndo(parentRuntime, direction);
+        // native-override: route nested editor undo/redo to parent #14 history before child history handler runs
+        event.preventDefault();
+        event.stopPropagation();
+        return true;
+      }
+    }
+
+    if (
+      options?.exitOnEdge &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      const edgeDirection = resolveEdgeArrowDirection(childRoot, event.key);
 
       if (
-        !parentRoot ||
-        !childRoot ||
-        !containsShadowAware(parentRoot, childRoot)
-      ) {
-        return;
-      }
-      if (
-        event.isDefaultPrevented() ||
-        event.nativeEvent.defaultPrevented ||
-        childRuntime.state.isComposing ||
-        isComposingKeyEvent(event)
-      ) {
-        return;
-      }
-
-      const { target } = resolveEditableEventTarget(event, childRoot);
-
-      if (isDOMNode(target) && !containsShadowAware(childRoot, target)) {
-        return;
-      }
-
-      const exitMode = options?.exitOnEscape ?? false;
-
-      if (
-        exitMode !== false &&
-        event.key === 'Escape' &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.shiftKey &&
+        edgeDirection &&
+        isCollapsedAtChildEdge(childEditor, edgeDirection) &&
         exitSurfaceToRuntime(
           parentRuntime,
           undefined,
           hostNodeKey,
-          exitMode,
-          options?.onExit
+          edgeDirection,
+          options.onExit
         )
       ) {
-        // native-override: opt-in nested editor Escape exits back to enclosing parent block
+        // native-override: opt-in nested editor edge arrow exits across boundary before child caret handler swallows it
         event.preventDefault();
         event.stopPropagation();
-        return;
+        return true;
       }
+    }
+
+    return false;
+  };
+
+  const handleNestedAfterKeyDown = (
+    event: ReactKeyboardEvent<HTMLDivElement>
+  ) => {
+    const current = currentNestedHost;
+
+    if (!current) return;
+    const { hostNodeKey, options, parentRuntime } = current;
+    const parentRoot = parentRuntime.rootElement;
+    const childRoot = childRuntime.rootElement;
+
+    if (
+      !parentRoot ||
+      !childRoot ||
+      !containsShadowAware(parentRoot, childRoot)
+    ) {
+      return;
+    }
+    if (
+      event.isDefaultPrevented() ||
+      event.nativeEvent.defaultPrevented ||
+      childRuntime.state.isComposing ||
+      isComposingKeyEvent(event)
+    ) {
+      return;
+    }
+
+    const { target } = resolveEditableEventTarget(event, childRoot);
+
+    if (isDOMNode(target) && !containsShadowAware(childRoot, target)) {
+      return;
+    }
+
+    const exitMode = options?.exitOnEscape ?? false;
+
+    if (
+      exitMode !== false &&
+      event.key === 'Escape' &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      exitSurfaceToRuntime(
+        parentRuntime,
+        undefined,
+        hostNodeKey,
+        exitMode,
+        options?.onExit
+      )
+    ) {
+      // native-override: opt-in nested editor Escape exits back to enclosing parent block
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (
+      options?.exitOnTab &&
+      event.key === 'Tab' &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
+      const direction: ForeignSurfaceExitDirection = event.shiftKey
+        ? 'backward'
+        : 'forward';
 
       if (
-        options?.exitOnTab &&
-        event.key === 'Tab' &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey
+        exitSurfaceToRuntime(
+          parentRuntime,
+          undefined,
+          hostNodeKey,
+          direction,
+          options.onExit
+        )
       ) {
-        const direction: ForeignSurfaceExitDirection = event.shiftKey
-          ? 'backward'
-          : 'forward';
-
-        if (
-          exitSurfaceToRuntime(
-            parentRuntime,
-            undefined,
-            hostNodeKey,
-            direction,
-            options.onExit
-          )
-        ) {
-          // native-override: opt-in nested editor Tab moves selection into enclosing parent editor
-          event.preventDefault();
-          event.stopPropagation();
-        }
+        // native-override: opt-in nested editor Tab moves selection into enclosing parent editor
+        event.preventDefault();
+        event.stopPropagation();
       }
-    },
-    [childRuntime]
-  );
+    }
+  };
 
-  return { handleNestedAfterKeyDown, handleNestedBeforeKeyDown };
+  return {
+    dispose: detachHost,
+    handleNestedAfterKeyDown,
+    handleNestedBeforeKeyDown,
+    syncNestedHost,
+  };
 };

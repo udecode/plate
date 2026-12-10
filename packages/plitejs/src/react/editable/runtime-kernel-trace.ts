@@ -1,8 +1,7 @@
-import { useCallback, useRef } from 'react';
-
-import { DOMRootRuntime, type DOMPhaseScheduler } from '../../dom/internal';
-import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
+import { DOMRootRuntime } from '../../dom/internal';
+import { ReactEditor } from '../plugin/react-editor';
 import type { DOMInputRepair, DOMRepairQueue } from './dom-repair-queue';
+import type { EditableDOMRuntime } from './editable-dom-runtime';
 import {
   beginEditableEventFrame,
   createEditableKernelResult,
@@ -18,7 +17,6 @@ import {
   recordEditableKernelTrace,
 } from './editing-kernel';
 import {
-  type EditableInputController,
   getSelectionChangeOrigin,
   getSelectionSource,
   type InputIntent,
@@ -29,295 +27,247 @@ import { readRuntimeSelection } from './runtime-selection-state';
 type RuntimeKernelIntent = InputIntent | null;
 type RuntimeNativeInput = DOMInputRepair;
 
-export const useRuntimeKernelTraceEngine = ({
-  domPhaseScheduler,
-  domRepairQueue,
-  editor,
-  inputController,
-}: {
-  domPhaseScheduler: DOMPhaseScheduler;
-  domRepairQueue: DOMRepairQueue;
-  editor: ReactRuntimeEditor;
-  inputController: EditableInputController;
-}) => {
-  const pendingKernelFrameIdRef = useRef<number | null>(null);
+export type EditableKernelTraceRuntime = ReturnType<
+  typeof createRuntimeKernelTraceEngine
+>;
 
-  const getKernelEventTargetOwner = useCallback(
-    (target: EventTarget | null): EditableEventTargetOwner =>
-      isInteractiveEditableTarget(editor, target)
-        ? 'internal-control'
-        : ReactEditor.hasEditableTarget(editor, target)
-          ? 'editor'
-          : ReactEditor.hasTarget(editor, target)
-            ? 'app-owned'
-            : 'unknown',
-    [editor]
-  );
+export const createRuntimeKernelTraceEngine = (
+  runtime: EditableDOMRuntime,
+  domRepairQueue: DOMRepairQueue
+) => {
+  const { domPhaseScheduler, editor, inputController } = runtime;
+  let pendingKernelFrameId: number | null = null;
 
-  const getKernelEventOwnership = useCallback(
-    ({
-      intent,
-      ownership,
-    }: {
-      intent: RuntimeKernelIntent;
-      ownership?: EditableOwnership;
-    }): EditableOwnership =>
-      ownership ??
-      (intent === 'internal-control'
-        ? 'app-owned'
-        : intent === 'native-selection-move'
-          ? 'native-allowed'
-          : intent
-            ? 'model-owned'
-            : 'no-op'),
-    []
-  );
+  const getKernelEventTargetOwner = (
+    target: EventTarget | null
+  ): EditableEventTargetOwner =>
+    isInteractiveEditableTarget(editor, target)
+      ? 'internal-control'
+      : ReactEditor.hasEditableTarget(editor, target)
+        ? 'editor'
+        : ReactEditor.hasTarget(editor, target)
+          ? 'app-owned'
+          : 'unknown';
 
-  const beginKernelEventFrame = useCallback(
-    ({
-      family,
-      intent,
-      target,
-    }: {
-      family: EditableBrowserEventFamily;
-      intent: RuntimeKernelIntent;
-      target: EventTarget | null;
-    }) => {
-      const targetOwner = getKernelEventTargetOwner(target);
-      const selection = readRuntimeSelection(editor);
-      const frame = beginEditableEventFrame(editor, {
-        eventFamily: family,
-        focusOwner: targetOwner,
-        inputIntent: intent,
-        modelSelectionBefore: selection,
-        selectionSource: getSelectionSource(inputController.state),
-        targetOwner,
-      });
+  const getKernelEventOwnership = (
+    intent: RuntimeKernelIntent,
+    ownership?: EditableOwnership
+  ): EditableOwnership =>
+    ownership ??
+    (intent === 'internal-control'
+      ? 'app-owned'
+      : intent === 'native-selection-move'
+        ? 'native-allowed'
+        : intent
+          ? 'model-owned'
+          : 'no-op');
 
-      domRepairQueue.cancelBefore(frame.id);
-      pendingKernelFrameIdRef.current = frame.id;
+  const selectionSource = () => getSelectionSource(inputController.state);
 
-      return frame;
-    },
-    [domRepairQueue, editor, getKernelEventTargetOwner, inputController]
-  );
+  const beginKernelEventFrame = (
+    family: EditableBrowserEventFamily,
+    intent: RuntimeKernelIntent,
+    target: EventTarget | null
+  ) => {
+    const targetOwner = getKernelEventTargetOwner(target);
+    const frame = beginEditableEventFrame(editor, {
+      eventFamily: family,
+      focusOwner: targetOwner,
+      inputIntent: intent,
+      modelSelectionBefore: readRuntimeSelection(editor),
+      selectionSource: selectionSource(),
+      targetOwner,
+    });
 
-  const recordKernelEventTrace = useCallback(
-    ({
-      command,
-      family,
-      intent,
-      ownership,
-      target,
-    }: {
-      command?: EditableCommand | null;
-      family: EditableBrowserEventFamily;
-      intent: RuntimeKernelIntent;
-      ownership?: EditableOwnership;
-      target: EventTarget | null;
-    }) => {
-      const targetOwner = getKernelEventTargetOwner(target);
-      const nextOwnership = getKernelEventOwnership({ intent, ownership });
-      const selection = readRuntimeSelection(editor);
-      const currentFrame = getCurrentEditableEventFrame(editor);
-      const canReusePendingFrame =
-        currentFrame?.active &&
-        currentFrame.id === pendingKernelFrameIdRef.current &&
-        currentFrame.eventFamily === family;
+    domRepairQueue.cancelBefore(frame.id);
+    pendingKernelFrameId = frame.id;
 
-      if (!canReusePendingFrame) {
-        beginKernelEventFrame({ family, intent, target });
-      }
-      pendingKernelFrameIdRef.current = null;
+    return frame;
+  };
 
-      if (isEditableEditingEpochCommand(command ?? null)) {
-        DOMRootRuntime.resolveInputRuntime(
-          editor
-        ).beginOrJoinCommandEditingEpoch({
+  const recordKernelEventTrace = (
+    family: EditableBrowserEventFamily,
+    intent: RuntimeKernelIntent,
+    target: EventTarget | null,
+    ownership?: EditableOwnership,
+    command?: EditableCommand | null
+  ) => {
+    const targetOwner = getKernelEventTargetOwner(target);
+    const nextOwnership = getKernelEventOwnership(intent, ownership);
+    const selection = readRuntimeSelection(editor);
+    const currentFrame = getCurrentEditableEventFrame(editor);
+
+    if (
+      !currentFrame?.active ||
+      currentFrame.id !== pendingKernelFrameId ||
+      currentFrame.eventFamily !== family
+    ) {
+      beginKernelEventFrame(family, intent, target);
+    }
+    pendingKernelFrameId = null;
+
+    const source = selectionSource();
+    if (isEditableEditingEpochCommand(command ?? null)) {
+      DOMRootRuntime.resolveInputRuntime(editor).beginOrJoinCommandEditingEpoch(
+        {
           command: command ?? null,
           modelSelectionBefore: selection,
           ownership: nextOwnership,
           rootEventFamily: family,
           rootIntent: intent,
-          selectionSource: getSelectionSource(inputController.state),
+          selectionSource: source,
           targetOwner,
-        });
-      }
-
-      recordEditableKernelTrace({
-        editor,
-        trace: {
-          command: command ?? null,
-          eventFamily: family,
-          intent,
-          nativeAllowed: nextOwnership === 'native-allowed',
-          ownership: nextOwnership,
-          repair: null,
-          selectionAfter: selection,
-          selectionBefore: selection,
-          selectionChangeOrigin:
-            getSelectionChangeOrigin(inputController.state) ?? 'unknown',
-          selectionSource: getSelectionSource(inputController.state),
-          stateAfter: mapSelectionSourceToKernelState(
-            getSelectionSource(inputController.state)
-          ),
-          stateBefore: mapSelectionSourceToKernelState(
-            getSelectionSource(inputController.state)
-          ),
-          targetOwner,
-        },
-      });
-    },
-    [
-      beginKernelEventFrame,
-      editor,
-      getKernelEventOwnership,
-      getKernelEventTargetOwner,
-      inputController,
-    ]
-  );
-
-  const repairDOMInputWithTrace = useCallback(
-    (nativeInput: RuntimeNativeInput, rootElement: HTMLElement) => {
-      const selectionBefore = readRuntimeSelection(editor);
-      const selectionSourceBefore = getSelectionSource(inputController.state);
-      const ownership: EditableOwnership = nativeInput.inputType.startsWith(
-        'delete'
-      )
-        ? 'model-owned'
-        : 'native-allowed';
-      const frame = beginEditableEventFrame(editor, {
-        eventFamily: 'input',
-        focusOwner: 'editor',
-        inputIntent: inputController.state.activeIntent,
-        modelSelectionBefore: selectionBefore,
-        selectionSource: selectionSourceBefore,
-        targetOwner: 'editor',
-      });
-
-      domRepairQueue.cancelBefore(frame.id);
-      domRepairQueue.repairDOMInput(nativeInput, rootElement, frame.id);
-      recordEditableKernelTrace({
-        editor,
-        trace: {
-          command: null,
-          eventFamily: 'input',
-          intent: inputController.state.activeIntent,
-          nativeAllowed: ownership === 'native-allowed',
-          ownership,
-          repair: null,
-          selectionAfter: readRuntimeSelection(editor),
-          selectionBefore,
-          selectionSource: getSelectionSource(inputController.state),
-          stateAfter: mapSelectionSourceToKernelState(
-            getSelectionSource(inputController.state)
-          ),
-          stateBefore: mapSelectionSourceToKernelState(selectionSourceBefore),
-          targetOwner: 'editor',
-        },
-      });
-    },
-    [domRepairQueue, editor, inputController]
-  );
-
-  const getCurrentKernelFrameId = useCallback(
-    () => getCurrentEditableEventFrame(editor)?.id ?? null,
-    [editor]
-  );
-
-  const repairDOMInputAfterFrame = useCallback(
-    (
-      nativeInput: RuntimeNativeInput,
-      rootElement: HTMLElement,
-      frameId: number | null
-    ) => {
-      domPhaseScheduler.schedule(
-        'selection-repair',
-        'repair-dom-input-after-frame',
-        () => {
-          domRepairQueue.repairDOMInput(nativeInput, rootElement, frameId);
-        },
-        { timing: 'timeout' }
+        }
       );
-    },
-    [domPhaseScheduler, domRepairQueue]
-  );
+    }
 
-  const beginKeyDownEventFrame = useCallback(
-    (decision: EditableKeyDownKernelDecision) => {
-      const frame = beginEditableEventFrame(editor, {
-        eventFamily: 'keydown',
-        focusOwner: decision.targetOwner,
-        inputIntent: decision.intent,
+    const kernelState = mapSelectionSourceToKernelState(source);
+    recordEditableKernelTrace({
+      editor,
+      trace: {
+        command: command ?? null,
+        eventFamily: family,
+        intent,
+        nativeAllowed: nextOwnership === 'native-allowed',
+        ownership: nextOwnership,
+        repair: null,
+        selectionAfter: selection,
+        selectionBefore: selection,
+        selectionChangeOrigin:
+          getSelectionChangeOrigin(inputController.state) ?? 'unknown',
+        selectionSource: source,
+        stateAfter: kernelState,
+        stateBefore: kernelState,
+        targetOwner,
+      },
+    });
+  };
+
+  const repairDOMInputWithTrace = (
+    nativeInput: RuntimeNativeInput,
+    rootElement: HTMLElement
+  ) => {
+    const selectionBefore = readRuntimeSelection(editor);
+    const selectionSourceBefore = selectionSource();
+    const ownership: EditableOwnership = nativeInput.inputType.startsWith(
+      'delete'
+    )
+      ? 'model-owned'
+      : 'native-allowed';
+    const frame = beginEditableEventFrame(editor, {
+      eventFamily: 'input',
+      focusOwner: 'editor',
+      inputIntent: inputController.state.activeIntent,
+      modelSelectionBefore: selectionBefore,
+      selectionSource: selectionSourceBefore,
+      targetOwner: 'editor',
+    });
+
+    domRepairQueue.cancelBefore(frame.id);
+    domRepairQueue.repairDOMInput(nativeInput, rootElement, frame.id);
+    const sourceAfter = selectionSource();
+    recordEditableKernelTrace({
+      editor,
+      trace: {
+        command: null,
+        eventFamily: 'input',
+        intent: inputController.state.activeIntent,
+        nativeAllowed: ownership === 'native-allowed',
+        ownership,
+        repair: null,
+        selectionAfter: readRuntimeSelection(editor),
+        selectionBefore,
+        selectionSource: sourceAfter,
+        stateAfter: mapSelectionSourceToKernelState(sourceAfter),
+        stateBefore: mapSelectionSourceToKernelState(selectionSourceBefore),
+        targetOwner: 'editor',
+      },
+    });
+  };
+
+  const getCurrentKernelFrameId = () =>
+    getCurrentEditableEventFrame(editor)?.id ?? null;
+
+  const repairDOMInputAfterFrame = (
+    nativeInput: RuntimeNativeInput,
+    rootElement: HTMLElement,
+    frameId: number | null
+  ) => {
+    domPhaseScheduler.schedule(
+      'selection-repair',
+      'repair-dom-input-after-frame',
+      () => {
+        domRepairQueue.repairDOMInput(nativeInput, rootElement, frameId);
+      },
+      { timing: 'timeout' }
+    );
+  };
+
+  const beginKeyDownEventFrame = (decision: EditableKeyDownKernelDecision) => {
+    const source = selectionSource();
+    const frame = beginEditableEventFrame(editor, {
+      eventFamily: 'keydown',
+      focusOwner: decision.targetOwner,
+      inputIntent: decision.intent,
+      modelSelectionBefore: decision.selectionBefore,
+      selectionSource: source,
+      targetOwner: decision.targetOwner,
+    });
+
+    if (isEditableEditingEpochCommand(decision.command)) {
+      DOMRootRuntime.resolveInputRuntime(editor).beginCommandEditingEpoch({
+        command: decision.command,
         modelSelectionBefore: decision.selectionBefore,
-        selectionSource: getSelectionSource(inputController.state),
+        ownership: decision.ownership,
+        rootEventFamily: 'keydown',
+        rootIntent: decision.intent,
+        selectionSource: source,
         targetOwner: decision.targetOwner,
       });
+    }
 
-      if (isEditableEditingEpochCommand(decision.command)) {
-        DOMRootRuntime.resolveInputRuntime(editor).beginCommandEditingEpoch({
-          command: decision.command,
-          modelSelectionBefore: decision.selectionBefore,
-          ownership: decision.ownership,
-          rootEventFamily: 'keydown',
-          rootIntent: decision.intent,
-          selectionSource: getSelectionSource(inputController.state),
-          targetOwner: decision.targetOwner,
-        });
-      }
+    domRepairQueue.cancelBefore(frame.id);
 
-      domRepairQueue.cancelBefore(frame.id);
+    return frame;
+  };
 
-      return frame;
-    },
-    [domRepairQueue, editor, inputController]
-  );
-
-  const recordKeyDownTrace = useCallback(
-    ({
-      decision,
-      eventKey,
+  const recordKeyDownTrace = (
+    decision: EditableKeyDownKernelDecision,
+    eventKey: string,
+    handled: boolean
+  ) => {
+    const source = selectionSource();
+    const keyDownResult = createEditableKernelResult({
+      editor,
       handled,
-    }: {
-      decision: EditableKeyDownKernelDecision;
-      eventKey: string;
-      handled: boolean;
-    }) => {
-      const keyDownResult = createEditableKernelResult({
-        editor,
-        handled,
-        trace: {
+      trace: {
+        command: decision.command,
+        eventFamily: 'keydown',
+        intent: decision.intent,
+        movement: getEditableMovementOwnershipTrace({
           command: decision.command,
-          eventFamily: 'keydown',
           intent: decision.intent,
-          movement: getEditableMovementOwnershipTrace({
-            command: decision.command,
-            intent: decision.intent,
-            key: eventKey,
-            ownership: decision.ownership,
-          }),
-          nativeAllowed: decision.nativeAllowed,
+          key: eventKey,
           ownership: decision.ownership,
-          repair: null,
-          selectionAfter: readRuntimeSelection(editor),
-          selectionBefore: decision.selectionBefore,
-          selectionPolicy: decision.selectionPolicy,
-          selectionSource: getSelectionSource(inputController.state),
-          stateAfter: mapSelectionSourceToKernelState(
-            getSelectionSource(inputController.state)
-          ),
-          stateBefore: decision.stateBefore,
-          targetOwner: decision.targetOwner,
-        },
-      });
+        }),
+        nativeAllowed: decision.nativeAllowed,
+        ownership: decision.ownership,
+        repair: null,
+        selectionAfter: readRuntimeSelection(editor),
+        selectionBefore: decision.selectionBefore,
+        selectionPolicy: decision.selectionPolicy,
+        selectionSource: source,
+        stateAfter: mapSelectionSourceToKernelState(source),
+        stateBefore: decision.stateBefore,
+        targetOwner: decision.targetOwner,
+      },
+    });
 
-      recordEditableKernelTrace({
-        editor,
-        trace: keyDownResult.trace,
-      });
-    },
-    [editor, inputController]
-  );
+    recordEditableKernelTrace({
+      editor,
+      trace: keyDownResult.trace,
+    });
+  };
 
   return {
     beginKernelEventFrame,

@@ -78,7 +78,6 @@ import {
 import {
   createDOMPhaseScheduler,
   type DOMPhaseScheduler,
-  type DOMPhaseSchedulerDiagnostics,
   installEditorDOMPhaseScheduler,
 } from './dom-phase-scheduler';
 import { DOMSyncMutationOwnership } from './dom-sync-mutation-ownership';
@@ -134,18 +133,15 @@ export type DOMRootRuntimeOptions<TRoot extends HTMLElement> = Omit<
     isOwnedInputTarget?: (target: Node) => boolean;
     nodeSelectionFocus?: () => HTMLElement | null;
     onRegisterBoundary?: (boundary: DOMCoverageBoundary) => void;
+    /**
+     * When true, defer creating and connecting DOMIntegrityObserver,
+     * DOMSyncMutationOwnership, and DOMPhaseScheduler until `activateInteractive()`
+     * or `wake()` is called.
+     */
+    deferObserver?: boolean;
+    onWake?: () => void;
     testRootFacts?: DOMRootFactOverrides;
   };
-
-const EMPTY_SCHEDULER_DIAGNOSTICS: DOMPhaseSchedulerDiagnostics = Object.freeze(
-  {
-    flushes: 0,
-    lastFlushPhases: Object.freeze([]),
-    loopLimitHits: 0,
-    loopRestarts: 0,
-    maxObservedPasses: 0,
-  }
-);
 
 type MountedViews = {
   readonly topDocuments: Map<Document, Set<DOMRootRuntime>>;
@@ -2006,13 +2002,9 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
   readonly domCoverage: DOMCoverageSession;
 
-  readonly domIntegrityObserver: DOMIntegrityObserver;
-
   readonly domInputRuntime: DOMInputRuntime;
 
   readonly domPhaseScheduler: DOMPhaseScheduler;
-
-  readonly domSyncMutationOwnership: DOMSyncMutationOwnership;
 
   readonly rootRef: MutableCell<TRoot | null> = { current: null };
 
@@ -2048,13 +2040,17 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
   readonly editor: AnyEditor;
 
-  private readonly lifecycle: DOMRootRuntimeLifecycle<TRoot>;
+  private readonly _opts: DOMRootRuntimeOptions<TRoot>;
 
-  private readonly testRootFacts: DOMRootFactOverrides | undefined;
+  private _obs: DOMIntegrityObserver | null = null;
+
+  private _own: DOMSyncMutationOwnership | null = null;
+
+  private _active = false;
 
   private destroyed = false;
 
-  private schedulerImplementation: DOMPhaseScheduler | null;
+  private schedulerImplementation: DOMPhaseScheduler | null = null;
 
   private registeredTopDocument: Document | null = null;
 
@@ -2074,82 +2070,36 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     this.nodeSelectionFocus = options.nodeSelectionFocus ?? (() => null);
     this.adapter = options.adapter;
     this.editor = options.editor;
+    this._opts = options;
     this.domCoverage = createDOMCoverageSession(
       options.editor,
       () => this.rootRef.current,
       options.onRegisterBoundary
     );
-    this.lifecycle = {
-      afterRootMount: options.afterRootMount,
-      beforeRootTeardown: options.beforeRootTeardown,
-      onDestroy: options.onDestroy,
-    };
     this.domInputRuntime = new DOMInputRuntime({
       getGeneration: () => this.generation,
       getRoot: () =>
         this.rootRef.current?.getAttribute('data-editor-root') ?? 'main',
     });
-    this.testRootFacts = options.testRootFacts;
-    this.schedulerImplementation = this.createScheduler();
-    this.domSyncMutationOwnership = new DOMSyncMutationOwnership(
-      (phase, label, callback, scheduleOptions) =>
-        this.schedulerImplementation?.schedule(
-          phase,
-          label,
-          callback,
-          scheduleOptions
-        ) ?? (() => {})
-    );
-    this.domIntegrityObserver = new DOMIntegrityObserver({
-      readSelection: (root) =>
-        readEditableDOMSelectionPoints(
-          root,
-          getSelection(root.getRootNode() as Document | ShadowRoot)
-        ),
-      writeSelection: (root, points) =>
-        writeEditableDOMSelection(root, points, { editor: this.editor }),
-      getAndroidMutationHandler: options.getAndroidMutationHandler,
-      isAndroidMutationOwned: options.isAndroidMutationOwned,
-      isCanonicalTextMutation: options.isCanonicalTextMutation,
-      isComposing: options.isComposing,
-      ...(options.compositionLine
-        ? { compositionLine: options.compositionLine }
-        : {}),
-      ...(options.isCompositionLeasedMutation
-        ? { isCompositionLeasedMutation: options.isCompositionLeasedMutation }
-        : {}),
-      ...(options.maxRepairPassesPerFrame === undefined
-        ? {}
-        : { maxRepairPassesPerFrame: options.maxRepairPassesPerFrame }),
-      consumeOwnedMutation: (mutation) =>
-        this.domSyncMutationOwnership.consume(mutation),
-      onDOMChange: this.publishLayout,
-      onRepair: options.onRepair,
-      resolvePath: options.resolvePath,
-      schedule: (callback, scheduleOptions) =>
-        this.schedulerImplementation?.schedule(
-          'dom-write',
-          'dom-integrity-repair',
-          callback,
-          scheduleOptions
-        ) ?? (() => {}),
-    });
+    if (!options.deferObserver) {
+      this.ensureScheduler();
+      this.ensureObserverInstances();
+    }
     this.domPhaseScheduler = {
       destroy: () => {
         this.destroyScheduler();
       },
-      diagnostics: () =>
-        this.schedulerImplementation?.diagnostics() ??
-        EMPTY_SCHEDULER_DIAGNOSTICS,
+      diagnostics: () => this.ensureScheduler().diagnostics(),
       flush: () => this.schedulerImplementation?.flush(),
       pending: () => this.schedulerImplementation?.pending() ?? 0,
       schedule: (phase, label, callback, scheduleOptions) => {
+        const scheduler = this.ensureScheduler();
         const { generation } = this;
         const scheduledCallback = (frameTime?: number) => {
           if (generation !== this.generation) return;
 
-          if (phase === 'dom-write') {
-            this.domIntegrityObserver.runOwned('scheduler', () => {
+          if (phase === 'dom-write' && this._obs) {
+            this._obs.runOwned('scheduler', () => {
               callback(frameTime);
             });
           } else {
@@ -2157,64 +2107,128 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
           }
         };
 
-        return (
-          this.schedulerImplementation?.schedule(
-            phase,
-            label,
-            scheduledCallback,
-            scheduleOptions
-          ) ?? (() => {})
+        return scheduler.schedule(
+          phase,
+          label,
+          scheduledCallback,
+          scheduleOptions
         );
       },
     };
+  }
+
+  private ensureScheduler(): DOMPhaseScheduler {
+    if (!this.schedulerImplementation) {
+      this.schedulerImplementation = this.createScheduler();
+      if (this.connected && this.rootRef.current) {
+        this.installDOMPhaseScheduler();
+      }
+    }
+
+    return this.schedulerImplementation;
+  }
+
+  private ensureObserverInstances(): DOMIntegrityObserver {
+    const own = this.domSyncMutationOwnership;
+    if (!this._obs) {
+      const o = this._opts;
+
+      this._obs = new DOMIntegrityObserver({
+        readSelection: (root) =>
+          readEditableDOMSelectionPoints(
+            root,
+            getSelection(root.getRootNode() as Document | ShadowRoot)
+          ),
+        writeSelection: (root, points) =>
+          writeEditableDOMSelection(root, points, { editor: this.editor }),
+        getAndroidMutationHandler: o.getAndroidMutationHandler,
+        isAndroidMutationOwned: o.isAndroidMutationOwned,
+        isCanonicalTextMutation: o.isCanonicalTextMutation,
+        isComposing: o.isComposing,
+        ...(o.compositionLine ? { compositionLine: o.compositionLine } : {}),
+        ...(o.isCompositionLeasedMutation
+          ? { isCompositionLeasedMutation: o.isCompositionLeasedMutation }
+          : {}),
+        ...(o.maxRepairPassesPerFrame === undefined
+          ? {}
+          : { maxRepairPassesPerFrame: o.maxRepairPassesPerFrame }),
+        consumeOwnedMutation: (mutation) => own.consume(mutation),
+        onDOMChange: this.publishLayout,
+        onRepair: o.onRepair,
+        resolvePath: o.resolvePath,
+        schedule: (callback, scheduleOptions) =>
+          this.ensureScheduler().schedule(
+            'dom-write',
+            'dom-integrity-repair',
+            callback,
+            scheduleOptions
+          ),
+      });
+    }
+
+    return this._obs;
+  }
+
+  get domIntegrityObserver(): DOMIntegrityObserver {
+    if (this.connected && this.rootRef.current && !this._active) {
+      this.activateInteractive();
+    }
+
+    return this.ensureObserverInstances();
+  }
+
+  get domSyncMutationOwnership(): DOMSyncMutationOwnership {
+    return (this._own ??= new DOMSyncMutationOwnership(
+      (phase, label, callback, scheduleOptions) =>
+        this.ensureScheduler().schedule(phase, label, callback, scheduleOptions)
+    ));
+  }
+
+  activateInteractive() {
+    if (!this.connected || this._active) return;
+
+    this._active = true;
+    this.ensureScheduler();
+    this.installDOMPhaseScheduler();
+    const observer = this.ensureObserverInstances();
+
+    this._own?.connect(this.rootRef.current);
+    observer.connect(this.rootRef.current);
+  }
+
+  wake() {
+    if (this._opts.onWake) {
+      this._opts.onWake();
+      return;
+    }
+    this.activateInteractive();
   }
 
   connect() {
     if (this.connected) return;
 
     this.destroyed = false;
-    if (!this.schedulerImplementation) {
-      this.schedulerImplementation = this.createScheduler();
-    }
-
     this.connected = true;
     const activationError = activateDOMRootRuntimeSteps([
+      () => this.registerRootOwner(),
       () => {
-        this.installDOMPhaseScheduler();
+        if (!this._opts.deferObserver) this.activateInteractive();
       },
-      () => {
-        this.registerRootOwner();
-      },
-      () => {
-        this.domSyncMutationOwnership.connect(this.rootRef.current);
-      },
-      () => {
-        this.domIntegrityObserver.connect(this.rootRef.current);
-      },
-      () => this.lifecycle.afterRootMount?.(this.rootRef.current),
+      () => this._opts.afterRootMount?.(this.rootRef.current),
     ]);
 
     if (!activationError) return;
 
     this.connected = false;
+    this._active = false;
     this.generation += 1;
     captureDOMRootRuntimeSteps([
-      () => this.lifecycle.beforeRootTeardown?.(this.rootRef.current),
-      () => {
-        this.unregisterRootOwner();
-      },
-      () => {
-        this.domInputRuntime.reset();
-      },
-      () => {
-        this.domIntegrityObserver.destroy();
-      },
-      () => {
-        this.domSyncMutationOwnership.destroy();
-      },
-      () => {
-        this.destroyScheduler();
-      },
+      () => this._opts.beforeRootTeardown?.(this.rootRef.current),
+      () => this.unregisterRootOwner(),
+      () => this.domInputRuntime.reset(),
+      () => this._obs?.destroy(),
+      () => this._own?.destroy(),
+      () => this.destroyScheduler(),
     ]);
     // oxlint-disable-next-line typescript/only-throw-error -- Activation rollback must preserve the host-owned failure value unchanged.
     throw activationError;
@@ -2227,39 +2241,28 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
     this.destroyed = true;
     this.connected = false;
+    this._active = false;
     this.generation += 1;
     this.disposables.clear();
     runAllDOMRootRuntimeSteps([
-      () => this.lifecycle.beforeRootTeardown?.(this.rootRef.current),
-      () => {
-        this.unregisterRootOwner();
-      },
+      () => this._opts.beforeRootTeardown?.(this.rootRef.current),
+      () => this.unregisterRootOwner(),
       () => {
         this.rootRef.current = null;
         this.facts = null;
       },
-      () => {
-        this.domInputRuntime.reset();
-      },
-      () => {
-        this.domIntegrityObserver.destroy();
-      },
-      () => {
-        this.domSyncMutationOwnership.destroy();
-      },
-      () => {
-        runAllDOMRootRuntimeSteps(disposables);
-      },
+      () => this.domInputRuntime.reset(),
+      () => this._obs?.destroy(),
+      () => this._own?.destroy(),
+      () => runAllDOMRootRuntimeSteps(disposables),
       () => this.domCoverage.destroy(),
-      () => this.lifecycle.onDestroy?.(),
-      () => {
-        this.destroyScheduler();
-      },
+      () => this._opts.onDestroy?.(),
+      () => this.destroyScheduler(),
     ]);
   }
 
   diagnostics(): DOMIntegrityDiagnostics {
-    return this.domIntegrityObserver.diagnostics();
+    return this.ensureObserverInstances().diagnostics();
   }
 
   get hostLanguage() {
@@ -2346,17 +2349,25 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
   }
 
   prepareHostCommit() {
-    this.domIntegrityObserver.pauseForHostCommit();
-    this.domSyncMutationOwnership.pauseForHostCommit();
+    if (
+      this._opts.deferObserver &&
+      !this._active &&
+      this.connected &&
+      this.rootRef.current
+    ) {
+      this.activateInteractive();
+    }
+    this._obs?.pauseForHostCommit();
+    this._own?.pauseForHostCommit();
   }
 
   completeHostCommit() {
-    this.domSyncMutationOwnership.resumeAfterHostCommit();
-    this.domIntegrityObserver.resumeAfterHostCommit();
+    this._own?.resumeAfterHostCommit();
+    this._obs?.resumeAfterHostCommit();
   }
 
   claimHostCommit() {
-    this.domIntegrityObserver.discardPending('host');
+    this._obs?.discardPending('host');
   }
 
   releaseDisposable(key: string) {
@@ -2369,20 +2380,30 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
   }
 
   isRunningOwnedDOMMutation(owner: DOMIntegrityMutationOwner): boolean {
-    return this.domIntegrityObserver.isRunningOwned(owner);
+    return this._obs?.isRunningOwned(owner) ?? false;
   }
 
   runOwnedDOMMutation<T>(
     owner: DOMIntegrityMutationOwner,
     callback: () => T
   ): T {
-    return this.domIntegrityObserver.runOwned(owner, callback);
+    return this._obs ? this._obs.runOwned(owner, callback) : callback();
   }
 
   runUnobservedDOMMutation<T>(callback: () => T): T {
-    return this.domSyncMutationOwnership.runUnmarked(() =>
-      this.domIntegrityObserver.runUnobserved(callback)
-    );
+    const own = this._own;
+    const obs = this._obs;
+
+    return own && obs
+      ? own.runUnmarked(() => obs.runUnobserved(callback))
+      : callback();
+  }
+
+  private syncObservers(root: TRoot | null) {
+    if (root && this._opts.deferObserver) return;
+    if (root) this.installDOMPhaseScheduler();
+    this._own?.setRoot(root);
+    this._obs?.setRoot(root);
   }
 
   setRoot(root: TRoot | null) {
@@ -2392,81 +2413,45 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     const previousFacts = this.facts;
 
     this.generation += 1;
+    if (this._opts.deferObserver) this._active = false;
     const teardownError = captureDOMRootRuntimeSteps([
-      () => this.lifecycle.beforeRootTeardown?.(this.rootRef.current),
-      () => {
-        this.domInputRuntime.reset();
-      },
-      () => {
-        this.unregisterRootOwner();
-      },
-      () => {
-        this.destroyScheduler();
-      },
+      () => this._opts.beforeRootTeardown?.(this.rootRef.current),
+      () => this.domInputRuntime.reset(),
+      () => this.unregisterRootOwner(),
+      () => this.syncObservers(null),
+      () => this.destroyScheduler(),
       () => {
         this.rootRef.current = root;
         this.facts = root
           ? resolveDOMRootFacts(
               root.getRootNode() as Document | ShadowRoot,
-              this.testRootFacts
+              this._opts.testRootFacts
             )
           : null;
       },
     ]);
     const activationError = activateDOMRootRuntimeSteps([
-      () => {
-        this.installDOMPhaseScheduler();
-      },
-      () => {
-        this.registerRootOwner();
-      },
-      () => {
-        this.domSyncMutationOwnership.setRoot(root);
-      },
-      () => {
-        this.domIntegrityObserver.setRoot(root);
-      },
-      () => this.lifecycle.afterRootMount?.(root),
-      () => {
-        this.publishHostFacts();
-      },
+      () => this.registerRootOwner(),
+      () => this.syncObservers(root),
+      () => this._opts.afterRootMount?.(root),
+      () => this.publishHostFacts(),
     ]);
 
     if (activationError) {
+      if (this._opts.deferObserver) this._active = false;
       captureDOMRootRuntimeSteps([
-        () => this.lifecycle.beforeRootTeardown?.(root),
-        () => {
-          this.unregisterRootOwner();
-        },
-        () => {
-          this.domIntegrityObserver.setRoot(null);
-        },
-        () => {
-          this.domSyncMutationOwnership.setRoot(null);
-        },
-        () => {
-          this.destroyScheduler();
-        },
+        () => this._opts.beforeRootTeardown?.(root),
+        () => this.unregisterRootOwner(),
+        () => this.syncObservers(null),
+        () => this.destroyScheduler(),
         () => {
           this.rootRef.current = previousRoot;
           this.facts = previousFacts;
         },
-        () => {
-          this.installDOMPhaseScheduler();
-        },
-        () => {
-          this.registerRootOwner();
-        },
-        () => {
-          this.domSyncMutationOwnership.setRoot(previousRoot);
-        },
-        () => {
-          this.domIntegrityObserver.setRoot(previousRoot);
-        },
-        () => this.lifecycle.afterRootMount?.(previousRoot),
-        () => {
-          this.publishHostFacts();
-        },
+        () => this.registerRootOwner(),
+        () => this.syncObservers(previousRoot),
+        () => this._opts.afterRootMount?.(previousRoot),
+        () => this.publishHostFacts(),
       ]);
     }
 

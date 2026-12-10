@@ -91,7 +91,7 @@ const { focusPliteEditableAfterEventFrame } =
   await import('../src/react/hooks/focus-plite-editable');
 const { useRequiredEditorSelectorContext } =
   await import('../src/react/hooks/use-editor-selector');
-const { useRebuildLine } =
+const { bumpDOMTextRenderRevision } =
   await import('../src/react/hooks/use-plite-node-ref');
 const { createEditableViewportPlan } =
   await import('../src/react/viewport-plan');
@@ -891,11 +891,18 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
 
       const state = {
         mountedView: null as ReturnType<typeof useEditorContext> | null,
-        rebuildLine: null as ReturnType<typeof useRebuildLine> | null,
+        rebuildLine: null as ((lineKey: NodeKey) => void) | null,
       };
       const Capture = () => {
         const view = useEditorContext();
-        const rebuildLine = useRebuildLine(view);
+        const selectorContext = useRequiredEditorSelectorContext();
+        const rebuildLine = React.useCallback(
+          (lineKey: NodeKey) => {
+            bumpDOMTextRenderRevision(view, lineKey);
+            selectorContext.invalidate([lineKey]);
+          },
+          [selectorContext, view]
+        );
 
         React.useLayoutEffect(() => {
           state.mountedView = view;

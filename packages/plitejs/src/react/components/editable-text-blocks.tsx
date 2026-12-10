@@ -27,9 +27,7 @@ import { resolveTextZeroWidthDisplay } from '../../core/text-display-segments';
 import { countCoreWork } from '../../core/work';
 import { isDOMElement, isDOMNode, isDOMText } from '../../dom';
 import {
-  type DOMCoverageBoundary,
   type DOMCoverageCopyPolicy,
-  type DOMCoverageMaterializeOptions,
   type DOMCoverageReason,
   type DOMCoverageSelectionPolicy,
   type DOMCoverageSession,
@@ -51,7 +49,6 @@ import {
   useDecorationManager,
   useOwnerDecorationSources,
   usePliteContainerBlockDecorations,
-  useRegisterPliteDecorationSource,
 } from '../decoration-context';
 import {
   type ContainerBlockDecorations,
@@ -73,6 +70,7 @@ import {
   getMountedEditableDOMRuntime,
 } from '../editable/editable-dom-runtime';
 import { assertExternalTextSchema } from '../editable/external-text-binding';
+import { assignForwardedRef } from '../editable/input-router';
 import {
   createViewHandlerBinder,
   isDOMHandler,
@@ -134,6 +132,8 @@ import {
   resolvePliteInactiveSelectionBlur,
   setPliteInactiveSelectionVisible,
 } from '../inactive-selection';
+import type { ReactRuntimeEditor } from '../plugin/react-editor';
+import type { EditorContextValue } from '../plugin/with-react';
 import {
   createRangeGeometryOwner,
   type ViewportRect,
@@ -2303,137 +2303,220 @@ const EditableDescendantNode = React.memo(
   EditableDescendantNodeInner
 ) as typeof EditableDescendantNodeInner;
 
-const EditableCoverageMaterializer = ({
-  materialize,
+const EditableViewportEffects = ({
+  editor,
+  keys,
+  plan,
+  rootRef,
+  scroll,
 }: {
-  materialize: (
-    boundary: DOMCoverageBoundary,
-    options: DOMCoverageMaterializeOptions
-  ) => boolean;
+  editor: ReactRuntimeEditor;
+  keys: readonly NodeKey[];
+  plan: EditableViewportPlan;
+  rootRef: React.RefObject<HTMLDivElement | null>;
+  scroll: (path: Path, align?: 'auto' | 'center' | 'end' | 'start') => boolean;
 }) => {
   const coverage = useEditableDOMRuntime()?.domCoverage;
   useIsomorphicLayoutEffect(
     () =>
-      coverage?.registerMaterializeHandler((boundary, _reason, options) =>
-        materialize(boundary, options)
-      ),
-    [coverage, materialize]
+      coverage?.registerMaterializeHandler((boundary, _reason, options) => {
+        if (
+          boundary.reason !== 'viewport-virtualization' ||
+          boundary.ownerPath.length > 0
+        ) {
+          return false;
+        }
+        const { range } = options;
+        const path =
+          options.rangeRole === 'focus'
+            ? (range?.focus.path ?? range?.anchor.path)
+            : (range?.anchor.path ?? range?.focus.path);
+        const targetIndex =
+          path?.[0] ?? boundary.coveredPathRanges[0]?.anchor[0];
+
+        if (typeof targetIndex !== 'number') return false;
+        plan.requestMount?.(targetIndex);
+        if (path) plan.scrollToPath(path, 'center');
+        return true;
+      }),
+    [coverage, plan]
   );
+  const selectedViewportPaths = useSelectionPaths(true);
+  const { revealMounted } = plan;
+
+  useIsomorphicLayoutEffect(() => {
+    const root = rootRef.current;
+
+    if (!root) return undefined;
+
+    return setEditableRootReveal(root, {
+      revealCulled: revealMounted ?? scroll,
+      revealMounted,
+    });
+  }, [revealMounted, rootRef, scroll]);
+
+  const lastViewportScrollPathKeyRef = React.useRef<string | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const anchorPath = selectedViewportPaths?.[0];
+    const focusPath = selectedViewportPaths?.at(-1);
+
+    if (!anchorPath) {
+      lastViewportScrollPathKeyRef.current = null;
+      return;
+    }
+
+    const lastCommit = editor.read((state) => state.lastCommit());
+
+    if (lastCommit?.changed.hasAny('text')) return;
+
+    const isPathShown = (path: Path) => {
+      const shownKeys = plan.shownTopLevelNodeKeys;
+      const blockKey = keys[path[0] ?? -1];
+
+      if (shownKeys) {
+        return blockKey !== undefined && shownKeys.has(blockKey);
+      }
+
+      const node = editor.read((state) => state.nodes.get(path)?.[0]);
+
+      return Boolean(node && editor.api.dom.resolveDOMNode(node));
+    };
+
+    const anchorShown = isPathShown(anchorPath);
+    const targetPath =
+      anchorShown && focusPath && !PathApi.equals(anchorPath, focusPath)
+        ? focusPath
+        : anchorPath;
+    const targetPathKey = targetPath.join('.');
+    const targetShown =
+      targetPath === anchorPath ? anchorShown : isPathShown(targetPath);
+
+    if (targetShown) {
+      lastViewportScrollPathKeyRef.current = targetPathKey;
+      return;
+    }
+    if (lastViewportScrollPathKeyRef.current === targetPathKey) return;
+
+    plan.requestMount?.(targetPath[0] ?? 0);
+    if (plan.scrollToPath(targetPath, 'center')) {
+      lastViewportScrollPathKeyRef.current = targetPathKey;
+    }
+  }, [editor, keys, plan, selectedViewportPaths]);
+
   return null;
 };
 
-const EditableInner = <TElement extends ElementNode = ElementNode>({
-  autoFocus,
-  className,
-  disableDefaultStyles = false,
-  domSpec,
-  id,
-  ignoreBlankEditableRootClicks = false,
-  onComposingTopLevelKeyChange: onComposingTopLevelKeyChangeProp,
-  onHistoryReplay,
-  onDropResult,
-  onPasteResult,
-  onPointerSelectionEnd,
-  readOnly = false,
-  placeholder,
-  renderElement,
-  renderLeaf,
-  renderPlaceholder,
-  renderText,
-  renderVoid,
-  ref: forwardedRef,
-  scrollSelectionIntoView,
-  spellCheck,
-  style,
-  nodeSelectionFocus,
-  viewportPlan: viewportPlanProp,
-  virtualized = false,
-  ...callerProps
-}: EditorContentProps<TElement> & {
-  nodeSelectionFocus?: NodeSelectionFocus;
-  onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
-  viewportPlan?: EditableViewportPlan | null;
-}) => {
+type EditableInnerVirtualizationBridgeProps<
+  TElement extends ElementNode = ElementNode,
+> = {
+  contentProps: EditorContentProps<TElement> & {
+    nodeSelectionFocus?: NodeSelectionFocus;
+    onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
+    viewportPlan?: EditableViewportPlan | null;
+  };
+  editor: EditorContextValue;
+  onComposingTopLevelKeyChangeProp?: (nodeKey: NodeKey | null) => void;
+  shared: EditableInnerShared;
+  virtualized: EditorContentProps['virtualized'];
+};
+
+const EditableInnerVirtualizedBridge = <
+  TElement extends ElementNode = ElementNode,
+>({
+  contentProps,
+  editor,
+  onComposingTopLevelKeyChangeProp,
+  shared,
+  virtualized,
+}: EditableInnerVirtualizationBridgeProps<TElement>) => {
+  const topLevelNodeKeys = useRootNodeKeys(true);
+  const [virtualizedRootElement, setVirtualizedRootElement] =
+    React.useState<HTMLDivElement | null>(null);
+  const {
+    isConfigured: virtualizationConfigured,
+    onComposingTopLevelKeyChange: virtualizationOnComposingTopLevelKeyChange,
+    viewportPlan: virtualizationViewportPlan,
+  } = useEditorVirtualization({
+    editableRoot: shared.editableRoot,
+    editor,
+    foldedIntervals: shared.effectiveFoldedIntervals,
+    hasActiveCompositionLease: shared.hasActiveCompositionLease,
+    rootElement: virtualizedRootElement,
+    topLevelNodeKeys,
+    virtualized,
+  });
+  const virtualizationConfiguredRef = React.useRef(virtualizationConfigured);
+
+  React.useInsertionEffect(() => {
+    virtualizationConfiguredRef.current = virtualizationConfigured;
+  }, [virtualizationConfigured]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!virtualizationConfigured) return;
+
+    const currentRoot = shared.inactiveSelectionEditableRef.current;
+
+    if (currentRoot) {
+      setVirtualizedRootElement((prev) =>
+        prev === currentRoot ? prev : currentRoot
+      );
+    }
+  }, [shared.inactiveSelectionEditableRef, virtualizationConfigured]);
+
+  const onVirtualizedRootChange = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      if (virtualizationConfiguredRef.current) {
+        setVirtualizedRootElement((prev) => (prev === node ? prev : node));
+      }
+    },
+    []
+  );
+
+  return (
+    <EditableInnerBody
+      contentProps={contentProps}
+      resolved={{
+        onComposingTopLevelKeyChange:
+          onComposingTopLevelKeyChangeProp ??
+          virtualizationOnComposingTopLevelKeyChange,
+        onVirtualizedRootChange,
+        topLevelNodeKeys,
+        viewportPlan: virtualizationViewportPlan,
+      }}
+      shared={shared}
+    />
+  );
+};
+
+const EditableInner = <TElement extends ElementNode = ElementNode>(
+  props: EditorContentProps<TElement> & {
+    nodeSelectionFocus?: NodeSelectionFocus;
+    onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
+    viewportPlan?: EditableViewportPlan | null;
+  }
+) => {
+  const {
+    onComposingTopLevelKeyChange: onComposingTopLevelKeyChangeProp,
+    viewportPlan: viewportPlanProp,
+    virtualized = false,
+  } = props;
   const editor = useEditorContext();
   const editableRoot = toInternalRoot(
     editor.read((state) => state.view.root())
   );
-  const inheritedReadOnly = useInheritedReadOnly();
-  const effectiveReadOnly = readOnly || inheritedReadOnly;
   const inactiveSelectionEditableRef = React.useRef<HTMLDivElement | null>(
     null
   );
-  const [virtualizedRootElement, setVirtualizedRootElement] =
-    React.useState<HTMLDivElement | null>(null);
   const rootBlockDecorations =
     usePliteContainerBlockDecorations(ROOT_CONTAINER_KEY);
   const rootBlockIndex = React.useMemo(
     () => indexContainerBlockDecorations(rootBlockDecorations),
     [rootBlockDecorations]
   );
-  const hydrated = useRootHydrated();
-  const canRenderImperativeTextFlow = useImperativeTextFlow();
-  const decorationStore = useDecorationManager();
-  const subscribeStructuralPresence = React.useCallback(
-    (listener: () => void) =>
-      decorationStore
-        ? decorationStore.subscribeStructuralPresence(listener)
-        : subscribeNoStructural(),
-    [decorationStore]
-  );
-  const getStructuralPresenceSnapshot = React.useCallback(
-    () =>
-      decorationStore?.hasNonRootWidgetStructuralDecorations?.({
-        allowTextStructural: true,
-      }) ??
-      decorationStore?.hasStructuralDecorations() ??
-      false,
-    [decorationStore]
-  );
-  const hasStructuralDecorations = React.useSyncExternalStore(
-    decorationStore ? subscribeStructuralPresence : subscribeNoStructural,
-    decorationStore ? getStructuralPresenceSnapshot : getNoStructural,
-    decorationStore ? getStructuralPresenceSnapshot : getNoStructural
-  );
-  // Keep SSR-hydrated block nodes mounted so hydration never detaches live
-  // element refs before switching to client-only imperative block flow.
-  const [mountedFromSSR] = React.useState(() => !hydrated);
-  const nativeScope = React.useMemo(() => ({ editor }), [editor]);
-  const [fallbackScope, setFallbackScope] = React.useState<object | null>(null);
-  const handleNativeBlockFlowFallback = React.useCallback(() => {
-    setFallbackScope(nativeScope);
-  }, [nativeScope]);
-  const baseCanUseNativeBlockFlow =
-    hydrated &&
-    !mountedFromSSR &&
-    canRenderImperativeTextFlow &&
-    fallbackScope !== nativeScope &&
-    canAttemptNativeBlockFlow({
-      domSpec,
-      placeholder,
-      renderElement,
-      renderLeaf,
-      renderPlaceholder,
-      renderText,
-      renderVoid,
-    });
   const activeRootLease =
     getMountedEditableDOMRuntime(editor)?.compositionLease;
   const hasActiveCompositionLease = Boolean(activeRootLease?.held);
-  const eligibleNativeBlockFlowWithoutViewport =
-    baseCanUseNativeBlockFlow &&
-    rootBlockIndex.foldByStartKey.size === 0 &&
-    !hasStructuralDecorations;
-  const [activeNativeMode, setActiveNativeMode] = React.useState<boolean>(
-    eligibleNativeBlockFlowWithoutViewport
-  );
-  const skipRootNodeKeys =
-    !virtualized &&
-    viewportPlanProp === undefined &&
-    (hasActiveCompositionLease
-      ? activeNativeMode && baseCanUseNativeBlockFlow
-      : eligibleNativeBlockFlowWithoutViewport);
-  const topLevelNodeKeys = useRootNodeKeys(!skipRootNodeKeys);
   const [foldPlaceholderHeights, setFoldPlaceholderHeights] = React.useState<
     ReadonlyMap<NodeKey, number>
   >(() => new Map());
@@ -2648,77 +2731,190 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
       hasActiveCompositionLease,
       rootBlockFolds,
     ]);
-  const {
-    isConfigured: virtualizationConfigured,
-    onComposingTopLevelKeyChange: virtualizationOnComposingTopLevelKeyChange,
-    viewportPlan: virtualizationViewportPlan,
-  } = useEditorVirtualization({
+
+  const shared = {
+    activeRootLease,
     editableRoot,
-    editor,
-    foldedIntervals: effectiveFoldedIntervals,
+    effectiveFoldedIntervals,
     hasActiveCompositionLease,
-    rootElement: virtualizedRootElement,
-    topLevelNodeKeys,
-    virtualized: viewportPlanProp !== undefined ? false : virtualized,
-  });
-  const viewportPlan =
-    viewportPlanProp !== undefined
-      ? viewportPlanProp
-      : virtualizationViewportPlan;
-  const effectiveOnComposingTopLevelKeyChange =
-    onComposingTopLevelKeyChangeProp ??
-    virtualizationOnComposingTopLevelKeyChange;
-  const virtualizationConfiguredRef = React.useRef(virtualizationConfigured);
+    inactiveSelectionEditableRef,
+    measureFoldHost,
+    rootBlockDecorations,
+    rootBlockIndex,
+  };
 
-  React.useInsertionEffect(() => {
-    virtualizationConfiguredRef.current = virtualizationConfigured;
-  }, [virtualizationConfigured]);
+  if (viewportPlanProp === undefined && Boolean(virtualized)) {
+    return (
+      <EditableInnerVirtualizedBridge
+        contentProps={props}
+        editor={editor}
+        onComposingTopLevelKeyChangeProp={onComposingTopLevelKeyChangeProp}
+        shared={shared}
+        virtualized={virtualized}
+      />
+    );
+  }
 
-  useIsomorphicLayoutEffect(() => {
-    if (!virtualizationConfigured) return;
+  return (
+    <EditableInnerBody
+      contentProps={props}
+      resolved={{
+        onComposingTopLevelKeyChange: onComposingTopLevelKeyChangeProp,
+        viewportPlan: viewportPlanProp ?? null,
+      }}
+      shared={shared}
+    />
+  );
+};
 
-    const currentRoot = inactiveSelectionEditableRef.current;
+type EditableInnerShared = {
+  activeRootLease:
+    | NonNullable<
+        ReturnType<typeof getMountedEditableDOMRuntime>
+      >['compositionLease']
+    | undefined;
+  editableRoot: string;
+  effectiveFoldedIntervals: readonly HeightMapFoldedInterval[];
+  hasActiveCompositionLease: boolean;
+  inactiveSelectionEditableRef: React.RefObject<HTMLDivElement | null>;
+  measureFoldHost: (element: HTMLElement | null) => void;
+  rootBlockDecorations: ReturnType<typeof usePliteContainerBlockDecorations>;
+  rootBlockIndex: ReturnType<typeof indexContainerBlockDecorations>;
+};
 
-    if (currentRoot) {
-      setVirtualizedRootElement((prev) =>
-        prev === currentRoot ? prev : currentRoot
-      );
-    }
-  }, [virtualizationConfigured]);
+const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
+  contentProps,
+  resolved,
+  shared,
+}: {
+  contentProps: EditorContentProps<TElement> & {
+    nodeSelectionFocus?: NodeSelectionFocus;
+    onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
+    viewportPlan?: EditableViewportPlan | null;
+  };
+  resolved: {
+    onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
+    onVirtualizedRootChange?: (node: HTMLDivElement | null) => void;
+    topLevelNodeKeys?: readonly NodeKey[];
+    viewportPlan: EditableViewportPlan | null;
+  };
+  shared: EditableInnerShared;
+}) => {
+  const {
+    autoFocus,
+    className,
+    disableDefaultStyles = false,
+    domSpec,
+    id,
+    ignoreBlankEditableRootClicks = false,
+    nodeSelectionFocus,
+    onComposingTopLevelKeyChange: _onComposingTopLevelKeyChangeProp,
+    onDropResult,
+    onHistoryReplay,
+    onPasteResult,
+    onPointerSelectionEnd,
+    placeholder,
+    readOnly = false,
+    ref: forwardedRef,
+    renderElement,
+    renderLeaf,
+    renderPlaceholder,
+    renderText,
+    renderVoid,
+    scrollSelectionIntoView,
+    spellCheck,
+    style,
+    viewportPlan: viewportPlanProp,
+    virtualized = false,
+    ...callerProps
+  } = contentProps;
+  const {
+    activeRootLease,
+    editableRoot,
+    effectiveFoldedIntervals,
+    hasActiveCompositionLease,
+    inactiveSelectionEditableRef,
+    measureFoldHost,
+    rootBlockDecorations,
+    rootBlockIndex,
+  } = shared;
+  const {
+    onComposingTopLevelKeyChange: effectiveOnComposingTopLevelKeyChange,
+    onVirtualizedRootChange,
+    topLevelNodeKeys: resolvedTopLevelNodeKeys,
+    viewportPlan,
+  } = resolved;
+  const editor = useEditorContext();
+  const hydrated = useRootHydrated();
+  const canRenderImperativeTextFlow = useImperativeTextFlow();
+  const decorationStore = useDecorationManager();
+  const subscribeStructuralPresence = React.useCallback(
+    (listener: () => void) =>
+      decorationStore
+        ? decorationStore.subscribeStructuralPresence(listener)
+        : subscribeNoStructural(),
+    [decorationStore]
+  );
+  const getStructuralPresenceSnapshot = React.useCallback(
+    () =>
+      decorationStore?.hasNonRootWidgetStructuralDecorations?.({
+        allowTextStructural: true,
+      }) ??
+      decorationStore?.hasStructuralDecorations() ??
+      false,
+    [decorationStore]
+  );
+  const hasStructuralDecorations = React.useSyncExternalStore(
+    decorationStore ? subscribeStructuralPresence : subscribeNoStructural,
+    decorationStore ? getStructuralPresenceSnapshot : getNoStructural,
+    decorationStore ? getStructuralPresenceSnapshot : getNoStructural
+  );
+  // Keep SSR-hydrated block nodes mounted so hydration never detaches live
+  // element refs before switching to client-only imperative block flow.
+  const [mountedFromSSR] = React.useState(() => !hydrated);
+  const nativeScope = React.useMemo(() => ({ editor }), [editor]);
+  const [fallbackScope, setFallbackScope] = React.useState<object | null>(null);
+  const handleNativeBlockFlowFallback = React.useCallback(() => {
+    setFallbackScope(nativeScope);
+  }, [nativeScope]);
+  const baseCanUseNativeBlockFlow =
+    hydrated &&
+    !mountedFromSSR &&
+    canRenderImperativeTextFlow &&
+    fallbackScope !== nativeScope &&
+    canAttemptNativeBlockFlow({
+      domSpec,
+      placeholder,
+      renderElement,
+      renderLeaf,
+      renderPlaceholder,
+      renderText,
+      renderVoid,
+    });
+  const eligibleNativeBlockFlowWithoutViewport =
+    baseCanUseNativeBlockFlow &&
+    rootBlockIndex.foldByStartKey.size === 0 &&
+    !hasStructuralDecorations;
+  const [activeNativeMode, setActiveNativeMode] = React.useState<boolean>(
+    eligibleNativeBlockFlowWithoutViewport
+  );
+  const skipRootNodeKeys =
+    resolvedTopLevelNodeKeys !== undefined ||
+    (!virtualized &&
+      viewportPlanProp === undefined &&
+      (hasActiveCompositionLease
+        ? activeNativeMode && baseCanUseNativeBlockFlow
+        : eligibleNativeBlockFlowWithoutViewport));
+  const ownTopLevelNodeKeys = useRootNodeKeys(!skipRootNodeKeys);
+  const topLevelNodeKeys = resolvedTopLevelNodeKeys ?? ownTopLevelNodeKeys;
+  const inheritedReadOnly = useInheritedReadOnly();
+  const effectiveReadOnly = readOnly || inheritedReadOnly;
 
   const inactiveSelectionStore = React.useMemo(
     () => createPliteInactiveSelectionStore(editor),
     [editor]
   );
   const inactiveSelectionSourceId = React.useId();
-  const inactiveSelectionDecorationSource = React.useMemo(
-    () =>
-      createPliteInactiveSelectionDecorationSource(
-        editor,
-        inactiveSelectionStore,
-        `core:inactive-selection:${inactiveSelectionSourceId}`
-      ),
-    [editor, inactiveSelectionSourceId, inactiveSelectionStore]
-  );
-  const gridSelectionDecorationSource = React.useMemo(
-    () =>
-      createPliteGridSelectionDecorationSource(
-        editor,
-        `core:grid-selection:${inactiveSelectionSourceId}`
-      ),
-    [editor, inactiveSelectionSourceId]
-  );
-  const multiRangeSelectionDecorationSource = React.useMemo(
-    () =>
-      createPliteMultiRangeSelectionDecorationSource(
-        editor,
-        `core:multi-range-selection:${inactiveSelectionSourceId}`
-      ),
-    [editor, inactiveSelectionSourceId]
-  );
-  useRegisterPliteDecorationSource(inactiveSelectionDecorationSource);
-  useRegisterPliteDecorationSource(gridSelectionDecorationSource);
-  useRegisterPliteDecorationSource(multiRangeSelectionDecorationSource);
   const ownerHandlers = useStableOwnerHandlers(callerProps);
   const bindViewHandlers = React.useMemo(
     () => createViewHandlerBinder({ editor }),
@@ -2809,7 +3005,6 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
     editor: typeof editor;
     placeholderElement: HTMLElement;
   } | null>(null);
-  const selectedViewportPaths = useSelectionPaths(viewportPlan != null);
   const nativeFlowRootChangeRef = React.useRef<
     ((node: HTMLDivElement | null) => void) | null
   >(null);
@@ -2823,17 +3018,11 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
     (node: HTMLDivElement | null) => {
       inactiveSelectionEditableRef.current = node;
       nativeFlowRootChangeRef.current?.(node);
-      if (virtualizationConfiguredRef.current) {
-        setVirtualizedRootElement((prev) => (prev === node ? prev : node));
-      }
+      onVirtualizedRootChange?.(node);
 
-      if (typeof forwardedRef === 'function') {
-        forwardedRef(node);
-      } else if (forwardedRef) {
-        forwardedRef.current = node;
-      }
+      assignForwardedRef(forwardedRef, node);
     },
-    [forwardedRef]
+    [forwardedRef, inactiveSelectionEditableRef, onVirtualizedRootChange]
   );
   const scrollViewportPathIntoView = React.useCallback(
     (path: Path, align: 'auto' | 'center' | 'end' | 'start' = 'center') => {
@@ -2849,93 +3038,6 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
     },
     [viewportPlan]
   );
-  const revealMounted = viewportPlan?.revealMounted;
-  const hasViewportPlan = Boolean(viewportPlan);
-
-  useIsomorphicLayoutEffect(() => {
-    const root = inactiveSelectionEditableRef.current;
-
-    if (!root || (!revealMounted && !hasViewportPlan)) return undefined;
-
-    return setEditableRootReveal(root, {
-      revealCulled: revealMounted ?? scrollViewportPathIntoView,
-      revealMounted,
-    });
-  }, [hasViewportPlan, revealMounted, scrollViewportPathIntoView]);
-  const materializeViewportBoundary = React.useCallback(
-    (boundary: DOMCoverageBoundary, options: DOMCoverageMaterializeOptions) => {
-      if (
-        boundary.reason !== 'viewport-virtualization' ||
-        boundary.ownerPath.length > 0 ||
-        !viewportPlan
-      ) {
-        return false;
-      }
-
-      const targetRange = options.range;
-      const path =
-        options.rangeRole === 'focus'
-          ? (targetRange?.focus.path ?? targetRange?.anchor.path)
-          : (targetRange?.anchor.path ?? targetRange?.focus.path);
-      const targetIndex = path?.[0] ?? boundary.coveredPathRanges[0]?.anchor[0];
-
-      if (typeof targetIndex !== 'number') return false;
-
-      viewportPlan.requestMount?.(targetIndex);
-      if (path) viewportPlan.scrollToPath(path, 'center');
-
-      return true;
-    },
-    [viewportPlan]
-  );
-  const lastViewportScrollPathKeyRef = React.useRef<string | null>(null);
-
-  useIsomorphicLayoutEffect(() => {
-    const anchorPath = selectedViewportPaths?.[0];
-    const focusPath = selectedViewportPaths?.at(-1);
-
-    if (!viewportPlan || !anchorPath) {
-      lastViewportScrollPathKeyRef.current = null;
-      return;
-    }
-
-    const lastCommit = editor.read((state) => state.lastCommit());
-
-    if (lastCommit?.changed.hasAny('text')) return;
-
-    const isPathShown = (path: Path) => {
-      const shownKeys = viewportPlan.shownTopLevelNodeKeys;
-      const blockKey = topLevelNodeKeys[path[0] ?? -1];
-
-      if (shownKeys) {
-        return blockKey !== undefined && shownKeys.has(blockKey);
-      }
-
-      const node = editor.read((state) => state.nodes.get(path)?.[0]);
-
-      return Boolean(node && editor.api.dom.resolveDOMNode(node));
-    };
-
-    const anchorShown = isPathShown(anchorPath);
-    const targetPath =
-      anchorShown && focusPath && !PathApi.equals(anchorPath, focusPath)
-        ? focusPath
-        : anchorPath;
-    const targetPathKey = targetPath.join('.');
-    const targetShown =
-      targetPath === anchorPath ? anchorShown : isPathShown(targetPath);
-
-    if (targetShown) {
-      lastViewportScrollPathKeyRef.current = targetPathKey;
-      return;
-    }
-    if (lastViewportScrollPathKeyRef.current === targetPathKey) return;
-
-    viewportPlan.requestMount?.(targetPath[0] ?? 0);
-    if (viewportPlan.scrollToPath(targetPath, 'center')) {
-      lastViewportScrollPathKeyRef.current = targetPathKey;
-    }
-  }, [editor, selectedViewportPaths, topLevelNodeKeys, viewportPlan]);
 
   const detachPlaceholderAttachment = React.useCallback(() => {
     placeholderResizeObserverRef.current?.disconnect();
@@ -3008,18 +3110,6 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
     },
     [detachPlaceholderAttachment]
   );
-  useIsomorphicLayoutEffect(() => {
-    const document =
-      inactiveSelectionEditableRef.current?.ownerDocument ??
-      globalThis.document;
-
-    if (!document) return undefined;
-
-    return registerPliteInactiveSelectionFocus(
-      document,
-      inactiveSelectionStore
-    );
-  }, [inactiveSelectionStore]);
   const handleBlurCapture = React.useCallback<
     React.FocusEventHandler<HTMLDivElement>
   >(
@@ -3415,10 +3505,15 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
             scrollSelectionIntoView={scrollSelectionIntoView}
             spellCheck={spellCheck}
             style={editableRootStyle}
+            usesNativeBlockFlow={useNativeBlockFlow}
           >
             {viewportPlan && (
-              <EditableCoverageMaterializer
-                materialize={materializeViewportBoundary}
+              <EditableViewportEffects
+                editor={editor}
+                keys={topLevelNodeKeys}
+                plan={viewportPlan}
+                rootRef={inactiveSelectionEditableRef}
+                scroll={scrollViewportPathIntoView}
               />
             )}
             <PaginationViewportBridgeContext value={null}>
@@ -3428,6 +3523,8 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
             </PaginationViewportBridgeContext>
             <InactiveSelectionCaret
               editableRef={inactiveSelectionEditableRef}
+              editor={editor}
+              sourceId={inactiveSelectionSourceId}
               store={inactiveSelectionStore}
             />
             {!effectiveReadOnly && (
@@ -3442,11 +3539,61 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
 
 const InactiveSelectionCaret = ({
   editableRef,
+  editor,
+  sourceId,
   store,
 }: {
   editableRef: React.RefObject<HTMLDivElement | null>;
+  editor: ReactRuntimeEditor;
+  sourceId: string;
   store: ReturnType<typeof createPliteInactiveSelectionStore>;
 }) => {
+  const runtime = useEditableDOMRuntime();
+  const decorationStore = useDecorationManager();
+
+  useIsomorphicLayoutEffect(() => {
+    const activate = () => {
+      const cleanups: Array<() => void> = [];
+
+      if (decorationStore) {
+        cleanups.push(
+          decorationStore.registerSource(
+            createPliteInactiveSelectionDecorationSource(
+              editor,
+              store,
+              `core:inactive-selection:${sourceId}`
+            )
+          ),
+          decorationStore.registerSource(
+            createPliteGridSelectionDecorationSource(
+              editor,
+              `core:grid-selection:${sourceId}`
+            )
+          ),
+          decorationStore.registerSource(
+            createPliteMultiRangeSelectionDecorationSource(
+              editor,
+              `core:multi-range-selection:${sourceId}`
+            )
+          )
+        );
+      }
+      const doc = editableRef.current?.ownerDocument ?? globalThis.document;
+
+      if (doc) {
+        cleanups.push(registerPliteInactiveSelectionFocus(doc, store));
+      }
+
+      return () => {
+        for (let i = cleanups.length - 1; i >= 0; i -= 1) {
+          cleanups[i]?.();
+        }
+      };
+    };
+
+    return runtime ? runtime.onInteractive(activate) : activate();
+  }, [decorationStore, editableRef, editor, runtime, sourceId, store]);
+
   const visible = React.useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
@@ -3523,21 +3670,10 @@ const ViewSelectionCaretGeometry = ({
   const rect = geometry?.focusRect;
   if (!rect || !geometry.visible?.focusRect || !geometry.clipRect) return null;
   return (
-    <span
-      aria-hidden="true"
-      contentEditable={false}
-      data-editor-view-selection-caret=""
-      data-editor-root-chrome-ignore="true"
-      style={{
-        backgroundColor: 'currentColor',
-        clipPath: clipToArea(rect, geometry.clipRect),
-        height: rect.height,
-        left: rect.left,
-        pointerEvents: 'none',
-        position: 'fixed',
-        top: rect.top,
-        width: 1,
-      }}
+    <CaretOverlaySpan
+      clipRect={geometry.clipRect}
+      dataAttr="view"
+      rect={rect}
     />
   );
 };
@@ -3547,6 +3683,37 @@ const clipToArea = (
   area: ViewportRect
 ) =>
   `inset(${area.top - origin.top}px calc(100% - ${area.right - origin.left}px) calc(100% - ${area.bottom - origin.top}px) ${area.left - origin.left}px)`;
+
+const CaretOverlaySpan = ({
+  clipRect,
+  dataAttr,
+  rect,
+}: {
+  clipRect: ViewportRect;
+  dataAttr: 'inactive' | 'view';
+  rect: ViewportRect;
+}) => (
+  <span
+    aria-hidden="true"
+    contentEditable={false}
+    data-editor-inactive-selection-caret={
+      dataAttr === 'inactive' ? '' : undefined
+    }
+    data-editor-root-chrome-ignore="true"
+    data-editor-view-selection-caret={dataAttr === 'view' ? '' : undefined}
+    style={{
+      clipPath: clipToArea(rect, clipRect),
+      height: dataAttr === 'inactive' ? Math.max(rect.height, 1) : rect.height,
+      left: rect.left,
+      pointerEvents: 'none',
+      position: 'fixed',
+      top: rect.top,
+      ...(dataAttr === 'view'
+        ? { backgroundColor: 'currentColor', width: 1 }
+        : undefined),
+    }}
+  />
+);
 
 const InactiveSelectionCaretSelection = ({
   editableRef,
@@ -3573,19 +3740,10 @@ const InactiveSelectionCaretGeometry = ({
   if (!rect || !geometry.visible?.focusRect || !geometry.clipRect) return null;
 
   return (
-    <span
-      aria-hidden="true"
-      contentEditable={false}
-      data-editor-inactive-selection-caret=""
-      data-editor-root-chrome-ignore="true"
-      style={{
-        clipPath: clipToArea(rect, geometry.clipRect),
-        height: Math.max(rect.height, 1),
-        left: rect.left,
-        pointerEvents: 'none',
-        position: 'fixed',
-        top: rect.top,
-      }}
+    <CaretOverlaySpan
+      clipRect={geometry.clipRect}
+      dataAttr="inactive"
+      rect={rect}
     />
   );
 };

@@ -25,7 +25,7 @@ export type DOMPhaseSchedulerDiagnostic = Readonly<{
   passes: number;
 }>;
 
-export type DOMPhaseSchedulerDiagnostics = Readonly<{
+type DOMPhaseSchedulerDiagnostics = Readonly<{
   flushes: number;
   lastFlushPhases: readonly DOMPhase[];
   loopLimitHits: number;

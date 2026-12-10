@@ -15,7 +15,6 @@ import {
   readEditableDOMSelectionPoints,
 } from '../../dom/internal';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
-import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import {
   type EditableDOMRuntime,
@@ -41,7 +40,7 @@ export const attachEditableOutsideFocusBoundaryListener = ({
 }: {
   domPhaseScheduler: DOMPhaseScheduler;
   editor: ReactRuntimeEditor;
-  readOnly: boolean;
+  readOnly: boolean | (() => boolean);
   rootRef: RefObject<HTMLElement | null>;
   state: EditableInputControllerState;
   subscribeRootChange?: (
@@ -69,8 +68,10 @@ export const attachEditableOutsideFocusBoundaryListener = ({
       selectionPoints?.anchor[0] ?? selection?.anchorNode ?? null;
     const focusNode = selectionPoints?.focus[0] ?? selection?.focusNode ?? null;
 
+    const isReadOnly = typeof readOnly === 'function' ? readOnly() : readOnly;
+
     if (
-      readOnly &&
+      isReadOnly &&
       (isDOMTargetInAnotherSelectionView(editor, rootElement, activeElement) ||
         isDOMTargetInAnotherSelectionView(editor, rootElement, anchorNode) ||
         isDOMTargetInAnotherSelectionView(editor, rootElement, focusNode))
@@ -82,7 +83,7 @@ export const attachEditableOutsideFocusBoundaryListener = ({
       return undefined;
     }
     const holdsReadOnlyCaret =
-      readOnly &&
+      isReadOnly &&
       mayClearCaret(editor) &&
       Boolean(editor.read((innerState) => innerState.selection()));
 
@@ -100,7 +101,7 @@ export const attachEditableOutsideFocusBoundaryListener = ({
 
     if (selectionInRoot) {
       hadRootOwnedNativeState = true;
-      if (readOnly) {
+      if (isReadOnly) {
         clearEditableDOMSelection(rootElement, { editor, policy: 'owned' });
       }
     }
@@ -280,12 +281,12 @@ const attachRebindingGlobalDragLifecycleListeners = ({
   };
 };
 
-export const useEditableRootGlobalLifecycle = ({
-  readOnly,
+export const connectEditableRootGlobalLifecycle = ({
+  getReadOnly,
   runtime,
   scrollSelectionIntoView,
 }: {
-  readOnly: boolean;
+  getReadOnly: () => boolean;
   runtime: EditableDOMRuntime;
   scrollSelectionIntoView: (
     editor: ReactRuntimeEditor,
@@ -294,7 +295,7 @@ export const useEditableRootGlobalLifecycle = ({
 }) => {
   const { domPhaseScheduler, editor, rootRef, state } = runtime;
 
-  useIsomorphicLayoutEffect(() => {
+  return runtime.onInteractive(() => {
     const targetDocument =
       rootRef.current?.ownerDocument ??
       (typeof document === 'undefined' ? null : document);
@@ -315,7 +316,7 @@ export const useEditableRootGlobalLifecycle = ({
         attachEditableOutsideFocusBoundaryListener({
           domPhaseScheduler,
           editor,
-          readOnly,
+          readOnly: getReadOnly,
           rootRef,
           state,
           subscribeRootChange: (listener) =>
@@ -325,7 +326,7 @@ export const useEditableRootGlobalLifecycle = ({
       detachVisualViewportResizeListener =
         attachEditableVisualViewportResizeListener({
           editor,
-          readOnly,
+          readOnly: getReadOnly,
           rootRef,
           scrollSelectionIntoView,
           state,
@@ -353,13 +354,5 @@ export const useEditableRootGlobalLifecycle = ({
         'global-listeners'
       );
     });
-  }, [
-    domPhaseScheduler,
-    editor,
-    readOnly,
-    rootRef,
-    runtime,
-    scrollSelectionIntoView,
-    state,
-  ]);
+  });
 };

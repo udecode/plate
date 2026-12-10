@@ -28,6 +28,7 @@ import {
   PlateCaretSlots,
   PlateDOMEditabilityFreezeContext,
   PlateEditorPlaceholderContext,
+  notifyPlateEditableScope,
   PlateModelRevisionContext,
   PlateMountedViewContext,
   PlateReadOnlyContext,
@@ -181,16 +182,23 @@ export function useEditorContentView<TExtra extends object>({
   React.useInsertionEffect(() => {
     generationRef.current = viewGeneration;
   }, [viewGeneration]);
-  const bindEditable = React.useCallback((element: HTMLDivElement | null) => {
-    editableRef.current = element;
-    if (!element) return;
-    const generation = generationRef.current;
-    const previous = previousElementRef.current;
-    previousElementRef.current = { element, generation };
-    if (previous?.generation === generation && previous.element !== element) {
-      setViewGeneration((current) => current + 1);
-    }
-  }, []);
+  const bindEditable = React.useCallback(
+    (element: HTMLDivElement | null) => {
+      editableRef.current = element;
+      notifyPlateEditableScope(editor);
+      if (enclosingView && enclosingView !== editor) {
+        notifyPlateEditableScope(enclosingView);
+      }
+      if (!element) return;
+      const generation = generationRef.current;
+      const previous = previousElementRef.current;
+      previousElementRef.current = { element, generation };
+      if (previous?.generation === generation && previous.element !== element) {
+        setViewGeneration((current) => current + 1);
+      }
+    },
+    [editor, enclosingView]
+  );
   const combinedRef = useComposedRef(ref, bindEditable);
 
   const readOnly = getPlateContentReadOnly({
@@ -391,6 +399,13 @@ function EditorContentBranch<TExtra extends object>({
   plateReadOnly: boolean;
 }) {
   const editor = useEditor();
+  const notifyViewEditable = React.useCallback(
+    (_element: HTMLDivElement | null) => {
+      notifyPlateEditableScope(editor);
+    },
+    [editor]
+  );
+  const viewRef = useComposedRef(ref, notifyViewEditable);
   const {
     disabled,
     root,
@@ -724,7 +739,7 @@ function EditorContentBranch<TExtra extends object>({
         editableExtra={editableExtra}
         editableProps={editableProps}
         editableRef={editableRef}
-        ref={ref}
+        ref={viewRef}
         virtualized={virtualized}
       />
 

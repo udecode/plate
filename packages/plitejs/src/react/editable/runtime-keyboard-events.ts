@@ -1,10 +1,9 @@
-import { type KeyboardEvent, useCallback } from 'react';
+import type { KeyboardEvent } from 'react';
 
 import { type NodeKey, type Point, type Selection, SelectionApi } from '../..';
 import { rootNodesOf } from '../../core/change/document-index';
 import {
   createDOMGeometryKernel,
-  type DOMPhaseScheduler,
   findDOMRootRuntime,
   findExternalTextSurface,
   hasComposingForeignSurfaceForRoot,
@@ -14,13 +13,14 @@ import { resolveDOMPointInRoot } from '../../dom/plugin/dom-editor';
 import { getEventTargetInRoot } from '../../dom/plugin/dom-root-runtime';
 import { isPasteWithoutFormatting } from '../../dom/utils/hotkeys';
 import type { EditableKeyDownHandler } from '../components/editable';
-import { useOptionalPliteRuntimeContext } from '../hooks/use-plite-runtime';
+import type { PliteRuntimeContextValue } from '../hooks/use-plite-runtime';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { profilePliteReactDuration } from '../render-profiler';
 import { MAIN_ROOT_KEY } from '../root-key';
 import { readPliteViewSelection } from '../view-selection';
 import type { MountedTopLevelRange } from '../viewport-commands';
 import { getSelectableOwnerVerticalNavigationTarget } from './caret-engine';
+import type { EditableCompositionLeaseBinding } from './composition-state';
 import {
   getContentRootVerticalMoveTarget,
   readContentRootAwareSelection,
@@ -61,7 +61,9 @@ import {
   getSelectionDOMRange,
   toInternalRoot,
 } from './runtime-editor-api';
-import type { EditableEventRuntimeCore } from './runtime-event-engine';
+import type { EditableKernelTraceRuntime } from './runtime-kernel-trace';
+import type { EditableRepairRuntime } from './runtime-repair-engine';
+import type { RuntimeSelectionImportController } from './runtime-selection-engine';
 import { resolveViewBoundaryDOMPoint } from './selection-projected-dom';
 
 const WHITESPACE_KEY_RE = /\s/;
@@ -276,516 +278,475 @@ const isNativeVerticalKeyFastPathFullyMounted = ({
   return false;
 };
 
-export const useRuntimeKeyboardEvents = ({
-  domPhaseScheduler,
-  editor,
-  inputController,
-  viewportRuntime,
-  flushPendingNativeTextInput,
-  onKeyDown,
-  readOnly,
-  runtime,
-  scheduleNativeSelectionImport,
-  setExplicitViewportBackedSelection,
-  verticalNavigation,
-  viewportBackedSelection,
-}: {
-  domPhaseScheduler: DOMPhaseScheduler;
-  editor: ReactRuntimeEditor;
-  inputController: EditableInputController;
-  viewportRuntime: {
-    type: 'virtualized';
-    mountedTopLevelNodeKeys: ReadonlySet<NodeKey> | null;
-    mountedTopLevelRanges?: readonly MountedTopLevelRange[];
-  } | null;
-  flushPendingNativeTextInput?: () => void;
-  onKeyDown?: EditableKeyDownHandler;
-  readOnly: boolean;
-  runtime: EditableEventRuntimeCore;
-  scheduleNativeSelectionImport: () => void;
-  setExplicitViewportBackedSelection: (nextValue: boolean) => void;
-  verticalNavigation: Pick<
-    EditableDOMRuntime,
-    | 'clearVerticalGoal'
-    | 'readVerticalGoalX'
-    | 'dispatchHistory'
-    | 'setVerticalGoalX'
-  >;
-  viewportBackedSelection: boolean;
-}) => {
-  const pliteRuntimeContext = useOptionalPliteRuntimeContext();
-  const recordKeyboardUserGesture = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
-      const target =
-        getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
-        event.target;
+type KeyboardEventRuntimeCore = {
+  android: {
+    managerRef: EditableDOMRuntime['androidInputManagerRef'];
+  };
+  composition: {
+    lease: EditableCompositionLeaseBinding;
+    setComposing: (nextValue: boolean) => void;
+  };
+  repair: EditableRepairRuntime;
+  selection: RuntimeSelectionImportController;
+  trace: EditableKernelTraceRuntime;
+};
 
-      if (
-        event.nativeEvent.isComposing ||
-        event.key === 'Process' ||
-        event.key === 'Escape' ||
-        MODIFIER_ONLY_KEYS.has(event.key) ||
-        inputController.state.isComposing ||
-        hasComposingForeignSurfaceForRoot(event.currentTarget) ||
-        isInteractiveEditableTarget(editor, target, event.currentTarget)
-      ) {
-        return;
+export const createRuntimeKeyboardEvents = (
+  editableRuntime: EditableDOMRuntime,
+  runtime: KeyboardEventRuntimeCore,
+  scheduleNativeSelectionImport: () => void,
+  flushPendingNativeTextInput: (() => void) | undefined,
+  getProps: () => {
+    onKeyDown?: EditableKeyDownHandler;
+    readOnly: boolean;
+    runtimeContext: PliteRuntimeContextValue | null;
+    viewportBackedSelection: boolean;
+    viewportRuntime: {
+      type: 'virtualized';
+      mountedTopLevelNodeKeys: ReadonlySet<NodeKey> | null;
+      mountedTopLevelRanges?: readonly MountedTopLevelRange[];
+    } | null;
+  }
+) => {
+  const {
+    domPhaseScheduler,
+    editor,
+    inputController,
+    setExplicitViewportBackedSelection,
+  } = editableRuntime;
+  const verticalNavigation = editableRuntime;
+  const recordKeyboardUserGesture = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target =
+      getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
+      event.target;
+
+    if (
+      event.nativeEvent.isComposing ||
+      event.key === 'Process' ||
+      event.key === 'Escape' ||
+      MODIFIER_ONLY_KEYS.has(event.key) ||
+      inputController.state.isComposing ||
+      hasComposingForeignSurfaceForRoot(event.currentTarget) ||
+      isInteractiveEditableTarget(editor, target, event.currentTarget)
+    ) {
+      return;
+    }
+    recordEditableUserGesture(inputController, editor);
+  };
+
+  const runKeyDownEvent = (event: KeyboardEvent<HTMLDivElement>) => {
+    const {
+      onKeyDown,
+      readOnly,
+      runtimeContext: pliteRuntimeContext,
+      viewportBackedSelection,
+      viewportRuntime,
+    } = getProps();
+    const target =
+      getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
+      event.target;
+    const nested = findNestedEditable(event.currentTarget, target);
+
+    if (nested) {
+      if (nested.kind === 'foreign') {
+        event.stopPropagation();
       }
-      recordEditableUserGesture(inputController, editor);
-    },
-    [editor, inputController]
-  );
+      return;
+    }
+    recordKeyboardUserGesture(event);
+    if (
+      shouldFlushPendingNativeTextInputBeforeKeyDown(inputController, event)
+    ) {
+      flushPendingNativeTextInput?.();
+    }
+    runtime.selection.settleHiddenEnd(event.currentTarget);
 
-  const runKeyDownEvent = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
-      const target =
-        getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
-        event.target;
-      const nested = findNestedEditable(event.currentTarget, target);
+    const isVerticalArrowKey =
+      event.key === 'ArrowUp' || event.key === 'ArrowDown';
+    const isHorizontalArrowKey =
+      event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+    const snapshotSelection = profilePliteReactDuration(
+      'keydown.snapshot-selection',
+      () =>
+        readContentRootAwareSelection({
+          editor,
+          getActiveContentRootOwner:
+            pliteRuntimeContext?.getActiveContentRootOwner,
+        })
+    );
+    const snapshotRange = getSelectionDOMRange(editor, snapshotSelection);
+    const isVerticalWritingMode =
+      (isVerticalArrowKey || isHorizontalArrowKey) &&
+      resolveWritingAxesInRoot(event.currentTarget).isVertical;
+    const isCrossLineArrowKey = isVerticalWritingMode
+      ? isHorizontalArrowKey
+      : isVerticalArrowKey;
+    const isPhysicalVerticalMove =
+      isCrossLineArrowKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+    const extendsHiddenAnchor = () =>
+      event.shiftKey &&
+      !!getHiddenAnchor(editor, snapshotSelection, event.currentTarget);
+    const verticalFocus = isPhysicalVerticalMove
+      ? getVerticalNavigationFocus(editor, snapshotSelection)
+      : null;
+    const preferredVerticalX = verticalFocus
+      ? (verticalNavigation.readVerticalGoalX(verticalFocus) ??
+        resolveVerticalGoalX(editor, verticalFocus) ??
+        undefined)
+      : undefined;
 
-      if (nested) {
-        if (nested.kind === 'foreign') {
-          event.stopPropagation();
-        }
-        return;
-      }
-      recordKeyboardUserGesture(event);
-      if (
-        shouldFlushPendingNativeTextInputBeforeKeyDown(inputController, event)
-      ) {
-        flushPendingNativeTextInput?.();
-      }
-      runtime.selection.settleHiddenEnd(event.currentTarget);
+    if (!isPhysicalVerticalMove && !MODIFIER_ONLY_KEYS.has(event.key)) {
+      verticalNavigation.clearVerticalGoal();
+    }
 
-      const isVerticalArrowKey =
-        event.key === 'ArrowUp' || event.key === 'ArrowDown';
-      const isHorizontalArrowKey =
-        event.key === 'ArrowLeft' || event.key === 'ArrowRight';
-      const snapshotSelection = profilePliteReactDuration(
-        'keydown.snapshot-selection',
+    const canCheckNativeVerticalFastPath =
+      !isVerticalWritingMode &&
+      !readOnly &&
+      !onKeyDown &&
+      !readPliteViewSelection(editor) &&
+      getSelectionSource(inputController.state) === 'dom-current' &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      isVerticalArrowKey;
+
+    if (
+      canCheckNativeVerticalFastPath &&
+      !getSelectableOwnerVerticalNavigationTarget({
+        editor,
+        event,
+        selection: snapshotSelection,
+      }) &&
+      !profilePliteReactDuration(
+        'keydown.model-owns-vertical-shift',
         () =>
-          readContentRootAwareSelection({
-            editor,
-            getActiveContentRootOwner:
-              pliteRuntimeContext?.getActiveContentRootOwner,
-          })
-      );
-      const snapshotRange = getSelectionDOMRange(editor, snapshotSelection);
-      const isVerticalWritingMode =
-        (isVerticalArrowKey || isHorizontalArrowKey) &&
-        resolveWritingAxesInRoot(event.currentTarget).isVertical;
-      const isCrossLineArrowKey = isVerticalWritingMode
-        ? isHorizontalArrowKey
-        : isVerticalArrowKey;
-      const isPhysicalVerticalMove =
-        isCrossLineArrowKey &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey;
-      const extendsHiddenAnchor = () =>
-        event.shiftKey &&
-        !!getHiddenAnchor(editor, snapshotSelection, event.currentTarget);
-      const verticalFocus = isPhysicalVerticalMove
-        ? getVerticalNavigationFocus(editor, snapshotSelection)
-        : null;
-      const preferredVerticalX = verticalFocus
-        ? (verticalNavigation.readVerticalGoalX(verticalFocus) ??
-          resolveVerticalGoalX(editor, verticalFocus) ??
-          undefined)
-        : undefined;
-
-      if (!isPhysicalVerticalMove && !MODIFIER_ONLY_KEYS.has(event.key)) {
-        verticalNavigation.clearVerticalGoal();
-      }
-
-      const canCheckNativeVerticalFastPath =
-        !isVerticalWritingMode &&
-        !readOnly &&
-        !onKeyDown &&
-        !readPliteViewSelection(editor) &&
-        getSelectionSource(inputController.state) === 'dom-current' &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        isVerticalArrowKey;
-
-      if (
-        canCheckNativeVerticalFastPath &&
-        !getSelectableOwnerVerticalNavigationTarget({
-          editor,
-          event,
-          selection: snapshotSelection,
-        }) &&
-        !profilePliteReactDuration(
-          'keydown.model-owns-vertical-shift',
-          () =>
-            event.shiftKey &&
-            shouldModelOwnPlainVerticalLargeDocumentPlugin({
-              viewportRuntime,
-              editor,
-              event,
-            })
-        ) &&
-        !profilePliteReactDuration(
-          'keydown.model-owns-content-root-vertical-shift',
-          () =>
-            shouldModelOwnContentRootVerticalSelection({
-              editor,
-              event,
-              getActiveContentRootOwner:
-                pliteRuntimeContext?.getActiveContentRootOwner,
-              selection: snapshotRange,
-            })
-        ) &&
-        // Shift is included: the browser cannot extend a native selection out of
-        // its editing host, so a caret whose line move leaves its root needs the
-        // model to start a projected selection.
-        !profilePliteReactDuration(
-          'keydown.model-owns-content-root-vertical-move',
-          () =>
-            Boolean(
-              getContentRootVerticalMoveTarget({
-                askExternalViews: false,
-                direction: event.key === 'ArrowUp' ? 'backward' : 'forward',
-                editor,
-                getActiveContentRootOwner:
-                  pliteRuntimeContext?.getActiveContentRootOwner,
-                getContentRootOwnerViewEditor:
-                  pliteRuntimeContext?.getContentRootOwnerViewEditor,
-                getMountedViewEditor:
-                  pliteRuntimeContext?.getMountedContentViewEditor,
-                preferredX: preferredVerticalX,
-                selection: snapshotRange,
-              })
-            )
-        ) &&
-        !isPlainVerticalDocumentBoundary({
-          editor,
-          event,
-          selection: snapshotRange,
-        }) &&
-        !isInteractiveEditableTarget(editor, target, event.currentTarget) &&
-        (profilePliteReactDuration(
-          'keydown.native-mounted-vertical-shift',
-          () =>
-            event.shiftKey &&
-            isMountedPlainVerticalLargeDocumentMovement({
-              viewportRuntime,
-              editor,
-              event,
-              selection: snapshotRange,
-            })
-        ) ||
-          isNativeVerticalKeyFastPathFullyMounted({
+          event.shiftKey &&
+          shouldModelOwnPlainVerticalLargeDocumentPlugin({
             viewportRuntime,
-            editor,
-          })) &&
-        !shouldModelOwnPlainVerticalDOMCoveragePlugin({
-          coverage: findDOMRootRuntime(event.currentTarget)?.domCoverage,
-          editor,
-          event,
-          selection: snapshotRange,
-        })
-      ) {
-        flushPendingNativeTextInput?.();
-        const moved = moveByRenderedLines({
-          editor,
-          event,
-          inputController,
-          preferredVerticalX,
-        });
-
-        if (moved) {
-          const nextFocus = getVerticalNavigationFocus(
-            editor,
-            editorGetSnapshot(editor).selection
-          );
-
-          if (moved.goalX !== undefined && nextFocus) {
-            verticalNavigation.setVerticalGoalX(moved.goalX, nextFocus);
-          } else {
-            verticalNavigation.clearVerticalGoal();
-          }
-          runtime.repair.requestEditableRepair(moved.repair);
-          return;
-        }
-        runtime.selection.holdExportForNativeMove({
-          fromHiddenAnchor: extendsHiddenAnchor(),
-          root: event.currentTarget,
-        });
-        return;
-      }
-
-      const decision = profilePliteReactDuration('keydown.prepare-kernel', () =>
-        prepareEditableKeyDownKernel({
-          editor,
-          event,
-          inputController,
-          viewportRuntime,
-        })
-      );
-
-      if (shouldFlushPendingNativeTextInputForKeyDown(decision, event)) {
-        flushPendingNativeTextInput?.();
-      }
-
-      recordEditableInputIntent(inputController, decision.intent);
-      if (shouldApplyKeyDownSelectionPolicy(decision, event, inputController)) {
-        profilePliteReactDuration('keydown.apply-selection-policy', () => {
-          runtime.selection.applyKeyDownSelectionPolicy(decision);
-        });
-      }
-
-      profilePliteReactDuration('keydown.trace-begin-frame', () => {
-        runtime.trace.beginKeyDownEventFrame(decision);
-      });
-
-      const keyDownWorkerResult = profilePliteReactDuration(
-        'keydown.apply-editable-keydown',
-        () =>
-          applyEditableKeyDown({
-            androidInputManagerRef: runtime.android.managerRef,
-            domPhaseScheduler,
             editor,
             event,
-            forceRender: runtime.repair.forceRender,
-            inputController,
-            lease: runtime.composition.lease,
-            viewportRuntime,
+          })
+      ) &&
+      !profilePliteReactDuration(
+        'keydown.model-owns-content-root-vertical-shift',
+        () =>
+          shouldModelOwnContentRootVerticalSelection({
+            editor,
+            event,
             getActiveContentRootOwner:
               pliteRuntimeContext?.getActiveContentRootOwner,
-            getContentRootOwnerViewEditor:
-              pliteRuntimeContext?.getContentRootOwnerViewEditor,
-            getMountedViewEditor:
-              pliteRuntimeContext?.getMountedContentViewEditor,
-            onKeyDown,
-            preferredVerticalX,
-            readOnly,
-            dispatchHistory:
-              verticalNavigation.dispatchHistory.bind(verticalNavigation),
-            setExplicitViewportBackedSelection,
-            setComposing: runtime.composition.setComposing,
-            viewportBackedSelection,
+            selection: snapshotRange,
           })
-      );
+      ) &&
+      // Shift is included: the browser cannot extend a native selection out of
+      // its editing host, so a caret whose line move leaves its root needs the
+      // model to start a projected selection.
+      !profilePliteReactDuration(
+        'keydown.model-owns-content-root-vertical-move',
+        () =>
+          Boolean(
+            getContentRootVerticalMoveTarget({
+              askExternalViews: false,
+              direction: event.key === 'ArrowUp' ? 'backward' : 'forward',
+              editor,
+              getActiveContentRootOwner:
+                pliteRuntimeContext?.getActiveContentRootOwner,
+              getContentRootOwnerViewEditor:
+                pliteRuntimeContext?.getContentRootOwnerViewEditor,
+              getMountedViewEditor:
+                pliteRuntimeContext?.getMountedContentViewEditor,
+              preferredX: preferredVerticalX,
+              selection: snapshotRange,
+            })
+          )
+      ) &&
+      !isPlainVerticalDocumentBoundary({
+        editor,
+        event,
+        selection: snapshotRange,
+      }) &&
+      !isInteractiveEditableTarget(editor, target, event.currentTarget) &&
+      (profilePliteReactDuration(
+        'keydown.native-mounted-vertical-shift',
+        () =>
+          event.shiftKey &&
+          isMountedPlainVerticalLargeDocumentMovement({
+            viewportRuntime,
+            editor,
+            event,
+            selection: snapshotRange,
+          })
+      ) ||
+        isNativeVerticalKeyFastPathFullyMounted({
+          viewportRuntime,
+          editor,
+        })) &&
+      !shouldModelOwnPlainVerticalDOMCoveragePlugin({
+        coverage: findDOMRootRuntime(event.currentTarget)?.domCoverage,
+        editor,
+        event,
+        selection: snapshotRange,
+      })
+    ) {
+      flushPendingNativeTextInput?.();
+      const moved = moveByRenderedLines({
+        editor,
+        event,
+        inputController,
+        preferredVerticalX,
+      });
 
-      if (keyDownWorkerResult.repair) {
-        const { repair } = keyDownWorkerResult;
-
-        profilePliteReactDuration('keydown.request-repair', () => {
-          runtime.repair.requestEditableRepair(
-            repair,
-            keyDownWorkerResult.focusEditor
-              ? { focusEditor: keyDownWorkerResult.focusEditor }
-              : undefined
-          );
-        });
-      }
-
-      if (isPhysicalVerticalMove) {
+      if (moved) {
         const nextFocus = getVerticalNavigationFocus(
           editor,
           editorGetSnapshot(editor).selection
         );
-        const nextGoalX =
-          keyDownWorkerResult.verticalGoalX ?? preferredVerticalX;
 
-        if (
-          keyDownWorkerResult.handled &&
-          nextGoalX !== undefined &&
-          nextFocus
-        ) {
-          verticalNavigation.setVerticalGoalX(nextGoalX, nextFocus);
+        if (moved.goalX !== undefined && nextFocus) {
+          verticalNavigation.setVerticalGoalX(moved.goalX, nextFocus);
         } else {
           verticalNavigation.clearVerticalGoal();
         }
-      }
-
-      if (!keyDownWorkerResult.handled) {
-        recordKeyboardUserGesture(event);
-      }
-
-      if (
-        !readOnly &&
-        !keyDownWorkerResult.handled &&
-        decision.targetOwner !== 'internal-control' &&
-        decision.intent === 'native-selection-move'
-      ) {
-        scheduleNativeSelectionImport();
-        const fromHiddenAnchor = extendsHiddenAnchor();
-
-        if (isVerticalArrowKey || fromHiddenAnchor) {
-          runtime.selection.holdExportForNativeMove({
-            fromHiddenAnchor,
-            root: event.currentTarget,
-          });
-        }
-      }
-      profilePliteReactDuration('keydown.trace-record', () => {
-        runtime.trace.recordKeyDownTrace({
-          decision,
-          eventKey: event.key,
-          handled: keyDownWorkerResult.handled,
-        });
-      });
-    },
-    [
-      editor,
-      domPhaseScheduler,
-      flushPendingNativeTextInput,
-      inputController,
-      viewportRuntime,
-      onKeyDown,
-      readOnly,
-      recordKeyboardUserGesture,
-      runtime,
-      scheduleNativeSelectionImport,
-      verticalNavigation,
-      pliteRuntimeContext,
-      setExplicitViewportBackedSelection,
-      viewportBackedSelection,
-    ]
-  );
-
-  const handleKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
-      runKeyDownEvent(event);
-    },
-    [runKeyDownEvent]
-  );
-
-  const handleKeyDownCapture = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
-      const target =
-        getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
-        event.target;
-      const nested = findNestedEditable(event.currentTarget, target);
-
-      if (!nested) {
-        recordKeyboardUserGesture(event);
-        recordEditablePlainPasteShortcut(
-          inputController,
-          isPasteWithoutFormatting(event.nativeEvent)
-        );
-      }
-
-      const nestedReadOnlyView =
-        nested?.kind === 'view' && isNestedViewReadOnly(nested);
-
-      if (nested && !nestedReadOnlyView) {
+        runtime.repair.requestEditableRepair(moved.repair);
         return;
       }
+      runtime.selection.holdExportForNativeMove({
+        fromHiddenAnchor: extendsHiddenAnchor(),
+        root: event.currentTarget,
+      });
+      return;
+    }
 
-      const decision = prepareEditableKeyDownKernel({
+    const decision = profilePliteReactDuration('keydown.prepare-kernel', () =>
+      prepareEditableKeyDownKernel({
         editor,
         event,
         inputController,
         viewportRuntime,
-      });
+      })
+    );
 
-      const shouldCaptureProjectedSelection =
-        !nested &&
-        decision.targetOwner === 'internal-control' &&
-        isProjectedSelectionCaptureKey(event) &&
-        (() => {
-          const { selection } = editorGetSnapshot(editor);
+    if (shouldFlushPendingNativeTextInputForKeyDown(decision, event)) {
+      flushPendingNativeTextInput?.();
+    }
 
-          if (!selection) {
-            return false;
-          }
-
-          const viewRoot = toInternalRoot(
-            editor.read((state) => state.view.root())
-          );
-          return (SelectionApi.root(selection) ?? MAIN_ROOT_KEY) !== viewRoot;
-        })();
-      const shouldCaptureProjectedEditing =
-        !nested &&
-        decision.targetOwner === 'internal-control' &&
-        isProjectedEditingCaptureKey(event) &&
-        readPliteViewSelection(editor) !== null;
-      const shouldCaptureTextHistory =
-        decision.intent === 'history' &&
-        !isNativeTextControlTarget(target) &&
-        (nestedReadOnlyView || !!findExternalTextSurface(target));
-      const shouldCapture =
-        decision.targetOwner === 'internal-control' &&
-        (shouldCaptureTextHistory ||
-          shouldCaptureProjectedSelection ||
-          shouldCaptureProjectedEditing);
-
-      if (!shouldCapture) {
-        return;
-      }
-
-      if (decision.intent === 'history') {
-        flushPendingNativeTextInput?.();
+    recordEditableInputIntent(inputController, decision.intent);
+    if (shouldApplyKeyDownSelectionPolicy(decision, event, inputController)) {
+      profilePliteReactDuration('keydown.apply-selection-policy', () => {
         runtime.selection.applyKeyDownSelectionPolicy(decision);
-      }
-      runtime.trace.beginKeyDownEventFrame(decision);
-      const keyDownWorkerResult = applyEditableKeyDown({
-        androidInputManagerRef: runtime.android.managerRef,
-        domPhaseScheduler,
-        editor,
-        event,
-        forceRender: runtime.repair.forceRender,
-        inputController,
-        lease: runtime.composition.lease,
-        viewportRuntime,
-        getActiveContentRootOwner:
-          pliteRuntimeContext?.getActiveContentRootOwner,
-        getContentRootOwnerViewEditor:
-          pliteRuntimeContext?.getContentRootOwnerViewEditor,
-        getMountedViewEditor: pliteRuntimeContext?.getMountedContentViewEditor,
-        onKeyDown,
-        readOnly,
-        dispatchHistory:
-          verticalNavigation.dispatchHistory.bind(verticalNavigation),
-        setExplicitViewportBackedSelection,
-        setComposing: runtime.composition.setComposing,
-        viewportBackedSelection,
       });
+    }
 
-      if (!keyDownWorkerResult.handled) {
-        runtime.trace.recordKeyDownTrace({
-          decision,
-          eventKey: event.key,
-          handled: false,
-        });
-        return;
-      }
+    profilePliteReactDuration('keydown.trace-begin-frame', () => {
+      runtime.trace.beginKeyDownEventFrame(decision);
+    });
 
-      event.stopPropagation();
-      if (keyDownWorkerResult.repair) {
+    const keyDownWorkerResult = profilePliteReactDuration(
+      'keydown.apply-editable-keydown',
+      () =>
+        applyEditableKeyDown({
+          androidInputManagerRef: runtime.android.managerRef,
+          domPhaseScheduler,
+          editor,
+          event,
+          forceRender: runtime.repair.forceRender,
+          inputController,
+          lease: runtime.composition.lease,
+          viewportRuntime,
+          getActiveContentRootOwner:
+            pliteRuntimeContext?.getActiveContentRootOwner,
+          getContentRootOwnerViewEditor:
+            pliteRuntimeContext?.getContentRootOwnerViewEditor,
+          getMountedViewEditor:
+            pliteRuntimeContext?.getMountedContentViewEditor,
+          onKeyDown,
+          preferredVerticalX,
+          readOnly,
+          dispatchHistory:
+            verticalNavigation.dispatchHistory.bind(verticalNavigation),
+          setExplicitViewportBackedSelection,
+          setComposing: runtime.composition.setComposing,
+          viewportBackedSelection,
+        })
+    );
+
+    if (keyDownWorkerResult.repair) {
+      const { repair } = keyDownWorkerResult;
+
+      profilePliteReactDuration('keydown.request-repair', () => {
         runtime.repair.requestEditableRepair(
-          keyDownWorkerResult.repair,
+          repair,
           keyDownWorkerResult.focusEditor
             ? { focusEditor: keyDownWorkerResult.focusEditor }
             : undefined
         );
-      }
-      runtime.trace.recordKeyDownTrace({
-        decision,
-        eventKey: event.key,
-        handled: keyDownWorkerResult.handled,
       });
-    },
-    [
-      domPhaseScheduler,
-      editor,
-      flushPendingNativeTextInput,
-      inputController,
-      viewportRuntime,
+    }
+
+    if (isPhysicalVerticalMove) {
+      const nextFocus = getVerticalNavigationFocus(
+        editor,
+        editorGetSnapshot(editor).selection
+      );
+      const nextGoalX = keyDownWorkerResult.verticalGoalX ?? preferredVerticalX;
+
+      if (keyDownWorkerResult.handled && nextGoalX !== undefined && nextFocus) {
+        verticalNavigation.setVerticalGoalX(nextGoalX, nextFocus);
+      } else {
+        verticalNavigation.clearVerticalGoal();
+      }
+    }
+
+    if (!keyDownWorkerResult.handled) {
+      recordKeyboardUserGesture(event);
+    }
+
+    if (
+      !readOnly &&
+      !keyDownWorkerResult.handled &&
+      decision.targetOwner !== 'internal-control' &&
+      decision.intent === 'native-selection-move'
+    ) {
+      scheduleNativeSelectionImport();
+      const fromHiddenAnchor = extendsHiddenAnchor();
+
+      if (isVerticalArrowKey || fromHiddenAnchor) {
+        runtime.selection.holdExportForNativeMove({
+          fromHiddenAnchor,
+          root: event.currentTarget,
+        });
+      }
+    }
+    profilePliteReactDuration('keydown.trace-record', () => {
+      runtime.trace.recordKeyDownTrace(
+        decision,
+        event.key,
+        keyDownWorkerResult.handled
+      );
+    });
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    runKeyDownEvent(event);
+  };
+
+  const handleKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+    const {
       onKeyDown,
       readOnly,
-      recordKeyboardUserGesture,
-      runtime,
-      verticalNavigation,
-      pliteRuntimeContext,
-      setExplicitViewportBackedSelection,
+      runtimeContext: pliteRuntimeContext,
       viewportBackedSelection,
-    ]
-  );
+      viewportRuntime,
+    } = getProps();
+    const target =
+      getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
+      event.target;
+    const nested = findNestedEditable(event.currentTarget, target);
+
+    if (!nested) {
+      recordKeyboardUserGesture(event);
+      recordEditablePlainPasteShortcut(
+        inputController,
+        isPasteWithoutFormatting(event.nativeEvent)
+      );
+    }
+
+    const nestedReadOnlyView =
+      nested?.kind === 'view' && isNestedViewReadOnly(nested);
+
+    if (nested && !nestedReadOnlyView) {
+      return;
+    }
+
+    const decision = prepareEditableKeyDownKernel({
+      editor,
+      event,
+      inputController,
+      viewportRuntime,
+    });
+
+    const shouldCaptureProjectedSelection =
+      !nested &&
+      decision.targetOwner === 'internal-control' &&
+      isProjectedSelectionCaptureKey(event) &&
+      (() => {
+        const { selection } = editorGetSnapshot(editor);
+
+        if (!selection) {
+          return false;
+        }
+
+        const viewRoot = toInternalRoot(
+          editor.read((state) => state.view.root())
+        );
+        return (SelectionApi.root(selection) ?? MAIN_ROOT_KEY) !== viewRoot;
+      })();
+    const shouldCaptureProjectedEditing =
+      !nested &&
+      decision.targetOwner === 'internal-control' &&
+      isProjectedEditingCaptureKey(event) &&
+      readPliteViewSelection(editor) !== null;
+    const shouldCaptureTextHistory =
+      decision.intent === 'history' &&
+      !isNativeTextControlTarget(target) &&
+      (nestedReadOnlyView || !!findExternalTextSurface(target));
+    const shouldCapture =
+      decision.targetOwner === 'internal-control' &&
+      (shouldCaptureTextHistory ||
+        shouldCaptureProjectedSelection ||
+        shouldCaptureProjectedEditing);
+
+    if (!shouldCapture) {
+      return;
+    }
+
+    if (decision.intent === 'history') {
+      flushPendingNativeTextInput?.();
+      runtime.selection.applyKeyDownSelectionPolicy(decision);
+    }
+    runtime.trace.beginKeyDownEventFrame(decision);
+    const keyDownWorkerResult = applyEditableKeyDown({
+      androidInputManagerRef: runtime.android.managerRef,
+      domPhaseScheduler,
+      editor,
+      event,
+      forceRender: runtime.repair.forceRender,
+      inputController,
+      lease: runtime.composition.lease,
+      viewportRuntime,
+      getActiveContentRootOwner: pliteRuntimeContext?.getActiveContentRootOwner,
+      getContentRootOwnerViewEditor:
+        pliteRuntimeContext?.getContentRootOwnerViewEditor,
+      getMountedViewEditor: pliteRuntimeContext?.getMountedContentViewEditor,
+      onKeyDown,
+      readOnly,
+      dispatchHistory:
+        verticalNavigation.dispatchHistory.bind(verticalNavigation),
+      setExplicitViewportBackedSelection,
+      setComposing: runtime.composition.setComposing,
+      viewportBackedSelection,
+    });
+
+    if (!keyDownWorkerResult.handled) {
+      runtime.trace.recordKeyDownTrace(decision, event.key, false);
+      return;
+    }
+
+    event.stopPropagation();
+    if (keyDownWorkerResult.repair) {
+      runtime.repair.requestEditableRepair(
+        keyDownWorkerResult.repair,
+        keyDownWorkerResult.focusEditor
+          ? { focusEditor: keyDownWorkerResult.focusEditor }
+          : undefined
+      );
+    }
+    runtime.trace.recordKeyDownTrace(
+      decision,
+      event.key,
+      keyDownWorkerResult.handled
+    );
+  };
 
   return {
     onKeyDownCapture: handleKeyDownCapture,

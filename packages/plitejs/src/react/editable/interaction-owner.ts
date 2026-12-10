@@ -781,6 +781,7 @@ export const guardForeignSurfaceEvents = <T extends object>(
   activate: () => void,
   yielded?: Readonly<{
     editor: EditableHandlerContext['editor'];
+    getOnKeyDown?: () => EditableKeyDownHandler | undefined;
     onKeyDown?: EditableKeyDownHandler;
   }>
 ): T =>
@@ -801,7 +802,9 @@ export const guardForeignSurfaceEvents = <T extends object>(
                 applyUserKeyDownHandler({
                   editor: yielded.editor,
                   event,
-                  handler: yielded.onKeyDown,
+                  handler: yielded.getOnKeyDown
+                    ? yielded.getOnKeyDown()
+                    : yielded.onKeyDown,
                 });
               });
               return undefined;
@@ -820,7 +823,9 @@ export const guardForeignSurfaceEvents = <T extends object>(
                 applyUserKeyDownHandler({
                   editor: yielded.editor,
                   event,
-                  handler: yielded.onKeyDown,
+                  handler: yielded.getOnKeyDown
+                    ? yielded.getOnKeyDown()
+                    : yielded.onKeyDown,
                 });
               }
               return undefined;

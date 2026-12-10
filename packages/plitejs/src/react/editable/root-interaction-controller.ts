@@ -1,10 +1,9 @@
 import {
   type MouseEvent,
   type MouseEventHandler,
-  useCallback,
   useContext,
   useEffect,
-  useRef,
+  useInsertionEffect,
   useState,
 } from 'react';
 
@@ -1680,1411 +1679,1405 @@ const updateDragAutoScroll = (
   scheduleDragAutoScroll(ref, domPhaseScheduler);
 };
 
-export const useRootInteractionController = ({
-  disabled,
-  editor,
-  getMountedViewEditor,
-  ignoreBlankEditableRootClicks = false,
-  root,
-  runtime: rootRuntime,
-  selection,
-  selectionBridge,
-}: RootInteractionControllerOptions): RootInteractionController => {
-  const { owner: slotOwner } = useContext(PliteContentRootContext);
-  const viewOwner = slotOwner?.childRoot === root ? slotOwner : null;
-  const [pendingInteractionRef] = useState(() => ({
+export type CreateRootInteractionControllerOptions =
+  RootInteractionControllerOptions & {
+    slotOwner?: PliteViewBoundaryOwner | null;
+  };
+
+export const createRootInteractionController = (
+  getOptions: () => CreateRootInteractionControllerOptions
+): RootInteractionController & { dispose: () => void } => {
+  const pendingInteractionRef = {
     current: ignoreInteraction(),
-  }));
-  const interactionEpochRef = useRef(0);
-  const pendingDragAutoScrollRef = useRef<PendingDragAutoScroll | null>(null);
-  const ownedProjectedDragRef = useRef<PendingProjectedDrag | null>(null);
-  const cancelNextPressRef = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
-      stopDragAutoScroll(pendingDragAutoScrollRef);
-      cancelNextPressRef.current?.();
-      cancelNextPressRef.current = null;
-      const ownedProjectedDrag = ownedProjectedDragRef.current;
-      if (ownedProjectedDrag) {
-        ownedProjectedDragRef.current = null;
-        cancelPendingProjectedDrag(ownedProjectedDrag);
-      }
-    },
-    []
-  );
-  const scheduleInteractionFrame = useCallback(
-    (
-      label: string,
-      callback: (runtime: EditableDOMRuntime) => void,
-      {
-        phase = 'selection-repair',
-        target,
-        timing = 'animation-frame',
-      }: {
-        phase?: DOMPhase;
-        target?: HTMLElement | null;
-        timing?: DOMPhaseTiming;
-      } = {}
-    ) => {
-      const mountedEditor = getMountedViewEditor(root) ?? editor;
-      const runtime =
-        rootRuntime ??
-        (target ? findMountedEditableDOMRuntime(target) : null) ??
-        getMountedEditableDOMRuntime(mountedEditor) ??
-        getMountedEditableDOMRuntime(editor);
-
-      return runtime?.domPhaseScheduler.schedule(
-        phase,
-        label,
-        () => callback(runtime),
-        {
-          timing,
-        }
-      );
-    },
-    [editor, getMountedViewEditor, root, rootRuntime]
-  );
-  const scheduleHeldFrame = useCallback(
-    (
-      label: string,
-      callback: () => void,
-      target: HTMLElement,
-      phase: DOMPhase = 'selection-repair'
-    ) => {
-      const release =
-        (
-          rootRuntime ?? findMountedEditableDOMRuntime(target)
-        )?.pressFence.hold() ?? (() => {});
-      const scheduled = scheduleInteractionFrame(
-        label,
-        () => {
-          try {
-            callback();
-          } finally {
-            release();
-          }
-        },
-        { phase, target }
-      );
-
-      if (!scheduled) release();
-
-      return scheduled;
-    },
-    [rootRuntime, scheduleInteractionFrame]
-  );
-  const focusRoot = useCallback(
-    ({
-      fallbackSelection,
-      receipt,
-      superseded,
-      selection: selectionPreference = selection,
+  };
+  const interactionEpochRef = { current: 0 };
+  const pendingDragAutoScrollRef: { current: PendingDragAutoScroll | null } = {
+    current: null,
+  };
+  const ownedProjectedDragRef: { current: PendingProjectedDrag | null } = {
+    current: null,
+  };
+  const cancelNextPressRef: { current: (() => void) | null } = {
+    current: null,
+  };
+  const dispose = () => {
+    stopDragAutoScroll(pendingDragAutoScrollRef);
+    cancelNextPressRef.current?.();
+    cancelNextPressRef.current = null;
+    const ownedProjectedDrag = ownedProjectedDragRef.current;
+    if (ownedProjectedDrag) {
+      ownedProjectedDragRef.current = null;
+      cancelPendingProjectedDrag(ownedProjectedDrag);
+    }
+  };
+  const scheduleInteractionFrame = (
+    label: string,
+    callback: (runtime: EditableDOMRuntime) => void,
+    {
+      phase = 'selection-repair',
+      target,
+      timing = 'animation-frame',
     }: {
-      fallbackSelection?: RootInteractionFocusSelection;
-      receipt?: number;
-      superseded?: ReturnType<typeof watchFocusSuperseded>;
-      selection?: RootInteractionFocusSelection;
-    } = {}) => {
-      if (superseded?.()) return;
-
-      const view = getMountedViewEditor(root) ?? editor;
-      const element = rootRuntime?.rootElement;
-
-      focusPressedView(element);
-      activateViewCaret(view, {
-        fallback: fallbackSelection === 'end' ? 'end' : undefined,
-        focus: true,
-        superseded: watchFocusSuperseded(view, element),
-        press: true,
-        receipt,
-        target: selectionPreference === 'end' ? 'end' : undefined,
-      });
-    },
-    [editor, getMountedViewEditor, root, rootRuntime, selection]
-  );
-
-  const applyInteractionAction = useCallback(
-    (
-      action: RootInteractionMouseUpAction,
-      options: {
-        keepScroll?: boolean;
-        placementDOMPoint?: PliteStringPlacementDOMPoint | null;
-        receipt?: number;
-        superseded?: ReturnType<typeof watchFocusSuperseded>;
-      } = {}
-    ) => {
-      if (action.type === 'ignore') {
-        return;
-      }
-      const focusEditor = getMountedViewEditor(root) ?? editor;
-
-      if (action.type === 'set-selection') {
-        const range = withInteractionRangeRoot(action.range, root);
-        const selectionRoot = range.anchor.root ?? root;
-
-        if (selectionRoot !== root) {
-          const selectionEditor = getMountedViewEditor(selectionRoot);
-
-          if (selectionEditor) {
-            writePliteViewSelection(focusEditor, null, {
-              place: () => {
-                selectShown(selectionEditor, range);
-              },
-            });
-            focusPliteEditableAfterEventFrame(selectionEditor, {
-              receipt: getPlacementGeneration(selectionEditor),
-            });
-          }
-          return;
-        }
-
-        selectionBridge?.beforeModelSelection();
-        focusPressedView(rootRuntime?.rootElement);
-        focusEditor.api.dom.editable()?.focus({ preventScroll: true });
-        writePliteViewSelection(
-          focusEditor,
-          hasContentRootOwnerBetweenDragEndpoints({
-            anchor: {
-              isDOMCoverageBoundary: false,
-              owner: null,
-              point: range.anchor,
-              root,
-            },
-            editor: focusEditor,
-            focus: {
-              isDOMCoverageBoundary: false,
-              owner: null,
-              point: range.focus,
-              root,
-            },
-          })
-            ? createPliteViewSelection(
-                createContentRootViewBoundaryGraph(
-                  focusEditor,
-                  findContentRootOwners(focusEditor)
-                ),
-                {
-                  anchor: { point: range.anchor },
-                  focus: { point: range.focus },
-                }
-              )
-            : null,
-          {
-            place: () => {
-              writeCollapsedModelSelectionDOMPreference(
-                focusEditor,
-                range,
-                options.placementDOMPoint ?? null
-              );
-              const { keepScroll } = options;
-              const select = () => selectShown(focusEditor, range);
-
-              if (keepScroll) {
-                focusEditor.update((tx) => {
-                  select();
-                  tx.tags.add('skip-scroll-into-view');
-                });
-              } else {
-                select();
-              }
-            },
-          }
-        );
-        const receipt = getPlacementGeneration(focusEditor);
-
-        focusPliteEditableAfterEventFrame(focusEditor, { receipt });
-        const syncOptions = { preserveScroll: options.keepScroll };
-
-        selectionBridge?.syncDOMSelectionToEditor(syncOptions);
-        scheduleInteractionFrame(
-          'root-interaction-selection-sync',
-          (focusRuntime) => {
-            if (
-              getDeferredSelectionWriteStatus({
-                editable: focusRuntime.rootElement,
-                editor: focusEditor,
-                inputController: focusRuntime.inputController,
-                receipt,
-              }) !== 'ready'
-            ) {
-              return;
-            }
-            selectionBridge?.syncDOMSelectionToEditor(syncOptions);
-          }
-        );
-        return;
-      }
-
-      focusRoot({
-        fallbackSelection: action.fallbackSelection,
-        receipt: options.receipt,
-        superseded: options.superseded,
-        selection: action.selection,
-      });
-    },
-    [
+      phase?: DOMPhase;
+      target?: HTMLElement | null;
+      timing?: DOMPhaseTiming;
+    } = {}
+  ) => {
+    const {
       editor,
-      focusRoot,
       getMountedViewEditor,
       root,
-      rootRuntime,
-      scheduleInteractionFrame,
+      runtime: rootRuntime,
+    } = getOptions();
+    const mountedEditor = getMountedViewEditor(root) ?? editor;
+    const runtime =
+      rootRuntime ??
+      (target ? findMountedEditableDOMRuntime(target) : null) ??
+      getMountedEditableDOMRuntime(mountedEditor) ??
+      getMountedEditableDOMRuntime(editor);
+
+    return runtime?.domPhaseScheduler.schedule(
+      phase,
+      label,
+      () => callback(runtime),
+      {
+        timing,
+      }
+    );
+  };
+  const scheduleHeldFrame = (
+    label: string,
+    callback: () => void,
+    target: HTMLElement,
+    phase: DOMPhase = 'selection-repair'
+  ) => {
+    const { runtime: rootRuntime } = getOptions();
+    const release =
+      (
+        rootRuntime ?? findMountedEditableDOMRuntime(target)
+      )?.pressFence.hold() ?? (() => {});
+    const scheduled = scheduleInteractionFrame(
+      label,
+      () => {
+        try {
+          callback();
+        } finally {
+          release();
+        }
+      },
+      { phase, target }
+    );
+
+    if (!scheduled) release();
+
+    return scheduled;
+  };
+  const focusRoot = ({
+    fallbackSelection,
+    receipt,
+    superseded,
+    selection: selectionOverride,
+  }: {
+    fallbackSelection?: RootInteractionFocusSelection;
+    receipt?: number;
+    superseded?: ReturnType<typeof watchFocusSuperseded>;
+    selection?: RootInteractionFocusSelection;
+  } = {}) => {
+    if (superseded?.()) return;
+
+    const {
+      editor,
+      getMountedViewEditor,
+      root,
+      runtime: rootRuntime,
+      selection,
+    } = getOptions();
+    const selectionPreference = selectionOverride ?? selection;
+    const view = getMountedViewEditor(root) ?? editor;
+    const element = rootRuntime?.rootElement;
+
+    focusPressedView(element);
+    activateViewCaret(view, {
+      fallback: fallbackSelection === 'end' ? 'end' : undefined,
+      focus: true,
+      superseded: watchFocusSuperseded(view, element),
+      press: true,
+      receipt,
+      target: selectionPreference === 'end' ? 'end' : undefined,
+    });
+  };
+
+  const applyInteractionAction = (
+    action: RootInteractionMouseUpAction,
+    options: {
+      keepScroll?: boolean;
+      placementDOMPoint?: PliteStringPlacementDOMPoint | null;
+      receipt?: number;
+      superseded?: ReturnType<typeof watchFocusSuperseded>;
+    } = {}
+  ) => {
+    if (action.type === 'ignore') {
+      return;
+    }
+    const {
+      editor,
+      getMountedViewEditor,
+      root,
+      runtime: rootRuntime,
       selectionBridge,
-    ]
-  );
+    } = getOptions();
+    const focusEditor = getMountedViewEditor(root) ?? editor;
 
-  const onMouseDownCapture = useCallback<MouseEventHandler<HTMLElement>>(
-    (event) => {
-      profilePliteReactDuration('root-mousedown.capture', () => {
-        const button = event.button ?? 0;
+    if (action.type === 'set-selection') {
+      const range = withInteractionRangeRoot(action.range, root);
+      const selectionRoot = range.anchor.root ?? root;
 
-        if (
-          disabled ||
-          event.defaultPrevented ||
-          (button !== 0 && button !== 2)
-        ) {
-          return;
-        }
+      if (selectionRoot !== root) {
+        const selectionEditor = getMountedViewEditor(selectionRoot);
 
-        const target = resolveRootInteractionTarget({
-          control: editor,
-          currentTarget: event.currentTarget,
-          target: event.target,
-        });
-
-        if (
-          button === 2 &&
-          (target.kind === 'root-chrome' || target.kind === 'editable-root')
-        ) {
-          return;
-        }
-
-        interactionEpochRef.current += 1;
-
-        stopDragAutoScroll(pendingDragAutoScrollRef);
-        const editableRoot =
-          target.kind === 'editable-root' || target.kind === 'native-editable'
-            ? target.editableRoot
-            : null;
-        let action = resolveRootInteractionMouseDown({
-          editableRootFocused: editableRoot
-            ? isElementFocused(editableRoot)
-            : undefined,
-          target,
-        });
-        const pressRuntime =
-          rootRuntime ??
-          (editableRoot ? findMountedEditableDOMRuntime(editableRoot) : null) ??
-          findMountedEditableDOMRuntime(event.currentTarget);
-        const isTouchOrCoarsePress =
-          pressRuntime?.inputController.state.lastTouchPointerDownTimestamp !=
-            null ||
-          (
-            event.nativeEvent as globalThis.MouseEvent & {
-              sourceCapabilities?: { firesTouchEvents: boolean } | null;
-            }
-          ).sourceCapabilities?.firesTouchEvents === true ||
-          event.currentTarget.ownerDocument.defaultView?.matchMedia?.(
-            '(pointer: coarse)'
-          )?.matches === true;
-        const pressOnExpandedSelection =
-          target.kind === 'native-editable' &&
-          isPointInsideDOMSelection({
-            clientX: event.clientX,
-            clientY: event.clientY,
-            slopX: isTouchOrCoarsePress ? TOUCH_SELECTION_SLOP_X : 0,
-            slopY: isTouchOrCoarsePress ? TOUCH_SELECTION_SLOP_Y : 0,
-            target: event.currentTarget,
-          });
-        const rawTextFlowPressHost =
-          target.kind === 'native-editable' &&
-          event.button === 0 &&
-          event.detail <= 1 &&
-          !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) &&
-          !pressOnExpandedSelection &&
-          !closestShadowAware(target.target, '[data-editor-zero-width]') &&
-          !isTapOnTextBlock(event, target.target)
-            ? closestShadowAware(
-                target.target,
-                '[data-editor-text-flow-host="true"]'
-              )
-            : null;
-        const textFlowPressHost = isDOMHTMLElement(rawTextFlowPressHost)
-          ? rawTextFlowPressHost
-          : null;
-        const textFlowPressPoint =
-          textFlowPressHost &&
-          !isInlineElementTextFlowHost(textFlowPressHost) &&
-          caretShowsPointOffTextFlowCharacters({
-            host: textFlowPressHost,
-            x: event.clientX,
-            y: event.clientY,
-          })
-            ? getTextFlowPointAtCoordinates({
-                host: textFlowPressHost,
-                x: event.clientX,
-                y: event.clientY,
-              })
-            : null;
-        const nativeEditableTextBlockHit =
-          !textFlowPressPoint &&
-          !ignoreBlankEditableRootClicks &&
-          target.kind === 'native-editable' &&
-          event.button === 0 &&
-          !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) &&
-          isEditableTextBlock(target.target) &&
-          hasNativeTextPointInTarget({
-            target: target.target,
-            x: event.clientX,
-            y: event.clientY,
-          });
-        const nativeEditableTextHit =
-          !textFlowPressPoint &&
-          target.kind === 'native-editable' &&
-          (isTapOnTextBlock(event, target.target) ||
-            nativeEditableTextBlockHit ||
-            closestShadowAware(target.target, NATIVE_EDITABLE_TEXT_TARGET) !==
-              null);
-        const nativeEditableTextTarget =
-          nativeEditableTextHit ||
-          (target.kind === 'native-editable' &&
-            closestShadowAware(
-              target.target,
-              '[data-editor-inline="true"][data-editor-node="element"]'
-            ) !== null);
-        const nativeEditableMultiClick =
-          nativeEditableTextTarget && event.detail > 1;
-        const nativeEditableSelectedTextTarget =
-          nativeEditableTextTarget && pressOnExpandedSelection;
-        const nativeEditableModifiedClick =
-          nativeEditableTextTarget &&
-          (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
-        const modelOwnsExpandedSelectionReplacementClick =
-          nativeEditableTextTarget &&
-          !nativeEditableMultiClick &&
-          !nativeEditableSelectedTextTarget &&
-          !nativeEditableModifiedClick &&
-          hasExpandedDOMSelectionInTarget(event.currentTarget);
-        const nativeEditableTableCellTarget =
-          nativeEditableTextTarget &&
-          Boolean(closestShadowAware(target.target, 'td, th'));
-        const nativeSelectionOwnsInteraction =
-          nativeEditableTextTarget &&
-          !modelOwnsExpandedSelectionReplacementClick &&
-          (!nativeEditableTableCellTarget ||
-            nativeEditableMultiClick ||
-            nativeEditableSelectedTextTarget ||
-            nativeEditableModifiedClick);
-
-        if (modelOwnsExpandedSelectionReplacementClick) {
-          action = { type: 'place-native-editable' };
-        } else if (nativeSelectionOwnsInteraction) {
-          action = { type: 'ignore' };
-        }
-
-        const nativeEditableChromeTarget =
-          target.kind === 'native-editable' && !nativeEditableTextHit;
-        const shouldResolveRootChromeFromCoordinates =
-          !nativeEditableMultiClick &&
-          !nativeEditableSelectedTextTarget &&
-          !nativeEditableModifiedClick &&
-          (action.type === 'place-editable-root' ||
-            target.kind === 'editable-root' ||
-            target.kind === 'root-chrome' ||
-            (target.kind === 'native-editable' &&
-              (action.type !== 'ignore' ||
-                ignoreBlankEditableRootClicks ||
-                nativeEditableChromeTarget)));
-        const rootChromeCoordinatePlacement: PliteStringCoordinatePlacement =
-          textFlowPressHost && textFlowPressPoint
-            ? {
-                edge: 'start',
-                rect: textFlowPressHost.getBoundingClientRect(),
-                source: 'string-edge',
-                string: textFlowPressHost,
-              }
-            : shouldResolveRootChromeFromCoordinates
-              ? profilePliteReactDuration(
-                  'root-mousedown.resolve-coordinate-placement',
-                  () =>
-                    getEditableRootChromeCoordinatePlacement({
-                      editor,
-                      event,
-                      includeInsideString: target.kind === 'native-editable',
-                    })
-                )
-              : null;
-        const rootEdgeCoordinatePlacement =
-          rootChromeCoordinatePlacement?.source === 'root-edge';
-        const placeRootChromeFromCoordinates =
-          rootChromeCoordinatePlacement !== null;
-        const focusedNativeEditableCoordinateTarget =
-          !nativeEditableMultiClick &&
-          !nativeEditableSelectedTextTarget &&
-          !nativeEditableModifiedClick &&
-          ignoreBlankEditableRootClicks &&
-          action.type === 'ignore' &&
-          target.kind === 'native-editable';
-        const ignoreBlankNativeEditableClick =
-          focusedNativeEditableCoordinateTarget &&
-          (!placeRootChromeFromCoordinates || rootEdgeCoordinatePlacement);
-        const rootChromeSelfTarget =
-          target.kind === 'root-chrome' &&
-          target.target === event.currentTarget;
-        const coordinatePlacementOwnsMouseDown =
-          placeRootChromeFromCoordinates &&
-          !rootEdgeCoordinatePlacement &&
-          (action.type !== 'ignore' ||
-            focusedNativeEditableCoordinateTarget ||
-            nativeEditableChromeTarget ||
-            target.kind === 'editable-root' ||
-            (target.kind === 'root-chrome' && !rootChromeSelfTarget));
-        const coordinateDragRootChromePlacement =
-          coordinatePlacementOwnsMouseDown && !rootEdgeCoordinatePlacement;
-        const ignoreBlankEditableRootClick =
-          ignoreBlankEditableRootClicks &&
-          target.kind === 'editable-root' &&
-          (action.type === 'place-editable-root' || action.type === 'ignore') &&
-          (!placeRootChromeFromCoordinates || rootEdgeCoordinatePlacement);
-        const ignoreBlankRootChromeClick =
-          ignoreBlankEditableRootClicks &&
-          action.type === 'activate-root' &&
-          target.kind === 'root-chrome' &&
-          (!placeRootChromeFromCoordinates || rootEdgeCoordinatePlacement);
-        const ignoreBlankNativeEditableChromeClick =
-          ignoreBlankEditableRootClicks &&
-          nativeEditableChromeTarget &&
-          (!placeRootChromeFromCoordinates || rootEdgeCoordinatePlacement);
-
-        if (
-          ignoreBlankEditableRootClick ||
-          ignoreBlankNativeEditableClick ||
-          ignoreBlankRootChromeClick ||
-          ignoreBlankNativeEditableChromeClick
-        ) {
-          action = { type: 'ignore' };
-        } else if (
-          action.type === 'place-native-editable' ||
-          coordinateDragRootChromePlacement
-        ) {
-          action = { type: 'place-native-editable' };
-        }
-
-        const preventNativeSelection =
-          action.type === 'place-native-editable' ||
-          coordinatePlacementOwnsMouseDown ||
-          ignoreBlankEditableRootClick ||
-          ignoreBlankNativeEditableClick ||
-          ignoreBlankRootChromeClick ||
-          ignoreBlankNativeEditableChromeClick;
-
-        const focusEditor = getMountedViewEditor(root) ?? editor;
-        const coordinatePlacementTarget = rootChromeCoordinatePlacement
-          ? profilePliteReactDuration(
-              'root-mousedown.resolve-start-range',
-              () =>
-                resolveCoordinatePlacementTarget({
-                  editor: focusEditor,
-                  event,
-                  placement: rootChromeCoordinatePlacement,
-                  textFlowPressPoint,
-                })
-            )
-          : null;
-        const startRange = coordinatePlacementTarget
-          ? coordinatePlacementTarget.range
-          : action.type === 'place-native-editable'
-            ? profilePliteReactDuration(
-                'root-mousedown.resolve-start-range',
-                () => focusEditor.api.dom.resolveEventRange(event.nativeEvent)
-              )
-            : null;
-        const placementDOMPoint =
-          coordinatePlacementTarget?.placementDOMPoint ?? null;
-        // A content root owner hides its own children, so a click on its
-        // chrome places the caret in its content root instead.
-        const ownerChromeClickEndpoint =
-          startRange && RangeApi.isCollapsed(startRange)
-            ? resolveContentRootOwnerChromeEndpoint({
-                editor,
-                event,
-                owners: findContentRootOwners(editor),
-                point: startRange.anchor,
-                root,
-              })
-            : null;
-        const clickRange = ownerChromeClickEndpoint
-          ? {
-              anchor: ownerChromeClickEndpoint.point,
-              focus: ownerChromeClickEndpoint.point,
-            }
-          : startRange;
-        const isPrimaryShiftPlacementPress =
-          !viewOwner &&
-          action.type === 'place-native-editable' &&
-          !nativeEditableTextTarget &&
-          event.button === 0 &&
-          event.shiftKey &&
-          !event.altKey &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          clickRange !== null &&
-          !ownerChromeClickEndpoint;
-        const modelSelection = isPrimaryShiftPlacementPress
-          ? focusEditor.read((state) => state.selection())
-          : null;
-        const storedViewSelection = isPrimaryShiftPlacementPress
-          ? readPliteViewSelection(focusEditor)
-          : null;
-        const pressedPoint =
-          isPrimaryShiftPlacementPress &&
-          clickRange &&
-          (clickRange.focus.root ?? root) === root
-            ? toRootedPoint(clickRange.focus, root)
-            : null;
-        const shiftFrom =
-          pressedPoint &&
-          RangeApi.isRange(modelSelection) &&
-          (modelSelection.anchor.root ?? MAIN_ROOT_KEY) === root &&
-          (modelSelection.focus.root ?? MAIN_ROOT_KEY) === root &&
-          !isStoredViewSelectionAcrossRootsOrOwners(storedViewSelection, root)
-            ? withInteractionRangeRoot(modelSelection, root)
-            : null;
-        const keepsFarEnd = rootRuntime
-          ? rootRuntime.isAppleHost && !rootRuntime.isGeckoHost
-          : usesAppleDOMHotkeys(event.nativeEvent) &&
-            !isGeckoDOMHost(event.nativeEvent);
-        const shiftPivot =
-          shiftFrom && pressedPoint
-            ? toRootedPoint(
-                getShiftSpanFrom({
-                  editor: focusEditor,
-                  keepsFarEnd,
-                  point: pressedPoint,
-                  selection: shiftFrom,
-                }).anchor,
-                root
-              )
-            : null;
-        const pressedEditable = shiftPivot
-          ? target.kind === 'root-chrome'
-            ? placementDOMPoint
-              ? (findMountedEditableDOMRuntime(placementDOMPoint.node)
-                  ?.rootElement ?? null)
-              : null
-            : editableRoot
-          : null;
-        const shiftSpanHasHolderBetween =
-          shiftPivot && pressedPoint
-            ? hasContentRootHolderStrictlyBetween({
-                anchor: shiftPivot,
-                editor: focusEditor,
-                focus: pressedPoint,
-                root,
-              })
-            : false;
-        const pivotDOMPoint =
-          shiftPivot &&
-          pressedPoint &&
-          !shiftSpanHasHolderBetween &&
-          pressedEditable
-            ? resolveDOMPointInRoot(focusEditor, shiftPivot, pressedEditable)
-            : null;
-        const focusDOMPoint =
-          pivotDOMPoint && pressedPoint && pressedEditable
-            ? placementDOMPoint &&
-              placementDOMPoint.node.nodeType === 3 &&
-              isDOMPointInPressedEditable(pressedEditable, [
-                placementDOMPoint.node,
-                placementDOMPoint.offset,
-              ])
-              ? ([placementDOMPoint.node, placementDOMPoint.offset] as [
-                  Node,
-                  number,
-                ])
-              : resolveDOMPointInRoot(
-                  focusEditor,
-                  pressedPoint,
-                  pressedEditable
-                )
-            : null;
-        const nativeShiftWrite =
-          shiftPivot &&
-          pressedPoint &&
-          pressedEditable &&
-          pivotDOMPoint &&
-          focusDOMPoint &&
-          isDOMPointInPressedEditable(pressedEditable, pivotDOMPoint) &&
-          isDOMPointInPressedEditable(pressedEditable, focusDOMPoint)
-            ? {
-                editable: pressedEditable,
-                focus: focusDOMPoint,
-                pivot: pivotDOMPoint,
-                range: { anchor: shiftPivot, focus: pressedPoint },
-              }
-            : null;
-
-        if (ignoreBlankEditableRootClick && !startRange) {
-          action = { type: 'ignore' };
-        }
-
-        const existingSelectionProjectedDragEndpoint = nativeEditableTextTarget
-          ? profilePliteReactDuration(
-              'root-mousedown.resolve-existing-selection-endpoint',
-              () =>
-                resolveExistingSelectionProjectedDragEndpoint({
-                  editor,
-                  event,
-                  getMountedViewEditor,
-                })
-            )
-          : null;
-        const resolvedProjectedDragEndpoint =
-          event.button !== 0 ||
-          nativeEditableMultiClick ||
-          ignoreBlankEditableRootClick ||
-          ignoreBlankNativeEditableClick ||
-          ignoreBlankRootChromeClick ||
-          rootEdgeCoordinatePlacement
-            ? null
-            : (existingSelectionProjectedDragEndpoint ??
-              profilePliteReactDuration(
-                'root-mousedown.resolve-projected-drag-endpoint',
-                () =>
-                  resolveProjectedDragEndpoint({
-                    editor,
-                    event,
-                    getMountedViewEditor,
-                    range: startRange ?? undefined,
-                    root: rootChromeCoordinatePlacement ? root : undefined,
-                  })
-              ));
-        const projectedDragEndpoint = shiftPivot
-          ? (anchorDragAtHeldSelection(
-              resolvedProjectedDragEndpoint,
-              shiftPivot,
-              root
-            ) ?? resolvedProjectedDragEndpoint)
-          : resolvedProjectedDragEndpoint;
-
-        const projectedDragEditor = projectedDragEndpoint?.owner
-          ? (getMountedViewEditor(projectedDragEndpoint.owner.ownerRoot) ??
-            editor)
-          : editor;
-
-        let nativeShiftPress = false;
-
-        const eventDocument = event.currentTarget.ownerDocument;
-        const previousProjectedDrag = getPendingProjectedDrag(eventDocument);
-
-        previousProjectedDrag?.releaseCleanup();
-        previousProjectedDrag?.finish();
-        let activeProjectedDrag: PendingProjectedDrag | null = null;
-        if (projectedDragEndpoint) {
-          const nextProjectedDrag: PendingProjectedDrag = {
-            clientX: event.clientX,
-            clientY: event.clientY,
-            browserOwned: nativeSelectionOwnsInteraction,
-            cancel: () => {
-              setNativeSelectionDragActive(rootRuntime, false);
-              if (
-                !nextProjectedDrag.browserOwned &&
-                (!nativeShiftPress ||
-                  nextProjectedDrag.wroteViewSelection ||
-                  nextProjectedDrag.ownsSettledSelection)
-              ) {
-                selectionBridge?.finishProjectedDrag();
-              }
+        if (selectionEditor) {
+          writePliteViewSelection(focusEditor, null, {
+            place: () => {
+              selectShown(selectionEditor, range);
             },
-            editableElement: resolveInteractionEditable(
-              event,
-              projectedDragEditor
-            ),
-            editor: projectedDragEditor,
-            endpoint: projectedDragEndpoint,
-            ownerDocument: eventDocument,
-            ownsSettledSelection: false,
-            runtime: rootRuntime,
-            wroteViewSelection: false,
-            finish: () => {
-              setNativeSelectionDragActive(rootRuntime, false);
-              if (
-                !nextProjectedDrag.browserOwned &&
-                (!nativeShiftPress ||
-                  nextProjectedDrag.wroteViewSelection ||
-                  nextProjectedDrag.ownsSettledSelection)
-              ) {
-                selectionBridge?.finishProjectedDrag();
-                refreshPliteViewSelection(projectedDragEditor);
-              }
-              if (nextProjectedDrag.ownsSettledSelection) {
-                focusPliteEditableAfterEventFrame(
-                  getMountedViewEditor(projectedDragEndpoint.root) ??
-                    projectedDragEditor
-                );
-              }
-            },
-            releaseCleanup: () => {},
-          };
-
-          activeProjectedDrag = nextProjectedDrag;
-          setPendingProjectedDrag(eventDocument, nextProjectedDrag);
-          ownedProjectedDragRef.current = nextProjectedDrag;
-        } else {
-          setPendingProjectedDrag(eventDocument, null);
-          ownedProjectedDragRef.current = null;
-        }
-        if (nativeSelectionOwnsInteraction && event.button === 0) {
-          setNativeSelectionDragActive(rootRuntime, true);
-        }
-        if (
-          activeProjectedDrag?.browserOwned &&
-          !nativeEditableMultiClick &&
-          !nativeEditableSelectedTextTarget &&
-          !nativeEditableModifiedClick
-        ) {
-          writePliteViewSelection(activeProjectedDrag.editor, null);
-          collapseModelSelectionToProjectedDragAnchor({
-            anchor: activeProjectedDrag.endpoint,
-            editor: activeProjectedDrag.editor,
+          });
+          focusPliteEditableAfterEventFrame(selectionEditor, {
+            receipt: getPlacementGeneration(selectionEditor),
           });
         }
-        if (activeProjectedDrag) {
-          activeProjectedDrag.releaseCleanup =
-            attachProjectedDragReleaseListeners(
-              activeProjectedDrag,
-              event.currentTarget
-            );
-        }
+        return;
+      }
 
-        pendingInteractionRef.current = {
-          action,
-          clientX: event.clientX,
-          clientY: event.clientY,
-          coordinateDragSelection: coordinateDragRootChromePlacement,
-          currentRange: nativeShiftWrite ? nativeShiftWrite.range : clickRange,
-          dragAnchor: nativeShiftWrite ? nativeShiftWrite.range.anchor : null,
-          nativeSelectedTextClick: nativeEditableSelectedTextTarget,
-          placementDOMPoint,
-          preventNativeSelection,
-          primaryButton: button === 0,
-          startRange: clickRange,
-        };
-
-        if (
-          preventNativeSelection ||
-          ('preventDefault' in action && action.preventDefault)
-        ) {
-          // native-override: prevent browser caret fallback or focus blur when Plite owns root activation, coordinate placement, Shift-click, or blank-click suppression
-          event.preventDefault();
-        }
-
-        if (action.type === 'ignore') {
-          return;
-        }
-
-        const armedInteraction = pendingInteractionRef.current;
-
-        cancelNextPressRef.current?.();
-        cancelNextPressRef.current = onNextPress(event.currentTarget, () => {
-          cancelNextPressRef.current = null;
-          if (pendingInteractionRef.current === armedInteraction) {
-            pendingInteractionRef.current = ignoreInteraction();
-          }
-        });
-
-        if (
-          action.type === 'place-editable-root' &&
-          rootEdgeCoordinatePlacement
-        ) {
-          clearEditableDOMSelectionForEvent(event, editor);
-        }
-
-        if (action.type === 'place-editable-root') {
-          return;
-        }
-
-        if (action.type === 'place-native-editable') {
-          if (nativeShiftWrite && shiftFrom) {
-            const selectionTree = nativeShiftWrite.editable.getRootNode() as
-              | Document
-              | ShadowRoot;
-            const domSelection = getSelection(selectionTree);
-
-            if (domSelection) {
-              const domMatches = sameDOMSelectionPoints(
-                readEditableDOMSelectionPoints(
-                  nativeShiftWrite.editable,
-                  domSelection
-                ),
-                {
-                  anchor: nativeShiftWrite.pivot,
-                  focus: nativeShiftWrite.focus,
-                }
-              );
-              const alreadySelected =
-                domMatches &&
-                RangeApi.equals(shiftFrom, nativeShiftWrite.range);
-
-              if (readPliteViewSelection(focusEditor)) {
-                writePliteViewSelection(focusEditor, null);
-              }
-              focusPressedView(nativeShiftWrite.editable);
-              if (!isElementFocused(nativeShiftWrite.editable)) {
-                nativeShiftWrite.editable.focus({ preventScroll: true });
-              }
-              const accepted = domMatches
-                ? canWriteEditableDOMSelection(nativeShiftWrite.editable, {
-                    editor: focusEditor,
-                  })
-                : writeEditableDOMSelection(
-                    nativeShiftWrite.editable,
-                    {
-                      anchor: nativeShiftWrite.pivot,
-                      focus: nativeShiftWrite.focus,
-                    },
-                    { editor: focusEditor, record: 'user' }
-                  );
-
-              if (!accepted) {
-                return;
-              }
-
-              const mountedRuntime = findMountedEditableDOMRuntime(
-                nativeShiftWrite.editable
-              );
-
-              nativeShiftPress = true;
-              mountedRuntime?.markOwnedPressGesture();
-              mountedRuntime?.prepareNativeShiftSelection(!alreadySelected);
-              return;
-            }
-            pendingInteractionRef.current.dragAnchor = null;
-            pendingInteractionRef.current.currentRange = clickRange;
-          }
-          if (clickRange) {
-            profilePliteReactDuration(
-              'root-mousedown.apply-place-native-selection',
-              () =>
-                applyInteractionAction(
-                  {
-                    range: clickRange,
-                    type: 'set-selection',
-                  },
-                  { placementDOMPoint }
-                )
-            );
-          }
-          return;
-        }
-
-        const receipt = getPlacementGeneration(focusEditor);
-        const superseded = watchFocusSuperseded(
-          focusEditor,
-          event.currentTarget
-        );
-
-        scheduleHeldFrame(
-          'root-interaction-mouse-down',
-          () => {
-            applyInteractionAction(
-              resolveRootInteractionMouseUp({
-                eventRange: null,
-                pendingAction: action,
-                selection,
-              }),
-              { receipt, superseded }
-            );
+      selectionBridge?.beforeModelSelection();
+      focusPressedView(rootRuntime?.rootElement);
+      focusEditor.api.dom.editable()?.focus({ preventScroll: true });
+      writePliteViewSelection(
+        focusEditor,
+        hasContentRootOwnerBetweenDragEndpoints({
+          anchor: {
+            isDOMCoverageBoundary: false,
+            owner: null,
+            point: range.anchor,
+            root,
           },
-          event.currentTarget,
-          'model'
-        );
-      });
-    },
-    [
-      applyInteractionAction,
+          editor: focusEditor,
+          focus: {
+            isDOMCoverageBoundary: false,
+            owner: null,
+            point: range.focus,
+            root,
+          },
+        })
+          ? createPliteViewSelection(
+              createContentRootViewBoundaryGraph(
+                focusEditor,
+                findContentRootOwners(focusEditor)
+              ),
+              {
+                anchor: { point: range.anchor },
+                focus: { point: range.focus },
+              }
+            )
+          : null,
+        {
+          place: () => {
+            writeCollapsedModelSelectionDOMPreference(
+              focusEditor,
+              range,
+              options.placementDOMPoint ?? null
+            );
+            const { keepScroll } = options;
+            const select = () => selectShown(focusEditor, range);
+
+            if (keepScroll) {
+              focusEditor.update((tx) => {
+                select();
+                tx.tags.add('skip-scroll-into-view');
+              });
+            } else {
+              select();
+            }
+          },
+        }
+      );
+      const receipt = getPlacementGeneration(focusEditor);
+
+      focusPliteEditableAfterEventFrame(focusEditor, { receipt });
+      const syncOptions = { preserveScroll: options.keepScroll };
+
+      selectionBridge?.syncDOMSelectionToEditor(syncOptions);
+      scheduleInteractionFrame(
+        'root-interaction-selection-sync',
+        (focusRuntime) => {
+          if (
+            getDeferredSelectionWriteStatus({
+              editable: focusRuntime.rootElement,
+              editor: focusEditor,
+              inputController: focusRuntime.inputController,
+              receipt,
+            }) !== 'ready'
+          ) {
+            return;
+          }
+          selectionBridge?.syncDOMSelectionToEditor(syncOptions);
+        }
+      );
+      return;
+    }
+
+    focusRoot({
+      fallbackSelection: action.fallbackSelection,
+      receipt: options.receipt,
+      superseded: options.superseded,
+      selection: action.selection,
+    });
+  };
+
+  const onMouseDownCapture: MouseEventHandler<HTMLElement> = (event) => {
+    const {
       disabled,
       editor,
       getMountedViewEditor,
-      ignoreBlankEditableRootClicks,
-      pendingInteractionRef,
+      ignoreBlankEditableRootClicks = false,
       root,
-      rootRuntime,
-      scheduleHeldFrame,
+      runtime: rootRuntime,
       selection,
       selectionBridge,
-      viewOwner,
-    ]
-  );
-
-  const onMouseMoveCapture = useCallback<MouseEventHandler<HTMLElement>>(
-    (event) => {
-      const pendingInteraction = pendingInteractionRef.current;
-      const projectedDrag = getPendingProjectedDrag(
-        event.currentTarget.ownerDocument
-      );
-
-      if ((event.buttons & 1) === 0) {
-        setNativeSelectionDragActive(rootRuntime, false);
-        if (projectedDrag) {
-          finishPendingProjectedDrag(projectedDrag);
-        }
-        stopDragAutoScroll(pendingDragAutoScrollRef);
-        return;
-      }
-
-      if (
-        ((projectedDrag && !projectedDrag.browserOwned) ||
-          canApplyCoordinateDragSelection(pendingInteraction, root)) &&
-        shouldIgnoreDragTarget(event)
-      ) {
-        // native-override: prevent native text selection from leaking into external or interactive targets during an active Plite-owned drag
-        event.preventDefault();
-        stopDragAutoScroll(pendingDragAutoScrollRef);
-        return;
-      }
-
-      if (
-        projectedDrag &&
-        applyProjectedDragSelectionFromEvent({
-          event,
-          getMountedViewEditor,
-          projectedDrag,
-          selectionBridge,
-        })
-      ) {
-        projectedDrag.browserOwned = false;
-        setNativeSelectionDragActive(rootRuntime, false);
-        stopDragAutoScroll(pendingDragAutoScrollRef);
-        return;
-      }
+      slotOwner,
+    } = getOptions();
+    const viewOwner = slotOwner?.childRoot === root ? slotOwner : null;
+    profilePliteReactDuration('root-mousedown.capture', () => {
+      const button = event.button ?? 0;
 
       if (
         disabled ||
-        !canApplyCoordinateDragSelection(pendingInteraction, root)
+        event.defaultPrevented ||
+        (button !== 0 && button !== 2)
       ) {
-        stopDragAutoScroll(pendingDragAutoScrollRef);
         return;
       }
 
-      const focusEditor = getMountedViewEditor(root) ?? editor;
-      const eventRange = focusEditor.api.dom.resolveEventRange(
-        event.nativeEvent
-      );
+      const target = resolveRootInteractionTarget({
+        control: editor,
+        currentTarget: event.currentTarget,
+        target: event.target,
+      });
 
       if (
-        pendingInteraction.startRange &&
-        hasPointerMoved(pendingInteraction, event)
+        button === 2 &&
+        (target.kind === 'root-chrome' || target.kind === 'editable-root')
       ) {
-        // native-override: prevent native browser drag selection while Plite owns coordinate drag selection and autoscroll
-        event.preventDefault();
-
-        if (eventRange) {
-          const nextRange = createDragSelectionRange({
-            anchor: pendingInteraction.dragAnchor,
-            endRange: eventRange,
-            startRange: pendingInteraction.startRange,
-          });
-          applyModelDragSelection({
-            editor: focusEditor,
-            range: nextRange,
-            root,
-            selectionBridge,
-          });
-          pendingInteraction.currentRange = nextRange;
-        }
-
-        const runtime =
-          findMountedEditableDOMRuntime(event.currentTarget) ??
-          getMountedEditableDOMRuntime(focusEditor);
-        const phaseScheduler =
-          rootRuntime?.domPhaseScheduler ?? runtime?.domPhaseScheduler;
-
-        if (phaseScheduler) {
-          updateDragAutoScroll(
-            pendingDragAutoScrollRef,
-            {
-              clientX: event.clientX,
-              clientY: event.clientY,
-              currentRange:
-                pendingInteraction.currentRange ??
-                pendingInteraction.startRange,
-              dragAnchor: pendingInteraction.dragAnchor,
-              editor: focusEditor,
-              root,
-              rootElement: event.currentTarget,
-              selectionBridge,
-              startRange: pendingInteraction.startRange,
-            },
-            phaseScheduler
-          );
-        } else {
-          stopDragAutoScroll(pendingDragAutoScrollRef);
-        }
-      } else {
-        stopDragAutoScroll(pendingDragAutoScrollRef);
+        return;
       }
-    },
-    [
+
+      interactionEpochRef.current += 1;
+
+      stopDragAutoScroll(pendingDragAutoScrollRef);
+      const editableRoot =
+        target.kind === 'editable-root' || target.kind === 'native-editable'
+          ? target.editableRoot
+          : null;
+      let action = resolveRootInteractionMouseDown({
+        editableRootFocused: editableRoot
+          ? isElementFocused(editableRoot)
+          : undefined,
+        target,
+      });
+      const pressRuntime =
+        rootRuntime ??
+        (editableRoot ? findMountedEditableDOMRuntime(editableRoot) : null) ??
+        findMountedEditableDOMRuntime(event.currentTarget);
+      const isTouchOrCoarsePress =
+        pressRuntime?.inputController.state.lastTouchPointerDownTimestamp !=
+          null ||
+        (
+          event.nativeEvent as globalThis.MouseEvent & {
+            sourceCapabilities?: { firesTouchEvents: boolean } | null;
+          }
+        ).sourceCapabilities?.firesTouchEvents === true ||
+        event.currentTarget.ownerDocument.defaultView?.matchMedia?.(
+          '(pointer: coarse)'
+        )?.matches === true;
+      const pressOnExpandedSelection =
+        target.kind === 'native-editable' &&
+        isPointInsideDOMSelection({
+          clientX: event.clientX,
+          clientY: event.clientY,
+          slopX: isTouchOrCoarsePress ? TOUCH_SELECTION_SLOP_X : 0,
+          slopY: isTouchOrCoarsePress ? TOUCH_SELECTION_SLOP_Y : 0,
+          target: event.currentTarget,
+        });
+      const rawTextFlowPressHost =
+        target.kind === 'native-editable' &&
+        event.button === 0 &&
+        event.detail <= 1 &&
+        !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) &&
+        !pressOnExpandedSelection &&
+        !closestShadowAware(target.target, '[data-editor-zero-width]') &&
+        !isTapOnTextBlock(event, target.target)
+          ? closestShadowAware(
+              target.target,
+              '[data-editor-text-flow-host="true"]'
+            )
+          : null;
+      const textFlowPressHost = isDOMHTMLElement(rawTextFlowPressHost)
+        ? rawTextFlowPressHost
+        : null;
+      const textFlowPressPoint =
+        textFlowPressHost &&
+        !isInlineElementTextFlowHost(textFlowPressHost) &&
+        caretShowsPointOffTextFlowCharacters({
+          host: textFlowPressHost,
+          x: event.clientX,
+          y: event.clientY,
+        })
+          ? getTextFlowPointAtCoordinates({
+              host: textFlowPressHost,
+              x: event.clientX,
+              y: event.clientY,
+            })
+          : null;
+      const nativeEditableTextBlockHit =
+        !textFlowPressPoint &&
+        !ignoreBlankEditableRootClicks &&
+        target.kind === 'native-editable' &&
+        event.button === 0 &&
+        !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) &&
+        isEditableTextBlock(target.target) &&
+        hasNativeTextPointInTarget({
+          target: target.target,
+          x: event.clientX,
+          y: event.clientY,
+        });
+      const nativeEditableTextHit =
+        !textFlowPressPoint &&
+        target.kind === 'native-editable' &&
+        (isTapOnTextBlock(event, target.target) ||
+          nativeEditableTextBlockHit ||
+          closestShadowAware(target.target, NATIVE_EDITABLE_TEXT_TARGET) !==
+            null);
+      const nativeEditableTextTarget =
+        nativeEditableTextHit ||
+        (target.kind === 'native-editable' &&
+          closestShadowAware(
+            target.target,
+            '[data-editor-inline="true"][data-editor-node="element"]'
+          ) !== null);
+      const nativeEditableMultiClick =
+        nativeEditableTextTarget && event.detail > 1;
+      const nativeEditableSelectedTextTarget =
+        nativeEditableTextTarget && pressOnExpandedSelection;
+      const nativeEditableModifiedClick =
+        nativeEditableTextTarget &&
+        (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
+      const modelOwnsExpandedSelectionReplacementClick =
+        nativeEditableTextTarget &&
+        !nativeEditableMultiClick &&
+        !nativeEditableSelectedTextTarget &&
+        !nativeEditableModifiedClick &&
+        hasExpandedDOMSelectionInTarget(event.currentTarget);
+      const nativeEditableTableCellTarget =
+        nativeEditableTextTarget &&
+        Boolean(closestShadowAware(target.target, 'td, th'));
+      const nativeSelectionOwnsInteraction =
+        nativeEditableTextTarget &&
+        !modelOwnsExpandedSelectionReplacementClick &&
+        (!nativeEditableTableCellTarget ||
+          nativeEditableMultiClick ||
+          nativeEditableSelectedTextTarget ||
+          nativeEditableModifiedClick);
+
+      if (modelOwnsExpandedSelectionReplacementClick) {
+        action = { type: 'place-native-editable' };
+      } else if (nativeSelectionOwnsInteraction) {
+        action = { type: 'ignore' };
+      }
+
+      const nativeEditableChromeTarget =
+        target.kind === 'native-editable' && !nativeEditableTextHit;
+      const shouldResolveRootChromeFromCoordinates =
+        !nativeEditableMultiClick &&
+        !nativeEditableSelectedTextTarget &&
+        !nativeEditableModifiedClick &&
+        (action.type === 'place-editable-root' ||
+          target.kind === 'editable-root' ||
+          target.kind === 'root-chrome' ||
+          (target.kind === 'native-editable' &&
+            (action.type !== 'ignore' ||
+              ignoreBlankEditableRootClicks ||
+              nativeEditableChromeTarget)));
+      const rootChromeCoordinatePlacement: PliteStringCoordinatePlacement =
+        textFlowPressHost && textFlowPressPoint
+          ? {
+              edge: 'start',
+              rect: textFlowPressHost.getBoundingClientRect(),
+              source: 'string-edge',
+              string: textFlowPressHost,
+            }
+          : shouldResolveRootChromeFromCoordinates
+            ? profilePliteReactDuration(
+                'root-mousedown.resolve-coordinate-placement',
+                () =>
+                  getEditableRootChromeCoordinatePlacement({
+                    editor,
+                    event,
+                    includeInsideString: target.kind === 'native-editable',
+                  })
+              )
+            : null;
+      const rootEdgeCoordinatePlacement =
+        rootChromeCoordinatePlacement?.source === 'root-edge';
+      const placeRootChromeFromCoordinates =
+        rootChromeCoordinatePlacement !== null;
+      const focusedNativeEditableCoordinateTarget =
+        !nativeEditableMultiClick &&
+        !nativeEditableSelectedTextTarget &&
+        !nativeEditableModifiedClick &&
+        ignoreBlankEditableRootClicks &&
+        action.type === 'ignore' &&
+        target.kind === 'native-editable';
+      const ignoreBlankNativeEditableClick =
+        focusedNativeEditableCoordinateTarget &&
+        (!placeRootChromeFromCoordinates || rootEdgeCoordinatePlacement);
+      const rootChromeSelfTarget =
+        target.kind === 'root-chrome' && target.target === event.currentTarget;
+      const coordinatePlacementOwnsMouseDown =
+        placeRootChromeFromCoordinates &&
+        !rootEdgeCoordinatePlacement &&
+        (action.type !== 'ignore' ||
+          focusedNativeEditableCoordinateTarget ||
+          nativeEditableChromeTarget ||
+          target.kind === 'editable-root' ||
+          (target.kind === 'root-chrome' && !rootChromeSelfTarget));
+      const coordinateDragRootChromePlacement =
+        coordinatePlacementOwnsMouseDown && !rootEdgeCoordinatePlacement;
+      const ignoreBlankEditableRootClick =
+        ignoreBlankEditableRootClicks &&
+        target.kind === 'editable-root' &&
+        (action.type === 'place-editable-root' || action.type === 'ignore') &&
+        (!placeRootChromeFromCoordinates || rootEdgeCoordinatePlacement);
+      const ignoreBlankRootChromeClick =
+        ignoreBlankEditableRootClicks &&
+        action.type === 'activate-root' &&
+        target.kind === 'root-chrome' &&
+        (!placeRootChromeFromCoordinates || rootEdgeCoordinatePlacement);
+      const ignoreBlankNativeEditableChromeClick =
+        ignoreBlankEditableRootClicks &&
+        nativeEditableChromeTarget &&
+        (!placeRootChromeFromCoordinates || rootEdgeCoordinatePlacement);
+
+      if (
+        ignoreBlankEditableRootClick ||
+        ignoreBlankNativeEditableClick ||
+        ignoreBlankRootChromeClick ||
+        ignoreBlankNativeEditableChromeClick
+      ) {
+        action = { type: 'ignore' };
+      } else if (
+        action.type === 'place-native-editable' ||
+        coordinateDragRootChromePlacement
+      ) {
+        action = { type: 'place-native-editable' };
+      }
+
+      const preventNativeSelection =
+        action.type === 'place-native-editable' ||
+        coordinatePlacementOwnsMouseDown ||
+        ignoreBlankEditableRootClick ||
+        ignoreBlankNativeEditableClick ||
+        ignoreBlankRootChromeClick ||
+        ignoreBlankNativeEditableChromeClick;
+
+      const focusEditor = getMountedViewEditor(root) ?? editor;
+      const coordinatePlacementTarget = rootChromeCoordinatePlacement
+        ? profilePliteReactDuration('root-mousedown.resolve-start-range', () =>
+            resolveCoordinatePlacementTarget({
+              editor: focusEditor,
+              event,
+              placement: rootChromeCoordinatePlacement,
+              textFlowPressPoint,
+            })
+          )
+        : null;
+      const startRange = coordinatePlacementTarget
+        ? coordinatePlacementTarget.range
+        : action.type === 'place-native-editable'
+          ? profilePliteReactDuration(
+              'root-mousedown.resolve-start-range',
+              () => focusEditor.api.dom.resolveEventRange(event.nativeEvent)
+            )
+          : null;
+      const placementDOMPoint =
+        coordinatePlacementTarget?.placementDOMPoint ?? null;
+      // A content root owner hides its own children, so a click on its
+      // chrome places the caret in its content root instead.
+      const ownerChromeClickEndpoint =
+        startRange && RangeApi.isCollapsed(startRange)
+          ? resolveContentRootOwnerChromeEndpoint({
+              editor,
+              event,
+              owners: findContentRootOwners(editor),
+              point: startRange.anchor,
+              root,
+            })
+          : null;
+      const clickRange = ownerChromeClickEndpoint
+        ? {
+            anchor: ownerChromeClickEndpoint.point,
+            focus: ownerChromeClickEndpoint.point,
+          }
+        : startRange;
+      const isPrimaryShiftPlacementPress =
+        !viewOwner &&
+        action.type === 'place-native-editable' &&
+        !nativeEditableTextTarget &&
+        event.button === 0 &&
+        event.shiftKey &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        clickRange !== null &&
+        !ownerChromeClickEndpoint;
+      const modelSelection = isPrimaryShiftPlacementPress
+        ? focusEditor.read((state) => state.selection())
+        : null;
+      const storedViewSelection = isPrimaryShiftPlacementPress
+        ? readPliteViewSelection(focusEditor)
+        : null;
+      const pressedPoint =
+        isPrimaryShiftPlacementPress &&
+        clickRange &&
+        (clickRange.focus.root ?? root) === root
+          ? toRootedPoint(clickRange.focus, root)
+          : null;
+      const shiftFrom =
+        pressedPoint &&
+        RangeApi.isRange(modelSelection) &&
+        (modelSelection.anchor.root ?? MAIN_ROOT_KEY) === root &&
+        (modelSelection.focus.root ?? MAIN_ROOT_KEY) === root &&
+        !isStoredViewSelectionAcrossRootsOrOwners(storedViewSelection, root)
+          ? withInteractionRangeRoot(modelSelection, root)
+          : null;
+      const keepsFarEnd = rootRuntime
+        ? rootRuntime.isAppleHost && !rootRuntime.isGeckoHost
+        : usesAppleDOMHotkeys(event.nativeEvent) &&
+          !isGeckoDOMHost(event.nativeEvent);
+      const shiftPivot =
+        shiftFrom && pressedPoint
+          ? toRootedPoint(
+              getShiftSpanFrom({
+                editor: focusEditor,
+                keepsFarEnd,
+                point: pressedPoint,
+                selection: shiftFrom,
+              }).anchor,
+              root
+            )
+          : null;
+      const pressedEditable = shiftPivot
+        ? target.kind === 'root-chrome'
+          ? placementDOMPoint
+            ? (findMountedEditableDOMRuntime(placementDOMPoint.node)
+                ?.rootElement ?? null)
+            : null
+          : editableRoot
+        : null;
+      const shiftSpanHasHolderBetween =
+        shiftPivot && pressedPoint
+          ? hasContentRootHolderStrictlyBetween({
+              anchor: shiftPivot,
+              editor: focusEditor,
+              focus: pressedPoint,
+              root,
+            })
+          : false;
+      const pivotDOMPoint =
+        shiftPivot &&
+        pressedPoint &&
+        !shiftSpanHasHolderBetween &&
+        pressedEditable
+          ? resolveDOMPointInRoot(focusEditor, shiftPivot, pressedEditable)
+          : null;
+      const focusDOMPoint =
+        pivotDOMPoint && pressedPoint && pressedEditable
+          ? placementDOMPoint &&
+            placementDOMPoint.node.nodeType === 3 &&
+            isDOMPointInPressedEditable(pressedEditable, [
+              placementDOMPoint.node,
+              placementDOMPoint.offset,
+            ])
+            ? ([placementDOMPoint.node, placementDOMPoint.offset] as [
+                Node,
+                number,
+              ])
+            : resolveDOMPointInRoot(focusEditor, pressedPoint, pressedEditable)
+          : null;
+      const nativeShiftWrite =
+        shiftPivot &&
+        pressedPoint &&
+        pressedEditable &&
+        pivotDOMPoint &&
+        focusDOMPoint &&
+        isDOMPointInPressedEditable(pressedEditable, pivotDOMPoint) &&
+        isDOMPointInPressedEditable(pressedEditable, focusDOMPoint)
+          ? {
+              editable: pressedEditable,
+              focus: focusDOMPoint,
+              pivot: pivotDOMPoint,
+              range: { anchor: shiftPivot, focus: pressedPoint },
+            }
+          : null;
+
+      if (ignoreBlankEditableRootClick && !startRange) {
+        action = { type: 'ignore' };
+      }
+
+      const existingSelectionProjectedDragEndpoint = nativeEditableTextTarget
+        ? profilePliteReactDuration(
+            'root-mousedown.resolve-existing-selection-endpoint',
+            () =>
+              resolveExistingSelectionProjectedDragEndpoint({
+                editor,
+                event,
+                getMountedViewEditor,
+              })
+          )
+        : null;
+      const resolvedProjectedDragEndpoint =
+        event.button !== 0 ||
+        nativeEditableMultiClick ||
+        ignoreBlankEditableRootClick ||
+        ignoreBlankNativeEditableClick ||
+        ignoreBlankRootChromeClick ||
+        rootEdgeCoordinatePlacement
+          ? null
+          : (existingSelectionProjectedDragEndpoint ??
+            profilePliteReactDuration(
+              'root-mousedown.resolve-projected-drag-endpoint',
+              () =>
+                resolveProjectedDragEndpoint({
+                  editor,
+                  event,
+                  getMountedViewEditor,
+                  range: startRange ?? undefined,
+                  root: rootChromeCoordinatePlacement ? root : undefined,
+                })
+            ));
+      const projectedDragEndpoint = shiftPivot
+        ? (anchorDragAtHeldSelection(
+            resolvedProjectedDragEndpoint,
+            shiftPivot,
+            root
+          ) ?? resolvedProjectedDragEndpoint)
+        : resolvedProjectedDragEndpoint;
+
+      const projectedDragEditor = projectedDragEndpoint?.owner
+        ? (getMountedViewEditor(projectedDragEndpoint.owner.ownerRoot) ??
+          editor)
+        : editor;
+
+      let nativeShiftPress = false;
+
+      const eventDocument = event.currentTarget.ownerDocument;
+      const previousProjectedDrag = getPendingProjectedDrag(eventDocument);
+
+      previousProjectedDrag?.releaseCleanup();
+      previousProjectedDrag?.finish();
+      let activeProjectedDrag: PendingProjectedDrag | null = null;
+      if (projectedDragEndpoint) {
+        const nextProjectedDrag: PendingProjectedDrag = {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          browserOwned: nativeSelectionOwnsInteraction,
+          cancel: () => {
+            setNativeSelectionDragActive(rootRuntime, false);
+            if (
+              !nextProjectedDrag.browserOwned &&
+              (!nativeShiftPress ||
+                nextProjectedDrag.wroteViewSelection ||
+                nextProjectedDrag.ownsSettledSelection)
+            ) {
+              selectionBridge?.finishProjectedDrag();
+            }
+          },
+          editableElement: resolveInteractionEditable(
+            event,
+            projectedDragEditor
+          ),
+          editor: projectedDragEditor,
+          endpoint: projectedDragEndpoint,
+          ownerDocument: eventDocument,
+          ownsSettledSelection: false,
+          runtime: rootRuntime,
+          wroteViewSelection: false,
+          finish: () => {
+            setNativeSelectionDragActive(rootRuntime, false);
+            if (
+              !nextProjectedDrag.browserOwned &&
+              (!nativeShiftPress ||
+                nextProjectedDrag.wroteViewSelection ||
+                nextProjectedDrag.ownsSettledSelection)
+            ) {
+              selectionBridge?.finishProjectedDrag();
+              refreshPliteViewSelection(projectedDragEditor);
+            }
+            if (nextProjectedDrag.ownsSettledSelection) {
+              focusPliteEditableAfterEventFrame(
+                getMountedViewEditor(projectedDragEndpoint.root) ??
+                  projectedDragEditor
+              );
+            }
+          },
+          releaseCleanup: () => {},
+        };
+
+        activeProjectedDrag = nextProjectedDrag;
+        setPendingProjectedDrag(eventDocument, nextProjectedDrag);
+        ownedProjectedDragRef.current = nextProjectedDrag;
+      } else {
+        setPendingProjectedDrag(eventDocument, null);
+        ownedProjectedDragRef.current = null;
+      }
+      if (nativeSelectionOwnsInteraction && event.button === 0) {
+        setNativeSelectionDragActive(rootRuntime, true);
+      }
+      if (
+        activeProjectedDrag?.browserOwned &&
+        !nativeEditableMultiClick &&
+        !nativeEditableSelectedTextTarget &&
+        !nativeEditableModifiedClick
+      ) {
+        writePliteViewSelection(activeProjectedDrag.editor, null);
+        collapseModelSelectionToProjectedDragAnchor({
+          anchor: activeProjectedDrag.endpoint,
+          editor: activeProjectedDrag.editor,
+        });
+      }
+      if (activeProjectedDrag) {
+        activeProjectedDrag.releaseCleanup =
+          attachProjectedDragReleaseListeners(
+            activeProjectedDrag,
+            event.currentTarget
+          );
+      }
+
+      pendingInteractionRef.current = {
+        action,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        coordinateDragSelection: coordinateDragRootChromePlacement,
+        currentRange: nativeShiftWrite ? nativeShiftWrite.range : clickRange,
+        dragAnchor: nativeShiftWrite ? nativeShiftWrite.range.anchor : null,
+        nativeSelectedTextClick: nativeEditableSelectedTextTarget,
+        placementDOMPoint,
+        preventNativeSelection,
+        primaryButton: button === 0,
+        startRange: clickRange,
+      };
+
+      if (
+        preventNativeSelection ||
+        ('preventDefault' in action && action.preventDefault)
+      ) {
+        // native-override: prevent browser caret fallback or focus blur when Plite owns root activation, coordinate placement, Shift-click, or blank-click suppression
+        event.preventDefault();
+      }
+
+      if (action.type === 'ignore') {
+        return;
+      }
+
+      const armedInteraction = pendingInteractionRef.current;
+
+      cancelNextPressRef.current?.();
+      cancelNextPressRef.current = onNextPress(event.currentTarget, () => {
+        cancelNextPressRef.current = null;
+        if (pendingInteractionRef.current === armedInteraction) {
+          pendingInteractionRef.current = ignoreInteraction();
+        }
+      });
+
+      if (
+        action.type === 'place-editable-root' &&
+        rootEdgeCoordinatePlacement
+      ) {
+        clearEditableDOMSelectionForEvent(event, editor);
+      }
+
+      if (action.type === 'place-editable-root') {
+        return;
+      }
+
+      if (action.type === 'place-native-editable') {
+        if (nativeShiftWrite && shiftFrom) {
+          const selectionTree = nativeShiftWrite.editable.getRootNode() as
+            | Document
+            | ShadowRoot;
+          const domSelection = getSelection(selectionTree);
+
+          if (domSelection) {
+            const domMatches = sameDOMSelectionPoints(
+              readEditableDOMSelectionPoints(
+                nativeShiftWrite.editable,
+                domSelection
+              ),
+              {
+                anchor: nativeShiftWrite.pivot,
+                focus: nativeShiftWrite.focus,
+              }
+            );
+            const alreadySelected =
+              domMatches && RangeApi.equals(shiftFrom, nativeShiftWrite.range);
+
+            if (readPliteViewSelection(focusEditor)) {
+              writePliteViewSelection(focusEditor, null);
+            }
+            focusPressedView(nativeShiftWrite.editable);
+            if (!isElementFocused(nativeShiftWrite.editable)) {
+              nativeShiftWrite.editable.focus({ preventScroll: true });
+            }
+            const accepted = domMatches
+              ? canWriteEditableDOMSelection(nativeShiftWrite.editable, {
+                  editor: focusEditor,
+                })
+              : writeEditableDOMSelection(
+                  nativeShiftWrite.editable,
+                  {
+                    anchor: nativeShiftWrite.pivot,
+                    focus: nativeShiftWrite.focus,
+                  },
+                  { editor: focusEditor, record: 'user' }
+                );
+
+            if (!accepted) {
+              return;
+            }
+
+            const mountedRuntime = findMountedEditableDOMRuntime(
+              nativeShiftWrite.editable
+            );
+
+            nativeShiftPress = true;
+            mountedRuntime?.markOwnedPressGesture();
+            mountedRuntime?.prepareNativeShiftSelection(!alreadySelected);
+            return;
+          }
+          pendingInteractionRef.current.dragAnchor = null;
+          pendingInteractionRef.current.currentRange = clickRange;
+        }
+        if (clickRange) {
+          profilePliteReactDuration(
+            'root-mousedown.apply-place-native-selection',
+            () =>
+              applyInteractionAction(
+                {
+                  range: clickRange,
+                  type: 'set-selection',
+                },
+                { placementDOMPoint }
+              )
+          );
+        }
+        return;
+      }
+
+      const receipt = getPlacementGeneration(focusEditor);
+      const superseded = watchFocusSuperseded(focusEditor, event.currentTarget);
+
+      scheduleHeldFrame(
+        'root-interaction-mouse-down',
+        () => {
+          applyInteractionAction(
+            resolveRootInteractionMouseUp({
+              eventRange: null,
+              pendingAction: action,
+              selection,
+            }),
+            { receipt, superseded }
+          );
+        },
+        event.currentTarget,
+        'model'
+      );
+    });
+  };
+
+  const onMouseMoveCapture: MouseEventHandler<HTMLElement> = (event) => {
+    const {
       disabled,
       editor,
       getMountedViewEditor,
-      pendingInteractionRef,
       root,
-      rootRuntime,
+      runtime: rootRuntime,
       selectionBridge,
-    ]
-  );
+    } = getOptions();
+    const pendingInteraction = pendingInteractionRef.current;
+    const projectedDrag = getPendingProjectedDrag(
+      event.currentTarget.ownerDocument
+    );
 
-  const onMouseUpCapture = useCallback<MouseEventHandler<HTMLElement>>(
-    (event) => {
-      const button = event.button ?? 0;
-
-      if (button !== 0 && button !== 2) {
-        return;
-      }
-
-      const pendingInteraction = pendingInteractionRef.current;
-      pendingInteractionRef.current = ignoreInteraction();
-      stopDragAutoScroll(pendingDragAutoScrollRef);
+    if ((event.buttons & 1) === 0) {
       setNativeSelectionDragActive(rootRuntime, false);
-      const { action: pendingAction } = pendingInteraction;
-      const eventDocument = event.currentTarget.ownerDocument;
-      const projectedDrag = getPendingProjectedDrag(eventDocument);
-      setPendingProjectedDrag(eventDocument, null);
-      if (ownedProjectedDragRef.current === projectedDrag) {
-        ownedProjectedDragRef.current = null;
-      }
-      projectedDrag?.releaseCleanup();
-      const { currentTarget } = event;
-      const pointerMoved = hasPointerMoved(pendingInteraction, event);
-
-      if (
-        pendingInteraction.nativeSelectedTextClick &&
-        !pointerMoved &&
-        event.button === 0 &&
-        event.detail === 1 &&
-        !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-      ) {
-        const pressFence = (
-          rootRuntime ?? findMountedEditableDOMRuntime(currentTarget)
-        )?.pressFence;
-
-        if (pressFence?.isOpen) {
-          const focusEditor = getMountedViewEditor(root) ?? editor;
-          const placement = getEditableRootChromeCoordinatePlacement({
-            editor,
-            event,
-            includeInsideString: true,
-          });
-          const caret = placement
-            ? resolveCoordinatePlacementTarget({
-                editor: focusEditor,
-                event,
-                placement,
-              })
-            : {
-                placementDOMPoint: null,
-                range: focusEditor.api.dom.resolveEventRange(event.nativeEvent),
-              };
-
-          pressFence.awaitCollapse(() => {
-            if (caret.range) {
-              applyInteractionAction(
-                { range: caret.range, type: 'set-selection' },
-                { placementDOMPoint: caret.placementDOMPoint }
-              );
-            }
-          });
-        }
-      }
-
-      if (
-        pointerMoved &&
-        ((projectedDrag && !projectedDrag.browserOwned) ||
-          canApplyCoordinateDragSelection(pendingInteraction, root)) &&
-        shouldIgnoreDragTarget(event)
-      ) {
-        // native-override: mark drag release over external or interactive targets handled so runtime mouseup sync does not overwrite Plite selection
-        event.preventDefault();
-        projectedDrag?.finish();
-        return;
-      }
-
-      const importExpandedDOMSelection = () => {
-        // Mouseup capture runs before the browser collapses a plain click.
-        // The scheduled import below observes the native result instead.
-        if (!pointerMoved) return 'none' as const;
-
-        const expandedDOMSelection =
-          getExpandedDOMSelectionInTarget(currentTarget);
-
-        if (!expandedDOMSelection) return 'none' as const;
-
-        selectionBridge?.importDOMSelection();
-        if (
-          shouldReplayMouseUpDOMSelection({
-            hasExpandedDOMRange: true,
-            isFirefox: needsMouseUpDOMSelectionReplay(currentTarget),
-            nativeSelectedTextClick: pendingInteraction.nativeSelectedTextClick,
-            pointerMoved,
-          })
-        ) {
-          const replaySnapshot = editor.read.runtime.snapshot();
-          const replayInteractionEpoch = interactionEpochRef.current;
-
-          const scheduled = scheduleHeldFrame(
-            'root-interaction-selection-replay',
-            () => {
-              const currentSnapshot = editor.read.runtime.snapshot();
-
-              if (
-                !shouldRestoreMouseUpDOMSelection({
-                  currentSelection: currentSnapshot.selection,
-                  replaySelection: replaySnapshot.selection,
-                  sameDocument:
-                    currentSnapshot.children === replaySnapshot.children,
-                  sameInteraction:
-                    interactionEpochRef.current === replayInteractionEpoch,
-                })
-              ) {
-                return;
-              }
-
-              const claims = findMountedEditableDOMRuntime(
-                expandedDOMSelection.anchor[0]
-              )?.selectionClaims;
-
-              if (claims && !claims.mayRedraw(expandedDOMSelection)) return;
-
-              if (
-                !hasExpandedDOMSelectionInTarget(currentTarget) &&
-                !restoreDOMSelectionInTarget(
-                  currentTarget,
-                  expandedDOMSelection
-                )
-              ) {
-                return;
-              }
-
-              selectionBridge?.importDOMSelection();
-            },
-            currentTarget
-          );
-
-          if (!scheduled) {
-            return 'imported' as const;
-          }
-
-          return 'replay' as const;
-        }
-
-        return 'imported' as const;
-      };
-
       if (projectedDrag) {
-        const appliedProjectedDrag = applyProjectedDragSelectionFromEvent({
-          event,
-          getMountedViewEditor,
-          projectedDrag,
-          selectionBridge,
-        });
-
-        if (appliedProjectedDrag) {
-          projectedDrag.browserOwned = false;
-        }
-        projectedDrag.finish();
-        if (appliedProjectedDrag) {
-          return;
-        }
+        finishPendingProjectedDrag(projectedDrag);
       }
+      stopDragAutoScroll(pendingDragAutoScrollRef);
+      return;
+    }
 
-      if (pendingAction.type === 'ignore') {
-        const target = resolveRootInteractionTarget({
-          currentTarget,
-          target: event.target,
-        });
-        const nativeEditableTextTarget =
-          target.kind === 'native-editable' &&
-          !!closestShadowAware(target.target, NATIVE_EDITABLE_TEXT_TARGET);
+    if (
+      ((projectedDrag && !projectedDrag.browserOwned) ||
+        canApplyCoordinateDragSelection(pendingInteraction, root)) &&
+      shouldIgnoreDragTarget(event)
+    ) {
+      // native-override: prevent native text selection from leaking into external or interactive targets during an active Plite-owned drag
+      event.preventDefault();
+      stopDragAutoScroll(pendingDragAutoScrollRef);
+      return;
+    }
 
-        if (!disabled && !readPliteViewSelection(editor)) {
-          const expandedSelectionImport = importExpandedDOMSelection();
+    if (
+      projectedDrag &&
+      applyProjectedDragSelectionFromEvent({
+        event,
+        getMountedViewEditor,
+        projectedDrag,
+        selectionBridge,
+      })
+    ) {
+      projectedDrag.browserOwned = false;
+      setNativeSelectionDragActive(rootRuntime, false);
+      stopDragAutoScroll(pendingDragAutoScrollRef);
+      return;
+    }
 
-          if (
-            nativeEditableTextTarget &&
-            expandedSelectionImport !== 'replay'
-          ) {
-            if (expandedSelectionImport === 'none') {
-              selectionBridge?.importDOMSelection();
-            }
-            const importInteractionEpoch = interactionEpochRef.current;
-            const importReceipt = getPlacementGeneration(editor);
-            const importMutationVersion = getMutationVersion(
-              getEditorRuntimeOwner(editor)
-            );
+    if (
+      disabled ||
+      !canApplyCoordinateDragSelection(pendingInteraction, root)
+    ) {
+      stopDragAutoScroll(pendingDragAutoScrollRef);
+      return;
+    }
 
-            scheduleHeldFrame(
-              'root-interaction-selection-import',
-              () => {
-                if (
-                  interactionEpochRef.current !== importInteractionEpoch ||
-                  placedSince(editor, importReceipt) ||
-                  getMutationVersion(getEditorRuntimeOwner(editor)) !==
-                    importMutationVersion
-                ) {
-                  return;
-                }
-                if (!readPliteViewSelection(editor)) {
-                  selectionBridge?.importDOMSelection();
-                }
-              },
-              currentTarget
-            );
-          }
-        }
+    const focusEditor = getMountedViewEditor(root) ?? editor;
+    const eventRange = focusEditor.api.dom.resolveEventRange(event.nativeEvent);
 
-        return;
-      }
+    if (
+      pendingInteraction.startRange &&
+      hasPointerMoved(pendingInteraction, event)
+    ) {
+      // native-override: prevent native browser drag selection while Plite owns coordinate drag selection and autoscroll
+      event.preventDefault();
 
-      if (disabled) {
-        return;
-      }
-
-      if (
-        ('preventDefault' in pendingAction && pendingAction.preventDefault) ||
-        pendingInteraction.preventNativeSelection
-      ) {
-        // native-override: mark owned mouseup handled so runtime mouseup sync does not overwrite Plite focus or placement
-        event.preventDefault();
-      }
-
-      if (
-        pendingAction.type === 'place-native-editable' &&
-        importExpandedDOMSelection() !== 'none'
-      ) {
-        return;
-      }
-
-      const focusEditor = getMountedViewEditor(root) ?? editor;
-      const eventRange = focusEditor.api.dom.resolveEventRange(
-        event.nativeEvent
-      );
-      if (
-        canApplyCoordinateDragSelection(pendingInteraction, root) &&
-        eventRange &&
-        pendingInteraction.startRange &&
-        pointerMoved
-      ) {
+      if (eventRange) {
         const nextRange = createDragSelectionRange({
           anchor: pendingInteraction.dragAnchor,
           endRange: eventRange,
           startRange: pendingInteraction.startRange,
         });
-        if (
-          isDragSelectionOppositePointerDirection({
-            delta: event.clientY - pendingInteraction.clientY,
-            nextRange,
-            startRange: pendingInteraction.startRange,
-          })
-        ) {
-          return;
-        }
-
-        if (pendingInteraction.dragAnchor) {
-          applyModelDragSelection({
-            editor: focusEditor,
-            range: nextRange,
-            root,
-            selectionBridge,
-          });
-          return;
-        }
-
-        applyInteractionAction({
+        applyModelDragSelection({
+          editor: focusEditor,
           range: nextRange,
-          type: 'set-selection',
+          root,
+          selectionBridge,
+        });
+        pendingInteraction.currentRange = nextRange;
+      }
+
+      const runtime =
+        findMountedEditableDOMRuntime(event.currentTarget) ??
+        getMountedEditableDOMRuntime(focusEditor);
+      const phaseScheduler =
+        rootRuntime?.domPhaseScheduler ?? runtime?.domPhaseScheduler;
+
+      if (phaseScheduler) {
+        updateDragAutoScroll(
+          pendingDragAutoScrollRef,
+          {
+            clientX: event.clientX,
+            clientY: event.clientY,
+            currentRange:
+              pendingInteraction.currentRange ?? pendingInteraction.startRange,
+            dragAnchor: pendingInteraction.dragAnchor,
+            editor: focusEditor,
+            root,
+            rootElement: event.currentTarget,
+            selectionBridge,
+            startRange: pendingInteraction.startRange,
+          },
+          phaseScheduler
+        );
+      } else {
+        stopDragAutoScroll(pendingDragAutoScrollRef);
+      }
+    } else {
+      stopDragAutoScroll(pendingDragAutoScrollRef);
+    }
+  };
+
+  const onMouseUpCapture: MouseEventHandler<HTMLElement> = (event) => {
+    const {
+      disabled,
+      editor,
+      getMountedViewEditor,
+      root,
+      runtime: rootRuntime,
+      selection,
+      selectionBridge,
+    } = getOptions();
+    const button = event.button ?? 0;
+
+    if (button !== 0 && button !== 2) {
+      return;
+    }
+
+    const pendingInteraction = pendingInteractionRef.current;
+    pendingInteractionRef.current = ignoreInteraction();
+    stopDragAutoScroll(pendingDragAutoScrollRef);
+    setNativeSelectionDragActive(rootRuntime, false);
+    const { action: pendingAction } = pendingInteraction;
+    const eventDocument = event.currentTarget.ownerDocument;
+    const projectedDrag = getPendingProjectedDrag(eventDocument);
+    setPendingProjectedDrag(eventDocument, null);
+    if (ownedProjectedDragRef.current === projectedDrag) {
+      ownedProjectedDragRef.current = null;
+    }
+    projectedDrag?.releaseCleanup();
+    const { currentTarget } = event;
+    const pointerMoved = hasPointerMoved(pendingInteraction, event);
+
+    if (
+      pendingInteraction.nativeSelectedTextClick &&
+      !pointerMoved &&
+      event.button === 0 &&
+      event.detail === 1 &&
+      !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    ) {
+      const pressFence = (
+        rootRuntime ?? findMountedEditableDOMRuntime(currentTarget)
+      )?.pressFence;
+
+      if (pressFence?.isOpen) {
+        const focusEditor = getMountedViewEditor(root) ?? editor;
+        const placement = getEditableRootChromeCoordinatePlacement({
+          editor,
+          event,
+          includeInsideString: true,
+        });
+        const caret = placement
+          ? resolveCoordinatePlacementTarget({
+              editor: focusEditor,
+              event,
+              placement,
+            })
+          : {
+              placementDOMPoint: null,
+              range: focusEditor.api.dom.resolveEventRange(event.nativeEvent),
+            };
+
+        pressFence.awaitCollapse(() => {
+          if (caret.range) {
+            applyInteractionAction(
+              { range: caret.range, type: 'set-selection' },
+              { placementDOMPoint: caret.placementDOMPoint }
+            );
+          }
+        });
+      }
+    }
+
+    if (
+      pointerMoved &&
+      ((projectedDrag && !projectedDrag.browserOwned) ||
+        canApplyCoordinateDragSelection(pendingInteraction, root)) &&
+      shouldIgnoreDragTarget(event)
+    ) {
+      // native-override: mark drag release over external or interactive targets handled so runtime mouseup sync does not overwrite Plite selection
+      event.preventDefault();
+      projectedDrag?.finish();
+      return;
+    }
+
+    const importExpandedDOMSelection = () => {
+      // Mouseup capture runs before the browser collapses a plain click.
+      // The scheduled import below observes the native result instead.
+      if (!pointerMoved) return 'none' as const;
+
+      const expandedDOMSelection =
+        getExpandedDOMSelectionInTarget(currentTarget);
+
+      if (!expandedDOMSelection) return 'none' as const;
+
+      selectionBridge?.importDOMSelection();
+      if (
+        shouldReplayMouseUpDOMSelection({
+          hasExpandedDOMRange: true,
+          isFirefox: needsMouseUpDOMSelectionReplay(currentTarget),
+          nativeSelectedTextClick: pendingInteraction.nativeSelectedTextClick,
+          pointerMoved,
+        })
+      ) {
+        const replaySnapshot = editor.read.runtime.snapshot();
+        const replayInteractionEpoch = interactionEpochRef.current;
+
+        const scheduled = scheduleHeldFrame(
+          'root-interaction-selection-replay',
+          () => {
+            const currentSnapshot = editor.read.runtime.snapshot();
+
+            if (
+              !shouldRestoreMouseUpDOMSelection({
+                currentSelection: currentSnapshot.selection,
+                replaySelection: replaySnapshot.selection,
+                sameDocument:
+                  currentSnapshot.children === replaySnapshot.children,
+                sameInteraction:
+                  interactionEpochRef.current === replayInteractionEpoch,
+              })
+            ) {
+              return;
+            }
+
+            const claims = findMountedEditableDOMRuntime(
+              expandedDOMSelection.anchor[0]
+            )?.selectionClaims;
+
+            if (claims && !claims.mayRedraw(expandedDOMSelection)) return;
+
+            if (
+              !hasExpandedDOMSelectionInTarget(currentTarget) &&
+              !restoreDOMSelectionInTarget(currentTarget, expandedDOMSelection)
+            ) {
+              return;
+            }
+
+            selectionBridge?.importDOMSelection();
+          },
+          currentTarget
+        );
+
+        if (!scheduled) {
+          return 'imported' as const;
+        }
+
+        return 'replay' as const;
+      }
+
+      return 'imported' as const;
+    };
+
+    if (projectedDrag) {
+      const appliedProjectedDrag = applyProjectedDragSelectionFromEvent({
+        event,
+        getMountedViewEditor,
+        projectedDrag,
+        selectionBridge,
+      });
+
+      if (appliedProjectedDrag) {
+        projectedDrag.browserOwned = false;
+      }
+      projectedDrag.finish();
+      if (appliedProjectedDrag) {
+        return;
+      }
+    }
+
+    if (pendingAction.type === 'ignore') {
+      const target = resolveRootInteractionTarget({
+        currentTarget,
+        target: event.target,
+      });
+      const nativeEditableTextTarget =
+        target.kind === 'native-editable' &&
+        !!closestShadowAware(target.target, NATIVE_EDITABLE_TEXT_TARGET);
+
+      if (!disabled && !readPliteViewSelection(editor)) {
+        const expandedSelectionImport = importExpandedDOMSelection();
+
+        if (nativeEditableTextTarget && expandedSelectionImport !== 'replay') {
+          if (expandedSelectionImport === 'none') {
+            selectionBridge?.importDOMSelection();
+          }
+          const importInteractionEpoch = interactionEpochRef.current;
+          const importReceipt = getPlacementGeneration(editor);
+          const importMutationVersion = getMutationVersion(
+            getEditorRuntimeOwner(editor)
+          );
+
+          scheduleHeldFrame(
+            'root-interaction-selection-import',
+            () => {
+              if (
+                interactionEpochRef.current !== importInteractionEpoch ||
+                placedSince(editor, importReceipt) ||
+                getMutationVersion(getEditorRuntimeOwner(editor)) !==
+                  importMutationVersion
+              ) {
+                return;
+              }
+              if (!readPliteViewSelection(editor)) {
+                selectionBridge?.importDOMSelection();
+              }
+            },
+            currentTarget
+          );
+        }
+      }
+
+      return;
+    }
+
+    if (disabled) {
+      return;
+    }
+
+    if (
+      ('preventDefault' in pendingAction && pendingAction.preventDefault) ||
+      pendingInteraction.preventNativeSelection
+    ) {
+      // native-override: mark owned mouseup handled so runtime mouseup sync does not overwrite Plite focus or placement
+      event.preventDefault();
+    }
+
+    if (
+      pendingAction.type === 'place-native-editable' &&
+      importExpandedDOMSelection() !== 'none'
+    ) {
+      return;
+    }
+
+    const focusEditor = getMountedViewEditor(root) ?? editor;
+    const eventRange = focusEditor.api.dom.resolveEventRange(event.nativeEvent);
+    if (
+      canApplyCoordinateDragSelection(pendingInteraction, root) &&
+      eventRange &&
+      pendingInteraction.startRange &&
+      pointerMoved
+    ) {
+      const nextRange = createDragSelectionRange({
+        anchor: pendingInteraction.dragAnchor,
+        endRange: eventRange,
+        startRange: pendingInteraction.startRange,
+      });
+      if (
+        isDragSelectionOppositePointerDirection({
+          delta: event.clientY - pendingInteraction.clientY,
+          nextRange,
+          startRange: pendingInteraction.startRange,
+        })
+      ) {
+        return;
+      }
+
+      if (pendingInteraction.dragAnchor) {
+        applyModelDragSelection({
+          editor: focusEditor,
+          range: nextRange,
+          root,
+          selectionBridge,
         });
         return;
       }
 
-      if (
-        canApplyCoordinateDragSelection(pendingInteraction, root) &&
-        pendingInteraction.startRange &&
-        pointerMoved
-      ) {
-        return;
-      }
+      applyInteractionAction({
+        range: nextRange,
+        type: 'set-selection',
+      });
+      return;
+    }
 
-      if (pendingInteraction.dragAnchor && !pointerMoved) {
-        return;
-      }
+    if (
+      canApplyCoordinateDragSelection(pendingInteraction, root) &&
+      pendingInteraction.startRange &&
+      pointerMoved
+    ) {
+      return;
+    }
 
-      if (
-        pendingAction.type === 'place-native-editable' &&
-        pendingInteraction.startRange &&
-        (!pointerMoved ||
-          !isRootLocalRange(pendingInteraction.startRange, root))
-      ) {
-        applyInteractionAction(
-          {
-            range: pendingInteraction.startRange,
-            type: 'set-selection',
-          },
-          { placementDOMPoint: pendingInteraction.placementDOMPoint }
-        );
-        return;
-      }
+    if (pendingInteraction.dragAnchor && !pointerMoved) {
+      return;
+    }
 
-      if (
-        (pendingAction.type === 'activate-root' ||
-          pendingAction.type === 'place-editable-root') &&
-        pendingInteraction.startRange &&
-        !pointerMoved
-      ) {
-        applyInteractionAction(
-          {
-            range: pendingInteraction.startRange,
-            type: 'set-selection',
-          },
-          { placementDOMPoint: pendingInteraction.placementDOMPoint }
-        );
-        return;
-      }
-
-      if (
-        pendingAction.type === 'place-editable-root' &&
-        !pendingInteraction.startRange &&
-        pointerMoved
-      ) {
-        return;
-      }
-
+    if (
+      pendingAction.type === 'place-native-editable' &&
+      pendingInteraction.startRange &&
+      (!pointerMoved || !isRootLocalRange(pendingInteraction.startRange, root))
+    ) {
       applyInteractionAction(
-        resolveRootInteractionMouseUp({
-          eventRange,
-          pendingAction,
-          selection,
-        })
+        {
+          range: pendingInteraction.startRange,
+          type: 'set-selection',
+        },
+        { placementDOMPoint: pendingInteraction.placementDOMPoint }
       );
-    },
-    [
-      applyInteractionAction,
-      disabled,
-      editor,
-      getMountedViewEditor,
-      pendingInteractionRef,
-      root,
-      rootRuntime,
-      scheduleHeldFrame,
-      selection,
-      selectionBridge,
-    ]
-  );
+      return;
+    }
+
+    if (
+      (pendingAction.type === 'activate-root' ||
+        pendingAction.type === 'place-editable-root') &&
+      pendingInteraction.startRange &&
+      !pointerMoved
+    ) {
+      applyInteractionAction(
+        {
+          range: pendingInteraction.startRange,
+          type: 'set-selection',
+        },
+        { placementDOMPoint: pendingInteraction.placementDOMPoint }
+      );
+      return;
+    }
+
+    if (
+      pendingAction.type === 'place-editable-root' &&
+      !pendingInteraction.startRange &&
+      pointerMoved
+    ) {
+      return;
+    }
+
+    applyInteractionAction(
+      resolveRootInteractionMouseUp({
+        eventRange,
+        pendingAction,
+        selection,
+      })
+    );
+  };
 
   return {
+    dispose,
     onMouseDownCapture,
     onMouseMoveCapture,
     onMouseUpCapture,
   };
+};
+
+export const useRootInteractionController = (
+  options: RootInteractionControllerOptions
+): RootInteractionController => {
+  const { owner: slotOwner } = useContext(PliteContentRootContext);
+  const [box] = useState(() => {
+    let current: CreateRootInteractionControllerOptions = {
+      ...options,
+      slotOwner,
+    };
+
+    return {
+      controller: createRootInteractionController(() => current),
+      sync: (next: CreateRootInteractionControllerOptions) => {
+        current = next;
+      },
+    };
+  });
+
+  useInsertionEffect(() => {
+    box.sync({ ...options, slotOwner });
+  });
+
+  useEffect(() => () => box.controller.dispose(), [box]);
+
+  return box.controller;
 };

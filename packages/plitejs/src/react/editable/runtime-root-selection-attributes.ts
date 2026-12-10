@@ -1,5 +1,3 @@
-import { useContext } from 'react';
-
 import {
   type EditorCommit,
   NodeApi,
@@ -12,9 +10,7 @@ import {
 import { findRegisteredDOMNode } from '../../dom/plugin/dom-node-path';
 import { containsShadowAware } from '../../dom/utils/dom';
 import { EDITOR_TO_RUNTIME_ID_TO_ELEMENTS } from '../../dom/utils/weak-maps';
-import { PliteContentRootContext } from '../context';
-import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
-import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
+import type { EditorSelectorContextValue } from '../hooks/use-editor-selector';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { toPublicRootOption } from '../root-key';
 import {
@@ -312,343 +308,327 @@ export const syncMountedElementSelectionAttribute = (
   }
 };
 
-export const useEditableRootSelectionAttributes = ({
+export const connectEditableRootSelectionAttributes = ({
+  addSelectorEventListener,
+  contentRootOwner,
   runtime,
 }: {
+  addSelectorEventListener: EditorSelectorContextValue['addEventListener'];
+  contentRootOwner: PliteViewBoundaryOwner | null;
   runtime: EditableDOMRuntime;
 }) => {
-  const { addEventListener: addSelectorEventListener } =
-    useRequiredEditorSelectorContext();
-  const { owner: contentRootOwner } = useContext(PliteContentRootContext);
   const { editor } = runtime;
+  const applied = new Map<HTMLElement, SelectionMatch>();
+  const owner = getEditorRuntime(editor);
+  const rootKey = toInternalRoot(editor.read.view.root());
+  let cached: {
+    projected: PliteViewSelection | null;
+    selection: ResolvedViewSelection | null;
+    version: number;
+  } | null = null;
+  let lastFocusedRoot: HTMLElement | null = null;
+  let disposed = false;
 
-  useIsomorphicLayoutEffect(() => {
-    const applied = new Map<HTMLElement, SelectionMatch>();
-    const owner = getEditorRuntime(editor);
-    const rootKey = toInternalRoot(editor.read.view.root());
-    let cached: {
-      projected: PliteViewSelection | null;
-      selection: ResolvedViewSelection | null;
-      version: number;
-    } | null = null;
-    let lastFocusedRoot: HTMLElement | null = null;
-    let disposed = false;
+  const getSelection = (version: number) => {
+    const projected = readPliteViewSelection(editor);
 
-    const getSelection = (version: number) => {
-      const projected = readPliteViewSelection(editor);
+    if (cached?.version === version && cached.projected === projected) {
+      return cached.selection;
+    }
+    const selection = projected
+      ? resolveProjectedViewSelection(editor, projected, contentRootOwner)
+      : resolveRuntimeViewSelection(editor);
 
-      if (cached?.version === version && cached.projected === projected) {
-        return cached.selection;
+    cached = { projected, selection, version };
+
+    return selection;
+  };
+
+  const applyDom = (dom: HTMLElement, match: SelectionMatch | null) => {
+    if (!match) {
+      if (applied.delete(dom)) stampSelection(dom, null);
+      return;
+    }
+    if (applied.get(dom) !== match) {
+      stampSelection(dom, match);
+      applied.set(dom, match);
+    }
+  };
+
+  const clearAll = () => {
+    for (const dom of applied.keys()) stampSelection(dom, null);
+    applied.clear();
+  };
+
+  const syncFocused = () => {
+    if (disposed) return;
+    const root = runtime.rootElement;
+
+    if (lastFocusedRoot && lastFocusedRoot !== root) {
+      setAttr(lastFocusedRoot, ATTR_FOCUSED, null);
+    }
+    lastFocusedRoot = root;
+    if (root) {
+      setAttr(
+        root,
+        ATTR_FOCUSED,
+        editor.read((s) => s.view.isFocused()) ? 'true' : null
+      );
+    }
+  };
+
+  const syncSelectionAttributes = () => {
+    if (disposed) return;
+    const root = runtime.rootElement;
+
+    cached = null;
+    if (!root) {
+      clearAll();
+      return;
+    }
+
+    const snapshot = getEditorSnapshot(editor);
+    const next = getSelection(snapshot.version);
+
+    if (!next) {
+      clearAll();
+      return;
+    }
+
+    const { index } = snapshot;
+    const seen = new Set<HTMLElement>();
+    const mark = (nodeKey: NodeKey | null, match: SelectionMatch) => {
+      const dom = nodeKey ? findRegisteredDOMNode(editor, nodeKey, root) : null;
+
+      if (dom && isElementHost(dom)) {
+        seen.add(dom);
+        applyDom(dom, match);
       }
-      const selection = projected
-        ? resolveProjectedViewSelection(editor, projected, contentRootOwner)
-        : resolveRuntimeViewSelection(editor);
-
-      cached = { projected, selection, version };
-
-      return selection;
     };
 
-    const applyDom = (dom: HTMLElement, match: SelectionMatch | null) => {
-      if (!match) {
-        if (applied.delete(dom)) stampSelection(dom, null);
-        return;
+    if (next.singlePath) {
+      for (let d = 1; d < next.singlePath.length; d += 1) {
+        mark(index.keyAt(next.singlePath.slice(0, d)), next.mode);
       }
-      if (applied.get(dom) !== match) {
-        stampSelection(dom, match);
-        applied.set(dom, match);
-      }
-    };
+    } else if (next.nodePaths) {
+      const exactKeys = new Set<NodeKey>();
+      const visitedAncestors = new Set<NodeKey>();
+      const visitedSubtrees = new Set<NodeKey>();
 
-    const clearAll = () => {
-      for (const dom of applied.keys()) stampSelection(dom, null);
-      applied.clear();
-    };
+      for (const candidate of next.nodePaths) {
+        const key = index.keyAt(candidate);
 
-    const syncFocused = () => {
-      if (disposed) return;
-      const root = runtime.rootElement;
-
-      if (lastFocusedRoot && lastFocusedRoot !== root) {
-        setAttr(lastFocusedRoot, ATTR_FOCUSED, null);
-      }
-      lastFocusedRoot = root;
-      if (root) {
-        setAttr(
-          root,
-          ATTR_FOCUSED,
-          editor.read((s) => s.view.isFocused()) ? 'true' : null
-        );
-      }
-    };
-
-    const syncSelectionAttributes = () => {
-      if (disposed) return;
-      const root = runtime.rootElement;
-
-      cached = null;
-      if (!root) {
-        clearAll();
-        return;
+        if (key) {
+          exactKeys.add(key);
+          mark(key, next.mode);
+        }
       }
 
-      const snapshot = getEditorSnapshot(editor);
-      const next = getSelection(snapshot.version);
+      const markDescendants = (node: unknown, path: readonly number[]) => {
+        if (!node || typeof node !== 'object' || !('children' in node)) {
+          return;
+        }
+        const { children } = node as { children?: readonly unknown[] };
 
-      if (!next) {
-        clearAll();
-        return;
-      }
+        if (!Array.isArray(children)) return;
+        for (let i = 0; i < children.length; i += 1) {
+          const child = children[i];
 
-      const { index } = snapshot;
-      const seen = new Set<HTMLElement>();
-      const mark = (nodeKey: NodeKey | null, match: SelectionMatch) => {
-        const dom = nodeKey
-          ? findRegisteredDOMNode(editor, nodeKey, root)
-          : null;
+          if (!child || typeof child !== 'object' || !('children' in child)) {
+            continue;
+          }
+          const childPath = [...path, i];
+          const childKey = index.keyAt(childPath);
 
-        if (dom && isElementHost(dom)) {
-          seen.add(dom);
-          applyDom(dom, match);
+          if (childKey) {
+            if (visitedSubtrees.has(childKey)) continue;
+            visitedSubtrees.add(childKey);
+            if (!exactKeys.has(childKey)) mark(childKey, 'intersects');
+          }
+          markDescendants(child, childPath);
         }
       };
 
-      if (next.singlePath) {
-        for (let d = 1; d < next.singlePath.length; d += 1) {
-          mark(index.keyAt(next.singlePath.slice(0, d)), next.mode);
+      for (const candidate of next.nodePaths) {
+        for (let d = candidate.length - 1; d >= 1; d -= 1) {
+          const ancKey = index.keyAt(candidate.slice(0, d));
+
+          if (!ancKey || visitedAncestors.has(ancKey)) break;
+          visitedAncestors.add(ancKey);
+          if (!exactKeys.has(ancKey)) mark(ancKey, 'intersects');
         }
-      } else if (next.nodePaths) {
-        const exactKeys = new Set<NodeKey>();
-        const visitedAncestors = new Set<NodeKey>();
-        const visitedSubtrees = new Set<NodeKey>();
+        markDescendants(getEditorLiveNode(editor, candidate), candidate);
+      }
+    } else {
+      const runtimeMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner);
 
-        for (const candidate of next.nodePaths) {
-          const key = index.keyAt(candidate);
+      if (runtimeMap && runtimeMap.size > 0) {
+        const ranges = next.ranges ?? [];
+        let useTreeWalk = runtimeMap.size > 256 && ranges.length > 0;
 
-          if (key) {
-            exactKeys.add(key);
-            mark(key, next.mode);
-          }
-        }
+        if (useTreeWalk) {
+          let estimatedBlocks = 0;
 
-        const markDescendants = (node: unknown, path: readonly number[]) => {
-          if (!node || typeof node !== 'object' || !('children' in node)) {
-            return;
-          }
-          const { children } = node as { children?: readonly unknown[] };
-
-          if (!Array.isArray(children)) return;
-          for (let i = 0; i < children.length; i += 1) {
-            const child = children[i];
-
-            if (!child || typeof child !== 'object' || !('children' in child)) {
-              continue;
+          for (const [startPath, endPath] of ranges) {
+            if (startPath.length === 0 || endPath.length === 0) {
+              useTreeWalk = false;
+              break;
             }
-            const childPath = [...path, i];
-            const childKey = index.keyAt(childPath);
-
-            if (childKey) {
-              if (visitedSubtrees.has(childKey)) continue;
-              visitedSubtrees.add(childKey);
-              if (!exactKeys.has(childKey)) mark(childKey, 'intersects');
+            estimatedBlocks += Math.max(0, endPath[0] - startPath[0] + 1);
+            if (estimatedBlocks > runtimeMap.size) {
+              useTreeWalk = false;
+              break;
             }
-            markDescendants(child, childPath);
           }
-        };
-
-        for (const candidate of next.nodePaths) {
-          for (let d = candidate.length - 1; d >= 1; d -= 1) {
-            const ancKey = index.keyAt(candidate.slice(0, d));
-
-            if (!ancKey || visitedAncestors.has(ancKey)) break;
-            visitedAncestors.add(ancKey);
-            if (!exactKeys.has(ancKey)) mark(ancKey, 'intersects');
-          }
-          markDescendants(getEditorLiveNode(editor, candidate), candidate);
         }
-      } else {
-        const runtimeMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner);
 
-        if (runtimeMap && runtimeMap.size > 0) {
-          const ranges = next.ranges ?? [];
-          let useTreeWalk = runtimeMap.size > 256 && ranges.length > 0;
+        if (useTreeWalk) {
+          const markedKeys = new Set<NodeKey>();
+          const markOnce = (nodeKey: NodeKey | null) => {
+            if (!nodeKey || markedKeys.has(nodeKey)) return;
+            markedKeys.add(nodeKey);
+            mark(nodeKey, next.mode);
+          };
+          const walkIntersecting = (
+            children: readonly unknown[],
+            prefix: readonly number[],
+            startPath: Path,
+            endPath: Path
+          ) => {
+            const lo = isPathPrefix(prefix, startPath)
+              ? (startPath[prefix.length] ?? 0)
+              : 0;
+            const hi = isPathPrefix(prefix, endPath)
+              ? Math.min(
+                  endPath[prefix.length] ?? children.length - 1,
+                  children.length - 1
+                )
+              : children.length - 1;
 
-          if (useTreeWalk) {
-            let estimatedBlocks = 0;
+            for (let i = lo; i <= hi; i += 1) {
+              const child = children[i];
 
-            for (const [startPath, endPath] of ranges) {
-              if (startPath.length === 0 || endPath.length === 0) {
-                useTreeWalk = false;
+              if (
+                !child ||
+                typeof child !== 'object' ||
+                !('children' in child)
+              ) {
+                continue;
+              }
+              const childPath = [...prefix, i];
+
+              markOnce(index.keyAt(childPath));
+              const grandChildren = (child as { children?: readonly unknown[] })
+                .children;
+
+              if (Array.isArray(grandChildren)) {
+                walkIntersecting(grandChildren, childPath, startPath, endPath);
+              }
+            }
+          };
+
+          for (const [startPath, endPath] of ranges) {
+            for (let i = startPath[0]; i <= endPath[0]; i += 1) {
+              const block = getEditorLiveNode(editor, [i]);
+
+              if (
+                !block ||
+                typeof block !== 'object' ||
+                !('children' in block)
+              ) {
+                continue;
+              }
+              const blockPath = [i];
+
+              markOnce(index.keyAt(blockPath));
+              const blockChildren = (block as { children?: readonly unknown[] })
+                .children;
+
+              if (Array.isArray(blockChildren)) {
+                walkIntersecting(blockChildren, blockPath, startPath, endPath);
+              }
+            }
+          }
+        } else {
+          for (const [nodeKey, elements] of runtimeMap) {
+            let hasEl = false;
+
+            for (const el of elements) {
+              if (isElementHost(el)) {
+                hasEl = true;
                 break;
               }
-              estimatedBlocks += Math.max(0, endPath[0] - startPath[0] + 1);
-              if (estimatedBlocks > runtimeMap.size) {
-                useTreeWalk = false;
-                break;
-              }
             }
-          }
+            if (!hasEl) continue;
+            const path = index.pathOf(nodeKey);
+            const match = path?.length
+              ? matchPathSelectionMode(next, path)
+              : null;
 
-          if (useTreeWalk) {
-            const markedKeys = new Set<NodeKey>();
-            const markOnce = (nodeKey: NodeKey | null) => {
-              if (!nodeKey || markedKeys.has(nodeKey)) return;
-              markedKeys.add(nodeKey);
-              mark(nodeKey, next.mode);
-            };
-            const walkIntersecting = (
-              children: readonly unknown[],
-              prefix: readonly number[],
-              startPath: Path,
-              endPath: Path
-            ) => {
-              const lo = isPathPrefix(prefix, startPath)
-                ? (startPath[prefix.length] ?? 0)
-                : 0;
-              const hi = isPathPrefix(prefix, endPath)
-                ? Math.min(
-                    endPath[prefix.length] ?? children.length - 1,
-                    children.length - 1
-                  )
-                : children.length - 1;
-
-              for (let i = lo; i <= hi; i += 1) {
-                const child = children[i];
-
-                if (
-                  !child ||
-                  typeof child !== 'object' ||
-                  !('children' in child)
-                ) {
-                  continue;
-                }
-                const childPath = [...prefix, i];
-
-                markOnce(index.keyAt(childPath));
-                const grandChildren = (
-                  child as { children?: readonly unknown[] }
-                ).children;
-
-                if (Array.isArray(grandChildren)) {
-                  walkIntersecting(
-                    grandChildren,
-                    childPath,
-                    startPath,
-                    endPath
-                  );
-                }
-              }
-            };
-
-            for (const [startPath, endPath] of ranges) {
-              for (let i = startPath[0]; i <= endPath[0]; i += 1) {
-                const block = getEditorLiveNode(editor, [i]);
-
-                if (
-                  !block ||
-                  typeof block !== 'object' ||
-                  !('children' in block)
-                ) {
-                  continue;
-                }
-                const blockPath = [i];
-
-                markOnce(index.keyAt(blockPath));
-                const blockChildren = (
-                  block as { children?: readonly unknown[] }
-                ).children;
-
-                if (Array.isArray(blockChildren)) {
-                  walkIntersecting(
-                    blockChildren,
-                    blockPath,
-                    startPath,
-                    endPath
-                  );
-                }
-              }
-            }
-          } else {
-            for (const [nodeKey, elements] of runtimeMap) {
-              let hasEl = false;
-
-              for (const el of elements) {
-                if (isElementHost(el)) {
-                  hasEl = true;
-                  break;
-                }
-              }
-              if (!hasEl) continue;
-              const path = index.pathOf(nodeKey);
-              const match = path?.length
-                ? matchPathSelectionMode(next, path)
-                : null;
-
-              if (match) mark(nodeKey, match);
-            }
+            if (match) mark(nodeKey, match);
           }
         }
       }
+    }
 
-      for (const dom of applied.keys()) {
-        if (!seen.has(dom)) {
-          stampSelection(dom, null);
-          applied.delete(dom);
-        }
+    for (const dom of applied.keys()) {
+      if (!seen.has(dom)) {
+        stampSelection(dom, null);
+        applied.delete(dom);
       }
-    };
+    }
+  };
 
-    const controller: Controller = {
-      runtime,
-      syncElement(nodeKey, element, mounted) {
-        if (disposed) return;
-        if (!mounted || !isElementHost(element)) {
-          applyDom(element, null);
-          return;
-        }
-        const snapshot = getEditorSnapshot(editor);
-        const selection = getSelection(snapshot.version);
-        const path = selection ? snapshot.index.pathOf(nodeKey) : null;
-        const match = path?.length
-          ? matchPathSelectionMode(selection, path)
-          : null;
+  const controller: Controller = {
+    runtime,
+    syncElement(nodeKey, element, mounted) {
+      if (disposed) return;
+      if (!mounted || !isElementHost(element)) {
+        applyDom(element, null);
+        return;
+      }
+      const snapshot = getEditorSnapshot(editor);
+      const selection = getSelection(snapshot.version);
+      const path = selection ? snapshot.index.pathOf(nodeKey) : null;
+      const match = path?.length
+        ? matchPathSelectionMode(selection, path)
+        : null;
 
-        applyDom(element, match);
-      },
-    };
+      applyDom(element, match);
+    },
+  };
 
-    const controllers = EDITOR_TO_CONTROLLERS.get(editor) ?? new Set();
+  const controllers = EDITOR_TO_CONTROLLERS.get(editor) ?? new Set();
 
-    controllers.add(controller);
-    EDITOR_TO_CONTROLLERS.set(editor, controllers);
+  controllers.add(controller);
+  EDITOR_TO_CONTROLLERS.set(editor, controllers);
 
-    syncFocused();
-    syncSelectionAttributes();
+  syncFocused();
+  syncSelectionAttributes();
 
-    const stopFocus = subscribeSharedEditorViewState(
-      editor,
-      'focused',
-      syncFocused
-    );
-    const stopCommit = addSelectorEventListener(syncSelectionAttributes, {
-      shouldUpdate: (commit) => shouldResyncOnCommit(rootKey, commit),
-    });
-    const stopProjected = subscribePliteViewSelection(
-      editor,
-      syncSelectionAttributes
-    );
+  const stopFocus = subscribeSharedEditorViewState(
+    editor,
+    'focused',
+    syncFocused
+  );
+  const stopCommit = addSelectorEventListener(syncSelectionAttributes, {
+    shouldUpdate: (commit) => shouldResyncOnCommit(rootKey, commit),
+  });
+  const stopProjected = subscribePliteViewSelection(
+    editor,
+    syncSelectionAttributes
+  );
 
-    return runtime.installDisposable('selection-attributes', () => {
-      disposed = true;
-      controllers.delete(controller);
-      if (controllers.size === 0) EDITOR_TO_CONTROLLERS.delete(editor);
-      stopFocus();
-      stopCommit();
-      stopProjected();
-      clearAll();
-      cached = null;
-      if (lastFocusedRoot) setAttr(lastFocusedRoot, ATTR_FOCUSED, null);
-      lastFocusedRoot = null;
-    });
-  }, [addSelectorEventListener, contentRootOwner, editor, runtime]);
+  return runtime.installDisposable('selection-attributes', () => {
+    disposed = true;
+    controllers.delete(controller);
+    if (controllers.size === 0) EDITOR_TO_CONTROLLERS.delete(editor);
+    stopFocus();
+    stopCommit();
+    stopProjected();
+    clearAll();
+    cached = null;
+    if (lastFocusedRoot) setAttr(lastFocusedRoot, ATTR_FOCUSED, null);
+    lastFocusedRoot = null;
+  });
 };

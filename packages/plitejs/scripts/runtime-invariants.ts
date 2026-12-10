@@ -115,7 +115,7 @@ const { EditableDOMRuntime, getMountedEditableDOMRuntime } =
   await import('../src/react/editable/editable-dom-runtime');
 const { attachEditableVisualViewportResizeListener, isVisualViewportShrunk } =
   await import('../src/react/editable/visual-viewport-scroll');
-const { useEditableRootGlobalLifecycle } =
+const { connectEditableRootGlobalLifecycle } =
   await import('../src/react/editable/runtime-root-lifecycle');
 
 const EDITABLE_SRC_DIR = resolve(import.meta.dir, '../src/react/editable');
@@ -332,16 +332,21 @@ await runCase('root-swap-global-drag-rebind', async () => {
   const reactRoot = createRoot(host);
 
   const Harness = () => {
-    useEditableRootGlobalLifecycle({
-      readOnly: false,
-      runtime,
-      scrollSelectionIntoView: () => {},
-    });
+    React.useEffect(
+      () =>
+        connectEditableRootGlobalLifecycle({
+          getReadOnly: () => false,
+          runtime,
+          scrollSelectionIntoView: () => {},
+        }),
+      []
+    );
     return null;
   };
 
   try {
     runtime.setRoot(rootA);
+    runtime.ensureInteractive();
     flushSync(() => {
       reactRoot.render(React.createElement(Harness));
     });

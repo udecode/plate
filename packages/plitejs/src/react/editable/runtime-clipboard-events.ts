@@ -1,14 +1,9 @@
-import {
-  type ClipboardEvent as ReactClipboardEvent,
-  useCallback,
-  useEffect,
-} from 'react';
+import type { ClipboardEvent as ReactClipboardEvent } from 'react';
 
 import { SelectionApi } from '../..';
 import { isModelOnlySelection } from '../../core/selection-protocol';
 import { isElementFocused, observeRootBoundaryEvent } from '../../dom/internal';
 import { markPlainTextPaste } from '../../dom/utils/dom';
-import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import {
   isPliteViewSelectionCollapsed,
   readPliteViewSelection,
@@ -18,13 +13,14 @@ import {
   applyEditableCut,
   applyEditablePaste,
 } from './clipboard-input-strategy';
+import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { prepareEditableClipboardKernel } from './editing-kernel';
 import {
-  type EditableInputController,
   recordEditableInputIntent,
   takeEditablePlainPasteShortcut,
 } from './input-state';
-import type { EditableEventRuntime } from './runtime-event-engine';
+import type { EditableKernelTraceRuntime } from './runtime-kernel-trace';
+import type { EditableRepairRuntime } from './runtime-repair-engine';
 import { readRuntimeSelection } from './runtime-selection-state';
 
 type ClipboardHandler = (
@@ -65,133 +61,42 @@ const routeClipboardEventToRoot = (
   ) as unknown as ReactClipboardEvent<HTMLDivElement>;
 };
 
-export const useRuntimeClipboardEvents = ({
-  editor,
-  inputController,
-  flushPendingNativeTextInput,
-  onCopy,
-  onCut,
-  onPaste,
-  readOnly,
-  repair,
-  runPaste,
-  setExplicitViewportBackedSelection,
-  viewportBackedSelection,
-  rootRef,
-  trace,
-}: {
-  editor: ReactRuntimeEditor;
-  inputController: EditableInputController;
-  flushPendingNativeTextInput?: () => void;
-  onCopy?: ClipboardHandler;
-  onCut?: ClipboardHandler;
-  onPaste?: ClipboardHandler;
-  readOnly: boolean;
-  repair: EditableEventRuntime['repair'];
-  runPaste: <T>(paste: () => T) => T;
-  setExplicitViewportBackedSelection: (nextValue: boolean) => void;
-  viewportBackedSelection: boolean;
-  rootRef: { current: HTMLDivElement | null };
-  trace: EditableEventRuntime['trace'];
-}) => {
-  const handlePaste = useCallback(
-    (event: ReactClipboardEvent<HTMLDivElement>) => {
-      runPaste(() => {
-        flushPendingNativeTextInput?.();
-        // A paste event carries no modifier keys, so the shortcut's key down
-        // is the only sign that the user asked for no formatting.
-        if (
-          takeEditablePlainPasteShortcut(inputController) &&
-          event.clipboardData
-        ) {
-          markPlainTextPaste(event.clipboardData);
-        }
-        const decision = prepareEditableClipboardKernel({
-          editor,
-          event,
-          inputController,
-        });
-        recordEditableInputIntent(inputController, decision.intent);
-        if (decision.internalTarget) {
-          trace.recordKernelEventTrace({
-            family: 'paste',
-            intent: decision.intent,
-            ownership: decision.ownership,
-            target: event.target,
-          });
-          return;
-        }
-        trace.beginKernelEventFrame({
-          family: 'paste',
-          intent: decision.intent,
-          target: event.target,
-        });
-        const pasteResult = applyEditablePaste({
-          editor,
-          event,
-          onPaste,
-          readOnly,
-          viewportBackedSelection,
-        });
-        if (pasteResult.repair) {
-          repair.requestEditableRepair(pasteResult.repair);
-        }
-        if (pasteResult.explicitViewportBackedSelection !== undefined) {
-          setExplicitViewportBackedSelection(
-            pasteResult.explicitViewportBackedSelection
-          );
-        }
-        trace.recordKernelEventTrace({
-          command: pasteResult.command,
-          family: 'paste',
-          intent: decision.intent,
-          ownership: decision.ownership,
-          target: event.target,
-        });
-      });
-    },
-    [
-      editor,
-      flushPendingNativeTextInput,
-      inputController,
-      onPaste,
-      readOnly,
-      repair,
-      runPaste,
-      setExplicitViewportBackedSelection,
-      viewportBackedSelection,
-      trace,
-    ]
-  );
-
-  const handleCopy = useCallback(
-    (event: ReactClipboardEvent<HTMLDivElement>) => {
+export const createRuntimeClipboardEvents = (
+  runtime: EditableDOMRuntime,
+  repair: EditableRepairRuntime,
+  trace: EditableKernelTraceRuntime,
+  flushPendingNativeTextInput: (() => void) | undefined,
+  getProps: () => {
+    callbacks: {
+      onCopy?: ClipboardHandler;
+      onCut?: ClipboardHandler;
+      onPaste?: ClipboardHandler;
+    };
+    readOnly: boolean;
+    viewportBackedSelection: boolean;
+  }
+) => {
+  const {
+    editor,
+    inputController,
+    rootRef,
+    runPaste,
+    setExplicitViewportBackedSelection,
+  } = runtime;
+  const getCallbacks = () => getProps().callbacks;
+  const getReadOnly = () => getProps().readOnly;
+  const getViewportBackedSelection = () => getProps().viewportBackedSelection;
+  const handlePaste = (event: ReactClipboardEvent<HTMLDivElement>) => {
+    runPaste(() => {
       flushPendingNativeTextInput?.();
-      const decision = prepareEditableClipboardKernel({
-        editor,
-        event,
-        inputController,
-      });
-      recordEditableInputIntent(inputController, decision.intent);
-      trace.recordKernelEventTrace({
-        family: 'copy',
-        intent: decision.intent,
-        ownership: decision.ownership,
-        target: event.target,
-      });
-      if (decision.internalTarget) return;
-      applyEditableCopy({
-        editor,
-        event,
-        onCopy,
-      });
-    },
-    [editor, flushPendingNativeTextInput, inputController, onCopy, trace]
-  );
-
-  const handleCut = useCallback(
-    (event: ReactClipboardEvent<HTMLDivElement>) => {
-      flushPendingNativeTextInput?.();
+      // A paste event carries no modifier keys, so the shortcut's key down
+      // is the only sign that the user asked for no formatting.
+      if (
+        takeEditablePlainPasteShortcut(inputController) &&
+        event.clipboardData
+      ) {
+        markPlainTextPaste(event.clipboardData);
+      }
       const decision = prepareEditableClipboardKernel({
         editor,
         event,
@@ -199,100 +104,164 @@ export const useRuntimeClipboardEvents = ({
       });
       recordEditableInputIntent(inputController, decision.intent);
       if (decision.internalTarget) {
-        trace.recordKernelEventTrace({
-          family: 'cut',
-          intent: decision.intent,
-          ownership: decision.ownership,
-          target: event.target,
-        });
+        trace.recordKernelEventTrace(
+          'paste',
+          decision.intent,
+          event.target,
+          decision.ownership
+        );
         return;
       }
-      trace.beginKernelEventFrame({
-        family: 'cut',
-        intent: decision.intent,
-        target: event.target,
-      });
-      const cutResult = applyEditableCut({
+      trace.beginKernelEventFrame('paste', decision.intent, event.target);
+      const pasteResult = applyEditablePaste({
         editor,
         event,
-        onCut,
-        readOnly,
+        onPaste: getCallbacks().onPaste,
+        readOnly: getReadOnly(),
+        viewportBackedSelection: getViewportBackedSelection(),
       });
-      if (cutResult.repair) {
-        repair.requestEditableRepair(cutResult.repair);
+      if (pasteResult.repair) {
+        repair.requestEditableRepair(pasteResult.repair);
       }
-      trace.recordKernelEventTrace({
-        command: cutResult.command,
-        family: 'cut',
-        intent: decision.intent,
-        ownership: decision.ownership,
-        target: event.target,
-      });
-    },
-    [
+      if (pasteResult.explicitViewportBackedSelection !== undefined) {
+        setExplicitViewportBackedSelection(
+          pasteResult.explicitViewportBackedSelection
+        );
+      }
+      trace.recordKernelEventTrace(
+        'paste',
+        decision.intent,
+        event.target,
+        decision.ownership,
+        pasteResult.command
+      );
+    });
+  };
+
+  const handleCopy = (event: ReactClipboardEvent<HTMLDivElement>) => {
+    flushPendingNativeTextInput?.();
+    const decision = prepareEditableClipboardKernel({
       editor,
-      flushPendingNativeTextInput,
+      event,
       inputController,
-      onCut,
-      readOnly,
-      repair,
-      trace,
-    ]
-  );
+    });
+    recordEditableInputIntent(inputController, decision.intent);
+    trace.recordKernelEventTrace(
+      'copy',
+      decision.intent,
+      event.target,
+      decision.ownership
+    );
+    if (decision.internalTarget) return;
+    applyEditableCopy({
+      editor,
+      event,
+      onCopy: getCallbacks().onCopy,
+    });
+  };
 
-  useEffect(() => {
-    const root = rootRef.current;
+  const handleCut = (event: ReactClipboardEvent<HTMLDivElement>) => {
+    flushPendingNativeTextInput?.();
+    const decision = prepareEditableClipboardKernel({
+      editor,
+      event,
+      inputController,
+    });
+    recordEditableInputIntent(inputController, decision.intent);
+    if (decision.internalTarget) {
+      trace.recordKernelEventTrace(
+        'cut',
+        decision.intent,
+        event.target,
+        decision.ownership
+      );
+      return;
+    }
+    trace.beginKernelEventFrame('cut', decision.intent, event.target);
+    const cutResult = applyEditableCut({
+      editor,
+      event,
+      onCut: getCallbacks().onCut,
+      readOnly: getReadOnly(),
+    });
+    if (cutResult.repair) {
+      repair.requestEditableRepair(cutResult.repair);
+    }
+    trace.recordKernelEventTrace(
+      'cut',
+      decision.intent,
+      event.target,
+      decision.ownership,
+      cutResult.command
+    );
+  };
 
-    if (!root) return undefined;
+  const connectOutsideClipboard = () => {
+    let detach: (() => void) | null = null;
+    const bind = (root: HTMLDivElement | null) => {
+      detach?.();
+      detach = null;
+      if (!root) return;
 
-    const route = (event: globalThis.ClipboardEvent) => {
-      const projected = readPliteViewSelection(editor);
-      const currentSelection = readRuntimeSelection(editor);
-      if (
-        event.defaultPrevented ||
-        !isElementFocused(root) ||
-        (!isModelOnlySelection(currentSelection) &&
-          !SelectionApi.isMultiRange(currentSelection) &&
-          (!projected || isPliteViewSelectionCollapsed(projected)))
-      ) {
-        return;
-      }
+      const route = (event: globalThis.ClipboardEvent) => {
+        const projected = readPliteViewSelection(editor);
+        const currentSelection = readRuntimeSelection(editor);
+        if (
+          event.defaultPrevented ||
+          !isElementFocused(root) ||
+          (!isModelOnlySelection(currentSelection) &&
+            !SelectionApi.isMultiRange(currentSelection) &&
+            (!projected || isPliteViewSelectionCollapsed(projected)))
+        ) {
+          return;
+        }
 
-      const routedEvent = routeClipboardEventToRoot(event, root);
+        const routedEvent = routeClipboardEventToRoot(event, root);
 
-      if (event.type === 'copy') {
-        handleCopy(routedEvent);
-      } else if (event.type === 'cut') {
-        handleCut(routedEvent);
-      } else {
-        handlePaste(routedEvent);
-      }
+        if (event.type === 'copy') {
+          handleCopy(routedEvent);
+        } else if (event.type === 'cut') {
+          handleCut(routedEvent);
+        } else {
+          handlePaste(routedEvent);
+        }
+      };
+
+      const detachCopy = observeRootBoundaryEvent(root, 'copy', route, {
+        capture: true,
+        filter: 'outside',
+        scope: 'document',
+      });
+      const detachCut = observeRootBoundaryEvent(root, 'cut', route, {
+        capture: true,
+        filter: 'outside',
+        scope: 'document',
+      });
+      const detachPaste = observeRootBoundaryEvent(root, 'paste', route, {
+        capture: true,
+        filter: 'outside',
+        scope: 'document',
+      });
+
+      detach = () => {
+        detachCopy();
+        detachCut();
+        detachPaste();
+      };
     };
 
-    const detachCopy = observeRootBoundaryEvent(root, 'copy', route, {
-      capture: true,
-      filter: 'outside',
-      scope: 'document',
-    });
-    const detachCut = observeRootBoundaryEvent(root, 'cut', route, {
-      capture: true,
-      filter: 'outside',
-      scope: 'document',
-    });
-    const detachPaste = observeRootBoundaryEvent(root, 'paste', route, {
-      capture: true,
-      filter: 'outside',
-      scope: 'document',
-    });
+    bind(rootRef.current);
+    const unsubRoot = runtime.subscribeRootChange(bind);
 
     return () => {
-      detachCopy();
-      detachCut();
-      detachPaste();
+      unsubRoot();
+      detach?.();
+      detach = null;
     };
-  }, [editor, handleCopy, handleCut, handlePaste, rootRef]);
+  };
 
   return {
+    connectOutsideClipboard,
     onCopy: handleCopy,
     onCut: handleCut,
     onPaste: handlePaste,

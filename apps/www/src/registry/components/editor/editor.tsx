@@ -11,8 +11,6 @@ import {
   EditorContainer as EditorContainerPrimitive,
   EditorContent,
   EditorPreview,
-  useModelEditor,
-  useEditorScrollElement,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -122,8 +120,6 @@ export function Editor({
 }: (EditorContentProps & VariantProps<typeof editorVariants>) & {
   ref?: React.Ref<HTMLDivElement>;
 }) {
-  const scrollElement = useEditorScrollElement(useModelEditor());
-
   return (
     <>
       <EditorContent
@@ -142,10 +138,7 @@ export function Editor({
         {...props}
       />
       <NodeSelectionHighlight className="z-1 bg-(--node-selection-tint) print:hidden" />
-      <NodeSelectionDrag
-        className="z-50 border border-editor-primary/25 bg-editor-primary/15 print:hidden"
-        container={scrollElement}
-      />
+      <NodeSelectionDrag className="z-50 border border-editor-primary/25 bg-editor-primary/15 print:hidden" />
     </>
   );
 }

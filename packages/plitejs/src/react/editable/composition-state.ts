@@ -1,4 +1,4 @@
-import { type CompositionEvent, useEffect } from 'react';
+import type { CompositionEvent } from 'react';
 
 import {
   type EditorMarks,
@@ -39,10 +39,7 @@ import {
   openAndroidComposition,
   scheduleAndroidCompositionEnd,
 } from './android-composition';
-import {
-  getMountedEditableDOMRuntime,
-  hasMountedEditableCompositionOwner,
-} from './editable-dom-runtime';
+import { hasMountedEditableCompositionOwner } from './editable-dom-runtime';
 import { dropsNativeEdits } from './editing-kernel';
 import type { EditableCompositionStateSetter } from './input-controller';
 import { createNativeGroupingId, updateNativeTextInput } from './input-history';
@@ -1357,44 +1354,31 @@ export const applyEditableCompositionUpdate = ({
   }
 };
 
-export const usePendingInsertionMarksEffect = ({
+export const syncPendingInsertionMarks = ({
   editor,
   marks,
 }: {
   editor: Editor;
   marks: EditorMarks | null;
 }) => {
-  useEffect(() => {
-    const domPhaseScheduler = getMountedEditableDOMRuntime(
-      editor as ReactRuntimeEditor
-    )?.domPhaseScheduler;
+  if (ReactEditor.isComposing(editor as ReactRuntimeEditor)) return;
 
-    return domPhaseScheduler?.schedule(
-      'model',
-      'pending-insertion-marks',
-      () => {
-        if (ReactEditor.isComposing(editor as ReactRuntimeEditor)) return;
+  const selection = readRuntimeSelectionRange(editor);
+  if (selection) {
+    const { anchor } = selection;
+    const text = readRuntimeText(editor, anchor.path);
 
-        const selection = readRuntimeSelectionRange(editor);
-        if (selection) {
-          const { anchor } = selection;
-          const text = readRuntimeText(editor, anchor.path);
+    // While marks isn't a 'complete' text, we can still use loose TextApi.equals
+    // here which only compares marks anyway.
+    if (
+      text &&
+      marks &&
+      !TextApi.equals(text, marks as Text, { loose: true })
+    ) {
+      EDITOR_TO_PENDING_INSERTION_MARKS.set(editor, marks);
+      return;
+    }
+  }
 
-          // While marks isn't a 'complete' text, we can still use loose TextApi.equals
-          // here which only compares marks anyway.
-          if (
-            text &&
-            marks &&
-            !TextApi.equals(text, marks as Text, { loose: true })
-          ) {
-            EDITOR_TO_PENDING_INSERTION_MARKS.set(editor, marks);
-            return;
-          }
-        }
-
-        EDITOR_TO_PENDING_INSERTION_MARKS.delete(editor);
-      },
-      { timing: 'timeout' }
-    );
-  });
+  EDITOR_TO_PENDING_INSERTION_MARKS.delete(editor);
 };

@@ -58,6 +58,7 @@ import {
   sameRootIslandEntries,
   syncDirectBlockIndexAttr,
 } from './editable-block-flow-viewport';
+import { EditableDOMCommitFence } from './editable-dom-commit-fence';
 
 export { canAttemptNativeBlockFlow, type EditorDOMSpec };
 
@@ -927,9 +928,7 @@ export const EditableBlockFlow = ({
     };
 
     registerRootChange(mountOnRoot);
-    if (editableRootRef.current) {
-      mountOnRoot(editableRootRef.current);
-    }
+    if (editableRootRef.current) mountOnRoot(editableRootRef.current);
 
     return () => {
       registerRootChange(null);
@@ -947,21 +946,20 @@ export const EditableBlockFlow = ({
   useIsomorphicLayoutEffect(() => {
     if (commitTick > 0) hostBridgeRef.current?.reconcile();
   }, [commitTick]);
-
   useIsomorphicLayoutEffect(() => {
     if (islandSyncTick > 0) hostBridgeRef.current?.syncIslands();
   }, [islandSyncTick]);
 
   if (
-    rootIslands.length === 0 &&
-    nestedIslands.length === 0 &&
-    textPortals.length === 0 &&
-    widgetPortals.length === 0
+    !rootIslands.length &&
+    !nestedIslands.length &&
+    !textPortals.length &&
+    !widgetPortals.length
   ) {
     return null;
   }
 
-  return (
+  const portals = (
     <>
       {renderReactBlock &&
         rootIslands.map(({ host: rowHost, nodeKey }) =>
@@ -976,7 +974,7 @@ export const EditableBlockFlow = ({
       {renderReactBlock &&
         textPortals.map(({ childKeys, container, elementKey }) =>
           createPortal(
-            childKeys.map((childKey) => renderReactBlock(childKey)),
+            childKeys.map(renderReactBlock),
             container,
             `tp:${elementKey}`
           )
@@ -988,5 +986,13 @@ export const EditableBlockFlow = ({
         )
       )}
     </>
+  );
+
+  return editableRuntime ? (
+    <EditableDOMCommitFence runtime={editableRuntime} skipRootImperativeCommit>
+      {portals}
+    </EditableDOMCommitFence>
+  ) : (
+    portals
   );
 };

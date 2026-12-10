@@ -16,7 +16,6 @@ import {
 import { failInvariant } from '../../internal/failInvariant';
 import type { NodeComponent } from '../../lib/plugin/PluginDefinition';
 import type { Editor } from '../editor/Editor';
-import { useEditorRootElement } from '../plite-react';
 import { trackEditableFocus } from '../stores/plate-controller/document-focus.internal';
 import { useEditorContext, useOptionalEditorContext } from './plite-components';
 
@@ -478,6 +477,37 @@ export function usePlateRenderContext(fallbackEditor: Editor) {
   };
 }
 
+const editableScopeListeners = new WeakMap<object, Set<() => void>>();
+
+export function notifyPlateEditableScope(editor: object) {
+  const listeners = editableScopeListeners.get(editor);
+
+  if (!listeners) return;
+  for (const listener of [...listeners]) {
+    listener();
+  }
+}
+
+export function subscribePlateEditableScope(
+  editor: object,
+  listener: () => void
+): () => void {
+  let listeners = editableScopeListeners.get(editor);
+
+  if (!listeners) {
+    listeners = new Set();
+    editableScopeListeners.set(editor, listeners);
+  }
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      editableScopeListeners.delete(editor);
+    }
+  };
+}
+
 export function PlateMountedView({
   children,
   editableRef,
@@ -487,7 +517,6 @@ export function PlateMountedView({
 }) {
   const model = usePlateModel();
   const editor = useEditorContext();
-  const element = useEditorRootElement(editor);
   const area = React.useContext(PlateScopeContext).views;
   const target = React.useMemo(
     () => ({ editor, containerRef: model.containerRef, editableRef }),
@@ -505,19 +534,41 @@ export function PlateMountedView({
   }, [editor, target]);
 
   React.useLayoutEffect(() => {
-    const root = editor.api.dom.root();
-    if (!root) return undefined;
-    const release = area?.hold(target);
-    // A focus inside a portal from outside the Editable reaches only this
-    // native listener.
-    const removeFocus = trackEditableFocus(root, () =>
-      markRootViewInteraction(editor)
-    );
-    return () => {
-      removeFocus();
-      release?.();
+    let boundRoot: HTMLElement | null = null;
+    let cleanup: (() => void) | undefined;
+
+    const sync = () => {
+      const root = editor.api.dom.root();
+
+      if (root === boundRoot) return;
+      cleanup?.();
+      cleanup = undefined;
+      boundRoot = root;
+      if (!root) return;
+
+      const release = area?.hold(target);
+      // A focus inside a portal from outside the Editable reaches only this
+      // native listener.
+      const removeFocus = trackEditableFocus(root, () =>
+        markRootViewInteraction(editor)
+      );
+
+      cleanup = () => {
+        removeFocus();
+        release?.();
+      };
     };
-  }, [area, editor, element, target]);
+
+    sync();
+    const stopScope = subscribePlateEditableScope(editor, sync);
+
+    return () => {
+      stopScope();
+      cleanup?.();
+      cleanup = undefined;
+      boundRoot = null;
+    };
+  }, [area, editor, target]);
 
   return (
     <PlateMountedViewContext value={editor}>

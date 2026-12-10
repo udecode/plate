@@ -1376,6 +1376,36 @@ export const prepareEditableBeforeInputKernel = ({
   });
 };
 
+const resolveKernelTargetContext = (
+  editor: ReactRuntimeEditor,
+  event:
+    | ReactClipboardEvent<HTMLDivElement>
+    | ReactCompositionEvent<HTMLDivElement>
+    | ReactDragEvent<HTMLDivElement>
+    | ReactFocusEvent<HTMLDivElement>
+    | React.FormEvent<HTMLDivElement>
+    | ReactMouseEvent<HTMLDivElement>,
+  inputController: EditableInputController,
+  checkAppOwned = false
+) => {
+  const { root, target } = resolveEditableEventTarget(event);
+  const internalTarget = isInteractiveEditableTarget(editor, target, root);
+  const targetOwner: EditableEventTargetOwner = internalTarget
+    ? 'internal-control'
+    : ReactEditor.hasEditableTarget(editor, target)
+      ? 'editor'
+      : checkAppOwned && ReactEditor.hasTarget(editor, target)
+        ? 'app-owned'
+        : 'unknown';
+
+  return {
+    internalTarget,
+    selectionBefore: readRuntimeSelection(editor),
+    selectionSource: getSelectionSource(inputController.state),
+    targetOwner,
+  };
+};
+
 export const prepareEditableClipboardKernel = ({
   editor,
   event,
@@ -1384,27 +1414,11 @@ export const prepareEditableClipboardKernel = ({
   editor: ReactRuntimeEditor;
   event: ReactClipboardEvent<HTMLDivElement> | ReactDragEvent<HTMLDivElement>;
   inputController: EditableInputController;
-}): EditableClipboardKernelDecision => {
-  const intent = classifyClipboardIntent({
-    editor,
-    event,
+}): EditableClipboardKernelDecision =>
+  DOMRootRuntime.resolveInputRuntime(editor).prepareClipboardDecision({
+    intent: classifyClipboardIntent({ editor, event }),
+    ...resolveKernelTargetContext(editor, event, inputController),
   });
-  const { root, target } = resolveEditableEventTarget(event);
-  const internalTarget = isInteractiveEditableTarget(editor, target, root);
-  const targetOwner: EditableEventTargetOwner = internalTarget
-    ? 'internal-control'
-    : ReactEditor.hasEditableTarget(editor, target)
-      ? 'editor'
-      : 'unknown';
-
-  return DOMRootRuntime.resolveInputRuntime(editor).prepareClipboardDecision({
-    intent,
-    internalTarget,
-    selectionBefore: readRuntimeSelection(editor),
-    selectionSource: getSelectionSource(inputController.state),
-    targetOwner,
-  });
-};
 
 export const prepareEditableCompositionKernel = ({
   editor,
@@ -1414,27 +1428,11 @@ export const prepareEditableCompositionKernel = ({
   editor: ReactRuntimeEditor;
   event: ReactCompositionEvent<HTMLDivElement>;
   inputController: EditableInputController;
-}): EditableCompositionKernelDecision => {
-  const intent = classifyCompositionIntent({
-    editor,
-    event,
+}): EditableCompositionKernelDecision =>
+  DOMRootRuntime.resolveInputRuntime(editor).prepareCompositionDecision({
+    intent: classifyCompositionIntent({ editor, event }),
+    ...resolveKernelTargetContext(editor, event, inputController),
   });
-  const { root, target } = resolveEditableEventTarget(event);
-  const internalTarget = isInteractiveEditableTarget(editor, target, root);
-  const targetOwner: EditableEventTargetOwner = internalTarget
-    ? 'internal-control'
-    : ReactEditor.hasEditableTarget(editor, target)
-      ? 'editor'
-      : 'unknown';
-
-  return DOMRootRuntime.resolveInputRuntime(editor).prepareCompositionDecision({
-    intent,
-    internalTarget,
-    selectionBefore: readRuntimeSelection(editor),
-    selectionSource: getSelectionSource(inputController.state),
-    targetOwner,
-  });
-};
 
 export const prepareEditableFocusMouseKernel = ({
   editor,
@@ -1444,24 +1442,10 @@ export const prepareEditableFocusMouseKernel = ({
   editor: ReactRuntimeEditor;
   event: ReactFocusEvent<HTMLDivElement> | ReactMouseEvent<HTMLDivElement>;
   inputController: EditableInputController;
-}): EditableFocusMouseKernelDecision => {
-  const { root, target } = resolveEditableEventTarget(event);
-  const internalTarget = isInteractiveEditableTarget(editor, target, root);
-  const targetOwner: EditableEventTargetOwner = internalTarget
-    ? 'internal-control'
-    : ReactEditor.hasEditableTarget(editor, target)
-      ? 'editor'
-      : ReactEditor.hasTarget(editor, target)
-        ? 'app-owned'
-        : 'unknown';
-
-  return DOMRootRuntime.resolveInputRuntime(editor).prepareFocusMouseDecision({
-    internalTarget,
-    selectionBefore: readRuntimeSelection(editor),
-    selectionSource: getSelectionSource(inputController.state),
-    targetOwner,
-  });
-};
+}): EditableFocusMouseKernelDecision =>
+  DOMRootRuntime.resolveInputRuntime(editor).prepareFocusMouseDecision(
+    resolveKernelTargetContext(editor, event, inputController, true)
+  );
 
 export const prepareEditableInputKernel = ({
   editor,
@@ -1472,22 +1456,12 @@ export const prepareEditableInputKernel = ({
   event: React.FormEvent<HTMLDivElement>;
   inputController: EditableInputController;
 }): EditableInputKernelDecision => {
-  const { root, target } = resolveEditableEventTarget(event);
-  const internalTarget = isInteractiveEditableTarget(editor, target, root);
-  const intent = internalTarget
-    ? 'internal-control'
-    : inputController.state.activeIntent;
-  const targetOwner: EditableEventTargetOwner = internalTarget
-    ? 'internal-control'
-    : ReactEditor.hasEditableTarget(editor, target)
-      ? 'editor'
-      : 'unknown';
+  const ctx = resolveKernelTargetContext(editor, event, inputController);
 
   return DOMRootRuntime.resolveInputRuntime(editor).prepareInputDecision({
-    intent,
-    internalTarget,
-    selectionBefore: readRuntimeSelection(editor),
-    selectionSource: getSelectionSource(inputController.state),
-    targetOwner,
+    ...ctx,
+    intent: ctx.internalTarget
+      ? 'internal-control'
+      : inputController.state.activeIntent,
   });
 };

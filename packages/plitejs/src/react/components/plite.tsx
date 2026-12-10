@@ -72,7 +72,6 @@ import {
   PliteContentRootContext,
   PliteEditingAreaContext,
 } from '../context';
-import type { PliteDecorationStore } from '../decoration-context';
 import {
   createPliteDecorationManager,
   type DecorationSource,
@@ -129,7 +128,7 @@ import {
   createPliteViewSelectionDecorationSource,
   usePliteViewSelectionPresence,
 } from '../view-selection-decoration';
-import { EditorAnnouncementLiveRegion } from './editor-announcement-live-region';
+import { useEditorAnnouncementLiveRegion } from './editor-announcement-live-region';
 
 const EMPTY_DECORATIONS: ReadonlyArray<DecorationSource<any, React.ReactNode>> =
   Object.freeze([]);
@@ -446,13 +445,14 @@ const OwnedEditorRootContent = <
     true
   );
 
+  useEditorAnnouncementLiveRegion(owner);
+
   return (
     <>
       <RuntimeModelCommitSubscriber
         editor={owner}
         onChange={handleSelectorChange}
       />
-      <EditorAnnouncementLiveRegion editor={owner} />
       {viewTree}
     </>
   );
@@ -727,7 +727,7 @@ const useEditorRuntimeViewRender = <
   );
   const viewContextValue = useMemo<PliteViewContextValue>(
     () => ({
-      decorationManager: decorationManager as unknown as PliteDecorationStore,
+      decorationManager,
       editor: reactEditor as unknown as EditorContextValue,
       ...(nestedHost ? { nestedHost } : {}),
       provider: activeProvider,

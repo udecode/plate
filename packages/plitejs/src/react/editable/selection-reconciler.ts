@@ -1,10 +1,4 @@
-import {
-  type FocusEvent,
-  type MouseEvent,
-  type RefObject,
-  useCallback,
-  useRef,
-} from 'react';
+import type { FocusEvent, MouseEvent, RefObject } from 'react';
 
 import {
   NodeApi,
@@ -58,7 +52,6 @@ import {
 import { resolveNextKeyCaret } from '../../dom/plugin/dom-view-caret';
 import { readOnlyInlineAt } from '../../editor/element-read-only';
 import { readTextEdge } from '../../editor/point';
-import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { getPointRoot } from '../root-key';
@@ -1404,12 +1397,12 @@ export const handleWebKitShadowDOMBeforeInput = ({
   return true;
 };
 
-export const useEditableSelectionReconciler = ({
-  viewportBackedSelection,
+export const createEditableSelectionReconciler = ({
+  getViewportBackedSelection,
   runtime,
   scrollSelectionIntoView,
 }: {
-  viewportBackedSelection: boolean;
+  getViewportBackedSelection: () => boolean;
   runtime: EditableDOMRuntime;
   scrollSelectionIntoView: (
     editor: ReactRuntimeEditor,
@@ -1417,8 +1410,8 @@ export const useEditableSelectionReconciler = ({
   ) => void;
 }) => {
   const { androidInputManagerRef, editor, rootRef, state } = runtime;
-  const reconciledRuntime = useRef<EditableDOMRuntime | null>(null);
-  const lastViewportSyncRef = useRef<{
+  let reconciledRuntime: EditableDOMRuntime | null = null;
+  let lastViewportSync: {
     anchorMounted: boolean;
     domAnchorNode: globalThis.Node | null;
     domAnchorOffset: number;
@@ -1429,8 +1422,9 @@ export const useEditableSelectionReconciler = ({
     rootEl: HTMLElement | null;
     selection: Range | null;
     version: number;
-  } | null>(null);
-  useIsomorphicLayoutEffect(() => {
+  } | null = null;
+  const reconcileAfterRender = (): (() => void) | undefined => {
+    const viewportBackedSelection = getViewportBackedSelection();
     // Update element-related weak maps with the DOM element ref.
     const editorWindow = rootRef.current
       ? getDefaultView(rootRef.current)
@@ -1443,8 +1437,8 @@ export const useEditableSelectionReconciler = ({
 
     // Make sure the DOM selection state is in sync.
     const selection = resolveNextKeyCaret(editor, rootRef.current);
-    const initialMount = reconciledRuntime.current !== runtime;
-    reconciledRuntime.current = runtime;
+    const initialMount = reconciledRuntime !== runtime;
+    reconciledRuntime = runtime;
     // Reading native selection can force layout before sibling adapters mount.
     // A fresh view with no model selection has nothing to export or clear.
     if (initialMount && !selection) return undefined;
@@ -1562,7 +1556,7 @@ export const useEditableSelectionReconciler = ({
           editorElementForActiveTarget
         )
       );
-      const prev = lastViewportSyncRef.current;
+      const prev = lastViewportSync;
 
       if (
         prev &&
@@ -1611,7 +1605,7 @@ export const useEditableSelectionReconciler = ({
         version: curVersion,
       };
     } else {
-      lastViewportSyncRef.current = null;
+      lastViewportSync = null;
     }
 
     let cleanup: (() => void) | undefined;
@@ -1637,7 +1631,7 @@ export const useEditableSelectionReconciler = ({
         domSelection
       );
 
-      lastViewportSyncRef.current = {
+      lastViewportSync = {
         ...viewportSyncState,
         domAnchorNode: domEndpoints.anchorNode,
         domAnchorOffset: domEndpoints.anchorOffset,
@@ -1646,42 +1640,34 @@ export const useEditableSelectionReconciler = ({
         hadCleanup: Boolean(cleanup),
       };
     } else if (viewportSyncState) {
-      lastViewportSyncRef.current = null;
+      lastViewportSync = null;
     }
 
     return cleanup;
-  });
+  };
 
-  const syncDOMSelectionToEditor = useCallback(
-    (options?: EditableDOMSelectionSyncOptions) => {
-      let exported = false;
+  const syncDOMSelectionToEditor = (
+    options?: EditableDOMSelectionSyncOptions
+  ) => {
+    let exported = false;
 
-      executeEditableSelectionExport({
-        exportSelection: () => {
-          exported = syncEditableDOMSelectionToEditor({
-            editor,
-            editorElement: rootRef.current ?? undefined,
-            options,
-            runtime,
-            scrollSelectionIntoView,
-            viewportBackedSelection,
-            state,
-          });
-        },
-        selectionPolicy: { kind: 'export-model', reason: 'model-owned' },
-      });
+    executeEditableSelectionExport({
+      exportSelection: () => {
+        exported = syncEditableDOMSelectionToEditor({
+          editor,
+          editorElement: rootRef.current ?? undefined,
+          options,
+          runtime,
+          scrollSelectionIntoView,
+          viewportBackedSelection: getViewportBackedSelection(),
+          state,
+        });
+      },
+      selectionPolicy: { kind: 'export-model', reason: 'model-owned' },
+    });
 
-      return exported;
-    },
-    [
-      editor,
-      rootRef,
-      runtime,
-      scrollSelectionIntoView,
-      viewportBackedSelection,
-      state,
-    ]
-  );
+    return exported;
+  };
 
-  return { syncDOMSelectionToEditor };
+  return { reconcileAfterRender, syncDOMSelectionToEditor };
 };

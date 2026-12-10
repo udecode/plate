@@ -105,12 +105,6 @@ const shouldUpdatePlaceholderValue = (root: string, change?: EditorCommit) => {
   );
 };
 
-const shouldUpdateEditableRootCommit = (root: string, change?: EditorCommit) =>
-  !change ||
-  change.changed.has('structure', toPublicRootOption(root)) ||
-  change.changed.hasAny('state') ||
-  change.changed.hasAny('configuration');
-
 const sameNodeKeys = (left: readonly NodeKey[], right: readonly NodeKey[]) =>
   left === right ||
   (left.length === right.length &&
@@ -361,23 +355,4 @@ export const usePlaceholderValue = (placeholder?: ReactNode) => {
     profileId: 'placeholder',
     shouldUpdate,
   });
-};
-
-export const useEditableRootCommitWakeup = () => {
-  const editor = useEditorContext();
-  const root = toInternalRoot(editor.read((state) => state.view.root()));
-  const shouldUpdate = useCallback(
-    (change?: EditorCommit) => shouldUpdateEditableRootCommit(root, change),
-    [root]
-  );
-
-  useInternalEditorSelector(
-    (innerEditor6) =>
-      innerEditor6.read((state) => state.lastCommit()?.version ?? 0),
-    {
-      equalityFn: Object.is,
-      profileId: 'editable-root-commit',
-      shouldUpdate,
-    }
-  );
 };

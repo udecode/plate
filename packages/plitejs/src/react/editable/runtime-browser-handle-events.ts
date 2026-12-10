@@ -1,13 +1,7 @@
-import type { RefObject } from 'react';
-
-import type { Anchor, Range } from '../..';
-import type { DOMPhaseScheduler } from '../../dom/internal';
+import type { Range } from '../..';
 import type { EditableViewportScrollAlign } from '../components/editable';
-import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
-import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import type { attachPliteBrowserHandle } from './browser-handle';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
-import type { EditableInputController } from './input-state';
 
 // A static import would keep the handle in every production bundle.
 let attachBrowserHandle: typeof attachPliteBrowserHandle | null = null;
@@ -18,67 +12,57 @@ export const registerBrowserHandle = (
   attachBrowserHandle = attach;
 };
 
-export const useRuntimeBrowserHandle = ({
-  browserHandleNextId,
-  browserHandleRangeAnchors,
-  domPhaseScheduler,
-  editor,
-  forceRender,
-  flushPendingNativeTextInput,
-  inputController,
-  isViewportBackedSelection,
-  rootRef,
-  runtime,
-  scrollPathIntoView,
-  setExplicitViewportBackedSelection,
-}: {
-  browserHandleNextId: RefObject<number>;
-  browserHandleRangeAnchors: RefObject<Map<string, Anchor<Range>>>;
-  domPhaseScheduler: DOMPhaseScheduler;
-  editor: ReactRuntimeEditor;
-  forceRender: () => void;
-  flushPendingNativeTextInput?: () => void;
-  inputController: EditableInputController;
-  isViewportBackedSelection: (selection: Range | null) => boolean;
-  rootRef: RefObject<HTMLDivElement | null>;
-  runtime: EditableDOMRuntime;
-  scrollPathIntoView?: (
-    path: Range['anchor']['path'],
-    align?: EditableViewportScrollAlign
-  ) => boolean;
-  setExplicitViewportBackedSelection: (nextValue: boolean) => void;
-}) => {
-  useIsomorphicLayoutEffect(() => {
-    if (!rootRef.current || !attachBrowserHandle) {
-      return undefined;
-    }
-
-    return attachBrowserHandle({
+export const connectRuntimeBrowserHandle = (
+  runtime: EditableDOMRuntime,
+  forceRender: () => void,
+  flushPendingNativeTextInput: (() => void) | undefined,
+  isViewportBackedSelection: (selection: Range | null) => boolean,
+  getScrollPathIntoView: () =>
+    | ((
+        path: Range['anchor']['path'],
+        align?: EditableViewportScrollAlign
+      ) => boolean)
+    | undefined
+) => {
+  if (!attachBrowserHandle) return () => {};
+  const {
+    browserHandleNextId,
+    browserHandleRangeAnchors,
+    domPhaseScheduler,
+    editor,
+    inputController,
+    rootRef,
+    setExplicitViewportBackedSelection,
+  } = runtime;
+  const attach = attachBrowserHandle;
+  let detach: (() => void) | undefined;
+  const sync = (element: HTMLDivElement | null) => {
+    detach?.();
+    detach = undefined;
+    if (!element) return;
+    detach = attach({
       browserHandleNextId,
       browserHandleRangeAnchors,
       domPhaseScheduler,
       editor,
-      element: rootRef.current,
+      element,
       inputController,
       forceRender,
       flushPendingNativeTextInput,
       isViewportBackedSelection,
       dispatchHistory: runtime.dispatchHistory.bind(runtime),
-      scrollPathIntoView,
+      scrollPathIntoView: (path, align) =>
+        getScrollPathIntoView()?.(path, align) ?? false,
       setExplicitViewportBackedSelection,
     });
-  }, [
-    browserHandleNextId,
-    browserHandleRangeAnchors,
-    domPhaseScheduler,
-    editor,
-    forceRender,
-    flushPendingNativeTextInput,
-    inputController,
-    isViewportBackedSelection,
-    rootRef,
-    runtime,
-    scrollPathIntoView,
-    setExplicitViewportBackedSelection,
-  ]);
+  };
+
+  sync(rootRef.current);
+  const unsub = runtime.subscribeRootChange(sync);
+
+  return () => {
+    unsub();
+    detach?.();
+    detach = undefined;
+  };
 };

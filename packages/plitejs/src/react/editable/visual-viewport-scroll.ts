@@ -160,7 +160,7 @@ export const attachEditableVisualViewportResizeListener = ({
   targetDocument,
 }: {
   editor: ReactRuntimeEditor;
-  readOnly: boolean;
+  readOnly: boolean | (() => boolean);
   rootRef: RefObject<HTMLElement | null>;
   scrollSelectionIntoView: (
     editor: ReactRuntimeEditor,
@@ -188,7 +188,9 @@ export const attachEditableVisualViewportResizeListener = ({
     const scheduleRevealCheck = (
       reason: 'resize' | 'scroll' | 'selectionchange'
     ) => {
-      if (readOnly || shouldSkipSelectionScroll(editor)) return;
+      const currentReadOnly =
+        typeof readOnly === 'function' ? readOnly() : readOnly;
+      if (currentReadOnly || shouldSkipSelectionScroll(editor)) return;
       if (
         reason !== 'resize' &&
         (state?.isComposing || state?.isNativeSelectionDragActive)
@@ -221,7 +223,9 @@ export const attachEditableVisualViewportResizeListener = ({
         key: 'mobile-visual-viewport-reveal',
         read: () => {
           if (generation !== measureGeneration) return null;
-          if (readOnly || shouldSkipSelectionScroll(editor)) return null;
+          const isReadOnly =
+            typeof readOnly === 'function' ? readOnly() : readOnly;
+          if (isReadOnly || shouldSkipSelectionScroll(editor)) return null;
           if (
             reason !== 'resize' &&
             (state?.isComposing || state?.isNativeSelectionDragActive)
@@ -254,7 +258,9 @@ export const attachEditableVisualViewportResizeListener = ({
             shrinkRevealArmed = false;
           }
           if (!domRange || generation !== measureGeneration) return;
-          if (readOnly || shouldSkipSelectionScroll(editor)) return;
+          const isReadOnly =
+            typeof readOnly === 'function' ? readOnly() : readOnly;
+          if (isReadOnly || shouldSkipSelectionScroll(editor)) return;
           if (
             reason !== 'resize' &&
             (state?.isComposing || state?.isNativeSelectionDragActive)

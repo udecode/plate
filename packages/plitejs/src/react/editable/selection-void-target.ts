@@ -238,6 +238,18 @@ export const isOwnEditableContentTarget = (
   );
 };
 
+const markProgrammaticModelExport = (
+  inputController: EditableInputController
+) => {
+  setEditableModelSelectionPreference({
+    inputController,
+    preferModelSelection: true,
+    reason: 'programmatic-export',
+    selectionSource: 'model-owned',
+  });
+  setEditableSelectionOrigin(inputController.state, 'programmatic-export');
+};
+
 export const preferModelSelectionForVoidTarget = ({
   editor,
   inputController,
@@ -259,13 +271,7 @@ export const preferModelSelectionForVoidTarget = ({
     return false;
   }
 
-  setEditableModelSelectionPreference({
-    inputController,
-    preferModelSelection: true,
-    reason: 'programmatic-export',
-    selectionSource: 'model-owned',
-  });
-  setEditableSelectionOrigin(inputController.state, 'programmatic-export');
+  markProgrammaticModelExport(inputController);
   return true;
 };
 
@@ -285,13 +291,7 @@ export const preferModelSelectionForSelectableOwnerTarget = ({
     return false;
   }
 
-  setEditableModelSelectionPreference({
-    inputController,
-    preferModelSelection: true,
-    reason: 'programmatic-export',
-    selectionSource: 'model-owned',
-  });
-  setEditableSelectionOrigin(inputController.state, 'programmatic-export');
+  markProgrammaticModelExport(inputController);
   return true;
 };
 
@@ -318,13 +318,7 @@ const selectEditableVoidPath = ({
     return null;
   }
 
-  setEditableModelSelectionPreference({
-    inputController,
-    preferModelSelection: true,
-    reason: 'programmatic-export',
-    selectionSource: 'model-owned',
-  });
-  setEditableSelectionOrigin(inputController.state, 'programmatic-export');
+  markProgrammaticModelExport(inputController);
 
   const start = editorPoint(editor, path, { edge: 'start' });
   const range = editorRange(editor, start);
@@ -371,13 +365,7 @@ const selectEditableSelectableOwnerPath = ({
 
   if (!selection) return null;
 
-  setEditableModelSelectionPreference({
-    inputController,
-    preferModelSelection: true,
-    reason: 'programmatic-export',
-    selectionSource: 'model-owned',
-  });
-  setEditableSelectionOrigin(inputController.state, 'programmatic-export');
+  markProgrammaticModelExport(inputController);
 
   selectThenFocusUnlessMoved(editor, () =>
     dispatchCommand(editor, editorCommands.select, { target: selection })

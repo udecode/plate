@@ -7,6 +7,7 @@ const WAKE_EVENTS = [
   'beforeinput',
   'input',
   'compositionstart',
+  'dragenter',
 ] as const;
 
 type ColdDocumentHub = {
@@ -17,26 +18,16 @@ type ColdDocumentHub = {
 
 const COLD_HUBS_BY_DOCUMENT = new WeakMap<Document, ColdDocumentHub>();
 
-const wakeAncestorsFromNode = (
-  hub: ColdDocumentHub,
-  node: Node | null,
-  event: Event
-) => {
-  let current: Node | null = node;
+const wakeElement = (hub: ColdDocumentHub, node: unknown, event: Event) => {
+  if (!node || typeof node !== 'object' || (node as Node).nodeType !== 1) {
+    return;
+  }
+  const el = node as HTMLElement;
+  const wake = hub.roots.get(el);
 
-  while (current) {
-    if (current.nodeType === 1) {
-      const el = current as HTMLElement;
-      const wake = hub.roots.get(el);
-
-      if (wake) {
-        hub.roots.delete(el);
-        wake(event);
-      }
-    }
-    current =
-      current.parentNode ??
-      (current instanceof ShadowRoot ? current.host : null);
+  if (wake) {
+    hub.roots.delete(el);
+    wake(event);
   }
 };
 
@@ -49,27 +40,17 @@ const getOrCreateColdDocumentHub = (doc: Document): ColdDocumentHub => {
     if (hub.count === 0) return;
 
     if (typeof event.composedPath === 'function') {
-      const path = event.composedPath();
-
-      for (const entry of path) {
-        if (entry && typeof entry === 'object' && 'nodeType' in entry) {
-          const node = entry as Node;
-
-          if (node.nodeType === 1) {
-            const el = node as HTMLElement;
-            const wake = hub.roots.get(el);
-
-            if (wake) {
-              hub.roots.delete(el);
-              wake(event);
-            }
-          }
-        }
-      }
+      for (const entry of event.composedPath()) wakeElement(hub, entry, event);
       return;
     }
 
-    wakeAncestorsFromNode(hub, event.target as Node | null, event);
+    for (
+      let cur: Node | null = event.target as Node | null;
+      cur;
+      cur = cur.parentNode ?? (cur instanceof ShadowRoot ? cur.host : null)
+    ) {
+      wakeElement(hub, cur, event);
+    }
   };
 
   for (const type of WAKE_EVENTS) {

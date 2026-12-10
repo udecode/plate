@@ -1825,6 +1825,17 @@ export const syncTextFlowHostInputs = (
   }
 };
 
+const isTextFlowReconcileDeferredForRuntime = (
+  editableRuntime: EditableDOMRuntime | null
+) =>
+  !!editableRuntime &&
+  shouldDeferTextFlowReconcileForNativeInput({
+    activeIntent: editableRuntime.inputController.state.activeIntent,
+    pendingNativeTextInputRepairPathKey:
+      editableRuntime.inputController.state.pendingNativeTextInputRepairPathKey,
+    receivedUserInput: editableRuntime.receivedUserInput.current,
+  });
+
 export const scheduleImperativeTextFlowReconcile = (
   host: EditableTextFlowHostState,
   isDecorationChange: boolean,
@@ -1834,15 +1845,7 @@ export const scheduleImperativeTextFlowReconcile = (
 
   if (!root) return;
 
-  const isDeferred =
-    !!editableRuntime &&
-    shouldDeferTextFlowReconcileForNativeInput({
-      activeIntent: editableRuntime.inputController.state.activeIntent,
-      pendingNativeTextInputRepairPathKey:
-        editableRuntime.inputController.state
-          .pendingNativeTextInputRepairPathKey,
-      receivedUserInput: editableRuntime.receivedUserInput.current,
-    });
+  const isDeferred = isTextFlowReconcileDeferredForRuntime(editableRuntime);
 
   if ((isDecorationChange || sync) && !isDeferred) {
     host.scheduledRevision = (host.scheduledRevision ?? 0) + 1;
@@ -2014,13 +2017,7 @@ const EditableTextFlowCore = ({
       }
       if (
         editableRuntime &&
-        shouldDeferTextFlowReconcileForNativeInput({
-          activeIntent: editableRuntime.inputController.state.activeIntent,
-          pendingNativeTextInputRepairPathKey:
-            editableRuntime.inputController.state
-              .pendingNativeTextInputRepairPathKey,
-          receivedUserInput: editableRuntime.receivedUserInput.current,
-        })
+        isTextFlowReconcileDeferredForRuntime(editableRuntime)
       ) {
         host.requireDOMMatch = true;
         recordPliteReactRender({
@@ -2047,13 +2044,7 @@ const EditableTextFlowCore = ({
     const reconcileDecorationChange = () => {
       if (
         editableRuntime &&
-        shouldDeferTextFlowReconcileForNativeInput({
-          activeIntent: editableRuntime.inputController.state.activeIntent,
-          pendingNativeTextInputRepairPathKey:
-            editableRuntime.inputController.state
-              .pendingNativeTextInputRepairPathKey,
-          receivedUserInput: editableRuntime.receivedUserInput.current,
-        })
+        isTextFlowReconcileDeferredForRuntime(editableRuntime)
       ) {
         scheduleReconcile();
         return;

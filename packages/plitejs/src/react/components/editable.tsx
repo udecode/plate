@@ -1,68 +1,56 @@
 import React, {
   useCallback,
   useContext,
+  useEffect,
   useInsertionEffect,
   useMemo,
+  useReducer,
+  useRef,
+  useState,
   useSyncExternalStore,
 } from 'react';
 
-import {
-  NodeApi,
-  type Path,
-  type Range,
-  RangeApi,
-  type NodeKey,
-  type RootKey,
-} from '../..';
-import { markRootViewInteraction } from '../../core/root-target';
-import { type DOMRange, isDOMNode } from '../../dom';
-import {
-  createDOMGeometryKernel,
-  findDOMRootRuntime,
-  scrollDOMRangeFocusIntoViewIfNeeded,
-} from '../../dom/internal';
-import { watchFocusSuperseded } from '../../dom/plugin/dom-editor';
-import { focusedElementOnPage } from '../../dom/plugin/dom-root-runtime';
+import { type NodeKey, type Path, type Range, RangeApi } from '../..';
+import { getViewLensSession } from '../../core/lens-host';
+import type { DOMRange } from '../../dom';
+import { scrollDOMRangeFocusIntoViewIfNeeded } from '../../dom/internal';
+import { PliteContentRootContext } from '../context';
+import { useDecorationManager } from '../decoration-context';
 import {
   ARIA_MULTILINE_ROLES,
   ARIA_READONLY_ROLES,
   resolveEffectiveRole,
 } from '../editable/aria-roles';
-import type {
+import {
   EditableDOMRuntime,
-  EditableHistoryReplayEvent,
-  EditableDropResult,
-  EditablePasteResult,
-  EditablePointerSelectionEndHandler,
-  NodeSelectionFocus,
+  type EditableDropResult,
+  type EditableHistoryReplayEvent,
+  type EditablePasteResult,
+  type EditablePointerSelectionEndHandler,
+  isEditableDOMSelectionPartial,
+  type NodeSelectionFocus,
 } from '../editable/editable-dom-runtime';
+import {
+  createEditableSurfaceController,
+  type EditableSurfaceLiveProps,
+} from '../editable/editable-surface-controller';
 import type {
   EditableRepairRequest,
   InputIntent,
 } from '../editable/input-controller';
 import {
-  classifyEditableTarget,
   guardForeignSurfaceEvents,
-  isOwnEditableTarget,
-  markCopyChainUsed,
   registerEnclosingEditableRuntime,
-  resolveEditableEventTarget,
 } from '../editable/interaction-owner';
-import { useRootInteractionController } from '../editable/root-interaction-controller';
 import {
-  isVoid as editorIsVoid,
-  isInline as editorIsInline,
   getSelectionDOMRange,
+  subscribeSharedEditorViewState,
   toInternalRoot,
 } from '../editable/runtime-editor-api';
-import { useEditableRootRuntime } from '../editable/runtime-root-engine';
-import { readRuntimeSelection } from '../editable/runtime-selection-state';
 import {
-  isOwnEditableContentTarget,
-  resolveEditableSelectableOwnerClickTarget,
-} from '../editable/selection-void-target';
-import { activateViewCaret } from '../editable/view-caret-restore';
-import { useNestedEditorSurface } from '../foreign-surface';
+  readRuntimeSelection,
+  readRuntimeSelectionRange,
+} from '../editable/runtime-selection-state';
 import {
   EditableDOMRuntimeContext,
   useEditableDOMRuntime,
@@ -73,13 +61,16 @@ import {
   ReadOnlyScopeContext,
   type ReadOnlyScope,
 } from '../hooks/use-editor-read-only';
+import {
+  useFlushDeferredSelectorsOnRender,
+  useRequiredEditorSelectorContext,
+} from '../hooks/use-editor-selector';
 import { useHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
   PliteRuntimeContext,
   useEditingAreaRuntimeContextValue,
   useOptionalPliteRuntimeContext,
-  useRequiredPliteRuntimeContext,
 } from '../hooks/use-plite-runtime';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
@@ -95,209 +86,6 @@ export type EditableViewportRuntime = {
   mountedTopLevelRanges?: readonly MountedTopLevelRange[];
   scrollToPath?: (path: Path, align?: EditableViewportScrollAlign) => boolean;
   type: 'virtualized';
-};
-
-type DropCursorRect = {
-  height: number;
-  left: number;
-  top: number;
-  width: number;
-};
-
-const DROP_CURSOR_THICKNESS = 2;
-
-const CARET_KEYS: ReadonlySet<string> = new Set([
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'End',
-  'Home',
-  'PageDown',
-  'PageUp',
-]);
-
-const getDropCursorTargetElement = (target: EventTarget | null) => {
-  if (!isDOMNode(target)) {
-    return null;
-  }
-
-  return target.nodeType === 1 ? (target as HTMLElement) : target.parentElement;
-};
-
-/**
- * How much CSS transforms scale an element on each axis: its viewport rect
- * against its layout size. An axis that yields no usable ratio reads 1.
- *
- * @internal
- */
-export const getElementTransformScale = (
-  element: HTMLElement,
-  rect: Pick<DOMRectReadOnly, 'height' | 'width'>
-) => {
-  const axis = (rendered: number, layout: number) => {
-    const scale = layout > 0 ? rendered / layout : 1;
-
-    return Number.isFinite(scale) && scale > 0 ? scale : 1;
-  };
-
-  return {
-    x: axis(rect.width, element.offsetWidth),
-    y: axis(rect.height, element.offsetHeight),
-  };
-};
-
-const getEditableDropCursorRect = ({
-  editor,
-  event,
-  rootElement,
-}: {
-  editor: ReactRuntimeEditor;
-  event: React.DragEvent<HTMLDivElement>;
-  rootElement: HTMLElement;
-}): DropCursorRect | null => {
-  const targetElement = getDropCursorTargetElement(event.nativeEvent.target);
-
-  if (!targetElement) {
-    return null;
-  }
-
-  const voidElement = targetElement.closest<HTMLElement>(
-    '[data-editor-node][data-editor-void="true"]'
-  );
-  const editorNode = editor.api.dom.resolveNode(voidElement ?? targetElement);
-  const isVoidTarget =
-    !!voidElement ||
-    (!!editorNode &&
-      NodeApi.isElement(editorNode) &&
-      editorIsVoid(editor, editorNode));
-
-  const rootRect = rootElement.getBoundingClientRect();
-  // DOMRects are viewport-space after CSS transforms; absolute children need
-  // root-local CSS pixels (including scroll and border insets) so neither the
-  // transform nor root scroll shifts the drop cursor.
-  const { x: scaleX, y: scaleY } = getElementTransformScale(
-    rootElement,
-    rootRect
-  );
-  const localX = (value: number) =>
-    (value - rootRect.left) / scaleX +
-    rootElement.scrollLeft -
-    rootElement.clientLeft;
-  const localY = (value: number) =>
-    (value - rootRect.top) / scaleY +
-    rootElement.scrollTop -
-    rootElement.clientTop;
-
-  if (!isVoidTarget) {
-    const geometry = createDOMGeometryKernel({
-      root: rootElement,
-      target: targetElement,
-    });
-    const point = geometry.pointAtCoordinates({
-      x: event.nativeEvent.clientX,
-      y: event.nativeEvent.clientY,
-    });
-    const caretRect = point
-      ? geometry.pointRect(point.point, {
-          association: point.association,
-        })
-      : null;
-
-    if (!caretRect || caretRect.height <= 0) {
-      return null;
-    }
-
-    const thickness = DROP_CURSOR_THICKNESS / scaleX;
-
-    return {
-      height: caretRect.height / scaleY,
-      left: localX(caretRect.left) - thickness / 2,
-      top: localY(caretRect.top),
-      width: thickness,
-    };
-  }
-
-  const targetRect =
-    voidElement?.getBoundingClientRect() ??
-    (editorNode
-      ? editor.api.dom.resolveDOMNode(editorNode)?.getBoundingClientRect()
-      : null) ??
-    targetElement.getBoundingClientRect();
-
-  if (targetRect.width <= 0 || targetRect.height <= 0) {
-    return null;
-  }
-
-  const isInlineVoid =
-    voidElement?.getAttribute('data-editor-inline') === 'true' ||
-    (!!editorNode &&
-      NodeApi.isElement(editorNode) &&
-      editorIsInline(editor, editorNode));
-
-  if (!isInlineVoid) {
-    const isBefore =
-      event.nativeEvent.clientY - targetRect.top <
-      targetRect.bottom - event.nativeEvent.clientY;
-
-    const thickness = DROP_CURSOR_THICKNESS / scaleY;
-
-    return {
-      height: thickness,
-      left: localX(targetRect.left),
-      top:
-        localY(isBefore ? targetRect.top : targetRect.bottom) - thickness / 2,
-      width: targetRect.width / scaleX,
-    };
-  }
-
-  const isBefore =
-    event.nativeEvent.clientX - targetRect.left <
-    targetRect.right - event.nativeEvent.clientX;
-  const thickness = DROP_CURSOR_THICKNESS / scaleX;
-
-  return {
-    height: targetRect.height / scaleY,
-    left: localX(isBefore ? targetRect.left : targetRect.right) - thickness / 2,
-    top: localY(targetRect.top),
-    width: thickness,
-  };
-};
-
-const clearEditableDropCursor = (rootElement: HTMLElement) => {
-  rootElement.querySelector('[data-editor-drop-cursor]')?.remove();
-};
-
-const updateEditableDropCursor = (
-  rootElement: HTMLElement,
-  rect: DropCursorRect | null
-) => {
-  if (!rect) {
-    clearEditableDropCursor(rootElement);
-    return;
-  }
-
-  let cursor = rootElement.querySelector<HTMLElement>(
-    '[data-editor-drop-cursor]'
-  );
-
-  if (!cursor) {
-    cursor = rootElement.ownerDocument.createElement('span');
-    cursor.setAttribute('aria-hidden', 'true');
-    cursor.setAttribute('contenteditable', 'false');
-    cursor.setAttribute('data-editor-drop-cursor', 'true');
-    cursor.setAttribute('data-editor-root-chrome-ignore', 'true');
-    rootElement.appendChild(cursor);
-  }
-
-  cursor.style.display = 'block';
-  cursor.style.height = `${rect.height}px`;
-  cursor.style.left = `${rect.left}px`;
-  cursor.style.margin = '0';
-  cursor.style.pointerEvents = 'none';
-  cursor.style.position = 'absolute';
-  cursor.style.top = `${rect.top}px`;
-  cursor.style.width = `${rect.width}px`;
 };
 
 export type EditableHandlerResult = boolean | EditableRepairRequest | void;
@@ -373,6 +161,7 @@ export const EditableDOMRoot = (
     ) => void;
     as?: React.ElementType;
     disableDefaultStyles?: boolean;
+    usesNativeBlockFlow?: boolean;
   } & Omit<React.ComponentPropsWithRef<'div'>, 'children' | 'onKeyDown'>
 ) => {
   const { ref: forwardedRef, ...editableProps } = props;
@@ -399,66 +188,141 @@ export const EditableDOMRoot = (
     style: userStyle = {},
     as: Component = 'div',
     disableDefaultStyles = false,
-    onFocusCapture: propsOnFocusCapture,
-    onInputCapture: propsOnInputCapture,
-    onKeyDownCapture: propsOnKeyDownCapture,
-    onMouseDownCapture: propsOnMouseDownCapture,
-    onMouseMoveCapture: propsOnMouseMoveCapture,
-    onMouseUpCapture: propsOnMouseUpCapture,
+    usesNativeBlockFlow = false,
     ...attributes
   } = editableProps;
+
   const editor = useEditorContext();
   const enclosingRuntime = useEditableDOMRuntime();
-  const editorRoot = toInternalRoot(editor.read((state) => state.view.root()));
+  const pliteRuntimeContext = useOptionalPliteRuntimeContext();
+  const selectorContext = useRequiredEditorSelectorContext();
+  const decorationStore = useDecorationManager();
+  const { owner: contentRootOwner } = useContext(PliteContentRootContext);
+  const viewContext = useOptionalPliteViewContext();
+  const editingAreaRuntime = useEditingAreaRuntimeContextValue();
+  const inheritedReadOnlyScope = useContext(ReadOnlyScopeContext);
+
+  useFlushDeferredSelectorsOnRender();
   const hasViewSelection = usePliteViewSelectionPresence(editor);
-  const { getMountedContentViewEditor } = useRequiredPliteRuntimeContext();
-  const getViewEditor = useCallback(
-    (root: RootKey) =>
-      root === editorRoot ? editor : getMountedContentViewEditor(root),
-    [editor, editorRoot, getMountedContentViewEditor]
+
+  const readOnlyPropRef = useRef(readOnlyProp);
+  const committedReadOnlyRef = useRef(
+    readOnlyProp ||
+      editor.read.view.isReadOnly() ||
+      Boolean(getViewLensSession(editor)?.isBlocksReadOnly())
   );
-  const rootRuntime = useEditableRootRuntime({
+  const readReadOnly = () =>
+    readOnlyProp ||
+    editor.read.view.isReadOnly() ||
+    Boolean(getViewLensSession(editor)?.isBlocksReadOnly());
+  const readOnly = useSyncExternalStore(
+    useCallback(
+      (listener) =>
+        subscribeSharedEditorViewState(editor, 'readOnly', () => {
+          const nextReadOnly =
+            readOnlyPropRef.current ||
+            editor.read.view.isReadOnly() ||
+            Boolean(getViewLensSession(editor)?.isBlocksReadOnly());
+
+          if (nextReadOnly === committedReadOnlyRef.current) return;
+
+          listener();
+        }),
+      [editor]
+    ),
+    readReadOnly,
+    readReadOnly
+  );
+
+  const [isComposing, setIsComposing] = useState(false);
+  const [explicitViewportBackedSelection, setExplicitViewportBackedSelection] =
+    useState(false);
+  const [, forceRender] = useReducer((s: number) => s + 1, 0);
+
+  const editorRoot = toInternalRoot(editor.read((state) => state.view.root()));
+  const modelViewportBackedSelection =
+    viewportRuntime !== null &&
+    isEditableDOMSelectionPartial({
+      viewportRuntime,
+      editor,
+      selection: readRuntimeSelectionRange(editor),
+    });
+  const viewportBackedSelection =
+    explicitViewportBackedSelection || modelViewportBackedSelection;
+
+  useEffect(() => {
+    if (explicitViewportBackedSelection && !modelViewportBackedSelection) {
+      // oxlint-disable-next-line react-doctor/no-adjust-state-on-prop-change -- [P0 behavior-boundary] The explicit partial-selection flag is external runtime state; clear it only after the editor model catches up.
+      setExplicitViewportBackedSelection(false);
+    }
+  }, [explicitViewportBackedSelection, modelViewportBackedSelection]);
+
+  const liveProps: EditableSurfaceLiveProps = {
     autoFocus,
     callbacks: attributes,
-    editor,
-    forwardedRef,
+    contentRootOwner,
+    decorationStore,
     deferNativeTextInputRepair,
-    viewportRuntime,
+    editorRoot,
+    forwardedRef,
+    ignoreBlankEditableRootClicks,
+    nestedHost: viewContext?.nestedHost,
     nodeSelectionFocus,
+    onComposingChange,
     onDOMBeforeInput: propsOnDOMBeforeInput,
-    onHistoryReplay,
     onDropResult,
+    onHistoryReplay,
     onKeyDown: propsOnKeyDown,
     onPasteResult,
     onPointerSelectionEnd,
-    readOnly: readOnlyProp,
-    scrollSelectionIntoView,
-  });
-  const {
-    editableEventBindings,
-    isComposing,
-    rootInteractionSelectionBridge,
     readOnly,
-    runtime,
+    readOnlyProp,
+    runtimeContext: pliteRuntimeContext,
+    scrollSelectionIntoView,
+    selectorContext,
+    usesNativeBlockFlow,
     viewportBackedSelection,
-  } = rootRuntime;
-  useInsertionEffect(
-    () => registerEnclosingEditableRuntime(runtime, enclosingRuntime),
-    [enclosingRuntime, runtime]
-  );
-  useIsomorphicLayoutEffect(() => {
-    onComposingChange?.(isComposing);
-  }, [isComposing, onComposingChange]);
-  const activateCopyChain = useCallback(() => {
-    markCopyChainUsed(editor, runtime.rootElement);
-  }, [editor, runtime]);
-  const markViewUse = (event: React.SyntheticEvent<HTMLDivElement>) => {
-    if (isOwnEditableContentTarget(editor, event.currentTarget, event.target)) {
-      markCopyChainUsed(editor, event.currentTarget);
-    } else if (isOwnEditableTarget(event.currentTarget, event.target)) {
-      markRootViewInteraction(editor);
-    }
+    viewportRuntime,
   };
+
+  const mountedRootRef = useRef<HTMLDivElement | null>(null);
+
+  const { controller, runtime } = useMemo(() => {
+    const nextRuntime = new EditableDOMRuntime({ editor });
+    const nextController = createEditableSurfaceController({
+      forceRender,
+      initialProps: liveProps,
+      mountedRootRef,
+      runtime: nextRuntime,
+      setComposing: setIsComposing,
+      setExplicitViewportBackedSelection,
+    });
+
+    return { controller: nextController, runtime: nextRuntime };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- [P0 behavior-boundary] Editor identity owns the runtime and imperative surface controller; syncProps/syncLayout keep live props updated without recreating them.
+  }, [editor]);
+
+  useInsertionEffect(() => {
+    readOnlyPropRef.current = readOnlyProp;
+    committedReadOnlyRef.current = readOnly;
+    controller.syncProps(liveProps);
+
+    return registerEnclosingEditableRuntime(runtime, enclosingRuntime);
+  });
+
+  useIsomorphicLayoutEffect(() => controller.connect(), [controller]);
+  useIsomorphicLayoutEffect(() => {
+    controller.syncLayout();
+  });
+
+  const rootRefCallback = useMemo(() => {
+    const base = controller.rootRefCallback;
+
+    return forwardedRef === undefined
+      ? base
+      : (node: HTMLDivElement | null) => base(node);
+  }, [controller, forwardedRef]);
+
   const supportsBeforeInput = useSyncExternalStore(
     runtime.subscribeHostFacts,
     () => runtime.supportsBeforeInput,
@@ -466,173 +330,10 @@ export const EditableDOMRoot = (
   );
   const hydrated = useHydrated();
   const replacementInputFeaturesAllowed = !hydrated || supportsBeforeInput;
-  const rootInteraction = useRootInteractionController({
-    disabled: readOnly,
-    editor,
-    getMountedViewEditor: getViewEditor,
-    ignoreBlankEditableRootClicks:
-      ignoreBlankEditableRootClicks || viewportRuntime !== null,
-    root: editorRoot,
-    runtime,
-    selection: 'restore',
-    selectionBridge: rootInteractionSelectionBridge,
-  });
-  const {
-    onMouseDownCapture: onRootMouseDownCapture,
-    onMouseMoveCapture: onRootMouseMoveCapture,
-    onMouseUpCapture: onRootMouseUpCapture,
-  } = rootInteraction;
-  const { onMouseDownCapture: onRuntimeMouseDownCapture } =
-    editableEventBindings;
-  const editableEventBindingsWithDropCursor = {
-    ...editableEventBindings,
-    onDragEnd: (event: React.DragEvent<HTMLDivElement>) => {
-      editableEventBindings.onDragEnd?.(event);
-      clearEditableDropCursor(event.currentTarget);
-    },
-    onDragLeave: (event: React.DragEvent<HTMLDivElement>) => {
-      if (editableEventBindings.onDragLeave?.(event)) {
-        clearEditableDropCursor(event.currentTarget);
-      }
-    },
-    onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
-      const shouldHandleDragOver = editableEventBindings.onDragOver?.(event);
 
-      if (shouldHandleDragOver === false || shouldHandleDragOver === 'block') {
-        clearEditableDropCursor(event.currentTarget);
-        return;
-      }
-
-      updateEditableDropCursor(
-        event.currentTarget,
-        getEditableDropCursorRect({
-          editor,
-          event,
-          rootElement: event.currentTarget,
-        })
-      );
-    },
-    onDrop: (event: React.DragEvent<HTMLDivElement>) => {
-      editableEventBindings.onDrop?.(event);
-      clearEditableDropCursor(event.currentTarget);
-    },
-  };
-  const rootInteractionEventBindings = {
-    onFocusCapture: (event: React.FocusEvent<HTMLDivElement>) => {
-      // A focus handler can move focus away before this event reaches the
-      // editables around its target, and the view that now holds focus got
-      // its own focus event.
-      if (findDOMRootRuntime(event.target)?.holdsFocus()) {
-        markViewUse(event);
-        if (
-          !runtime.mousePressActive &&
-          !runtime.longPressSelected &&
-          event.target === event.currentTarget &&
-          focusedElementOnPage(event.currentTarget) === event.currentTarget
-        ) {
-          activateViewCaret(editor, {
-            superseded: watchFocusSuperseded(editor, event.currentTarget),
-          });
-        }
-      }
-      propsOnFocusCapture?.(event);
-    },
-    onInputCapture: (event: React.InputEvent<HTMLDivElement>) => {
-      editableEventBindings.onInputCapture?.(event);
-      propsOnInputCapture?.(event);
-    },
-    onKeyDownCapture: (event: React.KeyboardEvent<HTMLDivElement>) => {
-      runtime.clearOwnedPressGesture();
-      const { root, target } = resolveEditableEventTarget(event);
-      if (
-        CARET_KEYS.has(event.key) &&
-        classifyEditableTarget(root, target).kind === 'editor'
-      ) {
-        activateViewCaret(editor);
-        runtime.beginCaretKey();
-      }
-      editableEventBindings.onKeyDownCapture?.(event);
-      propsOnKeyDownCapture?.(event);
-    },
-    onMouseDownCapture: (event: React.MouseEvent<HTMLDivElement>) => {
-      runtime.beginMousePress();
-      runtime.clearOwnedPressGesture();
-      runtime.setExternalMouseGesture(event.defaultPrevented);
-
-      if (!runtime.externalMouseGestureActive) markViewUse(event);
-      const targetElement = getDropCursorTargetElement(event.target);
-      const voidTarget = targetElement?.closest(
-        '[data-editor-node][data-editor-void="true"]'
-      );
-      const inlineVoidTarget =
-        voidTarget?.getAttribute('data-editor-inline') === 'true';
-      const draggableTarget = targetElement?.closest('[draggable="true"]');
-      const draggableInlineVoidTarget =
-        inlineVoidTarget &&
-        (voidTarget?.getAttribute('draggable') === 'true' ||
-          Boolean(draggableTarget && voidTarget?.contains(draggableTarget)));
-      const selectableOwnerTarget = Boolean(
-        resolveEditableSelectableOwnerClickTarget(editor, event.target)
-      );
-
-      if (runtime.externalMouseGestureActive) {
-        onRuntimeMouseDownCapture?.(event);
-      } else if (draggableInlineVoidTarget || selectableOwnerTarget) {
-        onRuntimeMouseDownCapture?.(event);
-      } else if (inlineVoidTarget) {
-        onRootMouseDownCapture(event);
-        onRuntimeMouseDownCapture?.(event);
-      } else {
-        onRuntimeMouseDownCapture?.(event);
-        onRootMouseDownCapture(event);
-      }
-      propsOnMouseDownCapture?.(event);
-    },
-    onMouseMoveCapture: (event: React.MouseEvent<HTMLDivElement>) => {
-      if (!runtime.externalMouseGestureActive) {
-        onRootMouseMoveCapture(event);
-      }
-      propsOnMouseMoveCapture?.(event);
-    },
-    onMouseUpCapture: (event: React.MouseEvent<HTMLDivElement>) => {
-      runtime.duringEditableMouseUp(() => {
-        if (!runtime.externalMouseGestureActive) {
-          onRootMouseUpCapture(event);
-        }
-        propsOnMouseUpCapture?.(event);
-      });
-      runtime.setExternalMouseGesture(false);
-    },
-  };
-  const viewContext = useOptionalPliteViewContext();
-  const { handleNestedAfterKeyDown, handleNestedBeforeKeyDown } =
-    useNestedEditorSurface({
-      childEditor: editor,
-      childRuntime: runtime,
-      nestedHost: viewContext?.nestedHost,
-      readOnly,
-    });
-  const editableEventBindingsWithNested = {
-    ...editableEventBindingsWithDropCursor,
-    onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (handleNestedBeforeKeyDown(event)) return;
-      editableEventBindingsWithDropCursor.onKeyDown?.(event);
-      handleNestedAfterKeyDown(event);
-    },
-  };
   const guardedAttributes = guardForeignSurfaceEvents(
     attributes,
-    activateCopyChain
-  );
-  const ownedEventBindings = guardForeignSurfaceEvents(
-    {
-      ...editableEventBindingsWithNested,
-      ...rootInteractionEventBindings,
-      onBlurCapture: (event: React.FocusEvent<HTMLDivElement>) =>
-        attributes.onBlurCapture?.(event),
-    },
-    activateCopyChain,
-    { editor, onKeyDown: propsOnKeyDown }
+    controller.activateCopyChain
   );
 
   const role = guardedAttributes.role ?? 'textbox';
@@ -655,8 +356,6 @@ export const EditableDOMRoot = (
         ? true
         : undefined;
 
-  const editingAreaRuntime = useEditingAreaRuntimeContextValue();
-  const inheritedReadOnlyScope = useContext(ReadOnlyScopeContext);
   const editableReadOnlyScope = useMemo<ReadOnlyScope>(
     () => ({
       explicitOverride: inheritedReadOnlyScope.explicitOverride,
@@ -675,67 +374,74 @@ export const EditableDOMRoot = (
     guardedAttributes.contentEditable !== false &&
     guardedAttributes.contentEditable !== 'false';
 
+  const surfaceElement = (
+    <Component
+      translate="no"
+      {...guardedAttributes}
+      aria-multiline={ariaMultiline}
+      aria-readonly={ariaReadOnly}
+      role={role}
+      autoCapitalize={
+        replacementInputFeaturesAllowed
+          ? guardedAttributes.autoCapitalize
+          : 'false'
+      }
+      autoCorrect={
+        replacementInputFeaturesAllowed
+          ? guardedAttributes.autoCorrect
+          : 'false'
+      }
+      contentEditable={domEditable}
+      data-editor-viewport-selection={
+        viewportBackedSelection ? 'viewport-backed' : undefined
+      }
+      data-editor
+      data-editor-node="value"
+      data-editor-root={editorRoot}
+      data-editor-virtualized={isFlowVirtualized ? 'true' : undefined}
+      {...controller.ownedEventBindings}
+      ref={rootRefCallback}
+      // Keep server markup and the first client render identical. Once
+      // hydration completes, mounted-root facts can disable replacement
+      // features in browsers without `beforeinput`.
+      spellCheck={
+        replacementInputFeaturesAllowed ? guardedAttributes.spellCheck : false
+      }
+      style={{
+        ...(disableDefaultStyles
+          ? {}
+          : {
+              position: 'relative',
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'break-word',
+              // Keep the public editable root visible and hittable.
+              zIndex: 0,
+            }),
+        // Allow for passed-in styles to override anything.
+        ...userStyle,
+        // Projected selections own caret paint even with custom styles.
+        ...(hasViewSelection ? { caretColor: 'transparent' } : {}),
+      }}
+      suppressContentEditableWarning
+    >
+      <PliteRuntimeContext value={editingAreaRuntime}>
+        {usesNativeBlockFlow ? (
+          customChildren
+        ) : (
+          <EditableDOMCommitFence runtime={runtime}>
+            {customChildren}
+          </EditableDOMCommitFence>
+        )}
+      </PliteRuntimeContext>
+    </Component>
+  );
+
   return (
     <ReadOnlyScopeContext value={editableReadOnlyScope}>
       <ComposingContext value={isComposing}>
         <EditableDOMRuntimeContext value={runtime}>
           <HistoryStepPane runtime={runtime} />
-          <EditableDOMCommitFence runtime={runtime}>
-            <Component
-              translate="no"
-              {...guardedAttributes}
-              aria-multiline={ariaMultiline}
-              aria-readonly={ariaReadOnly}
-              role={role}
-              autoCapitalize={
-                replacementInputFeaturesAllowed
-                  ? guardedAttributes.autoCapitalize
-                  : 'false'
-              }
-              autoCorrect={
-                replacementInputFeaturesAllowed
-                  ? guardedAttributes.autoCorrect
-                  : 'false'
-              }
-              contentEditable={domEditable}
-              data-editor-viewport-selection={
-                viewportBackedSelection ? 'viewport-backed' : undefined
-              }
-              data-editor
-              data-editor-node="value"
-              data-editor-root={editorRoot}
-              data-editor-virtualized={isFlowVirtualized ? 'true' : undefined}
-              {...ownedEventBindings}
-              // Keep server markup and the first client render identical. Once
-              // hydration completes, mounted-root facts can disable replacement
-              // features in browsers without `beforeinput`.
-              spellCheck={
-                replacementInputFeaturesAllowed
-                  ? guardedAttributes.spellCheck
-                  : false
-              }
-              style={{
-                ...(disableDefaultStyles
-                  ? {}
-                  : {
-                      position: 'relative',
-                      whiteSpace: 'pre-wrap',
-                      overflowWrap: 'break-word',
-                      // Keep the public editable root visible and hittable.
-                      zIndex: 0,
-                    }),
-                // Allow for passed-in styles to override anything.
-                ...userStyle,
-                // Projected selections own caret paint even with custom styles.
-                ...(hasViewSelection ? { caretColor: 'transparent' } : {}),
-              }}
-              suppressContentEditableWarning
-            >
-              <PliteRuntimeContext value={editingAreaRuntime}>
-                {customChildren}
-              </PliteRuntimeContext>
-            </Component>
-          </EditableDOMCommitFence>
+          {surfaceElement}
         </EditableDOMRuntimeContext>
       </ComposingContext>
     </ReadOnlyScopeContext>

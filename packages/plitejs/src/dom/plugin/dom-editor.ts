@@ -366,6 +366,7 @@ const focusEnclosingFrames = (el: Element) => {
 
 export const focusEditableElement = (editor: EditorType, el: HTMLElement) => {
   if (!focusEnclosingFrames(el)) return false;
+  findDOMRootRuntime(el)?.wake();
   setEditorFocused(editor, true, { sync: false });
   el.focus({ preventScroll: true });
   if (isElementFocused(el)) {

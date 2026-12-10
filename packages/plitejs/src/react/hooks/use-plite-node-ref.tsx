@@ -1,4 +1,4 @@
-import { useCallback, useContext, useState } from 'react';
+import { useContext, useState } from 'react';
 
 import type {
   Descendant,
@@ -49,7 +49,6 @@ import {
 import { recordPliteReactRender } from '../render-profiler';
 import { useOptionalPliteViewContext } from '../view-context';
 import { EditableDOMRuntimeContext } from './use-claim-editable-dom-commit';
-import { useRequiredEditorSelectorContext } from './use-editor-selector';
 import { useRootHydrated } from './use-hydrated';
 import { useIsomorphicLayoutEffect } from './use-isomorphic-layout-effect';
 
@@ -169,7 +168,7 @@ export const getDOMTextRenderRevision = (
   );
 };
 
-const bumpDOMTextRenderRevision = (editor: Editor, nodeKey: NodeKey) => {
+export const bumpDOMTextRenderRevision = (editor: Editor, nodeKey: NodeKey) => {
   const owner = getEditorRuntime(editor);
   const revisions =
     EDITOR_TO_TEXT_RENDER_REVISIONS.get(owner) ?? new Map<NodeKey, number>();
@@ -224,19 +223,6 @@ const readStaleDirectionBlockKey = (
   }
 
   return null;
-};
-
-/** Remounts a line element from the model after the browser removed DOM that React still owns. */
-export const useRebuildLine = (editor: Editor) => {
-  const { invalidate } = useRequiredEditorSelectorContext();
-
-  return useCallback(
-    (lineKey: NodeKey) => {
-      bumpDOMTextRenderRevision(editor, lineKey);
-      invalidate([lineKey]);
-    },
-    [editor, invalidate]
-  );
 };
 
 const parseDOMPath = (value: string | null): Path | null => {
@@ -501,7 +487,11 @@ export const syncChangedTextToDOM = <V extends Value>(
         })
       ) {
         didSyncEveryElement = false;
-        requiresRemount ||= canUseDOMTextSync;
+        requiresRemount ||=
+          canUseDOMTextSync ||
+          (text.length > 0 &&
+            element.querySelector('[data-editor-string="true"]')
+              ?.textContent === text);
       }
     }
 

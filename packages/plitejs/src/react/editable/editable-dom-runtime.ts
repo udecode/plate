@@ -548,15 +548,17 @@ const watchReplay = (editor: ReactRuntimeEditor, targetDocument: Document) => {
 };
 
 type EditableDOMRuntimeUpdate = {
-  viewportRuntime: EditableViewportRuntime | null;
+  historyScope?: HistoryGateScope | null;
   nodeSelectionFocus: NodeSelectionFocus | undefined;
   onComposingChange: (nextValue: boolean) => void;
-  onHistoryReplay: (event: EditableHistoryReplayEvent) => void;
   onDropResult: (result: EditableDropResult) => void;
+  onHistoryReplay: (event: EditableHistoryReplayEvent) => void;
   onPasteResult: (result: EditablePasteResult) => void;
   onPointerSelectionEnd: EditablePointerSelectionEndHandler | undefined;
   onViewportBackedSelectionChange: (nextValue: boolean) => void;
+  providerHistoryFocus?: ((replay: EditableHistoryReplay) => void) | null;
   readOnly: boolean;
+  viewportRuntime: EditableViewportRuntime | null;
 };
 
 type EditableAndroidEngineBridge = Readonly<{
@@ -567,6 +569,183 @@ type EditableAndroidEngineBridge = Readonly<{
 }>;
 
 /** Private imperative owner for one mounted editable root. */
+const releaseActiveHistoryReplay = (owner: object) => {
+  const remaining = (ACTIVE_HISTORY_REPLAYS.get(owner) ?? 1) - 1;
+
+  if (remaining > 0) ACTIVE_HISTORY_REPLAYS.set(owner, remaining);
+  else ACTIVE_HISTORY_REPLAYS.delete(owner);
+};
+
+const enterActiveHistoryReplay = (owner: object) => {
+  ACTIVE_HISTORY_REPLAYS.set(
+    owner,
+    (ACTIVE_HISTORY_REPLAYS.get(owner) ?? 0) + 1
+  );
+};
+
+const NOOP = () => {};
+
+const getFocusedViewRuntime = (
+  runtime: EditableDOMRuntime,
+  root: HTMLDivElement
+): EditableDOMRuntime => {
+  const active = focusedElementOnPage(root);
+
+  return (
+    (active &&
+      containsShadowAware(root, active) &&
+      findMountedEditableDOMRuntime(active)) ||
+    runtime
+  );
+};
+
+const checkHistoryPreflight = (
+  runtime: EditableDOMRuntime,
+  checkReadOnly = false
+):
+  | { ok: true; root: HTMLDivElement }
+  | {
+      ok: false;
+      reason: 'composing' | 'not-installed' | 'read-only' | 'unmounted';
+    } => {
+  const root = runtime.rootElement;
+
+  if (!runtime.connected || !root) return { ok: false, reason: 'unmounted' };
+  if (!getInstalledPlugin(runtime.editor, 'history')) {
+    return { ok: false, reason: 'not-installed' };
+  }
+  if (checkReadOnly && runtime.editor.read.view.isReadOnly()) {
+    return { ok: false, reason: 'read-only' };
+  }
+  runtime.finishAndroidComposition('settle');
+  if (
+    runtime.state.isComposing ||
+    runtime.hasForeignComposing() ||
+    !runtime.settleInput()
+  ) {
+    return {
+      ok: false,
+      reason:
+        runtime.connected && runtime.rootElement === root
+          ? 'composing'
+          : 'unmounted',
+    };
+  }
+
+  return { ok: true, root };
+};
+
+const isPendingNativeSingleCharTextMutation = (
+  editor: ReactRuntimeEditor,
+  path: readonly number[],
+  nextNodeValue: string | null
+): boolean => {
+  if (nextNodeValue === null) return false;
+  const selection = readRuntimeSelectionRange(editor);
+
+  if (
+    !selection ||
+    !RangeApi.isCollapsed(selection) ||
+    selection.anchor.path.length !== path.length
+  ) {
+    return false;
+  }
+
+  for (let i = 0; i < path.length; i += 1) {
+    if (selection.anchor.path[i] !== path[i]) return false;
+  }
+
+  const modelText = readRuntimeText(editor, selection.anchor.path)?.text;
+
+  if (modelText == null) return false;
+  const { offset } = selection.anchor;
+
+  return (
+    nextNodeValue.length === modelText.length + 1 &&
+    nextNodeValue.startsWith(modelText.slice(0, offset)) &&
+    nextNodeValue.endsWith(modelText.slice(offset))
+  );
+};
+
+const claimNonMouseLongPressSelection = (runtime: EditableDOMRuntime) => {
+  const press = runtime.inputController.state.nonMousePress;
+  const points = readChangedNonMouseLongPressSelection(
+    runtime.inputController,
+    runtime.rootElement
+  );
+
+  if (!press || !points) return false;
+
+  press.claimed = true;
+  press.startSelection = points;
+  setEditableModelSelectionPreference({
+    inputController: runtime.inputController,
+    preferModelSelection: false,
+    selectionSource: 'dom-current',
+  });
+  beginEditableNativeSelectionImport(runtime.inputController);
+  markPendingDOMSelectionImport(runtime.inputController.state, runtime.editor, {
+    fromUserGesture: true,
+  });
+  return true;
+};
+
+const reportHistoryReplayError = (
+  editor: ReactRuntimeEditor,
+  direction: 'redo' | 'undo',
+  phase: 'observer' | 'replay',
+  cause: unknown
+) => {
+  reportEditorLifecycleError({
+    cause,
+    direction,
+    editor,
+    phase,
+    source: 'history',
+  });
+};
+
+const observeHistoryReplay = (
+  editor: ReactRuntimeEditor,
+  direction: 'redo' | 'undo',
+  step: () => void
+) => {
+  try {
+    step();
+  } catch (error) {
+    reportHistoryReplayError(editor, direction, 'observer', error);
+  }
+};
+
+const hasSiblingCompositionOwner = (self: EditableDOMRuntime) =>
+  [
+    ...(EDITABLE_RUNTIMES_BY_EDITOR_OWNER.get(
+      getEditorRuntimeOwner(self.editor)
+    ) ?? []),
+  ].some(
+    (runtime) =>
+      runtime !== self &&
+      runtime.connected &&
+      runtime.editor === self.editor &&
+      runtime.inputController.state.isComposing
+  );
+
+const teardownInteractiveRegistrations = (
+  registrations: Map<() => (() => void) | void, (() => void) | null>,
+  clear = false
+) => {
+  const cleanups: Array<() => void> = [];
+
+  for (const [setup, cleanup] of registrations) {
+    if (cleanup) {
+      cleanups.push(cleanup);
+      if (!clear) registrations.set(setup, null);
+    }
+  }
+  if (clear) registrations.clear();
+  if (cleanups.length > 0) runAllRuntimeSteps(cleanups.reverse());
+};
+
 export class EditableDOMRuntime {
   readonly externalText = new ExternalTextRuntime(this);
   readonly historyStepPage = Symbol('history step page');
@@ -642,15 +821,15 @@ export class EditableDOMRuntime {
     | ((replay: EditableHistoryReplay) => void)
     | null = null;
 
-  private historySettleHandler: () => void = () => {};
+  private historySettleHandler: () => void = NOOP;
 
   historyScope: HistoryGateScope | null = null;
 
   private historyReplayHandler: (event: EditableHistoryReplayEvent) => void =
-    () => {};
+    NOOP;
 
-  private pasteResultHandler: (result: EditablePasteResult) => void = () => {};
-  private dropResultHandler: (result: EditableDropResult) => void = () => {};
+  private pasteResultHandler: (result: EditablePasteResult) => void = NOOP;
+  private dropResultHandler: (result: EditableDropResult) => void = NOOP;
   private pointerSelectionEndHandler:
     | EditablePointerSelectionEndHandler
     | undefined;
@@ -702,6 +881,25 @@ export class EditableDOMRuntime {
   private imperativeRootCommitHandler:
     | ((commit: EditorCommit) => boolean)
     | null = null;
+  private readonly islandCommitFenceListeners = new Set<
+    (commit: EditorCommit) => void
+  >();
+
+  subscribeIslandCommitFence(
+    listener: (commit: EditorCommit) => void
+  ): () => void {
+    this.islandCommitFenceListeners.add(listener);
+
+    return () => {
+      this.islandCommitFenceListeners.delete(listener);
+    };
+  }
+
+  notifyIslandCommitFence(commit: EditorCommit) {
+    for (const listener of this.islandCommitFenceListeners) {
+      listener(commit);
+    }
+  }
 
   private cancelSelectionExportMicrotask: (() => void) | null = null;
 
@@ -710,6 +908,11 @@ export class EditableDOMRuntime {
   private verticalGoalFocus: Point | null = null;
 
   private interactive = false;
+
+  private readonly interactiveRegistrations = new Map<
+    () => (() => void) | void,
+    (() => void) | null
+  >();
 
   private pendingWakeEvent: Event | undefined = undefined;
 
@@ -723,12 +926,12 @@ export class EditableDOMRuntime {
     viewportRuntime = null,
     nodeSelectionFocus,
     editor,
-    onComposingChange = () => {},
-    onHistoryReplay = () => {},
-    onDropResult = () => {},
-    onPasteResult = () => {},
+    onComposingChange = NOOP,
+    onHistoryReplay = NOOP,
+    onDropResult = NOOP,
+    onPasteResult = NOOP,
     onPointerSelectionEnd,
-    onViewportBackedSelectionChange = () => {},
+    onViewportBackedSelectionChange = NOOP,
     readOnly = false,
     testRootFacts,
   }: Partial<EditableDOMRuntimeUpdate> & {
@@ -747,6 +950,10 @@ export class EditableDOMRuntime {
     this.readOnlyValue = readOnly;
     this.rootRuntime = new DOMRootRuntime({
       adapter: this,
+      deferObserver: true,
+      onWake: () => {
+        this.ensureInteractive();
+      },
       afterRootMount: () => {
         const root = this.rootRef.current;
         const doc = root?.ownerDocument;
@@ -782,10 +989,16 @@ export class EditableDOMRuntime {
             this.coldWakeCleanup = null;
             this.interactive = false;
             this.pendingWakeEvent = undefined;
+            teardownInteractiveRegistrations(this.interactiveRegistrations);
           },
           () => this.teardownAndroidEngine(),
           () => this.resetSchedulerBackedInputState(),
-          () => this.detachNativeInputListeners(),
+          () => {
+            const cleanup = this.nativeInputListenersCleanup;
+
+            this.nativeInputListenersCleanup = null;
+            cleanup?.();
+          },
           () => this.clearModelSelectionDOMPreference(),
         ]);
       },
@@ -843,7 +1056,8 @@ export class EditableDOMRuntime {
               textHost.getAttribute('data-editor-dom-sync-reason') !==
                 'decoration' &&
               path !== null &&
-              this.isPendingNativeSingleCharTextMutation(
+              isPendingNativeSingleCharTextMutation(
+                this.editorValue,
                 path,
                 mutation.target.nodeValue
               )))
@@ -902,12 +1116,13 @@ export class EditableDOMRuntime {
         this.compositionEndListeners.clear();
         this.domSelectionChangeListeners.clear();
         this.rootChangeListeners.clear();
-        this.onComposingChange = () => {};
-        this.historyReplayHandler = () => {};
-        this.pasteResultHandler = () => {};
-        this.dropResultHandler = () => {};
+        teardownInteractiveRegistrations(this.interactiveRegistrations, true);
+        this.onComposingChange = NOOP;
+        this.historyReplayHandler = NOOP;
+        this.pasteResultHandler = NOOP;
+        this.dropResultHandler = NOOP;
         this.pointerSelectionEndHandler = undefined;
-        this.onViewportBackedSelectionChange = () => {};
+        this.onViewportBackedSelectionChange = NOOP;
         this.onDOMSelectionChange = null;
         this.scheduleOnDOMSelectionChange = null;
         runAllRuntimeSteps([
@@ -999,7 +1214,23 @@ export class EditableDOMRuntime {
     return (this.pressFenceValue ??= new PressFence(
       this.domPhaseScheduler.schedule,
       () => readRuntimeSelection(this.editorValue),
-      () => this.publishPointerSelectionEnd()
+      () => {
+        const editor = this.editorValue;
+        const selection = readRuntimeSelection(editor);
+
+        if (
+          !this.connected ||
+          !this.pointerSelectionEndHandler ||
+          selection?.kind !== 'text' ||
+          readPliteViewSelection(editor)
+        ) {
+          return;
+        }
+        this.pointerSelectionEndHandler(
+          Object.freeze({ anchor: selection.anchor, focus: selection.focus }),
+          { editor }
+        );
+      }
     ));
   }
 
@@ -1183,40 +1414,6 @@ export class EditableDOMRuntime {
       selection,
     });
 
-  private isPendingNativeSingleCharTextMutation(
-    path: readonly number[],
-    nextNodeValue: string | null
-  ): boolean {
-    if (nextNodeValue === null) return false;
-    const selection = readRuntimeSelectionRange(this.editorValue);
-
-    if (
-      !selection ||
-      !RangeApi.isCollapsed(selection) ||
-      selection.anchor.path.length !== path.length
-    ) {
-      return false;
-    }
-
-    for (let i = 0; i < path.length; i += 1) {
-      if (selection.anchor.path[i] !== path[i]) return false;
-    }
-
-    const modelText = readRuntimeText(
-      this.editorValue,
-      selection.anchor.path
-    )?.text;
-
-    if (modelText == null) return false;
-    const { offset } = selection.anchor;
-
-    return (
-      nextNodeValue.length === modelText.length + 1 &&
-      nextNodeValue.startsWith(modelText.slice(0, offset)) &&
-      nextNodeValue.endsWith(modelText.slice(offset))
-    );
-  }
-
   readonly onUserInput = () => {
     this.clearVerticalGoal();
     if (this.receivedUserInput.current) return;
@@ -1341,7 +1538,7 @@ export class EditableDOMRuntime {
       editor: this.editorValue,
       inputController: this.inputController,
       nextValue,
-      preserveEditorComposing: !nextValue && this.hasSiblingCompositionOwner(),
+      preserveEditorComposing: !nextValue && hasSiblingCompositionOwner(this),
       setIsComposing: this.onComposingChange,
     });
     if (!nextValue && this.compositionEndListeners.size > 0) {
@@ -1464,6 +1661,11 @@ export class EditableDOMRuntime {
   };
 
   connect() {
+    if (this.androidBridge) {
+      this.onDOMSelectionChange = this.androidBridge.onDOMSelectionChange;
+      this.scheduleOnDOMSelectionChange =
+        this.androidBridge.scheduleOnDOMSelectionChange;
+    }
     this.connectVerticalGoalOwner();
     try {
       this.rootRuntime.connect();
@@ -1497,13 +1699,6 @@ export class EditableDOMRuntime {
     }
   }
 
-  updateAndroidBridge(bridge: EditableAndroidEngineBridge) {
-    this.androidBridge = bridge;
-    if (this.isSchedulerConnected && !this.androidEngineActive) {
-      this.syncAndroidEngine();
-    }
-  }
-
   private syncAndroidEngine() {
     if (
       !this.isSchedulerConnected ||
@@ -1518,27 +1713,16 @@ export class EditableDOMRuntime {
       return;
     }
 
-    const forwardSelectionChange = (
-      read: () => RuntimeSelectionChangeHandler | undefined
-    ): RuntimeSelectionChangeHandler =>
-      Object.assign(() => read()?.(), {
-        cancel: () => read()?.cancel(),
-        flush: () => read()?.flush(),
-      });
-
+    const bridge = this.androidBridge;
     const manager = createAndroidInputManager({
       editor: this.editorValue,
       forceRender: () => this.androidBridge?.forceRender?.(),
       inputController: this.inputController,
-      onDOMSelectionChange: forwardSelectionChange(
-        () => this.androidBridge?.onDOMSelectionChange
-      ),
+      onDOMSelectionChange: bridge.onDOMSelectionChange,
       rebuildLine: (lineKey) => this.androidBridge?.rebuildLine(lineKey),
       receivedUserInput: this.receivedUserInput,
       runPaste: this.runPaste,
-      scheduleOnDOMSelectionChange: forwardSelectionChange(
-        () => this.androidBridge?.scheduleOnDOMSelectionChange
-      ),
+      scheduleOnDOMSelectionChange: bridge.scheduleOnDOMSelectionChange,
       scheduleTask: this.domPhaseScheduler.schedule,
     });
 
@@ -1660,7 +1844,7 @@ export class EditableDOMRuntime {
     }
   };
 
-  private importUnreadPressCaret() {
+  importUnreadPressCaret() {
     if (!this.unreadPressValue) return false;
 
     return importUnreadPressCaret({
@@ -1754,31 +1938,6 @@ export class EditableDOMRuntime {
     );
   }
 
-  private claimNonMouseLongPressSelection() {
-    const press = this.inputController.state.nonMousePress;
-    const points = readChangedNonMouseLongPressSelection(
-      this.inputController,
-      this.rootElement
-    );
-
-    if (!press || !points) return false;
-
-    press.claimed = true;
-    press.startSelection = points;
-    setEditableModelSelectionPreference({
-      inputController: this.inputController,
-      preferModelSelection: false,
-      selectionSource: 'dom-current',
-    });
-    beginEditableNativeSelectionImport(this.inputController);
-    markPendingDOMSelectionImport(
-      this.inputController.state,
-      this.editorValue,
-      { fromUserGesture: true }
-    );
-    return true;
-  }
-
   /**
    * The browser's focus and selection for a press land within one task of its
    * mousedown, so the press window closes at the next zero-delay timeout.
@@ -1824,44 +1983,30 @@ export class EditableDOMRuntime {
     if (!this.isSchedulerConnected) {
       return;
     }
+    const isDeferredWriteReady = () =>
+      getDeferredSelectionWriteStatus({
+        editable: this.rootElement,
+        editor: this.editorValue,
+        holdOn: 'gesture',
+        inputController: this.inputController,
+        receipt: this.selectionExportAfterDOMCommitReceipt,
+      }) === 'ready';
     if (!this.cancelSelectionExportMicrotask) {
       this.cancelSelectionExportMicrotask = this.domPhaseScheduler.schedule(
         'selection-repair',
         'node-bind-selection-export-microtask',
         () => {
           this.cancelSelectionExportMicrotask = null;
-          if (
-            getDeferredSelectionWriteStatus({
-              editable: this.rootElement,
-              editor: this.editorValue,
-              holdOn: 'gesture',
-              inputController: this.inputController,
-              receipt: this.selectionExportAfterDOMCommitReceipt,
-            }) !== 'ready'
-          ) {
-            return;
-          }
+          if (!isDeferredWriteReady()) return;
           this.cancelSelectionExportFrameTask?.();
           this.cancelSelectionExportFrameTask = null;
-          if (this.selectionExportAfterDOMCommitHandler() === false) {
-            return;
-          }
+          if (this.selectionExportAfterDOMCommitHandler() === false) return;
           this.cancelSelectionExportFrameTask = this.domPhaseScheduler.schedule(
             'selection-repair',
             'node-bind-selection-export-frame',
             () => {
               this.cancelSelectionExportFrameTask = null;
-              if (
-                getDeferredSelectionWriteStatus({
-                  editable: this.rootElement,
-                  editor: this.editorValue,
-                  holdOn: 'gesture',
-                  inputController: this.inputController,
-                  receipt: this.selectionExportAfterDOMCommitReceipt,
-                }) !== 'ready'
-              ) {
-                return;
-              }
+              if (!isDeferredWriteReady()) return;
               this.selectionExportAfterDOMCommitHandler();
             },
             {
@@ -1935,8 +2080,16 @@ export class EditableDOMRuntime {
 
   setRoot(node: HTMLDivElement | null) {
     const previous = this.rootRef.current;
+    const preserveInteractive = Boolean(previous && node && this.interactive);
 
     this.rootRuntime.setRoot(node);
+    if (
+      preserveInteractive &&
+      !this.interactive &&
+      this.rootRef.current === node
+    ) {
+      this.ensureInteractive();
+    }
     if (this.rootRef.current !== previous) {
       this.externalText.onRootChange();
       for (const listener of this.rootChangeListeners) {
@@ -1965,20 +2118,57 @@ export class EditableDOMRuntime {
     this.integrityRepairHandler = handler;
   }
 
-  updateSelectionExportAfterDOMCommitHandler(handler: () => boolean | void) {
-    this.selectionExportAfterDOMCommitHandler = handler;
-  }
-
-  updateSelectionExportHandler(
-    handler: ((options?: DOMRootSelectionExportOptions) => boolean) | null
+  bindHostHandlers(
+    handlers: Partial<{
+      androidBridge: EditableAndroidEngineBridge;
+      historySettle: () => void;
+      onDOMBeforeInput: (event: InputEvent) => void;
+      onDOMInput: (event: Event) => void;
+      providerHistoryFocus: ((replay: EditableHistoryReplay) => void) | null;
+      reenterCompositionLine: () => void;
+      scrollSelectionIntoView: (
+        editor: ReactRuntimeEditor,
+        domRange: DOMRange
+      ) => void;
+      selectionExport: (options?: DOMRootSelectionExportOptions) => boolean;
+      selectionExportAfterDOMCommit: () => boolean | void;
+    }>
   ) {
-    this.selectionExportHandler = handler;
-  }
-
-  updateScrollSelectionIntoViewHandler(
-    handler: ((editor: ReactRuntimeEditor, domRange: DOMRange) => void) | null
-  ) {
-    this.scrollSelectionIntoViewHandler = handler;
+    if (handlers.androidBridge) {
+      this.androidBridge = handlers.androidBridge;
+      this.onDOMSelectionChange = handlers.androidBridge.onDOMSelectionChange;
+      this.scheduleOnDOMSelectionChange =
+        handlers.androidBridge.scheduleOnDOMSelectionChange;
+      if (this.isSchedulerConnected && !this.androidEngineActive) {
+        this.syncAndroidEngine();
+      }
+    }
+    if (handlers.historySettle) {
+      this.historySettleHandler = handlers.historySettle;
+    }
+    if (handlers.onDOMBeforeInput) {
+      this.nativeInputHandlers.beforeInput = handlers.onDOMBeforeInput;
+    }
+    if (handlers.onDOMInput) {
+      this.nativeInputHandlers.input = handlers.onDOMInput;
+    }
+    if (handlers.providerHistoryFocus !== undefined) {
+      this.providerHistoryFocus = handlers.providerHistoryFocus;
+    }
+    if (handlers.reenterCompositionLine) {
+      this.nativeInputHandlers.reenterCompositionLine =
+        handlers.reenterCompositionLine;
+    }
+    if (handlers.scrollSelectionIntoView) {
+      this.scrollSelectionIntoViewHandler = handlers.scrollSelectionIntoView;
+    }
+    if (handlers.selectionExport) {
+      this.selectionExportHandler = handlers.selectionExport;
+    }
+    if (handlers.selectionExportAfterDOMCommit) {
+      this.selectionExportAfterDOMCommitHandler =
+        handlers.selectionExportAfterDOMCommit;
+    }
   }
 
   scrollSelectionIntoView(domRange: DOMRange): boolean {
@@ -2161,20 +2351,6 @@ export class EditableDOMRuntime {
     return true;
   }
 
-  updateProviderHistoryFocus(
-    handler: ((replay: EditableHistoryReplay) => void) | null
-  ) {
-    this.providerHistoryFocus = handler;
-  }
-
-  updateHistorySettleHandler(handler: () => void) {
-    this.historySettleHandler = handler;
-  }
-
-  updateHistoryScope(scope: HistoryGateScope | null) {
-    this.historyScope = scope;
-  }
-
   settleInput(): boolean {
     const root = this.rootElement;
 
@@ -2209,30 +2385,16 @@ export class EditableDOMRuntime {
     replayOptions?: HistoryReplayOptions,
     onStarted?: (handled: boolean) => void
   ): Promise<EditableHistoryReplayResult> {
-    const root = this.rootElement;
+    const preflight = checkHistoryPreflight(this);
 
-    if (!this.connected || !root) {
-      return { reason: 'unmounted', status: 'unavailable' };
+    if (!preflight.ok) {
+      return {
+        reason: preflight.reason as 'composing' | 'not-installed' | 'unmounted',
+        status: 'unavailable',
+      };
     }
-    if (!getInstalledPlugin(this.editorValue, 'history')) {
-      return { reason: 'not-installed', status: 'unavailable' };
-    }
-    this.finishAndroidComposition('settle');
-    if (this.state.isComposing || this.hasForeignComposing()) {
-      return { reason: 'composing', status: 'unavailable' };
-    }
-    if (!this.settleInput()) {
-      return this.connected && this.rootElement === root
-        ? { reason: 'composing', status: 'unavailable' }
-        : { reason: 'unmounted', status: 'unavailable' };
-    }
-
-    const active = focusedElementOnPage(root);
-    const focusedView =
-      (active &&
-        containsShadowAware(root, active) &&
-        findMountedEditableDOMRuntime(active)) ||
-      this;
+    const { root } = preflight;
+    const focusedView = getFocusedViewRuntime(this, root);
     const replaysFocusedView =
       origin === 'view' &&
       focusPolicy === 'restore-root' &&
@@ -2247,6 +2409,7 @@ export class EditableDOMRuntime {
       return { reason: 'not-installed', status: 'unavailable' };
     }
 
+    const owner = getEditorRuntimeOwner(this.editorValue);
     const runReplay = () => {
       const gate =
         rootCheck === 'check' && this.historyScope
@@ -2285,15 +2448,11 @@ export class EditableDOMRuntime {
       return { kind: 'replayed' as const, replayed };
     };
 
-    const owner = getEditorRuntimeOwner(this.editorValue);
     const finishWatch = watchReplay(this.editorValue, root.ownerDocument);
     let watched: ReturnType<typeof finishWatch>;
     let result: HistoryOutcome;
 
-    ACTIVE_HISTORY_REPLAYS.set(
-      owner,
-      (ACTIVE_HISTORY_REPLAYS.get(owner) ?? 0) + 1
-    );
+    enterActiveHistoryReplay(owner);
 
     try {
       const step =
@@ -2323,26 +2482,43 @@ export class EditableDOMRuntime {
         ? replayed.settled
         : Promise.resolve(replayed));
     } finally {
-      const remaining = (ACTIVE_HISTORY_REPLAYS.get(owner) ?? 1) - 1;
-
-      if (remaining > 0) {
-        ACTIVE_HISTORY_REPLAYS.set(owner, remaining);
-      } else {
-        ACTIVE_HISTORY_REPLAYS.delete(owner);
-      }
+      releaseActiveHistoryReplay(owner);
       watched = finishWatch();
     }
 
     if (result.status !== 'applied') return result;
 
+    this.finishAppliedHistoryReplay(
+      direction,
+      focusPolicy,
+      origin,
+      root,
+      replayEditor,
+      focusedView,
+      watched,
+      result
+    );
+    return result;
+  }
+
+  private finishAppliedHistoryReplay(
+    direction: 'redo' | 'undo',
+    focusPolicy: EditorHistoryFocusPolicy,
+    origin: HistoryReplayOrigin,
+    root: HTMLDivElement,
+    replayEditor: ReactRuntimeEditor,
+    focusedView: EditableDOMRuntime,
+    watched: ReturnType<ReturnType<typeof watchReplay>>,
+    result: HistoryOutcome | HistoryResult
+  ) {
     const receipt = readEditorHistoryReplayReceipt(result);
 
-    if (!receipt || watched.interrupted(receipt)) return result;
+    if (!receipt || watched.interrupted(receipt)) return;
 
     const shown = this.connected && this.rootElement === root;
 
     if (shown) {
-      this.observeHistoryReplay(direction, () => {
+      observeHistoryReplay(this.editorValue, direction, () => {
         const candidateUndoRange =
           direction === 'undo' && replayEditor === this.editorValue
             ? readHistoryStepUndoRange(receipt.group, replayEditor)
@@ -2373,7 +2549,7 @@ export class EditableDOMRuntime {
       );
 
     if (restoredOutsideMountedBlocks) {
-      this.observeHistoryReplay(direction, () =>
+      observeHistoryReplay(this.editorValue, direction, () =>
         viewport.scrollToPath?.(RangeApi.start(restored).path, 'auto')
       );
     }
@@ -2389,7 +2565,7 @@ export class EditableDOMRuntime {
       runtime: this,
     };
 
-    this.observeHistoryReplay(direction, () => {
+    observeHistoryReplay(this.editorValue, direction, () => {
       if (this.providerHistoryFocus) {
         this.providerHistoryFocus(replay);
       } else if (focusPolicy === 'restore-root') {
@@ -2403,29 +2579,6 @@ export class EditableDOMRuntime {
         }
       }
     });
-    return result;
-  }
-
-  private reportHistoryReplayError(
-    direction: 'redo' | 'undo',
-    phase: 'observer' | 'replay',
-    cause: unknown
-  ) {
-    reportEditorLifecycleError({
-      cause,
-      direction,
-      editor: this.editorValue,
-      phase,
-      source: 'history',
-    });
-  }
-
-  private observeHistoryReplay(direction: 'redo' | 'undo', step: () => void) {
-    try {
-      step();
-    } catch (error) {
-      this.reportHistoryReplayError(direction, 'observer', error);
-    }
   }
 
   dispatchHistory(
@@ -2437,10 +2590,12 @@ export class EditableDOMRuntime {
     replayOptions?: HistoryReplayOptions
   ): boolean {
     const deliver = (result: EditableHistoryReplayResult) => {
-      this.observeHistoryReplay(direction, () =>
+      observeHistoryReplay(this.editorValue, direction, () =>
         this.historyReplayHandler({ direction, result })
       );
-      this.observeHistoryReplay(direction, () => onOutcome?.(result));
+      observeHistoryReplay(this.editorValue, direction, () =>
+        onOutcome?.(result)
+      );
     };
     let handled = false;
 
@@ -2454,7 +2609,7 @@ export class EditableDOMRuntime {
         handled = started;
       }
     ).then(deliver, (error: unknown) => {
-      this.reportHistoryReplayError(direction, 'replay', error);
+      reportHistoryReplayError(this.editorValue, direction, 'replay', error);
       deliver({ status: 'failed' });
     });
 
@@ -2467,32 +2622,12 @@ export class EditableDOMRuntime {
     focusPolicy: EditorHistoryFocusPolicy = 'restore-root',
     origin: HistoryReplayOrigin = 'control'
   ): HistoryResult {
-    const root = this.rootElement;
+    const preflight = checkHistoryPreflight(this, true);
 
-    if (!this.connected || !root) {
-      return Object.freeze({ reason: 'unmounted', status: 'blocked' });
+    if (!preflight.ok) {
+      return Object.freeze({ reason: preflight.reason, status: 'blocked' });
     }
-    if (!getInstalledPlugin(this.editorValue, 'history')) {
-      return Object.freeze({ reason: 'not-installed', status: 'blocked' });
-    }
-    if (this.editorValue.read.view.isReadOnly()) {
-      return Object.freeze({ reason: 'read-only', status: 'blocked' });
-    }
-    this.finishAndroidComposition('settle');
-    if (
-      this.state.isComposing ||
-      this.hasForeignComposing() ||
-      !this.settleInput()
-    ) {
-      return Object.freeze({
-        reason:
-          this.connected && this.rootElement === root
-            ? 'composing'
-            : 'unmounted',
-        status: 'blocked',
-      });
-    }
-
+    const { root } = preflight;
     const { history } = this.editorValue.api as { history?: HistoryApi };
 
     if (!history) {
@@ -2500,21 +2635,13 @@ export class EditableDOMRuntime {
     }
 
     const owner = getEditorRuntimeOwner(this.editorValue);
-    const active = focusedElementOnPage(root);
-    const focusedView =
-      (active &&
-        containsShadowAware(root, active) &&
-        findMountedEditableDOMRuntime(active)) ||
-      this;
+    const focusedView = getFocusedViewRuntime(this, root);
     const run = () => history.revert(target, revertOptions);
     const finishWatch = watchReplay(this.editorValue, root.ownerDocument);
     let watched: ReturnType<typeof finishWatch>;
     let result: HistoryResult;
 
-    ACTIVE_HISTORY_REPLAYS.set(
-      owner,
-      (ACTIVE_HISTORY_REPLAYS.get(owner) ?? 0) + 1
-    );
+    enterActiveHistoryReplay(owner);
 
     try {
       result =
@@ -2526,101 +2653,27 @@ export class EditableDOMRuntime {
             )
           : run();
     } finally {
-      const remaining = (ACTIVE_HISTORY_REPLAYS.get(owner) ?? 1) - 1;
-
-      if (remaining > 0) {
-        ACTIVE_HISTORY_REPLAYS.set(owner, remaining);
-      } else {
-        ACTIVE_HISTORY_REPLAYS.delete(owner);
-      }
+      releaseActiveHistoryReplay(owner);
       watched = finishWatch();
     }
 
-    const notifyOutcome = () => {
-      if (result.status !== 'pending') {
-        this.observeHistoryReplay('undo', () =>
-          this.historyReplayHandler({ direction: 'undo', result })
-        );
-      }
-    };
-
-    if (result.status !== 'applied') {
-      notifyOutcome();
-      return result;
-    }
-
-    const receipt = readEditorHistoryReplayReceipt(result);
-
-    if (!receipt || watched.interrupted(receipt)) {
-      notifyOutcome();
-      return result;
-    }
-
-    const shown = this.connected && this.rootElement === root;
-
-    if (shown) {
-      this.observeHistoryReplay('undo', () => {
-        const candidateUndoRange = readHistoryStepUndoRange(
-          receipt.group,
-          this.editorValue
-        );
-        const undoRange =
-          candidateUndoRange &&
-          doesUndoRangeReachView(candidateUndoRange, this.editorValue, root)
-            ? candidateUndoRange
-            : null;
-
-        writePliteViewSelection(this.editorValue, undoRange, {
-          placedAt: watched.placedAt,
-        });
-      });
-    }
-
-    const viewport = this.viewportRuntime;
-    const restored = readRuntimeSelectionRange(this.editorValue);
-    const restoredOutsideMountedBlocks =
-      shown &&
-      viewport &&
-      restored &&
-      RangeApi.isExpanded(restored) &&
-      isSelectionViewportBacked(
-        restored,
-        viewport.mountedTopLevelNodeKeys,
-        viewport.mountedTopLevelRanges ?? null
-      );
-
-    if (restoredOutsideMountedBlocks) {
-      this.observeHistoryReplay('undo', () =>
-        viewport.scrollToPath?.(RangeApi.start(restored).path, 'auto')
+    if (result.status === 'applied') {
+      this.finishAppliedHistoryReplay(
+        'undo',
+        focusPolicy,
+        origin,
+        root,
+        this.editorValue,
+        focusedView,
+        watched,
+        result
       );
     }
-
-    const replay: EditableHistoryReplay = {
-      changes: watched.changes(receipt),
-      commit: watched.commit(receipt),
-      direction: 'undo',
-      focusPolicy,
-      focusedView,
-      origin,
-      receipt,
-      runtime: this,
-    };
-
-    this.observeHistoryReplay('undo', () => {
-      if (this.providerHistoryFocus) {
-        this.providerHistoryFocus(replay);
-      } else if (focusPolicy === 'restore-root') {
-        const externalHolder =
-          origin === 'control' ? findFocusedExternalTextRuntime(replay) : null;
-
-        if (externalHolder) {
-          externalHolder.externalText.focusSelection({ allowFocus: false });
-        } else {
-          this.focusTarget();
-        }
-      }
-    });
-    notifyOutcome();
+    if (result.status !== 'pending') {
+      observeHistoryReplay(this.editorValue, 'undo', () =>
+        this.historyReplayHandler({ direction: 'undo', result })
+      );
+    }
 
     return result;
   }
@@ -2659,24 +2712,6 @@ export class EditableDOMRuntime {
       drop
     );
 
-  private publishPointerSelectionEnd() {
-    const editor = this.editorValue;
-    const selection = readRuntimeSelection(editor);
-
-    if (
-      !this.connected ||
-      !this.pointerSelectionEndHandler ||
-      selection?.kind !== 'text' ||
-      readPliteViewSelection(editor)
-    ) {
-      return;
-    }
-    this.pointerSelectionEndHandler(
-      Object.freeze({ anchor: selection.anchor, focus: selection.focus }),
-      { editor }
-    );
-  }
-
   update(update: EditableDOMRuntimeUpdate) {
     const readOnlyChanged = this.readOnlyValue !== update.readOnly;
     this.viewportRuntimeValue = update.viewportRuntime;
@@ -2689,33 +2724,14 @@ export class EditableDOMRuntime {
     if (!update.onPointerSelectionEnd) this.pressFenceValue?.cancel();
     this.onViewportBackedSelectionChange =
       update.onViewportBackedSelectionChange;
+    if (update.providerHistoryFocus !== undefined) {
+      this.providerHistoryFocus = update.providerHistoryFocus;
+    }
+    if (update.historyScope !== undefined) {
+      this.historyScope = update.historyScope;
+    }
     this.readOnlyValue = update.readOnly;
     if (readOnlyChanged) this.externalText.refreshAll();
-  }
-
-  updateNativeInputHandlers({
-    onDOMBeforeInput,
-    onDOMInput,
-    reenterCompositionLine,
-  }: {
-    onDOMBeforeInput: (event: InputEvent) => void;
-    onDOMInput: (event: Event) => void;
-    reenterCompositionLine: () => void;
-  }) {
-    this.nativeInputHandlers.beforeInput = onDOMBeforeInput;
-    this.nativeInputHandlers.input = onDOMInput;
-    this.nativeInputHandlers.reenterCompositionLine = reenterCompositionLine;
-  }
-
-  updateSelectionChangeHandlers({
-    onDOMSelectionChange,
-    scheduleOnDOMSelectionChange,
-  }: {
-    onDOMSelectionChange: CancelableCallback;
-    scheduleOnDOMSelectionChange: CancelableCallback & (() => void);
-  }) {
-    this.onDOMSelectionChange = onDOMSelectionChange;
-    this.scheduleOnDOMSelectionChange = scheduleOnDOMSelectionChange;
   }
 
   cancelSelectionChangeHandlers() {
@@ -2750,11 +2766,45 @@ export class EditableDOMRuntime {
     this.scheduleOnDOMSelectionChange?.();
   }
 
+  get isInteractive() {
+    return this.interactive;
+  }
+
+  onInteractive(setup: () => (() => void) | void): () => void {
+    this.interactiveRegistrations.set(
+      setup,
+      this.interactive ? (setup() ?? null) : null
+    );
+
+    return () => {
+      const cleanup = this.interactiveRegistrations.get(setup);
+
+      if (!this.interactiveRegistrations.delete(setup)) return;
+      cleanup?.();
+    };
+  }
+
   ensureInteractive(wakeEvent?: Event) {
+    const wasInteractive = this.interactive;
+
     this.interactive = true;
     if (wakeEvent) this.pendingWakeEvent = wakeEvent;
     this.coldWakeCleanup?.();
     this.coldWakeCleanup = null;
+
+    if (this.connected && this.rootRef.current) {
+      this.rootRuntime.activateInteractive();
+    }
+    if (!wasInteractive) {
+      for (const setup of [...this.interactiveRegistrations.keys()]) {
+        if (
+          this.interactiveRegistrations.has(setup) &&
+          !this.interactiveRegistrations.get(setup)
+        ) {
+          this.interactiveRegistrations.set(setup, setup() ?? null);
+        }
+      }
+    }
 
     if (
       this.connected &&
@@ -2789,20 +2839,27 @@ export class EditableDOMRuntime {
       this.pressFenceValue?.cancel();
       compositionTookViewCaret = takesViewCaret(kind);
     };
-    const handleBeforeInput = (event: InputEvent) => {
+    const classifyOwnNativeInput = (event: Event) => {
       const classified = classifyEditableTarget(
         node,
         getEventTargetInRoot(node, event)
       );
 
-      if (classified.kind === 'external-text') return;
-      if (classified.kind === 'foreign-surface') {
-        const captured = classified.surface.shouldCaptureEvent
+      if (classified.kind === 'external-text') return null;
+      if (
+        classified.kind === 'foreign-surface' &&
+        (classified.surface.shouldCaptureEvent
           ? classified.surface.shouldCaptureEvent(event)
-          : true;
-
-        if (captured) return;
+          : true)
+      ) {
+        return null;
       }
+      return classified;
+    };
+    const handleBeforeInput = (event: InputEvent) => {
+      const classified = classifyOwnNativeInput(event);
+
+      if (!classified) return;
       if (
         this.state.isComposing
           ? compositionTookViewCaret
@@ -2819,21 +2876,7 @@ export class EditableDOMRuntime {
       this.nativeInputHandlers.beforeInput?.(event);
     };
     const handleInput = (event: Event) => {
-      const classified = classifyEditableTarget(
-        node,
-        getEventTargetInRoot(node, event)
-      );
-
-      if (classified.kind === 'external-text') {
-        return;
-      }
-      if (classified.kind === 'foreign-surface') {
-        const captured = classified.surface.shouldCaptureEvent
-          ? classified.surface.shouldCaptureEvent(event)
-          : true;
-
-        if (captured) return;
-      }
+      if (!classifyOwnNativeInput(event)) return;
       if (
         this.compositionLease.held &&
         (event as InputEvent).inputType === 'deleteCompositionText'
@@ -2958,7 +3001,7 @@ export class EditableDOMRuntime {
     const endPress = (event: PointerEvent) => {
       if (!isPrimaryPointer(event)) return;
 
-      const claimedNow = this.claimNonMouseLongPressSelection();
+      const claimedNow = claimNonMouseLongPressSelection(this);
       const wasLongPress =
         claimedNow ||
         Boolean(this.inputController.state.nonMousePress?.claimed);
@@ -3020,7 +3063,7 @@ export class EditableDOMRuntime {
 
     this.selectionClaimsValue = claims;
     const onSelectionChangeWake = () => {
-      this.claimNonMouseLongPressSelection();
+      claimNonMouseLongPressSelection(this);
       claims.observeSelection();
       this.scheduleOnDOMSelectionChange?.();
       for (const listener of this.domSelectionChangeListeners) {
@@ -3051,29 +3094,29 @@ export class EditableDOMRuntime {
       onSelectionChangeWake();
     }
 
-    node.addEventListener('compositionstart', handleCompositionStart);
-    node.addEventListener('beforeinput', handleBeforeInput);
-    node.addEventListener('input', handleInput);
-    node.addEventListener('keydown', cancelPressOnKey, true);
-    node.addEventListener('keyup', clearNodeSelectionDOMRangeOnKeyUp, true);
-    node.addEventListener('dragstart', cancelPress, true);
-    node.addEventListener('blur', cancelPress);
+    const nodeListeners: Array<
+      readonly [string, EventListener, boolean | undefined]
+    > = [
+      ['compositionstart', handleCompositionStart as EventListener, undefined],
+      ['beforeinput', handleBeforeInput as EventListener, undefined],
+      ['input', handleInput, undefined],
+      ['keydown', cancelPressOnKey as EventListener, true],
+      ['keyup', clearNodeSelectionDOMRangeOnKeyUp as EventListener, true],
+      ['dragstart', cancelPress, true],
+      ['blur', cancelPress, undefined],
+    ];
+
+    for (const [type, fn, capture] of nodeListeners) {
+      node.addEventListener(type, fn, capture);
+    }
     this.nativeInputListenersCleanup = () => {
       detachPointerPress();
-      node.removeEventListener('keydown', cancelPressOnKey, true);
-      node.removeEventListener(
-        'keyup',
-        clearNodeSelectionDOMRangeOnKeyUp,
-        true
-      );
-      node.removeEventListener('dragstart', cancelPress, true);
-      node.removeEventListener('blur', cancelPress);
+      for (const [type, fn, capture] of nodeListeners) {
+        node.removeEventListener(type, fn, capture);
+      }
       claims.destroy();
       this.selectionClaimsValue = null;
       detachSelectionChangeListener();
-      node.removeEventListener('compositionstart', handleCompositionStart);
-      node.removeEventListener('beforeinput', handleBeforeInput);
-      node.removeEventListener('input', handleInput);
       detachWindowPressListeners?.();
       detachWindowPressListeners = null;
       this.unreadPressValue?.reset();
@@ -3124,7 +3167,7 @@ export class EditableDOMRuntime {
       (pendingCompositionEnd !== null &&
         pendingCompositionEnd.ownership !== 'settled');
 
-    const siblingOwnsComposition = this.hasSiblingCompositionOwner();
+    const siblingOwnsComposition = hasSiblingCompositionOwner(this);
     const runtimeMarks = captureEditableCompositionRuntimeMarks(
       this.editorValue
     );
@@ -3200,20 +3243,6 @@ export class EditableDOMRuntime {
     ]);
   }
 
-  private hasSiblingCompositionOwner() {
-    return [
-      ...(EDITABLE_RUNTIMES_BY_EDITOR_OWNER.get(
-        getEditorRuntimeOwner(this.editorValue)
-      ) ?? []),
-    ].some(
-      (runtime) =>
-        runtime !== this &&
-        runtime.connected &&
-        runtime.editor === this.editorValue &&
-        runtime.inputController.state.isComposing
-    );
-  }
-
   private scheduleModelSelectionDOMPreferenceDelete(
     preference: ModelSelectionDOMPreference,
     delay: number
@@ -3244,13 +3273,6 @@ export class EditableDOMRuntime {
       EDITABLE_RUNTIMES_BY_EDITOR_OWNER.delete(owner);
     }
     this.verticalGoalOwner = null;
-  }
-
-  private detachNativeInputListeners() {
-    const cleanup = this.nativeInputListenersCleanup;
-
-    this.nativeInputListenersCleanup = null;
-    cleanup?.();
   }
 
   private writeVerticalGoal(x: number | null, focus: Point | null) {

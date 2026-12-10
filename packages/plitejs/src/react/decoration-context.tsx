@@ -13,10 +13,7 @@ import {
   type ResolvedBlockFold,
   type TextStructuralDecorations,
 } from './decoration-source';
-import { useIsomorphicLayoutEffect } from './hooks/use-isomorphic-layout-effect';
-import { PliteViewContext, useOptionalPliteViewContext } from './view-context';
-
-export { PliteViewContext as DecorationContext };
+import { useOptionalPliteViewContext } from './view-context';
 
 export type PliteDecorationStore = Readonly<{
   getAtomicIntervals: () => readonly ResolvedAtomicInterval[];
@@ -28,9 +25,7 @@ export type PliteDecorationStore = Readonly<{
     nodeKey: NodeKey
   ) => readonly CompiledNodeDecoration[];
   getNodeSnapshot: (nodeKey: NodeKey) => readonly DecorationSlice[];
-  getOwnerSources: () => ReadonlyArray<
-    DecorationSource<unknown, ReactNode>
-  > | null;
+  getOwnerSources: () => ReadonlyArray<DecorationSource<any, ReactNode>> | null;
   getStructuralTextKeys?: () => ReadonlySet<NodeKey>;
   getTextStructuralSnapshot: (
     nodeKey: NodeKey
@@ -47,7 +42,7 @@ export type PliteDecorationStore = Readonly<{
   hasStructuralDecorations: () => boolean;
   hasTextStructuralDecoration: (nodeKey: NodeKey) => boolean;
   registerMutationBatcher?: (batcher: (run: () => void) => void) => () => void;
-  registerSource: (source: DecorationSource<unknown, ReactNode>) => () => void;
+  registerSource: (source: DecorationSource<any, ReactNode>) => () => void;
   subscribe: (
     listener: (changedNodeKeys: readonly NodeKey[]) => void
   ) => () => void;
@@ -85,7 +80,7 @@ const getEmptyBlockDecorations = () =>
 const getNull = () => null;
 
 export const useOwnerDecorationSources = (): ReadonlyArray<
-  DecorationSource<unknown, ReactNode>
+  DecorationSource<any, ReactNode>
 > | null => {
   const manager = useDecorationManager();
   const subscribe = useCallback(
@@ -174,16 +169,5 @@ export const usePliteContainerBlockDecorations = (
     manager ? subscribe : subscribeEmpty,
     manager ? getSnapshot : getEmptyBlockDecorations,
     manager ? getSnapshot : getEmptyBlockDecorations
-  );
-};
-
-export const useRegisterPliteDecorationSource = (
-  source: DecorationSource<unknown, ReactNode> | null
-) => {
-  const manager = useDecorationManager();
-
-  useIsomorphicLayoutEffect(
-    () => (source ? manager?.registerSource(source) : undefined),
-    [manager, source]
   );
 };

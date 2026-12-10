@@ -187,7 +187,7 @@ export const createRuntimeSelectionChangeHandler = ({
   editor: ReactRuntimeEditor;
   inputController: EditableInputController;
   webKitProbeActive: RefObject<boolean>;
-  readOnly: boolean;
+  readOnly: boolean | (() => boolean);
   rootRef: RefObject<HTMLElement | null>;
 }): RuntimeSelectionChangeHandler => {
   const onDOMSelectionChange = createThrottledAction(() => {
@@ -286,7 +286,7 @@ export const createRuntimeSelectionChangeHandler = ({
         editor,
         inputController,
         webKitProbeActive,
-        readOnly,
+        readOnly: typeof readOnly === 'function' ? readOnly() : readOnly,
         rerunOnDirtyNodeMap: () => {
           deferred = true;
           onDOMSelectionChange();

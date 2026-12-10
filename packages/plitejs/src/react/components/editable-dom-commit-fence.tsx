@@ -64,9 +64,11 @@ class EditableDOMCommitFenceComponent extends Component<
 export const EditableDOMCommitFence = ({
   children,
   runtime,
+  skipRootImperativeCommit = false,
 }: {
   children?: ReactNode;
   runtime: EditableDOMRuntime;
+  skipRootImperativeCommit?: boolean;
 }) => {
   const decorationStore = useDecorationManager();
   useIsomorphicLayoutEffect(() => {
@@ -93,13 +95,15 @@ export const EditableDOMCommitFence = ({
         getEditorRuntimeOwner(runtime.editor)
       );
       const deliverCommit = (commit: EditorCommit) => {
-        runtime.externalText.commit(commit);
-        if (runtime.tryImperativeRootCommit(commit)) {
-          recordPliteReactRender({
-            id: 'commit-fence-skip',
-            kind: 'runtime-time',
-          });
-          return;
+        if (!skipRootImperativeCommit) {
+          runtime.externalText.commit(commit);
+          if (runtime.tryImperativeRootCommit(commit)) {
+            recordPliteReactRender({
+              id: 'commit-fence-skip',
+              kind: 'runtime-time',
+            });
+            return;
+          }
         }
         const requiresReactCommit = runtime.requiresReactCommit(commit);
 
@@ -112,19 +116,22 @@ export const EditableDOMCommitFence = ({
         commitVersionStore.setVersion(commit.version);
         listener();
       };
-      const unsubscribe = getEditorRuntime(runtime.editor).subscribeFence(
-        (commit) => {
-          if (commit.version <= lastDeliveredVersion) return;
-          lastDeliveredVersion = commit.version;
-          deliverCommit(commit);
-        }
-      );
-      const unsubscribeView = subscribeEditorViewState(
-        runtime.editor,
-        (change) => {
-          if (change === 'authored') runtime.externalText.refreshAll();
-        }
-      );
+      const unsubscribe = skipRootImperativeCommit
+        ? runtime.subscribeIslandCommitFence((commit) => {
+            if (commit.version <= lastDeliveredVersion) return;
+            lastDeliveredVersion = commit.version;
+            deliverCommit(commit);
+          })
+        : getEditorRuntime(runtime.editor).subscribeFence((commit) => {
+            if (commit.version <= lastDeliveredVersion) return;
+            lastDeliveredVersion = commit.version;
+            deliverCommit(commit);
+          });
+      const unsubscribeView = skipRootImperativeCommit
+        ? () => {}
+        : subscribeEditorViewState(runtime.editor, (change) => {
+            if (change === 'authored') runtime.externalText.refreshAll();
+          });
       return () => {
         unsubscribeView();
         unsubscribe();
@@ -134,7 +141,7 @@ export const EditableDOMCommitFence = ({
         });
       };
     },
-    [commitVersionStore, runtime]
+    [commitVersionStore, runtime, skipRootImperativeCommit]
   );
   const subscribeDecorations = useCallback(
     (listener: () => void) => {
@@ -144,7 +151,9 @@ export const EditableDOMCommitFence = ({
         kind: 'runtime-time',
       });
       const unsubscribe = decorationStore.subscribe((changedNodeKeys) => {
-        runtime.externalText.decorationsChanged(changedNodeKeys);
+        if (!skipRootImperativeCommit) {
+          runtime.externalText.decorationsChanged(changedNodeKeys);
+        }
         const retained =
           !runtime.hasMountedUnretainedDecorationNodeKey(changedNodeKeys);
 
@@ -165,7 +174,7 @@ export const EditableDOMCommitFence = ({
         });
       };
     },
-    [decorationStore, decorationVersionStore, runtime]
+    [decorationStore, decorationVersionStore, runtime, skipRootImperativeCommit]
   );
   const commitVersion = useSyncExternalStore(
     subscribeCommit,

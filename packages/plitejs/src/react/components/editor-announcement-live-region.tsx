@@ -1,5 +1,3 @@
-import React, { type CSSProperties, useRef } from 'react';
-
 import type { Editor, Value } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getLastDeliveredCommitVersion } from '../../core/public-state';
@@ -13,26 +11,71 @@ import {
 } from '../../dom/utils/dom';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 
-const visuallyHiddenStyle: CSSProperties = {
-  border: 0,
-  clipPath: 'inset(50%)',
-  height: 1,
-  margin: -1,
-  overflow: 'hidden',
-  padding: 0,
-  position: 'absolute',
-  whiteSpace: 'nowrap',
-  width: 1,
+const VISUALLY_HIDDEN_CSS =
+  'border:0;clip-path:inset(50%);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;white-space:nowrap;width:1px;';
+
+type SharedDocumentLiveRegion = {
+  count: number;
+  element: HTMLSpanElement;
 };
 
-type RegisterRegion = (region: HTMLElement) => () => void;
-
-type AnnouncerRecord = Readonly<{
-  register: RegisterRegion;
+type AnnouncerRecord = {
+  addDocument: (doc: Document) => () => void;
+  documents: Map<Document, number>;
   speak: (message: string, sourceElement?: HTMLElement | null) => boolean;
-}>;
+};
 
+const DOCUMENT_LIVE_REGIONS = new WeakMap<Document, SharedDocumentLiveRegion>();
 const ANNOUNCERS = new WeakMap<Editor, AnnouncerRecord>();
+
+const getDefaultDocument = (): Document | null =>
+  typeof document === 'undefined' ? null : document;
+
+const ensureDocumentLiveRegionElement = (
+  doc: Document,
+  entry: SharedDocumentLiveRegion
+): HTMLSpanElement => {
+  if (!entry.element.isConnected && doc.body) {
+    doc.body.append(entry.element);
+  }
+
+  return entry.element;
+};
+
+const acquireDocumentLiveRegion = (doc: Document): (() => void) => {
+  let entry = DOCUMENT_LIVE_REGIONS.get(doc);
+
+  if (!entry) {
+    const element = doc.createElement('span');
+
+    element.setAttribute('aria-atomic', 'true');
+    element.setAttribute('aria-live', 'polite');
+    element.setAttribute('data-editor-live-region', 'true');
+    element.setAttribute('role', 'status');
+    element.setAttribute('style', VISUALLY_HIDDEN_CSS);
+    doc.body?.append(element);
+    entry = { count: 0, element };
+    DOCUMENT_LIVE_REGIONS.set(doc, entry);
+  }
+  entry.count += 1;
+
+  let released = false;
+
+  return () => {
+    if (released) return;
+    released = true;
+
+    const current = DOCUMENT_LIVE_REGIONS.get(doc);
+
+    if (!current) return;
+    current.count -= 1;
+    if (current.count <= 0) {
+      current.element.replaceChildren();
+      current.element.remove();
+      DOCUMENT_LIVE_REGIONS.delete(doc);
+    }
+  };
+};
 
 const isElementAudible = (region: HTMLElement) => {
   if (!region.isConnected) return false;
@@ -60,8 +103,6 @@ const isElementAudible = (region: HTMLElement) => {
   return true;
 };
 
-const isAudible = isElementAudible;
-
 const focusedDocumentOf = (page: Document): Document => {
   let current = page;
 
@@ -77,146 +118,57 @@ const focusedDocumentOf = (page: Document): Document => {
   }
 };
 
-const buildAncestorDepths = (origin: Element | null): Map<Element, number> => {
-  const depths = new Map<Element, number>();
-  const path: Element[] = [];
-
-  for (
-    let element: Element | null = origin;
-    element;
-    element = getFlatTreeParentElement(element)
-  ) {
-    path.push(element);
-  }
-  path.reverse().forEach((element, depth) => depths.set(element, depth));
-
-  return depths;
-};
-
-/**
- * Ranks regions: audible before hidden, focused browsing context before
- * unfocused frames, then by the depth of the deepest flat-tree ancestor shared
- * with the focused element (or explicit `sourceElement`), then by registration order.
- */
-const chooseSpeaker = (
-  regions: ReadonlySet<HTMLElement>,
+const chooseDocumentSpeaker = (
+  documents: ReadonlyMap<Document, number>,
   sourceElement?: HTMLElement | null
-) => {
+): HTMLSpanElement | null => {
   if (sourceElement) {
-    const sourceDoc = sourceElement.ownerDocument;
-    const sourceDepths = buildAncestorDepths(sourceElement);
-    let speaker: HTMLElement | null = null;
-    let speakerDepth = -1;
+    const entry = DOCUMENT_LIVE_REGIONS.get(sourceElement.ownerDocument);
 
-    for (const region of regions) {
-      if (!region.isConnected || region.ownerDocument !== sourceDoc) continue;
-      if (!isAudible(region)) continue;
+    if (!entry) return null;
 
-      let depth = -1;
-
-      for (
-        let element: Element | null = region;
-        element && depth === -1;
-        element = getFlatTreeParentElement(element)
-      ) {
-        depth = sourceDepths.get(element) ?? -1;
-      }
-
-      if (speaker === null || depth > speakerDepth) {
-        speaker = region;
-        speakerDepth = depth;
-      }
-    }
-
-    return speaker;
+    return ensureDocumentLiveRegionElement(sourceElement.ownerDocument, entry);
   }
 
-  const focusDepthsByDocument = new Map<Document, Map<Element, number>>();
-  const focusedDocByPage = new Map<Document, Document>();
-  const getFocusedDoc = (doc: Document) => {
-    const page = pageOf(doc);
-    const cached = focusedDocByPage.get(page);
+  let fallback: HTMLSpanElement | null = null;
 
-    if (cached) return cached;
+  for (const doc of documents.keys()) {
+    const entry = DOCUMENT_LIVE_REGIONS.get(doc);
 
-    const focusedDoc = focusedDocumentOf(page);
-    focusedDocByPage.set(page, focusedDoc);
+    if (!entry) continue;
 
-    return focusedDoc;
-  };
-  const getFocusDepths = (doc: Document) => {
-    const cached = focusDepthsByDocument.get(doc);
+    const element = ensureDocumentLiveRegionElement(doc, entry);
 
-    if (cached) return cached;
-
-    const depths = buildAncestorDepths(getActiveElement(doc));
-
-    focusDepthsByDocument.set(doc, depths);
-
-    return depths;
-  };
-
-  let speaker: HTMLElement | null = null;
-  let speakerAudible = false;
-  let speakerInFocusedDoc = false;
-  let speakerDepth = -1;
-
-  for (const region of regions) {
-    if (!region.isConnected) continue;
-
-    const audible = isAudible(region);
-    const inFocusedDoc =
-      region.ownerDocument === getFocusedDoc(region.ownerDocument);
-    const depths = getFocusDepths(region.ownerDocument);
-    let depth = -1;
-
-    for (
-      let element: Element | null = region;
-      element && depth === -1;
-      element = getFlatTreeParentElement(element)
-    ) {
-      depth = depths.get(element) ?? -1;
-    }
-
-    const better =
-      audible !== speakerAudible
-        ? audible
-        : inFocusedDoc !== speakerInFocusedDoc
-          ? inFocusedDoc
-          : depth > speakerDepth;
-
-    if (speaker === null || better) {
-      speaker = region;
-      speakerAudible = audible;
-      speakerInFocusedDoc = inFocusedDoc;
-      speakerDepth = depth;
-    }
+    if (!element.isConnected) continue;
+    if (doc === focusedDocumentOf(pageOf(doc))) return element;
+    fallback ??= element;
   }
 
-  return speaker;
+  return fallback;
 };
 
 const createAnnouncer = (owner: Editor): AnnouncerRecord => {
-  const regions = new Set<HTMLElement>();
+  const documents = new Map<Document, number>();
+  let totalRefs = 0;
   let lastVersion = getLastDeliveredCommitVersion(owner);
-  let speaker: HTMLElement | null = null;
+  let lastSpeaker: HTMLSpanElement | null = null;
 
   const speak = (text: string, sourceElement?: HTMLElement | null): boolean => {
     const trimmed = text.trim();
 
     if (!trimmed) return false;
-    if (sourceElement && !isAudible(sourceElement)) return false;
+    if (sourceElement && !isElementAudible(sourceElement)) return false;
 
-    const next = chooseSpeaker(regions, sourceElement);
+    const next = chooseDocumentSpeaker(documents, sourceElement);
 
     if (!next) return false;
-    if (speaker !== next) speaker?.replaceChildren();
+    if (lastSpeaker && lastSpeaker !== next) lastSpeaker.replaceChildren();
 
     const message = next.ownerDocument.createElement('span');
 
     message.textContent = trimmed;
     next.replaceChildren(message);
-    speaker = next;
+    lastSpeaker = next;
 
     return true;
   };
@@ -232,23 +184,45 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
     speak(messages.join(' '));
   });
 
-  const register: RegisterRegion = (region) => {
-    regions.add(region);
+  const addDocument = (doc: Document) => {
+    const releaseRegion = acquireDocumentLiveRegion(doc);
+
+    documents.set(doc, (documents.get(doc) ?? 0) + 1);
+    totalRefs += 1;
+
+    let released = false;
 
     return () => {
-      regions.delete(region);
-      if (speaker === region) {
-        speaker = null;
-        region.replaceChildren();
+      if (released) return;
+      released = true;
+
+      const nextDocCount = (documents.get(doc) ?? 1) - 1;
+
+      if (nextDocCount <= 0) {
+        documents.delete(doc);
+        if (lastSpeaker?.ownerDocument === doc) {
+          lastSpeaker.replaceChildren();
+          lastSpeaker = null;
+        }
+      } else {
+        documents.set(doc, nextDocCount);
       }
-      if (regions.size === 0) {
+
+      totalRefs -= 1;
+      releaseRegion();
+
+      if (totalRefs <= 0) {
+        if (lastSpeaker) {
+          lastSpeaker.replaceChildren();
+          lastSpeaker = null;
+        }
         unsubscribe();
         ANNOUNCERS.delete(owner);
       }
     };
   };
 
-  return { register, speak };
+  return { addDocument, documents, speak };
 };
 
 const isWithinAny = (
@@ -313,7 +287,7 @@ export const canDeliverViewportJump = ({
 };
 
 /**
- * Speak a view-local message through the editor's mounted polite live region
+ * Speak a view-local message through the document's shared polite live region
  * without mutating document state or bumping commit versions.
  */
 export const announceToEditorLiveRegion = <
@@ -331,13 +305,15 @@ export const announceToEditorLiveRegion = <
   return announcer.speak(message, sourceElement);
 };
 
-const registerAnnouncementRegion = <
+const registerEditorAnnouncementDocument = <
   V extends Value,
   TPlugins extends readonly unknown[],
 >(
   editor: Editor<V, TPlugins>,
-  region: HTMLElement
-) => {
+  doc: Document | null
+): (() => void) => {
+  if (!doc) return () => {};
+
   const owner = getEditorRuntimeOwner(editor);
   let announcer = ANNOUNCERS.get(owner);
 
@@ -346,38 +322,21 @@ const registerAnnouncementRegion = <
     ANNOUNCERS.set(owner, announcer);
   }
 
-  return announcer.register(region);
+  return announcer.addDocument(doc);
 };
 
-/**
- * One polite live region per Plite React provider. Every region of one editor
- * registers with that editor's announcer, which writes each announcement into
- * one of them.
- */
-export const EditorAnnouncementLiveRegion = <
+export const useEditorAnnouncementLiveRegion = <
   V extends Value,
   TPlugins extends readonly unknown[],
->({
-  editor,
-}: {
-  editor: Editor<V, TPlugins>;
-}) => {
-  const regionRef = useRef<HTMLSpanElement>(null);
-
+>(
+  editor: Editor<V, TPlugins>
+) => {
   useIsomorphicLayoutEffect(() => {
-    const region = regionRef.current;
+    const rootDoc =
+      (
+        editor as { api?: { dom?: { root?: () => HTMLElement | null } } }
+      ).api?.dom?.root?.()?.ownerDocument ?? getDefaultDocument();
 
-    return region ? registerAnnouncementRegion(editor, region) : undefined;
+    return registerEditorAnnouncementDocument(editor, rootDoc);
   }, [editor]);
-
-  // React must render no children here: the announcer replaces them across React roots.
-  return (
-    <span
-      aria-atomic="true"
-      aria-live="polite"
-      ref={regionRef}
-      role="status"
-      style={visuallyHiddenStyle}
-    />
-  );
 };

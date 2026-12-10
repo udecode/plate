@@ -1,12 +1,9 @@
-import { useCallback, useMemo, useReducer, useRef } from 'react';
-
 import { SelectionApi, type Selection } from '../..';
 import { getPlacementGeneration } from '../../core/view-carets';
-import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { getPliteNodeElementByPath } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
-import { createDOMRepairQueue } from './dom-repair-queue';
+import { createDOMRepairQueue, type DOMRepairQueue } from './dom-repair-queue';
 import {
   type EditableDOMRuntime,
   isHistoryReplayInFlight,
@@ -30,6 +27,17 @@ type PendingModelSelectionExport = {
   version: number;
 };
 
+export type EditableRepairRuntime = {
+  domRepairQueue: DOMRepairQueue;
+  flushAfterRender: () => void;
+  forceRender: () => void;
+  requestEditableRepair: (
+    request: EditableRepairRequest,
+    options?: EditableRepairOptions<ReactRuntimeEditor>
+  ) => void;
+  requestModelSelectionExportAfterRender: () => void;
+};
+
 export const shouldExportPendingModelSelection = (
   pending: PendingModelSelectionExport,
   current: PendingModelSelectionExport,
@@ -39,82 +47,31 @@ export const shouldExportPendingModelSelection = (
   current.version === pending.version &&
   SelectionApi.equals(current.selection, pending.selection);
 
-export const useRuntimeRepairEngine = ({
+export const createRuntimeRepairEngine = ({
+  forceRender,
   runtime,
   scrollSelectionIntoView,
   syncDOMSelectionToEditor,
 }: {
+  forceRender: () => void;
   runtime: EditableDOMRuntime;
   scrollSelectionIntoView: Parameters<
     typeof createDOMRepairQueue
   >[0]['scrollSelectionIntoView'];
   syncDOMSelectionToEditor: (options?: EditableDOMSelectionSyncOptions) => void;
-}) => {
+}): EditableRepairRuntime => {
   const { domPhaseScheduler, editor, inputController } = runtime;
-  const [, forceRender] = useReducer((s) => s + 1, 0);
-  const pendingFocusEditorAfterRenderRef = useRef<ReactRuntimeEditor | null>(
-    null
-  );
-  const pendingModelSelectionExportAfterRenderRef = useRef<
-    (PendingModelSelectionExport & { receipt: number }) | null
-  >(null);
-  const domRepairQueue = useMemo(
-    () =>
-      createDOMRepairQueue({
-        domPhaseScheduler,
-        editor,
-        inputController,
-        rootRef: runtime.rootRef,
-        scrollSelectionIntoView,
-        syncDOMSelectionToEditor,
-      }),
-    [
-      domPhaseScheduler,
-      editor,
-      inputController,
-      runtime.rootRef,
-      scrollSelectionIntoView,
-      syncDOMSelectionToEditor,
-    ]
-  );
-
-  useIsomorphicLayoutEffect(() => {
-    const focusEditor = pendingFocusEditorAfterRenderRef.current;
-
-    if (!focusEditor) return;
-
-    pendingFocusEditorAfterRenderRef.current = null;
-    if (isHistoryReplayInFlight(focusEditor)) return;
-    focusEditableRepairTarget(focusEditor);
-  });
-
-  useIsomorphicLayoutEffect(() => {
-    const pending = pendingModelSelectionExportAfterRenderRef.current;
-
-    if (!pending) return;
-
-    pendingModelSelectionExportAfterRenderRef.current = null;
-    const current = editor.read.runtime.snapshot();
-
-    if (
-      !shouldExportPendingModelSelection(
-        pending,
-        current,
-        ReactEditor.isFocused(editor)
-      ) ||
-      (runtime.rootElement &&
-        getDeferredSelectionWriteStatus({
-          editable: runtime.rootElement,
-          editor,
-          holdOn: 'gesture',
-          inputController,
-          receipt: pending.receipt,
-        }) !== 'ready')
-    ) {
-      return;
-    }
-
-    syncDOMSelectionToEditor();
+  let pendingFocusEditorAfterRender: ReactRuntimeEditor | null = null;
+  let pendingModelSelectionExportAfterRender:
+    | (PendingModelSelectionExport & { receipt: number })
+    | null = null;
+  const domRepairQueue = createDOMRepairQueue({
+    domPhaseScheduler,
+    editor,
+    inputController,
+    rootRef: runtime.rootRef,
+    scrollSelectionIntoView,
+    syncDOMSelectionToEditor,
   });
 
   runtime.publishDOMRepairQueue(domRepairQueue);
@@ -164,36 +121,26 @@ export const useRuntimeRepairEngine = ({
     );
   });
 
-  const requestEditableRepair = useCallback(
-    (
-      request: EditableRepairRequest,
-      options?: EditableRepairOptions<ReactRuntimeEditor>
-    ) => {
-      applyEditableRepairRequest({
-        domPhaseScheduler,
-        domRepairQueue,
-        editor,
-        focusEditor: options?.focusEditor,
-        forceRender,
-        inputController,
-        request,
-        requestFocusAfterRender: (focusEditor) => {
-          pendingFocusEditorAfterRenderRef.current = focusEditor;
-        },
-        syncDOMSelectionToEditor,
-      });
-    },
-    [
+  const requestEditableRepair = (
+    request: EditableRepairRequest,
+    options?: EditableRepairOptions<ReactRuntimeEditor>
+  ) => {
+    applyEditableRepairRequest({
       domPhaseScheduler,
       domRepairQueue,
       editor,
+      focusEditor: options?.focusEditor,
       forceRender,
       inputController,
+      request,
+      requestFocusAfterRender: (focusEditor) => {
+        pendingFocusEditorAfterRender = focusEditor;
+      },
       syncDOMSelectionToEditor,
-    ]
-  );
+    });
+  };
 
-  const requestModelSelectionExportAfterRender = useCallback(() => {
+  const requestModelSelectionExportAfterRender = () => {
     clearEditableUserGesture(inputController);
     const snapshot = editor.read.runtime.snapshot();
     const pending = {
@@ -202,19 +149,58 @@ export const useRuntimeRepairEngine = ({
       version: snapshot.version,
     };
 
-    pendingModelSelectionExportAfterRenderRef.current = pending;
+    pendingModelSelectionExportAfterRender = pending;
     try {
       requestEditableRepair({ forceRender: true, kind: 'force-render' });
     } catch (error) {
-      if (pendingModelSelectionExportAfterRenderRef.current === pending) {
-        pendingModelSelectionExportAfterRenderRef.current = null;
+      if (pendingModelSelectionExportAfterRender === pending) {
+        pendingModelSelectionExportAfterRender = null;
       }
       throw error;
     }
-  }, [editor, inputController, requestEditableRepair]);
+  };
+
+  const flushAfterRender = () => {
+    const focusEditor = pendingFocusEditorAfterRender;
+
+    if (focusEditor) {
+      pendingFocusEditorAfterRender = null;
+      if (!isHistoryReplayInFlight(focusEditor)) {
+        focusEditableRepairTarget(focusEditor);
+      }
+    }
+
+    const pending = pendingModelSelectionExportAfterRender;
+
+    if (!pending) return;
+
+    pendingModelSelectionExportAfterRender = null;
+    const current = editor.read.runtime.snapshot();
+
+    if (
+      !shouldExportPendingModelSelection(
+        pending,
+        current,
+        ReactEditor.isFocused(editor)
+      ) ||
+      (runtime.rootElement &&
+        getDeferredSelectionWriteStatus({
+          editable: runtime.rootElement,
+          editor,
+          holdOn: 'gesture',
+          inputController,
+          receipt: pending.receipt,
+        }) !== 'ready')
+    ) {
+      return;
+    }
+
+    syncDOMSelectionToEditor();
+  };
 
   return {
     domRepairQueue,
+    flushAfterRender,
     forceRender,
     requestEditableRepair,
     requestModelSelectionExportAfterRender,

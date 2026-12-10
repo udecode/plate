@@ -1,39 +1,17 @@
-import {
-  type FocusEvent,
-  type ForwardedRef,
-  type MouseEvent,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useInsertionEffect,
-  useMemo,
-  useRef,
-} from 'react';
+import type { FocusEvent, ForwardedRef, MouseEvent, RefObject } from 'react';
 
 import { type NodeKey, type Path, type Range, RangeApi } from '../..';
-import {
-  getDefaultView,
-  getSelection,
-  isDOMElement,
-  isDOMText,
-} from '../../dom';
+import { getSelection, isDOMElement, isDOMText } from '../../dom';
 import {
   type DOMPhaseScheduler,
-  EDITOR_TO_ELEMENT,
-  EDITOR_TO_WINDOW,
-  ELEMENT_TO_NODE,
-  focusedElementOnPage,
   getPliteTextHostStrings,
   resolveDOMTextFlowEntry,
   resolveDOMTextFlowInsertTarget,
   resolveDOMTextFlowRecordDOMText,
-  setEditorDOMEditableElement,
-  setEditorDOMRootElement,
   supportsDOMBeforeInput,
 } from '../../dom/internal';
 import {
   getEventTargetInRoot,
-  isInactivePageFocus,
   readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
@@ -44,7 +22,6 @@ import {
 } from '../../dom/utils/dom';
 import { clearDragSession } from '../../dom/utils/drag-session';
 import { publishDropIndicator } from '../../dom/utils/drop-indicator';
-import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
   getPliteNodeElementByPath,
   getPliteNodePathFromDOMElement,
@@ -52,7 +29,6 @@ import {
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { profilePliteReactDuration } from '../render-profiler';
 import { applyTextInsert, getTextHostSelectionOffset } from './dom-repair-text';
-import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { dropsNativeEdits } from './editing-kernel';
 import {
   clearEditablePendingNativeTextInputRepair,
@@ -82,11 +58,6 @@ import { readRuntimeSelectionRange } from './runtime-selection-state';
 import { armModelOwnedTextInputGuard } from './selection-controller';
 import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 
-type CancelableCallback = {
-  cancel: () => void;
-  flush?: () => void;
-};
-
 type DeferredTextInputRepair = {
   data: string;
   inputType: string;
@@ -101,7 +72,7 @@ const DEFERRED_NATIVE_TEXT_INPUT_REPAIR_MAX_MS = 120;
 
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 
-const assignForwardedRef = <T>(
+export const assignForwardedRef = <T>(
   ref: ForwardedRef<T> | undefined,
   value: T | null
 ) => {
@@ -896,7 +867,7 @@ export const attachEditableGlobalDragLifecycleListeners = ({
 
 // Module-level holder so the DOM ref closure's V8 Context captures only
 // `holder`, never the outer hook scope (`editor`, `runtime`, `forwardedRef`).
-const createDetachedSafeRootRefHolder = () => {
+export const createDetachedSafeRootRefHolder = () => {
   let handler: ((node: HTMLDivElement | null) => void) | null = null;
 
   return {
@@ -912,151 +883,7 @@ const createDetachedSafeRootRefHolder = () => {
   };
 };
 
-export const useEditableRootRef = ({
-  forwardedRef,
-  onDOMBeforeInput,
-  onDOMInput,
-  onDOMSelectionChange,
-  reenterCompositionLine,
-  runtime,
-  scheduleOnDOMSelectionChange,
-}: {
-  forwardedRef?: ForwardedRef<HTMLDivElement>;
-  onDOMBeforeInput: (event: InputEvent) => void;
-  onDOMInput: (event: Event) => void;
-  onDOMSelectionChange: CancelableCallback;
-  reenterCompositionLine: () => void;
-  runtime: EditableDOMRuntime;
-  scheduleOnDOMSelectionChange: CancelableCallback & (() => void);
-}) => {
-  const { editor } = runtime;
-
-  runtime.updateNativeInputHandlers({
-    onDOMBeforeInput,
-    onDOMInput,
-    reenterCompositionLine,
-  });
-  useIsomorphicLayoutEffect(() => {
-    runtime.updateSelectionChangeHandlers({
-      onDOMSelectionChange,
-      scheduleOnDOMSelectionChange,
-    });
-  }, [onDOMSelectionChange, runtime, scheduleOnDOMSelectionChange]);
-
-  const lastRootRef = useRef<HTMLDivElement | null>(null);
-  const holder = useMemo(
-    () => createDetachedSafeRootRefHolder(),
-    // Re-create ref identity when editor/runtime/forwardedRef changes so React
-    // cleanly detaches the previous editor root before attaching the new one.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- intentional ref identity key
-    [editor, forwardedRef, runtime]
-  );
-
-  useInsertionEffect(() => {
-    holder.setHandler((node: HTMLDivElement | null) => {
-      const prevRoot = runtime.rootRef.current ?? lastRootRef.current;
-
-      if (node == null) {
-        runtime.cancelSelectionChangeHandlers();
-        if (prevRoot && ELEMENT_TO_NODE.get(prevRoot) === editor) {
-          ELEMENT_TO_NODE.delete(prevRoot);
-        }
-        runtime.clearLatestElementIfMatches(prevRoot);
-
-        EDITOR_TO_ELEMENT.delete(editor);
-        setEditorDOMEditableElement(editor, null);
-        setEditorDOMRootElement(editor, null);
-      } else {
-        lastRootRef.current = node;
-        const editorWindow = getDefaultView(node);
-
-        if (editorWindow) {
-          EDITOR_TO_WINDOW.set(editor, editorWindow);
-        }
-        EDITOR_TO_ELEMENT.set(editor, node);
-        ELEMENT_TO_NODE.set(node, editor);
-        setEditorDOMRootElement(editor, node);
-        setEditorDOMEditableElement(editor, node);
-      }
-      runtime.setRoot(node);
-      assignForwardedRef(forwardedRef, node);
-      if (node == null && prevRoot && !prevRoot.isConnected) {
-        prevRoot.replaceChildren();
-        lastRootRef.current = null;
-      }
-    });
-
-    return () => {
-      // Only clear here if the root was already detached (e.g. unmounting a
-      // hidden Activity). Normal unmounts run ref(null) after insertion cleanup
-      // and clear the holder in the passive effect cleanup below.
-      if (runtime.rootRef.current === null) {
-        holder.clear();
-      }
-    };
-  }, [editor, forwardedRef, holder, runtime]);
-
-  const strictRemountFocusRef = useRef<HTMLElement | null>(null);
-
-  // Release focus only on actual unmount while the root is still connected so
-  // React 19 clears SelectEventPlugin.activeElementInst without blurring
-  // reused slots on editor swaps or dropping focus across StrictMode replays.
-  useIsomorphicLayoutEffect(() => {
-    const restore = strictRemountFocusRef.current;
-
-    strictRemountFocusRef.current = null;
-    if (
-      restore?.isConnected &&
-      isInactivePageFocus(restore, focusedElementOnPage(restore))
-    ) {
-      restore.focus({ preventScroll: true });
-    }
-
-    return () => {
-      const prevRoot = lastRootRef.current;
-
-      if (!prevRoot?.isConnected) return;
-
-      const active = focusedElementOnPage(prevRoot);
-
-      if (isDOMHTMLElement(active) && containsShadowAware(prevRoot, active)) {
-        strictRemountFocusRef.current = active;
-        queueMicrotask(() => {
-          if (strictRemountFocusRef.current === active) {
-            strictRemountFocusRef.current = null;
-          }
-        });
-        active.blur();
-      }
-    };
-  }, []);
-
-  useEffect(
-    () => () => {
-      const prevRoot = lastRootRef.current;
-
-      if (!prevRoot || !prevRoot.isConnected) {
-        if (prevRoot) {
-          if (ELEMENT_TO_NODE.get(prevRoot) === editor) {
-            ELEMENT_TO_NODE.delete(prevRoot);
-          }
-          // Sever detached subtrees after React removes the root so a stale
-          // selection/activeElement reference cannot pin the whole editor DOM.
-          prevRoot.replaceChildren();
-          lastRootRef.current = null;
-        }
-        holder.clear();
-      }
-    },
-    [editor, holder]
-  );
-
-  // Keep the DOM ref closure independent of editor/runtime so React's
-  // SelectEventPlugin.activeElementInst fiber cannot retain the editor after unmount.
-  return holder.callback;
-};
-
-export const useEditableDOMInputHandler = ({
+export const createEditableDOMInputHandler = ({
   claimDOMInput,
   deferNativeTextInputRepair = false,
   domPhaseScheduler,
@@ -1072,13 +899,13 @@ export const useEditableDOMInputHandler = ({
   runOwnedDOMMutation,
 }: {
   claimDOMInput?: (event: Event) => boolean;
-  deferNativeTextInputRepair?: boolean;
+  deferNativeTextInputRepair?: boolean | (() => boolean);
   domPhaseScheduler: DOMPhaseScheduler;
   editor: ReactRuntimeEditor;
   inputController?: EditableInputController;
   onReadOnlyDOMInput?: () => void;
   repairDOMInput: RepairDOMInput;
-  readOnly: boolean;
+  readOnly: boolean | (() => boolean);
   rootRef: RefObject<HTMLElement | null>;
   runOwnedDOMMutation?: (callback: () => void) => void;
   preferRuntimeDOMInputTarget?: (event: InputEvent) => boolean | undefined;
@@ -1088,26 +915,32 @@ export const useEditableDOMInputHandler = ({
   ) => () => void;
 }) => {
   const phaseScheduler = domPhaseScheduler;
-  const restoreOwnedDOMText = useCallback(
-    (nativeInput: InputEvent, rootElement: HTMLElement) => {
-      const restore = () => {
-        restoreReadOnlyDOMText({ editor, nativeInput, rootElement });
-      };
+  const isDeferredRepairEnabled = () =>
+    typeof deferNativeTextInputRepair === 'function'
+      ? deferNativeTextInputRepair()
+      : deferNativeTextInputRepair;
+  const isReadOnly = () =>
+    typeof readOnly === 'function' ? readOnly() : readOnly;
+  const restoreOwnedDOMText = (
+    nativeInput: InputEvent,
+    rootElement: HTMLElement
+  ) => {
+    const restore = () => {
+      restoreReadOnlyDOMText({ editor, nativeInput, rootElement });
+    };
 
-      if (runOwnedDOMMutation) {
-        runOwnedDOMMutation(restore);
-      } else {
-        restore();
-      }
-    },
-    [editor, runOwnedDOMMutation]
-  );
-  const deferredTextInputRepairFrameRef = useRef<(() => void) | null>(null);
-  const deferredTextInputRepairFirstAtRef = useRef(0);
-  const deferredTextInputRepairLastAtRef = useRef(0);
-  const deferredTextInputRepairTimeoutRef = useRef<(() => void) | null>(null);
-  const deferredTextInputRepairsRef = useRef<DeferredTextInputRepair[]>([]);
-  const clearSettledPendingNativeTextInputRepair = useCallback(() => {
+    if (runOwnedDOMMutation) {
+      runOwnedDOMMutation(restore);
+    } else {
+      restore();
+    }
+  };
+  let deferredTextInputRepairFrame: (() => void) | null = null;
+  let deferredTextInputRepairFirstAt = 0;
+  let deferredTextInputRepairLastAt = 0;
+  let deferredTextInputRepairTimeout: (() => void) | null = null;
+  let deferredTextInputRepairs: DeferredTextInputRepair[] = [];
+  const clearSettledPendingNativeTextInputRepair = () => {
     if (!inputController) {
       return;
     }
@@ -1173,22 +1006,22 @@ export const useEditableDOMInputHandler = ({
     }
 
     clearEditablePendingNativeTextInputRepair(inputController);
-  }, [editor, inputController]);
-  const flushDeferredTextInputRepairs = useCallback(() => {
-    if (deferredTextInputRepairFrameRef.current !== null) {
-      deferredTextInputRepairFrameRef.current();
-      deferredTextInputRepairFrameRef.current = null;
+  };
+  const flushDeferredTextInputRepairs = () => {
+    if (deferredTextInputRepairFrame !== null) {
+      deferredTextInputRepairFrame();
+      deferredTextInputRepairFrame = null;
     }
-    if (deferredTextInputRepairTimeoutRef.current !== null) {
-      deferredTextInputRepairTimeoutRef.current();
-      deferredTextInputRepairTimeoutRef.current = null;
+    if (deferredTextInputRepairTimeout !== null) {
+      deferredTextInputRepairTimeout();
+      deferredTextInputRepairTimeout = null;
     }
-    deferredTextInputRepairFirstAtRef.current = 0;
-    deferredTextInputRepairLastAtRef.current = 0;
+    deferredTextInputRepairFirstAt = 0;
+    deferredTextInputRepairLastAt = 0;
 
-    const repairs = deferredTextInputRepairsRef.current;
+    const repairs = deferredTextInputRepairs;
 
-    deferredTextInputRepairsRef.current = [];
+    deferredTextInputRepairs = [];
 
     let repairedPendingNativeTextInputTarget: DOMInputRepairTarget | null =
       null;
@@ -1243,23 +1076,18 @@ export const useEditableDOMInputHandler = ({
         { delay: 25, timing: 'timeout' }
       );
     }
-  }, [
-    clearSettledPendingNativeTextInputRepair,
-    editor,
-    inputController,
-    phaseScheduler,
-  ]);
-  const scheduleDeferredTextInputRepairs = useCallback(() => {
+  };
+  const scheduleDeferredTextInputRepairs = () => {
     const scheduledAt = now();
 
-    deferredTextInputRepairFirstAtRef.current ||=
-      deferredTextInputRepairLastAtRef.current || scheduledAt;
-    deferredTextInputRepairLastAtRef.current = scheduledAt;
+    deferredTextInputRepairFirstAt ||=
+      deferredTextInputRepairLastAt || scheduledAt;
+    deferredTextInputRepairLastAt = scheduledAt;
 
-    if (deferredTextInputRepairTimeoutRef.current !== null) {
-      deferredTextInputRepairTimeoutRef.current();
+    if (deferredTextInputRepairTimeout !== null) {
+      deferredTextInputRepairTimeout();
     }
-    deferredTextInputRepairTimeoutRef.current = phaseScheduler.schedule(
+    deferredTextInputRepairTimeout = phaseScheduler.schedule(
       'selection-repair',
       'deferred-native-input-repair-idle-timeout',
       flushDeferredTextInputRepairs,
@@ -1269,20 +1097,20 @@ export const useEditableDOMInputHandler = ({
       }
     );
 
-    if (deferredTextInputRepairFrameRef.current !== null) {
+    if (deferredTextInputRepairFrame !== null) {
       return;
     }
 
     const waitForInputIdle = (scheduledFrameTime?: number) => {
       const frameTime = scheduledFrameTime ?? now();
-      const idleMs = frameTime - deferredTextInputRepairLastAtRef.current;
-      const pendingMs = frameTime - deferredTextInputRepairFirstAtRef.current;
+      const idleMs = frameTime - deferredTextInputRepairLastAt;
+      const pendingMs = frameTime - deferredTextInputRepairFirstAt;
 
       if (
         idleMs < DEFERRED_NATIVE_TEXT_INPUT_REPAIR_IDLE_MS &&
         pendingMs < DEFERRED_NATIVE_TEXT_INPUT_REPAIR_MAX_MS
       ) {
-        deferredTextInputRepairFrameRef.current = phaseScheduler.schedule(
+        deferredTextInputRepairFrame = phaseScheduler.schedule(
           'dom-read',
           'deferred-native-input-repair-idle-frame',
           waitForInputIdle,
@@ -1291,103 +1119,94 @@ export const useEditableDOMInputHandler = ({
         return;
       }
 
-      deferredTextInputRepairFrameRef.current = null;
+      deferredTextInputRepairFrame = null;
       flushDeferredTextInputRepairs();
     };
 
-    deferredTextInputRepairFrameRef.current = phaseScheduler.schedule(
+    deferredTextInputRepairFrame = phaseScheduler.schedule(
       'dom-read',
       'deferred-native-input-repair-idle-frame',
       waitForInputIdle,
       { timing: 'animation-frame' }
     );
-  }, [flushDeferredTextInputRepairs, phaseScheduler]);
-  const queuePendingNativeTextInput = useCallback(
-    ({
+  };
+  const queuePendingNativeTextInput = ({
+    data,
+    inputType,
+    rootElement,
+    selection,
+  }: {
+    data: string;
+    inputType: string;
+    rootElement: HTMLElement;
+    selection: Range | null;
+  }) => {
+    if (
+      !isDeferredRepairEnabled() ||
+      inputType !== 'insertText' ||
+      data.length === 0
+    ) {
+      return false;
+    }
+
+    const previousRepair = deferredTextInputRepairs.at(-1);
+    const target = getExpectedDeferredTextInputRepairTarget({
       data,
-      inputType,
+      editor,
+      previousRepair,
       rootElement,
       selection,
-    }: {
-      data: string;
-      inputType: string;
-      rootElement: HTMLElement;
-      selection: Range | null;
-    }) => {
-      if (
-        !deferNativeTextInputRepair ||
-        inputType !== 'insertText' ||
-        data.length === 0
-      ) {
-        return false;
-      }
+    });
+    const pathKey = target?.path.join(',') ?? null;
 
-      const previousRepair = deferredTextInputRepairsRef.current.at(-1);
-      const target = getExpectedDeferredTextInputRepairTarget({
-        data,
-        editor,
-        previousRepair,
-        rootElement,
-        selection,
+    if (!target || !pathKey) {
+      return false;
+    }
+
+    const repair = createDOMInputRepair({
+      data,
+      inputType,
+      repairDOMInput,
+      rootElement,
+      target,
+    });
+
+    if (pathKey && inputController) {
+      setEditablePendingNativeTextInputRepair(inputController, {
+        offset: target.selectionOffset,
+        pathKey,
       });
-      const pathKey = target?.path.join(',') ?? null;
+    }
 
-      if (!target || !pathKey) {
-        return false;
-      }
-
-      const repair = createDOMInputRepair({
+    if (
+      previousRepair &&
+      shouldReplacePreviousDeferredTextInputRepair({
+        pathKey,
+        previousRepair,
+        target,
+      })
+    ) {
+      previousRepair.repair = repair;
+      previousRepair.data = data;
+      previousRepair.inputType = inputType;
+      previousRepair.source = 'beforeinput';
+      previousRepair.target = target;
+    } else {
+      deferredTextInputRepairs.push({
         data,
         inputType,
-        repairDOMInput,
-        rootElement,
+        pathKey,
+        repair,
+        source: 'beforeinput',
         target,
       });
+    }
 
-      if (pathKey && inputController) {
-        setEditablePendingNativeTextInputRepair(inputController, {
-          offset: target.selectionOffset,
-          pathKey,
-        });
-      }
+    scheduleDeferredTextInputRepairs();
+    return true;
+  };
 
-      if (
-        previousRepair &&
-        shouldReplacePreviousDeferredTextInputRepair({
-          pathKey,
-          previousRepair,
-          target,
-        })
-      ) {
-        previousRepair.repair = repair;
-        previousRepair.data = data;
-        previousRepair.inputType = inputType;
-        previousRepair.source = 'beforeinput';
-        previousRepair.target = target;
-      } else {
-        deferredTextInputRepairsRef.current.push({
-          data,
-          inputType,
-          pathKey,
-          repair,
-          source: 'beforeinput',
-          target,
-        });
-      }
-
-      scheduleDeferredTextInputRepairs();
-      return true;
-    },
-    [
-      deferNativeTextInputRepair,
-      editor,
-      inputController,
-      repairDOMInput,
-      scheduleDeferredTextInputRepairs,
-    ]
-  );
-
-  useEffect(() => {
+  const connect = () => {
     let boundDocument: Document | null = null;
     let detachCurrent: (() => void) | null = null;
 
@@ -1451,296 +1270,277 @@ export const useEditableDOMInputHandler = ({
       boundDocument = null;
       flushDeferredTextInputRepairs();
     };
-  }, [flushDeferredTextInputRepairs, rootRef, subscribeRootChange]);
-  const onDOMInput = useCallback(
-    (event: Event) => {
-      profilePliteReactDuration('dom-input-total', () => {
-        const nativeInput = event as InputEvent;
+  };
+  const onDOMInput = (event: Event) => {
+    profilePliteReactDuration('dom-input-total', () => {
+      const nativeInput = event as InputEvent;
 
-        const eventTarget = rootRef.current
-          ? getEventTargetInRoot(rootRef.current, event)
-          : event.target;
+      const eventTarget = rootRef.current
+        ? getEventTargetInRoot(rootRef.current, event)
+        : event.target;
 
-        if (isInteractiveEditableTarget(editor, eventTarget, rootRef.current)) {
-          return;
-        }
+      if (isInteractiveEditableTarget(editor, eventTarget, rootRef.current)) {
+        return;
+      }
 
-        if (!rootRef.current || typeof nativeInput.inputType !== 'string') {
-          return;
-        }
+      if (!rootRef.current || typeof nativeInput.inputType !== 'string') {
+        return;
+      }
 
-        if (dropsNativeEdits(editor, readOnly)) {
-          event.stopImmediatePropagation();
-          restoreOwnedDOMText(nativeInput, rootRef.current);
-          onReadOnlyDOMInput?.();
-          return;
-        }
+      if (dropsNativeEdits(editor, isReadOnly())) {
+        event.stopImmediatePropagation();
+        restoreOwnedDOMText(nativeInput, rootRef.current);
+        onReadOnlyDOMInput?.();
+        return;
+      }
 
-        if (claimDOMInput?.(event)) {
-          return;
-        }
-        const rootElement = rootRef.current;
-        const repairAtRoot = shouldRepairDOMInput?.(nativeInput) ?? true;
-        let preferRuntimeRepairTarget =
-          preferRuntimeDOMInputTarget?.(nativeInput) ??
-          shouldPreferRuntimeTextInputRepairTarget({
-            editor,
-            inputController,
-            nativeInput,
-          });
-        let target =
-          nativeInput.inputType === 'insertText'
-            ? getDOMInputRepairTarget(editor, rootElement, nativeInput, {
-                preferRuntimeSelection: preferRuntimeRepairTarget,
-              })
-            : null;
+      if (claimDOMInput?.(event)) {
+        return;
+      }
+      const rootElement = rootRef.current;
+      const repairAtRoot = shouldRepairDOMInput?.(nativeInput) ?? true;
+      let preferRuntimeRepairTarget =
+        preferRuntimeDOMInputTarget?.(nativeInput) ??
+        shouldPreferRuntimeTextInputRepairTarget({
+          editor,
+          inputController,
+          nativeInput,
+        });
+      let target =
+        nativeInput.inputType === 'insertText'
+          ? getDOMInputRepairTarget(editor, rootElement, nativeInput, {
+              preferRuntimeSelection: preferRuntimeRepairTarget,
+            })
+          : null;
 
-        if (inputController) {
-          inputController.state.pendingRootDOMInput = {
-            data: nativeInput.data,
-            handled: repairAtRoot,
-            inputType: nativeInput.inputType,
-            target,
-          };
-        }
-        if (!repairAtRoot) {
-          return;
-        }
-        if (
-          nativeInput.inputType === 'insertText' &&
-          inputController &&
-          getModelOwnedTextInputGuard(inputController.state) > 0
-        ) {
-          inputController.state.pendingNativeTextInputRepairOffset = null;
-          inputController.state.pendingNativeTextInputRepairPathKey = null;
+      if (inputController) {
+        inputController.state.pendingRootDOMInput = {
+          data: nativeInput.data,
+          handled: repairAtRoot,
+          inputType: nativeInput.inputType,
+          target,
+        };
+      }
+      if (!repairAtRoot) {
+        return;
+      }
+      if (
+        nativeInput.inputType === 'insertText' &&
+        inputController &&
+        getModelOwnedTextInputGuard(inputController.state) > 0
+      ) {
+        inputController.state.pendingNativeTextInputRepairOffset = null;
+        inputController.state.pendingNativeTextInputRepairPathKey = null;
+        restoreOwnedDOMText(nativeInput, rootElement);
+        return;
+      }
+
+      if (
+        isDeferredRepairEnabled() &&
+        nativeInput.inputType === 'insertText' &&
+        typeof nativeInput.data === 'string'
+      ) {
+        let pathKey = target?.path.join(',') ?? null;
+        const authority = inputController?.state.selectionAuthority;
+        const browserHandleDOMInput =
+          authority?.kind === 'model' &&
+          authority.reason === 'browser-handle' &&
+          !!target &&
+          readRuntimeText(editor, target.path)?.text !== target.text;
+        const modelOwnsTextInput =
+          authority?.kind === 'model' &&
+          authority.selectionSource === 'model-owned' &&
+          !browserHandleDOMInput;
+
+        if (modelOwnsTextInput) {
+          if (inputController) {
+            inputController.state.pendingNativeTextInputRepairOffset = null;
+            inputController.state.pendingNativeTextInputRepairPathKey = null;
+          }
           restoreOwnedDOMText(nativeInput, rootElement);
           return;
         }
 
+        const previousRepair = deferredTextInputRepairs.at(-1);
+        let coalescedTarget = getCoalescedDeferredTextInputRepairTarget({
+          data: nativeInput.data,
+          pathKey,
+          previousRepair,
+          target,
+        });
+
         if (
-          deferNativeTextInputRepair &&
-          nativeInput.inputType === 'insertText' &&
-          typeof nativeInput.data === 'string'
+          previousRepair?.source === 'beforeinput' &&
+          previousRepair.data === nativeInput.data &&
+          previousRepair.inputType === nativeInput.inputType &&
+          previousRepair.target &&
+          (!pathKey || previousRepair.pathKey === pathKey)
         ) {
-          let pathKey = target?.path.join(',') ?? null;
-          const authority = inputController?.state.selectionAuthority;
-          const browserHandleDOMInput =
-            authority?.kind === 'model' &&
-            authority.reason === 'browser-handle' &&
-            !!target &&
-            readRuntimeText(editor, target.path)?.text !== target.text;
-          const modelOwnsTextInput =
-            authority?.kind === 'model' &&
-            authority.selectionSource === 'model-owned' &&
-            !browserHandleDOMInput;
+          const previousInsert = previousRepair.target.insert;
+          const inputConfirmsCapturedInsert =
+            !!previousInsert &&
+            !!target?.insert &&
+            target.insert.offset === previousInsert.offset &&
+            target.insert.text === previousInsert.text;
 
-          if (modelOwnsTextInput) {
-            if (inputController) {
-              inputController.state.pendingNativeTextInputRepairOffset = null;
-              inputController.state.pendingNativeTextInputRepairPathKey = null;
-            }
-            restoreOwnedDOMText(nativeInput, rootElement);
-            return;
-          }
+          const repairTarget =
+            inputConfirmsCapturedInsert && target
+              ? target
+              : previousRepair.target;
 
-          const previousRepair = deferredTextInputRepairsRef.current.at(-1);
-          let coalescedTarget = getCoalescedDeferredTextInputRepairTarget({
+          target = repairTarget;
+          previousRepair.repair = createDOMInputRepair({
             data: nativeInput.data,
-            pathKey,
-            previousRepair,
-            target,
+            inputType: nativeInput.inputType,
+            repairDOMInput,
+            rootElement,
+            target: repairTarget,
           });
+          previousRepair.data = nativeInput.data;
+          previousRepair.inputType = nativeInput.inputType;
+          previousRepair.source = 'input';
+          previousRepair.target = repairTarget;
 
-          if (
-            previousRepair?.source === 'beforeinput' &&
-            previousRepair.data === nativeInput.data &&
-            previousRepair.inputType === nativeInput.inputType &&
-            previousRepair.target &&
-            (!pathKey || previousRepair.pathKey === pathKey)
-          ) {
-            const previousInsert = previousRepair.target.insert;
-            const inputConfirmsCapturedInsert =
-              !!previousInsert &&
-              !!target?.insert &&
-              target.insert.offset === previousInsert.offset &&
-              target.insert.text === previousInsert.text;
-
-            const repairTarget =
-              inputConfirmsCapturedInsert && target
-                ? target
-                : previousRepair.target;
-
-            target = repairTarget;
-            previousRepair.repair = createDOMInputRepair({
-              data: nativeInput.data,
-              inputType: nativeInput.inputType,
-              repairDOMInput,
-              rootElement,
-              target: repairTarget,
-            });
-            previousRepair.data = nativeInput.data;
-            previousRepair.inputType = nativeInput.inputType;
-            previousRepair.source = 'input';
-            previousRepair.target = repairTarget;
-
-            if (inputController) {
-              inputController.state.pendingNativeTextInputRepairOffset =
-                repairTarget.selectionOffset;
-              inputController.state.pendingNativeTextInputRepairPathKey =
-                repairTarget.path.join(',');
-            }
-
-            scheduleDeferredTextInputRepairs();
-            return;
-          }
-
-          if (
-            previousRepair &&
-            pathKey &&
-            previousRepair.pathKey === pathKey &&
-            target &&
-            !coalescedTarget
-          ) {
-            flushDeferredTextInputRepairs();
-            preferRuntimeRepairTarget =
-              shouldPreferRuntimeTextInputRepairTarget({
-                editor,
-                inputController,
-                nativeInput,
-              });
-            target = getDOMInputRepairTarget(editor, rootElement, nativeInput, {
-              preferRuntimeSelection: preferRuntimeRepairTarget,
-            });
-            pathKey = target?.path.join(',') ?? null;
-            coalescedTarget = getCoalescedDeferredTextInputRepairTarget({
-              data: nativeInput.data,
-              pathKey,
-              previousRepair: undefined,
-              target,
-            });
-          }
-
-          if (pathKey && inputController) {
+          if (inputController) {
             inputController.state.pendingNativeTextInputRepairOffset =
-              (coalescedTarget ?? target)?.selectionOffset ?? null;
-            inputController.state.pendingNativeTextInputRepairPathKey = pathKey;
+              repairTarget.selectionOffset;
+            inputController.state.pendingNativeTextInputRepairPathKey =
+              repairTarget.path.join(',');
           }
 
-          if (previousRepair && coalescedTarget) {
-            target = coalescedTarget;
-            const repair = createDOMInputRepair({
-              data: nativeInput.data,
-              inputType: nativeInput.inputType,
-              repairDOMInput,
-              rootElement,
-              target,
-            });
-
-            previousRepair.repair = repair;
-            previousRepair.data = nativeInput.data;
-            previousRepair.inputType = nativeInput.inputType;
-            previousRepair.source = 'input';
-            previousRepair.target = target;
-          } else {
-            const repair = createDOMInputRepair({
-              data: nativeInput.data,
-              inputType: nativeInput.inputType,
-              repairDOMInput,
-              rootElement,
-              target,
-            });
-
-            deferredTextInputRepairsRef.current.push({
-              data: nativeInput.data,
-              inputType: nativeInput.inputType,
-              pathKey,
-              repair,
-              source: 'input',
-              target,
-            });
-          }
           scheduleDeferredTextInputRepairs();
           return;
         }
 
-        flushDeferredTextInputRepairs();
-        createDOMInputRepair({
-          data: nativeInput.data,
-          inputType: nativeInput.inputType,
-          repairDOMInput,
-          rootElement,
-          target,
-        })();
-      });
-    },
-    [
-      deferNativeTextInputRepair,
-      editor,
-      flushDeferredTextInputRepairs,
-      inputController,
-      claimDOMInput,
-      onReadOnlyDOMInput,
-      readOnly,
-      repairDOMInput,
-      restoreOwnedDOMText,
-      rootRef,
-      preferRuntimeDOMInputTarget,
-      scheduleDeferredTextInputRepairs,
-      shouldRepairDOMInput,
-    ]
-  );
+        if (
+          previousRepair &&
+          pathKey &&
+          previousRepair.pathKey === pathKey &&
+          target &&
+          !coalescedTarget
+        ) {
+          flushDeferredTextInputRepairs();
+          preferRuntimeRepairTarget = shouldPreferRuntimeTextInputRepairTarget({
+            editor,
+            inputController,
+            nativeInput,
+          });
+          target = getDOMInputRepairTarget(editor, rootElement, nativeInput, {
+            preferRuntimeSelection: preferRuntimeRepairTarget,
+          });
+          pathKey = target?.path.join(',') ?? null;
+          coalescedTarget = getCoalescedDeferredTextInputRepairTarget({
+            data: nativeInput.data,
+            pathKey,
+            previousRepair: undefined,
+            target,
+          });
+        }
+
+        if (pathKey && inputController) {
+          inputController.state.pendingNativeTextInputRepairOffset =
+            (coalescedTarget ?? target)?.selectionOffset ?? null;
+          inputController.state.pendingNativeTextInputRepairPathKey = pathKey;
+        }
+
+        if (previousRepair && coalescedTarget) {
+          target = coalescedTarget;
+          const repair = createDOMInputRepair({
+            data: nativeInput.data,
+            inputType: nativeInput.inputType,
+            repairDOMInput,
+            rootElement,
+            target,
+          });
+
+          previousRepair.repair = repair;
+          previousRepair.data = nativeInput.data;
+          previousRepair.inputType = nativeInput.inputType;
+          previousRepair.source = 'input';
+          previousRepair.target = target;
+        } else {
+          const repair = createDOMInputRepair({
+            data: nativeInput.data,
+            inputType: nativeInput.inputType,
+            repairDOMInput,
+            rootElement,
+            target,
+          });
+
+          deferredTextInputRepairs.push({
+            data: nativeInput.data,
+            inputType: nativeInput.inputType,
+            pathKey,
+            repair,
+            source: 'input',
+            target,
+          });
+        }
+        scheduleDeferredTextInputRepairs();
+        return;
+      }
+
+      flushDeferredTextInputRepairs();
+      createDOMInputRepair({
+        data: nativeInput.data,
+        inputType: nativeInput.inputType,
+        repairDOMInput,
+        rootElement,
+        target,
+      })();
+    });
+  };
 
   return {
+    connect,
     flushPendingNativeTextInput: flushDeferredTextInputRepairs,
     onDOMInput,
     queuePendingNativeTextInput,
   };
 };
 
-export const useEditableReactBeforeInputHandler = ({
-  editor,
-  handleFallbackInsertText,
-  onBeforeInput,
-  readOnly,
-}: {
-  editor: ReactRuntimeEditor;
-  handleFallbackInsertText: HandleEditableReactBeforeInputFallback;
-  onBeforeInput?:
-    | ((event: React.FormEvent<HTMLDivElement>) => boolean | void)
-    | undefined;
-  readOnly: boolean;
-}) =>
-  useCallback(
-    (event: React.InputEvent<HTMLDivElement>) => {
-      const target =
-        getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
-        event.target;
+export const createEditableReactBeforeInputHandler =
+  ({
+    editor,
+    getReadOnly,
+    handleFallbackInsertText,
+    onBeforeInput,
+  }: {
+    editor: ReactRuntimeEditor;
+    getReadOnly: () => boolean;
+    handleFallbackInsertText: HandleEditableReactBeforeInputFallback;
+    onBeforeInput?:
+      | ((event: React.FormEvent<HTMLDivElement>) => boolean | void)
+      | undefined;
+  }) =>
+  (event: React.InputEvent<HTMLDivElement>) => {
+    const target =
+      getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
+      event.target;
 
-      if (isInteractiveEditableTarget(editor, target, event.currentTarget)) {
-        event.stopPropagation();
-        return;
-      }
+    if (isInteractiveEditableTarget(editor, target, event.currentTarget)) {
+      event.stopPropagation();
+      return;
+    }
 
-      // COMPAT: Certain browsers don't support the `beforeinput` event, so we
-      // fall back to React's leaky polyfill instead just for it. It
-      // only works for the `insertText` input type.
-      if (
-        !supportsDOMBeforeInput(event) &&
-        !dropsNativeEdits(editor, readOnly) &&
-        !(onBeforeInput?.(event) ?? event.defaultPrevented) &&
-        ReactEditor.hasSelectableTarget(editor, target) &&
-        !ReactEditor.isComposing(editor)
-      ) {
-        const text = event.nativeEvent.data;
-        if (text != null) {
-          // native-override: model owns React beforeinput fallback text insertion when native beforeinput is absent
-          event.preventDefault();
-          handleFallbackInsertText(text);
-        }
+    // COMPAT: Certain browsers don't support the `beforeinput` event, so we
+    // fall back to React's leaky polyfill instead just for it. It
+    // only works for the `insertText` input type.
+    if (
+      !supportsDOMBeforeInput(event) &&
+      !dropsNativeEdits(editor, getReadOnly()) &&
+      !(onBeforeInput?.(event) ?? event.defaultPrevented) &&
+      ReactEditor.hasSelectableTarget(editor, target) &&
+      !ReactEditor.isComposing(editor)
+    ) {
+      const text = event.nativeEvent.data;
+      if (text != null) {
+        // native-override: model owns React beforeinput fallback text insertion when native beforeinput is absent
+        event.preventDefault();
+        handleFallbackInsertText(text);
       }
-    },
-    [editor, handleFallbackInsertText, onBeforeInput, readOnly]
-  );
+    }
+  };
 
 export const isEditableEventInCurrentTarget = (
   event: Readonly<{
@@ -1758,33 +1558,19 @@ export const isEditableEventInCurrentTarget = (
   );
 };
 
-export const useEditableFocusHandler = ({
-  handleFocus,
-}: {
-  handleFocus: HandleEditableFocus;
-}) =>
-  useCallback(
-    (event: FocusEvent<HTMLDivElement>) => {
-      // React portals bubble through this view without belonging to its DOM.
-      if (!isEditableEventInCurrentTarget(event)) return;
+export const wrapEditableFocusHandler =
+  (handleFocus: HandleEditableFocus) => (event: FocusEvent<HTMLDivElement>) => {
+    // React portals bubble through this view without belonging to its DOM.
+    if (!isEditableEventInCurrentTarget(event)) return;
 
-      handleFocus(event);
-    },
-    [handleFocus]
-  );
+    handleFocus(event);
+  };
 
-export const useEditableMouseHandler = ({
-  handleMouse,
-}: {
-  handleMouse: HandleEditableMouse;
-}) =>
-  useCallback(
-    (event: MouseEvent<HTMLDivElement>) => {
-      if (!isEditableEventInCurrentTarget(event)) {
-        return;
-      }
+export const wrapEditableMouseHandler =
+  (handleMouse: HandleEditableMouse) => (event: MouseEvent<HTMLDivElement>) => {
+    if (!isEditableEventInCurrentTarget(event)) {
+      return;
+    }
 
-      handleMouse(event);
-    },
-    [handleMouse]
-  );
+    handleMouse(event);
+  };

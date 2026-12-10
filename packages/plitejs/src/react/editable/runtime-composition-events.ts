@@ -1,9 +1,7 @@
-import { type CompositionEvent, useCallback, useMemo } from 'react';
+import type { CompositionEvent } from 'react';
 
-import { useDecorationManager } from '../decoration-context';
-import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
-import { useRebuildLine } from '../hooks/use-plite-node-ref';
-import type { ReactRuntimeEditor } from '../plugin/react-editor';
+import type { NodeKey } from '../..';
+import type { PliteDecorationStore } from '../decoration-context';
 import {
   flushCompositionRender,
   grantCompositionLease,
@@ -20,242 +18,193 @@ import {
 } from './composition-state';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { prepareEditableCompositionKernel } from './editing-kernel';
-import {
-  type EditableInputController,
-  recordEditableInputIntent,
-} from './input-state';
-import type { EditableEventRuntime } from './runtime-event-engine';
+import { recordEditableInputIntent } from './input-state';
+import type { EditableKernelTraceRuntime } from './runtime-kernel-trace';
 
 type CompositionHandler = (
   event: CompositionEvent<HTMLDivElement>
 ) => boolean | void;
 
-export const useEditableCompositionLease = ({
-  editor,
-  runtime,
-}: {
-  editor: ReactRuntimeEditor;
-  runtime: EditableDOMRuntime;
-}) => {
-  const decorations = useDecorationManager();
-  const rebuildLine = useRebuildLine(editor);
-  const { invalidate } = useRequiredEditorSelectorContext();
+export const createEditableCompositionLease = (
+  runtime: EditableDOMRuntime,
+  rebuildLine: (lineKey: NodeKey) => void,
+  getProps: () => {
+    decorationStore: PliteDecorationStore | null;
+    selectorContext: { invalidate: (nodeKeys: readonly NodeKey[]) => void };
+  }
+): EditableCompositionLeaseBinding => {
+  const { editor } = runtime;
+  const getInvalidate = () => (nodeKeys?: readonly NodeKey[]) =>
+    getProps().selectorContext.invalidate(nodeKeys ?? []);
+  const settleInput = () => ({
+    decorations: getProps().decorationStore,
+    editor,
+    lease: runtime.compositionLease,
+    rebuild: rebuildLine,
+    root: runtime.rootElement,
+  });
 
-  return useMemo<EditableCompositionLeaseBinding>(() => {
-    const settleInput = () => ({
-      decorations,
-      editor,
-      lease: runtime.compositionLease,
-      rebuild: rebuildLine,
-      root: runtime.rootElement,
-    });
+  return {
+    capturePostDeletionHost: (selection) => {
+      const root = runtime.rootElement;
 
-    return {
-      capturePostDeletionHost: (selection) => {
-        const root = runtime.rootElement;
-
-        if (root) {
-          grantCompositionLease({
-            editor,
-            lease: runtime.compositionLease,
-            preserveCoveredBlockKeys: true,
-            refresh: invalidate,
-            root,
-            selection,
-          });
-        }
-      },
-      flushRender: flushCompositionRender,
-      rebuildLine,
-      grant: (selection) => {
-        const root = runtime.rootElement;
-
-        if (root) {
-          grantCompositionLease({
-            editor,
-            lease: runtime.compositionLease,
-            refresh: invalidate,
-            root,
-            selection,
-          });
-        }
-      },
-      protectLateHost: (selection, target) => {
-        const root = runtime.rootElement;
-
-        if (root) {
-          protectLateCompositionHost({
-            editor,
-            lease: runtime.compositionLease,
-            root,
-            selection,
-            target,
-          });
-        }
-      },
-      reenterLine: () => reenterCompositionLine(settleInput()),
-      settleAndFlushRender: () =>
-        settleCompositionLeaseAndFlushRender(settleInput()),
-      settle: () => {
-        runtime.runOwnedDOMMutation('composition', () => {
-          settleCompositionLease(settleInput());
+      if (root) {
+        grantCompositionLease({
+          editor,
+          lease: runtime.compositionLease,
+          preserveCoveredBlockKeys: true,
+          refresh: getInvalidate(),
+          root,
+          selection,
         });
-      },
-    };
-  }, [decorations, editor, invalidate, rebuildLine, runtime]);
+      }
+    },
+    flushRender: flushCompositionRender,
+    rebuildLine,
+    grant: (selection) => {
+      const root = runtime.rootElement;
+
+      if (root) {
+        grantCompositionLease({
+          editor,
+          lease: runtime.compositionLease,
+          refresh: getInvalidate(),
+          root,
+          selection,
+        });
+      }
+    },
+    protectLateHost: (selection, target) => {
+      const root = runtime.rootElement;
+
+      if (root) {
+        protectLateCompositionHost({
+          editor,
+          lease: runtime.compositionLease,
+          root,
+          selection,
+          target,
+        });
+      }
+    },
+    reenterLine: () => reenterCompositionLine(settleInput()),
+    settleAndFlushRender: () =>
+      settleCompositionLeaseAndFlushRender(settleInput()),
+    settle: () => {
+      runtime.runOwnedDOMMutation('composition', () => {
+        settleCompositionLease(settleInput());
+      });
+    },
+  };
 };
 
-export const useRuntimeCompositionEvents = ({
-  editor,
-  inputController,
-  lease,
-  onCompositionEnd,
-  onCompositionStart,
-  onCompositionUpdate,
-  readOnly,
-  requestModelSelectionExportAfterRender,
-  runtime,
-  setComposing,
-  trace,
-}: {
-  editor: ReactRuntimeEditor;
-  inputController: EditableInputController;
-  lease: EditableCompositionLeaseBinding;
-  onCompositionEnd?: CompositionHandler;
-  onCompositionStart?: CompositionHandler;
-  onCompositionUpdate?: CompositionHandler;
-  readOnly: boolean;
-  requestModelSelectionExportAfterRender: () => void;
-  runtime: EditableDOMRuntime;
-  setComposing: EditableEventRuntime['composition']['setComposing'];
-  trace: EditableEventRuntime['trace'];
-}) => {
-  const handleCompositionEnd = useCallback(
-    (event: CompositionEvent<HTMLDivElement>) => {
-      const decision = prepareEditableCompositionKernel({
+export const createRuntimeCompositionEvents = (
+  runtime: EditableDOMRuntime,
+  lease: EditableCompositionLeaseBinding,
+  repair: { requestModelSelectionExportAfterRender: () => void },
+  trace: EditableKernelTraceRuntime,
+  getProps: () => {
+    callbacks: {
+      onCompositionEnd?: CompositionHandler;
+      onCompositionStart?: CompositionHandler;
+      onCompositionUpdate?: CompositionHandler;
+    };
+    readOnly: boolean;
+  }
+) => {
+  const { editor, inputController, setComposing } = runtime;
+  const { requestModelSelectionExportAfterRender } = repair;
+  const getCallbacks = () => getProps().callbacks;
+  const getReadOnly = () => getProps().readOnly;
+  const handleCompositionEnd = (event: CompositionEvent<HTMLDivElement>) => {
+    const decision = prepareEditableCompositionKernel({
+      editor,
+      event,
+      inputController,
+    });
+    recordEditableInputIntent(inputController, decision.intent);
+    trace.recordKernelEventTrace(
+      'compositionend',
+      decision.intent,
+      event.target,
+      decision.ownership
+    );
+    if (decision.internalTarget) return;
+    runtime.runOwnedDOMMutation('composition', () => {
+      applyEditableCompositionEnd({
         editor,
         event,
         inputController,
+        lease,
+        onCompositionEnd: getCallbacks().onCompositionEnd,
+        readOnly: getReadOnly(),
+        requestModelSelectionExportAfterRender,
+        runOwnedDOMMutation: (callback) => {
+          runtime.runOwnedDOMMutation('composition', callback);
+        },
+        scheduleTask: runtime.domPhaseScheduler.schedule,
+        setComposing,
       });
+    });
+  };
+
+  const handleCompositionStart = (event: CompositionEvent<HTMLDivElement>) => {
+    const decision = prepareEditableCompositionKernel({
+      editor,
+      event,
+      inputController,
+    });
+    if (decision.intent !== 'composition') {
       recordEditableInputIntent(inputController, decision.intent);
-      trace.recordKernelEventTrace({
-        family: 'compositionend',
-        intent: decision.intent,
-        ownership: decision.ownership,
-        target: event.target,
-      });
-      if (decision.internalTarget) return;
-      runtime.runOwnedDOMMutation('composition', () => {
-        applyEditableCompositionEnd({
-          editor,
-          event,
-          inputController,
-          lease,
-          onCompositionEnd,
-          readOnly,
-          requestModelSelectionExportAfterRender,
-          runOwnedDOMMutation: (callback) => {
-            runtime.runOwnedDOMMutation('composition', callback);
-          },
-          scheduleTask: runtime.domPhaseScheduler.schedule,
-          setComposing,
-        });
-      });
-    },
-    [
-      editor,
-      inputController,
-      lease,
-      onCompositionEnd,
-      readOnly,
-      requestModelSelectionExportAfterRender,
-      runtime,
-      setComposing,
-      trace,
-    ]
-  );
-
-  const handleCompositionStart = useCallback(
-    (event: CompositionEvent<HTMLDivElement>) => {
-      const decision = prepareEditableCompositionKernel({
+    }
+    trace.recordKernelEventTrace(
+      'compositionstart',
+      decision.intent,
+      event.target,
+      decision.ownership
+    );
+    if (decision.internalTarget) return;
+    runtime.runOwnedDOMMutation('composition', () => {
+      applyEditableCompositionStart({
         editor,
         event,
         inputController,
+        lease,
+        onCompositionStart: getCallbacks().onCompositionStart,
+        readOnly: getReadOnly(),
+        setComposing,
       });
-      if (decision.intent !== 'composition') {
-        recordEditableInputIntent(inputController, decision.intent);
-      }
-      trace.recordKernelEventTrace({
-        family: 'compositionstart',
-        intent: decision.intent,
-        ownership: decision.ownership,
-        target: event.target,
-      });
-      if (decision.internalTarget) return;
-      runtime.runOwnedDOMMutation('composition', () => {
-        applyEditableCompositionStart({
-          editor,
-          event,
-          inputController,
-          lease,
-          onCompositionStart,
-          readOnly,
-          setComposing,
-        });
-      });
-    },
-    [
-      editor,
-      inputController,
-      lease,
-      onCompositionStart,
-      readOnly,
-      runtime,
-      setComposing,
-      trace,
-    ]
-  );
+    });
+  };
 
-  const handleCompositionUpdate = useCallback(
-    (event: CompositionEvent<HTMLDivElement>) => {
-      const decision = prepareEditableCompositionKernel({
+  const handleCompositionUpdate = (event: CompositionEvent<HTMLDivElement>) => {
+    const decision = prepareEditableCompositionKernel({
+      editor,
+      event,
+      inputController,
+    });
+    if (decision.intent !== 'composition') {
+      recordEditableInputIntent(inputController, decision.intent);
+    }
+    trace.recordKernelEventTrace(
+      'compositionupdate',
+      decision.intent,
+      event.target,
+      decision.ownership
+    );
+    if (decision.internalTarget) return;
+    runtime.runOwnedDOMMutation('composition', () => {
+      applyEditableCompositionUpdate({
         editor,
         event,
         inputController,
+        lease,
+        onCompositionUpdate: getCallbacks().onCompositionUpdate,
+        readOnly: getReadOnly(),
+        setComposing,
       });
-      if (decision.intent !== 'composition') {
-        recordEditableInputIntent(inputController, decision.intent);
-      }
-      trace.recordKernelEventTrace({
-        family: 'compositionupdate',
-        intent: decision.intent,
-        ownership: decision.ownership,
-        target: event.target,
-      });
-      if (decision.internalTarget) return;
-      runtime.runOwnedDOMMutation('composition', () => {
-        applyEditableCompositionUpdate({
-          editor,
-          event,
-          inputController,
-          lease,
-          onCompositionUpdate,
-          readOnly,
-          setComposing,
-        });
-      });
-    },
-    [
-      editor,
-      inputController,
-      lease,
-      onCompositionUpdate,
-      readOnly,
-      runtime,
-      setComposing,
-      trace,
-    ]
-  );
+    });
+  };
 
   return {
     onCompositionEnd: handleCompositionEnd,
