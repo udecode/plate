@@ -35,7 +35,6 @@ import {
   PRICING_TIERS,
   PRO_SLICE_COUNT,
 } from '@/lib/pricing';
-import { TEMPLATE_DEMOS } from '@/lib/template-demos';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale, toLinkHref } from '@/lib/withLocale';
 
@@ -425,7 +424,8 @@ const COPY = {
           title: '安全内核',
         },
         'security-proof': {
-          description: `${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试，以及由 \`plate verify\` 在 CI 中运行的 PlateSecurityProfile 校验器。`,
+          description:
+            '自动化安全防泄漏测试套件与面向 CI 的 PlateSecurityProfile 校验器。',
           infra: '本地运行器或 GitHub Actions / CI',
           title: '安全验证包',
         },
@@ -439,7 +439,7 @@ const COPY = {
         '安装到 `src/server/plate-security/`，运行在你自己的服务器与 CI 中。',
       artifactsTitle: '服务端模块与 CI',
       catalogTrigger: `查看全部 ${BUSINESS_CANARY_COUNT} 项安全测试`,
-      checksDescription: `每项测试都会攻击一条信任边界，且必须被拦截。全部 ${BUSINESS_CANARY_COUNT} 项随 \`@plate-business/security-proof\` 交付，由 \`plate verify\` 运行。`,
+      checksDescription: '每项测试都会攻击一条信任边界，且必须被拦截。',
       checksLink: '阅读 Security Proof 文档',
       checksTitle: '自动化安全防泄漏测试',
       docsLink: '浏览 Business 文档',
@@ -495,7 +495,8 @@ const COPY = {
           title: '基于过期文本的审批',
         },
       ],
-      subtitle: `包含 Pro 全部内容，另加自托管安全模块、${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试，以及在你 CI 中运行的 plate verify。`,
+      subtitle:
+        '包含 Pro 全部内容，另加自托管服务端安全模块与运行在你 CI 中的 plate verify。',
       trustBadge: '为受监管与多租户应用而建',
       trustHeading: '生产环境承受不起的三类文档泄露',
       verifyInfra: 'GitHub Actions 或本地运行器',
@@ -512,7 +513,7 @@ const COPY = {
         },
         verify: {
           description:
-            '每项检查都会攻击一条边界且必须被拦截。点「模拟回归」看看边界失守时 PR 中的样子。',
+            '点击「模拟回归」，预览信任边界失守时的 PR 拦截与 SARIF 告警。',
           title: '每个 PR 都运行 plate verify',
         },
       },
@@ -521,16 +522,16 @@ const COPY = {
       heading: '交付方式',
       steps: [
         {
-          body: '在 /cn/account 创建 Bearer `PLATE_API_KEY` 并邀请团队成员。1 个组织覆盖不限开发者与自有应用。',
+          body: '在 /cn/account 创建 Bearer `PLATE_API_KEY` 并邀请团队 GitHub 成员。',
           title: '创建组织密钥',
         },
         {
-          body: '运行 `npx shadcn@latest add @plate-pro/...` 或 `npx @platejs/cli sync @plate-business/...`，把 TypeScript 源码与私有 README.md 指南直接复制到你的仓库。',
+          body: '通过 `shadcn` 或 `@platejs/cli` 将 TypeScript 源码与私有 README.md 直接复制到你的仓库。',
           title: '安装源码与私有文档',
         },
         {
-          body: '运行在你的 Cloudflare、Vercel、Expo 或 VPC 技术栈中。Plate 不托管任何服务，不接触客户 PII，取消订阅后已安装代码依然归你。',
-          title: '部署到你自己的基础设施',
+          body: '运行在你的 Cloudflare、Vercel、Expo 或 VPC 基础设施中。Plate 零托管、零客户 PII。',
+          title: '部署到自有基础设施',
         },
       ],
     },
@@ -543,20 +544,17 @@ const COPY = {
       runsOn: '运行环境',
     },
     pro: {
-      agentActions: ['在线演示', '模板文档'],
       blueprintsDescription: '可直接克隆并完全拥有的完整应用。',
       blueprintsTitle: '旗舰模板',
       docsLink: '浏览 Pro 文档',
       heading: 'Plate Pro 包含什么',
       mobile: {
         description:
-          'Space 的 Expo + react-native-webview 移动端伴侣应用，支持 Bearer 会话、SQLite 离线发件箱与 DO 同步。',
+          'Space 的 Expo + react-native-webview 移动端应用，支持 Bearer 会话、SQLite 离线发件箱与 DO 同步。',
         docs: '模块文档',
         status: '早期访问',
-        templates: '模板文档',
       },
-      paperActions: ['打开 Paper 在线演示', '模板文档'],
-      spaceActions: ['打开 Space 在线演示', '模板文档'],
+      templateDocsAction: '模板文档',
       skillsDescription: '用组织密钥同步的部署与升级智能体手册。',
       skillsLink: '在 Pro 安装指南中配置',
       skillsTitle: '编程智能体技能',
@@ -586,7 +584,8 @@ const COPY = {
           title: 'Security Kernel',
         },
         'security-proof': {
-          description: `All ${BUSINESS_CANARY_COUNT} automated breach checks, plus the PlateSecurityProfile verifier that \`plate verify\` runs in CI.`,
+          description:
+            'The automated breach suite and PlateSecurityProfile verifier for CI.',
           title: 'Security Proof Pack',
         },
         verify: {
@@ -599,7 +598,8 @@ const COPY = {
         'Installed into `src/server/plate-security/` and run on your own servers and CI.',
       artifactsTitle: 'Server modules & CI',
       catalogTrigger: `Inspect all ${BUSINESS_CANARY_COUNT} security checks`,
-      checksDescription: `Each check attacks one trust boundary and must be blocked. All ${BUSINESS_CANARY_COUNT} ship in \`@plate-business/security-proof\` and run through \`plate verify\`.`,
+      checksDescription:
+        'Each check attacks one trust boundary and must be blocked.',
       checksLink: 'Read the Security Proof docs',
       checksTitle: 'Automated breach checks',
       docsLink: 'Explore Business docs',
@@ -658,7 +658,8 @@ const COPY = {
           title: 'Approvals on stale text',
         },
       ],
-      subtitle: `Everything in Pro, plus self-hosted security modules, ${BUSINESS_CANARY_COUNT} automated breach checks, and plate verify in your CI.`,
+      subtitle:
+        'Everything in Pro, plus self-hosted server security modules and plate verify in your CI.',
       trustBadge: 'Built for regulated & multi-tenant apps',
       trustHeading: "Three document leaks you can't afford in production",
       verifyInfra: 'GitHub Actions or local runner',
@@ -675,7 +676,7 @@ const COPY = {
         },
         verify: {
           description:
-            'Each check attacks a boundary and must be blocked. Simulate a regression to see how a broken boundary shows up in your PR.',
+            'Simulate a broken trust boundary to preview the failing PR check and SARIF alert.',
           title: 'plate verify on every pull request',
         },
       },
@@ -684,16 +685,16 @@ const COPY = {
       heading: 'How delivery works',
       steps: [
         {
-          body: 'Create a Bearer `PLATE_API_KEY` and invite teammates in /account. One org covers unlimited developers and your own apps.',
+          body: 'Mint a Bearer `PLATE_API_KEY` and invite GitHub teammates in /account.',
           title: 'Create an org key',
         },
         {
-          body: 'Run `npx shadcn@latest add @plate-pro/...` or `npx @platejs/cli sync @plate-business/...` to copy TypeScript files and private README.md guides straight into your repo.',
-          title: 'Install source and private docs',
+          body: 'Copy TypeScript modules and private README.md guides into your repo with `shadcn` or `@platejs/cli`.',
+          title: 'Install source & private docs',
         },
         {
-          body: 'Runs in your Cloudflare, Vercel, Expo, or VPC stack. Plate hosts nothing, never sees customer PII, and installed code stays yours if you cancel.',
-          title: 'Deploy on your own infra',
+          body: 'Deploy on Cloudflare, Vercel, Expo, or your VPC. Zero Plate hosting or customer PII.',
+          title: 'Run on your own infra',
         },
       ],
     },
@@ -706,20 +707,16 @@ const COPY = {
       runsOn: 'Runs on',
     },
     pro: {
-      agentActions: ['Open demo', 'Docs'],
       blueprintsDescription:
         'Three full-stack web apps you clone and own, plus the Space Mobile Expo companion.',
       blueprintsTitle: 'Flagship templates',
       docsLink: 'Explore Pro docs',
       heading: 'What ships with Plate Pro',
       mobile: {
-        description: `Expo companion module for Plate Space, one of the ${PRO_SLICE_COUNT} @plate-pro/* modules: a react-native-webview shell with Bearer sessions, an offline SQLite outbox, and Durable Object sync.`,
+        description: `Expo + react-native-webview companion for Plate Space (one of the ${PRO_SLICE_COUNT} @plate-pro/* modules) with Bearer sessions, an offline SQLite outbox, and Durable Object sync.`,
         docs: 'Module docs',
-        status: 'Expo companion · Early access',
-        templates: 'Template docs',
+        status: 'Early access',
       },
-      paperActions: ['Open demo', 'Docs'],
-      spaceActions: ['Open demo', 'Docs'],
       skillsDescription:
         'Agent playbooks for deploys and upgrades, synced with your org key.',
       skillsLink: 'Setup in Pro Installation',
@@ -734,6 +731,7 @@ const COPY = {
         'Each module copies TypeScript source and a private README into your repo, ready to edit.',
       slicesTitle: 'Production modules you own',
       subtitle: `${PRO_TEMPLATES.length} flagship web templates, ${PRO_SLICE_COUNT} copy-owned modules with private READMEs, and ${PRO_SKILLS.length} coding-agent skills.`,
+      templateDocsAction: 'Docs',
     },
   },
 } as const;
@@ -741,8 +739,8 @@ const COPY = {
 const QUIET_LINK =
   'inline-flex items-center gap-1 rounded-sm font-medium text-foreground/80 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
-const EMERALD_LINK =
-  'inline-flex items-center gap-1 rounded-sm text-sm font-medium text-emerald-700 underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:text-emerald-400';
+const SECTION_LINK =
+  'inline-flex items-center gap-1 rounded-sm text-sm font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
 function formatTierPrice(
   tierId: 'business' | 'pro',
@@ -868,7 +866,7 @@ function SectionHeader({
         </p>
       </div>
       <Link
-        className={cn(EMERALD_LINK, 'shrink-0 self-start sm:self-auto')}
+        className={cn(SECTION_LINK, 'shrink-0 self-start sm:self-auto')}
         href={docsHref}
       >
         {docsLabel}
@@ -950,7 +948,7 @@ export function DeliveryStepsStrip({ locale }: { locale: DeliverablesLocale }) {
   const t = COPY[locale].delivery;
 
   return (
-    <section aria-labelledby="delivery-steps-heading" className="mt-5">
+    <section aria-labelledby="delivery-steps-heading" className="mt-12">
       <h2
         className="font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase"
         id="delivery-steps-heading"
@@ -960,7 +958,7 @@ export function DeliveryStepsStrip({ locale }: { locale: DeliverablesLocale }) {
       <ol className="mt-2.5 grid gap-px overflow-hidden rounded-xl border bg-border md:grid-cols-3">
         {t.steps.map((step, index) => (
           <li key={step.title} className="flex min-w-0 gap-3 bg-card p-4">
-            <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+            <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
               {String(index + 1).padStart(2, '0')}
             </span>
             <div className="min-w-0">
@@ -1087,27 +1085,9 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
         <div className="mt-4">
           <HomeTemplatesPreview
             actions={{
-              agent: [
-                {
-                  href: TEMPLATE_DEMOS.agent.demoHref,
-                  label: t.agentActions[0],
-                },
-                { href: templatesHref, label: t.agentActions[1] },
-              ],
-              paper: [
-                {
-                  href: TEMPLATE_DEMOS.paper.demoHref,
-                  label: t.paperActions[0],
-                },
-                { href: templatesHref, label: t.paperActions[1] },
-              ],
-              space: [
-                {
-                  href: TEMPLATE_DEMOS.space.demoHref,
-                  label: t.spaceActions[0],
-                },
-                { href: templatesHref, label: t.spaceActions[1] },
-              ],
+              agent: [{ href: templatesHref, label: t.templateDocsAction }],
+              paper: [{ href: templatesHref, label: t.templateDocsAction }],
+              space: [{ href: templatesHref, label: t.templateDocsAction }],
             }}
             locale={locale}
             templates={['space', 'paper', 'agent']}
@@ -1122,7 +1102,6 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
                   href: hrefWithLocale(mobileSlice.docHref, locale),
                   label: t.mobile.docs,
                 },
-                { href: templatesHref, label: t.mobile.templates },
               ]}
               codes={[`@plate-pro/${mobileSlice.name}`, 'plate-deploy-expo']}
               description={t.mobile.description}
@@ -1189,16 +1168,17 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
                     {description}
                   </p>
                 </div>
-                <div className="flex min-w-0 items-start px-4 pt-3">
+                <div className="flex min-w-0 items-center px-4 pt-3">
                   <p
-                    className="inline-flex max-w-full min-w-0 items-start gap-1.5 rounded-lg border bg-muted/40 px-2 py-0.5 text-left text-xs leading-4 text-muted-foreground"
+                    className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
                     data-slot="pro-slice-infra"
+                    title={infra}
                   >
                     <ServerIcon
                       aria-hidden
-                      className="mt-0.5 size-3 shrink-0"
+                      className="size-3 shrink-0 text-muted-foreground/75"
                     />
-                    <span className="min-w-0 break-words">{infra}</span>
+                    <span className="min-w-0 truncate">{infra}</span>
                   </p>
                 </div>
                 <div className="flex items-center gap-4 px-4 pt-3 pb-4 text-xs">
@@ -1325,7 +1305,7 @@ export function BusinessDeliverables({
           {t.risks.map((risk, index) => (
             <li
               key={risk.title}
-              className="flex min-w-0 flex-col rounded-xl border bg-card p-4"
+              className="row-span-3 grid min-w-0 grid-rows-subgrid gap-0 rounded-xl border bg-card p-4"
             >
               <div className="flex items-baseline gap-2">
                 <span className="font-mono text-xs text-muted-foreground tabular-nums">
@@ -1387,11 +1367,13 @@ export function BusinessDeliverables({
               data-business-artifact={artifact.name}
             >
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                <LabelPill label="Business" />
                 {artifact.identifiers.map((identifier, index) => (
                   <React.Fragment key={identifier}>
                     {index > 0 && (
-                      <span aria-hidden className="text-xs text-border">
+                      <span
+                        aria-hidden
+                        className="text-xs text-muted-foreground/50"
+                      >
                         ·
                       </span>
                     )}
@@ -1480,7 +1462,7 @@ export function BusinessDeliverables({
                     >
                       <CheckIcon
                         aria-hidden
-                        className="mt-0.5 size-3 shrink-0 text-emerald-600 dark:text-emerald-400"
+                        className="mt-0.5 size-3 shrink-0 text-muted-foreground"
                         strokeWidth={2.5}
                       />
                       {highlight}

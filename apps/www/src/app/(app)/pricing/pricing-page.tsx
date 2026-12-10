@@ -37,8 +37,8 @@ import {
   PRICING_MATRIX_GROUPS,
   PRICING_TIERS,
   PRO_SLICE_COUNT,
+  type PricingHighlight,
   type PricingMatrixCell,
-  type PricingMatrixTone,
   type PricingTier,
   type PricingTierId,
 } from '@/lib/pricing';
@@ -75,7 +75,7 @@ const COPY = {
     copyIntakeCopied: '已复制提示词',
     customPrice: '定制',
     dismissBanner: '关闭提示',
-    enterpriseBillingNote: '异步报价 · 无销售电话',
+    enterpriseBillingNote: '异步书面报价 · 无销售电话',
     faq: [
       {
         answer:
@@ -110,26 +110,26 @@ const COPY = {
     ],
     faqHeading: '常见问题',
     faqPrompt: '仍在评估？请发邮件至',
-    foundingBadge: 'Founding Plus 永久权益保障',
+    foundingBadge: '终身版老用户保障',
     foundingPlus: {
       rules: [
-        '现有 Plate Plus Personal 终身版买家（€299）将以 Founding Plus 身份保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191，次年起 $1,490/年）。',
-        '现有 Plate Plus Teams 终身版买家（€799）保留终身 Pro 权限，并自动从 5 席位升级为 1 个组织（不限开发者），与 Pro 权益一致。',
-        'Founding Plus 持有者可在 platejs.org/account 管理终身访问、组织 GitHub 席位与 API Key。',
-        '所有 Founding Plus 持有者均保留 Plate Plus 模板与组件的原有客户项目使用权，升级至 Business（$4,990/年）时自动享 20% 忠实用户折扣。',
+        'Personal（€299）：保留 1 个开发者席位的终身 Pro 权限（含模板、@plate-pro/* 模块与 Pro 技能），升级至 Pro 组织版时首年可享 $299 抵扣（首年 $1,191，次年起 $1,490/年）。',
+        'Teams（€799）：保留终身 Pro 权限，并自动从 5 席位升级为 1 个组织（不限开发者）。',
+        '原有权益与折扣：保留 Plate Plus 模板与组件的客户项目使用权，升级至 Business（$4,990/年）享 20% 折扣。',
+        '自助管理：在 platejs.org/account 管理终身访问、组织 GitHub 席位与 API Key。',
       ],
-      title: 'Founding Plus（现有 Plate Plus 终身版买家）',
+      title: 'Founding Plus',
     },
-    freeBillingNote: 'MIT 永久开源',
-    heroSubtitle:
-      '核心编辑器包、插件、编解码器与复制式 UI 组件永久 MIT 开源。付费方案提供全栈模板、自有源码模块与服务端安全。',
-    heroTitle: '完全拥有你的编辑器，只为全栈模板、模块与服务端安全付费。',
+    freeBillingNote: 'MIT 开源',
+    heroSubtitleLead: 'Plate 核心与复制式 shadcn UI 永久 MIT 开源。',
+    heroSubtitleTail: '只为你本需数月自研的应用、模块与安全边界付费。',
+    heroTitle: '完全拥有你的编辑器。',
     legalHeading: '许可与法律',
     legend: {
-      custom: '定制 / 说明',
+      custom: '说明',
       early: '早期访问',
       no: '不包含',
-      yes: '已包含 / 已上线',
+      yes: '已包含',
     },
     legalLinks: {
       businessDocs: 'Plate Business 文档',
@@ -140,82 +140,79 @@ const COPY = {
       terms: '服务条款',
     },
     manageAccount: '登录 / 管理账户',
-    metaLine: ['按年授权', '美元计价 · 不含税', '1 组织不限开发者与自有应用'],
-    monthlyBillingNote: (monthly: number) => `约 $${monthly}/月 · Beta 价`,
+    monthlyBillingNote: (monthly: number, showBetaRate: boolean) =>
+      showBetaRate
+        ? `约 $${monthly}/月 · Beta 价`
+        : `约 $${monthly}/月 · 按年计费`,
     priceYearUnit: '/年',
     seeDeliverables: {
-      business: `查看安全与 ${BUSINESS_CANARY_COUNT} 项测试`,
-      pro: `查看模板与 ${PRO_SLICE_COUNT} 个模块`,
+      business: `${BUSINESS_CANARY_COUNT} 项测试`,
+      pro: `${PRO_SLICE_COUNT} 个模块`,
     },
     terms: [
       '仅按年计费，无月付方案',
-      '1 组织 · 不限开发者与自有应用',
+      '1 组织，不限开发者与自有应用',
       '正常取消后保留已安装代码',
       '数字源码授权一经开通不予退款（不含税）',
     ],
     tierDocs: {
-      business: '查看 Business 文档',
-      pro: '查看 Pro 文档',
+      business: 'Business 文档',
+      pro: 'Pro 文档',
     },
     tiers: {
       business: {
         badge: '零 PII',
-        cardAvailabilityNote: '早期访问 · 自托管',
-        cardDescription:
-          '部署在你自有基础设施中的服务端安全模块与形式化验证 CI。',
+        cardDescription: '运行在你基础设施中的服务端安全边界与形式化验证 CI。',
         cardHighlights: [
-          '安全内核与字段级 ACL',
-          '零网络合规 PDF 导出',
-          '沙箱化 AI 智能体写入',
-          'WORM 审计链与审批',
-          'plate verify CI 与 Action',
-          `${BUSINESS_CANARY_COUNT} 项必拦安全测试`,
+          { early: true, label: '安全内核与字段级 ACL' },
+          { early: true, label: '零网络合规 PDF 导出' },
+          { early: true, label: '沙箱化 AI 智能体写入' },
+          { early: true, label: '只追加审计链与修订审批' },
+          { early: true, label: 'plate verify CI 与 Action' },
+          {
+            early: true,
+            label: `${BUSINESS_CANARY_COUNT} 项必拦安全防泄漏测试`,
+          },
         ],
-        cardHighlightsIntro: '包含 Pro 全部内容，外加：',
+        cardHighlightsIntro: '包含 Pro 全部内容，外加（早期访问）：',
         ctaEarlyAccess: '申请早期访问',
         ctaLive: '开通 Business',
       },
       enterprise: {
-        badge: 'OEM · 异步',
-        cardAvailabilityNote: '书面报价 · 发票结算',
-        cardDescription: 'OEM 授权、多实体范围与定制条款，全程邮件异步沟通。',
+        cardDescription: '面向外包机构、AI 应用构建平台与多法人企业。',
         cardHighlights: [
-          'OEM 与客户源码再分发',
-          '多实体组织授权范围',
-          '定制 DPA 与安全问卷',
-          '发票结算、LTS 与 SLA',
-          '可选离线 CI 交付',
+          { label: 'OEM 与客户源码再分发' },
+          { label: '多实体组织授权范围' },
+          { label: '定制 DPA 与安全问卷' },
+          { label: '发票结算、LTS 与 SLA' },
+          { label: '可选离线 CI 交付' },
         ],
         cardHighlightsIntro: '包含 Business 全部内容，外加：',
         ctaLabel: '申请书面报价',
       },
       free: {
-        cardAvailabilityNote: '现已可用 · 公开仓库与 npm',
-        cardDescription:
-          '包含全部核心包、插件、编解码器与 UI 套件，永久 MIT 开源。',
+        cardDescription: '完整的富文本编辑器、插件与复制式 UI 套件。',
         cardHighlights: [
-          '全部 MIT 包与编解码器',
-          '复制式 shadcn Plate UI 套件',
-          'BYOK AI 与 WebMCP 钩子',
-          '可自托管的实时同步',
-          '公开编程智能体技能',
-          '面向智能体的文档与 /llms.txt',
+          { label: '全部 platejs 包与编解码器' },
+          { label: '复制式 shadcn Plate UI 套件' },
+          { label: 'BYOK AI 与 WebMCP 钩子' },
+          { label: '可自托管的实时同步' },
+          { label: '编程智能体技能与 /llms.txt' },
         ],
-        cardHighlightsIntro: '完整编辑器，包含：',
+        cardHighlightsIntro: '包含：',
         ctaLabel: '免费开始',
         secondaryCtaLabel: '打开构建器',
       },
       pro: {
         badge: 'Beta 价',
-        cardAvailabilityNote: 'Space 已上线 · 模块早期访问',
-        cardDescription: '全栈应用模板，配套自托管部署与持续升级技能。',
+        cardDescription: '全栈应用模板、自有源码模块与部署技能。',
         cardHighlights: [
-          'Plate Space、Paper 与 Plate Agent',
-          'Space Mobile（Expo）应用',
-          `${PRO_SLICE_COUNT} 个 @plate-pro/* 模块`,
-          '随附模块私有 README',
-          '4 个部署与升级技能',
-          'Playwright UI 与 IME 测试套件',
+          { label: 'Plate Space（已上线）' },
+          { early: true, label: 'Paper、Agent 与 Expo 移动端' },
+          { early: true, label: `${PRO_SLICE_COUNT} 个 @plate-pro/* 模块` },
+          { early: true, label: '模块专属私有 README' },
+          { early: true, label: '4 个部署与升级技能' },
+          { early: true, label: 'Playwright UI 与 IME 测试套件' },
         ],
         cardHighlightsIntro: '包含 Free 全部内容，外加：',
         ctaEarlyAccess: '申请 Pro 早期访问',
@@ -244,25 +241,27 @@ const COPY = {
     copyIntakeCopied: 'Copied intake prompt',
     customPrice: 'Custom',
     dismissBanner: 'Dismiss notice',
-    enterpriseBillingNote: 'Async quote · no sales calls',
+    enterpriseBillingNote: 'Async written quote · no sales calls',
     faq: PRICING_FAQ,
     faqHeading: 'Questions',
     faqPrompt: 'Still deciding? Email',
-    foundingBadge: 'Founding Plus grandfathering',
+    foundingBadge: 'Lifetime buyers',
     foundingPlus: {
       rules: FOUNDING_PLUS_SUMMARY.rules,
       title: FOUNDING_PLUS_SUMMARY.title,
     },
-    freeBillingNote: 'MIT open source forever',
-    heroSubtitle:
-      'Every core package, plugin, codec, and UI kit stays MIT. Paid tiers add full-stack apps, copy-owned modules, and self-hosted security.',
-    heroTitle: 'Own your editor. Pay only for apps, modules, and security.',
+    freeBillingNote: 'MIT open source',
+    heroSubtitleLead:
+      'The entire Plate core and copied shadcn\u00A0UI stay MIT forever.',
+    heroSubtitleTail:
+      "Pay only for what you'd otherwise spend months building.",
+    heroTitle: 'Own your editor.',
     legalHeading: 'License and legal',
     legend: {
-      custom: 'Custom / info',
+      custom: 'Details',
       early: 'Early access',
       no: 'Not included',
-      yes: 'Included / live',
+      yes: 'Included',
     },
     legalLinks: {
       businessDocs: 'Plate Business docs',
@@ -273,60 +272,41 @@ const COPY = {
       terms: 'Terms of Service',
     },
     manageAccount: 'Sign in / Manage account',
-    metaLine: [
-      'Annual licensing',
-      'Prices exclude applicable VAT and taxes',
-      '1 org, unlimited devs & own apps',
-    ],
-    monthlyBillingNote: (monthly: number) => `~$${monthly}/mo · Beta rate`,
+    monthlyBillingNote: (monthly: number, showBetaRate: boolean) =>
+      showBetaRate
+        ? `~$${monthly}/mo · Beta rate`
+        : `~$${monthly}/mo · billed annually`,
     priceYearUnit: '/yr',
     seeDeliverables: {
-      business: `See security & ${BUSINESS_CANARY_COUNT} checks`,
-      pro: `See apps & ${PRO_SLICE_COUNT} modules`,
+      business: `${BUSINESS_CANARY_COUNT} checks`,
+      pro: `${PRO_SLICE_COUNT} modules`,
     },
     terms: [
-      'Annual billing only, no monthly plan',
-      '1 org · unlimited devs & own apps',
+      'Annual billing only (no monthly plan)',
+      '1 org, unlimited devs & own apps',
       'Perpetual fallback on installed code',
       'Non-refundable once provisioned (excl. VAT)',
     ],
     tierDocs: {
-      business: 'Explore Business docs',
-      pro: 'Explore Pro docs',
+      business: 'Business docs',
+      pro: 'Pro docs',
     },
     tiersAriaLabel: 'Pricing tiers',
   },
 } as const;
 
-const EMERALD_CHECK = 'text-emerald-600 dark:text-emerald-400';
-
-const PRO_TINT =
-  'bg-card bg-linear-to-r from-emerald-50/90 to-emerald-50/90 dark:from-emerald-950/50 dark:to-emerald-950/50';
+const PRO_COL_TINT = 'bg-muted/35 dark:bg-muted/20';
 
 const TIER_BADGE: Record<PricingTierId, string> = {
-  business:
-    'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-  enterprise: 'border-border bg-transparent text-foreground/80',
-  free: 'border-border bg-transparent text-foreground/80',
-  pro: 'border-emerald-500/30 bg-emerald-700 text-white dark:bg-emerald-500 dark:text-emerald-950',
+  business: 'border-border bg-muted/60 text-muted-foreground',
+  enterprise: 'border-border bg-transparent text-muted-foreground',
+  free: 'border-border bg-transparent text-muted-foreground',
+  pro: 'border-foreground bg-foreground text-background',
 };
 
-const TONE_PILL: Record<Exclude<PricingMatrixTone, 'no'>, string> = {
-  custom: 'border-border bg-background/60 text-foreground',
-  early:
-    'border-amber-500/25 bg-amber-500/12 text-amber-800 dark:text-amber-400',
-  yes: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
-};
+const LEGEND_TONES = ['yes', 'early', 'no'] as const;
 
-const TONE_ICON = {
-  custom: null,
-  early: ClockIcon,
-  yes: CheckIcon,
-} as const;
-
-const LEGEND_TONES = ['yes', 'early', 'custom', 'no'] as const;
-
-function MatrixPill({
+function MatrixCellValue({
   cell,
   locale,
 }: {
@@ -338,32 +318,59 @@ function MatrixPill({
   if (cell.tone === 'no') {
     return (
       <span
-        className="relative inline-flex text-muted-foreground/50"
+        className="inline-flex text-muted-foreground/40"
         title={t.legend.no}
       >
-        <MinusIcon aria-hidden className="size-4" />
+        <MinusIcon aria-hidden className="size-3.5" />
         <span className="sr-only">{t.legend.no}</span>
       </span>
     );
   }
 
-  const Icon = TONE_ICON[cell.tone];
   const note = cell.note?.[locale];
+  const label = cell.label?.[locale];
+  const isDefaultIncluded =
+    cell.tone === 'yes' &&
+    (!label || label === 'Included' || label === '已包含');
+
+  if (isDefaultIncluded && !note) {
+    return (
+      <span
+        className="inline-flex items-center justify-center text-foreground"
+        title={t.legend.yes}
+      >
+        <CheckIcon aria-hidden className="size-4" strokeWidth={2.25} />
+        <span className="sr-only">{t.legend.yes}</span>
+      </span>
+    );
+  }
+
+  if (cell.tone === 'early') {
+    return (
+      <span
+        className={cn(
+          'inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-amber-700 tabular-nums dark:text-amber-400',
+          note &&
+            'cursor-help underline decoration-current/40 decoration-dotted underline-offset-2'
+        )}
+        title={note}
+      >
+        <ClockIcon aria-hidden className="size-3 shrink-0" strokeWidth={2.25} />
+        {label ?? t.legend.early}
+      </span>
+    );
+  }
 
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs leading-4 font-medium whitespace-nowrap tabular-nums',
-        TONE_PILL[cell.tone],
+        'inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap text-foreground tabular-nums',
         note &&
-          'cursor-help underline decoration-current/40 decoration-dotted underline-offset-2'
+          'cursor-help underline decoration-muted-foreground/50 decoration-dotted underline-offset-2'
       )}
       title={note}
     >
-      {Icon && (
-        <Icon aria-hidden className="size-3 shrink-0" strokeWidth={2.5} />
-      )}
-      {cell.label?.[locale] ?? t.legend[cell.tone]}
+      {label ?? t.legend[cell.tone]}
     </span>
   );
 }
@@ -372,28 +379,32 @@ function MatrixLegend({ locale }: { locale: PricingLocale }) {
   const t = COPY[locale];
 
   return (
-    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
-      {LEGEND_TONES.map((tone) => {
-        const Icon = tone === 'no' ? MinusIcon : TONE_ICON[tone];
-
-        return (
-          <li key={tone} className="inline-flex items-center gap-1.5">
-            <span
-              className={cn(
-                'inline-flex size-4 items-center justify-center rounded-full border',
-                tone === 'no'
-                  ? 'border-border text-muted-foreground/60'
-                  : TONE_PILL[tone]
-              )}
-            >
-              {Icon && (
-                <Icon aria-hidden className="size-2.5" strokeWidth={3} />
-              )}
-            </span>
-            {t.legend[tone]}
-          </li>
-        );
-      })}
+    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+      {LEGEND_TONES.map((tone) => (
+        <li key={tone} className="inline-flex items-center gap-1.5">
+          {tone === 'yes' && (
+            <CheckIcon
+              aria-hidden
+              className="size-3.5 text-foreground"
+              strokeWidth={2.25}
+            />
+          )}
+          {tone === 'early' && (
+            <ClockIcon
+              aria-hidden
+              className="size-3 text-amber-700 dark:text-amber-400"
+              strokeWidth={2.25}
+            />
+          )}
+          {tone === 'no' && (
+            <MinusIcon
+              aria-hidden
+              className="size-3.5 text-muted-foreground/45"
+            />
+          )}
+          {t.legend[tone]}
+        </li>
+      ))}
     </ul>
   );
 }
@@ -419,17 +430,29 @@ function formatTierHeadlinePrice(
   }
 
   return {
-    billingNote: t.monthlyBillingNote(Math.round(tier.annualPriceUsd / 12)),
+    billingNote: t.monthlyBillingNote(
+      Math.round(tier.annualPriceUsd / 12),
+      tier.id !== 'pro'
+    ),
     primary: `$${tier.annualPriceUsd.toLocaleString('en-US')}`,
     unit: t.priceYearUnit,
   };
 }
 
-function getLocalizedTierCopy(tier: PricingTier, locale: PricingLocale) {
+function getLocalizedTierCopy(
+  tier: PricingTier,
+  locale: PricingLocale
+): {
+  badge?: string;
+  cardDescription: string;
+  cardHighlights: readonly PricingHighlight[];
+  cardHighlightsIntro: string;
+  ctaLabel: string;
+  secondaryCtaLabel?: string;
+} {
   if (locale === 'en') {
     return {
       badge: tier.badge,
-      cardAvailabilityNote: tier.cardAvailabilityNote,
       cardDescription: tier.cardDescription,
       cardHighlights: tier.cardHighlights,
       cardHighlightsIntro: tier.cardHighlightsIntro,
@@ -448,7 +471,6 @@ function getLocalizedTierCopy(tier: PricingTier, locale: PricingLocale) {
 
   return {
     badge: 'badge' in cnTier ? cnTier.badge : tier.badge,
-    cardAvailabilityNote: cnTier.cardAvailabilityNote,
     cardDescription: cnTier.cardDescription,
     cardHighlights: cnTier.cardHighlights,
     cardHighlightsIntro: cnTier.cardHighlightsIntro,
@@ -549,32 +571,20 @@ export function PricingPageClient({
           <CheckoutBanner accountHref={accountHref} locale={locale} />
         </React.Suspense>
 
-        <section className="mx-auto max-w-3xl text-center">
-          <h1 className="text-3xl leading-[1.08] font-semibold tracking-tight text-balance sm:text-4xl lg:text-5xl">
+        <section className="mx-auto max-w-2xl text-center">
+          <h1 className="text-3xl leading-[1.08] font-semibold tracking-tight text-balance sm:text-4xl lg:text-[44px]">
             {t.heroTitle}
           </h1>
-          <p className="mx-auto mt-2 max-w-2xl text-sm text-balance text-muted-foreground sm:mt-2.5 sm:text-base">
-            {t.heroSubtitle}
+          <p className="mx-auto mt-2.5 max-w-xl text-sm text-balance text-muted-foreground sm:text-base">
+            {t.heroSubtitleLead}
+            {locale === 'cn' ? <br className="hidden sm:inline" /> : ' '}
+            {t.heroSubtitleTail}
           </p>
-          <ul className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            {t.metaLine.map((item) => (
-              <li
-                key={item}
-                className="inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <span
-                  aria-hidden
-                  className="size-1 shrink-0 rounded-full bg-emerald-500/70"
-                />
-                {item}
-              </li>
-            ))}
-          </ul>
         </section>
 
         <section
           aria-label={t.tiersAriaLabel}
-          className="mt-4 grid gap-px overflow-hidden rounded-xl border bg-border md:mt-6 md:grid-cols-2 min-[75rem]:grid-cols-4"
+          className="mt-7 grid gap-px overflow-hidden rounded-xl border bg-border md:mt-9 md:grid-cols-2 min-[75rem]:grid-cols-4"
         >
           {PRICING_TIERS.map((tier) => {
             const tierCopy = getLocalizedTierCopy(tier, locale);
@@ -591,25 +601,22 @@ export function PricingPageClient({
             const isInternalHref = ctaHref.startsWith('/');
             const docsTier =
               tier.id === 'pro' || tier.id === 'business' ? tier.id : null;
-            const secondaryClassName = cn(
-              'w-full text-foreground shadow-none',
-              isHighlighted &&
-                'hover:bg-emerald-500/10 dark:hover:bg-emerald-500/10'
-            );
+            const footerLinkClassName =
+              'inline-flex items-center gap-1 rounded-sm text-xs font-medium whitespace-nowrap text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
             return (
               <div
                 key={tier.id}
                 className={cn(
-                  'row-span-6 grid grid-rows-subgrid gap-0 p-4 xl:p-5',
-                  isHighlighted
-                    ? 'bg-card bg-linear-to-b from-emerald-50/85 to-emerald-50/40 dark:from-emerald-950/45 dark:to-emerald-950/20'
-                    : 'bg-card'
+                  'row-span-6 grid grid-rows-subgrid gap-0 bg-card p-5',
+                  isHighlighted && PRO_COL_TINT
                 )}
                 data-pricing-tier={tier.id}
               >
                 <div className="flex h-6 items-center justify-between gap-2">
-                  <h2 className="text-base font-semibold">{tier.name}</h2>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    {tier.name}
+                  </h2>
                   {tierCopy.badge && (
                     <Badge
                       className={cn(
@@ -627,9 +634,9 @@ export function PricingPageClient({
                   {tierCopy.cardDescription}
                 </p>
 
-                <div className="mt-4">
+                <div className="mt-5">
                   <div className="flex items-baseline gap-1">
-                    <span className="text-3xl font-semibold tracking-tight tabular-nums">
+                    <span className="text-3xl font-semibold tracking-tight tabular-nums xl:text-4xl">
                       {price.primary}
                     </span>
                     {price.unit && (
@@ -643,14 +650,10 @@ export function PricingPageClient({
                   </p>
                 </div>
 
-                <div className="mt-4 flex flex-col gap-1">
+                <div className="mt-5">
                   <Button
                     asChild
-                    className={cn(
-                      'w-full shadow-none',
-                      isHighlighted &&
-                        'bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-500 dark:text-emerald-950 dark:hover:bg-emerald-400'
-                    )}
+                    className="w-full shadow-none"
                     variant={isHighlighted ? 'default' : 'outline'}
                   >
                     {isInternalHref ? (
@@ -665,110 +668,115 @@ export function PricingPageClient({
                       </a>
                     )}
                   </Button>
-
-                  {docsTier ? (
-                    <Button
-                      asChild
-                      className={secondaryClassName}
-                      data-tier-docs-link={docsTier}
-                      size="sm"
-                      variant="ghost"
-                    >
-                      <Link href={hrefWithLocale(`/docs/${docsTier}`, locale)}>
-                        {t.tierDocs[docsTier]}
-                        <ArrowRightIcon className="size-3.5" />
-                      </Link>
-                    </Button>
-                  ) : tier.id === 'enterprise' ? (
-                    <Button
-                      className={secondaryClassName}
-                      size="sm"
-                      type="button"
-                      variant="ghost"
-                      onClick={() => {
-                        copyCardIntakePrompt(ENTERPRISE_AGENT_INTAKE_PROMPT);
-                      }}
-                    >
-                      {isCardIntakePromptCopied ? (
-                        <CheckIcon className="size-3.5" />
-                      ) : (
-                        <CopyIcon className="size-3.5" />
-                      )}
-                      {isCardIntakePromptCopied
-                        ? t.copyIntakeCopied
-                        : t.copyIntakeButton}
-                    </Button>
-                  ) : (
-                    tier.secondaryCtaHref &&
-                    tierCopy.secondaryCtaLabel && (
-                      <Button
-                        asChild
-                        className={secondaryClassName}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        <Link href={{ pathname: tier.secondaryCtaHref }}>
-                          {tierCopy.secondaryCtaLabel}
-                          <ArrowRightIcon className="size-3.5" />
-                        </Link>
-                      </Button>
-                    )
-                  )}
                 </div>
 
-                <div className="mt-4 border-t pt-4">
-                  <p className="text-xs text-muted-foreground">
-                    {tierCopy.cardAvailabilityNote}
-                  </p>
-                  <p className="mt-2.5 text-sm font-medium text-foreground">
+                <div className="mt-5 border-t pt-5">
+                  <p className="text-xs font-medium text-muted-foreground">
                     {tierCopy.cardHighlightsIntro}
                   </p>
-                  <ul className="mt-2.5 flex flex-col gap-2 text-sm">
+                  <ul className="mt-3 flex flex-col gap-2 text-sm">
                     {tierCopy.cardHighlights.map((highlight) => (
                       <li
-                        key={highlight}
+                        key={highlight.label}
                         className="flex items-start gap-2 leading-5 text-foreground/90"
                       >
-                        <CheckIcon
-                          className={cn(
-                            'mt-0.5 size-4 shrink-0',
-                            EMERALD_CHECK
-                          )}
-                        />
-                        <span>{highlight}</span>
+                        {highlight.early ? (
+                          <span
+                            className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center text-amber-700 dark:text-amber-400"
+                            data-highlight-status="early"
+                            title={t.legend.early}
+                          >
+                            <ClockIcon
+                              aria-hidden
+                              className="size-3.5"
+                              strokeWidth={2.25}
+                            />
+                            <span className="sr-only">{t.legend.early}:</span>
+                          </span>
+                        ) : (
+                          <CheckIcon
+                            aria-hidden
+                            className={cn(
+                              'mt-0.5 size-4 shrink-0',
+                              isHighlighted
+                                ? 'text-foreground'
+                                : 'text-muted-foreground'
+                            )}
+                            data-highlight-status="included"
+                          />
+                        )}
+                        <span>{highlight.label}</span>
                       </li>
                     ))}
                   </ul>
                 </div>
 
-                <div className="mt-4 flex items-end">
-                  {docsTier && (
-                    <a
-                      className="inline-flex items-center gap-1 rounded-sm text-sm font-medium whitespace-nowrap text-foreground/80 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                      data-deliverables-link={docsTier}
-                      href={`#${docsTier}-deliverables`}
-                      onClick={(event) => {
-                        const target = document.getElementById(
-                          `${docsTier}-deliverables`
-                        );
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t pt-3.5">
+                  {docsTier ? (
+                    <>
+                      <Link
+                        className={footerLinkClassName}
+                        data-tier-docs-link={docsTier}
+                        href={hrefWithLocale(`/docs/${docsTier}`, locale)}
+                      >
+                        {t.tierDocs[docsTier]}
+                        <ArrowRightIcon aria-hidden className="size-3" />
+                      </Link>
+                      <a
+                        className={footerLinkClassName}
+                        data-deliverables-link={docsTier}
+                        href={`#${docsTier}-deliverables`}
+                        onClick={(event) => {
+                          const target = document.getElementById(
+                            `${docsTier}-deliverables`
+                          );
 
-                        if (!target) return;
+                          if (!target) return;
 
-                        event.preventDefault();
-                        target.scrollIntoView({
-                          behavior: 'smooth',
-                          block: 'start',
-                        });
-                        window.history.replaceState(
-                          null,
-                          '',
-                          `#${docsTier}-deliverables`
-                        );
+                          event.preventDefault();
+                          target.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'start',
+                          });
+                          window.history.replaceState(
+                            null,
+                            '',
+                            `#${docsTier}-deliverables`
+                          );
+                        }}
+                      >
+                        {t.seeDeliverables[docsTier]}
+                        <ArrowDownIcon aria-hidden className="size-3" />
+                      </a>
+                    </>
+                  ) : tier.id === 'enterprise' ? (
+                    <button
+                      className={cn(footerLinkClassName, 'cursor-pointer')}
+                      type="button"
+                      onClick={() => {
+                        copyCardIntakePrompt(ENTERPRISE_AGENT_INTAKE_PROMPT);
                       }}
                     >
-                      {t.seeDeliverables[docsTier]}
-                      <ArrowDownIcon aria-hidden className="size-3.5" />
-                    </a>
+                      {isCardIntakePromptCopied ? (
+                        <CheckIcon aria-hidden className="size-3" />
+                      ) : (
+                        <CopyIcon aria-hidden className="size-3" />
+                      )}
+                      {isCardIntakePromptCopied
+                        ? t.copyIntakeCopied
+                        : t.copyIntakeButton}
+                    </button>
+                  ) : (
+                    tier.secondaryCtaHref &&
+                    tierCopy.secondaryCtaLabel && (
+                      <Link
+                        className={footerLinkClassName}
+                        href={{ pathname: tier.secondaryCtaHref }}
+                      >
+                        {tierCopy.secondaryCtaLabel}
+                        <ArrowRightIcon aria-hidden className="size-3" />
+                      </Link>
+                    )
                   )}
                 </div>
               </div>
@@ -776,17 +784,23 @@ export function PricingPageClient({
           })}
         </section>
 
-        <ul className="mt-5 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-muted-foreground">
+        <ul
+          className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-xs text-muted-foreground"
+          data-slot="pricing-terms-strip"
+        >
           {t.terms.map((term) => (
-            <li key={term} className="flex items-center gap-1.5">
-              <CheckIcon className={cn('size-3.5 shrink-0', EMERALD_CHECK)} />
+            <li key={term} className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden
+                className="size-1 shrink-0 rounded-full bg-muted-foreground/50"
+              />
               <span>{term}</span>
             </li>
           ))}
         </ul>
 
         <div
-          className="mt-5 flex flex-col gap-3 rounded-xl border bg-muted/30 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+          className="mt-8 flex flex-col gap-3 rounded-xl border bg-muted/25 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
           data-agent-prompt-cta
         >
           <div className="flex min-w-0 items-start gap-2 text-muted-foreground sm:items-center">
@@ -846,7 +860,7 @@ export function PricingPageClient({
               {t.compareHeading}
             </h2>
             <Link
-              className="self-start rounded-sm text-sm font-medium text-emerald-700 underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:self-auto dark:text-emerald-400"
+              className="self-start rounded-sm text-sm font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:self-auto"
               data-slot="compare-editors-link"
               href={hrefWithLocale('/docs/comparison', locale)}
             >
@@ -895,20 +909,13 @@ export function PricingPageClient({
                         key={tier.id}
                         aria-label={`${tier.name} ${price.primary}${price.unit ?? ''}`}
                         className={cn(
-                          'min-w-[104px] border-b px-2 py-2.5 text-center',
-                          isPro &&
-                            cn('border-x border-x-emerald-500/30', PRO_TINT)
+                          'min-w-[104px] border-b px-2 py-3 text-center',
+                          isPro && cn('border-x border-x-border', PRO_COL_TINT)
                         )}
                         scope="col"
                       >
-                        <span className="flex flex-col items-center gap-1">
-                          <span
-                            className={cn(
-                              'text-xs font-semibold whitespace-nowrap text-foreground',
-                              isPro &&
-                                'inline-flex items-center rounded-md bg-emerald-700 px-2 py-0.5 text-white dark:bg-emerald-500 dark:text-emerald-950'
-                            )}
-                          >
+                        <span className="flex flex-col items-center gap-0.5">
+                          <span className="text-xs font-semibold whitespace-nowrap text-foreground">
                             {tier.name}
                           </span>
                           <span className="text-xs font-normal whitespace-nowrap text-muted-foreground tabular-nums">
@@ -955,19 +962,13 @@ export function PricingPageClient({
                             <td
                               key={tier.id}
                               className={cn(
-                                'px-2 py-2 text-center',
+                                'px-2 py-2.5 text-center',
                                 isPro &&
-                                  cn(
-                                    'border-x border-x-emerald-500/30',
-                                    PRO_TINT
-                                  ),
-                                !last &&
-                                  (isPro
-                                    ? 'border-b border-b-emerald-500/15'
-                                    : 'border-b border-border/60')
+                                  cn('border-x border-x-border', PRO_COL_TINT),
+                                !last && 'border-b border-border/60'
                               )}
                             >
-                              <MatrixPill
+                              <MatrixCellValue
                                 cell={row.cells[tier.id]}
                                 locale={locale}
                               />
@@ -1000,14 +1001,31 @@ export function PricingPageClient({
                 {t.foundingPlus.title}
               </h2>
               <ul className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2.5 text-sm text-muted-foreground sm:grid-cols-2">
-                {t.foundingPlus.rules.map((rule) => (
-                  <li key={rule} className="flex items-start gap-2">
-                    <CheckIcon
-                      className={cn('mt-0.5 size-4 shrink-0', EMERALD_CHECK)}
-                    />
-                    <span>{rule}</span>
-                  </li>
-                ))}
+                {t.foundingPlus.rules.map((rule) => {
+                  const sep = locale === 'cn' ? '：' : ': ';
+                  const splitAt = rule.indexOf(sep);
+                  const lead = splitAt > 0 ? rule.slice(0, splitAt) : null;
+                  const rest =
+                    splitAt > 0 ? rule.slice(splitAt + sep.length) : rule;
+
+                  return (
+                    <li key={rule} className="flex items-start gap-2">
+                      <CheckIcon
+                        aria-hidden
+                        className="mt-0.5 size-4 shrink-0 text-foreground/70"
+                      />
+                      <span>
+                        {lead && (
+                          <strong className="font-medium text-foreground">
+                            {lead}
+                            {sep}
+                          </strong>
+                        )}
+                        {rest}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
 
@@ -1063,7 +1081,7 @@ export function PricingPageClient({
 
         <nav
           aria-labelledby="legal-links-heading"
-          className="mt-16 flex flex-col gap-3 rounded-xl border bg-muted/30 px-5 py-4 text-sm md:flex-row md:items-center md:justify-between"
+          className="mt-16 flex flex-col gap-3 border-t pt-6 text-sm md:flex-row md:items-center md:justify-between"
           data-slot="pricing-legal-links"
         >
           <h2

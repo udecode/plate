@@ -40,13 +40,17 @@ export type PricingDeliverable = {
   note?: string;
 };
 
+export type PricingHighlight = {
+  early?: boolean;
+  label: string;
+};
+
 export type PricingTier = {
   annualPriceUsd: number | null;
   audience: string;
   badge?: string;
-  cardAvailabilityNote: string;
   cardDescription: string;
-  cardHighlights: readonly string[];
+  cardHighlights: readonly PricingHighlight[];
   cardHighlightsIntro: string;
   checkoutMode: TierCheckoutMode;
   ctaHref: string;
@@ -118,18 +122,15 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 0,
     audience: 'Everyone',
-    cardAvailabilityNote: 'Available now · Public repo & npm',
-    cardDescription:
-      'Every core package, plugin, codec, and copied UI kit. MIT forever.',
+    cardDescription: 'Full rich-text editor, plugins, and copied UI kits.',
     cardHighlights: [
-      'Every MIT package & codec',
-      'Copied shadcn Plate UI kits',
-      'BYOK AI & WebMCP hooks',
-      'Self-hostable real-time sync',
-      'Public coding-agent skill',
-      'Agent-ready docs & /llms.txt',
+      { label: 'All platejs packages & codecs' },
+      { label: 'Copied shadcn Plate UI kits' },
+      { label: 'BYOK AI & WebMCP hooks' },
+      { label: 'Self-hostable real-time sync' },
+      { label: 'Coding-agent skill & /llms.txt' },
     ],
-    cardHighlightsIntro: 'The full editor, including:',
+    cardHighlightsIntro: 'Includes:',
     checkoutMode: 'free',
     ctaHref: '/docs',
     ctaLabel: 'Get started free',
@@ -173,16 +174,14 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     annualPriceUsd: 1490,
     audience: 'Solo builders, indie founders, and B2B startups shipping fast',
     badge: 'Beta rate',
-    cardAvailabilityNote: 'Space live · Modules early access',
-    cardDescription:
-      'Full-stack app templates plus self-host deploy and upgrade skills.',
+    cardDescription: 'Full-stack apps, source modules, and deploy skills.',
     cardHighlights: [
-      'Plate Space, Paper & Agent',
-      'Space Mobile (Expo) app',
-      `${PRO_SLICE_COUNT} @plate-pro/* modules`,
-      'Bundled module READMEs',
-      '4 deploy & upgrade skills',
-      'Playwright UI & IME suites',
+      { label: 'Plate Space flagship app (live)' },
+      { early: true, label: 'Paper, Agent & Expo mobile' },
+      { early: true, label: `${PRO_SLICE_COUNT} @plate-pro/* modules` },
+      { early: true, label: 'Private module READMEs' },
+      { early: true, label: '4 deploy & upgrade skills' },
+      { early: true, label: 'Playwright UI & IME suites' },
     ],
     cardHighlightsIntro: 'Everything in Free, plus:',
     checkoutMode: PRICING_CHECKOUT_FLAGS.proStripeHandoff
@@ -233,18 +232,20 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     audience:
       'B2B and regulated SaaS needing server trust boundaries and formal proof',
     badge: 'Zero PII',
-    cardAvailabilityNote: 'Early access · Self-hosted',
     cardDescription:
-      'Server security modules and formal proof CI in your own infra.',
+      'Server trust boundaries and formal proof CI on your infra.',
     cardHighlights: [
-      'Security Kernel & field ACLs',
-      'Zero-network Compliance PDF',
-      'Sandboxed AI agent writes',
-      'Append-only audit & approvals',
-      'plate verify CI & Action',
-      `${BUSINESS_CANARY_COUNT} must-fail security checks`,
+      { early: true, label: 'Security Kernel & field ACLs' },
+      { early: true, label: 'Zero-network Compliance PDF' },
+      { early: true, label: 'Sandboxed AI agent writes' },
+      { early: true, label: 'Audit chain & approvals' },
+      { early: true, label: 'plate verify CI & Action' },
+      {
+        early: true,
+        label: `${BUSINESS_CANARY_COUNT} must-fail breach checks`,
+      },
     ],
-    cardHighlightsIntro: 'Everything in Pro, plus:',
+    cardHighlightsIntro: 'Everything in Pro, plus (early access):',
     checkoutMode: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
       ? 'stripe-handoff'
       : 'early-access',
@@ -293,16 +294,13 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: null,
     audience: 'AI app builders, agencies, and regulated enterprises',
-    badge: 'OEM · Async',
-    cardAvailabilityNote: 'Written quote · Invoice billing',
-    cardDescription:
-      'OEM rights, multi-entity scope, and custom terms, all by email.',
+    cardDescription: 'For agencies, AI app builders, and multi-entity orgs.',
     cardHighlights: [
-      'OEM & client redistribution',
-      'Multi-entity org scope',
-      'Custom DPA & questionnaires',
-      'Invoice billing, LTS & SLA',
-      'Optional air-gapped CI',
+      { label: 'OEM & client redistribution' },
+      { label: 'Multi-entity org scope' },
+      { label: 'Custom DPA & questionnaires' },
+      { label: 'Invoice billing, LTS & SLA' },
+      { label: 'Optional air-gapped CI' },
     ],
     cardHighlightsIntro: 'Everything in Business, plus:',
     checkoutMode: 'contact',
@@ -418,27 +416,27 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
       {
         cells: {
           business: {
-            label: { cn: '$4,990/年', en: '$4,990/yr' },
+            label: { cn: '按年（约 $416/月）', en: 'Annual (~$416/mo)' },
             note: {
-              cn: '仅按年计费，Beta 价（约 $416/月）',
-              en: 'Annual only, Beta rate (~$416/mo)',
+              cn: '仅按年计费，Beta 价，不含税',
+              en: 'Annual only, Beta rate, excl. VAT',
             },
             tone: 'custom',
           },
           enterprise: {
-            label: { cn: '定制', en: 'Custom' },
+            label: { cn: '年度发票', en: 'Annual invoice' },
             note: {
-              cn: '定制年度发票，异步报价',
-              en: 'Custom annual invoice, async quote',
+              cn: '定制年度发票，异步书面报价',
+              en: 'Custom annual invoice, async written quote',
             },
             tone: 'custom',
           },
-          free: { label: { cn: '$0', en: '$0' }, tone: 'custom' },
+          free: { label: { cn: '免费', en: 'Free' }, tone: 'custom' },
           pro: {
-            label: { cn: '$1,490/年', en: '$1,490/yr' },
+            label: { cn: '按年（约 $124/月）', en: 'Annual (~$124/mo)' },
             note: {
-              cn: '仅按年计费，Beta 价（约 $124/月）',
-              en: 'Annual only, Beta rate (~$124/mo)',
+              cn: '仅按年计费，Beta 价，不含税',
+              en: 'Annual only, Beta rate, excl. VAT',
             },
             tone: 'custom',
           },
@@ -607,12 +605,12 @@ export const FOUNDING_PLUS_SUMMARY = {
   businessLoyaltyDiscountPercent: 20,
   personalProUpgradeCreditUsd: 299,
   rules: [
-    'Existing Plate Plus Personal lifetime buyers (€299) keep lifetime Pro access (templates, @plate-pro/* modules, and Pro skills) for 1 developer seat under a Founding Plus badge, plus a $299 Year-1 credit ($1,191 first year, then $1,490/yr) when upgrading to a Pro org.',
-    'Existing Plate Plus Teams lifetime buyers (€799) keep lifetime Pro access and auto-upgrade from 5 seats to 1 org with unlimited developers, matching Pro.',
-    'Founding Plus holders manage lifetime access, org GitHub seats, and API keys at platejs.org/account.',
-    'All Founding Plus holders preserve legacy client-project rights for Plate Plus templates and components and receive a 20% loyalty discount when upgrading to Business ($4,990/yr).',
+    'Personal (€299): Lifetime Pro access (templates, @plate-pro/* modules, and Pro skills) for 1 developer seat, plus a $299 Year-1 credit ($1,191 first year, then $1,490/yr) to upgrade to a Pro org.',
+    'Teams (€799): Lifetime Pro access, auto-upgraded from 5 seats to 1 org with unlimited developers.',
+    'Legacy rights & loyalty: Client-project rights for Plate Plus templates and components stay intact, plus 20% off Business ($4,990/yr).',
+    'Self-serve portal: Manage lifetime access, org GitHub seats, and API keys at platejs.org/account.',
   ],
-  title: 'Founding Plus (existing Plate Plus lifetime buyers)',
+  title: 'Founding Plus',
 } as const;
 
 export const AGENT_RISK_MODES = [
