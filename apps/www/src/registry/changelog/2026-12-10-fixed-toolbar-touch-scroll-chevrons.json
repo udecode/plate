@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-fixed-toolbar-touch-scroll-chevrons",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-fixed-toolbar-touch-scroll-chevrons.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep FixedToolbar left and right scroll chevron buttons visible on touch devices",
+  "targets": [
+    {
+      "name": "fixed-toolbar",
+      "files": ["apps/www/src/registry/components/editor/fixed-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-fixed-toolbar-touch-scroll-chevrons",
+      "kind": "fix",
+      "summary": "Keep the horizontal scroll chevron buttons visible on coarse touch pointers so mobile users can spot and step through overflowing toolbar controls",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["fixed-toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-fixed-toolbar-touch-scroll-chevrons",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

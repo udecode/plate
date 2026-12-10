@@ -10,6 +10,7 @@ import { LanguagesDropdownMenu } from './languages-dropdown-menu';
 import { Logo } from './logo';
 import { MainNav } from './main-nav';
 import { MobileNav } from './mobile-nav';
+import { NewEditorLink } from './new-editor-link';
 
 const COMMAND_NAV_ITEMS = [
   {
@@ -28,11 +29,16 @@ const COMMAND_NAV_ITEMS = [
     titleCn: '登录 / 账户',
   },
 ];
-const DESKTOP_NAV_ITEMS = [...siteConfig.navItems];
+const DESKTOP_NAV_ITEMS = siteConfig.navItems.filter(
+  (item) => item.href !== '/create'
+);
 
 export function SiteHeader() {
   return (
-    <header className="sticky top-0 z-50 w-full bg-background">
+    <header
+      className="sticky top-0 z-50 w-full bg-background"
+      data-slot="site-header"
+    >
       <div className="container-wrapper px-4 sm:px-6 3xl:fixed:px-0">
         <div className="no-scrollbar flex h-(--header-height) min-w-0 items-center overflow-x-auto **:data-[slot=separator]:h-4! 3xl:fixed:container">
           <MobileNav
@@ -52,7 +58,7 @@ export function SiteHeader() {
               variant="outline"
               className="hidden h-8 rounded-md px-2.5 text-xs shadow-none sm:inline-flex"
             />
-            <div className="hidden min-w-0 flex-1 md:flex md:max-w-64 md:flex-initial">
+            <div className="flex min-w-0 items-center md:max-w-64 md:flex-initial">
               <CommandMenu navItems={COMMAND_NAV_ITEMS} />
             </div>
 
@@ -64,10 +70,11 @@ export function SiteHeader() {
             <GitHubLink />
 
             <Separator orientation="vertical" />
-            <LanguagesDropdownMenu />
+            <LanguagesDropdownMenu className="hidden md:inline-flex" />
             <ModeSwitcher />
             <Separator orientation="vertical" />
             <AccountLink />
+            <NewEditorLink className="hidden md:inline-flex" />
           </div>
         </div>
       </div>

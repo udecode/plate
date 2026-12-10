@@ -10,19 +10,27 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { cn } from '@/lib/utils';
 import { hasCnPage, hrefWithLocale } from '@/lib/withLocale';
 
 const CN_PREFIX_REGEX = /^\/cn(?=\/|$)/;
 
-export function LanguagesDropdownMenu() {
+export function resolveLocaleSwitchHref(
+  pathname: string,
+  locale: 'cn' | 'en'
+): string {
+  const englishPath = pathname.replace(CN_PREFIX_REGEX, '') || '/';
+
+  return locale === 'cn' && !hasCnPage(englishPath)
+    ? hrefWithLocale('/', 'cn')
+    : hrefWithLocale(englishPath, locale);
+}
+
+export function LanguagesDropdownMenu({ className }: { className?: string }) {
   const pathname = usePathname() ?? '/';
 
   const handleClick = (locale: 'cn' | 'en') => {
-    const englishPath = pathname.replace(CN_PREFIX_REGEX, '') || '/';
-    const target =
-      locale === 'cn' && !hasCnPage(englishPath)
-        ? hrefWithLocale('/', 'cn')
-        : hrefWithLocale(englishPath, locale);
+    const target = resolveLocaleSwitchHref(pathname, locale);
 
     if (target !== pathname) window.location.href = target;
   };
@@ -33,7 +41,7 @@ export function LanguagesDropdownMenu() {
         <Button
           size="icon"
           variant="ghost"
-          className="extend-touch-target size-8 px-0"
+          className={cn('extend-touch-target size-8 px-0', className)}
         >
           <LanguagesIcon className="size-4" />
           <span className="sr-only">Language</span>

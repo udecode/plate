@@ -163,7 +163,7 @@ export function FixedToolbar({
         // after:self-stretch gives the empty spacer non-zero height so Gecko
         // includes it in scrollWidth and scrolls the last control past the end stepper.
         hasOverflow &&
-          'after:block after:w-14 after:shrink-0 after:self-stretch after:content-[""] pointer-coarse:after:hidden',
+          'after:block after:w-14 after:shrink-0 after:self-stretch after:content-[""]',
         className
       )}
       data-slot="fixed-toolbar"
@@ -181,13 +181,13 @@ export function FixedToolbar({
           <div
             className={cn(
               'ms-auto flex items-center bg-linear-to-l from-background via-70% via-background/95 to-transparent pe-1 [&:dir(rtl)]:bg-linear-to-r',
-              overflow.end ? 'ps-6' : 'ps-3 pointer-coarse:hidden'
+              overflow.end ? 'ps-6' : 'ps-3'
             )}
             data-slot="fixed-toolbar-scroll-controls"
           >
             {overflow.start && (
               <Button
-                className="pointer-events-auto text-muted-foreground pointer-coarse:hidden"
+                className="pointer-events-auto text-muted-foreground"
                 aria-label="Scroll toolbar to start"
                 data-toolbar-scroll-control=""
                 size="icon-sm"
@@ -202,7 +202,7 @@ export function FixedToolbar({
             )}
             {overflow.end && (
               <Button
-                className="pointer-events-auto text-muted-foreground pointer-coarse:hidden"
+                className="pointer-events-auto text-muted-foreground"
                 aria-label="Scroll toolbar to end"
                 data-toolbar-scroll-control=""
                 size="icon-sm"

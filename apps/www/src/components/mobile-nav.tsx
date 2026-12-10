@@ -7,6 +7,7 @@ import * as React from 'react';
 
 import { DocsLaneSwitcher } from '@/components/docs-lane-switcher';
 import { LabelPill } from '@/components/label-pill';
+import { resolveLocaleSwitchHref } from '@/components/languages-dropdown-menu';
 import { Button } from '@/components/ui/button';
 import {
   preloadDocsSidebar,
@@ -27,10 +28,12 @@ const FLATTEN_SECTIONS = new Set(['Components', 'Node Components']);
 
 const i18n = {
   cn: {
+    language: '语言',
     menu: '菜单',
     toggleMenu: '切换菜单',
   },
   en: {
+    language: 'Language',
     menu: 'Menu',
     toggleMenu: 'Toggle Menu',
   },
@@ -164,6 +167,42 @@ export function MobileNav({
               {items.map((item, index) =>
                 renderNavLink(item, item.href ?? item.title ?? index)
               )}
+            </div>
+          </div>
+          <div className="flex flex-col gap-3" data-slot="mobile-nav-language">
+            <div className="text-sm font-medium text-muted-foreground">
+              {content.language}
+            </div>
+            <div className="flex items-center gap-2">
+              {(
+                [
+                  { id: 'en', label: 'English' },
+                  { id: 'cn', label: '中文' },
+                ] as const
+              ).map((option) => {
+                const active = locale === option.id;
+
+                return (
+                  <Button
+                    key={option.id}
+                    aria-pressed={active}
+                    className="h-9 px-3.5 text-sm shadow-none"
+                    size="sm"
+                    type="button"
+                    variant={active ? 'secondary' : 'outline'}
+                    onClick={() => {
+                      const target = resolveLocaleSwitchHref(
+                        pathname,
+                        option.id
+                      );
+                      setOpen(false);
+                      if (target !== pathname) window.location.href = target;
+                    }}
+                  >
+                    {option.label}
+                  </Button>
+                );
+              })}
             </div>
           </div>
           <div className="flex flex-col gap-8">

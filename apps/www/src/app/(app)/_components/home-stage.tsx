@@ -132,9 +132,11 @@ const useHomeApp = () => {
 };
 
 function InstallCommandButton({
+  className,
   command,
   locale,
 }: {
+  className?: string;
   command: string;
   locale: HomeLocale;
 }) {
@@ -154,7 +156,10 @@ function InstallCommandButton({
   return (
     <button
       aria-label={copy.copyCommand}
-      className="group inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted motion-reduce:transition-none pointer-coarse:h-9"
+      className={cn(
+        'group inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted motion-reduce:transition-none pointer-coarse:h-9',
+        className
+      )}
       data-slot="starter-install"
       title={command}
       type="button"
@@ -272,10 +277,16 @@ function StageBar({
         ) : (
           <>
             <InstallCommandButton
+              className="max-sm:hidden"
               command={`npx shadcn@latest add @plate/${registry}`}
               locale={locale}
             />
-            <Button asChild className={BAR_BUTTON} size="sm" variant="outline">
+            <Button
+              asChild
+              className={cn(BAR_BUTTON, 'max-sm:hidden')}
+              size="sm"
+              variant="outline"
+            >
               <Link href={hrefWithLocale(createHref, locale)}>
                 <span>{copy.create}</span>
                 <ArrowRightIcon className="size-3.5" />
@@ -371,6 +382,7 @@ export function HomeStage({
   playgroundPreviewData: PlaygroundPreviewData | null;
 }) {
   const [app, selectApp] = useHomeApp();
+  const frameRef = React.useRef<HTMLDivElement>(null);
   const bento = app === 'overview' || app === 'docs';
 
   const open = (next: HomeAppId) => {
@@ -378,15 +390,21 @@ export function HomeStage({
 
     selectApp(next);
 
-    // Smoothly return to the top of the page when switching apps.
-    requestAnimationFrame(() => {
-      window.scrollTo({
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-          ? 'auto'
-          : 'smooth',
-        top: 0,
+    // Smoothly bring the stage frame under the sticky header on mobile only.
+    if (window.matchMedia('(max-width: 767px)').matches) {
+      const behavior = window.matchMedia('(prefers-reduced-motion: reduce)')
+        .matches
+        ? 'auto'
+        : 'smooth';
+
+      requestAnimationFrame(() => {
+        if (next === 'overview') {
+          window.scrollTo({ behavior, top: 0 });
+        } else {
+          frameRef.current?.scrollIntoView({ behavior, block: 'start' });
+        }
       });
-    });
+    }
   };
 
   return (
@@ -396,6 +414,7 @@ export function HomeStage({
     >
       <div className="mx-auto w-full max-w-[1400px] pb-4 md:px-3 md:pb-0">
         <div
+          ref={frameRef}
           className="scroll-mt-[calc(var(--header-height)+0.5rem)] overflow-clip rounded-2xl border bg-muted/50 shadow-xs dark:bg-muted/20"
           data-slot="home-starter-frame"
           data-starter={app}

@@ -1,5 +1,6 @@
 'use client';
 
+import { SearchIcon } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import type { Dialog as DialogPrimitive } from 'radix-ui';
 import * as React from 'react';
@@ -91,21 +92,25 @@ export function CommandMenu({
   return (
     <>
       <Button
+        aria-label={content.searchDocumentation}
         data-command-menu-trigger
         disabled={!isHydrated}
-        variant="outline"
+        variant="ghost"
         className={cn(
-          'relative h-8 w-full justify-start rounded-lg border-none bg-muted pl-3 text-foreground shadow-none transition-colors hover:bg-muted/50 md:w-48 lg:w-40 xl:w-64 dark:bg-card'
+          'extend-touch-target relative size-8 justify-center rounded-md border-none px-0 text-foreground shadow-none transition-colors hover:bg-accent md:w-48 md:justify-start md:rounded-lg md:bg-muted md:px-3 md:hover:bg-muted/50 lg:w-40 xl:w-64 dark:md:bg-card'
         )}
         onClick={() => {
           updateOpen(true);
         }}
         {...props}
       >
+        <SearchIcon aria-hidden="true" className="size-4 md:hidden" />
         <span className="hidden xl:inline-flex">
           {content.searchDocumentation}
         </span>
-        <span className="inline-flex xl:hidden">{content.searchShort}</span>
+        <span className="hidden md:inline-flex xl:hidden">
+          {content.searchShort}
+        </span>
       </Button>
 
       {open ? (

@@ -38,7 +38,7 @@ function DockButton({
       aria-label={label}
       aria-selected={active}
       className={cn(
-        'group/dock relative flex w-[4.25rem] shrink-0 cursor-pointer snap-start flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:w-[4.75rem] md:px-1.5 md:pt-2 md:pb-2.5',
+        'group/dock relative flex w-full min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:w-[4.75rem] md:shrink-0 md:snap-start md:px-1.5 md:pt-2 md:pb-2.5',
         active
           ? 'bg-muted text-foreground'
           : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted'
@@ -75,9 +75,9 @@ function DockButton({
 }
 
 /**
- * Single-row floating pill switcher across every breakpoint, scrolling
- * horizontally with edge fades when narrower than all 10 apps. Sticky inside
- * the stage wrapper so it leaves cleanly before Capabilities and the footer.
+ * Compact 2x5 in-flow grid below the stage on mobile (so all 10 apps including
+ * Pro templates stay visible with zero editor overlap), and a single-row
+ * sticky floating pill on md:+ breakpoints.
  */
 export function HomeDock({
   active,
@@ -132,24 +132,24 @@ export function HomeDock({
 
   const maskClass =
     fade.start && fade.end
-      ? '[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)]'
+      ? 'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)]'
       : fade.start
-        ? '[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]'
+        ? 'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]'
         : fade.end
-          ? '[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]'
+          ? 'md:[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]'
           : undefined;
 
   return (
     <nav
-      className="pointer-events-none sticky bottom-3 z-40 mt-3 flex justify-center px-2 pb-[env(safe-area-inset-bottom)] md:mt-4 md:pb-0"
+      className="mt-3 flex justify-center md:pointer-events-none md:sticky md:bottom-3 md:z-40 md:mt-4 md:px-2"
       data-slot="home-dock"
     >
-      <div className="pointer-events-auto max-w-full overflow-hidden rounded-[18px] border bg-background/95 shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] backdrop-blur-md dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
+      <div className="w-full max-w-full overflow-hidden rounded-[18px] border bg-background/95 shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] backdrop-blur-md md:pointer-events-auto md:w-auto dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
         <div
           ref={listRef}
           aria-label={TABLIST_LABEL[locale]}
           className={cn(
-            'no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto p-1.5 snap-x snap-mandatory',
+            'no-scrollbar grid grid-cols-5 gap-0.5 p-1.5 md:flex md:flex-nowrap md:items-center md:gap-1 md:overflow-x-auto md:snap-x md:snap-mandatory',
             maskClass
           )}
           role="tablist"
