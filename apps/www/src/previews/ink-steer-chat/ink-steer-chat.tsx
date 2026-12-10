@@ -15,6 +15,7 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
+import { NodeApi } from 'platejs';
 import { BaseInkPlugin, type InkTool } from 'platejs/ink';
 import { InkContent, InkPlugin } from 'platejs/ink/react';
 import {
@@ -88,13 +89,52 @@ const STEER_ERASER: InkTool = { size: 18, type: 'erase' };
 
 const CUT_BLOCK_ID = 'plan-s2-body';
 
-const GESTURE_TONE: Readonly<Record<InkSteerTarget['gesture'], string>> = {
-  circle:
-    'border-violet-300/70 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300',
-  mark: 'border-amber-300/70 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300',
-  scratch:
-    'border-rose-300/70 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300',
-};
+function GestureIcon({ gesture }: { gesture: InkSteerTarget['gesture'] }) {
+  if (gesture === 'circle') {
+    return (
+      <svg
+        aria-hidden
+        className="size-3 shrink-0 text-red-600 dark:text-red-400"
+        fill="none"
+        viewBox="0 0 12 12"
+      >
+        <rect
+          height="7.5"
+          rx="3"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          width="9.5"
+          x="1.25"
+          y="2.25"
+        />
+      </svg>
+    );
+  }
+  if (gesture === 'scratch') {
+    return (
+      <svg
+        aria-hidden
+        className="size-3 shrink-0 text-red-600 dark:text-red-400"
+        fill="none"
+        viewBox="0 0 12 12"
+      >
+        <path
+          d="M1.5 6h9"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeWidth="1.5"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <span
+      aria-hidden
+      className="size-1.5 shrink-0 rounded-full bg-red-600 dark:bg-red-400"
+    />
+  );
+}
 
 const CTA_TONE: Readonly<Record<InkSteerCardData['ctaStyle'], string>> = {
   'blue-pill':
@@ -213,7 +253,7 @@ export function InkSteerCardElement(
     >
       <div
         className={cn(
-          'relative rounded-xl border border-border/80 bg-background p-3.5 shadow-xs transition-[border-color,box-shadow] select-none sm:p-4 dark:bg-muted/30',
+          'relative overflow-hidden rounded-xl border border-border/80 bg-background p-3.5 shadow-xs transition-[border-color,box-shadow] select-none sm:p-4 dark:bg-muted/30',
           pending &&
             'border-emerald-400/70 shadow-[0_0_0_3px_color-mix(in_oklab,var(--color-emerald-500)_12%,transparent)] dark:border-emerald-500/40'
         )}
@@ -221,47 +261,11 @@ export function InkSteerCardElement(
         data-slot="ink-steer-card"
         data-state={pending ? 'pending' : card.variant}
       >
-        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-sm font-semibold tracking-tight">
-                {pending ? (
-                  <Redline after={pending.planName} before={card.planName} />
-                ) : (
-                  card.planName
-                )}
-              </span>
-              {pending && intervalLabel(pending) !== intervalLabel(card) ? (
-                <span className="inline-flex shrink-0 flex-wrap items-center gap-1 text-[11px] font-medium">
-                  <span className="shrink-0 rounded-full border px-1.5 py-px whitespace-nowrap text-muted-foreground line-through decoration-rose-500/80">
-                    {intervalLabel(card)}
-                  </span>
-                  <span className="shrink-0 rounded-full bg-emerald-600 px-1.5 py-px whitespace-nowrap text-white">
-                    {intervalLabel(pending)}
-                  </span>
-                </span>
-              ) : (
-                <span
-                  className={cn(
-                    'shrink-0 rounded-full border px-1.5 py-px text-[11px] font-medium whitespace-nowrap text-muted-foreground',
-                    shown.variant === 'steered' &&
-                      'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  )}
-                >
-                  {intervalLabel(shown)}
-                </span>
-              )}
-            </div>
-            <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
-              {pending ? (
-                <Redline after={pending.subtitle} before={card.subtitle} />
-              ) : (
-                card.subtitle
-              )}
-            </p>
-          </div>
-
-          {pending ? (
+        {pending && (
+          <div className="-mx-3.5 -mt-3.5 mb-3 flex items-center justify-between gap-2 border-b border-emerald-500/20 bg-emerald-500/5 px-3.5 py-1.5 sm:-mx-4 sm:-mt-4 sm:px-4">
+            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              Proposed card update
+            </span>
             <div className="relative z-10 flex shrink-0 items-center gap-1">
               <Button
                 className="h-6 gap-1 rounded-full px-2 text-[11px] text-muted-foreground"
@@ -275,15 +279,78 @@ export function InkSteerCardElement(
                 Reject
               </Button>
               <Button
-                className="h-6 gap-1 rounded-full bg-emerald-600 px-2 text-[11px] text-white hover:bg-emerald-600/90"
+                className="h-6 gap-1 rounded-full border-emerald-500/40 bg-background px-2 text-[11px] text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:border-emerald-500/35 dark:text-emerald-300 dark:hover:bg-emerald-500/10"
                 data-slot="ink-steer-card-accept"
                 size="xs"
                 type="button"
+                variant="outline"
                 onClick={() => decideCardSteer(editor, 'accept')}
               >
                 <CheckIcon className="size-3" />
                 Accept
               </Button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-sm font-semibold tracking-tight">
+                {pending ? (
+                  <Redline after={pending.planName} before={card.planName} />
+                ) : (
+                  card.planName
+                )}
+              </span>
+              {!pending && !live ? (
+                <span
+                  className={cn(
+                    'shrink-0 rounded-full border px-1.5 py-px text-[11px] font-medium whitespace-nowrap text-muted-foreground',
+                    shown.variant === 'steered' &&
+                      'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  )}
+                >
+                  {intervalLabel(shown)}
+                </span>
+              ) : null}
+            </div>
+            <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
+              {pending ? (
+                <Redline after={pending.subtitle} before={card.subtitle} />
+              ) : (
+                card.subtitle
+              )}
+            </p>
+          </div>
+
+          {pending ? (
+            <div
+              aria-label="Billing interval"
+              className="inline-flex shrink-0 rounded-full border border-emerald-500/30 bg-muted/60 p-0.5"
+              role="group"
+            >
+              {(['monthly', 'annual'] as const).map((interval) => {
+                const selected = pending.interval === interval;
+                const wasSelected =
+                  card.interval === interval && pending.interval !== interval;
+
+                return (
+                  <span
+                    key={interval}
+                    className={cn(
+                      'inline-flex h-6 items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap',
+                      selected
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : wasSelected
+                          ? 'text-rose-600/80 line-through decoration-rose-500/80 dark:text-rose-400/80'
+                          : 'text-muted-foreground'
+                    )}
+                  >
+                    {interval === 'annual' ? 'Annual · Save 20%' : 'Monthly'}
+                  </span>
+                );
+              })}
             </div>
           ) : live ? (
             <div
@@ -299,19 +366,24 @@ export function InkSteerCardElement(
                   type="button"
                   onClick={() => updateInkSteerCard(editor, { interval })}
                 >
-                  {interval === 'annual' ? 'Annual −20%' : 'Monthly'}
+                  {interval === 'annual' ? 'Annual · Save 20%' : 'Monthly'}
                 </button>
               ))}
             </div>
           ) : null}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+        <div
+          className={cn(
+            'mt-3 flex flex-wrap justify-between gap-3',
+            live || pending ? 'items-center' : 'items-baseline'
+          )}
+        >
           <div className="flex items-baseline gap-1.5">
             {pending && rate !== card.monthlyPrice && (
-              <span className="text-sm text-muted-foreground tabular-nums line-through decoration-rose-500/80">
+              <del className="text-sm text-rose-600/80 tabular-nums decoration-rose-500/80 dark:text-rose-400/80">
                 ${inkSteerMonthlyRate(card)}
-              </span>
+              </del>
             )}
             <span
               className={cn(
@@ -324,7 +396,35 @@ export function InkSteerCardElement(
             <span className="text-xs text-muted-foreground">/mo per seat</span>
           </div>
 
-          {live ? (
+          {pending ? (
+            <div className="flex items-center gap-2">
+              <div
+                aria-hidden
+                className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
+              >
+                <span className="grid size-6 place-items-center opacity-70">
+                  <MinusIcon className="size-3" />
+                </span>
+                <span className="min-w-14 text-center text-xs font-medium tabular-nums">
+                  {pending.seats} seats
+                </span>
+                <span className="grid size-6 place-items-center opacity-70">
+                  <PlusIcon className="size-3" />
+                </span>
+              </div>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {rate * pending.seats !==
+                inkSteerMonthlyRate(card) * card.seats ? (
+                  <Redline
+                    after={`$${(rate * pending.seats).toLocaleString('en-US')}/mo`}
+                    before={`$${(inkSteerMonthlyRate(card) * card.seats).toLocaleString('en-US')}/mo`}
+                  />
+                ) : (
+                  `$${(rate * pending.seats).toLocaleString('en-US')}/mo`
+                )}
+              </span>
+            </div>
+          ) : live ? (
             <div className="relative z-10 flex items-center gap-2">
               <div className="inline-flex items-center rounded-full border">
                 <button
@@ -364,7 +464,7 @@ export function InkSteerCardElement(
           )}
         </div>
 
-        <div className="mt-3 flex items-center gap-2 border-t pt-3">
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3">
           {pending && pending.ctaLabel !== card.ctaLabel && (
             <span
               className={cn(
@@ -386,11 +486,17 @@ export function InkSteerCardElement(
               <ArrowRightIcon className="size-3.5" />
             )}
           </span>
-          {live && card.interval === 'annual' && (
+          {pending &&
+          pending.interval === 'annual' &&
+          card.interval !== 'annual' ? (
+            <ins className="ms-auto rounded-sm bg-emerald-500/12 px-1 text-[11px] text-emerald-700 tabular-nums no-underline dark:text-emerald-300">
+              Billed ${(rate * pending.seats * 12).toLocaleString('en-US')}/yr
+            </ins>
+          ) : live && card.interval === 'annual' ? (
             <span className="ms-auto text-[11px] text-muted-foreground tabular-nums">
               Billed ${(rate * card.seats * 12).toLocaleString('en-US')}/yr
             </span>
-          )}
+          ) : null}
         </div>
       </div>
       {props.children}
@@ -529,8 +635,34 @@ const jitter = (seed: number) => {
   return value - Math.floor(value);
 };
 
-// Felt-tip scratch-out in box pixels: an odd number of eased, slightly
-// slanted passes, so it ends on the far side and never reads as a loop.
+// Organic felt-tip strike-through across one visual line's x-height center.
+const lineStrikeStroke = (
+  width: number,
+  height: number,
+  lineIndex: number
+): InkPoint[] => {
+  const count = Math.max(18, Math.round(width / 14));
+  const reverse = lineIndex % 2 === 1;
+  const tilt = (lineIndex % 2 === 0 ? -1 : 1) * Math.min(1.4, height * 0.06);
+  const arch =
+    (0.4 + 0.35 * jitter(lineIndex + 3)) * Math.min(1.2, height * 0.05);
+  const midY = height * 0.57;
+
+  return Array.from({ length: count + 1 }, (_, index): InkPoint => {
+    const t = index / count;
+    const progress = reverse ? 1 - t : t;
+    const x = width * (0.005 + 0.99 * progress);
+    const y =
+      midY +
+      tilt * (progress - 0.5) -
+      arch * Math.sin(Math.PI * progress) +
+      Math.sin(progress * Math.PI * 3 + lineIndex * 1.7) * 0.45;
+
+    return [x, y, 0.5 + 0.14 * Math.sin(Math.PI * t)];
+  });
+};
+
+// Fallback multi-pass scratch-out when line boxes are unavailable.
 const scratchOutStroke = (width: number, height: number) => {
   const passes = Math.min(3, Math.max(1, Math.round(height / 36))) * 2 + 1;
   const slant = Math.min(7, height * 0.1);
@@ -563,10 +695,35 @@ const scratchOutStroke = (width: number, height: number) => {
   return points;
 };
 
+const trimmedLineRanges = (
+  editor: PlateEditor,
+  blockId: string,
+  lineBoxes:
+    | ReadonlyArray<Readonly<{ endOffset: number; startOffset: number }>>
+    | undefined
+) => {
+  if (!lineBoxes?.length) return [];
+
+  const entry = editor.read.nodes.byId(blockId);
+  const text = entry ? NodeApi.string(entry.node) : '';
+  const ranges: Array<Readonly<{ end: number; start: number }>> = [];
+
+  for (const line of lineBoxes) {
+    let start = line.startOffset;
+    let end = line.endOffset;
+
+    while (start < end && /\s/u.test(text[start] ?? '')) start += 1;
+    while (end > start && /\s/u.test(text[end - 1] ?? '')) end -= 1;
+    if (end > start) ranges.push({ end, start });
+  }
+
+  return ranges;
+};
+
 // Hand loop in box pixels hugging a rounded rect just outside the box, so it
-// frames the card without crossing its text, overshooting a little past where
-// the pen started. The pen lands inside the card's top padding because a live
-// stroke binds to a void block only when it starts on its `data-ink-box`.
+// frames the card without crossing its text. The pen lands inside the card's
+// top edge because a live stroke binds to a void block only when it starts on
+// its `data-ink-box`.
 const enclosingLoopStroke = (width: number, height: number) => {
   const outset = 7;
   const radius = Math.min(20, height * 0.3) + outset;
@@ -610,12 +767,12 @@ const enclosingLoopStroke = (width: number, height: number) => {
 
   return Array.from({ length: count + 1 }, (_, index): InkPoint => {
     const s = index / count;
-    const [x, y, nx, ny] = at(spanX * 0.12 + s * perimeter * 1.08);
-    const landing = Math.min(1, s / 0.06);
+    const [x, y, nx, ny] = at(spanX * 0.12 + s * perimeter * 1.03);
+    const landing = Math.min(1, s / 0.02);
     const drift =
-      4.5 * s * s +
-      1.5 * Math.sin(s * Math.PI * 6 + 0.7) -
-      (outset + 3) * (1 - landing * (2 - landing));
+      2.5 * s * s +
+      1.2 * Math.sin(s * Math.PI * 6 + 0.7) -
+      (outset + 2) * (1 - landing * (2 - landing));
 
     return [
       x - outset + nx * drift,
@@ -638,40 +795,86 @@ const seedSteerMarkup = (editor: PlateEditor): boolean => {
 
   if (ink.read.marks().length > 0) return true;
 
-  const marks = [
-    { blockId: CUT_BLOCK_ID, stroke: scratchOutStroke },
-    { blockId: INK_STEER_CARD_ID, stroke: enclosingLoopStroke },
-  ].map(({ blockId, stroke }) => ({
-    blockId,
-    layout: ink.api.measureAnchor({ blockId, kind: 'block' }),
-    stroke,
-  }));
+  const cutLayout = ink.api.measureAnchor({
+    blockId: CUT_BLOCK_ID,
+    kind: 'block',
+  });
+  const cardLayout = ink.api.measureAnchor({
+    blockId: INK_STEER_CARD_ID,
+    kind: 'block',
+  });
 
   if (
-    marks.some(
-      ({ layout }) => !layout || layout.box.width < 120 || layout.box.height < 8
-    )
+    !cutLayout ||
+    !cardLayout ||
+    cutLayout.box.width < 120 ||
+    cutLayout.box.height < 8 ||
+    cardLayout.box.width < 120 ||
+    cardLayout.box.height < 8
   ) {
     return false;
   }
 
   const now = Date.now();
+  const ranges = trimmedLineRanges(editor, CUT_BLOCK_ID, cutLayout.lineBoxes);
+  let seededCut = false;
 
-  for (const [index, { blockId, layout, stroke }] of marks.entries()) {
-    if (!layout) continue;
+  for (const [index, range] of ranges.entries()) {
+    const lineLayout = ink.api.measureAnchor({
+      blockId: CUT_BLOCK_ID,
+      end: range.end,
+      kind: 'range',
+      start: range.start,
+    });
 
-    const { height, width } = layout.box;
+    if (!lineLayout || lineLayout.box.width < 8 || lineLayout.box.height < 4) {
+      continue;
+    }
 
-    ink.api.addAnchoredMark({
-      at: now + index * 40,
+    const { height, width } = lineLayout.box;
+    const markId = ink.api.addAnchoredMark({
+      at: now + index * 25,
       brush: STEER_BRUSH,
       history: 'skip',
-      samples: stroke(width, height).map(
+      samples: lineStrikeStroke(width, height, index).map(
         ([x, y, pressure]) => [x / width, y / height, pressure] as const
       ),
-      target: { blockId, kind: 'block' },
+      target: {
+        blockId: CUT_BLOCK_ID,
+        end: range.end,
+        kind: 'range',
+        start: range.start,
+      },
+    });
+
+    if (markId) seededCut = true;
+  }
+
+  if (!seededCut) {
+    const { height, width } = cutLayout.box;
+
+    ink.api.addAnchoredMark({
+      at: now,
+      brush: STEER_BRUSH,
+      history: 'skip',
+      samples: scratchOutStroke(width, height).map(
+        ([x, y, pressure]) => [x / width, y / height, pressure] as const
+      ),
+      target: { blockId: CUT_BLOCK_ID, kind: 'block' },
     });
   }
+
+  const { height: cardHeight, width: cardWidth } = cardLayout.box;
+
+  ink.api.addAnchoredMark({
+    at: now + (ranges.length + 1) * 40,
+    brush: STEER_BRUSH,
+    history: 'skip',
+    samples: enclosingLoopStroke(cardWidth, cardHeight).map(
+      ([x, y, pressure]) => [x / cardWidth, y / cardHeight, pressure] as const
+    ),
+    target: { blockId: INK_STEER_CARD_ID, kind: 'block' },
+  });
 
   return ink.read.marks().length > 0;
 };
@@ -679,9 +882,10 @@ const seedSteerMarkup = (editor: PlateEditor): boolean => {
 const playStroke = async (
   layer: Element,
   box: Readonly<{ left: number; top: number }>,
-  points: readonly InkPoint[]
+  points: readonly InkPoint[],
+  frames = 42
 ) => {
-  const perFrame = Math.ceil(points.length / 60);
+  const perFrame = Math.max(1, Math.ceil(points.length / frames));
 
   for (const [index, [x, y, pressure]] of points.entries()) {
     if (index > 0 && index % perFrame === 0) await nextFrame();
@@ -700,7 +904,7 @@ const playStroke = async (
   layer.dispatchEvent(new PointerEvent('pointerleave', PEN_POINTER));
 };
 
-// Scratch out Section 2's body, then loop around the upgrade card.
+// Strike through each wrapped line of Section 2's body, then loop the upgrade card.
 const playMarkPlan = async (
   editor: PlateEditor,
   surface: HTMLElement | null
@@ -713,21 +917,49 @@ const playMarkPlan = async (
   card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   await wait(280);
 
-  const body = editor
-    .plugin(InkPlugin)
-    .api.measureAnchor(
-      { blockId: CUT_BLOCK_ID, kind: 'block' },
-      { container: layer }
-    )?.box;
+  const ink = editor.plugin(InkPlugin).api;
+  const cutLayout = ink.measureAnchor(
+    { blockId: CUT_BLOCK_ID, kind: 'block' },
+    { container: layer }
+  );
 
-  if (body) {
+  if (cutLayout) {
     const origin = layer.getBoundingClientRect();
+    const ranges = trimmedLineRanges(editor, CUT_BLOCK_ID, cutLayout.lineBoxes);
+    let playedLines = false;
 
-    await playStroke(
-      layer,
-      { left: origin.left + body.left, top: origin.top + body.top },
-      scratchOutStroke(body.width, body.height)
-    );
+    for (const [index, range] of ranges.entries()) {
+      const lineBox = ink.measureAnchor(
+        {
+          blockId: CUT_BLOCK_ID,
+          end: range.end,
+          kind: 'range',
+          start: range.start,
+        },
+        { container: layer }
+      )?.box;
+
+      if (!lineBox || lineBox.width < 8 || lineBox.height < 4) continue;
+
+      await playStroke(
+        layer,
+        { left: origin.left + lineBox.left, top: origin.top + lineBox.top },
+        lineStrikeStroke(lineBox.width, lineBox.height, index),
+        14
+      );
+      playedLines = true;
+    }
+
+    if (!playedLines) {
+      await playStroke(
+        layer,
+        {
+          left: origin.left + cutLayout.box.left,
+          top: origin.top + cutLayout.box.top,
+        },
+        scratchOutStroke(cutLayout.box.width, cutLayout.box.height)
+      );
+    }
     await wait(140);
   }
 
@@ -772,18 +1004,18 @@ function TargetChip({
   return (
     <span
       className={cn(
-        'inline-flex h-6 items-center gap-1 rounded-full border ps-2 text-[11px] font-medium whitespace-nowrap',
-        onClear ? 'pe-0.5' : 'pe-2',
-        GESTURE_TONE[target.gesture]
+        'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-border bg-background ps-1.5 text-[11px] font-medium whitespace-nowrap text-foreground shadow-2xs dark:bg-muted/40',
+        onClear ? 'pe-0.5' : 'pe-2'
       )}
       data-gesture={target.gesture}
       data-slot="ink-steer-target"
     >
+      <GestureIcon gesture={target.gesture} />
       {target.label}
       {onClear && (
         <button
           aria-label={`Clear ${target.label}`}
-          className="extend-touch-target grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/10 hover:opacity-100"
+          className="extend-touch-target grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
           type="button"
           onClick={onClear}
         >
@@ -797,6 +1029,9 @@ function TargetChip({
 function SteerTurn({ turn }: { turn: InkSteerTurn }) {
   const [open, setOpen] = React.useState(false);
   const { outcome } = turn;
+  const scopeLabel = turn.targets
+    .map((target) => target.label.split(' · ').at(-1) ?? target.label)
+    .join(' + ');
 
   return (
     <>
@@ -833,8 +1068,13 @@ function SteerTurn({ turn }: { turn: InkSteerTurn }) {
                   type="button"
                   onClick={() => setOpen(!open)}
                 >
-                  Scoped to {outcome.editedBlockIds.length} inked blocks ·{' '}
-                  {outcome.untouchedSections} untouched
+                  Scoped to{' '}
+                  {scopeLabel || `${outcome.editedBlockIds.length} blocks`} (
+                  {outcome.editedBlockIds.length}{' '}
+                  {outcome.editedBlockIds.length === 1 ? 'block' : 'blocks'}) ·{' '}
+                  {outcome.untouchedSections}{' '}
+                  {outcome.untouchedSections === 1 ? 'section' : 'sections'}{' '}
+                  untouched
                   <ChevronRightIcon
                     className={cn(
                       'size-3 transition-transform',
@@ -882,7 +1122,7 @@ function ReviewDock({
         <span className="font-medium text-foreground">
           {scoped} scoped {scoped === 1 ? 'edit' : 'edits'}
         </span>{' '}
-        · {untouched} untouched
+        · {untouched} {untouched === 1 ? 'section' : 'sections'} untouched
       </span>
       <div className="flex items-center gap-1">
         <Button
@@ -892,7 +1132,7 @@ function ReviewDock({
           variant="ghost"
           onClick={() => {
             rejectAllSteerChanges(editor);
-            editor.plugin(InkPlugin).api.setDigitizedMode('hide');
+            editor.plugin(InkPlugin).api.setDigitizedMode('dim');
           }}
         >
           Reject all
@@ -932,6 +1172,9 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     { equalityFn: (a, b) => targetsKey(a) === targetsKey(b) }
   );
   const shownKey = useEditorSelector(shownMarksKey);
+  const pendingCount = useEditorSelector((current) =>
+    countPendingSteer(current)
+  );
   const [seededKey, setSeededKey] = React.useState<string | null>(null);
   const canSteer = !busy && (targets.length > 0 || note.trim() !== '');
   const lastOutcome = turns.at(-1)?.outcome;
@@ -943,7 +1186,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
     ink.setTool(STEER_PEN);
     ink.setFingerDraws(true);
-    ink.setDigitizedMode('dim');
+    ink.setDigitizedMode('hide');
   }, [editor]);
 
   React.useEffect(() => {
@@ -985,9 +1228,10 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     clearMarks(
       editor
         .plugin(BaseInkPlugin)
-        .read.shownMarks()
+        .read.marks()
         .map((mark) => mark.id)
     );
+    editor.plugin(InkPlugin).api.setDigitizedMode('hide');
     editor.plugin(InkPlugin).api.setTool(STEER_PEN);
     await nextFrame();
     await playMarkPlan(editor, surfaceRef.current);
@@ -1038,7 +1282,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
           };
 
     if (outcome.editedBlockIds.length > 0) {
-      editor.plugin(InkPlugin).api.setDigitizedMode('dim');
+      editor.plugin(InkPlugin).api.setDigitizedMode('hide');
       editor.plugin(InkPlugin).api.setTool(null);
     }
 
@@ -1130,6 +1374,9 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
             disabled={playing || busy}
             size="sm"
             type="button"
+            variant={
+              targets.length > 0 || pendingCount > 0 ? 'outline' : 'default'
+            }
             onClick={markPlan}
           >
             <span className="size-1.5 rounded-full bg-red-500" />
@@ -1228,13 +1475,13 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
       </div>
 
       <form
-        className="shrink-0 border-t bg-background/95 px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-xs sm:px-5"
+        className="shrink-0 border-t bg-background/95 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-xs"
         onSubmit={(event) => {
           event.preventDefault();
           void steer();
         }}
       >
-        <div className="mx-auto flex max-w-2xl flex-col gap-1.5">
+        <div className="mx-auto flex max-w-2xl flex-col gap-1.5 px-3 sm:px-5">
           {failure && (
             <p className="text-xs text-destructive" role="status">
               {failure}
@@ -1242,18 +1489,20 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
           )}
           {targets.length > 0 && (
             <div
-              className="flex flex-wrap items-center gap-1.5"
+              className="flex items-center gap-1.5"
               data-slot="ink-steer-targets"
             >
-              {targets.map((target) => (
-                <TargetChip
-                  key={target.label}
-                  target={target}
-                  onClear={() => clearMarks(target.markIds)}
-                />
-              ))}
+              <div className="scrollbar-hide flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                {targets.map((target) => (
+                  <TargetChip
+                    key={target.label}
+                    target={target}
+                    onClear={() => clearMarks(target.markIds)}
+                  />
+                ))}
+              </div>
               <button
-                className="ms-auto text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                className="shrink-0 text-xs whitespace-nowrap text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                 type="button"
                 onClick={() =>
                   clearMarks(targets.flatMap((target) => target.markIds))
@@ -1267,7 +1516,11 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
             <PromptEditor
               aria-label="Steer note"
               className="max-h-24 min-h-10 overflow-y-auto py-2.5 pr-2 pl-3 text-sm pointer-coarse:text-base"
-              placeholder="Add a steer note, or tap Steer..."
+              placeholder={
+                targets.length > 0
+                  ? 'Add a steer note, or tap Steer...'
+                  : 'Draw on the plan or type a steer note...'
+              }
               value={note}
               onChange={setNote}
             />

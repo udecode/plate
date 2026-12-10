@@ -198,7 +198,7 @@ const STEERED_CARD: InkSteerCardData = {
   ctaStyle: 'emerald-pill',
   interval: 'annual',
   monthlyPrice: 149,
-  planName: 'Pro Annual',
+  planName: 'Pro Plan',
   seats: 5,
   subtitle: 'Instant self-serve checkout',
   variant: 'steered',
@@ -503,7 +503,7 @@ const SECTION_LABELS: Readonly<Record<InkSteerSectionKey, string>> = {
 const GESTURE_LABELS: Readonly<Record<InkSteerGestureKind, string>> = {
   circle: 'Circle',
   mark: 'Mark',
-  scratch: 'Cut',
+  scratch: 'Strike',
 };
 
 /**
@@ -858,7 +858,7 @@ export const applyScopedInkSteer = (
     editedBlockIds,
     summary:
       parts.length > 0
-        ? `${parts.join(', ').replace(/^./u, (c) => c.toUpperCase())}. Everything you didn't mark stays as drafted.`
+        ? `${parts.join(', ').replace(/^./u, (c) => c.toUpperCase())}. Unmarked sections stay as drafted.`
         : 'Nothing marked, so nothing changed.',
     untouchedSections,
   };
