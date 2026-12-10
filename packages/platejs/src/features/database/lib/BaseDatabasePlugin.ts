@@ -75,6 +75,7 @@ export type DatabaseWriteStep = {
   databaseId: string;
   target: 'after' | 'before';
   writeId: string;
+  seq?: number;
   unanswered?: boolean;
 };
 

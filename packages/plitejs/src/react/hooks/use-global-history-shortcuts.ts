@@ -46,6 +46,7 @@ export type GlobalHistoryShortcutContext = Readonly<{
   direction: HistoryDirection;
   document: Document;
   event: KeyboardEvent;
+  rootElement?: HTMLElement | null;
   target: EventTarget | null;
   targetElement: Element | null;
 }>;
@@ -333,6 +334,7 @@ const handleGlobalHistoryKeyDown = ({
     direction,
     document: ownerDocument,
     event,
+    rootElement: targetRuntime.rootElement,
     target,
     targetElement,
   };

@@ -3122,42 +3122,11 @@ const createHistoryPlugin = <
 
         const preservedRefusal = historyRefusalOf(entry.batch);
 
-        if (lensSession) {
-          if (
-            !isHistoryEffectsConfinedToLens(
-              editor,
-              lensSession,
-              entry.batch.effects,
-              entry.identity
-            )
-          ) {
-            return Object.freeze({ reason: 'read-only', status: 'blocked' });
-          }
-          if (!preservedRefusal) {
-            try {
-              const currentDoc = getEditorDocumentValue(owner);
-              const candidateDoc = entry.batch.change.empty
-                ? currentDoc
-                : (entry.batch.change.apply(currentDoc) as EditorDocumentValue);
-
-              if (
-                !isHistoryChangeConfinedToLens(
-                  owner,
-                  lensSession,
-                  currentDoc,
-                  candidateDoc,
-                  entry.batch.change
-                )
-              ) {
-                return Object.freeze({
-                  reason: 'read-only',
-                  status: 'blocked',
-                });
-              }
-            } catch {
-              return Object.freeze({ reason: 'read-only', status: 'blocked' });
-            }
-          }
+        if (
+          lensSession &&
+          !isHistoryEntryConfinedToLens(editor, lensSession, entry)
+        ) {
+          return Object.freeze({ reason: 'read-only', status: 'blocked' });
         }
 
         const matchBlocked = checkMatchEntry(
@@ -3189,12 +3158,7 @@ const createHistoryPlugin = <
 
           return replaySelective(
             direction,
-            {
-              ...(scopedReplayOptions?.matchEntry
-                ? { matchEntry: scopedReplayOptions.matchEntry }
-                : {}),
-              onMissingParent: 'block',
-            },
+            { onMissingParent: 'block' },
             false
           );
         }
@@ -4130,8 +4094,21 @@ const createHistoryPlugin = <
             ),
           hasSessionFlushOwners: (callerEditor) =>
             hasHistorySessionFlushOwners(callerEditor),
-          withPreFlushedSession: (callerEditor, direction, fn) =>
-            withPreFlushedHistorySession(callerEditor, direction, fn),
+          withPreFlushedSession: (callerEditor, direction, fn) => {
+            if (
+              (callerEditor !== editor &&
+                callerEditor.read.view.isReadOnly()) ||
+              isProposeOnlyView(callerEditor) ||
+              isInTransaction(editor) ||
+              isBuildingTransactionSpec(editor) ||
+              readPendingHistoryReplay(callerEditor) ||
+              isFlushingHistorySessionOwners(callerEditor)
+            ) {
+              return fn();
+            }
+
+            return withPreFlushedHistorySession(callerEditor, direction, fn);
+          },
           headRoots: (direction, filter, onMissingParent) =>
             readHeadRoots(editor, direction, filter, onMissingParent),
           mintStepOf: (commit) => commitStepWith(commit, historyStepId),

@@ -6,10 +6,7 @@ import {
   useGlobalHistoryShortcuts as usePliteGlobalHistoryShortcuts,
   type UseGlobalHistoryShortcutsOptions as UsePliteGlobalHistoryShortcutsOptions,
 } from '../../plite-react';
-import {
-  hasOpenBlockingOverlay,
-  type ShortcutDocumentLike,
-} from '../../utils/shortcuts';
+import { hasOpenBlockingOverlay } from '../../utils/shortcuts';
 import { useOptionalEditor } from './useEditor';
 
 export type {
@@ -18,18 +15,13 @@ export type {
   UseGlobalHistoryShortcutsOptions,
 } from '../../plite-react';
 
+const isShadowRoot = (node: Node | null | undefined): node is ShadowRoot =>
+  Boolean(node && node.nodeType === 11 && 'host' in node);
+
 const hasOverlayInShadowRoot = (
   targetElement: Element | null,
   root: Node | null | undefined
-): boolean =>
-  Boolean(
-    root &&
-    root.nodeType === 11 &&
-    hasOpenBlockingOverlay(
-      targetElement,
-      root as unknown as ShortcutDocumentLike
-    )
-  );
+): boolean => isShadowRoot(root) && hasOpenBlockingOverlay(targetElement, root);
 
 /**
  * Bind document- or ShadowRoot-level `Mod+Z` / `Mod+Shift+Z` (`Ctrl+Y`)
@@ -79,7 +71,9 @@ export function useGlobalHistoryShortcuts(
             return true;
           }
 
-          const mountedRoot = overlayEditor?.api.dom.root?.()?.getRootNode();
+          const mountedRoot = (
+            context.rootElement ?? overlayEditor?.api?.dom?.root?.()
+          )?.getRootNode();
 
           if (
             mountedRoot !== options.targetDocument &&

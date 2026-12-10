@@ -7,6 +7,7 @@ import {
   isComposingKeyEvent,
   isHotkey,
 } from '../../dom';
+import { isDOMElement } from '../../dom/plite-dom.internal';
 
 /** Where an app-level keyboard shortcut is permitted to fire relative to editors and inputs. */
 export type ShortcutScope =
@@ -182,29 +183,21 @@ export const hasActiveEditorSelection = (
 /** Returns true when focus is inside an overlay or the document has an open modal dialog or menu. */
 export const hasOpenBlockingOverlay = (
   target: EventTarget | ShortcutTargetLike | null,
-  rootDocument?: ShortcutDocumentLike | null
+  rootDocument?: Document | ShadowRoot | ShortcutDocumentLike | null
 ): boolean => {
   const element = asTargetLike(target);
 
   if (
-    element !== null &&
-    typeof element === 'object' &&
-    'nodeType' in element &&
-    (element as { nodeType?: unknown }).nodeType === 1
-      ? closestShadowAware(
-          element as unknown as Element,
-          OVERLAY_ANCESTOR_SELECTOR
-        )
+    isDOMElement(target)
+      ? closestShadowAware(target, OVERLAY_ANCESTOR_SELECTOR)
       : element?.closest?.(OVERLAY_ANCESTOR_SELECTOR)
   ) {
     return true;
   }
 
-  return Boolean(
-    resolveDocument(target, rootDocument)?.querySelector?.(
-      OPEN_OVERLAY_SELECTOR
-    )
-  );
+  const queryRoot = rootDocument ?? resolveDocument(target);
+
+  return Boolean(queryRoot?.querySelector?.(OPEN_OVERLAY_SELECTOR));
 };
 
 /** Checks IME composition, overlay, boundary, and scope guards before running an app shortcut. */
