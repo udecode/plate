@@ -43,6 +43,12 @@ import {
   PLATE_SKILL_DIR,
   PLATE_SKILL_PATH,
 } from './build-package-docs.mjs';
+import {
+  PLATE_DOM_EXPORTS,
+  PLATE_FACADE_DIFFS,
+} from './plate-facade-diffs.mjs';
+
+export { PLATE_DOM_EXPORTS, PLATE_FACADE_DIFFS };
 
 const { findRawJsxTags } =
   await import('../../apps/www/src/lib/docs-markdown.ts');
@@ -1537,124 +1543,6 @@ function createPliteRuntimeIdentityConsumerSource() {
     ');',
   ].join('\n');
 }
-
-export const PLATE_DOM_EXPORTS = [
-  'ariaKeyShortcuts',
-  'closestShadowAware',
-  'createSyncEpoch',
-  'dataTransferFormats',
-  'domCommands',
-  'getActiveElement',
-  'isComposingKeyEvent',
-  'isHotkey',
-  'projectViewportRectToContainer',
-  'readComposedSelectionRange',
-  'readContainerFrame',
-  'readShadowAwareSelectionPoints',
-  'registerClosedShadowRoot',
-  'registerForeignSurface',
-  'shadowRootsAbove',
-  'usesAppleDOMHotkeys',
-  'writeDataTransferFragment',
-];
-
-export const PLATE_FACADE_DIFFS = {
-  platejs: {
-    dropped: [],
-    rebound: ['createEditor', 'definePlugin'],
-  },
-  'platejs/authored': {
-    dropped: ['authored', 'authoredRecords'],
-    rebound: [],
-  },
-  'platejs/react': {
-    rebound: [
-      'EditorContent',
-      'EditorRoot',
-      'createEditor',
-      'definePlugin',
-      'useAnchorGeometry',
-      'useAnchorGeometryFrame',
-      'useCreateEditor',
-      'useEditor',
-      'useEditorComposing',
-      'useEditorFocused',
-      'useEditorHistory',
-      'useEditorIndex',
-      'useEditorReadOnly',
-      'useEditorSelector',
-      'useElement',
-      'useGlobalHistoryShortcuts',
-      'useLineBoxAnchors',
-      'useLineBoxAnchorsFrame',
-      'useModelEditor',
-      'useOptionalEditor',
-      'usePath',
-      'useRangeAnchorGeometry',
-      'useRangeAnchorGeometryFrame',
-      'useRegisterAnchor',
-      'useRootEditor',
-      'useSetStateField',
-      'useSpeculativeLane',
-      'useSpeculativeLanes',
-      'useStateFieldValue',
-    ],
-    dropped: [
-      'EditorPlaceholder',
-      'EditorReadOnlyProvider',
-      'useClaimEditableDOMCommit',
-      'useCommand',
-      'useEditorContext',
-      'useOptionalEditorContext',
-    ],
-  },
-  'platejs/react/virtualized': {
-    dropped: [],
-    rebound: [],
-  },
-  'platejs/history': {
-    dropped: ['history'],
-    rebound: [],
-  },
-  'platejs/pagination/react': {
-    dropped: ['PaginationSurface'],
-    rebound: [
-      'useLayoutIntrospector',
-      'usePageLayout',
-      'usePageOfBlock',
-      'useRunningMarker',
-    ],
-  },
-  'platejs/sync': {
-    dropped: ['sync'],
-    rebound: [],
-  },
-  'platejs/sync/local': {
-    dropped: ['localSync'],
-    rebound: [],
-  },
-  'platejs/sync/react': {
-    dropped: ['remoteCursorDecoration'],
-    rebound: [
-      'useSyncApi',
-      'useSyncKept',
-      'useSyncRemoteCursor',
-      'useSyncRemoteCursorGeometry',
-      'useSyncRemoteCursorIds',
-      'useSyncRemoteFollowerIds',
-      'useSyncRemotePointer',
-      'useSyncRemotePointerIds',
-      'useSyncRemoteRecordSelection',
-      'useSyncRemoteRecordSelectionIds',
-      'useSyncRemoteReservation',
-      'useSyncRemoteReservationIds',
-      'useSyncRemoteSpotlightIds',
-      'useSyncRemoteViewport',
-      'useSyncRemoteViewportIds',
-      'useSyncStatus',
-    ],
-  },
-};
 
 function createPlateRuntimeIdentityConsumerSource() {
   return [

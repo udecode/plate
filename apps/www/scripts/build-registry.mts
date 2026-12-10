@@ -393,7 +393,10 @@ const transformCache = openRegistryTransformCache(root);
 
 try {
   const previewOutDir = path.join(root, CREATE_PREVIEW_DIR);
-  const previewStampPath = path.join(buildRoot, 'create-preview.sha256');
+  const previewStampPath = path.join(
+    root,
+    'src/__registry__/create-preview.sha256'
+  );
   const previewGeneratorSha256 = sha256(
     await readFile(path.join(root, 'scripts/create-preview-trees.mts'))
   );
@@ -415,6 +418,7 @@ try {
       sourceRoot,
       transformCache,
     });
+    await mkdir(path.dirname(previewStampPath), { recursive: true });
     await writeFile(previewStampPath, `${previewInputSha256}\n`);
   }
 

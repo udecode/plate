@@ -120,22 +120,28 @@ export const steps = [
     fix: 'Fix registry source definitions, color tokens, or dependency rules and rerun pnpm --filter www check:registry-source',
     invariant:
       'www registry source definitions, color tokens, and dependency rules are valid directly from tracked sources.',
-    affected: touches(
-      'apps/www/components.json',
-      'apps/www/package.json',
-      'apps/www/registry-shadcn.json',
-      'apps/www/scripts/',
-      'apps/www/src/app/(app)/account/account-catalog.ts',
-      'apps/www/src/app/(app)/examples/plite/plite-example-styles.css',
-      'apps/www/src/app/globals.css',
-      'apps/www/src/lib/',
-      'apps/www/src/registry/',
-      'packages/platejs/package.json',
-      'packages/plitejs/package.json',
-      'tooling/entrypoints/',
-      'tooling/scripts/docs-sources.mjs',
-      'tooling/scripts/private-files.mjs'
-    ),
+    affected: (files) =>
+      touches(
+        'apps/www/components.json',
+        'apps/www/package.json',
+        'apps/www/registry-shadcn.json',
+        'apps/www/scripts/',
+        'apps/www/src/app/(app)/account/account-catalog.ts',
+        'apps/www/src/app/(app)/examples/plite/plite-example-styles.css',
+        'apps/www/src/app/globals.css',
+        'apps/www/src/lib/',
+        'apps/www/src/registry/',
+        'packages/platejs/package.json',
+        'packages/plitejs/package.json',
+        'tooling/entrypoints/',
+        'tooling/scripts/docs-sources.mjs',
+        'tooling/scripts/private-files.mjs'
+      )(files) ||
+      files.some(
+        (file) =>
+          /^packages\/(?:platejs|plitejs)\/src\//u.test(file) &&
+          !TEST.test(file)
+      ),
     key: [],
   },
   {
@@ -196,9 +202,11 @@ export const steps = [
       )(files) ||
       files.some(
         (file) =>
-          file.startsWith('apps/www/src/registry/') &&
-          !TEST.test(file) &&
-          !/\/__(?:fixtures|snapshots|tests)__\//u.test(file)
+          (/^packages\/(?:platejs|plitejs)\/src\//u.test(file) &&
+            !TEST.test(file)) ||
+          (file.startsWith('apps/www/src/registry/') &&
+            !TEST.test(file) &&
+            !/\/__(?:fixtures|snapshots|tests)__\//u.test(file))
       ),
     key: [],
     // Its own commands materialize these generated outputs from tracked sources

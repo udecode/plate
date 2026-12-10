@@ -14,6 +14,13 @@ import {
   templateSchemaCompatAffected,
 } from './targets.mjs';
 
+const TEMPLATE_SHARED_PATHS = [
+  'private-apps/shared/edge-guard/',
+  'api/pro/registry/floating-discussion/',
+  'api/pro/registry/doc-share/',
+  'business/src/registry/security-kernel/',
+];
+
 export const steps = [
   {
     name: 'bench-targets',
@@ -111,7 +118,7 @@ export const steps = [
     name: 'paired-entrypoints',
     private: true,
     run: 'node tooling/scripts/check-plite-docs.mjs --paired-only',
-    fix: 'Classify dropped plitejs/platejs exports in packages/cli/src/codemod/transforms/plite-to-plate-classification.ts or update PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS in tooling/scripts/check-plite-release-artifacts.mjs, then rerun node tooling/scripts/check-plite-docs.mjs --paired-only',
+    fix: 'Classify dropped plitejs/platejs exports in packages/cli/src/codemod/transforms/plite-to-plate-classification.ts or update PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS in tooling/scripts/plate-facade-diffs.mjs, then rerun node tooling/scripts/check-plite-docs.mjs --paired-only',
     invariant:
       'Every dropped or rebound paired plitejs/platejs export is classified in PLITE_TO_PLATE_CLASSIFICATION and PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS.',
     affected: touches(
@@ -121,8 +128,8 @@ export const steps = [
       'packages/platejs/package.json',
       'packages/cli/src/codemod/transforms/plite-to-plate-classification.ts',
       'tooling/scripts/check-plite-docs.mjs',
-      'tooling/scripts/check-plite-release-artifacts.mjs',
-      'tooling/scripts/export-targets.mjs'
+      'tooling/scripts/export-targets.mjs',
+      'tooling/scripts/plate-facade-diffs.mjs'
     ),
     key: [],
   },
@@ -130,7 +137,7 @@ export const steps = [
     name: 'plite-docs',
     private: true,
     run: 'node tooling/scripts/check-plite-docs.mjs',
-    fix: 'Update Plite/Plate docs, plite-rebound-contracts.tsx, or PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS in tooling/scripts/check-plite-release-artifacts.mjs',
+    fix: 'Update Plite/Plate docs, plite-rebound-contracts.tsx, or PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS in tooling/scripts/plate-facade-diffs.mjs',
     invariant:
       'Paired plitejs/platejs entrypoints match rebound contracts, docs guides, and lowerCamelCase plugin/schema naming.',
     affected: (files) =>
@@ -146,7 +153,7 @@ export const steps = [
         'docs/plite/',
         'packages/platejs/type-tests/plite-rebound-contracts.tsx',
         'packages/plitejs/README.md',
-        'tooling/scripts/check-plite-release-artifacts.mjs'
+        'tooling/scripts/plate-facade-diffs.mjs'
       )(files),
     key: [],
   },
@@ -181,7 +188,8 @@ export const steps = [
         'tooling/scripts/build-package-docs.mjs',
         'tooling/scripts/check-plite-release-artifacts.mjs',
         'tooling/scripts/docs-sources.mjs',
-        'tooling/scripts/measure-browser-handle.mjs'
+        'tooling/scripts/measure-browser-handle.mjs',
+        'tooling/scripts/plate-facade-diffs.mjs'
       )(files) ||
       files.some(
         (file) =>
@@ -318,16 +326,15 @@ export const steps = [
     affected: (files) =>
       touches(
         'apps/www/api-reference-baseline.json',
-        'packages/platejs/package.json',
-        'packages/plitejs/package.json',
         'tooling/scripts/check-api-reference-docs.mjs',
         'tooling/scripts/finding-baseline.mjs',
         'tooling/scripts/plate-public-exports.mjs'
       )(files) ||
       files.some(
         (file) =>
-          /^packages\/(?:plitejs|platejs)\/src\//u.test(file) &&
-          !TEST.test(file)
+          /^packages\/[^/]+\/package\.json$/u.test(file) ||
+          (/^packages\/(?:plitejs|platejs)\/src\//u.test(file) &&
+            !TEST.test(file))
       ),
     key: [],
   },
@@ -541,25 +548,22 @@ export const steps = [
         '.agents/skills/prod-guard/',
         '.prod-guard.json',
         '.github/workflows/',
+        'README.md',
+        'SECURITY.md',
         'api/',
         'apps/plite/next.config',
         'apps/plite/src/',
         'apps/www/next.config',
         'apps/www/public/.well-known/security.txt',
         'apps/www/src/app/robots.ts',
-        'apps/www/src/registry/components/editor/ai-config.ts',
         'apps/www/vercel.json',
         'apps/www/wrangler.',
         'business/package.json',
-        'packages/cli/LICENSE',
-        'packages/cli/package.json',
-        'packages/platejs/LICENSE',
-        'packages/platejs/package.json',
-        'packages/plitejs/LICENSE',
+        'business/scripts/',
+        'business/skills/',
+        'business/src/registry/',
+        'content/docs/license.mdx',
         'packages/plitejs/THIRD_PARTY_NOTICES.md',
-        'packages/plitejs/package.json',
-        'packages/test/LICENSE',
-        'packages/test/package.json',
         'plate-verify/package.json',
         'private-apps/',
         'tooling/scripts/ceo/go-live-sensors.mjs',
@@ -569,10 +573,12 @@ export const steps = [
       )(files) ||
       files.some(
         (file) =>
-          file.startsWith('apps/www/src/') &&
-          !file.startsWith('apps/www/src/components/') &&
-          !file.startsWith('apps/www/src/registry/') &&
-          !file.startsWith('apps/www/src/__tests__/')
+          /^packages\/(?:cli|platejs|plitejs|test)\/(?:LICENSE|package\.json)$/u.test(
+            file
+          ) ||
+          (file.startsWith('apps/www/src/') &&
+            !file.startsWith('apps/www/src/__tests__/') &&
+            !TEST.test(file))
       ),
     key: [],
   },
@@ -605,6 +611,8 @@ export const steps = [
         'docs/development/formal-checks.md',
         'docs/development/plate-workflow.md',
         'docs/plans/topics/ceo-queue.json',
+        'private-apps/paper/src/registry/',
+        'private-apps/space/src/registry/',
         'skills/plate/',
         'tooling/scripts/ceo/',
         'tooling/scripts/check-agent-contracts',
@@ -618,8 +626,10 @@ export const steps = [
         'tooling/scripts/registry-copies.mjs',
         'tooling/scripts/release-channel.mjs'
       )(files) ||
-      files.some((file) =>
-        /^docs\/plans\/topics\/[^/]+-parity\.md$/u.test(file)
+      files.some(
+        (file) =>
+          /^docs\/plans\/topics\/[^/]+-parity\.md$/u.test(file) ||
+          /^private-apps\/(?:paper|space)\/src\/.*-app\.tsx?$/u.test(file)
       ),
     key: [],
   },
@@ -690,13 +700,7 @@ export const steps = [
     fix: 'Fix private-apps/space type/test errors and rerun pnpm check private-space',
     invariant:
       'private-apps/space builds, typechecks, and passes tests against local Plate packages.',
-    affected: touches(
-      'private-apps/space/',
-      'private-apps/shared/edge-guard/',
-      'api/pro/registry/floating-discussion/',
-      'api/pro/registry/doc-share/',
-      'business/src/registry/security-kernel/'
-    ),
+    affected: touches('private-apps/space/', ...TEMPLATE_SHARED_PATHS),
     key: [],
     filesOnly: true,
   },
@@ -715,6 +719,7 @@ export const steps = [
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
           file === 'packages/plitejs/package.json' ||
           file === 'packages/platejs/package.json' ||
+          file === 'packages/platejs/tsconfig.json' ||
           ((file.startsWith('packages/plitejs/src/') ||
             file.startsWith('packages/platejs/src/')) &&
             !TEST.test(file))
@@ -741,14 +746,12 @@ export const steps = [
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
           file === 'packages/plitejs/package.json' ||
           file === 'packages/platejs/package.json' ||
+          file === 'packages/platejs/tsconfig.json' ||
           file === 'packages/plitejs/tsdown.config.mts' ||
           file === 'packages/platejs/tsdown.config.mts' ||
           file === 'tooling/config/tsdown.config.ts' ||
           file === 'tooling/config/direct-package.config.mts' ||
-          file.startsWith('private-apps/shared/edge-guard/') ||
-          file.startsWith('api/pro/registry/floating-discussion/') ||
-          file.startsWith('api/pro/registry/doc-share/') ||
-          file.startsWith('business/src/registry/security-kernel/') ||
+          TEMPLATE_SHARED_PATHS.some((prefix) => file.startsWith(prefix)) ||
           ((file.startsWith('packages/plitejs/src/') ||
             file.startsWith('packages/platejs/src/') ||
             file.startsWith('private-apps/space/')) &&
@@ -765,13 +768,7 @@ export const steps = [
     fix: 'Fix private-apps/paper type/test errors and rerun pnpm check private-paper',
     invariant:
       'private-apps/paper builds, typechecks, and passes tests against local Plate packages.',
-    affected: touches(
-      'private-apps/paper/',
-      'private-apps/shared/edge-guard/',
-      'api/pro/registry/floating-discussion/',
-      'api/pro/registry/doc-share/',
-      'business/src/registry/security-kernel/'
-    ),
+    affected: touches('private-apps/paper/', ...TEMPLATE_SHARED_PATHS),
     key: [],
     filesOnly: true,
   },

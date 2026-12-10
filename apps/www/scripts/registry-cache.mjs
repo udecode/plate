@@ -283,17 +283,6 @@ export function restoreRegistryFromCache(appRoot, cacheHash, options = {}) {
     copyDirFast(path.join(entryDir, 'public/r'), stagedPublic);
     copyDirFast(path.join(entryDir, 'src/__registry__'), stagedRegistry);
 
-    const cachedPreviewStamp = path.join(
-      entryDir,
-      '.registry-build/create-preview.sha256'
-    );
-    if (existsSync(cachedPreviewStamp)) {
-      writeFileSync(
-        path.join(buildRoot, 'create-preview.sha256'),
-        readFileSync(cachedPreviewStamp)
-      );
-    }
-
     swapped.push(
       swapDirectoryAtomically(
         stagedPublic,
@@ -456,19 +445,6 @@ export function saveRegistryToCache(appRoot, cacheHash, options = {}) {
       path.join(appRoot, 'src/__registry__'),
       path.join(tempDir, 'src/__registry__')
     );
-
-    const previewStamp = path.join(
-      appRoot,
-      '.registry-build/create-preview.sha256'
-    );
-    if (existsSync(previewStamp)) {
-      const stagedStamp = path.join(
-        tempDir,
-        '.registry-build/create-preview.sha256'
-      );
-      mkdirSync(path.dirname(stagedStamp), { recursive: true });
-      writeFileSync(stagedStamp, readFileSync(previewStamp));
-    }
 
     writeFileSync(path.join(tempDir, '.ready'), `${cacheHash}\n`);
 
