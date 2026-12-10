@@ -12,6 +12,7 @@ import {
   PipetteIcon,
   RotateCcw,
   X,
+  ZapIcon,
 } from 'lucide-react';
 import { type Editor, getEditorRuntimeOwner } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
@@ -35,6 +36,7 @@ import {
   INK_HIGHLIGHT_SIZES,
   INK_PEN_COLORS,
   INK_PEN_SIZES,
+  INK_PEN_STYLES,
   type InkToolKind,
   toolForInkKind,
   useInkBrushPrefs,
@@ -203,7 +205,7 @@ const normalizeHex = (raw: string): string | null => {
 
 const SIZE_RANGES: Readonly<
   Record<
-    Exclude<InkToolKind, 'lasso'>,
+    Exclude<InkToolKind, 'laser' | 'lasso'>,
     Readonly<{ max: number; min: number; step: number }>
   >
 > = {
@@ -215,6 +217,7 @@ const SIZE_RANGES: Readonly<
 const TOOL_SHORTCUTS: Readonly<Record<string, InkToolKind>> = {
   e: 'eraser',
   h: 'highlighter',
+  k: 'laser',
   l: 'lasso',
   p: 'pen',
 };
@@ -970,7 +973,8 @@ export function InkDock() {
   const activeKind = activeTool ? classifyInkToolKind(activeTool) : null;
   const activeBrush = activeTool?.type === 'draw' ? activeTool.brush : null;
   const showTools = activeKind !== null;
-  const flyoutAllowed = showTools && !collapsed && activeKind !== 'lasso';
+  const flyoutAllowed =
+    showTools && !collapsed && activeKind !== 'lasso' && activeKind !== 'laser';
   const showFlyout = flyoutOpen && flyoutAllowed;
 
   useYieldFloatingToolbar(showTools, { mode: 'all' });
@@ -1058,7 +1062,12 @@ export function InkDock() {
   React.useEffect(
     () =>
       editor.plugin(InkPlugin).viewStore.subscribe((state) => {
-        if (!state.tool || state.hidden || state.tool.type === 'lasso') {
+        if (
+          !state.tool ||
+          state.hidden ||
+          state.tool.type === 'lasso' ||
+          state.tool.type === 'laser'
+        ) {
           setFlyoutOpen(false);
         }
       }),
@@ -1159,11 +1168,13 @@ export function InkDock() {
       if (event.key === '[' || event.key === ']') {
         const current = ink.viewStore.get('tool');
 
-        if (!current || current.type === 'lasso') return;
+        if (!current || current.type === 'lasso' || current.type === 'laser') {
+          return;
+        }
 
         const kind = classifyInkToolKind(current);
 
-        if (kind === 'lasso') return;
+        if (kind === 'lasso' || kind === 'laser') return;
 
         const range = SIZE_RANGES[kind];
         const delta = event.key === ']' ? range.step : -range.step;
@@ -1177,7 +1188,12 @@ export function InkDock() {
         event.preventDefault();
         if (nextSize !== sizeNow) {
           if (current.type === 'erase') {
-            ink.api.setTool({ size: nextSize, type: 'erase' });
+            ink.api.setTool({
+              mode: current.mode,
+              only: current.only,
+              size: nextSize,
+              type: 'erase',
+            });
           } else {
             ink.api.setTool({
               brush: { ...current.brush, size: nextSize },
@@ -1303,7 +1319,7 @@ export function InkDock() {
     byKeyboard: boolean,
     anchor?: HTMLElement | null
   ) => {
-    if (kind === activeKind && kind !== 'lasso') {
+    if (kind === activeKind && kind !== 'lasso' && kind !== 'laser') {
       if (showFlyout) closeFlyout('pick');
       else openFlyout(byKeyboard, anchor);
 
@@ -1312,7 +1328,9 @@ export function InkDock() {
     editor
       .plugin(InkPlugin)
       .api.setTool(toolForInkKind(getInkBrushPrefs(editor), kind));
-    if (kind === 'lasso' && showFlyout) closeFlyout('pick');
+    if ((kind === 'lasso' || kind === 'laser') && showFlyout) {
+      closeFlyout('pick');
+    }
   };
 
   const setBrush = (patch: Partial<InkBrush>) => {
@@ -1328,7 +1346,12 @@ export function InkDock() {
     const current = ink.viewStore.get('tool');
 
     if (current?.type === 'erase') {
-      ink.api.setTool({ mode: current.mode, size, type: 'erase' });
+      ink.api.setTool({
+        mode: current.mode,
+        only: current.only,
+        size,
+        type: 'erase',
+      });
     } else setBrush({ size });
   };
 
@@ -1337,7 +1360,26 @@ export function InkDock() {
     const current = ink.viewStore.get('tool');
 
     if (current?.type === 'erase') {
-      ink.api.setTool({ mode, size: current.size, type: 'erase' });
+      ink.api.setTool({
+        mode,
+        only: current.only,
+        size: current.size,
+        type: 'erase',
+      });
+    }
+  };
+
+  const setEraserOnly = (only: 'all' | 'highlighter') => {
+    const ink = editor.plugin(InkPlugin);
+    const current = ink.viewStore.get('tool');
+
+    if (current?.type === 'erase') {
+      ink.api.setTool({
+        mode: current.mode,
+        only,
+        size: current.size,
+        type: 'erase',
+      });
     }
   };
 
@@ -1420,6 +1462,12 @@ export function InkDock() {
     },
     { icon: <EraserNib />, kind: 'eraser', label: 'Eraser', shortcut: 'E' },
     { icon: <LassoNib />, kind: 'lasso', label: 'Lasso', shortcut: 'L' },
+    {
+      icon: <ZapIcon />,
+      kind: 'laser',
+      label: 'Laser',
+      shortcut: 'K',
+    },
   ] as const;
   const activeIcon = tools.find((item) => item.kind === activeKind)?.icon;
 
@@ -1578,7 +1626,7 @@ export function InkDock() {
                 aria-label="Expand ink tools"
                 className={cn(
                   'size-11 rounded-full p-0 hover:bg-transparent',
-                  activeKind === 'lasso'
+                  activeKind === 'lasso' || activeKind === 'laser'
                     ? 'items-center justify-center [&_svg]:size-5!'
                     : 'items-end justify-center overflow-hidden [&_svg]:h-10! [&_svg]:w-6! [&_svg]:translate-y-1.5 [&_svg]:transition-transform [&_svg]:duration-200 hover:[&_svg]:translate-y-0.5'
                 )}
@@ -1605,7 +1653,7 @@ export function InkDock() {
                   <ToolbarButton
                     aria-label={item.label}
                     className={
-                      item.kind === 'lasso'
+                      item.kind === 'lasso' || item.kind === 'laser'
                         ? 'my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 [&_svg]:size-4.5!'
                         : 'h-11 w-8 items-end justify-center overflow-hidden rounded-none bg-transparent p-0 hover:bg-transparent aria-pressed:bg-transparent [&_svg]:h-11! [&_svg]:w-6.5! [&_svg]:translate-y-2.5 [&_svg]:drop-shadow-[0_1px_1px_rgba(0,0,0,0.14)] [&_svg]:transition-[transform,filter] [&_svg]:duration-300 [&_svg]:ease-[cubic-bezier(0.175,0.885,0.32,1.1)] hover:[&_svg]:translate-y-1 aria-pressed:[&_svg]:translate-y-0 aria-pressed:[&_svg]:drop-shadow-[0_4px_6px_rgba(0,0,0,0.22)] motion-reduce:[&_svg]:transition-none'
                     }
@@ -1661,10 +1709,12 @@ export function InkDock() {
                   <span className="hidden px-1.5 text-xs text-muted-foreground sm:inline">
                     {activeKind === 'eraser'
                       ? 'Drag over ink to erase'
-                      : 'Circle ink to select'}
+                      : activeKind === 'laser'
+                        ? 'Drag to point (fades)'
+                        : 'Circle ink to select'}
                   </span>
                 )}
-                {activeKind !== 'lasso' && (
+                {activeKind !== 'lasso' && activeKind !== 'laser' && (
                   <ToolbarButton
                     aria-expanded={showFlyout}
                     aria-label="Brush options"
@@ -1825,7 +1875,7 @@ export function InkDock() {
             side="top"
             sideOffset={10}
           >
-            {activeKind && activeKind !== 'lasso' && (
+            {activeKind && activeKind !== 'lasso' && activeKind !== 'laser' && (
               <div className="flex flex-col gap-2">
                 <InkSizeSlider
                   color={activeBrush?.color ?? 'currentColor'}
@@ -1864,31 +1914,71 @@ export function InkDock() {
                     </button>
                   ))}
                 </div>
-                {activeKind === 'eraser' && tool?.type === 'erase' && (
+                {activeKind === 'pen' && activeBrush && (
                   <div
-                    aria-label="Eraser mode"
-                    className="grid grid-cols-2 gap-1"
-                    data-slot="ink-eraser-mode-toggle"
+                    aria-label="Pen style"
+                    className="grid grid-cols-3 gap-1"
+                    data-slot="ink-pen-style-toggle"
                     role="group"
                   >
-                    {(
-                      [
-                        ['stroke', 'Whole'],
-                        ['partial', 'Partial'],
-                      ] as const
-                    ).map(([mode, label]) => (
+                    {INK_PEN_STYLES.map((item) => (
                       <button
-                        aria-pressed={(tool.mode ?? 'stroke') === mode}
-                        className="flex h-7 items-center justify-center rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-                        key={mode}
-                        onClick={() => setEraserMode(mode)}
+                        aria-pressed={
+                          (activeBrush.style ?? 'solid') === item.value
+                        }
+                        className="flex h-7 items-center justify-center rounded-md px-1 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                        key={item.value}
+                        onClick={() => setBrush({ style: item.value })}
                         onMouseDown={keepFocus}
                         type="button"
                       >
-                        {label}
+                        {item.label}
                       </button>
                     ))}
                   </div>
+                )}
+                {activeKind === 'eraser' && tool?.type === 'erase' && (
+                  <>
+                    <div
+                      aria-label="Eraser mode"
+                      className="grid grid-cols-2 gap-1"
+                      data-slot="ink-eraser-mode-toggle"
+                      role="group"
+                    >
+                      {(
+                        [
+                          ['stroke', 'Whole'],
+                          ['partial', 'Partial'],
+                        ] as const
+                      ).map(([mode, label]) => (
+                        <button
+                          aria-pressed={(tool.mode ?? 'stroke') === mode}
+                          className="flex h-7 items-center justify-center rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                          key={mode}
+                          onClick={() => setEraserMode(mode)}
+                          onMouseDown={keepFocus}
+                          type="button"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      aria-pressed={tool.only === 'highlighter'}
+                      className="flex h-7 items-center justify-between rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                      data-slot="ink-eraser-highlighter-only"
+                      onClick={() =>
+                        setEraserOnly(
+                          tool.only === 'highlighter' ? 'all' : 'highlighter'
+                        )
+                      }
+                      onMouseDown={keepFocus}
+                      type="button"
+                    >
+                      <span>Highlights only</span>
+                      <span>{tool.only === 'highlighter' ? 'On' : 'Off'}</span>
+                    </button>
+                  </>
                 )}
                 {activeBrush && (
                   <>

@@ -1,6 +1,12 @@
 'use client';
 
-import { EyeIcon, EyeOffIcon, Trash2Icon } from 'lucide-react';
+import {
+  EyeIcon,
+  EyeOffIcon,
+  PlayIcon,
+  SquareIcon,
+  Trash2Icon,
+} from 'lucide-react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseInkPlugin, type InkDigitizedMode } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
@@ -56,6 +62,10 @@ function InkSwitchToolbarButtonInner() {
   const hiddenAuthors = useViewStore(InkPlugin, (state) => state.hiddenAuthors);
   const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
   const printInk = useViewStore(InkPlugin, (state) => state.printInk);
+  const replaying = useViewStore(InkPlugin, (state) => state.replaying);
+  const hasVisibleMarks = useEditorSelector(
+    (current) => current.plugin(BaseInkPlugin).read.marks().length > 0
+  );
   const authors = useEditorSelector((current) => {
     const names = new Set<string>();
 
@@ -171,6 +181,19 @@ function InkSwitchToolbarButtonInner() {
               <DropdownMenuSeparator />
             </>
           )}
+
+          <DropdownMenuItem
+            disabled={hidden || !hasVisibleMarks}
+            onSelect={() => {
+              const ink = editor.plugin(InkPlugin).api;
+
+              if (replaying) ink.stopReplay();
+              else ink.replayMarks();
+            }}
+          >
+            {replaying ? <SquareIcon /> : <PlayIcon />}
+            {replaying ? 'Stop replay' : 'Replay ink'}
+          </DropdownMenuItem>
 
           <DropdownMenuItem
             disabled={readOnly || !hasRemovableDigitized}

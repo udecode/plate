@@ -24,20 +24,28 @@ export function InkBrushCursor({ activeTool, layer }: InkBrushCursorProps) {
     ? null
     : activeTool.type === 'erase'
       ? 'eraser'
-      : activeTool.type === 'draw'
-        ? activeTool.brush.opacity < 1
-          ? 'highlighter'
-          : 'pen'
-        : null;
+      : activeTool.type === 'laser'
+        ? 'pen'
+        : activeTool.type === 'draw'
+          ? activeTool.brush.opacity < 1
+            ? 'highlighter'
+            : 'pen'
+          : null;
   const size = !activeTool
     ? 0
     : activeTool.type === 'erase'
       ? Math.max(activeTool.size, 12)
-      : activeTool.type === 'draw'
-        ? Math.max(activeTool.brush.size, 7)
-        : 0;
+      : activeTool.type === 'laser'
+        ? 10
+        : activeTool.type === 'draw'
+          ? Math.max(activeTool.brush.size, 7)
+          : 0;
   const color =
-    activeTool?.type === 'draw' ? activeTool.brush.color : undefined;
+    activeTool?.type === 'draw'
+      ? activeTool.brush.color
+      : activeTool?.type === 'laser'
+        ? (activeTool.color ?? '#ef4444')
+        : undefined;
   const opacity = activeTool?.type === 'draw' ? activeTool.brush.opacity : 1;
 
   React.useEffect(() => {

@@ -7,6 +7,7 @@ import {
   type InkStrokePlaybackPayload,
   type InkTool,
 } from '../../../features/ink/lib';
+import { isInkBrushStyle } from '../../../features/ink/lib/inkBrushStyle.internal';
 import {
   collectLowestInkBlocks,
   INK_CLIPBOARD_MIME,
@@ -27,6 +28,11 @@ import {
 } from './inkAnchor.internal';
 import { renderInkPassageImages } from './inkImages.internal';
 import { requestInkExitFocus } from './inkInput.internal';
+import {
+  type InkReplayOptions,
+  startInkReplay,
+  stopInkReplay,
+} from './inkReplay.internal';
 import {
   createInkStrokeTextDecoration,
   type InkStrokeBlobStore,
@@ -50,6 +56,7 @@ export type {
   InkAnchorLayout,
   InkAnchorMeasureOptions,
   InkAnchorTarget,
+  InkReplayOptions,
   InkStrokeBlobStore,
   InkStrokePlaybackOptions,
   InkStrokeTextPaintContext,
@@ -248,6 +255,13 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
         draft.printInk = printInk;
       });
     },
+    /** Play back placed freehand ink marks chronologically in this view. */
+    replayMarks: (options?: InkReplayOptions): boolean =>
+      startInkReplay(editor, options),
+    /** Stop any active ink replay in this view and restore all marks immediately. */
+    stopReplay: (): void => {
+      stopInkReplay(editor);
+    },
     /**
      * Turn the Draw tool on with `tool`, or off with `null`. Returns false and
      * changes nothing when it would turn the tool on in a read-only view, or
@@ -274,7 +288,12 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
           (tool.type === 'draw' &&
             (!within(tool.brush.opacity, 1) ||
               typeof tool.brush.color !== 'string' ||
-              tool.brush.color.length === 0))
+              tool.brush.color.length === 0 ||
+              (tool.brush.style !== undefined &&
+                !isInkBrushStyle(tool.brush.style)))) ||
+          (tool.type === 'laser' &&
+            tool.color !== undefined &&
+            (typeof tool.color !== 'string' || tool.color.length === 0))
         ) {
           return false;
         }

@@ -32,6 +32,7 @@ import {
   markActiveInkView,
   requestInkExitFocus,
 } from './inkInput.internal';
+import { attachInkLaser } from './inkLaser.internal';
 import { createInkSurface } from './inkPaint.internal';
 import { attachInkPick } from './inkPick.internal';
 import {
@@ -42,6 +43,10 @@ import {
 } from './inkPlacement.internal';
 import { InkPlugin } from './InkPlugin';
 import { attachInkPresence } from './inkPresence.internal';
+import {
+  createInkReplayController,
+  registerInkReplayController,
+} from './inkReplay.internal';
 import { InkSelectionBox } from './InkSelectionBox.internal';
 import { observeInkLayout } from './inkWatch.internal';
 
@@ -318,6 +323,7 @@ function InkLayer({
   const [remoteGroup, setRemoteGroup] = React.useState<SVGGElement | null>(
     null
   );
+  const [laserGroup, setLaserGroup] = React.useState<SVGGElement | null>(null);
   const paintedRef = React.useRef<InkPlaced>(NOTHING_PLACED);
   const [selectionPainted, setSelectionPainted] = React.useState<
     InkPlaced['ink']
@@ -587,9 +593,30 @@ function InkLayer({
 
       return cachedShownSet.has(mark);
     };
+    const laser = attachInkLaser({
+      fingerDraws: readsFingerDraws,
+      laserGroup,
+      layer,
+      onPoint: presence.onLaserPoint,
+      onStrokeEnd: presence.onStrokeEnd,
+      tool: live,
+    });
     const picker = attachInkPick({
-      canErase: (mark) =>
-        isShownMark(mark) && view.plugin(InkPlugin).read.canRemoveMark(mark.id),
+      canErase: (mark) => {
+        if (
+          !isShownMark(mark) ||
+          !view.plugin(InkPlugin).read.canRemoveMark(mark.id)
+        ) {
+          return false;
+        }
+        const active = live();
+
+        return (
+          active?.type !== 'erase' ||
+          active.only !== 'highlighter' ||
+          mark.brush.opacity < 1
+        );
+      },
       editor,
       eraserRing: eraserRing.current ?? undefined,
       fingerDraws: readsFingerDraws,
@@ -626,7 +653,21 @@ function InkLayer({
     let printing = false;
     let scrollStartedAt: number | undefined;
     let stopArrival: (() => void) | undefined;
+    const replay = createInkReplayController({
+      getPainted: () => painted.ink,
+      onStateChange: (replaying) => {
+        tools.set((draft) => {
+          draft.replaying = replaying;
+        });
+      },
+      paint: (items) => {
+        surface.paint(items);
+      },
+      win,
+    });
+    const unregisterReplay = registerInkReplayController(view, replay);
     const show = (next: InkPlaced) => {
+      if (replay.isReplaying()) replay.stop();
       painted = next;
       paintedRef.current = next;
       surface.paint(next.ink);
@@ -794,6 +835,8 @@ function InkLayer({
     const end = () => {
       attached.cancel();
       picker.cancel();
+      laser.cancel();
+      replay.stop();
     };
     const stopTool = tools.subscribe((state, previous) => {
       if (
@@ -842,10 +885,13 @@ function InkLayer({
       win?.removeEventListener('afterprint', onAfterPrint);
       attached.detach();
       picker.detach();
+      laser.detach();
+      replay.stop();
+      unregisterReplay();
       presence.detach();
       surface.destroy();
     };
-  }, [editableRef, editor, layer, remoteGroup, surface, view]);
+  }, [editableRef, editor, laserGroup, layer, remoteGroup, surface, view]);
 
   React.useLayoutEffect(() => {
     surface?.setLook(hidden, picked, digitizedMode);
@@ -887,6 +933,7 @@ function InkLayer({
       <svg aria-hidden data-ink-strokes="" style={INK_STROKES_SVG_STYLE}>
         <g ref={setStrokesGroup} />
         <g data-ink-remote-live="" ref={setRemoteGroup} />
+        <g data-ink-laser-layer="" ref={setLaserGroup} />
         <path data-ink-stroke="" ref={preview} />
         <circle
           data-ink-eraser-ring=""

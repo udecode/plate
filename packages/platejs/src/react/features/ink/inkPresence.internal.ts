@@ -4,6 +4,7 @@ import { inkOutline } from './inkPaint.internal';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const INK_PRESENCE_SURFACE = 'ink';
+const INK_LASER_SURFACE = 'ink-laser';
 const BROADCAST_INTERVAL_MS = 32;
 const MAX_REMOTE_SAMPLES = 256;
 const REMOTE_STALE_MS = 4000;
@@ -83,12 +84,14 @@ type RemoteTrail = {
 
 export type InkPresenceHandle = Readonly<{
   detach: () => void;
+  onLaserPoint: (x: number, y: number, color: string) => void;
   onStrokeEnd: () => void;
   onStrokePoint: (x: number, y: number, brush: InkBrush) => void;
 }>;
 
 const NOOP_PRESENCE: InkPresenceHandle = {
   detach: () => {},
+  onLaserPoint: () => {},
   onStrokeEnd: () => {},
   onStrokePoint: () => {},
 };
@@ -123,7 +126,9 @@ export const attachInkPresence = ({
     const activeIds = new Set<string>();
 
     for (const item of pointers) {
-      if (item.pointer.surface !== INK_PRESENCE_SURFACE) continue;
+      const isLaser = item.pointer.surface === INK_LASER_SURFACE;
+
+      if (item.pointer.surface !== INK_PRESENCE_SURFACE && !isLaser) continue;
       const { x, y } = item.pointer;
       const peerId = item.peer ?? item.sessionId;
 
@@ -140,7 +145,10 @@ export const attachInkPresence = ({
 
         group.setAttribute('data-ink-remote-session', peerId);
         group.setAttribute('data-ink-remote-author', item.actor);
-        path.setAttribute('data-ink-remote-stroke', '');
+        path.setAttribute(
+          isLaser ? 'data-ink-remote-laser' : 'data-ink-remote-stroke',
+          ''
+        );
         nib.setAttribute('data-ink-remote-nib', '');
         group.append(path, nib);
         remoteGroup.append(group);
@@ -212,6 +220,27 @@ export const attachInkPresence = ({
       for (const sessionId of [...trails.keys()]) {
         removeTrail(sessionId);
       }
+    },
+    onLaserPoint: (x, y, color) => {
+      const now = performance.now();
+
+      if (activeLocal && now - lastBroadcastAt < BROADCAST_INTERVAL_MS) return;
+      lastBroadcastAt = now;
+      activeLocal = true;
+
+      const brushKey = `laser|${color}`;
+
+      if (brushKey !== lastBrushKey) {
+        lastBrushKey = brushKey;
+        sync.setPresenceMeta({
+          ink: { c: color, o: 0.9, s: 4 },
+        });
+      }
+      sync.setPresencePointer({
+        surface: INK_LASER_SURFACE,
+        x: Math.round(x * 10) / 10,
+        y: Math.round(y * 10) / 10,
+      });
     },
     onStrokeEnd: () => {
       if (!activeLocal) return;

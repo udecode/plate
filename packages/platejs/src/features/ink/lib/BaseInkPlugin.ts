@@ -31,6 +31,7 @@ import {
   matchMarginBlock,
   matchMarkBlock,
 } from './inkAnchor.internal';
+import { isInkBrushStyle } from './inkBrushStyle.internal';
 import {
   buildInkClipboardPayloadFromBlocks,
   collectLowestInkBlocks,
@@ -134,6 +135,15 @@ export type {
 /** Which way a mark's text runs. */
 export type InkDirection = 'ltr' | 'rtl';
 
+/** Visual nib/stroke style of an opaque ink pen. Defaults to `'solid'`. */
+export type InkBrushStyle =
+  | 'calligraphy'
+  | 'dashed'
+  | 'dotted'
+  | 'fountain'
+  | 'pencil'
+  | 'solid';
+
 /**
  * The pen a mark was drawn with. `opacity` runs from 0 to 1. `size` is the
  * line's width at full pressure, and a lighter press paints thinner.
@@ -142,6 +152,7 @@ export type InkBrush = Readonly<{
   color: string;
   opacity: number;
   size: number;
+  style?: InkBrushStyle;
 }>;
 
 /**
@@ -271,7 +282,13 @@ export type InkMarkInput = Readonly<{
  */
 export type InkTool =
   | Readonly<{ brush: InkBrush; type: 'draw' }>
-  | Readonly<{ mode?: 'partial' | 'stroke'; size: number; type: 'erase' }>
+  | Readonly<{
+      mode?: 'partial' | 'stroke';
+      only?: 'all' | 'highlighter';
+      size: number;
+      type: 'erase';
+    }>
+  | Readonly<{ color?: string; type: 'laser' }>
   | Readonly<{ type: 'lasso' }>;
 
 /** How a view renders digitized marks: hidden, dimmed at 30% opacity, or full opacity. */
@@ -289,6 +306,7 @@ export type InkViewState = {
   hiddenAuthors: readonly string[];
   picked: readonly string[];
   printInk: boolean;
+  replaying: boolean;
   tool: InkTool | null;
 };
 
@@ -766,6 +784,12 @@ const encodeMark = (
     typeof input.brush === 'object' && input.brush !== null
       ? input.brush
       : refuse('brush must be an object');
+  const style =
+    brush.style === undefined || brush.style === 'solid'
+      ? undefined
+      : isInkBrushStyle(brush.style)
+        ? brush.style
+        : refuse('brush.style must be a valid ink brush style');
   const place =
     margin === undefined
       ? { runs: list(runs) }
@@ -785,6 +809,7 @@ const encodeMark = (
       opacity: numberIn(brush.opacity, 'brush.opacity', 0, 1),
       origins: list(origins),
       size: numberIn(brush.size, 'brush.size', 0),
+      ...(style ? { style } : {}),
       ...place,
     },
   };
@@ -896,12 +921,19 @@ const decodeMark = (
       typeof record.author === 'string'
         ? record.author
         : refuse('author must be a string');
+    const style =
+      record.style === undefined
+        ? undefined
+        : isInkBrushStyle(record.style) && record.style !== 'solid'
+          ? record.style
+          : refuse('style must be a valid non-default ink brush style');
     const mark = {
       at: numberIn(record.at, 'at'),
       brush: {
         color: textIn(record.color, 'color'),
         opacity: numberIn(record.opacity, 'opacity'),
         size: numberIn(record.size, 'size'),
+        ...(style ? { style } : {}),
       },
       direction: directionIn(record.direction),
       ...(record.runs === undefined
@@ -1337,6 +1369,7 @@ export const BaseInkPlugin = definePlugin('ink', {
     hiddenAuthors: [],
     picked: [],
     printInk: true,
+    replaying: false,
     tool: null,
   }),
   on: {
@@ -2298,6 +2331,7 @@ export const BaseInkPlugin = definePlugin('ink', {
       ): string[] => {
         const { brush } = patch;
         const set: Record<string, unknown> = {};
+        const unset: string[] = [];
 
         if (brush.color !== undefined) {
           if (typeof brush.color !== 'string' || brush.color.length === 0) {
@@ -2321,7 +2355,14 @@ export const BaseInkPlugin = definePlugin('ink', {
           }
           set.size = brush.size;
         }
-        if (Object.keys(set).length === 0) return [];
+        if (brush.style !== undefined) {
+          if (!isInkBrushStyle(brush.style)) {
+            return [];
+          }
+          if (brush.style === 'solid') unset.push('style');
+          else set.style = brush.style;
+        }
+        if (Object.keys(set).length === 0 && unset.length === 0) return [];
 
         const store = getValueRecords(tx.value());
         const marks = getRecordSetVersion(store, MARKS);
@@ -2338,7 +2379,10 @@ export const BaseInkPlugin = definePlugin('ink', {
           ) {
             continue;
           }
-          tx.records.patch(MARKS, id, { set });
+          tx.records.patch(MARKS, id, {
+            ...(Object.keys(set).length > 0 ? { set } : {}),
+            ...(unset.length > 0 ? { unset } : {}),
+          });
           updated.push(id);
         }
 

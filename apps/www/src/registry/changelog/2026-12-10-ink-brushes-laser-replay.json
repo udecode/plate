@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-ink-brushes-laser-replay",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-ink-brushes-laser-replay.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add pen brush styles, highlighter-only eraser, laser pointer, and ink replay controls",
+  "targets": [
+    {
+      "name": "ink-dock",
+      "files": ["apps/www/src/registry/components/editor/ink-dock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "draw-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/draw-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-switch-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ink-switch-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-ink-dock-brushes-laser",
+      "kind": "behavior",
+      "summary": "Adds pen style presets (`Solid`, `Fountain`, `Calligraphy`, `Pencil`, `Dashed`, `Dotted`), a Highlights only eraser toggle, and a Laser pointer tool (`K`).",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-dock", "draw-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-ink-brushes-laser-replay",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-10-ink-brushes-laser-replay-2",
+      "kind": "behavior",
+      "summary": "Adds a Replay ink / Stop replay action wired to `InkPlugin.api.replayMarks` and `stopReplay`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-switch-toolbar-button"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-ink-brushes-laser-replay",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

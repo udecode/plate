@@ -1,0 +1,15 @@
+---
+id: 2026-12-10-ink-brushes-laser-replay
+date: 2026-12-10
+status: draft
+kind: behavior
+summary: 'Add pen brush styles, highlighter-only eraser, laser pointer, and ink replay controls'
+change: { 'type': 'source', 'date': '2026-12-10', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-10-ink-dock-brushes-laser","kind":"behavior","migrationNotes":[]} -->
+
+- **`ink-dock`**, **`draw-toolbar-button`**: Adds pen style presets (`Solid`, `Fountain`, `Calligraphy`, `Pencil`, `Dashed`, `Dotted`), a **Highlights only** eraser toggle, and a **Laser** pointer tool (`K`).
+- **`ink-switch-toolbar-button`**: Adds a **Replay ink** / **Stop replay** action wired to `InkPlugin.api.replayMarks` and `stopReplay`.

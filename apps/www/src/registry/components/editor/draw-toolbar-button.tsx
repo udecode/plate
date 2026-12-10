@@ -5,26 +5,38 @@ import {
   HighlighterIcon,
   LassoIcon,
   PenToolIcon,
+  ZapIcon,
 } from 'lucide-react';
 import { type Editor, getEditorRuntimeOwner } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import type { InkBrush, InkTool } from 'platejs/ink';
+import type { InkBrush, InkBrushStyle, InkTool } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
 import { useEditor, useEditorSelector, useViewStore } from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
-export type InkToolKind = 'eraser' | 'highlighter' | 'lasso' | 'pen';
+export type InkToolKind = 'eraser' | 'highlighter' | 'laser' | 'lasso' | 'pen';
 
 /** The brush each Draw tool comes back with, shared by every view of one editor. */
 export type InkBrushPrefs = Readonly<{
   eraserMode: 'partial' | 'stroke';
+  eraserOnly: 'all' | 'highlighter';
   eraserSize: number;
   highlighter: InkBrush;
+  laserColor: string;
   lastKind: InkToolKind;
   pen: InkBrush;
 }>;
+
+export const INK_PEN_STYLES = [
+  { label: 'Solid', value: 'solid' },
+  { label: 'Fountain', value: 'fountain' },
+  { label: 'Calligraphy', value: 'calligraphy' },
+  { label: 'Pencil', value: 'pencil' },
+  { label: 'Dashed', value: 'dashed' },
+  { label: 'Dotted', value: 'dotted' },
+] as const satisfies ReadonlyArray<{ label: string; value: InkBrushStyle }>;
 
 /**
  * Okabe-Ito pen colors, which stay distinct under common color blindness.
@@ -52,12 +64,14 @@ export const INK_ERASER_SIZES = [12, 16, 24] as const;
 
 const DEFAULT_PREFS: InkBrushPrefs = Object.freeze({
   eraserMode: 'stroke',
+  eraserOnly: 'all',
   eraserSize: INK_ERASER_SIZES[1],
   highlighter: Object.freeze({
     color: INK_HIGHLIGHT_COLORS[0].value,
     opacity: 0.4,
     size: INK_HIGHLIGHT_SIZES[1],
   }),
+  laserColor: '#ef4444',
   lastKind: 'pen',
   pen: Object.freeze({
     color: INK_PEN_COLORS[0].value,
@@ -82,11 +96,16 @@ const brushEntry = (owner: object) => {
 };
 
 const sameBrush = (a: InkBrush, b: InkBrush) =>
-  a.color === b.color && a.opacity === b.opacity && a.size === b.size;
+  a.color === b.color &&
+  a.opacity === b.opacity &&
+  a.size === b.size &&
+  (a.style ?? 'solid') === (b.style ?? 'solid');
 
 const samePrefs = (a: InkBrushPrefs, b: InkBrushPrefs) =>
   a.eraserMode === b.eraserMode &&
+  a.eraserOnly === b.eraserOnly &&
   a.eraserSize === b.eraserSize &&
+  a.laserColor === b.laserColor &&
   a.lastKind === b.lastKind &&
   sameBrush(a.highlighter, b.highlighter) &&
   sameBrush(a.pen, b.pen);
@@ -94,6 +113,7 @@ const samePrefs = (a: InkBrushPrefs, b: InkBrushPrefs) =>
 /** Which dock tool `tool` is: a see-through brush is the highlighter. */
 export const classifyInkToolKind = (tool: InkTool): InkToolKind => {
   if (tool.type === 'erase') return 'eraser';
+  if (tool.type === 'laser') return 'laser';
   if (tool.type === 'lasso') return 'lasso';
 
   return tool.brush.opacity < 1 ? 'highlighter' : 'pen';
@@ -107,10 +127,12 @@ export const toolForInkKind = (
   if (kind === 'eraser') {
     return {
       mode: prefs.eraserMode,
+      only: prefs.eraserOnly,
       size: prefs.eraserSize,
       type: 'erase',
     };
   }
+  if (kind === 'laser') return { color: prefs.laserColor, type: 'laser' };
   if (kind === 'lasso') return { type: 'lasso' };
 
   return { brush: prefs[kind], type: 'draw' };
@@ -154,7 +176,15 @@ const rememberTool = (editor: Editor, tool: InkTool) => {
       return {
         ...prefs,
         eraserMode: tool.mode ?? 'stroke',
+        eraserOnly: tool.only ?? 'all',
         eraserSize: tool.size,
+        lastKind: kind,
+      };
+    }
+    if (tool.type === 'laser') {
+      return {
+        ...prefs,
+        laserColor: tool.color ?? prefs.laserColor,
         lastKind: kind,
       };
     }
@@ -206,6 +236,7 @@ export function useInkBrushPrefs(): InkBrushPrefs {
 const KIND_ICONS = {
   eraser: <EraserIcon />,
   highlighter: <HighlighterIcon />,
+  laser: <ZapIcon />,
   lasso: <LassoIcon />,
   pen: <PenToolIcon />,
 } as const;

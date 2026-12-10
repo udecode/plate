@@ -6,55 +6,29 @@ import type {
   InkSample,
 } from '../../../features/ink/lib';
 import {
-  strokeCurvedPolygon,
-  strokePolygonPoints,
-} from '../../../internal/penStroke.internal';
+  effectiveInkBrushOpacity,
+  inkBrushOutlinePath,
+  inkBrushPolygonPoints,
+} from '../../../features/ink/lib/inkBrushStyle.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import type { InkClipRect } from './inkScrollClip.internal';
-
-// perfect-freehand draws a point's radius as size * (0.5 - thinning * (0.5 -
-// pressure)), so a full-pressure point reaches size * (1 + thinning) / 2.
-// Painting opaque pens at brush.size / (1 + thinning) keeps that reach at
-// brush.size / 2 while showing pressure; translucent highlighters hold constant
-// width (thinning 0) with flat chisel ends.
-const INK_THINNING = 0.25;
-
-const shapeOf = ({ opacity, size }: InkBrush) =>
-  opacity < 1
-    ? { flatEnds: true, size, thinning: 0 }
-    : {
-        size: size / (1 + INK_THINNING),
-        thinning: INK_THINNING,
-      };
 
 export const inkStrokeOutlinesPoints = (
   brush: InkBrush,
   strokes: ReadonlyArray<readonly InkSample[]>
-): ReadonlyArray<ReadonlyArray<readonly [number, number]>> => {
-  const shape = shapeOf(brush);
-
-  return strokes.map((samples) =>
-    strokePolygonPoints(
-      samples.map(([x, y, pressure]) => [x, y, pressure] as const),
-      shape,
-      true
-    )
+): ReadonlyArray<ReadonlyArray<readonly [number, number]>> =>
+  strokes.flatMap((samples) =>
+    inkBrushPolygonPoints(samples, brush, { last: true })
   );
-};
 
 export const inkOutlinePoints = ({ brush, samples }: InkMark) =>
-  inkStrokeOutlinesPoints(brush, [samples])[0];
+  inkStrokeOutlinesPoints(brush, [samples])[0] ?? [];
 
 export const inkOutline = (
   samples: readonly InkSample[],
   brush: InkBrush,
   { dx = 0, dy = 0, last = true } = {}
-) =>
-  strokeCurvedPolygon(
-    samples.map(([x, y, pressure]) => [x + dx, y + dy, pressure] as const),
-    shapeOf(brush),
-    last
-  );
+) => inkBrushOutlinePath(samples, brush, { dx, dy, last });
 
 const inkStrokesOutline = (
   strokes: ReadonlyArray<readonly InkSample[]>,
@@ -318,11 +292,12 @@ export const createInkSurface = (
         path.setAttribute('fill', color);
       }
       if (inked || digitizedChanged || opacityChanged) {
+        const renderedOpacity = effectiveInkBrushOpacity(mark.brush);
         const baseOpacity = dimmed
-          ? opacity * DIGITIZED_OPACITY
+          ? renderedOpacity * DIGITIZED_OPACITY
           : drifted
-            ? opacity * DRIFTED_OPACITY
-            : opacity;
+            ? renderedOpacity * DRIFTED_OPACITY
+            : renderedOpacity;
         const nextOpacity = erasing
           ? baseOpacity * ERASING_PREVIEW_OPACITY
           : baseOpacity;

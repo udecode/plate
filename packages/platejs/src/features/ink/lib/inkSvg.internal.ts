@@ -13,8 +13,8 @@ import {
   TextApi,
   type TextQuoteAnchor,
 } from '../../../facade';
-import { strokeCurvedPolygon } from '../../../internal/penStroke.internal';
 import type {
+  InkBrush,
   InkCopy,
   InkLine,
   InkMark,
@@ -23,6 +23,10 @@ import type {
   InkSample,
 } from './BaseInkPlugin';
 import { matchMarkBlock } from './inkAnchor.internal';
+import {
+  effectiveInkBrushOpacity,
+  inkBrushOutlinePath,
+} from './inkBrushStyle.internal';
 import { alignClusterPlacements } from './inkCluster.internal';
 import {
   INK_VOID,
@@ -36,7 +40,6 @@ import {
   pointOffsetInBlock,
 } from './inkMatch.internal';
 
-const INK_THINNING = 0.25;
 const CROP_PADDING = 8;
 const DEFAULT_MAX_SIDE = 2048;
 const INK_PAPER_COLOR = '#1a1a1a';
@@ -595,8 +598,7 @@ type PlacedStroke = Readonly<{
 
 const strokePathFor = (
   samples: readonly InkSample[],
-  size: number,
-  opacity: number,
+  brush: InkBrush,
   dx: number,
   dy: number
 ): Readonly<{
@@ -605,28 +607,24 @@ const strokePathFor = (
 }> | null => {
   if (samples.length === 0) return null;
 
-  const shifted = samples.map(
-    ([x, y, pressure]) => [x + dx, y + dy, pressure] as const
-  );
-  const shape =
-    opacity < 1
-      ? { flatEnds: true, size, thinning: 0 }
-      : { size: size / (1 + INK_THINNING), thinning: INK_THINNING };
-  const d = strokeCurvedPolygon(shifted, shape, true);
+  const d = inkBrushOutlinePath(samples, brush, { dx, dy, last: true });
 
   if (!d) return null;
 
-  const radius = size / 2;
+  const radius = brush.size / 2;
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
 
-  for (const [x, y] of shifted) {
-    if (x - radius < minX) minX = x - radius;
-    if (y - radius < minY) minY = y - radius;
-    if (x + radius > maxX) maxX = x + radius;
-    if (y + radius > maxY) maxY = y + radius;
+  for (const [x, y] of samples) {
+    const sx = x + dx;
+    const sy = y + dy;
+
+    if (sx - radius < minX) minX = sx - radius;
+    if (sy - radius < minY) minY = sy - radius;
+    if (sx + radius > maxX) maxX = sx + radius;
+    if (sy + radius > maxY) maxY = sy + radius;
   }
 
   return { box: [minX, minY, maxX, maxY], d };
@@ -1118,13 +1116,7 @@ export function renderInkPassageSvgFor(
     let mMaxY = Number.NEGATIVE_INFINITY;
 
     for (const stroke of strokes ?? [mark.samples]) {
-      const rendered = strokePathFor(
-        stroke,
-        mark.brush.size,
-        mark.brush.opacity,
-        dx,
-        dy
-      );
+      const rendered = strokePathFor(stroke, mark.brush, dx, dy);
 
       if (!rendered) continue;
       paths.push(rendered.d);
@@ -1143,7 +1135,7 @@ export function renderInkPassageSvgFor(
       box: [mMinX, mMinY, mMaxX, mMaxY],
       color: paperColor(mark.brush.color, mark.brush.opacity),
       id: mark.id,
-      opacity: mark.brush.opacity,
+      opacity: effectiveInkBrushOpacity(mark.brush),
       paths,
       prior: priorSet.has(mark.id),
     });
