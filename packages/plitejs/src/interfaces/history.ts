@@ -1,5 +1,10 @@
 import type { DocumentChange } from '../core/document-change';
-import type { Editor, EditorEffect, EditorEffectType } from './editor';
+import type {
+  Editor,
+  EditorEffect,
+  EditorEffectType,
+  EditorUpdateTransaction,
+} from './editor';
 import type { Selection } from './selection';
 
 export type StateFieldHistoryPolicy = 'push' | 'skip';
@@ -145,6 +150,12 @@ export type HistoryRecordOptions<TValue = unknown> = Readonly<{
    * rejection keeps it.
    */
   firstWrite?: Promise<EditorEffectHistoryReplayResult<TValue>>;
+  /**
+   * Optional synchronous companion document update applied in the same atomic
+   * commit as the session effect (e.g. records, shared state fields, named
+   * roots, or block edits). Replays and rebases together with the session step.
+   */
+  update?: (tx: EditorUpdateTransaction) => void;
 }>;
 
 /**

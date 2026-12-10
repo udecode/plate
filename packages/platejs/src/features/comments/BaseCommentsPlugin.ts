@@ -52,7 +52,6 @@ import {
   readAuthoredView,
   readDocumentRange,
   readShownPreview,
-  recordEditorHistoryEffect,
   refuseWritePolicy,
   registerEditorTransactionGuard,
   reportEditorLifecycleError,
@@ -3800,7 +3799,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           ? (crdtWrite.commandEditor as Editor)
           : editor;
 
-      if (historyRecord) {
+      const history = historyRecord
+        ? crdtWrite.commandEditor.plugin(HistoryPlugin)
+        : null;
+
+      if (historyRecord && history?.installed) {
         try {
           const writeRecords = (tx: EditorUpdateTransaction) => {
             tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, localWriteToken);
@@ -3809,17 +3812,15 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           ensureHistoryOwners();
           const histResult =
             historyRecord.kind === 'creation'
-              ? recordEditorHistoryEffect(
-                  crdtWrite.commandEditor,
+              ? history.api.record(
                   commentCreationHistoryEffect,
                   historyRecord.step,
-                  writeRecords
+                  { update: writeRecords }
                 )
-              : recordEditorHistoryEffect(
-                  crdtWrite.commandEditor,
+              : history.api.record(
                   commentResolutionHistoryEffect,
                   historyRecord.step,
-                  writeRecords
+                  { update: writeRecords }
                 );
           if (histResult.status !== 'recorded') {
             rollbackMemory();

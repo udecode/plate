@@ -16,7 +16,6 @@ import type {
   EditorUpdateTag,
   EditorUpdateTransaction,
   HistoryMissingParentPolicy,
-  HistoryRecordResult,
   HistoryResult,
   HistoryRevertTarget,
   HistoryScopeFilter,
@@ -251,12 +250,6 @@ export type EditorHistoryRuntime = Readonly<{
     onMissingParent?: HistoryMissingParentPolicy
   ) => EditorHistoryHeadRoots;
   mintStepOf: (commit: EditorCommit) => EditorHistoryStep | null;
-  record: <TValue>(
-    editor: Editor,
-    effect: EditorEffectType<TValue, 'session'>,
-    value: TValue,
-    writeRecords: (tx: EditorUpdateTransaction) => void
-  ) => HistoryRecordResult;
   replaceUndoStep: (
     step: string,
     change: DocumentChange,

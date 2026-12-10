@@ -51,6 +51,7 @@ import {
   collapseDocumentElementPropertyWrites,
   collapseHistoryRegisterSteps,
   createInternalDocumentChange,
+  documentChangeBetween,
   filterDocumentChangeRegisterKeys,
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
@@ -237,6 +238,7 @@ import {
   resolveHistoryStackEntries,
   writeHistory,
 } from './history-selective-state';
+import { mapSessionReplayEffects } from './history-session-replay';
 import {
   beginHistoryReplay,
   captureHistoryState,
@@ -1495,8 +1497,7 @@ const recordHistoryStep = (
   editor: Editor,
   effect: EditorEffectType,
   value: unknown,
-  options: HistoryRecordOptions | undefined,
-  writeRecords?: (tx: EditorUpdateTransaction) => void
+  options: HistoryRecordOptions | undefined
 ): HistoryRecordResult => {
   const owner = getEditorRuntimeOwner(editor);
 
@@ -1505,6 +1506,12 @@ const recordHistoryStep = (
   }
   if (isProposeOnlyView(editor)) {
     return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+  }
+
+  const update = options?.update;
+
+  if (update !== undefined && typeof update !== 'function') {
+    throw new Error('History record takes an update callback as a function.');
   }
 
   const firstWrite = options?.firstWrite;
@@ -1556,7 +1563,7 @@ const recordHistoryStep = (
   try {
     blocked = historyRecord.with(token, (id) =>
       blockedOf(editor, (tx) => {
-        writeRecords?.(tx);
+        update?.(tx);
         emitAnyEditorEffect(owner, effect, value);
         tx.annotations.set(historyRecord.annotation, id);
       })
@@ -1810,6 +1817,9 @@ const createHistoryPlugin = <
     }
 
     if (replaySettlement) {
+      if (replaySettlement.status === 'applied' && !changes.empty) {
+        recordLocalHistoryRecordWriteIds(editor, changes);
+      }
       const claim = readPendingHistoryReplay(editor);
       const identity = settlePendingHistoryReplay(editor, {
         ...(replaySettlement.status === 'applied'
@@ -2236,14 +2246,9 @@ const createHistoryPlugin = <
       (effect) => getEffectTypeRuntime(effect.type).history === 'session'
     );
 
-    if (
-      sessionEffects.length > 0 &&
-      (!isRecordOnlyChange(changes) ||
-        effects.length !== 1 ||
-        sessionEffects.length !== 1)
-    ) {
+    if (sessionEffects.length > 1) {
       throw new Error(
-        'A session history effect must own one effect-only or record-only history batch.'
+        'A history batch can contain at most one session history effect.'
       );
     }
 
@@ -2780,6 +2785,169 @@ const createHistoryPlugin = <
           return claimBlocked ?? FAILED_HISTORY_RESULT;
         }
 
+        const rawCompanionChange = keptHistoryChange(
+          editor,
+          entry.batch.change
+        );
+        const rawCompanionEffects = entry.batch.effects.filter(
+          (effect) => getEffectTypeRuntime(effect.type).history !== 'session'
+        );
+        const isLegacyRecordOnly =
+          !rawCompanionChange.empty &&
+          isRecordOnlyChange(rawCompanionChange) &&
+          getV4RecordSteps(rawCompanionChange).length === 0;
+
+        const resolveCompanionForApply = (
+          currentDoc: EditorDocumentValue
+        ): Readonly<{
+          change: DocumentChange;
+          effects: readonly EditorEffect[];
+        }> => {
+          if (rawCompanionChange.empty) {
+            return {
+              change: DocumentChange.empty,
+              effects:
+                rawCompanionEffects.length > 0 && currentDoc !== entry.base
+                  ? mapSessionReplayEffects(rawCompanionEffects, [
+                      documentChangeBetween(entry.base, currentDoc, {
+                        isSetValued: historyReplaySchemaOf(editor).isSetValued,
+                      }),
+                    ])
+                  : rawCompanionEffects,
+            };
+          }
+
+          if (isLegacyRecordOnly) {
+            return {
+              change: survivingSessionRecordChange(
+                entry.base,
+                currentDoc,
+                entry.origin?.outside ?? null,
+                rawCompanionChange
+              ),
+              effects: rawCompanionEffects,
+            };
+          }
+
+          if (currentDoc === entry.base) {
+            return {
+              change: rawCompanionChange,
+              effects: rawCompanionEffects,
+            };
+          }
+
+          const pending = captureHistoryState(editor)?.pendingReplay;
+          const schema = historyReplaySchemaOf(editor);
+
+          if (direction === 'undo' || pending?.phase === 'attached') {
+            const { entries } = resolveHistoryStackEntries(
+              owner,
+              direction === 'undo' ? 'undos' : 'redos'
+            );
+            const targetIndex = entries.findIndex(
+              (candidate) => candidate.identity === entry.identity
+            );
+
+            if (targetIndex === -1) {
+              return { change: DocumentChange.empty, effects: [] };
+            }
+
+            if (targetIndex === 0) {
+              const live = entries[0];
+
+              if (historyRefusalOf(live.batch)) {
+                return { change: DocumentChange.empty, effects: [] };
+              }
+
+              return {
+                change: keptHistoryChange(editor, live.batch.change),
+                effects: live.batch.effects.filter(
+                  (effect) =>
+                    getEffectTypeRuntime(effect.type).history !== 'session'
+                ),
+              };
+            }
+
+            const rebased = rebaseSelectiveEntryToHead(
+              entries,
+              targetIndex,
+              currentDoc,
+              schema.isSetValued,
+              'skip'
+            );
+
+            if (!rebased.ok) {
+              return { change: DocumentChange.empty, effects: [] };
+            }
+
+            const targetEffects = entries[targetIndex].batch.effects.filter(
+              (effect) =>
+                getEffectTypeRuntime(effect.type).history !== 'session'
+            );
+
+            return {
+              change: keptHistoryChange(editor, rebased.change),
+              effects:
+                targetEffects.length > 0
+                  ? mapSessionReplayEffects(targetEffects, [
+                      documentChangeBetween(
+                        entries[targetIndex].base,
+                        currentDoc,
+                        { isSetValued: schema.isSetValued }
+                      ),
+                    ])
+                  : [],
+            };
+          }
+
+          if (pending?.phase !== 'detached' || !pending.entry) {
+            return { change: DocumentChange.empty, effects: [] };
+          }
+
+          const claimed = pending.entry;
+          const forward = documentChangeBetween(claimed.base, currentDoc, {
+            isSetValued: schema.isSetValued,
+          });
+          const forwardSteps = stepsOfChange(
+            claimed.base,
+            forward,
+            schema.isSetValued
+          );
+          const rebased = forwardSteps
+            ? rebaseSelectiveEntryToHead(
+                [claimed],
+                0,
+                currentDoc,
+                schema.isSetValued,
+                'skip',
+                [
+                  {
+                    after: currentDoc,
+                    base: claimed.base,
+                    records: getInternalDocumentChangeRecords(forward),
+                    steps: forwardSteps,
+                  },
+                ]
+              )
+            : null;
+
+          if (!rebased?.ok) {
+            return { change: DocumentChange.empty, effects: [] };
+          }
+
+          const claimedEffects = claimed.batch.effects.filter(
+            (effect) => getEffectTypeRuntime(effect.type).history !== 'session'
+          );
+
+          return {
+            change: keptHistoryChange(editor, rebased.change),
+            effects:
+              claimedEffects.length > 0
+                ? mapSessionReplayEffects(claimedEffects, [forward])
+                : [],
+          };
+        };
+
         const settle = (
           rawOwnerResult: EditorEffectHistoryReplayResult
         ): HistoryResult => {
@@ -2797,14 +2965,19 @@ const createHistoryPlugin = <
               return ownerResult;
             }
 
-            const companionChange = survivingSessionRecordChange(
-              entry.base,
-              getEditorDocumentValue(owner),
-              entry.origin?.outside ?? null,
-              keptHistoryChange(editor, entry.batch.change)
-            );
+            const currentDoc = getEditorDocumentValue(owner);
+
             if (ownerResult.status === 'skipped') {
-              if (companionChange.empty) {
+              const survivingLegacyRecords = isLegacyRecordOnly
+                ? survivingSessionRecordChange(
+                    entry.base,
+                    currentDoc,
+                    entry.origin?.outside ?? null,
+                    rawCompanionChange
+                  )
+                : DocumentChange.empty;
+
+              if (survivingLegacyRecords.empty) {
                 const editedDuringClaim =
                   captureHistoryState(editor)?.pendingReplay?.edited === true;
                 settleSkipped();
@@ -2822,7 +2995,7 @@ const createHistoryPlugin = <
               getEditorRuntime(owner).update(
                 (tx) => {
                   runHistoricUpdate(editor, root, tx, entry.batch, () => {
-                    applyDocumentChange(owner, companionChange);
+                    applyDocumentChange(owner, survivingLegacyRecords);
                   });
                   tx.annotations.set(historyReplaySettlement, {
                     request,
@@ -2845,6 +3018,7 @@ const createHistoryPlugin = <
               return result;
             }
 
+            const companion = resolveCompanionForApply(currentDoc);
             const replayedEffect = createEditorEffect(
               sessionEffect.type,
               ownerResult.value
@@ -2852,8 +3026,15 @@ const createHistoryPlugin = <
             getEditorRuntime(owner).update(
               (tx) => {
                 runHistoricUpdate(editor, root, tx, entry.batch, () => {
-                  if (!companionChange.empty) {
-                    applyDocumentChange(owner, companionChange);
+                  if (!companion.change.empty) {
+                    applyDocumentChange(owner, companion.change);
+                  }
+                  for (const companionEffect of companion.effects) {
+                    emitAnyEditorEffect(
+                      owner,
+                      companionEffect.type,
+                      companionEffect.value
+                    );
                   }
                   emitAnyEditorEffect(
                     owner,
@@ -4112,8 +4293,6 @@ const createHistoryPlugin = <
           headRoots: (direction, filter, onMissingParent) =>
             readHeadRoots(editor, direction, filter, onMissingParent),
           mintStepOf: (commit) => commitStepWith(commit, historyStepId),
-          record: (caller, effect, value, writeRecords) =>
-            recordHistoryStep(caller, effect, value, undefined, writeRecords),
           replaceUndoStep: (step, change, matches) =>
             replaceUndoStep(editor, step, change, matches),
           restores: (commit) =>

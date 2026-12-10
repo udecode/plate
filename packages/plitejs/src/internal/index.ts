@@ -165,7 +165,6 @@ export {
   setTargetRuntime as setEditorTargetRuntime,
   readEditorCommitChangesHistoryTopStep,
   readEditorCommitHistoryEntry,
-  recordEditorHistoryEffect,
   readElementPropertyWrites,
   notifyEditorAdmissionChange,
   registerEditorAdmissionCheck,

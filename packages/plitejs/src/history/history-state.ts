@@ -1389,37 +1389,21 @@ export const settlePendingHistoryReplay = <V extends Value>(
   const redos = resolveAll(editor, drops, listed);
   if (input.status === 'skipped') {
     const skippedBranches = settleSkippedSessionBranches({
+      currentDoc: () => getEditorDocumentValue(getEditorRuntimeOwner(editor)),
       direction: pending.direction,
       identity: pending.identity,
       listed,
+      mappedOnto: (b, from, to) => mappedOnto(editor, b, from, to),
       maxDepth: store.maxDepth,
+      rebaseOnto: (b, current) => rebaseOnto(editor, drops, b, current),
       rebuildBranch,
       redos,
       storeRedos: store.redos,
       undos,
     });
-    const skippedSource =
-      pending.direction === 'undo' ? undos.entries : redos.entries;
-    const skippedEntry = skippedSource.find(
-      (c) => c.identity === pending.identity
-    );
-    const needsRebase = Boolean(
-      skippedEntry && !skippedEntry.batch.change.empty
-    );
-    const currentDoc = needsRebase
-      ? getEditorDocumentValue(getEditorRuntimeOwner(editor))
-      : undefined;
-
     publish(editor, withDrops(store, drops), {
       pendingReplay: null,
-      redos:
-        needsRebase && currentDoc && pending.direction === 'redo'
-          ? rebaseOnto(editor, drops, skippedBranches.redos, currentDoc)
-          : skippedBranches.redos,
-      undos:
-        needsRebase && currentDoc && pending.direction === 'undo'
-          ? rebaseOnto(editor, drops, skippedBranches.undos, currentDoc)
-          : skippedBranches.undos,
+      ...skippedBranches,
     });
     return null;
   }
@@ -1444,7 +1428,7 @@ export const settlePendingHistoryReplay = <V extends Value>(
   }
 
   const forward = input.forward ?? DocumentChange.empty;
-  const { nextRedos, nextUndos } = applySettledSessionEntry({
+  const applied = applySettledSessionEntry({
     buildReplayed: (replayBase, replayEffects) =>
       Object.freeze({
         ...claimed,
@@ -1485,15 +1469,24 @@ export const settlePendingHistoryReplay = <V extends Value>(
     undosAtClaim: pending.undosAtClaim,
   });
 
-  const settled = settleSessionBranches({
+  const settled = settleSessionBranches<
+    V,
+    ResolvedHistoryEntry<V>,
+    HistoryBranch<V>
+  >({
     addMapping,
     after: input.after,
     direction: pending.direction,
     edited: pending.edited,
+    editedRedoAtHead: applied.editedRedoAtHead,
     forward,
+    maxDepth: store.maxDepth,
+    nextRedos: applied.nextRedos,
+    nextUndos: applied.nextUndos,
     rebaseOnto: (b, current) => rebaseOnto(editor, drops, b, current),
-    redos: rebuildBranch(nextRedos, store.maxDepth),
-    undos: rebuildBranch(nextUndos, store.maxDepth),
+    rebuildBranch,
+    removedUndoIndex: applied.removedUndoIndex,
+    resolveEntries: (b) => resolveAll(editor, drops, b).entries,
   });
   publish(editor, withDrops(store, drops), {
     pendingReplay: null,

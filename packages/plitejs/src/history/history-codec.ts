@@ -1614,6 +1614,57 @@ const normalizeRestoredBatch = <V extends Value>(
   return next;
 };
 
+const stripSessionEffectsFromBatch = <V extends Value>(
+  batch: Batch<V>
+): Batch<V> | null => {
+  const persistentEffects = batch.effects.filter(
+    (effect) => getEffectTypeRuntime(effect.type).history !== 'session'
+  );
+  const fallback = historyFallbackOf(batch);
+  const strippedFallback = fallback
+    ? stripSessionEffectsFromBatch(fallback)
+    : null;
+
+  if (
+    persistentEffects.length === batch.effects.length &&
+    strippedFallback === fallback
+  ) {
+    return batch;
+  }
+
+  if (batch.change.empty && persistentEffects.length === 0) {
+    return null;
+  }
+
+  const stripped = copyBatchMeta(
+    batch,
+    freezeHistoryBatch({
+      ...batch,
+      effects: Object.freeze(persistentEffects),
+    })
+  );
+
+  if (strippedFallback !== fallback) {
+    withHistoryFallback(stripped, strippedFallback);
+  }
+
+  return stripped;
+};
+
+const stripSessionEffects = <V extends Value>(
+  batches: ReadonlyArray<Batch<V>>
+): Array<Batch<V>> => {
+  const kept: Array<Batch<V>> = [];
+
+  for (const batch of batches) {
+    const stripped = stripSessionEffectsFromBatch(batch);
+
+    if (stripped) kept.push(stripped);
+  }
+
+  return kept;
+};
+
 /**
  * Normalize and validate an in-memory `History<V>` directly against `after`
  * for `tx.history.restore`, without a JSON encode/decode round-trip.
@@ -1629,13 +1680,6 @@ export const normalizeRestoredHistory = <V extends Value>(
 
   assertSchemaIdentity(editor, schema, expectedSchema);
 
-  const persistent = (batches: ReadonlyArray<Batch<V>>) =>
-    batches.filter((batch) =>
-      batch.effects.every(
-        (effect) => getEffectTypeRuntime(effect.type).history !== 'session'
-      )
-    );
-
   const { effectTypes } = getInternalPluginRegistry(editor);
   const { recordSets } = getCompiledEditorSchema(editor);
   const seenIds = new Set<string>();
@@ -1645,7 +1689,7 @@ export const normalizeRestoredHistory = <V extends Value>(
     batches: ReadonlyArray<Batch<V>>,
     direction: 'redo' | 'undo'
   ) =>
-    persistent(batches).flatMap((raw) => {
+    stripSessionEffects(batches).flatMap((raw) => {
       const step = historyStepOf(raw);
 
       if (step) {
@@ -1726,20 +1770,15 @@ export const encodeHistoryValue = <V extends Value>(
   const schema = copyHistorySchemaIdentity(history.schema);
 
   assertSchemaIdentity(editor, schema);
-  const checked = validateHistory(editor, history, options.validateAgainst);
 
-  const persistent = (batches: ReadonlyArray<Batch<V>>) =>
-    batches.filter((batch) =>
-      batch.effects.every(
-        (effect) => getEffectTypeRuntime(effect.type).history !== 'session'
-      )
-    );
-
-  const redos = persistent(history.redos);
-  const undos = persistent(history.undos);
+  const stripped = {
+    redos: stripSessionEffects(history.redos),
+    undos: stripSessionEffects(history.undos),
+  };
+  const checked = validateHistory(editor, stripped, options.validateAgainst);
 
   return {
-    redos: redos.map((batch) =>
+    redos: checked.redos.map((batch) =>
       encodeStep(
         editor,
         batch,
@@ -1748,7 +1787,7 @@ export const encodeHistoryValue = <V extends Value>(
       )
     ),
     schema,
-    undos: undos.map((batch) =>
+    undos: checked.undos.map((batch) =>
       encodeStep(editor, batch, undefined, checked.bases.get(batch))
     ),
     version: 8,

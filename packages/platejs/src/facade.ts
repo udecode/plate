@@ -890,7 +890,6 @@ export {
   readShownRecords,
   readShownViewUse,
   readViewPage,
-  recordEditorHistoryEffect,
   recordSetChanges,
   refuseWritePolicy,
   registerEditableKeyDownFallback,

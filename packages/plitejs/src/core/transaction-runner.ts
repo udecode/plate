@@ -8,7 +8,6 @@ import type {
   EditorCommitHandler,
   EditorDocumentValue,
   EditorEffect,
-  EditorEffectType,
   EditorMarks,
   EditorSnapshot,
   EditorStateField,
@@ -21,7 +20,6 @@ import type {
   EditorUpdateTag,
   EditorUpdateTransaction,
   HistoryMissingParentPolicy,
-  HistoryRecordResult,
   HistoryResult,
   HistoryRevertTarget,
   HistoryScopeFilter,
@@ -1016,20 +1014,6 @@ export const readEditorCommitChangesHistoryTopStep = (
           ({ type: effect }) => getEffectTypeRuntime(effect).history !== 'skip'
         )))
   );
-};
-
-/** @internal */
-export const recordEditorHistoryEffect = <TValue>(
-  editor: Editor,
-  effect: EditorEffectType<TValue, 'session'>,
-  value: TValue,
-  writeRecords: (tx: EditorUpdateTransaction) => void
-): HistoryRecordResult => {
-  const runtime = peekOwnerStore(editor)?.historyRuntime;
-
-  if (!runtime) throw new Error('Recording a session step requires History.');
-
-  return runtime.record(editor, effect, value, writeRecords);
 };
 
 export const readEditorHistoryHeadRoots = (

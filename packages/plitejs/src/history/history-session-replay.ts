@@ -4,8 +4,19 @@ import {
   type EditorEffect,
   type Value,
 } from '..';
+import {
+  getInternalDocumentChangeRootKeys,
+  getV4RecordSteps,
+} from '../core/change/document-change';
+import { jsonEqual } from '../core/change/json';
 import { mapEffect } from '../core/transaction-values';
 import { countCoreWork } from '../core/work';
+
+const isLegacyRecordOnlyChange = (change: DocumentChange): boolean =>
+  change.createRoots.size === 0 &&
+  change.deleteRoots.size === 0 &&
+  getInternalDocumentChangeRootKeys(change).length === 0 &&
+  getV4RecordSteps(change).length === 0;
 
 export type SessionReplaySettlementInput<V extends Value> = Readonly<{
   after?: EditorDocumentValue<V>;
@@ -193,44 +204,94 @@ const placeSettledSessionEntry = <
 };
 
 export const settleSkippedSessionBranches = <
-  E extends Readonly<{ identity: unknown }>,
+  V extends Value,
+  E extends Readonly<{
+    base: EditorDocumentValue<V>;
+    batch: Readonly<{ change: DocumentChange }>;
+    identity: unknown;
+    replay: Readonly<{
+      record: () => Readonly<{ after: EditorDocumentValue<V> }>;
+    }>;
+  }>,
   B,
 >({
+  currentDoc,
   direction,
   identity,
   listed,
+  mappedOnto,
   maxDepth,
+  rebaseOnto,
   rebuildBranch,
   redos,
   storeRedos,
   undos,
 }: Readonly<{
+  currentDoc: () => EditorDocumentValue<V>;
   direction: 'redo' | 'undo';
   identity: unknown;
   listed: B | null;
+  mappedOnto: (
+    branch: B | null,
+    from: EditorDocumentValue<V>,
+    to: EditorDocumentValue<V>
+  ) => B | null;
   maxDepth: number;
-  rebuildBranch: (entries: readonly E[], maxDepth: number) => B | null;
+  rebaseOnto: (branch: B | null, current: EditorDocumentValue<V>) => B | null;
+  rebuildBranch: (
+    entries: readonly E[],
+    maxDepth: number,
+    tail?: B | null
+  ) => B | null;
   redos: Readonly<{ branch: B | null; entries: readonly E[] }>;
   storeRedos: B | null;
   undos: Readonly<{ branch: B | null; entries: readonly E[] }>;
-}>): Readonly<{ redos: B | null; undos: B | null }> => ({
-  redos:
-    direction === 'redo'
-      ? rebuildBranch(
-          redos.entries.filter((c) => c.identity !== identity),
-          maxDepth
-        )
-      : listed
-        ? redos.branch
-        : storeRedos,
-  undos:
-    direction === 'undo'
-      ? rebuildBranch(
-          undos.entries.filter((c) => c.identity !== identity),
-          maxDepth
-        )
-      : undos.branch,
-});
+}>): Readonly<{ redos: B | null; undos: B | null }> => {
+  const dropFrom = (
+    source: Readonly<{ branch: B | null; entries: readonly E[] }>
+  ) => {
+    const removedIndex = source.entries.findIndex(
+      (c) => c.identity === identity
+    );
+    if (removedIndex === -1) return source.branch;
+
+    const skippedEntry = source.entries[removedIndex];
+    const prefix = source.entries.slice(0, removedIndex);
+    const older = source.entries.slice(removedIndex + 1);
+
+    if (skippedEntry.batch.change.empty || older.length === 0) {
+      return rebuildBranch([...prefix, ...older], maxDepth);
+    }
+
+    const olderBranch = rebuildBranch(
+      older,
+      Math.max(0, maxDepth - prefix.length)
+    );
+    if (!olderBranch) return rebuildBranch(prefix, maxDepth);
+
+    if (prefix.length === 0) {
+      return rebaseOnto(olderBranch, currentDoc());
+    }
+
+    const bridgedOlder = mappedOnto(
+      olderBranch,
+      skippedEntry.replay.record().after,
+      skippedEntry.base
+    );
+
+    return rebuildBranch(prefix, maxDepth, bridgedOlder);
+  };
+
+  return {
+    redos:
+      direction === 'redo'
+        ? dropFrom(redos)
+        : listed
+          ? redos.branch
+          : storeRedos,
+    undos: direction === 'undo' ? dropFrom(undos) : undos.branch,
+  };
+};
 
 const resolveEditedRedoSettlement = <
   V extends Value,
@@ -318,31 +379,47 @@ export const applySettledSessionEntry = <
   replayEffects: readonly EditorEffect[];
   undos: readonly E[];
   undosAtClaim: ClaimStep | 'trimmed' | null;
-}>): Readonly<{ nextRedos: E[]; nextUndos: E[] }> => {
-  let nextUndos = [...undos];
+}>): Readonly<{
+  editedRedoAtHead: boolean;
+  nextRedos: E[];
+  nextUndos: E[];
+  removedUndoIndex: number;
+}> => {
+  const nextUndos = [...undos];
   let nextRedos = [...redos];
   let insertionIndex: number | null = null;
   let nextReplayBase = replayBase;
   let nextReplayEffects = replayEffects;
+  let editedRedoAtHead = false;
+  let removedUndoIndex = -1;
 
   if (direction === 'undo') {
-    nextUndos = nextUndos.filter((c) => c.identity !== claimed.identity);
+    removedUndoIndex = nextUndos.findIndex(
+      (c) => c.identity === claimed.identity
+    );
+    if (removedUndoIndex >= 0) nextUndos.splice(removedUndoIndex, 1);
   } else {
     nextRedos = nextRedos.filter((c) => c.identity !== claimed.identity);
     if (edited) {
-      ({
-        insertionIndex,
-        replayBase: nextReplayBase,
-        replayEffects: nextReplayEffects,
-      } = resolveEditedRedoSettlement({
-        claimedBase: claimed.base,
-        fallbackBase: nextReplayBase,
-        forward,
-        maxDepth,
-        nextUndos,
-        replayEffects: nextReplayEffects,
-        undosAtClaim,
-      }));
+      if (!forward.empty && !isLegacyRecordOnlyChange(forward)) {
+        editedRedoAtHead = true;
+        insertionIndex = 0;
+        nextReplayEffects = effects;
+      } else {
+        ({
+          insertionIndex,
+          replayBase: nextReplayBase,
+          replayEffects: nextReplayEffects,
+        } = resolveEditedRedoSettlement({
+          claimedBase: claimed.base,
+          fallbackBase: nextReplayBase,
+          forward,
+          maxDepth,
+          nextUndos,
+          replayEffects: nextReplayEffects,
+          undosAtClaim,
+        }));
+      }
     }
   }
 
@@ -357,18 +434,32 @@ export const applySettledSessionEntry = <
     replayed: buildReplayed(nextReplayBase, nextReplayEffects),
   });
 
-  return { nextRedos, nextUndos };
+  return { editedRedoAtHead, nextRedos, nextUndos, removedUndoIndex };
 };
 
-export const settleSessionBranches = <V extends Value, B>({
+export const settleSessionBranches = <
+  V extends Value,
+  E extends Readonly<{
+    base: EditorDocumentValue<V>;
+    replay: Readonly<{
+      record: () => Readonly<{ after: EditorDocumentValue<V> }>;
+    }>;
+  }>,
+  B,
+>({
   addMapping,
   after,
   direction,
   edited,
+  editedRedoAtHead,
   forward,
+  maxDepth,
+  nextRedos,
+  nextUndos,
   rebaseOnto,
-  redos,
-  undos,
+  rebuildBranch,
+  removedUndoIndex,
+  resolveEntries,
 }: Readonly<{
   addMapping: (
     branch: B | null,
@@ -381,26 +472,61 @@ export const settleSessionBranches = <V extends Value, B>({
   after: EditorDocumentValue<V> | undefined;
   direction: 'redo' | 'undo';
   edited: boolean;
+  editedRedoAtHead: boolean;
   forward: DocumentChange;
+  maxDepth: number;
+  nextRedos: readonly E[];
+  nextUndos: readonly E[];
   rebaseOnto: (branch: B | null, current: EditorDocumentValue<V>) => B | null;
-  redos: B | null;
-  undos: B | null;
+  rebuildBranch: (
+    entries: readonly E[],
+    maxDepth: number,
+    tail?: B | null
+  ) => B | null;
+  removedUndoIndex: number;
+  resolveEntries: (branch: B | null) => readonly E[];
 }>): Readonly<{ redos: B | null; undos: B | null }> => {
+  const redos = rebuildBranch(nextRedos, maxDepth);
+
   if (forward.empty || !after) {
-    return { redos, undos };
+    return { redos, undos: rebuildBranch(nextUndos, maxDepth) };
   }
 
   const mapping = { after, change: forward, textOnly: false };
 
   if (direction === 'undo') {
+    if (!edited) {
+      return {
+        redos,
+        undos: rebaseOnto(rebuildBranch(nextUndos, maxDepth), after),
+      };
+    }
+
+    if (removedUndoIndex > 0 && removedUndoIndex < nextUndos.length) {
+      const prefix = nextUndos.slice(0, removedUndoIndex);
+      const older = nextUndos.slice(removedUndoIndex);
+      const mappedPrefix = addMapping(rebuildBranch(prefix, maxDepth), mapping);
+      const resolvedPrefix = mappedPrefix ? resolveEntries(mappedPrefix) : [];
+      const tailAfter = resolvedPrefix.at(-1)?.replay.record().after ?? after;
+
+      if (jsonEqual(tailAfter, older[0].base)) {
+        return {
+          redos,
+          undos: rebuildBranch([...resolvedPrefix, ...older], maxDepth),
+        };
+      }
+    }
+
     return {
       redos,
-      undos: edited ? addMapping(undos, mapping) : rebaseOnto(undos, after),
+      undos: addMapping(rebuildBranch(nextUndos, maxDepth), mapping),
     };
   }
 
+  const undos = rebuildBranch(nextUndos, maxDepth);
+
   return {
     redos: rebaseOnto(redos, after),
-    undos: edited ? addMapping(undos, mapping) : undos,
+    undos: edited && !editedRedoAtHead ? addMapping(undos, mapping) : undos,
   };
 };

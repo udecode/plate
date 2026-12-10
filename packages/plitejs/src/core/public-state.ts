@@ -307,7 +307,6 @@ export {
   readEditorHistoryRevertRoots,
   undoEditorHistoryStepById,
   readEditorStored,
-  recordEditorHistoryEffect,
   recordEditorHistoryReplayReceipt,
   recordedCarets,
   recorderBookmarks,
