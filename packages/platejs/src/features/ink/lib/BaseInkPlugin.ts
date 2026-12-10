@@ -418,7 +418,7 @@ const inkRecords = defineRuntimePlugin('inkRecords', {
         mutable: true,
         suggestWritable: true,
       },
-      [MARKS]: { ownerField: 'author', suggestWritable: true },
+      [MARKS]: { mutable: true, ownerField: 'author', suggestWritable: true },
       [ROUNDS]: {
         history: 'retain',
         ownerField: 'author',
@@ -1183,6 +1183,11 @@ const writeEncodedMark = (
   tx: Readonly<{
     records: Readonly<{
       drop: (set: string, id: string) => void;
+      patch: (
+        set: string,
+        id: string,
+        delta: Readonly<{ set?: SavedRecord }>
+      ) => void;
       put: (set: string, id: string, record: SavedRecord) => void;
     }>;
     value: () => Parameters<typeof getValueRecords>[0];
@@ -1219,7 +1224,17 @@ const writeEncodedMark = (
     }
   }
   if (replaceExisting) {
-    tx.records.drop(MARKS, id);
+    const patchSet: Record<string, unknown> = {
+      copies: copyIds.join(' '),
+      origins: encoded.mark.origins,
+    };
+
+    if (typeof encoded.mark.runs === 'string') {
+      patchSet.runs = encoded.mark.runs;
+    }
+    tx.records.patch(MARKS, id, { set: patchSet });
+
+    return;
   }
   tx.records.put(MARKS, id, {
     ...encoded.mark,
@@ -1233,6 +1248,9 @@ const inkLifecycleCodec: InkLifecycleCodec = {
   copiesOf,
   decodeMark: markIn,
   encodeMark,
+  isDigitized: (editor, digitized, id) =>
+    readEffectiveDigitized(editor, digitized, id) !== undefined,
+  isInkRefusal,
   readCopy: copyIn,
   writeEncodedMark,
 };

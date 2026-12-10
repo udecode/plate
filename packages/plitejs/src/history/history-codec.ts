@@ -766,15 +766,32 @@ const namesOf = (
   }
 };
 
+const changedIdsForSet = (
+  change: DocumentChange,
+  ops: RecordOps,
+  set: string
+): ReadonlySet<string> => {
+  const ids = new Set<string>(ops.get(set)?.keys());
+
+  for (const step of getV4RecordSteps(change)) {
+    if (step.recordSet === set) ids.add(step.id);
+  }
+
+  return ids;
+};
+
 const addsMissingName = (
   { names, set }: NamedBy,
   named: string,
+  change: DocumentChange,
   ops: RecordOps,
   before: RecordStore,
   after: RecordStore
 ) => {
-  for (const [id, text] of ops.get(set) ?? []) {
-    if (text === null) continue;
+  for (const id of changedIdsForSet(change, ops, set)) {
+    const text = getRecordText(after, set, id);
+
+    if (text === undefined) continue;
     const had = namesOf(names, getRecordText(before, set, id));
 
     if (
@@ -795,14 +812,17 @@ const addsMissingName = (
 const dropsNamedRecord = (
   { names, set }: NamedBy,
   named: string,
+  change: DocumentChange,
   ops: RecordOps,
   before: RecordStore,
   after: RecordStore
 ) => {
   const dropped = new Set<string>();
 
-  for (const [id, text] of ops.get(named) ?? []) {
-    if (text === null && hasRecord(before, named, id)) dropped.add(id);
+  for (const id of changedIdsForSet(change, ops, named)) {
+    if (!hasRecord(after, named, id) && hasRecord(before, named, id)) {
+      dropped.add(id);
+    }
   }
   if (dropped.size === 0) return false;
   for (const [, text] of getRecordEntries(after, set)) {
@@ -829,8 +849,8 @@ const breaksNames = (
   return [...sets].some(
     ([named, { namedBy }]) =>
       namedBy !== undefined &&
-      (addsMissingName(namedBy, named, ops, before, after) ||
-        dropsNamedRecord(namedBy, named, ops, before, after))
+      (addsMissingName(namedBy, named, change, ops, before, after) ||
+        dropsNamedRecord(namedBy, named, change, ops, before, after))
   );
 };
 

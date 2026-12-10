@@ -734,6 +734,77 @@ const renderTextLineSvg = (
   return parts.join('');
 };
 
+const savedCopyGeometryHolds = (
+  savedCopy: InkCopy,
+  marks: readonly InkMark[]
+): boolean => {
+  const { lines } = savedCopy;
+
+  if (lines.length === 0) return false;
+
+  const isRtl = marks.some((mark) => mark.direction === 'rtl');
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+
+    if (!isRtl && line.left > 0.5) return false;
+    if (i > 0) {
+      const prev = lines[i - 1];
+      const prevText = savedCopy.text.slice(lineStart(lines, i - 1), prev.end);
+
+      if (
+        !prevText.includes('\n') &&
+        savedCopy.width > 0 &&
+        prev.width + line.width <= savedCopy.width * 0.85
+      ) {
+        return false;
+      }
+    }
+  }
+
+  for (const mark of marks) {
+    for (const block of mark.blocks) {
+      if (block.copy !== savedCopy.id) continue;
+      for (const run of block.runs) {
+        if (run.end <= run.start) continue;
+
+        const idx = lineOf(lines, run.start);
+        const line = lines[idx];
+
+        if (!line || line.width <= 0) return false;
+        if (
+          run.left < line.left - 4 ||
+          run.left + run.width > line.left + line.width + 4
+        ) {
+          return false;
+        }
+
+        const start = lineStart(lines, idx);
+        const len = Math.max(1, line.end - start);
+
+        if (
+          mark.direction !== 'rtl' &&
+          run.start === start &&
+          Math.abs(run.left - line.left) > 4
+        ) {
+          return false;
+        }
+
+        const expectedX =
+          mark.direction === 'rtl'
+            ? line.left + line.width * (1 - (run.end - start) / len)
+            : line.left + line.width * ((run.start - start) / len);
+
+        if (Math.abs(run.left - expectedX) > Math.max(24, line.width * 0.25)) {
+          return false;
+        }
+      }
+    }
+  }
+
+  return true;
+};
+
 export function renderInkPassageSvgFor(
   editor: Editor,
   ink: Readonly<{
@@ -778,7 +849,8 @@ export function renderInkPassageSvgFor(
     inkHolds(savedCopy, now) &&
     marks.every((mark) =>
       mark.blocks.every((block) => block.copy === savedCopy.id)
-    );
+    ) &&
+    savedCopyGeometryHolds(savedCopy, marks);
 
   const metrics = deriveBlockMetrics(savedCopy, marks, now.text);
   const liveLines = isVoidBlock
@@ -895,7 +967,9 @@ export function renderInkPassageSvgFor(
         const siblingMetrics = deriveBlockMetrics(c, [mark], siblingNow.text);
         const siblingLines = siblingMeasured
           ? siblingMeasured.lines
-          : c.lines.length > 0 && inkHolds(c, siblingNow)
+          : c.lines.length > 0 &&
+              inkHolds(c, siblingNow) &&
+              savedCopyGeometryHolds(c, [mark])
             ? c.lines
             : synthesizeLines(siblingNow.text, siblingMetrics);
 

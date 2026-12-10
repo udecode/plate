@@ -302,16 +302,39 @@ export const createRedactionVisibilityLens = (): EditorLens =>
     },
   });
 
-const withoutInk = <T>(
-  entries: Readonly<Record<string, T>> | undefined
-): Readonly<Record<string, T>> | undefined => {
-  if (!entries) return undefined;
+const isInkMetaKey = (key: string): boolean => {
+  try {
+    const parsed: unknown = JSON.parse(key);
 
-  const kept = Object.entries(entries).filter(
-    ([key]) => !key.startsWith('ink')
-  );
+    return (
+      Array.isArray(parsed) &&
+      typeof parsed[0] === 'string' &&
+      parsed[0].startsWith('ink')
+    );
+  } catch {
+    return false;
+  }
+};
 
-  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+const withoutInkRecords = (
+  records: EditorDocumentValue['records']
+): EditorDocumentValue['records'] => {
+  if (!records) return undefined;
+
+  const out: Record<string, Record<string, Record<string, unknown>>> = {};
+
+  for (const [set, entries] of Object.entries(records)) {
+    if (set.startsWith('ink')) continue;
+    if (set === 'record-meta') {
+      const kept = Object.entries(entries).filter(([k]) => !isInkMetaKey(k));
+
+      if (kept.length > 0) out[set] = Object.fromEntries(kept);
+      continue;
+    }
+    out[set] = entries;
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
 };
 
 /**
@@ -354,8 +377,16 @@ export const projectClientDocument = (
     ...block,
     children: projectChildren(block.children),
   }));
-  const records = withoutInk(document.records);
-  const meta = withoutInk(document.meta);
+  const records = withoutInkRecords(document.records);
+  const meta = document.meta
+    ? (() => {
+        const keptMeta = Object.entries(document.meta).filter(
+          ([key]) => !key.startsWith('ink')
+        );
+
+        return keptMeta.length > 0 ? Object.fromEntries(keptMeta) : undefined;
+      })()
+    : undefined;
 
   return {
     document: {
