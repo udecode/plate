@@ -12,6 +12,7 @@ import { useOptionalEditor } from './useEditor';
 export type {
   GlobalHistoryShortcutContext,
   GlobalHistoryShortcutRule,
+  GlobalHistoryTarget,
   UseGlobalHistoryShortcutsOptions,
 } from '../../plite-react';
 
@@ -35,15 +36,18 @@ export function useGlobalHistoryShortcuts(
 ): void {
   const { allowInOverlay = false, blockWhen, ...rest } = options;
   const hasExplicitEditor = options.editor !== undefined;
+  const hasExplicitTarget = options.target !== undefined;
   const contextEditor = useOptionalEditor();
   const around = useOptionalEditorContext();
   const followsRoot =
     contextEditor !== null &&
     around !== null &&
     getViewPresentation(contextEditor) === getViewPresentation(around);
-  const overlayEditor = hasExplicitEditor
-    ? options.editor
-    : (contextEditor ?? around);
+  const overlayEditor = hasExplicitTarget
+    ? null
+    : hasExplicitEditor
+      ? options.editor
+      : (contextEditor ?? around);
 
   const resolvedBlockWhen: GlobalHistoryShortcutRule | undefined =
     allowInOverlay
@@ -95,7 +99,10 @@ export function useGlobalHistoryShortcuts(
     ...rest,
     allowInOverlay,
     blockWhen: resolvedBlockWhen,
-    ...(!hasExplicitEditor && contextEditor && !followsRoot
+    ...(!hasExplicitTarget &&
+    !hasExplicitEditor &&
+    contextEditor &&
+    !followsRoot
       ? { editor: contextEditor }
       : {}),
   });

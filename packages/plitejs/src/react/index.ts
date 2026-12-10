@@ -121,6 +121,7 @@ export {
 export {
   type GlobalHistoryShortcutContext,
   type GlobalHistoryShortcutRule,
+  type GlobalHistoryTarget,
   type UseGlobalHistoryShortcutsOptions,
   useGlobalHistoryShortcuts,
 } from './hooks/use-global-history-shortcuts';

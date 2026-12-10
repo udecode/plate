@@ -46,6 +46,7 @@ export type {
   EditorHistoryFocusPolicy,
   GlobalHistoryShortcutContext,
   GlobalHistoryShortcutRule,
+  GlobalHistoryTarget,
   UseGlobalHistoryShortcutsOptions,
   UseElementSelectedMode,
   UseElementSelectedOptions,

@@ -213,3 +213,43 @@ const undoManager = createWorkspaceUndoManager(workspace, {
 await undoManager.undo();
 await undoManager.revert({ author: "agent-b", kind: "author" });
 ```
+
+### App-level workspace history and cross-mount retention
+
+To coordinate chronological undo/redo across mounted editors and app-level workspace actions (such as sidebar moves, renames, or trash) while retaining each detached editor's history across route switches, create a `HistoryCoordinator` from `platejs/history` and bind it to `useGlobalHistoryShortcuts({ scope, target })`:
+
+```tsx
+import { createHistoryCoordinator } from "platejs/history";
+import { useGlobalHistoryShortcuts } from "platejs/react";
+
+const historyCoordinator = createHistoryCoordinator({
+  maxRetainedEditors: 24,
+  onStep: ({ direction, entry, status }) => {
+    if (status === "applied" && entry.kind === "action" && entry.label) {
+      toast.message(
+        direction === "undo" ? `Undid: ${entry.label}` : `Redid: ${entry.label}`
+      );
+    }
+  },
+});
+
+// Attach each mounted editor so its stack survives unmount/remount when the document matches.
+const detach = historyCoordinator.attach(documentId, editor, {
+  preserve: true,
+});
+
+// Record reversible workspace actions chronologically beside active editor edits.
+historyCoordinator.record({
+  label: "Move page to Trash",
+  redo: () => archivePage(pageId),
+  undo: () => restorePage(pageId),
+});
+
+// Bind global shortcuts at the app shell without requiring a mounted Editor.
+useGlobalHistoryShortcuts({
+  scope: shellRef,
+  target: historyCoordinator,
+});
+```
+
+`target` accepts any `GlobalHistoryTarget` (`{ canUndo?, canRedo?, id?, matchesEditorId?, undo, redo }`), including `HistoryCoordinator` and `WorkspaceUndoManager`. When a detached editor remounts with the same schema and document value, its serializable document history restores via `History.toJSON`/`History.fromJSON` (session-only effects stay scoped to the live editor instance); if the document diverged while unmounted, the stale snapshot drops safely.

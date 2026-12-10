@@ -56,6 +56,23 @@ export type GlobalHistoryShortcutRule =
   | string
   | ((context: GlobalHistoryShortcutContext) => boolean);
 
+/**
+ * Target-agnostic history controller for `useGlobalHistoryShortcuts` (for
+ * example a `HistoryCoordinator`, `WorkspaceUndoManager`, or custom app stack).
+ */
+export interface GlobalHistoryTarget {
+  readonly id?: string;
+  canRedo?(
+    options?: HistoryScopeFilter & Readonly<{ editorId?: string }>
+  ): boolean;
+  canUndo?(
+    options?: HistoryScopeFilter & Readonly<{ editorId?: string }>
+  ): boolean;
+  matchesEditorId?(editorId: string): boolean;
+  redo(options?: HistoryScopeFilter & Readonly<{ editorId?: string }>): unknown;
+  undo(options?: HistoryScopeFilter & Readonly<{ editorId?: string }>): unknown;
+}
+
 /** Options for `useGlobalHistoryShortcuts`. */
 export type UseGlobalHistoryShortcutsOptions = Readonly<{
   /**
@@ -98,6 +115,12 @@ export type UseGlobalHistoryShortcutsOptions = Readonly<{
    * `document.body`/`document.documentElement` or matches `allowOutsideScope`.
    */
   scope?: RefObject<HTMLElement | null> | HTMLElement | null;
+  /**
+   * Optional target-agnostic history controller (such as `HistoryCoordinator`
+   * or `WorkspaceUndoManager`). When provided, global shortcuts route directly
+   * to this target instead of requiring a mounted `Editor`.
+   */
+  target?: GlobalHistoryTarget | null;
   /**
    * Explicit `Document` or `ShadowRoot` to attach the `keydown` listener to.
    * Defaults to the mounted editable root's or `scope`'s `ownerDocument` so
@@ -313,7 +336,8 @@ type ShortcutRegistration = {
   listenerTarget: Document | ShadowRoot;
   optionsRef: RefObject<UseGlobalHistoryShortcutsOptions>;
   ownerDocument: Document;
-  resolvedEditor: ReactRuntimeEditor;
+  resolvedEditor: ReactRuntimeEditor | null;
+  resolvedTarget: GlobalHistoryTarget | null;
 };
 
 type ShortcutDispatchOutcome = 'claimed' | 'unmatched';
@@ -341,33 +365,54 @@ const dispatchGlobalHistoryCandidate = ({
 
   if (options.enabled === false) return 'unmatched';
 
-  const { editor: targetEditor, runtime: targetRuntime } = resolveActiveTarget({
-    contextScope: registration.contextScopeRef.current,
-    followsContext: registration.followsContext,
-    resolvedEditor: registration.resolvedEditor,
-  });
+  const historyTarget = registration.resolvedTarget;
+  let targetEditor: ReactRuntimeEditor | null = null;
+  let targetRuntime: EditableDOMRuntime | null = null;
 
-  if (
-    !targetEditor ||
-    !targetRuntime ||
-    targetRuntime.rootElement?.ownerDocument !== registration.ownerDocument
-  ) {
-    return inScope ? 'claimed' : 'unmatched';
-  }
+  if (historyTarget) {
+    if (
+      historyEditorId !== null &&
+      historyTarget.id !== historyEditorId &&
+      !historyTarget.matchesEditorId?.(historyEditorId)
+    ) {
+      return 'unmatched';
+    }
+  } else {
+    if (!registration.resolvedEditor) {
+      return inScope ? 'claimed' : 'unmatched';
+    }
 
-  if (
-    historyEditorId !== null &&
-    targetEditor.id !== historyEditorId &&
-    registration.resolvedEditor.id !== historyEditorId
-  ) {
-    return 'unmatched';
+    const active = resolveActiveTarget({
+      contextScope: registration.contextScopeRef.current,
+      followsContext: registration.followsContext,
+      resolvedEditor: registration.resolvedEditor,
+    });
+
+    targetEditor = active.editor;
+    targetRuntime = active.runtime;
+
+    if (
+      !targetEditor ||
+      !targetRuntime ||
+      targetRuntime.rootElement?.ownerDocument !== registration.ownerDocument
+    ) {
+      return inScope ? 'claimed' : 'unmatched';
+    }
+
+    if (
+      historyEditorId !== null &&
+      targetEditor.id !== historyEditorId &&
+      registration.resolvedEditor.id !== historyEditorId
+    ) {
+      return 'unmatched';
+    }
   }
 
   const shortcutContext: GlobalHistoryShortcutContext = {
     direction,
     document: registration.ownerDocument,
     event,
-    rootElement: targetRuntime.rootElement,
+    rootElement: targetRuntime?.rootElement ?? null,
     target,
     targetElement,
   };
@@ -378,7 +423,7 @@ const dispatchGlobalHistoryCandidate = ({
       targetElement,
       registration.ownerDocument,
       registration.listenerTarget,
-      targetRuntime.rootElement
+      targetRuntime?.rootElement ?? null
     )
   ) {
     return inScope ? 'claimed' : 'unmatched';
@@ -428,13 +473,60 @@ const dispatchGlobalHistoryCandidate = ({
       !isDocumentCanvas &&
       historyMode !== 'surface' &&
       historyMode !== 'text' &&
+      historyEditorId === null &&
       !matchesRule(options.allowOutsideScope, shortcutContext)
     ) {
       return 'unmatched';
     }
   }
 
+  if (historyTarget) {
+    const scopedEditorId =
+      historyEditorId !== null &&
+      historyTarget.id !== historyEditorId &&
+      historyTarget.matchesEditorId
+        ? historyEditorId
+        : undefined;
+    const targetOptions =
+      options.filter !== undefined || scopedEditorId !== undefined
+        ? {
+            ...options.filter,
+            ...(scopedEditorId !== undefined
+              ? { editorId: scopedEditorId }
+              : {}),
+          }
+        : undefined;
+    const canRun =
+      direction === 'undo'
+        ? targetOptions !== undefined
+          ? (historyTarget.canUndo?.(targetOptions) ?? true)
+          : (historyTarget.canUndo?.() ?? true)
+        : targetOptions !== undefined
+          ? (historyTarget.canRedo?.(targetOptions) ?? true)
+          : (historyTarget.canRedo?.() ?? true);
+
+    if (canRun) {
+      const outcome =
+        direction === 'undo'
+          ? targetOptions !== undefined
+            ? historyTarget.undo(targetOptions)
+            : historyTarget.undo()
+          : targetOptions !== undefined
+            ? historyTarget.redo(targetOptions)
+            : historyTarget.redo();
+
+      if (outcome !== false) {
+        // native-override: target history handled this global undo/redo shortcut
+        event.preventDefault();
+      }
+    }
+
+    return 'claimed';
+  }
+
   if (
+    !targetEditor ||
+    !targetRuntime ||
     targetEditor.read.view.isReadOnly() ||
     isProposeOnlyView(targetEditor) ||
     targetEditor.read.view.isComposing() ||
@@ -490,6 +582,7 @@ const resolveRegistrationOwnershipElement = (
   );
 
   if (scopeElement) return scopeElement;
+  if (!registration.resolvedEditor) return null;
 
   return (
     resolveActiveTarget({
@@ -683,12 +776,14 @@ const bindGlobalHistoryShortcuts = ({
   followsContext,
   optionsRef,
   resolvedEditor,
+  resolvedTarget,
   targetDocument,
 }: Readonly<{
   contextScopeRef: RefObject<HistoryGateScope | null>;
   followsContext: boolean;
   optionsRef: RefObject<UseGlobalHistoryShortcutsOptions>;
-  resolvedEditor: ReactRuntimeEditor;
+  resolvedEditor: ReactRuntimeEditor | null;
+  resolvedTarget: GlobalHistoryTarget | null;
   targetDocument: Document | ShadowRoot | null | undefined;
 }>): (() => void) => {
   const resolveListenerTarget = (
@@ -731,11 +826,17 @@ const bindGlobalHistoryShortcuts = ({
       optionsRef,
       ownerDocument,
       resolvedEditor,
+      resolvedTarget,
     });
     currentTarget = nextTarget;
   };
 
   const syncTarget = () => {
+    if (!resolvedEditor) {
+      attach(resolveListenerTarget(null));
+      return;
+    }
+
     const runtime = resolveTrackingRuntime({
       contextScope: contextScopeRef.current,
       followsContext,
@@ -758,12 +859,13 @@ const bindGlobalHistoryShortcuts = ({
 
   syncTarget();
 
-  const stopDOMScope = !targetDocument
-    ? subscribeEditorDOMScope(resolvedEditor, syncTarget)
-    : undefined;
+  const stopDOMScope =
+    !targetDocument && resolvedEditor
+      ? subscribeEditorDOMScope(resolvedEditor, syncTarget)
+      : undefined;
   const presentation = contextScopeRef.current?.presentation;
   const stopPresentation =
-    !targetDocument && followsContext && presentation
+    !targetDocument && followsContext && presentation && resolvedEditor
       ? subscribeRootViewPresentation(presentation, syncTarget)
       : undefined;
 
@@ -777,11 +879,12 @@ const bindGlobalHistoryShortcuts = ({
 
 /**
  * Bind document- or ShadowRoot-level `Mod+Z` / `Mod+Shift+Z` (`Ctrl+Y`)
- * history shortcuts for an editor while respecting `ForeignSurface`
- * boundaries, declarative `data-editor-history="surface" | "text" | "ignore"`
- * markers, stacked/focused scopes, native form controls, nested editable hosts,
- * blocking overlays, IME composition, read-only views, and Shadow DOM / iframe
- * `ownerDocument` isolation.
+ * history shortcuts for an editor or target-agnostic history controller while
+ * respecting `ForeignSurface` boundaries, declarative
+ * `data-editor-history="surface" | "text" | "ignore"` markers, stacked/focused
+ * scopes, native form controls, nested editable hosts, blocking overlays, IME
+ * composition, read-only views, and Shadow DOM / iframe `ownerDocument`
+ * isolation.
  */
 export function useGlobalHistoryShortcuts(
   options: UseGlobalHistoryShortcutsOptions = {}
@@ -790,14 +893,22 @@ export function useGlobalHistoryShortcuts(
     editor: providedEditor,
     enabled = true,
     scope,
+    target: providedTarget,
     targetDocument,
   } = options;
   const hasExplicitEditor = providedEditor !== undefined;
+  const hasExplicitTarget = providedTarget !== undefined;
   const context = useOptionalPliteRuntimeContext();
+  const resolvedTarget = providedTarget ?? null;
   const resolvedEditor = (
-    hasExplicitEditor ? providedEditor : (context?.runtime ?? null)
+    hasExplicitTarget
+      ? null
+      : hasExplicitEditor
+        ? providedEditor
+        : (context?.runtime ?? null)
   ) as ReactRuntimeEditor | null;
-  const followsContext = !hasExplicitEditor && Boolean(context?.historyScope);
+  const followsContext =
+    !hasExplicitTarget && !hasExplicitEditor && Boolean(context?.historyScope);
 
   const optionsRef = useRef(options);
   const contextScopeRef = useRef<HistoryGateScope | null>(
@@ -813,13 +924,14 @@ export function useGlobalHistoryShortcuts(
   const presentation = context?.historyScope?.presentation ?? null;
 
   useEffect(() => {
-    if (!enabled || !resolvedEditor) return undefined;
+    if (!enabled || (!resolvedEditor && !resolvedTarget)) return undefined;
 
     return bindGlobalHistoryShortcuts({
       contextScopeRef,
       followsContext,
       optionsRef,
       resolvedEditor,
+      resolvedTarget,
       targetDocument,
     });
   }, [
@@ -828,6 +940,7 @@ export function useGlobalHistoryShortcuts(
     followsContext,
     presentation,
     resolvedEditor,
+    resolvedTarget,
     targetDocument,
   ]);
 }
