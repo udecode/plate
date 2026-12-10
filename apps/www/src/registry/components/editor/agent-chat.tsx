@@ -16,7 +16,7 @@ import {
   Loader2Icon,
   MessageSquareTextIcon,
   QuoteIcon,
-  RotateCcwIcon,
+  SquarePenIcon,
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
@@ -933,6 +933,7 @@ type AgentChatProps = {
   browserWebMCP?: false | AgentChatBrowserWebMCPOptions;
   className?: string;
   editorId?: string;
+  initialMessages?: UIMessage[];
   onClose?: () => void;
   onInkRequestHandled?: (id: number) => void;
   pendingInkRequest?: AgentChatInkRequest | null;
@@ -971,6 +972,7 @@ function AgentChatSession({
   agent,
   browserWebMCP = false,
   className,
+  initialMessages,
   onClose,
   onInkRequestHandled,
   pendingInkRequest,
@@ -1101,6 +1103,7 @@ function AgentChatSession({
     [agent]
   );
   const chat = useChat({
+    ...(initialMessages ? { messages: initialMessages } : {}),
     transport,
     sendAutomaticallyWhen: (options) =>
       !stoppedRef.current &&
@@ -1723,7 +1726,7 @@ function AgentChatSession({
             title="New chat"
             variant="ghost"
           >
-            <RotateCcwIcon />
+            <SquarePenIcon />
           </Button>
         )}
         {onClose && (

@@ -1,6 +1,20 @@
-import type { InitialValue, Value } from 'platejs';
+import type { UIMessage } from 'ai';
+import {
+  ElementApi,
+  type InitialValue,
+  type Node,
+  TextApi,
+  type Value,
+} from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
 import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
+import {
+  BaseInkPlugin,
+  type InkBrush,
+  type InkRun,
+  type InkSample,
+} from 'platejs/ink';
 import type { InkAnchoredSample } from 'platejs/ink/react';
 import { InkPlugin } from 'platejs/ink/react';
 import type { Editor } from 'platejs/react';
@@ -16,7 +30,7 @@ export const USERS = {
 };
 
 export const EDITORIAL_PEN = {
-  brush: { color: '#d55e00', opacity: 1, size: 2.5 },
+  brush: { color: '#d55e00', opacity: 1, size: 2 },
   type: 'draw',
 } as const;
 
@@ -29,7 +43,7 @@ const EDITORIAL_HIGHLIGHTER = {
 const EDITORIAL_CIRCLE_PEN = {
   color: '#009e73',
   opacity: 1,
-  size: 2.5,
+  size: 2,
 } as const;
 
 export type SavedInkDemoState = {
@@ -47,9 +61,7 @@ export const INITIAL_INK_DEMO_STATE: SavedInkDemoState = {
       level: 2,
       type: 'heading',
     },
-    para(
-      'Architectural Dispatch · Teatro Rossini, Pesaro · Mei Tanaka · Draft 3'
-    ),
+    para('Teatro Rossini, Pesaro · Mei Tanaka · Draft 3'),
     para(
       'By four in the afternoon the sun clears the rooftops and lands square on the ochre facade of Teatro Rossini. The side street stays in shadow, so the theater seems to glow from inside, a stage lit before the curtain rises.'
     ),
@@ -78,6 +90,76 @@ export const INITIAL_INK_DEMO_STATE: SavedInkDemoState = {
       'Photo desk: keep the shadowed side-street walls in the crop. They frame the bright facade, and without them the light flattens into a postcard.'
     ),
   ] as Value,
+};
+
+export const INITIAL_INK_DEMO_MESSAGES: UIMessage[] = [
+  {
+    id: 'ink-demo-msg-user',
+    parts: [
+      {
+        text: 'Review my redlines on the Teatro Rossini opener.',
+        type: 'text',
+      },
+    ],
+    role: 'user',
+  },
+  {
+    id: 'ink-demo-msg-assistant',
+    parts: [
+      {
+        text: 'Swapped "rises" for "lifts" as a pending suggestion in paragraph 1 to sharpen the opener. Click the suggestion in the draft to accept or reject it, or draw more notes and press Send.',
+        type: 'text',
+      },
+    ],
+    role: 'assistant',
+  },
+];
+
+export const seedInkDemoSuggestion = (
+  createAiEditor: (state: SavedInkDemoState) => Editor
+): SavedInkDemoState => {
+  const probe = createAiEditor(INITIAL_INK_DEMO_STATE);
+
+  try {
+    const phrase = 'rises';
+    const value = probe.read.value();
+    const nodes = Array.isArray(value) ? value : value.children;
+    const opener = nodes[2];
+    const firstLeaf =
+      opener && 'children' in opener && Array.isArray(opener.children)
+        ? opener.children[0]
+        : null;
+    const text =
+      firstLeaf && 'text' in firstLeaf && typeof firstLeaf.text === 'string'
+        ? firstLeaf.text
+        : '';
+    const start = text.indexOf(phrase);
+
+    if (start !== -1) {
+      probe.update({ history: 'skip' }, (tx) => {
+        tx.plugin(AuthoredPlugin).propose({
+          changeId: 'ink-demo-opener-tighten',
+          data: { reason: 'Sharpen the opener closing verb per redline' },
+        });
+        tx.text.insert('lifts', {
+          at: { offset: start + phrase.length, path: [2, 0] },
+        });
+        tx.text.delete({
+          at: {
+            anchor: { offset: start, path: [2, 0] },
+            focus: { offset: start + phrase.length, path: [2, 0] },
+          },
+        });
+      });
+    }
+
+    return {
+      comments: INITIAL_INK_DEMO_STATE.comments,
+      document: probe.read.value(),
+    };
+  } finally {
+    probe.destroy();
+  }
 };
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
@@ -167,6 +249,40 @@ export const resolveSavedInkDemo = (
   }
 };
 
+export const prepareInkDemoState = (
+  initialState: SavedInkDemoState,
+  buildEditor: (state: SavedInkDemoState, userId: string) => Editor,
+  aiUserId: string
+): { isDefaultDraft: boolean; state: SavedInkDemoState } => {
+  const resolved = resolveSavedInkDemo(initialState, (state) =>
+    buildEditor(state, 'alice')
+  );
+  const isDefaultDraft = resolved === INITIAL_INK_DEMO_STATE;
+
+  return {
+    isDefaultDraft,
+    state: isDefaultDraft
+      ? seedInkDemoSuggestion((state) => buildEditor(state, aiUserId))
+      : resolved,
+  };
+};
+
+export const setupInkDemoEditor = (
+  editor: Editor,
+  { onSeeded, seedInitial }: { onSeeded: () => void; seedInitial: boolean }
+) => {
+  editor.plugin(InkPlugin).api.setTool(EDITORIAL_PEN);
+  const stopPersist = subscribeInkDemo(editor);
+  const stopSeed = seedInitial
+    ? scheduleInkDemoSeed(editor, onSeeded)
+    : undefined;
+
+  return () => {
+    stopSeed?.();
+    stopPersist();
+  };
+};
+
 export const scheduleInkDemoSeed = (editor: Editor, onSeeded?: () => void) => {
   let cancelled = false;
   let rafId = 0;
@@ -192,16 +308,20 @@ export const scheduleInkDemoSeed = (editor: Editor, onSeeded?: () => void) => {
   };
 };
 
-const ovalSamples = (): InkAnchoredSample[] =>
+const ovalSamples = (padU = 0.011): InkAnchoredSample[] =>
   Array.from({ length: 48 }, (_, index) => {
     const t = index / 47;
-    const angle = -Math.PI * 0.78 + t * Math.PI * 2.1;
-    const wobX = Math.sin(angle * 4) * 0.015;
-    const wobY = Math.cos(angle * 3) * 0.05;
+    const angle = -Math.PI * 0.78 + t * Math.PI * 2;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const sx = Math.sign(cos) * Math.abs(cos) ** 0.22;
+    const sy = Math.sign(sin) * Math.abs(sin) ** 0.28;
+    const wobX = Math.sin(angle * 4) * 0.0015;
+    const wobY = Math.cos(angle * 3) * 0.02;
 
     return [
-      0.5 + (0.55 + wobX) * Math.cos(angle),
-      0.5 + (0.64 + wobY) * Math.sin(angle),
+      0.5 + (0.5 + padU + wobX) * sx,
+      0.5 + (0.64 + wobY) * sy,
       0.52 + Math.sin(t * Math.PI) * 0.14,
     ];
   });
@@ -224,7 +344,7 @@ const marginSpanBarSamples = (): InkAnchoredSample[] =>
   Array.from({ length: 24 }, (_, index) => {
     const t = index / 23;
 
-    return [0.58 + Math.sin(t * Math.PI) * 0.03, 0.1 + t * 0.78, 0.58];
+    return [0.58 + Math.sin(t * Math.PI) * 0.03, 0.05 + t * 0.9, 0.58];
   });
 
 const interpolatePolyline = (
@@ -249,46 +369,181 @@ const interpolatePolyline = (
 
 const marginEditCueSamples = (
   midV: number,
-  lineV: number
-): readonly [InkAnchoredSample[], InkAnchoredSample[]] => [
-  // Handwritten editorial "?" in the right margin beside the highlighted phrase
-  interpolatePolyline(
-    [
-      [0.24, midV - lineV * 0.18],
-      [0.34, midV - lineV * 0.36],
-      [0.62, midV - lineV * 0.36],
-      [0.72, midV - lineV * 0.18],
-      [0.54, midV - lineV * 0.02],
-      [0.44, midV + lineV * 0.08],
-      [0.45, midV + lineV * 0.18],
-    ],
-    4
-  ),
-  interpolatePolyline(
-    [
-      [0.44, midV + lineV * 0.3],
-      [0.48, midV + lineV * 0.34],
-    ],
-    3
-  ),
-];
+  lineV: number,
+  uMin = 0.24,
+  uMax = 0.72
+): readonly [InkAnchoredSample[], InkAnchoredSample[]] => {
+  const mapU = (norm: number) =>
+    uMin + ((norm - 0.24) / (0.72 - 0.24)) * (uMax - uMin);
 
-const pickSingleLinePhrase = (
-  editor: Editor,
-  blockId: string,
-  candidates: readonly string[]
-) => {
-  const ink = editor.plugin(InkPlugin);
+  return [
+    interpolatePolyline(
+      [
+        [mapU(0.24), midV - lineV * 0.18],
+        [mapU(0.34), midV - lineV * 0.36],
+        [mapU(0.62), midV - lineV * 0.36],
+        [mapU(0.72), midV - lineV * 0.18],
+        [mapU(0.54), midV - lineV * 0.02],
+        [mapU(0.44), midV + lineV * 0.08],
+        [mapU(0.45), midV + lineV * 0.18],
+      ],
+      4
+    ),
+    interpolatePolyline(
+      [
+        [mapU(0.44), midV + lineV * 0.3],
+        [mapU(0.48), midV + lineV * 0.34],
+      ],
+      3
+    ),
+  ];
+};
 
-  for (const text of candidates) {
-    const layout = ink.api.measureAnchor({ blockId, kind: 'text', text });
+const INK_VOID = '\uFFFC';
 
-    if (layout && layout.segmentBoxes.length === 1) {
-      return { layout, text };
+const roundCoord = (value: number) => Math.round(value * 100) / 100;
+
+const readBlockInkText = (editor: Editor, block: Node): string => {
+  const { schema } = editor.read;
+  let text = '';
+
+  const walk = (node: Node) => {
+    if (TextApi.isText(node)) {
+      text += node.text;
+
+      return;
     }
+    if (!ElementApi.isElement(node)) return;
+    for (const child of node.children) {
+      if (
+        ElementApi.isElement(child) &&
+        schema.isInline(child) &&
+        schema.isVoid(child)
+      ) {
+        text += INK_VOID;
+      } else {
+        walk(child);
+      }
+    }
+  };
+
+  walk(block);
+
+  return text;
+};
+
+const addSeededPhraseMark = ({
+  at,
+  blockId,
+  blockNode,
+  brush,
+  editor,
+  samples,
+  text,
+}: {
+  at: number;
+  blockId: string;
+  blockNode: Node;
+  brush: InkBrush;
+  editor: Editor;
+  samples: readonly InkAnchoredSample[];
+  text: string;
+}) => {
+  const ink = editor.plugin(InkPlugin);
+  const layout = ink.api.measureAnchor({ blockId, kind: 'text', text });
+
+  if (!layout || layout.segmentBoxes.length === 0) return null;
+
+  if (layout.segmentBoxes.length === 1) {
+    ink.api.addAnchoredMark({
+      at,
+      brush,
+      history: 'skip',
+      samples,
+      target: { blockId, kind: 'text', text },
+    });
+
+    return layout;
   }
 
-  return null;
+  // On narrow viewports where the phrase already wraps, author the mark on an
+  // unwrapped single-line baseline so Plate's reflow engine renders the same
+  // multi-line split strokes and field contours as desktop column reflow.
+  const blockText = readBlockInkText(editor, blockNode);
+  const phraseStart = blockText.indexOf(text);
+
+  if (phraseStart === -1) return null;
+
+  const totalWidth = layout.segmentBoxes.reduce(
+    (sum, seg) => sum + seg.width,
+    0
+  );
+  const lineHeight = layout.segmentBoxes[0].height;
+
+  if (totalWidth <= 0 || lineHeight <= 0) return null;
+
+  const runs: InkRun[] = [];
+
+  for (const match of text.matchAll(/\S+/gu)) {
+    const localStart = match.index;
+    const localEnd = localStart + match[0].length;
+
+    runs.push({
+      end: phraseStart + localEnd,
+      left: roundCoord((localStart / text.length) * totalWidth),
+      start: phraseStart + localStart,
+      width: Math.max(
+        1,
+        roundCoord(((localEnd - localStart) / text.length) * totalWidth)
+      ),
+    });
+  }
+
+  if (runs.length === 0) return null;
+
+  const { left: blockLeft, top: blockTop, width: liveWidth } = layout.blockBox;
+  const lineWidth = Math.max(totalWidth, liveWidth);
+  const rawSamples: InkSample[] = samples.map(
+    ([u, v, pressure = 0.5, time], index) => [
+      roundCoord(blockLeft + u * totalWidth),
+      roundCoord(blockTop + v * lineHeight),
+      pressure,
+      time ?? index * 16,
+    ]
+  );
+
+  editor.update({ history: 'skip' }, (tx) => {
+    if (!tx.nodes.byId(blockId)) return;
+
+    tx.plugin(BaseInkPlugin).add({
+      at,
+      blocks: [
+        {
+          block: blockId,
+          height: lineHeight,
+          left: blockLeft,
+          lines: [
+            {
+              end: blockText.length,
+              height: lineHeight,
+              left: 0,
+              top: 0,
+              width: lineWidth,
+            },
+          ],
+          runs,
+          text: blockText,
+          top: blockTop,
+          width: lineWidth,
+        },
+      ],
+      brush,
+      direction: 'ltr',
+      samples: rawSamples,
+    });
+  });
+
+  return layout;
 };
 
 /** Seeds initial 1D + margin AI-redline markup using layout-relative anchors without polluting undo history. */
@@ -299,10 +554,12 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
 
   const value = editor.read.value();
   const nodes = Array.isArray(value) ? value : value.children;
-  const openerId = typeof nodes[2]?.id === 'string' ? nodes[2].id : null;
-  const mentionId = typeof nodes[3]?.id === 'string' ? nodes[3].id : null;
+  const openerNode = nodes[2];
+  const mentionNode = nodes[3];
+  const openerId = typeof openerNode?.id === 'string' ? openerNode.id : null;
+  const mentionId = typeof mentionNode?.id === 'string' ? mentionNode.id : null;
 
-  if (!openerId || !mentionId) return false;
+  if (!openerId || !mentionId || !openerNode || !mentionNode) return false;
 
   const openerBlock = ink.api.measureAnchor({
     blockId: openerId,
@@ -317,121 +574,97 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
     return false;
   }
 
-  const showMargins = openerBlock.box.width >= 420;
+  const wideMargins = openerBlock.box.width >= 420;
   const now = Date.now();
   const { brush } = EDITORIAL_PEN;
 
-  const underline = pickSingleLinePhrase(editor, openerId, [
-    'ochre facade of Teatro Rossini',
-    'ochre facade',
-  ]);
+  addSeededPhraseMark({
+    at: now,
+    blockId: openerId,
+    blockNode: openerNode,
+    brush,
+    editor,
+    samples: underlineSamples(),
+    text: 'ochre facade of Teatro Rossini',
+  });
 
-  if (underline) {
+  addSeededPhraseMark({
+    at: now + 5000,
+    blockId: openerId,
+    blockNode: openerNode,
+    brush,
+    editor,
+    samples: ovalSamples(0.009),
+    text: 'the theater seems to glow from inside,',
+  });
+
+  addSeededPhraseMark({
+    at: now + 10_000,
+    blockId: mentionId,
+    blockNode: mentionNode,
+    brush: EDITORIAL_HIGHLIGHTER,
+    editor,
+    samples: highlightSamples(),
+    text: 'sounds like the tourist office',
+  });
+
+  // Burst-group the circled arcade phrase with its right-margin "?" cue so
+  // the margin cue tracks the phrase's final line across every reflow width.
+  const mentionCircleAt = now + 20_000;
+  const mentionCircleLayout = addSeededPhraseMark({
+    at: mentionCircleAt,
+    blockId: mentionId,
+    blockNode: mentionNode,
+    brush: EDITORIAL_CIRCLE_PEN,
+    editor,
+    samples: ovalSamples(0.015),
+    text: 'arcade detail belongs higher up.',
+  });
+
+  ink.api.addAnchoredMark({
+    at: now + 30_000,
+    brush,
+    history: 'skip',
+    margin: { reach: wideMargins ? 56 : 36, side: 'left' },
+    samples: marginSpanBarSamples(),
+    target: { blockId: openerId, kind: 'block' },
+  });
+
+  const cueAnchor =
+    mentionCircleLayout ??
+    ink.api.measureAnchor({
+      blockId: mentionId,
+      kind: 'text',
+      text: 'wants the',
+    });
+
+  if (cueAnchor) {
+    const cueBox = cueAnchor.segmentBoxes.at(-1) ?? cueAnchor.box;
+    const midV =
+      (cueBox.top + cueBox.height * 0.5 - mentionBlock.box.top) /
+      mentionBlock.box.height;
+    const lineV = cueBox.height / mentionBlock.box.height;
+    const [strokeA, strokeB] = wideMargins
+      ? marginEditCueSamples(midV, lineV, 0.5, 0.76)
+      : marginEditCueSamples(midV, lineV);
+    const rightReach = wideMargins ? 50 : 20;
+
     ink.api.addAnchoredMark({
-      at: now,
+      at: mentionCircleAt + 60,
       brush,
       history: 'skip',
-      samples: underlineSamples(),
-      target: { blockId: openerId, kind: 'text', text: underline.text },
+      margin: { reach: rightReach, side: 'right' },
+      samples: strokeA,
+      target: { blockId: mentionId, kind: 'block' },
     });
-  }
-
-  const openerCircle = pickSingleLinePhrase(editor, openerId, [
-    'the theater seems to glow from inside',
-    'seems to glow from inside',
-    'the theater seems to glow',
-    'glow from inside',
-    'stays in shadow',
-  ]);
-
-  if (openerCircle) {
     ink.api.addAnchoredMark({
-      at: now + 30,
+      at: mentionCircleAt + 120,
       brush,
       history: 'skip',
-      samples: ovalSamples(),
-      target: { blockId: openerId, kind: 'text', text: openerCircle.text },
+      margin: { reach: rightReach, side: 'right' },
+      samples: strokeB,
+      target: { blockId: mentionId, kind: 'block' },
     });
-  }
-
-  const highlight = pickSingleLinePhrase(editor, mentionId, [
-    'sounds like the tourist office',
-    'the tourist office',
-    'sounds like the',
-    'tourist office',
-  ]);
-
-  if (highlight) {
-    ink.api.addAnchoredMark({
-      at: now + 60,
-      brush: EDITORIAL_HIGHLIGHTER,
-      history: 'skip',
-      samples: highlightSamples(),
-      target: { blockId: mentionId, kind: 'text', text: highlight.text },
-    });
-  }
-
-  const mentionCircle = pickSingleLinePhrase(editor, mentionId, [
-    'arcade detail belongs higher up.',
-    'arcade detail belongs',
-  ]);
-
-  if (mentionCircle) {
-    ink.api.addAnchoredMark({
-      at: now + 90,
-      brush: EDITORIAL_CIRCLE_PEN,
-      history: 'skip',
-      samples: ovalSamples(),
-      target: { blockId: mentionId, kind: 'text', text: mentionCircle.text },
-    });
-  }
-
-  if (showMargins) {
-    // Left-margin vertical span bar beside the opening paragraph
-    ink.api.addAnchoredMark({
-      at: now + 120,
-      brush,
-      history: 'skip',
-      margin: { reach: 30, side: 'left' },
-      samples: marginSpanBarSamples(),
-      target: { blockId: openerId, kind: 'block' },
-    });
-
-    // Right-margin burst-grouped edit cue beside the highlighted sentence
-    const cueAnchor =
-      highlight?.layout ??
-      ink.api.measureAnchor({
-        blockId: mentionId,
-        kind: 'text',
-        text: 'wants the',
-      });
-
-    if (cueAnchor) {
-      const midV =
-        (cueAnchor.box.top +
-          cueAnchor.box.height * 0.5 -
-          mentionBlock.box.top) /
-        mentionBlock.box.height;
-      const lineV = cueAnchor.box.height / mentionBlock.box.height;
-      const [strokeA, strokeB] = marginEditCueSamples(midV, lineV);
-
-      ink.api.addAnchoredMark({
-        at: now + 180,
-        brush,
-        history: 'skip',
-        margin: { reach: 26, side: 'right' },
-        samples: strokeA,
-        target: { blockId: mentionId, kind: 'block' },
-      });
-      ink.api.addAnchoredMark({
-        at: now + 240,
-        brush,
-        history: 'skip',
-        margin: { reach: 26, side: 'right' },
-        samples: strokeB,
-        target: { blockId: mentionId, kind: 'block' },
-      });
-    }
   }
 
   return ink.read.marks().length > 0;
@@ -665,7 +898,7 @@ export const useInkDemoReflow = ({
 
     return startInkAutoReflow({
       frameWidth: frameRef.current?.clientWidth ?? 0,
-      initialDelayMs: autoReflow === 'intro' ? 1200 : 0,
+      initialDelayMs: autoReflow === 'intro' ? 2200 : 0,
       initialWidth: columnWidthRef.current,
       onDone: () => setAutoReflow('idle'),
       onWidth: setColumnWidth,

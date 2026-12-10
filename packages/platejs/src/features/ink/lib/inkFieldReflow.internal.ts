@@ -437,18 +437,18 @@ const routeTethers = (
       const yMid = interlineY(a.lineIndex, b.lineIndex);
       const aIn = Math.min(8, (a.maxX - a.minX) * 0.25);
       const bIn = Math.min(8, (b.maxX - b.minX) * 0.25);
-      const pStart = nearestPolyPoint(
-        a.pts,
-        clamp(b.cx, a.minX + aIn, a.maxX - aIn),
-        yMid
-      );
-      const pEnd = nearestPolyPoint(
-        b.pts,
-        clamp(a.cx, b.minX + bIn, b.maxX - bIn),
-        yMid
-      );
+      const overlapLeft = Math.max(a.minX + aIn, b.minX + bIn);
+      const overlapRight = Math.min(a.maxX - aIn, b.maxX - bIn);
+      const xMid = (overlapLeft + overlapRight) * 0.5;
+      const xA =
+        overlapRight >= overlapLeft ? xMid : b.cx < a.cx ? a.minX : a.maxX;
+      const xB =
+        overlapRight >= overlapLeft ? xMid : b.cx < a.cx ? b.maxX : b.minX;
 
-      waypoints = [pStart, [pStart[0], yMid], [pEnd[0], yMid], pEnd];
+      waypoints = [
+        nearestPolyPoint(a.pts, xA, yMid),
+        nearestPolyPoint(b.pts, xB, yMid),
+      ];
     } else {
       const gutterPad = Math.max(8, lh * 0.36);
       const leftX = -gutterPad;

@@ -264,7 +264,7 @@ const isEditableEventTarget = (target: EventTarget | null) => {
   );
 };
 
-function PenNib({ color, gauge }: { color: string; gauge?: number }) {
+function PenNib({ color }: { color: string }) {
   const uid = React.useId().replaceAll(':', '');
   const barrelId = `pb-${uid}`;
   const shadeId = `ps-${uid}`;
@@ -332,24 +332,11 @@ function PenNib({ color, gauge }: { color: string; gauge?: number }) {
         x="5.5"
         y="28.5"
       />
-      {gauge !== undefined && (
-        <text
-          fill="currentColor"
-          fillOpacity="0.46"
-          fontSize="7.5"
-          fontWeight="600"
-          textAnchor="middle"
-          x="15"
-          y="46"
-        >
-          {Number.isInteger(gauge) ? gauge : gauge.toFixed(1)}
-        </text>
-      )}
     </svg>
   );
 }
 
-function HighlighterNib({ color, gauge }: { color: string; gauge?: number }) {
+function HighlighterNib({ color }: { color: string }) {
   const uid = React.useId().replaceAll(':', '');
   const barrelId = `hb-${uid}`;
   const shadeId = `hs-${uid}`;
@@ -407,19 +394,6 @@ function HighlighterNib({ color, gauge }: { color: string; gauge?: number }) {
       {/* Ink band */}
       <rect fill={color} height="6" width="21" x="4.5" y="27.5" />
       <rect fill={`url(#${shadeId})`} height="6" width="21" x="4.5" y="27.5" />
-      {gauge !== undefined && (
-        <text
-          fill="currentColor"
-          fillOpacity="0.46"
-          fontSize="7.5"
-          fontWeight="600"
-          textAnchor="middle"
-          x="15"
-          y="46"
-        >
-          {Math.round(gauge)}
-        </text>
-      )}
     </svg>
   );
 }
@@ -1402,25 +1376,13 @@ export function InkDock() {
     activeTool?.type === 'erase' ? activeTool.size : activeBrush?.size;
   const tools = [
     {
-      icon: (
-        <PenNib
-          color={prefs.pen.color}
-          gauge={activeKind === 'pen' ? prefs.pen.size : undefined}
-        />
-      ),
+      icon: <PenNib color={prefs.pen.color} />,
       kind: 'pen',
       label: 'Pen',
       shortcut: 'P',
     },
     {
-      icon: (
-        <HighlighterNib
-          color={prefs.highlighter.color}
-          gauge={
-            activeKind === 'highlighter' ? prefs.highlighter.size : undefined
-          }
-        />
-      ),
+      icon: <HighlighterNib color={prefs.highlighter.color} />,
       kind: 'highlighter',
       label: 'Highlighter',
       shortcut: 'H',
@@ -1432,7 +1394,7 @@ export function InkDock() {
 
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 bottom-4 z-50 flex justify-center px-2 data-[ink-dock-mode=sticky]:sticky data-[ink-dock-mode=sticky]:inset-x-auto data-[ink-dock-mode=sticky]:mt-[var(--ink-dock-pull,0px)] sm:px-4"
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-50 flex justify-center bg-linear-to-t from-background from-65% via-background/90 to-transparent px-2 pt-6 pb-[max(1rem,env(safe-area-inset-bottom))] data-[ink-dock-mode=sticky]:sticky data-[ink-dock-mode=sticky]:inset-x-auto data-[ink-dock-mode=sticky]:mt-[var(--ink-dock-pull,0px)] sm:px-4"
       data-ink-ui=""
       ref={dockWrapperRef}
     >
@@ -1509,7 +1471,7 @@ export function InkDock() {
           <Toolbar
             aria-label="Ink tools"
             className={cn(
-              'pointer-events-auto relative h-11 max-w-full min-w-0 items-center overflow-x-auto overflow-y-hidden rounded-full border border-border/80 bg-gradient-to-b from-background to-muted/40 p-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.09)] backdrop-blur-md transition-[width] duration-[440ms] ease-[cubic-bezier(0.22,0.9,0.16,1)] [scrollbar-width:none] motion-reduce:transition-none [&::-webkit-scrollbar]:hidden dark:from-card dark:to-background/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_2px_8px_rgba(0,0,0,0.4),0_8px_20px_rgba(0,0,0,0.3)]',
+              'pointer-events-auto relative h-11 max-w-full min-w-0 items-center overflow-x-auto overflow-y-hidden rounded-full border border-border/80 bg-background bg-linear-to-b from-background to-muted/40 p-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.09)] transition-[width] duration-[440ms] ease-[cubic-bezier(0.22,0.9,0.16,1)] [scrollbar-width:none] motion-reduce:transition-none [&::-webkit-scrollbar]:hidden dark:bg-card dark:from-card dark:to-background/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_2px_8px_rgba(0,0,0,0.4),0_8px_20px_rgba(0,0,0,0.3)]',
               '[--ink-barrel-1:#d4d2ce] [--ink-barrel-2:#f4f3f0] [--ink-barrel-3:#ffffff] [--ink-barrel-4:#dedcd8] [--ink-barrel-5:#c5c3be] dark:[--ink-barrel-1:#323238] dark:[--ink-barrel-2:#4a4a52] dark:[--ink-barrel-3:#5a5a64] dark:[--ink-barrel-4:#3b3b42] dark:[--ink-barrel-5:#28282d]',
               collapsed && 'justify-center'
             )}
@@ -1687,7 +1649,7 @@ export function InkDock() {
                   aria-label={
                     sentFlash ? 'Ink sent to agent' : 'Send ink to agent'
                   }
-                  className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+                  className="h-8 gap-1 rounded-full bg-primary px-2.5 text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground disabled:bg-transparent disabled:text-muted-foreground max-[359px]:size-8 max-[359px]:gap-0 max-[359px]:p-0"
                   data-slot="ink-send-button"
                   data-state={sentFlash ? 'sent' : undefined}
                   disabled={!canEdit || ownLiveCount === 0}
@@ -1695,7 +1657,7 @@ export function InkDock() {
                   tooltip="Send your ink to agent"
                 >
                   {sentFlash ? <CheckIcon /> : <PlateAiIcon />}
-                  <span className="text-xs font-medium max-sm:sr-only">
+                  <span className="text-xs font-medium max-[359px]:sr-only">
                     {sentFlash ? 'Sent' : 'Send'}
                   </span>
                 </ToolbarButton>

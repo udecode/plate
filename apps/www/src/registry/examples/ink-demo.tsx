@@ -13,7 +13,6 @@ import {
   createEditor,
   EditorRoot,
   useCreateEditor,
-  useEditor,
   useViewStore,
 } from 'platejs/react';
 import * as React from 'react';
@@ -49,18 +48,17 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
+import { aiUser } from '@/registry/components/editor/use-chat';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import {
   clearSavedInkDemo,
-  EDITORIAL_PEN,
-  INITIAL_INK_DEMO_STATE,
+  INITIAL_INK_DEMO_MESSAGES,
   parseSavedInkDemo,
   persistInkDemo,
-  resolveSavedInkDemo,
+  prepareInkDemoState,
   type SavedInkDemoState,
-  scheduleInkDemoSeed,
-  subscribeInkDemo,
+  setupInkDemoEditor,
   useInkDemoChat,
   useInkDemoReflow,
   USERS,
@@ -74,37 +72,24 @@ const createInkDemoPlugins = (comments: SavedInkDemoState['comments']) => [
   ...InkKit,
 ];
 
-function InkDemoSetup({
-  hidden,
-  onSeeded,
-  onSend,
-  seedInitial,
-}: {
-  hidden: boolean;
-  onSeeded: () => void;
-  onSend: (request: Omit<AgentChatInkRequest, 'id'>) => void;
-  seedInitial: boolean;
-}) {
-  const editor = useEditor();
-  const marking = useViewStore(InkPlugin, (s) => s.tool !== null);
+const buildInkDemoEditor = (state: SavedInkDemoState, userId: string) =>
+  createEditor({
+    initialValue: state.document,
+    plugins: createInkDemoPlugins(state.comments),
+    userId,
+  });
 
-  React.useEffect(() => {
-    editor.plugin(InkPlugin).api.setTool(EDITORIAL_PEN);
-  }, [editor]);
-  React.useEffect(
-    () => (seedInitial ? scheduleInkDemoSeed(editor, onSeeded) : undefined),
-    [editor, onSeeded, seedInitial]
-  );
-  React.useEffect(
-    () => registerInkSendHandler(editor, onSend),
-    [editor, onSend]
-  );
+function InkDemoHint({ hidden }: { hidden: boolean }) {
+  const marking = useViewStore(InkPlugin, (s) => s.tool !== null);
 
   if (!marking || hidden) return null;
 
   return (
-    <span className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border bg-background/90 px-3 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground shadow-xs backdrop-blur-sm max-sm:hidden">
-      Draw notes · Drag edge to reflow · Send for AI suggestions
+    <span className="pointer-events-none absolute top-3 left-1/2 z-30 max-w-[calc(100%-2rem)] -translate-x-1/2 truncate rounded-full border bg-background/90 px-3 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground shadow-xs backdrop-blur-sm">
+      <span className="max-sm:hidden">
+        Draw notes · Drag edge to reflow · Send for AI suggestions
+      </span>
+      <span className="sm:hidden">Draw notes · Tap Send for AI</span>
     </span>
   );
 }
@@ -134,15 +119,8 @@ function InkDemoEditor({
   initialState: SavedInkDemoState;
   onReset: () => void;
 }) {
-  const safeState = React.useMemo(
-    () =>
-      resolveSavedInkDemo(initialState, (state) =>
-        createEditor({
-          initialValue: state.document,
-          plugins: createInkDemoPlugins(state.comments),
-          userId: 'alice',
-        })
-      ),
+  const { isDefaultDraft, state: safeState } = React.useMemo(
+    () => prepareInkDemoState(initialState, buildInkDemoEditor, aiUser.id),
     [initialState]
   );
   const editor = useCreateEditor({
@@ -156,11 +134,22 @@ function InkDemoEditor({
   const reflow = useInkDemoReflow({
     frameRef,
     rootRef,
-    seededInitially: safeState !== INITIAL_INK_DEMO_STATE,
+    seededInitially: !isDefaultDraft,
   });
   const chat = useInkDemoChat<AgentChatInkRequest>(reflow.pause);
 
-  React.useEffect(() => subscribeInkDemo(editor), [editor]);
+  React.useEffect(
+    () =>
+      setupInkDemoEditor(editor, {
+        onSeeded: reflow.markSeeded,
+        seedInitial: isDefaultDraft,
+      }),
+    [editor, isDefaultDraft, reflow.markSeeded]
+  );
+  React.useEffect(
+    () => registerInkSendHandler(editor, chat.send),
+    [chat.send, editor]
+  );
 
   const reflowLabel = reflow.playing ? 'Pause auto-reflow' : 'Play auto-reflow';
   const chatLabel = chat.open ? 'Close agent chat' : 'Open agent chat';
@@ -177,26 +166,40 @@ function InkDemoEditor({
           onValueChange={() => persistInkDemo(editor)}
         >
           <FixedToolbar className="h-11 justify-start gap-1 rounded-none border-b bg-background/95 px-2 sm:px-3">
-            <ToolbarGroup onPointerDownCapture={reflow.pause}>
-              <DrawToolbarButton />
-              <InkSwitchToolbarButton />
-              <UndoToolbarButton aria-label="Undo" className="max-sm:hidden" />
-              <RedoToolbarButton aria-label="Redo" className="max-sm:hidden" />
-            </ToolbarGroup>
-            <ToolbarGroup onPointerDownCapture={reflow.pause}>
-              <ModeToolbarButton />
-              <span className="contents max-sm:hidden">
-                <CommentToolbarButton />
-              </span>
-              <AllCommentsButton />
-              <SettingsDialog
-                trigger={
-                  <ToolbarButton aria-label="AI Settings" tooltip="AI Settings">
-                    <SettingsIcon />
-                  </ToolbarButton>
-                }
-              />
-            </ToolbarGroup>
+            <div
+              className="flex shrink-0 items-center"
+              onPointerDownCapture={reflow.pause}
+            >
+              <ToolbarGroup>
+                <DrawToolbarButton />
+                <InkSwitchToolbarButton />
+                <UndoToolbarButton
+                  aria-label="Undo"
+                  className="max-sm:hidden"
+                />
+                <RedoToolbarButton
+                  aria-label="Redo"
+                  className="max-sm:hidden"
+                />
+              </ToolbarGroup>
+              <ToolbarGroup>
+                <ModeToolbarButton />
+                <span className="contents max-sm:hidden">
+                  <CommentToolbarButton />
+                </span>
+                <AllCommentsButton />
+                <SettingsDialog
+                  trigger={
+                    <ToolbarButton
+                      aria-label="AI Settings"
+                      tooltip="AI Settings"
+                    >
+                      <SettingsIcon />
+                    </ToolbarButton>
+                  }
+                />
+              </ToolbarGroup>
+            </div>
             <div className="ms-auto flex shrink-0 items-center gap-1.5">
               <ToolbarButton
                 aria-label={reflowLabel}
@@ -245,11 +248,14 @@ function InkDemoEditor({
               { '--ink-col': `${reflow.columnWidth}px` } as React.CSSProperties
             }
           >
-            <EditorFrame className="min-h-0 min-w-0 flex-1" ref={frameRef}>
+            <EditorFrame
+              className="min-h-0 min-w-0 flex-1 max-[539px]:[&_[data-discussion-block-trigger]]:ms-0.5 max-[539px]:[&_[data-discussion-block-trigger]]:gap-0.5 max-[539px]:[&_[data-discussion-block-trigger]]:px-0.5! min-[540px]:[&_[data-discussion-block-trigger]]:translate-x-4 [&_div:has(>[data-discussion-block-trigger])]:relative [&_div:has(>[data-discussion-block-trigger])]:size-0"
+              ref={frameRef}
+            >
               <EditorContainer className="bg-background">
                 <Editor
                   aria-label="Teatro Rossini dispatch draft"
-                  className="w-full px-6 pt-14 pb-28 text-[17px] leading-[1.8] min-[540px]:px-[max(4.5rem,calc(50%-var(--ink-col)/2))] [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:text-[1.65rem] [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-7 [&>div:nth-child(2)]:text-[13px] [&>div:nth-child(2)]:tracking-wide [&>div:nth-child(2)]:text-muted-foreground"
+                  className="w-full ps-7 pe-11 pt-14 pb-28 text-[17px] leading-[1.8] min-[540px]:px-[max(4.5rem,calc(50%-var(--ink-col)/2))] [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:text-[1.65rem] [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-7 [&>div:nth-child(2)]:text-[13px] [&>div:nth-child(2)]:tracking-wide [&>div:nth-child(2)]:text-muted-foreground"
                   variant="none"
                 />
               </EditorContainer>
@@ -269,13 +275,8 @@ function InkDemoEditor({
                   <span className="h-3 w-0.5 rounded-full bg-muted-foreground/60" />
                 </span>
               </div>
+              <InkDemoHint hidden={interacted} />
             </EditorFrame>
-            <InkDemoSetup
-              hidden={interacted}
-              onSeeded={reflow.markSeeded}
-              onSend={chat.send}
-              seedInitial={safeState === INITIAL_INK_DEMO_STATE}
-            />
             {(chat.open || chat.pending.length > 0) && (
               <AgentChat
                 access="suggest"
@@ -284,6 +285,7 @@ function InkDemoEditor({
                     ? 'w-80 shrink-0 border-s @max-[1024px]:absolute @max-[1024px]:inset-y-0 @max-[1024px]:end-0 @max-[1024px]:z-20 @max-[1024px]:shadow-lg'
                     : 'pointer-events-none invisible absolute inset-y-0 end-0 z-20 w-80 shrink-0 border-s'
                 }
+                initialMessages={INITIAL_INK_DEMO_MESSAGES}
                 onClose={chat.close}
                 onInkRequestHandled={chat.handled}
                 pendingInkRequest={chat.pending[0] ?? null}
