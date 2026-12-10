@@ -16,7 +16,6 @@
       "const root = editor.api.dom.root();"
     ],
     "packages/plitejs/src/react/editable/composition-state.ts": [
-      "const domPhaseScheduler = getMountedEditableDOMRuntime(",
       "const rootRuntime = findEditorDOMRootRuntime(editor);"
     ],
     "packages/plitejs/src/react/editable/content-root-coordinate-navigation.ts": [
