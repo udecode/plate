@@ -226,6 +226,25 @@ const extractTextElementDiff = (
   liveIds?: Readonly<{ has: (id: string) => boolean }>,
   movedInlineIds?: ReadonlySet<string>
 ) => {
+  const pushFormat = (
+    beforeMarks: JsonRecord,
+    afterMarks: JsonRecord,
+    offset: number,
+    length: number
+  ) => {
+    const delta = propDeltaBetween(beforeMarks, afterMarks, isSetValuedForText);
+
+    if (!isEmptyPropDelta(delta)) {
+      steps.push({
+        ...delta,
+        length,
+        offset,
+        op: 'format_text',
+        target: targetId,
+      });
+    }
+  };
+
   if (
     beforeNode.children.length === 1 &&
     afterNode.children.length === 1 &&
@@ -287,34 +306,14 @@ const extractTextElementDiff = (
         delLen > 0 &&
         Object.keys(aMarks).length > 0
       ) {
-        const delta = propDeltaBetween({}, aMarks, isSetValuedForText);
-
-        if (!isEmptyPropDelta(delta)) {
-          steps.push({
-            ...delta,
-            length: 0,
-            offset: 0,
-            op: 'format_text',
-            target: targetId,
-          });
-        }
+        pushFormat({}, aMarks, 0, 0);
       }
 
       return;
     }
 
     if (bText === aText) {
-      const delta = propDeltaBetween(bMarks, aMarks, isSetValuedForText);
-
-      if (!isEmptyPropDelta(delta)) {
-        steps.push({
-          ...delta,
-          length: bText.length,
-          offset: 0,
-          op: 'format_text',
-          target: targetId,
-        });
-      }
+      pushFormat(bMarks, aMarks, 0, bText.length);
 
       return;
     }
@@ -372,51 +371,52 @@ const extractTextElementDiff = (
           (sum, child) => sum + (isElementNode(child) ? 1 : child.text.length),
           0
         );
-      const leftBeforeIds = collectInlineIds(leftBefore);
-      const rightAfterIds = collectInlineIds(rightAfter);
-      const rightBeforeIds = collectInlineIds(rightBefore);
-      const leftAfterIds = collectInlineIds(leftAfter);
-
       // Move any direct inline child that crosses the preserved leaf first so
       // it keeps its element identity instead of falling back to delete+insert.
-      let movedToRight = 0;
+      const moveCrossed = (
+        from: JsonNode[],
+        toIds: ReadonlySet<string>,
+        move: (id: string, moved: JsonNode, count: number) => void
+      ) => {
+        let count = 0;
 
-      for (const id of leftBeforeIds) {
-        if (!rightAfterIds.has(id)) continue;
-        const idx = leftBefore.findIndex(
-          (child) => isElementNode(child) && elementIdOf(child) === id
-        );
+        for (const id of collectInlineIds(from)) {
+          if (!toIds.has(id)) continue;
+          const idx = from.findIndex(
+            (child) => isElementNode(child) && elementIdOf(child) === id
+          );
 
-        if (idx === -1) continue;
-        const [moved] = leftBefore.splice(idx, 1);
+          if (idx === -1) continue;
+          const [moved] = from.splice(idx, 1);
 
-        steps.push({
-          id,
-          op: 'move_node',
-          to: {
-            id: targetId,
-            offset: childStreamLen(leftBefore) + bestLen + movedToRight,
-          },
-        });
-        rightBefore.splice(movedToRight, 0, moved);
-        movedToRight += 1;
-      }
-      for (const id of rightBeforeIds) {
-        if (!leftAfterIds.has(id)) continue;
-        const idx = rightBefore.findIndex(
-          (child) => isElementNode(child) && elementIdOf(child) === id
-        );
+          move(id, moved, count);
+          count += 1;
+        }
+      };
 
-        if (idx === -1) continue;
-        const [moved] = rightBefore.splice(idx, 1);
-
+      moveCrossed(
+        leftBefore,
+        collectInlineIds(rightAfter),
+        (id, moved, count) => {
+          steps.push({
+            id,
+            op: 'move_node',
+            to: {
+              id: targetId,
+              offset: childStreamLen(leftBefore) + bestLen + count,
+            },
+          });
+          rightBefore.splice(count, 0, moved);
+        }
+      );
+      moveCrossed(rightBefore, collectInlineIds(leftAfter), (id, moved) => {
         steps.push({
           id,
           op: 'move_node',
           to: { id: targetId, offset: childStreamLen(leftBefore) },
         });
         leftBefore.push(moved);
-      }
+      });
 
       const shiftSteps = (list: V4Step[], delta: number) => {
         if (delta === 0) return list;
@@ -485,33 +485,33 @@ const extractTextElementDiff = (
   const stepsBeforeDiff = steps.length;
 
   if (beforeStream.units.length === 0 && afterStream.units.length === 0) {
-    const delta = propDeltaBetween(
+    pushFormat(
       beforeStream.emptyLeafMarks ?? {},
       afterStream.emptyLeafMarks ?? {},
-      isSetValuedForText
+      0,
+      0
     );
-
-    if (!isEmptyPropDelta(delta)) {
-      steps.push({
-        ...delta,
-        length: 0,
-        offset: 0,
-        op: 'format_text',
-        target: targetId,
-      });
-    }
     return;
   }
 
   const sameUnitChar = (left: V4TextUnit, right: V4TextUnit): boolean => {
     if (left.kind !== right.kind) return false;
-    if (left.kind === 'inline' && right.kind === 'inline') {
-      return left.node.id === right.node.id;
+    if (left.kind === 'inline') {
+      return left.node.id === (right as typeof left).node.id;
     }
-    if (left.kind === 'char' && right.kind === 'char') {
-      return left.ch === right.ch;
-    }
-    return false;
+    if (left.ch !== (right as typeof left).ch) return false;
+    const afterAuthored = (right as typeof left).marks.authored;
+
+    if (!Array.isArray(afterAuthored)) return true;
+    const beforeAuthored = left.marks.authored;
+
+    return !afterAuthored.some(
+      (entry) =>
+        isRecord(entry) &&
+        entry.kind === 'insert' &&
+        (!Array.isArray(beforeAuthored) ||
+          !beforeAuthored.some((prev) => jsonEqual(prev, entry)))
+    );
   };
 
   const emitFormatRuns = (
@@ -520,48 +520,28 @@ const extractTextElementDiff = (
     count: number,
     outputOffset: number
   ) => {
-    let i = 0;
+    const deltaAt = (idx: number) => {
+      const left = beforeStream.units[beforeStart + idx];
+      const right = afterStream.units[afterStart + idx];
 
-    while (i < count) {
-      const left = beforeStream.units[beforeStart + i];
-      const right = afterStream.units[afterStart + i];
+      return left.kind === 'char' && right.kind === 'char'
+        ? propDeltaBetween(left.marks, right.marks, isSetValuedForText)
+        : null;
+    };
 
-      if (left.kind !== 'char' || right.kind !== 'char') {
+    for (let i = 0; i < count;) {
+      const delta = deltaAt(i);
+
+      if (!delta || isEmptyPropDelta(delta)) {
         i += 1;
         continue;
       }
-
-      const delta = propDeltaBetween(
-        left.marks,
-        right.marks,
-        isSetValuedForText
-      );
-
-      if (isEmptyPropDelta(delta)) {
-        i += 1;
-        continue;
-      }
-
       const start = i;
 
       i += 1;
-      while (i < count) {
-        const nl = beforeStream.units[beforeStart + i];
-        const nr = afterStream.units[afterStart + i];
-
-        if (
-          nl.kind !== 'char' ||
-          nr.kind !== 'char' ||
-          !jsonEqual(
-            propDeltaBetween(nl.marks, nr.marks, isSetValuedForText),
-            delta
-          )
-        ) {
-          break;
-        }
+      while (i < count && jsonEqual(deltaAt(i), delta)) {
         i += 1;
       }
-
       steps.push({
         ...delta,
         length: i - start,
@@ -572,16 +552,12 @@ const extractTextElementDiff = (
     }
   };
 
-  const sameExactUnit = (left: V4TextUnit, right: V4TextUnit): boolean => {
-    if (left.kind !== right.kind) return false;
-    if (left.kind === 'char' && right.kind === 'char') {
-      return left.ch === right.ch && jsonEqual(left.marks, right.marks);
-    }
-    if (left.kind === 'inline' && right.kind === 'inline') {
-      return jsonEqual(left.node, right.node);
-    }
-    return false;
-  };
+  const sameExactUnit = (left: V4TextUnit, right: V4TextUnit): boolean =>
+    left.kind === right.kind &&
+    (left.kind === 'char'
+      ? left.ch === (right as typeof left).ch &&
+        jsonEqual(left.marks, (right as typeof left).marks)
+      : jsonEqual(left.node, (right as typeof left).node));
 
   let prefix = 0;
   const minLen = Math.min(beforeStream.units.length, afterStream.units.length);
@@ -608,61 +584,38 @@ const extractTextElementDiff = (
   // Do not let a mark-mismatched boundary unit stay in prefix/suffix when the
   // changed window contains an exact-mark match for it (for example deleting a
   // struck `B` adjacent to a surviving unmarked `B`).
-  while (prefix > 0) {
-    const bPrev = beforeStream.units[prefix - 1];
-    const aPrev = afterStream.units[prefix - 1];
-
-    if (sameExactUnit(bPrev, aPrev)) break;
+  const hasMidExactMatch = (bUnit: V4TextUnit, aUnit: V4TextUnit): boolean => {
+    if (sameExactUnit(bUnit, aUnit)) return false;
     const bMidEnd = beforeStream.units.length - suffix;
     const aMidEnd = afterStream.units.length - suffix;
 
-    if (bMidEnd - prefix > 256 || aMidEnd - prefix > 256) break;
-    let hasExactMatch = false;
-
+    if (bMidEnd - prefix > 256 || aMidEnd - prefix > 256) return false;
     for (let j = prefix; j < bMidEnd; j += 1) {
-      if (sameExactUnit(beforeStream.units[j], aPrev)) {
-        hasExactMatch = true;
-        break;
-      }
+      if (sameExactUnit(beforeStream.units[j], aUnit)) return true;
     }
-    if (!hasExactMatch) {
-      for (let j = prefix; j < aMidEnd; j += 1) {
-        if (sameExactUnit(bPrev, afterStream.units[j])) {
-          hasExactMatch = true;
-          break;
-        }
-      }
+    for (let j = prefix; j < aMidEnd; j += 1) {
+      if (sameExactUnit(bUnit, afterStream.units[j])) return true;
     }
-    if (!hasExactMatch) break;
+    return false;
+  };
+
+  while (
+    prefix > 0 &&
+    hasMidExactMatch(
+      beforeStream.units[prefix - 1],
+      afterStream.units[prefix - 1]
+    )
+  ) {
     prefix -= 1;
   }
 
-  while (suffix > 0) {
-    const bNext = beforeStream.units[beforeStream.units.length - suffix];
-    const aNext = afterStream.units[afterStream.units.length - suffix];
-
-    if (sameExactUnit(bNext, aNext)) break;
-    const bMidEnd = beforeStream.units.length - suffix;
-    const aMidEnd = afterStream.units.length - suffix;
-
-    if (bMidEnd - prefix > 256 || aMidEnd - prefix > 256) break;
-    let hasExactMatch = false;
-
-    for (let j = prefix; j < bMidEnd; j += 1) {
-      if (sameExactUnit(beforeStream.units[j], aNext)) {
-        hasExactMatch = true;
-        break;
-      }
-    }
-    if (!hasExactMatch) {
-      for (let j = prefix; j < aMidEnd; j += 1) {
-        if (sameExactUnit(bNext, afterStream.units[j])) {
-          hasExactMatch = true;
-          break;
-        }
-      }
-    }
-    if (!hasExactMatch) break;
+  while (
+    suffix > 0 &&
+    hasMidExactMatch(
+      beforeStream.units[beforeStream.units.length - suffix],
+      afterStream.units[afterStream.units.length - suffix]
+    )
+  ) {
     suffix -= 1;
   }
 
@@ -820,6 +773,37 @@ const extractTextElementDiff = (
     const nLen = aMid.length;
     let handledCharAlign = false;
 
+    const pushCharRun = (
+      units: readonly V4TextUnit[],
+      start: number,
+      end: number,
+      offset: number
+    ): number => {
+      const first = getDefined(units[start]);
+
+      if (first.kind !== 'char') return start;
+      const { marks } = first;
+      let text = first.ch;
+      let idx = start + 1;
+
+      while (idx < end) {
+        const next = units[idx];
+
+        if (next?.kind !== 'char' || !jsonEqual(next.marks, marks)) break;
+        text += next.ch;
+        idx += 1;
+      }
+      steps.push({
+        ...(Object.keys(marks).length > 0 ? { marks: cloneJson(marks) } : {}),
+        offset,
+        op: 'insert_text',
+        target: targetId,
+        text,
+      });
+
+      return idx;
+    };
+
     const emitAlignedRuns = (
       runs: ReadonlyArray<
         | Readonly<{
@@ -862,35 +846,11 @@ const extractTextElementDiff = (
         const aEnd = run.aStart + run.len;
 
         while (ai < aEnd) {
-          const firstUnit = getDefined(aMid[ai]);
+          const next = pushCharRun(aMid, ai, aEnd, curOffset);
 
-          if (firstUnit.kind !== 'char') break;
-          const { marks } = firstUnit;
-          let text = firstUnit.ch;
-
-          ai += 1;
-          while (ai < aEnd) {
-            const nextUnit = aMid[ai];
-
-            if (
-              nextUnit?.kind !== 'char' ||
-              !jsonEqual(nextUnit.marks, marks)
-            ) {
-              break;
-            }
-            text += nextUnit.ch;
-            ai += 1;
-          }
-          steps.push({
-            ...(Object.keys(marks).length > 0
-              ? { marks: cloneJson(marks) }
-              : {}),
-            offset: curOffset,
-            op: 'insert_text',
-            target: targetId,
-            text,
-          });
-          curOffset += text.length;
+          if (next === ai) break;
+          curOffset += next - ai;
+          ai = next;
         }
       }
     };
@@ -940,38 +900,31 @@ const extractTextElementDiff = (
           let bi = 0;
           let ai = 0;
 
+          const isDiag = () =>
+            bi < mLen &&
+            ai < nLen &&
+            sameUnitChar(bMid[bi], aMid[ai]) &&
+            dp[bi * stride + ai] ===
+              dp[(bi + 1) * stride + (ai + 1)] +
+                charWeight +
+                (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0);
+
           while (bi < mLen || ai < nLen) {
-            if (bi < mLen && ai < nLen && sameUnitChar(bMid[bi], aMid[ai])) {
-              const matchWeight =
-                charWeight + (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0);
+            if (isDiag()) {
+              const bStart = bi;
+              const aStart = ai;
 
-              if (
-                dp[bi * stride + ai] ===
-                dp[(bi + 1) * stride + (ai + 1)] + matchWeight
-              ) {
-                const bStart = bi;
-                const aStart = ai;
-
-                while (
-                  bi < mLen &&
-                  ai < nLen &&
-                  sameUnitChar(bMid[bi], aMid[ai]) &&
-                  dp[bi * stride + ai] ===
-                    dp[(bi + 1) * stride + (ai + 1)] +
-                      charWeight +
-                      (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0)
-                ) {
-                  bi += 1;
-                  ai += 1;
-                }
-                runs.push({
-                  aStart,
-                  bStart,
-                  kind: 'equal',
-                  len: bi - bStart,
-                });
-                continue;
+              while (isDiag()) {
+                bi += 1;
+                ai += 1;
               }
+              runs.push({
+                aStart,
+                bStart,
+                kind: 'equal',
+                len: bi - bStart,
+              });
+              continue;
             }
 
             let delCount = 0;
@@ -983,16 +936,7 @@ const extractTextElementDiff = (
               ) {
                 break;
               }
-              if (
-                ai < nLen &&
-                sameUnitChar(bMid[bi], aMid[ai]) &&
-                dp[bi * stride + ai] ===
-                  dp[(bi + 1) * stride + (ai + 1)] +
-                    charWeight +
-                    (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0)
-              ) {
-                break;
-              }
+              if (isDiag()) break;
               bi += 1;
               delCount += 1;
             }
@@ -1007,16 +951,7 @@ const extractTextElementDiff = (
               ) {
                 break;
               }
-              if (
-                bi < mLen &&
-                sameUnitChar(bMid[bi], aMid[ai]) &&
-                dp[bi * stride + ai] ===
-                  dp[(bi + 1) * stride + (ai + 1)] +
-                    charWeight +
-                    (sameExactUnit(bMid[bi], aMid[ai]) ? 1 : 0)
-              ) {
-                break;
-              }
+              if (isDiag()) break;
               ai += 1;
             }
             if (ai > insStart) {
@@ -1125,26 +1060,8 @@ const extractTextElementDiff = (
           for (const op of ops) {
             const prev = merged.at(-1);
 
-            if (prev && prev.kind === op.kind) {
-              if (prev.kind === 'equal' && op.kind === 'equal') {
-                merged[merged.length - 1] = {
-                  aStart: prev.aStart,
-                  bStart: prev.bStart,
-                  kind: 'equal',
-                  len: prev.len + op.len,
-                };
-              } else if (prev.kind === 'delete' && op.kind === 'delete') {
-                merged[merged.length - 1] = {
-                  kind: 'delete',
-                  len: prev.len + op.len,
-                };
-              } else if (prev.kind === 'insert' && op.kind === 'insert') {
-                merged[merged.length - 1] = {
-                  aStart: prev.aStart,
-                  kind: 'insert',
-                  len: prev.len + op.len,
-                };
-              }
+            if (prev?.kind === op.kind) {
+              merged[merged.length - 1] = { ...prev, len: prev.len + op.len };
             } else {
               merged.push(op);
             }
@@ -1210,26 +1127,10 @@ const extractTextElementDiff = (
           continue;
         }
 
-        let text = unit.ch;
-        const { marks } = unit;
+        const next = pushCharRun(insertSlice, i, insertSlice.length, cursor);
 
-        i += 1;
-        while (i < insertSlice.length) {
-          const next = getDefined(insertSlice[i]);
-
-          if (next.kind !== 'char' || !jsonEqual(next.marks, marks)) break;
-          text += next.ch;
-          i += 1;
-        }
-
-        steps.push({
-          ...(Object.keys(marks).length > 0 ? { marks: cloneJson(marks) } : {}),
-          offset: cursor,
-          op: 'insert_text',
-          target: targetId,
-          text,
-        });
-        cursor += text.length;
+        cursor += next - i;
+        i = next;
       }
     }
   }
@@ -1285,21 +1186,7 @@ const extractTextElementDiff = (
           : afterOffset >= afterLen - suffix
             ? (beforeEmpty.get(beforeLen - (afterLen - afterOffset)) ?? {})
             : {};
-      const delta = propDeltaBetween(
-        beforeMarks,
-        afterMarks,
-        isSetValuedForText
-      );
-
-      if (!isEmptyPropDelta(delta)) {
-        steps.push({
-          ...delta,
-          length: 0,
-          offset: afterOffset,
-          op: 'format_text',
-          target: targetId,
-        });
-      }
+      pushFormat(beforeMarks, afterMarks, afterOffset, 0);
     }
   }
 
@@ -1308,21 +1195,7 @@ const extractTextElementDiff = (
     afterStream.emptyLeafMarks &&
     Object.keys(afterStream.emptyLeafMarks).length > 0
   ) {
-    const delta = propDeltaBetween(
-      {},
-      afterStream.emptyLeafMarks,
-      isSetValuedForText
-    );
-
-    if (!isEmptyPropDelta(delta)) {
-      steps.push({
-        ...delta,
-        length: 0,
-        offset: 0,
-        op: 'format_text',
-        target: targetId,
-      });
-    }
+    pushFormat({}, afterStream.emptyLeafMarks, 0, 0);
   }
 };
 
