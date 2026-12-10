@@ -70,9 +70,21 @@ export function PaginationOverlays({
             settings,
           };
 
+          const pageMarginTop = Math.round(pageItem.contentRect.top);
+          const pageMarginBottom = Math.round(
+            Math.max(
+              0,
+              pageItem.height -
+                pageItem.contentRect.top -
+                pageItem.contentRect.height
+            )
+          );
+
           return (
             <div
               data-editor-page-index={pageItem.index}
+              data-editor-page-margin-bottom={pageMarginBottom}
+              data-editor-page-margin-top={pageMarginTop}
               data-editor-page-surface="true"
               key={pageItem.index}
               style={{

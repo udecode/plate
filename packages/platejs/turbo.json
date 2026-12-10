@@ -4102,6 +4102,7 @@
         "source-hash:partition:docx-import",
         "source-hash:partition:field",
         "source-hash:partition:footnote",
+        "source-hash:partition:ink",
         "source-hash:partition:markdown",
         "source-hash:partition:math",
         "source-hash:partition:mention",

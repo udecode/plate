@@ -39,6 +39,10 @@ import {
   placeMark,
   pointOffsetInBlock,
 } from './inkMatch.internal';
+import {
+  type InkRasterStroke,
+  rasterizeInkStrokesToPng,
+} from './inkPng.internal';
 
 const CROP_PADDING = 8;
 const DEFAULT_MAX_SIDE = 2048;
@@ -104,6 +108,16 @@ export type InkPassageSvgOptions = Readonly<{
   /** Pending authored suggestion spans painted onto `inkOnText`. */
   suggestions?: readonly InkPassageSvgSuggestion[];
 }>;
+
+/** Pure-JS export artifacts for one `InkPassage`, including block overlay SVG and passive PNG bytes. */
+export type InkPassageExport = InkPassageSvg &
+  Readonly<{
+    block: string;
+    height: number;
+    inkOverlay: string;
+    pngBytes: Uint8Array;
+    width: number;
+  }>;
 
 /** Pure-JS zero-DOM SVG renders and metadata for one `InkPassage`. */
 export type InkPassageSvg = Readonly<{
@@ -839,6 +853,50 @@ export function renderInkPassageSvgFor(
   passage: InkPassage,
   options?: InkPassageSvgOptions
 ): InkPassageSvg | null {
+  const rendered = renderInkPassageInternal(
+    editor,
+    ink,
+    passage,
+    options,
+    false
+  );
+
+  if (!rendered) return null;
+
+  return {
+    boxes: rendered.boxes,
+    inkAlone: rendered.inkAlone,
+    inkOnText: rendered.inkOnText,
+    voids: rendered.voids,
+  };
+}
+
+/**
+ * Pure-JS passage export returning standalone SVGs, a transparent block-relative
+ * overlay SVG for static HTML, and a passive white-backed PNG for DOCX.
+ */
+export function renderInkPassageExportFor(
+  editor: Editor,
+  ink: Readonly<{
+    copy: (id: string) => InkCopy | undefined;
+    mark: (id: string) => InkMark | undefined;
+  }>,
+  passage: InkPassage,
+  options?: InkPassageSvgOptions
+): InkPassageExport | null {
+  return renderInkPassageInternal(editor, ink, passage, options, true);
+}
+
+function renderInkPassageInternal(
+  editor: Editor,
+  ink: Readonly<{
+    copy: (id: string) => InkCopy | undefined;
+    mark: (id: string) => InkMark | undefined;
+  }>,
+  passage: InkPassage,
+  options: InkPassageSvgOptions | undefined,
+  withPng: boolean
+): InkPassageExport | null {
   const holder = readShownElementById(editor, passage.block);
 
   if (!holder) return null;
@@ -1250,5 +1308,52 @@ export function renderInkPassageSvgFor(
   const inkAlone = `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="${viewBox}">${bg}${highlightLayers}${penLayers}</svg>`;
   const inkOnText = `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="${viewBox}">${bg}<g data-ink-text="true">${textLayer}</g>${highlightLayers}${penLayers}</svg>`;
 
-  return { boxes, inkAlone, inkOnText, voids };
+  const blockW = Math.max(1, round2(syntheticLive.box.width));
+  const blockH = Math.max(1, round2(syntheticLive.box.height));
+  const inkOverlay = `<svg xmlns="http://www.w3.org/2000/svg" data-ink-overlay="true" data-ink-block="${escapeXml(passage.block)}" viewBox="0 0 ${blockW} ${blockH}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;">${highlightLayers}${penLayers}</svg>`;
+
+  let pngBytes: Uint8Array = new Uint8Array(0);
+  let pngW = outW;
+  let pngH = outH;
+
+  if (withPng) {
+    const rasterStrokes: InkRasterStroke[] = placedItems.map(
+      ({ dx, dy, mark, strokes }) => {
+        const color = paperColor(mark.brush.color, mark.brush.opacity);
+        const rgb = parseRgb(color) ?? ([26, 26, 26] as const);
+
+        return {
+          brush: mark.brush,
+          dx,
+          dy,
+          opacity: effectiveInkBrushOpacity(mark.brush),
+          rgb,
+          strokes: strokes ?? [mark.samples],
+        };
+      }
+    );
+    const raster = rasterizeInkStrokesToPng({
+      height: rawH,
+      originX,
+      originY,
+      strokes: rasterStrokes,
+      width: rawW,
+    });
+
+    pngBytes = raster.bytes;
+    pngW = raster.width;
+    pngH = raster.height;
+  }
+
+  return {
+    block: passage.block,
+    boxes,
+    height: pngH,
+    inkAlone,
+    inkOnText,
+    inkOverlay,
+    pngBytes,
+    voids,
+    width: pngW,
+  };
 }

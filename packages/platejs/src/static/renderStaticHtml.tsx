@@ -59,7 +59,7 @@ export type RenderStaticHtmlOptions<
   component?: React.ComponentType<T>;
   /** Complete document to render. Defaults to the editor's current document. */
   document?: EditorDocumentValue;
-  /** Append a standalone inline-SVG section of live ink annotations when `BaseInkPlugin` is installed. Defaults to `false`. */
+  /** Overlay live ink annotation SVGs directly onto matching blocks (with fallback section for unmatched blocks) when `BaseInkPlugin` is installed. Defaults to `false`. */
   includeInk?: boolean;
   /** Rejected when rendering from a live editor. Pass a detached document first instead. */
   plugins?: never;
@@ -328,12 +328,20 @@ export async function renderStaticHtml<
           installed?: boolean;
           read?: Readonly<{
             documentSvg?: () => string | null;
+            overlayStaticHtml?: (inputHtml: string) => string;
           }>;
         }>;
-        const inkHtml = portal.installed ? portal.read?.documentSvg?.() : null;
 
-        if (inkHtml) {
-          outputHtml = `${outputHtml}${inkHtml}`;
+        if (portal.installed) {
+          if (portal.read?.overlayStaticHtml) {
+            outputHtml = portal.read.overlayStaticHtml(outputHtml);
+          } else {
+            const inkHtml = portal.read?.documentSvg?.() ?? null;
+
+            if (inkHtml) {
+              outputHtml = `${outputHtml}${inkHtml}`;
+            }
+          }
         }
       }
     }

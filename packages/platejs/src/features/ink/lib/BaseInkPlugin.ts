@@ -59,6 +59,8 @@ import {
 } from './inkCodec.internal';
 import {
   type InkDocumentSvgOptions,
+  overlayInkOnStaticHtmlFor,
+  renderInkDocumentPassagesFor,
   renderInkDocumentSvgFor,
 } from './inkDocumentSvg.internal';
 import {
@@ -2083,6 +2085,14 @@ export const BaseInkPlugin = definePlugin('ink', {
       /** Pure-JS standalone HTML section of inline SVGs for every live ink passage, or `null` when none exist. */
       documentSvg: (options?: InkDocumentSvgOptions): string | null =>
         renderInkDocumentSvgFor(editor, read, options),
+      /** Pure-JS passage exports (overlay SVG, standalone SVG, and passive PNG) for HTML and DOCX export. */
+      documentPassagesExport: (options?: InkDocumentSvgOptions) =>
+        renderInkDocumentPassagesFor(editor, read, options),
+      /** Overlay transparent ink SVGs directly onto matching blocks in rendered static HTML, with fallback section for unmatched blocks. */
+      overlayStaticHtml: (
+        html: string,
+        options?: InkDocumentSvgOptions
+      ): string => overlayInkOnStaticHtmlFor(html, editor, read, options),
       /** Resolved stroke-backed editable text binding for `blockId`, or `null`. */
       strokeText: (blockId: string): InkStrokeTextBinding | null =>
         state.index(inkStrokeTextBindingIndex, blockId),

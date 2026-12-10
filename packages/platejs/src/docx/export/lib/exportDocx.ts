@@ -84,6 +84,11 @@ import {
   resolveCompiledDocxDocument,
 } from './compileAst';
 import {
+  collectDocxInkPassages,
+  type DocxInkPassage,
+  insertDocxInkBlocks,
+} from './docxInk.internal';
+import {
   buildOoxmlDocx,
   buildOoxmlEntries,
   buildOoxmlPackage,
@@ -149,6 +154,14 @@ export type DocxExportOptions = Readonly<{
    * `undefined`, or a blank name.
    */
   getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined;
+  /**
+   * Embed live ink annotations as passive PNG drawings after their anchored
+   * paragraphs when `BaseInkPlugin` is installed. Setting it to `true`
+   * rebuilds an unchanged `source`.
+   *
+   * @default false
+   */
+  includeInk?: boolean;
   /**
    * `reject` fails the export when content would be dropped, such as an image
    * DOCX cannot embed, an unmapped element or mark, or a comment without a
@@ -221,6 +234,7 @@ type CapturedOutputOptions = Readonly<{
   getAuthor:
     | ((userId: string) => DocxCommentAuthor | null | undefined)
     | undefined;
+  includeInk: boolean;
   lineNumbers: PageLineNumbersConfig | undefined;
   lossPolicy: 'allow' | 'reject';
   margins: Margins | undefined;
@@ -243,6 +257,7 @@ const snapshotOutputOptions = (
     blobs: options.blobs,
     fontFamily: options.fontFamily,
     getAuthor: options.getAuthor,
+    includeInk: options.includeInk === true,
     lineNumbers: options.lineNumbers?.enabled
       ? Object.freeze({ ...options.lineNumbers })
       : undefined,
@@ -1174,6 +1189,7 @@ const resolveSourceExport = (
   }
   if (
     dirtyRevisionAuthors ||
+    options.includeInk ||
     options.title !== undefined ||
     options.margins !== undefined ||
     options.orientation !== undefined ||
@@ -1262,6 +1278,7 @@ type SyncDocxCaptureResult =
       capturedDocument: EditorDocumentValue;
       diagnostics: DocxDiagnostic[];
       dirtyRevisionAuthors: boolean;
+      inkPassages: readonly DocxInkPassage[];
       kind: 'render';
       lease?: DocxSourceLease;
       pageSettings: PageSettings | null;
@@ -1452,11 +1469,17 @@ const prepareSyncDocxExport = (
     ...capture.diagnostics,
   ];
 
+  const inkPassages =
+    captured.includeInk && !captureContext.detached
+      ? collectDocxInkPassages(editor)
+      : [];
+
   return {
     capturedComments: capture.comments,
     capturedDocument: capture.document,
     diagnostics,
     dirtyRevisionAuthors: sourceResolution.dirtyRevisionAuthors,
+    inkPassages,
     kind: 'render',
     ...(sourceResolution.lease ? { lease: sourceResolution.lease } : {}),
     pageSettings: effectivePageSettings,
@@ -1625,6 +1648,7 @@ export async function exportDocx(
     capturedDocument,
     diagnostics,
     dirtyRevisionAuthors,
+    inkPassages,
     lease,
     pageSettings,
     pending,
@@ -1632,11 +1656,22 @@ export async function exportDocx(
   } = prepared;
 
   try {
-    const compiled = await resolveCompiledDocxDocument(pending, {
+    const resolvedCompiled = await resolveCompiledDocxDocument(pending, {
       allowRemoteImages: captured.allowRemoteImages,
       blobs: captured.blobs,
       signal: captured.signal,
     });
+    const compiled =
+      inkPassages.length > 0
+        ? {
+            ...resolvedCompiled,
+            blocks: insertDocxInkBlocks(
+              resolvedCompiled.blocks,
+              capturedDocument,
+              inkPassages
+            ),
+          }
+        : resolvedCompiled;
 
     throwIfDocxAborted(captured.signal);
     diagnostics.push(
@@ -1696,6 +1731,7 @@ export async function exportDocx(
           hasPageSettingsChange ||
           hasStoryEdit ||
           hasStoryComment ||
+          inkPassages.length > 0 ||
           captured.lineNumbers !== undefined ||
           captured.watermark !== undefined;
         const canAttemptEnvelope = Boolean(
