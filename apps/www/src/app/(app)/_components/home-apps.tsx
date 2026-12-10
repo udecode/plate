@@ -169,12 +169,13 @@ export const isHomeProApp = (id: HomeAppId): id is TemplateAppId =>
 /**
  * One viewport budget for the framed stage, so the floating dock sits at the
  * same height on every app with a 16px gap above it. The overview fills the
- * frame; an open app fills it under the 44px stage bar.
+ * frame; an open app fills it under the 44px stage bar. On mobile an open app
+ * scrolls under the site header and fills the screen above the 46px dock.
  */
 export const HOME_BENTO_HEIGHT =
-  'lg:h-[clamp(33rem,calc(100dvh-var(--header-height)-12.75rem),58rem)]';
+  'lg:h-[clamp(33rem,calc(100dvh-var(--header-height)-14.125rem),58rem)]';
 export const HOME_STAGE_BODY_HEIGHT =
-  'h-[clamp(24rem,calc(100dvh-var(--header-height)-15rem),34rem)] md:h-[max(30rem,calc(100dvh-var(--header-height)-15.5rem))]';
+  'h-[clamp(28rem,calc(100dvh-var(--header-height)-7.75rem),42rem)] md:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))]';
 
 const ICONS: Record<HomeAppId, React.ReactNode> = {
   agent: (

@@ -38,7 +38,7 @@ function DockButton({
       aria-label={label}
       aria-selected={active}
       className={cn(
-        'group/dock relative flex w-full min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:w-[4.75rem] md:shrink-0 md:snap-start md:px-1.5 md:pt-2 md:pb-2.5',
+        'group/dock relative flex h-9 w-full min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:h-auto md:w-[4.75rem] md:shrink-0 md:snap-start md:px-1.5 md:pt-2 md:pb-2.5',
         active
           ? 'bg-muted text-foreground'
           : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted'
@@ -46,18 +46,19 @@ function DockButton({
       data-active={active ? 'true' : undefined}
       data-app={app.id}
       role="tab"
+      title={label}
       type="button"
       onClick={() => onSelect(app.id)}
     >
-      <span className="flex size-5 items-center justify-center transition-transform duration-150 group-hover/dock:-translate-y-0.5 motion-reduce:transition-none md:size-6">
+      <span className="flex size-[22px] items-center justify-center transition-transform duration-150 group-hover/dock:-translate-y-0.5 motion-reduce:transition-none md:size-6">
         <HomeAppMark
-          className={pro ? 'size-5 md:size-6' : 'size-[19px] md:size-[22px]'}
+          className={pro ? 'size-[22px] md:size-6' : 'size-5 md:size-[22px]'}
           id={app.id}
         />
       </span>
       <span
         className={cn(
-          'max-w-full truncate text-xs leading-none font-medium tracking-tight md:overflow-visible md:whitespace-nowrap',
+          'hidden max-w-full truncate text-xs leading-none font-medium tracking-tight md:block md:overflow-visible md:whitespace-nowrap',
           pro && !active && 'text-foreground/85'
         )}
       >
@@ -66,7 +67,7 @@ function DockButton({
       <span
         aria-hidden
         className={cn(
-          'absolute bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full bg-foreground transition-opacity duration-150 motion-reduce:transition-none',
+          'absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-foreground transition-opacity duration-150 motion-reduce:transition-none md:bottom-1',
           active ? 'opacity-100' : 'opacity-0'
         )}
       />
@@ -75,9 +76,9 @@ function DockButton({
 }
 
 /**
- * Compact 2x5 in-flow grid below the stage on mobile (so all 10 apps including
- * Pro templates stay visible with zero editor overlap), and a single-row
- * sticky floating pill on md:+ breakpoints.
+ * One in-flow row of icon-only tabs below the stage on mobile, so all 10 apps
+ * stay visible without covering the editor, and a sticky floating pill with
+ * labels from md up.
  */
 export function HomeDock({
   active,
@@ -144,12 +145,12 @@ export function HomeDock({
       className="mt-3 flex justify-center md:pointer-events-none md:sticky md:bottom-3 md:z-40 md:mt-4 md:px-2"
       data-slot="home-dock"
     >
-      <div className="w-full max-w-full overflow-hidden rounded-[18px] border bg-background/95 shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] backdrop-blur-md md:pointer-events-auto md:w-auto dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
+      <div className="w-full max-w-full overflow-hidden rounded-[18px] border bg-background shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] md:pointer-events-auto md:w-auto dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
         <div
           ref={listRef}
           aria-label={TABLIST_LABEL[locale]}
           className={cn(
-            'no-scrollbar grid grid-cols-5 gap-0.5 p-1.5 md:flex md:flex-nowrap md:items-center md:gap-1 md:overflow-x-auto md:snap-x md:snap-mandatory',
+            'no-scrollbar grid grid-cols-10 gap-0.5 p-1 md:flex md:p-1.5 md:flex-nowrap md:items-center md:gap-1 md:overflow-x-auto md:snap-x md:snap-mandatory',
             maskClass
           )}
           role="tablist"

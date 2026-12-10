@@ -28,9 +28,9 @@ export function HomeHero({ locale }: { locale: 'cn' | 'en' }) {
 
   return (
     <section className="container-wrapper" data-slot="home-hero">
-      <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-3 px-2 pt-4 pb-3.5 md:px-4 lg:flex-row lg:items-center lg:justify-between lg:gap-8 lg:pt-5 lg:pb-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-[1.65rem] leading-[1.12] font-semibold tracking-tight text-foreground sm:text-3xl xl:text-[2.125rem]">
+      <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4 px-2 pt-6 pb-5 sm:pt-7 md:px-4 lg:flex-row lg:items-center lg:justify-between lg:gap-8 lg:pt-8 lg:pb-6">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <h1 className="text-[1.75rem] leading-[1.1] font-semibold tracking-tight text-foreground sm:text-3xl xl:text-[2.125rem]">
             {copy.title}
           </h1>
           <p className="text-sm text-pretty text-muted-foreground sm:text-[15px]">

@@ -409,10 +409,10 @@ export function HomeStage({
 
   return (
     <section
-      className="container-wrapper flex-1 pb-6 md:pb-8"
+      className="container-wrapper flex-1 pb-3 md:pb-8"
       data-slot="home-stage"
     >
-      <div className="mx-auto w-full max-w-[1400px] pb-4 md:px-3 md:pb-0">
+      <div className="mx-auto w-full max-w-[1400px] md:px-3">
         <div
           ref={frameRef}
           className="scroll-mt-[calc(var(--header-height)+0.5rem)] overflow-clip rounded-2xl border bg-muted/50 shadow-xs dark:bg-muted/20"
