@@ -2316,44 +2316,44 @@ const EditableViewportEffects = ({
   rootRef: React.RefObject<HTMLDivElement | null>;
   scroll: (path: Path, align?: 'auto' | 'center' | 'end' | 'start') => boolean;
 }) => {
-  const coverage = useEditableDOMRuntime()?.domCoverage;
-  useIsomorphicLayoutEffect(
-    () =>
-      coverage?.registerMaterializeHandler((boundary, _reason, options) => {
-        if (
-          boundary.reason !== 'viewport-virtualization' ||
-          boundary.ownerPath.length > 0
-        ) {
-          return false;
-        }
-        const { range } = options;
-        const path =
-          options.rangeRole === 'focus'
-            ? (range?.focus.path ?? range?.anchor.path)
-            : (range?.anchor.path ?? range?.focus.path);
-        const targetIndex =
-          path?.[0] ?? boundary.coveredPathRanges[0]?.anchor[0];
-
-        if (typeof targetIndex !== 'number') return false;
-        plan.requestMount?.(targetIndex);
-        if (path) plan.scrollToPath(path, 'center');
-        return true;
-      }),
-    [coverage, plan]
-  );
   const selectedViewportPaths = useSelectionPaths(true);
-  const { revealMounted } = plan;
 
   useIsomorphicLayoutEffect(() => {
     const root = rootRef.current;
 
     if (!root) return undefined;
 
-    return setEditableRootReveal(root, {
-      revealCulled: revealMounted ?? scroll,
-      revealMounted,
+    const stopReveal = setEditableRootReveal(root, {
+      revealCulled: plan.revealMounted ?? scroll,
+      revealMounted: plan.revealMounted,
     });
-  }, [revealMounted, rootRef, scroll]);
+    const stopMaterialize = getMountedEditableDOMRuntime(
+      editor,
+      root
+    )?.domCoverage.registerMaterializeHandler((boundary, _reason, options) => {
+      if (
+        boundary.reason !== 'viewport-virtualization' ||
+        boundary.ownerPath.length > 0
+      ) {
+        return false;
+      }
+      const path =
+        options.rangeRole === 'focus'
+          ? (options.range?.focus.path ?? options.range?.anchor.path)
+          : (options.range?.anchor.path ?? options.range?.focus.path);
+      const targetIndex = path?.[0] ?? boundary.coveredPathRanges[0]?.anchor[0];
+
+      if (typeof targetIndex !== 'number') return false;
+      plan.requestMount?.(targetIndex);
+      if (path) plan.scrollToPath(path, 'center');
+      return true;
+    });
+
+    return () => {
+      stopMaterialize?.();
+      stopReveal();
+    };
+  }, [editor, plan, rootRef, scroll]);
 
   const lastViewportScrollPathKeyRef = React.useRef<string | null>(null);
 
@@ -3507,15 +3507,6 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
             style={editableRootStyle}
             usesNativeBlockFlow={useNativeBlockFlow}
           >
-            {viewportPlan && (
-              <EditableViewportEffects
-                editor={editor}
-                keys={topLevelNodeKeys}
-                plan={viewportPlan}
-                rootRef={inactiveSelectionEditableRef}
-                scroll={scrollViewportPathIntoView}
-              />
-            )}
             <PaginationViewportBridgeContext value={null}>
               <EditableBlockEnvProvider domSpecElement={domSpec?.element}>
                 {renderedNodes}
@@ -3531,6 +3522,16 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
               <ViewSelectionCaret editableRef={inactiveSelectionEditableRef} />
             )}
           </EditableDOMRoot>
+          {/* Mount after EditableDOMRoot so rendered nodes and rootRef register before viewport reveal and scroll effects run. */}
+          {viewportPlan && (
+            <EditableViewportEffects
+              editor={editor}
+              keys={topLevelNodeKeys}
+              plan={viewportPlan}
+              rootRef={inactiveSelectionEditableRef}
+              scroll={scrollViewportPathIntoView}
+            />
+          )}
         </PliteEditableRootContext>
       </PliteEditingAreaContext>
     </OwnerHandlersContext>
