@@ -67,13 +67,11 @@ import {
 import { mapSelectiveHistoryMapping } from './history-selective';
 import {
   appendPendingReplayMapping,
-  applySettledSessionEntry,
   dropPendingReplayState,
-  mapSessionReplayEffects,
+  hasSessionHistoryEffect,
   type PendingReplayChangeJournal,
   type SessionReplaySettlementInput,
-  settleSessionBranches,
-  settleSkippedSessionBranches,
+  settlePendingSessionReplay,
   trimmedRedoOf,
 } from './history-session-replay';
 import {
@@ -564,6 +562,7 @@ const mapHead = <V extends Value>(
       batchBase,
       batchEffectsCount: batchValue.effects.length,
       currentBoundaries: historyDeleteBoundariesOf(batchValue),
+      hasSessionEffect: hasSessionHistoryEffect(batchValue.effects),
       isRestore: mapping.isRestore === true,
       isSetValued: replaySchema.isSetValued,
       mapDefault: () =>
@@ -1381,118 +1380,84 @@ export const settlePendingHistoryReplay = <V extends Value>(
 
   const drops: DropSink = [];
   const listed = store.redoFreeze ? null : store.redos;
-  const undos = resolveAll(editor, drops, store.undos);
-  const redos = resolveAll(editor, drops, listed);
-  if (input.status === 'skipped') {
-    const skippedBranches = settleSkippedSessionBranches({
-      currentDoc: () => getEditorDocumentValue(getEditorRuntimeOwner(editor)),
-      direction: pending.direction,
-      identity: pending.identity,
-      listed,
-      mappedOnto: (b, from, to) => mappedOnto(editor, b, from, to),
-      maxDepth: store.maxDepth,
-      rebaseOnto: (b, current) => rebaseOnto(editor, drops, b, current),
-      rebuildBranch,
-      redos,
-      storeRedos: store.redos,
-      undos,
-    });
-    publish(editor, withDrops(store, drops), {
-      pendingReplay: null,
-      ...skippedBranches,
-    });
-    return null;
-  }
-  const { change, effects } = input;
-  if (!change || !effects) {
-    throw new Error('Applied history replay settlement requires a batch.');
-  }
-
-  const source = pending.direction === 'undo' ? undos.entries : redos.entries;
-  const attached = source.find(
-    (candidate) => candidate.identity === pending.identity
-  );
-  const claimed =
-    pending.phase === 'dropped' ? null : (attached ?? pending.entry);
-
-  if (!claimed) {
-    replacePendingReplay(editor, withDrops(store, drops), null, {
-      redos: listed ? redos.branch : store.redos,
-      undos: undos.branch,
-    });
-    return null;
-  }
-
-  const forward = input.forward ?? DocumentChange.empty;
-  const applied = applySettledSessionEntry({
-    buildReplayed: (replayBase, replayEffects) =>
-      Object.freeze({
-        ...claimed,
-        base: replayBase,
-        kept: null,
-        origin:
-          (pending.edited && replayBase !== claimed.base) ||
-          pending.replayMappings !== null
-            ? null
-            : createOrigin(editor, replayBase, change),
-        replay: recordHistoryReplay(
-          historyReplaySchemaOf(editor),
-          replayBase,
-          change,
-          pending.direction === 'undo' ? 'redo' : 'undo'
-        ),
-        batch: Object.freeze({
-          ...claimed.batch,
-          change,
-          effects: replayEffects.toReversed().map(invertEffect),
-        }),
-      }),
-    claimed,
-    direction: pending.direction,
-    edited: pending.edited,
-    effects,
-    forward,
-    maxDepth: store.maxDepth,
-    redos: redos.entries,
-    replayBase: !forward.empty && input.after ? input.after : claimed.base,
-    replayEffects: mapSessionReplayEffects(
-      effects,
-      pending.replayMappings
-        ? journalEntries(pending.replayMappings).map((m) => m.change)
-        : []
-    ),
-    undos: undos.entries,
-    undosAtClaim: pending.undosAtClaim,
-  });
-
-  const settled = settleSessionBranches<
+  const outcome = settlePendingSessionReplay<
     V,
     ResolvedHistoryEntry<V>,
     HistoryBranch<V>
   >({
     addMapping,
-    after: input.after,
-    claimedHadChange: !claimed.batch.change.empty,
+    buildReplayed: (claimed, replayBase, replayChange, replayEffects) =>
+      Object.freeze({
+        ...claimed,
+        base: replayBase,
+        batch: Object.freeze({
+          ...claimed.batch,
+          change: replayChange,
+          effects: replayEffects.toReversed().map(invertEffect),
+        }),
+        kept: null,
+        origin:
+          (pending.edited && replayBase !== claimed.base) ||
+          pending.replayMappings !== null
+            ? null
+            : createOrigin(editor, replayBase, replayChange),
+        replay: recordHistoryReplay(
+          historyReplaySchemaOf(editor),
+          replayBase,
+          replayChange,
+          pending.direction === 'undo' ? 'redo' : 'undo'
+        ),
+      }),
+    clipBranch,
     currentDoc: () => getEditorDocumentValue(getEditorRuntimeOwner(editor)),
-    direction: pending.direction,
-    edited: pending.edited,
-    editedRedoAtHead: applied.editedRedoAtHead,
-    forward,
+    input,
+    listed,
+    mappedOnto: (b, from, to) => mappedOnto(editor, b, from, to),
     maxDepth: store.maxDepth,
-    nextRedos: applied.nextRedos,
-    nextUndos: applied.nextUndos,
+    pending,
+    pushEntry: (e, next) =>
+      branch(
+        e.batch,
+        e.base,
+        e.replay,
+        next,
+        null,
+        e.group,
+        e.recovery,
+        e.anchorCeiling,
+        e.identity,
+        e.carets,
+        e.kept,
+        e.origin
+      ),
     rebaseOnto: (b, current) => rebaseOnto(editor, drops, b, current),
     rebuildBranch,
-    removedUndoIndex: applied.removedUndoIndex,
-    resolveEntries: (b) => resolveAll(editor, drops, b).entries,
-  });
-  publish(editor, withDrops(store, drops), {
-    pendingReplay: null,
-    redoFreeze: null,
-    ...settled,
+    replayMappingChanges: () =>
+      pending.replayMappings
+        ? journalEntries(pending.replayMappings).map((m) => m.change)
+        : [],
+    resolveAll: (b) => resolveAll(editor, drops, b),
+    resolvedEntryOf,
+    storeRedos: store.redos,
+    storeUndos: store.undos,
   });
 
-  return claimed.identity;
+  if (!outcome.publish) {
+    replacePendingReplay(editor, withDrops(store, drops), null, {
+      redos: outcome.redos,
+      undos: outcome.undos,
+    });
+    return null;
+  }
+
+  publish(editor, withDrops(store, drops), {
+    pendingReplay: null,
+    ...(outcome.clearRedoFreeze ? { redoFreeze: null } : {}),
+    redos: outcome.redos,
+    undos: outcome.undos,
+  });
+
+  return outcome.identity;
 };
 
 const fromBatches = <V extends Value>(
@@ -1684,6 +1649,7 @@ const peekResolvedEntry = <V extends Value>(
         identity: resolved.identity,
         origin: resolved.origin,
         recovery: resolved.recovery,
+        resolved: resolvedEntryOf(resolved),
         restores: resolved.replay.after,
       })
     : undefined;

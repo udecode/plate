@@ -831,12 +831,16 @@ const detectDeletedParentRefusal = (
   afterDoc: JsonEditorValue,
   mappedChange: DocumentChange,
   isSetValued: DocumentSetPropertyResolver,
-  isRestore = false
+  isRestore = false,
+  hasSessionEffect = false
 ): Readonly<{
   missingParents: readonly string[];
   reason: 'deleted-parent' | 'root-content-diverged';
 }> | null => {
-  if (change.empty || isInternalTextOnlyDocumentChange(change)) {
+  if (
+    change.empty ||
+    (!hasSessionEffect && isInternalTextOnlyDocumentChange(change))
+  ) {
     return null;
   }
   let steps: readonly V4Step[];
@@ -857,6 +861,17 @@ const detectDeletedParentRefusal = (
       return Object.freeze({
         missingParents: Object.freeze([]),
         reason: 'root-content-diverged',
+      });
+    }
+  }
+
+  if (hasSessionEffect && mappedChange.empty) {
+    const liveness = evaluateStepLiveness(afterDoc, steps, 'block');
+
+    if (!liveness.ok && liveness.missingParents.length > 0) {
+      return Object.freeze({
+        missingParents: liveness.missingParents,
+        reason: 'deleted-parent',
       });
     }
   }
@@ -934,6 +949,7 @@ export const mapSelectiveHistoryMapping = <
     batchBase: EditorDocumentValue<V>;
     batchEffectsCount: number;
     currentBoundaries: readonly HistoryDeleteBoundary[] | undefined;
+    hasSessionEffect?: boolean;
     isRestore: boolean;
     isSetValued: DocumentSetPropertyResolver;
     mapDefault: () => Readonly<{
@@ -971,6 +987,7 @@ export const mapSelectiveHistoryMapping = <
     batchBase,
     batchEffectsCount,
     currentBoundaries,
+    hasSessionEffect = false,
     isRestore,
     isSetValued,
     mapDefault,
@@ -1038,7 +1055,7 @@ export const mapSelectiveHistoryMapping = <
   if (
     !deduped &&
     !replayChange.empty &&
-    batchEffectsCount === 0 &&
+    (batchEffectsCount === 0 || hasSessionEffect) &&
     !isInternalTextOnlyDocumentChange(mappingChange)
   ) {
     const detected = detectDeletedParentRefusal(
@@ -1047,7 +1064,8 @@ export const mapSelectiveHistoryMapping = <
       mappingAfter,
       mapped.replay.change,
       isSetValued,
-      isRestore && replayDirection === 'undo'
+      isRestore && replayDirection === 'undo',
+      hasSessionEffect
     );
 
     if (detected) {

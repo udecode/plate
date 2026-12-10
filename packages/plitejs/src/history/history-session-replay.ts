@@ -105,6 +105,13 @@ export type SessionReplaySettlementInput<V extends Value> = Readonly<{
   status: 'applied' | 'blocked' | 'skipped';
 }>;
 
+export const hasSessionHistoryEffect = (
+  effects: readonly EditorEffect[]
+): boolean =>
+  effects.some(
+    (effect) => getEffectTypeRuntime(effect.type).history === 'session'
+  );
+
 export const mapEffectsOverChanges = (
   effects: readonly EditorEffect[],
   changes: readonly DocumentChange[],
@@ -128,7 +135,7 @@ export const mapEffectsOverChanges = (
         [...effects]
       );
 
-export const mapSessionReplayEffects = (
+const mapSessionReplayEffects = (
   effects: readonly EditorEffect[],
   changes: readonly DocumentChange[]
 ): EditorEffect[] => mapEffectsOverChanges(effects, changes, true);
@@ -295,7 +302,7 @@ const placeSettledSessionEntry = <
   }
 };
 
-export const settleSkippedSessionBranches = <
+const settleSkippedSessionBranches = <
   V extends Value,
   E extends Readonly<{
     base: EditorDocumentValue<V>;
@@ -432,7 +439,7 @@ const resolveEditedRedoSettlement = <
   };
 };
 
-export const applySettledSessionEntry = <
+const applySettledSessionEntry = <
   V extends Value,
   E extends Readonly<{
     base: EditorDocumentValue<V>;
@@ -444,12 +451,14 @@ export const applySettledSessionEntry = <
   }>,
 >({
   buildReplayed,
+  claimChanges,
   claimed,
   direction,
   edited,
   effects,
   forward,
   maxDepth,
+  phase,
   replayBase,
   replayEffects,
   redos,
@@ -460,12 +469,14 @@ export const applySettledSessionEntry = <
     replayBase: EditorDocumentValue<V>,
     replayEffects: readonly EditorEffect[]
   ) => E;
+  claimChanges: PendingReplayChangeJournal<V> | null;
   claimed: E;
   direction: 'redo' | 'undo';
   edited: boolean;
   effects: readonly EditorEffect[];
   forward: DocumentChange;
   maxDepth: number;
+  phase: 'attached' | 'detached' | 'dropped';
   redos: readonly E[];
   replayBase: EditorDocumentValue<V>;
   replayEffects: readonly EditorEffect[];
@@ -496,7 +507,15 @@ export const applySettledSessionEntry = <
       if (!forward.empty && !isLegacyRecordOnlyChange(forward)) {
         editedRedoAtHead = true;
         insertionIndex = 0;
-        nextReplayEffects = effects;
+        nextReplayEffects =
+          phase === 'detached'
+            ? mapSessionReplayEffects(
+                replayEffects,
+                listPendingReplayChanges(claimChanges).map(
+                  (item) => item.change
+                )
+              )
+            : replayEffects;
       } else {
         ({
           insertionIndex,
@@ -529,7 +548,7 @@ export const applySettledSessionEntry = <
   return { editedRedoAtHead, nextRedos, nextUndos, removedUndoIndex };
 };
 
-export const settleSessionBranches = <
+const settleSessionBranches = <
   V extends Value,
   E extends Readonly<{
     base: EditorDocumentValue<V>;
@@ -646,5 +665,271 @@ export const settleSessionBranches = <
   return {
     redos: rebaseOnto(redos, mapping.after),
     undos: edited && !editedRedoAtHead ? addMapping(undos, mapping) : undos,
+  };
+};
+
+export const settlePendingSessionReplay = <
+  V extends Value,
+  E extends Readonly<{
+    base: EditorDocumentValue<V>;
+    batch: Readonly<{
+      change: DocumentChange;
+      effects: readonly EditorEffect[];
+    }>;
+    identity: object;
+    replay: Readonly<{
+      record: () => Readonly<{ after: EditorDocumentValue<V> }>;
+    }>;
+  }>,
+  B extends Readonly<{
+    batch: Readonly<{ change: DocumentChange }>;
+    identity: object;
+    mappings: unknown;
+    next: B | null;
+  }>,
+>({
+  addMapping,
+  buildReplayed,
+  clipBranch,
+  currentDoc,
+  input,
+  listed,
+  mappedOnto,
+  maxDepth,
+  pending,
+  pushEntry,
+  rebaseOnto,
+  rebuildBranch,
+  replayMappingChanges,
+  resolveAll,
+  resolvedEntryOf,
+  storeRedos,
+  storeUndos,
+}: Readonly<{
+  addMapping: (
+    branch: B | null,
+    mapping: Readonly<{
+      after: EditorDocumentValue<V>;
+      change: DocumentChange;
+      textOnly: boolean;
+    }>
+  ) => B | null;
+  buildReplayed: (
+    claimed: E,
+    replayBase: EditorDocumentValue<V>,
+    replayChange: DocumentChange,
+    replayEffects: readonly EditorEffect[]
+  ) => E;
+  clipBranch: (branch: B | null, maxDepth: number) => B | null;
+  currentDoc: () => EditorDocumentValue<V>;
+  input: SessionReplaySettlementInput<V>;
+  listed: B | null;
+  mappedOnto: (
+    branch: B | null,
+    from: EditorDocumentValue<V>,
+    to: EditorDocumentValue<V>
+  ) => B | null;
+  maxDepth: number;
+  pending: Readonly<{
+    claimChanges: PendingReplayChangeJournal<V> | null;
+    direction: 'redo' | 'undo';
+    edited: boolean;
+    entry: E | null;
+    identity: object;
+    phase: 'attached' | 'detached' | 'dropped';
+    replayMappings: unknown;
+    undosAtClaim: ClaimStep | 'trimmed' | null;
+  }>;
+  pushEntry: (entry: E, next: B | null) => B;
+  rebaseOnto: (branch: B | null, current: EditorDocumentValue<V>) => B | null;
+  rebuildBranch: (
+    entries: readonly E[],
+    maxDepth: number,
+    tail?: B | null
+  ) => B | null;
+  replayMappingChanges: () => readonly DocumentChange[];
+  resolveAll: (branch: B | null) => Readonly<{
+    branch: B | null;
+    entries: readonly E[];
+  }>;
+  resolvedEntryOf: (head: B) => E;
+  storeRedos: B | null;
+  storeUndos: B | null;
+}>):
+  | Readonly<{
+      clearRedoFreeze: boolean;
+      identity: object | null;
+      publish: true;
+      redos: B | null;
+      undos: B | null;
+    }>
+  | Readonly<{
+      identity: null;
+      publish: false;
+      redos: B | null;
+      undos: B | null;
+    }> => {
+  const { change, effects, status } = input;
+  if (status === 'blocked') {
+    throw new Error('Blocked settlement is handled before branch settlement.');
+  }
+  const forward = input.forward ?? DocumentChange.empty;
+  if (status === 'applied' && (!change || !effects)) {
+    throw new Error('Applied history replay settlement requires a batch.');
+  }
+
+  const sourceHead = pending.direction === 'undo' ? storeUndos : listed;
+  if (
+    !pending.edited &&
+    pending.phase === 'attached' &&
+    pending.replayMappings === null &&
+    pending.claimChanges === null &&
+    sourceHead &&
+    sourceHead.identity === pending.identity &&
+    sourceHead.mappings === null
+  ) {
+    const claimed = resolvedEntryOf(sourceHead);
+    const tail = clipBranch(sourceHead.next, maxDepth);
+
+    if (status === 'skipped') {
+      const nextSource =
+        tail && !claimed.batch.change.empty
+          ? rebaseOnto(tail, currentDoc())
+          : tail;
+
+      return {
+        clearRedoFreeze: false,
+        identity: null,
+        publish: true,
+        redos:
+          pending.direction === 'redo'
+            ? nextSource
+            : listed
+              ? listed
+              : storeRedos,
+        undos: pending.direction === 'undo' ? nextSource : storeUndos,
+      };
+    }
+
+    const replayBase =
+      !forward.empty && input.after ? input.after : claimed.base;
+    const replayed = buildReplayed(
+      claimed,
+      replayBase,
+      change ?? DocumentChange.empty,
+      effects ?? []
+    );
+    const targetTail = pending.direction === 'undo' ? listed : storeUndos;
+    const nextTarget =
+      maxDepth === 0
+        ? null
+        : clipBranch(pushEntry(replayed, targetTail), maxDepth);
+    const claimedHadChange = !claimed.batch.change.empty;
+    const needsRebase =
+      pending.direction === 'undo'
+        ? (!forward.empty && Boolean(input.after)) || claimedHadChange
+        : Boolean(input.after) && (!forward.empty || claimedHadChange);
+    const nextSource =
+      tail && needsRebase
+        ? rebaseOnto(tail, input.after ?? currentDoc())
+        : tail;
+
+    return {
+      clearRedoFreeze: true,
+      identity: claimed.identity,
+      publish: true,
+      redos: pending.direction === 'undo' ? nextTarget : nextSource,
+      undos: pending.direction === 'undo' ? nextSource : nextTarget,
+    };
+  }
+
+  const undos = resolveAll(storeUndos);
+  const redos = resolveAll(listed);
+  if (status === 'skipped') {
+    const skippedBranches = settleSkippedSessionBranches({
+      currentDoc,
+      direction: pending.direction,
+      identity: pending.identity,
+      listed,
+      mappedOnto,
+      maxDepth,
+      rebaseOnto,
+      rebuildBranch,
+      redos,
+      storeRedos,
+      undos,
+    });
+
+    return {
+      clearRedoFreeze: false,
+      identity: null,
+      publish: true,
+      redos: skippedBranches.redos,
+      undos: skippedBranches.undos,
+    };
+  }
+
+  const source = pending.direction === 'undo' ? undos.entries : redos.entries;
+  const attached = source.find(
+    (candidate) => candidate.identity === pending.identity
+  );
+  const claimed =
+    pending.phase === 'dropped' ? null : (attached ?? pending.entry);
+
+  if (!claimed) {
+    return {
+      identity: null,
+      publish: false,
+      redos: listed ? redos.branch : storeRedos,
+      undos: undos.branch,
+    };
+  }
+
+  if (!change || !effects) {
+    throw new Error('Applied history replay settlement requires a batch.');
+  }
+
+  const applied = applySettledSessionEntry({
+    buildReplayed: (replayBase, replayEffects) =>
+      buildReplayed(claimed, replayBase, change, replayEffects),
+    claimChanges: pending.claimChanges,
+    claimed,
+    direction: pending.direction,
+    edited: pending.edited,
+    effects,
+    forward,
+    maxDepth,
+    phase: pending.phase,
+    redos: redos.entries,
+    replayBase: !forward.empty && input.after ? input.after : claimed.base,
+    replayEffects: mapSessionReplayEffects(effects, replayMappingChanges()),
+    undos: undos.entries,
+    undosAtClaim: pending.undosAtClaim,
+  });
+
+  const settled = settleSessionBranches<V, E, B>({
+    addMapping,
+    after: input.after,
+    claimedHadChange: !claimed.batch.change.empty,
+    currentDoc,
+    direction: pending.direction,
+    edited: pending.edited,
+    editedRedoAtHead: applied.editedRedoAtHead,
+    forward,
+    maxDepth,
+    nextRedos: applied.nextRedos,
+    nextUndos: applied.nextUndos,
+    rebaseOnto,
+    rebuildBranch,
+    removedUndoIndex: applied.removedUndoIndex,
+    resolveEntries: (b) => resolveAll(b).entries,
+  });
+
+  return {
+    clearRedoFreeze: true,
+    identity: claimed.identity,
+    publish: true,
+    redos: settled.redos,
+    undos: settled.undos,
   };
 };

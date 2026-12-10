@@ -7573,6 +7573,9 @@ export const runEditorCan = <
                       if (options.skipCorrections) {
                         snapshot.skipCorrections = true;
                       }
+                      if (options.origin !== undefined) {
+                        snapshot.origin = options.origin;
+                      }
 
                       incrementEditorTransactionDepth(owner, 0);
 
@@ -7760,14 +7763,8 @@ export const runEditorCan = <
                         const admissionChecks = [
                           ...(store.admissionChecks ?? []),
                         ];
-                        const transactionGuards = options.checkTransactionGuards
-                          ? [...(store.guards ?? [])]
-                          : [];
 
-                        if (
-                          admissionChecks.length > 0 ||
-                          transactionGuards.length > 0
-                        ) {
+                        if (admissionChecks.length > 0) {
                           store.draft.preparingCommit = true;
                           try {
                             const {
@@ -7782,7 +7779,7 @@ export const runEditorCan = <
                             );
                             runEditorCommitChecks(
                               admissionChecks,
-                              transactionGuards,
+                              [],
                               {
                                 after: afterValue,
                                 before: beforeValue,

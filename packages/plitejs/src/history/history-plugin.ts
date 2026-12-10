@@ -2906,13 +2906,13 @@ const createHistoryPlugin = <
               return true;
             },
             {
-              checkTransactionGuards: true,
               onRefusal: (refusal) => {
                 refused = Object.freeze({
                   reason: refusalReason(refusal),
                   status: 'blocked',
                 });
               },
+              origin: replayOrigin,
               root,
             }
           );
@@ -2929,18 +2929,10 @@ const createHistoryPlugin = <
           }
         }
 
-        const claimedStackEntry =
-          resolveHistoryStackEntries(
-            owner,
-            direction === 'undo' ? 'undos' : 'redos'
-          ).entries.find(
-            (candidate) => candidate.identity === entry.identity
-          ) ?? null;
-
         runtime.pendingReplayClaims.set(request, {
           activation,
           direction,
-          entry: claimedStackEntry,
+          entry: entry.resolved,
           identity: entry.identity,
           request,
           undosAtClaim: direction === 'redo' ? resolveUndoHead(editor) : null,
@@ -2980,6 +2972,33 @@ const createHistoryPlugin = <
           currentDoc: EditorDocumentValue
         ): CompanionResolution => {
           const pending = captureHistoryState(editor)?.pendingReplay;
+          const rebaseFailed: CompanionResolution = {
+            ok: false,
+            reason: 'rebase-failed',
+          };
+
+          if (pending?.phase === 'dropped') {
+            return rawCompanionChange.empty && rawCompanionEffects.length === 0
+              ? { change: DocumentChange.empty, effects: [], ok: true }
+              : rebaseFailed;
+          }
+
+          const refusalOf = (batch: Batch): CompanionResolution | null => {
+            const refusal = historyRefusalOf(batch);
+
+            return refusal
+              ? {
+                  missingParents: refusal.missingParents,
+                  ok: false,
+                  reason: refusal.reason,
+                }
+              : null;
+          };
+
+          const entryRefusal = refusalOf(entry.batch);
+
+          if (entryRefusal) return entryRefusal;
+
           const claimChanges = listPendingReplayChanges(
             pending?.claimChanges ?? null
           );
@@ -3012,20 +3031,13 @@ const createHistoryPlugin = <
             };
           }
 
-          if (currentDoc === entry.base) {
+          if (pending?.phase === 'attached' && claimChanges.length === 0) {
             return {
               change: rawCompanionChange,
               effects: rawCompanionEffects,
               ok: true,
             };
           }
-
-          const rebaseFailed: CompanionResolution = {
-            ok: false,
-            reason: 'rebase-failed',
-          };
-
-          if (pending?.phase === 'dropped') return rebaseFailed;
 
           const schema = historyReplaySchemaOf(editor);
           const finishRebase = (
@@ -3047,6 +3059,9 @@ const createHistoryPlugin = <
           const rebaseEntryOverJournal = (
             claimedEntry: ResolvedHistoryEntry<Value>
           ): CompanionResolution => {
+            const existingRefusal = refusalOf(claimedEntry.batch);
+
+            if (existingRefusal) return existingRefusal;
             const forwardSteps: SelectiveForwardStep[] = [];
 
             for (const item of claimChanges) {
@@ -3094,18 +3109,12 @@ const createHistoryPlugin = <
                 : rebaseFailed;
             }
 
+            const live = entries[targetIndex];
+            const liveRefusal = refusalOf(live.batch);
+
+            if (liveRefusal) return liveRefusal;
+
             if (targetIndex === 0) {
-              const live = entries[0];
-              const refusal = historyRefusalOf(live.batch);
-
-              if (refusal) {
-                return {
-                  missingParents: refusal.missingParents,
-                  ok: false,
-                  reason: refusal.reason,
-                };
-              }
-
               return {
                 change: keptHistoryChange(editor, live.batch.change),
                 effects: nonSessionEffects(live.batch.effects),
@@ -3133,7 +3142,7 @@ const createHistoryPlugin = <
                 schema.isSetValued,
                 'block'
               ),
-              nonSessionEffects(entries[targetIndex].batch.effects),
+              nonSessionEffects(live.batch.effects),
               followingChanges
             );
           }
@@ -3180,14 +3189,16 @@ const createHistoryPlugin = <
             const currentDoc = getEditorDocumentValue(owner);
 
             if (ownerResult.status === 'skipped') {
-              const survivingLegacyRecords = isLegacyRecordOnly
-                ? survivingSessionRecordChange(
-                    entry.base,
-                    currentDoc,
-                    entry.origin?.outside ?? null,
-                    rawCompanionChange
-                  )
-                : DocumentChange.empty;
+              const survivingLegacyRecords =
+                isLegacyRecordOnly &&
+                captureHistoryState(editor)?.pendingReplay?.phase !== 'dropped'
+                  ? survivingSessionRecordChange(
+                      entry.base,
+                      currentDoc,
+                      entry.origin?.outside ?? null,
+                      rawCompanionChange
+                    )
+                  : DocumentChange.empty;
 
               if (survivingLegacyRecords.empty) {
                 const editedDuringClaim =
