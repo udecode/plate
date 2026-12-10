@@ -387,7 +387,7 @@ The new thread, its first message, and `request.actorId` record `'ai'`. The edit
 
 Successful local thread creation joins the same session undo order as document edits unless `history: 'skip'` is passed, the view is read-only, or the view uses `writePolicy: 'propose-only'`. History waits for the configured mutation adapter before moving its branch. Undo removes the unchanged one-message thread; redo restores its saved target and canonical thread (forwarding the replaying view's `actorId` to `mutate`). A reply, edit, resolution, rejected mutation, or storage error blocks that replay and keeps it at the history head, so the next document batch is never skipped.
 
-Resolve and reopen update conversation metadata outside document undo. Replies, message edits, and explicit message or thread deletion also stay outside document history. Undoing a text deletion can restore its highlight, but never recreates an explicitly deleted conversation.
+Successful local resolve and reopen transitions also join session undo unless `history: 'skip'` is passed, preserving all messages and settling `skipped` if the thread was deleted or its resolution state diverged. Replies, message edits, and explicit message or thread deletion stay outside document history. Undoing a text deletion can restore its highlight, but never recreates an explicitly deleted conversation.
 
 Accepting or rejecting a suggestion is a document action that can be undone. These decisions preserve its discussion, including messages and resolution. A change-targeted thread follows its authored change ID and recorded member incarnations across splits and verdicts.
 
@@ -404,7 +404,7 @@ const initialComments: SavedComments = {
 
 Open a fresh read-only editor with `revision.document` and this `initialComments`. Newer threads without a saved anchor are unavailable. A saved anchor whose thread has since been deleted loads as an orphan and paints nothing. Change targets can be located only when their IDs exist in that revision's Authored document.
 
-Restoring a version creates a new application revision under a document-head check. Keep the current thread rows, load only the selected revision's anchors, and open a fresh editor with empty local history. Local thread-creation undo is session-only and is not restored from saved anchors or `History.toJSON()`. See [History](/docs/history) for local undo.
+Restoring a version creates a new application revision under a document-head check. Keep the current thread rows, load only the selected revision's anchors, and open a fresh editor with empty local history. Local thread-creation, resolve, and reopen undo steps are session-only and are not restored from saved anchors or `History.toJSON()`. See [History](/docs/history) for local undo.
 
 ### Remote synchronization
 
@@ -554,8 +554,8 @@ Review every report row, then save `migrated.output` together with the non-null 
 | `api.removeMessage(id, messageId, options?)` | Remove a message; remove its thread when no messages remain |
 | `api.removeThread(id, options?)` | Delete a thread under adapter authorization |
 | `api.setData(id, data, options?)` | Replace a thread's app data, or a message's with `{ messageId }`; `null` removes it |
-| `api.resolve(id, options?)` | Record canonical resolution actor and time |
-| `api.reopen(id, options?)` | Clear resolution metadata |
+| `api.resolve(id, options?)` | Record canonical resolution actor and time; pass `{ history: 'skip' }` to omit session undo |
+| `api.reopen(id, options?)` | Clear resolution metadata; pass `{ history: 'skip' }` to omit session undo |
 
 `createThread` accepts `CreateCommentThreadInput`:
 
