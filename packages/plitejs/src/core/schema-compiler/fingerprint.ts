@@ -204,10 +204,15 @@ export const readSchemaIdentity = (
     storageRevision: 4,
     unknown: schema.unknown,
   });
-  const identity: EditorSchemaIdentity = Object.freeze({
-    ...identityMeta,
-    fingerprint,
-  });
+  const identity: EditorSchemaIdentity =
+    identityMeta.kind === 'derived'
+      ? Object.freeze({ fingerprint, kind: 'derived' as const })
+      : Object.freeze({
+          fingerprint,
+          id: identityMeta.id,
+          kind: 'named' as const,
+          version: identityMeta.version,
+        });
 
   SCHEMA_IDENTITIES_BY_META.set(identityMeta, identity);
 
