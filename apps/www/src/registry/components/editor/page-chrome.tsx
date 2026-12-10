@@ -663,10 +663,12 @@ export function PageChromeStoryBand({
     });
   };
 
+  const isEmptyIdle = !editing && !nodes;
+
   return (
     <div
       className={cn(
-        'group/story flex h-full flex-col',
+        'group/story relative flex h-full flex-col',
         editing
           ? area === 'header'
             ? 'justify-end pt-2 pb-1.5'
@@ -695,11 +697,24 @@ export function PageChromeStoryBand({
           rootKey={rootKey}
           slot={resolved.slot}
         />
-      ) : (
+      ) : isEmptyIdle && readOnly ? null : (
         <button
           aria-label={`Edit ${label}`}
-          className="w-full cursor-text rounded-sm text-start text-xs leading-5 text-muted-foreground transition-colors hover:bg-muted/60 disabled:cursor-default disabled:hover:bg-transparent"
+          className={cn(
+            'cursor-text rounded-sm text-start text-xs leading-5 text-muted-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent',
+            isEmptyIdle
+              ? cn(
+                  'absolute opacity-0 transition-[opacity,background-color] group-hover/story:opacity-100 focus-visible:opacity-100',
+                  area === 'header' ? 'bottom-4' : 'top-4'
+                )
+              : 'w-full'
+          )}
           disabled={readOnly}
+          style={
+            isEmptyIdle
+              ? { left: margins.left, right: margins.right }
+              : undefined
+          }
           type="button"
           onClick={(event) => event.stopPropagation()}
           onMouseDown={(event) => {
@@ -715,10 +730,8 @@ export function PageChromeStoryBand({
               page={numbering.pageNumber}
               pageCount={pageCount}
             />
-          ) : readOnly ? null : (
-            <span className="opacity-0 transition-opacity group-hover/story:opacity-100">
-              Add {label}
-            </span>
+          ) : (
+            <span>Add {label}</span>
           )}
         </button>
       )}

@@ -532,7 +532,7 @@ export function PageSetupDialogContent({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Orientation</Label>
-                <div className="grid h-8 grid-cols-2 gap-1 rounded-md border p-0.5">
+                <div className="grid h-8 grid-cols-2 items-center rounded-lg bg-muted p-[3px] text-muted-foreground">
                   {ORIENTATION_OPTIONS.map((option) => {
                     const active = form.orientation === option.value;
 
@@ -541,10 +541,10 @@ export function PageSetupDialogContent({
                         key={option.value}
                         aria-pressed={active}
                         className={cn(
-                          'rounded-sm text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
+                          'inline-flex h-[calc(100%-1px)] items-center justify-center rounded-md border border-transparent px-1.5 py-0.5 text-sm font-medium whitespace-nowrap outline-none transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
                           active
-                            ? 'bg-primary/10 text-foreground ring-1 ring-primary/40'
-                            : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+                            ? 'bg-background text-foreground shadow-sm dark:border-input dark:bg-input/30 dark:text-foreground'
+                            : 'text-foreground/60 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground'
                         )}
                         disabled={disabled}
                         type="button"

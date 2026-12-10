@@ -2371,8 +2371,8 @@ export function PageVerticalRuler({
         <span
           aria-hidden="true"
           className={cn(
-            'h-px w-full bg-border transition-colors group-hover:bg-primary group-focus-visible:h-0.5 group-focus-visible:bg-ring',
-            drag?.handle === handle && 'bg-primary'
+            'ml-auto h-px w-2 bg-border transition-[width,background-color] group-hover:w-full group-hover:bg-primary group-focus-visible:h-0.5 group-focus-visible:w-full group-focus-visible:bg-ring',
+            drag?.handle === handle && 'w-full bg-primary'
           )}
         />
       </div>

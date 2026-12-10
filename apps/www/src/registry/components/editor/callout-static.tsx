@@ -16,7 +16,8 @@ type CalloutStaticVariant = {
 };
 
 const note: CalloutStaticVariant = {
-  className: 'border border-blue-500/20 bg-blue-500/10',
+  className:
+    'border border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/50',
   icon: (
     <StickyNoteIcon
       aria-hidden
@@ -26,7 +27,8 @@ const note: CalloutStaticVariant = {
 };
 
 const tip: CalloutStaticVariant = {
-  className: 'border border-green-500/20 bg-green-500/10',
+  className:
+    'border border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/50',
   icon: (
     <LightbulbIcon
       aria-hidden
@@ -36,7 +38,8 @@ const tip: CalloutStaticVariant = {
 };
 
 const caution: CalloutStaticVariant = {
-  className: 'border border-red-500/20 bg-red-500/10',
+  className:
+    'border border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-950/50',
   icon: (
     <BanIcon
       aria-hidden
@@ -54,7 +57,8 @@ const VARIANT_BY_NAME = new Map<string, CalloutStaticVariant>([
   [
     'important',
     {
-      className: 'border border-violet-500/20 bg-violet-500/10',
+      className:
+        'border border-violet-200 bg-violet-50 dark:border-violet-800 dark:bg-violet-950/50',
       icon: (
         <MessageSquareTextIcon
           aria-hidden
@@ -66,7 +70,8 @@ const VARIANT_BY_NAME = new Map<string, CalloutStaticVariant>([
   [
     'warning',
     {
-      className: 'border border-amber-500/20 bg-amber-500/10',
+      className:
+        'border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/50',
       icon: (
         <TriangleAlertIcon
           aria-hidden
