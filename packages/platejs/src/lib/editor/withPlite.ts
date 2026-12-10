@@ -1124,11 +1124,10 @@ const installPlateModelAccessors = (editor: Editor) => {
     'schema'
   );
   const rawSchema = editor.read.schema;
-  const schemaFacade = Object.freeze(
-    Object.assign(Object.create(rawSchema), {
-      isBlockContent: (node: Node) => isPlateBlockContent(rawSchema, node),
-    })
-  );
+  // Keep extensible to match Plite's `read.schema` group so method overrides work.
+  const schemaFacade = Object.assign(Object.create(rawSchema), {
+    isBlockContent: (node: Node) => isPlateBlockContent(rawSchema, node),
+  });
 
   Object.defineProperty(editor.read, 'schema', {
     configurable: true,
