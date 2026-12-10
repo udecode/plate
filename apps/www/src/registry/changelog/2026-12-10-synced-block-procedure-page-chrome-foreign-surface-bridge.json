@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-synced-block-procedure-page-chrome-foreign-surface-bridge",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-synced-block-procedure-page-chrome-foreign-surface-bridge.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Route synced-block, procedure-runner, and page-chrome interactive islands through useForeignSurface",
+  "targets": [
+    {
+      "name": "synced-block",
+      "files": [
+        "apps/www/src/registry/components/editor/synced-block-plugin.ts",
+        "apps/www/src/registry/components/editor/synced-block-static.tsx",
+        "apps/www/src/registry/components/editor/synced-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "procedure-runner",
+      "files": ["apps/www/src/registry/components/editor/procedure-runner.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-synced-block-route-procedure-runner-page-6036e72a",
+      "kind": "wiring",
+      "summary": "Route synced-block, procedure-runner, and page-chrome interactive islands through useForeignSurface",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["synced-block", "procedure-runner", "page-chrome"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-synced-block-procedure-page-chrome-foreign-surface-bridge",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

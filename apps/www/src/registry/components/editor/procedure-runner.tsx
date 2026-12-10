@@ -11,6 +11,7 @@ import {
 import { type EditorDocumentValue, PLUGINS, type Value } from 'platejs';
 import type { CalloutAction } from 'platejs/callout';
 import { BaseDetailsPlugin } from 'platejs/details';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   fillsField,
   fitsField,
@@ -26,6 +27,7 @@ import {
   type RenderNodeWrapper,
   useCreateEditor,
   useEditor,
+  useForeignSurface,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -781,6 +783,20 @@ const ProcedureBlockList: ListWrapper = (props) => {
 
   return function ProcedureBlockListWrapper(innerProps) {
     const ctx = React.useContext(ProcedureRunViewContext);
+    const {
+      attach: attachCheckboxSurface,
+      surfaceProps: checkboxSurfaceProps,
+    } = useForeignSurface({
+      at: innerProps.element,
+      exitOnEscape: false,
+    });
+    const {
+      attach: attachStopBadgeSurface,
+      surfaceProps: stopBadgeSurfaceProps,
+    } = useForeignSurface({
+      at: innerProps.element,
+      exitOnEscape: false,
+    });
     const isTask = listType === 'task';
     const isNumbered = listType === 'numbered';
     const InnerList = isNumbered ? 'ol' : 'ul';
@@ -828,8 +844,9 @@ const ProcedureBlockList: ListWrapper = (props) => {
         >
           {isTask && (
             <div
+              {...checkboxSurfaceProps}
+              ref={attachCheckboxSurface}
               className="absolute -start-6 top-0 flex h-[1lh] items-center select-none has-[+.py-1]:top-1"
-              contentEditable={false}
             >
               <Checkbox
                 aria-label={
@@ -862,8 +879,9 @@ const ProcedureBlockList: ListWrapper = (props) => {
             <div className="min-w-0 flex-1">{innerProps.children}</div>
             {isTask && isStop && !checked && (
               <span
+                {...stopBadgeSurfaceProps}
+                ref={attachStopBadgeSurface}
                 className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
-                contentEditable={false}
               >
                 <LockIcon className="size-2.5" />
                 Stop step
@@ -882,6 +900,11 @@ const getRunInstanceKey = (run: ProcedureRunState): string =>
 function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
   const { element } = props;
   const ctx = React.useContext(ProcedureRunViewContext);
+  const { attach: attachFieldSurface, surfaceProps: fieldSurfaceProps } =
+    useForeignSurface({
+      at: element,
+      exitOnEscape: false,
+    });
   const value = ctx?.run.fieldValues[element.fieldId];
   const applies = ctx ? ctx.fieldApplies.get(element.fieldId) === true : true;
   const skipped = !applies;
@@ -935,6 +958,8 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
       }}
     >
       <span
+        {...fieldSurfaceProps}
+        ref={attachFieldSurface}
         className={cn(
           'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 align-baseline text-xs',
           skipped
@@ -943,14 +968,11 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
         )}
         data-slot="procedure-field-pill"
       >
-        <span
-          className="font-medium text-muted-foreground"
-          contentEditable={false}
-        >
+        <span className="font-medium text-muted-foreground">
           {element.label}
           {element.required && !skipped ? '*' : ''}:
         </span>
-        <span contentEditable={false}>
+        <span>
           {element.kind === 'choice' ? (
             <Select
               disabled={disabled}
@@ -1053,7 +1075,7 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
                 });
               }}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') {
+                if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
                   event.preventDefault();
                   commitDraft(draft);
                 }

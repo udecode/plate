@@ -13,6 +13,7 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
+import { getActiveElement, isComposingKeyEvent } from 'platejs/dom';
 import {
   type PageChromeConfig,
   type PageChromeNumberPosition,
@@ -62,6 +63,7 @@ import {
   useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
+  useForeignSurface,
   useModelEditor,
   usePath,
   usePluginStore,
@@ -427,7 +429,11 @@ export function PageChromeStoryEditor({
   React.useLayoutEffect(() => {
     const node = ref.current;
     return () => {
-      const hadFocus = node?.contains(document.activeElement) ?? false;
+      const ownerDocument = node?.ownerDocument ?? document;
+      const activeBeforeUnmount = getActiveElement(ownerDocument);
+      const hadFocus = Boolean(
+        activeBeforeUnmount && node?.contains(activeBeforeUnmount)
+      );
       queueMicrotask(() => {
         if (node?.isConnected) return;
         setActive((current) =>
@@ -435,9 +441,10 @@ export function PageChromeStoryEditor({
             ? null
             : current
         );
+        const activeAfterUnmount = getActiveElement(ownerDocument);
         if (
           hadFocus &&
-          (!document.activeElement || document.activeElement === document.body)
+          (!activeAfterUnmount || activeAfterUnmount === ownerDocument.body)
         ) {
           editor.api.dom.focus();
         }
@@ -931,7 +938,7 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
             value={startAtInput}
             onChange={(event) => setStartAtInput(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== 'Enter') return;
+              if (event.key !== 'Enter' || isComposingKeyEvent(event)) return;
               event.preventDefault();
               handleApply();
             }}
@@ -1455,12 +1462,21 @@ export function SectionBreakElement(
   const path = usePath();
   const { element } = props;
   const lineNumbers = element.lineNumbers ?? DEFAULT_LINE_NUMBERS_CONFIG;
+  const {
+    attach: attachSectionBreakSurface,
+    surfaceProps: sectionBreakSurfaceProps,
+  } = useForeignSurface({
+    at: element,
+    exitOnEscape: readOnly ? false : 'block',
+    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+  });
 
   return (
     <EditorElement {...props} className="group/selected my-6">
       <div
+        {...sectionBreakSurfaceProps}
+        ref={attachSectionBreakSurface}
         className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground group-data-[editor-selected=true]/selected:text-foreground"
-        contentEditable={false}
         data-slot="section-break"
       >
         <span className="h-px flex-1 border-t border-dashed group-data-[editor-selected=true]/selected:border-primary" />
@@ -1535,6 +1551,11 @@ export function InlineCaptionElement(
   const explicit =
     'bookmark' in element && typeof element.bookmark === 'string';
   const bookmark = getCaptionBookmark(element, kind, number);
+  const { attach: attachBadgeSurface, surfaceProps: badgeSurfaceProps } =
+    useForeignSurface({
+      at: element,
+      exitOnEscape: false,
+    });
 
   return (
     <EditorElement
@@ -1548,8 +1569,9 @@ export function InlineCaptionElement(
       className="mx-auto my-3 max-w-prose text-center text-sm text-muted-foreground"
     >
       <span
+        {...badgeSurfaceProps}
+        ref={attachBadgeSurface}
         className="me-1.5 inline-flex items-center gap-1 align-baseline"
-        contentEditable={false}
       >
         <span className="rounded-md bg-foreground px-1.5 py-px text-xs font-semibold text-background tabular-nums">
           {INLINE_CAPTION_LABELS[kind]} {number}
@@ -1572,7 +1594,14 @@ export function InlineCaptionElement(
 export function CrossRefElement(
   props: EditorElementProps<typeof CrossRefPlugin>
 ) {
+  const readOnly = useEditorReadOnly();
   const { element } = props;
+  const { attach: attachRefSurface, surfaceProps: refSurfaceProps } =
+    useForeignSurface({
+      at: element,
+      exitOnEscape: readOnly ? false : 'forward',
+      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    });
   const label = useEditorSelector(
     (e) => {
       const target = readPageChromeIndex(e.read.value().children).bookmarksById[
@@ -1593,13 +1622,14 @@ export function CrossRefElement(
       className="group/selected"
     >
       <button
+        {...refSurfaceProps}
+        ref={attachRefSurface}
         className={cn(
           'mx-px inline-flex items-center gap-1 rounded px-1 align-baseline text-[0.92em] font-medium transition-colors group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring',
           label
             ? 'bg-primary/15 text-foreground hover:bg-primary/25'
             : 'border border-dashed border-amber-500/70 bg-amber-500/10 text-amber-800 dark:text-amber-300'
         )}
-        contentEditable={false}
         title={label ? `Go to ${label}` : `Missing target: ${element.targetId}`}
         type="button"
         onClick={() =>
@@ -1645,6 +1675,12 @@ export function TableOfCaptionsElement(
     (kind === 'all'
       ? 'List of Figures & Tables'
       : `List of ${INLINE_CAPTION_LABELS[kind]}s`);
+  const { attach: attachNavSurface, surfaceProps: navSurfaceProps } =
+    useForeignSurface({
+      at: element,
+      exitOnEscape: readOnly ? false : 'block',
+      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    });
 
   return (
     <EditorElement
@@ -1653,9 +1689,10 @@ export function TableOfCaptionsElement(
       className="my-5"
     >
       <nav
+        {...navSurfaceProps}
+        ref={attachNavSurface}
         aria-label={title}
         className="rounded-xl border bg-muted/30 p-4"
-        contentEditable={false}
       >
         <div className="mb-2 flex items-center justify-between">
           <p className="m-0 text-xs font-semibold tracking-wide text-muted-foreground uppercase">

@@ -522,7 +522,10 @@ export const steps = [
       'apps/www/src/registry/components/editor/board.tsx',
       'apps/www/src/registry/components/editor/callout.tsx',
       'apps/www/src/registry/components/editor/database.tsx',
-      'apps/www/src/registry/components/editor/math.tsx'
+      'apps/www/src/registry/components/editor/math.tsx',
+      'apps/www/src/registry/components/editor/page-chrome.tsx',
+      'apps/www/src/registry/components/editor/procedure-runner.tsx',
+      'apps/www/src/registry/components/editor/synced-block.tsx'
     ),
   },
   {

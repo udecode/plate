@@ -18,13 +18,16 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { Editor, Element, Value } from 'platejs';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   EditorElement,
   type EditorElementProps,
   type LinkPlugin,
   toReactPlugin,
   useEditor,
+  useEditorReadOnly,
   useEditorSelector,
+  useForeignSurface,
   usePath,
   usePluginStore,
 } from 'platejs/react';
@@ -260,13 +263,21 @@ function VotingTableCard({
   activeActor,
   canManageQuorum,
   data,
+  element,
   onMutate,
 }: Readonly<{
   activeActor: string;
   canManageQuorum: boolean;
   data: VotingTableData;
+  element: Element;
   onMutate: (mutation: VoteMutation) => void;
 }>) {
+  const readOnly = useEditorReadOnly();
+  const { attach: attachSurface, surfaceProps } = useForeignSurface({
+    at: element,
+    exitOnEscape: readOnly ? false : 'block',
+    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+  });
   const [newLabel, setNewLabel] = React.useState('');
   const [errorText, setErrorText] = React.useState<string | null>(null);
   const summary = summarizeVotingTable(data);
@@ -308,8 +319,9 @@ function VotingTableCard({
 
   return (
     <div
+      {...surfaceProps}
+      ref={attachSurface}
       className="rounded-md border border-border bg-card p-3 text-sm"
-      contentEditable={false}
       data-slot="synced-voting-table"
     >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -471,7 +483,7 @@ function VotingTableCard({
             className="h-7 flex-1 rounded-md border border-input bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-ring focus:outline-none"
             onChange={(event) => setNewLabel(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') {
+              if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
                 event.preventDefault();
                 handleAddOption();
               }
@@ -505,12 +517,20 @@ function VotingTableCard({
 function StatusTrackerCard({
   activeActor,
   data,
+  element,
   onMutate,
 }: Readonly<{
   activeActor: string;
   data: StatusTrackerData;
+  element: Element;
   onMutate: (mutation: StatusTrackerMutation) => void;
 }>) {
+  const readOnly = useEditorReadOnly();
+  const { attach: attachSurface, surfaceProps } = useForeignSurface({
+    at: element,
+    exitOnEscape: readOnly ? false : 'block',
+    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+  });
   const [newTitle, setNewTitle] = React.useState('');
   const summary = summarizeStatusTracker(data);
 
@@ -529,8 +549,9 @@ function StatusTrackerCard({
 
   return (
     <div
+      {...surfaceProps}
+      ref={attachSurface}
       className="rounded-md border border-border bg-card p-3 text-sm"
-      contentEditable={false}
       data-slot="synced-status-tracker"
     >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -618,7 +639,7 @@ function StatusTrackerCard({
           className="h-7 flex-1 rounded-md border border-input bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-ring focus:outline-none"
           onChange={(event) => setNewTitle(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') {
+            if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
               event.preventDefault();
               handleAddItem();
             }
@@ -646,6 +667,13 @@ export function SyncedComponentStateElement(
   props: EditorElementProps<typeof BaseSyncedComponentStatePlugin>
 ) {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const { attach: attachFallbackSurface, surfaceProps: fallbackSurfaceProps } =
+    useForeignSurface({
+      at: props.element,
+      exitOnEscape: readOnly ? false : 'block',
+      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    });
   const workspace = useSyncedBlockWorkspace();
   const rootStack = React.useContext(LiveRootStackContext);
   const currentRootKey = rootStack.at(-1);
@@ -683,6 +711,7 @@ export function SyncedComponentStateElement(
           activeActor={activeActor}
           canManageQuorum={canManageQuorum}
           data={data}
+          element={props.element}
           onMutate={(mutation) => {
             if (syncedId && workspace?.onVoteMutate) {
               workspace.onVoteMutate(syncedId, mutation);
@@ -696,6 +725,7 @@ export function SyncedComponentStateElement(
         <StatusTrackerCard
           activeActor={activeActor}
           data={data}
+          element={props.element}
           onMutate={(mutation) => {
             if (syncedId && workspace?.onStatusTrackerMutate) {
               workspace.onStatusTrackerMutate(syncedId, mutation);
@@ -707,8 +737,9 @@ export function SyncedComponentStateElement(
         />
       ) : (
         <div
+          {...fallbackSurfaceProps}
+          ref={attachFallbackSurface}
           className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
-          contentEditable={false}
         >
           Synced component unavailable.
         </div>
@@ -728,6 +759,7 @@ export function SyncedBlockElement(
   props: EditorElementProps<typeof BaseSyncedBlockPlugin>
 ) {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
   const path = usePath();
   const workspace = useSyncedBlockWorkspace();
   const visitedRoots = React.useContext(LiveRootStackContext);
@@ -831,6 +863,31 @@ export function SyncedBlockElement(
       : existingHosts;
   const otherHostCount = Math.max(0, hosts.length - 1);
   const showToolbar = copying || hostsOpen || accessOpen;
+  const { attach: attachChromeSurface, surfaceProps: chromeSurfaceProps } =
+    useForeignSurface({
+      at: props.element,
+      exitOnEscape:
+        status === 'ready' && (hostsOpen || accessOpen)
+          ? 'block'
+          : readOnly
+            ? false
+            : 'block',
+      onExit: () => {
+        if (hostsOpen || accessOpen) {
+          setHostsOpen(false);
+          setAccessOpen(false);
+          return true;
+        }
+        return false;
+      },
+      onFocusChange: (focused) => {
+        if (!focused) {
+          setHostsOpen(false);
+          setAccessOpen(false);
+        }
+      },
+      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    });
 
   const handleCopyAndSync = async () => {
     if (copying || typeof bodyKey !== 'string') return;
@@ -885,9 +942,9 @@ export function SyncedBlockElement(
     >
       {status === 'cycle' ? (
         <div
+          {...chromeSurfaceProps}
+          ref={attachChromeSurface}
           className="flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 select-none dark:text-amber-200"
-          contentEditable={false}
-          data-editor-root-chrome-ignore="true"
           data-slot="synced-block-cycle"
         >
           <LockIcon aria-hidden="true" className="size-4 shrink-0" />
@@ -897,9 +954,9 @@ export function SyncedBlockElement(
         </div>
       ) : status === 'loading' ? (
         <div
+          {...chromeSurfaceProps}
+          ref={attachChromeSurface}
           className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2.5 text-sm text-muted-foreground select-none"
-          contentEditable={false}
-          data-editor-root-chrome-ignore="true"
           data-slot="synced-block-loading"
         >
           <RefreshCwIcon aria-hidden="true" className="size-3.5 animate-spin" />
@@ -907,9 +964,9 @@ export function SyncedBlockElement(
         </div>
       ) : status === 'unavailable' ? (
         <div
+          {...chromeSurfaceProps}
+          ref={attachChromeSurface}
           className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2.5 text-sm text-muted-foreground select-none"
-          contentEditable={false}
-          data-editor-root-chrome-ignore="true"
           data-slot="synced-block-unavailable"
         >
           <UnlinkIcon aria-hidden="true" className="size-4 shrink-0" />
@@ -918,6 +975,8 @@ export function SyncedBlockElement(
       ) : (
         <>
           <div
+            {...chromeSurfaceProps}
+            ref={attachChromeSurface}
             aria-label="Synced block actions"
             className={cn(
               'mb-1.5 flex flex-wrap items-center justify-between gap-1 px-1 text-xs text-muted-foreground transition-opacity select-none',
@@ -925,8 +984,6 @@ export function SyncedBlockElement(
                 ? 'opacity-100'
                 : 'opacity-70 group-focus-within/synced-block:opacity-100 group-hover/synced-block:opacity-100 group-data-[editor-selected=true]/synced-block:opacity-100'
             )}
-            contentEditable={false}
-            data-editor-root-chrome-ignore="true"
             role="toolbar"
           >
             <div className="flex min-w-0 flex-wrap items-center gap-1">
