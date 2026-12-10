@@ -89,7 +89,6 @@ import {
   mergeNodes,
   removeNodes,
   splitNodesKeepingType,
-  unsetNodes,
 } from '../transforms-node';
 import { select } from '../transforms-selection/select';
 import {
@@ -2107,7 +2106,6 @@ const removePlainRange = (editor: Editor, range: Range, voids: boolean) => {
 export type PreparedRemoval = Readonly<{
   options: DeleteOptions;
   wholeBlocks: WholeTopLevelBlockRange | null;
-  writes: boolean;
 }> &
   (
     | Readonly<{ kind: 'ordinary'; target: DeletePathTarget | DeleteRangePlan }>
@@ -2240,7 +2238,7 @@ const prepareAt = (
     refuseMemberCrossing(editor, target.effectiveRange);
   }
   if (!spansTexts(target)) {
-    return { kind: 'ordinary', options, target, wholeBlocks: null, writes };
+    return { kind: 'ordinary', options, target, wholeBlocks: null };
   }
 
   const plan = profileCoreDuration('delete-grid-plan', () =>
@@ -2256,55 +2254,10 @@ const prepareAt = (
       ? null
       : shortcut;
 
-  if (!plan) return { kind: 'ordinary', options, target, wholeBlocks, writes };
+  if (!plan) return { kind: 'ordinary', options, target, wholeBlocks };
   if (writes && !wholeBlocks && !plan.landing) return null;
 
-  return { kind: 'grid', options, plan, target, wholeBlocks, writes };
-};
-
-const isEmptiedWholeRoot = (editor: Editor) => {
-  const children = getChildList(editor);
-
-  if (children.length !== 1) return false;
-
-  const onlyBlock = children.at(0);
-
-  return (
-    NodeApi.isElement(onlyBlock) &&
-    onlyBlock.children.length > 0 &&
-    onlyBlock.children.every(
-      (child) => TextApi.isText(child) && child.text === ''
-    )
-  );
-};
-
-const clearEmptiedWholeRootMarks = (
-  editor: Editor,
-  tx: TransactionWriter,
-  writesSelection: boolean
-) => {
-  const children = getChildList(editor);
-  const onlyBlock = children.at(0);
-
-  if (children.length === 1 && NodeApi.isElement(onlyBlock)) {
-    for (let index = 0; index < onlyBlock.children.length; index += 1) {
-      const child = onlyBlock.children[index];
-
-      if (!TextApi.isText(child) || child.text !== '') continue;
-
-      const markKeys = Object.keys(child).filter(
-        (key) => key !== 'text' && key !== 'authored'
-      );
-
-      if (markKeys.length > 0) {
-        unsetNodes(editor, markKeys, { at: [0, index] });
-      }
-    }
-  }
-
-  if (writesSelection) {
-    tx.setMarks(null);
-  }
+  return { kind: 'grid', options, plan, target, wholeBlocks };
 };
 
 const applyAt = (
@@ -2329,19 +2282,6 @@ const applyAt = (
   );
   const setDeletedMarks = () => {
     const caret = getCurrentSelection(editor);
-
-    if (!prepared.writes && !target.isCollapsed && isEmptiedWholeRoot(editor)) {
-      clearEmptiedWholeRootMarks(
-        editor,
-        tx,
-        !site.selectionInOtherRoot &&
-          Boolean(
-            caret && RangeApi.isRange(caret) && RangeApi.isCollapsed(caret)
-          )
-      );
-
-      return;
-    }
 
     if (!writesSelection || !deletedMarks || !caret) return;
 
