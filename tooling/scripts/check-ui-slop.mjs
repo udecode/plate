@@ -106,6 +106,9 @@ const BORDER_FIX_HINT =
 const ICON_FIX_HINT =
   "Use <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon' instead of generic sparkle/wand icon slop.";
 
+const PLATE_AI_ICON_BG_FIX_HINT =
+  'PlateAiIcon renders bare with no background box, tile, or avatar fill; remove the bg-* class or wrapper.';
+
 const EDITOR_CONTENT_WHITESPACE_FIX_HINT =
   "Add 'whitespace-break-spaces break-words' to className (or remove disableDefaultStyles so Plite preserves whitespace).";
 
@@ -613,6 +616,87 @@ function extractClassLiterals(content) {
   return results;
 }
 
+const PLATE_AI_ICON_BG_WRAPPERS = ['AvatarFallback', 'div', 'span'];
+const INTERACTIVE_BG_VARIANT_RE =
+  /\b(?:hover|focus|focus-visible|focus-within|active|checked|selected|open|pressed)\b/;
+
+function tagHasStaticBgClass(tag) {
+  const classMatch = tag.match(
+    /\bclassName\s*=\s*(?:"([^"]*)"|'([^']*)'|\{([\s\S]*?)\})/
+  );
+  if (!classMatch) return false;
+  const raw = classMatch[1] ?? classMatch[2] ?? classMatch[3] ?? '';
+  const literals =
+    classMatch[3] !== undefined
+      ? [...raw.matchAll(/'([^'\n]*)'|"([^"\n]*)"/g)].map(
+          (m) => m[1] ?? m[2] ?? ''
+        )
+      : [raw];
+  for (const lit of literals) {
+    for (const token of lit.trim().split(/\s+/)) {
+      if (!token) continue;
+      const { base, variant } = splitVariant(token);
+      if (variant && INTERACTIVE_BG_VARIANT_RE.test(variant)) continue;
+      if (
+        base.startsWith('bg-') &&
+        base !== 'bg-transparent' &&
+        base !== 'bg-none'
+      ) {
+        return base;
+      }
+    }
+  }
+  return false;
+}
+
+function findPlateAiIconBackgroundWrappers(relativePath, content) {
+  if (!content.includes('PlateAiIcon')) return [];
+  const code = stripJsCommentsPreserveLines(content);
+  const findings = [];
+  const seenLines = new Set();
+
+  for (const { index, tag } of findJsxOpeningTags(content, 'PlateAiIcon')) {
+    const bg = tagHasStaticBgClass(tag);
+    if (bg) {
+      const line = lineNumberAt(content, index);
+      if (!seenLines.has(line)) {
+        seenLines.add(line);
+        findings.push(
+          `${relativePath}:${line}: <PlateAiIcon> has background class "${bg}". ${PLATE_AI_ICON_BG_FIX_HINT}`
+        );
+      }
+    }
+  }
+
+  for (const wrapperName of PLATE_AI_ICON_BG_WRAPPERS) {
+    const closeTag = `</${wrapperName}>`;
+    for (const { index, tag } of findJsxOpeningTags(content, wrapperName)) {
+      if (tag.endsWith('/>')) continue;
+      const bg = tagHasStaticBgClass(tag);
+      if (!bg) continue;
+      const afterOpen = index + tag.length;
+      const closeIndex = code.indexOf(closeTag, afterOpen);
+      if (closeIndex === -1) continue;
+      const inner = code.slice(afterOpen, closeIndex).trim();
+      if (
+        inner.startsWith('<PlateAiIcon') &&
+        inner.endsWith('/>') &&
+        !inner.includes('<', 1)
+      ) {
+        const line = lineNumberAt(content, index);
+        if (!seenLines.has(line)) {
+          seenLines.add(line);
+          findings.push(
+            `${relativePath}:${line}: <${wrapperName}> wraps <PlateAiIcon> with background class "${bg}". ${PLATE_AI_ICON_BG_FIX_HINT}`
+          );
+        }
+      }
+    }
+  }
+
+  return findings;
+}
+
 export function checkSourceContent(relativePath, content, filePath) {
   const findings = [];
   const seenLines = new Set();
@@ -740,6 +824,13 @@ export function checkSourceContent(relativePath, content, filePath) {
       }
     }
     for (const finding of findVoidChildrenInFlexGapContainers(
+      relativePath,
+      content
+    )) {
+      findings.push(finding);
+    }
+
+    for (const finding of findPlateAiIconBackgroundWrappers(
       relativePath,
       content
     )) {

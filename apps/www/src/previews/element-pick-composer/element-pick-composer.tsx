@@ -1872,9 +1872,7 @@ export function ElementPickComposerWorkspace({
                   <Message key={turn.id}>
                     <MessageContent className="w-full gap-2">
                       <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                        <span className="grid size-4 place-items-center rounded-full bg-foreground text-background">
-                          <PlateAiIcon className="size-2.5" />
-                        </span>
+                        <PlateAiIcon className="size-4 shrink-0 text-foreground" />
                         Plate AI
                       </span>
                       {turn.pending === null ? (

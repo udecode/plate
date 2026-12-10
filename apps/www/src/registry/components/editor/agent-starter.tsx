@@ -1814,8 +1814,8 @@ export function AgentStarterWorkspace({
                           </Bubble>
                         ) : (
                           <div className="group/cite-source flex gap-2.5">
-                            <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-                              <PlateAiIcon className="size-3.5" still />
+                            <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center text-foreground">
+                              <PlateAiIcon className="size-5" still />
                             </div>
                             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                               <Bubble

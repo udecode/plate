@@ -866,7 +866,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Minimal monochrome Plate AI mark (Plate horizontal bar plus two expressive eyes) with bare and tile variants and eight live states.',
+      'Minimal monochrome Plate AI mark (Plate horizontal bar plus two expressive eyes) with eight live states.',
     files: [
       {
         path: 'components/editor/plate-ai-icon.tsx',

@@ -1088,23 +1088,20 @@ export function SuggestionDiscussionCard({
       data-suggestion-review={group.id}
     >
       <header className="relative flex items-center pe-14">
-        <Avatar
-          className={cn(
-            'size-5',
-            isAIAuthorId(group.authorId) && 'rounded-[5px]'
-          )}
-        >
-          <AvatarImage alt={user?.name} src={user?.avatarUrl} />
-          {isAIAuthorId(group.authorId) ? (
-            <AvatarFallback className="rounded-[5px] bg-foreground text-background">
-              <PlateAiIcon blink className="size-3.5" state="idle" />
-            </AvatarFallback>
-          ) : (
+        {isAIAuthorId(group.authorId) && !user?.avatarUrl ? (
+          <PlateAiIcon
+            blink
+            className="size-5 shrink-0 text-foreground"
+            state="idle"
+          />
+        ) : (
+          <Avatar className="size-5">
+            <AvatarImage alt={user?.name} src={user?.avatarUrl} />
             <AvatarFallback className="text-xs font-medium">
               {getUserInitials(user?.name)}
             </AvatarFallback>
-          )}
-        </Avatar>
+          </Avatar>
+        )}
         <span className="mx-2 text-sm leading-none font-semibold">
           {user?.name ?? group.authorId}
         </span>

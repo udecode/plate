@@ -327,10 +327,10 @@ export function PromptComposer({
         {messages.map((message) =>
           message.role === 'assistant' ? (
             <li key={message.id} className="flex items-start gap-2.5">
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-lg border bg-muted text-foreground">
+              <div className="flex size-7 shrink-0 items-center justify-center text-foreground">
                 <PlateAiIcon
                   blink={message === messages.at(-1)}
-                  className="size-3.5"
+                  className="size-5"
                   still={message !== messages.at(-1)}
                 />
               </div>
@@ -365,8 +365,8 @@ export function PromptComposer({
         )}
         {status === 'streaming' ? (
           <li className="flex items-center gap-2.5 text-xs text-muted-foreground">
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-lg border bg-muted text-foreground">
-              <PlateAiIcon className="size-3.5" state="thinking" />
+            <div className="flex size-7 shrink-0 items-center justify-center text-foreground">
+              <PlateAiIcon className="size-5" state="thinking" />
             </div>
             <span>Working... Send another prompt to queue or steer.</span>
           </li>

@@ -3459,8 +3459,8 @@ function WorkspaceMessage({
       data-slot="agent-workspace-message"
       data-state={turn?.status}
     >
-      <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
-        <PlateAiIcon className="size-3.5" />
+      <div className="flex size-6 shrink-0 items-center justify-center text-foreground">
+        <PlateAiIcon className="size-5" />
       </div>
       <div
         className={cn(

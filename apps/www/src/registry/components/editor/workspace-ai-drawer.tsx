@@ -381,20 +381,10 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                 data-slot="workspace-ai-empty"
                 data-state={hero ? 'hero' : 'docked'}
               >
-                <span
-                  className={cn(
-                    'flex items-center justify-center rounded-full border border-border/80 bg-background shadow-xs',
-                    hero ? 'size-12' : 'size-9'
-                  )}
-                >
-                  <PlateAiIcon
-                    blink
-                    className={cn(
-                      'text-foreground',
-                      hero ? 'size-6' : 'size-5'
-                    )}
-                  />
-                </span>
+                <PlateAiIcon
+                  blink
+                  className={cn('text-foreground', hero ? 'size-9' : 'size-7')}
+                />
                 <div className="flex flex-col gap-1">
                   <p
                     className={cn(

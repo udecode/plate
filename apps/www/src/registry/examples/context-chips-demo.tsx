@@ -69,8 +69,8 @@ function ContextChip({ refId }: { refId: string }) {
 }
 
 const AgentAvatar = () => (
-  <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-    <PlateAiIcon className="size-3.5" />
+  <div className="flex size-6 shrink-0 items-center justify-center text-foreground">
+    <PlateAiIcon className="size-5" />
   </div>
 );
 

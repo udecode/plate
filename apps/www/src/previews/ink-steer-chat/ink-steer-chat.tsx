@@ -1415,9 +1415,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
           <Message>
             <MessageContent className="w-full gap-1.5">
               <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <span className="grid size-4 shrink-0 place-items-center rounded-full bg-foreground text-background">
-                  <PlateAiIcon className="size-2.5" />
-                </span>
+                <PlateAiIcon className="size-4 shrink-0 text-foreground" />
                 <span className="shrink-0">Plate AI</span>
                 {showHint && (
                   <span

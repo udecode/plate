@@ -587,9 +587,7 @@ export function InkGesturesController({
           >
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-violet-500/15 text-violet-600 dark:text-violet-400">
-                  <PlateAiIcon className="size-2.5" />
-                </span>
+                <PlateAiIcon className="size-4 shrink-0 text-violet-600 dark:text-violet-400" />
                 <span className="truncate">
                   Edit &ldquo;{shortenLabel(circleTarget.text, 22)}&rdquo;
                 </span>

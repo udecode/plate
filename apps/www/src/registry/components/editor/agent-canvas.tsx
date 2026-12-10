@@ -1694,9 +1694,9 @@ export function AgentCanvasWorkspace({
                   className="flex gap-2.5"
                   data-message-role="assistant"
                 >
-                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
+                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center text-foreground">
                     <PlateAiIcon
-                      className="size-3.5"
+                      className="size-5"
                       state={streamingThis ? 'writing' : 'idle'}
                       still={!streamingThis}
                     />

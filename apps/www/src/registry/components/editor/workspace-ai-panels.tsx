@@ -398,8 +398,8 @@ export function AgentAccessSettingsPanel({
   return (
     <div className="flex flex-col text-sm" data-workspace-ai-agent-access="">
       <div className="flex items-start gap-2.5 pb-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
-          <PlateAiIcon className="size-4 text-foreground/80" />
+        <span className="flex size-8 shrink-0 items-center justify-center text-foreground">
+          <PlateAiIcon className="size-6" />
         </span>
         <div className="min-w-0">
           <h3 className="leading-tight font-semibold">Agent access settings</h3>

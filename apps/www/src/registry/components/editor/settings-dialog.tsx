@@ -443,8 +443,8 @@ export function SettingsDialog({
           {/* AI Settings Group */}
           <div className="space-y-4">
             <div className="flex items-center gap-2">
-              <div className="flex size-8 items-center justify-center rounded-full bg-muted text-foreground">
-                <PlateAiIcon className="size-4" />
+              <div className="flex size-8 items-center justify-center text-foreground">
+                <PlateAiIcon className="size-5" />
               </div>
               <h4 className="font-semibold">AI</h4>
             </div>

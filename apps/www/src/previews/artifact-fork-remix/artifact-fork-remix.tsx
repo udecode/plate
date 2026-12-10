@@ -708,8 +708,8 @@ export function ArtifactForkRemixWorkspace({
               if (entry.role === 'assistant') {
                 return (
                   <Message key={entry.id}>
-                    <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                      <PlateAiIcon className="size-3" />
+                    <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center text-foreground">
+                      <PlateAiIcon className="size-5" />
                     </span>
                     <MessageContent className="gap-2">
                       <p className="text-sm leading-relaxed text-foreground">
