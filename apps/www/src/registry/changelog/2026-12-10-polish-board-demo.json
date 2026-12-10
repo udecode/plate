@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-polish-board-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-polish-board-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish the Board demo across desktop, Full Page, and mobile viewports",
+  "targets": [
+    {
+      "name": "board",
+      "files": [
+        "apps/www/src/registry/components/editor/board-static.tsx",
+        "apps/www/src/registry/components/editor/board-styles.tsx",
+        "apps/www/src/registry/components/editor/board.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board-demo",
+      "files": [
+        "apps/www/src/registry/examples/board-demo.tsx",
+        "apps/www/src/registry/examples/values/board-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-board-polish-demo-across-desktop-6b1e8ec6",
+      "kind": "fix",
+      "summary": "Add a single-row compact toolbar with an overflow menu and 40px touch targets on narrow boards, optional `className`/`height` on `BoardElement`, and `extraToolbar` on `BoardPageElement`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["board"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-polish-board-demo",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-10-polish-board-demo-2",
+      "kind": "fix",
+      "summary": "Fix the Full Page tab schema crash, remove the duplicate document toolbar, switch to responsive desktop and portrait mobile flows, and arm the pen on Sketch callout.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["board-demo"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-polish-board-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -543,7 +543,7 @@ export const examples: Registry['items'] = [
 
   {
     description:
-      'A checkout launch whiteboard with notes, shapes, arrows, a frame and pen strokes, opening with the pen armed and a Sketch callout trigger.',
+      'A checkout launch whiteboard with notes, shapes, arrows, a frame and a Sketch callout trigger across Document and Full Page modes.',
     files: [
       {
         path: 'examples/board-demo.tsx',

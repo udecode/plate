@@ -12,6 +12,7 @@ import {
   ImageIcon,
   LockIcon,
   LockOpenIcon,
+  MoreHorizontalIcon,
   MousePointer2Icon,
   MoveUpRightIcon,
   PaletteIcon,
@@ -329,7 +330,12 @@ function BoardShapeMenu({ pressed }: { pressed: boolean }) {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger>
-        <ToolbarButton isDropdown pressed={pressed} tooltip="Shape (R)">
+        <ToolbarButton
+          className="@max-[32rem]:h-10 @max-[32rem]:min-w-10 @max-[32rem]:px-1.5"
+          isDropdown
+          pressed={pressed}
+          tooltip="Shape (R)"
+        >
           {icon}
         </ToolbarButton>
       </DropdownMenuTrigger>
@@ -536,7 +542,7 @@ function BoardToolLock() {
 
   return (
     <ToolbarButton
-      className="min-w-6 px-1"
+      className="min-w-6 px-1 @max-[32rem]:size-8 @max-[32rem]:shrink-0"
       pressed={locked}
       tooltip="Keep the tool after drawing (Q)"
       onClick={() => setToolLocked(!locked)}
@@ -552,7 +558,7 @@ function BoardZoomLevel() {
 
   return (
     <ToolbarButton
-      className="w-10 px-0"
+      className="w-10 shrink-0 px-0"
       aria-label={`Zoom ${percent}%, reset to 100%`}
       tooltip="Reset to 100% (Shift+0)"
       onClick={resetZoom}
@@ -562,10 +568,100 @@ function BoardZoomLevel() {
   );
 }
 
-function BoardToolbarGroup({ children }: { children: React.ReactNode }) {
+const MOBILE_TOOLS = new Set<BoardTool>([
+  'arrow',
+  'geo',
+  'hand',
+  'note',
+  'pen',
+  'select',
+]);
+
+function BoardMoreMenu({
+  onFit,
+  onSelectTool,
+  onZoomIn,
+  onZoomOut,
+  tool,
+}: {
+  onFit: () => void;
+  onSelectTool: (tool: BoardTool) => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  tool: BoardTool;
+}) {
+  const locked = useBoardView((view) => view.toolLocked);
+  const percent = useBoardView((view) => Math.round(view.camera.zoom * 100));
+  const { resetZoom, setToolLocked } = useBoardActions();
+
   return (
-    <ToolbarGroup className="max-w-full min-w-0 shrink [&>div:first-child]:max-w-full [&>div:first-child]:min-w-0 [&>div:first-child]:shrink @max-[32rem]:[&>div:last-child]:hidden">
-      <div className="flex max-w-full flex-wrap items-center justify-center gap-y-0.5">
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger>
+        <ToolbarButton
+          aria-label="More tools"
+          className="size-10 shrink-0 px-0 @min-[32rem]:hidden"
+          tooltip="More tools"
+        >
+          <MoreHorizontalIcon />
+        </ToolbarButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" side="top">
+        <DropdownMenuRadioGroup
+          value={tool}
+          onValueChange={(value) => onSelectTool(value as BoardTool)}
+        >
+          <DropdownMenuRadioItem value="text">
+            <TypeIcon />
+            Text
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="frame">
+            <FrameIcon />
+            Frame
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="eraser">
+            <EraserIcon />
+            Eraser
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => setToolLocked(!locked)}>
+          {locked ? <LockIcon /> : <LockOpenIcon />}
+          {locked ? 'Unlock tool' : 'Lock tool'}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onZoomIn}>
+          <ZoomInIcon />
+          Zoom in
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onZoomOut}>
+          <ZoomOutIcon />
+          Zoom out
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={resetZoom}>
+          <span className="text-xs tabular-nums">{percent}%</span>
+          Reset zoom
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onFit}>
+          <ScanIcon />
+          Fit to view
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function BoardToolbarGroup({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <ToolbarGroup
+      className={cn('shrink-0 [&>div:first-child]:shrink-0', className)}
+    >
+      <div className="flex flex-nowrap items-center gap-0.5 @max-[32rem]:gap-0">
         {children}
       </div>
     </ToolbarGroup>
@@ -629,7 +725,7 @@ export function BoardToolbar() {
     <Toolbar
       {...surfaceProps}
       ref={attachSurface}
-      className="absolute inset-x-0 bottom-2 z-10 mx-auto w-max max-w-[calc(100%-1rem)] flex-wrap justify-center gap-y-0.5 rounded-xl border bg-background/95 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.08)] backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.35),0_8px_20px_rgba(0,0,0,0.28)]"
+      className="absolute inset-x-0 bottom-2 z-10 mx-auto w-max max-w-[calc(100%-1rem)] flex-nowrap items-center justify-center rounded-xl border bg-background/95 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.08)] backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.35),0_8px_20px_rgba(0,0,0,0.28)]"
     >
       <BoardToolbarGroup>
         {TOOLS.map(({ icon, key, label, tool: itemTool }) =>
@@ -638,7 +734,10 @@ export function BoardToolbar() {
           ) : (
             <ToolbarButton
               key={itemTool}
-              className="min-w-6 px-1"
+              className={cn(
+                'min-w-6 px-1 @max-[32rem]:size-10 @max-[32rem]:shrink-0',
+                !MOBILE_TOOLS.has(itemTool) && '@max-[32rem]:hidden'
+              )}
               pressed={tool === itemTool}
               tooltip={`${label} (${key})`}
               onClick={() => setTool(itemTool)}
@@ -647,36 +746,47 @@ export function BoardToolbar() {
             </ToolbarButton>
           )
         )}
-        <BoardToolLock />
-        <BoardPictureButton />
-        <BoardExportMenu />
+        <div className="contents @max-[32rem]:hidden">
+          <BoardToolLock />
+          <BoardPictureButton />
+          <BoardExportMenu />
+        </div>
       </BoardToolbarGroup>
       <BoardToolbarGroup>
         <ToolbarButton
-          className="min-w-6 px-1"
+          className="min-w-6 px-1 @max-[32rem]:hidden"
           tooltip="Zoom out (-)"
           onClick={zoomOut}
         >
           <ZoomOutIcon />
         </ToolbarButton>
-        <BoardZoomLevel />
+        <div className="contents @max-[32rem]:hidden">
+          <BoardZoomLevel />
+        </div>
         <ToolbarButton
-          className="min-w-6 px-1"
+          className="min-w-6 px-1 @max-[32rem]:hidden"
           tooltip="Zoom in (+)"
           onClick={zoomIn}
         >
           <ZoomInIcon />
         </ToolbarButton>
         <ToolbarButton
-          className="min-w-6 px-1"
+          className="min-w-6 px-1 @max-[32rem]:size-10 @max-[32rem]:shrink-0"
           tooltip="Fit every shape in view (Shift+1)"
           onClick={fit}
         >
           <ScanIcon />
         </ToolbarButton>
+        <BoardMoreMenu
+          tool={tool}
+          onFit={fit}
+          onSelectTool={setTool}
+          onZoomIn={zoomIn}
+          onZoomOut={zoomOut}
+        />
         {frame && (
           <ToolbarButton
-            className="min-w-6 px-1"
+            className="min-w-6 px-1 @max-[32rem]:size-10 @max-[32rem]:shrink-0"
             tooltip="Remove the frame and keep its shapes"
             onClick={() => removeFrame(frame)}
           >
@@ -1229,16 +1339,26 @@ function StyledBoardSurface({
  * `extraToolbar` renders after the board's toolbar and style panel, where
  * `useBoardView` and `useBoardActions` reach this board.
  */
-export function BoardElement(
-  props: EditorElementProps<typeof BoardPlugin> & {
-    extraToolbar?: React.ReactNode;
-  }
-) {
-  return <StyledBoardSurface {...props} className="my-4 rounded-lg border" />;
+export function BoardElement({
+  className,
+  ...props
+}: EditorElementProps<typeof BoardPlugin> & {
+  className?: string;
+  extraToolbar?: React.ReactNode;
+  height?: React.CSSProperties['height'];
+}) {
+  return (
+    <StyledBoardSurface
+      {...props}
+      className={cn('my-4 rounded-lg border', className)}
+    />
+  );
 }
 
 export function BoardPageElement(
-  props: EditorElementProps<typeof BoardPlugin>
+  props: EditorElementProps<typeof BoardPlugin> & {
+    extraToolbar?: React.ReactNode;
+  }
 ) {
   return <StyledBoardSurface {...props} className="ring-inset" height="100%" />;
 }
@@ -1368,7 +1488,7 @@ export function BoardFrameElement(
     >
       <div
         className={cn(
-          'absolute bottom-full [left:0] max-w-full truncate pb-1 text-xs text-muted-foreground select-none',
+          'absolute bottom-full [left:0] max-w-full truncate pb-1 text-sm font-medium text-muted-foreground select-none',
           !hand && 'cursor-default'
         )}
         contentEditable={false}
