@@ -523,7 +523,7 @@ function AgentAuthorName({ name }: { name: string }) {
 
 function InitialActiveProposal() {
   const editor = useEditor();
-  const { setActiveId } = useActiveAuthored();
+  const { activeId, setActiveId } = useActiveAuthored();
 
   React.useEffect(() => {
     const first = editor.plugin(AuthoredPlugin).read.groups()[0];
@@ -531,7 +531,13 @@ function InitialActiveProposal() {
     if (first) setActiveId(first.id);
   }, [editor, setActiveId]);
 
-  return null;
+  if (!activeId) return null;
+
+  const escaped = activeId.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+
+  return (
+    <style>{`[data-slot="agent-starter-doc"] [data-editor-suggestion-scope] [data-editor-authored-change]:not([data-editor-authored-groups~="${escaped}"]){--suggestion-bg:transparent;}`}</style>
+  );
 }
 
 function DocPane({

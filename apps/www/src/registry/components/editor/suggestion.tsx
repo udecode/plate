@@ -103,11 +103,6 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
         `${scope} [data-editor-authored-color="${slot}"]{${restingDeclarations(slot)}}`
     ),
     activeCard
-      ? `${scope} [data-editor-authored-change]:not([data-editor-authored-groups~="${escapeCssString(
-          activeCard.id
-        )}"]){--suggestion-bg:transparent;}`
-      : '',
-    activeCard
       ? `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escapeCssString(
           activeCard.id
         )}"]{${activeDeclarations(activeCard.color)}}`
