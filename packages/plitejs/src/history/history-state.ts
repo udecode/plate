@@ -300,13 +300,20 @@ const replayedOf = <V extends Value>(batch: Batch<V>) => {
 
 const attachHistoryLazyV4 = (
   change: DocumentChange,
-  base: EditorDocumentValue
+  getBase: () => EditorDocumentValue
 ) => {
   if (hasV4StepsSource(change)) return;
-  attachLazyV4Compute(change, () =>
-    extractV4Between(base, change.apply(base), {
-      isSetValued: (_node, key) => key === 'authored',
-    })
+  attachLazyV4Compute(
+    change,
+    () => {
+      const base = getBase();
+
+      return extractV4Between(base, change.apply(base), {
+        isSetValued: (_node, key) => key === 'authored',
+      });
+    },
+    undefined,
+    { attached: false, authoritative: false }
   );
 };
 
@@ -333,18 +340,14 @@ const branch = <V extends Value>(
   const restChange = historyRestOf(batch);
   const carried = historyCarriedOf(batch);
 
-  attachHistoryLazyV4(replay.change, base);
+  attachHistoryLazyV4(replay.change, () => base);
   if (unsettleChange) {
-    attachHistoryLazyV4(unsettleChange, base);
+    attachHistoryLazyV4(unsettleChange, () => base);
   }
-  if (restChange && !hasV4StepsSource(restChange)) {
-    attachLazyV4Compute(restChange, () => {
-      const restBase = unsettleChange ? unsettleChange.apply(base) : base;
-
-      return extractV4Between(restBase, restChange.apply(restBase), {
-        isSetValued: (_node, key) => key === 'authored',
-      });
-    });
+  if (restChange) {
+    attachHistoryLazyV4(restChange, () =>
+      unsettleChange ? unsettleChange.apply(base) : base
+    );
   }
 
   return Object.freeze({

@@ -296,7 +296,7 @@ type CompiledCustomFormatPlugin = ReturnType<
 export type CompiledPlateFormatBlueprint = {
   customFormatPlugins?: readonly CompiledCustomFormatPlugin[];
   customFormatSources?: readonly unknown[];
-  htmlPlanByBlockType?: Map<string, CompiledHtmlPlan>;
+  htmlPlansByBindings?: WeakMap<object, Map<string, CompiledHtmlPlan>>;
 };
 
 const getSharedFormatContext = (
@@ -339,13 +339,15 @@ export const compilePlateFormats = (
   plugins: readonly AnyBasePlugin[],
   blueprintFormats?: CompiledPlateFormatBlueprint
 ) => {
-  let htmlPlanCache: Map<string, CompiledHtmlPlan> | undefined;
+  let htmlPlansByBindings:
+    | WeakMap<object, Map<string, CompiledHtmlPlan>>
+    | undefined;
 
   if (blueprintFormats) {
-    blueprintFormats.htmlPlanByBlockType ??= new Map();
-    htmlPlanCache = blueprintFormats.htmlPlanByBlockType;
+    blueprintFormats.htmlPlansByBindings ??= new WeakMap();
+    ({ htmlPlansByBindings } = blueprintFormats);
   }
-  compilePlateHtmlFormat(editor, model, plugins, htmlPlanCache);
+  compilePlateHtmlFormat(editor, model, plugins, htmlPlansByBindings);
 
   const customFormatSources: unknown[] = [];
   let canCacheCustomFormats = Boolean(blueprintFormats);

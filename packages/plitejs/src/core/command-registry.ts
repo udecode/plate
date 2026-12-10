@@ -308,7 +308,6 @@ const evaluateCommandChainInRead = <
         allowLive &&
         !hasAroundEntries &&
         livePlanner &&
-        !livePlanner.mayCancelInWrite &&
         !probeMode &&
         restores.length === 0 &&
         !isBuildingTransactionSpec(owner)
@@ -514,12 +513,7 @@ const evaluateCommandChainInRead = <
   commandStacks.set(owner, stack);
   activeCommandEditors.push(editor);
   try {
-    if (
-      entries.length === 0 &&
-      allowLive &&
-      livePlanner &&
-      !livePlanner.mayCancelInWrite
-    ) {
+    if (entries.length === 0 && allowLive && livePlanner) {
       const preparedInput = normalizeCommandInput(command, input);
       const writer = livePlanner.plan({
         input: preparedInput,
@@ -648,7 +642,10 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   };
   const resolvesImplicitTarget =
     isImplicitTargetCommand(command, input) && hasCommandTargetRuntime(editor);
-  const runUnframed = () => {
+  type LiveCommandTransaction = NonNullable<
+    ReturnType<typeof getActiveEditorTransaction>
+  >;
+  const runUnframed = (activeTx?: LiveCommandTransaction) => {
     const located = locateCommandInput(command, input, unframedPlace(editor));
     const canRunLive =
       !wasInTransaction &&
@@ -667,16 +664,17 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
           resolveTargetFor,
           false,
           canRunLive
-        )
+        ),
+        activeTx
       )
     );
   };
-  const run = () => {
+  const run = (activeTx?: LiveCommandTransaction) => {
     const resolution = resolveTargetFor(input);
 
     if (resolution === 'cancel') return false;
     try {
-      return runUnframed();
+      return runUnframed(activeTx);
     } finally {
       resolution?.();
     }
@@ -688,7 +686,9 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
         throw new EditorReadOnlyError('Cannot update a read-only editor view.');
       }
 
-      return editor.update({ tags: 'semantic-command' }, run);
+      return editor.update({ tags: 'semantic-command' }, (tx) =>
+        run(tx as unknown as LiveCommandTransaction)
+      );
     }
 
     if (!isInTransaction(owner)) {
@@ -727,7 +727,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
 
     return true;
   };
-  const apply = () => {
+  const apply = (activeTx?: LiveCommandTransaction) => {
     getActiveEditorTransaction(owner)?.tags.add('semantic-command');
 
     if (selection) return applyWith(input);
@@ -741,7 +741,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
           const located = locateCommandInput(command, input, place);
 
           return () => located !== null && applyWith(located);
-        }) ?? runUnframed()
+        }) ?? runUnframed(activeTx)
       );
     } finally {
       resolution?.();
@@ -750,7 +750,9 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
 
   if (isInTransaction(owner)) return apply();
 
-  return editor.update({ tags: 'semantic-command' }, apply);
+  return editor.update({ tags: 'semantic-command' }, (tx) =>
+    apply(tx as unknown as LiveCommandTransaction)
+  );
 };
 
 const assertCommandLocated = <Input, TEditor extends BaseEditor<any, any>>(

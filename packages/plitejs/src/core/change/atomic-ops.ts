@@ -3,6 +3,7 @@ import type { DocumentIndex } from './document-index';
 import type { JsonRecord } from './json';
 import {
   addSection,
+  applyPropertyModifications,
   type DocumentSetPropertyResolver,
   getDocumentPropertyContext,
   propertyDeltaFromModifications,
@@ -74,6 +75,7 @@ export const setNodesChangeWithIndex = (
     const { newProperties, path, properties } = getDefined(updates[i]);
     const node = document.node(path);
     const context = getDocumentPropertyContext(document, path, root);
+    const origProps = nodeProps(node);
     const nextProps = mergeNodeProps(
       node,
       properties,
@@ -81,7 +83,7 @@ export const setNodesChangeWithIndex = (
       preserveNull
     );
     const modifications = semanticPropertyModifications(
-      nodeProps(node),
+      origProps,
       nextProps,
       (key) => isSetValued(node, key, context)
     );
@@ -91,7 +93,13 @@ export const setNodesChangeWithIndex = (
 
     if (from < lastFrom) sorted = false;
     lastFrom = from;
-    entries.push({ from, index: i, modifications, path, props: nextProps });
+    entries.push({
+      from,
+      index: i,
+      modifications,
+      path,
+      props: applyPropertyModifications(origProps, modifications),
+    });
   }
 
   if (entries.length === 0) {
@@ -300,6 +308,10 @@ export const splitAndSetTextMarksChange = (
     };
   }
 
+  const normalizedMarkedProps = applyPropertyModifications(
+    origProps,
+    modifications
+  );
   const { text } = node;
   const sections: RootChangeSection[] = [];
   const replacementLeaves: JsonNode[] = [];
@@ -315,13 +327,13 @@ export const splitAndSetTextMarksChange = (
   } else {
     sections.push({
       from: document.positionAt({ path, offset: startOffset }),
-      insert: textSplitTokens(markedProps),
+      insert: textSplitTokens(normalizedMarkedProps),
     });
     replacementLeaves.push({ ...origProps, text: text.slice(0, startOffset) });
   }
 
   replacementLeaves.push({
-    ...markedProps,
+    ...normalizedMarkedProps,
     text: text.slice(startOffset, endOffset),
   });
 

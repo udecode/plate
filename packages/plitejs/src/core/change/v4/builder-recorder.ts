@@ -495,7 +495,13 @@ class V4BuilderRecorder {
   }
 
   sliceRecorded(from: number): readonly V4Step[] | null {
-    if (this.steps === null || this.hasPending) return null;
+    if (
+      this.steps === null ||
+      this.pendingPlaceholders.length > 0 ||
+      this.pending.some((entry) => entry.stepIndex >= from)
+    ) {
+      return null;
+    }
 
     return from < this.steps.length ? this.steps.slice(from) : null;
   }
@@ -1368,12 +1374,7 @@ class V4BuilderRecorder {
     }
 
     const beforeProps = nodeProps(node);
-    const afterProps = mergeNodeProps(
-      node,
-      properties,
-      newProperties,
-      !textRange
-    );
+    const afterProps = mergeNodeProps(node, properties, newProperties, false);
 
     const context = getDocumentPropertyContext(
       document,
@@ -2250,12 +2251,13 @@ export type DeferredV4Op = (recorder: V4BuilderRecorder) => void;
 
 export const replayDeferredV4Ops = (
   ops: readonly DeferredV4Op[],
-  fromOp = 0
+  fromOp = 0,
+  toOp = ops.length
 ): readonly V4Step[] | null => {
   const recorder = new V4BuilderRecorder();
   let fromSteps = 0;
 
-  for (let i = 0; i < ops.length; i += 1) {
+  for (let i = 0; i < toOp; i += 1) {
     if (i === fromOp) fromSteps = recorder.stepCount;
     getDefined(ops[i])(recorder);
     if (!recorder.active) return null;

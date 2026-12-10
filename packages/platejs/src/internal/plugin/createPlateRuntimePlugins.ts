@@ -26,7 +26,10 @@ import {
   withPluginViewStore,
 } from '../../lib/plugin/createPluginContext.internal';
 import { failInvariant } from '../failInvariant';
-import { getPluginSourceReferences } from '../utils/mergePlugins';
+import {
+  getPluginSourceReferences,
+  isLazyApiSafePlugin,
+} from '../utils/mergePlugins';
 import { snapshotApiValue } from '../utils/snapshotApiValue';
 import {
   applyBlockInsertion,
@@ -119,65 +122,6 @@ export const isApiRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const NO_BINDING_KEY = Object.freeze({});
-
-const BUILTIN_LAZY_API_PLUGIN_NAMES = new Set<string>([
-  'affinity',
-  'ai',
-  'audio',
-  'blockquote',
-  'bold',
-  'callout',
-  'code',
-  'codeBlock',
-  'codeHighlight',
-  'column',
-  'columnGroup',
-  'comment',
-  'date',
-  'debug',
-  'details',
-  'dnd',
-  'dom',
-  'embed',
-  'emoji',
-  'equation',
-  'file',
-  'footnote',
-  'heading',
-  'highlight',
-  'history',
-  'hr',
-  'html',
-  'image',
-  'indent',
-  'inlineEquation',
-  'inputRules',
-  'italic',
-  'kbd',
-  'link',
-  'list',
-  'math',
-  'media',
-  'mention',
-  'navigation',
-  'override',
-  'paragraph',
-  'react',
-  'slash',
-  'strikethrough',
-  'subscript',
-  'suggestion',
-  'superscript',
-  'table',
-  'tableCell',
-  'tableCellHeader',
-  'tableRow',
-  'toc',
-  'toggle',
-  'transfer',
-  'underline',
-  'video',
-]);
 
 const LAZY_PLUGIN_API = Symbol.for('editor.plugin.lazyApi');
 const LAZY_PLUGIN_READ = Symbol.for('editor.plugin.lazyRead');
@@ -341,11 +285,9 @@ const buildPlateRuntimePluginRecord = (
           binding.textPropertyId &&
         property.value.kind === 'boolean'
     );
-  const isBuiltInLazy = BUILTIN_LAZY_API_PLUGIN_NAMES.has(
-    compilationSource.name
-  );
+  const isLazySafe = isLazyApiSafePlugin(compilationSource);
   const canLazyBuildApi =
-    canCacheEntry && isBuiltInLazy && apiContributions.length > 0;
+    canCacheEntry && isLazySafe && apiContributions.length > 0;
   const computePluginApi = (context: { editor: Editor }) => {
     const callSnapshots = canCacheEntry
       ? new WeakMap<object, unknown>()
@@ -445,7 +387,7 @@ const buildPlateRuntimePluginRecord = (
         }
       : undefined;
 
-  if (readHandler && canCacheEntry && isBuiltInLazy) {
+  if (readHandler && canCacheEntry && isLazySafe) {
     Object.defineProperty(readHandler, LAZY_PLUGIN_READ, { value: true });
   }
 

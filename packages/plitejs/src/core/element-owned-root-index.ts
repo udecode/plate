@@ -530,7 +530,7 @@ const countChangedOwners = (
 
 const lastBuilt = new WeakMap<
   CompiledEditorSchema,
-  Map<RootKey, DocumentIndex>
+  Map<RootKey, WeakRef<DocumentIndex>>
 >();
 
 const builtFor = (schema: CompiledEditorSchema) => {
@@ -557,8 +557,16 @@ export const forgetElementOwnedRootBuilds = (
 };
 
 /** @internal */
-export const countElementOwnedRootBuilds = (schema: CompiledEditorSchema) =>
-  lastBuilt.get(schema)?.size ?? 0;
+export const countElementOwnedRootBuilds = (schema: CompiledEditorSchema) => {
+  const built = lastBuilt.get(schema);
+
+  if (!built) return 0;
+  for (const [root, ref] of built) {
+    if (!ref.deref()) built.delete(root);
+  }
+
+  return built.size;
+};
 
 const rebasingCostsLess = (last: DocumentIndex, document: DocumentIndex) =>
   Math.abs(last.size - document.size) < document.size;
@@ -570,7 +578,7 @@ const buildIndex = (
 ): ElementOwnedRootIndex =>
   profileCoreDuration('schema-root-ownership-index-build', () => {
     const builtBySchema = builtFor(schema);
-    const last = builtBySchema.get(root);
+    const last = builtBySchema.get(root)?.deref();
 
     if (
       last &&
@@ -578,11 +586,11 @@ const buildIndex = (
       rebasingCostsLess(last, document) &&
       getElementOwnedRootIndex(schema, root, last)
     ) {
-      builtBySchema.set(root, document);
+      builtBySchema.set(root, new WeakRef(document));
 
       return advanceElementOwnedRootIndex(schema, root, last, document);
     }
-    if (!last) builtBySchema.set(root, document);
+    builtBySchema.set(root, new WeakRef(document));
     countCoreWork('ownershipBuilds');
     const index: MutableIndex = { childRoots: null, issues: null };
 
@@ -668,7 +676,7 @@ export const rebaseElementOwnedRootIndex = (
       countChangedOwners(schema, root, before, fromBefore, toBefore, index, -1);
       countChangedOwners(schema, root, after, fromAfter, toAfter, index, 1);
     });
-    builtFor(schema).set(root, after);
+    builtFor(schema).set(root, new WeakRef(after));
 
     return cacheIndex(schema, root, after, freezeIndex(index));
   });

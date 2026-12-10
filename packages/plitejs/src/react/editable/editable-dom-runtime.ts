@@ -1727,7 +1727,7 @@ export class EditableDOMRuntime {
     });
 
     this.androidEngineActive = true;
-    this.publishAndroidInputManager(manager);
+    this.androidInputManagerRef.current = manager;
     this.stopAndroidCommits = this.editorValue.subscribeCommit(
       manager.handleCommit
     );
@@ -1760,7 +1760,9 @@ export class EditableDOMRuntime {
         manager?.prepareDOMTeardown();
       } finally {
         stopCommits?.();
-        this.clearAndroidInputManager(manager);
+        if (this.androidInputManagerRef.current === manager) {
+          this.androidInputManagerRef.current = null;
+        }
       }
     }
   }
@@ -1771,17 +1773,6 @@ export class EditableDOMRuntime {
       nodeKeys,
       this.rootElement,
       (nodeKey) => this.externalText.retains(nodeKey)
-    );
-  }
-
-  retainsEveryTextFlowNodeKey(nodeKeys: readonly NodeKey[]) {
-    return (
-      nodeKeys.length > 0 &&
-      nodeKeys.every(
-        (nodeKey) =>
-          this.externalText.retains(nodeKey) ||
-          isPliteNodeFlowRootBound(this.editorValue, nodeKey, this.rootElement)
-      )
     );
   }
 
@@ -1810,7 +1801,12 @@ export class EditableDOMRuntime {
     const textNodeKeys = commit.changed.nodeKeysAll('text');
 
     return !(
-      this.retainsEveryTextFlowNodeKey(textNodeKeys) &&
+      textNodeKeys.length > 0 &&
+      textNodeKeys.every(
+        (nodeKey) =>
+          this.externalText.retains(nodeKey) ||
+          isPliteNodeFlowRootBound(this.editorValue, nodeKey, this.rootElement)
+      ) &&
       !commit.changed.hasAny('structure') &&
       !commit.changed.hasAny('properties') &&
       !commit.changed.hasAny('root-order') &&
@@ -2095,16 +2091,6 @@ export class EditableDOMRuntime {
       for (const listener of this.rootChangeListeners) {
         listener(this.rootRef.current);
       }
-    }
-  }
-
-  publishAndroidInputManager(inputManager: AndroidInputManager | null) {
-    this.androidInputManagerRef.current = inputManager;
-  }
-
-  clearAndroidInputManager(inputManager: AndroidInputManager | null) {
-    if (this.androidInputManagerRef.current === inputManager) {
-      this.androidInputManagerRef.current = null;
     }
   }
 

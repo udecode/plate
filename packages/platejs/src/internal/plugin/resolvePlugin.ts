@@ -15,7 +15,9 @@ import { DebugPlugin } from '../../lib/plugins/debug/DebugPlugin';
 import {
   getPluginDescriptorMetadata,
   isNominalPluginDescriptor,
+  isLazyApiSafePlugin,
   isStaticPluginStage,
+  markLazyApiSafePlugin,
   mergePlugins,
   registerHtmlMappingSchemaFamilies,
   setPluginDescriptorMetadata,
@@ -871,6 +873,9 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
       if (cloned) {
         Reflect.set(plugin, 'override', Object.freeze(frozenOverride));
       }
+    }
+    if (isLazyApiSafePlugin(descriptor)) {
+      markLazyApiSafePlugin(plugin);
     }
     markStaticResolvedPlugin(plugin);
     STATIC_RESOLVED_PLUGIN_CACHE.set(descriptor, result);

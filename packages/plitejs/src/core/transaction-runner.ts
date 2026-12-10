@@ -5439,52 +5439,147 @@ export const applyTransactionSpecDocumentChangeStep = (
   specContext.draftEpoch += 1;
   options.beforeListeners?.();
 
-  const listeners = [
-    ...(options.notifyTransactionListeners === false
-      ? []
-      : specContext.kind === 'spec' || isEditorDryRun(editor)
-        ? snapshot.transactionChangeObservers
-        : [
-            ...getPluginRegistry(editor).transactionChangeListeners,
-            ...snapshot.transactionChangeObservers,
-          ]),
-  ];
+  if (options.notifyTransactionListeners === false) return;
 
-  if (listeners.length > 0) {
-    const context = {
-      after,
-      before,
-      change: step.change,
-      changed: createTransactionChanged({
-        after,
-        before,
-        change: step.change,
-        indexedAfter: step.indexedAfter,
-        indexedBefore: step.indexedBefore,
-        keys: (root) => {
-          const indexes = runtimeIndexes.get(root);
+  const specOrDryRun = specContext.kind === 'spec' || isEditorDryRun(editor);
+  const batch: TransactionChangeBatch = {
+    after,
+    before,
+    change: step.change,
+    indexedAfter: step.indexedAfter,
+    indexedBefore: step.indexedBefore,
+    keys: runtimeIndexes,
+    selectionBefore,
+    selectionRoot,
+  };
 
-          if (!indexes) {
-            throw new Error(
-              `changed.removed() cannot read root "${root}" while its node keys are deferred inside a frame.`
-            );
-          }
+  if (!specOrDryRun && coalescedChangeOwner === snapshot) {
+    if (!coalescedChangeBatch) {
+      batch.keys = new Map(runtimeIndexes);
+      coalescedChangeBatch = batch;
+    } else {
+      const b = coalescedChangeBatch;
 
-          return indexes;
-        },
-      }),
-      editor,
-      selectionAfter: getCurrentSelection(editor),
-      selectionAfterRoot: toPublicRoot(getCurrentSelectionRoot(editor)),
-      selectionBefore,
-      selectionBeforeRoot: toPublicRoot(selectionRoot),
-      tx: getTransactionRunnerHost().getActiveUpdateView(editor),
-    };
+      b.after = after;
+      b.change = b.change.compose(step.change);
+      b.indexedAfter = step.indexedAfter;
+      for (const [root, pair] of runtimeIndexes) {
+        const prev = b.keys.get(root);
 
-    for (const listener of listeners) {
-      listener(context);
+        b.keys.set(
+          root,
+          prev ? { after: pair.after, before: prev.before } : pair
+        );
+      }
     }
+
+    return;
   }
+
+  dispatchTransactionChange(editor, snapshot, specOrDryRun, batch);
+};
+
+type TransactionChangeBatch = {
+  after: EditorDocumentValue;
+  before: EditorDocumentValue;
+  change: DocumentChange;
+  indexedAfter: ReadonlyMap<string, DocumentIndex>;
+  indexedBefore: ReadonlyMap<string, DocumentIndex>;
+  keys: Map<string, Readonly<{ after: SnapshotIndex; before: SnapshotIndex }>>;
+  selectionBefore: Selection;
+  selectionRoot: string;
+};
+
+let coalescedChangeOwner: TransactionSnapshot | null = null;
+let coalescedChangeBatch: TransactionChangeBatch | null = null;
+const readCoalescedChangeBatch = () => coalescedChangeBatch;
+
+const dispatchTransactionChange = (
+  editor: Editor,
+  snapshot: TransactionSnapshot,
+  specOrDryRun: boolean,
+  batch: TransactionChangeBatch
+) => {
+  const listeners = specOrDryRun
+    ? [...snapshot.transactionChangeObservers]
+    : [
+        ...getPluginRegistry(editor).transactionChangeListeners,
+        ...snapshot.transactionChangeObservers,
+      ];
+
+  if (listeners.length === 0) return;
+
+  const context = {
+    after: batch.after,
+    before: batch.before,
+    change: batch.change,
+    changed: createTransactionChanged({
+      ...batch,
+      keys: (root) => {
+        const indexes = batch.keys.get(root);
+
+        if (!indexes) {
+          throw new Error(
+            `changed.removed() cannot read root "${root}" while its node keys are deferred inside a frame.`
+          );
+        }
+
+        return indexes;
+      },
+    }),
+    editor,
+    selectionAfter: getCurrentSelection(editor),
+    selectionAfterRoot: toPublicRoot(getCurrentSelectionRoot(editor)),
+    selectionBefore: batch.selectionBefore,
+    selectionBeforeRoot: toPublicRoot(batch.selectionRoot),
+    tx: getTransactionRunnerHost().getActiveUpdateView(editor),
+  };
+
+  for (const listener of listeners) listener(context);
+};
+
+export const runWithCoalescedTransactionChange = <T>(
+  editor: Editor,
+  fn: () => T
+): T => {
+  const snapshot = getTransactionSnapshot(editor);
+
+  if (
+    !snapshot ||
+    isEditorDryRun(editor) ||
+    coalescedChangeOwner === snapshot ||
+    getTransactionSpecContext(editor)?.kind === 'spec' ||
+    (snapshot.transactionChangeObservers.size === 0 &&
+      getPluginRegistry(editor).transactionChangeListeners.size === 0)
+  ) {
+    return fn();
+  }
+
+  const prevOwner = coalescedChangeOwner;
+  const prevBatch = coalescedChangeBatch;
+  const selectionBefore = getCurrentSelection(editor);
+  const selectionRoot = getCurrentSelectionRoot(editor);
+
+  coalescedChangeOwner = snapshot;
+  coalescedChangeBatch = null;
+  let result: T;
+  let batch: TransactionChangeBatch | null = null;
+
+  try {
+    result = fn();
+    batch = readCoalescedChangeBatch();
+  } finally {
+    coalescedChangeOwner = prevOwner;
+    coalescedChangeBatch = prevBatch;
+  }
+
+  if (batch && !batch.change.empty) {
+    batch.selectionBefore = selectionBefore;
+    batch.selectionRoot = selectionRoot;
+    dispatchTransactionChange(editor, snapshot, false, batch);
+  }
+
+  return result;
 };
 
 const isRecordConstraintCommitExempt = (

@@ -191,6 +191,7 @@ export const tryResolveRenderOnlyConfiguredPlugin = <P extends AnyBasePlugin>(
   setPluginDescriptorMetadata(configured, {
     ...configuredMeta,
     sourceReferences: Object.freeze([
+      descriptor,
       ...descriptorMeta.sourceReferences,
       baseResolved.plugin,
     ]),

@@ -4,7 +4,6 @@ import type { OrderedPrefixEvent } from '../content-completion';
 import { getValueRecords, type RecordStore } from '../record-store';
 import { countCoreWork } from '../work';
 import {
-  setNodeChange,
   setNodesChangeWithIndex,
   splitAndSetTextMarksChange,
   type SplitChainLevel,
@@ -43,7 +42,6 @@ import {
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
   getV4RecordSteps,
-  hasAttachedV4Steps,
   hasAuthoritativeV4Source,
   isInternalRecordsOnlyChange,
   isLoweredV4DocumentChange,
@@ -57,7 +55,7 @@ import {
   unwrapNodeChange,
   wrapChildrenChange,
 } from './enclosure';
-import { jsonEqual, type JsonRecord } from './json';
+import { cloneFrozen, jsonEqual, type JsonRecord } from './json';
 import { visitRootNames } from './lazy-root';
 import type { CarriedDrop, Relocation } from './lineage';
 import {
@@ -97,10 +95,8 @@ import {
   type JsonPoint,
   PROPERTY_SECTION_LENGTH,
 } from './tokens';
-import { applyV4Steps } from './v4/apply';
 import { type DeferredV4Op, replayDeferredV4Ops } from './v4/builder-recorder';
-import { extractV4Between } from './v4/extract';
-import { countV4BuilderFallbackDiff, type V4Step } from './v4/types';
+import type { V4Step } from './v4/types';
 
 type SliceShape = 'letters' | 'nodes' | 'part';
 
@@ -530,9 +526,10 @@ let nextChangeRevision = 0;
 const replayDeferredV4ForChange = (
   ops: readonly DeferredV4Op[],
   fromOp: number,
-  hasDocumentChanges: boolean
+  hasDocumentChanges: boolean,
+  toOp = ops.length
 ): readonly V4Step[] | null => {
-  const steps = replayDeferredV4Ops(ops, fromOp);
+  const steps = replayDeferredV4Ops(ops, fromOp, toOp);
 
   if (steps === null || (hasDocumentChanges && steps.length === 0)) {
     return null;
@@ -549,15 +546,17 @@ const attachDeferredOrFallbackV4 = (
   isSetValued: DocumentSetPropertyResolver | undefined,
   ops: readonly DeferredV4Op[] | null,
   overwrite: boolean,
-  fromOp = 0
+  fromOp = 0,
+  toOp = ops?.length ?? 0,
+  defer = false
 ) => {
   if (ops !== null) {
     const hasDocumentChanges = !isInternalRecordsOnlyChange(change);
 
-    if (ops.length <= 4) {
+    if (defer || fromOp > 0 || toOp <= 4) {
       attachLazyV4Compute(
         change,
-        () => replayDeferredV4ForChange(ops, fromOp, hasDocumentChanges),
+        () => replayDeferredV4ForChange(ops, fromOp, hasDocumentChanges, toOp),
         {
           after,
           before,
@@ -569,7 +568,12 @@ const attachDeferredOrFallbackV4 = (
       return;
     }
 
-    const computed = replayDeferredV4ForChange(ops, fromOp, hasDocumentChanges);
+    const computed = replayDeferredV4ForChange(
+      ops,
+      fromOp,
+      hasDocumentChanges,
+      toOp
+    );
 
     if (computed !== null) {
       attachV4Steps(change, computed, { mergeRegisters: true });
@@ -579,34 +583,8 @@ const attachDeferredOrFallbackV4 = (
   attachLazyV4Steps(change, before, after, {
     fromBuilder,
     isSetValued,
+    overwrite,
   });
-};
-
-const pushDeferredSetNode = (
-  v4Ops: DeferredV4Op[],
-  document: DocumentIndex,
-  root: string,
-  path: readonly number[],
-  newProperties: JsonRecord,
-  properties: JsonRecord,
-  isSetValued: DocumentSetPropertyResolver,
-  range?: Readonly<{ end: number; start: number }>
-) => {
-  const pathCopy = [...path];
-  const nextProps = { ...newProperties };
-  const prevProps = { ...properties };
-
-  v4Ops.push((r) =>
-    r.recordSetNode(
-      document,
-      root,
-      pathCopy,
-      nextProps,
-      prevProps,
-      isSetValued,
-      range
-    )
-  );
 };
 
 export class ChangeDraft {
@@ -768,6 +746,30 @@ export class ChangeDraft {
       indexesSnap.get(root) ?? valueRootIndex(valueSnap, root);
   }
 
+  private attachAccumulatedV4(
+    target: DocumentChange,
+    ops: readonly DeferredV4Op[] | null = this.v4Ops
+      ? this.v4Ops.slice()
+      : null,
+    trackAsAccumulated = true
+  ) {
+    if (target.empty) return;
+    attachDeferredOrFallbackV4(
+      target,
+      this.source,
+      this.current,
+      true,
+      this.isSetValued,
+      ops,
+      true
+    );
+    if (trackAsAccumulated) {
+      this.lastAttachedAccumulated = target;
+      this.lastAttachedRevision = this.changeRevisionCounter;
+      this.lastAttachedV4OpsLen = this.v4Ops ? this.v4Ops.length : -1;
+    }
+  }
+
   get change() {
     const accumulated = this.getAccumulated();
     const opsLen = this.v4Ops ? this.v4Ops.length : -1;
@@ -778,18 +780,7 @@ export class ChangeDraft {
         this.changeRevisionCounter !== this.lastAttachedRevision ||
         opsLen !== this.lastAttachedV4OpsLen)
     ) {
-      attachDeferredOrFallbackV4(
-        accumulated,
-        this.source,
-        this.current,
-        true,
-        this.isSetValued,
-        this.v4Ops ? this.v4Ops.slice() : null,
-        true
-      );
-      this.lastAttachedAccumulated = accumulated;
-      this.lastAttachedRevision = this.changeRevisionCounter;
-      this.lastAttachedV4OpsLen = opsLen;
+      this.attachAccumulatedV4(accumulated);
     }
 
     return accumulated;
@@ -810,15 +801,13 @@ export class ChangeDraft {
         return;
       }
 
-      if (hasAttachedV4Steps(change) || isLoweredV4DocumentChange(change)) {
-        this.v4Ops.push((r) => {
-          const steps = getAuthoritativeV4Steps(change);
+      this.v4Ops.push((r) => {
+        const steps = getAuthoritativeV4Steps(change);
 
-          if (steps) r.appendRaw(steps);
-          else r.invalidate();
-        });
-        return;
-      }
+        if (steps) r.appendRaw(steps);
+        else r.invalidate();
+      });
+      return;
     }
 
     if (documentChangeFillsOnlyMissingElementIds(change, indexedBefore)) {
@@ -1323,11 +1312,6 @@ export class ChangeDraft {
     return this.current;
   }
 
-  /** @internal */
-  get isCanonical(): boolean {
-    return this.cursor.validationCursor.canonical;
-  }
-
   /**
    * Reuse the builder's canonical indexes for publication.
    *
@@ -1433,14 +1417,10 @@ export class ChangeDraft {
     const recordedOps = this.v4Ops ? this.v4Ops.slice() : null;
 
     if (!classifiedChange.empty) {
-      attachDeferredOrFallbackV4(
+      this.attachAccumulatedV4(
         classifiedChange,
-        this.source,
-        this.current,
-        true,
-        this.isSetValued,
         recordedOps,
-        true
+        classifiedChange === this.accumulated
       );
     }
 
@@ -1527,7 +1507,13 @@ export class ChangeDraft {
       );
     }
     if (this.v4Ops) {
-      if (payload.v4Ops !== null) {
+      const materializedSteps = hasAuthoritativeV4Source(payload.change)
+        ? getAttachedV4Steps(payload.change)
+        : null;
+
+      if (materializedSteps) {
+        this.v4Ops.push((r) => r.appendRaw(materializedSteps));
+      } else if (payload.v4Ops !== null) {
         const forkedOps = payload.v4Ops;
 
         this.v4Ops.push((r) => {
@@ -1607,15 +1593,7 @@ export class ChangeDraft {
           opsLen === this.lastAttachedV4OpsLen
         )
       ) {
-        attachDeferredOrFallbackV4(
-          classifiedChange,
-          this.source,
-          this.current,
-          true,
-          this.isSetValued,
-          this.v4Ops ? this.v4Ops.slice() : null,
-          true
-        );
+        this.attachAccumulatedV4(classifiedChange, undefined, false);
       }
     }
 
@@ -1717,14 +1695,15 @@ export class ChangeDraft {
 
     if (
       !attachedSteps &&
-      !hasAttachedV4Steps(classifiedChange) &&
+      !hasAuthoritativeV4Source(classifiedChange) &&
       !classifiedChange.empty
     ) {
       const fromOp = this.cursor.recordMark;
       const ops =
         options.v4Recorded && this.v4Ops && fromOp < this.v4Ops.length
-          ? this.v4Ops.slice()
+          ? this.v4Ops
           : null;
+      const toOp = ops ? ops.length : 0;
 
       attachDeferredOrFallbackV4(
         classifiedChange,
@@ -1734,7 +1713,9 @@ export class ChangeDraft {
         this.isSetValued,
         ops,
         false,
-        fromOp
+        fromOp,
+        toOp,
+        true
       );
     }
 
@@ -2313,19 +2294,17 @@ export class ChangeDraft {
         );
         const total = this.getAccumulated();
         const preservedRegisters = getV4RecordSteps(total);
-        const sourceSnap = this.source;
         const { isSetValued } = this;
         const { recordV4 } = this;
 
         this.v4Ops?.push((r) => {
           const hadPending = r.hasPending;
           const resolvedIds = r.resolvePendingIdsWithInfo(getIndexSnap);
-          const attachedConstruction = constructionChange
-            ? (getAttachedV4Steps(constructionChange) ??
-              (hasAttachedV4Steps(constructionChange)
-                ? getAuthoritativeV4Steps(constructionChange)
-                : null))
-            : null;
+          const attachedConstruction =
+            constructionChange && hasAuthoritativeV4Source(constructionChange)
+              ? (getAttachedV4Steps(constructionChange) ??
+                getAuthoritativeV4Steps(constructionChange))
+              : null;
 
           if (attachedConstruction && !hadPending) {
             r.appendRaw(attachedConstruction);
@@ -2337,24 +2316,21 @@ export class ChangeDraft {
             [...getInternalDocumentChangeEntries(constructionChange)].some(
               ([, rootChange]) => rootChangeWritesElementId(rootChange)
             );
-          let recordedRepair = false;
+          const tryRepair = (
+            target: DocumentChange,
+            beforeOf: (root: string) => DocumentIndex | undefined,
+            afterOf: (root: string) => DocumentIndex | undefined,
+            ids?: typeof resolvedIds,
+            checkIds?: boolean
+          ) => {
+            const snap = r.snapshot();
 
-          if (
-            !rewritesExistingElementId &&
-            resolvedIds !== null &&
-            constructionChange &&
-            constructionChange.createRoots.size === 0 &&
-            constructionChange.deleteRoots.size === 0 &&
-            getInternalDocumentChangeRecords(constructionChange).size === 0
-          ) {
-            const beforeRepairSnap = r.snapshot();
-
-            recordedRepair = true;
+            if (!ids) r.resetTo([]);
             for (const [root, rootChange] of getInternalDocumentChangeEntries(
-              constructionChange
+              target
             )) {
-              const beforeIndex = step.indexedBefore.get(root);
-              const afterIndex = step.indexedAfter.get(root);
+              const beforeIndex = beforeOf(root);
+              const afterIndex = afterOf(root);
 
               if (
                 !beforeIndex ||
@@ -2365,80 +2341,45 @@ export class ChangeDraft {
                   beforeIndex,
                   afterIndex,
                   isSetValued,
-                  resolvedIds,
-                  true
+                  ids ?? undefined,
+                  checkIds
                 )
               ) {
-                recordedRepair = false;
-                break;
+                r.restore(snap);
+                return false;
               }
             }
-            if (!recordedRepair) {
-              r.restore(beforeRepairSnap);
-            }
-          }
+            return true;
+          };
+          const canRepair = (
+            target: DocumentChange | null | undefined
+          ): target is DocumentChange =>
+            !!target &&
+            !target.empty &&
+            target.createRoots.size === 0 &&
+            target.deleteRoots.size === 0 &&
+            getInternalDocumentChangeRecords(target).size === 0;
+          let recordedRepair =
+            !rewritesExistingElementId &&
+            resolvedIds !== null &&
+            canRepair(constructionChange) &&
+            tryRepair(
+              constructionChange,
+              (root) => step.indexedBefore.get(root),
+              (root) => step.indexedAfter.get(root),
+              resolvedIds,
+              true
+            );
 
-          if (
-            !recordedRepair &&
-            recordV4 &&
-            !total.empty &&
-            total.createRoots.size === 0 &&
-            total.deleteRoots.size === 0 &&
-            getInternalDocumentChangeRecords(total).size === 0
-          ) {
-            const beforeResetSnap = r.snapshot();
-
-            r.resetTo([]);
-            recordedRepair = true;
-            for (const [root, rootChange] of getInternalDocumentChangeEntries(
-              total
-            )) {
-              if (
-                !r.recordRootChangeRepair(
-                  root,
-                  rootChange,
-                  getSourceIndexSnap(root),
-                  getIndexSnap(root),
-                  isSetValued
-                )
-              ) {
-                recordedRepair = false;
-                break;
-              }
-            }
-            if (recordedRepair) {
-              if (preservedRegisters.length > 0) {
-                r.appendRaw(preservedRegisters);
-              }
-            } else {
-              r.restore(beforeResetSnap);
+          if (!recordedRepair && recordV4 && canRepair(total)) {
+            recordedRepair = tryRepair(total, getSourceIndexSnap, getIndexSnap);
+            if (recordedRepair && preservedRegisters.length > 0) {
+              r.appendRaw(preservedRegisters);
             }
           }
 
           if (!recordedRepair) {
-            try {
-              const recordedSoFar =
-                hadPending || r.stepCount > 0 ? r.recorded : null;
-              const repairBefore = recordedSoFar
-                ? applyV4Steps(sourceSnap, recordedSoFar)
-                : step.before;
-              const repairSteps = extractV4Between(repairBefore, step.after, {
-                ...(recordedSoFar
-                  ? {}
-                  : {
-                      indexedAfter: step.indexedAfter,
-                      indexedBefore: step.indexedBefore,
-                    }),
-                isSetValued,
-              });
-
-              if (repairSteps.length > 0) {
-                countV4BuilderFallbackDiff();
-                r.appendRaw(repairSteps);
-              }
-            } catch {
-              r.invalidate();
-            }
+            r.invalidate();
           }
         });
       }
@@ -2458,6 +2399,9 @@ export class ChangeDraft {
     ) {
       accumulated = this.classify(accumulated);
       this.accumulated = accumulated;
+      this.lastAttachedAccumulated = accumulated;
+      this.lastAttachedRevision = this.changeRevisionCounter;
+      this.lastAttachedV4OpsLen = this.v4Ops ? this.v4Ops.length : -1;
     }
 
     if (accumulated.empty) {
@@ -2629,8 +2573,7 @@ export class ChangeDraft {
 
       const document = DocumentIndex.fromValue([]);
       const rootChange = replaceChildrenChange(document, [], 0, 0, children);
-
-      const childrenCopy = [...children];
+      const childrenCopy = cloneFrozen(children);
 
       this.v4Ops?.push((r) => r.recordCreateRoot(root, childrenCopy));
       createRoots.add(root);
@@ -2694,17 +2637,19 @@ export class ChangeDraft {
 
   insertNode(root: string, path: readonly number[], node: JsonNode) {
     const document = this.getIndex(root);
+    const change = insertNodeChange(document, path, node);
+    const after = document.withInsertedNode(path, node);
 
-    const pathCopy = [...path];
+    if (this.v4Ops) {
+      const pathCopy = [...path];
+      const inserted = after.node(pathCopy);
 
-    this.v4Ops?.push((r) => r.recordInsertNode(document, root, pathCopy, node));
+      this.v4Ops.push((r) =>
+        r.recordInsertNode(document, root, pathCopy, inserted)
+      );
+    }
 
-    return this.applyRoot(
-      root,
-      'insert-node',
-      insertNodeChange(document, path, node),
-      document.withInsertedNode(path, node)
-    );
+    return this.applyRoot(root, 'insert-node', change, after);
   }
 
   insertText(
@@ -2855,21 +2800,32 @@ export class ChangeDraft {
     children: readonly JsonNode[]
   ) {
     const document = this.getIndex(root);
+    const change = replaceChildrenChange(
+      document,
+      path,
+      index,
+      removeCount,
+      children
+    );
     const after = document.withSplicedNodes(path, index, removeCount, children);
 
-    const pathCopy = [...path];
-    const childrenCopy = [...children];
+    if (this.v4Ops) {
+      const pathCopy = [...path];
+      const childrenCopy = children.map((_, i) =>
+        after.node([...pathCopy, index + i])
+      );
 
-    this.v4Ops?.push((r) =>
-      r.recordReplaceChildren(
-        document,
-        root,
-        pathCopy,
-        index,
-        removeCount,
-        childrenCopy
-      )
-    );
+      this.v4Ops.push((r) =>
+        r.recordReplaceChildren(
+          document,
+          root,
+          pathCopy,
+          index,
+          removeCount,
+          childrenCopy
+        )
+      );
+    }
     if (this.tracksPrefixEvents && removeCount > 0 && children.length === 0) {
       for (let i = 0; i < removeCount; i += 1) {
         const childPath = [...path, index + i];
@@ -2884,7 +2840,7 @@ export class ChangeDraft {
     return this.applyRoot(
       root,
       'replace',
-      replaceChildrenChange(document, path, index, removeCount, children),
+      change,
       after,
       this.recordsRelocations && removeCount > 0 && children.length > 0
         ? this.reusedRuns(
@@ -2909,6 +2865,7 @@ export class ChangeDraft {
     wrapper: EnclosureShell
   ) {
     const document = this.getIndex(root);
+    const change = wrapChildrenChange(document, path, index, count, wrapper);
     const children =
       path.length === 0
         ? Array.from({ length: count }, (_, offset) =>
@@ -2916,17 +2873,26 @@ export class ChangeDraft {
           )
         : (document.node(path).children ?? []).slice(index, index + count);
 
-    const pathCopy = [...path];
-    const wrapperCopy = { ...wrapper };
+    if (this.v4Ops) {
+      const pathCopy = [...path];
+      const wrapperCopy = cloneFrozen(wrapper);
 
-    this.v4Ops?.push((r) =>
-      r.recordWrapChildren(document, root, pathCopy, index, count, wrapperCopy)
-    );
+      this.v4Ops.push((r) =>
+        r.recordWrapChildren(
+          document,
+          root,
+          pathCopy,
+          index,
+          count,
+          wrapperCopy
+        )
+      );
+    }
 
     return this.applyRoot(
       root,
       'wrap',
-      wrapChildrenChange(document, path, index, count, wrapper),
+      change,
       document.withSplicedNodes(path, index, count, [{ ...wrapper, children }])
     );
   }
@@ -2934,22 +2900,21 @@ export class ChangeDraft {
   /** Remove the element at `path`, keeping its children's tokens in place. */
   unwrapNode(root: string, path: readonly number[]) {
     const document = this.getIndex(root);
-
-    const pathCopy = [...path];
-
-    this.v4Ops?.push((r) => r.recordUnwrapNode(document, root, pathCopy));
-
-    return this.applyRoot(
-      root,
-      'unwrap',
-      unwrapNodeChange(document, path),
-      document.withSplicedNodes(
-        path.slice(0, -1),
-        getDefined(path.at(-1)),
-        1,
-        document.node(path).children ?? []
-      )
+    const change = unwrapNodeChange(document, path);
+    const after = document.withSplicedNodes(
+      path.slice(0, -1),
+      getDefined(path.at(-1)),
+      1,
+      document.node(path).children ?? []
     );
+
+    if (this.v4Ops) {
+      const pathCopy = [...path];
+
+      this.v4Ops.push((r) => r.recordUnwrapNode(document, root, pathCopy));
+    }
+
+    return this.applyRoot(root, 'unwrap', change, after);
   }
 
   replaceChildRuns(root: string, runs: readonly ChildRun[]) {
@@ -2958,7 +2923,7 @@ export class ChangeDraft {
 
     if (this.v4Ops) {
       const runsCopy = runs.map((run) => ({
-        children: [...run.children],
+        children: cloneFrozen(run.children),
         index: run.index,
         path: [...run.path],
         removeCount: run.removeCount,
@@ -3062,32 +3027,7 @@ export class ChangeDraft {
     newProperties: JsonRecord,
     properties: JsonRecord = {}
   ) {
-    const document = this.getIndex(root);
-
-    if (this.v4Ops) {
-      pushDeferredSetNode(
-        this.v4Ops,
-        document,
-        root,
-        path,
-        newProperties,
-        properties,
-        this.isSetValued
-      );
-    }
-
-    return this.applyRoot(
-      root,
-      'props',
-      setNodeChange(
-        document,
-        path,
-        newProperties,
-        properties,
-        this.isSetValued,
-        root === 'main' ? null : root
-      )
-    );
+    return this.setNodes(root, [{ newProperties, path, properties }]);
   }
 
   setNodes(
@@ -3101,13 +3041,19 @@ export class ChangeDraft {
     >
   ) {
     const document = this.getIndex(root);
+    const { change, indexedAfter } = setNodesChangeWithIndex(
+      document,
+      updates,
+      this.isSetValued,
+      root === 'main' ? null : root
+    );
 
     if (this.v4Ops) {
       const { isSetValued } = this;
       const updatesCopy = updates.map((u) => ({
-        newProperties: { ...u.newProperties },
+        newProperties: cloneFrozen(u.newProperties),
         path: [...u.path],
-        properties: { ...u.properties },
+        properties: cloneFrozen(u.properties),
       }));
 
       this.v4Ops.push((r) => {
@@ -3123,13 +3069,6 @@ export class ChangeDraft {
         }
       });
     }
-
-    const { change, indexedAfter } = setNodesChangeWithIndex(
-      document,
-      updates,
-      this.isSetValued,
-      root === 'main' ? null : root
-    );
 
     return this.applyRoot(root, 'props', change, indexedAfter);
   }
@@ -3161,15 +3100,20 @@ export class ChangeDraft {
     const pathCopy = [...path];
 
     if (this.v4Ops) {
-      pushDeferredSetNode(
-        this.v4Ops,
-        document,
-        root,
-        path,
-        newProperties,
-        properties,
-        this.isSetValued,
-        { end: endOffset, start: startOffset }
+      const { isSetValued } = this;
+      const nextProps = cloneFrozen(newProperties);
+      const prevProps = cloneFrozen(properties);
+
+      this.v4Ops.push((r) =>
+        r.recordSetNode(
+          document,
+          root,
+          pathCopy,
+          nextProps,
+          prevProps,
+          isSetValued,
+          { end: endOffset, start: startOffset }
+        )
       );
     }
     const { from } = document.nodeRange(path);
@@ -3247,7 +3191,7 @@ export class ChangeDraft {
       const splitsCopy = splits.map((s) => ({
         ...s,
         path: [...s.path],
-        properties: { ...s.properties },
+        properties: cloneFrozen(s.properties),
       }));
 
       this.v4Ops.push((r) => r.recordSplitChain(document, root, splitsCopy));

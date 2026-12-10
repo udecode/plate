@@ -263,6 +263,7 @@ export {
   getActiveTransactionDocumentChange,
   getBaseCallRoot,
   getCurrentMarks,
+  runWithCoalescedTransactionChange,
   getCurrentSelection,
   getCurrentSelectionRoot,
   getEditorProjectionSnapshotIndex,

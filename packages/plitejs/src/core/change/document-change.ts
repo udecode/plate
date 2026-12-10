@@ -829,11 +829,17 @@ export const attachLazyV4Steps = (
   options: Readonly<{
     fromBuilder?: boolean;
     isSetValued?: DocumentSetPropertyResolver;
+    overwrite?: boolean;
   }> = {}
 ): DocumentChange => {
   const state = requireDocumentChangeState(change);
 
-  if (state.steps === null) {
+  if (
+    options.overwrite === true ||
+    (state.steps === null && state.lazySteps === null)
+  ) {
+    preserveExistingRecordSteps(change, state);
+    state.steps = null;
     state.lazySteps = {
       after,
       before,
@@ -881,7 +887,11 @@ export const attachLazyV4Compute = (
   change: DocumentChange,
   compute: () => readonly V4Step[] | null,
   fallback?: LazyV4SnapshotFallback,
-  options?: Readonly<{ attached?: boolean; overwrite?: boolean }>
+  options?: Readonly<{
+    attached?: boolean;
+    authoritative?: boolean;
+    overwrite?: boolean;
+  }>
 ): DocumentChange => {
   const state = requireDocumentChangeState(change);
 
@@ -890,15 +900,19 @@ export const attachLazyV4Compute = (
     (options?.overwrite === true ||
       (state.steps === null && state.lazySteps === null))
   ) {
+    const authoritative = options?.authoritative !== false;
+
     preserveExistingRecordSteps(change, state);
     state.steps = null;
     state.lazySteps = {
-      ...(options?.attached === true ? { attached: true } : {}),
+      ...(authoritative && options?.attached !== false
+        ? { attached: true }
+        : {}),
       ...(fallback ? { before: fallback.before, fallback } : {}),
       compute,
       kind: 'compute',
     };
-    state.authoritative = true;
+    state.authoritative = authoritative;
   }
 
   return change;
@@ -2977,6 +2991,7 @@ export const invertDocumentChangeWithMint = (
     invertedState.authoritative = changeState.authoritative;
     invertedState.fromLoweredV4 = changeState.fromLoweredV4;
     invertedState.lazySteps = {
+      ...(changeState.authoritative ? { attached: true } : {}),
       compute: (authoritativeOnly = false) => {
         const resolvedSteps = authoritativeOnly
           ? getAuthoritativeV4Steps(change)

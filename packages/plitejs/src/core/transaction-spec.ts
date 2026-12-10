@@ -564,6 +564,8 @@ export const createTransactionSpecContext = (
   options: Readonly<{ allowTxOnly?: boolean; deferValidation?: boolean }> = {}
 ) => {
   const parent = getTransactionSpecContext(editor);
+
+  if (parent) flushDeferredSpecBookmarks(parent);
   const parentSnapshot = getTransactionSnapshot(editor);
   const activeChildrenRoot = getEditorChildrenRoot(editor);
   const activeUpdateRoot = getActiveUpdateRoot(editor);

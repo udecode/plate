@@ -43,6 +43,17 @@ export const markStaticPluginStage = <T extends ErasedPluginCallable>(
 
 export const isStaticPluginStage = (stage: ErasedPluginCallable): boolean =>
   staticPluginStages.has(stage);
+
+const lazyApiSafePlugins = new WeakSet<object>();
+
+export const markLazyApiSafePlugin = <T extends object>(plugin: T): T => {
+  lazyApiSafePlugins.add(plugin);
+
+  return plugin;
+};
+
+export const isLazyApiSafePlugin = (plugin: object): boolean =>
+  lazyApiSafePlugins.has(plugin);
 const htmlMappingSchemaFamilies = new WeakMap<
   (...args: never[]) => unknown,
   Readonly<{

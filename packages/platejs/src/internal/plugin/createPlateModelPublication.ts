@@ -6,6 +6,7 @@ import type {
   SchemaTarget,
 } from '../../facade';
 import {
+  createCompiledHotkeyMatcher,
   getCompiledEditorSchemaFromApi,
   schema as schemaDefinition,
 } from '../../facade';
@@ -381,6 +382,7 @@ type CachedStaticPublicationCore = {
   plugins: Readonly<Record<string, AnyBasePlugin>> | null;
   publishedUpdateMethods: Readonly<Record<string, readonly string[]>>;
   shortcutRuntimeByApiSig: Map<string, ShortcutRuntimeValue>;
+  shortcutsValidated?: boolean;
   sourcePlugins: ReadonlyArray<AnyBasePlugin | null>;
   updateMethods: Readonly<Record<string, readonly string[] | undefined>>;
 };
@@ -452,7 +454,8 @@ const buildShortcutApiSignature = (
 const assertShortcutDeclarations = (
   pluginList: readonly AnyBasePlugin[],
   shortcutApiByPlugin: Readonly<Record<string, ShortcutApiOwner | undefined>>,
-  updateMethods: Readonly<Record<string, readonly string[] | undefined>>
+  updateMethods: Readonly<Record<string, readonly string[] | undefined>>,
+  validateKeys: boolean
 ): void => {
   for (const plugin of pluginList) {
     const { shortcuts } = plugin;
@@ -470,6 +473,9 @@ const assertShortcutDeclarations = (
           shortcutApiByPlugin,
           updateMethods
         );
+        if (validateKeys && hotkey.keys) {
+          createCompiledHotkeyMatcher(hotkey.keys, { platform: 'other' });
+        }
       }
     }
   }
@@ -849,11 +855,18 @@ export const createPlateModelPublication = (
     }
   }
 
+  const shouldValidateShortcutKeys =
+    !coreExactMatch || !core.shortcutsValidated;
+
   assertShortcutDeclarations(
     publishedPluginList,
     shortcutApiByPlugin,
-    core.publishedUpdateMethods
+    core.publishedUpdateMethods,
+    shouldValidateShortcutKeys
   );
+  if (coreExactMatch && shouldValidateShortcutKeys) {
+    core.shortcutsValidated = true;
+  }
 
   let publishedPluginsMap = core.plugins;
 
@@ -892,22 +905,22 @@ export const createPlateModelPublication = (
 
     return cached;
   };
+  let editorInputRules: PlateModelPublication['inputRules'] | undefined;
   const getInputRules = (): PlateModelPublication['inputRules'] => {
-    if (resolvedCore.inputRules) return resolvedCore.inputRules;
-    const hasRenderOnlyOverrides = pluginList.some(
-      (plugin) => getRenderOnlyBasePlugin(plugin) !== undefined
-    );
-    const inputRuleSourcePlugins = hasRenderOnlyOverrides
-      ? publishedPluginList.map(
-          (published, index) =>
-            getRenderOnlyBasePlugin(pluginList[index]) ?? published
-        )
-      : publishedPluginList;
+    if (editorInputRules) return editorInputRules;
+    if (coreExactMatch && resolvedCore.inputRules) {
+      editorInputRules = resolvedCore.inputRules;
+
+      return editorInputRules;
+    }
     const compiled = snapshotApiValue(
-      createPluginInputRules(inputRuleSourcePlugins)
+      createPluginInputRules(publishedPluginList)
     );
 
-    resolvedCore.inputRules = compiled;
+    if (coreExactMatch) {
+      resolvedCore.inputRules = compiled;
+    }
+    editorInputRules = compiled;
 
     return compiled;
   };

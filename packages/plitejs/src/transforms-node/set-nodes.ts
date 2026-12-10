@@ -317,6 +317,7 @@ export const setNodes = ((
       // steps + 1 separate setNodes step on inline mark toggles/formatting.
       if (
         marks &&
+        !optionMatch &&
         !optionCompare &&
         !merge &&
         !RangeApi.isCollapsed(at) &&
@@ -334,11 +335,10 @@ export const setNodes = ((
           nodeMatch(leafNode, start.path) &&
           !isSoleText(editor, start.path)
         ) {
-          const splitRoot = getActiveUpdateRoot(editor) ?? 'main';
           const splitProps = getEditorSchema(editor).textPropertiesForSplitAt(
             leafNode,
             start.path,
-            splitRoot
+            root
           );
           const keepsAllLeafPropsOnSplit = Object.keys(leafNode).every(
             (key) =>

@@ -832,7 +832,6 @@ export const editorCommands: EditorCommands = Object.freeze({
   }),
   toggleBlock: defineLiveCommand<ToggleBlockCommand>('block.toggle', {
     locate: locateOptionsAt,
-    mayCancelInWrite: true,
     plan: ({ input }) => {
       const { collapse, ...options } = input.options ?? {};
 

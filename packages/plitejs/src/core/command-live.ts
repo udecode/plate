@@ -10,16 +10,14 @@ import {
   getCommandRuntime,
 } from './command-definition';
 import { getEditorRuntimeOwner, getEditorRuntimeRoot } from './editor-runtime';
-import { getRootTransaction } from './plugin-dispatch';
-import { MAIN_ROOT_KEY } from './public-root';
 import {
   applyTransactionSpec,
   getActiveDocumentChangeBuilder,
   getActiveEditorTransaction,
-  getEditorUpdateRoot,
   getTargetRuntime,
   isInTransaction,
   registerLazyTransactionSpecResolver,
+  runWithCoalescedTransactionChange,
   withEditorTargetRuntime,
 } from './public-state';
 import { withViewPlacement } from './view-carets';
@@ -129,7 +127,8 @@ export const applyCommandEvaluationResult = <
   evaluation: Readonly<{
     liveWriter?: CommandLiveWriter;
     result: EditorCommandResult;
-  }>
+  }>,
+  activeTx?: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
 ) => {
   const owner = getEditorRuntimeOwner(editor);
 
@@ -138,7 +137,8 @@ export const applyCommandEvaluationResult = <
       editor,
       owner,
       command,
-      evaluation.liveWriter
+      evaluation.liveWriter,
+      activeTx
     );
   }
 
@@ -168,7 +168,8 @@ const runLiveWriterInTransaction = <
   editor: TEditor,
   owner: Editor,
   command: EditorCommand<Input, TEditor>,
-  writer: CommandLiveWriter
+  writer: CommandLiveWriter,
+  activeTx?: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
 ): boolean | undefined => {
   const selectionOnly = getCommandRuntime(command).selection;
   const runInTx = (
@@ -177,7 +178,7 @@ const runLiveWriterInTransaction = <
     const beforeDoc = selectionOnly
       ? getActiveDocumentChangeBuilder(owner).value
       : undefined;
-    const applied = writer(tx);
+    const applied = runWithCoalescedTransactionChange(owner, () => writer(tx));
 
     if (applied === false) return false;
     tx.tags.add('semantic-command');
@@ -191,18 +192,18 @@ const runLiveWriterInTransaction = <
     return true;
   };
 
+  if (activeTx) return runInTx(activeTx);
   if (isInTransaction(owner)) {
-    const targetRoot =
-      editor === owner
-        ? getEditorUpdateRoot(owner)
-        : getEditorRuntimeRoot(editor);
-    const activeTx =
-      editor !== owner || (targetRoot && targetRoot !== MAIN_ROOT_KEY)
-        ? getRootTransaction(owner, targetRoot)
-        : getActiveEditorTransaction(owner);
+    const currentTx = getActiveEditorTransaction(owner);
 
-    if (activeTx) return runInTx(activeTx);
+    if (currentTx) return runInTx(currentTx);
   }
 
-  return editor.update({ tags: 'semantic-command' }, runInTx);
+  return editor.update({ tags: 'semantic-command' }, (tx) =>
+    runInTx(
+      tx as unknown as NonNullable<
+        ReturnType<typeof getActiveEditorTransaction>
+      >
+    )
+  );
 };

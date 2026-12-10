@@ -556,7 +556,7 @@ type InitialRegistryBlueprint = Readonly<{
       name: string;
       order: number;
       requiredBySize: number;
-      sourcesLength: number;
+      sources: readonly PluginReference[] | null;
     }>
   >;
 }>;
@@ -639,7 +639,11 @@ const matchesInitialRegistryBlueprint = (
       check.descriptor !== record.descriptor ||
       check.order !== record.order ||
       check.requiredBySize !== record.requiredBy.size ||
-      check.sourcesLength !== record.sources.length
+      check.sources === null ||
+      check.sources.length !== record.sources.length ||
+      check.sources.some(
+        (source, sourceIndex) => source !== record.sources[sourceIndex]
+      )
     ) {
       return false;
     }
@@ -821,11 +825,20 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
               plugins: EMPTY_BLUEPRINT_PLUGINS,
               pluginsByDescriptor: EMPTY_BLUEPRINT_PLUGINS_BY_DESCRIPTOR,
             });
+      const blueprintMerged = stripDescriptors(mergedCandidate);
       const createdBlueprint = Object.freeze({
         configured: stripDescriptors(candidate),
         declarativeSchemaChanged,
         hasExactDescriptorSnapshot,
-        merged: stripDescriptors(mergedCandidate),
+        merged: Object.freeze({
+          ...blueprintMerged,
+          schemaContributions: Object.freeze({
+            ...blueprintMerged.schemaContributions,
+            compiled: Object.freeze({
+              ...blueprintMerged.schemaContributions.compiled,
+            }),
+          }),
+        }),
         recordChecks: Object.freeze(
           orderedRecords.map((record) =>
             Object.freeze({
@@ -833,7 +846,9 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
               name: record.descriptor.name,
               order: record.order,
               requiredBySize: record.requiredBy.size,
-              sourcesLength: record.sources.length,
+              sources: hasExactDescriptorSnapshot
+                ? Object.freeze([...record.sources])
+                : null,
             })
           )
         ),

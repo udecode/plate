@@ -225,7 +225,6 @@ type CommandLiveRegistration<
   Input = unknown,
   TEditor extends BaseEditor<any, any> = Editor,
 > = Readonly<{
-  mayCancelInWrite: boolean;
   plan: CommandLivePlanner<Input, TEditor>;
 }>;
 
@@ -245,7 +244,6 @@ export const getCommandLivePlanner = <
 
 type LiveCommandSpec<Input> = Readonly<
   {
-    mayCancelInWrite?: boolean;
     plan: CommandLivePlanner<Input>;
   } & (
     | {
@@ -266,7 +264,7 @@ export const defineLiveCommand = <Input = void>(
   id: string,
   spec: LiveCommandSpec<Input>
 ): EditorCommand<Input> => {
-  const { mayCancelInWrite, plan } = spec;
+  const { plan } = spec;
   const build = (context: Parameters<CommandLivePlanner<Input>>[0]) => {
     const writer = plan(context);
 
@@ -287,7 +285,6 @@ export const defineLiveCommand = <Input = void>(
         });
 
   COMMAND_LIVE_PLANNERS.set(command, {
-    mayCancelInWrite: mayCancelInWrite === true,
     plan,
   });
 

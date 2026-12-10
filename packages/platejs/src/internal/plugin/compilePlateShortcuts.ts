@@ -22,17 +22,15 @@ type PlateShortcutCompilerInput = Readonly<{
 }>;
 
 const compileShortcutMatch = (keys: HotkeySpec) => {
+  const matchOther = createCompiledHotkeyMatcher(keys, { platform: 'other' });
   let matchApple: ((event: KeyboardEvent) => boolean) | undefined;
-  let matchOther: ((event: KeyboardEvent) => boolean) | undefined;
 
   return (event: KeyboardEvent) =>
     usesAppleDOMHotkeys(event)
       ? (matchApple ??= createCompiledHotkeyMatcher(keys, {
           platform: 'apple',
         }))(event)
-      : (matchOther ??= createCompiledHotkeyMatcher(keys, {
-          platform: 'other',
-        }))(event);
+      : matchOther(event);
 };
 
 export const compilePlateShortcuts = (

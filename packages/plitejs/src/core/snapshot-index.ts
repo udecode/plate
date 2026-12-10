@@ -116,13 +116,6 @@ const SNAPSHOT_INDEX_ROOT_KEYS = new WeakMap<
   readonly NodeKey[]
 >();
 const NODE_KEY_MARKS = new WeakMap<SnapshotIndex, number>();
-const KNOWN_LOOKUPS = new WeakMap<
-  SnapshotIndex,
-  Readonly<{
-    keyAt: (path: Path) => NodeKey | null | undefined;
-    pathOf: (nodeKey: NodeKey) => Path | null | undefined;
-  }>
->();
 
 export const indexSurelyHoldsNodeKey = (
   editor: Editor,
@@ -162,10 +155,6 @@ export const EMPTY_RUNTIME_INDEX: SnapshotIndex = Object.freeze({
 });
 
 SNAPSHOT_ELEMENT_ENTRIES.set(EMPTY_RUNTIME_INDEX, () => EMPTY_ELEMENT_ENTRIES);
-KNOWN_LOOKUPS.set(EMPTY_RUNTIME_INDEX, {
-  keyAt: () => null,
-  pathOf: () => null,
-});
 
 /**
  * Query element types through the snapshot index lifecycle.
@@ -379,18 +368,6 @@ export const buildSnapshotIndex = (
 
   SNAPSHOT_INDEX_CACHED_PATHS.set(index, idToPathCache);
   NODE_KEY_MARKS.set(index, nodeKeyMark);
-  KNOWN_LOOKUPS.set(index, {
-    keyAt: (path) => {
-      const cached = pathToIdCache.get(pathKey(path));
-
-      if (cached !== undefined || materializedEntries) return cached ?? null;
-      const node = nodeAt(path);
-
-      return node ? (getNodeKeyForNode(node, editor, lane) ?? undefined) : null;
-    },
-    pathOf: (nodeKey) =>
-      idToPathCache.get(nodeKey) ?? (materializedEntries ? null : undefined),
-  });
 
   const queryElements = createElementEntryQuery(elementEntriesByType, keyAt);
 
@@ -473,7 +450,6 @@ const versionOf = (
     });
   }
   NODE_KEY_MARKS.set(index, getNodeKeyMark(editor));
-  KNOWN_LOOKUPS.set(index, { keyAt, pathOf });
   SNAPSHOT_ELEMENT_ENTRIES.set(index, (types) =>
     Object.freeze(
       topologyElements(topology, types).map((entry) => Object.freeze(entry))
@@ -1954,7 +1930,7 @@ const mapChangedNodeKeys = (
             survivingNode &&
             getNodeKeyForNode(survivingNode, editor, lane) === nodeKey;
           const collidesInOtherRoot =
-            !sourcePath && isKeyLiveInOtherRoot?.(nodeKey) === true;
+            isKeyLiveInOtherRoot?.(nodeKey, sourcePath != null) === true;
 
           if (collidesInSameRoot || collidesInOtherRoot) {
             // A skipped edit can revive the deleted object (in the same root or
@@ -2865,6 +2841,7 @@ export const mapSnapshotIndexThroughChange = (
           if (
             nodeKey &&
             !discardedNodeKeys.has(nodeKey) &&
+            checkOtherRoot?.(nodeKey, true) !== true &&
             getNodeKeyForNode(node, editor, lane) === nodeKey &&
             (claim === undefined
               ? !usedNodeKeys.has(nodeKey)

@@ -10,6 +10,8 @@ import {
   getPluginSchemaFamily,
   isConfiguredPluginDescriptor,
   isNominalPluginDescriptor,
+  isLazyApiSafePlugin,
+  markLazyApiSafePlugin,
   setPluginDescriptorMetadata,
 } from '../../internal/utils/mergePlugins';
 import type {
@@ -293,6 +295,10 @@ const wrapPlatePlugin = (
     { ...basePlugin, ...binding },
     basePlugin
   ) as AnyBasePlugin;
+
+  if (isLazyApiSafePlugin(basePlugin)) {
+    markLazyApiSafePlugin(plugin);
+  }
 
   if (sourcePlugin) {
     const metadata = getPluginDescriptorMetadata(plugin);

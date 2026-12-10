@@ -56,12 +56,25 @@ export const createPluginApiFactoryContext = <TEditor extends Editor>(
 
 const LAZY_PLUGIN_API = Symbol.for('editor.plugin.lazyApi');
 
-const unwrapLazyPluginApi = (value: unknown): unknown => {
+const assertPluginApiObject = (value: unknown, pluginName?: string) => {
+  const label = pluginName
+    ? `Editor plugin "${pluginName}" API`
+    : 'Editor plugin API';
+
+  assertSynchronousLifecycleResult(value, label);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} must return an object.`);
+  }
+
+  return value as Record<string, unknown>;
+};
+
+const unwrapLazyPluginApi = (value: unknown, pluginName?: string): unknown => {
   if (typeof value === 'object' && value !== null) {
     const materialize = Reflect.get(value, LAZY_PLUGIN_API);
 
     if (typeof materialize === 'function') {
-      return materialize();
+      return assertPluginApiObject(materialize(), pluginName);
     }
   }
 
@@ -79,17 +92,12 @@ export const resolvePluginApi = <TEditor extends Editor>(
   }
 
   if (plugin.api === undefined) return Object.freeze({});
-  const api = getDefined(plugin.api as PluginDefinitionInput<TEditor>['api'])(
-    getDefined(context)
+  const api = assertPluginApiObject(
+    getDefined(plugin.api as PluginDefinitionInput<TEditor>['api'])(
+      getDefined(context)
+    ),
+    plugin.name
   );
-
-  assertSynchronousLifecycleResult(api, `Editor plugin "${plugin.name}" API`);
-
-  if (!api || typeof api !== 'object' || Array.isArray(api)) {
-    throw new Error(
-      `Editor plugin "${plugin.name}" API must return an object.`
-    );
-  }
 
   return Object.freeze({
     [plugin.name]: Reflect.get(api, LAZY_PLUGIN_API)
@@ -238,13 +246,13 @@ export const getCandidateEditorApiValue = (
   const owner = getEditorRuntimeOwner(editor);
   const indexed = CANDIDATE_PLUGIN_API_VALUES.get(owner);
 
-  if (indexed) return unwrapLazyPluginApi(indexed.get(name));
+  if (indexed) return unwrapLazyPluginApi(indexed.get(name), name);
 
   const candidateApis = CANDIDATE_PLUGIN_APIS.get(owner);
 
   if (!candidateApis) return undefined;
   for (const api of candidateApis.values()) {
-    if (Object.hasOwn(api, name)) return unwrapLazyPluginApi(api[name]);
+    if (Object.hasOwn(api, name)) return unwrapLazyPluginApi(api[name], name);
   }
 
   return undefined;
@@ -255,7 +263,9 @@ const resolveEditorApiCapability = (capabilities: readonly unknown[]) => {
     return unwrapLazyPluginApi(capabilities[0]);
   }
 
-  const unwrapped = capabilities.map(unwrapLazyPluginApi);
+  const unwrapped = capabilities.map((capability) =>
+    unwrapLazyPluginApi(capability)
+  );
 
   if (
     unwrapped.every(
@@ -362,7 +372,10 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
     }
   };
   const resolveValue = (installedName: string, installedApi: PluginApiMap) => {
-    const capability = unwrapLazyPluginApi(installedApi[installedName]);
+    const capability = unwrapLazyPluginApi(
+      installedApi[installedName],
+      installedName
+    );
 
     if (capability === undefined) {
       throw new Error(

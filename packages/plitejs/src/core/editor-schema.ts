@@ -151,7 +151,6 @@ import {
   type CompiledSchemaTargetContext,
   createSchemaMismatchError,
   getCompiledPropertyCandidates,
-  getSchemaIdentityToken,
   hasIncompatiblePersistedRepair,
   isWildcardSchemaRootName,
   matchesCompiledSchemaTarget,
@@ -1329,9 +1328,30 @@ const getElementAncestors = (
 
 const INTERNAL_BY_API = new WeakMap<object, InternalEditorSchemaApi>();
 const REPRESENTATION_EDITOR_BY_API = new WeakMap<object, Editor>();
-const VALIDATED_DOCUMENT_ROOTS = new Map<string, WeakSet<object>>();
-const isRootValidatedBy = (children: object, authority: string) => {
-  const roots = VALIDATED_DOCUMENT_ROOTS.get(authority);
+type ValidationAuthority = Readonly<{ owner: object; revision: number }>;
+const VALIDATED_BY_SCHEMA = new WeakMap<object, Map<number, WeakSet<object>>>();
+const validationSetFor = (authority: ValidationAuthority, create: boolean) => {
+  let byRevision = VALIDATED_BY_SCHEMA.get(authority.owner);
+
+  if (!byRevision) {
+    if (!create) return undefined;
+    byRevision = new Map();
+    VALIDATED_BY_SCHEMA.set(authority.owner, byRevision);
+  }
+  let set = byRevision.get(authority.revision);
+
+  if (!set && create) {
+    set = new WeakSet();
+    byRevision.set(authority.revision, set);
+  }
+
+  return set;
+};
+const isRootValidatedBy = (
+  children: object,
+  authority: ValidationAuthority
+) => {
+  const roots = validationSetFor(authority, false);
 
   if (!roots) return false;
   if (roots.has(children)) return true;
@@ -1342,14 +1362,11 @@ const isRootValidatedBy = (children: object, authority: string) => {
     roots.has(children.builtValue)
   );
 };
-const markRootValidatedBy = (children: object, authority: string) => {
-  let roots = VALIDATED_DOCUMENT_ROOTS.get(authority);
-
-  if (!roots) {
-    roots = new WeakSet();
-    VALIDATED_DOCUMENT_ROOTS.set(authority, roots);
-  }
-  roots.add(children);
+const markRootValidatedBy = (
+  children: object,
+  authority: ValidationAuthority
+) => {
+  validationSetFor(authority, true)?.add(children);
 };
 const DEEP_FROZEN_NODES = new WeakSet<object>();
 const isDeepFrozenNode = (node: Descendant): boolean => {
@@ -1373,7 +1390,6 @@ const isDeepFrozenNode = (node: Descendant): boolean => {
 // deterministic, so a later document sharing them validates only new nodes. A
 // rebound validator compiles a new schema even when its identity is equal.
 const VALIDATED_ROOT_NODES = new WeakMap<object, WeakMap<object, RootKey>>();
-const VALIDATED_OWNED_DOCUMENTS = new WeakMap<object, Set<string>>();
 const SCHEMA_COPY_MODE = new WeakMap<
   CompiledEditorSchema,
   'full' | 'none' | 'reserved-id-only'
@@ -1630,12 +1646,12 @@ export const createEditorSchema = <V extends Value = Value>(
       }
     }
   };
-  const getValidationAuthority = () => {
+  const getValidationAuthority = (): ValidationAuthority => {
     const schema = getDeclarativeSchema();
 
     return schema
-      ? `schema:${getSchemaIdentityToken(schema.identityMeta)}:${schema.revision}`
-      : `schema:unavailable:${getRegistry().schemaRevision}`;
+      ? { owner: schema.identityMeta, revision: schema.revision }
+      : { owner: getRegistry(), revision: getRegistry().schemaRevision };
   };
 
   type RuntimeTargetOptions = SliceFitRuntimeTargetOptions;
@@ -6540,7 +6556,7 @@ export const createEditorSchema = <V extends Value = Value>(
     if (
       canReuseValidatedOwnedDocument &&
       isOwnedJsonValue(input) &&
-      VALIDATED_OWNED_DOCUMENTS.get(input)?.has(validationAuthority)
+      validationSetFor(validationAuthority, false)?.has(input) === true
     ) {
       return;
     }
@@ -6661,13 +6677,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
       rememberValidatedDocumentRoots(value);
       if (canReuseValidatedOwnedDocument && isOwnedJsonValue(value)) {
-        let authorities = VALIDATED_OWNED_DOCUMENTS.get(value);
-
-        if (!authorities) {
-          authorities = new Set();
-          VALIDATED_OWNED_DOCUMENTS.set(value, authorities);
-        }
-        authorities.add(validationAuthority);
+        validationSetFor(validationAuthority, true)?.add(value);
       }
     });
   };

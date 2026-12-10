@@ -457,7 +457,6 @@ type CompiledPlateBlueprintEntry = {
     Readonly<Record<string, unknown>>
   >;
   cachedStaticPluginKeys?: readonly CachedBlueprintPluginKey[];
-  cachedStaticRuntimePlugins?: readonly RuntimePluginReference[];
   cachedStaticUpdateMethods?: ReturnType<
     typeof createPlateRuntimePlugins
   >['updateMethods'];
@@ -805,6 +804,7 @@ const createPlateSchemaPlugins = (
     containsCompleteEditorSchema(runtimePlugins);
 
   if (
+    runtimePlugins.length === 0 &&
     cachedBlueprint?.cachedStaticEntries &&
     cachedBlueprint.cachedStaticFallbackApi &&
     cachedBlueprint.cachedStaticPluginKeys &&
@@ -815,10 +815,6 @@ const createPlateSchemaPlugins = (
     matchesCachedStaticPluginKeys(
       cachedBlueprint.cachedStaticPluginKeys,
       pluginList
-    ) &&
-    samePluginIdentityArray(
-      cachedBlueprint.cachedStaticRuntimePlugins,
-      runtimePlugins
     )
   ) {
     const formatPlugins = withCompiledPlateModelCandidate(editor, model, () =>
@@ -982,7 +978,7 @@ const createPlateSchemaPlugins = (
     ...formatPlugins.map((plugin) => ({ plugin })),
   ]);
 
-  if (cachedBlueprint) {
+  if (cachedBlueprint && runtimePlugins.length === 0) {
     const offset = schemaFoundation ? 1 : 0;
     const dynamicSet = new Set(runtime.dynamicIndices);
     let sanitizedEntries: ReadonlyArray<
@@ -1024,7 +1020,6 @@ const createPlateSchemaPlugins = (
             })
       )
     );
-    cachedBlueprint.cachedStaticRuntimePlugins = runtimePlugins;
     cachedBlueprint.cachedStaticUpdateMethods = runtime.updateMethods;
   }
 

@@ -5,7 +5,9 @@ import {
   freezePluginDescriptorValue,
   getPluginDescriptorMetadata,
   isConfiguredPluginDescriptor,
+  isLazyApiSafePlugin,
   isNominalPluginDescriptor,
+  markLazyApiSafePlugin,
   markStaticPluginStage,
   mergePlugins,
   setPluginDescriptorMetadata,
@@ -368,7 +370,13 @@ const attachPluginMethods = (
       });
     }
 
-    return recreate(next);
+    const configured = recreate(next);
+
+    if (isLazyApiSafePlugin(branded)) {
+      markLazyApiSafePlugin(configured);
+    }
+
+    return configured;
   });
 
   Reflect.set(plugin, 'extend', (input: unknown) => {

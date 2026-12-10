@@ -600,19 +600,9 @@ type CachedPublishedDescriptorSnapshot = Readonly<{
 }>;
 
 export type RenderSnapshotTrieNode = {
-  byString?: Map<string, RenderSnapshotTrieNode>;
   children?: WeakMap<object, RenderSnapshotTrieNode>;
   snapshot?: CachedPublishedDescriptorSnapshot;
 };
-
-const hasDefaultRenderFields = (
-  plugin: AnyBasePlugin,
-  base: AnyBasePlugin
-): boolean =>
-  plugin.decorate === base.decorate &&
-  plugin.render === base.render &&
-  plugin.shortcuts === base.shortcuts &&
-  plugin.slots === base.slots;
 
 const lookupPublishedSnapshotNode = (
   holder: { publishedSnapshotRoot?: RenderSnapshotTrieNode },
@@ -627,33 +617,12 @@ const lookupPublishedSnapshotNode = (
       : undefined;
 
     if (!base) continue;
-    const key: object | string = !hasDefaultRenderFields(plugin, base)
-      ? plugin
-      : typeof plugin.component === 'string'
-        ? `s:${plugin.component}`
-        : plugin.component == null
-          ? 'n'
-          : typeof plugin.component === 'function' ||
-              typeof plugin.component === 'object'
-            ? plugin.component
-            : plugin;
+    node.children ??= new WeakMap();
+    let next = node.children.get(plugin);
 
-    let next: RenderSnapshotTrieNode | undefined;
-
-    if (typeof key === 'string') {
-      node.byString ??= new Map();
-      next = node.byString.get(key);
-      if (!next) {
-        next = {};
-        if (node.byString.size < 16) node.byString.set(key, next);
-      }
-    } else {
-      node.children ??= new WeakMap();
-      next = node.children.get(key);
-      if (!next) {
-        next = {};
-        node.children.set(key, next);
-      }
+    if (!next) {
+      next = {};
+      node.children.set(plugin, next);
     }
     node = next;
   }
@@ -664,19 +633,7 @@ const lookupPublishedSnapshotNode = (
 const samePublishedPluginSource = (
   current: AnyBasePlugin,
   cached: AnyBasePlugin
-): boolean => {
-  if (current === cached) return true;
-  const base = getRenderOnlyBasePlugin(current);
-
-  return (
-    base !== undefined &&
-    base === getRenderOnlyBasePlugin(cached) &&
-    current.name === cached.name &&
-    Object.is(current.component, cached.component) &&
-    hasDefaultRenderFields(current, base) &&
-    hasDefaultRenderFields(cached, base)
-  );
-};
+): boolean => current === cached;
 
 const dropReferencingPlugins = (
   reusableByName: Map<string, AnyBasePlugin>,

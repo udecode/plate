@@ -1117,36 +1117,14 @@ export class DOMInputRuntime {
     }
   }
 
-  private shouldSkipEditingEpochCommand(commandKey: string) {
-    const epoch = this.currentEditingEpoch();
-
-    return Boolean(
-      epoch?.active && epoch.handledCommandKey !== null
-        ? epoch.handledCommandKey === commandKey
-        : false
-    );
-  }
-
-  shouldSkipCommandEditingEpoch(command: unknown) {
+  completeDuplicateCommandEditingEpoch(command: unknown) {
     const commandKey = describeDOMInputEditingCommand(command)?.commandKey;
+    const epoch = commandKey ? this.currentEditingEpoch() : null;
 
-    return commandKey ? this.shouldSkipEditingEpochCommand(commandKey) : false;
-  }
-
-  private completeDuplicateEditingEpochCommand(commandKey: string) {
-    if (!this.shouldSkipEditingEpochCommand(commandKey)) return false;
-
+    if (!epoch?.active || epoch.handledCommandKey !== commandKey) return false;
     this.endEditingEpoch();
 
     return true;
-  }
-
-  completeDuplicateCommandEditingEpoch(command: unknown) {
-    const commandKey = describeDOMInputEditingCommand(command)?.commandKey;
-
-    return commandKey
-      ? this.completeDuplicateEditingEpochCommand(commandKey)
-      : false;
   }
 
   private closeEditingEpochAfterTrace(
