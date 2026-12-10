@@ -358,9 +358,9 @@ export const mergeStagedPluginReconfiguration = (
 };
 
 export type TransactionSnapshot = {
-  activeChange: {
+  activeChange: Readonly<{
     change: DocumentChange;
-  };
+  }>;
   admissionBase?: EditorDocumentValue;
   admissionRepair?: DocumentChange;
   afterCommitHandlers: TransactionAfterCommitHandler[];

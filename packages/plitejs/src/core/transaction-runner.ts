@@ -4306,47 +4306,110 @@ const rebindTransactionBuilderToCurrentSchema = (
   snapshot.builderValidation = 'configuration-publication';
 };
 
+const resetSet = <T>(target: Set<T>, saved: T[] | null) => {
+  target.clear();
+  if (saved) for (const item of saved) target.add(item);
+};
+
+const resetMap = <K, V>(target: Map<K, V>, saved: Array<[K, V]> | null) => {
+  target.clear();
+  if (saved) for (const [k, v] of saved) target.set(k, v);
+};
+
 export const withLiveTransactionCheckpoint = (
   editor: Editor,
   run: () => boolean
 ): boolean => {
-  const context = getTransactionSpecContext(editor);
+  const owner = getEditorRuntimeOwner(editor);
+  const context = getTransactionSpecContext(owner);
   const snapshot = context?.snapshot;
 
   if (!context || !snapshot) return run();
 
+  const savedRev = snapshot.builder.changeRevision;
+  const savedCanonical = snapshot.builder.isCanonical;
   const checkpoint =
-    snapshot.builder.steps.length > 0 ? snapshot.builder.checkpoint() : null;
-  const prevActiveChange = snapshot.activeChange.change;
-  const prevCaret = context.caret;
-  const prevChanged = context.changed;
+    savedRev > 0 || !savedCanonical ? snapshot.builder.checkpoint() : null;
+  const { caret, changed, draftEpoch, mutationVersion, selectionWritten } =
+    context;
+  const {
+    groupingIntent,
+    selection,
+    selectionInDroppedRoot,
+    selectionRoot,
+    settlementSplit,
+  } = snapshot;
   const prevEffectsLen = snapshot.effects.length;
-  const prevTags = new Set(snapshot.tags);
-  const prevAnnotations = new Map(snapshot.annotations);
-  const prevRootIndexes = new Map(snapshot.rootIndexes);
-  const prevGroupingIntent = snapshot.groupingIntent;
-  const prevTypedMarks = getTypedMarks(editor);
-  const rollback = () => {
-    const nextBuilder = createEditorDocumentChangeBuilder(
-      editor,
-      getChangeValue(snapshot.roots, snapshot.records),
-      snapshot.builderValidation
-        ? { validation: snapshot.builderValidation }
-        : {}
-    );
+  const prevTags = snapshot.tags.size > 0 ? [...snapshot.tags] : null;
+  const prevAnnotations =
+    snapshot.annotations.size > 0 ? [...snapshot.annotations] : null;
+  const prevRootIndexes =
+    snapshot.rootIndexes.size > 0 ? [...snapshot.rootIndexes] : null;
+  const prevDeletedRoots =
+    snapshot.deletedRoots.size > 0 ? [...snapshot.deletedRoots] : null;
+  const prevDiscardedKeys =
+    snapshot.discardedNodeKeys.size > 0
+      ? [...snapshot.discardedNodeKeys]
+      : null;
+  const prevRootDirAdvanced = snapshot.rootDirectory.advanced;
+  const hadTypedMarks = DRAFT_TYPED_MARKS.has(context);
+  const prevTypedMarks = DRAFT_TYPED_MARKS.get(context);
 
-    if (checkpoint) nextBuilder.resume(checkpoint);
-    snapshot.builder = nextBuilder;
-    snapshot.activeChange.change = prevActiveChange;
-    context.caret = prevCaret;
-    context.changed = prevChanged;
+  const rollback = () => {
+    if (
+      snapshot.builder.changeRevision !== savedRev ||
+      snapshot.builder.isCanonical !== savedCanonical
+    ) {
+      const before = snapshot.builder.value as EditorDocumentValue;
+      const nextBuilder = createEditorDocumentChangeBuilder(
+        owner,
+        getChangeValue(snapshot.roots, snapshot.records),
+        snapshot.builderValidation
+          ? { validation: snapshot.builderValidation }
+          : {}
+      );
+
+      if (checkpoint) nextBuilder.resume(checkpoint);
+      else nextBuilder.restoreChangeRevision(savedRev);
+      snapshot.builder = nextBuilder;
+
+      const after = nextBuilder.value as EditorDocumentValue;
+
+      if (hasScopedAnchorListeners(owner)) {
+        const back =
+          before !== after ? DocumentChange.between(before, after) : null;
+
+        if (back && !back.empty) {
+          notifyAnchorChanges(owner, back, checkpoint?.indexedAfter, {
+            runtimePaths: false,
+          });
+        }
+      } else {
+        context.exitAnchorScope();
+        context.exitAnchorScope = enterAnchorScope(owner, after);
+      }
+    }
+
+    context.caret = caret;
+    context.changed = changed;
+    context.draftEpoch = draftEpoch;
+    context.mutationVersion = mutationVersion;
+    context.selectionWritten = selectionWritten;
+    snapshot.groupingIntent = groupingIntent;
+    snapshot.selection = selection;
+    snapshot.selectionInDroppedRoot = selectionInDroppedRoot;
+    snapshot.selectionRoot = selectionRoot;
+    snapshot.settlementSplit = settlementSplit;
     snapshot.effects.length = prevEffectsLen;
-    snapshot.tags = prevTags;
-    snapshot.annotations = prevAnnotations;
-    snapshot.rootIndexes = prevRootIndexes;
-    snapshot.groupingIntent = prevGroupingIntent;
-    setTypedMarks(editor, prevTypedMarks);
-    clearSnapshotCache(editor);
+    snapshot.rootDirectory.advanced = prevRootDirAdvanced;
+    resetSet(snapshot.tags, prevTags);
+    resetMap(snapshot.annotations, prevAnnotations);
+    resetMap(snapshot.rootIndexes, prevRootIndexes);
+    resetSet(snapshot.deletedRoots, prevDeletedRoots);
+    resetSet(snapshot.discardedNodeKeys, prevDiscardedKeys);
+    if (hadTypedMarks) DRAFT_TYPED_MARKS.set(context, prevTypedMarks ?? null);
+    else DRAFT_TYPED_MARKS.delete(context);
+    clearSnapshotCache(owner);
   };
 
   try {
