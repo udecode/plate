@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-slash-empty-block-clear-marks",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-slash-empty-block-clear-marks.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Clear lingering formatting marks when typing `/` on an empty non-code block so the slash menu still opens after clearing formatted text.",
+  "targets": [
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-slash-empty-block-clear-marks",
+      "kind": "fix",
+      "summary": "Clear lingering formatting marks (such as `code`, `bold`, `italic`, `underline`, or `strikethrough`) when typing `/` on an empty non-code block so the slash menu still opens after clearing formatted text, while keeping `/` as plain text in code blocks and non-empty formatted prose.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-slash-empty-block-clear-marks",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

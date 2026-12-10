@@ -45,14 +45,17 @@ import {
   BaseHorizontalRulePlugin,
   BaseListPlugin,
   BaseParagraphPlugin,
+  editorCommands,
   type Element as EditorElement,
   ElementApi,
-  type PluginTransaction,
   type Path,
   PathApi,
+  type PluginTransaction,
+  PointApi,
   type Range,
   RangeApi,
   SelectionApi,
+  TextApi,
 } from 'platejs';
 import { AIPlugin } from 'platejs/ai/react';
 import { BaseBoardPlugin } from 'platejs/board';
@@ -2465,8 +2468,8 @@ export const SlashPlugin = definePlugin('slashCommand', {
     imageFallback: null,
   }),
   slots: { afterEditable: SlashCombobox },
-}).extend(() => ({
-  api: ({ editor, viewStore }) => {
+}).extend(({ editor }) => ({
+  api: ({ viewStore }) => {
     const closeImageFallback = () => {
       releaseImageFallbackAnchors(viewStore.get('imageFallback'));
       viewStore.set({ imageFallback: null });
@@ -2513,6 +2516,66 @@ export const SlashPlugin = definePlugin('slashCommand', {
       },
     };
   },
+  commands: ({ around }) => [
+    around(editorCommands.insertText, ({ input, next, state }) => {
+      if (input.text !== '/') return next();
+
+      const selection = state.selection();
+
+      if (!selection || !state.selection.isCollapsed()) {
+        return next();
+      }
+
+      const at = input.options?.at;
+
+      if (
+        at !== undefined &&
+        !(
+          (RangeApi.isRange(at) && RangeApi.equals(at, selection)) ||
+          (PointApi.isPoint(at) && PointApi.equals(at, selection.anchor))
+        )
+      ) {
+        return next();
+      }
+      if (
+        editor.plugin(BaseCodeBlockPlugin).installed &&
+        state.nodes.some({ at: selection, type: BaseCodeBlockPlugin })
+      ) {
+        return next();
+      }
+
+      const block = state.nodes.block({ at: selection });
+
+      if (!block) return next();
+
+      const [blockNode, blockPath] = block;
+
+      // Clear lingering formatting marks (for example after Cmd+A + Backspace)
+      // when `/` starts an empty block, while keeping non-empty prose like
+      // `**and/**` formatted and closed.
+      if (
+        state.text.string(blockPath) !== '' ||
+        !blockNode.children.every((child) => TextApi.isText(child))
+      ) {
+        return next();
+      }
+
+      const marks = state.marks();
+      const activeMarks = marks
+        ? FORMATTING_MARKS.filter((key) => Boolean(marks[key]))
+        : [];
+
+      if (activeMarks.length === 0) return next();
+
+      const prefix = state.transaction((tx) => {
+        for (const key of activeMarks) {
+          tx.marks.remove(key);
+        }
+      });
+
+      return next.after(prefix, input);
+    }),
+  ],
 }));
 
 export const SlashKit = [SlashPlugin];
