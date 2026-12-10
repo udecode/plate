@@ -1048,6 +1048,7 @@ export type EditorCanonicalUpdateTag =
   | 'history-push'
   | 'history-merge'
   | 'history-skip'
+  | 'history-foreign-writer'
   | 'historic'
   | 'paste'
   | 'collaboration'

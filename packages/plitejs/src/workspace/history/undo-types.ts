@@ -8,6 +8,7 @@ import type { DocId } from '../types';
 
 /** Options configuring a cross-document `WorkspaceUndoManager`. */
 export type WorkspaceUndoManagerOptions = Readonly<{
+  id?: string;
   ignoredOrigins?: readonly string[];
   maxDepth?: number;
   mergeWindowMs?: number;
@@ -67,6 +68,8 @@ export type WorkspaceUndoManager = Readonly<{
     branch?: 'redo' | 'undo',
     filter?: HistoryScopeFilter
   ) => readonly WorkspaceUndoEntrySummary[];
+  id?: string;
+  matchesEditorId: (editorId: string) => boolean;
   redo: (options?: HistoryReplayOptions) => Promise<WorkspaceUndoResult>;
   revert: (
     target: WorkspaceUndoRevertTarget,

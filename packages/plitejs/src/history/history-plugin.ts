@@ -140,6 +140,7 @@ import { lookupElementId } from '../core/unique-directory';
 import {
   HISTORY_ABSORB_DELETED_TAG,
   type InternalEditorUpdateOptions,
+  isForeignHistoryWriterCommit,
   type SpeculativeUpdate,
   updateBreaksAutomaticHistory,
   updateIsolatesHistory,
@@ -2269,7 +2270,7 @@ const createHistoryPlugin = <
           queuePendingHistoryReplayMapping(editor, before, changes, after);
         }
         if (!changes.empty || supersededEffectKeys) {
-          const otherWriter = commit.tags.includes('collaboration');
+          const otherWriter = isForeignHistoryWriterCommit(commit);
           const isRestore =
             commit.origin === 'history-undo' ||
             commit.origin === 'history-revert' ||
@@ -2311,7 +2312,7 @@ const createHistoryPlugin = <
           queueHistoryMapping(editor, DocumentChange.empty, after, {
             before,
             facts,
-            otherWriter: commit.tags.includes('collaboration'),
+            otherWriter: isForeignHistoryWriterCommit(commit),
             supersededEffectKeys,
           });
         }

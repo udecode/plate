@@ -1190,7 +1190,7 @@ type EditorHistoryCoordinatorBinding = Readonly<{
   subscribe: (listener: () => void) => () => void;
 }>;
 
-type CoordinatorShortcutBridge = Readonly<{
+type HistoryTargetShortcutBridge = Readonly<{
   runShortcut: (
     direction: 'redo' | 'undo',
     options: Readonly<{
@@ -1208,9 +1208,9 @@ const EDITOR_COORDINATOR_BINDINGS = new WeakMap<
   EditorHistoryCoordinatorBinding
 >();
 const EDITOR_COORDINATOR_LISTENERS = new WeakMap<object, Set<() => void>>();
-const COORDINATOR_SHORTCUT_BRIDGES = new WeakMap<
+const HISTORY_TARGET_SHORTCUT_BRIDGES = new WeakMap<
   object,
-  CoordinatorShortcutBridge
+  HistoryTargetShortcutBridge
 >();
 const COORDINATOR_REPLAY_CONTEXTS: CoordinatorHistoryReplayContext[] = [];
 let mountedEditorHistoryBridge: MountedEditorHistoryBridge | null = null;
@@ -1302,17 +1302,17 @@ export const subscribeEditorHistoryCoordinator = (
   };
 };
 
-export const registerHistoryCoordinatorShortcutBridge = (
+export const registerHistoryTargetShortcutBridge = (
   target: object,
-  bridge: CoordinatorShortcutBridge
+  bridge: HistoryTargetShortcutBridge
 ): void => {
-  COORDINATOR_SHORTCUT_BRIDGES.set(target, bridge);
+  HISTORY_TARGET_SHORTCUT_BRIDGES.set(target, bridge);
 };
 
-export const getHistoryCoordinatorShortcutBridge = (
+export const getHistoryTargetShortcutBridge = (
   target: object
-): CoordinatorShortcutBridge | null =>
-  COORDINATOR_SHORTCUT_BRIDGES.get(target) ?? null;
+): HistoryTargetShortcutBridge | null =>
+  HISTORY_TARGET_SHORTCUT_BRIDGES.get(target) ?? null;
 
 export const withCoordinatorHistoryReplayContext = <T>(
   context: CoordinatorHistoryReplayContext,

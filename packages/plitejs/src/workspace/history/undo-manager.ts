@@ -1,6 +1,10 @@
 import { canonicalDocumentDigest } from '../../core/canonical-digest';
 import { cloneJson } from '../../core/change/json';
-import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
+import {
+  type EditorRuntimeCarrier,
+  getEditorRuntimeOwner,
+} from '../../core/editor-runtime';
+import { registerHistoryTargetShortcutBridge } from '../../core/public-state';
 import type {
   AnyEditor,
   EditorDocumentValue,
@@ -31,6 +35,50 @@ import type {
 } from './undo-types';
 
 const DEFAULT_MAX_DEPTH = 100;
+
+type WorkspaceUndoInternal = Readonly<{
+  isBusy: () => boolean;
+  registerEditor: (editor: AnyEditor) => () => void;
+  runShortcut: (
+    direction: 'redo' | 'undo',
+    options?: Readonly<{
+      editorId?: string;
+      filter?: HistoryScopeFilter;
+      repeat?: boolean;
+    }>
+  ) => boolean;
+}>;
+
+const WORKSPACE_UNDO_INTERNALS = new WeakMap<
+  WorkspaceUndoManager,
+  WorkspaceUndoInternal
+>();
+
+/** Intra-workspace helper binding a composite editor (such as MultiBuffer) to a `WorkspaceUndoManager`. */
+export const registerWorkspaceUndoEditor = (
+  undoManager: WorkspaceUndoManager,
+  editor: AnyEditor
+): (() => void) =>
+  WORKSPACE_UNDO_INTERNALS.get(undoManager)?.registerEditor(editor) ??
+  (() => {});
+
+/** Intra-workspace helper checking whether a `WorkspaceUndoManager` has an async replay in flight. */
+export const isWorkspaceUndoManagerBusy = (
+  undoManager: WorkspaceUndoManager
+): boolean => WORKSPACE_UNDO_INTERNALS.get(undoManager)?.isBusy() ?? false;
+
+/** Intra-workspace helper dispatching a sync-claimed shortcut step through a `WorkspaceUndoManager`. */
+export const runWorkspaceUndoShortcut = (
+  undoManager: WorkspaceUndoManager,
+  direction: 'redo' | 'undo',
+  options?: Readonly<{
+    editorId?: string;
+    filter?: HistoryScopeFilter;
+    repeat?: boolean;
+  }>
+): boolean =>
+  WORKSPACE_UNDO_INTERNALS.get(undoManager)?.runShortcut(direction, options) ??
+  false;
 
 /**
  * Creates a cross-document atomic undo, redo, and selective revert manager
@@ -121,6 +169,7 @@ export const createWorkspaceUndoManager = <
   };
 
   const replayToken = Symbol('workspace-undo-replay');
+  const boundEditors = new Set<AnyEditor>();
   const listeners = new Set<() => void>();
   const undoStack: StoredCohortEntry[] = [];
   const redoStack: StoredCohortEntry[] = [];
@@ -277,6 +326,41 @@ export const createWorkspaceUndoManager = <
   const stopTracker = host.registerTracker(isTrackedCohort);
   const stopCohortSub = host.subscribeCohorts(onCohort);
 
+  const hasEntry = (
+    branch: 'redo' | 'undo',
+    filter?: HistoryScopeFilter
+  ): boolean => {
+    if (destroyed) return false;
+    const stack = branch === 'redo' ? redoStack : undoStack;
+
+    for (let i = stack.length - 1; i >= 0; i -= 1) {
+      if (matchesScope(stack[i], filter)) return true;
+    }
+
+    return false;
+  };
+
+  const editorMatchesId = (editor: AnyEditor, editorId: string): boolean =>
+    editor.id === editorId || getEditorRuntimeOwner(editor).id === editorId;
+
+  const matchesEditorId = (editorId: string): boolean => {
+    if (destroyed) return false;
+    if (options.id !== undefined && options.id === editorId) return true;
+    for (const editor of boundEditors) {
+      if (editorMatchesId(editor, editorId)) return true;
+    }
+    if (!host.isAlive()) return false;
+    for (const summary of workspace.list()) {
+      const live = workspace
+        .doc(summary.id)
+        .editor() as unknown as AnyEditor | null;
+
+      if (live && editorMatchesId(live, editorId)) return true;
+    }
+
+    return false;
+  };
+
   const listEntries = (
     branch: 'redo' | 'undo' = 'undo',
     filter?: HistoryScopeFilter
@@ -384,6 +468,7 @@ export const createWorkspaceUndoManager = <
     );
 
     inFlight = true;
+    notify();
     try {
       const outcome = await executeEntries(
         direction,
@@ -466,7 +551,6 @@ export const createWorkspaceUndoManager = <
       while (destStack.length > maxDepth) {
         destStack.shift();
       }
-      notify();
 
       return Object.freeze({
         docIds: outcome.docIds,
@@ -476,6 +560,7 @@ export const createWorkspaceUndoManager = <
       });
     } finally {
       inFlight = false;
+      notify();
     }
   };
 
@@ -514,6 +599,7 @@ export const createWorkspaceUndoManager = <
     const revertOrigin = revertOptions?.revertOrigin ?? 'workspace-revert';
 
     inFlight = true;
+    notify();
     try {
       const outcome = await executeEntries(
         'undo',
@@ -586,7 +672,6 @@ export const createWorkspaceUndoManager = <
       while (redoStack.length > maxDepth) {
         redoStack.shift();
       }
-      notify();
 
       return Object.freeze({
         docIds: outcome.docIds,
@@ -596,12 +681,35 @@ export const createWorkspaceUndoManager = <
       });
     } finally {
       inFlight = false;
+      notify();
     }
   };
 
-  return Object.freeze({
-    canRedo: (filter) => listEntries('redo', filter).length > 0,
-    canUndo: (filter) => listEntries('undo', filter).length > 0,
+  const runShortcut = (
+    direction: 'redo' | 'undo',
+    shortcutOptions?: Readonly<{
+      editorId?: string;
+      filter?: HistoryScopeFilter;
+      repeat?: boolean;
+    }>
+  ): boolean => {
+    if (destroyed || !host.isAlive()) return false;
+    if (
+      shortcutOptions?.editorId !== undefined &&
+      !matchesEditorId(shortcutOptions.editorId)
+    ) {
+      return false;
+    }
+    if (!hasEntry(direction, shortcutOptions?.filter)) return false;
+    if (inFlight || shortcutOptions?.repeat) return true;
+    void replaySingle(direction, shortcutOptions?.filter);
+
+    return true;
+  };
+
+  const manager: WorkspaceUndoManager = Object.freeze({
+    canRedo: (filter) => hasEntry('redo', filter),
+    canUndo: (filter) => hasEntry('undo', filter),
     clear: () => {
       if (destroyed) return;
       clearEpoch += 1;
@@ -616,11 +724,14 @@ export const createWorkspaceUndoManager = <
       clearEpoch += 1;
       stopTracker();
       stopCohortSub();
+      boundEditors.clear();
       undoStack.length = 0;
       redoStack.length = 0;
       listeners.clear();
     },
     entries: listEntries,
+    ...(options.id !== undefined ? { id: options.id } : {}),
+    matchesEditorId,
     redo: (replayOptions) => replaySingle('redo', replayOptions),
     revert,
     subscribe: (listener) => {
@@ -633,4 +744,28 @@ export const createWorkspaceUndoManager = <
     },
     undo: (replayOptions) => replaySingle('undo', replayOptions),
   });
+
+  WORKSPACE_UNDO_INTERNALS.set(manager, {
+    isBusy: () => !destroyed && inFlight,
+    registerEditor: (editor) => {
+      if (destroyed) return () => {};
+      boundEditors.add(editor);
+
+      return () => {
+        boundEditors.delete(editor);
+      };
+    },
+    runShortcut,
+  });
+
+  registerHistoryTargetShortcutBridge(manager, {
+    runShortcut: (direction, { editorId, filter, repeat }) =>
+      runShortcut(direction, {
+        ...(editorId !== undefined ? { editorId } : {}),
+        ...(filter !== undefined ? { filter } : {}),
+        ...(repeat ? { repeat: true } : {}),
+      }),
+  });
+
+  return manager;
 };

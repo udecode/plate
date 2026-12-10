@@ -121,6 +121,7 @@ import { EditorReadOnlyError, EditorRefusalError } from './refusal';
 import { schemaSetValuedResolver } from './schema-compiler';
 import { isBoundToSharedRoom, readSyncActorElementMint } from './shared-room';
 import { getLiveSelection } from './state-view';
+import { HISTORY_FOREIGN_WRITER_TAG } from './update-policy';
 import type { SpeculativeUpdate } from './update-policy';
 import { isProposeOnlyEditor } from './view-presentation';
 
@@ -1572,7 +1573,7 @@ const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
       const internalPolicy = PENDING_BRANCH_MERGE_POLICY.get(parentOwner);
       const mergeTags = internalPolicy?.historySkip
-        ? (['history-skip'] as const)
+        ? (['history-skip', HISTORY_FOREIGN_WRITER_TAG] as const)
         : (['history-isolate'] as const);
 
       try {

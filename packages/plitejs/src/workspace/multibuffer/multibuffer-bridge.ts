@@ -2,6 +2,7 @@ import { editorCommands } from '../../core/editor-commands';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import { isEditorDryRun, peekOwnerStore } from '../../core/owner-store';
 import { definePlugin } from '../../core/plugin-definition';
+import { registerEditorHistoryCoordinator } from '../../core/public-state';
 import { createEditor } from '../../create-editor';
 import type { Editor, PluginInput } from '../../interfaces/editor';
 import type { Descendant } from '../../interfaces/node';
@@ -9,7 +10,11 @@ import type { Point } from '../../interfaces/point';
 import { type Range, RangeApi } from '../../interfaces/range';
 import { SelectionApi } from '../../interfaces/selection';
 import { WorkspaceError } from '../errors';
-import type { WorkspaceUndoManager } from '../history/undo-types';
+import {
+  isWorkspaceUndoManagerBusy,
+  registerWorkspaceUndoEditor,
+  runWorkspaceUndoShortcut,
+} from '../history/undo-manager';
 import type {
   CreateMultiBufferOptions,
   MultiBufferEditRefusal,
@@ -47,31 +52,6 @@ type MultiBufferBridgeEditHelpers = Readonly<{
     }
   ) => any;
 }>;
-
-const mapWorkspaceUndoResult = (
-  result: Awaited<ReturnType<WorkspaceUndoManager['undo']>>
-) => {
-  switch (result.status) {
-    case 'applied': {
-      return Object.freeze({ status: 'applied' as const });
-    }
-    case 'empty': {
-      return Object.freeze({ status: 'empty' as const });
-    }
-    case 'busy': {
-      return Object.freeze({ status: 'busy' as const });
-    }
-    case 'blocked': {
-      return Object.freeze({
-        reason: 'workspace-undo-blocked',
-        status: 'blocked' as const,
-      });
-    }
-    default: {
-      return Object.freeze({ status: 'failed' as const });
-    }
-  }
-};
 
 export const createMultiBufferCompositeEditor = <
   TSourceEditor extends EditorRuntimeCarrier,
@@ -383,60 +363,20 @@ export const createMultiBufferCompositeEditor = <
   const bridgePlugins: PluginInput[] = [multiBufferPlugin];
   const { undoManager } = state;
 
-  if (undoManager) {
-    bridgePlugins.push(
-      definePlugin('history', {
-        api: () => ({
-          canRedo: () => !state.disposed && undoManager.canRedo(),
-          canUndo: () => !state.disposed && undoManager.canUndo(),
-          redo: () => {
-            if (state.disposed || !undoManager.canRedo()) {
-              return Object.freeze({ status: 'empty' as const });
-            }
+  const compositeEditor = (
+    options.createEditor
+      ? options.createEditor({ plugins: Object.freeze(bridgePlugins) })
+      : createEditor({ plugins: bridgePlugins })
+  ) as TCompositeEditor;
 
-            return Object.freeze({
-              settled: undoManager.redo().then(mapWorkspaceUndoResult),
-              status: 'pending' as const,
-            });
-          },
-          undo: () => {
-            if (state.disposed || !undoManager.canUndo()) {
-              return Object.freeze({ status: 'empty' as const });
-            }
-
-            return Object.freeze({
-              settled: undoManager.undo().then(mapWorkspaceUndoResult),
-              status: 'pending' as const,
-            });
-          },
-        }),
-      })
-    );
-  }
-
-  let compositeEditor: TCompositeEditor;
-
-  try {
-    compositeEditor = (
-      options.createEditor
-        ? options.createEditor({ plugins: Object.freeze(bridgePlugins) })
-        : createEditor({ plugins: bridgePlugins })
-    ) as TCompositeEditor;
-  } catch (error) {
-    if (
-      undoManager &&
-      error instanceof Error &&
-      error.message.includes('plugin "history"')
-    ) {
-      throw new WorkspaceError(
-        'invalid-shape',
-        'MultiBuffer composite editor must not install HistoryPlugin; pass options.undoManager (WorkspaceUndoManager) instead.'
-      );
-    }
-    throw error;
-  }
+  let unregisterUndoEditor: (() => void) | null = null;
+  let unregisterHistoryCoordinator: (() => void) | null = null;
 
   const destroyCompositeEditorSafe = (): void => {
+    unregisterHistoryCoordinator?.();
+    unregisterHistoryCoordinator = null;
+    unregisterUndoEditor?.();
+    unregisterUndoEditor = null;
     try {
       (compositeEditor as unknown as Editor).destroy();
     } catch {
@@ -457,6 +397,52 @@ export const createMultiBufferCompositeEditor = <
     throw new WorkspaceError(
       'invalid-shape',
       'MultiBuffer composite editor must not install HistoryPlugin; pass options.undoManager (WorkspaceUndoManager) instead.'
+    );
+  }
+
+  if (undoManager) {
+    unregisterUndoEditor = registerWorkspaceUndoEditor(
+      undoManager,
+      compositeEditor
+    );
+    unregisterHistoryCoordinator = registerEditorHistoryCoordinator(
+      compositeEditor,
+      {
+        canRun: (direction, replayOptions) => {
+          if (state.disposed || isWorkspaceUndoManagerBusy(undoManager)) {
+            return false;
+          }
+
+          const ready =
+            direction === 'undo'
+              ? undoManager.canUndo(replayOptions)
+              : undoManager.canRedo(replayOptions);
+
+          return ready ? 'action' : false;
+        },
+        dispatchControl: (direction, ctx) => {
+          if (state.disposed) return false;
+
+          return runWorkspaceUndoShortcut(undoManager, direction, {
+            ...(ctx.replayOptions !== undefined
+              ? { filter: ctx.replayOptions }
+              : {}),
+          });
+        },
+        dispatchFromEditable: (direction, ctx) => {
+          if (state.disposed) return false;
+
+          runWorkspaceUndoShortcut(undoManager, direction, {
+            ...(ctx.editorId !== undefined ? { editorId: ctx.editorId } : {}),
+            ...(ctx.repeat ? { repeat: true } : {}),
+          });
+
+          return true;
+        },
+        isBusy: () =>
+          !state.disposed && isWorkspaceUndoManagerBusy(undoManager),
+        subscribe: (listener) => undoManager.subscribe(listener),
+      }
     );
   }
 

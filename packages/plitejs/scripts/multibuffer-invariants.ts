@@ -19,6 +19,10 @@ import {
 } from '../src';
 import { authored } from '../src/authored';
 import { fractionalKeyBetween } from '../src/core/fractional-index';
+import {
+  getEditorHistoryCoordinator,
+  getHistoryTargetShortcutBridge,
+} from '../src/core/public-state';
 import { history } from '../src/history';
 import { SumTree, type SumTreeSummaryMonoid } from '../src/layout/sum-tree';
 import { createWorkspace, type DocId, parseDocId } from '../src/workspace';
@@ -815,28 +819,49 @@ const runOverlapMultiCursorAndLifecycleLaws = async (): Promise<void> => {
   ]);
   // [multi-cursor (docA+docB), coalesced docA]
   assert.equal(undoManager.entries('undo').length, 2);
-  const historyBridge = (
-    mb1.editor.api as {
-      history?: {
-        canRedo: () => boolean;
-        canUndo: () => boolean;
-        redo: () => { settled?: Promise<{ status: string }>; status: string };
-        undo: () => { settled?: Promise<{ status: string }>; status: string };
-      };
-    }
-  ).history;
+  assert.equal(
+    (mb1.editor.api as { history?: unknown }).history,
+    undefined,
+    'MultiBuffer must not install a fake history plugin'
+  );
+  assert.equal(undoManager.matchesEditorId(mb1.editor.id), true);
 
-  assert.ok(historyBridge);
-  assert.ok(historyBridge.canUndo());
-  const bridgeUndo = historyBridge.undo();
-  assert.equal(bridgeUndo.status, 'pending');
-  const bridgeUndoSettled = await bridgeUndo.settled;
-  assert.equal(bridgeUndoSettled?.status, 'applied');
+  const coordBinding = getEditorHistoryCoordinator(mb1.editor);
+  const shortcutBridge = getHistoryTargetShortcutBridge(undoManager);
+
+  assert.ok(coordBinding);
+  assert.ok(shortcutBridge);
+  assert.equal(coordBinding.canRun('undo'), 'action');
+  assert.equal(
+    shortcutBridge.runShortcut('undo', {
+      focusPolicy: 'preserve',
+      repeat: true,
+    }),
+    true
+  );
+  await Promise.resolve();
+  assert.equal(
+    textsOf(mustEditor(ws, docA).read.value())[1],
+    '!?*abcdef*',
+    'Held key-repeat must pause async workspace undo'
+  );
+
+  assert.equal(
+    coordBinding.dispatchControl('undo', { focusPolicy: 'restore-root' }),
+    true
+  );
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
   assert.equal(textsOf(mustEditor(ws, docA).read.value())[1], '*abcdef*');
-  assert.ok(historyBridge.canRedo());
-  const bridgeRedo = historyBridge.redo();
-  const bridgeRedoSettled = await bridgeRedo.settled;
-  assert.equal(bridgeRedoSettled?.status, 'applied');
+  assert.equal(coordBinding.canRun('redo'), 'action');
+  assert.equal(
+    shortcutBridge.runShortcut('redo', { focusPolicy: 'preserve' }),
+    true
+  );
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
   assert.equal(textsOf(mustEditor(ws, docA).read.value())[1], '!?*abcdef*');
   await undoManager.undo();
   assert.equal(textsOf(mustEditor(ws, docA).read.value())[1], '*abcdef*');

@@ -299,7 +299,6 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   );
   const usesCoordinator =
     !fixedRoot &&
-    !replayOptions &&
     (!providedEditor ||
       providedEditor === getEditorRuntimeOwner(providedEditor));
   const subscribeCoordinator = useCallback(

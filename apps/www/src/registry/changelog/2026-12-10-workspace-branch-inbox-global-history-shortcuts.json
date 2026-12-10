@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-workspace-branch-inbox-global-history-shortcuts",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-workspace-branch-inbox-global-history-shortcuts.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Bind WorkspaceBranchInbox to global workspace undo and redo shortcuts",
+  "targets": [
+    {
+      "name": "workspace-branch-inbox",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-branch-inbox-static.tsx",
+        "apps/www/src/registry/components/editor/workspace-branch-inbox.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-workspace-branch-inbox-bind-workspacebranchinbox-global-undo-e6cbfc34",
+      "kind": "wiring",
+      "summary": "Bind WorkspaceBranchInbox to global workspace undo and redo shortcuts",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-branch-inbox"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-workspace-branch-inbox-global-history-shortcuts",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

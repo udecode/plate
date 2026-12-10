@@ -13,7 +13,7 @@ import {
   readEditorCommitHistoryEntry,
   readEditorHistoryReplayReceipt,
   registerEditorHistoryCoordinator,
-  registerHistoryCoordinatorShortcutBridge,
+  registerHistoryTargetShortcutBridge,
   settleMountedEditorHistoryInput,
   withCoordinatorHistoryReplayContext,
 } from '../core/public-state';
@@ -974,7 +974,7 @@ export function createHistoryCoordinator(
     undo: (replayOptions) => step('undo', replayOptions),
   });
 
-  registerHistoryCoordinatorShortcutBridge(coordinator, {
+  registerHistoryTargetShortcutBridge(coordinator, {
     runShortcut: (direction, { editorId, filter, focusPolicy, repeat }) =>
       runControlledStep(
         direction,

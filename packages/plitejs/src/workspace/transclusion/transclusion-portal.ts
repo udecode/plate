@@ -1,5 +1,6 @@
 import { readAuthoredView } from '../../core/authored-runtime';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
+import { HISTORY_FOREIGN_WRITER_TAG } from '../../core/update-policy';
 import { isProposeOnlyView } from '../../editor-runtime-view';
 import type {
   Editor,
@@ -234,6 +235,13 @@ export function detachTransclusionPortal(
   const resolvedBlocks =
     finalBlocks.length > 0 ? finalBlocks : emptyParagraph(paragraphType);
 
+  const updatePolicy = options?.skipHistory
+    ? {
+        origin: 'workspace-transclusion',
+        tags: ['history-skip', HISTORY_FOREIGN_WRITER_TAG] as const,
+      }
+    : {};
+
   if (root !== undefined) {
     if (!namedRootNodes) return false;
     const replacedRoot = replaceNodeAtPathInTree(
@@ -243,14 +251,14 @@ export function detachTransclusionPortal(
     );
 
     if (!replacedRoot) return false;
-    editor.update((tx) => {
+    editor.update(updatePolicy, (tx) => {
       tx.roots.replace(root, replacedRoot as Value);
     });
 
     return true;
   }
 
-  editor.update((tx) => {
+  editor.update(updatePolicy, (tx) => {
     tx.nodes.remove({ at: [...path] });
     tx.nodes.insert(resolvedBlocks, { at: [...path] });
   });

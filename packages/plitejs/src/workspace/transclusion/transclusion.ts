@@ -1,5 +1,6 @@
 import { canonicalJsonString } from '../../core/canonical-digest';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
+import { HISTORY_FOREIGN_WRITER_TAG } from '../../core/update-policy';
 import type { Editor, Value } from '../../interfaces/editor';
 import { type Element, ElementApi } from '../../interfaces/element';
 import type { Descendant } from '../../interfaces/node';
@@ -76,7 +77,7 @@ export function createWorkspaceTransclusion<
     : undefined;
   const replicaPolicy = {
     origin: WORKSPACE_TRANSCLUSION_ORIGIN,
-    tags: ['history-skip'] as const,
+    tags: ['history-skip', HISTORY_FOREIGN_WRITER_TAG] as const,
   };
 
   const canonical = new Map<string, CanonicalRecord>();

@@ -37,6 +37,7 @@ import {
   EditorContent,
   EditorRoot,
   type Editor as ReactEditor,
+  useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import {
   createWorkspace,
@@ -2183,6 +2184,14 @@ export function WorkspaceBranchInbox({
         }
       : undefined;
 
+  const inboxRef = React.useRef<HTMLDivElement>(null);
+
+  useGlobalHistoryShortcuts({
+    enabled: canEditMultiBuffer && !busy,
+    scope: inboxRef,
+    target: session.undoManager,
+  });
+
   const togglePanel = (next: InboxPanel) =>
     setPanel(panel === next ? null : next);
   const hidePrivate =
@@ -2197,6 +2206,7 @@ export function WorkspaceBranchInbox({
         className
       )}
       data-slot="workspace-branch-inbox"
+      ref={inboxRef}
     >
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">

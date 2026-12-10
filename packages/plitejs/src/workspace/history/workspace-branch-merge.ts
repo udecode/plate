@@ -23,6 +23,7 @@ import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { getValueRecords } from '../../core/record-store';
 import { schemaSetValuedResolver } from '../../core/schema-compiler/properties';
 import { runWithCohortObserverGuard } from '../../core/transaction-runner';
+import { HISTORY_FOREIGN_WRITER_TAG } from '../../core/update-policy';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import { assertClosedWorkspaceOptions, WorkspaceError } from '../errors';
 import { createDocSummaryIndex, normalizeDocSummary } from '../projection';
@@ -795,7 +796,7 @@ export const executeWorkspaceBranchMerge = <
                 {
                   ignoreGuardRefusals: true,
                   skipCorrections: true,
-                  tags: ['history-skip'],
+                  tags: ['history-skip', HISTORY_FOREIGN_WRITER_TAG],
                 }
               );
             }

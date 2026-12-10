@@ -27,6 +27,30 @@ const HISTORY_TAGS = [
  */
 export const HISTORY_ABSORB_DELETED_TAG = 'history-absorb-deleted';
 
+/**
+ * Tag for `history-skip` commits written by an external or cross-document
+ * writer (workspace branch merges, workspace undo replays, transclusion
+ * replicas, and peer-tab synced-root updates) so per-editor causal history
+ * maps them with `otherWriter: true` without enabling collaboration-only hooks.
+ */
+export const HISTORY_FOREIGN_WRITER_TAG = 'history-foreign-writer';
+
+const FOREIGN_HISTORY_WRITER_ORIGINS = new Set<string>([
+  'workspace-branch',
+  'workspace-redo',
+  'workspace-revert',
+  'workspace-transclusion',
+  'workspace-undo',
+]);
+
+export const isForeignHistoryWriterCommit = (
+  commit: Readonly<{ origin?: string; tags: readonly string[] }>
+): boolean =>
+  commit.tags.includes('collaboration') ||
+  commit.tags.includes(HISTORY_FOREIGN_WRITER_TAG) ||
+  (commit.origin !== undefined &&
+    FOREIGN_HISTORY_WRITER_ORIGINS.has(commit.origin));
+
 const HISTORY_TAG_SET = new Set<EditorUpdateTag>(HISTORY_TAGS);
 
 const AUTO_HISTORY_BREAK_UPDATES = new WeakSet<object>();

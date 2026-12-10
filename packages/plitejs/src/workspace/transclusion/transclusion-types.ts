@@ -137,6 +137,7 @@ export type DetachTransclusionPortalOptions = Readonly<{
   canMutate?: (editor: Editor) => boolean;
   config?: TransclusionNodeConfig;
   paragraphType?: string;
+  skipHistory?: boolean;
   transformBody?: (nodes: readonly Descendant[]) => readonly Descendant[];
 }>;
 
