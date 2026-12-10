@@ -614,7 +614,7 @@ export const prepareEditorSchemaRecords = (
         : {}),
     }) as EditorSchemaDeclaration;
 
-    if (isExplicitEditorSchemaDefinition(declaration)) {
+    if (isExplicitEditorSchemaDefinition(contribution)) {
       markExplicitEditorSchemaDefinition(nextContribution);
     }
 

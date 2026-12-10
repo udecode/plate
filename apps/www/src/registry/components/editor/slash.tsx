@@ -1310,6 +1310,7 @@ const FORMATTING_MARKS = [
   'highlight',
   'italic',
   'kbd',
+  'script',
   'strikethrough',
   'sub',
   'subscript',

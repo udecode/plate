@@ -1,11 +1,24 @@
 const isWhitespaceNode = (node: globalThis.Node) =>
   node.nodeType === node.TEXT_NODE && !(node.textContent ?? '').trim();
 
+const GRAPHEME_SEGMENTER = new Intl.Segmenter('en', {
+  granularity: 'grapheme',
+});
+const EMOJI_BASE_RE = /\p{Extended_Pictographic}|^\p{Regional_Indicator}{2}$/u;
+const KEYCAP_EMOJI_RE = /^[0-9#*]\uFE0F?\u20E3$/;
+const NON_EMOJI_TEXT_RE = /[\p{L}\p{N}\s]/u;
+
 const isEmojiLikeIcon = (text: string) => {
   const trimmed = text.trim();
 
-  if (!trimmed || trimmed.length > 8) return false;
-  return /\p{Extended_Pictographic}/u.test(trimmed);
+  if (!trimmed) return false;
+
+  const segments = Array.from(GRAPHEME_SEGMENTER.segment(trimmed));
+
+  if (segments.length !== 1) return false;
+  if (KEYCAP_EMOJI_RE.test(trimmed)) return true;
+
+  return EMOJI_BASE_RE.test(trimmed) && !NON_EMOJI_TEXT_RE.test(trimmed);
 };
 
 const extractLeadingEmojiToken = (
@@ -262,6 +275,8 @@ export const prepareCalloutHtmlDocument = ({
     );
     const first = significant[0];
 
+    let handledDedicatedIcon = false;
+
     if (
       first &&
       first.nodeType === first.ELEMENT_NODE &&
@@ -278,12 +293,15 @@ export const prepareCalloutHtmlDocument = ({
       ) {
         aside.setAttribute('data-editor-html-callout-icon', text);
         firstEl.remove();
+        handledDedicatedIcon = true;
       }
-    } else if (
+    }
+
+    if (
+      !handledDedicatedIcon &&
       first &&
       first.nodeType === first.ELEMENT_NODE &&
-      (first as HTMLElement).tagName === 'P' &&
-      significant.length === 1
+      (first as HTMLElement).tagName === 'P'
     ) {
       const paragraph = first as HTMLElement;
       const leading = findFirstSignificant(paragraph);

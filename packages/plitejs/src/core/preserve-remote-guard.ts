@@ -350,8 +350,10 @@ const assertV4StepsClosed = (
           root: target.root,
         });
         const entries = step.op === 'set_props' ? step.set : step.props;
+        const typeChanged =
+          beforeTarget !== undefined && beforeTarget.type !== target.type;
         const prevEl =
-          step.op === 'split_node'
+          step.op === 'split_node' && !typeChanged
             ? (beforeById.get(step.id)?.element as
                 | Record<string, unknown>
                 | undefined)
@@ -376,6 +378,14 @@ const assertV4StepsClosed = (
             continue;
           }
           checkProp(schema, 'element', k, v, ctx, target.root, accepts);
+        }
+        if (typeChanged) {
+          const targetRec = target.element as Record<string, unknown>;
+
+          for (const [k, v] of Object.entries(targetRec)) {
+            if (isReservedKey(schema, 'element', k, ctx.type)) continue;
+            checkProp(schema, 'element', k, v, ctx, target.root, accepts);
+          }
         }
         if (step.op === 'set_props') {
           const targetRec = target.element as Record<string, unknown>;

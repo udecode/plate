@@ -186,7 +186,14 @@ export const computeOplogEntryHash = (
 const verifyEntryContentHash = (entry: OplogEntry): boolean => {
   const { contentHash, ...unsigned } = entry;
 
-  return computeOplogEntryHash(unsigned) === contentHash;
+  if (computeOplogEntryHash(unsigned) === contentHash) return true;
+  if (unsigned.schema !== undefined) {
+    const { schema: _schema, ...withoutSchema } = unsigned;
+
+    return computeOplogEntryHash(withoutSchema) === contentHash;
+  }
+
+  return false;
 };
 
 const payloadUsesV3 = (payload: OplogWirePayload): boolean => {

@@ -56,10 +56,33 @@ export const focusOrAppendTrailingBlock = (editor: Editor): boolean => {
 
     if (isAuthoredProposing(editor)) {
       if (!lastChild) return;
+      if (
+        hasNonWritableAt(editor, lastChild[1], { root }) ||
+        !NodeApi.isElement(lastChildNode) ||
+        tx.schema.isVoid(lastChildNode) ||
+        tx.schema.isAtom(lastChildNode) ||
+        tx.schema.isReadOnly(lastChildNode)
+      ) {
+        return;
+      }
 
       const end = tx.points.end(lastChild[1]);
 
-      if (!end) return;
+      if (
+        !end ||
+        hasNonWritableAt(editor, end.path, { root }) ||
+        tx.nodes.above({
+          at: end,
+          match: (node) =>
+            NodeApi.isElement(node) &&
+            (tx.schema.isVoid(node) ||
+              tx.schema.isAtom(node) ||
+              tx.schema.isReadOnly(node)),
+          voids: true,
+        })
+      ) {
+        return;
+      }
 
       tx.selection.set({ anchor: end, focus: end });
       handled = true;

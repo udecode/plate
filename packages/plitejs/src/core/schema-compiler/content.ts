@@ -5,7 +5,7 @@ import type {
   SchemaElement,
 } from '../../interfaces/schema';
 import { freezeSet } from '../freeze-collections';
-import { ownsExitByKind } from './canonical';
+import { canonicalJson, ownsExitByKind } from './canonical';
 import {
   type CompiledSchemaConstructionPlan,
   type CompiledSchemaContentProgram,
@@ -597,3 +597,72 @@ export const freezeContentProgram = (
       ? { remainder: freezeContentProgram(program.remainder) }
       : {}),
   });
+
+export type ComparableContentProgram = Readonly<{
+  allowedElementTypes: readonly string[];
+  allowsText: boolean;
+  allowsUnknownElements: boolean;
+  max: number | null;
+  min: number;
+  prefix?: unknown;
+  remainder?: ComparableContentProgram;
+}>;
+
+const canonicalEqualJson = (left: unknown, right: unknown): boolean =>
+  JSON.stringify(canonicalJson(left)) === JSON.stringify(canonicalJson(right));
+
+/**
+ * Compares two content programs on the subset of types declared in `beforeDeclaredTypes`.
+ * Open containers (`allowsUnknownElements: true`) ignore newly added types outside
+ * `beforeDeclaredTypes`, but reject adding or removing already-declared types.
+ *
+ * @internal
+ */
+export const contentProgramMatchesOnTypes = (
+  after: ComparableContentProgram | undefined,
+  before: ComparableContentProgram | undefined,
+  beforeDeclaredTypes: ReadonlySet<string>
+): boolean => {
+  if (after === undefined || before === undefined) {
+    return after === before;
+  }
+  if (
+    after.allowsText !== before.allowsText ||
+    after.allowsUnknownElements !== before.allowsUnknownElements ||
+    after.min !== before.min ||
+    after.max !== before.max ||
+    !canonicalEqualJson(after.prefix ?? null, before.prefix ?? null)
+  ) {
+    return false;
+  }
+  if (!before.allowsUnknownElements) {
+    if (
+      !canonicalEqualJson(after.allowedElementTypes, before.allowedElementTypes)
+    ) {
+      return false;
+    }
+  } else {
+    const afterOnBefore = after.allowedElementTypes.filter((type) =>
+      beforeDeclaredTypes.has(type)
+    );
+    const beforeOnBefore = before.allowedElementTypes.filter((type) =>
+      beforeDeclaredTypes.has(type)
+    );
+
+    if (!canonicalEqualJson(afterOnBefore, beforeOnBefore)) {
+      return false;
+    }
+  }
+  if ((after.remainder === undefined) !== (before.remainder === undefined)) {
+    return false;
+  }
+  if (after.remainder && before.remainder) {
+    return contentProgramMatchesOnTypes(
+      after.remainder,
+      before.remainder,
+      beforeDeclaredTypes
+    );
+  }
+
+  return true;
+};

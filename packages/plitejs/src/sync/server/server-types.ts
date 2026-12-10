@@ -879,7 +879,6 @@ export type Slot = {
   hookTurns: Array<Promise<unknown>>;
   hydratedLeases: boolean;
   idle?: () => void;
-  lastKnownSchema: string | null;
   name: string;
   needsReconcile: boolean;
   observerChain: Promise<void>;

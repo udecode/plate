@@ -55,6 +55,7 @@ export type CommentAnchors = Readonly<Record<string, CommentAnchor>>;
 
 export type CommentAnchorSchema = Readonly<{
   isInline: (element: Element) => boolean;
+  isOpaqueUnknown?: (element: Element) => boolean;
   isVoid: (element: Element) => boolean;
 }>;
 
@@ -244,10 +245,22 @@ const isLeafTextBearingBlock = (
   element: Element,
   schema: CommentAnchorSchema
 ): boolean => {
-  if (schema.isVoid(element) || schema.isInline(element)) return false;
+  if (
+    schema.isVoid(element) ||
+    schema.isInline(element) ||
+    schema.isOpaqueUnknown?.(element)
+  ) {
+    return false;
+  }
+
+  const hasTextChild = element.children.some((child) => TextApi.isText(child));
 
   for (const child of element.children) {
-    if (ElementApi.isElement(child) && !schema.isInline(child)) {
+    if (
+      ElementApi.isElement(child) &&
+      !schema.isInline(child) &&
+      !(hasTextChild && schema.isOpaqueUnknown?.(child))
+    ) {
       return false;
     }
   }
@@ -291,7 +304,7 @@ const collectInlineSegments = (
       );
       offsetState.local = localEnd;
     } else if (ElementApi.isElement(child)) {
-      if (schema.isVoid(child)) {
+      if (schema.isVoid(child) || schema.isOpaqueUnknown?.(child)) {
         const localStart = offsetState.local;
         const localEnd = localStart + 1;
 
@@ -339,7 +352,7 @@ const appendSubtreeBlocks = (
 
     const path = [...basePath, startIndex + index];
 
-    if (schema.isVoid(node)) {
+    if (schema.isVoid(node) || schema.isOpaqueUnknown?.(node)) {
       if (blocks.length > 0) {
         streamChunks.push('\n');
         cursor.offset += 1;

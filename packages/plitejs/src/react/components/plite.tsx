@@ -229,6 +229,7 @@ const renderRootContent = <
 >(
   props: EditorRootProps<E, TRoot>,
   runtimeContext: PliteRuntimeContextValue | null,
+  inheritedUnknownRenderer: EditorRootProps['renderUnknownElement'],
   preserveReadOnlyOverride = false
 ) => {
   const key = getRuntimeKey(props.editor);
@@ -241,7 +242,7 @@ const renderRootContent = <
     runtimeContext !== null &&
     getEditorRuntimeOwner(runtimeContext.runtime) === owner;
 
-  return hasMatchingRuntime ? (
+  const content = hasMatchingRuntime ? (
     <NestedEditorRootContent
       key={key}
       {...props}
@@ -255,6 +256,22 @@ const renderRootContent = <
       preserveReadOnlyOverride={preserveReadOnlyOverride}
     />
   );
+
+  if (props.renderUnknownElement !== undefined) {
+    return (
+      <PliteUnknownElementRendererContext value={props.renderUnknownElement}>
+        {content}
+      </PliteUnknownElementRendererContext>
+    );
+  }
+
+  return !hasMatchingRuntime && inheritedUnknownRenderer !== undefined ? (
+    <PliteUnknownElementRendererContext value={undefined}>
+      {content}
+    </PliteUnknownElementRendererContext>
+  ) : (
+    content
+  );
 };
 
 export const EditorRoot = <
@@ -262,17 +279,12 @@ export const EditorRoot = <
   const TRoot extends RootKey = RootKey,
 >(
   props: EditorRootProps<E, TRoot>
-) => {
-  const content = renderRootContent(props, useOptionalPliteRuntimeContext());
-
-  return props.renderUnknownElement !== undefined ? (
-    <PliteUnknownElementRendererContext value={props.renderUnknownElement}>
-      {content}
-    </PliteUnknownElementRendererContext>
-  ) : (
-    content
+) =>
+  renderRootContent(
+    props,
+    useOptionalPliteRuntimeContext(),
+    useContext(PliteUnknownElementRendererContext)
   );
-};
 
 export const SurfaceRoot = ({
   editor,
@@ -282,6 +294,9 @@ export const SurfaceRoot = ({
   nested?: boolean;
 }) => {
   const runtimeContext = useOptionalPliteRuntimeContext();
+  const inheritedUnknownRenderer = useContext(
+    PliteUnknownElementRendererContext
+  );
   const surfaceEditor = useMemo(
     () => withMountedPresentation(editor, editor, nested),
     [editor, nested]
@@ -290,6 +305,7 @@ export const SurfaceRoot = ({
   return renderRootContent(
     { ...props, editor: surfaceEditor },
     runtimeContext,
+    inheritedUnknownRenderer,
     true
   );
 };

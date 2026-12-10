@@ -8,10 +8,11 @@ import {
   canonicalSlicePolicy,
   stableStringify,
 } from './canonical';
+import { contentProgramMatchesOnTypes } from './content';
 import { readEditorSchemaContract } from './contract';
 import { isWildcardSchemaRootName } from './derived-queries';
 import { canonicalDescriptor } from './properties';
-import { canonicalTarget } from './targets';
+import { canonicalTarget, targetMayMatchAnyType } from './targets';
 import {
   type CompiledEditorSchema,
   type CompiledSchemaContentProgram,
@@ -196,21 +197,12 @@ export const diffEditorSchemaContracts = (
       )
     );
   }
+  const previousDeclaredTypes = new Set(previousElements.keys());
   const contentBoundsChanged = (
     before: EditorSchemaContract['primaryRoot']['content'],
     after: EditorSchemaContract['primaryRoot']['content']
   ): boolean =>
-    !before.allowsUnknownElements ||
-    before.allowsUnknownElements !== after.allowsUnknownElements ||
-    before.allowsText !== after.allowsText ||
-    before.min !== after.min ||
-    before.max !== after.max ||
-    stableStringify(before.prefix ?? null) !==
-      stableStringify(after.prefix ?? null) ||
-    Boolean(before.remainder) !== Boolean(after.remainder) ||
-    (before.remainder !== undefined &&
-      after.remainder !== undefined &&
-      contentBoundsChanged(before.remainder, after.remainder));
+    !contentProgramMatchesOnTypes(after, before, previousDeclaredTypes);
 
   for (const element of addedElements) {
     if (renamedElementTo.has(element)) continue;
@@ -400,80 +392,19 @@ export const diffEditorSchemaContracts = (
       )
     );
   }
-  const previousDeclaredTypes = new Set(previousElements.keys());
-  const nextElementGroups = new Map<string, ReadonlySet<string>>(
-    [...nextElements.entries()].map(([type, element]) => [
-      type,
-      new Set(element.groups),
-    ])
-  );
-  const propertyTargetMayMatchPrevious = (targetAst: unknown): boolean => {
-    if (targetAst === null || targetAst === undefined) {
-      return previousDeclaredTypes.size > 0;
-    }
-    const evalType = (
-      node: unknown,
-      type: string,
-      groups: ReadonlySet<string>
-    ): { may: boolean; must: boolean } => {
-      if (node === null || node === undefined) return { may: true, must: true };
-      if (typeof node !== 'object') return { may: true, must: false };
-      const rec = node as Record<string, unknown>;
+  const nextGroupsByName = new Map<string, Set<string>>();
 
-      switch (rec.kind) {
-        case 'type': {
-          const hit = rec.type === type;
-          return { may: hit, must: hit };
-        }
-        case 'types': {
-          const hit = Array.isArray(rec.types) && rec.types.includes(type);
-          return { may: hit, must: hit };
-        }
-        case 'group': {
-          const hit = typeof rec.group === 'string' && groups.has(rec.group);
-          return { may: hit, must: hit };
-        }
-        case 'root':
-        case 'parent': {
-          return { may: true, must: false };
-        }
-        case 'not': {
-          const inner = evalType(rec.target, type, groups);
-          return { may: !inner.must, must: !inner.may };
-        }
-        case 'and': {
-          let may = true;
-          let must = true;
-          for (const child of (rec.targets as unknown[]) ?? []) {
-            const r = evalType(child, type, groups);
-            may &&= r.may;
-            must &&= r.must;
-          }
-          return { may, must };
-        }
-        case 'or': {
-          let may = false;
-          let must = false;
-          for (const child of (rec.targets as unknown[]) ?? []) {
-            const r = evalType(child, type, groups);
-            may ||= r.may;
-            must ||= r.must;
-          }
-          return { may, must };
-        }
-        default: {
-          return { may: true, must: false };
-        }
+  for (const [type, element] of nextElements) {
+    for (const group of element.groups) {
+      let members = nextGroupsByName.get(group);
+
+      if (!members) {
+        members = new Set<string>();
+        nextGroupsByName.set(group, members);
       }
-    };
-
-    for (const type of previousDeclaredTypes) {
-      const groups = nextElementGroups.get(type) ?? new Set<string>();
-      if (evalType(targetAst, type, groups).may) return true;
+      members.add(type);
     }
-
-    return false;
-  };
+  }
 
   for (const property of addedProperties) {
     if (renamedPropertyTo.has(property)) continue;
@@ -488,7 +419,11 @@ export const diffEditorSchemaContracts = (
         (property.placement === 'text' &&
           (property.role === 'metadata' ||
             Object.hasOwn(property.descriptor, 'default')))) &&
-      propertyTargetMayMatchPrevious(property.target);
+      targetMayMatchAnyType(
+        property.target,
+        previousDeclaredTypes,
+        nextGroupsByName
+      );
     const requiresMigration =
       contractPropertyRequiresMaterialization(property) || affectsWireContract;
 

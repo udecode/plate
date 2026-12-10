@@ -242,13 +242,31 @@ export const getAdjacentCharacterPoint = (
       continue;
     }
 
+    const schema = getEditorSchema(editor);
+
+    if (!voids) {
+      const opaqueUnknown = editorAbove(editor, {
+        at: current,
+        match: (node) =>
+          NodeApi.isElement(node) && schema.isOpaqueUnknownElement(node),
+        mode: 'highest',
+        voids: true,
+      });
+
+      if (opaqueUnknown) {
+        current = editorPoint(editor, opaqueUnknown[1], {
+          edge: direction === 'forward' ? 'end' : 'start',
+        });
+        continue;
+      }
+    }
+
     const atom =
       reach === 'content' && !voids
         ? editorAbove(editor, {
             at: current,
             match: (node) =>
-              NodeApi.isElement(node) &&
-              isNonEditable(getEditorSchema(editor), node),
+              NodeApi.isElement(node) && isNonEditable(schema, node),
             mode: 'highest',
             voids: true,
           })

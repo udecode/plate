@@ -62,10 +62,6 @@ export type ServerPresenceDeliveryHelpers = Readonly<{
     roomName: string,
     readProjected?: boolean
   ) => void;
-  dropSelectionKeepMetadata: (
-    state: SyncPresencePeerState
-  ) => SyncPresencePeerState;
-  hasProjectedPresenceFields: (state: SyncPresencePeerState) => boolean;
   hasVisiblePresence: (state: SyncPresencePeerState) => boolean;
   hydrateSlotLeases: (name: string, slot: Slot, now: number) => Promise<void>;
   maskProjectedPresence: (
@@ -92,9 +88,6 @@ export type ServerPresenceDeliveryHelpers = Readonly<{
     peerId: string,
     notifyPeers: boolean
   ) => boolean;
-  stripProjectedPresenceFields: (
-    state: SyncPresencePeerState
-  ) => SyncPresencePeerState;
 }>;
 
 export const createServerPresenceDelivery = (

@@ -452,6 +452,9 @@ export const encodeCommentAnchor = (
   const root = SelectionApi.root(storedRange);
   const schema: CommentAnchorSchema = {
     isInline: (element) => editor.read.schema.isInline(element),
+    isOpaqueUnknown: (element) =>
+      editor.read.schema.element(element.type) === null &&
+      editor.read.schema.isAtom(element),
     isVoid: (element) => editor.read.schema.isVoid(element),
   };
   return withStoredAuthoredRead(editor, () => {
@@ -796,6 +799,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
 
   const schemaOf = (view: Editor): CommentAnchorSchema => ({
     isInline: (element) => view.read.schema.isInline(element),
+    isOpaqueUnknown: (element) =>
+      view.read.schema.element(element.type) === null &&
+      view.read.schema.isAtom(element),
     isVoid: (element) => view.read.schema.isVoid(element),
   });
 

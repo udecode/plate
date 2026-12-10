@@ -28,6 +28,7 @@ import { getCharacterDistance, getWordDistances } from '../utils/string';
 type PositionSegment = {
   atomic?: boolean;
   groupPath: Path;
+  opaque?: boolean;
   path: Path;
   start: number;
   end: number;
@@ -57,17 +58,17 @@ const getAtomicNonTraversablePoint = (
   editor: Editor,
   path: Path,
   voids: boolean
-): { isStart: boolean; point: Point } | null => {
+): { isStart: boolean; opaque: boolean; point: Point } | null => {
   if (voids) {
     return null;
   }
 
+  const schema = getEditorSchema(editor);
   const atomicEntry = editorAbove(editor, {
     at: path,
     match: (node) =>
       NodeApi.isElement(node) &&
-      (getEditorSchema(editor).isAtom(node) ||
-        getEditorSchema(editor).isReadOnly(node)),
+      (schema.isAtom(node) || schema.isReadOnly(node)),
     mode: 'highest',
     voids: true,
   });
@@ -76,11 +77,14 @@ const getAtomicNonTraversablePoint = (
     return null;
   }
 
-  const [, atomicPath] = atomicEntry;
+  const [atomicNode, atomicPath] = atomicEntry;
   const start = editorPoint(editor, atomicPath, { edge: 'start' });
 
   return {
     isStart: PathApi.equals(start.path, path),
+    opaque:
+      NodeApi.isElement(atomicNode) &&
+      schema.isOpaqueUnknownElement(atomicNode),
     point: start,
   };
 };
@@ -135,6 +139,8 @@ const getTextEntryAtPath = (
 };
 
 const getTextBlockPath = (editor: Editor, path: Path): Path => {
+  const schema = getEditorSchema(editor);
+
   for (let depth = path.length - 1; depth > 0; depth--) {
     const candidatePath = path.slice(0, depth) as Path;
     const node = getLiveNode(editor, candidatePath);
@@ -142,6 +148,7 @@ const getTextBlockPath = (editor: Editor, path: Path): Path => {
     if (
       node &&
       NodeApi.isElement(node) &&
+      !schema.isOpaqueUnknownElement(node) &&
       !editorIsInline(editor, node) &&
       editorHasInlines(editor, node)
     ) {
@@ -176,6 +183,7 @@ const toPositionSegment = (
     return {
       atomic: true,
       groupPath: getTextBlockPath(editor, atomicPoint.point.path),
+      opaque: atomicPoint.opaque,
       path: atomicPoint.point.path,
       start: atomicPoint.point.offset,
       end: atomicPoint.point.offset,
@@ -359,10 +367,12 @@ const collectCharacterPositions = (
     return points;
   }
 
-  pushUniquePoint(points, {
-    path: firstSegment.path,
-    offset: reverse ? firstSegment.end : firstSegment.start,
-  });
+  if (!firstSegment.opaque) {
+    pushUniquePoint(points, {
+      path: firstSegment.path,
+      offset: reverse ? firstSegment.end : firstSegment.start,
+    });
+  }
 
   for (const segment of orderedSegments) {
     const index = segments.indexOf(segment);
@@ -371,6 +381,16 @@ const collectCharacterPositions = (
       const traversable = reverse
         ? getPreviousTraversableSegment(segments, index)
         : getNextTraversableSegment(segments, index);
+
+      if (segment.opaque) {
+        if (traversable) {
+          pushUniquePoint(points, {
+            path: traversable.path,
+            offset: reverse ? traversable.end : traversable.start,
+          });
+        }
+        continue;
+      }
 
       pushUniquePoint(points, {
         path: segment.path,
@@ -460,6 +480,7 @@ export function* positions(
 
   if (unit === 'offset') {
     for (const segment of segments) {
+      if (segment.opaque) continue;
       if (reverse) {
         for (let offset = segment.end; offset >= segment.start; offset -= 1) {
           yield { path: segment.path, offset };
@@ -482,7 +503,11 @@ export function* positions(
     reverse
   )) {
     if (unit === 'block' || unit === 'line') {
-      yield* collectRunBoundaryPoints(group, reverse);
+      const visible = group.filter((segment) => !segment.opaque);
+
+      if (visible.length > 0) {
+        yield* collectRunBoundaryPoints(visible, reverse);
+      }
       continue;
     }
 
@@ -491,7 +516,11 @@ export function* positions(
       continue;
     }
 
-    const text = group.map((segment) => segment.text).join('');
+    const visible = group.filter((segment) => !segment.opaque);
+
+    if (visible.length === 0) continue;
+
+    const text = visible.map((segment) => segment.text).join('');
     const logicalPositions = [reverse ? text.length : 0];
     let consumed = 0;
 
@@ -503,7 +532,7 @@ export function* positions(
     const boundary = reverse ? 'forward' : 'backward';
 
     for (const position of logicalPositions) {
-      yield mapLogicalOffsetToPoint(group, position, boundary);
+      yield mapLogicalOffsetToPoint(visible, position, boundary);
     }
   }
 }

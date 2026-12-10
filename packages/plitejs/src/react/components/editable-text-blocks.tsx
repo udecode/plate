@@ -2170,12 +2170,15 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
     selectorContext,
   });
 
-  const { childNodeKeys, node, ownRenderRevision, path } = binding;
+  const { childNodeKeys, isUnknownElement, node, ownRenderRevision, path } =
+    binding;
   const usesElementFactory = isElementFactoryRenderer(renderElement);
 
   useEditableElementBoundaryGuards(
-    usesElementFactory && node && !isEditableTextNode(node) ? node : null,
-    usesElementFactory && path ? path : null,
+    usesElementFactory && node && !isEditableTextNode(node) && !isUnknownElement
+      ? node
+      : null,
+    usesElementFactory && path && !isUnknownElement ? path : null,
     ownRenderRevision
   );
 

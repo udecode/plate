@@ -149,24 +149,6 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
     state.followPeerId !== undefined ||
     state.reservation !== undefined;
 
-  const dropSelectionKeepMetadata = (
-    state: SyncPresencePeerState
-  ): SyncPresencePeerState => ({
-    actor: state.actor,
-    ...(state.followPeerId === undefined
-      ? {}
-      : { followPeerId: state.followPeerId }),
-    ...(state.meta === undefined ? {} : { meta: state.meta }),
-    peer: state.peer,
-    ...(state.pointer === undefined ? {} : { pointer: state.pointer }),
-    ...(state.reservation === undefined
-      ? {}
-      : { reservation: state.reservation }),
-    selection: null,
-    version: state.version,
-    ...(state.viewport === undefined ? {} : { viewport: state.viewport }),
-  });
-
   const presenceForRecipient = (
     state: SyncPresencePeerState,
     recipient: Peer,
@@ -667,8 +649,6 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
       broadcastPresenceLeavePeer,
       broadcastPresenceToAll,
       deliverPresenceFrameToPeer,
-      dropSelectionKeepMetadata,
-      hasProjectedPresenceFields,
       hasVisiblePresence,
       hydrateSlotLeases,
       maskProjectedPresence,
@@ -676,7 +656,6 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
       presenceForRecipient,
       pruneRoomActorLeases,
       removeServerPresenceLease,
-      stripProjectedPresenceFields,
     });
 
   return {
@@ -688,7 +667,6 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
     clearServerPresenceLeases,
     deliverPresenceFrameToPeer,
     deliverPresenceState,
-    dropSelectionKeepMetadata,
     hasProjectedPresenceFields,
     hasVisiblePresence,
     hydrateSlotLeases,

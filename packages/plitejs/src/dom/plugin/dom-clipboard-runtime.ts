@@ -573,6 +573,8 @@ const stepInto = (element: Element, scope: CopyScope): CopyStep => {
     return element.matches(PLITE_STRING_SELECTOR) ? KEEP : ENTER_TEXT;
   }
   if (element.getAttribute('data-editor-node') === 'element') {
+    if (element.hasAttribute('data-unknown-element')) return DROP;
+
     return element.hasAttribute('data-editor-void') ? KEEP : ENTER_ELEMENT_HOST;
   }
   if (element.matches(TEXT_HOST)) {
@@ -735,7 +737,7 @@ const PAINTED_ATTRIBUTE_RE =
 export const cleanDOMClipboardContents = (root: ParentNode) => {
   root
     .querySelectorAll(
-      '[aria-hidden="true"], [data-editor-page-gap-row="true"], input, select, textarea'
+      '[aria-hidden="true"], [data-editor-page-gap-row="true"], [data-unknown-element], input, select, textarea'
     )
     .forEach((chrome) => chrome.remove());
   root

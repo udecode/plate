@@ -2684,7 +2684,8 @@ export const createEditorSchema = <V extends Value = Value>(
     child: Descendant
   ) =>
     contentAllows(schema, content, child) ||
-    (schema.identityMeta.kind === 'derived' &&
+    (schema.unknown === 'preserve' &&
+      !schema.closedLocalWrites &&
       !content.allowsText &&
       content.max !== 0 &&
       ElementApi.isElement(child) &&
@@ -4005,19 +4006,21 @@ export const createEditorSchema = <V extends Value = Value>(
                   (ancestor) => !schema.elements.byType.has(ancestor)
                 ));
 
+            const updateTags = detached
+              ? null
+              : getCurrentUpdateTags(getEditor());
+            const isSyncAdmit = updateTags?.includes('sync-admit') ?? false;
+            const isCollabReplay =
+              (updateTags?.includes('collaboration') ?? false) && !isSyncAdmit;
+
             if (
               schema.unknown !== 'reject' &&
               !isAuthoredKey &&
               !forbidsContentMarks &&
               (isUnknownContext ||
                 (schema.closedLocalWrites &&
-                  (!carried ||
-                    (getCurrentUpdateTags(getEditor()).includes(
-                      'collaboration'
-                    ) &&
-                      !getCurrentUpdateTags(getEditor()).includes(
-                        'sync-admit'
-                      )))))
+                  !isSyncAdmit &&
+                  (!carried || isCollabReplay)))
             ) {
               if (placement === 'element') {
                 snapshotEditorJsonValue(
@@ -4278,19 +4281,21 @@ export const createEditorSchema = <V extends Value = Value>(
                 (ancestor) => !schema.elements.byType.has(ancestor)
               ));
 
+          const updateTags = detached
+            ? null
+            : getCurrentUpdateTags(getEditor());
+          const isSyncAdmit = updateTags?.includes('sync-admit') ?? false;
+          const isCollabReplay =
+            (updateTags?.includes('collaboration') ?? false) && !isSyncAdmit;
+
           if (
             schema.unknown !== 'reject' &&
             !isAuthoredKey &&
             !forbidsContentMarks &&
             (isUnknownContext ||
               (schema.closedLocalWrites &&
-                (!carried ||
-                  (getCurrentUpdateTags(getEditor()).includes(
-                    'collaboration'
-                  ) &&
-                    !getCurrentUpdateTags(getEditor()).includes(
-                      'sync-admit'
-                    )))))
+                !isSyncAdmit &&
+                (!carried || isCollabReplay)))
           ) {
             const snapped = snapshotEditorJsonValue(
               value,

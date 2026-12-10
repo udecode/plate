@@ -705,6 +705,7 @@ const streamForDocumentRoot = (
   const stream = children
     ? buildCommentRootStream(children, {
         isInline: (el) => schema.isInline(el),
+        isOpaqueUnknown: (el) => schema.isOpaqueUnknownElement(el),
         isVoid: (el) => schema.isVoid(el),
       })
     : null;

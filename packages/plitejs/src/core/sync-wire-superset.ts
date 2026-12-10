@@ -1,6 +1,15 @@
 import type { SchemaTarget } from '../interfaces/schema';
 import { canonicalJson } from './schema-compiler/canonical';
+import {
+  type ComparableContentProgram,
+  contentProgramMatchesOnTypes,
+} from './schema-compiler/content';
 import { isWildcardSchemaRootName } from './schema-compiler/derived-queries';
+import { propertySelectorsOverlap } from './schema-compiler/properties';
+import {
+  evaluateTargetIntervalForType,
+  targetMayMatchAnyType,
+} from './schema-compiler/targets';
 import {
   isPlainRecord,
   isPreserveSyncWireContract,
@@ -25,72 +34,37 @@ const compareStrings = (left: string, right: string): number =>
 const canonicalEqual = (left: unknown, right: unknown): boolean =>
   JSON.stringify(canonicalJson(left)) === JSON.stringify(canonicalJson(right));
 
+const toComparableContentProgram = (
+  program: WireContentProgram | undefined,
+  typeSets: ReadonlyArray<readonly string[]>
+): ComparableContentProgram | undefined => {
+  if (program === undefined) return undefined;
+
+  return {
+    allowedElementTypes: typeSets[program.allowedElementTypes] ?? [],
+    allowsText: program.allowsText === true,
+    allowsUnknownElements: program.allowsUnknownElements === true,
+    max: program.max ?? null,
+    min: program.min ?? 0,
+    ...(program.prefix !== undefined ? { prefix: program.prefix } : {}),
+    ...(program.remainder
+      ? { remainder: toComparableContentProgram(program.remainder, typeSets) }
+      : {}),
+  };
+};
+
 const contentProgramMatchesOnClientTypes = (
   serverProgram: WireContentProgram | undefined,
   serverTypeSets: ReadonlyArray<readonly string[]>,
   clientProgram: WireContentProgram | undefined,
   clientTypeSets: ReadonlyArray<readonly string[]>,
   clientDeclared: ReadonlySet<string>
-): boolean => {
-  if (serverProgram === undefined || clientProgram === undefined) {
-    return serverProgram === clientProgram;
-  }
-  const serverAllowsText = serverProgram.allowsText === true;
-  const clientAllowsText = clientProgram.allowsText === true;
-  const serverAllowsUnknown = serverProgram.allowsUnknownElements === true;
-  const clientAllowsUnknown = clientProgram.allowsUnknownElements === true;
-  const serverMin = serverProgram.min ?? 0;
-  const clientMin = clientProgram.min ?? 0;
-  const serverMax = serverProgram.max ?? null;
-  const clientMax = clientProgram.max ?? null;
-
-  if (
-    serverAllowsText !== clientAllowsText ||
-    serverAllowsUnknown !== clientAllowsUnknown ||
-    serverMin !== clientMin ||
-    serverMax !== clientMax ||
-    !canonicalEqual(serverProgram.prefix ?? null, clientProgram.prefix ?? null)
-  ) {
-    return false;
-  }
-
-  const serverAllowed = serverTypeSets[serverProgram.allowedElementTypes] ?? [];
-  const clientAllowed = clientTypeSets[clientProgram.allowedElementTypes] ?? [];
-
-  if (!clientAllowsUnknown) {
-    if (!canonicalEqual(serverAllowed, clientAllowed)) {
-      return false;
-    }
-  } else {
-    const serverOnClient = serverAllowed.filter((type) =>
-      clientDeclared.has(type)
-    );
-    const clientOnClient = clientAllowed.filter((type) =>
-      clientDeclared.has(type)
-    );
-
-    if (!canonicalEqual(serverOnClient, clientOnClient)) {
-      return false;
-    }
-  }
-  if (
-    (serverProgram.remainder === undefined) !==
-    (clientProgram.remainder === undefined)
-  ) {
-    return false;
-  }
-  if (serverProgram.remainder && clientProgram.remainder) {
-    return contentProgramMatchesOnClientTypes(
-      serverProgram.remainder,
-      serverTypeSets,
-      clientProgram.remainder,
-      clientTypeSets,
-      clientDeclared
-    );
-  }
-
-  return true;
-};
+): boolean =>
+  contentProgramMatchesOnTypes(
+    toComparableContentProgram(serverProgram, serverTypeSets),
+    toComparableContentProgram(clientProgram, clientTypeSets),
+    clientDeclared
+  );
 
 type ResolvedWireProperty = Readonly<{
   descriptor: WirePropertyDescriptor;
@@ -101,6 +75,11 @@ type ResolvedWireProperty = Readonly<{
   required: boolean;
   target: SchemaTarget | null;
 }>;
+
+const toSchemaPropertyKey = (
+  key: WirePropertyEntry[2]
+): string | { kind: 'prefix'; prefix: string } =>
+  typeof key === 'string' ? key : { kind: 'prefix', prefix: key.prefix };
 
 const resolveWireProperties = (
   contract: PreserveSyncWireContract
@@ -238,10 +217,14 @@ const isDescriptorSuperset = (
   if (serverDesc.kind === 'enum' && clientDesc.kind === 'enum') {
     if (
       !Array.isArray(serverDesc.values) ||
-      !Array.isArray(clientDesc.values) ||
-      !canonicalEqual(serverDesc.default ?? null, clientDesc.default ?? null) ||
-      Boolean(serverDesc.omitDefault) !== Boolean(clientDesc.omitDefault)
+      !Array.isArray(clientDesc.values)
     ) {
+      return false;
+    }
+    const { values: _serverValues, ...serverRest } = serverDesc;
+    const { values: _clientValues, ...clientRest } = clientDesc;
+
+    if (!canonicalEqual(serverRest, clientRest)) {
       return false;
     }
     const serverValues = new Set(
@@ -252,97 +235,8 @@ const isDescriptorSuperset = (
       serverValues.has(JSON.stringify(canonicalJson(v)))
     );
   }
-  if (serverDesc.kind === 'union' && clientDesc.kind === 'union') {
-    if (
-      !Array.isArray(serverDesc.members) ||
-      !Array.isArray(clientDesc.members) ||
-      !canonicalEqual(serverDesc.default ?? null, clientDesc.default ?? null) ||
-      Boolean(serverDesc.omitDefault) !== Boolean(clientDesc.omitDefault)
-    ) {
-      return false;
-    }
-    const serverMembers = new Set(
-      serverDesc.members.map((m) => JSON.stringify(canonicalJson(m)))
-    );
-
-    return clientDesc.members.every((m) =>
-      serverMembers.has(JSON.stringify(canonicalJson(m)))
-    );
-  }
 
   return false;
-};
-
-type TargetMatchInterval = Readonly<{ may: boolean; must: boolean }>;
-
-const evaluateTargetIntervalForType = (
-  target: SchemaTarget | null | undefined,
-  type: string,
-  serverGroups: ReadonlyMap<string, ReadonlySet<string>>
-): TargetMatchInterval => {
-  if (target === null || target === undefined) {
-    return { may: true, must: true };
-  }
-
-  switch (target.kind) {
-    case 'type': {
-      const matches = target.type === type;
-
-      return { may: matches, must: matches };
-    }
-    case 'types': {
-      const matches = target.types.includes(type);
-
-      return { may: matches, must: matches };
-    }
-    case 'group': {
-      const matches = serverGroups.get(target.group)?.has(type) ?? false;
-
-      return { may: matches, must: matches };
-    }
-    case 'root':
-    case 'parent': {
-      return { may: true, must: false };
-    }
-    case 'not': {
-      const inner = evaluateTargetIntervalForType(
-        target.target,
-        type,
-        serverGroups
-      );
-
-      return { may: !inner.must, must: !inner.may };
-    }
-    case 'and': {
-      let may = true;
-      let must = true;
-
-      for (const child of target.targets) {
-        const part = evaluateTargetIntervalForType(child, type, serverGroups);
-
-        may &&= part.may;
-        must &&= part.must;
-      }
-
-      return { may, must };
-    }
-    case 'or': {
-      let may = false;
-      let must = false;
-
-      for (const child of target.targets) {
-        const part = evaluateTargetIntervalForType(child, type, serverGroups);
-
-        may ||= part.may;
-        must ||= part.must;
-      }
-
-      return { may, must };
-    }
-    default: {
-      return { may: true, must: false };
-    }
-  }
 };
 
 const targetMayMatchAnyClientType = (
@@ -353,16 +247,11 @@ const targetMayMatchAnyClientType = (
   if (target === null || target === undefined) return true;
   if (!isValidTargetAst(target)) return true;
 
-  for (const type of clientDeclared) {
-    if (
-      evaluateTargetIntervalForType(target as SchemaTarget, type, serverGroups)
-        .may
-    ) {
-      return true;
-    }
-  }
-
-  return false;
+  return targetMayMatchAnyType(
+    target as SchemaTarget,
+    clientDeclared,
+    serverGroups
+  );
 };
 
 const extractForeignKeyTargets = (spec: unknown): readonly string[] => {
@@ -755,7 +644,10 @@ export const isWireContractSuperset = (
           serverGroups
         );
 
-        if (clientInterval.may && !serverInterval.must) {
+        if (
+          clientInterval.may !== serverInterval.may ||
+          (clientInterval.may && !serverInterval.must)
+        ) {
           return false;
         }
       }
@@ -764,12 +656,20 @@ export const isWireContractSuperset = (
   for (const [id, serverProp] of serverPropsById) {
     if (clientPropsById.has(id)) continue;
     if (
-      serverProp.required &&
       targetMayMatchAnyClientType(
         serverProp.target,
         clientDeclared,
         serverGroups
-      )
+      ) &&
+      (serverProp.required ||
+        clientResolvedProps.some(
+          (cp) =>
+            cp.placement === serverProp.placement &&
+            propertySelectorsOverlap(
+              toSchemaPropertyKey(cp.key),
+              toSchemaPropertyKey(serverProp.key)
+            )
+        ))
     ) {
       return false;
     }

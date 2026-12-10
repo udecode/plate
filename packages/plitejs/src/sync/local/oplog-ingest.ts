@@ -290,7 +290,12 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
     const prospectivePool = new Map(state.readyEntries);
 
     for (const payload of decodedPayloads) {
-      for (const entry of [...payload.entries, ...(payload.pending ?? [])]) {
+      for (const rawEntry of [...payload.entries, ...(payload.pending ?? [])]) {
+        const entry =
+          rawEntry.schema !== undefined || payload.schema === expectedSchema
+            ? rawEntry
+            : Object.freeze({ ...rawEntry, schema: payload.schema });
+
         if (
           state.shallowRootState !== null &&
           versionVectorContains(state.shallowBaseVvState, entry.id)
@@ -303,7 +308,11 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
     }
 
     for (const payload of decodedPayloads) {
-      for (const entry of [...payload.entries, ...(payload.pending ?? [])]) {
+      for (const rawEntry of [...payload.entries, ...(payload.pending ?? [])]) {
+        const entry =
+          rawEntry.schema !== undefined || payload.schema === expectedSchema
+            ? rawEntry
+            : Object.freeze({ ...rawEntry, schema: payload.schema });
         const key = formatOpId(entry.id);
         const batchHash = batchSeenHashes.get(key);
 

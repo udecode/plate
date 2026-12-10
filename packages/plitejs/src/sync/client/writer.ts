@@ -3308,7 +3308,9 @@ export const createWriter = ({
       connectionEpoch += 1;
       clearHeldEvents();
       stopped = null;
-      rejoiningEpoch = false;
+      if (record.head.epoch !== null || record.confirmed.version !== null) {
+        rejoiningEpoch = false;
+      }
       joined = false;
       stalled = false;
       handedOnConnection = false;

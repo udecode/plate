@@ -663,3 +663,101 @@ export const preserveCompiledSchemaPropertyIdentity = <
 
   return Object.freeze(preserved);
 };
+
+export type TargetMatchInterval = Readonly<{ may: boolean; must: boolean }>;
+
+/**
+ * Over- and under-approximates whether `target` matches an element of `type`
+ * using group membership `groups` (`groupName -> elementTypes`). Context-dependent
+ * `root`/`parent` predicates evaluate to `{ may: true, must: false }`.
+ *
+ * @internal
+ */
+export const evaluateTargetIntervalForType = (
+  target: SchemaTarget | null | undefined,
+  type: string,
+  groups: ReadonlyMap<string, ReadonlySet<string>>
+): TargetMatchInterval => {
+  if (target === null || target === undefined) {
+    return { may: true, must: true };
+  }
+
+  switch (target.kind) {
+    case 'type': {
+      const matches = target.type === type;
+
+      return { may: matches, must: matches };
+    }
+    case 'types': {
+      const matches = target.types.includes(type);
+
+      return { may: matches, must: matches };
+    }
+    case 'group': {
+      const matches = groups.get(target.group)?.has(type) ?? false;
+
+      return { may: matches, must: matches };
+    }
+    case 'root':
+    case 'parent': {
+      return { may: true, must: false };
+    }
+    case 'not': {
+      const inner = evaluateTargetIntervalForType(target.target, type, groups);
+
+      return { may: !inner.must, must: !inner.may };
+    }
+    case 'and': {
+      let may = true;
+      let must = true;
+
+      for (const child of target.targets) {
+        const part = evaluateTargetIntervalForType(child, type, groups);
+
+        may &&= part.may;
+        must &&= part.must;
+      }
+
+      return { may, must };
+    }
+    case 'or': {
+      let may = false;
+      let must = false;
+
+      for (const child of target.targets) {
+        const part = evaluateTargetIntervalForType(child, type, groups);
+
+        may ||= part.may;
+        must ||= part.must;
+      }
+
+      return { may, must };
+    }
+    default: {
+      return { may: true, must: false };
+    }
+  }
+};
+
+/**
+ * Returns `true` if `target` may match any element type in `declaredTypes`.
+ *
+ * @internal
+ */
+export const targetMayMatchAnyType = (
+  target: SchemaTarget | null | undefined,
+  declaredTypes: ReadonlySet<string>,
+  groups: ReadonlyMap<string, ReadonlySet<string>>
+): boolean => {
+  if (target === null || target === undefined) {
+    return declaredTypes.size > 0;
+  }
+
+  for (const type of declaredTypes) {
+    if (evaluateTargetIntervalForType(target, type, groups).may) {
+      return true;
+    }
+  }
+
+  return false;
+};

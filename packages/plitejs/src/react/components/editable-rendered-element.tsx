@@ -7,6 +7,8 @@ import type {
   Element as ElementNode,
   Text as TextNode,
 } from '../..';
+import { getEditorSchema } from '../../core/editor-runtime';
+import type { InternalEditorSchemaApi } from '../../core/editor-schema';
 import type { DOMCoverageSession } from '../../dom/internal';
 import { hasProbeDOM } from '../editable/render-contract-monitor';
 import {
@@ -98,11 +100,14 @@ const useRenderedChildrenGuard = (
 
   useIsomorphicLayoutEffect(() => {
     if (!runtime || !element || !path) return;
+    const schema = getEditorSchema(editor);
+
+    if (schema.isOpaqueUnknownElement(element)) return;
 
     const elementPath = editor.read.nodes.path(element) ?? path;
 
     element.children.forEach((child, index) => {
-      const probe = findUncoveredFirstText(runtime.domCoverage, child, [
+      const probe = findUncoveredFirstText(schema, runtime.domCoverage, child, [
         ...elementPath,
         index,
       ]);
@@ -115,6 +120,7 @@ const useRenderedChildrenGuard = (
 };
 
 const findUncoveredFirstText = (
+  schema: InternalEditorSchemaApi,
   coverage: DOMCoverageSession,
   node: Descendant,
   path: Path
@@ -124,12 +130,17 @@ const findUncoveredFirstText = (
 
     return coverage.getBoundaryForPoint(point) ? null : point;
   }
+  if (schema.isOpaqueUnknownElement(node)) {
+    return null;
+  }
 
   for (let index = 0; index < node.children.length; index++) {
-    const point = findUncoveredFirstText(coverage, node.children[index], [
-      ...path,
-      index,
-    ]);
+    const point = findUncoveredFirstText(
+      schema,
+      coverage,
+      node.children[index],
+      [...path, index]
+    );
 
     if (point) return point;
   }

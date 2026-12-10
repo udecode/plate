@@ -41,6 +41,7 @@ import {
 import {
   isPreserveSyncWireContract,
   isWireContractSuperset,
+  validateSyncWireContractShape,
 } from '../../core/sync-wire-superset';
 import {
   commitOrigin,
@@ -285,22 +286,21 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (message.schema === room.schema) return 'admit';
     if (!isPreserveSyncWireContract(room.wireContract)) return 'protocol';
     if (message.capabilities === undefined) return 'capabilities-required';
-    let capabilityFingerprint: string;
-
     try {
-      capabilityFingerprint = computeSyncWireFingerprintFromContract(
+      const capabilityFingerprint = computeSyncWireFingerprintFromContract(
         message.capabilities
       );
+
+      if (capabilityFingerprint !== message.schema) {
+        return 'protocol';
+      }
+
+      return isWireContractSuperset(room.wireContract, message.capabilities)
+        ? 'admit'
+        : 'protocol';
     } catch {
       return 'protocol';
     }
-    if (capabilityFingerprint !== message.schema) {
-      return 'protocol';
-    }
-
-    return isWireContractSuperset(room.wireContract, message.capabilities)
-      ? 'admit'
-      : 'protocol';
   };
   if (!Number.isSafeInteger(checkpointEvery) || checkpointEvery < 1) {
     throw new RangeError(
@@ -647,12 +647,28 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         !needsAscendingMigration &&
         stored.rules <= SYNC_RULES
       ) {
-        const canSupersetPromote =
-          stored.wireContract != null
-            ? isWireContractSuperset(wireContract, stored.wireContract)
-            : computeLegacyV4WireFingerprints(editor, stored.rules).includes(
-                stored.schema
-              );
+        let canSupersetPromote = false;
+
+        if (stored.wireContract != null) {
+          try {
+            const validStoredContract = validateSyncWireContractShape(
+              stored.wireContract
+            );
+
+            canSupersetPromote =
+              validStoredContract !== null &&
+              computeSyncWireFingerprintFromContract(validStoredContract) ===
+                stored.schema &&
+              isWireContractSuperset(wireContract, validStoredContract);
+          } catch {
+            canSupersetPromote = false;
+          }
+        } else {
+          canSupersetPromote = computeLegacyV4WireFingerprints(
+            editor,
+            stored.rules
+          ).includes(stored.schema);
+        }
 
         if (canSupersetPromote) {
           const replayed = tryReplayEntries();
@@ -1047,9 +1063,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       : storedHistory(room, base);
 
   const unload = (name: string, slot: Slot) => {
-    if (slot.room !== null) {
-      slot.lastKnownSchema = slot.room.schema;
-    }
     slot.room = null;
     if (
       slots.get(name) === slot &&
@@ -1104,7 +1117,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         hookDepth: 0,
         hookTurns: [Promise.resolve()],
         hydratedLeases: false,
-        lastKnownSchema: null,
         name,
         needsReconcile: false,
         observerChain: Promise.resolve(),

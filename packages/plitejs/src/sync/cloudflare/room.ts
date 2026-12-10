@@ -531,6 +531,7 @@ export class SyncRoomHost<
       prevSnapshot !== undefined &&
       prevSnapshot.kind === 'joined' &&
       snapshot.kind === 'joined' &&
+      prevSnapshot.admittedForSchema === snapshot.admittedForSchema &&
       prevSnapshot.epoch === snapshot.epoch &&
       prevSnapshot.grant === snapshot.grant &&
       prevSnapshot.installing === snapshot.installing &&

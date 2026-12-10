@@ -2832,7 +2832,8 @@ export const createLocalOplog = (
       await drainPendingSignatures();
       const ordered = topologicalOrder(state.readyEntries);
       const schema = getSchemaFingerprint();
-      const baseAttestation = await buildBaseAttestationIfSigned({
+      const baseHash = computeBaseDocumentHash(state.baseDocument);
+      const rawBaseAttestation = await buildBaseAttestationIfSigned({
         baseDoc: state.baseDocument,
         schema,
         ...(state.shallowRootState
@@ -2845,6 +2846,12 @@ export const createLocalOplog = (
           ? { shallowRootHashes: state.shallowRootHashesState }
           : {}),
       });
+      const baseAttestation =
+        rawBaseAttestation !== undefined &&
+        rawBaseAttestation.schema === schema &&
+        rawBaseAttestation.baseHash === baseHash
+          ? rawBaseAttestation
+          : undefined;
       const capabilities = collectReferencedCapabilities(
         ordered,
         baseAttestation?.capabilityCid
@@ -2852,7 +2859,7 @@ export const createLocalOplog = (
 
       return buildOplogAuditChain({
         baseAttestation,
-        baseHash: computeBaseDocumentHash(state.baseDocument),
+        baseHash,
         capabilities,
         docId,
         documentDigest: canonicalDocumentDigest(state.currentDocument),
