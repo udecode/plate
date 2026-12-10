@@ -1,5 +1,4 @@
-import isEqual from 'lodash/isEqual.js';
-
+import { valueEqual as isEqual } from '../../../internal/utils/valueEqual';
 import type { HtmlMatcher } from '../../plugin';
 
 const HTML_MATCHER_FIELDS = new Set([

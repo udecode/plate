@@ -1,5 +1,3 @@
-import isEqual from 'lodash/isEqual.js';
-
 import {
   type Element,
   type EditorStateView,
@@ -21,6 +19,7 @@ import {
   getCompiledPlatePluginByKey,
   getCompiledPlatePluginByType,
 } from '../../../internal/plugin/compilePlateModel';
+import { valueEqual as isEqual } from '../../../internal/utils/valueEqual';
 import type { Editor } from '../../editor';
 import { definePlugin, type DefinitionOf } from '../../plugin';
 import { DOMPlugin } from '../dom/DOMPlugin';

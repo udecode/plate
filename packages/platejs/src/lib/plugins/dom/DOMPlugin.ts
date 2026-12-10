@@ -1,6 +1,3 @@
-import isUndefined from 'lodash/isUndefined.js';
-import omitBy from 'lodash/omitBy.js';
-
 import type {
   DOMApi as RuntimeDomApi,
   DOMClipboardApi,
@@ -19,6 +16,7 @@ import {
   type TxDeclaredMethod,
   txLocate,
 } from '../../../facade';
+import { omitUndefined } from '../../../internal/utils/valueEqual';
 import { definePlugin } from '../../plugin';
 import { getPlateClipboardFormatKey } from './clipboardFormatKey.internal';
 import { plateDOMPlugin } from './plateDOMPlugin.internal';
@@ -218,7 +216,7 @@ export const DOMPlugin = definePlugin('dom', {
                 ...(typeof previousState.scrollOptions === 'object'
                   ? previousState.scrollOptions
                   : {}),
-                ...omitBy(options.scrollOptions, isUndefined),
+                ...omitUndefined(options.scrollOptions),
               }
             : (options.scrollOptions ?? previousState.scrollOptions);
 
@@ -226,15 +224,10 @@ export const DOMPlugin = definePlugin('dom', {
           ...previousState,
           scrollChanges: {
             ...previousState.scrollChanges,
-            ...omitBy(options.changes ?? {}, isUndefined),
+            ...omitUndefined(options.changes ?? {}),
           },
           scrollOptions,
-          ...omitBy(
-            {
-              scrollMode: options.mode,
-            },
-            isUndefined
-          ),
+          ...(options.mode === undefined ? {} : { scrollMode: options.mode }),
         });
       }
 

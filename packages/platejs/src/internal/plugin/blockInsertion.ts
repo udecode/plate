@@ -1,5 +1,3 @@
-import isEqual from 'lodash/isEqual.js';
-
 import {
   ElementApi,
   getCompiledEditorSchemaFromApi,
@@ -19,6 +17,7 @@ import type {
   BlockInsertOptions,
   BlockUpsertOptions,
 } from '../../lib/editor/pluginRuntimeTypes';
+import { valueEqual as isEqual } from '../utils/valueEqual';
 import {
   getPlateModelPublication,
   isPlateBlockContent,

@@ -1,6 +1,3 @@
-import isUndefined from 'lodash/isUndefined.js';
-import omitBy from 'lodash/omitBy.js';
-
 import {
   isUrl as defaultIsUrl,
   type BasePluginContext,
@@ -25,6 +22,7 @@ import type { TxDeclaredMethod } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { getCaretAnchor } from '../../../internal/plugin/insertionAnchor';
 import { decideUrl, isBlobUri } from '../../../internal/utils/urlPolicy';
+import { omitUndefined } from '../../../internal/utils/valueEqual';
 import type {
   AlignedMediaInsertInput,
   FileInsertInput,
@@ -410,7 +408,7 @@ export function defineMediaPlugin(
             ...normalized,
           };
           const element = {
-            ...omitBy(properties, isUndefined),
+            ...omitUndefined(properties),
             children: createMediaChildren(caption),
             type,
           };

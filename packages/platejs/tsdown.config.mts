@@ -134,15 +134,20 @@ export default createPlatePackageConfig({
   runtimeImportBoundaries: [
     {
       entry: 'dist/index.js',
-      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      forbiddenPackages: [
+        'diff-match-patch-ts',
+        'lodash',
+        'react',
+        'react-dom',
+      ],
     },
     {
       entry: 'dist/react/index.js',
-      forbiddenPackages: ['diff-match-patch-ts'],
+      forbiddenPackages: ['diff-match-patch-ts', 'lodash'],
     },
     {
       entry: 'dist/static/index.js',
-      forbiddenPackages: ['diff-match-patch-ts'],
+      forbiddenPackages: ['diff-match-patch-ts', 'lodash'],
     },
     {
       entry: 'dist/authored/index.js',

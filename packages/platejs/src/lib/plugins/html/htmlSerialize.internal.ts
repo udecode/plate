@@ -1,5 +1,3 @@
-import isEqual from 'lodash/isEqual.js';
-
 import {
   type ContentSlice,
   ElementApi,
@@ -21,6 +19,7 @@ import {
   createPluginFormatModelView,
   type createPluginFormatOperationContext,
 } from '../../../internal/plugin/pluginFormatOperation';
+import { valueEqual as isEqual } from '../../../internal/utils/valueEqual';
 import type { Editor } from '../../editor';
 import type {
   HtmlContentToken,

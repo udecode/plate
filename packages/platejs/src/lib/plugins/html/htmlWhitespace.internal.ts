@@ -1,5 +1,8 @@
 import { ElementApi, TextApi, type Descendant } from '../../../facade';
+import { valueEqual as fastJsonEqual } from '../../../internal/utils/valueEqual';
 import { isHtmlBlockElement, isHtmlElement, isHtmlText } from './htmlDom';
+
+export { fastJsonEqual };
 
 const LEADING_WHITE_SPACE_RE = /^\s+/;
 
@@ -223,76 +226,6 @@ export const collapseWhiteSpace = (element: HTMLElement) => {
   });
 
   return element;
-};
-
-export const fastJsonEqual = (left: unknown, right: unknown): boolean => {
-  if (left === right) return true;
-  if (Number.isNaN(left) && Number.isNaN(right)) return true;
-  if (
-    typeof left !== 'object' ||
-    left === null ||
-    typeof right !== 'object' ||
-    right === null
-  ) {
-    return false;
-  }
-  if (Array.isArray(left)) {
-    if (!Array.isArray(right) || left.length !== right.length) return false;
-    for (let i = 0; i < left.length; i += 1) {
-      if (!fastJsonEqual(left[i], right[i])) return false;
-    }
-
-    return true;
-  }
-  if (Array.isArray(right)) return false;
-
-  if (left instanceof Date || right instanceof Date) {
-    return (
-      left instanceof Date &&
-      right instanceof Date &&
-      Object.is(left.getTime(), right.getTime())
-    );
-  }
-  if (left instanceof RegExp || right instanceof RegExp) {
-    return (
-      left instanceof RegExp &&
-      right instanceof RegExp &&
-      left.source === right.source &&
-      left.flags === right.flags
-    );
-  }
-
-  const leftProto = Object.getPrototypeOf(left);
-  const rightProto = Object.getPrototypeOf(right);
-
-  if (
-    (leftProto !== Object.prototype && leftProto !== null) ||
-    (rightProto !== Object.prototype && rightProto !== null) ||
-    leftProto !== rightProto
-  ) {
-    return false;
-  }
-
-  const leftObj = left as Record<string, unknown>;
-  const rightObj = right as Record<string, unknown>;
-  let leftCount = 0;
-
-  for (const key in leftObj) {
-    if (!Object.hasOwn(leftObj, key)) continue;
-    leftCount += 1;
-    if (!Object.hasOwn(rightObj, key)) return false;
-    if (!fastJsonEqual(leftObj[key], rightObj[key])) return false;
-  }
-
-  let rightCount = 0;
-
-  for (const key in rightObj) {
-    if (!Object.hasOwn(rightObj, key)) continue;
-    rightCount += 1;
-    if (rightCount > leftCount) return false;
-  }
-
-  return leftCount === rightCount;
 };
 
 const sameTextMarks = (

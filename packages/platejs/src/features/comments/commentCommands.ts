@@ -1,6 +1,5 @@
-import isEqual from 'lodash/isEqual.js';
-
 import type { Value } from '../../core';
+import { valueEqual as isEqual } from '../../internal/utils/valueEqual';
 import type {
   CommentAnchor,
   CommentMessage,

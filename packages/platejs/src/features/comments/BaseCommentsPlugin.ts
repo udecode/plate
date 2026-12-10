@@ -1,5 +1,3 @@
-import isEqual from 'lodash/isEqual.js';
-
 import {
   defineEffect,
   definePlugin,
@@ -86,6 +84,7 @@ import {
   resolveCommentAnchor,
   resolveElementTargetRange,
 } from '../../internal/comments/comment-anchor.internal';
+import { valueEqual as isEqual } from '../../internal/utils/valueEqual';
 import { readEditorAuthor } from '../../lib/editor/editorUser.internal';
 import { createActivePresentationRegistry } from './comment-active-presentations.internal';
 import {
