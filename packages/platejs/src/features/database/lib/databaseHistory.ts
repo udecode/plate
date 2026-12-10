@@ -50,15 +50,15 @@ const MSG: Record<string, string> = {
   send: 'the request did not answer',
   unsaved: 'the change was not saved',
 };
-const stepKeys = ({ added, after, databaseId: db }: Step, write?: boolean) => [
-  ...added.flatMap(({ rowId }) =>
-    write ? [`r:${db}\0${rowId}`] : [`r:${db}\0${rowId}`, `c:${db}\0${rowId}`]
-  ),
+let nextSeq = 1;
+const stepKeys = ({ added, after, databaseId: db }: Step, w?: boolean) => [
+  ...added.map((a) => `r:${db}\0${a.rowId}`),
+  ...(w ? [] : added.map((a) => `c:${db}\0${a.rowId}`)),
   ...after.flatMap(({ cells, rowId, title }) => {
     const r = `${db}\0${rowId}`;
     const keys = Object.keys(cells ?? {}).map((col) => `f:${r}\0${col}`);
     if (title !== undefined) keys.push(`t:${r}`);
-    if (keys.length) keys.push(`${write ? 'c' : 'r'}:${r}`);
+    if (keys.length) keys.push(`${w ? 'c' : 'r'}:${r}`);
     return keys;
   }),
 ];
@@ -75,18 +75,14 @@ const buildRequest = (step: Step): DatabaseReplayRequest => {
   }
   return req;
 };
-
+const errMsg = (c: DatabaseHistoryError) =>
+  ('reason' in c && c.reason?.trim()) || '';
 /** Create a history controller that records and replays database writes on editor undo/redo. */
 export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
   const { abortMs = REPLAY_ABORT_MS, timeoutMs = REPLAY_TIMEOUT_MS } = opt;
-  let seq = 0;
   const taint = new Map<string, number>();
   const pending = new Map<string, number>();
   const listeners = new Set<() => void>();
-  const classify = (error: unknown) => {
-    const c = opt.classifyError(error);
-    return { kind: c.kind, reason: ('reason' in c && c.reason?.trim()) || '' };
-  };
   const skip = (step: Step, cause: string, mark: number, cascade?: false) => {
     const reason = cause.trim() || 'Could not save the database.';
     for (const k of stepKeys(step, true)) {
@@ -110,11 +106,12 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
   };
   const replayWrite = async (initial: Step, { firstWrite }: Ctx<Step>) => {
     let step = initial;
-    const mark = Math.max(seq, 1);
+    const mark = nextSeq;
     const early = precheck(step, mark);
     if (early) return early;
     let phase = step.before === null && firstWrite ? 'save' : 'queue';
     let out: Res<Step> | null = null;
+    let applied: DatabaseReplayRequest | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = Date.now() + timeoutMs;
     const saved = firstWrite?.catch(() => null);
@@ -138,31 +135,35 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
       phase = 'send';
       const ac = new AbortController();
       const abortTimer = setTimeout(() => ac.abort(), abortMs);
-      let sent = false;
       try {
         await opt.send(req, ac.signal);
-        sent = true;
-        if (!out) opt.apply(req);
+        applied = req;
       } catch (error) {
-        if (sent || out) return out ?? { status: 'applied', value: step };
-        const { kind, reason } = classify(error);
-        return skip(step, reason || MSG[kind] || '', mark);
+        if (out) return out;
+        const c = opt.classifyError(error);
+        return skip(step, errMsg(c) || MSG[c.kind] || '', mark);
       } finally {
         clearTimeout(abortTimer);
       }
       return out ?? { status: 'applied', value: step };
     };
-    bump(step.databaseId, 1);
+    const db = step.databaseId;
+    bump(db, 1);
     try {
-      return await Promise.race([
-        opt.queue(step.databaseId, runQueued),
-        new Promise<Res<Step>>((resolve) => {
-          timer = setTimeout(() => resolve(giveUp()), timeoutMs);
-        }),
-      ]);
+      const limit = new Promise<Res<Step>>((resolve) => {
+        timer = setTimeout(() => resolve(giveUp()), timeoutMs);
+      });
+      const res = await Promise.race([limit, opt.queue(db, runQueued)]);
+      if (!applied || out) return res;
+      try {
+        opt.apply(applied);
+      } catch {
+        // ignore optimistic cache errors
+      }
+      return res;
     } finally {
       clearTimeout(timer);
-      bump(step.databaseId, -1);
+      bump(db, -1);
     }
   };
   return {
@@ -172,13 +173,13 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
       save: () => Promise<{ old: DatabaseRowValues[] }>;
       step: Step;
     }) => {
-      const rec: Step = { ...input.step, seq: (seq += 1) };
+      const rec: Step = { ...input.step, seq: (nextSeq += 1) };
       const firstWrite: Promise<Res<Step>> = input.save().then(
         ({ old }) => ({ status: 'applied', value: { ...rec, before: old } }),
         (error: unknown) => {
-          const { kind, reason } = classify(error);
-          return kind !== 'error' && kind !== 'unanswered'
-            ? { reason: reason || kind, status: 'blocked' }
+          const c = opt.classifyError(error);
+          return c.kind !== 'error' && c.kind !== 'unanswered'
+            ? { reason: errMsg(c) || c.kind, status: 'blocked' }
             : { status: 'applied', value: { ...rec, unanswered: true } };
         }
       );
