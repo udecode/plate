@@ -276,12 +276,10 @@ const evaluateCommandChainInRead = <
     return true;
   };
   const tags = () => getActiveEditorUpdateTags(owner);
+  const hasAroundEntries = entries.some((entry) => entry.kind === 'around');
   let defaultResult: EditorCommandResult | undefined;
   let probeSentinel: TransactionSpec | undefined;
   let pendingLiveWriter: CommandLiveWriter | undefined;
-  let pendingLiveSentinel: TransactionSpec | undefined;
-  let liveMaterialized = false;
-  let liveMaterializedResult: EditorCommandResult | undefined;
   let inputOverridden = false;
   let materialHandlers: Set<string> | null = null;
   const markMaterial = (name: string) => {
@@ -308,16 +306,16 @@ const evaluateCommandChainInRead = <
     if (!registration) {
       if (
         allowLive &&
+        !hasAroundEntries &&
         livePlanner &&
         !livePlanner.mayCancelInWrite &&
         !probeMode &&
         restores.length === 0 &&
         !isBuildingTransactionSpec(owner)
       ) {
-        const currentState = readState();
         const writer = livePlanner.plan({
           input: preparedInput,
-          state: currentState,
+          state: readState(),
           tags: tags(),
         });
 
@@ -326,22 +324,10 @@ const evaluateCommandChainInRead = <
 
           return false;
         }
-
-        const lazySentinel = createLazySpecSentinel(() => {
-          liveMaterialized = true;
-          liveMaterializedResult = currentState.transaction((tx) => {
-            writer(tx);
-          });
-
-          return liveMaterializedResult;
-        });
-
-        probeSentinel = lazySentinel;
-        pendingLiveSentinel = lazySentinel;
         pendingLiveWriter = writer;
-        defaultResult = lazySentinel;
+        defaultResult = false;
 
-        return lazySentinel;
+        return false;
       }
 
       const runDefault = () =>
@@ -491,7 +477,7 @@ const evaluateCommandChainInRead = <
       markMaterial(registration.owner);
     }
 
-    if (delegated) {
+    if (delegated && delegatedResult !== undefined) {
       if (
         commandResult !== delegatedResult &&
         !(
@@ -561,9 +547,9 @@ const evaluateCommandChainInRead = <
 
     if (
       allowLive &&
+      !hasAroundEntries &&
       pendingLiveWriter &&
-      result === pendingLiveSentinel &&
-      !liveMaterialized &&
+      result === false &&
       restores.length === 0
     ) {
       return {
@@ -574,12 +560,8 @@ const evaluateCommandChainInRead = <
       };
     }
 
-    const resolvedResult =
-      result === pendingLiveSentinel && liveMaterialized
-        ? (liveMaterializedResult ?? false)
-        : result;
     const nativeEquivalent =
-      resolvedResult !== false &&
+      result !== false &&
       result === defaultResult &&
       !inputOverridden &&
       materialHandlers === null;
@@ -590,7 +572,7 @@ const evaluateCommandChainInRead = <
           ? EMPTY_MATERIAL_HANDLERS
           : Object.freeze([...materialHandlers]),
       nativeEquivalent,
-      result: resolvedResult,
+      result,
     });
   } finally {
     for (let index = restores.length - 1; index >= 0; index -= 1) {
@@ -648,7 +630,6 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   input: Input
 ): boolean | undefined => {
   const owner = getEditorRuntimeOwner(editor);
-  const wasInTransaction = isInTransaction(owner);
   const resolveTargetFor = (nextInput: Input): ImplicitTargetResolution => {
     if (
       !isImplicitTargetCommand(command, nextInput) ||
@@ -669,9 +650,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   const runUnframed = () => {
     const located = locateCommandInput(command, input, unframedPlace(editor));
     const canRunLive =
-      !wasInTransaction &&
-      !isEditorLensView(editor) &&
-      !isBuildingTransactionSpec(owner);
+      !isEditorLensView(editor) && !isBuildingTransactionSpec(owner);
 
     return (
       located !== null &&

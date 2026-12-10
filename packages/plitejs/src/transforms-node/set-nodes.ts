@@ -334,50 +334,65 @@ export const setNodes = ((
           nodeMatch(leafNode, start.path) &&
           !isSoleText(editor, start.path)
         ) {
-          const { hasChanges, newProperties, properties } = diffNodeProps(
+          const splitRoot = getActiveUpdateRoot(editor) ?? 'main';
+          const splitProps = getEditorSchema(editor).textPropertiesForSplitAt(
             leafNode,
             start.path,
-            (a, b) => a !== b
+            splitRoot
+          );
+          const keepsAllLeafPropsOnSplit = Object.keys(leafNode).every(
+            (key) =>
+              key === 'text' ||
+              (Object.hasOwn(splitProps, key) &&
+                splitProps[key] === (leafNode as Record<string, unknown>)[key])
           );
 
-          if (hasChanges) {
-            const pointRoot = start.root ?? end.root;
-            const targetPath =
-              start.offset > 0 ? PathApi.next(start.path) : start.path;
-            const nextStart: Point = {
-              offset: 0,
-              path: targetPath,
-              ...(pointRoot !== undefined ? { root: pointRoot } : {}),
-            };
-            const nextEnd: Point = {
-              offset: end.offset - start.offset,
-              path: targetPath,
-              ...(pointRoot !== undefined ? { root: pointRoot } : {}),
-            };
-            const preservedRange = RangeApi.isBackward(at)
-              ? { anchor: nextEnd, focus: nextStart }
-              : { anchor: nextStart, focus: nextEnd };
-            let changed = false;
+          if (keepsAllLeafPropsOnSplit) {
+            const { hasChanges, newProperties, properties } = diffNodeProps(
+              leafNode,
+              start.path,
+              (a, b) => a !== b
+            );
 
-            applyBuiltDocumentChange(editor, (builder, innerRoot) => {
-              const step = builder.splitAndSetTextMarks(
-                innerRoot,
-                start.path,
-                start.offset,
-                end.offset,
-                newProperties,
-                properties
-              );
+            if (hasChanges) {
+              const pointRoot = start.root ?? end.root;
+              const targetPath =
+                start.offset > 0 ? PathApi.next(start.path) : start.path;
+              const nextStart: Point = {
+                offset: 0,
+                path: targetPath,
+                ...(pointRoot !== undefined ? { root: pointRoot } : {}),
+              };
+              const nextEnd: Point = {
+                offset: end.offset - start.offset,
+                path: targetPath,
+                ...(pointRoot !== undefined ? { root: pointRoot } : {}),
+              };
+              const preservedRange = RangeApi.isBackward(at)
+                ? { anchor: nextEnd, focus: nextStart }
+                : { anchor: nextStart, focus: nextEnd };
+              let changed = false;
 
-              changed = !step.change.empty;
-              return step;
-            });
-            if (changed && options.at == null) {
-              withoutPlacement(editor, () => select(editor, preservedRange));
+              applyBuiltDocumentChange(editor, (builder, innerRoot) => {
+                const step = builder.splitAndSetTextMarks(
+                  innerRoot,
+                  start.path,
+                  start.offset,
+                  end.offset,
+                  newProperties,
+                  properties
+                );
+
+                changed = !step.change.empty;
+                return step;
+              });
+              if (changed && options.at == null) {
+                withoutPlacement(editor, () => select(editor, preservedRange));
+              }
             }
-          }
 
-          return;
+            return;
+          }
         }
       }
 

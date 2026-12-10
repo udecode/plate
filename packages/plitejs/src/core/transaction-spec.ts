@@ -226,20 +226,25 @@ const TRANSACTION_SPEC_HAS_DIRTY_STATE = new WeakSet<TransactionSpec>();
  *
  * @internal
  */
-export const hasTransactionSpecMutation = (spec: TransactionSpec): boolean =>
-  !spec.changes.empty ||
-  spec.effects.length > 0 ||
-  spec.selection !== undefined ||
-  spec.tags.length > 0 ||
-  spec.annotations.length > 0 ||
-  TRANSACTION_SPEC_SESSION_RECORDS.has(spec) ||
-  TRANSACTION_SPEC_HAS_DIRTY_STATE.has(spec) ||
-  TRANSACTION_SPEC_DOCUMENT_STATES.has(spec) ||
-  TRANSACTION_SPEC_CONTENT_SLICE_ROOTS.has(spec) ||
-  TRANSACTION_SPEC_DELETED_ROOTS.has(spec) ||
-  TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.has(spec) ||
-  TRANSACTION_SPEC_STAGED_SPECULATIVE.has(spec) ||
-  TRANSACTION_SPEC_STAGED_SHARED_KEYS.has(spec);
+export const hasTransactionSpecMutation = (spec: TransactionSpec): boolean => {
+  const resolved = resolveTransactionSpec(spec);
+
+  return (
+    !resolved.changes.empty ||
+    resolved.effects.length > 0 ||
+    resolved.selection !== undefined ||
+    resolved.tags.length > 0 ||
+    resolved.annotations.length > 0 ||
+    TRANSACTION_SPEC_SESSION_RECORDS.has(resolved) ||
+    TRANSACTION_SPEC_HAS_DIRTY_STATE.has(resolved) ||
+    TRANSACTION_SPEC_DOCUMENT_STATES.has(resolved) ||
+    TRANSACTION_SPEC_CONTENT_SLICE_ROOTS.has(resolved) ||
+    TRANSACTION_SPEC_DELETED_ROOTS.has(resolved) ||
+    TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.has(resolved) ||
+    TRANSACTION_SPEC_STAGED_SPECULATIVE.has(resolved) ||
+    TRANSACTION_SPEC_STAGED_SHARED_KEYS.has(resolved)
+  );
+};
 
 const PLACING = new WeakSet<TransactionSpecContext>();
 

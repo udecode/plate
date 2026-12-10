@@ -169,12 +169,14 @@ const isTextStartSplit = (
   editor: Editor,
   node: Node,
   point: Point,
-  path: Path
+  path: Path,
+  highestPath: Path
 ) =>
   NodeApi.isText(node) &&
   PathApi.equals(path, point.path) &&
   point.offset === 0 &&
-  (node.text.length > 0 ||
+  (path.length <= highestPath.length ||
+    node.text.length > 0 ||
     isInlineStartSplit(
       editor,
       editorParent(editor, path)[0],
@@ -505,7 +507,8 @@ const runSplitNodes = (
               !didSplitDescendant && editorIsEnd(editor, point, path);
 
             const textStart =
-              always && isTextStartSplit(editor, node, splitPoint, path);
+              always &&
+              isTextStartSplit(editor, node, splitPoint, path, highestPath);
 
             if (
               (textEndForwardPoint && PathApi.equals(path, splitPoint.path)) ||
@@ -546,6 +549,12 @@ const runSplitNodes = (
                 }
               }
 
+              const isContainerSplit =
+                NodeApi.isElement(node) &&
+                node.children.length > 0 &&
+                !node.children.some(NodeApi.isText);
+
+              if (isContainerSplit) flushPlannedSplits();
               plannedSplits.push({
                 path,
                 position,
@@ -557,6 +566,7 @@ const runSplitNodes = (
                   keepType || startsParentNewHalf
                 ),
               });
+              if (isContainerSplit) flushPlannedSplits();
 
               if (
                 preservedStartTextProps &&

@@ -412,25 +412,27 @@ const rangeMapDeleteRange = <V>(
 /** Delete a list of integer keys, coalescing contiguous runs into O(log N) range drops. */
 export const rangeMapDeleteRuns = <V>(
   map: RangeMap<V>,
-  keys: number[],
+  keys: readonly number[],
   edit: object,
   copied?: SlotCounter
 ): RangeMap<V> => {
   if (!map.root || keys.length === 0) return map;
 
+  let sorted: readonly number[] = keys;
+
   for (let i = 1; i < keys.length; i += 1) {
     if (keys[i] < keys[i - 1]) {
-      keys.sort((a, b) => a - b);
+      sorted = [...keys].sort((a, b) => a - b);
       break;
     }
   }
 
   let current = map;
-  let runStart = keys[0];
+  let runStart = sorted[0];
   let runEnd = runStart;
 
-  for (let i = 1; i < keys.length; i += 1) {
-    const key = keys[i];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const key = sorted[i];
 
     if (key === runEnd) continue;
     if (key === runEnd + 1) {

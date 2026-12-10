@@ -7,10 +7,11 @@ import {
   attachV4Steps,
   createInternalDocumentChange,
   type DocumentChange,
+  getAttachedV4Steps,
+  getAuthoritativeV4Steps,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
   getV4Steps,
-  hasAttachedV4Steps,
   isUnboundV4DocumentChange,
   mapInternalDocumentChangePosition,
   valueRootIndex,
@@ -544,7 +545,13 @@ export const decideForReplay = (
       }
     : decided;
 
-  if (!result.change.empty && !hasAttachedV4Steps(result.change)) {
+  if (
+    !result.change.empty &&
+    !(
+      getAttachedV4Steps(result.change) ??
+      getAuthoritativeV4Steps(result.change)
+    )
+  ) {
     try {
       attachV4Steps(
         result.change,
@@ -1025,7 +1032,10 @@ export const keepingGapSpares = (
           head
         );
 
-  if (!result.empty && !hasAttachedV4Steps(result)) {
+  if (
+    !result.empty &&
+    !(getAttachedV4Steps(result) ?? getAuthoritativeV4Steps(result))
+  ) {
     try {
       attachV4Steps(
         result,

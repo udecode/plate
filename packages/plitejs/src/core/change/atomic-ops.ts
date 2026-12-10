@@ -274,6 +274,15 @@ export const splitAndSetTextMarksChange = (
   if (!isTextNode(node)) {
     throw new Error('splitAndSetTextMarksChange requires a text node.');
   }
+  if (
+    !Number.isInteger(startOffset) ||
+    !Number.isInteger(endOffset) ||
+    startOffset < 0 ||
+    startOffset >= endOffset ||
+    endOffset > node.text.length
+  ) {
+    throw new RangeError(`Invalid mark range [${startOffset}, ${endOffset}).`);
+  }
 
   const origProps = nodeProps(node);
   const markedProps = mergeNodeProps(node, properties, newProperties, false);

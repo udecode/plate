@@ -1743,6 +1743,8 @@ export class TopologyBuilder {
     const kind = elementKind(node);
     const cell = takeCellAddress();
     const nodeKey = keyOf(node, path);
+
+    if (nodeKey) this.setKey(nodeKey, cell);
     let childSummary: TypeSummary | null = null;
     let children = NO_TREE;
     let soleChild = false;
@@ -1783,7 +1785,6 @@ export class TopologyBuilder {
       sole: soleChild,
       sum: summary,
     });
-    if (nodeKey) this.setKey(nodeKey, cell);
     if (!this.bulk) this.reorderOwnersOf(kind);
     this.holdAll(cell, held);
     return { address: cell, summary };

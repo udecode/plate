@@ -21,6 +21,7 @@ import {
   isInTransaction,
   registerLazyTransactionSpecResolver,
   withEditorTargetRuntime,
+  withLiveTransactionCheckpoint,
 } from './public-state';
 import { finalizeTransactionRepresentation } from './transaction-spec';
 import { withViewPlacement } from './view-carets';
@@ -48,8 +49,10 @@ export const createLazySpecSentinel = (
   let value: EditorCommandResult | undefined;
   const materialize = () => {
     if (!done) {
+      const built = build();
+
+      value = built;
       done = true;
-      value = build();
     }
     return value;
   };
@@ -58,9 +61,12 @@ export const createLazySpecSentinel = (
 
     return real && typeof real === 'object' ? real : null;
   };
+  const no = () => false;
   const lazySentinel = new Proxy(
     {},
     {
+      defineProperty: no,
+      deleteProperty: no,
       get(_target, prop) {
         const real = resolve();
 
@@ -82,6 +88,9 @@ export const createLazySpecSentinel = (
 
         return real ? Reflect.ownKeys(real) : [];
       },
+      preventExtensions: no,
+      set: no,
+      setPrototypeOf: no,
     }
   ) as unknown as TransactionSpec;
 
@@ -93,6 +102,14 @@ export const createLazySpecSentinel = (
   return lazySentinel;
 };
 
+const assertSelectionUnchanged = (commandId: string, changed: boolean) => {
+  if (changed) {
+    throw new Error(
+      `Command "${commandId}" declares selection: true, so it cannot change content.`
+    );
+  }
+};
+
 export const assertSelectionCommandUnchanged = <
   Input,
   TEditor extends BaseEditor<any, any>,
@@ -100,10 +117,8 @@ export const assertSelectionCommandUnchanged = <
   command: EditorCommand<Input, TEditor>,
   spec: TransactionSpec
 ) => {
-  if (getCommandRuntime(command).selection && !spec.changes.empty) {
-    throw new Error(
-      `Command "${command.id}" declares selection: true, so it cannot change content.`
-    );
+  if (getCommandRuntime(command).selection) {
+    assertSelectionUnchanged(command.id, !spec.changes.empty);
   }
 };
 
@@ -156,7 +171,7 @@ const runLiveWriterInTransaction = <
   owner: Editor,
   command: EditorCommand<Input, TEditor>,
   writer: CommandLiveWriter
-): boolean => {
+): boolean | undefined => {
   const selectionOnly = getCommandRuntime(command).selection;
   const runInTx = (
     tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>,
@@ -169,12 +184,10 @@ const runLiveWriterInTransaction = <
 
     if (applied === false) return false;
     tx.tags.add('semantic-command');
-    if (
-      selectionOnly &&
-      getActiveDocumentChangeBuilder(owner).value !== beforeDoc
-    ) {
-      throw new Error(
-        `Command "${command.id}" declares selection: true, so it cannot change content.`
+    if (selectionOnly) {
+      assertSelectionUnchanged(
+        command.id,
+        getActiveDocumentChangeBuilder(owner).value !== beforeDoc
       );
     }
     if (finalizeAfter && wasCanonical && !selectionOnly) {
@@ -195,12 +208,13 @@ const runLiveWriterInTransaction = <
         : getActiveEditorTransaction(owner);
 
     if (activeTx) {
-      return runInTx(activeTx, true);
+      return withLiveTransactionCheckpoint(owner, () =>
+        runInTx(activeTx, true)
+      );
     }
   }
 
-  return (
-    editor.update({ tags: 'semantic-command' }, (tx) => runInTx(tx, false)) !==
-    false
+  return editor.update({ tags: 'semantic-command' }, (tx) =>
+    runInTx(tx, false)
   );
 };

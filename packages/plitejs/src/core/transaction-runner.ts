@@ -1570,21 +1570,88 @@ export const registerEditorRecordCommitHook = (
   };
 };
 
-const isLocalAuthorRecordTransaction = (
+const buildCommonCommitFields = (
+  editor: Editor,
   snapshot: TransactionSnapshot,
-  skipCorrections?: boolean
-): boolean =>
-  !skipCorrections &&
-  !snapshot.skipCorrections &&
+  draftContext: TransactionSpecContext,
+  before: EditorSnapshot,
+  after: EditorSnapshot,
+  beforeValue: EditorDocumentValue,
+  afterValue: EditorDocumentValue,
+  changes: DocumentChange
+) => {
+  const selectionBefore = cloneValue(snapshot.selection);
+  const selectionAfter = cloneValue(draftContext.caret.selection);
+  const beforeIndexAt = (root: string) =>
+    root === MAIN_ROOT_KEY
+      ? before.index
+      : Object.hasOwn(beforeValue.roots ?? {}, root)
+        ? (snapshot.baseRuntimeIndexes.get(root)?.() ??
+          snapshot.baseSnapshots.get(root)?.index)
+        : undefined;
+  const recreatedRoots =
+    snapshot.deletedRoots.size > 0
+      ? new Set(
+          [...snapshot.deletedRoots].filter((root) =>
+            Object.hasOwn(afterValue.roots ?? {}, root)
+          )
+        )
+      : undefined;
+
+  return {
+    after,
+    afterIndexAt: (root: string) =>
+      Object.hasOwn(afterValue.roots ?? {}, root)
+        ? (snapshot.rootIndexes.get(root) ??
+          snapshot.baseRuntimeIndexes.get(root)?.())
+        : undefined,
+    afterValue,
+    annotations: Object.fromEntries(
+      [...snapshot.annotations].map(([key, entry]) => [key, entry.value])
+    ),
+    ...(snapshot.author !== undefined ? { author: snapshot.author } : {}),
+    before,
+    beforeIndexAt,
+    beforeValue,
+    changes,
+    dirtyStateKeys: [...snapshot.dirtyStateKeys],
+    editor,
+    effects: [...snapshot.effects],
+    ...(snapshot.origin !== undefined ? { origin: snapshot.origin } : {}),
+    recreatedRoots:
+      recreatedRoots && recreatedRoots.size > 0 ? recreatedRoots : undefined,
+    replace: snapshot.reason === 'replace',
+    selectionAfter,
+    selectionAfterRoot: draftContext.caret.root,
+    selectionBefore,
+    selectionBeforeRoot: snapshot.selectionRoot,
+    selectionChanged:
+      !selectionPositionEquals(selectionBefore, selectionAfter) ||
+      snapshot.selectionRoot !== draftContext.caret.root,
+    sessionRecordsAfter: snapshot.sessionRecords,
+    sessionRecordsBefore: snapshot.sessionRecordsBefore,
+    tags: [...snapshot.tags],
+  };
+};
+
+const isLocalAuthorSnapshot = (snapshot: TransactionSnapshot): boolean =>
   !snapshot.tags.has('collaboration') &&
   !snapshot.tags.has('historic') &&
   !snapshot.tags.has('history-restore') &&
   !snapshot.tags.has('history-skip') &&
   snapshot.annotations.get(branchInternalSync.key)?.value !== true &&
   snapshot.annotations.get(syncInternalConverge.key)?.value !== true &&
-  snapshot.annotations.get(documentReplacement.key)?.value !== true &&
   !snapshot.annotations.has(historyReplayClaim.key) &&
   !snapshot.annotations.has('history.record');
+
+const isLocalAuthorRecordTransaction = (
+  snapshot: TransactionSnapshot,
+  skipCorrections?: boolean
+): boolean =>
+  !skipCorrections &&
+  !snapshot.skipCorrections &&
+  isLocalAuthorSnapshot(snapshot) &&
+  snapshot.annotations.get(documentReplacement.key)?.value !== true;
 
 const MAX_RECORD_COMMIT_HOOK_ROUNDS = 64;
 
@@ -3785,6 +3852,27 @@ export const resolveCommandImplicitTarget = (
     }
   }
 
+  applySpeculativeCaretSelection(
+    owner,
+    context,
+    snapshot,
+    normalizedTarget,
+    targetRoot,
+    documentValue
+  );
+
+  return null;
+};
+
+const applySpeculativeCaretSelection = (
+  owner: Editor,
+  context: TransactionSpecContext,
+  snapshot: TransactionSnapshot,
+  normalizedTarget: EditorSelection,
+  targetRoot: string,
+  documentValue: EditorDocumentValue,
+  requiresDocumentChange?: boolean
+) => {
   const beforeCaret = context.caret;
   const beforeChanged = context.changed;
   const baseMutationVersion = context.mutationVersion;
@@ -3812,6 +3900,7 @@ export const resolveCommandImplicitTarget = (
       changed: beforeChanged,
       hadTypedRecord,
       mintedGeneration: placed?.generation,
+      ...(requiresDocumentChange ? { requiresDocumentChange: true } : {}),
       typedRecord,
       writtenCaret: context.caret,
     };
@@ -3819,8 +3908,6 @@ export const resolveCommandImplicitTarget = (
 
   snapshot.implicitTarget = cloneValue(getCurrentSelection(owner));
   snapshot.implicitTargetResolved = true;
-
-  return null;
 };
 
 /** @internal */
@@ -3897,43 +3984,15 @@ export const setSpeculativeTransactionSelection = (
     return true;
   }
 
-  const beforeCaret = context.caret;
-  const beforeChanged = context.changed;
-  const baseMutationVersion = context.mutationVersion;
-  const hadTypedRecord = DRAFT_TYPED_MARKS.has(context);
-  const typedRecord = DRAFT_TYPED_MARKS.get(context) ?? null;
-
-  setEditorSelection(owner, normalizedTarget, targetRoot);
-
-  const placed = placeInDraft(
+  applySpeculativeCaretSelection(
     owner,
-    beforeCaret,
-    context.caret,
-    () => documentValue
+    context,
+    snapshot,
+    normalizedTarget,
+    targetRoot,
+    documentValue,
+    options?.requiresDocumentChange
   );
-
-  if (placed) context.caret = placed;
-
-  clearSnapshotCache(owner);
-  markTransactionChanged(owner);
-
-  if (!context.speculativeCaret) {
-    context.speculativeCaret = {
-      baseMutationVersion,
-      caret: beforeCaret,
-      changed: beforeChanged,
-      hadTypedRecord,
-      mintedGeneration: placed?.generation,
-      ...(options?.requiresDocumentChange
-        ? { requiresDocumentChange: true }
-        : {}),
-      typedRecord,
-      writtenCaret: context.caret,
-    };
-  }
-
-  snapshot.implicitTarget = cloneValue(getCurrentSelection(owner));
-  snapshot.implicitTargetResolved = true;
 
   return true;
 };
@@ -4238,6 +4297,60 @@ const rebindTransactionBuilderToCurrentSchema = (
   builder.resume(snapshot.builder.checkpoint());
   snapshot.builder = builder;
   snapshot.builderValidation = 'configuration-publication';
+};
+
+export const withLiveTransactionCheckpoint = (
+  editor: Editor,
+  run: () => boolean
+): boolean => {
+  const context = getTransactionSpecContext(editor);
+  const snapshot = context?.snapshot;
+
+  if (!context || !snapshot) return run();
+
+  const checkpoint =
+    snapshot.builder.steps.length > 0 ? snapshot.builder.checkpoint() : null;
+  const prevActiveChange = snapshot.activeChange.change;
+  const prevCaret = context.caret;
+  const prevChanged = context.changed;
+  const prevEffectsLen = snapshot.effects.length;
+  const prevTags = new Set(snapshot.tags);
+  const prevAnnotations = new Map(snapshot.annotations);
+  const prevRootIndexes = new Map(snapshot.rootIndexes);
+  const prevGroupingIntent = snapshot.groupingIntent;
+  const prevTypedMarks = getTypedMarks(editor);
+  const rollback = () => {
+    const nextBuilder = createEditorDocumentChangeBuilder(
+      editor,
+      getChangeValue(snapshot.roots, snapshot.records),
+      snapshot.builderValidation
+        ? { validation: snapshot.builderValidation }
+        : {}
+    );
+
+    if (checkpoint) nextBuilder.resume(checkpoint);
+    snapshot.builder = nextBuilder;
+    snapshot.activeChange.change = prevActiveChange;
+    context.caret = prevCaret;
+    context.changed = prevChanged;
+    snapshot.effects.length = prevEffectsLen;
+    snapshot.tags = prevTags;
+    snapshot.annotations = prevAnnotations;
+    snapshot.rootIndexes = prevRootIndexes;
+    snapshot.groupingIntent = prevGroupingIntent;
+    setTypedMarks(editor, prevTypedMarks);
+    clearSnapshotCache(editor);
+  };
+
+  try {
+    const result = run();
+
+    if (!result) rollback();
+    return result;
+  } catch (error) {
+    rollback();
+    throw error;
+  }
 };
 
 export const applyDocumentChangeStep = (
@@ -5535,47 +5648,7 @@ export const assertChangeDoesNotMutateElementId = (
   let before: JsonEditorValue | undefined;
 
   for (const [root, rootChange] of getInternalDocumentChangeEntries(change)) {
-    let needsInspection = false;
-
-    for (let i = 0; i < rootChange.sections.length; i += 2) {
-      const length = getDefined(rootChange.sections[i]);
-      const inserted = getDefined(rootChange.sections[i + 1]);
-
-      if (inserted === PROPERTY_SECTION_LENGTH && length > 0) {
-        const mods = rootChange.data[i >> 1] as
-          | ReadonlyArray<
-              Readonly<{ key: string; type: string; value?: unknown }>
-            >
-          | undefined;
-
-        if (mods?.some((mod) => mod.key === 'id')) {
-          needsInspection = true;
-          break;
-        }
-      } else if (inserted > 0 && length > 0) {
-        const replacement = rootChange.data[i >> 1] as
-          | Readonly<{ tokens: readonly JsonToken[] }>
-          | undefined;
-
-        if (
-          replacement &&
-          onlyElementOpens(replacement.tokens).some((token) =>
-            Object.hasOwn(token.props, 'id')
-          )
-        ) {
-          needsInspection = true;
-          break;
-        }
-      }
-    }
-
-    if (!needsInspection) continue;
-
-    before ??= getTransactionSnapshot(editor)?.builder.value;
-    if (!before) return;
-    if (root !== 'main' && !Object.hasOwn(before.roots ?? {}, root)) continue;
-
-    const index = valueRootIndex(before, root);
+    let index: DocumentIndex | undefined;
     let pos = 0;
 
     for (let i = 0; i < rootChange.sections.length; i += 2) {
@@ -5591,6 +5664,12 @@ export const assertChangeDoesNotMutateElementId = (
         const idMods = mods?.filter((mod) => mod.key === 'id');
 
         if (idMods && idMods.length > 0) {
+          before ??= getTransactionSnapshot(editor)?.builder.value;
+          if (!before) return;
+          if (root !== 'main' && !Object.hasOwn(before.roots ?? {}, root)) {
+            break;
+          }
+          index ??= valueRootIndex(before, root);
           for (const token of index.slice(pos, pos + length).tokens) {
             if (
               token.kind === 'open' &&
@@ -5615,7 +5694,13 @@ export const assertChangeDoesNotMutateElementId = (
         if (replacement) {
           const insertedOpens = onlyElementOpens(replacement.tokens);
 
-          if (insertedOpens.length > 0) {
+          if (insertedOpens.some((token) => Object.hasOwn(token.props, 'id'))) {
+            before ??= getTransactionSnapshot(editor)?.builder.value;
+            if (!before) return;
+            if (root !== 'main' && !Object.hasOwn(before.roots ?? {}, root)) {
+              break;
+            }
+            index ??= valueRootIndex(before, root);
             const deletedOpens = onlyElementOpens(
               index.slice(pos, pos + length).tokens
             );
@@ -6211,14 +6296,7 @@ const runEditorTransactionBody = <R>(
         snapshot.author = options.author;
       } else if (
         !options.ignoreGuardRefusals &&
-        !snapshot.tags.has('collaboration') &&
-        !snapshot.tags.has('historic') &&
-        !snapshot.tags.has('history-restore') &&
-        !snapshot.tags.has('history-skip') &&
-        snapshot.annotations.get(branchInternalSync.key)?.value !== true &&
-        snapshot.annotations.get(syncInternalConverge.key)?.value !== true &&
-        !snapshot.annotations.has(historyReplayClaim.key) &&
-        !snapshot.annotations.has('history.record')
+        isLocalAuthorSnapshot(snapshot)
       ) {
         const defaultAuthor = resolveEditorCommitDefaultAuthor(
           getAuthoredUpdateView(editor)
@@ -6652,23 +6730,6 @@ const runEditorTransactionBody = <R>(
                     )
             );
 
-            const selectionBefore = cloneValue(snapshot.selection);
-            const selectionAfter = cloneValue(draftContext.caret.selection);
-            const beforeIndexAt = (root: string) =>
-              root === MAIN_ROOT_KEY
-                ? beforeSnapshot.index
-                : Object.hasOwn(beforeValue.roots ?? {}, root)
-                  ? (snapshot.baseRuntimeIndexes.get(root)?.() ??
-                    snapshot.baseSnapshots.get(root)?.index)
-                  : undefined;
-            const recreatedRoots =
-              snapshot.deletedRoots.size > 0
-                ? new Set(
-                    [...snapshot.deletedRoots].filter((root) =>
-                      Object.hasOwn(afterValue.roots ?? {}, root)
-                    )
-                  )
-                : undefined;
             if (snapshot.stepFirstAt) {
               withInternalDocumentChangeStepFirstAt(
                 canonicalChanges,
@@ -6678,66 +6739,35 @@ const runEditorTransactionBody = <R>(
             const change = profileCoreDuration('build-change', () =>
               createEditorCommit(
                 {
-                  admission: admitted,
-                  settlement: snapshot.settlement,
-                  split: committedSettlementSplit(editor, snapshot, afterValue),
-                  after: afterSnapshot,
-                  afterValue,
-                  annotations: Object.fromEntries(
-                    [...snapshot.annotations].map(([key, entry]) => [
-                      key,
-                      entry.value,
-                    ])
+                  ...buildCommonCommitFields(
+                    editor,
+                    snapshot,
+                    draftContext,
+                    beforeSnapshot,
+                    afterSnapshot,
+                    beforeValue,
+                    afterValue,
+                    canonicalChanges
                   ),
-                  ...(snapshot.author !== undefined
-                    ? { author: snapshot.author }
-                    : {}),
-                  before: beforeSnapshot,
-                  afterIndexAt: (root) =>
-                    Object.hasOwn(afterValue.roots ?? {}, root)
-                      ? (snapshot.rootIndexes.get(root) ??
-                        snapshot.baseRuntimeIndexes.get(root)?.())
-                      : undefined,
-                  beforeIndexAt,
-                  beforeValue,
+                  admission: admitted,
                   carried:
                     canonicalChanges === snapshot.builder.change
                       ? snapshot.builder.carriedRuns()
                       : [],
-                  changes: canonicalChanges,
-                  facts: snapshot.publishesUnknownFacts
-                    ? UNKNOWN_FACTS
-                    : snapshot.builder.factsFor(canonicalChanges),
                   completedTextDeletion,
                   configurationChanged: Boolean(
                     pluginPublication?.configurationChanged
                   ),
-                  dirtyStateKeys: [...snapshot.dirtyStateKeys],
-                  effects: [...snapshot.effects],
-                  editor,
+                  facts: snapshot.publishesUnknownFacts
+                    ? UNKNOWN_FACTS
+                    : snapshot.builder.factsFor(canonicalChanges),
                   groupingIntent: snapshot.groupingIntent ?? null,
-                  ...(snapshot.origin !== undefined
-                    ? { origin: snapshot.origin }
-                    : {}),
-                  recreatedRoots:
-                    recreatedRoots && recreatedRoots.size > 0
-                      ? recreatedRoots
-                      : undefined,
-                  replace: snapshot.reason === 'replace',
                   schemas: pluginPublication?.schemas ?? {
                     after: getCompiledEditorSchema(editor),
                     before: getCompiledEditorSchema(editor),
                   },
-                  selectionAfter,
-                  selectionAfterRoot: draftContext.caret.root,
-                  selectionBefore,
-                  selectionBeforeRoot: snapshot.selectionRoot,
-                  selectionChanged:
-                    !selectionPositionEquals(selectionBefore, selectionAfter) ||
-                    snapshot.selectionRoot !== draftContext.caret.root,
-                  sessionRecordsAfter: snapshot.sessionRecords,
-                  sessionRecordsBefore: snapshot.sessionRecordsBefore,
-                  tags: [...snapshot.tags],
+                  settlement: snapshot.settlement,
+                  split: committedSettlementSplit(editor, snapshot, afterValue),
                 },
                 {
                   previousVersion: snapshot.previousVersion,
@@ -7439,64 +7469,25 @@ const buildDryRunCommit = (
     beforeSnapshot,
     mainRootChanged
   );
-  const selectionBefore = cloneValue(snapshot.selection);
-  const selectionAfter = cloneValue(draftContext.caret.selection);
-  const beforeIndexAt = (root: string) =>
-    root === MAIN_ROOT_KEY
-      ? beforeSnapshot.index
-      : Object.hasOwn(beforeValue.roots ?? {}, root)
-        ? (snapshot.baseRuntimeIndexes.get(root)?.() ??
-          snapshot.baseSnapshots.get(root)?.index)
-        : undefined;
-  const recreatedRoots =
-    snapshot.deletedRoots.size > 0
-      ? new Set(
-          [...snapshot.deletedRoots].filter((root) =>
-            Object.hasOwn(afterValue.roots ?? {}, root)
-          )
-        )
-      : undefined;
   const schema = getCompiledEditorSchema(owner);
   const commit = createEditorCommit(
     {
-      after: afterSnapshot,
-      afterIndexAt: (root) =>
-        Object.hasOwn(afterValue.roots ?? {}, root)
-          ? (snapshot.rootIndexes.get(root) ??
-            snapshot.baseRuntimeIndexes.get(root)?.())
-          : undefined,
-      afterValue,
-      annotations: Object.fromEntries(
-        [...snapshot.annotations].map(([key, entry]) => [key, entry.value])
+      ...buildCommonCommitFields(
+        owner,
+        snapshot,
+        draftContext,
+        beforeSnapshot,
+        afterSnapshot,
+        beforeValue,
+        afterValue,
+        canonicalChanges
       ),
-      ...(snapshot.author !== undefined ? { author: snapshot.author } : {}),
-      before: beforeSnapshot,
-      beforeIndexAt,
-      beforeValue,
-      changes: canonicalChanges,
       configurationChanged: false,
-      dirtyStateKeys: [...snapshot.dirtyStateKeys],
-      editor: owner,
-      effects: [...snapshot.effects],
       groupingIntent: null,
-      ...(snapshot.origin !== undefined ? { origin: snapshot.origin } : {}),
-      recreatedRoots:
-        recreatedRoots && recreatedRoots.size > 0 ? recreatedRoots : undefined,
-      replace: snapshot.reason === 'replace',
       schemas: {
         after: schema,
         before: schema,
       },
-      selectionAfter,
-      selectionAfterRoot: draftContext.caret.root,
-      selectionBefore,
-      selectionBeforeRoot: snapshot.selectionRoot,
-      selectionChanged:
-        !selectionPositionEquals(selectionBefore, selectionAfter) ||
-        snapshot.selectionRoot !== draftContext.caret.root,
-      sessionRecordsAfter: snapshot.sessionRecords,
-      sessionRecordsBefore: snapshot.sessionRecordsBefore,
-      tags: [...snapshot.tags],
     },
     {
       previousVersion: snapshot.previousVersion,
