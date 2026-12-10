@@ -842,7 +842,6 @@ export {
   isEditorClosingOrDestroyed,
   isEditorDraftView,
   isEditorDryRun,
-  getEditorViewLens,
   isEditorLensView,
   isEditorPublishingCommit,
   isPersistedEffect,

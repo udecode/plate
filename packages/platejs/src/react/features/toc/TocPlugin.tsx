@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 
 import type { NodeKey } from '../../../core';
+import { projectEditorView, withMountedPresentation } from '../../../facade';
 import { BaseTocPlugin } from '../../../features/toc/lib';
 import {
   getPagedBlockLocation,
@@ -53,13 +54,25 @@ export function TocHoistLensView({ children, editableRef }: WrapRootProps) {
   const readOnly = useEditorReadOnly();
   const hoistState = useTocHoistState();
   const activeLens = hoistState?.status === 'active' ? hoistState.lens : null;
+  const surfaceEditor = React.useMemo(
+    () =>
+      activeLens
+        ? withMountedPresentation(
+            projectEditorView(editor, {
+              lens: activeLens,
+              root: editor.read.view.root(),
+            }),
+            editor
+          )
+        : null,
+    [activeLens, editor]
+  );
 
-  if (!activeLens) return children;
+  if (!surfaceEditor) return children;
 
   return (
     <EditorRoot
-      editor={editor}
-      lens={activeLens}
+      editor={surfaceEditor}
       readOnly={readOnly}
       suppressInstanceWarning
     >

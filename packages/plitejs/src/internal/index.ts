@@ -132,7 +132,7 @@ export {
   resolvePluginMethod,
 } from '../core/plugin-dispatch';
 export { isTxOnlyMethod } from '../core/tx-only';
-export { getEditorViewLens, isEditorLensView } from '../core/lens-host';
+export { isEditorLensView } from '../core/lens-host';
 export {
   getCompiledEditorSchema,
   getPluginContributions,

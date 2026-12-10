@@ -15,19 +15,17 @@ import {
   type Descendant,
   type Editor,
   type EditorDocumentValue,
-  type EditorLens,
   type EditorStateView,
   type Location,
   type NodeKey,
   type Path,
   type PluginFormatRegistry,
   type PluginFormatSchemaView,
-  type Range,
   type RootKey,
 } from '../../../core';
 import {
-  getEditorViewLens,
   getViewPresentation,
+  isEditorLensView,
   MAIN_ROOT_KEY,
   onPresentationRelease,
 } from '../../../facade';
@@ -57,12 +55,10 @@ import type {
 import { BaseHeadingPlugin, type HeadingLevel } from '../../basic-nodes';
 
 const isTocHeadingLevel = (value: unknown): value is HeadingLevel =>
-  value === 1 ||
-  value === 2 ||
-  value === 3 ||
-  value === 4 ||
-  value === 5 ||
-  value === 6;
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= 1 &&
+  value <= 6;
 
 const readDetachedContentText = (
   node: Descendant,
@@ -406,7 +402,6 @@ type TocOutlineViewSlot = {
   fold?: FoldController;
   hoist?: HoistController;
   readonly root: RootKey;
-  unsubscribeHoist?: () => void;
 };
 
 const EMPTY_OUTLINE_DECORATIONS = Object.freeze([]);
@@ -453,13 +448,10 @@ const resolveOutlineTargetId = (
   if (typeof target === 'string') {
     const entry = editor.read.nodes.get(target as NodeKey);
 
-    if (entry) {
-      const resolvedId = readElementId(entry[0]);
-
-      if (resolvedId) return resolvedId;
-    }
-
-    return target.length > 0 ? target : null;
+    return (
+      (entry ? readElementId(entry[0]) : null) ??
+      (target.length > 0 ? target : null)
+    );
   }
   if (target.kind === 'id') {
     return target.id.length > 0 ? target.id : null;
@@ -561,7 +553,6 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
     object,
     Map<RootKey, TocOutlineViewSlot>
   >();
-  const lensToSlot = new WeakMap<EditorLens, TocOutlineViewSlot>();
   const pendingFoldObservers = new Map<
     object,
     Map<RootKey, Set<(slot: TocOutlineViewSlot) => void>>
@@ -571,8 +562,6 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
     view.read.view.root() ?? MAIN_ROOT_KEY;
 
   const destroySlot = (slot: TocOutlineViewSlot) => {
-    slot.unsubscribeHoist?.();
-    slot.unsubscribeHoist = undefined;
     slot.fold?.destroy();
     slot.fold = undefined;
     slot.decorationSource = undefined;
@@ -580,19 +569,10 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
     slot.hoist = undefined;
   };
 
-  const getExistingSlot = (view: Editor): TocOutlineViewSlot | undefined => {
-    const viewLens = getEditorViewLens(view);
-
-    if (viewLens) {
-      const inherited = lensToSlot.get(viewLens);
-
-      if (inherited) return inherited;
-    }
-
-    return slotsByPresentation
+  const getExistingSlot = (view: Editor): TocOutlineViewSlot | undefined =>
+    slotsByPresentation
       .get(getViewPresentation(view))
       ?.get(resolveViewRoot(view));
-  };
 
   const getOrCreateSlot = (view: Editor): TocOutlineViewSlot => {
     const existing = getExistingSlot(view);
@@ -602,7 +582,6 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
     const presentation = getViewPresentation(view);
     const root = resolveViewRoot(view);
     const slot: TocOutlineViewSlot = { root };
-
     let byRoot = slotsByPresentation.get(presentation);
 
     if (!byRoot) {
@@ -614,9 +593,7 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
         slotsByPresentation.delete(presentation);
         pendingFoldObservers.delete(presentation);
         if (released) {
-          for (const item of released.values()) {
-            destroySlot(item);
-          }
+          for (const item of released.values()) destroySlot(item);
         }
       });
     }
@@ -635,23 +612,19 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
       providers,
       root: slot.root,
     });
-    const decorationSource = createFoldDecorationSource<Editor>(fold, {
-      attributes: {
-        'data-editor-outline-fold': 'true',
-      },
+
+    slot.fold = fold;
+    slot.decorationSource = createFoldDecorationSource<Editor>(fold, {
+      attributes: { 'data-editor-outline-fold': 'true' },
       id: 'toc-outline-fold',
     });
 
-    slot.fold = fold;
-    slot.decorationSource = decorationSource;
-
-    const presentation = getViewPresentation(view);
-    const waiting = pendingFoldObservers.get(presentation)?.get(slot.root);
+    const waiting = pendingFoldObservers
+      .get(getViewPresentation(view))
+      ?.get(slot.root);
 
     if (waiting) {
-      for (const attach of [...waiting]) {
-        attach(slot);
-      }
+      for (const attach of [...waiting]) attach(slot);
     }
 
     return fold;
@@ -660,27 +633,16 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
   const ensureHoist = (view: Editor): HoistController => {
     const slot = getOrCreateSlot(view);
 
-    if (slot.hoist) return slot.hoist;
+    if (!slot.hoist) {
+      slot.hoist = createHoistController(editor, {
+        mode: 'auto',
+        protectAnchor: true,
+        providers,
+        root: slot.root,
+      });
+    }
 
-    const hoist = createHoistController(editor, {
-      mode: 'auto',
-      protectAnchor: true,
-      providers,
-      root: slot.root,
-    });
-    const syncLensMap = () => {
-      const currentLens = hoist.snapshot().lens;
-
-      if (currentLens) {
-        lensToSlot.set(currentLens, slot);
-      }
-    };
-
-    slot.hoist = hoist;
-    slot.unsubscribeHoist = hoist.subscribe(syncLensMap);
-    syncLensMap();
-
-    return hoist;
+    return slot.hoist;
   };
 
   const resolveTopLevelIndices = (
@@ -688,8 +650,7 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
     root: RootKey,
     target: Location | NodeKey
   ): readonly number[] => {
-    const viewLens = getEditorViewLens(view);
-
+    const isLens = isEditorLensView(view);
     const canonicalIndexOfKey = (key: NodeKey | undefined): number | null => {
       if (!key) return null;
       const start = editor.read.points.start(key);
@@ -697,13 +658,10 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
       if (start && (start.root ?? MAIN_ROOT_KEY) === root) {
         return start.path[0] ?? null;
       }
-      if (root === MAIN_ROOT_KEY) {
-        const path = editor.read.nodes.path(key);
 
-        return path ? (path[0] ?? null) : null;
-      }
-
-      return null;
+      return root === MAIN_ROOT_KEY
+        ? (editor.read.nodes.path(key)?.[0] ?? null)
+        : null;
     };
 
     if (typeof target === 'string') {
@@ -720,11 +678,10 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
       const topIdx = path[0];
 
       if (typeof topIdx !== 'number') return null;
-      if (viewLens) {
-        return canonicalIndexOfKey(view.key([topIdx]) ?? undefined);
-      }
 
-      return topIdx;
+      return isLens
+        ? canonicalIndexOfKey(view.key([topIdx]) ?? undefined)
+        : topIdx;
     };
 
     if (RangeApi.isRange(target)) {
@@ -760,35 +717,20 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
 
     if (!slot) return false;
 
-    const viewLens = getEditorViewLens(view);
+    const isLens = isEditorLensView(view);
     let revealed = false;
 
     if (slot.fold) {
       if (typeof target === 'string') {
-        if (slot.fold.reveal(target)) revealed = true;
-      } else if (RangeApi.isRange(target)) {
-        if (viewLens) {
-          for (const idx of resolveTopLevelIndices(view, slot.root, target)) {
-            if (slot.fold.reveal([idx])) revealed = true;
-          }
-        } else if (slot.fold.revealRange(target)) {
-          revealed = true;
-        }
-      } else if (PointApi.isPoint(target)) {
-        const pointRange: Range = { anchor: target, focus: target };
-
-        if (viewLens) {
-          for (const idx of resolveTopLevelIndices(
-            view,
-            slot.root,
-            pointRange
-          )) {
-            if (slot.fold.reveal([idx])) revealed = true;
-          }
-        } else if (slot.fold.revealRange(pointRange)) {
-          revealed = true;
-        }
-      } else if (PathApi.isPath(target)) {
+        revealed = slot.fold.reveal(target);
+      } else if (
+        !isLens &&
+        (RangeApi.isRange(target) || PointApi.isPoint(target))
+      ) {
+        revealed = slot.fold.revealRange(
+          RangeApi.isRange(target) ? target : { anchor: target, focus: target }
+        );
+      } else {
         for (const idx of resolveTopLevelIndices(view, slot.root, target)) {
           if (slot.fold.reveal([idx])) revealed = true;
         }
@@ -797,15 +739,16 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
 
     // If a non-lens caller (such as Find or TocSidebar) reveals a target outside
     // the active hoisted section, return to the full document so it can mount.
-    if (!viewLens && slot.hoist) {
+    if (!isLens && slot.hoist) {
       const hoistSnap = slot.hoist.snapshot();
 
       if (hoistSnap.status === 'active' && hoistSnap.targetId) {
         const indices = resolveTopLevelIndices(view, slot.root, target);
 
         if (indices.length > 0) {
-          const fold = slot.fold ?? ensureFold(view);
-          const region = fold.getRegionFor(hoistSnap.targetId);
+          const region = (slot.fold ?? ensureFold(view)).getRegionFor(
+            hoistSnap.targetId
+          );
 
           if (
             region &&
