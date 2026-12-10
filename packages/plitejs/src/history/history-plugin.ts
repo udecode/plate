@@ -4010,6 +4010,25 @@ const createHistoryPlugin = <
 
               return matched;
             }),
+          flushSessionOwners: (targetEditor, direction) => {
+            const owner = getEditorRuntimeOwner(targetEditor);
+
+            if (targetEditor !== owner && targetEditor.read.view.isReadOnly()) {
+              return;
+            }
+            if (isProposeOnlyView(targetEditor)) return;
+            if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
+              return;
+            }
+            if (
+              readPendingHistoryReplay(targetEditor) ||
+              isFlushingHistorySessionOwners(targetEditor)
+            ) {
+              return;
+            }
+
+            flushHistorySessionOwners(targetEditor, direction);
+          },
           forgetStep: (step) => forgetHistoryStep(editor, step),
           hasPendingReplay: () =>
             withPublishedHistoryState(

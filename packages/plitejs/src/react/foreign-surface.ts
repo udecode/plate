@@ -28,7 +28,6 @@ import {
   type ForeignSurfaceScrollTarget,
   type ForeignSurfaceUndo,
   getActiveElement,
-  Hotkeys,
   isComposingKeyEvent,
   isDOMElement,
   isDOMNode,
@@ -49,6 +48,10 @@ import type { EditableDOMRuntime } from './editable/editable-dom-runtime';
 import { isTextFieldTarget } from './editable/input-controller';
 import { resolveEditableEventTarget } from './editable/interaction-owner';
 import { getSnapshot } from './editable/runtime-editor-api';
+import {
+  dispatchForeignUndo,
+  readUndoDirectionFromKey,
+} from './foreign-surface-undo';
 import { focusPliteEditable } from './hooks/focus-plite-editable';
 import { EditableDOMRuntimeContext } from './hooks/use-claim-editable-dom-commit';
 import { useIsomorphicLayoutEffect } from './hooks/use-isomorphic-layout-effect';
@@ -287,70 +290,6 @@ const exitSurfaceToRuntime = (
   }
 
   return moved;
-};
-
-const dispatchForeignUndo = (
-  runtime: EditableDOMRuntime | null,
-  undo: ForeignSurfaceUndo,
-  direction: 'redo' | 'undo'
-): boolean => {
-  if (undo.mode === 'local') {
-    return direction === 'redo' ? undo.redo() : undo.undo();
-  }
-  if (!runtime) return false;
-  if (runtime.readOnly) {
-    undo.onBlocked?.(direction, 'read-only');
-    return true;
-  }
-
-  const focusPolicy = undo.focusPolicy ?? 'preserve';
-
-  // Evaluate `validateHostBatch` inside `dispatchHistory`'s `beforeReplay` hook
-  // strictly AFTER `settleInput()` flushes pending host edits and BEFORE replay.
-  const beforeReplay = undo.validateHostBatch
-    ? (dir: 'redo' | 'undo') => {
-        const verdict = undo.validateHostBatch?.(dir);
-
-        if (verdict === 'empty') return false;
-        if (verdict === 'busy' || verdict === 'outside-scope') {
-          undo.onBlocked?.(dir, verdict);
-          return false;
-        }
-
-        return true;
-      }
-    : undefined;
-
-  runtime.dispatchHistory(
-    direction,
-    focusPolicy,
-    (outcome) => {
-      if (outcome.status === 'busy') {
-        undo.onBlocked?.(direction, 'busy');
-      } else if (
-        outcome.status === 'unavailable' &&
-        outcome.reason === 'read-only'
-      ) {
-        undo.onBlocked?.(direction, 'read-only');
-      }
-    },
-    'check',
-    'view',
-    undo.origin ? { origins: [undo.origin] } : undefined,
-    beforeReplay
-  );
-
-  return true;
-};
-
-const readUndoDirectionFromKey = (
-  event: KeyboardEvent
-): 'redo' | 'undo' | null => {
-  if (event.altKey) return null;
-  if (Hotkeys.isRedo(event)) return 'redo';
-  if (Hotkeys.isUndo(event)) return 'undo';
-
-  return null;
 };
 
 /**
@@ -807,11 +746,15 @@ export const useNestedEditorSurface = ({
       if (isTextFieldTarget(target)) return;
 
       HANDLED_UNDO_EVENTS.add(event);
-      dispatchForeignUndo(
-        parentRuntime,
-        { focusPolicy: 'preserve', mode: 'host' },
-        direction
-      );
+      if (!parentRuntime.readOnly) {
+        parentRuntime.dispatchHistory(
+          direction,
+          'preserve',
+          undefined,
+          'check',
+          'view'
+        );
+      }
       // native-override: route nested editor beforeinput historyUndo/historyRedo to parent when undo is host
       event.preventDefault();
       event.stopPropagation();
@@ -868,11 +811,15 @@ export const useNestedEditorSurface = ({
 
         if (direction && !HANDLED_UNDO_EVENTS.has(event.nativeEvent)) {
           HANDLED_UNDO_EVENTS.add(event.nativeEvent);
-          dispatchForeignUndo(
-            parentRuntime,
-            { focusPolicy: 'preserve', mode: 'host' },
-            direction
-          );
+          if (!parentRuntime.readOnly) {
+            parentRuntime.dispatchHistory(
+              direction,
+              'preserve',
+              undefined,
+              'check',
+              'view'
+            );
+          }
           // native-override: route nested editor undo/redo to parent #14 history before child history handler runs
           event.preventDefault();
           event.stopPropagation();

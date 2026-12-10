@@ -10,7 +10,7 @@
  *   4. `createSyncEpoch()` canonical-revision + local-token pipelining,
  *      concurrent revision preservation, middleware mismatch reconciliation,
  *      and exception safety.
- *   5. `#14` `ForeignSurfaceUndo` (`local` / `host` with `validateHostBatch`,
+ *   5. `#14` `ForeignSurfaceUndo` (`local` / `host` with `matchTopEntry`,
  *      `focusPolicy: 'preserve'`, native `<input>` priority, and `#14` replay
  *      invariance).
  *   6. `#26` foreign `compositionState` separation from host DOM integrity
@@ -701,11 +701,10 @@ const cases: InvariantCase[] = [
                 }
               : {
                   focusPolicy: 'preserve',
+                  matchTopEntry: () => allowHostScope,
                   mode: 'host',
                   onBlocked: (dir, reason) =>
                     blockedReasons.push(`${dir}:${reason}`),
-                  validateHostBatch: () =>
-                    allowHostScope ? 'allow' : 'outside-scope',
                 },
         });
         React.useEffect(() => {
@@ -803,7 +802,7 @@ const cases: InvariantCase[] = [
         );
         witnesses += 1;
 
-        // 2. Host undo blocked by validateHostBatch reports outside-scope cleanly.
+        // 2. Host undo blocked by matchTopEntry reports outside-scope cleanly.
         allowHostScope = false;
         islandBtn.focus();
         act(() => {

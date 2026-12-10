@@ -213,6 +213,7 @@ export {
   useRangeAnchorGeometryFrame,
 } from './stores/plate/useEditor';
 export * from './stores/plate/useEditorHistory';
+export * from './stores/plate/useGlobalHistoryShortcuts';
 export { useEditorSelector } from './stores/plate/useEditorSelector';
 export { usePluginStore } from './stores/plate/usePluginStore';
 export { useViewStore } from './stores/plate/useViewStore';

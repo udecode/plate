@@ -119,6 +119,12 @@ export {
   useEditorHistory,
 } from './hooks/use-plite-history';
 export {
+  type GlobalHistoryShortcutContext,
+  type GlobalHistoryShortcutRule,
+  type UseGlobalHistoryShortcutsOptions,
+  useGlobalHistoryShortcuts,
+} from './hooks/use-global-history-shortcuts';
+export {
   type RootChromeController,
   type UseRootChromeOptions,
   useRootChrome,

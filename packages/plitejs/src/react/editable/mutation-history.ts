@@ -249,7 +249,7 @@ export const readRevertGate = (
   return judgeHistoryHead(scope, head, undefined).answer;
 };
 
-const getHistoryRuntime = (editor: ReactRuntimeEditor) => {
+export const getHistoryRuntime = (editor: ReactRuntimeEditor) => {
   const picked = getMountedEditableDOMRuntime(editor);
 
   if (picked && !picked.readOnly) return picked;

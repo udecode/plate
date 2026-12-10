@@ -344,38 +344,26 @@ export function DatabaseElement(
             : 'next'
       );
     },
-    undo: {
-      focusPolicy: 'preserve',
-      mode: 'host',
-      onBlocked: (direction, reason) => {
-        if (reason === 'busy') {
-          toast.error('Still saving the last change.');
-        } else if (reason === 'outside-scope') {
-          toast.error(
-            direction === 'redo'
-              ? 'The next redo is outside this database. Redo it from the page.'
-              : 'The last change was outside this database. Undo it from the page.'
-          );
-        }
-      },
-      validateHostBatch: (direction) => {
-        if (readOnly || !edit) return 'empty';
-        if (editor.read.history.pending() !== null) return 'busy';
-        if (direction === 'redo' && !editor.read.history.hasRedo()) {
-          return editor.read.history().redos.length > 0 ? 'busy' : 'empty';
-        }
-        const history = editor.read.history();
-        const entry = (direction === 'redo' ? history.redos : history.undos).at(
-          -1
-        );
-
-        if (!entry) return 'empty';
-
-        return isDatabaseHistoryEntry(entry, props.element.databaseId)
-          ? 'allow'
-          : 'outside-scope';
-      },
-    },
+    undo:
+      readOnly || !edit
+        ? undefined
+        : {
+            focusPolicy: 'preserve',
+            matchTopEntry: (entry) =>
+              isDatabaseHistoryEntry(entry, props.element.databaseId),
+            mode: 'host',
+            onBlocked: (direction, reason) => {
+              if (reason === 'busy') {
+                toast.error('Still saving the last change.');
+              } else if (reason === 'outside-scope') {
+                toast.error(
+                  direction === 'redo'
+                    ? 'The next redo is outside this database. Redo it from the page.'
+                    : 'The last change was outside this database. Undo it from the page.'
+                );
+              }
+            },
+          },
   });
 
   return (

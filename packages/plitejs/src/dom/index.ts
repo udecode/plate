@@ -102,7 +102,7 @@ export {
 export type {
   ForeignSurfaceBridge,
   ForeignSurfaceExitDirection,
-  ForeignSurfaceHostUndoVerdict,
+  ForeignSurfaceHistoryEntry,
   ForeignSurfaceScrollTarget,
   ForeignSurfaceUndo,
   SyncEpoch,

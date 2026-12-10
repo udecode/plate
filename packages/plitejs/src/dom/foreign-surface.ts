@@ -1,4 +1,12 @@
-import type { NodeKey, Path, Point, Range } from '../index';
+import type {
+  DocumentChange,
+  EditorEffect,
+  NodeKey,
+  Path,
+  Point,
+  Range,
+  Selection,
+} from '../index';
 import {
   hasDirectOwnedEditorNode,
   registerClosedShadowRoot,
@@ -121,34 +129,44 @@ export const createSyncEpoch = (initialRevision = 0): SyncEpoch => {
 /** Direction when leaving a foreign surface back into its enclosing editor. */
 export type ForeignSurfaceExitDirection = 'backward' | 'block' | 'forward';
 
-/** Outcome returned by `ForeignSurfaceUndo.validateHostBatch`. */
-export type ForeignSurfaceHostUndoVerdict =
-  | 'allow'
-  | 'busy'
-  | 'empty'
-  | 'outside-scope';
+/** History batch entry inspected by `ForeignSurfaceUndo.matchTopEntry`. */
+export type ForeignSurfaceHistoryEntry = Readonly<{
+  /** Canonical change to apply when this batch is consumed. */
+  change: DocumentChange;
+  /** Effects to emit when this batch is consumed. */
+  effects: readonly EditorEffect[];
+  /** Selection after the original batch was applied. */
+  selectionAfter: Selection;
+  /** Additional named root owning `selectionAfter`; omit for the primary root. */
+  selectionAfterRoot?: string;
+  /** Selection before the original batch was applied. */
+  selectionBefore: Selection;
+  /** Additional named root owning `selectionBefore`; omit for the primary root. */
+  selectionBeforeRoot?: string;
+}>;
 
 /** Explicit undo participation mode for a foreign surface (#14-safe). */
 export type ForeignSurfaceUndo =
   | Readonly<{
       /** Focus policy after host replay (defaults to `'preserve'`). */
       focusPolicy?: 'none' | 'preserve' | 'restore-root';
+      /**
+       * Optional top-entry matcher evaluated after input settlement and session
+       * flush. Return `true` to allow host replay, or `false` to block with
+       * `'outside-scope'`.
+       */
+      matchTopEntry?: (
+        entry: ForeignSurfaceHistoryEntry,
+        direction: 'redo' | 'undo'
+      ) => boolean;
       mode: 'host';
       /** Called when host undo/redo is blocked by pending replay, read-only state, or scope. */
       onBlocked?: (
         direction: 'redo' | 'undo',
         reason: 'busy' | 'outside-scope' | 'read-only'
       ) => void;
-      /** Optional #14 selective origin filter (use `validateHostBatch` for top-entry-only gating). */
+      /** Optional #14 selective origin filter (use `matchTopEntry` for top-entry-only gating). */
       origin?: string;
-      /**
-       * Optional top-entry gate evaluated after input settlement and before replay.
-       * Return `'allow'` to replay, `'empty'` to no-op silently, or `'busy'`/`'outside-scope'`
-       * to invoke `onBlocked`.
-       */
-      validateHostBatch?: (
-        direction: 'redo' | 'undo'
-      ) => ForeignSurfaceHostUndoVerdict;
     }>
   | Readonly<{
       mode: 'local';

@@ -53,7 +53,7 @@ export type {
   DropIndicator,
   ForeignSurfaceBridge,
   ForeignSurfaceExitDirection,
-  ForeignSurfaceHostUndoVerdict,
+  ForeignSurfaceHistoryEntry,
   ForeignSurfaceScrollTarget,
   ForeignSurfaceUndo,
   HotkeyMatchOptions,
