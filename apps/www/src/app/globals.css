@@ -689,3 +689,15 @@
     display: none;
   }
 }
+
+@keyframes template-embed-progress {
+  0% {
+    transform: translateX(-65%) scaleX(0.35);
+  }
+  50% {
+    transform: translateX(55%) scaleX(0.55);
+  }
+  100% {
+    transform: translateX(195%) scaleX(0.35);
+  }
+}

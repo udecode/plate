@@ -1,6 +1,12 @@
 'use client';
 
-import { ArrowUpRightIcon, PlayIcon, RotateCwIcon, XIcon } from 'lucide-react';
+import {
+  ArrowUpRightIcon,
+  LoaderCircleIcon,
+  PlayIcon,
+  RotateCwIcon,
+  XIcon,
+} from 'lucide-react';
 import { useTheme } from 'next-themes';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -31,6 +37,10 @@ export function TemplateEmbedFrame({
   demoHref,
   embedOrigin,
   embedUrl,
+  icon,
+  loadingLabel,
+  poster,
+  settleDelayMs = 500,
   title,
 }: {
   demoHref: string;
@@ -38,6 +48,10 @@ export function TemplateEmbedFrame({
   embedUrl: string;
   title: string;
   className?: string;
+  icon?: React.ReactNode;
+  loadingLabel?: string;
+  poster?: Readonly<{ dark: string; light: string }>;
+  settleDelayMs?: number;
 }) {
   const [attempt, setAttempt] = React.useState(0);
 
@@ -49,7 +63,11 @@ export function TemplateEmbedFrame({
       demoHref={demoHref}
       embedOrigin={embedOrigin}
       embedUrl={embedUrl}
+      icon={icon}
+      loadingLabel={loadingLabel}
       onRetry={() => setAttempt((value) => value + 1)}
+      poster={poster}
+      settleDelayMs={settleDelayMs}
       title={title}
     />
   );
@@ -60,21 +78,33 @@ function TemplateEmbedAttempt({
   demoHref,
   embedOrigin,
   embedUrl,
+  icon,
+  loadingLabel,
   onRetry,
+  poster,
+  settleDelayMs,
   title,
 }: {
   demoHref: string;
   embedOrigin: string;
   embedUrl: string;
   onRetry: () => void;
+  settleDelayMs: number;
   title: string;
   className?: string;
+  icon?: React.ReactNode;
+  loadingLabel?: string;
+  poster?: Readonly<{ dark: string; light: string }>;
 }) {
   const { resolvedTheme } = useTheme();
   const activeTheme: 'dark' | 'light' =
     resolvedTheme === 'dark' ? 'dark' : 'light';
   const [initialTheme] = React.useState<'dark' | 'light'>(() => activeTheme);
   const [loaded, setLoaded] = React.useState(false);
+  const [ready, setReady] = React.useState(false);
+  const [settled, setSettled] = React.useState(false);
+  const [posterLoaded, setPosterLoaded] = React.useState(false);
+  const [curtainMounted, setCurtainMounted] = React.useState(true);
   const [timedOut, setTimedOut] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
@@ -86,29 +116,129 @@ function TemplateEmbedAttempt({
   }, []);
 
   React.useEffect(() => {
-    if (!loaded) return;
+    const onMessage = (event: MessageEvent) => {
+      if (
+        event.origin !== embedOrigin ||
+        event.source !== iframeRef.current?.contentWindow
+      ) {
+        return;
+      }
+
+      const data = event.data as { type?: unknown } | null;
+
+      if (data?.type === 'plate-embed-ready') {
+        setReady(true);
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+
+    return () => window.removeEventListener('message', onMessage);
+  }, [embedOrigin]);
+
+  React.useEffect(() => {
+    if (!loaded || ready) return undefined;
+
+    const timeout = window.setTimeout(() => setSettled(true), settleDelayMs);
+
+    return () => window.clearTimeout(timeout);
+  }, [loaded, ready, settleDelayMs]);
+
+  React.useEffect(() => {
+    if (!loaded && !ready) return;
 
     iframeRef.current?.contentWindow?.postMessage(
       { theme: activeTheme, type: 'plate-embed-theme' },
       embedOrigin
     );
-  }, [activeTheme, embedOrigin, loaded]);
+  }, [activeTheme, embedOrigin, loaded, ready]);
 
-  const showFallback = failed || (timedOut && !loaded);
+  const showFallback = failed || (timedOut && !loaded && !ready);
+  const revealed = (ready || settled) && !showFallback;
+
+  React.useEffect(() => {
+    if (!revealed) return undefined;
+
+    const timeout = window.setTimeout(() => setCurtainMounted(false), 320);
+
+    return () => window.clearTimeout(timeout);
+  }, [revealed]);
 
   return (
     <div className={cn('relative size-full bg-background', className)}>
-      {!loaded && !showFallback && (
+      {curtainMounted && !showFallback && (
         <div
           aria-live="polite"
-          className="pointer-events-none absolute inset-0 flex items-center justify-center bg-muted/30 text-sm text-muted-foreground"
+          className={cn(
+            'pointer-events-none absolute inset-0 z-10 overflow-hidden bg-background transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:delay-0 motion-reduce:transition-none',
+            revealed ? 'delay-75 opacity-0' : 'opacity-100'
+          )}
+          data-slot="template-embed-loading"
         >
-          Loading live {title}...
+          {poster && (
+            <>
+              <Image
+                alt=""
+                aria-hidden
+                className={cn(
+                  'absolute inset-0 size-full scale-105 object-cover object-left-top blur-xl transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none dark:hidden',
+                  posterLoaded ? 'opacity-100' : 'opacity-0'
+                )}
+                height={760}
+                priority
+                src={poster.light}
+                width={1200}
+                onLoad={() => setPosterLoaded(true)}
+              />
+              <Image
+                alt=""
+                aria-hidden
+                className={cn(
+                  'absolute inset-0 hidden size-full scale-105 object-cover object-left-top blur-xl transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none dark:block',
+                  posterLoaded ? 'opacity-100' : 'opacity-0'
+                )}
+                height={760}
+                priority
+                src={poster.dark}
+                width={1200}
+                onLoad={() => setPosterLoaded(true)}
+              />
+              <div
+                aria-hidden
+                className="absolute inset-0 bg-background/75 dark:bg-background/80"
+              />
+            </>
+          )}
+          <div
+            aria-hidden
+            className={cn(
+              'absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden bg-foreground/[0.08] transition-opacity duration-100 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:hidden',
+              revealed ? 'opacity-0' : 'opacity-100'
+            )}
+          >
+            <div className="h-full w-1/2 origin-left animate-[template-embed-progress_1.35s_cubic-bezier(0.23,1,0.32,1)_infinite] bg-gradient-to-r from-transparent via-foreground to-transparent" />
+          </div>
+          <div className="absolute inset-0 z-10 flex items-center justify-center p-4">
+            <div
+              className={cn(
+                'inline-flex items-center gap-2.5 rounded-full border border-border/80 bg-background/95 px-3.5 py-2 text-xs font-medium text-foreground shadow-md ring-1 ring-black/[0.04] backdrop-blur-md transition-[opacity,transform] duration-100 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none dark:ring-white/[0.08]',
+                revealed ? 'scale-95 opacity-0' : 'scale-100 opacity-100'
+              )}
+              data-slot="template-embed-status"
+            >
+              {icon}
+              <span>{loadingLabel ?? `Starting ${title}`}</span>
+              <LoaderCircleIcon
+                aria-hidden
+                className="size-3.5 animate-spin text-muted-foreground motion-reduce:hidden"
+              />
+            </div>
+          </div>
         </div>
       )}
       {showFallback && (
         <div
-          className="absolute inset-0 z-10 flex items-center justify-center bg-background p-6"
+          className="absolute inset-0 z-20 flex items-center justify-center bg-background p-6"
           data-slot="template-embed-fallback"
           role="alert"
         >
@@ -149,7 +279,10 @@ function TemplateEmbedAttempt({
       )}
       <iframe
         ref={iframeRef}
-        className="size-full border-0"
+        className={cn(
+          'size-full border-0',
+          revealed ? 'opacity-100' : 'opacity-0'
+        )}
         onError={() => setFailed(true)}
         onLoad={() => {
           setLoaded(true);
@@ -256,6 +389,13 @@ export function TemplateEmbedModal({
               demoHref={resolvedHref}
               embedOrigin={meta.embedOrigin}
               embedUrl={resolvedEmbedUrl}
+              loadingLabel={
+                locale === 'cn'
+                  ? `正在启动 ${resolvedTitle}`
+                  : `Starting ${resolvedTitle}`
+              }
+              poster={{ dark: meta.darkImage, light: meta.lightImage }}
+              settleDelayMs={app === 'agent' ? 1600 : 500}
               title={resolvedTitle}
             />
           )}

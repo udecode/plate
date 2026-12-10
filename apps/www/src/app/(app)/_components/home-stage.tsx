@@ -121,11 +121,25 @@ function ViewSkeleton() {
   return (
     <div
       aria-hidden
-      className={cn(
-        'animate-pulse bg-muted/40 motion-reduce:animate-none',
-        HOME_STAGE_BODY_HEIGHT
-      )}
-    />
+      className={cn('flex flex-col bg-background', HOME_STAGE_BODY_HEIGHT)}
+    >
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-muted/20 px-3">
+        <div className="h-4 w-12 animate-pulse rounded bg-muted/70 motion-reduce:animate-none" />
+        <div className="h-4 w-px bg-border" />
+        <div className="h-4 w-20 animate-pulse rounded bg-muted/70 motion-reduce:animate-none" />
+        <div className="h-4 w-16 animate-pulse rounded bg-muted/60 motion-reduce:animate-none" />
+        <div className="ml-auto h-4 w-14 animate-pulse rounded bg-muted/60 motion-reduce:animate-none" />
+      </div>
+      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-3.5 px-6 pt-8 sm:px-10">
+        <div className="h-6 w-2/5 animate-pulse rounded-md bg-muted/70 motion-reduce:animate-none" />
+        <div className="h-3.5 w-3/4 animate-pulse rounded bg-muted/50 motion-reduce:animate-none" />
+        <div className="mt-2 space-y-2.5">
+          <div className="h-3.5 w-full animate-pulse rounded bg-muted/45 motion-reduce:animate-none" />
+          <div className="h-3.5 w-11/12 animate-pulse rounded bg-muted/45 motion-reduce:animate-none" />
+          <div className="h-3.5 w-4/5 animate-pulse rounded bg-muted/45 motion-reduce:animate-none" />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -396,92 +410,80 @@ function ProBridgeBar({
   );
 }
 
-function StageView({
+const DESKTOP_QUERY = '(min-width: 768px)';
+
+const subscribeDesktop = (onChange: () => void) => {
+  const media = window.matchMedia(DESKTOP_QUERY);
+
+  media.addEventListener('change', onChange);
+
+  return () => media.removeEventListener('change', onChange);
+};
+
+const readDesktop = () => window.matchMedia(DESKTOP_QUERY).matches;
+
+const readServerDesktop = () => false;
+
+const useIsDesktop = () =>
+  React.useSyncExternalStore(subscribeDesktop, readDesktop, readServerDesktop);
+
+function ProMobilePreview({
   app,
   locale,
-  playgroundPreviewData,
 }: {
-  app: Exclude<HomeAppId, 'docs' | 'overview'>;
+  app: TemplateAppId;
   locale: HomeLocale;
-  playgroundPreviewData: PlaygroundPreviewData | null;
 }) {
-  if (isHomeProApp(app)) {
-    const template = TEMPLATE_DEMOS[app];
-    const meta = getHomeApp(app);
+  const template = TEMPLATE_DEMOS[app];
+  const meta = getHomeApp(app);
 
-    return (
-      <div
-        className={cn(
-          'relative overflow-hidden bg-background',
-          'md:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))]'
-        )}
-        data-slot="home-stage-embed"
-      >
-        <div className="flex flex-col gap-4 p-4 md:hidden">
-          <div className="overflow-hidden rounded-xl border bg-muted/30 shadow-xs">
-            <Image
-              alt={template.name}
-              className="aspect-[16/10] w-full object-cover object-left-top dark:hidden"
-              height={760}
-              src={template.lightImage}
-              width={1200}
-            />
-            <Image
-              alt={template.name}
-              className="hidden aspect-[16/10] w-full object-cover object-left-top dark:block"
-              height={760}
-              src={template.darkImage}
-              width={1200}
-            />
-          </div>
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-pretty text-muted-foreground">
-              {meta.value[locale]}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button asChild size="sm">
-                <a href={template.demoHref} rel="noreferrer" target="_blank">
-                  {COPY[locale].newTab}
-                  <ArrowUpRightIcon className="size-3.5" />
-                </a>
-              </Button>
-              <Button asChild size="sm" variant="outline">
-                <Link href={hrefWithLocale('/pricing', locale)}>
-                  {COPY[locale].pricing}
-                </Link>
-              </Button>
-            </div>
-          </div>
-        </div>
-        <div className="relative hidden size-full md:block">
-          <Image
-            alt=""
-            aria-hidden
-            className="pointer-events-none absolute inset-0 size-full object-cover object-left-top dark:hidden"
-            height={760}
-            src={template.lightImage}
-            width={1200}
-          />
-          <Image
-            alt=""
-            aria-hidden
-            className="pointer-events-none absolute inset-0 hidden size-full object-cover object-left-top dark:block"
-            height={760}
-            src={template.darkImage}
-            width={1200}
-          />
-          <TemplateEmbedFrame
-            className="relative z-10 bg-transparent"
-            demoHref={template.demoHref}
-            embedOrigin={template.embedOrigin}
-            embedUrl={template.embedUrl}
-            title={template.name}
-          />
+  return (
+    <div className="flex flex-col gap-4 bg-background p-4">
+      <div className="overflow-hidden rounded-xl border bg-muted/30 shadow-xs">
+        <Image
+          alt={template.name}
+          className="aspect-[16/10] w-full object-cover object-left-top dark:hidden"
+          height={760}
+          src={template.lightImage}
+          width={1200}
+        />
+        <Image
+          alt={template.name}
+          className="hidden aspect-[16/10] w-full object-cover object-left-top dark:block"
+          height={760}
+          src={template.darkImage}
+          width={1200}
+        />
+      </div>
+      <div className="flex flex-col gap-3">
+        <p className="text-sm text-pretty text-muted-foreground">
+          {meta.value[locale]}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild size="sm">
+            <a href={template.demoHref} rel="noreferrer" target="_blank">
+              {COPY[locale].newTab}
+              <ArrowUpRightIcon className="size-3.5" />
+            </a>
+          </Button>
+          <Button asChild size="sm" variant="outline">
+            <Link href={hrefWithLocale('/pricing', locale)}>
+              {COPY[locale].pricing}
+            </Link>
+          </Button>
         </div>
       </div>
-    );
-  }
+    </div>
+  );
+}
 
+function StageView({
+  app,
+  playgroundPreviewData,
+}: {
+  app: Exclude<HomeAppId, TemplateAppId | 'docs' | 'overview'>;
+  playgroundPreviewData: PlaygroundPreviewData | null;
+}) {
   switch (app) {
     case 'basic': {
       return <LazyBasicView />;
@@ -520,9 +522,20 @@ export function HomeStage({
   playgroundPreviewData: PlaygroundPreviewData | null;
 }) {
   const [app, selectApp] = useHomeApp();
+  const isDesktop = useIsDesktop();
+  const [mountedProApps, setMountedProApps] = React.useState<
+    readonly TemplateAppId[]
+  >(() => (isHomeProApp(app) ? [app] : []));
   const frameRef = React.useRef<HTMLDivElement>(null);
   const bento = app === 'overview' || app === 'docs';
+  const isPro = isHomeProApp(app);
   const bridge = PRO_BRIDGES[app];
+
+  if (isHomeProApp(app) && !mountedProApps.includes(app)) {
+    setMountedProApps([...mountedProApps, app]);
+  }
+
+  const activeProApps = mountedProApps;
 
   const open = (next: HomeAppId) => {
     if (next === app) return;
@@ -570,27 +583,90 @@ export function HomeStage({
               onBack={() => open('overview')}
             />
           )}
-          <div
-            // A new key per stage replays the enter motion; Overview and Docs
-            // share one so the live Docs editor is never remounted.
-            key={bento ? 'bento' : app}
-            className="animate-in fade-in-0 slide-in-from-bottom-1 motion-reduce:animate-none"
-            data-app={app}
-            data-home-preview
-            data-slot={bento ? undefined : 'home-starter-canvas'}
-          >
-            {bento ? (
-              <HomeBento
-                expanded={app === 'docs'}
-                locale={locale}
-                onOpen={open}
-              />
-            ) : (
-              <StageView
-                app={app}
-                locale={locale}
-                playgroundPreviewData={playgroundPreviewData}
-              />
+          <div className="relative" data-app={app} data-home-preview>
+            {!isPro && (
+              <div
+                // A new key per stage replays the enter motion; Overview and Docs
+                // share one so the live Docs editor is never remounted.
+                key={bento ? 'bento' : app}
+                className="animate-in fade-in-0 motion-reduce:animate-none"
+                data-slot={bento ? undefined : 'home-starter-canvas'}
+              >
+                {bento ? (
+                  <HomeBento
+                    expanded={app === 'docs'}
+                    locale={locale}
+                    onOpen={open}
+                  />
+                ) : (
+                  <StageView
+                    app={app}
+                    playgroundPreviewData={playgroundPreviewData}
+                  />
+                )}
+              </div>
+            )}
+            {isPro && !isDesktop && (
+              <div
+                key={`pro-mobile-${app}`}
+                className="animate-in fade-in-0 motion-reduce:animate-none"
+                data-slot="home-stage-embed"
+              >
+                <ProMobilePreview app={app} locale={locale} />
+              </div>
+            )}
+            {isDesktop && activeProApps.length > 0 && (
+              <div
+                aria-hidden={!isPro || undefined}
+                className={cn(
+                  'overflow-hidden bg-background',
+                  isPro
+                    ? 'relative h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))]'
+                    : 'pointer-events-none invisible absolute inset-0 -z-10'
+                )}
+              >
+                {activeProApps.map((proId) => {
+                  const template = TEMPLATE_DEMOS[proId];
+                  const isActive = app === proId;
+
+                  return (
+                    <div
+                      key={proId}
+                      aria-hidden={!isActive || undefined}
+                      className={cn(
+                        'absolute inset-0 size-full transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+                        isActive
+                          ? 'visible z-10 opacity-100'
+                          : 'pointer-events-none invisible z-0 opacity-0'
+                      )}
+                      data-slot={
+                        isActive
+                          ? 'home-stage-embed'
+                          : 'home-stage-embed-cached'
+                      }
+                    >
+                      <TemplateEmbedFrame
+                        className="size-full bg-background"
+                        demoHref={template.demoHref}
+                        embedOrigin={template.embedOrigin}
+                        embedUrl={template.embedUrl}
+                        icon={<HomeAppMark className="size-4" id={proId} />}
+                        loadingLabel={
+                          locale === 'cn'
+                            ? `正在启动 ${template.name}`
+                            : `Starting ${template.name}`
+                        }
+                        poster={{
+                          dark: template.darkImage,
+                          light: template.lightImage,
+                        }}
+                        settleDelayMs={proId === 'agent' ? 1600 : 500}
+                        title={template.name}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
           {bridge && (
