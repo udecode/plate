@@ -268,6 +268,51 @@ export function collectPublicExportOptionalPeers({
         }
         continue;
       }
+      if (specifier.startsWith('#')) {
+        const resolved = resolvePackageSubpathImport(
+          current.owner.packageJson,
+          specifier
+        );
+
+        if (resolved) {
+          const targets =
+            current.kind === 'types'
+              ? [readPublicTypesTarget(resolved.value)]
+                  .filter(Boolean)
+                  .map((target) =>
+                    resolved.substitution === null
+                      ? target
+                      : target.replaceAll('*', resolved.substitution)
+                  )
+              : collectSubpathImportRuntimeTargets(
+                  resolved.value,
+                  resolved.substitution
+                );
+
+          for (const target of targets) {
+            if (target.startsWith('.')) {
+              enqueueTarget(current.owner, target, current.kind);
+              continue;
+            }
+            if (
+              target.startsWith('/') ||
+              target.startsWith('#') ||
+              target.includes(':')
+            ) {
+              continue;
+            }
+            const dependencyName = getDependencyName(target);
+            const optionalPeers = getOptionalPeerNames(
+              current.owner.packageJson
+            );
+
+            if (optionalPeers.has(dependencyName)) {
+              requiredPeers.add(dependencyName);
+            }
+          }
+        }
+        continue;
+      }
       if (specifier.startsWith('/') || specifier.includes(':')) continue;
 
       const dependencyName = getDependencyName(specifier);
@@ -572,6 +617,7 @@ export function collectExternalImports(source) {
     (specifier) =>
       !specifier.startsWith('.') &&
       !specifier.startsWith('/') &&
+      !specifier.startsWith('#') &&
       !specifier.includes(':')
   );
 }
@@ -1183,14 +1229,55 @@ export function auditEdgeSafeExports({ edgeSafeSubpaths, files, packageJson }) {
           continue;
         }
 
-        const dependencyName = getDependencyName(specifier);
+        let effectiveSpecifier = specifier;
+
+        if (specifier.startsWith('#')) {
+          const resolved = resolvePackageSubpathImport(packageJson, specifier);
+          const rawTarget = resolved
+            ? readConditionalTarget(resolved.value, [
+                'workerd',
+                'worker',
+                'import',
+                'default',
+              ])
+            : null;
+          const concreteTarget =
+            rawTarget && resolved.substitution !== null
+              ? rawTarget.replaceAll('*', resolved.substitution)
+              : rawTarget;
+
+          if (!concreteTarget) {
+            errors.push(
+              `${packageExport.specifier} (${currentPath}): unresolved subpath import "${specifier}" in edgeSafe closure`
+            );
+            continue;
+          }
+
+          if (concreteTarget.startsWith('.')) {
+            const normalized = normalizePackedPath(concreteTarget);
+
+            if (!filesByPath.has(normalized)) {
+              errors.push(
+                `${packageExport.specifier} (${currentPath}): unresolved subpath import "${specifier}" in edgeSafe closure`
+              );
+              continue;
+            }
+
+            if (!visited.has(normalized)) queue.push(normalized);
+            continue;
+          }
+
+          effectiveSpecifier = concreteTarget;
+        }
+
+        const dependencyName = getDependencyName(effectiveSpecifier);
         const isBuiltin =
-          specifier.startsWith('node:') ||
-          builtins.has(specifier) ||
+          effectiveSpecifier.startsWith('node:') ||
+          builtins.has(effectiveSpecifier) ||
           builtins.has(dependencyName);
         if (!isBuiltin) {
           const resolvedExternal = resolvePublicEntrypoint(
-            specifier,
+            effectiveSpecifier,
             entrypointDags
           );
           const targetEntrypoint = resolvedExternal
@@ -1209,7 +1296,7 @@ export function auditEdgeSafeExports({ edgeSafeSubpaths, files, packageJson }) {
         const kind = isBuiltin ? 'Node builtin' : 'external dependency';
 
         errors.push(
-          `${packageExport.specifier} (${currentPath}): edgeSafe entrypoint forbids ${kind} import "${specifier}"`
+          `${packageExport.specifier} (${currentPath}): edgeSafe entrypoint forbids ${kind} import "${effectiveSpecifier}"`
         );
       }
     }
@@ -1298,10 +1385,10 @@ export function auditPackedPackage({
   const allowedPlatePackages = new Set(allowedPlateRuntime);
   const usedDependencies = new Set();
 
-  for (const specifier of collectPackedExternalImports(files)) {
+  const auditExternalRuntimeImport = (specifier) => {
     const dependencyName = getDependencyName(specifier);
 
-    if (builtins.has(specifier) || builtins.has(dependencyName)) continue;
+    if (builtins.has(specifier) || builtins.has(dependencyName)) return;
 
     usedDependencies.add(dependencyName);
 
@@ -1322,6 +1409,78 @@ export function auditPackedPackage({
         `${specifier}: violates the ${packageJson.name} package direction`
       );
     }
+  };
+
+  const auditSubpathRuntimeTarget = (label, target) => {
+    if (target.startsWith('.') || target.startsWith('/')) {
+      auditPackedTarget({
+        errors,
+        label,
+        packedFiles,
+        target,
+      });
+    } else if (!target.includes(':') && !target.startsWith('#')) {
+      auditExternalRuntimeImport(target);
+    }
+  };
+
+  if (
+    packageJson.imports &&
+    typeof packageJson.imports === 'object' &&
+    !Array.isArray(packageJson.imports)
+  ) {
+    for (const [subpath, value] of Object.entries(packageJson.imports)) {
+      if (!subpath.startsWith('#')) {
+        errors.push(`${subpath}: package imports key must start with "#"`);
+        continue;
+      }
+
+      if (subpath.includes('*')) continue;
+
+      const targets = collectSubpathImportRuntimeTargets(value);
+
+      if (targets.length === 0) {
+        errors.push(`${subpath}: missing runtime import target`);
+        continue;
+      }
+
+      for (const target of targets) {
+        auditSubpathRuntimeTarget(`${subpath} import`, target);
+      }
+    }
+  }
+
+  for (const specifier of collectPackedExternalImports(files)) {
+    auditExternalRuntimeImport(specifier);
+  }
+
+  for (const specifier of collectPackedSubpathImports(files)) {
+    const resolved = resolvePackageSubpathImport(packageJson, specifier);
+
+    if (!resolved) {
+      errors.push(
+        `${specifier}: built runtime subpath import is absent from package.json imports`
+      );
+      continue;
+    }
+
+    const targets = collectSubpathImportRuntimeTargets(
+      resolved.value,
+      resolved.substitution
+    );
+
+    if (targets.length === 0) {
+      errors.push(
+        `${specifier}: built runtime subpath import resolves to no runtime target`
+      );
+      continue;
+    }
+
+    if (resolved.substitution !== null) {
+      for (const target of targets) {
+        auditSubpathRuntimeTarget(`${specifier} import`, target);
+      }
+    }
   }
 
   const declarationImportsByFile = files
@@ -1333,8 +1492,47 @@ export function auditPackedPackage({
         collectDeclarationImportSpecifiers(file.source),
     }));
 
-  for (const { specifiers } of declarationImportsByFile) {
+  for (const { file, specifiers } of declarationImportsByFile) {
     for (const specifier of specifiers) {
+      if (specifier.startsWith('#')) {
+        const resolved = resolvePackageSubpathImport(packageJson, specifier);
+
+        if (!resolved) {
+          errors.push(
+            `${file.path}: declaration subpath import ${specifier} is absent from package.json imports`
+          );
+          continue;
+        }
+
+        const rawTypesTarget = readPublicTypesTarget(resolved.value);
+        const typesTarget =
+          rawTypesTarget && resolved.substitution !== null
+            ? rawTypesTarget.replaceAll('*', resolved.substitution)
+            : rawTypesTarget;
+
+        if (!typesTarget) {
+          errors.push(
+            `${file.path}: declaration subpath import ${specifier} resolves to no types target`
+          );
+          continue;
+        }
+
+        if (typesTarget.startsWith('.') || typesTarget.startsWith('/')) {
+          auditPackedTarget({
+            errors,
+            label: `${file.path} ${specifier} types`,
+            packedFiles,
+            target: typesTarget,
+          });
+        } else if (!typesTarget.includes(':') && !typesTarget.startsWith('#')) {
+          const dependencyName = getDependencyName(typesTarget);
+          if (!builtins.has(typesTarget) && !builtins.has(dependencyName)) {
+            usedDependencies.add(dependencyName);
+          }
+        }
+        continue;
+      }
+
       if (
         specifier.startsWith('.') ||
         specifier.startsWith('/') ||
@@ -2893,8 +3091,27 @@ function collectPackedExternalImports(files) {
       if (
         !specifier.startsWith('.') &&
         !specifier.startsWith('/') &&
+        !specifier.startsWith('#') &&
         !specifier.includes(':')
       ) {
+        imports.add(specifier);
+      }
+    }
+  }
+
+  return [...imports].sort(compareStrings);
+}
+
+function collectPackedSubpathImports(files) {
+  const imports = new Set();
+
+  for (const file of files) {
+    if (!file.path.endsWith('.js')) continue;
+
+    const specifiers =
+      file.runtimeSpecifiers ?? collectImportSpecifiers(file.source);
+    for (const specifier of specifiers) {
+      if (specifier.startsWith('#')) {
         imports.add(specifier);
       }
     }
@@ -3023,6 +3240,7 @@ function getConsumerBundleExternals(packedPackages, specifierCache) {
         if (
           !specifier.startsWith('.') &&
           !specifier.startsWith('/') &&
+          !specifier.startsWith('#') &&
           !specifier.includes(':') &&
           !packedPackageNames.has(getDependencyName(specifier))
         ) {
@@ -3071,6 +3289,97 @@ function readPublicTypesTarget(value) {
   }
 
   return readConditionalTarget(value, ['types']);
+}
+
+function resolvePackageSubpathImport(packageJson, specifier) {
+  const packageImports = packageJson?.imports;
+
+  if (
+    !packageImports ||
+    typeof packageImports !== 'object' ||
+    Array.isArray(packageImports) ||
+    !specifier.startsWith('#')
+  ) {
+    return null;
+  }
+
+  if (Object.hasOwn(packageImports, specifier)) {
+    return {
+      key: specifier,
+      substitution: null,
+      value: packageImports[specifier],
+    };
+  }
+
+  let bestMatch = null;
+
+  for (const [key, value] of Object.entries(packageImports)) {
+    if (!key.startsWith('#')) continue;
+    const wildcardIndex = key.indexOf('*');
+    if (wildcardIndex === -1 || key.includes('*', wildcardIndex + 1)) {
+      continue;
+    }
+
+    const prefix = key.slice(0, wildcardIndex);
+    const suffix = key.slice(wildcardIndex + 1);
+
+    if (
+      specifier.startsWith(prefix) &&
+      specifier.endsWith(suffix) &&
+      specifier.length >= prefix.length + suffix.length &&
+      (!bestMatch ||
+        prefix.length > bestMatch.prefixLength ||
+        (prefix.length === bestMatch.prefixLength &&
+          suffix.length > bestMatch.suffixLength))
+    ) {
+      bestMatch = {
+        key,
+        prefixLength: prefix.length,
+        substitution: specifier.slice(
+          prefix.length,
+          specifier.length - suffix.length
+        ),
+        suffixLength: suffix.length,
+        value,
+      };
+    }
+  }
+
+  return bestMatch
+    ? {
+        key: bestMatch.key,
+        substitution: bestMatch.substitution,
+        value: bestMatch.value,
+      }
+    : null;
+}
+
+function collectSubpathImportRuntimeTargets(value, substitution = null) {
+  const targets = new Set();
+  const visit = (current) => {
+    if (typeof current === 'string') {
+      targets.add(
+        substitution === null ? current : current.replaceAll('*', substitution)
+      );
+      return;
+    }
+
+    if (Array.isArray(current)) {
+      for (const item of current) visit(item);
+      return;
+    }
+
+    if (!current || typeof current !== 'object') return;
+
+    for (const [condition, nested] of Object.entries(current)) {
+      if (condition === 'types') continue;
+      visit(nested);
+    }
+  };
+
+  visit(value);
+
+  return [...targets].sort(compareStrings);
 }
 
 function getDependencyName(specifier) {
