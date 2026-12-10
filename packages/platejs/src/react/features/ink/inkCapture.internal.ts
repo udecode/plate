@@ -894,7 +894,37 @@ export const attachInkCapture = ({
     let captured: Array<Readonly<{ entry: Entered; runs: InkRun[] }>>;
 
     if (margin) {
-      captured = entered.map((entry) => ({ entry, runs: [] }));
+      const origin = originOf();
+      const bounds = boundsOfPoints(points);
+      const spanned: Entered[] = [];
+
+      if (origin && bounds) {
+        const candidates = blocksAt(origin)
+          .filter(
+            ({ box }) =>
+              box.top <= bounds.maxY + radius &&
+              box.top + box.height >= bounds.minY - radius
+          )
+          .sort((a, b) => a.box.top - b.box.top);
+
+        for (const candidate of candidates) {
+          const entry =
+            candidate.block.id === first.block.id
+              ? first
+              : enter(candidate.block, origin);
+
+          if (
+            entry &&
+            marginOf(entry.live, points, radius)?.side === margin.side
+          ) {
+            spanned.push(entry);
+          }
+        }
+      }
+
+      const marginEntries = spanned.length > 0 ? spanned : entered;
+
+      captured = marginEntries.map((entry) => ({ entry, runs: [] }));
     } else if (entered.length > 1) {
       const enclosedEntries = entered.map((entry) => {
         const poly = loopPolygonOf(points, avgLineHeightOf(entry.live), true);
@@ -932,6 +962,11 @@ export const attachInkCapture = ({
 
     if (!primary) return undefined;
 
+    const resolvedMargin =
+      margin && primary.entry !== first
+        ? (marginOf(primary.entry.live, points, radius) ?? margin)
+        : margin;
+
     return {
       at: done.at,
       blocks: captured.map(({ entry: { block, live }, runs }) => ({
@@ -947,7 +982,7 @@ export const attachInkCapture = ({
       })),
       brush,
       direction: primary.entry.direction,
-      ...(margin ? { margin } : {}),
+      ...(resolvedMargin ? { margin: resolvedMargin } : {}),
       samples: done.samples,
     };
   };

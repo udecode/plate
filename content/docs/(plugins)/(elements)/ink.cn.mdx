@@ -136,7 +136,7 @@ export function InkEditor() {
 
 点击 `InkDock` 上的 **Send**（或用套索选中笔迹后点击 **Send**）时，`AgentChat` 会通过自身的受限 `<prefix>_read_ink` 工具读取当前编辑器。
 
-- **可见性与策略约束**：捕获任何段落或 PNG 之前，都会按代理的 `filter`（含隐藏子节点）与固定根检查笔迹触及的每一个块。画在非文本媒体块上的笔迹会从文本段落中跳过，并在 `skippedVoidMarks` 中计数。
+- **可见性与策略约束**：捕获任何段落或 PNG 之前，都会按代理的 `filter`（含隐藏子节点）与固定根检查笔迹触及的每一个块。画在 void 图片与视频块上的实时笔迹也会与文本段落一并发送给代理。
 - **双 PNG 视图与结构化上下文**：每个可见实时段落（单次最多 6 段，默认 `maxSide: 1600`）由 `InkPlugin.api.images` 使用 Canvas 2D 渲染 `inkOnText`（叠加在文字上的笔迹）与 `inkAlone`（纯笔迹），并附带 `blockId`、块 `revision`、`text`、编号 `words`、`marks`、像素包围盒 `boxes` 以及行内 void 的可见文本。
 - **非阻塞回复**：代理处理期间编辑器保持可交互。文本修改以行内建议落地（`editor_edit`），手写笔记与问题以锚定评论落地（`editor_comment` 可附带 `question` 元数据，由 `comment.tsx` 显示在首条回答上方），`editor_set_ink_digitized` 在校验 `expectedRevisions` 后将已处理笔迹淡化，避免覆盖用户的中途编辑。
 
@@ -253,7 +253,7 @@ export function HeadlessInkEditor() {
 | `tx.plugin(BaseInkPlugin).submitRound(markIds, options?)` | `BaseInkPlugin` | 在 `ink-rounds`（`history: 'retain'`、`ownerField: 'author'`）中记录一条归属当前作者的 `InkRoundRecord`（`status: 'pending' \| 'approved'`）。 |
 | `editor.plugin(BaseInkPlugin).read.marks()` | `BaseInkPlugin` | 返回所有保存的笔迹，按时间从旧到新排序并冻结。 |
 | `editor.plugin(BaseInkPlugin).read.shownMarks()` | `BaseInkPlugin` | 返回所有没有已数字化记录的笔迹，按时间从旧到新排序并冻结。 |
-| `editor.plugin(BaseInkPlugin).read.liveMarks()` | `BaseInkPlugin` | 返回所有当前附着在实时文档文字上的显示笔迹，按时间从旧到新排序并冻结。 |
+| `editor.plugin(BaseInkPlugin).read.liveMarks()` | `BaseInkPlugin` | 返回所有当前附着在实时文档文字或 void 媒体块上的显示笔迹，按时间从旧到新排序并冻结。 |
 | `editor.plugin(BaseInkPlugin).read.mark(id)`、`read.copy(id)` | `BaseInkPlugin` | 按 id 读取单条保存的笔迹或块副本，不存在时返回 `undefined`。 |
 | `editor.plugin(BaseInkPlugin).read.digitized(id)` | `BaseInkPlugin` | 读取已数字化笔迹的 `InkDigitizedMeta`，未数字化时返回 `undefined`。 |
 | `editor.plugin(BaseInkPlugin).read.canRemoveMark(id)` | `BaseInkPlugin` | 返回当前编辑器是否允许删除 `id`（同步 `access: 'suggest'` 下强制要求 `mark.author === editor.userId`）。 |

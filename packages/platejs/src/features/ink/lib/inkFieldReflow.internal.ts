@@ -657,6 +657,8 @@ export const projectTopologicalBox = ({
 
   if (!isPureBox && !compound) return undefined;
 
+  if (segs.length > 24) return undefined;
+
   const lh =
     segs.reduce((sum, s) => sum + s.line.height, 0) /
       Math.max(1, segs.length) ||
@@ -669,14 +671,34 @@ export const projectTopologicalBox = ({
   const layoutWidth = blockWidth ?? now.box.width;
   const strokeRadius = mark.brush.size * 0.5;
   const components = partitionTargetComponents(segs, obstacles, lh);
+
+  if (components.length > 8) return undefined;
+
   const contours: Pt[][] = [];
+  const filterPad = Math.max(20, lh * 1.2);
 
   for (const comp of components) {
+    const compSet = new Set(comp);
     const compBoxes = comp.map((s) => s.box);
-    const otherBoxes = segs.filter((s) => !comp.includes(s)).map((s) => s.box);
+    const cMinX = Math.min(...compBoxes.map((b) => b.left)) - filterPad;
+    const cMinY = Math.min(...compBoxes.map((b) => b.top)) - filterPad;
+    const cMaxX =
+      Math.max(...compBoxes.map((b) => b.left + b.width)) + filterPad;
+    const cMaxY =
+      Math.max(...compBoxes.map((b) => b.top + b.height)) + filterPad;
+    const nearby = (b: InkBox) =>
+      b.left + b.width >= cMinX &&
+      b.left <= cMaxX &&
+      b.top + b.height >= cMinY &&
+      b.top <= cMaxY;
     const compContours = extractBubbleContours(
       compBoxes,
-      [...obstacles, ...otherBoxes],
+      [
+        ...obstacles.filter(nearby),
+        ...segs
+          .filter((s) => !compSet.has(s) && nearby(s.box))
+          .map((s) => s.box),
+      ],
       lh,
       strokeRadius
     );

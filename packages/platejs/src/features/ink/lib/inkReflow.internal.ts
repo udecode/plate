@@ -11,13 +11,14 @@ import {
   type InkMatchedRun,
   lineOf,
 } from './inkAnchor.internal';
-import {
-  projectTopologicalBox,
-  reflowMultiBlockInlineMark,
-} from './inkFieldReflow.internal';
+import { projectTopologicalBox } from './inkFieldReflow.internal';
 import type { InkBox, InkLiveBlock } from './inkMatch.internal';
 
-export { reflowMultiBlockInlineMark };
+const RTL_CHAR = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
+const LTR_CHAR = /[A-Za-z]/;
+
+const isRtlText = (text: string, fallbackRtl: boolean) =>
+  RTL_CHAR.test(text) ? true : LTR_CHAR.test(text) ? false : fallbackRtl;
 
 type InkLiveSegment = Readonly<{
   box: InkBox;
@@ -173,6 +174,23 @@ const savedRunLineSet = (copy: InkCopy, block: InkMarkBlock) => {
   return lines;
 };
 
+const isVerticalSpanStroke = (samples: readonly InkSample[], avgLh: number) => {
+  const first = samples[0];
+  const last = samples.at(-1);
+
+  if (samples.length < 2 || !first || !last || avgLh <= 0) return false;
+  const bounds = boundsOfSamples(samples);
+  const pathLen = pathLengthOf(samples);
+
+  return (
+    bounds.height >= 1.6 * avgLh &&
+    bounds.width <= 0.5 * bounds.height &&
+    pathLen > 0 &&
+    Math.abs(last[1] - first[1]) >= 0.7 * pathLen &&
+    isMonotoneAxis(samples, 1, 0.35 * avgLh)
+  );
+};
+
 export const classifyInkMark = (
   mark: InkMark,
   copy: InkCopy,
@@ -186,26 +204,14 @@ export const classifyInkMark = (
   const lastSample = samples.at(-1);
 
   if (!lastSample) return 'rigid';
+  if (mark.margin) {
+    return isVerticalSpanStroke(samples, avgLineHeightOf(copy.lines))
+      ? 'span'
+      : 'rigid';
+  }
 
   const bounds = boundsOfSamples(samples);
   const pathLen = pathLengthOf(samples);
-
-  if (mark.margin) {
-    const avgLh = avgLineHeightOf(copy.lines);
-
-    if (
-      avgLh > 0 &&
-      bounds.height >= 1.6 * avgLh &&
-      bounds.width <= 0.5 * bounds.height &&
-      pathLen > 0 &&
-      Math.abs(lastSample[1] - firstSample[1]) >= 0.7 * pathLen &&
-      isMonotoneAxis(samples, 1, 0.35 * avgLh)
-    ) {
-      return 'span';
-    }
-
-    return 'rigid';
-  }
 
   if (
     mark.blocks.length !== 1 ||
@@ -458,7 +464,11 @@ const projectFlow = (
   if (totalLiveWidth <= 0 || runsBox.width <= 0) return undefined;
 
   const dense = densifySamples(mark.samples, Math.max(2, lh / 2));
-  const isRtl = mark.direction === 'rtl';
+  const blockIsRtl = mark.direction === 'rtl';
+  const savedIsRtl = isRtlText(
+    block.runs.map((r) => copy.text.slice(r.start, r.end)).join(''),
+    blockIsRtl
+  );
   const anchorToBottom = isBelowBaseline(dense, block.top, savedLine);
   const savedBottom = savedLine.top + lh;
   const maxOverhang = 0.5 * lh;
@@ -482,7 +492,8 @@ const projectFlow = (
       seg.box.width + maxOverhang,
       Math.max(-maxOverhang, dist - cumStarts[segIndex])
     );
-    const x = isRtl
+    const segIsRtl = isRtlText(now.text.slice(seg.start, seg.end), blockIsRtl);
+    const x = segIsRtl
       ? seg.box.left + seg.box.width - local + block.left
       : seg.box.left + local + block.left;
 
@@ -496,7 +507,7 @@ const projectFlow = (
   let prevSample: InkSample | undefined;
 
   for (const sample of dense) {
-    const u = isRtl
+    const u = savedIsRtl
       ? (runsBox.left + runsBox.width - (sample[0] - block.left)) /
         runsBox.width
       : (sample[0] - block.left - runsBox.left) / runsBox.width;
@@ -778,7 +789,12 @@ const projectRigidInline = (
 
       const runScaleX = liveRun.width / savedRun.width;
 
-      if (Math.abs(runScaleX - sx) / sx > 0.35) return false;
+      if (
+        Math.abs(runScaleX - sx) / sx > 0.25 ||
+        Math.abs(runScaleX - lineScale) / lineScale > 0.6
+      ) {
+        return false;
+      }
 
       const expectedRelLeft = (savedRun.left - savedBox.left) * sx;
       const expectedRelTop = (savedRun.top - savedBox.top) * sy;
@@ -915,46 +931,53 @@ export const reflowMultiBlockMarginMark = ({
   mark: InkMark;
 }>): InkReflowResult => {
   const first = blocks[0];
-  const last = blocks.at(-1);
   const firstAnchor = anchors[0];
-  const lastAnchor = anchors.at(-1);
   const { samples } = mark;
-  const lastSample = samples.at(-1);
   const avgLh = avgLineHeightOf(blocks.flatMap((b) => b.copy.lines)) || 1;
-  const bounds = boundsOfSamples(samples);
-  const pathLen = pathLengthOf(samples);
-  const isVerticalSpan =
-    samples.length >= 2 &&
-    lastSample !== undefined &&
-    bounds.height >= 1.6 * avgLh &&
-    bounds.width <= 0.5 * bounds.height &&
-    pathLen > 0 &&
-    Math.abs(lastSample[1] - samples[0][1]) >= 0.7 * pathLen &&
-    isMonotoneAxis(samples, 1, 0.35 * avgLh);
 
-  if (
-    isVerticalSpan &&
-    last &&
-    lastAnchor &&
-    firstAnchor.liveStart !== undefined &&
-    lastAnchor.liveEnd !== undefined &&
-    first.copy.lines.length > 0 &&
-    last.copy.lines.length > 0
-  ) {
-    const firstLive = first.now.line(firstAnchor.liveStart);
-    const lastLive = last.now.line(
-      Math.max(lastAnchor.liveStart ?? 0, lastAnchor.liveEnd - 1)
-    );
+  if (isVerticalSpanStroke(samples, avgLh)) {
+    let savedTop = Number.POSITIVE_INFINITY;
+    let savedBottom = Number.NEGATIVE_INFINITY;
+    let liveTop = Number.POSITIVE_INFINITY;
+    let liveBottom = Number.NEGATIVE_INFINITY;
 
-    if (firstLive && lastLive) {
+    for (let i = 0; i < blocks.length; i += 1) {
+      const b = blocks[i];
+      const a = anchors[i];
+
+      if (
+        !a ||
+        b.copy.lines.length === 0 ||
+        a.liveStart === undefined ||
+        a.liveEnd === undefined
+      ) {
+        continue;
+      }
+      const fromSaved = b.copy.lines[a.fromLine];
+      const toSaved = b.copy.lines[a.toLine];
+      const firstLive = b.now.line(a.liveStart);
+      const lastLive = b.now.line(Math.max(a.liveStart, a.liveEnd - 1));
+
+      if (!fromSaved || !toSaved || !firstLive || !lastLive) continue;
+      savedTop = Math.min(savedTop, b.block.top + fromSaved.top);
+      savedBottom = Math.max(
+        savedBottom,
+        b.block.top + toSaved.top + toSaved.height
+      );
+      liveTop = Math.min(liveTop, b.now.box.top + firstLive.top);
+      liveBottom = Math.max(
+        liveBottom,
+        b.now.box.top + lastLive.top + lastLive.height
+      );
+    }
+
+    if (Number.isFinite(savedTop) && Number.isFinite(liveTop)) {
       return stretchVerticalSpan(
         samples,
-        first.block.top + first.copy.lines[firstAnchor.fromLine].top,
-        last.block.top +
-          last.copy.lines[lastAnchor.toLine].top +
-          last.copy.lines[lastAnchor.toLine].height,
-        first.now.box.top + firstLive.top,
-        last.now.box.top + lastLive.top + lastLive.height,
+        savedTop,
+        savedBottom,
+        liveTop,
+        liveBottom,
         avgLh,
         marginDx
       );

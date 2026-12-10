@@ -29,10 +29,10 @@ import {
   SEGMENTED_SCRIPT,
 } from './inkAnchor.internal';
 import { digest } from './inkCodec.internal';
+import { reflowMultiBlockInlineMark } from './inkFieldReflow.internal';
 import {
   reflowInlineMark,
   reflowMarginMark,
-  reflowMultiBlockInlineMark,
   reflowMultiBlockMarginMark,
 } from './inkReflow.internal';
 
@@ -334,6 +334,8 @@ const markedLines = (
   points: readonly Point[],
   radius: number
 ) => {
+  if (copy.lines.length === 0) return new Set<number>();
+
   const marked = new Set(
     block.runs.map((run) => lineOf(copy.lines, run.start))
   );
@@ -357,8 +359,18 @@ const copyHolds = (
   live: InkLiveBlock,
   lines: ReadonlySet<number>
 ) => {
+  if (copy.lines.length === 0) {
+    return (
+      block.runs.length === 0 &&
+      Math.abs(live.box.width - copy.width) <= 0.5 &&
+      Math.abs(live.box.height - copy.height) <= 0.5
+    );
+  }
+
   for (const index of lines) {
     const saved = copy.lines[index];
+
+    if (!saved) return false;
     const start = lineStart(copy.lines, index);
     const now = live.line(start);
     const tolerance = saved.height / 8;
@@ -375,7 +387,11 @@ const copyHolds = (
   }
 
   return block.runs.every((run) => {
-    const tolerance = copy.lines[lineOf(copy.lines, run.start)].height / 8;
+    const savedLine = copy.lines[lineOf(copy.lines, run.start)];
+
+    if (!savedLine) return false;
+
+    const tolerance = savedLine.height / 8;
 
     if (run.start === run.end) {
       const [start, end] = gapAround(copy.text, run.start);
@@ -646,7 +662,7 @@ export const placeMark = ({
   if (allExactAndHeld) {
     const shift = consistentShift(shiftsX, shiftsY);
 
-    return shift ? { dx: shift.dx, dy: shift.dy, type: 'ink' } : fallback(true);
+    if (shift) return { dx: shift.dx, dy: shift.dy, type: 'ink' };
   }
 
   const matchedBlocks: Array<{
@@ -682,10 +698,11 @@ export const placeMark = ({
 
     if (!liveRun || !savedLine) return fallback(true);
 
-    const rawDx =
-      primary.now.box.left -
-      primary.block.left +
-      (liveRun.left - primaryRun.left);
+    const anchorDx =
+      mark.direction === 'rtl'
+        ? liveRun.left + liveRun.width - (primaryRun.left + primaryRun.width)
+        : liveRun.left - primaryRun.left;
+    const rawDx = primary.now.box.left - primary.block.left + anchorDx;
     const dy =
       primary.now.box.top - primary.block.top + (liveRun.top - savedLine.top);
     const dx = clampInlineDx(rawDx, primary.now);

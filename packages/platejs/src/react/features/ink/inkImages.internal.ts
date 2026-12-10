@@ -10,7 +10,6 @@ import {
   lineStart,
   placeMark,
 } from '../../../features/ink/lib/inkMatch.internal';
-import { paperColor } from '../../../features/ink/lib/inkSvg.internal';
 import type { Editor } from '../../core';
 import {
   type InkLayerOrigin,
@@ -18,11 +17,17 @@ import {
   inkBoxIn,
   inkElementSpans,
   inkLayerOriginOf,
-  inkVoidBoxOf,
   measureInkBlock,
 } from './inkMeasure.internal';
 import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkImagesOptions, InkPassageImages } from './InkPlugin';
+import {
+  type CapturedVoidMedia,
+  captureVoidPassage,
+  paintInkMarks,
+  paintVoidMedia,
+  voidLiveOf,
+} from './inkVoidImages.internal';
 
 const AUTHORED_TEXT_COLOR: Record<AuthoredVisualKind, string> = {
   delete: '#b91c1c',
@@ -33,13 +38,23 @@ const AUTHORED_PILL_COLOR: Record<AuthoredVisualKind, string> = {
   insert: '#dcfce7',
 };
 const CROP_PADDING = 8;
+const INK_TEXT_COLOR = '#111111';
+const MAX_OFFSCREEN_CANDIDATES = 3;
+const PRIOR_INK_OPACITY = 0.4;
+const SUBFRAME_DIVIDER_COLOR = '#e5e7eb';
+const SUBFRAME_DIVIDER_PX = 1;
+const VOID_PILL_COLOR = '#f3f4f6';
 const WIDTH_BUCKET_EPSILON = 2;
 const COPY_STYLE_PROPS =
   'border-bottom-style border-bottom-width border-left-style border-left-width border-right-style border-right-width border-top-style border-top-width box-sizing direction display font-family font-size font-stretch font-style font-variant font-weight hyphens letter-spacing line-break line-height overflow-wrap padding-bottom padding-left padding-right padding-top tab-size text-align text-indent text-transform text-wrap vertical-align white-space word-break word-spacing'.split(
     ' '
   );
-const MARGIN_STYLE_PROPS =
-  'margin-bottom margin-left margin-right margin-top'.split(' ');
+const MARGIN_STYLE_PROPS = [
+  'margin-bottom',
+  'margin-left',
+  'margin-right',
+  'margin-top',
+];
 
 type AuthoredVisualKind = 'delete' | 'insert';
 
@@ -72,6 +87,7 @@ type CapturedFrame = Readonly<{
   driftedActiveCount: number;
   marks: readonly DrawableMark[];
   runs: readonly DrawableRun[];
+  voidMedia?: CapturedVoidMedia;
   voids: Readonly<Record<number, string>>;
 }>;
 
@@ -307,22 +323,24 @@ const capturePassage = (
   if (!blockOrigin) return null;
 
   const measuredLive = measureInkBlock(element, now.text, blockOrigin);
-  const voidBox =
-    !measuredLive || measuredLive.lines.length === 0
-      ? inkVoidBoxOf(element, blockOrigin)
-      : undefined;
-  const voidLive: InkLiveBlock | undefined = voidBox && {
-    box: voidBox,
-    line: () => undefined,
-    measure: () => undefined,
-    text: '',
-  };
 
-  if (!measuredLive?.lines.length && !voidLive) return null;
+  if (!measuredLive || measuredLive.lines.length === 0) {
+    return captureVoidPassage({
+      blockId,
+      blockOrigin,
+      cropPadding: CROP_PADDING,
+      doc,
+      element,
+      maxSide,
+      node: holder.node,
+      passageMarks: passage.marks,
+      priorMarkIds,
+      read,
+      schema: view.read.schema,
+    });
+  }
 
-  const liveWidth = measuredLive?.lines.length
-    ? measuredLive.box.width
-    : (voidLive?.box.width ?? 0);
+  const liveWidth = measuredLive.box.width;
   const range = doc.createRange();
   const passageStart = passage.start;
   const passageEnd = passage.start + passage.text.length;
@@ -345,7 +363,7 @@ const capturePassage = (
 
   const buildFrame = (
     measureElement: Element,
-    measuredPrimary: InkMeasuredBlock | null,
+    measuredPrimary: InkMeasuredBlock,
     measureOrigin: InkLayerOrigin,
     marksToDraw: ReadonlyArray<(typeof resolvedMarks)[number]>,
     offscreenCtx: {
@@ -353,12 +371,10 @@ const capturePassage = (
       siblingCache: Map<string, OffscreenBlockMeasurement | null>;
     } | null
   ): CapturedFrame | null => {
-    const spans = measuredPrimary
-      ? inkElementSpans(measureElement, now.text)
-      : null;
-    const lines = measuredPrimary?.lines ?? [];
+    const spans = inkElementSpans(measureElement, now.text);
+    const { lines } = measuredPrimary;
 
-    if (!voidLive && (!spans || lines.length === 0)) return null;
+    if (!spans || lines.length === 0) return null;
 
     let minX = Number.POSITIVE_INFINITY;
     let minY = Number.POSITIVE_INFINITY;
@@ -401,66 +417,57 @@ const capturePassage = (
       });
     };
 
-    if (!measuredPrimary && voidLive) {
-      const label =
-        measureElement.querySelector('img')?.getAttribute('alt')?.trim() ||
-        (typeof holder.node.type === 'string' ? holder.node.type : 'media');
+    for (const [index, line] of lines.entries()) {
+      const lStart = lineStart(lines, index);
 
-      voids[0] = label;
-      pushRun(voidLive.box, label, true, textStyleOf(measureElement, win));
-    } else {
-      for (const [index, line] of lines.entries()) {
-        const lStart = lineStart(lines, index);
+      if (line.end <= passageStart || lStart >= passageEnd) continue;
+      includeBox(line.left, line.top, line.width, line.height);
+    }
 
-        if (line.end <= passageStart || lStart >= passageEnd) continue;
-        includeBox(line.left, line.top, line.width, line.height);
+    for (const span of spans) {
+      if (span.end <= passageStart || span.start >= passageEnd) continue;
+
+      if (span.piece instanceof Element) {
+        const visible = (span.piece.textContent ?? '').trim();
+
+        voids[span.start] = visible;
+        pushRun(
+          inkBoxIn(span.piece.getBoundingClientRect(), measureOrigin),
+          visible,
+          true,
+          textStyleOf(span.piece, win),
+          authoredKindOf(span.piece, measureElement)
+        );
+        continue;
       }
 
-      for (const span of spans ?? []) {
-        if (span.end <= passageStart || span.start >= passageEnd) continue;
+      const { node } = span.piece;
+      const style = textStyleOf(node.parentElement ?? measureElement, win);
+      const authoredKind = authoredKindOf(node, measureElement);
 
-        if (span.piece instanceof Element) {
-          const visible = (span.piece.textContent ?? '').trim();
+      for (const [lineIndex, line] of lines.entries()) {
+        const from = Math.max(
+          span.start,
+          passageStart,
+          lineStart(lines, lineIndex)
+        );
+        const to = Math.min(span.end, passageEnd, line.end);
 
-          voids[span.start] = visible;
-          pushRun(
-            inkBoxIn(span.piece.getBoundingClientRect(), measureOrigin),
-            visible,
-            true,
-            textStyleOf(span.piece, win),
-            authoredKindOf(span.piece, measureElement)
-          );
-          continue;
-        }
+        if (to <= from) continue;
 
-        const { node } = span.piece;
-        const style = textStyleOf(node.parentElement ?? measureElement, win);
-        const authoredKind = authoredKindOf(node, measureElement);
+        const text = node.data.slice(from - span.start, to - span.start);
 
-        for (const [lineIndex, line] of lines.entries()) {
-          const from = Math.max(
-            span.start,
-            passageStart,
-            lineStart(lines, lineIndex)
-          );
-          const to = Math.min(span.end, passageEnd, line.end);
+        if (text.length === 0) continue;
 
-          if (to <= from) continue;
-
-          const text = node.data.slice(from - span.start, to - span.start);
-
-          if (text.length === 0) continue;
-
-          range.setStart(node, from - span.start);
-          range.setEnd(node, to - span.start);
-          pushRun(
-            inkBoxIn(range.getBoundingClientRect(), measureOrigin),
-            text,
-            false,
-            style,
-            authoredKind
-          );
-        }
+        range.setStart(node, from - span.start);
+        range.setEnd(node, to - span.start);
+        pushRun(
+          inkBoxIn(range.getBoundingClientRect(), measureOrigin),
+          text,
+          false,
+          style,
+          authoredKind
+        );
       }
     }
 
@@ -475,9 +482,7 @@ const capturePassage = (
       const liveList: Array<InkLiveBlock | undefined> = copies.map(
         (copy, copyIndex) => {
           if (copy.block === blockId) {
-            return measuredPrimary
-              ? withVoids(measuredPrimary, now.voids)
-              : voidLive;
+            return withVoids(measuredPrimary, now.voids);
           }
 
           const sibling = view.read((state) => state.nodes.byId(copy.block));
@@ -485,6 +490,15 @@ const capturePassage = (
             sibling && view.api.dom.resolveDOMNode(sibling.key);
 
           if (!sibling || !siblingElement) return undefined;
+
+          if (copy.lines.length === 0) {
+            return voidLiveOf(
+              view.read.schema,
+              sibling.node,
+              siblingElement,
+              blockOrigin
+            );
+          }
 
           const siblingNow = inkText(view.read.schema, sibling.node);
 
@@ -622,7 +636,7 @@ const capturePassage = (
     const cssWidth = Math.max(...frames.map((frame) => frame.cssWidth));
     const cssHeight =
       frames.reduce((sum, frame) => sum + frame.cssHeight, 0) +
-      (frames.length - 1);
+      (frames.length - 1) * SUBFRAME_DIVIDER_PX;
     const longSide = Math.max(cssWidth, cssHeight);
 
     if (longSide > maxSide) return null;
@@ -641,19 +655,8 @@ const capturePassage = (
 
   const buildLiveFrame = (
     marksToDraw: ReadonlyArray<(typeof resolvedMarks)[number]>
-  ) =>
-    buildFrame(
-      element,
-      measuredLive?.lines.length ? measuredLive : null,
-      blockOrigin,
-      marksToDraw,
-      null
-    );
+  ) => buildFrame(element, measuredLive, blockOrigin, marksToDraw, null);
   const liveFrame = buildLiveFrame(resolvedMarks);
-
-  if (voidLive && !measuredLive?.lines.length) {
-    return liveFrame ? toCapturedPassage([liveFrame]) : null;
-  }
 
   const activeWidthByMarkId = new Map<string, number>();
   const offscreenCandidateWidths: number[] = [];
@@ -677,7 +680,7 @@ const capturePassage = (
     if (
       Math.abs(primaryCopy.width - liveWidth) > 1 &&
       !hasWidth(offscreenCandidateWidths, primaryCopy.width) &&
-      offscreenCandidateWidths.length < 3
+      offscreenCandidateWidths.length < MAX_OFFSCREEN_CANDIDATES
     ) {
       offscreenCandidateWidths.push(primaryCopy.width);
     }
@@ -829,39 +832,6 @@ const capturePassage = (
   }
 };
 
-const paintMarks = (
-  ctx: CanvasRenderingContext2D,
-  frame: CapturedFrame,
-  priorMarkIds: ReadonlySet<string>,
-  yOffset: number
-) => {
-  const ordered = [
-    ...frame.marks.filter((item) => priorMarkIds.has(item.mark.id)),
-    ...frame.marks.filter((item) => !priorMarkIds.has(item.mark.id)),
-  ];
-
-  for (const { dx, dy, mark, outlines } of ordered) {
-    const shiftX = dx - frame.cropLeft;
-    const shiftY = dy - frame.cropTop + yOffset;
-    const isPrior = priorMarkIds.has(mark.id);
-
-    ctx.save();
-    ctx.fillStyle = paperColor(mark.brush.color, mark.brush.opacity);
-    ctx.globalAlpha = isPrior ? mark.brush.opacity * 0.4 : mark.brush.opacity;
-    for (const outline of outlines) {
-      if (outline.length === 0) continue;
-      ctx.beginPath();
-      ctx.moveTo(outline[0][0] + shiftX, outline[0][1] + shiftY);
-      for (let index = 1; index < outline.length; index += 1) {
-        ctx.lineTo(outline[index][0] + shiftX, outline[index][1] + shiftY);
-      }
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-};
-
 const drawCapturedPassage = (
   captured: CapturedPassage
 ): InkPassageImages | null => {
@@ -899,26 +869,45 @@ const drawCapturedPassage = (
 
   for (const [frameIndex, frame] of captured.frames.entries()) {
     if (frameIndex > 0) {
-      alone.ctx.fillStyle = '#e5e7eb';
-      alone.ctx.fillRect(0, yOffset, cssWidth, 1);
-      onText.ctx.fillStyle = '#e5e7eb';
-      onText.ctx.fillRect(0, yOffset, cssWidth, 1);
-      yOffset += 1;
+      alone.ctx.fillStyle = SUBFRAME_DIVIDER_COLOR;
+      alone.ctx.fillRect(0, yOffset, cssWidth, SUBFRAME_DIVIDER_PX);
+      onText.ctx.fillStyle = SUBFRAME_DIVIDER_COLOR;
+      onText.ctx.fillRect(0, yOffset, cssWidth, SUBFRAME_DIVIDER_PX);
+      yOffset += SUBFRAME_DIVIDER_PX;
     }
 
-    paintMarks(alone.ctx, frame, captured.priorMarkIds, yOffset);
+    paintInkMarks(
+      alone.ctx,
+      frame.cropLeft,
+      frame.cropTop,
+      frame.marks,
+      captured.priorMarkIds,
+      PRIOR_INK_OPACITY,
+      yOffset
+    );
+
+    if (frame.voidMedia) {
+      paintVoidMedia(
+        onText.ctx,
+        frame.voidMedia,
+        frame.voidMedia.left - frame.cropLeft,
+        frame.voidMedia.top - frame.cropTop + yOffset,
+        VOID_PILL_COLOR,
+        INK_TEXT_COLOR
+      );
+    }
 
     for (const run of frame.runs) {
       const x = run.left - frame.cropLeft;
       const y = run.top - frame.cropTop + yOffset;
       const textColor = run.authoredKind
         ? AUTHORED_TEXT_COLOR[run.authoredKind]
-        : '#111111';
+        : INK_TEXT_COLOR;
 
       if (run.isVoid) {
         onText.ctx.fillStyle = run.authoredKind
           ? AUTHORED_PILL_COLOR[run.authoredKind]
-          : '#f3f4f6';
+          : VOID_PILL_COLOR;
         onText.ctx.fillRect(x, y, run.width, run.height);
       }
       onText.ctx.font = run.font;
@@ -948,7 +937,15 @@ const drawCapturedPassage = (
       }
     }
 
-    paintMarks(onText.ctx, frame, captured.priorMarkIds, yOffset);
+    paintInkMarks(
+      onText.ctx,
+      frame.cropLeft,
+      frame.cropTop,
+      frame.marks,
+      captured.priorMarkIds,
+      PRIOR_INK_OPACITY,
+      yOffset
+    );
     Object.assign(voids, frame.voids);
 
     const { height: canvasH, scale, width: canvasW } = captured;

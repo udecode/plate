@@ -612,9 +612,6 @@ const encodeMark = (
   const { margin } = input;
 
   if (blocks.length === 0) refuse('a mark needs at least one block');
-  if (margin !== undefined && blocks.length !== 1) {
-    refuse('a margin note sits beside exactly one block');
-  }
   if (new Set(blocks.map((block) => block?.block)).size !== blocks.length) {
     refuse('a mark names each block once');
   }
@@ -659,6 +656,9 @@ const encodeMark = (
     );
     if (margin !== undefined && blockRuns.length > 0) {
       refuse('a margin note marks no words');
+    }
+    if (copies[at].record.lines.length === 0 && blockRuns.length > 0) {
+      refuse('a zero-line block marks no words');
     }
     for (const [index, run] of blockRuns.entries()) {
       const runName = `${name}.runs[${index}]`;
@@ -1539,7 +1539,12 @@ export const BaseInkPlugin = definePlugin('ink', {
               const holder = readShownElementById(editor, saved.block);
 
               if (!holder) return false;
-              if (saved.lines.length === 0) return true;
+              if (saved.lines.length === 0) {
+                return (
+                  state.schema.isVoid(holder.node) ||
+                  state.schema.isObject(holder.node)
+                );
+              }
 
               const matched = matchMarkBlock(
                 saved,
@@ -1675,7 +1680,11 @@ export const BaseInkPlugin = definePlugin('ink', {
 
           const { path } = holder;
 
-          if (items.every((item) => item.copy.lines.length === 0)) {
+          if (
+            items.every((item) => item.copy.lines.length === 0) &&
+            (state.schema.isVoid(holder.node) ||
+              state.schema.isObject(holder.node))
+          ) {
             const passageMarks = mapPassageMarks(
               items.map((item) => ({ ...item, run: null })),
               []

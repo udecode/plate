@@ -85,6 +85,10 @@ export const minDistToBoxes = (
   return best;
 };
 
+const MAX_MULTI_BLOCKS = 8;
+const MAX_MULTI_SEGS = 24;
+const MAX_GRID_CELLS = 6400;
+
 export const collectMultiBlockGeometry = (
   matchedBlocks: ReadonlyArray<
     Readonly<{
@@ -98,6 +102,8 @@ export const collectMultiBlockGeometry = (
     text: string
   ) => ReadonlyArray<readonly [start: number, end: number]>
 ) => {
+  if (matchedBlocks.length > MAX_MULTI_BLOCKS) return undefined;
+
   const first = matchedBlocks[0];
   const originX = first.now.box.left;
   const originY = first.now.box.top;
@@ -144,7 +150,9 @@ export const collectMultiBlockGeometry = (
         c = segEnd;
       }
     }
-    if (segs.length === 0) return undefined;
+    if (segs.length === 0 || allSegs.length + segs.length > MAX_MULTI_SEGS) {
+      return undefined;
+    }
 
     const offX = item.now.box.left - originX;
     const offY = item.now.box.top - originY;
@@ -382,7 +390,18 @@ export const extractBubbleContours = (
   const originY = minY - domainPad;
   const domainW = maxX - minX + domainPad * 2;
   const domainH = maxY - minY + domainPad * 2;
-  const cell = clamp(Math.max(domainW, domainH) / 76, 2.25, 4.5);
+  const obsPad = obsClearance + 4;
+  const localObstacles = obstacles.filter(
+    (o) =>
+      o.left + o.width >= originX - obsPad &&
+      o.left <= originX + domainW + obsPad &&
+      o.top + o.height >= originY - obsPad &&
+      o.top <= originY + domainH + obsPad
+  );
+  const cell = Math.max(
+    clamp(Math.max(domainW, domainH) / 76, 2.25, 4.5),
+    Math.sqrt((domainW * domainH) / MAX_GRID_CELLS)
+  );
   const nx = Math.max(4, Math.ceil(domainW / cell));
   const ny = Math.max(4, Math.ceil(domainH / cell));
   const cols = nx + 1;
@@ -401,12 +420,12 @@ export const extractBubbleContours = (
       const px = originX + ix * cell;
       let minObs = Number.POSITIVE_INFINITY;
 
-      for (const o of obstacles) {
+      for (const o of localObstacles) {
         if (
-          px < o.left - obsClearance - 4 ||
-          px > o.left + o.width + obsClearance + 4 ||
-          py < o.top - obsClearance - 4 ||
-          py > o.top + o.height + obsClearance + 4
+          px < o.left - obsPad ||
+          px > o.left + o.width + obsPad ||
+          py < o.top - obsPad ||
+          py > o.top + o.height + obsPad
         ) {
           continue;
         }
@@ -564,7 +583,7 @@ export const extractBubbleContours = (
     }
 
     if (loop.length >= 6 && Math.abs(signedArea(loop)) >= 20) {
-      rawLoops.push(smoothClosedPoly(loop, obstacles, coreTargets));
+      rawLoops.push(smoothClosedPoly(loop, localObstacles, coreTargets));
     }
   }
 
@@ -586,7 +605,7 @@ export const extractBubbleContours = (
     }
   }
 
-  for (const o of obstacles) {
+  for (const o of localObstacles) {
     if (
       kept.some((poly) =>
         pointInPolygon(o.left + o.width * 0.5, o.top + o.height * 0.5, poly)

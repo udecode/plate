@@ -370,6 +370,8 @@ export const mapCopySpan = (
   return stretch.bStart + (copyStart - stretch.aStart);
 };
 
+const MAX_TYPO_WORD_LEN = 64;
+
 const damerauLevenshtein = (a: string, b: string, maxDist: number): number => {
   const m = a.length;
   const n = b.length;
@@ -377,29 +379,42 @@ const damerauLevenshtein = (a: string, b: string, maxDist: number): number => {
   if (Math.abs(m - n) > maxDist) return maxDist + 1;
   if (a === b) return 0;
 
-  let p2 = new Int32Array(n + 1);
-  let p1 = new Int32Array(n + 1);
-  let cur = new Int32Array(n + 1);
+  const inf = maxDist + 1;
+  let p2 = new Int32Array(n + 1).fill(inf);
+  let p1 = new Int32Array(n + 1).fill(inf);
+  let cur = new Int32Array(n + 1).fill(inf);
 
-  for (let j = 0; j <= n; j += 1) p1[j] = j;
+  for (let j = 0; j <= Math.min(n, maxDist); j += 1) p1[j] = j;
+
   for (let i = 1; i <= m; i += 1) {
-    cur[0] = i;
-    let rowMin = i;
+    const jLo = Math.max(1, i - maxDist);
+    const jHi = Math.min(n, i + maxDist);
 
-    for (let j = 1; j <= n; j += 1) {
+    cur[0] = i <= maxDist ? i : inf;
+    if (jLo > 1) cur[jLo - 1] = inf;
+    if (jHi < n) cur[jHi + 1] = inf;
+
+    let rowMin = cur[0];
+
+    for (let j = jLo; j <= jHi; j += 1) {
       let val = Math.min(
         p1[j] + 1,
         cur[j - 1] + 1,
-        p1[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+        p1[j - 1] + (a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1)
       );
 
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+      if (
+        i > 1 &&
+        j > 1 &&
+        a.charCodeAt(i - 1) === b.charCodeAt(j - 2) &&
+        a.charCodeAt(i - 2) === b.charCodeAt(j - 1)
+      ) {
         val = Math.min(val, p2[j - 2] + 1);
       }
       cur[j] = val;
       if (val < rowMin) rowMin = val;
     }
-    if (rowMin > maxDist) return maxDist + 1;
+    if (rowMin > maxDist) return inf;
     [p2, p1, cur] = [p1, cur, p2];
   }
 
@@ -410,8 +425,12 @@ export const isTypoEdit = (savedWord: string, liveWord: string): boolean => {
   if (
     savedWord.length < 3 ||
     liveWord.length < 3 ||
+    savedWord.length > MAX_TYPO_WORD_LEN ||
+    liveWord.length > MAX_TYPO_WORD_LEN ||
     /\s/u.test(savedWord) ||
     /\s/u.test(liveWord) ||
+    /\d/.test(savedWord) ||
+    /\d/.test(liveWord) ||
     savedWord.includes(INK_VOID) ||
     liveWord.includes(INK_VOID)
   ) {
@@ -420,6 +439,9 @@ export const isTypoEdit = (savedWord: string, liveWord: string): boolean => {
 
   const a = savedWord.toLowerCase();
   const b = liveWord.toLowerCase();
+
+  if (a === b) return true;
+
   const minLen = Math.min(a.length, b.length);
   const maxLen = Math.max(a.length, b.length);
 
@@ -434,9 +456,24 @@ export const isTypoEdit = (savedWord: string, liveWord: string): boolean => {
     );
   }
   if (minLen < 4) return false;
+  if (a.charCodeAt(0) !== b.charCodeAt(0)) return false;
 
-  const maxDist = minLen >= 6 ? 2 : 1;
+  const maxDist = minLen >= 8 ? 2 : 1;
   const dist = damerauLevenshtein(a, b, maxDist);
 
-  return dist <= maxDist && dist / maxLen <= 0.34;
+  if (dist > maxDist || dist / maxLen > 0.28) return false;
+  if (dist === 1 && a.length === b.length && minLen < 6) {
+    // On 4-5 char words, allow single-char transpositions (e.g. "form"->"from")
+    // or insertions/deletions ("quik"->"quick"), not 1-char substitutions ("hired"->"fired").
+    let diff = 0;
+
+    for (let i = 0; i < a.length; i += 1) {
+      if (a.charCodeAt(i) !== b.charCodeAt(i)) diff += 1;
+    }
+
+    return diff === 2;
+  }
+  if (dist === 2 && a.slice(0, 2) !== b.slice(0, 2)) return false;
+
+  return true;
 };

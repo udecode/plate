@@ -1504,11 +1504,7 @@ function AgentChatSession({
 
         if (result.kind !== 'ink' || result.passages.length === 0) {
           clearChatPresence();
-          setInkNotice(
-            result.kind === 'ink' && result.skippedVoidMarks > 0
-              ? `No text ink marks ready to send (${result.skippedVoidMarks} media mark${result.skippedVoidMarks === 1 ? '' : 's'} skipped).`
-              : 'No visible text ink marks to send.'
-          );
+          setInkNotice('No visible ink marks to send.');
 
           return;
         }
@@ -1621,11 +1617,6 @@ function AgentChatSession({
           ...(totalErased > 0
             ? [
                 `${totalErased} earlier mark${totalErased === 1 ? '' : 's'} were erased since the last round.`,
-              ]
-            : []),
-          ...(result.skippedVoidMarks > 0
-            ? [
-                `${result.skippedVoidMarks} mark${result.skippedVoidMarks === 1 ? '' : 's'} on non-text media blocks were skipped.`,
               ]
             : []),
           ...(skippedUnrendered > 0

@@ -1,6 +1,5 @@
 import type { InkCopy, InkLine, InkMark, InkMarkBlock } from './BaseInkPlugin';
 import {
-  type EqualStretch,
   INK_VOID,
   type InkText,
   type InkTextAlignment,
@@ -15,10 +14,15 @@ export { INK_VOID, type InkText };
 export const inkHolds = (copy: InkText, now: InkText) =>
   now.text === copy.text && now.voids === copy.voids;
 
-export const lineStart = (lines: readonly InkLine[], index: number) =>
-  index === 0 ? 0 : lines[index - 1].end;
+export const lineStart = (lines: readonly InkLine[], index: number) => {
+  if (index <= 0 || lines.length === 0) return 0;
+
+  return lines[Math.min(index - 1, lines.length - 1)].end;
+};
 
 export const lineOf = (lines: readonly InkLine[], offset: number) => {
+  if (lines.length === 0) return 0;
+
   const index = lines.findIndex((line) => offset < line.end);
 
   return index === -1 ? lines.length - 1 : index;
@@ -252,23 +256,25 @@ const mapElasticSpan = (
 
   if (savedNonSpace === 0) return undefined;
 
-  let firstHit: EqualStretch | undefined;
-  let lastHit: EqualStretch | undefined;
-  let survived = 0;
+  const hits: Array<
+    Readonly<{ aEnd: number; aStart: number; bEnd: number; bStart: number }>
+  > = [];
 
   for (const s of alignment.stretches) {
     const lo = Math.max(s.aStart, copyStart);
     const hi = Math.min(s.aStart + s.length, copyEnd);
 
     if (lo >= hi) continue;
-    firstHit ??= s;
-    lastHit = s;
-    survived += nonSpaceLen(copyText, lo, hi);
+    const shift = s.bStart - s.aStart;
+
+    hits.push({ aEnd: hi, aStart: lo, bEnd: hi + shift, bStart: lo + shift });
   }
 
+  const firstHit = hits[0];
+  const lastHit = hits.at(-1);
   const liveStart =
     firstHit && firstHit.aStart <= copyStart
-      ? firstHit.bStart + (copyStart - firstHit.aStart)
+      ? firstHit.bStart
       : copyStart === 0
         ? 0
         : (() => {
@@ -277,8 +283,8 @@ const mapElasticSpan = (
             return prev === undefined ? undefined : prev + 1;
           })();
   const liveEnd =
-    lastHit && lastHit.aStart + lastHit.length >= copyEnd
-      ? lastHit.bStart + (copyEnd - lastHit.aStart)
+    lastHit && lastHit.aEnd >= copyEnd
+      ? lastHit.bEnd
       : copyEnd === copyText.length
         ? liveText.length
         : mapCopySpan(alignment, copyEnd, copyEnd + 1);
@@ -309,40 +315,44 @@ const mapElasticSpan = (
     return undefined;
   }
 
-  if (!firstHit) {
+  if (hits.length === 0) {
     return isTypoEdit(savedSlice, liveSlice)
       ? { end: liveEnd, start: liveStart }
       : undefined;
   }
 
-  let effective = survived;
-
+  // Every saved token gap must be either an inner word insertion (strictly between
+  // aligned outer anchors) or a verified typo edit; word deletions, word replacements,
+  // and unanchored edge absorptions fail closed.
   if (firstHit.aStart > copyStart) {
     const sp = copyText.slice(copyStart, firstHit.aStart).trim();
+    const lp = liveText.slice(liveStart, firstHit.bStart).trim();
 
-    if (isTypoEdit(sp, liveText.slice(liveStart, firstHit.bStart).trim())) {
-      effective += sp.length;
-    }
+    if (sp.length === 0 || !isTypoEdit(sp, lp)) return undefined;
   }
-  if (lastHit && lastHit.aStart + lastHit.length < copyEnd) {
-    const ss = copyText.slice(lastHit.aStart + lastHit.length, copyEnd).trim();
+  if (lastHit && lastHit.aEnd < copyEnd) {
+    const ss = copyText.slice(lastHit.aEnd, copyEnd).trim();
+    const ls = liveText.slice(lastHit.bEnd, liveEnd).trim();
 
-    if (
-      isTypoEdit(
-        ss,
-        liveText.slice(lastHit.bStart + lastHit.length, liveEnd).trim()
-      )
-    ) {
-      effective += ss.length;
+    if (ss.length === 0 || !isTypoEdit(ss, ls)) return undefined;
+  }
+
+  for (let i = 1; i < hits.length; i += 1) {
+    const prev = hits[i - 1];
+    const curr = hits[i];
+    const sg = copyText.slice(prev.aEnd, curr.aStart).trim();
+    const lg = liveText.slice(prev.bEnd, curr.bStart).trim();
+
+    if (sg.length === 0) {
+      if (lg.includes(INK_VOID)) return undefined;
+      continue;
     }
+    if (lg.length === 0 || !isTypoEdit(sg, lg)) return undefined;
   }
 
   const savedLen = copyEnd - copyStart;
 
-  if (
-    effective < savedNonSpace * 0.5 ||
-    liveEnd - liveStart > Math.max(savedLen * 2.5, savedLen + 40)
-  ) {
+  if (liveEnd - liveStart > Math.max(savedLen * 2.5, savedLen + 40)) {
     return undefined;
   }
 
@@ -376,8 +386,7 @@ export const matchMarkBlock = (
   if (!alignment) return { kind: 'changed' };
 
   const logical = mergeWrappedRuns(block.runs);
-
-  const mapped = new Array<InkMatchedRun>(block.runs.length);
+  const mapped: InkMatchedRun[] = [];
 
   for (const group of logical) {
     if (group.start === group.end) {
@@ -398,13 +407,13 @@ export const matchMarkBlock = (
 
       const run = block.runs[group.indices[0]];
 
-      mapped[group.indices[0]] = {
+      mapped.push({
         ...run,
         copyEnd: run.end,
         copyStart: run.start,
         end: liveAt,
         start: liveAt,
-      };
+      });
       continue;
     }
 
@@ -438,13 +447,13 @@ export const matchMarkBlock = (
       for (const index of group.indices) {
         const run = block.runs[index];
 
-        mapped[index] = {
+        mapped.push({
           ...run,
           copyEnd: run.end,
           copyStart: run.start,
           end: run.end + delta,
           start: run.start + delta,
-        };
+        });
       }
       continue;
     }
@@ -459,30 +468,60 @@ export const matchMarkBlock = (
 
     if (!elastic) return { kind: 'changed' };
 
-    const [firstIdx, ...restIndices] = group.indices;
-    const firstRun = block.runs[firstIdx];
+    const firstRun = block.runs[group.indices[0]];
 
-    mapped[firstIdx] = {
+    mapped.push({
       ...firstRun,
       copyEnd: group.end,
       copyStart: group.start,
       end: elastic.end,
       start: elastic.start,
-    };
-    for (const index of restIndices) {
-      const run = block.runs[index];
-
-      mapped[index] = {
-        ...run,
-        copyEnd: run.end,
-        copyStart: run.start,
-        end: elastic.end,
-        start: elastic.end,
-      };
-    }
+    });
   }
 
-  return { kind: 'matched', runs: mapped };
+  // Bridge consecutive word runs separated only by whitespace in the saved copy
+  // when new text was inserted between them inside a marked phrase (e.g. "quick fox" -> "quick brown fox").
+  const bridged: InkMatchedRun[] = [];
+
+  for (const run of mapped) {
+    const prev = bridged.at(-1);
+
+    if (
+      prev &&
+      prev.end > prev.start &&
+      run.end > run.start &&
+      run.copyStart > prev.copyEnd &&
+      run.start > prev.end &&
+      lineOf(copy.lines, prev.copyStart) ===
+        lineOf(copy.lines, run.copyEnd - 1) &&
+      /^\s+$/u.test(copy.text.slice(prev.copyEnd, run.copyStart))
+    ) {
+      const inserted = now.text.slice(prev.end, run.start);
+      const savedPhraseLen = run.copyEnd - prev.copyStart;
+
+      if (
+        nonSpaceLen(now.text, prev.end, run.start) > 0 &&
+        !inserted.includes(INK_VOID) &&
+        run.end - prev.start <=
+          Math.max(savedPhraseLen * 2.5, savedPhraseLen + 40)
+      ) {
+        const left = Math.min(prev.left, run.left);
+
+        bridged[bridged.length - 1] = {
+          copyEnd: run.copyEnd,
+          copyStart: prev.copyStart,
+          end: run.end,
+          left,
+          start: prev.start,
+          width: Math.max(prev.left + prev.width, run.left + run.width) - left,
+        };
+        continue;
+      }
+    }
+    bridged.push(run);
+  }
+
+  return { kind: 'matched', runs: bridged };
 };
 
 const marginLinePlacementOf = (

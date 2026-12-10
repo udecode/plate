@@ -762,7 +762,11 @@ export function renderInkPassageSvgFor(
   }
   if (marks.length === 0) return null;
 
-  const isVoidBlock = savedCopy !== undefined && savedCopy.lines.length === 0;
+  const isVoidBlock =
+    savedCopy !== undefined &&
+    savedCopy.lines.length === 0 &&
+    (editor.read.schema.isVoid(holder.node) ||
+      editor.read.schema.isObject(holder.node));
   const measuredPassage = isVoidBlock
     ? null
     : measuredLinesOf(options?.lineBoxes?.[passage.block], now.text);
@@ -865,6 +869,23 @@ export function renderInkPassageSvgFor(
         const siblingHolder = readShownElementById(editor, c.block);
 
         if (!siblingHolder) return undefined;
+        if (
+          c.lines.length === 0 &&
+          (editor.read.schema.isVoid(siblingHolder.node) ||
+            editor.read.schema.isObject(siblingHolder.node))
+        ) {
+          return {
+            box: {
+              height: Math.max(1, c.height),
+              left: 0,
+              top: 0,
+              width: Math.max(1, c.width),
+            },
+            line: () => undefined,
+            measure: () => undefined,
+            text: '',
+          };
+        }
 
         const siblingNow = inkText(editor.read.schema, siblingHolder.node);
         const siblingMeasured = measuredLinesOf(
@@ -1036,10 +1057,24 @@ export function renderInkPassageSvgFor(
       : '') +
     (freshPens.length > 0 ? `<g>${renderStrokePaths(freshPens)}</g>` : '');
 
+  const voidMeta = (() => {
+    const rec = holder.node as Record<string, unknown>;
+    const url = typeof rec.url === 'string' ? rec.url : '';
+    const file = url ? url.split('/').pop()?.split('?')[0] : '';
+    const dims = savedCopy
+      ? `${Math.round(savedCopy.width)}×${Math.round(savedCopy.height)}`
+      : '';
+
+    return [file, dims].filter(Boolean).join(' · ');
+  })();
   const textLayer =
     isVoidBlock && savedCopy
       ? `<rect x="0" y="0" width="${round2(savedCopy.width)}" height="${round2(savedCopy.height)}" rx="6" fill="${VOID_PILL_COLOR}" stroke="#d1d5db" stroke-width="1" />` +
-        `<text x="${round2(savedCopy.width / 2)}" y="${round2(savedCopy.height / 2)}" text-anchor="middle" dominant-baseline="middle" font-family="system-ui, sans-serif" font-size="14" fill="${VOID_TEXT_COLOR}">${escapeXml(voidLabelOf(holder.node))}</text>`
+        `<text x="${round2(savedCopy.width / 2)}" y="${round2(savedCopy.height / 2 - (voidMeta ? 8 : 0))}" text-anchor="middle" dominant-baseline="middle" font-family="system-ui, sans-serif" font-size="14" fill="${VOID_TEXT_COLOR}">${escapeXml(voidLabelOf(holder.node))}</text>${
+          voidMeta
+            ? `<text x="${round2(savedCopy.width / 2)}" y="${round2(savedCopy.height / 2 + 12)}" text-anchor="middle" dominant-baseline="middle" font-family="system-ui, sans-serif" font-size="11" fill="#6b7280">${escapeXml(voidMeta)}</text>`
+            : ''
+        }`
       : visibleLines
           .map(({ line, start }) =>
             renderTextLineSvg(

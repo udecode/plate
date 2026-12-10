@@ -388,7 +388,18 @@ export const readInkIndexedMark = (
       aligned = false;
       continue;
     }
-    if (place.kind === 'live' || mark.margin || copy.lines.length === 0) {
+    if (copy.lines.length === 0) {
+      const node = entry?.holder?.node;
+
+      if (
+        !node ||
+        (!places.schema.isVoid(node) && !places.schema.isObject(node))
+      ) {
+        aligned = false;
+      }
+      continue;
+    }
+    if (place.kind === 'live' || mark.margin) {
       continue;
     }
 

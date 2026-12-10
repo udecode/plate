@@ -419,7 +419,6 @@ export type EditorReadInkResult =
       passages: readonly EditorInkPassage[];
       postRevision: string;
       preRevision: string;
-      skippedVoidMarks: number;
       truncated: boolean;
     }>;
 
@@ -4868,7 +4867,6 @@ const createEditorAgentRuntime = (
   ): ReadonlyArray<
     Readonly<{
       blockId: string;
-      isVoid: boolean;
       node: Element;
       nonWritable: boolean;
       path: Path;
@@ -4878,7 +4876,6 @@ const createEditorAgentRuntime = (
     const resolved: Array<
       Readonly<{
         blockId: string;
-        isVoid: boolean;
         node: Element;
         nonWritable: boolean;
         path: Path;
@@ -4903,14 +4900,8 @@ const createEditorAgentRuntime = (
 
       if (!seenBlocks.has(saved.block)) {
         seenBlocks.add(saved.block);
-        const isObjectNoRuns =
-          editor.read.schema.element(node.type)?.behavior.object === true &&
-          block.runs.length === 0 &&
-          !mark.margin;
-
         resolved.push({
           blockId: saved.block,
-          isVoid: editor.read.schema.isVoid(node) || isObjectNoRuns,
           node,
           nonWritable: isAIPathNonWritable(editor, path),
           path,
@@ -5046,7 +5037,6 @@ const createEditorAgentRuntime = (
         maxSide: number;
         more: number;
         priorMarkIds: readonly string[];
-        skippedVoidMarks: number;
         truncated: boolean;
       }> => {
     const ink = editor.plugin(BaseInkPlugin);
@@ -5066,7 +5056,6 @@ const createEditorAgentRuntime = (
         maxSide: DEFAULT_INK_MAX_SIDE,
         more: 0,
         priorMarkIds: [],
-        skippedVoidMarks: 0,
         truncated: false,
       };
     }
@@ -5108,7 +5097,6 @@ const createEditorAgentRuntime = (
     const activeMarkIds: string[] = [];
     const activeMarkIdSet = new Set<string>();
     const activeBlockIds = new Set<string>();
-    const skippedVoidMarks = 0;
 
     for (const markId of requestedIds) {
       const mark = ink.read.mark(markId);
@@ -5217,7 +5205,6 @@ const createEditorAgentRuntime = (
       maxSide,
       more: Math.max(0, visiblePassages.length - capped.length),
       priorMarkIds,
-      skippedVoidMarks,
       truncated,
     };
   };
@@ -5300,7 +5287,6 @@ const createEditorAgentRuntime = (
       passages: Object.freeze(passages),
       postRevision: readCurrentRevision(),
       preRevision,
-      skippedVoidMarks: prepared.skippedVoidMarks,
       truncated: prepared.truncated,
     });
   };
