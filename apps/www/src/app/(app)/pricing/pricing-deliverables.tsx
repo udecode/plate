@@ -552,7 +552,7 @@ const COPY = {
         description:
           'Space 的 Expo + react-native-webview 移动端应用，支持 Bearer 会话、SQLite 离线发件箱与 DO 同步。',
         docs: '模块文档',
-        status: '早期访问',
+        status: 'Expo 伴侣应用',
       },
       templateDocsAction: '模板文档',
       skillsDescription: '用组织密钥同步的部署与升级智能体手册。',
@@ -715,7 +715,7 @@ const COPY = {
       mobile: {
         description: `Expo + react-native-webview companion for Plate Space (one of the ${PRO_SLICE_COUNT} @plate-pro/* modules) with Bearer sessions, an offline SQLite outbox, and Durable Object sync.`,
         docs: 'Module docs',
-        status: 'Early access',
+        status: 'Expo companion',
       },
       skillsDescription:
         'Agent playbooks for deploys and upgrades, synced with your org key.',

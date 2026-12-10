@@ -22,7 +22,7 @@ const COPY = {
     agent: {
       actions: [
         { href: TEMPLATE_DEMOS.agent.demoHref, label: '在线演示' },
-        { href: '/cn/pricing', label: '早期访问' },
+        { href: '/cn/pricing', label: 'Pro 定价' },
       ],
       features: [
         'PromptEditor 富文本输入',
@@ -30,14 +30,14 @@ const COPY = {
         'Live Blocks 实时区块',
         '沙箱化 MCP Apps',
       ],
-      status: '在线演示 · 早期访问',
+      status: '在线演示',
       subtitle:
         '基于 Next.js 16 与 AI SDK 的智能体工作区，含 PromptEditor、实时产物、Live Blocks 与沙箱化 MCP Apps',
     },
     paper: {
       actions: [
         { href: TEMPLATE_DEMOS.paper.demoHref, label: '在线演示' },
-        { href: '/cn/pricing', label: '早期访问' },
+        { href: '/cn/pricing', label: 'Pro 定价' },
       ],
       features: [
         '原生 DOM 分页（PaginationPlugin）',
@@ -45,7 +45,7 @@ const COPY = {
         '多作者修订建议与评论',
         'DOCX 往返与合规 PDF',
       ],
-      status: '在线演示 · 早期访问',
+      status: '在线演示',
       subtitle:
         '原生 DOM 分页的文档编辑器，支持多作者修订建议与 DOCX/合规 PDF 导出',
     },
@@ -60,7 +60,7 @@ const COPY = {
         'AI 草稿与斜杠命令',
         'Cloudflare DO + D1 部署技能',
       ],
-      status: '在线演示 · 现已可用',
+      status: '在线演示',
       subtitle:
         '模块化的 AI 文档工作区，支持嵌套页面、关系型数据库与自托管 Cloudflare DO 同步',
     },
@@ -70,7 +70,7 @@ const COPY = {
     agent: {
       actions: [
         { href: TEMPLATE_DEMOS.agent.demoHref, label: 'Open demo' },
-        { href: '/pricing', label: 'Early access' },
+        { href: '/pricing', label: 'Pro pricing' },
       ],
       features: [
         'Rich PromptEditor input',
@@ -78,14 +78,14 @@ const COPY = {
         'Live Blocks',
         'Sandboxed MCP Apps',
       ],
-      status: 'Live demo · Early access',
+      status: 'Live demo',
       subtitle:
         'Next.js 16 + AI SDK agent workspace with PromptEditor, live artifacts, Live Blocks, and sandboxed MCP Apps',
     },
     paper: {
       actions: [
         { href: TEMPLATE_DEMOS.paper.demoHref, label: 'Open demo' },
-        { href: '/pricing', label: 'Early access' },
+        { href: '/pricing', label: 'Pro pricing' },
       ],
       features: [
         'Native DOM pagination (PaginationPlugin)',
@@ -93,7 +93,7 @@ const COPY = {
         'Multi-author suggestions & comments',
         'DOCX round-trip & compliance PDF',
       ],
-      status: 'Live demo · Early access',
+      status: 'Live demo',
       subtitle:
         'Paginated document editor with native DOM pages, multi-author suggestions, and DOCX/compliance PDF export',
     },
@@ -108,7 +108,7 @@ const COPY = {
         'AI drafts & slash commands',
         'Cloudflare DO + D1 deploy skill',
       ],
-      status: 'Live demo · Available now',
+      status: 'Live demo',
       subtitle:
         'Block-based AI workspace with nested pages, relational databases, and self-hosted Cloudflare DO sync',
     },

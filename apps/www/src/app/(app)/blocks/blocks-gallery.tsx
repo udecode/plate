@@ -37,7 +37,6 @@ const COPY = {
     clearFilter: '清除筛选',
     demosDescription:
       '基于 Plate 构建的交互式概念原型。可在线体验并查看源码，一键安装命令适用于区块与起步模板。',
-    earlyAccess: '加入抢先体验',
     filter: '筛选区块',
     filterPlaceholder: '筛选区块与演示',
     heading: '区块',
@@ -60,7 +59,6 @@ const COPY = {
     clearFilter: 'Clear filter',
     demosDescription:
       'Interactive concept prototypes built with Plate. Inspect live previews and source code; one-command installs apply to blocks and starters.',
-    earlyAccess: 'Join early access',
     filter: 'Filter blocks',
     filterPlaceholder: 'Filter blocks & demos',
     heading: 'Blocks',
@@ -91,7 +89,7 @@ function getTemplateActions(
   return [
     template.demoHref
       ? { href: template.demoHref, label: copy.templateDemo }
-      : { href: hrefWithLocale('/pricing', locale), label: copy.earlyAccess },
+      : { href: hrefWithLocale('/pricing', locale), label: copy.pricing },
     {
       href: hrefWithLocale(template.docsHref, locale),
       label: copy.templateDocs,

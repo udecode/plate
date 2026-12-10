@@ -316,7 +316,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     title: 'Plate Space',
   },
   {
-    availability: 'early-access',
+    availability: 'available',
     cloneCommand: 'git clone https://github.com/plate-plus/paper.git',
     demoHref: 'https://paper.platejs.org/templates/project-proposal',
     description:
@@ -327,7 +327,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     title: 'Paper',
   },
   {
-    availability: 'early-access',
+    availability: 'available',
     cloneCommand: 'git clone https://github.com/plate-plus/agent.git',
     demoHref: 'https://agent.platejs.org',
     description:

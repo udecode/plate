@@ -667,8 +667,8 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       en: '1 org, unlimited devs and own apps; no OEM/client redistribution',
     }),
     paidEntry: cell('paid', 'Optional $1,490/yr', {
-      cn: 'MIT 编辑器核心免费；可选 Pro/Business 按年授权（无月付）。Beta 价：Pro $1,490/年（折合 $124/月），Business $4,990/年（折合 $416/月），已安装代码永久回退，早期访问',
-      en: 'MIT editor core is free; optional annual Pro/Business license (no monthly plan). Beta rates: Pro $1,490/yr ($124/mo equiv), Business $4,990/yr ($416/mo equiv), perpetual fallback on installed code, early access',
+      cn: 'MIT 编辑器核心免费；可选 Pro/Business 按年授权（无月付）：Pro $1,490/年（折合 $124/月），Business $4,990/年（折合 $416/月），已安装代码永久回退',
+      en: 'MIT editor core is free; optional annual Pro/Business license (no monthly plan): Pro $1,490/yr ($124/mo equiv), Business $4,990/yr ($416/mo equiv), perpetual fallback on installed code',
     }),
   },
   {

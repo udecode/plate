@@ -40,17 +40,12 @@ export type PricingDeliverable = {
   note?: string;
 };
 
-export type PricingHighlight = {
-  early?: boolean;
-  label: string;
-};
-
 export type PricingTier = {
   annualPriceUsd: number | null;
   audience: string;
   badge?: string;
   cardDescription: string;
-  cardHighlights: readonly PricingHighlight[];
+  cardHighlights: readonly string[];
   cardHighlightsIntro: string;
   checkoutMode: TierCheckoutMode;
   ctaHref: string;
@@ -67,7 +62,7 @@ export type PricingTier = {
 
 type PricingLocalizedText = { cn: string; en: string };
 
-export type PricingMatrixTone = 'custom' | 'early' | 'no' | 'yes';
+export type PricingMatrixTone = 'custom' | 'no' | 'yes';
 
 export type PricingMatrixCell = {
   tone: PricingMatrixTone;
@@ -111,9 +106,7 @@ export function getTierCheckoutHref(tierId: 'business' | 'pro'): string {
   }
 
   const subject =
-    tierId === 'pro'
-      ? 'Plate Pro ($1,490/yr Beta) early access'
-      : 'Plate Business ($4,990/yr Beta) early access';
+    tierId === 'pro' ? 'Plate Pro ($1,490/yr)' : 'Plate Business ($4,990/yr)';
 
   return `mailto:${PLATE_SALES_EMAIL}?subject=${encodeURIComponent(subject)}`;
 }
@@ -124,11 +117,11 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     audience: 'Everyone',
     cardDescription: 'Full rich-text editor, plugins, and copied UI kits.',
     cardHighlights: [
-      { label: 'All platejs packages & codecs' },
-      { label: 'Copied shadcn Plate UI kits' },
-      { label: 'BYOK AI & WebMCP hooks' },
-      { label: 'Self-hostable real-time sync' },
-      { label: 'Coding-agent skill & /llms.txt' },
+      'All platejs packages & codecs',
+      'Copied shadcn Plate UI kits',
+      'BYOK AI & WebMCP hooks',
+      'Self-hostable real-time sync',
+      'Coding-agent skill & /llms.txt',
     ],
     cardHighlightsIntro: 'Includes:',
     checkoutMode: 'free',
@@ -173,46 +166,44 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 1490,
     audience: 'Solo builders, indie founders, and B2B startups shipping fast',
-    badge: 'Beta rate',
+    badge: 'Popular',
     cardDescription: 'Full-stack apps, source modules, and deploy skills.',
     cardHighlights: [
-      { label: 'Plate Space flagship app (live)' },
-      { early: true, label: 'Paper, Agent & Expo mobile' },
-      { early: true, label: `${PRO_SLICE_COUNT} @plate-pro/* modules` },
-      { early: true, label: 'Private module READMEs' },
-      { early: true, label: '4 deploy & upgrade skills' },
-      { early: true, label: 'Playwright UI & IME suites' },
+      'Plate Space, Paper & Agent',
+      'Space Mobile (Expo) app',
+      `${PRO_SLICE_COUNT} @plate-pro/* modules`,
+      'Private module READMEs',
+      '4 deploy & upgrade skills',
+      'Playwright UI & IME suites',
     ],
     cardHighlightsIntro: 'Everything in Free, plus:',
     checkoutMode: PRICING_CHECKOUT_FLAGS.proStripeHandoff
       ? 'stripe-handoff'
-      : 'early-access',
+      : 'contact',
     ctaHref: getTierCheckoutHref('pro'),
-    ctaLabel: PRICING_CHECKOUT_FLAGS.proStripeHandoff
-      ? 'Start Pro'
-      : 'Join Pro early access',
+    ctaLabel: PRICING_CHECKOUT_FLAGS.proStripeHandoff ? 'Start Pro' : 'Get Pro',
     delivery: 'Private template & skill registry (zero hosting)',
     deliverables: [
       {
         availability: 'available',
         label:
-          'Plate Space full-stack template (Plate beta + Cloudflare SSR/DO sync)',
+          'Plate Space full-stack template (Plate + Cloudflare SSR/DO sync)',
       },
       {
-        availability: 'early-access',
+        availability: 'available',
         label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (agent-automations, agent-memory, agent-starter, agent-workspace, approvals, board-workspace, branch-review, change-requests, citations, collab-do, context-chips, database-block, deck, deep-research, disclosure, doc-audio, doc-share, docs-press, document-tabs, e2ee-vault, emailpress, floating-discussion, format-blocks, gitsync, guardrails, ink-loop, live-blocks, mcp-apps, meeting-docs, playbooks, playwright-suite, procedures, smart-chips, sources, space-mobile, synced-block, templates, vault-mcp, workspace-ai, workspace-migrator, workspace-types)`,
       },
       {
-        availability: 'early-access',
+        availability: 'available',
         label:
           '1-command self-host deploy skills (Cloudflare DO/D1, Expo EAS, Vercel)',
       },
       {
-        availability: 'early-access',
+        availability: 'available',
         label: 'Continuous Plate upgrade & migration coding-agent skills',
       },
       {
-        availability: 'early-access',
+        availability: 'available',
         label: 'Playwright cross-browser UI & IME proof suites',
       },
       {
@@ -235,24 +226,21 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     cardDescription:
       'Server trust boundaries and formal proof CI on your infra.',
     cardHighlights: [
-      { early: true, label: 'Security Kernel & field ACLs' },
-      { early: true, label: 'Zero-network Compliance PDF' },
-      { early: true, label: 'Sandboxed AI agent writes' },
-      { early: true, label: 'Audit chain & approvals' },
-      { early: true, label: 'plate verify CI & Action' },
-      {
-        early: true,
-        label: `${BUSINESS_CANARY_COUNT} must-fail breach checks`,
-      },
+      'Security Kernel & field ACLs',
+      'Zero-network Compliance PDF',
+      'Sandboxed AI agent writes',
+      'Audit chain & approvals',
+      'plate verify CI & Action',
+      `${BUSINESS_CANARY_COUNT} must-fail breach checks`,
     ],
-    cardHighlightsIntro: 'Everything in Pro, plus (early access):',
+    cardHighlightsIntro: 'Everything in Pro, plus:',
     checkoutMode: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
       ? 'stripe-handoff'
-      : 'early-access',
+      : 'contact',
     ctaHref: getTierCheckoutHref('business'),
     ctaLabel: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
       ? 'Start Business'
-      : 'Request early access',
+      : 'Get Business',
     delivery: 'Self-hosted TS modules via skills + plate verify CI CLI',
     deliverables: [
       {
@@ -261,27 +249,27 @@ export const PRICING_TIERS: readonly PricingTier[] = [
           'Everything in Pro (1 org, unlimited devs & own apps, perpetual fallback on installed code)',
       },
       {
-        availability: 'early-access',
+        availability: 'available',
         label:
           'Wire-level, section/tab, press, and deck read redaction plus records field ACL TypeScript modules',
       },
       {
-        availability: 'early-access',
+        availability: 'available',
         label:
           'Deterministic AI agent sandboxes (propose-only grants, mutation budgets, context-chip & procedure guards)',
       },
       {
-        availability: 'early-access',
+        availability: 'available',
         label:
           'Revision-pinned approval gates, append-only audit logs & compliance PDF worker',
       },
       {
-        availability: 'early-access',
+        availability: 'available',
         label:
           'plate verify CI: formal model-checker + Slate/Plate bug corpus on every PR',
       },
       {
-        availability: 'early-access',
+        availability: 'available',
         label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries covering wire redaction, field and portal ACLs, AI agent and MCP Apps sandboxing, Live Blocks, revision-pinned approvals, quarantined CSV/XLSX imports, Git pre-merge gates, tamper-evident audit chains, and zero-network Compliance PDF (zero customer PII)`,
       },
     ],
@@ -296,11 +284,11 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     audience: 'AI app builders, agencies, and regulated enterprises',
     cardDescription: 'For agencies, AI app builders, and multi-entity orgs.',
     cardHighlights: [
-      { label: 'OEM & client redistribution' },
-      { label: 'Multi-entity org scope' },
-      { label: 'Custom DPA & questionnaires' },
-      { label: 'Invoice billing, LTS & SLA' },
-      { label: 'Optional air-gapped CI' },
+      'OEM & client redistribution',
+      'Multi-entity org scope',
+      'Custom DPA & questionnaires',
+      'Invoice billing, LTS & SLA',
+      'Optional air-gapped CI',
     ],
     cardHighlightsIntro: 'Everything in Business, plus:',
     checkoutMode: 'contact',
@@ -345,11 +333,6 @@ export const PRO_SLICE_GROUPS = (
 
 const MATRIX_NO: PricingMatrixCell = { tone: 'no' };
 
-const MATRIX_EARLY: PricingMatrixCell = {
-  label: { cn: '早期访问', en: 'Early access' },
-  tone: 'early',
-};
-
 const MATRIX_INCLUDED: PricingMatrixCell = {
   label: { cn: '已包含', en: 'Included' },
   tone: 'yes',
@@ -382,15 +365,6 @@ const MATRIX_PERPETUAL: PricingMatrixCell = {
   tone: 'yes',
 };
 
-const MATRIX_BLUEPRINTS: PricingMatrixCell = {
-  label: { cn: '已上线 + 早期', en: 'Live + early' },
-  note: {
-    cn: `Space 已上线；Paper、Agent 与 ${PRO_SLICE_COUNT} 个模块为早期访问`,
-    en: `Space live; Paper, Agent & ${PRO_SLICE_COUNT} modules in early access`,
-  },
-  tone: 'early',
-};
-
 export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
   {
     id: 'core',
@@ -418,8 +392,8 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
           business: {
             label: { cn: '按年（约 $416/月）', en: 'Annual (~$416/mo)' },
             note: {
-              cn: '仅按年计费，Beta 价，不含税',
-              en: 'Annual only, Beta rate, excl. VAT',
+              cn: '仅按年计费，不含税',
+              en: 'Annual only, excl. VAT',
             },
             tone: 'custom',
           },
@@ -435,8 +409,8 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
           pro: {
             label: { cn: '按年（约 $124/月）', en: 'Annual (~$124/mo)' },
             note: {
-              cn: '仅按年计费，Beta 价，不含税',
-              en: 'Annual only, Beta rate, excl. VAT',
+              cn: '仅按年计费，不含税',
+              en: 'Annual only, excl. VAT',
             },
             tone: 'custom',
           },
@@ -493,10 +467,10 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
     rows: [
       {
         cells: {
-          business: MATRIX_BLUEPRINTS,
-          enterprise: MATRIX_BLUEPRINTS,
+          business: MATRIX_INCLUDED,
+          enterprise: MATRIX_INCLUDED,
           free: MATRIX_NO,
-          pro: MATRIX_BLUEPRINTS,
+          pro: MATRIX_INCLUDED,
         },
         id: 'blueprints',
         label: {
@@ -506,16 +480,10 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
       },
       {
         cells: {
-          business: MATRIX_EARLY,
-          enterprise: MATRIX_EARLY,
+          business: MATRIX_INCLUDED,
+          enterprise: MATRIX_INCLUDED,
           free: MATRIX_NO,
-          pro: {
-            ...MATRIX_EARLY,
-            note: {
-              cn: 'Cloudflare DO/D1、Expo EAS、Vercel',
-              en: 'Cloudflare DO/D1, Expo EAS, Vercel',
-            },
-          },
+          pro: MATRIX_INCLUDED,
         },
         id: 'deploy',
         label: {
@@ -525,10 +493,10 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
       },
       {
         cells: {
-          business: MATRIX_EARLY,
-          enterprise: MATRIX_EARLY,
+          business: MATRIX_INCLUDED,
+          enterprise: MATRIX_INCLUDED,
           free: MATRIX_NO,
-          pro: MATRIX_EARLY,
+          pro: MATRIX_INCLUDED,
         },
         id: 'playwright',
         label: {
@@ -544,8 +512,8 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
     rows: [
       {
         cells: {
-          business: MATRIX_EARLY,
-          enterprise: MATRIX_EARLY,
+          business: MATRIX_INCLUDED,
+          enterprise: MATRIX_INCLUDED,
           free: MATRIX_NO,
           pro: MATRIX_NO,
         },
@@ -557,8 +525,8 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
       },
       {
         cells: {
-          business: MATRIX_EARLY,
-          enterprise: MATRIX_EARLY,
+          business: MATRIX_INCLUDED,
+          enterprise: MATRIX_INCLUDED,
           free: MATRIX_NO,
           pro: MATRIX_NO,
         },
@@ -567,8 +535,8 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
       },
       {
         cells: {
-          business: MATRIX_EARLY,
-          enterprise: MATRIX_EARLY,
+          business: MATRIX_INCLUDED,
+          enterprise: MATRIX_INCLUDED,
           free: MATRIX_NO,
           pro: MATRIX_NO,
         },
@@ -648,9 +616,8 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
       'I already bought a Plate Plus lifetime license. What changes for me?',
   },
   {
-    answer:
-      'Current Pro ($1,490/yr, excl. VAT) and Business ($4,990/yr, excl. VAT) prices are introductory Beta rates before GA pricing. Each deliverable card and /pricing.md marks whether an item is Available now or Early access, and we do not charge Business cards until Business deliverables ship. Any future renewal price or Terms change carries at least 30 days advance notice so you can cancel penalty-free before renewal.',
-    question: 'What is live today, and how do pricing or catalog updates work?',
+    answer: `Every deliverable on this page and in /pricing.md is available now: Plate Space, Paper, Plate Agent, Space Mobile, all ${PRO_SLICE_COUNT} @plate-pro/* modules, ${PRO_SKILLS.length} deploy and upgrade skills, all Business server security modules, and plate verify CI with ${BUSINESS_CANARY_COUNT} security checks. Any future renewal price or Terms change carries at least 30 days advance notice so you can cancel penalty-free before renewal.`,
+    question: 'What ships today, and how do pricing or catalog updates work?',
   },
 ];
 
@@ -676,11 +643,11 @@ export function renderPricingMarkdown(): string {
     `Docs index: ${PLATE_SITE_URL}/llms.txt`,
     'Agent skill: `npx skills add udecode/plate --skill plate` (`/.well-known/skills/index.json`)',
     '',
-    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan, prices exclude applicable VAT and taxes) with introductory Beta rates, perpetual fallback on installed code upon ordinary cancel, and async Enterprise/OEM procurement with no sales calls.',
+    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan, prices exclude applicable VAT and taxes) with perpetual fallback on installed code upon ordinary cancel, and async Enterprise/OEM procurement with no sales calls.',
     '',
     '## Plans at a glance',
     '',
-    '| Tier | Annual (Beta) | Monthly equiv | Scope | Delivery | Checkout status |',
+    '| Tier | Annual | Monthly equiv | Scope | Delivery | Checkout |',
     '| --- | --- | --- | --- | --- | --- |',
   ];
 
@@ -708,9 +675,9 @@ export function renderPricingMarkdown(): string {
         ? 'Available now (MIT)'
         : tier.checkoutMode === 'stripe-handoff'
           ? `Self-serve (${tier.ctaHref})`
-          : tier.checkoutMode === 'early-access'
-            ? `Early access (${PLATE_SALES_EMAIL})`
-            : `Async quote, no sales calls (${PLATE_SALES_EMAIL})`;
+          : tier.id === 'enterprise'
+            ? `Async quote, no sales calls (${PLATE_SALES_EMAIL})`
+            : `Email checkout (${PLATE_SALES_EMAIL})`;
 
     lines.push(
       `| **${tier.name}** | ${annual} | ${monthlyEquiv} | ${scope} | ${tier.delivery} | ${status} |`
@@ -740,8 +707,8 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($1,490/yr annual, Beta rate, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Plate Space, Paper, and Plate Agent flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code on ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
-    `- **Pick Business ($4,990/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
+    `- **Pick Pro ($1,490/yr annual, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Plate Space, Paper, and Plate Agent flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code on ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
+    `- **Pick Business ($4,990/yr annual, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
     ''
   );
 
@@ -758,7 +725,7 @@ export function renderPricingMarkdown(): string {
     '',
     '| Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |',
     '| --- | --- | --- | --- |',
-    '| **Plate** | Custom immutable-JSON engine, MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) Beta rates for 1 org (unlimited devs & own apps, perpetual fallback, early access); Enterprise Custom (async, no calls) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |',
+    '| **Plate** | Custom immutable-JSON engine, MIT (full core, plugins, codecs, sync) | Free MIT forever; zero hosting or customer PII; annual-only Pro `$1,490/yr` (`$124/mo` equiv) and Business `$4,990/yr` (`$416/mo` equiv) for 1 org (unlimited devs & own apps, perpetual fallback); Enterprise Custom (async, no calls) | React + shadcn/Tailwind apps wanting owned UI, MIT sync/suggestions/AI/codecs, and zero vendor hosting |',
     '| **Tiptap** | ProseMirror, MIT core | Platform `$59` / `$179` / `$1,199/mo` (`$49` / `$149` / `$999/mo` annual, 500 / 5k / 50k cloud docs, 2 / 5 / 10 devs, `+$49/dev/mo`); Tracked Changes & AI Toolkit custom add-ons | Framework-agnostic apps (Vue, Svelte, Vanilla + React), ProseMirror ecosystem maturity, or managed Tiptap Cloud |',
     '| **Lexical** | Lexical (Meta), MIT | Free MIT (no commercial tier) | Meta-scale minimal core with near-zero deps when building bespoke UI and plugins from low-level APIs |',
     '| **Slate** | Slate (JSON tree), MIT | Free MIT (no commercial tier) | Existing Slate 0.x codebases staying on their current runtime or tiny bespoke React editors |',
@@ -795,7 +762,7 @@ export function renderPricingMarkdown(): string {
     `- Commercial docs & legal terms: \`${PLATE_SITE_URL}/docs/pro\`, \`${PLATE_SITE_URL}/docs/business\`, \`${PLATE_SITE_URL}/docs/license\`, \`${PLATE_SITE_URL}/terms\`, and \`${PLATE_SITE_URL}/privacy\`.`,
     `- Authenticated checkout, billing portal, scoped org API keys (\`skills:read\`, \`verify:run\`), \`GET /whoami\`, and GitHub \`plate-plus\` provisioning run on \`${PLATE_API_URL}\`.`,
     `- Founding Plus holders manage lifetime access and API keys at \`${PLATE_SITE_URL}/account\`.`,
-    `- Enterprise, OEM, and early-access inquiries (async only, no sales calls): \`${PLATE_SALES_EMAIL}\`.`,
+    `- Enterprise and OEM inquiries (async only, no sales calls): \`${PLATE_SALES_EMAIL}\`.`,
     ''
   );
 

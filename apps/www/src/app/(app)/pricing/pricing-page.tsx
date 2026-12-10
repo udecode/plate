@@ -6,7 +6,6 @@ import {
   ArrowUpRightIcon,
   BotIcon,
   CheckIcon,
-  ClockIcon,
   CopyIcon,
   MinusIcon,
   ScaleIcon,
@@ -37,7 +36,6 @@ import {
   PRICING_MATRIX_GROUPS,
   PRICING_TIERS,
   PRO_SLICE_COUNT,
-  type PricingHighlight,
   type PricingMatrixCell,
   type PricingTier,
   type PricingTierId,
@@ -103,9 +101,8 @@ const COPY = {
         question: '我之前买过 Plate Plus 终身版，这次有什么变化？',
       },
       {
-        answer:
-          '当前 Pro（$1,490/年，不含税）与 Business（$4,990/年，不含税）均为正式版（GA）前的 Beta 优惠价。每张交付卡片与 /pricing.md 都会明确标注「现已可用」或「早期访问」，在 Business 交付物正式开放前不会向 Business 扣费。后续如调整续费价格或条款，将至少提前 30 天通知，你可在续费前无违约金取消。',
-        question: '目前哪些内容已上线？价格或目录变更如何处理？',
+        answer: `本页与 /pricing.md 中的全部交付物均已可用：Plate Space、Paper、Plate Agent、Space Mobile、全部 ${PRO_SLICE_COUNT} 个 @plate-pro/* 模块、4 个部署与升级技能、全部 Business 服务端安全模块，以及包含 ${BUSINESS_CANARY_COUNT} 项安全测试的 plate verify CI。后续如调整续费价格或条款，将至少提前 30 天通知，你可在续费前无违约金取消。`,
+        question: '目前交付哪些内容？价格或目录变更如何处理？',
       },
     ],
     faqHeading: '常见问题',
@@ -127,7 +124,6 @@ const COPY = {
     legalHeading: '许可与法律',
     legend: {
       custom: '说明',
-      early: '早期访问',
       no: '不包含',
       yes: '已包含',
     },
@@ -140,10 +136,7 @@ const COPY = {
       terms: '服务条款',
     },
     manageAccount: '登录 / 管理账户',
-    monthlyBillingNote: (monthly: number, showBetaRate: boolean) =>
-      showBetaRate
-        ? `约 $${monthly}/月 · Beta 价`
-        : `约 $${monthly}/月 · 按年计费`,
+    monthlyBillingNote: (monthly: number) => `折合约 $${monthly}/月`,
     priceYearUnit: '/年',
     seeDeliverables: {
       business: `${BUSINESS_CANARY_COUNT} 项测试`,
@@ -162,30 +155,27 @@ const COPY = {
     tiers: {
       business: {
         badge: '零 PII',
-        cardDescription: '运行在你基础设施中的服务端安全边界与形式化验证 CI。',
+        cardDescription: '部署在你基础设施中的服务端安全与形式化验证 CI。',
         cardHighlights: [
-          { early: true, label: '安全内核与字段级 ACL' },
-          { early: true, label: '零网络合规 PDF 导出' },
-          { early: true, label: '沙箱化 AI 智能体写入' },
-          { early: true, label: '只追加审计链与修订审批' },
-          { early: true, label: 'plate verify CI 与 Action' },
-          {
-            early: true,
-            label: `${BUSINESS_CANARY_COUNT} 项必拦安全防泄漏测试`,
-          },
+          '安全内核与字段级 ACL',
+          '零网络合规 PDF 导出',
+          '沙箱化 AI 智能体写入',
+          '只追加审计链与修订审批',
+          'plate verify CI 与 Action',
+          `${BUSINESS_CANARY_COUNT} 项必拦安全防泄漏测试`,
         ],
-        cardHighlightsIntro: '包含 Pro 全部内容，外加（早期访问）：',
-        ctaEarlyAccess: '申请早期访问',
+        cardHighlightsIntro: '包含 Pro 全部内容，外加：',
+        ctaContact: '获取 Business',
         ctaLive: '开通 Business',
       },
       enterprise: {
-        cardDescription: '面向外包机构、AI 应用构建平台与多法人企业。',
+        cardDescription: '面向外包机构、AI 应用平台与多法人企业。',
         cardHighlights: [
-          { label: 'OEM 与客户源码再分发' },
-          { label: '多实体组织授权范围' },
-          { label: '定制 DPA 与安全问卷' },
-          { label: '发票结算、LTS 与 SLA' },
-          { label: '可选离线 CI 交付' },
+          'OEM 与客户源码再分发',
+          '多实体组织授权范围',
+          '定制 DPA 与安全问卷',
+          '发票结算、LTS 与 SLA',
+          '可选离线 CI 交付',
         ],
         cardHighlightsIntro: '包含 Business 全部内容，外加：',
         ctaLabel: '申请书面报价',
@@ -193,29 +183,29 @@ const COPY = {
       free: {
         cardDescription: '完整的富文本编辑器、插件与复制式 UI 套件。',
         cardHighlights: [
-          { label: '全部 platejs 包与编解码器' },
-          { label: '复制式 shadcn Plate UI 套件' },
-          { label: 'BYOK AI 与 WebMCP 钩子' },
-          { label: '可自托管的实时同步' },
-          { label: '编程智能体技能与 /llms.txt' },
+          '全部 platejs 包与编解码器',
+          '复制式 shadcn Plate UI 套件',
+          'BYOK AI 与 WebMCP 钩子',
+          '可自托管的实时同步',
+          '编程智能体技能与 /llms.txt',
         ],
         cardHighlightsIntro: '包含：',
         ctaLabel: '免费开始',
         secondaryCtaLabel: '打开构建器',
       },
       pro: {
-        badge: 'Beta 价',
+        badge: '推荐',
         cardDescription: '全栈应用模板、自有源码模块与部署技能。',
         cardHighlights: [
-          { label: 'Plate Space（已上线）' },
-          { early: true, label: 'Paper、Agent 与 Expo 移动端' },
-          { early: true, label: `${PRO_SLICE_COUNT} 个 @plate-pro/* 模块` },
-          { early: true, label: '模块专属私有 README' },
-          { early: true, label: '4 个部署与升级技能' },
-          { early: true, label: 'Playwright UI 与 IME 测试套件' },
+          'Plate Space、Paper 与 Agent',
+          'Space Mobile（Expo）应用',
+          `${PRO_SLICE_COUNT} 个 @plate-pro/* 模块`,
+          '模块专属私有 README',
+          '4 个部署与升级技能',
+          'Playwright UI 与 IME 测试套件',
         ],
         cardHighlightsIntro: '包含 Free 全部内容，外加：',
-        ctaEarlyAccess: '申请 Pro 早期访问',
+        ctaContact: '获取 Pro',
         ctaLive: '开通 Pro',
       },
     },
@@ -259,7 +249,6 @@ const COPY = {
     legalHeading: 'License and legal',
     legend: {
       custom: 'Details',
-      early: 'Early access',
       no: 'Not included',
       yes: 'Included',
     },
@@ -272,10 +261,7 @@ const COPY = {
       terms: 'Terms of Service',
     },
     manageAccount: 'Sign in / Manage account',
-    monthlyBillingNote: (monthly: number, showBetaRate: boolean) =>
-      showBetaRate
-        ? `~$${monthly}/mo · Beta rate`
-        : `~$${monthly}/mo · billed annually`,
+    monthlyBillingNote: (monthly: number) => `~$${monthly}/mo equiv`,
     priceYearUnit: '/yr',
     seeDeliverables: {
       business: `${BUSINESS_CANARY_COUNT} checks`,
@@ -304,7 +290,7 @@ const TIER_BADGE: Record<PricingTierId, string> = {
   pro: 'border-foreground bg-foreground text-background',
 };
 
-const LEGEND_TONES = ['yes', 'early', 'no'] as const;
+const LEGEND_TONES = ['yes', 'no'] as const;
 
 function MatrixCellValue({
   cell,
@@ -333,30 +319,17 @@ function MatrixCellValue({
     cell.tone === 'yes' &&
     (!label || label === 'Included' || label === '已包含');
 
-  if (isDefaultIncluded && !note) {
-    return (
-      <span
-        className="inline-flex items-center justify-center text-foreground"
-        title={t.legend.yes}
-      >
-        <CheckIcon aria-hidden className="size-4" strokeWidth={2.25} />
-        <span className="sr-only">{t.legend.yes}</span>
-      </span>
-    );
-  }
-
-  if (cell.tone === 'early') {
+  if (isDefaultIncluded) {
     return (
       <span
         className={cn(
-          'inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-amber-700 tabular-nums dark:text-amber-400',
-          note &&
-            'cursor-help underline decoration-current/40 decoration-dotted underline-offset-2'
+          'inline-flex items-center justify-center text-foreground',
+          note && 'cursor-help'
         )}
-        title={note}
+        title={note ?? t.legend.yes}
       >
-        <ClockIcon aria-hidden className="size-3 shrink-0" strokeWidth={2.25} />
-        {label ?? t.legend.early}
+        <CheckIcon aria-hidden className="size-4" strokeWidth={2.25} />
+        <span className="sr-only">{t.legend.yes}</span>
       </span>
     );
   }
@@ -382,21 +355,13 @@ function MatrixLegend({ locale }: { locale: PricingLocale }) {
     <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
       {LEGEND_TONES.map((tone) => (
         <li key={tone} className="inline-flex items-center gap-1.5">
-          {tone === 'yes' && (
+          {tone === 'yes' ? (
             <CheckIcon
               aria-hidden
               className="size-3.5 text-foreground"
               strokeWidth={2.25}
             />
-          )}
-          {tone === 'early' && (
-            <ClockIcon
-              aria-hidden
-              className="size-3 text-amber-700 dark:text-amber-400"
-              strokeWidth={2.25}
-            />
-          )}
-          {tone === 'no' && (
+          ) : (
             <MinusIcon
               aria-hidden
               className="size-3.5 text-muted-foreground/45"
@@ -430,10 +395,7 @@ function formatTierHeadlinePrice(
   }
 
   return {
-    billingNote: t.monthlyBillingNote(
-      Math.round(tier.annualPriceUsd / 12),
-      tier.id !== 'pro'
-    ),
+    billingNote: t.monthlyBillingNote(Math.round(tier.annualPriceUsd / 12)),
     primary: `$${tier.annualPriceUsd.toLocaleString('en-US')}`,
     unit: t.priceYearUnit,
   };
@@ -445,7 +407,7 @@ function getLocalizedTierCopy(
 ): {
   badge?: string;
   cardDescription: string;
-  cardHighlights: readonly PricingHighlight[];
+  cardHighlights: readonly string[];
   cardHighlightsIntro: string;
   ctaLabel: string;
   secondaryCtaLabel?: string;
@@ -467,7 +429,7 @@ function getLocalizedTierCopy(
       ? cnTier.ctaLabel
       : tier.checkoutMode === 'stripe-handoff'
         ? cnTier.ctaLive
-        : cnTier.ctaEarlyAccess;
+        : cnTier.ctaContact;
 
   return {
     badge: 'badge' in cnTier ? cnTier.badge : tier.badge,
@@ -677,35 +639,19 @@ export function PricingPageClient({
                   <ul className="mt-3 flex flex-col gap-2 text-sm">
                     {tierCopy.cardHighlights.map((highlight) => (
                       <li
-                        key={highlight.label}
+                        key={highlight}
                         className="flex items-start gap-2 leading-5 text-foreground/90"
                       >
-                        {highlight.early ? (
-                          <span
-                            className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center text-amber-700 dark:text-amber-400"
-                            data-highlight-status="early"
-                            title={t.legend.early}
-                          >
-                            <ClockIcon
-                              aria-hidden
-                              className="size-3.5"
-                              strokeWidth={2.25}
-                            />
-                            <span className="sr-only">{t.legend.early}:</span>
-                          </span>
-                        ) : (
-                          <CheckIcon
-                            aria-hidden
-                            className={cn(
-                              'mt-0.5 size-4 shrink-0',
-                              isHighlighted
-                                ? 'text-foreground'
-                                : 'text-muted-foreground'
-                            )}
-                            data-highlight-status="included"
-                          />
-                        )}
-                        <span>{highlight.label}</span>
+                        <CheckIcon
+                          aria-hidden
+                          className={cn(
+                            'mt-0.5 size-4 shrink-0',
+                            isHighlighted
+                              ? 'text-foreground'
+                              : 'text-muted-foreground'
+                          )}
+                        />
+                        <span>{highlight}</span>
                       </li>
                     ))}
                   </ul>
