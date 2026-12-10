@@ -45,8 +45,6 @@ const ensureLensRuntimeHost = (): void => {
   });
 };
 
-ensureLensRuntimeHost();
-
 /** Define a frozen, composable bidirectional editor view lens. */
 export const defineLens: typeof defineLensRaw = (spec) => {
   ensureLensRuntimeHost();

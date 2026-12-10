@@ -331,9 +331,13 @@ export async function parseSpaceDocumentPreloads(
   const routes = manifest?.routes ?? {};
 
   const assetSet = new Set();
+  const missingRoutes = [];
   for (const id of routeIds) {
     const entry = routes[id];
-    if (!entry) continue;
+    if (!entry) {
+      missingRoutes.push(id);
+      continue;
+    }
     if (typeof entry.filePath === 'string' && entry.filePath.endsWith('.js')) {
       assetSet.add(entry.filePath);
     }
@@ -342,6 +346,18 @@ export async function parseSpaceDocumentPreloads(
         assetSet.add(preload);
       }
     }
+  }
+
+  if (missingRoutes.length > 0) {
+    return {
+      fingerprint: null,
+      missingAssets: [],
+      missingRoutes,
+      preloadCount: null,
+      preloadGzipKb: null,
+      preloadRawKb: null,
+      topChunks: [],
+    };
   }
 
   if (assetSet.size === 0) return null;
@@ -491,6 +507,18 @@ export async function collectConsumerBundleMetrics(
       ? 'packages/plitejs/src/react/index.ts'
       : 'packages/plitejs/dist/react/index.js'
   );
+  const pliteOutlineIndex = path.join(
+    resolvedRoot,
+    fromSource
+      ? 'packages/plitejs/src/outline/index.ts'
+      : 'packages/plitejs/dist/outline/index.js'
+  );
+  const plateStaticIndex = path.join(
+    resolvedRoot,
+    fromSource
+      ? 'packages/platejs/src/static/index.ts'
+      : 'packages/platejs/dist/static/index.js'
+  );
   const plateReactIndex = path.join(
     resolvedRoot,
     fromSource
@@ -532,6 +560,26 @@ export async function collectConsumerBundleMetrics(
       })
     : null;
 
+  const pliteOutlineFold = existsSync(pliteOutlineIndex)
+    ? measureConsumerEntry({
+        entryCode: `import { createFoldController } from ${JSON.stringify(pliteOutlineIndex)};\nconsole.log(createFoldController);\n`,
+        forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
+        name: 'plite-outline-fold',
+        repoRoot: resolvedRoot,
+        tsconfig,
+      })
+    : null;
+
+  const plateStatic = existsSync(plateStaticIndex)
+    ? measureConsumerEntry({
+        entryCode: `import { EditorStatic } from ${JSON.stringify(plateStaticIndex)};\nconsole.log(EditorStatic);\n`,
+        forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
+        name: 'plate-static',
+        repoRoot: resolvedRoot,
+        tsconfig,
+      })
+    : null;
+
   const spaceDoc = packagesOnly
     ? null
     : await parseSpaceDocumentPreloads(
@@ -551,6 +599,7 @@ export async function collectConsumerBundleMetrics(
     { data: pliteCore, entry: 'pliteCore' },
     { data: pliteReact, entry: 'pliteReact' },
     { data: plateReact, entry: 'plateReact' },
+    { data: pliteOutlineFold, entry: 'pliteOutlineFold' },
   ]
     .filter(({ data }) => (data?.forbiddenImports?.length ?? 0) > 0)
     .map(({ data, entry }) => ({
@@ -576,7 +625,9 @@ export async function collectConsumerBundleMetrics(
       forbiddenImports,
       mode,
       plateReact,
+      plateStatic,
       pliteCore,
+      pliteOutlineFold,
       pliteReact,
       provenance: {
         distFingerprint,
@@ -598,7 +649,9 @@ export async function collectConsumerBundleMetrics(
       distFingerprint,
       measuredAt,
       plateReactGzipKb: plateReact?.gzipKb ?? null,
+      plateStaticGzipKb: plateStatic?.gzipKb ?? null,
       pliteCoreGzipKb: pliteCore?.gzipKb ?? null,
+      pliteOutlineFoldGzipKb: pliteOutlineFold?.gzipKb ?? null,
       pliteReactGzipKb: pliteReact?.gzipKb ?? null,
       spaceDocPreloadCount: spaceDoc?.preloadCount ?? null,
       spaceDocPreloadGzipKb: spaceDoc?.preloadGzipKb ?? null,
@@ -780,8 +833,14 @@ async function main() {
       measuredAt: result.metrics.measuredAt,
       plateReactGzipKb:
         result.metrics.plateReactGzipKb ?? existing.plateReactGzipKb ?? null,
+      plateStaticGzipKb:
+        result.metrics.plateStaticGzipKb ?? existing.plateStaticGzipKb ?? null,
       pliteCoreGzipKb:
         result.metrics.pliteCoreGzipKb ?? existing.pliteCoreGzipKb ?? null,
+      pliteOutlineFoldGzipKb:
+        result.metrics.pliteOutlineFoldGzipKb ??
+        existing.pliteOutlineFoldGzipKb ??
+        null,
       pliteReactGzipKb:
         result.metrics.pliteReactGzipKb ?? existing.pliteReactGzipKb ?? null,
       spaceDocPreloadCount:
@@ -825,10 +884,16 @@ async function main() {
     );
     console.log(`  plitejs core gzip:        ${m.pliteCoreGzipKb ?? 'n/a'} KB`);
     console.log(
+      `  plitejs/outline fold gz:  ${m.pliteOutlineFoldGzipKb ?? 'n/a'} KB`
+    );
+    console.log(
       `  plitejs/react gzip:       ${m.pliteReactGzipKb ?? 'n/a'} KB`
     );
     console.log(
       `  platejs/react gzip:       ${m.plateReactGzipKb ?? 'n/a'} KB`
+    );
+    console.log(
+      `  platejs/static gzip:      ${m.plateStaticGzipKb ?? 'n/a'} KB`
     );
     if (!packagesOnly) {
       console.log(

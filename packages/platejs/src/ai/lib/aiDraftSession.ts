@@ -1,6 +1,3 @@
-import cloneDeep from 'lodash/cloneDeep.js';
-import isEqual from 'lodash/isEqual.js';
-
 import { AuthoredPlugin } from '../../authored';
 import {
   BaseParagraphPlugin,
@@ -33,6 +30,8 @@ import {
   type SpeculativeTransaction,
 } from '../../facade';
 import { isListItem } from '../../features/list/lib/listIndex.internal';
+import { cloneValue as cloneDeep } from '../../internal/utils/cloneValue';
+import { valueEqual as isEqual } from '../../internal/utils/valueEqual';
 import { type MarkdownStream, MarkdownPlugin } from '../../markdown';
 import { extractAIPlainText } from './aiDraftDiff';
 import {

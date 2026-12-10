@@ -727,9 +727,6 @@ importers:
       fractional-indexing:
         specifier: 3.2.0
         version: 3.2.0
-      lodash:
-        specifier: ^4.17.23
-        version: 4.17.23
       mdast-util-math:
         specifier: 3.0.0
         version: 3.0.0
@@ -770,9 +767,6 @@ importers:
       '@types/katex':
         specifier: 0.16.7
         version: 0.16.7
-      '@types/lodash':
-        specifier: ^4.17.13
-        version: 4.17.17
       '@types/node':
         specifier: 24.12.0
         version: 24.12.0
@@ -5598,6 +5592,7 @@ packages:
 
   bun@1.4.4:
     resolution: {integrity: sha512-hj0ASdG6PNjLZGFAXktWb3Uaj/dcv/1wCsIttoEXADNIQBsGjTr+5uLKYbrDkuc7NT0Tkj4yPIqJI2jDxXdvVg==}
+    cpu: [arm64, x64]
     os: [darwin, linux, android, freebsd, win32]
     hasBin: true
 

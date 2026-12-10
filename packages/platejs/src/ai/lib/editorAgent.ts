@@ -1,5 +1,3 @@
-import cloneDeep from 'lodash/cloneDeep.js';
-
 import { type AuthoredChange, AuthoredPlugin } from '../../authored';
 import { hashBlock } from '../../context';
 import {
@@ -63,6 +61,7 @@ import {
 } from '../../features/ink';
 import { getHeadingLevel } from '../../features/list/lib/listIndex.internal';
 import { BaseTableCellPlugin, BaseTableRowPlugin } from '../../features/table';
+import { cloneValue as cloneDeep } from '../../internal/utils/cloneValue';
 import { MarkdownPlugin } from '../../markdown';
 import { normalizeEscapedAIEditNewlines } from './aiEditNewlines.internal';
 import {

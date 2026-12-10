@@ -50,6 +50,17 @@ export default defineDirectPackageConfig(
       'workspace/transclusion/index': 'src/workspace/transclusion/index.ts',
       'workspace/react/index': 'src/workspace/react/index.ts',
     },
+    outputOptions: {
+      codeSplitting: {
+        groups: [
+          {
+            name: 'leaf-interfaces',
+            priority: 30,
+            test: /\/src\/(?:interfaces\/(?:element|location|node|path|point|range|selection|text)|core\/content|core\/editor-runtime|core\/clone|core\/change\/json|core\/text-display-segments|editor\/is-editor|internal\/(?:get-defined|root-location|text-run)|utils\/(?:is-object|format-debug-value))\.ts$/,
+          },
+        ],
+      },
+    },
   },
   {
     runtimeImportBoundaries: [

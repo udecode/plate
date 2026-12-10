@@ -1,5 +1,3 @@
-import isEqual from 'lodash/isEqual.js';
-
 import { AuthoredPlugin } from '../../authored';
 import {
   createEditorView,
@@ -14,6 +12,7 @@ import {
   type Text,
   TextApi,
 } from '../../core';
+import { valueEqual as isEqual } from '../../internal/utils/valueEqual';
 import { MarkdownPlugin } from '../../markdown';
 import {
   type AIVisibilityLens,

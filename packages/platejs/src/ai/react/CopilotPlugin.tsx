@@ -1,6 +1,5 @@
 'use client';
 
-import debounce from 'lodash/debounce.js';
 import React from 'react';
 
 import {
@@ -34,6 +33,7 @@ import {
   PROMPT_EDITOR_RECEIVE_TAG,
   PromptEditorPlugin,
 } from '../../features/prompt-editor';
+import { debounce } from '../../internal/utils/debounce';
 import { MarkdownPlugin, type MarkdownStream } from '../../markdown';
 import { type Editor, definePlugin } from '../../react/core';
 import type { AIVisibilityLens } from '../lib/aiPolicy.internal';

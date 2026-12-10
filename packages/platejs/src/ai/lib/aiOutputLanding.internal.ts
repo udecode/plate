@@ -1,5 +1,3 @@
-import isEqual from 'lodash/isEqual.js';
-
 import {
   type Descendant,
   type Editor,
@@ -21,6 +19,7 @@ import {
   getHeadingType,
   isListItem,
 } from '../../features/list/lib/listIndex.internal';
+import { valueEqual as isEqual } from '../../internal/utils/valueEqual';
 
 type TokenDiffChunk = {
   items: string[];

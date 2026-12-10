@@ -1,5 +1,3 @@
-import cloneDeep from 'lodash/cloneDeep.js';
-
 import type {
   Descendant,
   EditorCoreUpdateTransaction,
@@ -12,6 +10,7 @@ import type {
 } from '../../../../core';
 import { ElementApi } from '../../../../core';
 import { failInvariant } from '../../../../internal/failInvariant';
+import { cloneValue } from '../../../../internal/utils/cloneValue';
 import type { TableCellElement, TableRowElement } from '../BaseTablePlugin';
 import { createDetachedTableContext, type TableContext } from './context';
 import {
@@ -61,7 +60,7 @@ const cloneJsonValue = <T>(value: T): T => {
   const proto = Object.getPrototypeOf(value);
 
   if (proto !== Object.prototype && proto !== null) {
-    return cloneDeep(value);
+    return cloneValue(value);
   }
 
   const out: Record<PropertyKey, unknown> =

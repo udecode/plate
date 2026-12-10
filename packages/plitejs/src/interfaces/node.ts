@@ -1,18 +1,15 @@
-import { childAtPathIndex, type NodeList } from '../core/change/document-index';
+import type { NodeList } from '../core/change/document-index';
 import { isEditorContent } from '../core/content';
 import {
   getEditorRuntime,
   getEditorSchema,
   hasEditorRuntime,
 } from '../core/editor-runtime';
+import { isEditor as editorIsEditor } from '../editor/is-editor';
 import { getDefined } from '../internal/get-defined';
 import { isTextRun } from '../internal/text-run';
 import { formatDebugValue } from '../utils/format-debug-value';
 import type { AnyEditor as EditorType, Value } from './editor';
-import {
-  getChildren as editorGetChildren,
-  isEditor as editorIsEditor,
-} from './editor';
 import {
   type Element,
   ElementApi,
@@ -419,7 +416,7 @@ export interface NodeInterface {
 }
 
 const getAncestorChildren = (node: Ancestor): readonly Descendant[] => {
-  if (hasEditorRuntime(node)) return editorGetChildren(node);
+  if (hasEditorRuntime(node)) return getEditorRuntime(node).getChildren();
   if (NodeApi.isEditor(node)) return [...node.read.children()];
 
   return node.children;
@@ -429,6 +426,9 @@ const childListOf = (node: Ancestor) =>
   hasEditorRuntime(node)
     ? getEditorRuntime(node).getChildList()
     : getAncestorChildren(node);
+
+const childAtPathIndex = <T>(list: NodeList<T>, index: number) =>
+  Number.isInteger(index) && index >= 0 ? list.at(index) : undefined;
 
 const childAt = (node: Ancestor, index: number) =>
   childAtPathIndex(childListOf(node), index);

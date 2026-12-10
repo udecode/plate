@@ -1,5 +1,3 @@
-import isEqual from 'lodash/isEqual.js';
-
 import {
   type Descendant,
   type Editor,
@@ -9,6 +7,7 @@ import {
   ElementApi,
 } from '../../core';
 import { createAuthoredEditorView, createEditorView } from '../../facade';
+import { valueEqual as isEqual } from '../../internal/utils/valueEqual';
 import { normalizeEscapedAIEditNewlines } from './aiEditNewlines.internal';
 import {
   type AIVisibilityLens,

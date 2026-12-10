@@ -1,5 +1,3 @@
-import cloneDeep from 'lodash/cloneDeep.js';
-
 import {
   type ContentSlice,
   type Descendant,
@@ -8,6 +6,7 @@ import {
   ElementApi,
   NodeApi,
 } from '../../../../core';
+import { cloneValue as cloneDeep } from '../../../../internal/utils/cloneValue';
 import type { TableCellElement, TableRowElement } from '../BaseTablePlugin';
 import { createDetachedTableContext, type TableContext } from './context';
 import {

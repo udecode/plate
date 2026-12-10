@@ -1,5 +1,3 @@
-import '../core/lens-bootstrap';
-
 export type {
   AnyEditor,
   PluginDependencyReferenceFor,
