@@ -206,6 +206,33 @@ export const tableLockStateEqual = (
     left.borderNoneLocked === right.borderNoneLocked &&
     left.borderOuterLocked === right.borderOuterLocked);
 
+const splitTableChildren = (
+  children: React.ReactNode,
+  repeatHeaderRows: number
+): { body: React.ReactNode; header: React.ReactNode } | null => {
+  if (repeatHeaderRows <= 0) return null;
+
+  if (Array.isArray(children) && Array.isArray(children[0])) {
+    const [rowNodes, ...trailing] = children;
+
+    if (rowNodes.length <= repeatHeaderRows) return null;
+
+    return {
+      body: [rowNodes.slice(repeatHeaderRows), ...trailing],
+      header: rowNodes.slice(0, repeatHeaderRows),
+    };
+  }
+
+  const flat = React.Children.toArray(children);
+
+  if (flat.length <= repeatHeaderRows) return null;
+
+  return {
+    body: flat.slice(repeatHeaderRows),
+    header: flat.slice(0, repeatHeaderRows),
+  };
+};
+
 const isHeaderRowElement = (row: unknown): boolean =>
   ElementApi.isElement(row) &&
   row.children.some((cell) => ElementApi.isElement(cell)) &&
@@ -3390,6 +3417,7 @@ export function TableElement(
 ) {
   const {
     borderStyle,
+    children: tableRows,
     density,
     layout,
     marginLeft,
@@ -3397,6 +3425,13 @@ export function TableElement(
     stickyHeader,
     striped,
   } = props.element;
+  const repeatHeaderRows =
+    stickyHeader === true ? countSafeLeadingHeaderRows(tableRows) : 0;
+  const pinnedHeaderCount =
+    repeatHeaderRows > 0 && repeatHeaderRows < tableRows.length
+      ? repeatHeaderRows
+      : 0;
+  const splitChildren = splitTableChildren(props.children, pinnedHeaderCount);
   const layoutClass =
     layout === 'wide'
       ? 'md:-ms-14 md:-me-10 lg:-ms-20 lg:-me-16'
@@ -3406,12 +3441,46 @@ export function TableElement(
   const tableWrapper = (
     <div className={TABLE_PASSIVE_WRAPPER_CLASS} data-table-wrapper="true">
       <table
+        ref={(tableEl) => {
+          if (!tableEl) return;
+          const wrapperEl = tableEl.parentElement;
+
+          if (!(wrapperEl instanceof HTMLDivElement)) return;
+          const tablePlugin = props.editor.plugin(TablePlugin);
+          const { defaultTableWidth } = tablePlugin.store.get();
+          const hasStoredWidths = Boolean(
+            props.element.columnWidths?.some(
+              (width) => typeof width === 'number' && width > 0
+            )
+          );
+          const hasExistingColgroup = Boolean(
+            tableEl.querySelector(
+              ':scope > colgroup[data-table-passive-colgroup="true"]'
+            )
+          );
+
+          if (
+            !hasStoredWidths &&
+            defaultTableWidth === null &&
+            !hasExistingColgroup &&
+            !layout
+          ) {
+            return;
+          }
+          syncPassiveTableColumnWidths(
+            tableEl,
+            wrapperEl,
+            props.element,
+            tablePlugin.api.columnWidths(props.element),
+            defaultTableWidth
+          );
+        }}
         className={cn(
           'me-0 table h-px w-full table-fixed border-collapse',
           props.tableMinWidth !== undefined && 'min-w-(--table-min-width)'
         )}
         data-editor-repeat-header-rows={
-          stickyHeader === true ? 'true' : undefined
+          pinnedHeaderCount > 0 ? String(pinnedHeaderCount) : undefined
         }
         data-table-passive="true"
         style={
@@ -3422,7 +3491,16 @@ export function TableElement(
               } as React.CSSProperties)
         }
       >
-        <tbody className="min-w-full">{props.children}</tbody>
+        {splitChildren ? (
+          <>
+            <thead className="min-w-full print:table-header-group">
+              {splitChildren.header}
+            </thead>
+            <tbody className="min-w-full">{splitChildren.body}</tbody>
+          </>
+        ) : (
+          <tbody className="min-w-full">{props.children}</tbody>
+        )}
       </table>
     </div>
   );
@@ -3475,6 +3553,15 @@ TableElement.domSpec = ({
     stickyHeader,
     striped,
   } = element;
+
+  if (stickyHeader === true) {
+    const repeatHeaderRows = countSafeLeadingHeaderRows(element.children);
+
+    if (repeatHeaderRows > 0 && repeatHeaderRows < element.children.length) {
+      return null;
+    }
+  }
+
   const layoutClass =
     layout === 'wide'
       ? 'md:-ms-14 md:-me-10 lg:-ms-20 lg:-me-16'
@@ -3505,8 +3592,6 @@ TableElement.domSpec = ({
       },
       {
         attrs: {
-          'data-editor-repeat-header-rows':
-            stickyHeader === true ? 'true' : undefined,
           'data-table-passive': 'true',
         },
         className: 'me-0 table h-px w-full table-fixed border-collapse',
@@ -4473,7 +4558,6 @@ function ActiveTableOverlay() {
 
     if (!root) return undefined;
     const tableApi = editor.plugin(TablePlugin).api;
-    const liveTables = root.getElementsByTagName('table');
     const syncedTableState = new WeakMap<
       HTMLTableElement,
       Readonly<{
@@ -4507,6 +4591,8 @@ function ActiveTableOverlay() {
     };
 
     const syncTables = (force = false) => {
+      const liveTables = root.getElementsByTagName('table');
+
       if (liveTables.length === 0) return;
 
       for (const tableEl of liveTables) {
@@ -4615,7 +4701,6 @@ function ActiveTableOverlay() {
     const observer =
       typeof MutationObserver !== 'undefined'
         ? new MutationObserver((records) => {
-            if (liveTables.length === 0) return;
             if (isPassiveColgroupMutation(records)) return;
             syncTables(true);
           })

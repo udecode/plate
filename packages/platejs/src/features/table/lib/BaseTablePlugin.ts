@@ -719,9 +719,12 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
               ? node.marginLeftPx
               : undefined;
 
+          const stickyHeader = node.rows[0]?.header === true;
+
           return {
             ...(columnWidths ? { columnWidths } : {}),
             ...(marginLeft === undefined ? {} : { marginLeft }),
+            ...(stickyHeader ? { stickyHeader: true } : {}),
             children: node.rows.map((row) => {
               const height =
                 typeof row.minHeightPx === 'number' &&
@@ -751,7 +754,7 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
                     ...(cell.colSpan && cell.colSpan > 1
                       ? { colSpan: cell.colSpan }
                       : {}),
-                    ...(cell.header ? { header: true } : {}),
+                    ...(row.header || cell.header ? { header: true } : {}),
                     ...(cell.rowSpan && cell.rowSpan > 1
                       ? { rowSpan: cell.rowSpan }
                       : {}),
@@ -768,7 +771,10 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
           };
         },
         encode: ({ encodeBlocks, node, schema: formatSchema }) => {
-          const rows: DocxTableRow[] = [];
+          const encodedRows: Array<{
+            cells: DocxTableCell[];
+            minHeightPx?: number;
+          }> = [];
 
           for (const rowChild of node.children) {
             if (!ElementApi.isElement(rowChild)) continue;
@@ -833,16 +839,63 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
                 ? rowChild.height
                 : undefined;
 
-            rows.push({
+            encodedRows.push({
               cells,
-              ...(cells.length > 0 && cells.every((cell) => cell.header)
-                ? { header: true }
-                : {}),
               ...(minHeightPx === undefined ? {} : { minHeightPx }),
             });
           }
 
-          if (rows.length === 0) return null;
+          if (encodedRows.length === 0) return null;
+
+          // Word repeats only contiguous leading w:tblHeader rows, and cannot
+          // end a header group mid-vMerge across a rowSpan boundary.
+          let leadingRepeatHeaderCount = 0;
+
+          if (node.stickyHeader === true) {
+            while (
+              leadingRepeatHeaderCount < encodedRows.length &&
+              encodedRows[leadingRepeatHeaderCount].cells.length > 0 &&
+              encodedRows[leadingRepeatHeaderCount].cells.every(
+                (cell) => cell.header
+              )
+            ) {
+              leadingRepeatHeaderCount += 1;
+            }
+
+            while (leadingRepeatHeaderCount > 0) {
+              let crossesBoundary = false;
+
+              for (
+                let rowIndex = 0;
+                rowIndex < leadingRepeatHeaderCount;
+                rowIndex += 1
+              ) {
+                for (const cell of encodedRows[rowIndex].cells) {
+                  const rowSpan =
+                    typeof cell.rowSpan === 'number' && cell.rowSpan > 1
+                      ? Math.floor(cell.rowSpan)
+                      : 1;
+
+                  if (rowIndex + rowSpan > leadingRepeatHeaderCount) {
+                    crossesBoundary = true;
+                    break;
+                  }
+                }
+                if (crossesBoundary) break;
+              }
+
+              if (!crossesBoundary) break;
+              leadingRepeatHeaderCount -= 1;
+            }
+          }
+
+          const rows: DocxTableRow[] = encodedRows.map((row, rowIndex) => ({
+            cells: row.cells,
+            ...(rowIndex < leadingRepeatHeaderCount ? { header: true } : {}),
+            ...(row.minHeightPx === undefined
+              ? {}
+              : { minHeightPx: row.minHeightPx }),
+          }));
 
           const sizes = getTableColumnSizes(node);
           const columnWidthsPx =

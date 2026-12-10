@@ -704,6 +704,7 @@ type ResolvedRunStyle = Readonly<{
 
 export type WordStyleIndex = Readonly<{
   hasTableStyleShading: (styleId: string | undefined) => boolean;
+  isPresentationTableStyle: (styleId: string | undefined) => boolean;
   mayParagraphDraw: (styleId: string | undefined) => boolean;
   resolveParagraph: (
     pPr: XmlElement | undefined,
@@ -840,6 +841,9 @@ export const createWordStyleIndex = (
 
     return result;
   };
+  const isPresentationTableStyle = (styleId: string | undefined): boolean =>
+    styleId !== undefined &&
+    stylesById.get(styleId)?.semantic?.kind === 'presentation-look';
 
   const paragraphDrawsCache = new Map<string, boolean>();
   const docDefaultsDraws = drawsParagraphProperties(docDefaultsPPr);
@@ -1198,6 +1202,7 @@ export const createWordStyleIndex = (
 
   return Object.freeze({
     hasTableStyleShading,
+    isPresentationTableStyle,
     mayParagraphDraw,
     resolveParagraph,
     resolveRun,

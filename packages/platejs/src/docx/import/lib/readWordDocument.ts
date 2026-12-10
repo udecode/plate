@@ -2341,6 +2341,17 @@ export const readWordStory = (
         !isToggleDisabled(wordAttr(bidiVisualEl, 'val'));
       const tblShd = readWordShading(wordChild(tblPr, 'shd'));
       const tblStyleId = wordAttr(wordChild(tblPr, 'tblStyle'), 'val');
+      const tblLookEl = wordChild(tblPr, 'tblLook');
+      const tblLookFirstRowAttr = wordAttr(tblLookEl, 'firstRow');
+      const tblLookVal = wordAttr(tblLookEl, 'val');
+      const tblLookFirstRow =
+        tblLookFirstRowAttr !== undefined
+          ? tblLookFirstRowAttr === '1' ||
+            tblLookFirstRowAttr.toLowerCase() === 'true'
+          : tblLookVal !== undefined &&
+            (Number.parseInt(tblLookVal, 16) & 0x00_20) !== 0;
+      const isPresentationHeaderFirstRow =
+        styles.isPresentationTableStyle(tblStyleId) && tblLookFirstRow;
 
       if (styles.hasTableStyleShading(tblStyleId)) {
         dropProperty('background-color');
@@ -2756,7 +2767,8 @@ export const readWordStory = (
             colIndex,
             colSpan,
             ...(explicitBorders ? { explicitBorders } : {}),
-            header: rowHeader,
+            header:
+              rowHeader || (rowIndex === 0 && isPresentationHeaderFirstRow),
             ...(cellPropertyRevision
               ? { propertyRevision: cellPropertyRevision }
               : {}),

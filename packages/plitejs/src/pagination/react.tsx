@@ -1967,6 +1967,7 @@ const syncHeaderMirrorRow = (
   mirrorTr.setAttribute('data-editor-page-header-mirror', 'true');
   mirrorTr.setAttribute('data-editor-root-chrome-ignore', 'true');
   mirrorTr.style.userSelect = 'none';
+  mirrorTr.style.setProperty('-webkit-user-select', 'none');
 
   const rowMinHeight = sourceTr.style.getPropertyValue('--tableRowMinHeight');
 

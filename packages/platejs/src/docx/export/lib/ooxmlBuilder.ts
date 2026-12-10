@@ -1851,12 +1851,16 @@ export const buildOoxmlPackage = (
     const styleHeaderBgHex = table.isCallout
       ? undefined
       : parseCssColorToHex(styles?.table?.header?.backgroundColor);
+    const firstRow = table.rows[0];
+    const firstRowIsHeader =
+      firstRow !== undefined &&
+      firstRow.cells.length > 0 &&
+      (firstRow.header === true ||
+        firstRow.cells.every((cell) => cell.header === true));
     const tableHeaderStyleId =
       styleHeaderBgHex !== undefined &&
-      table.rows[0]?.header === true &&
-      table.rows[0].cells.some(
-        (cell) => !parseCssColorToHex(cell.backgroundColor)
-      )
+      firstRowIsHeader &&
+      firstRow.cells.some((cell) => !parseCssColorToHex(cell.backgroundColor))
         ? wordStyles.tableHeaderStyle(styleHeaderBgHex)
         : undefined;
     const buildTblPrBase = (
