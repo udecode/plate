@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid';
 import { definePlugin, type Editor, txLocate } from '../../../core';
 import {
   defineRuntimePlugin,
+  editorReads,
   getActiveEditorUpdateId,
   getInternalEditorRuntimeOwner,
   getRecordSetVersion,
@@ -30,6 +31,21 @@ import {
   matchMarginBlock,
   matchMarkBlock,
 } from './inkAnchor.internal';
+import {
+  buildInkClipboardPayloadFromBlocks,
+  collectLowestInkBlocks,
+  collectSelectedInkBlocks,
+  consumeStagedDuplicateInk,
+  hasPendingDuplicateInk,
+  INK_CLIPBOARD_MIME,
+  promoteExportedDuplicateInk,
+  queuePendingDuplicateInk,
+  rebindInkClipboardMarks,
+  recordExportedInkPayload,
+  resolveClipboardTargetBlocks,
+  serializeInkClipboardPayload,
+  takePendingDuplicateInk,
+} from './inkClipboard.internal';
 import { clusterPassageMarks } from './inkCluster.internal';
 import {
   countInkDecode,
@@ -460,6 +476,55 @@ const inkRecords = defineRuntimePlugin('inkRecords', {
   update: ({ editor, tx }) => ({
     cleanup: txLocate(false, () => {
       reconcileInkLifecycle(editor, tx, inkLifecycleCodec);
+
+      const owner = getInternalEditorRuntimeOwner(editor);
+      const duplicates = takePendingDuplicateInk(owner);
+
+      if (duplicates.length > 0) {
+        const afterBlocks = collectLowestInkBlocks(
+          tx.nodes.children(),
+          tx.schema
+        );
+        const addDuplicateMark = (input: InkMarkInput) => {
+          const encoded = encodeMark(
+            input,
+            readEditorAuthor(editor),
+            (block, text) => {
+              if (text.length > 0 && !text.includes(INK_VOID)) return undefined;
+
+              const holder = tx.nodes.byId(block);
+              const now = holder ? inkText(tx.schema, holder.node) : undefined;
+
+              return now?.text === text ? now.voids : undefined;
+            }
+          );
+          const points = encodeSamples(input.samples);
+          const id = `m_${nanoid()}`;
+
+          writeEncodedMark(tx, id, encoded, points, false);
+
+          return id;
+        };
+
+        for (const entry of duplicates) {
+          const insertedCount = afterBlocks.filter(
+            (block) => !entry.beforeIds.has(block.id)
+          ).length;
+
+          if (insertedCount === 0) {
+            queuePendingDuplicateInk(owner, entry);
+            continue;
+          }
+
+          const targetIds = resolveClipboardTargetBlocks(
+            entry.payload,
+            afterBlocks,
+            entry.beforeIds
+          );
+
+          rebindInkClipboardMarks(entry.payload, targetIds, addDuplicateMark);
+        }
+      }
     }),
   }),
 });
@@ -1193,22 +1258,68 @@ export const BaseInkPlugin = definePlugin('ink', {
       event: 'children',
       query: 'root',
       correct: ({ editor, tx }) => {
-        if (hasPendingInkLifecycle(editor)) tx.inkRecords.cleanup();
+        if (
+          hasPendingInkLifecycle(editor) ||
+          hasPendingDuplicateInk(getInternalEditorRuntimeOwner(editor))
+        ) {
+          tx.inkRecords.cleanup();
+        }
       },
     },
     {
       event: 'properties',
       query: 'root',
       correct: ({ editor, tx }) => {
-        if (hasPendingInkLifecycle(editor)) tx.inkRecords.cleanup();
+        if (
+          hasPendingInkLifecycle(editor) ||
+          hasPendingDuplicateInk(getInternalEditorRuntimeOwner(editor))
+        ) {
+          tx.inkRecords.cleanup();
+        }
       },
     },
     {
       event: 'content',
       query: 'root',
       correct: ({ editor, tx }) => {
-        if (hasPendingInkLifecycle(editor)) tx.inkRecords.cleanup();
+        if (
+          hasPendingInkLifecycle(editor) ||
+          hasPendingDuplicateInk(getInternalEditorRuntimeOwner(editor))
+        ) {
+          tx.inkRecords.cleanup();
+        }
       },
+    },
+  ],
+  dataTransferFormats: [
+    {
+      encode: ({ slice, state }) => {
+        const store = getValueRecords(state.value());
+        const copies = getRecordSetVersion(store, COPIES);
+        const marks = getRecordSetVersion(store, MARKS);
+        const digitized = getRecordSetVersion(store, DIGITIZED);
+
+        if (!marks) return null;
+
+        const copyOf = (id: string) => copyIn(copies, id);
+        const shown: InkMark[] = [];
+
+        for (const id of recordSetIds(marks)) {
+          if (readRecord(digitized, id) !== undefined) continue;
+          const record = readRecord(marks, id);
+          const mark = record && markIn(id, record, copies);
+
+          if (mark) shown.push(mark);
+        }
+
+        const copiedBlocks = collectSelectedInkBlocks(state, slice.content);
+
+        return serializeInkClipboardPayload(
+          buildInkClipboardPayloadFromBlocks(shown, copyOf, copiedBlocks)
+        );
+      },
+      mimeType: INK_CLIPBOARD_MIME,
+      scope: 'document',
     },
   ],
   dependencies: [inkRecords, inkStrokeTextRecords],
@@ -1239,7 +1350,27 @@ export const BaseInkPlugin = definePlugin('ink', {
         editor,
         tx,
       });
-      if (change.deleteRoots.size > 0 && hasPendingInkLifecycle(editor)) {
+
+      const owner = getInternalEditorRuntimeOwner(editor);
+      const staged = consumeStagedDuplicateInk(owner);
+
+      if (
+        staged &&
+        !tx.tags.has('collaboration') &&
+        !tx.tags.has('historic') &&
+        !isEditorDraftView(editor)
+      ) {
+        const beforeBlocks = collectLowestInkBlocks(before.children, tx.schema);
+
+        queuePendingDuplicateInk(owner, {
+          beforeIds: new Set(beforeBlocks.map((block) => block.id)),
+          payload: staged,
+        });
+      }
+      if (
+        (change.deleteRoots.size > 0 && hasPendingInkLifecycle(editor)) ||
+        hasPendingDuplicateInk(owner)
+      ) {
         tx.inkRecords.cleanup();
       }
     },
@@ -2280,7 +2411,40 @@ export const BaseInkPlugin = definePlugin('ink', {
       return true;
     }),
   }),
-});
+}).extend(({ editor }) => ({
+  readMiddleware: ({ around }) => [
+    around(editorReads.slice.export, ({ input, next, state }) => {
+      const result = next();
+      const owner = getInternalEditorRuntimeOwner(editor);
+      const { read } = editor.plugin(BaseInkPlugin);
+      const shown = read.shownMarks();
+
+      if (shown.length > 0 && result.content.length > 0) {
+        const copiedBlocks = collectSelectedInkBlocks(
+          state,
+          result.content,
+          input.options.at
+        );
+
+        recordExportedInkPayload(
+          owner,
+          buildInkClipboardPayloadFromBlocks(shown, read.copy, copiedBlocks)
+        );
+      } else {
+        recordExportedInkPayload(owner, null);
+      }
+
+      return result;
+    }),
+    around(editorReads.slice.landing, ({ input, next }) => {
+      if (input.intent === 'copy' && input.target.kind === 'beside') {
+        promoteExportedDuplicateInk(getInternalEditorRuntimeOwner(editor));
+      }
+
+      return next();
+    }),
+  ],
+}));
 
 /**
  * Pure-JS zero-DOM SVG renderer for an `InkPassage`, producing standalone

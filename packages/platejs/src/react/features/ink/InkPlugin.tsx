@@ -1,4 +1,5 @@
-import { readShownPreview } from '../../../facade';
+import { domCommands } from '../../../dom/plite-dom.internal';
+import { ElementApi, RangeApi, readShownPreview } from '../../../facade';
 import {
   BaseInkPlugin,
   type InkDigitizedMode,
@@ -6,6 +7,13 @@ import {
   type InkStrokePlaybackPayload,
   type InkTool,
 } from '../../../features/ink/lib';
+import {
+  collectLowestInkBlocks,
+  INK_CLIPBOARD_MIME,
+  parseInkClipboardPayload,
+  rebindInkClipboardMarks,
+  resolveClipboardTargetBlocks,
+} from '../../../features/ink/lib/inkClipboard.internal';
 import { setInkDrawOverlayActive } from '../../../internal/plugin/domFreeze.internal';
 import { isComposingKeyEvent, toReactPlugin } from '../../core';
 import {
@@ -316,4 +324,56 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
       return true;
     },
   },
+  commands: ({ around }) => [
+    around(domCommands.insertData, ({ input, next, state }) => {
+      const raw = input.getData(INK_CLIPBOARD_MIME);
+      const payload = raw ? parseInkClipboardPayload(raw) : null;
+
+      if (!payload) return next();
+
+      const beforeBlocks = collectLowestInkBlocks(
+        state.nodes.children(),
+        state.schema
+      );
+      const result = next();
+
+      if (result === false) return false;
+
+      return state.transaction.extend(result, (tx) => {
+        const afterBlocks = collectLowestInkBlocks(
+          tx.nodes.children(),
+          tx.schema
+        );
+        const sel = tx.selection.value();
+        let fallbackTargetBlockId: string | undefined;
+
+        if (sel && RangeApi.isRange(sel)) {
+          const entry = tx.nodes.above({
+            at: sel.anchor.path,
+            match: (node) =>
+              ElementApi.isElement(node) && typeof node.id === 'string',
+          });
+
+          if (
+            entry &&
+            ElementApi.isElement(entry[0]) &&
+            typeof entry[0].id === 'string'
+          ) {
+            fallbackTargetBlockId = entry[0].id;
+          }
+        }
+
+        const targetIds = resolveClipboardTargetBlocks(
+          payload,
+          afterBlocks,
+          beforeBlocks,
+          fallbackTargetBlockId
+        );
+
+        rebindInkClipboardMarks(payload, targetIds, (markInput) =>
+          tx.plugin(BaseInkPlugin).add(markInput)
+        );
+      });
+    }),
+  ],
 }));
