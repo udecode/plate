@@ -7,6 +7,21 @@ export type InkText = Readonly<{ text: string; voids?: string }>;
 const MAX_DIFF_TOKENS = 4096;
 const MAX_DIFF_OPS = 256;
 
+export const inkWorkMetrics = {
+  blockDiffs: 0,
+  candidateMarks: 0,
+  contourGridPoints: 0,
+  contourSolves: 0,
+  exactFastPaths: 0,
+  indexBuilds: 0,
+  marksDecoded: 0,
+  matchCalls: 0,
+  myersSteps: 0,
+  pairChecks: 0,
+  projectionsComputed: 0,
+  typoDistanceCalls: 0,
+};
+
 const DIFF_TOKEN =
   /\s+|\uFFFC|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[^\s\uFFFC\p{P}\p{S}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+|[\p{P}\p{S}]/gu;
 
@@ -84,6 +99,7 @@ const myersEqualTokenStretches = (
     trace.push(v.slice());
 
     for (let k = -d; k <= d; k += 2) {
+      inkWorkMetrics.myersSteps += 1;
       let x =
         k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])
           ? v[offset + k + 1]
@@ -373,6 +389,8 @@ export const mapCopySpan = (
 const MAX_TYPO_WORD_LEN = 64;
 
 const damerauLevenshtein = (a: string, b: string, maxDist: number): number => {
+  inkWorkMetrics.typoDistanceCalls += 1;
+
   const m = a.length;
   const n = b.length;
 

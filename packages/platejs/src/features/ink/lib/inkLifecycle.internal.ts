@@ -17,7 +17,7 @@ import {
   TextApi,
   visitDocumentChangeSections,
 } from '../../../facade';
-import type { InkText } from './inkDiff.internal';
+import { type InkText, inkWorkMetrics } from './inkDiff.internal';
 import {
   applyMergeToWorkingMark,
   applySplitToWorkingMark,
@@ -79,6 +79,8 @@ const getMarkBlockIndex = (
   const cached = byCopies.get(copiesKey);
 
   if (cached) return cached;
+
+  inkWorkMetrics.indexBuilds += 1;
 
   const byBlock = new Map<string, string[]>();
   const copyRefCounts = new Map<string, number>();
@@ -529,6 +531,7 @@ export const reconcileInkLifecycle = (
       candidateIdSet.add(markId);
     }
   }
+  inkWorkMetrics.candidateMarks += candidateIdSet.size;
   if (candidateIdSet.size === 0) return;
 
   const digitized = getRecordSetVersion(store, DIGITIZED);
@@ -546,6 +549,7 @@ export const reconcileInkLifecycle = (
       continue;
     }
 
+    inkWorkMetrics.marksDecoded += 1;
     const decoded = codec.decodeMark(id, rec, copies);
 
     if (!decoded) continue;

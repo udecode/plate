@@ -1,5 +1,6 @@
 import type { InkCopy, InkMarkBlock } from './BaseInkPlugin';
 import { type InkMatchedRun, lineOf } from './inkAnchor.internal';
+import { inkWorkMetrics } from './inkDiff.internal';
 import {
   type InkBox,
   type InkLiveBlock,
@@ -374,6 +375,9 @@ export const extractBubbleContours = (
   const ny = Math.max(4, Math.ceil(domainH / cell));
   const cols = nx + 1;
   const grid = new Float32Array(cols * (ny + 1));
+
+  inkWorkMetrics.contourSolves += 1;
+  inkWorkMetrics.contourGridPoints += cols * (ny + 1);
 
   for (let iy = 0; iy <= ny; iy += 1) {
     const py = originY + iy * cell;

@@ -7,6 +7,7 @@ import type {
   InkRun,
   InkSample,
 } from './BaseInkPlugin';
+import { inkWorkMetrics } from './inkDiff.internal';
 import {
   avgLineHeightOf as linesAvgHeight,
   boundsOfSamples,
@@ -130,6 +131,7 @@ const projectSingle = (
   if (cached !== undefined && (cached === null || cached.block === block)) {
     return cached;
   }
+  inkWorkMetrics.projectionsComputed += 1;
 
   const box = sampleBounds(
     mark.samples,
@@ -375,6 +377,7 @@ const clusterInkMarks = (
 
         if (ej.proj.box.minY - ei.proj.box.maxY > maxReachY) break;
         if (find(ei.index) === find(ej.index)) continue;
+        inkWorkMetrics.pairChecks += 1;
         if (
           shouldClusterPair(
             mi,

@@ -4,6 +4,7 @@ import {
   type InkText,
   type InkTextAlignment,
   diffInkCopy as diffCopy,
+  inkWorkMetrics,
   isTypoEdit,
   mapCopySpan,
   stretchAt,
@@ -68,19 +69,13 @@ export type InkMarginAnchor = Readonly<{
   toLine: number;
 }>;
 
-const metrics = {
-  blockDiffs: 0,
-  exactFastPaths: 0,
-  matchCalls: 0,
-};
-
-export const getInkAnchorMetrics = () => Object.freeze({ ...metrics });
+export const getInkAnchorMetrics = () => Object.freeze({ ...inkWorkMetrics });
 
 const isLowSurrogate = (code: number) => code >= 0xdc_00 && code <= 0xdf_ff;
 
 const diffInkCopy = (copy: InkCopy, now: InkText) =>
   diffCopy(copy, now, () => {
-    metrics.blockDiffs += 1;
+    inkWorkMetrics.blockDiffs += 1;
   });
 
 const mapCopyPoint = (
@@ -443,10 +438,10 @@ export const matchMarkBlock = (
   block: InkMarkBlock,
   now: InkText
 ): InkMatchedBlock => {
-  metrics.matchCalls += 1;
+  inkWorkMetrics.matchCalls += 1;
 
   if (inkHolds(copy, now)) {
-    metrics.exactFastPaths += 1;
+    inkWorkMetrics.exactFastPaths += 1;
 
     return {
       kind: 'exact',
