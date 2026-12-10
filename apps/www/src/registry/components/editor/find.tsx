@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import { ChevronDown, ChevronRight, ChevronUp, Search, X } from 'lucide-react';
 import {
   createEditorView,
@@ -30,6 +31,7 @@ import {
   useViewStore,
 } from 'platejs/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -362,6 +364,279 @@ const getEventTarget = (event: React.SyntheticEvent) => {
   return target instanceof Node ? target : null;
 };
 
+type FindOverlayRect = Readonly<{
+  height: number;
+  left: number;
+  top: number;
+  width: number;
+}>;
+
+type FindPortalState = Readonly<{
+  rect: FindOverlayRect | null;
+  target: Element | DocumentFragment;
+}>;
+
+const FIXED_CONTAIN_RE = /\b(?:content|layout|paint|strict)\b/;
+const FIXED_WILL_CHANGE_RE =
+  /\b(?:backdrop-filter|filter|perspective|transform)\b/;
+const OVERFLOW_CLIP_RE = /\b(?:auto|clip|hidden|scroll)\b/;
+
+const isFixedContainingBlock = (element: HTMLElement): boolean => {
+  const view = element.ownerDocument.defaultView;
+  const computed = view?.getComputedStyle?.(element);
+  const transform = computed?.transform || element.style.transform;
+
+  if (transform && transform !== 'none') return true;
+
+  const perspective = computed?.perspective || element.style.perspective;
+
+  if (perspective && perspective !== 'none') return true;
+
+  const filter = computed?.filter || element.style.filter;
+
+  if (filter && filter !== 'none') return true;
+
+  const backdropFilter =
+    computed?.backdropFilter || element.style.backdropFilter;
+
+  if (backdropFilter && backdropFilter !== 'none') return true;
+
+  const contain = computed?.contain || element.style.contain;
+
+  if (contain && FIXED_CONTAIN_RE.test(contain)) return true;
+
+  const willChange = computed?.willChange || element.style.willChange;
+
+  return Boolean(willChange && FIXED_WILL_CHANGE_RE.test(willChange));
+};
+
+const isOverflowClipped = (element: HTMLElement): boolean => {
+  const computed =
+    element.ownerDocument.defaultView?.getComputedStyle?.(element);
+  const overflow = computed?.overflow || element.style.overflow;
+  const overflowX = computed?.overflowX || element.style.overflowX;
+  const overflowY = computed?.overflowY || element.style.overflowY;
+
+  return (
+    (Boolean(overflow) && OVERFLOW_CLIP_RE.test(overflow)) ||
+    (Boolean(overflowX) && OVERFLOW_CLIP_RE.test(overflowX)) ||
+    (Boolean(overflowY) && OVERFLOW_CLIP_RE.test(overflowY))
+  );
+};
+
+const findOutermostFixedTrap = (
+  element: HTMLElement | null
+): HTMLElement | null => {
+  if (!element) return null;
+
+  const doc = element.ownerDocument;
+  let trap: HTMLElement | null = null;
+
+  for (
+    let parent = element.parentElement;
+    parent && parent !== doc.body && parent !== doc.documentElement;
+    parent = parent.parentElement
+  ) {
+    if (isFixedContainingBlock(parent)) {
+      trap = parent;
+    }
+  }
+
+  return trap;
+};
+
+const resolvePortalTarget = (
+  element: HTMLElement
+): Element | DocumentFragment | null => {
+  const doc = element.ownerDocument;
+  const view = doc.defaultView;
+  const root = element.getRootNode();
+
+  if (view && root instanceof view.ShadowRoot) {
+    return root;
+  }
+
+  return doc.body ?? null;
+};
+
+const measureFindOverlayRect = (trap: HTMLElement): FindOverlayRect | null => {
+  const doc = trap.ownerDocument;
+  const view = doc.defaultView;
+  const viewportWidth =
+    doc.documentElement.clientWidth || view?.innerWidth || 0;
+  const viewportHeight =
+    doc.documentElement.clientHeight || view?.innerHeight || 0;
+
+  if (viewportWidth <= 0 || viewportHeight <= 0) return null;
+
+  const trapRect = trap.getBoundingClientRect();
+
+  if (trapRect.width <= 0 || trapRect.height <= 0) return null;
+
+  let clipLeft = 0;
+  let clipTop = 0;
+  let clipRight = viewportWidth;
+  let clipBottom = viewportHeight;
+
+  for (
+    let parent = trap.parentElement;
+    parent && parent !== doc.body && parent !== doc.documentElement;
+    parent = parent.parentElement
+  ) {
+    if (!isOverflowClipped(parent)) continue;
+
+    const rect = parent.getBoundingClientRect();
+    clipLeft = Math.max(clipLeft, rect.left);
+    clipTop = Math.max(clipTop, rect.top);
+    clipRight = Math.min(clipRight, rect.right);
+    clipBottom = Math.min(clipBottom, rect.bottom);
+  }
+
+  const left = Math.max(clipLeft, trapRect.left);
+  const right = Math.min(clipRight, trapRect.right);
+  const top = Math.max(clipTop, trapRect.top);
+  const bottom = Math.min(clipBottom, trapRect.bottom);
+
+  if (right - left <= 0 || bottom - top <= 0) return null;
+
+  return {
+    height: bottom - top,
+    left,
+    top,
+    width: right - left,
+  };
+};
+
+const isSameOverlayRect = (
+  a: FindOverlayRect | null,
+  b: FindOverlayRect | null
+): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.left === b.left &&
+    a.top === b.top &&
+    a.width === b.width &&
+    a.height === b.height);
+
+const useFindPortalOverlay = (
+  editableRef: React.RefObject<HTMLElement | null>,
+  enabled: boolean
+): FindPortalState | null => {
+  const [portalState, setPortalState] = React.useState<FindPortalState | null>(
+    null
+  );
+
+  React.useLayoutEffect(() => {
+    const element = editableRef.current;
+
+    if (!element || !enabled) {
+      setPortalState(null);
+
+      return undefined;
+    }
+
+    const activeElement = element;
+    const doc = activeElement.ownerDocument;
+    const view = doc.defaultView;
+    let listening = false;
+    let resizeObserver: ResizeObserver | null = null;
+    let observedTrap: HTMLElement | null = null;
+
+    const detachViewportListeners = () => {
+      if (!listening || !view) return;
+      listening = false;
+      view.removeEventListener('resize', sync);
+      view.removeEventListener('scroll', sync, true);
+    };
+
+    const disconnectResize = () => {
+      resizeObserver?.disconnect();
+      resizeObserver = null;
+      observedTrap = null;
+    };
+
+    const attachResize = (trap: HTMLElement) => {
+      if (observedTrap === trap) return;
+      disconnectResize();
+      observedTrap = trap;
+      if (typeof ResizeObserver !== 'function') return;
+
+      resizeObserver = new ResizeObserver(sync);
+      resizeObserver.observe(activeElement);
+      resizeObserver.observe(trap);
+      for (
+        let parent = trap.parentElement;
+        parent && parent !== doc.body && parent !== doc.documentElement;
+        parent = parent.parentElement
+      ) {
+        if (isOverflowClipped(parent)) {
+          resizeObserver.observe(parent);
+        }
+      }
+    };
+
+    function sync() {
+      const trap = findOutermostFixedTrap(activeElement);
+      const target = trap ? resolvePortalTarget(activeElement) : null;
+
+      if (!trap || !target) {
+        detachViewportListeners();
+        disconnectResize();
+        setPortalState((current) => (current === null ? current : null));
+
+        return;
+      }
+
+      if (!listening && view) {
+        listening = true;
+        view.addEventListener('resize', sync);
+        view.addEventListener('scroll', sync, { capture: true, passive: true });
+      }
+      attachResize(trap);
+
+      const rect = measureFindOverlayRect(trap);
+
+      setPortalState((current) =>
+        current &&
+        current.target === target &&
+        isSameOverlayRect(current.rect, rect)
+          ? current
+          : { rect, target }
+      );
+    }
+
+    sync();
+
+    // Ancestor transforms (such as zoom wrappers) trap `position: fixed` and scale descendants without resizing `element`.
+    const mutationObserver =
+      typeof MutationObserver === 'function'
+        ? new MutationObserver(sync)
+        : null;
+
+    if (mutationObserver) {
+      for (
+        let parent = element.parentElement;
+        parent && parent !== doc.body && parent !== doc.documentElement;
+        parent = parent.parentElement
+      ) {
+        mutationObserver.observe(parent, {
+          attributeFilter: ['class', 'style'],
+          attributes: true,
+        });
+      }
+    }
+
+    return () => {
+      mutationObserver?.disconnect();
+      disconnectResize();
+      detachViewportListeners();
+    };
+  }, [editableRef, enabled]);
+
+  return portalState;
+};
+
 function FindRoot({ children, editableRef }: WrapRootProps) {
   const editor = useEditor();
   const areas = useEditorRootAreas(editor);
@@ -383,6 +658,11 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
   );
   const openState = activeOpenRoot === id ? state : null;
   const isOpen = openState !== null;
+  const showFindButton = !openState && !hasToolbarOpener;
+  const portalOverlay = useFindPortalOverlay(
+    editableRef,
+    isOpen || showFindButton
+  );
 
   const resolveOrigin = React.useCallback(
     (target: Node | null): { element: Element; view: Editor } | null => {
@@ -690,6 +970,29 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
     if (hit) find.api.setActiveIndex(hit.index);
   };
 
+  const portaledOverlay =
+    portalOverlay?.rect &&
+    createPortal(
+      <div
+        className="pointer-events-none fixed z-30 print:hidden"
+        data-slot="find-overlay"
+        style={{
+          height: portalOverlay.rect.height,
+          left: portalOverlay.rect.left,
+          top: portalOverlay.rect.top,
+          width: portalOverlay.rect.width,
+        }}
+      >
+        {openState && (
+          <FindBar isPortaled setState={setState} state={openState} />
+        )}
+        {showFindButton && (
+          <FindButton isPortaled onOpen={() => openFromActive()} />
+        )}
+      </div>,
+      portalOverlay.target
+    );
+
   return (
     <FindContext.Provider value={commands}>
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Catches find shortcuts and match clicks bubbling from the mounted Editable and its nested content roots, which own the textbox role. */}
@@ -706,36 +1009,51 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
         }}
         onKeyDown={onKeyDown}
       >
-        {openState && <FindBar setState={setState} state={openState} />}
-        {children}
-        {!openState && !hasToolbarOpener && (
-          <FindButton onOpen={() => openFromActive()} />
+        {!portalOverlay && openState && (
+          <FindBar setState={setState} state={openState} />
         )}
+        {children}
+        {portalOverlay
+          ? portaledOverlay
+          : showFindButton && <FindButton onOpen={() => openFromActive()} />}
       </div>
     </FindContext.Provider>
   );
 }
 
-function FindButton({ onOpen }: { onOpen: () => void }) {
+function FindButton({
+  isPortaled = false,
+  onOpen,
+}: {
+  isPortaled?: boolean;
+  onOpen: () => void;
+}) {
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            aria-label="Find"
-            className="absolute end-2 top-2 z-[60] print:hidden"
-            data-slot="find-button"
-            onClick={onOpen}
-            onMouseDown={(event) => event.preventDefault()}
-            size="icon-sm"
-            variant="outline"
-          >
-            <Search aria-hidden />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Find</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <div
+      className={cn(
+        'absolute end-2 top-2 print:hidden',
+        isPortaled ? 'pointer-events-auto' : 'z-[60]'
+      )}
+      data-slot="find-button"
+    >
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              aria-label="Find"
+              className="extend-touch-target size-8 bg-background/95 shadow-xs"
+              onClick={onOpen}
+              onMouseDown={(event) => event.preventDefault()}
+              size="icon-sm"
+              variant="outline"
+            >
+              <Search aria-hidden />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Find</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    </div>
   );
 }
 
@@ -798,7 +1116,7 @@ const OPTION_TOGGLES = [
 ] as const;
 
 const OPTION_TOGGLE_CLASS =
-  'text-muted-foreground aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground aria-pressed:ring-1 aria-pressed:ring-border';
+  'extend-touch-target text-muted-foreground aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground aria-pressed:ring-1 aria-pressed:ring-border';
 
 // Captured text is inserted as matched, so Preserve case has nothing to do.
 const hasDynamicCaptureReference = (template: string) => {
@@ -826,9 +1144,11 @@ const hasDynamicCaptureReference = (template: string) => {
 };
 
 function FindBar({
+  isPortaled = false,
   setState,
   state,
 }: {
+  isPortaled?: boolean;
   setState: React.Dispatch<React.SetStateAction<FindBarState | null>>;
   state: FindBarState;
 }) {
@@ -993,7 +1313,12 @@ function FindBar({
 
   return (
     <div
-      className="sticky top-0 z-[60] sm:top-2 sm:h-0 sm:overflow-visible print:hidden"
+      className={cn(
+        isPortaled
+          ? 'pointer-events-none pt-2'
+          : 'sticky top-0 z-[60] sm:top-2 sm:h-0 sm:overflow-visible',
+        'print:hidden'
+      )}
       data-slot="find-bar-anchor"
     >
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Find shortcuts work from every control inside the bar. */}
@@ -1001,7 +1326,10 @@ function FindBar({
         ref={barRef}
         aria-busy={inputQuery !== query}
         aria-label="Find in document"
-        className="ms-auto me-2 mt-2 flex w-[min(30rem,calc(100%-1rem))] flex-col gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-lg sm:mt-0"
+        className={cn(
+          'pointer-events-auto ms-auto me-2 flex w-[min(30rem,calc(100%-1rem))] flex-col gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-lg',
+          !isPortaled && 'mt-2 sm:mt-0'
+        )}
         data-editor-keep-selection-visible=""
         data-slot="find-bar"
         data-state={showReplace ? 'replace' : 'find'}
@@ -1056,7 +1384,7 @@ function FindBar({
                   <Button
                     aria-expanded={showReplace}
                     aria-label="Toggle replace"
-                    className="text-muted-foreground"
+                    className="extend-touch-target text-muted-foreground"
                     onClick={() =>
                       setState(
                         (current) =>
@@ -1083,7 +1411,7 @@ function FindBar({
                 <TooltipContent>Toggle replace</TooltipContent>
               </Tooltip>
             )}
-            <InputGroup className="min-w-44 flex-1 sm:min-w-0">
+            <InputGroup className="min-w-44 flex-1 sm:min-w-0 pointer-coarse:h-9">
               <InputGroupAddon className="py-0">
                 <Search aria-hidden data-icon="inline-start" />
               </InputGroupAddon>
@@ -1091,7 +1419,7 @@ function FindBar({
                 ref={findInputRef}
                 aria-invalid={Boolean(error)}
                 aria-label="Find text"
-                className="h-6 py-0 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
+                className="h-6 py-0 pointer-coarse:h-8 pointer-coarse:text-base [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
                 onChange={(event) => {
                   const { value } = event.target;
 
@@ -1153,6 +1481,7 @@ function FindBar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Previous match"
+                    className="extend-touch-target"
                     disabled={!canNavigate}
                     onClick={() => move(-1)}
                     onMouseDown={(event) => event.preventDefault()}
@@ -1168,6 +1497,7 @@ function FindBar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Next match"
+                    className="extend-touch-target"
                     disabled={!canNavigate}
                     onClick={() => move(1)}
                     onMouseDown={(event) => event.preventDefault()}
@@ -1183,6 +1513,7 @@ function FindBar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Close find"
+                    className="extend-touch-target"
                     onClick={close}
                     onMouseDown={(event) => event.preventDefault()}
                     size="icon-sm"
@@ -1200,11 +1531,11 @@ function FindBar({
               className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:ps-9"
               data-slot="find-replace-row"
             >
-              <InputGroup className="min-w-0 flex-1">
+              <InputGroup className="min-w-0 flex-1 pointer-coarse:h-9">
                 <InputGroupInput
                   ref={replaceInputRef}
                   aria-label="Replace text"
-                  className="ms-1 h-6 px-2 py-0"
+                  className="ms-1 h-6 px-2 py-0 pointer-coarse:h-8 pointer-coarse:text-base"
                   onChange={(event) => {
                     setStatus('');
                     editor
@@ -1267,6 +1598,7 @@ function FindBar({
                 </InputGroupAddon>
               </InputGroup>
               <Button
+                className="extend-touch-target"
                 disabled={!canReplace}
                 onClick={replaceCurrent}
                 onMouseDown={(event) => event.preventDefault()}
@@ -1276,6 +1608,7 @@ function FindBar({
                 Replace
               </Button>
               <Button
+                className="extend-touch-target"
                 disabled={!canReplace}
                 onClick={replaceAll}
                 onMouseDown={(event) => event.preventDefault()}
