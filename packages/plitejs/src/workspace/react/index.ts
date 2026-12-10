@@ -15,14 +15,16 @@ import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import type { Editor } from '../../interfaces/editor';
 import { canonicalShapeKey } from '../shape-filter';
 import type {
+  DocumentSkeletonView,
+  DocumentSkeletonViewSnapshot,
+} from '../skeleton/skeleton-types';
+import type {
   WorkspaceTransclusionController,
   WorkspaceTransclusionSnapshot,
-} from '../transclusion';
+} from '../transclusion/transclusion';
 import type {
   DocHandleSnapshot,
   DocId,
-  DocumentSkeletonView,
-  DocumentSkeletonViewSnapshot,
   DocUrl,
   ShapeFilter,
   ShapeSpec,
@@ -325,7 +327,7 @@ export const useWorkspaceTransclusion = (
 
 /**
  * Read-only React subscription to a `DocumentSkeletonView` returned by
- * `workspace.openSkeleton(idOrUrl, options?)`, backed by `useSyncExternalStore`.
+ * `openDocumentSkeleton(workspace, idOrUrl, options?)`, backed by `useSyncExternalStore`.
  */
 export const useDocumentSkeleton = (
   view: DocumentSkeletonView | null

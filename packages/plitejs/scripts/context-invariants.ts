@@ -43,13 +43,14 @@ import {
 } from '../src/sync/local/index';
 import {
   applyWorkspacePatch,
-  createDocumentCheckpoints,
-  createWorkspace,
-  createWorkspaceCheckpoints,
-  type DocId,
   packWorkspaceContext,
   rankWorkspaceGraph,
-} from '../src/workspace/index';
+} from '../src/workspace/context';
+import {
+  createDocumentCheckpoints,
+  createWorkspaceCheckpoints,
+} from '../src/workspace/history';
+import { createWorkspace, type DocId } from '../src/workspace/index';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const isLight = process.argv.includes('--light');

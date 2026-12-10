@@ -39,32 +39,30 @@ import type { RoomStorage, SqlValue } from '../src/sync/cloudflare/platform';
 import { sqliteStorage } from '../src/sync/cloudflare/storage';
 import { sync } from '../src/sync/index';
 import {
+  ackExternalPush,
   applyExternalMountInbound,
   computeOutboxBackoffMs,
+  createExternalEntityState,
+  createExternalMountTrigger,
+  createMemoryExternalMountStateStore,
   createSyncServer,
+  defineFieldOwnershipLedger,
   deliverExternalMountOutbox,
+  type ExternalEntityState,
+  type ExternalMountAdapter,
+  externalMountOrigin,
   loopbackTransport,
+  markExternalLocalDelete,
   memoryStorage,
   outboxIntentStatus,
+  planExternalOutbound,
+  reconcileExternalDelete,
+  reconcileExternalInbound,
   type ServerExternalMountBinding,
   type SyncGrant,
   type SyncStorage,
 } from '../src/sync/server/index';
 import { createMemoryStorageWithClock } from '../src/sync/server/memory-storage';
-import {
-  ackExternalPush,
-  createExternalEntityState,
-  createExternalMountTrigger,
-  createMemoryExternalMountStateStore,
-  defineFieldOwnershipLedger,
-  type ExternalEntityState,
-  type ExternalMountAdapter,
-  externalMountOrigin,
-  markExternalLocalDelete,
-  planExternalOutbound,
-  reconcileExternalDelete,
-  reconcileExternalInbound,
-} from '../src/workspace/index';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const isLight = process.argv.includes('--light');

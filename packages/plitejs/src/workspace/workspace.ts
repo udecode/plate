@@ -36,24 +36,15 @@ import type {
 import type { IndexReadContext } from '../interfaces/index-engine';
 import type { EditorLens } from '../interfaces/lens';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
-import {
-  buildIndexedDocumentBlocks,
-  type DocumentBlockBatch,
-  type DocumentSkeleton,
-  pageIndexedSkeleton,
-  sliceIndexedDocumentBlocks,
+import type {
+  DocumentBlockBatch,
+  DocumentSkeleton,
 } from '../sync/wire/skeleton';
 import {
   attachMemoryGovernor,
   getAttachedMemoryGovernor,
 } from '../telemetry/internal';
 import type { MemoryPressureGovernor } from '../telemetry/types';
-import {
-  attachWorkspaceCohortCoordinator,
-  type CohortRebaseContext,
-  type CrossTabCohortAuthoritativeOp,
-  type WorkspaceCohortBridge,
-} from './coordinated-cohort';
 import { assertClosedWorkspaceOptions, WorkspaceError } from './errors';
 import {
   type CloudSafePolicy,
@@ -68,25 +59,12 @@ import {
   summaryContentEqual,
 } from './projection';
 import { assertValidShapeFilter, evaluateShapeFilter } from './shape-filter';
-import { createDocumentSkeletonView } from './skeleton-view';
-import {
-  createWorkspacePersistenceRuntime,
-  loadCommittedWorkspaceCohort,
-  type LoadedPersistedCohortDoc,
-  type LoadedWorkspaceCohort,
-  type StoredCohortUpsert,
-  type WorkspacePersistenceRuntime,
-} from './storage-cohort';
 import type {
   CreateWorkspaceOptions,
   DocHandle,
   DocId,
   DocSummary,
   DocSummaryInput,
-  DocumentBlockSource,
-  DocumentSkeletonView,
-  OpenDocumentSkeletonOptions,
-  OpenWorkspaceOptions,
   ShapeSubscriptionStatus,
   Workspace,
   WorkspaceCommit,
@@ -108,7 +86,6 @@ import {
   parseDocId,
   resolveDocIdInput,
 } from './url';
-import { createWorkspaceBranchFactory } from './workspace-branch';
 import {
   CREATE_DOC_ALLOWED_KEYS,
   CREATE_WORKSPACE_ALLOWED_KEYS,
@@ -117,13 +94,10 @@ import {
   extractPublicRecordDelta,
   type InternalHandle,
   type InternalShapeSub,
-  type InternalSkeletonView,
   makeInitialSnapshot,
   makeShapeSnapshot,
   mergeSummaryMeta,
   OPEN_DOC_ALLOWED_KEYS,
-  OPEN_SKELETON_ALLOWED_KEYS,
-  OPEN_WORKSPACE_ALLOWED_KEYS,
   type PreparedWorkspaceDispatch,
   type QueuedSubmit,
   rebasePendingDocChanges,
@@ -133,11 +107,23 @@ import {
   UNCHANGED_RECORD_DELTA,
 } from './workspace-helpers';
 import {
+  type CohortRebaseContext,
+  type CrossTabCohortAuthoritativeOp,
+  type InternalSkeletonView,
+  type LoadedPersistedCohortDoc,
+  type LoadedWorkspaceCohort,
   registerWorkspaceHost,
+  type StoredCohortUpsert,
+  type WorkspaceBranchHostDeps,
+  type WorkspaceCohortBridge,
   type WorkspaceHandleLifecycleEvent,
   type WorkspaceInternalBridgePort,
   type WorkspaceInternalMergeOptions,
+  type WorkspaceLocalCoordinatorCallbacks,
+  type WorkspaceLocalHostPort,
+  type WorkspacePersistenceRuntime,
   type WorkspaceRecordedCohort,
+  type WorkspaceSkeletonHostPort,
   type WorkspaceUndoTrackPredicate,
 } from './workspace-host';
 import { attachWorkspaceTelemetryAndGovernor } from './workspace-telemetry';
@@ -160,41 +146,9 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
   return createWorkspaceInternal(options);
 };
 
-/**
- * Opens a durable local-first `Workspace` backed by a lock-free `StorageAdapter`.
- * Hydrates the latest committed cohort manifest, `DocSummary` graph, and `DocId` sequence
- * BEFORE resolving so synchronous `list()`, `graph`, `readIndex()`, and `create()` APIs
- * never race with background loading.
- */
-export const openWorkspace = async <
+export const createWorkspaceInternal = <
   TEditor extends EditorRuntimeCarrier = Editor,
 >(
-  options: OpenWorkspaceOptions<TEditor>
-): Promise<Workspace<TEditor>> => {
-  assertClosedWorkspaceOptions(
-    options,
-    OPEN_WORKSPACE_ALLOWED_KEYS,
-    'openWorkspace'
-  );
-  const namespace = options.namespace ?? 'workspace';
-  const loadedCohort = await loadCommittedWorkspaceCohort(
-    options.storage,
-    namespace
-  );
-  const persistence = createWorkspacePersistenceRuntime(
-    options.storage,
-    namespace,
-    loadedCohort
-  );
-
-  return createWorkspaceInternal(options, {
-    loadedCohort,
-    namespace,
-    persistence,
-  });
-};
-
-const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   options: CreateWorkspaceOptions<TEditor>,
   durable?: Readonly<{
     loadedCohort: LoadedWorkspaceCohort;
@@ -278,20 +232,19 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   })();
   let cohortBridge: WorkspaceCohortBridge | null = null;
   let forceLeaderPersist = false;
-  const tabIdPrefix = durable
-    ? (() => {
-        const bytes = new Uint8Array(4);
+  const createRandomTabIdPrefix = (): string => {
+    const bytes = new Uint8Array(4);
 
-        crypto.getRandomValues(bytes);
-        let hex = '';
+    crypto.getRandomValues(bytes);
+    let hex = '';
 
-        for (const byte of bytes) {
-          hex += byte.toString(16).padStart(2, '0');
-        }
+    for (const byte of bytes) {
+      hex += byte.toString(16).padStart(2, '0');
+    }
 
-        return `doc-${hex}-`;
-      })()
-    : 'doc-';
+    return `doc-${hex}-`;
+  };
+  let tabIdPrefix = durable ? createRandomTabIdPrefix() : 'doc-';
   const mintDocId = (): DocId => {
     if (options.createId) {
       const candidate = options.createId();
@@ -2604,163 +2557,108 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       })
     : null;
 
-  if (options.coordinator && !transportConn) {
-    const applyCohortOps = (
-      ops: readonly CrossTabCohortAuthoritativeOp[],
-      persistOnThisTab: boolean,
-      rebaseContext?: CohortRebaseContext
-    ): void => {
-      if (destroyed || ops.length === 0) return;
-      const targetEditors: Editor[] = [];
+  const applyCohortOps = (
+    ops: readonly CrossTabCohortAuthoritativeOp[],
+    persistOnThisTab: boolean,
+    rebaseContext?: CohortRebaseContext
+  ): void => {
+    if (destroyed || ops.length === 0) return;
+    const targetEditors: Editor[] = [];
 
-      for (const op of ops) {
-        if (op.kind === 'upsert') {
-          const entry = handles.get(op.docId);
+    for (const op of ops) {
+      if (op.kind === 'upsert') {
+        const entry = handles.get(op.docId);
 
-          if (entry?.status === 'ready' && entry.editor !== null) {
-            targetEditors.push(entry.editor as unknown as Editor);
-          }
+        if (entry?.status === 'ready' && entry.editor !== null) {
+          targetEditors.push(entry.editor as unknown as Editor);
         }
       }
+    }
 
-      const added: DocId[] = [];
-      const updated: DocId[] = [];
-      const removed: DocId[] = [];
-      const persistDocs: DocId[] = [];
-      const persistDeletes: DocId[] = [];
-      const touchedHandles: Array<InternalHandle<TEditor>> = [];
-      const deltaEntries: WorkspaceDocDelta[] = [];
-      let prepared: PreparedWorkspaceDispatch | null = null;
-      let preparedDelta: WorkspaceDelta | null = null;
+    const added: DocId[] = [];
+    const updated: DocId[] = [];
+    const removed: DocId[] = [];
+    const persistDocs: DocId[] = [];
+    const persistDeletes: DocId[] = [];
+    const touchedHandles: Array<InternalHandle<TEditor>> = [];
+    const deltaEntries: WorkspaceDocDelta[] = [];
+    let prepared: PreparedWorkspaceDispatch | null = null;
+    let preparedDelta: WorkspaceDelta | null = null;
 
-      try {
-        runWithCohortObserverGuard(targetEditors, () => {
-          applyingRemote = true;
-          forceLeaderPersist = persistOnThisTab;
-          try {
-            for (const op of ops) {
-              if (op.kind === 'upsert') {
-                const entry = ensureHandleEntry(op.docId);
-                const hadBefore =
-                  graph.hasSummary(op.docId) || entry.summary !== null;
-                const prevAuth = entry.lastAuthoritativeDoc;
-                const prevDoc = entry.editor
-                  ? (entry.editor as unknown as Editor).read.value()
-                  : entry.evictedDocument?.document;
-                let docChanged =
-                  prevDoc === undefined || !jsonEqual(prevDoc, op.document);
+    try {
+      runWithCohortObserverGuard(targetEditors, () => {
+        applyingRemote = true;
+        forceLeaderPersist = persistOnThisTab;
+        try {
+          for (const op of ops) {
+            if (op.kind === 'upsert') {
+              const entry = ensureHandleEntry(op.docId);
+              const hadBefore =
+                graph.hasSummary(op.docId) || entry.summary !== null;
+              const prevAuth = entry.lastAuthoritativeDoc;
+              const prevDoc = entry.editor
+                ? (entry.editor as unknown as Editor).read.value()
+                : entry.evictedDocument?.document;
+              let docChanged =
+                prevDoc === undefined || !jsonEqual(prevDoc, op.document);
 
-                entry.lastAuthoritativeDoc = cloneJson(op.document);
-                if (entry.status === 'ready' && entry.editor !== null) {
-                  const liveEditor = entry.editor as unknown as Editor;
-                  const inFlightRef = rebaseContext?.inFlightDocById.get(
-                    op.docId
-                  );
-                  const queuedRefs =
-                    rebaseContext?.queuedDocsById.get(op.docId) ?? [];
+              entry.lastAuthoritativeDoc = cloneJson(op.document);
+              if (entry.status === 'ready' && entry.editor !== null) {
+                const liveEditor = entry.editor as unknown as Editor;
+                const inFlightRef = rebaseContext?.inFlightDocById.get(
+                  op.docId
+                );
+                const queuedRefs =
+                  rebaseContext?.queuedDocsById.get(op.docId) ?? [];
 
-                  let handledByOt = false;
+                let handledByOt = false;
 
-                  if (rebaseContext?.isOwnEcho && inFlightRef) {
-                    handledByOt = true;
-                    let expectedDoc: EditorDocumentValue | null = null;
+                if (rebaseContext?.isOwnEcho && inFlightRef) {
+                  handledByOt = true;
+                  let expectedDoc: EditorDocumentValue | null = null;
 
-                    if (
-                      inFlightRef.change !== undefined &&
-                      prevAuth !== undefined
-                    ) {
-                      try {
-                        expectedDoc = inFlightRef.change.apply(prevAuth);
-                      } catch {
-                        expectedDoc = null;
-                      }
-                    } else {
-                      expectedDoc = inFlightRef.document;
-                    }
-
-                    if (expectedDoc !== null) {
-                      const extraRemote = documentChangeBetween(
-                        expectedDoc,
-                        op.document,
-                        {}
-                      );
-
-                      if (extraRemote.empty) {
-                        docChanged = false;
-                      } else {
-                        const rebasedQueued = rebasePendingDocChanges(
-                          extraRemote,
-                          expectedDoc,
-                          queuedRefs
-                        );
-
-                        if (rebasedQueued !== null) {
-                          for (let i = 0; i < queuedRefs.length; i += 1) {
-                            const qRef = queuedRefs[i];
-                            const nextCh = rebasedQueued.nextChanges[i];
-
-                            if (qRef && nextCh) qRef.change = nextCh;
-                          }
-                          if (!rebasedQueued.curRemote.empty) {
-                            const revBefore = liveEditor.read.revision();
-
-                            liveEditor.update((tx) => {
-                              tx.annotations.set(syncInternalConverge, true);
-                              tx.changes.apply(rebasedQueued.curRemote);
-                            });
-                            if (liveEditor.read.revision() !== revBefore) {
-                              entry.skipNextCommitCount += 1;
-                            }
-                            docChanged = true;
-                          } else {
-                            docChanged = false;
-                          }
-                        } else {
-                          handledByOt = false;
-                        }
-                      }
-                    } else {
-                      handledByOt = false;
-                    }
-                  } else if (
-                    !rebaseContext?.isOwnEcho &&
-                    prevAuth !== undefined &&
-                    (inFlightRef !== undefined || queuedRefs.length > 0)
+                  if (
+                    inFlightRef.change !== undefined &&
+                    prevAuth !== undefined
                   ) {
-                    const allPending = [
-                      ...(inFlightRef ? [inFlightRef] : []),
-                      ...queuedRefs,
-                    ];
-                    const remoteChange = documentChangeBetween(
-                      prevAuth,
+                    try {
+                      expectedDoc = inFlightRef.change.apply(prevAuth);
+                    } catch {
+                      expectedDoc = null;
+                    }
+                  } else {
+                    expectedDoc = inFlightRef.document;
+                  }
+
+                  if (expectedDoc !== null) {
+                    const extraRemote = documentChangeBetween(
+                      expectedDoc,
                       op.document,
                       {}
                     );
 
-                    if (remoteChange.empty) {
-                      handledByOt = true;
+                    if (extraRemote.empty) {
                       docChanged = false;
                     } else {
-                      const rebasedAll = rebasePendingDocChanges(
-                        remoteChange,
-                        prevAuth,
-                        allPending
+                      const rebasedQueued = rebasePendingDocChanges(
+                        extraRemote,
+                        expectedDoc,
+                        queuedRefs
                       );
 
-                      if (rebasedAll !== null) {
-                        handledByOt = true;
-                        for (let i = 0; i < allPending.length; i += 1) {
-                          const pRef = allPending[i];
-                          const nextCh = rebasedAll.nextChanges[i];
+                      if (rebasedQueued !== null) {
+                        for (let i = 0; i < queuedRefs.length; i += 1) {
+                          const qRef = queuedRefs[i];
+                          const nextCh = rebasedQueued.nextChanges[i];
 
-                          if (pRef && nextCh) pRef.change = nextCh;
+                          if (qRef && nextCh) qRef.change = nextCh;
                         }
-                        if (!rebasedAll.curRemote.empty) {
+                        if (!rebasedQueued.curRemote.empty) {
                           const revBefore = liveEditor.read.revision();
 
                           liveEditor.update((tx) => {
                             tx.annotations.set(syncInternalConverge, true);
-                            tx.changes.apply(rebasedAll.curRemote);
+                            tx.changes.apply(rebasedQueued.curRemote);
                           });
                           if (liveEditor.read.revision() !== revBefore) {
                             entry.skipNextCommitCount += 1;
@@ -2769,272 +2667,338 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                         } else {
                           docChanged = false;
                         }
+                      } else {
+                        handledByOt = false;
+                      }
+                    }
+                  } else {
+                    handledByOt = false;
+                  }
+                } else if (
+                  !rebaseContext?.isOwnEcho &&
+                  prevAuth !== undefined &&
+                  (inFlightRef !== undefined || queuedRefs.length > 0)
+                ) {
+                  const allPending = [
+                    ...(inFlightRef ? [inFlightRef] : []),
+                    ...queuedRefs,
+                  ];
+                  const remoteChange = documentChangeBetween(
+                    prevAuth,
+                    op.document,
+                    {}
+                  );
+
+                  if (remoteChange.empty) {
+                    handledByOt = true;
+                    docChanged = false;
+                  } else {
+                    const rebasedAll = rebasePendingDocChanges(
+                      remoteChange,
+                      prevAuth,
+                      allPending
+                    );
+
+                    if (rebasedAll !== null) {
+                      handledByOt = true;
+                      for (let i = 0; i < allPending.length; i += 1) {
+                        const pRef = allPending[i];
+                        const nextCh = rebasedAll.nextChanges[i];
+
+                        if (pRef && nextCh) pRef.change = nextCh;
+                      }
+                      if (!rebasedAll.curRemote.empty) {
+                        const revBefore = liveEditor.read.revision();
+
+                        liveEditor.update((tx) => {
+                          tx.annotations.set(syncInternalConverge, true);
+                          tx.changes.apply(rebasedAll.curRemote);
+                        });
+                        if (liveEditor.read.revision() !== revBefore) {
+                          entry.skipNextCommitCount += 1;
+                        }
+                        docChanged = true;
+                      } else {
+                        docChanged = false;
                       }
                     }
                   }
+                }
 
-                  if (!handledByOt && docChanged) {
-                    const change =
-                      prevDoc !== undefined
-                        ? documentChangeBetween(prevDoc, op.document, {})
-                        : null;
-                    const revBefore = liveEditor.read.revision();
+                if (!handledByOt && docChanged) {
+                  const change =
+                    prevDoc !== undefined
+                      ? documentChangeBetween(prevDoc, op.document, {})
+                      : null;
+                  const revBefore = liveEditor.read.revision();
 
-                    if (change && !change.empty) {
-                      liveEditor.update((tx) => {
-                        tx.annotations.set(syncInternalConverge, true);
-                        tx.changes.apply(change);
-                      });
-                    } else {
-                      liveEditor.update.value.replace(cloneJson(op.document));
-                    }
-                    if (liveEditor.read.revision() !== revBefore) {
-                      entry.skipNextCommitCount += 1;
-                    }
+                  if (change && !change.empty) {
+                    liveEditor.update((tx) => {
+                      tx.annotations.set(syncInternalConverge, true);
+                      tx.changes.apply(change);
+                    });
+                  } else {
+                    liveEditor.update.value.replace(cloneJson(op.document));
                   }
-                  const computed = computeSummaryFromEditor(
-                    entry,
-                    entry.editor
-                  );
-                  const summaryChanged = computed !== entry.summary;
-
-                  entry.summary = computed;
-                  if (!hadBefore) {
-                    added.push(op.docId);
-                  } else if (summaryChanged) {
-                    updated.push(op.docId);
-                  }
-                  persistDocs.push(op.docId);
-                  if (docChanged) {
-                    invalidateSkeletonViewsForDoc(op.docId);
-                  }
-                  if (docChanged || summaryChanged) {
-                    touchedHandles.push(entry);
-                    deltaEntries.push(
-                      Object.freeze({
-                        bodyChanged: docChanged,
-                        docId: op.docId,
-                        kind: 'upsert' as const,
-                        recordDelta: docChanged
-                          ? REPLACE_RECORD_DELTA
-                          : UNCHANGED_RECORD_DELTA,
-                        summary: computed,
-                        summaryChanged,
-                      })
-                    );
-                  }
-                } else {
-                  const summaryChanged =
-                    entry.summary === null ||
-                    !summaryContentEqual(entry.summary, op.summary);
-
-                  const coldEditor = options.createEditor({
-                    docId: op.docId,
-                    initialValue: cloneJson(op.document),
-                  });
-
-                  try {
-                    entry.evictedDocument = (
-                      coldEditor as unknown as Editor
-                    ).read.persisted();
-                  } finally {
-                    try {
-                      (coldEditor as unknown as Editor).destroy();
-                    } catch {
-                      // Ignore scratch teardown errors.
-                    }
-                  }
-                  entry.summary = op.summary;
-                  entry.status = 'idle';
-                  if (!hadBefore) {
-                    added.push(op.docId);
-                  } else if (summaryChanged) {
-                    updated.push(op.docId);
-                  }
-                  persistDocs.push(op.docId);
-                  if (docChanged) {
-                    invalidateSkeletonViewsForDoc(op.docId);
-                  }
-                  if (docChanged || summaryChanged) {
-                    touchedHandles.push(entry);
-                    deltaEntries.push(
-                      Object.freeze({
-                        bodyChanged: docChanged,
-                        docId: op.docId,
-                        kind: 'upsert' as const,
-                        recordDelta: docChanged
-                          ? REPLACE_RECORD_DELTA
-                          : UNCHANGED_RECORD_DELTA,
-                        summary: op.summary,
-                        summaryChanged,
-                      })
-                    );
+                  if (liveEditor.read.revision() !== revBefore) {
+                    entry.skipNextCommitCount += 1;
                   }
                 }
-              } else {
-                const entry = handles.get(op.docId);
+                const computed = computeSummaryFromEditor(entry, entry.editor);
+                const summaryChanged = computed !== entry.summary;
 
-                if (persistOnThisTab) {
-                  persistDeletes.push(op.docId);
+                entry.summary = computed;
+                if (!hadBefore) {
+                  added.push(op.docId);
+                } else if (summaryChanged) {
+                  updated.push(op.docId);
                 }
-                if (!entry) continue;
-                const hadBefore =
-                  graph.hasSummary(op.docId) || entry.status === 'ready';
-
-                teardownDeletedHandle(entry, {
-                  notify: false,
-                  sendDocClose: true,
-                });
-                if (hadBefore) {
-                  removed.push(op.docId);
+                persistDocs.push(op.docId);
+                if (docChanged) {
+                  invalidateSkeletonViewsForDoc(op.docId);
+                }
+                if (docChanged || summaryChanged) {
                   touchedHandles.push(entry);
                   deltaEntries.push(
                     Object.freeze({
+                      bodyChanged: docChanged,
                       docId: op.docId,
-                      kind: 'remove' as const,
-                      reason: 'deleted' as const,
+                      kind: 'upsert' as const,
+                      recordDelta: docChanged
+                        ? REPLACE_RECORD_DELTA
+                        : UNCHANGED_RECORD_DELTA,
+                      summary: computed,
+                      summaryChanged,
+                    })
+                  );
+                }
+              } else {
+                const summaryChanged =
+                  entry.summary === null ||
+                  !summaryContentEqual(entry.summary, op.summary);
+
+                const coldEditor = options.createEditor({
+                  docId: op.docId,
+                  initialValue: cloneJson(op.document),
+                });
+
+                try {
+                  entry.evictedDocument = (
+                    coldEditor as unknown as Editor
+                  ).read.persisted();
+                } finally {
+                  try {
+                    (coldEditor as unknown as Editor).destroy();
+                  } catch {
+                    // Ignore scratch teardown errors.
+                  }
+                }
+                entry.summary = op.summary;
+                entry.status = 'idle';
+                if (!hadBefore) {
+                  added.push(op.docId);
+                } else if (summaryChanged) {
+                  updated.push(op.docId);
+                }
+                persistDocs.push(op.docId);
+                if (docChanged) {
+                  invalidateSkeletonViewsForDoc(op.docId);
+                }
+                if (docChanged || summaryChanged) {
+                  touchedHandles.push(entry);
+                  deltaEntries.push(
+                    Object.freeze({
+                      bodyChanged: docChanged,
+                      docId: op.docId,
+                      kind: 'upsert' as const,
+                      recordDelta: docChanged
+                        ? REPLACE_RECORD_DELTA
+                        : UNCHANGED_RECORD_DELTA,
+                      summary: op.summary,
+                      summaryChanged,
                     })
                   );
                 }
               }
+            } else {
+              const entry = handles.get(op.docId);
+
+              if (persistOnThisTab) {
+                persistDeletes.push(op.docId);
+              }
+              if (!entry) continue;
+              const hadBefore =
+                graph.hasSummary(op.docId) || entry.status === 'ready';
+
+              teardownDeletedHandle(entry, {
+                notify: false,
+                sendDocClose: true,
+              });
+              if (hadBefore) {
+                removed.push(op.docId);
+                touchedHandles.push(entry);
+                deltaEntries.push(
+                  Object.freeze({
+                    docId: op.docId,
+                    kind: 'remove' as const,
+                    reason: 'deleted' as const,
+                  })
+                );
+              }
             }
-            prepared = commitWorkspaceState({
-              added,
-              persistDocs,
-              removed,
-              skipPersistence: true,
-              updated,
-            });
-            if (
-              persistOnThisTab &&
-              (persistDocs.length > 0 || persistDeletes.length > 0)
-            ) {
-              enqueuePersistenceCohort(persistDocs, persistDeletes);
-            }
-            preparedDelta = prepareWorkspaceDelta(deltaEntries);
-          } finally {
-            forceLeaderPersist = false;
-            applyingRemote = false;
           }
-        });
-      } finally {
-        dispatchWorkspaceDelta(preparedDelta);
-        flushHandleNotifications(touchedHandles);
-        dispatchWorkspaceCommit(prepared);
-      }
-    };
-
-    const readLocalDocForCohort = async (
-      docId: DocId
-    ): Promise<Readonly<{
-      document: EditorDocumentValue;
-      summary: DocSummary;
-    }> | null> => {
-      const entry = handles.get(docId);
-
-      if (!entry || !entry.summary || entry.status === 'unavailable') {
-        return null;
-      }
-      if (entry.lastAuthoritativeDoc !== undefined) {
-        return {
-          document: cloneJson(entry.lastAuthoritativeDoc),
-          summary: entry.summary,
-        };
-      }
-      if (entry.editor !== null) {
-        return {
-          document: cloneJson((entry.editor as unknown as Editor).read.value()),
-          summary: entry.summary,
-        };
-      }
-      if (entry.evictedDocument !== undefined) {
-        return {
-          document: cloneJson(entry.evictedDocument.document),
-          summary: entry.summary,
-        };
-      }
-      if (persistence) {
-        const loaded = await persistence
-          .loadDocWithRef(docId)
-          .catch(() => null);
-
-        if (loaded) {
-          return {
-            document: cloneJson(loaded.envelope.document),
-            summary: entry.summary,
-          };
-        }
-      }
-
-      return null;
-    };
-
-    cohortBridge = attachWorkspaceCohortCoordinator({
-      applyAuthoritativeOps: applyCohortOps,
-      computeSummary: (docId, document, fallback) => {
-        const scratch = options.createEditor({ docId, initialValue: document });
-
-        try {
-          const idx = createDocSummaryIndex(docId, projection);
-          const projected = (scratch as unknown as Editor).read.index(idx);
-
-          return normalizeDocSummary(
-            docId,
-            projected,
-            fallback.summaryRevision + 1
-          );
+          prepared = commitWorkspaceState({
+            added,
+            persistDocs,
+            removed,
+            skipPersistence: true,
+            updated,
+          });
+          if (
+            persistOnThisTab &&
+            (persistDocs.length > 0 || persistDeletes.length > 0)
+          ) {
+            enqueuePersistenceCohort(persistDocs, persistDeletes);
+          }
+          preparedDelta = prepareWorkspaceDelta(deltaEntries);
         } finally {
+          forceLeaderPersist = false;
+          applyingRemote = false;
+        }
+      });
+    } finally {
+      dispatchWorkspaceDelta(preparedDelta);
+      flushHandleNotifications(touchedHandles);
+      dispatchWorkspaceCommit(prepared);
+    }
+  };
+
+  const readLocalDocForCohort = async (
+    docId: DocId
+  ): Promise<Readonly<{
+    document: EditorDocumentValue;
+    summary: DocSummary;
+  }> | null> => {
+    const entry = handles.get(docId);
+
+    if (!entry || !entry.summary || entry.status === 'unavailable') {
+      return null;
+    }
+    if (entry.lastAuthoritativeDoc !== undefined) {
+      return {
+        document: cloneJson(entry.lastAuthoritativeDoc),
+        summary: entry.summary,
+      };
+    }
+    if (entry.editor !== null) {
+      return {
+        document: cloneJson((entry.editor as unknown as Editor).read.value()),
+        summary: entry.summary,
+      };
+    }
+    if (entry.evictedDocument !== undefined) {
+      return {
+        document: cloneJson(entry.evictedDocument.document),
+        summary: entry.summary,
+      };
+    }
+    if (persistence) {
+      const loaded = await persistence.loadDocWithRef(docId).catch(() => null);
+
+      if (loaded) {
+        return {
+          document: cloneJson(loaded.envelope.document),
+          summary: entry.summary,
+        };
+      }
+    }
+
+    return null;
+  };
+
+  const localHostPort: WorkspaceLocalHostPort<TEditor> = Object.freeze({
+    getCoordinatorCallbacks: (): WorkspaceLocalCoordinatorCallbacks<TEditor> =>
+      Object.freeze({
+        applyAuthoritativeOps: applyCohortOps,
+        computeSummary: (docId, document, fallback) => {
+          const scratch = options.createEditor({
+            docId,
+            initialValue: document,
+          });
+
           try {
-            (scratch as unknown as Editor).destroy();
-          } catch {
-            // Ignore scratch teardown errors.
+            const idx = createDocSummaryIndex(docId, projection);
+            const projected = (scratch as unknown as Editor).read.index(idx);
+
+            return normalizeDocSummary(
+              docId,
+              projected,
+              fallback.summaryRevision + 1
+            );
+          } finally {
+            try {
+              (scratch as unknown as Editor).destroy();
+            } catch {
+              // Ignore scratch teardown errors.
+            }
           }
-        }
-      },
-      coordinator: options.coordinator,
-      createScratchEditor: (docId, initialValue) =>
-        options.createEditor({ docId, initialValue }),
-      flushLocalPersistence: persistence
-        ? () => persistence.flush()
-        : undefined,
-      getAuthoritativeDoc: (docId) => handles.get(docId)?.lastAuthoritativeDoc,
-      listLocalDocIds: () => {
-        const ids: DocId[] = [];
+        },
+        createScratchEditor: (docId, initialValue) =>
+          options.createEditor({ docId, initialValue }),
+        flushLocalPersistence: persistence
+          ? () => persistence.flush()
+          : undefined,
+        getAuthoritativeDoc: (docId) =>
+          handles.get(docId)?.lastAuthoritativeDoc,
+        listLocalDocIds: () => {
+          const ids: DocId[] = [];
 
-        for (const [docId, entry] of handles) {
-          if (entry.summary && entry.status !== 'unavailable') {
-            ids.push(docId);
+          for (const [docId, entry] of handles) {
+            if (entry.summary && entry.status !== 'unavailable') {
+              ids.push(docId);
+            }
           }
-        }
 
-        return ids;
-      },
-      listLocalDocs: async () => {
-        const out: Array<
-          Readonly<{
-            docId: DocId;
-            document: EditorDocumentValue;
-            summary: DocSummary;
-          }>
-        > = [];
+          return ids;
+        },
+        listLocalDocs: async () => {
+          const out: Array<
+            Readonly<{
+              docId: DocId;
+              document: EditorDocumentValue;
+              summary: DocSummary;
+            }>
+          > = [];
 
-        for (const docId of handles.keys()) {
-          const item = await readLocalDocForCohort(docId);
+          for (const docId of handles.keys()) {
+            const item = await readLocalDocForCohort(docId);
 
-          if (item) {
-            out.push({ docId, ...item });
+            if (item) {
+              out.push({ docId, ...item });
+            }
           }
-        }
 
-        return out;
-      },
-      loadPersistedBaseline: persistence
-        ? () => persistence.refreshFromStorage()
-        : undefined,
-      namespace: `${options.coordinator.scope}\0${durable?.namespace ?? 'workspace'}`,
-      readLocalDoc: readLocalDocForCohort,
-    });
-  }
+          return out;
+        },
+        loadPersistedBaseline: persistence
+          ? () => persistence.refreshFromStorage()
+          : undefined,
+        namespace: durable?.namespace ?? 'workspace',
+        readLocalDoc: readLocalDocForCohort,
+      }),
+    hasCoordinator: () => cohortBridge !== null,
+    mountCoordinator: (bridge) => {
+      cohortBridge = bridge;
+      if (tabIdPrefix === 'doc-') {
+        tabIdPrefix = createRandomTabIdPrefix();
+      }
+    },
+    unmountCoordinator: (bridge) => {
+      if (cohortBridge === bridge) {
+        cohortBridge = null;
+      }
+    },
+  });
 
   const openSingleDoc = async (
     id: DocId,
@@ -3229,7 +3193,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     return entry.handle;
   };
 
-  const createWorkspaceBranch = createWorkspaceBranchFactory({
+  const branchHostDeps: WorkspaceBranchHostDeps<TEditor> = Object.freeze({
     assertAlive,
     bindHydratedEditor,
     cohortDocIdListeners,
@@ -3261,6 +3225,19 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     persistence,
     prepareWorkspaceDelta,
     projection,
+    runWithInternalMerge: <T>(
+      internalOptions: WorkspaceInternalMergeOptions,
+      fn: () => T
+    ): T => {
+      const prev = activeInternalMerge;
+
+      activeInternalMerge = internalOptions;
+      try {
+        return fn();
+      } finally {
+        activeInternalMerge = prev;
+      }
+    },
     sendWire,
     setCommitting: (value) => {
       committing = value;
@@ -3272,7 +3249,6 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   const graphReader = graph.asReader();
 
   const workspaceObj: Workspace<TEditor> = {
-    branch: createWorkspaceBranch,
     create: (createOpts) => {
       assertAlive();
       assertClosedWorkspaceOptions(
@@ -3828,261 +3804,6 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       return rootHandle;
     },
-    openSkeleton: async (
-      idOrUrl,
-      openOpts?: OpenDocumentSkeletonOptions
-    ): Promise<DocumentSkeletonView | null> => {
-      assertAlive();
-      assertClosedWorkspaceOptions(
-        openOpts,
-        OPEN_SKELETON_ALLOWED_KEYS,
-        'Workspace.openSkeleton'
-      );
-      if (openOpts?.signal?.aborted) {
-        throw toAbortError(openOpts.signal, 'Workspace.openSkeleton aborted.');
-      }
-      const docId = resolveDocIdInput(idOrUrl);
-      const localSource = openOpts?.localSource;
-
-      const remoteSource: DocumentBlockSource = {
-        getDocumentSkeleton: (targetDocId, reqOpts) => {
-          if (destroyed) {
-            return Promise.reject(
-              new WorkspaceError('destroyed', 'Workspace has been destroyed.')
-            );
-          }
-          if (reqOpts?.signal?.aborted) {
-            return Promise.reject(
-              toAbortError(reqOpts.signal, 'Skeleton request aborted.')
-            );
-          }
-          if (!transportConn) return Promise.resolve(null);
-
-          return new Promise<DocumentSkeleton | null>((resolve, reject) => {
-            skeletonReqSeq += 1;
-            const requestId = `sk-${skeletonReqSeq}`;
-            const onAbort = () => {
-              pendingSkeletonRequests.delete(requestId);
-              reject(
-                toAbortError(
-                  reqOpts?.signal as AbortSignal,
-                  'Skeleton request aborted.'
-                )
-              );
-            };
-
-            const wireMessage: WorkspaceWireClientMessage = {
-              docId: targetDocId,
-              ...(reqOpts?.limit !== undefined ? { limit: reqOpts.limit } : {}),
-              requestId,
-              ...(reqOpts?.start !== undefined ? { start: reqOpts.start } : {}),
-              type: 'doc-skeleton',
-            };
-
-            reqOpts?.signal?.addEventListener('abort', onAbort, { once: true });
-            pendingSkeletonRequests.set(requestId, {
-              docId: targetDocId,
-              grantGeneration: latestGrantGeneration,
-              reject: (err) => {
-                reqOpts?.signal?.removeEventListener('abort', onAbort);
-                reject(err);
-              },
-              resend: () => {
-                sendWire(wireMessage);
-              },
-              resolve: (skeleton) => {
-                reqOpts?.signal?.removeEventListener('abort', onAbort);
-                resolve(skeleton);
-              },
-            });
-            sendWire(wireMessage);
-          });
-        },
-        hydrateBlocks: (targetDocId, query, reqOpts) => {
-          if (destroyed) {
-            return Promise.reject(
-              new WorkspaceError('destroyed', 'Workspace has been destroyed.')
-            );
-          }
-          if (reqOpts?.signal?.aborted) {
-            return Promise.reject(
-              toAbortError(reqOpts.signal, 'Block hydration aborted.')
-            );
-          }
-          if (!transportConn) return Promise.resolve(null);
-
-          return new Promise<DocumentBlockBatch | null>((resolve, reject) => {
-            skeletonReqSeq += 1;
-            const requestId = `bk-${skeletonReqSeq}`;
-            const onAbort = () => {
-              pendingBlocksRequests.delete(requestId);
-              reject(
-                toAbortError(
-                  reqOpts?.signal as AbortSignal,
-                  'Block hydration aborted.'
-                )
-              );
-            };
-
-            const wireMessage: WorkspaceWireClientMessage = {
-              docId: targetDocId,
-              query,
-              requestId,
-              type: 'doc-blocks',
-            };
-
-            reqOpts?.signal?.addEventListener('abort', onAbort, { once: true });
-            pendingBlocksRequests.set(requestId, {
-              docId: targetDocId,
-              grantGeneration: latestGrantGeneration,
-              reject: (err) => {
-                reqOpts?.signal?.removeEventListener('abort', onAbort);
-                reject(err);
-              },
-              resend: () => {
-                sendWire(wireMessage);
-              },
-              resolve: (batch) => {
-                reqOpts?.signal?.removeEventListener('abort', onAbort);
-                resolve(batch);
-              },
-            });
-            sendWire(wireMessage);
-          });
-        },
-      };
-
-      const localFallbackSource: DocumentBlockSource = {
-        getDocumentSkeleton: async (targetDocId, reqOpts) => {
-          if (destroyed) return null;
-          const doc = await workspaceObj.readDocument(targetDocId);
-
-          if (!doc || destroyed) return null;
-          const indexed = buildIndexedDocumentBlocks(doc, {
-            revisionContext: `local:${targetDocId}`,
-          });
-
-          return pageIndexedSkeleton(indexed, {
-            limit: reqOpts?.limit,
-            start: reqOpts?.start,
-          });
-        },
-        hydrateBlocks: async (targetDocId, query) => {
-          if (destroyed) return null;
-          const doc = await workspaceObj.readDocument(targetDocId);
-
-          if (!doc || destroyed) return null;
-          const indexed = buildIndexedDocumentBlocks(doc, {
-            revisionContext: `local:${targetDocId}`,
-          });
-
-          return sliceIndexedDocumentBlocks(indexed, query);
-        },
-      };
-
-      const primarySource = transportConn
-        ? remoteSource
-        : (localSource ?? localFallbackSource);
-
-      let registered: InternalSkeletonView | null = null;
-      const sentRemoteSkeleton = transportConn !== null;
-
-      pendingSkeletonOpens.set(
-        docId,
-        (pendingSkeletonOpens.get(docId) ?? 0) + 1
-      );
-      try {
-        let initialSkeleton = await primarySource.getDocumentSkeleton(docId, {
-          layoutKey: openOpts?.layoutKey,
-          limit: openOpts?.limit,
-          signal: openOpts?.signal,
-          start: openOpts?.start,
-        });
-
-        let resolvedPrimary = primarySource;
-
-        if (!initialSkeleton && !transportConn && localSource) {
-          initialSkeleton = await localFallbackSource.getDocumentSkeleton(
-            docId,
-            {
-              layoutKey: openOpts?.layoutKey,
-              limit: openOpts?.limit,
-              signal: openOpts?.signal,
-              start: openOpts?.start,
-            }
-          );
-          resolvedPrimary = localFallbackSource;
-        }
-
-        if (!initialSkeleton || destroyed) return null;
-
-        const view = createDocumentSkeletonView({
-          defaultBlockHeight: openOpts?.defaultBlockHeight,
-          docId,
-          initialSkeleton,
-          layoutKey: openOpts?.layoutKey,
-          localSource:
-            localSource && resolvedPrimary !== localSource
-              ? localSource
-              : undefined,
-          maxCachedBlocks: openOpts?.maxCachedBlocks,
-          onClose: () => {
-            if (!registered) return;
-            detachSkeletonGovernor(registered);
-            const set = activeSkeletonViews.get(docId);
-
-            if (set) {
-              set.delete(registered);
-              if (set.size === 0) {
-                activeSkeletonViews.delete(docId);
-                if (
-                  transportConn &&
-                  !destroyed &&
-                  (pendingSkeletonOpens.get(docId) ?? 0) === 0
-                ) {
-                  sendWire({ docId, type: 'doc-skeleton-close' });
-                }
-              }
-            }
-          },
-          pageLimit: openOpts?.limit,
-          primarySource: resolvedPrimary,
-        });
-
-        registered = view;
-        let set = activeSkeletonViews.get(docId);
-
-        if (!set) {
-          set = new Set();
-          activeSkeletonViews.set(docId, set);
-        }
-        set.add(view);
-        const wsGovernor = getAttachedMemoryGovernor(frozenWorkspace);
-
-        if (wsGovernor) {
-          attachSkeletonGovernor(view, wsGovernor);
-        }
-
-        return view;
-      } finally {
-        const nextPending = (pendingSkeletonOpens.get(docId) ?? 1) - 1;
-
-        if (nextPending <= 0) {
-          pendingSkeletonOpens.delete(docId);
-        } else {
-          pendingSkeletonOpens.set(docId, nextPending);
-        }
-        if (
-          sentRemoteSkeleton &&
-          registered === null &&
-          !destroyed &&
-          nextPending <= 0 &&
-          (activeSkeletonViews.get(docId)?.size ?? 0) === 0
-        ) {
-          sendWire({ docId, type: 'doc-skeleton-close' });
-        }
-      }
-    },
     readDocument: async (idOrUrl) => {
       assertAlive();
       const id = resolveDocIdInput(idOrUrl);
@@ -4422,34 +4143,6 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       return subscription;
     },
-    transaction: (fn, mergeOpts) => {
-      assertAlive();
-      const wb = createWorkspaceBranch();
-
-      try {
-        const result = fn(wb);
-        const merged = wb.merge(mergeOpts);
-
-        if (merged.status === 'conflict') {
-          throw new WorkspaceError(
-            'transaction-aborted',
-            `Workspace transaction aborted with ${merged.conflicts.length} conflict(s).`,
-            { docId: merged.conflicts[0].docId }
-          );
-        }
-        if (merged.status === 'blocked') {
-          throw new WorkspaceError(
-            'transaction-aborted',
-            `Workspace transaction blocked (${merged.reason}): ${merged.message}`,
-            merged.docId !== undefined ? { docId: merged.docId } : undefined
-          );
-        }
-
-        return result;
-      } finally {
-        wb.destroy();
-      }
-    },
   };
 
   if (durable && durable.loadedCohort.nextIdSeq > idSeq) {
@@ -4585,7 +4278,177 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     },
   });
 
+  const skeletonHostPort: WorkspaceSkeletonHostPort = Object.freeze({
+    assertAlive,
+    beginOpen: (docId) => {
+      pendingSkeletonOpens.set(
+        docId,
+        (pendingSkeletonOpens.get(docId) ?? 0) + 1
+      );
+    },
+    createRemoteSource: () => ({
+      getDocumentSkeleton: (targetDocId, reqOpts) => {
+        if (destroyed) {
+          return Promise.reject(
+            new WorkspaceError('destroyed', 'Workspace has been destroyed.')
+          );
+        }
+        if (reqOpts?.signal?.aborted) {
+          return Promise.reject(
+            toAbortError(reqOpts.signal, 'Skeleton request aborted.')
+          );
+        }
+        if (!transportConn) return Promise.resolve(null);
+
+        return new Promise<DocumentSkeleton | null>((resolve, reject) => {
+          skeletonReqSeq += 1;
+          const requestId = `sk-${skeletonReqSeq}`;
+          const onAbort = () => {
+            pendingSkeletonRequests.delete(requestId);
+            reject(
+              toAbortError(
+                reqOpts?.signal as AbortSignal,
+                'Skeleton request aborted.'
+              )
+            );
+          };
+
+          const wireMessage: WorkspaceWireClientMessage = {
+            docId: targetDocId,
+            ...(reqOpts?.limit !== undefined ? { limit: reqOpts.limit } : {}),
+            requestId,
+            ...(reqOpts?.start !== undefined ? { start: reqOpts.start } : {}),
+            type: 'doc-skeleton',
+          };
+
+          reqOpts?.signal?.addEventListener('abort', onAbort, { once: true });
+          pendingSkeletonRequests.set(requestId, {
+            docId: targetDocId,
+            grantGeneration: latestGrantGeneration,
+            reject: (err) => {
+              reqOpts?.signal?.removeEventListener('abort', onAbort);
+              reject(err);
+            },
+            resend: () => {
+              sendWire(wireMessage);
+            },
+            resolve: (skeleton) => {
+              reqOpts?.signal?.removeEventListener('abort', onAbort);
+              resolve(skeleton);
+            },
+          });
+          sendWire(wireMessage);
+        });
+      },
+      hydrateBlocks: (targetDocId, query, reqOpts) => {
+        if (destroyed) {
+          return Promise.reject(
+            new WorkspaceError('destroyed', 'Workspace has been destroyed.')
+          );
+        }
+        if (reqOpts?.signal?.aborted) {
+          return Promise.reject(
+            toAbortError(reqOpts.signal, 'Block hydration aborted.')
+          );
+        }
+        if (!transportConn) return Promise.resolve(null);
+
+        return new Promise<DocumentBlockBatch | null>((resolve, reject) => {
+          skeletonReqSeq += 1;
+          const requestId = `bk-${skeletonReqSeq}`;
+          const onAbort = () => {
+            pendingBlocksRequests.delete(requestId);
+            reject(
+              toAbortError(
+                reqOpts?.signal as AbortSignal,
+                'Block hydration aborted.'
+              )
+            );
+          };
+
+          const wireMessage: WorkspaceWireClientMessage = {
+            docId: targetDocId,
+            query,
+            requestId,
+            type: 'doc-blocks',
+          };
+
+          reqOpts?.signal?.addEventListener('abort', onAbort, { once: true });
+          pendingBlocksRequests.set(requestId, {
+            docId: targetDocId,
+            grantGeneration: latestGrantGeneration,
+            reject: (err) => {
+              reqOpts?.signal?.removeEventListener('abort', onAbort);
+              reject(err);
+            },
+            resend: () => {
+              sendWire(wireMessage);
+            },
+            resolve: (batch) => {
+              reqOpts?.signal?.removeEventListener('abort', onAbort);
+              resolve(batch);
+            },
+          });
+          sendWire(wireMessage);
+        });
+      },
+    }),
+    endOpen: (docId, registered, sentRemote) => {
+      const nextPending = (pendingSkeletonOpens.get(docId) ?? 1) - 1;
+
+      if (nextPending <= 0) {
+        pendingSkeletonOpens.delete(docId);
+      } else {
+        pendingSkeletonOpens.set(docId, nextPending);
+      }
+      if (
+        sentRemote &&
+        !registered &&
+        !destroyed &&
+        nextPending <= 0 &&
+        (activeSkeletonViews.get(docId)?.size ?? 0) === 0
+      ) {
+        sendWire({ docId, type: 'doc-skeleton-close' });
+      }
+    },
+    hasTransport: () => transportConn !== null,
+    isDestroyed: () => destroyed,
+    registerView: (docId, view) => {
+      let set = activeSkeletonViews.get(docId);
+
+      if (!set) {
+        set = new Set();
+        activeSkeletonViews.set(docId, set);
+      }
+      set.add(view);
+      const wsGovernor = getAttachedMemoryGovernor(frozenWorkspace);
+
+      if (wsGovernor) {
+        attachSkeletonGovernor(view, wsGovernor);
+      }
+    },
+    unregisterView: (docId, view) => {
+      detachSkeletonGovernor(view);
+      const set = activeSkeletonViews.get(docId);
+
+      if (set) {
+        set.delete(view);
+        if (set.size === 0) {
+          activeSkeletonViews.delete(docId);
+          if (
+            transportConn &&
+            !destroyed &&
+            (pendingSkeletonOpens.get(docId) ?? 0) === 0
+          ) {
+            sendWire({ docId, type: 'doc-skeleton-close' });
+          }
+        }
+      }
+    },
+  });
+
   registerWorkspaceHost(frozenWorkspace, {
+    branch: branchHostDeps,
     bridge: bridgePort,
     createDetachedEditor: (docId, initialValue) =>
       options.createEditor({
@@ -4618,16 +4481,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       return hydrated;
     },
-    mergeWithInternalOptions: (branch, mergeOptions, internalOptions) => {
-      const prev = activeInternalMerge;
-
-      activeInternalMerge = internalOptions;
-      try {
-        return branch.merge(mergeOptions);
-      } finally {
-        activeInternalMerge = prev;
-      }
-    },
+    local: localHostPort,
     registerTracker: (predicate) => {
       undoTrackers.add(predicate);
 
@@ -4635,6 +4489,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         undoTrackers.delete(predicate);
       };
     },
+    skeleton: skeletonHostPort,
     subscribeCohortDocIds: (listener) => {
       cohortDocIdListeners.add(listener);
 

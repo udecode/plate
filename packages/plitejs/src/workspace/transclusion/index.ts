@@ -1,0 +1,58 @@
+export {
+  createWorkspaceTransclusion,
+  type WorkspaceTransclusionController,
+  type WorkspaceTransclusionSnapshot,
+} from './transclusion';
+export {
+  extractTransclusionIds,
+  extractTransclusionIdsFromSlice,
+  hasTransclusionRoots,
+  injectTransclusionRoots,
+  mergeTransclusionHosts,
+  normalizeTransclusionPasteSlice,
+  readTransclusionPortal,
+  replaceTransclusionSliceRoots,
+  stampTransclusionSliceOrigin,
+  stripTransclusionRoots,
+  unwrapTransclusionsInSlice,
+} from './transclusion-codec';
+export {
+  flattenTransclusions,
+  validateTransclusionGraph,
+} from './transclusion-graph';
+export {
+  attachTransclusionPortal,
+  detachTransclusionPortal,
+  isTransclusionEditorMutable,
+} from './transclusion-portal';
+export {
+  type AttachTransclusionPortalInput,
+  type AttachWorkspaceTransclusionInput,
+  type AttachWorkspaceTransclusionResult,
+  DEFAULT_TRANSCLUSION_ELEMENT_TYPE,
+  DEFAULT_TRANSCLUSION_ROOT_PREFIX,
+  type DetachTransclusionPortalOptions,
+  type FlattenTransclusionsOptions,
+  type FlattenTransclusionsResult,
+  isValidTransclusionRole,
+  isValidTransclusionScope,
+  type MergeTransclusionHostsOptions,
+  type NormalizeTransclusionPasteSliceOptions,
+  parseTransclusionRootKey,
+  toTransclusionRootKey,
+  type TransclusionDocumentInput,
+  type TransclusionDocumentLike,
+  type TransclusionGraphValidationOptions,
+  type TransclusionGraphValidationResult,
+  type TransclusionLocation,
+  type TransclusionNodeConfig,
+  type TransclusionPortalInfo,
+  type TransclusionRole,
+  type TransclusionRootKey,
+  type TransclusionScope,
+  type TransclusionSliceOrigin,
+  type UnwrapTransclusionsSliceOptions,
+  type WorkspaceTransclusionEntry,
+  type WorkspaceTransclusionHost,
+  type WorkspaceTransclusionOptions,
+} from './transclusion-types';

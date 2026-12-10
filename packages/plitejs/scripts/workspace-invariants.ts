@@ -28,6 +28,7 @@ import {
   parseDocId,
   parseDocUrl,
 } from '../src/workspace';
+import { createWorkspaceBranch } from '../src/workspace/history';
 import {
   createWorkspaceSyncServer,
   loopbackWorkspaceTransport,
@@ -263,7 +264,7 @@ const checkCommitGroupAtomicity = () => {
         const edB = mustDefined(hB.editor(), 'edB');
         const keyBeforeA = edA.key([0]);
 
-        const wb = ws.branch();
+        const wb = createWorkspaceBranch(ws);
         const sA = wb.doc(idA);
         const sB = wb.doc(idB);
 

@@ -3,7 +3,7 @@ title: "Context"
 description: "Pack AST document chunks under token budgets, apply CAS-guarded structural patches, and manage named causal checkpoints."
 ---
 
-`plitejs/context` provides model-agnostic structural AST chunking, token-budget context packing, and CAS-guarded structural patching over Plite editors, lens views, and detached documents. `plitejs/workspace` extends the same primitives across multi-document workspaces with Personalized PageRank ranking, atomic multi-document patches, and causal-frontier named checkpoints.
+`plitejs/context` provides model-agnostic structural AST chunking, token-budget context packing, and CAS-guarded structural patching over Plite editors, lens views, and detached documents. `plitejs/workspace/context` and `plitejs/workspace/history` extend the same primitives across multi-document workspaces with Personalized PageRank ranking, atomic multi-document patches, and causal-frontier named checkpoints.
 
 ## Install
 
@@ -95,15 +95,15 @@ if (preview.ok) {
 
 ## Workspace packing, patches, and checkpoints
 
-`plitejs/workspace` composes `plitejs/context` across multi-document workspaces:
+`plitejs/workspace/context` and `plitejs/workspace/history` compose `plitejs/context` across multi-document workspaces:
 
 ```ts
 import {
   applyWorkspacePatch,
-  createWorkspaceCheckpoints,
   packWorkspaceContext,
   rankWorkspaceGraph,
-} from "plitejs/workspace";
+} from "plitejs/workspace/context";
+import { createWorkspaceCheckpoints } from "plitejs/workspace/history";
 
 const scores = rankWorkspaceGraph(workspace, {
   damping: 0.85,

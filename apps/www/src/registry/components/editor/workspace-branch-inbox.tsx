@@ -39,22 +39,12 @@ import {
   type Editor as ReactEditor,
 } from 'platejs/react';
 import {
-  createMultiBuffer,
   createWorkspace,
-  createWorkspaceUndoManager,
   type DocId,
   type DocSummaryInput,
-  type ExcerptInput,
-  type ExcerptRange,
   extractPlateDocProjection,
-  type MultiBuffer,
-  type MultiBufferEditRefusal,
-  type MultiBufferExcerpt,
   parseDocId,
-  WORKSPACE_MULTIBUFFER_ORIGIN,
   type Workspace,
-  type WorkspaceBranch,
-  type WorkspaceUndoManager,
 } from 'platejs/workspace';
 import {
   applyFileDisposition,
@@ -77,6 +67,21 @@ import {
   type WorkspaceRefactorQuery,
   type WorkspaceRefactorSkipReason,
 } from 'platejs/workspace/branch-inbox';
+import {
+  createWorkspaceBranch,
+  createWorkspaceUndoManager,
+  type WorkspaceBranch,
+  type WorkspaceUndoManager,
+} from 'platejs/workspace/history';
+import {
+  createMultiBuffer,
+  type ExcerptInput,
+  type ExcerptRange,
+  type MultiBuffer,
+  type MultiBufferEditRefusal,
+  type MultiBufferExcerpt,
+  WORKSPACE_MULTIBUFFER_ORIGIN,
+} from 'platejs/workspace/multibuffer';
 import {
   createMultiBufferDecorationSource,
   resolveMultiBufferAnchorTarget,
@@ -417,7 +422,7 @@ export async function executeSelectiveBranchMerge({
     }
   }
 
-  const cohort = workspace.branch();
+  const cohort = createWorkspaceBranch(workspace);
   try {
     for (const file of approved) {
       const docId = file.docId as DocId;
@@ -935,12 +940,18 @@ export function createBranchInboxMultiBuffer(
         syncedDigests.set(wsId, incomingDigest);
       } else if (syncedDigests.get(wsId) !== incomingDigest) {
         const nextDoc = snap.after;
-        workspace.transaction(
-          (branch) => {
-            branch.doc(wsId).update.value.replace(nextDoc);
-          },
-          { origin: BRANCH_INBOX_SYNC_ORIGIN }
-        );
+        const branch = createWorkspaceBranch(workspace);
+        try {
+          branch.doc(wsId).update.value.replace(nextDoc);
+          const merged = branch.merge({ origin: BRANCH_INBOX_SYNC_ORIGIN });
+          if (merged.status === 'conflict' || merged.status === 'blocked') {
+            throw new Error(
+              `Branch inbox sync merge failed with status "${merged.status}".`
+            );
+          }
+        } finally {
+          branch.destroy();
+        }
         syncedDigests.set(wsId, incomingDigest);
       }
 
@@ -1011,17 +1022,23 @@ export function createBranchInboxMultiBuffer(
     }
 
     if (stagedTargets.length > 0) {
-      workspace.transaction(
-        (branch) => {
-          for (const target of stagedTargets) {
-            branch.doc(target.wsId).update.value.replace(target.next);
-          }
-        },
-        {
+      const branch = createWorkspaceBranch(workspace);
+      try {
+        for (const target of stagedTargets) {
+          branch.doc(target.wsId).update.value.replace(target.next);
+        }
+        const merged = branch.merge({
           author: options.author,
           origin: WORKSPACE_MULTIBUFFER_ORIGIN,
+        });
+        if (merged.status === 'conflict' || merged.status === 'blocked') {
+          throw new Error(
+            `Branch inbox refactor merge failed with status "${merged.status}".`
+          );
         }
-      );
+      } finally {
+        branch.destroy();
+      }
     }
 
     if (Object.keys(extraUpdates).length > 0) {
@@ -1059,7 +1076,7 @@ export function createBranchInboxMultiBuffer(
     stopDeltaSub();
     stopEditorSub();
     diffListeners.clear();
-    multiBuffer.dispose();
+    multiBuffer.destroy();
     undoManager.destroy();
     workspace.destroy();
   };

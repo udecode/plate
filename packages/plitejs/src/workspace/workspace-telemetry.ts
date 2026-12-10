@@ -10,11 +10,12 @@ import {
   type InternalTelemetrySink,
 } from '../telemetry/internal';
 import type { MemoryPressureGovernor } from '../telemetry/types';
-import type { WorkspacePersistenceRuntime } from './storage-cohort';
 import type { DocId, Workspace } from './types';
-import type { InternalHandle, InternalSkeletonView } from './workspace-helpers';
+import type { InternalHandle } from './workspace-helpers';
 import type {
+  InternalSkeletonView,
   WorkspaceHandleLifecycleEvent,
+  WorkspacePersistenceRuntime,
   WorkspaceRecordedCohort,
 } from './workspace-host';
 

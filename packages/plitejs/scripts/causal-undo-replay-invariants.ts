@@ -39,12 +39,11 @@ import {
   parsePeerId,
   type PeerId,
 } from '../src/sync/local';
+import { createWorkspace, parseDocId, type DocId } from '../src/workspace';
 import {
-  createWorkspace,
+  createWorkspaceBranch,
   createWorkspaceUndoManager,
-  parseDocId,
-  type DocId,
-} from '../src/workspace';
+} from '../src/workspace/history';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const isLight = process.argv.includes('--light');
@@ -1063,14 +1062,26 @@ const checkWorkspaceUndoInvariants = async () => {
   };
 
   // Ignored origin must not be recorded on the workspace undo stack.
-  ws.transaction(
-    (wb) => {
-      wb.doc(idA).update((tx) => {
+  {
+    const branch = createWorkspaceBranch(ws);
+
+    try {
+      branch.doc(idA).update((tx) => {
         tx.text.insert('!', { at: { offset: 2, path: [0, 0] } });
       });
-    },
-    { author: 'bot', origin: 'system-sync', txid: 'ignored-tx' }
-  );
+      const res = branch.merge({
+        author: 'bot',
+        origin: 'system-sync',
+        txid: 'ignored-tx',
+      });
+
+      if (res.status !== 'merged') {
+        throw new Error(`Expected workspace branch merge, got ${res.status}`);
+      }
+    } finally {
+      branch.destroy();
+    }
+  }
   assert.equal(undoMgr.entries('undo').length, 0);
   const docAUndoCountBeforeCohort =
     mustHandleEditor(hA).read.history.entries('undo').length;
@@ -1078,17 +1089,29 @@ const checkWorkspaceUndoInvariants = async () => {
     mustHandleEditor(hB).read.history.entries('undo').length;
 
   // 1. Atomic cross-doc cohort + eviction + zero double-recording
-  ws.transaction(
-    (wb) => {
-      wb.doc(idA).update((tx) => {
+  {
+    const branch = createWorkspaceBranch(ws);
+
+    try {
+      branch.doc(idA).update((tx) => {
         tx.nodes.insert(p('A1', { id: 'a1' }), { at: [1] });
       });
-      wb.doc(idB).update((tx) => {
+      branch.doc(idB).update((tx) => {
         tx.nodes.insert(p('B1', { id: 'b1' }), { at: [1] });
       });
-    },
-    { author: 'alice', origin: 'cohort', txid: 'formal-tx-1' }
-  );
+      const res = branch.merge({
+        author: 'alice',
+        origin: 'cohort',
+        txid: 'formal-tx-1',
+      });
+
+      if (res.status !== 'merged') {
+        throw new Error(`Expected workspace branch merge, got ${res.status}`);
+      }
+    } finally {
+      branch.destroy();
+    }
+  }
 
   const recordedEntries = undoMgr.entries('undo');
 
@@ -1138,7 +1161,7 @@ const checkWorkspaceUndoInvariants = async () => {
   assert.equal(redoCohortRes.status, 'applied');
 
   // 2. Zero partial tear on later-editor live refusal
-  const wb = ws.branch();
+  const wb = createWorkspaceBranch(ws);
 
   wb.doc(idA).update((tx) => {
     tx.nodes.insert(p('A-torn', { id: 'a-torn' }), { at: [2] });
@@ -1156,7 +1179,7 @@ const checkWorkspaceUndoInvariants = async () => {
 
   // 2b. Multi-doc merge succeeds after live edits on an existing doc.
   refuseSecond = false;
-  const wbLive = ws.branch();
+  const wbLive = createWorkspaceBranch(ws);
 
   wbLive.doc(idA).update((tx) => {
     tx.text.insert(' +wbA', { at: { offset: 3, path: [0, 0] } });

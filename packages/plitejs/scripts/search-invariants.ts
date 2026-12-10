@@ -38,16 +38,16 @@ import {
   revealSearchMatch,
   type SearchOptions,
 } from '../src/search';
+import { createWorkspace, type DocId } from '../src/workspace';
+import { createWorkspaceUndoManager } from '../src/workspace/history';
 import {
   createSkeletonSearchCursor,
-  createWorkspace,
   createWorkspaceSearchMultiBuffer,
-  createWorkspaceUndoManager,
-  type DocId,
   replaceInWorkspace,
   SearchRevisionMismatchError,
   searchWorkspace,
-} from '../src/workspace';
+} from '../src/workspace/search';
+import { openDocumentSkeleton } from '../src/workspace/skeleton';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = new Set(process.argv.slice(2));
@@ -414,7 +414,7 @@ await (async () => {
     summary: { title: 'Huge Skeleton Doc' },
   });
   const docId = created.id;
-  const realSkel = await ws.openSkeleton(docId);
+  const realSkel = await openDocumentSkeleton(ws, docId);
 
   if (!realSkel) {
     throw new Error('[search-invariants] openSkeleton returned null');
@@ -709,7 +709,7 @@ await (async () => {
     mb.skippedHits.length === 0 && mb.excerptCount === 2,
     `Expected 2 coalesced excerpts, got ${mb.excerptCount} (skipped=${mb.skippedHits.length})`
   );
-  mb.multiBuffer.dispose();
+  mb.multiBuffer.destroy();
 
   // Atomic rollback on canWrite: false
   const refused = await replaceInWorkspace(

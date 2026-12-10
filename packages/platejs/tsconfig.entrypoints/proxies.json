@@ -32,7 +32,16 @@
     "../src/spatial/**/*",
     "../src/telemetry/**/*",
     "../src/timeline/**/*",
-    "../src/worker/**/*"
+    "../src/worker/**/*",
+    "../src/workspace/context/**/*",
+    "../src/workspace/diagnostics/**/*",
+    "../src/workspace/fs/**/*",
+    "../src/workspace/history/**/*",
+    "../src/workspace/local/**/*",
+    "../src/workspace/multibuffer/**/*",
+    "../src/workspace/search/**/*",
+    "../src/workspace/skeleton/**/*",
+    "../src/workspace/transclusion/**/*"
   ],
   "references": [
     {
@@ -76,6 +85,9 @@
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/worker.json"
+    },
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/workspace.json"
     }
   ]
 }

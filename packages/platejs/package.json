@@ -625,6 +625,51 @@
       "import": "./dist/workspace/blobs/index.js",
       "default": "./dist/workspace/blobs/index.js"
     },
+    "./workspace/context": {
+      "types": "./dist/workspace/context/index.d.ts",
+      "import": "./dist/workspace/context/index.js",
+      "default": "./dist/workspace/context/index.js"
+    },
+    "./workspace/diagnostics": {
+      "types": "./dist/workspace/diagnostics/index.d.ts",
+      "import": "./dist/workspace/diagnostics/index.js",
+      "default": "./dist/workspace/diagnostics/index.js"
+    },
+    "./workspace/fs": {
+      "types": "./dist/workspace/fs/index.d.ts",
+      "import": "./dist/workspace/fs/index.js",
+      "default": "./dist/workspace/fs/index.js"
+    },
+    "./workspace/history": {
+      "types": "./dist/workspace/history/index.d.ts",
+      "import": "./dist/workspace/history/index.js",
+      "default": "./dist/workspace/history/index.js"
+    },
+    "./workspace/local": {
+      "types": "./dist/workspace/local/index.d.ts",
+      "import": "./dist/workspace/local/index.js",
+      "default": "./dist/workspace/local/index.js"
+    },
+    "./workspace/multibuffer": {
+      "types": "./dist/workspace/multibuffer/index.d.ts",
+      "import": "./dist/workspace/multibuffer/index.js",
+      "default": "./dist/workspace/multibuffer/index.js"
+    },
+    "./workspace/search": {
+      "types": "./dist/workspace/search/index.d.ts",
+      "import": "./dist/workspace/search/index.js",
+      "default": "./dist/workspace/search/index.js"
+    },
+    "./workspace/skeleton": {
+      "types": "./dist/workspace/skeleton/index.d.ts",
+      "import": "./dist/workspace/skeleton/index.js",
+      "default": "./dist/workspace/skeleton/index.js"
+    },
+    "./workspace/transclusion": {
+      "types": "./dist/workspace/transclusion/index.d.ts",
+      "import": "./dist/workspace/transclusion/index.js",
+      "default": "./dist/workspace/transclusion/index.js"
+    },
     "./workspace/branch-inbox": {
       "types": "./dist/workspace/branch-inbox/index.d.ts",
       "import": "./dist/workspace/branch-inbox/index.js",

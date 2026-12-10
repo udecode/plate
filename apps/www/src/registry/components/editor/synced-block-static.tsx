@@ -1,15 +1,15 @@
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 import {
-  readTransclusionPortal,
-  type TransclusionScope,
-} from 'platejs/workspace';
-import {
   isStatusTrackerData,
   isVotingTableData,
   type StatusTrackerStatus,
   summarizeStatusTracker,
   summarizeVotingTable,
 } from 'platejs/workspace/synced-block';
+import {
+  readTransclusionPortal,
+  type TransclusionScope,
+} from 'platejs/workspace/transclusion';
 import * as React from 'react';
 
 import {

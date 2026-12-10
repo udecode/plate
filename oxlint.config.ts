@@ -201,9 +201,18 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/worker/index.ts',
   'packages/platejs/src/workspace/index.ts',
   'packages/platejs/src/workspace/blobs/index.ts',
+  'packages/platejs/src/workspace/context/index.ts',
+  'packages/platejs/src/workspace/diagnostics/index.ts',
+  'packages/platejs/src/workspace/fs/index.ts',
+  'packages/platejs/src/workspace/history/index.ts',
+  'packages/platejs/src/workspace/local/index.ts',
+  'packages/platejs/src/workspace/multibuffer/index.ts',
   'packages/platejs/src/workspace/query/index.ts',
   'packages/platejs/src/workspace/react/index.ts',
+  'packages/platejs/src/workspace/search/index.ts',
   'packages/platejs/src/workspace/server/index.ts',
+  'packages/platejs/src/workspace/skeleton/index.ts',
+  'packages/platejs/src/workspace/transclusion/index.ts',
 ];
 
 const isPlateReactOwnedEntrypoint = (

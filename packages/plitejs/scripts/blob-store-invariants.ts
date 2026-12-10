@@ -20,7 +20,7 @@ import {
   type StorageAdapter,
   unwrapEpochKey,
 } from '../src/sync/local';
-import { createWorkspace, memoryFileSystemAdapter } from '../src/workspace';
+import { createWorkspace } from '../src/workspace';
 import {
   type BlobE2eeConfig,
   BlobStoreError,
@@ -39,6 +39,7 @@ import {
   sniffSafeBlobMimeType,
   syncWorkspaceBlobs,
 } from '../src/workspace/blobs';
+import { memoryFileSystemAdapter } from '../src/workspace/fs';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const isLight = process.argv.includes('--light');

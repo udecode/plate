@@ -31,10 +31,12 @@ import { memoryStorageAdapter } from 'platejs/sync/local';
 import {
   createPlateDocProjection,
   createWorkspace,
-  memoryFileSystemAdapter,
-  openWorkspaceFilesystemBridge,
   parseDocId,
 } from 'platejs/workspace';
+import {
+  memoryFileSystemAdapter,
+  openWorkspaceFilesystemBridge,
+} from 'platejs/workspace/fs';
 import * as React from 'react';
 import remarkGfm from 'remark-gfm';
 
@@ -162,7 +164,7 @@ const boot = async () => {
     projection: createPlateDocProjection(),
   });
   // Slug doc ids let `[[q4-pricing]]` resolve straight to its note.
-  const opened = await openWorkspaceFilesystemBridge({
+  const opened = await openWorkspaceFilesystemBridge(workspace, {
     codec: createMarkdownBridgeCodec({ plugins: CODEC_PLUGINS }),
     fs: memoryFileSystemAdapter(
       Object.fromEntries(
@@ -175,7 +177,6 @@ const boot = async () => {
       return id;
     },
     storage: memoryStorageAdapter(),
-    workspace,
   });
   if (!opened.ok) throw new Error(`Vault locked: ${opened.conflict.kind}`);
   await opened.bridge.reconcileAll();

@@ -21,14 +21,15 @@ import { authored } from '../src/authored';
 import { fractionalKeyBetween } from '../src/core/fractional-index';
 import { history } from '../src/history';
 import { SumTree, type SumTreeSummaryMonoid } from '../src/layout/sum-tree';
+import { createWorkspace, type DocId, parseDocId } from '../src/workspace';
+import {
+  createWorkspaceBranch,
+  createWorkspaceUndoManager,
+} from '../src/workspace/history';
 import {
   createMultiBuffer,
-  createWorkspace,
-  createWorkspaceUndoManager,
-  type DocId,
   type MultiBufferEditRefusal,
-  parseDocId,
-} from '../src/workspace';
+} from '../src/workspace/multibuffer';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const isLight = process.argv.includes('--light');
@@ -394,7 +395,7 @@ const runProjectionAndCoordinateLaws = (): void => {
     textsOf(mustEditor(ws, docA).read.value()).includes(' secret SSN 123-45')
   );
 
-  mb.dispose();
+  mb.destroy();
   assert.equal(ws.doc(docA).isRetained(), false);
   assert.equal(ws.doc(docB).isRetained(), false);
   ws.destroy();
@@ -418,7 +419,7 @@ const runBoundaryAndCrossExcerptLaws = async (): Promise<void> => {
   emptyMb.editor.update.text.insert('orphan');
   assert.equal(emptyMb.editor.read.value().children.length, 0);
   assert.equal(refusals.at(-1)?.reason, 'empty-buffer');
-  emptyMb.dispose();
+  emptyMb.destroy();
   markReached('empty-buffer-refusal');
 
   // 3b: Collapsed Backspace at start of Excerpt B when Excerpt A's last block
@@ -542,7 +543,7 @@ const runBoundaryAndCrossExcerptLaws = async (): Promise<void> => {
   assert.deepEqual(textsOf(mustEditor(ws, docA).read.value()), ['First!']);
   assert.deepEqual(textsOf(mustEditor(ws, docC).read.value()), ['doc']);
 
-  mb.dispose();
+  mb.destroy();
   undoManager.destroy();
   ws.destroy();
   markReached('cross-excerpt-partition-and-atomic-undo');
@@ -666,7 +667,7 @@ const runLensAndAuthoredLaws = async (): Promise<void> => {
   assert.equal(textsOf(mb.editor.read.value())[e3Start], 'abcd!');
   markReached('authored-propose-offset-alignment');
 
-  mb.dispose();
+  mb.destroy();
   ws.destroy();
 
   // Without AuthoredPlugin: propose excerpt stays readable, marks writable:false, never crashes!
@@ -700,7 +701,7 @@ const runLensAndAuthoredLaws = async (): Promise<void> => {
   ]);
 
   assert.equal(plainRes.status, 'refused');
-  plainMb.dispose();
+  plainMb.destroy();
   plainWs.destroy();
   markReached('authored-propose-missing-plugin-preflight');
 };
@@ -887,8 +888,8 @@ const runOverlapMultiCursorAndLifecycleLaws = async (): Promise<void> => {
   assert.equal(mb1.excerpt('e1')?.status, 'unavailable');
   assert.equal(mb2.snapshot().blockCount, 0);
 
-  mb1.dispose();
-  mb2.dispose();
+  mb1.destroy();
+  mb2.destroy();
   undoManager.destroy();
   markReached('workspace-destroy-purge');
 };
@@ -957,7 +958,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
     assert.equal(lastRefusal?.reason, 'read-only');
     assert.deepEqual(textsOf(mustEditor(ws, docB).read.value()), ['BBBB']);
 
-    mb.dispose();
+    mb.destroy();
     ws.destroy();
     markReached('dry-run-can-safety');
   }
@@ -1027,7 +1028,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
         mergedNested.children[0].text === 'ohree'
     );
 
-    mb.dispose();
+    mb.destroy();
     ws.destroy();
     markReached('nested-element-editing');
   }
@@ -1095,7 +1096,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
       'BBBB',
     ]);
 
-    mb.dispose();
+    mb.destroy();
     ws.destroy();
     markReached('removes-prev-null-selection-and-explicit-at');
   }
@@ -1139,7 +1140,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
       'ZZZZ',
     ]);
 
-    mb.dispose();
+    mb.destroy();
     ws.destroy();
     markReached('own-endpoint-delete-shrink');
   }
@@ -1165,7 +1166,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
       ],
     });
 
-    const br = ws.branch();
+    const br = createWorkspaceBranch(ws);
 
     br.doc(doc).update((tx) => {
       tx.nodes.insert(
@@ -1228,7 +1229,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
       'CCCC',
     ]);
 
-    mb.dispose();
+    mb.destroy();
     ws.destroy();
     markReached('foreign-prefix-shift-and-lens-tighten');
   }
@@ -1257,7 +1258,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
     assert.equal(mb.excerpt('pub-only')?.blockCount, 1);
     assert.deepEqual(textsOf(mb.editor.read.value()), ['Public']);
 
-    mb.dispose();
+    mb.destroy();
     ws.destroy();
     markReached('unid-neighbor-isolation');
   }
@@ -1347,7 +1348,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
     assert.equal(ov.reason, 'overlapping-edit');
 
     stopCommit();
-    mb.dispose();
+    mb.destroy();
     ws.destroy();
     markReached('propose-point-mapping-and-sync-capture');
   }
@@ -1438,7 +1439,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
     assert.deepEqual(textsOf(mustEditor(ws, docA).read.value()), ['XY!']);
     assert.deepEqual(textsOf(mustEditor(ws, docB).read.value()), ['defghij']);
 
-    mb.dispose();
+    mb.destroy();
     ws.destroy();
     markReached('multi-cursor-selection-remapping');
   }
@@ -1475,7 +1476,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
       },
     ]);
 
-    const remoteBranch = ws.branch();
+    const remoteBranch = createWorkspaceBranch(ws);
 
     remoteBranch.doc(doc).update((tx) => {
       tx.text.insert('REMOTE', { at: { offset: 0, path: [1, 0] } });
@@ -1508,7 +1509,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
       'REMOTEBBBB',
     ]);
 
-    mb.dispose();
+    mb.destroy();
     um.destroy();
     ws.destroy();
     markReached('merge-window-intervening-foreign-edit');
@@ -1580,7 +1581,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
     );
 
     stopSideEffect();
-    mb.dispose();
+    mb.destroy();
     um.destroy();
     ws.destroy();
     markReached('deferred-delta-atomic-set-and-history-guard');
@@ -1708,7 +1709,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
     assert.equal(textsOf(mustEditor(ws, docA).read.value())[0], 'ZAAAA');
     assert.deepEqual(textsOf(mustEditor(ws, docB).read.value()), ['BBBB']);
 
-    mb.dispose();
+    mb.destroy();
     ws.destroy();
     markReached('r3-boundary-can-options-at-and-owner');
   }
@@ -1759,7 +1760,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
       'T3',
       'T5',
     ]);
-    mbCtx.dispose();
+    mbCtx.destroy();
 
     // Multi-cursor Backspace merging blocks + UTF-16 surrogate-pair emoji deletion.
     const docMc = mustDocId('r3-mc');
@@ -1799,7 +1800,7 @@ const runPanelRegressionWitnesses = async (): Promise<void> => {
       'eeee',
     ]);
 
-    mbMc.dispose();
+    mbMc.destroy();
     ws.destroy();
     markReached('r3-context-shrink-block-merge-and-unicode');
   }

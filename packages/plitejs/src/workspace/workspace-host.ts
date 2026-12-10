@@ -1,22 +1,156 @@
-import type { DocumentChange } from '../core/change/document-change';
+import type {
+  DocumentChange,
+  DocumentChangeJson,
+} from '../core/change/document-change';
 import type { gridSchemaSpecOf } from '../core/change/v4/grid';
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
 import { composeLenses } from '../core/lens-bootstrap';
-import { projectDocumentWithLens } from '../core/lens-change-project';
 import type { CompiledEditorSchema } from '../core/schema-compiler';
 import type { schemaSetValuedResolver } from '../core/schema-compiler/properties';
-import { createEditor } from '../create-editor';
-import type { Editor, EditorDocumentValue } from '../interfaces/editor';
-import type { EditorLens } from '../interfaces/lens';
-import type { CloudSafePolicy } from './frontmatter-cloud-safe';
 import type {
+  Editor,
+  EditorDocumentValue,
+  PersistedDocument,
+} from '../interfaces/editor';
+import type { EditorLens } from '../interfaces/lens';
+import type {
+  DocumentBlockBatch,
+  DocumentBlockQuery,
+  DocumentSkeleton,
+} from '../sync/wire/skeleton';
+import type { CloudSafePolicy } from './frontmatter-cloud-safe';
+import type { WorkspaceGraphStore } from './graph';
+import type {
+  CreateWorkspaceOptions,
+  DocHandle,
   DocId,
+  DocProjectionSpec,
+  DocSummary,
   DocSummaryInput,
   Workspace,
-  WorkspaceBranch,
-  WorkspaceBranchMergeOptions,
-  WorkspaceBranchMergeResult,
+  WorkspaceDelta,
+  WorkspaceDocDelta,
+  WorkspaceOpenOptions,
+  WorkspaceSubmitCreateEntry,
+  WorkspaceSubmitReceipt,
+  WorkspaceWireClientMessage,
 } from './types';
+import type {
+  InternalHandle,
+  PreparedWorkspaceDispatch,
+} from './workspace-helpers';
+
+export type InternalSkeletonView = Readonly<{
+  close: () => void;
+  markInvalidated: () => void;
+  markRevoked: () => void;
+}>;
+
+export type CrossTabCohortCommitDoc = Readonly<{
+  baseDoc?: EditorDocumentValue;
+  baseVersion?: number;
+  change?: DocumentChangeJson;
+  docId: DocId;
+  document: EditorDocumentValue;
+  isCreate?: boolean;
+  summary: DocSummary;
+}>;
+
+export type MutablePendingCohortDoc = {
+  change?: DocumentChange;
+  docId: DocId;
+  document: EditorDocumentValue;
+  isCreate: boolean;
+  summary: DocSummary;
+};
+
+export type CohortRebaseContext = Readonly<{
+  inFlightDocById: ReadonlyMap<DocId, MutablePendingCohortDoc>;
+  isOwnEcho: boolean;
+  queuedDocsById: ReadonlyMap<DocId, MutablePendingCohortDoc[]>;
+}>;
+
+export type CrossTabCohortAuthoritativeOp =
+  | Readonly<{
+      docId: DocId;
+      document: EditorDocumentValue;
+      kind: 'upsert';
+      summary: DocSummary;
+      version: number;
+    }>
+  | Readonly<{
+      docId: DocId;
+      kind: 'delete';
+      version: number;
+    }>;
+
+export type WorkspaceCohortBridge = Readonly<{
+  destroy: () => void;
+  flush: () => Promise<void>;
+  getAuthoritativeVersion: (docId: DocId) => number;
+  isLeader: () => boolean;
+  submitCommit: (
+    payload: Readonly<{
+      deletes?: readonly DocId[];
+      docs?: readonly CrossTabCohortCommitDoc[];
+    }>
+  ) => void;
+}>;
+
+export type PersistedCohortDocRef = Readonly<{
+  baseSummaryMeta?: DocSummaryInput;
+  chunkId: string;
+  docHash: string;
+  summary: DocSummary;
+}>;
+
+export type LoadedWorkspaceCohort = Readonly<{
+  docs: ReadonlyMap<DocId, PersistedCohortDocRef>;
+  nextIdSeq: number;
+  seq: number;
+}>;
+
+export type LoadedPersistedCohortDoc = Readonly<{
+  envelope: PersistedDocument;
+  ref: PersistedCohortDocRef;
+}>;
+
+export type StoredCohortUpsert = Readonly<{
+  baseSummaryMeta?: DocSummaryInput;
+  docId: DocId;
+  document?: PersistedDocument;
+  expectedDocHash?: string;
+  summary: DocSummary;
+}>;
+
+export type StoredCohortBatch = Readonly<{
+  captureDeletes?: ReadonlyMap<
+    DocId,
+    (doc: PersistedDocument['document'] | null) => void
+  >;
+  deletes: readonly DocId[];
+  nextIdSeq: number;
+  upserts: readonly StoredCohortUpsert[];
+}>;
+
+export type WorkspacePersistenceRuntime = Readonly<{
+  enqueueCohort: (
+    batch: StoredCohortBatch,
+    onSettled?: (docIds: readonly DocId[]) => void
+  ) => void;
+  flush: () => Promise<void>;
+  hasPendingSave: (docId: DocId) => boolean;
+  loadDocWithRef: (docId: DocId) => Promise<LoadedPersistedCohortDoc | null>;
+  refreshFromStorage: () => Promise<
+    ReadonlyArray<
+      Readonly<{
+        docId: DocId;
+        document: EditorDocumentValue;
+        summary: DocSummary;
+      }>
+    >
+  >;
+}>;
 
 export type WorkspaceRecordedModifiedDoc = Readonly<{
   afterDoc: EditorDocumentValue;
@@ -92,9 +226,204 @@ export type WorkspaceInternalBridgePort = Readonly<{
   setTransportBlocked: (id: DocId, blocked: boolean) => void;
 }>;
 
+export type WorkspaceSkeletonHostPort = Readonly<{
+  assertAlive: () => void;
+  beginOpen: (docId: DocId) => void;
+  createRemoteSource: () => Readonly<{
+    getDocumentSkeleton: (
+      docId: DocId,
+      options?: Readonly<{
+        expectedRevision?: string;
+        layoutKey?: string;
+        limit?: number;
+        signal?: AbortSignal;
+        start?: number;
+      }>
+    ) => Promise<DocumentSkeleton | null>;
+    hydrateBlocks: (
+      docId: DocId,
+      query: DocumentBlockQuery,
+      options?: Readonly<{ signal?: AbortSignal }>
+    ) => Promise<DocumentBlockBatch | null>;
+  }>;
+  endOpen: (docId: DocId, registered: boolean, sentRemote: boolean) => void;
+  hasTransport: () => boolean;
+  isDestroyed: () => boolean;
+  registerView: (docId: DocId, view: InternalSkeletonView) => void;
+  unregisterView: (docId: DocId, view: InternalSkeletonView) => void;
+}>;
+
+export type WorkspaceBranchHostDeps<
+  TEditor extends EditorRuntimeCarrier = any,
+> = Readonly<{
+  assertAlive: () => void;
+  bindHydratedEditor: (
+    entry: InternalHandle<TEditor>,
+    editor: TEditor,
+    optionsParam: Readonly<{
+      emitCommit: boolean;
+      notify?: boolean;
+      overrideSummary?: DocSummary;
+      serverVersion?: number;
+    }>
+  ) => void;
+  cohortDocIdListeners: Set<
+    (
+      event: Readonly<{
+        created: readonly DocId[];
+        deleted: readonly DocId[];
+        modified: readonly DocId[];
+      }>
+    ) => void
+  >;
+  cohortListeners: Set<(cohort: WorkspaceRecordedCohort) => void>;
+  commitWorkspaceState: (params: {
+    added?: readonly DocId[];
+    author?: string;
+    captureDeletes?: ReadonlyMap<
+      DocId,
+      (doc: EditorDocumentValue | null) => void
+    >;
+    origin?: string;
+    persistDocs?: readonly DocId[];
+    removed?: readonly DocId[];
+    revoked?: readonly DocId[];
+    skipPersistence?: boolean;
+    txid?: string;
+    updated?: readonly DocId[];
+  }) => PreparedWorkspaceDispatch | null;
+  computeSummaryFromEditor: (
+    entry: InternalHandle<TEditor>,
+    editor: TEditor
+  ) => DocSummary;
+  coveringShapes: Map<DocId, Set<string>>;
+  dispatchWorkspaceCommit: (prepared: PreparedWorkspaceDispatch | null) => void;
+  dispatchWorkspaceDelta: (delta: WorkspaceDelta | null) => void;
+  enqueuePersistenceCohort: (
+    upsertIds: Iterable<DocId>,
+    deleteIds: readonly DocId[],
+    expectedDocHashes?: ReadonlyMap<DocId, string>,
+    captureDeletes?: ReadonlyMap<
+      DocId,
+      (doc: EditorDocumentValue | null) => void
+    >
+  ) => void;
+  enqueueSubmit: (params: {
+    creates?: readonly WorkspaceSubmitCreateEntry[];
+    deleteWasReady?: ReadonlyMap<DocId, boolean>;
+    deletes?: readonly DocId[];
+    docs?: Array<{ change: DocumentChange; docId: DocId }>;
+    onRefused?: (
+      receipt: Extract<WorkspaceSubmitReceipt, { status: 'refused' }>
+    ) => void;
+  }) => void;
+  ensureHandleEntry: (id: DocId) => InternalHandle<TEditor>;
+  flushHandleNotifications: (
+    entries: Iterable<InternalHandle<TEditor>>
+  ) => void;
+  getActiveInternalMerge: () => WorkspaceInternalMergeOptions | null;
+  getCohortBridge: () => WorkspaceCohortBridge | null;
+  getTransportConn: () => Readonly<{
+    close: () => void;
+    send: (message: WorkspaceWireClientMessage) => void;
+  }> | null;
+  getWorkspaceRevision: () => number;
+  graph: WorkspaceGraphStore;
+  handles: Map<DocId, InternalHandle<TEditor>>;
+  invalidateSkeletonViewsForDoc: (docId: DocId) => void;
+  isCommitting: () => boolean;
+  isTrackedByUndoManager: (
+    author: string | undefined,
+    origin: string | undefined,
+    docIds: readonly DocId[]
+  ) => boolean;
+  lruOrder: Set<DocId>;
+  mintCohortTxId: () => string;
+  mintDocId: () => DocId;
+  mintDocIncarnation: () => number;
+  openSingleDoc: (
+    id: DocId,
+    openOptions?: WorkspaceOpenOptions
+  ) => Promise<DocHandle<TEditor>>;
+  options: CreateWorkspaceOptions<TEditor>;
+  persistence: WorkspacePersistenceRuntime | undefined;
+  prepareWorkspaceDelta: (
+    entries: readonly WorkspaceDocDelta[],
+    meta?: Readonly<{ author?: string; origin?: string; txid?: string }>
+  ) => WorkspaceDelta | null;
+  projection: DocProjectionSpec;
+  runWithInternalMerge: <T>(
+    internalOptions: WorkspaceInternalMergeOptions,
+    fn: () => T
+  ) => T;
+  sendWire: (message: WorkspaceWireClientMessage) => void;
+  setCommitting: (value: boolean) => void;
+  teardownDeletedHandle: (
+    entry: InternalHandle<TEditor>,
+    options?: Readonly<{ notify?: boolean; sendDocClose?: boolean }>
+  ) => void;
+  updateHandleSnapshotOnly: (entry: InternalHandle<TEditor>) => void;
+}>;
+
+export type WorkspaceLocalCoordinatorCallbacks<
+  TEditor extends EditorRuntimeCarrier = any,
+> = Readonly<{
+  applyAuthoritativeOps: (
+    ops: readonly CrossTabCohortAuthoritativeOp[],
+    persistOnThisTab: boolean,
+    rebaseContext?: CohortRebaseContext
+  ) => void;
+  computeSummary: (
+    docId: DocId,
+    document: EditorDocumentValue,
+    fallback: DocSummary
+  ) => DocSummary;
+  createScratchEditor: (
+    docId: DocId,
+    initialValue: EditorDocumentValue
+  ) => TEditor;
+  flushLocalPersistence: (() => Promise<void>) | undefined;
+  getAuthoritativeDoc: (docId: DocId) => EditorDocumentValue | undefined;
+  listLocalDocIds: () => readonly DocId[];
+  listLocalDocs: () => Promise<
+    ReadonlyArray<
+      Readonly<{
+        docId: DocId;
+        document: EditorDocumentValue;
+        summary: DocSummary;
+      }>
+    >
+  >;
+  loadPersistedBaseline:
+    | (() => Promise<
+        ReadonlyArray<
+          Readonly<{
+            docId: DocId;
+            document: EditorDocumentValue;
+            summary: DocSummary;
+          }>
+        >
+      >)
+    | undefined;
+  namespace: string;
+  readLocalDoc: (docId: DocId) => Promise<Readonly<{
+    document: EditorDocumentValue;
+    summary: DocSummary;
+  }> | null>;
+}>;
+
+export type WorkspaceLocalHostPort<TEditor extends EditorRuntimeCarrier = any> =
+  Readonly<{
+    getCoordinatorCallbacks: () => WorkspaceLocalCoordinatorCallbacks<TEditor>;
+    hasCoordinator: () => boolean;
+    mountCoordinator: (bridge: WorkspaceCohortBridge) => void;
+    unmountCoordinator: (bridge: WorkspaceCohortBridge) => void;
+  }>;
+
 /** Unified private runtime host registered once per `Workspace` instance. */
 export type WorkspaceRuntimeHost<TEditor extends EditorRuntimeCarrier = any> =
   Readonly<{
+    branch: WorkspaceBranchHostDeps<TEditor>;
     bridge: WorkspaceInternalBridgePort;
     createDetachedEditor: (
       docId: DocId,
@@ -108,12 +437,9 @@ export type WorkspaceRuntimeHost<TEditor extends EditorRuntimeCarrier = any> =
     listHydrated: () => ReadonlyArray<
       Readonly<{ docId: DocId; editor: Editor }>
     >;
-    mergeWithInternalOptions: (
-      branch: WorkspaceBranch<TEditor>,
-      options: WorkspaceBranchMergeOptions<TEditor>,
-      internalOptions: WorkspaceInternalMergeOptions
-    ) => WorkspaceBranchMergeResult;
+    local: WorkspaceLocalHostPort<TEditor>;
     registerTracker: (predicate: WorkspaceUndoTrackPredicate) => () => void;
+    skeleton: WorkspaceSkeletonHostPort;
     subscribeCohortDocIds: (
       listener: (event: WorkspaceCohortDocIdEvent) => void
     ) => () => void;
@@ -175,22 +501,4 @@ export const composeOptionalLenses = (
   if (first && second) return composeLenses(first, second);
 
   return first ?? second;
-};
-
-export const projectColdDocumentWithLens = (
-  host: WorkspaceRuntimeHost | undefined,
-  docId: DocId,
-  rawDoc: EditorDocumentValue,
-  effectiveLens: EditorLens
-): EditorDocumentValue => {
-  const scratch = (host
-    ? host.createDetachedEditor(docId, rawDoc)
-    : createEditor({ initialValue: rawDoc })) as unknown as Editor;
-
-  try {
-    return projectDocumentWithLens(scratch, rawDoc, effectiveLens)
-      .document as unknown as EditorDocumentValue;
-  } finally {
-    scratch.destroy();
-  }
 };

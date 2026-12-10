@@ -204,7 +204,7 @@ editor.api.history.revert({ author: "agent-b", kind: "author" });
 若需跨多个工作区文档执行原子撤销、重做和选择性回退，请使用 `createWorkspaceUndoManager`：
 
 ```typescript
-import { createWorkspaceUndoManager } from "platejs/workspace";
+import { createWorkspaceUndoManager } from "platejs/workspace/history";
 
 const undoManager = createWorkspaceUndoManager(workspace, {
   ignoredOrigins: ["background-sync"],

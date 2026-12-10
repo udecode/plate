@@ -21,29 +21,11 @@ import { AuthoredPlugin } from 'platejs/authored';
 import { domCommands } from 'platejs/dom';
 import { BaseReferencePlugin } from 'platejs/reference';
 import {
-  attachTransclusionPortal,
-  createWorkspaceTransclusion,
-  detachTransclusionPortal,
   type DocId,
-  extractTransclusionIdsFromSlice,
   formatDocUrl,
-  isValidTransclusionRole,
-  isValidTransclusionScope,
-  normalizeTransclusionPasteSlice,
   parseDocId,
   parseDocUrl,
-  parseTransclusionRootKey,
-  readTransclusionPortal,
-  replaceTransclusionSliceRoots,
-  stampTransclusionSliceOrigin,
-  toTransclusionRootKey,
-  type TransclusionRole,
-  type TransclusionRootKey,
-  type TransclusionScope,
-  unwrapTransclusionsInSlice,
   type Workspace,
-  type WorkspaceTransclusionController,
-  type WorkspaceTransclusionHost,
 } from 'platejs/workspace';
 import {
   extractComponentStateFromRoot,
@@ -63,6 +45,26 @@ import {
   type UnlinkedMentionTarget,
   type VotingTableData,
 } from 'platejs/workspace/synced-block';
+import {
+  attachTransclusionPortal,
+  createWorkspaceTransclusion,
+  detachTransclusionPortal,
+  extractTransclusionIdsFromSlice,
+  isValidTransclusionRole,
+  isValidTransclusionScope,
+  normalizeTransclusionPasteSlice,
+  parseTransclusionRootKey,
+  readTransclusionPortal,
+  replaceTransclusionSliceRoots,
+  stampTransclusionSliceOrigin,
+  toTransclusionRootKey,
+  type TransclusionRole,
+  type TransclusionRootKey,
+  type TransclusionScope,
+  unwrapTransclusionsInSlice,
+  type WorkspaceTransclusionController,
+  type WorkspaceTransclusionHost,
+} from 'platejs/workspace/transclusion';
 
 export {
   extractTransclusionIdsFromSlice as extractSyncedBlockIdsFromSlice,
@@ -1157,7 +1159,7 @@ export function attachWorkspaceTransclusion(
     }
     return { docUrl: res.docUrl, ok: true, syncedId: res.id };
   } finally {
-    controller.dispose();
+    controller.destroy();
   }
 }
 
@@ -1187,7 +1189,7 @@ export function syncWorkspaceSyncedRoot(
   try {
     return controller.syncRoot(sourceDocId, syncedId, content);
   } finally {
-    controller.dispose();
+    controller.destroy();
   }
 }
 
@@ -1205,7 +1207,7 @@ export function bindWorkspaceSyncedTransclusion(
     });
 
   return {
-    dispose: controller.dispose,
+    dispose: controller.destroy,
     getHosts: controller.getHosts,
     syncDoc: controller.syncDoc,
     unsyncAll: controller.detachAll,

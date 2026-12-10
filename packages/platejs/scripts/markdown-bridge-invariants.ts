@@ -35,22 +35,24 @@ import {
 } from '../src/markdown';
 import { createLocalOplog, memoryStorageAdapter } from '../src/sync/local';
 import {
-  acquireFolderAuthorityLock,
-  assertCloudSafeReceipt,
-  CANONICAL_AUTHORITY_LOCK_PATH,
   createPlateDocProjection,
   createWorkspace,
   type DocId,
   inspectFrontmatterCloudSafe,
+  parseStrictFrontmatter,
+} from '../src/workspace';
+import {
+  acquireFolderAuthorityLock,
+  assertCloudSafeReceipt,
+  CANONICAL_AUTHORITY_LOCK_PATH,
   isCloudSafeReceipt,
   memoryFileSystemAdapter,
   normalizeVaultPath,
   openWorkspaceFilesystemBridge,
-  parseStrictFrontmatter,
   rebindDocumentIds,
   type VaultPath,
   verifyCloudSafeFile,
-} from '../src/workspace';
+} from '../src/workspace/fs';
 
 const args = new Set(process.argv.slice(2));
 const isLight = args.has('--light');
@@ -471,7 +473,7 @@ const checkThreeWayBridgeInvariants = async (): Promise<void> => {
       projection: createPlateDocProjection(),
     });
     const codec = createMarkdownBridgeCodec({ plugins: BRIDGE_PLUGINS });
-    const opened = await openWorkspaceFilesystemBridge({
+    const opened = await openWorkspaceFilesystemBridge(workspace, {
       codec,
       fs,
       oplogForDoc: (docId) => {
@@ -489,7 +491,6 @@ const checkThreeWayBridgeInvariants = async (): Promise<void> => {
         return oplog;
       },
       storage,
-      workspace,
     });
 
     assert(opened.ok, 'Bridge failed to acquire authority lock');

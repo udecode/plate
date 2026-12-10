@@ -32,7 +32,7 @@ import {
   serializeMarkdownPreservingSpans,
 } from 'platejs/markdown';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
-import { type BlockIdSpanMap, rebindDocumentIds } from 'platejs/workspace';
+import { type BlockIdSpanMap, rebindDocumentIds } from 'platejs/workspace/fs';
 import {
   computeRfcReadiness,
   computeUnifiedDiff,

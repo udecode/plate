@@ -9,7 +9,7 @@ import {
   type FileSystemAdapter,
   normalizeVaultPath,
   type VaultPath,
-} from '../fs-adapter';
+} from '../fs/fs-adapter';
 import { type BlobHash, BlobStoreError, type MemoryBlobRemote } from './types';
 
 const UTF8_ENCODER = new TextEncoder();

@@ -24,7 +24,11 @@ import {
   useEditorScrollElement,
   useEditorSelector,
 } from 'platejs/react';
-import type { DocId, Workspace, WorkspaceBranch } from 'platejs/workspace';
+import type { DocId, Workspace } from 'platejs/workspace';
+import {
+  createWorkspaceBranch,
+  type WorkspaceBranch,
+} from 'platejs/workspace/history';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -1453,7 +1457,7 @@ type VoiceMergeOutcome = Readonly<{
 /**
  * Multi-document voice vault: one live Plate editor per workspace file, plus a
  * cross-doc take that stages tracked edits in every named file inside one
- * `workspace.branch()` and lands them with a single atomic `branch.merge()`.
+ * `createWorkspaceBranch(workspace)` and lands them with a single atomic `branch.merge()`.
  */
 export function VoiceVaultWorkspace({
   children,
@@ -1485,7 +1489,7 @@ export function VoiceVaultWorkspace({
 
     session?.branch.destroy();
 
-    const branch = workspace.branch();
+    const branch = createWorkspaceBranch(workspace);
     const docs = stageVoiceBranch(branch, plans).map((doc) => ({
       ...doc,
       review: createEditor(branch.doc(doc.docId).read.value()),

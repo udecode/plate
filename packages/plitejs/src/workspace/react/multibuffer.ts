@@ -23,7 +23,7 @@ import type {
   MultiBuffer,
   MultiBufferExcerpt,
   MultiBufferSnapshot,
-} from '../multibuffer';
+} from '../multibuffer/multibuffer';
 
 /** Options controlling `#5` excerpt chrome and secondary multi-cursor decorations. */
 export type MultiBufferDecorationOptions = Readonly<{

@@ -31,17 +31,7 @@ import {
   usePath,
   usePluginStore,
 } from 'platejs/react';
-import {
-  createWorkspaceTransclusion,
-  type DocId,
-  mergeTransclusionHosts,
-  parseDocUrl,
-  parseTransclusionRootKey,
-  readTransclusionPortal,
-  toTransclusionRootKey,
-  type TransclusionScope,
-  type Workspace,
-} from 'platejs/workspace';
+import { type DocId, parseDocUrl, type Workspace } from 'platejs/workspace';
 import { useWorkspaceTransclusion } from 'platejs/workspace/react';
 import {
   applyStatusTrackerMutation,
@@ -61,6 +51,14 @@ import {
   type VoteMutation,
   type VotingTableData,
 } from 'platejs/workspace/synced-block';
+import {
+  createWorkspaceTransclusion,
+  mergeTransclusionHosts,
+  parseTransclusionRootKey,
+  readTransclusionPortal,
+  toTransclusionRootKey,
+  type TransclusionScope,
+} from 'platejs/workspace/transclusion';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -1371,7 +1369,7 @@ export function useWorkspaceSyncedTransclusion(
       unsubDelta();
       if (destroyOnUnmount) {
         destroyTimerRef.current = setTimeout(() => {
-          controller.dispose();
+          controller.destroy();
           workspace.destroy();
         }, 0);
       }

@@ -4,25 +4,16 @@ import {
 } from '../core/change/document-change';
 import type { JsonEditorValue } from '../core/change/tokens';
 import { isInternalRecordSet } from '../core/change/v4/types';
-import {
-  type EditorRuntimeCarrier,
-  getEditorRuntime,
-  getEditorRuntimeOwner,
-  getEditorRuntimeRoot,
-  setEditorRuntime,
-} from '../core/editor-runtime';
+import type { EditorRuntimeCarrier } from '../core/editor-runtime';
 import { AUTHORED_INTERNAL_RECORD_SETS } from '../core/record-policy';
 import { recordOpsBetween, type RecordStore } from '../core/record-store';
-import type { EditorBranch } from '../interfaces/branch';
 import type {
-  Editor,
   EditorDocumentValue,
   PersistedDocument,
 } from '../interfaces/editor';
 import type { EditorIndex } from '../interfaces/index-engine';
 import type { EditorLens } from '../interfaces/lens';
 import { SYNC_REBASE } from '../sync/wire/protocol';
-import type { createDocumentSkeletonView } from './skeleton-view';
 import type {
   DocHandle,
   DocHandleSnapshot,
@@ -34,7 +25,6 @@ import type {
   ShapeCursor,
   ShapeSpec,
   ShapeSubscriptionStatus,
-  StagedDoc,
   WorkspaceCommit,
   WorkspaceLinkRef,
   WorkspaceRecordDelta,
@@ -43,10 +33,6 @@ import type {
   WorkspaceSubmitCreateEntry,
   WorkspaceSubmitReceipt,
 } from './types';
-
-export type InternalSkeletonView = ReturnType<
-  typeof createDocumentSkeletonView
->;
 
 export type PreparedWorkspaceDispatch = Readonly<{
   commit: WorkspaceCommit;
@@ -104,7 +90,6 @@ export const extractPublicRecordDelta = (
 };
 export const DEFAULT_RESOLVE_MAX_DOCS = 32;
 export const CREATE_WORKSPACE_ALLOWED_KEYS = new Set([
-  'coordinator',
   'createEditor',
   'createId',
   'maxOpenDocs',
@@ -151,13 +136,6 @@ export const REBASE_ALLOWED_KEYS = new Set([
   'resolutions',
   'strategy',
 ]);
-const BLOCKED_STAGED_DOC_KEYS = new Set<PropertyKey>([
-  'checkpoint',
-  'destroy',
-  'merge',
-  'rebase',
-  'restore',
-]);
 
 export const rebasePendingDocChanges = (
   remoteChange: DocumentChange,
@@ -195,44 +173,6 @@ export const rebasePendingDocChanges = (
 
 export const toAbortError = (signal: AbortSignal, fallback: string): Error =>
   signal.reason instanceof Error ? signal.reason : new Error(fallback);
-
-export const createConfinedStagedDoc = <TEditor extends EditorRuntimeCarrier>(
-  branch: EditorBranch<TEditor>
-): StagedDoc<TEditor> => {
-  const proxy = new Proxy(branch, {
-    get(target, prop) {
-      if (BLOCKED_STAGED_DOC_KEYS.has(prop)) return undefined;
-
-      return Reflect.get(target, prop, target);
-    },
-    getOwnPropertyDescriptor(target, prop) {
-      if (BLOCKED_STAGED_DOC_KEYS.has(prop)) return undefined;
-
-      return Reflect.getOwnPropertyDescriptor(target, prop);
-    },
-    has(target, prop) {
-      if (BLOCKED_STAGED_DOC_KEYS.has(prop)) return false;
-
-      return Reflect.has(target, prop);
-    },
-    ownKeys(target) {
-      return Reflect.ownKeys(target).filter(
-        (key) => !BLOCKED_STAGED_DOC_KEYS.has(key)
-      );
-    },
-  });
-
-  const rawBranch = branch as unknown as Editor;
-
-  setEditorRuntime(
-    proxy as unknown as Editor,
-    getEditorRuntime(rawBranch),
-    getEditorRuntimeOwner(rawBranch),
-    getEditorRuntimeRoot(rawBranch)
-  );
-
-  return proxy;
-};
 
 export type InternalHandle<TEditor extends EditorRuntimeCarrier> = {
   appliedLenses?: WeakSet<EditorLens>;

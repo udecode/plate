@@ -248,14 +248,32 @@
       "platejs/workspace/branch-inbox": [
         "../../packages/platejs/src/workspace/branch-inbox/index.ts"
       ],
+      "platejs/workspace/context": [
+        "../../packages/platejs/src/workspace/context/index.ts"
+      ],
+      "platejs/workspace/diagnostics": [
+        "../../packages/platejs/src/workspace/diagnostics/index.ts"
+      ],
       "platejs/workspace/document-tabs": [
         "../../packages/platejs/src/workspace/document-tabs/index.ts"
+      ],
+      "platejs/workspace/fs": [
+        "../../packages/platejs/src/workspace/fs/index.ts"
       ],
       "platejs/workspace/gitsync": [
         "../../packages/platejs/src/workspace/gitsync/index.ts"
       ],
+      "platejs/workspace/history": [
+        "../../packages/platejs/src/workspace/history/index.ts"
+      ],
+      "platejs/workspace/local": [
+        "../../packages/platejs/src/workspace/local/index.ts"
+      ],
       "platejs/workspace/migrator": [
         "../../packages/platejs/src/workspace/migrator/index.ts"
+      ],
+      "platejs/workspace/multibuffer": [
+        "../../packages/platejs/src/workspace/multibuffer/index.ts"
       ],
       "platejs/workspace/query": [
         "../../packages/platejs/src/workspace/query/index.ts"
@@ -263,14 +281,23 @@
       "platejs/workspace/react": [
         "../../packages/platejs/src/workspace/react/index.ts"
       ],
+      "platejs/workspace/search": [
+        "../../packages/platejs/src/workspace/search/index.ts"
+      ],
       "platejs/workspace/server": [
         "../../packages/platejs/src/workspace/server/index.ts"
+      ],
+      "platejs/workspace/skeleton": [
+        "../../packages/platejs/src/workspace/skeleton/index.ts"
       ],
       "platejs/workspace/supertags": [
         "../../packages/platejs/src/workspace/supertags/index.ts"
       ],
       "platejs/workspace/synced-block": [
         "../../packages/platejs/src/workspace/synced-block/index.ts"
+      ],
+      "platejs/workspace/transclusion": [
+        "../../packages/platejs/src/workspace/transclusion/index.ts"
       ],
       "plitejs": ["../../packages/plitejs/src/index.ts"],
       "plitejs/authored": ["../../packages/plitejs/src/authored/index.ts"],
@@ -326,14 +353,41 @@
       "plitejs/workspace/blobs": [
         "../../packages/plitejs/src/workspace/blobs/index.ts"
       ],
+      "plitejs/workspace/context": [
+        "../../packages/plitejs/src/workspace/context/index.ts"
+      ],
+      "plitejs/workspace/diagnostics": [
+        "../../packages/plitejs/src/workspace/diagnostics/index.ts"
+      ],
+      "plitejs/workspace/fs": [
+        "../../packages/plitejs/src/workspace/fs/index.ts"
+      ],
+      "plitejs/workspace/history": [
+        "../../packages/plitejs/src/workspace/history/index.ts"
+      ],
+      "plitejs/workspace/local": [
+        "../../packages/plitejs/src/workspace/local/index.ts"
+      ],
+      "plitejs/workspace/multibuffer": [
+        "../../packages/plitejs/src/workspace/multibuffer/index.ts"
+      ],
       "plitejs/workspace/query": [
         "../../packages/plitejs/src/workspace/query/index.ts"
       ],
       "plitejs/workspace/react": [
         "../../packages/plitejs/src/workspace/react/index.ts"
       ],
+      "plitejs/workspace/search": [
+        "../../packages/plitejs/src/workspace/search/index.ts"
+      ],
       "plitejs/workspace/server": [
         "../../packages/plitejs/src/workspace/server/index.ts"
+      ],
+      "plitejs/workspace/skeleton": [
+        "../../packages/plitejs/src/workspace/skeleton/index.ts"
+      ],
+      "plitejs/workspace/transclusion": [
+        "../../packages/plitejs/src/workspace/transclusion/index.ts"
       ],
       "@platejs/test": ["../../packages/test/src/index.ts"],
       "www/*": ["../../apps/www/*"]

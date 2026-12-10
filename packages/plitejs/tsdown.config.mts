@@ -37,8 +37,17 @@ export default defineDirectPackageConfig(
       'worker/index': 'src/worker/index.ts',
       'workspace/index': 'src/workspace/index.ts',
       'workspace/blobs/index': 'src/workspace/blobs/index.ts',
+      'workspace/context/index': 'src/workspace/context/index.ts',
+      'workspace/diagnostics/index': 'src/workspace/diagnostics/index.ts',
+      'workspace/fs/index': 'src/workspace/fs/index.ts',
+      'workspace/history/index': 'src/workspace/history/index.ts',
+      'workspace/local/index': 'src/workspace/local/index.ts',
+      'workspace/multibuffer/index': 'src/workspace/multibuffer/index.ts',
       'workspace/query/index': 'src/workspace/query/index.ts',
+      'workspace/search/index': 'src/workspace/search/index.ts',
       'workspace/server/index': 'src/workspace/server/index.ts',
+      'workspace/skeleton/index': 'src/workspace/skeleton/index.ts',
+      'workspace/transclusion/index': 'src/workspace/transclusion/index.ts',
       'workspace/react/index': 'src/workspace/react/index.ts',
     },
   },
@@ -154,11 +163,47 @@ export default defineDirectPackageConfig(
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {
+        entry: 'dist/workspace/context/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/workspace/diagnostics/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/workspace/fs/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/workspace/history/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/workspace/local/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/workspace/multibuffer/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
         entry: 'dist/workspace/query/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {
+        entry: 'dist/workspace/search/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
         entry: 'dist/workspace/server/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/workspace/skeleton/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/workspace/transclusion/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
     ],

@@ -31,10 +31,14 @@ import { createMarkdownBridgeCodec } from 'platejs/markdown';
 import { createEditor, EditorRoot } from 'platejs/react';
 import { memoryStorageAdapter } from 'platejs/sync/local';
 import {
-  type CloudSafeResult,
   createPlateDocProjection,
   createWorkspace,
   type DocId,
+  parseDocId,
+  type WorkspaceTransport,
+} from 'platejs/workspace';
+import {
+  type CloudSafeResult,
   directoryHandleFileSystemAdapter,
   type FileReconcileResult,
   type FileSystemAdapter,
@@ -42,11 +46,9 @@ import {
   isCloudSafeReceipt,
   memoryFileSystemAdapter,
   openWorkspaceFilesystemBridge,
-  parseDocId,
   type VaultPath,
   verifyCloudSafeFile,
-  type WorkspaceTransport,
-} from 'platejs/workspace';
+} from 'platejs/workspace/fs';
 import {
   createWorkspaceSyncServer,
   loopbackWorkspaceTransport,
@@ -308,7 +310,7 @@ const boot = async (fs: FileSystemAdapter) => {
     projection: createPlateDocProjection(),
     transport,
   });
-  const opened = await openWorkspaceFilesystemBridge({
+  const opened = await openWorkspaceFilesystemBridge(workspace, {
     authority: { holderLabel: 'This tab' },
     codec,
     conflictPolicy: 'conflict-file',
@@ -316,7 +318,6 @@ const boot = async (fs: FileSystemAdapter) => {
     fs,
     pathToDocId,
     storage: memoryStorageAdapter(),
-    workspace,
   });
 
   if (!opened.ok) {

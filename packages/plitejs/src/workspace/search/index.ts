@@ -1,0 +1,22 @@
+export {
+  createSkeletonSearchCursor,
+  createWorkspaceSearchMultiBuffer,
+  SearchRevisionMismatchError,
+  searchWorkspace,
+  type SkeletonBlockSource,
+  type SkeletonSearchCursorOptions,
+  type SkeletonSearchMatch,
+  type StructuralNodeEdit,
+  type WorkspaceReplaceDocOutcome,
+  type WorkspaceReplaceDocStatus,
+  type WorkspaceReplaceOptions,
+  type WorkspaceReplaceResult,
+  type WorkspaceReplaceSpec,
+  type WorkspaceSearchHit,
+  type WorkspaceSearchMultiBufferOptions,
+  type WorkspaceSearchMultiBufferResult,
+  type WorkspaceSearchOptions,
+  type WorkspaceSearchPrefilter,
+  type WorkspaceSearchQuery,
+} from './search';
+export { replaceInWorkspace } from './search-replace';

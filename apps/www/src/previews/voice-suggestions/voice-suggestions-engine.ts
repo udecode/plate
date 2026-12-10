@@ -14,11 +14,11 @@ import {
 } from 'platejs/board';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { Editor } from 'platejs/react';
+import type { DocId } from 'platejs/workspace';
 import type {
-  DocId,
   WorkspaceBranch,
   WorkspaceBranchMergeResult,
-} from 'platejs/workspace';
+} from 'platejs/workspace/history';
 
 import {
   type SpanMatch,

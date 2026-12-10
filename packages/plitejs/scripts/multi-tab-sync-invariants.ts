@@ -32,12 +32,11 @@ import {
   loopbackMuxDial,
   memoryStorage,
 } from '../src/sync/server/index';
+import { createWorkspace, parseDocId } from '../src/workspace/index';
 import {
   coordinatedWorkspaceTransport,
-  createWorkspace,
   openWorkspace,
-  parseDocId,
-} from '../src/workspace/index';
+} from '../src/workspace/local';
 import {
   createWorkspaceSyncServer,
   loopbackWorkspaceMuxDial,

@@ -275,6 +275,7 @@ export const entrypointDags = {
             'standard/list',
             'table',
             'workspace',
+            'workspace/history',
           ],
           [],
           {
@@ -613,6 +614,45 @@ export const entrypointDags = {
       'workspace/blobs': headless(
         directory('workspace/blobs', ['upload'], ['plitejs/workspace/blobs'])
       ),
+      'workspace/context': headless(
+        directory('workspace/context', [], ['plitejs/workspace/context'])
+      ),
+      'workspace/diagnostics': headless(
+        directory(
+          'workspace/diagnostics',
+          [],
+          ['plitejs/workspace/diagnostics']
+        )
+      ),
+      'workspace/fs': headless(
+        directory('workspace/fs', [], ['plitejs/workspace/fs'])
+      ),
+      'workspace/history': headless(
+        directory('workspace/history', [], ['plitejs/workspace/history'])
+      ),
+      'workspace/local': headless(
+        directory('workspace/local', [], ['plitejs/workspace/local'])
+      ),
+      'workspace/multibuffer': headless(
+        directory(
+          'workspace/multibuffer',
+          [],
+          ['plitejs/workspace/multibuffer']
+        )
+      ),
+      'workspace/search': headless(
+        directory('workspace/search', [], ['plitejs/workspace/search'])
+      ),
+      'workspace/skeleton': headless(
+        directory('workspace/skeleton', [], ['plitejs/workspace/skeleton'])
+      ),
+      'workspace/transclusion': headless(
+        directory(
+          'workspace/transclusion',
+          [],
+          ['plitejs/workspace/transclusion']
+        )
+      ),
       'workspace/branch-inbox': headless(
         directory('workspace/branch-inbox', [], [], { edgeSafe: true })
       ),
@@ -680,6 +720,15 @@ export const entrypointDags = {
         'telemetry',
         'timeline',
         'worker',
+        'workspace/context',
+        'workspace/diagnostics',
+        'workspace/fs',
+        'workspace/history',
+        'workspace/local',
+        'workspace/multibuffer',
+        'workspace/search',
+        'workspace/skeleton',
+        'workspace/transclusion',
       ],
       pagination: ['pagination'],
       'pagination-react': ['pagination/react'],
@@ -887,14 +936,7 @@ export const entrypointDags = {
       timeline: headless(directory('timeline', ['root'])),
       worker: headless(directory('worker', ['root', 'sync-wire'])),
       workspace: headless(
-        directory('workspace', [
-          'root',
-          'telemetry',
-          'sync-wire',
-          'diagnostics',
-          'search',
-          'context',
-        ])
+        directory('workspace', ['root', 'telemetry', 'sync-wire'])
       ),
       'workspace/blobs': headless(
         directory('workspace/blobs', [
@@ -903,18 +945,92 @@ export const entrypointDags = {
           'sync-wire',
           'sync/local',
           'workspace',
+          'workspace/fs',
+        ])
+      ),
+      'workspace/context': headless(
+        directory('workspace/context', [
+          'root',
+          'context',
+          'workspace',
+          'workspace/history',
+        ])
+      ),
+      'workspace/diagnostics': headless(
+        directory('workspace/diagnostics', [
+          'root',
+          'diagnostics',
+          'workspace',
+          'workspace/history',
+          'workspace/multibuffer',
+        ])
+      ),
+      'workspace/fs': headless(
+        directory('workspace/fs', [
+          'root',
+          'telemetry',
+          'sync-wire',
+          'workspace',
+        ])
+      ),
+      'workspace/history': headless(
+        directory('workspace/history', [
+          'root',
+          'context',
+          'sync-wire',
+          'workspace',
+        ])
+      ),
+      'workspace/local': headless(
+        directory('workspace/local', ['root', 'sync-wire', 'workspace'])
+      ),
+      'workspace/multibuffer': headless(
+        directory('workspace/multibuffer', [
+          'root',
+          'workspace',
+          'workspace/history',
         ])
       ),
       'workspace/query': headless(
         directory('workspace/query', ['root', 'sync-wire', 'workspace'])
       ),
+      'workspace/search': headless(
+        directory('workspace/search', [
+          'root',
+          'search',
+          'workspace',
+          'workspace/history',
+          'workspace/multibuffer',
+          'workspace/skeleton',
+        ])
+      ),
       'workspace/server': headless(
         directory('workspace/server', ['root', 'workspace', 'sync-wire'])
+      ),
+      'workspace/skeleton': headless(
+        directory('workspace/skeleton', [
+          'root',
+          'telemetry',
+          'sync-wire',
+          'workspace',
+        ])
+      ),
+      'workspace/transclusion': headless(
+        directory('workspace/transclusion', ['root', 'workspace'])
       ),
       'workspace/react': client(
         directory(
           'workspace/react',
-          ['root', 'react', 'workspace', 'workspace/query', 'diagnostics'],
+          [
+            'root',
+            'react',
+            'workspace',
+            'workspace/query',
+            'workspace/skeleton',
+            'workspace/transclusion',
+            'workspace/multibuffer',
+            'diagnostics',
+          ],
           [],
           {
             peerDependencies: ['react'],
@@ -960,8 +1076,17 @@ export const entrypointDags = {
       workspace: [
         'workspace',
         'workspace/blobs',
+        'workspace/context',
+        'workspace/diagnostics',
+        'workspace/fs',
+        'workspace/history',
+        'workspace/local',
+        'workspace/multibuffer',
         'workspace/query',
+        'workspace/search',
         'workspace/server',
+        'workspace/skeleton',
+        'workspace/transclusion',
         'workspace/react',
       ],
     },

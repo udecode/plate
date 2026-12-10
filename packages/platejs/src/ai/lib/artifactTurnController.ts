@@ -5,16 +5,16 @@ import {
   type EditorDocumentValue,
   ElementApi,
 } from '../../core';
+import type { DocId } from '../../workspace';
 import {
   type CheckpointRestoreMode,
   createDocumentCheckpoints,
-  type DocId,
   type DocumentCheckpointCompareResult,
   type DocumentCheckpointRestoreResult,
   type DocumentCheckpoints,
   type DocumentCheckpointsOptions,
   type NamedCheckpoint,
-} from '../../workspace';
+} from '../../workspace/history';
 import {
   type AgentArtifactDescriptor,
   type AgentPermissionTier,

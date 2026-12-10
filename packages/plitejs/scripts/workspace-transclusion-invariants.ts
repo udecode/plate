@@ -20,22 +20,18 @@ import {
 } from '../src';
 import { authored } from '../src/authored';
 import { history } from '../src/history';
+import { createWorkspace, type DocId, parseDocId } from '../src/workspace';
 import {
   attachTransclusionPortal,
-  createWorkspace,
   createWorkspaceTransclusion,
   detachTransclusionPortal,
-  type DocId,
   extractTransclusionIds,
   extractTransclusionIdsFromSlice,
   flattenTransclusions,
   hasTransclusionRoots,
   injectTransclusionRoots,
-  isTransclusionRootKey,
-  isValidTransclusionId,
   mergeTransclusionHosts,
   normalizeTransclusionPasteSlice,
-  parseDocId,
   parseTransclusionRootKey,
   readTransclusionPortal,
   replaceTransclusionSliceRoots,
@@ -44,9 +40,10 @@ import {
   toTransclusionRootKey,
   unwrapTransclusionsInSlice,
   validateTransclusionGraph,
-  WORKSPACE_TRANSCLUSION_ORIGIN,
-} from '../src/workspace';
+} from '../src/workspace/transclusion';
 import { assertCalibration, assertReached } from './oracle-assertions';
+
+const WORKSPACE_TRANSCLUSION_ORIGIN = 'workspace-transclusion';
 
 const isLight = process.argv.includes('--light');
 const seedArg = process.argv.find((arg) => arg.startsWith('--seed='));
@@ -140,10 +137,8 @@ const checkIdAndCodecRoundTrips = (): void => {
       fc.uniqueArray(validIdArb, { maxLength: 6, minLength: 1 }),
       (ids) => {
         for (const id of ids) {
-          assert.equal(isValidTransclusionId(id), true);
           const key = toTransclusionRootKey(id);
 
-          assert.equal(isTransclusionRootKey(key), true);
           assert.equal(parseTransclusionRootKey(key), id);
         }
 
@@ -238,7 +233,7 @@ const checkIdAndCodecRoundTrips = (): void => {
     'x:copy:1',
     '-bad',
   ]) {
-    assert.equal(isValidTransclusionId(bad), false);
+    assert.throws(() => toTransclusionRootKey(bad), /Invalid transclusion id/);
     assert.equal(parseTransclusionRootKey(`synced:${bad}`), null);
   }
 };
@@ -777,9 +772,9 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
   assert.deepEqual(closing, { ok: false, reason: 'cycle' });
 
   unsubDeltas();
-  controller.dispose();
+  controller.destroy();
   workspace.destroy();
-  chainController.dispose();
+  chainController.destroy();
   chainWorkspace.destroy();
 
   assertReached(
@@ -1025,7 +1020,7 @@ const checkPortalIdentityHostsAndClipboard = (): void => {
   assert.equal(hosts.filter((h) => h.isOriginal).length, 1);
   assert.equal(hosts.find((h) => h.isOriginal)?.documentId, docA);
   assert.equal(hosts.find((h) => h.documentId === docB)?.isOriginal, undefined);
-  ctrl.dispose();
+  ctrl.destroy();
   ws.destroy();
 
   assertReached(

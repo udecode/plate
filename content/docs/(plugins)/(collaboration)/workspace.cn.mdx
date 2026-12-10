@@ -115,12 +115,16 @@ if (specId && indexId) {
 - 调用 `await workspace.open(id, { resolve: { embeds: true, maxDocs: 32 }, signal })` 打开文档，并可选预加载关联链接或嵌入目标（`maxDocs` 默认 `32`）。
 - 无权访问与不存在的文档均返回 `status() === 'unavailable'`，避免客户端探测隐藏文档 ID。
 
-## 原子多文档事务
+## 原子多文档分支提交
 
-使用 `workspace.transaction((branch) => ...)` 跨多篇文档暂存改动并原子提交：
+使用 `platejs/workspace/history` 中的 `createWorkspaceBranch(workspace)` 跨多篇文档暂存改动并原子提交：
 
 ```ts
-await workspace.transaction(async (branch) => {
+import { createWorkspaceBranch } from "platejs/workspace/history";
+
+const branch = createWorkspaceBranch(workspace);
+
+try {
   const indexDoc = await branch.open(indexId);
   const specDoc = await branch.open(specId);
 
@@ -131,10 +135,18 @@ await workspace.transaction(async (branch) => {
   specDoc.editor.update((tx) => {
     tx.text.insert(" v2", { at: { offset: 12, path: [0, 0] } });
   });
-});
+
+  const merged = branch.merge();
+
+  if (merged.status === "conflict" || merged.status === "blocked") {
+    throw new Error(`Workspace merge failed with status "${merged.status}".`);
+  }
+} finally {
+  branch.destroy();
+}
 ```
 
-只要事务中任意一篇文档发生冲突或被服务端准入拒绝，`workspace.transaction` 就会抛出 `code: 'transaction-aborted'` 的 `WorkspaceError`，且所有线上文档保持不变。
+只要分支中任意一篇文档发生冲突或被服务端准入拒绝，`branch.merge()` 就会返回 `{ status: 'conflict' | 'blocked', ... }`，且所有线上文档保持不变。
 
 ## Shape 局部同步
 
@@ -196,9 +208,11 @@ import { memoryStorageAdapter } from "platejs/sync/local";
 import {
   createPlateDocProjection,
   createWorkspace,
+} from "platejs/workspace";
+import {
   memoryFileSystemAdapter,
   openWorkspaceFilesystemBridge,
-} from "platejs/workspace";
+} from "platejs/workspace/fs";
 
 const plugins = [BaseHeadingPlugin, BaseReferencePlugin] as const;
 
@@ -218,11 +232,10 @@ const fs = memoryFileSystemAdapter({
   "notes/arch.md": "---\ntags: [design]\n---\n\n# Architecture\n\nSee [[Spec]].\n",
 });
 
-const opened = await openWorkspaceFilesystemBridge({
+const opened = await openWorkspaceFilesystemBridge(workspace, {
   codec: createMarkdownBridgeCodec({ plugins }),
   fs,
   storage: memoryStorageAdapter(),
-  workspace,
 });
 
 if (opened.ok) {
@@ -248,7 +261,7 @@ if (opened.ok) {
 `openWorkspaceFilesystemBridge` 会自动在 `CANONICAL_AUTHORITY_LOCK_PATH`（`'.workspace/authority.lock'`）获取单权威租约，也可以先调用 `acquireFolderAuthorityLock(fs, options)` 再显式传入：
 
 ```ts
-import { acquireFolderAuthorityLock } from "platejs/workspace";
+import { acquireFolderAuthorityLock } from "platejs/workspace/fs";
 
 const acquired = await acquireFolderAuthorityLock(fs, {
   leaseMs: 30_000,
@@ -274,7 +287,7 @@ import {
   assertCloudSafeReceipt,
   normalizeVaultPath,
   verifyCloudSafeFile,
-} from "platejs/workspace";
+} from "platejs/workspace/fs";
 
 const path = normalizeVaultPath("notes/private.md");
 
@@ -368,7 +381,8 @@ export async function openQueryStore(
 使用 `platejs/workspace/blobs` 将超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节 / 64 KiB）的二进制资源保持在 CRDT 文档之外，并在文档中保存不可变的内容寻址 `blob:<sha256>` URI。
 
 ```ts title="workspace-blobs.ts" showLineNumbers
-import type { FileSystemAdapter, Workspace } from "platejs/workspace";
+import type { Workspace } from "platejs/workspace";
+import type { FileSystemAdapter } from "platejs/workspace/fs";
 import {
   collectWorkspaceBlobGarbage,
   createBlobStore,
@@ -475,7 +489,8 @@ npx shadcn@latest add @plate/workspace-branch-inbox
 ```
 
 ```tsx title="branch-review-panel.tsx"
-import type { Workspace, WorkspaceBranch } from "platejs/workspace";
+import type { Workspace } from "platejs/workspace";
+import type { WorkspaceBranch } from "platejs/workspace/history";
 import * as React from "react";
 import {
   executeSelectiveBranchMerge,
@@ -587,7 +602,16 @@ export function WorkspaceSearch({
 
 | 入口 | 导出符号 |
 | --- | --- |
-| `platejs/workspace` | `createWorkspace`、`openWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`directoryHandleFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`parseStrictFrontmatter`、`inspectFrontmatterCloudSafe`、`inspectDocumentMetaCloudSafe`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`DEFAULT_CLOUD_SAFE_POLICY`、`rebindDocumentIds`、`mintRandomElementId`、`WorkspaceError` |
+| `platejs/workspace` | `createWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`parseStrictFrontmatter`、`inspectFrontmatterCloudSafe`、`inspectDocumentMetaCloudSafe`、`DEFAULT_CLOUD_SAFE_POLICY`、`WorkspaceError` |
+| `platejs/workspace/local` | `openWorkspace`、`attachWorkspaceCoordinator`、`coordinatedWorkspaceTransport` |
+| `platejs/workspace/history` | `createWorkspaceBranch`、`createWorkspaceUndoManager`、`createWorkspaceCheckpoints`、`createDocumentCheckpoints` |
+| `platejs/workspace/multibuffer` | `createMultiBuffer`、`WORKSPACE_MULTIBUFFER_ORIGIN` |
+| `platejs/workspace/skeleton` | `openDocumentSkeleton`、`extractDocumentSkeleton` |
+| `platejs/workspace/fs` | `openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`directoryHandleFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`rebindDocumentIds`、`mintRandomElementId` |
+| `platejs/workspace/transclusion` | `createWorkspaceTransclusion`、`attachTransclusionPortal`、`detachTransclusionPortal`、`flattenTransclusions`、`isTransclusionEditorMutable`、`validateTransclusionGraph` |
+| `platejs/workspace/search` | `searchWorkspace`、`replaceInWorkspace`、`createSkeletonSearchCursor`、`createWorkspaceSearchMultiBuffer`、`SearchRevisionMismatchError` |
+| `platejs/workspace/context` | `packWorkspaceContext`、`rankWorkspaceGraph`、`applyWorkspacePatch` |
+| `platejs/workspace/diagnostics` | `connectWorkspaceDiagnostics`、`applyWorkspaceDiagnosticActions`、`locateMultiBufferDiagnostic`、`createMultiBufferDiagnosticDecorationSource` |
 | `platejs/workspace/blobs` | `createBlobStore`、`createBlobUploadHandler`、`createBlobUrlCache`、`fileSystemBlobStorageAdapter`、`createMemoryBlobRemote`、`scanDocumentBlobRefs`、`collectWorkspaceBlobGarbage`、`syncWorkspaceBlobs`、`isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`、`isBlobHash`、`parseBlobHash`、`sniffSafeBlobMimeType`、`deriveBlobSlotId`、`createSha256Hasher`、`BLOB_INLINE_THRESHOLD_BYTES`、`DEFAULT_BLOB_CHUNK_BYTES`、`MIN_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_INDEX`、`BlobStoreError` |
 | `platejs/workspace/query` | `createWorkspaceQueryStore`、`compileFts5Query`、`compileShapeFilterToSql`、`compileRecordFilterToSql`、`extractDocumentBodyText`、`WorkspaceQueryError` |
 | `platejs/workspace/react` | `WorkspaceProvider`、`useWorkspace`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape` |

@@ -53,12 +53,9 @@ import {
   sliceIndexedDocumentBlocks,
 } from '../src/sync/wire/skeleton';
 import { socketTransport } from '../src/sync/wire/transport';
-import {
-  coordinatedWorkspaceTransport,
-  createWorkspace,
-  parseDocId,
-  type SkeletonBlockSource,
-} from '../src/workspace/index';
+import { createWorkspace, parseDocId } from '../src/workspace/index';
+import { coordinatedWorkspaceTransport } from '../src/workspace/local';
+import type { SkeletonBlockSource } from '../src/workspace/search';
 import {
   createWorkspaceSocketCodec,
   createWorkspaceSyncServer,
@@ -66,6 +63,7 @@ import {
   loopbackWorkspaceTransport,
   multiplexWorkspaceSocket,
 } from '../src/workspace/server/index';
+import { openDocumentSkeleton } from '../src/workspace/skeleton/index';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const isLight = process.argv.includes('--light');
@@ -737,8 +735,9 @@ const runWorkspaceSkeletonAndLensInvariants = async (): Promise<void> => {
   });
 
   // Zero existence oracle: blocked peer gets identical null for existing & missing docs.
-  const blockedExisting = await wsBlocked.openSkeleton(docId);
-  const blockedMissing = await wsBlocked.openSkeleton(
+  const blockedExisting = await openDocumentSkeleton(wsBlocked, docId);
+  const blockedMissing = await openDocumentSkeleton(
+    wsBlocked,
     mustDocId('does-not-exist')
   );
 
@@ -748,7 +747,7 @@ const runWorkspaceSkeletonAndLensInvariants = async (): Promise<void> => {
   );
 
   // Restricted peer sees ONLY the 3 public blocks (project-before-slice!).
-  const view = await wsRestricted.openSkeleton(docId);
+  const view = await openDocumentSkeleton(wsRestricted, docId);
 
   assert(view !== null, 'restricted peer should open skeleton');
   assert(
@@ -1027,7 +1026,7 @@ const runScaleGate = async (): Promise<void> => {
     transport: meteredTransport,
   });
 
-  const view = await ws.openSkeleton(docId, { limit: 200 });
+  const view = await openDocumentSkeleton(ws, docId, { limit: 200 });
 
   assert(view !== null, 'scale openSkeleton must succeed');
   const firstBatch = await view.hydrateViewport(0, 800);
@@ -1566,7 +1565,9 @@ const runClosePanelRegressions = async (): Promise<void> => {
       transport: countingTransport,
     });
 
-    const view = await ws.openSkeleton(docId, { localSource: localCache });
+    const view = await openDocumentSkeleton(ws, docId, {
+      localSource: localCache,
+    });
 
     assert(view !== null, 'openSkeleton with localSource should succeed');
     // Local SHA-256 verified cache hit -> 0 remote doc-blocks RPCs!

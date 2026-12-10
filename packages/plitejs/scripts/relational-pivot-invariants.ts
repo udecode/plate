@@ -9,6 +9,7 @@ import {
   createRecordConstraintsAnalyzer,
 } from '../src/diagnostics';
 import {
+  type EditorDocumentValue,
   type EditorJsonValue,
   EditorRecordConstraintError,
   type RecordConstraintViolation,
@@ -23,11 +24,7 @@ import {
   property,
 } from '../src/index';
 import { localSync } from '../src/sync/local';
-import {
-  type DocSummary,
-  type EditorDocumentValue,
-  parseDocId,
-} from '../src/workspace';
+import { type DocSummary, parseDocId } from '../src/workspace';
 import {
   type RecordAggregateGroup,
   type SqliteQueryDriver,

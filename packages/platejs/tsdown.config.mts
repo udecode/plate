@@ -117,13 +117,22 @@ export const plateAdditionalEntries = [
   'src/workspace/index.ts',
   'src/workspace/blobs/index.ts',
   'src/workspace/branch-inbox/index.ts',
+  'src/workspace/context/index.ts',
+  'src/workspace/diagnostics/index.ts',
   'src/workspace/document-tabs/index.ts',
+  'src/workspace/fs/index.ts',
   'src/workspace/gitsync/index.ts',
+  'src/workspace/history/index.ts',
+  'src/workspace/local/index.ts',
   'src/workspace/migrator/index.ts',
+  'src/workspace/multibuffer/index.ts',
   'src/workspace/query/index.ts',
+  'src/workspace/search/index.ts',
   'src/workspace/server/index.ts',
+  'src/workspace/skeleton/index.ts',
   'src/workspace/supertags/index.ts',
   'src/workspace/synced-block/index.ts',
+  'src/workspace/transclusion/index.ts',
   'src/workspace/react/index.ts',
 ] as const;
 
@@ -261,11 +270,47 @@ export default createPlatePackageConfig({
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
     {
+      entry: 'dist/workspace/context/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/workspace/diagnostics/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/workspace/fs/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/workspace/history/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/workspace/local/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/workspace/multibuffer/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
       entry: 'dist/workspace/query/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
     {
+      entry: 'dist/workspace/search/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
       entry: 'dist/workspace/server/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/workspace/skeleton/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/workspace/transclusion/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
   ],

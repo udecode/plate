@@ -50,7 +50,8 @@ import {
   createBlobUrlCache,
 } from '../src/workspace/blobs/index';
 import { createWorkspace } from '../src/workspace/index';
-import { createDocumentSkeletonView } from '../src/workspace/skeleton-view';
+import { openDocumentSkeleton } from '../src/workspace/skeleton/index';
+import { createDocumentSkeletonView } from '../src/workspace/skeleton/skeleton-view';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const light = process.argv.includes('--light');
@@ -1599,7 +1600,7 @@ const verifyRegressionProbes = async () => {
   r7Ws.create({ id: 'd2', initialValue: docWith(p('doc-two')) });
   const r7Gov = createMemoryPressureGovernor({ maxBytes: 512 });
   const detachR7Gov = attachMemoryGovernor(r7Ws, r7Gov);
-  const r7Skel = await r7Ws.openSkeleton('d2');
+  const r7Skel = await openDocumentSkeleton(r7Ws, 'd2');
 
   assert.ok(r7Skel);
   assert.ok(

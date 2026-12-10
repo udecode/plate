@@ -18,6 +18,7 @@ import type {
   BranchReviewComment,
   BranchWriteSetPolicy,
 } from 'platejs/workspace/branch-inbox';
+import { createWorkspaceBranch } from 'platejs/workspace/history';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -198,7 +199,7 @@ const createBranchReview = () => {
   for (const { id, live, summary } of SEEDS) {
     workspace.create({ id, initialValue: toDoc(live), summary });
   }
-  const branch = workspace.branch();
+  const branch = createWorkspaceBranch(workspace);
   for (const { edits, id, live } of SEEDS) {
     const head = toDoc({ ...live, ...edits }) as SnapshotInput;
     branch.doc(id).update.value.replace(head);

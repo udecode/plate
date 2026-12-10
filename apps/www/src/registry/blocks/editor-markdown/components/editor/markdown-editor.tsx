@@ -51,7 +51,7 @@ import {
   TablePlugin,
   TableRowPlugin,
 } from 'platejs/table/react';
-import { type BlockIdSpanMap, rebindDocumentIds } from 'platejs/workspace';
+import { type BlockIdSpanMap, rebindDocumentIds } from 'platejs/workspace/fs';
 import * as React from 'react';
 import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
 import remarkCjkFriendly from 'remark-cjk-friendly/bidi';

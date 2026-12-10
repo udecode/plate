@@ -25,13 +25,13 @@ import {
 } from '../src/diagnostics';
 import { history } from '../src/history';
 import { createEditorView } from '../src/index';
+import { createWorkspace } from '../src/workspace';
 import {
   applyWorkspaceDiagnosticActions,
   connectWorkspaceDiagnostics,
-  createMultiBuffer,
   createMultiBufferDiagnosticDecorationSource,
-  createWorkspace,
-} from '../src/workspace';
+} from '../src/workspace/diagnostics';
+import { createMultiBuffer } from '../src/workspace/multibuffer';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = new Set(process.argv.slice(2));
@@ -608,8 +608,8 @@ async function runAsyncAndWorkspaceInvariants() {
       'Workspace remove failed to purge external owner diagnostics'
     );
 
-    mb.dispose();
-    conn.dispose();
+    mb.destroy();
+    conn.destroy();
     ws.destroy();
     reached.add('workspace-branch-propose-and-acl-purge');
   }
