@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-slash-code-block-casing",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-slash-code-block-casing.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Use sentence case for the Code block slash menu item",
+  "targets": [
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-slash-sentence-case-code-block-b0aa2897",
+      "kind": "fix",
+      "summary": "Use sentence case for the Code block slash menu item",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-slash-code-block-casing",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

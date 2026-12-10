@@ -816,7 +816,7 @@ const groups: Group[] = [
           icon: <Code2 />,
           isAvailable: (editor) => editor.plugin(BaseCodeBlockPlugin).installed,
           keywords: ['codeblock', '```'],
-          label: 'Code Block',
+          label: 'Code block',
           shortcut: '```',
           onSelect: (_editor, tx) =>
             tx.plugin(BaseCodeBlockPlugin).upsert({}, { select: true }),
@@ -1194,7 +1194,7 @@ const groups: Group[] = [
             editor.plugin(BaseCodeBlockPlugin).installed &&
             !editor.read.nodes.some({ type: BaseCodeBlockPlugin }),
           keywords: ['convert', 'turn code', 'turn codeblock'],
-          label: `${TURN_INTO_PREFIX}Code Block`,
+          label: `${TURN_INTO_PREFIX}Code block`,
           onSelect: (_editor, tx) => {
             tx.plugin(BaseCodeBlockPlugin).toggle();
           },
