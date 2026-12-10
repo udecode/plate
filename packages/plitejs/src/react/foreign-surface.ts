@@ -45,13 +45,11 @@ import {
 } from '../internal/shadow-dom';
 import { ElementContext, ElementNodeKeyContext } from './context';
 import type { EditableDOMRuntime } from './editable/editable-dom-runtime';
+import { getHistoryDirectionFromNativeEvent } from './editable/history-keyboard';
 import { isTextFieldTarget } from './editable/input-controller';
 import { resolveEditableEventTarget } from './editable/interaction-owner';
 import { getSnapshot } from './editable/runtime-editor-api';
-import {
-  dispatchForeignUndo,
-  readUndoDirectionFromKey,
-} from './foreign-surface-undo';
+import { dispatchForeignUndo } from './foreign-surface-undo';
 import { focusPliteEditable } from './hooks/focus-plite-editable';
 import { EditableDOMRuntimeContext } from './hooks/use-claim-editable-dom-commit';
 import { useIsomorphicLayoutEffect } from './hooks/use-isomorphic-layout-effect';
@@ -520,7 +518,9 @@ export const useForeignSurface = (
         const currentOptions = optionsRef.current;
 
         if (currentOptions?.undo && !isNativeOrMenuControl(host, target)) {
-          const direction = readUndoDirectionFromKey(event.nativeEvent);
+          const direction = getHistoryDirectionFromNativeEvent(
+            event.nativeEvent
+          );
 
           if (direction && !HANDLED_UNDO_EVENTS.has(event.nativeEvent)) {
             HANDLED_UNDO_EVENTS.add(event.nativeEvent);
@@ -634,6 +634,21 @@ const resolveEdgeArrowDirection = (
  * Internal hook wiring an independent child `<Editable>` onto its enclosing
  * parent `EditableDOMRuntime` when physically DOM-contained.
  */
+const dispatchNestedHostUndo = (
+  parentRuntime: EditableDOMRuntime,
+  direction: 'redo' | 'undo'
+) => {
+  if (!parentRuntime.readOnly) {
+    parentRuntime.dispatchHistory(
+      direction,
+      'preserve',
+      undefined,
+      'check',
+      'view'
+    );
+  }
+};
+
 export const useNestedEditorSurface = ({
   childEditor,
   childRuntime,
@@ -746,15 +761,7 @@ export const useNestedEditorSurface = ({
       if (isTextFieldTarget(target)) return;
 
       HANDLED_UNDO_EVENTS.add(event);
-      if (!parentRuntime.readOnly) {
-        parentRuntime.dispatchHistory(
-          direction,
-          'preserve',
-          undefined,
-          'check',
-          'view'
-        );
-      }
+      dispatchNestedHostUndo(parentRuntime, direction);
       // native-override: route nested editor beforeinput historyUndo/historyRedo to parent when undo is host
       event.preventDefault();
       event.stopPropagation();
@@ -807,19 +814,11 @@ export const useNestedEditorSurface = ({
       }
 
       if (options?.undo === 'host' && !readOnly && !isTextFieldTarget(target)) {
-        const direction = readUndoDirectionFromKey(event.nativeEvent);
+        const direction = getHistoryDirectionFromNativeEvent(event.nativeEvent);
 
         if (direction && !HANDLED_UNDO_EVENTS.has(event.nativeEvent)) {
           HANDLED_UNDO_EVENTS.add(event.nativeEvent);
-          if (!parentRuntime.readOnly) {
-            parentRuntime.dispatchHistory(
-              direction,
-              'preserve',
-              undefined,
-              'check',
-              'view'
-            );
-          }
+          dispatchNestedHostUndo(parentRuntime, direction);
           // native-override: route nested editor undo/redo to parent #14 history before child history handler runs
           event.preventDefault();
           event.stopPropagation();

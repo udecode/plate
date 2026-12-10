@@ -346,7 +346,11 @@ export function DatabaseElement(
     },
     undo:
       readOnly || !edit
-        ? undefined
+        ? {
+            mode: 'local',
+            redo: () => true,
+            undo: () => true,
+          }
         : {
             focusPolicy: 'preserve',
             matchTopEntry: (entry) =>

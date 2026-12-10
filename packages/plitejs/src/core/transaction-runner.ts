@@ -1079,13 +1079,6 @@ export const undoEditorHistoryStepById = (
 export const hasEditorHistoryRuntime = (editor: Editor): boolean =>
   peekOwnerStore(editor)?.historyRuntime !== undefined;
 
-export const flushEditorHistorySessionOwners = (
-  editor: Editor,
-  direction: 'redo' | 'undo'
-): void => {
-  peekOwnerStore(editor)?.historyRuntime?.flushSessionOwners(editor, direction);
-};
-
 export const hasEditorPendingHistoryReplay = (editor: Editor): boolean =>
   peekOwnerStore(editor)?.historyRuntime?.hasPendingReplay() ?? false;
 

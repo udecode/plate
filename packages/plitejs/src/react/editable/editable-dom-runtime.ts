@@ -2206,7 +2206,7 @@ export class EditableDOMRuntime {
     rootCheck: HistoryRootCheck,
     origin: HistoryReplayOrigin,
     replayOptions?: HistoryReplayOptions,
-    beforeReplay?: (direction: 'redo' | 'undo') => boolean
+    onStarted?: (handled: boolean) => void
   ): Promise<EditableHistoryReplayResult> {
     const root = this.rootElement;
 
@@ -2224,9 +2224,6 @@ export class EditableDOMRuntime {
       return this.connected && this.rootElement === root
         ? { reason: 'composing', status: 'unavailable' }
         : { reason: 'unmounted', status: 'unavailable' };
-    }
-    if (beforeReplay && !beforeReplay(direction)) {
-      return { status: 'empty' };
     }
 
     const active = focusedElementOnPage(root);
@@ -2288,6 +2285,12 @@ export class EditableDOMRuntime {
               run
             )
           : run();
+
+      onStarted?.(
+        replayed.status === 'applied' ||
+          replayed.status === 'pending' ||
+          replayed.status === 'busy'
+      );
 
       // A settled result also waits one microtask, so focus repair has one timing for every replay.
       result = await (replayed.status === 'pending'
@@ -2405,15 +2408,15 @@ export class EditableDOMRuntime {
     onOutcome?: (result: EditableHistoryReplayResult) => void,
     rootCheck: HistoryRootCheck = 'check',
     origin: HistoryReplayOrigin = 'view',
-    replayOptions?: HistoryReplayOptions,
-    beforeReplay?: (direction: 'redo' | 'undo') => boolean
-  ): void {
+    replayOptions?: HistoryReplayOptions
+  ): boolean {
     const deliver = (result: EditableHistoryReplayResult) => {
       this.observeHistoryReplay(direction, () =>
         this.historyReplayHandler({ direction, result })
       );
       this.observeHistoryReplay(direction, () => onOutcome?.(result));
     };
+    let handled = false;
 
     void this.replayHistory(
       direction,
@@ -2421,11 +2424,15 @@ export class EditableDOMRuntime {
       rootCheck,
       origin,
       replayOptions,
-      beforeReplay
+      (started) => {
+        handled = started;
+      }
     ).then(deliver, (error: unknown) => {
       this.reportHistoryReplayError(direction, 'replay', error);
       deliver({ status: 'failed' });
     });
+
+    return handled;
   }
 
   dispatchRevert(

@@ -1,12 +1,4 @@
-import type {
-  DocumentChange,
-  EditorEffect,
-  NodeKey,
-  Path,
-  Point,
-  Range,
-  Selection,
-} from '../index';
+import type { HistoryBatchEntry, NodeKey, Path, Point, Range } from '../index';
 import {
   hasDirectOwnedEditorNode,
   registerClosedShadowRoot,
@@ -129,22 +121,6 @@ export const createSyncEpoch = (initialRevision = 0): SyncEpoch => {
 /** Direction when leaving a foreign surface back into its enclosing editor. */
 export type ForeignSurfaceExitDirection = 'backward' | 'block' | 'forward';
 
-/** History batch entry inspected by `ForeignSurfaceUndo.matchTopEntry`. */
-export type ForeignSurfaceHistoryEntry = Readonly<{
-  /** Canonical change to apply when this batch is consumed. */
-  change: DocumentChange;
-  /** Effects to emit when this batch is consumed. */
-  effects: readonly EditorEffect[];
-  /** Selection after the original batch was applied. */
-  selectionAfter: Selection;
-  /** Additional named root owning `selectionAfter`; omit for the primary root. */
-  selectionAfterRoot?: string;
-  /** Selection before the original batch was applied. */
-  selectionBefore: Selection;
-  /** Additional named root owning `selectionBefore`; omit for the primary root. */
-  selectionBeforeRoot?: string;
-}>;
-
 /** Explicit undo participation mode for a foreign surface (#14-safe). */
 export type ForeignSurfaceUndo =
   | Readonly<{
@@ -156,7 +132,7 @@ export type ForeignSurfaceUndo =
        * `'outside-scope'`.
        */
       matchTopEntry?: (
-        entry: ForeignSurfaceHistoryEntry,
+        entry: HistoryBatchEntry,
         direction: 'redo' | 'undo'
       ) => boolean;
       mode: 'host';

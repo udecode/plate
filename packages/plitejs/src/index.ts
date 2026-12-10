@@ -476,6 +476,7 @@ export type {
   EditorEffectHistoryReplayContext,
   EditorEffectHistoryReplayResult,
   HistoryApi,
+  HistoryBatchEntry,
   HistoryEntrySummary,
   HistoryMissingParentPolicy,
   HistoryOutcome,

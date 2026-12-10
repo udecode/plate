@@ -233,7 +233,6 @@ export type EditorHistoryRuntime = Readonly<{
   findUndoStepIds: (
     predicate: (entry: EditorHistoryUndoStepSummary) => boolean
   ) => readonly string[];
-  flushSessionOwners: (editor: Editor, direction: 'redo' | 'undo') => void;
   forgetStep: (step: string) => boolean;
   hasPendingReplay: () => boolean;
   headRoots: (

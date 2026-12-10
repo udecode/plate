@@ -1,4 +1,6 @@
-import type { Editor, EditorEffectType } from './editor';
+import type { DocumentChange } from '../core/document-change';
+import type { Editor, EditorEffect, EditorEffectType } from './editor';
+import type { Selection } from './selection';
 
 export type StateFieldHistoryPolicy = 'push' | 'skip';
 
@@ -52,9 +54,34 @@ export type HistoryScopeFilter = Readonly<{
   origins?: readonly string[];
 }>;
 
+/** Read-only history batch entry inspected by `matchEntry` and `ForeignSurfaceUndo.matchTopEntry`. */
+export type HistoryBatchEntry = Readonly<{
+  /** Canonical change to apply when this batch is consumed. */
+  change: DocumentChange;
+  /** Effects to emit when this batch is consumed. */
+  effects: readonly EditorEffect[];
+  /** Selection after the original batch was applied. */
+  selectionAfter: Selection;
+  /** Additional named root owning `selectionAfter`; omit for the primary root. */
+  selectionAfterRoot?: string;
+  /** Selection before the original batch was applied. */
+  selectionBefore: Selection;
+  /** Additional named root owning `selectionBefore`; omit for the primary root. */
+  selectionBeforeRoot?: string;
+}>;
+
 /** Options for scoped `editor.api.history.undo` / `redo` calls. */
 export type HistoryReplayOptions = HistoryScopeFilter &
   Readonly<{
+    /**
+     * Optional predicate gating each candidate batch right before replay
+     * (including after a skipped session-step cascade). Returning `false`
+     * stops replay with `{ reason: 'outside-scope', status: 'blocked' }`.
+     */
+    matchEntry?: (
+      entry: HistoryBatchEntry,
+      direction: 'redo' | 'undo'
+    ) => boolean;
     onMissingParent?: HistoryMissingParentPolicy;
   }>;
 

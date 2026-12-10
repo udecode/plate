@@ -938,9 +938,15 @@ const BUSY_HISTORY_RESULT = Object.freeze({
 const FAILED_HISTORY_RESULT = Object.freeze({
   status: 'failed',
 }) satisfies HistorySettlement;
+const OUTSIDE_SCOPE_HISTORY_RESULT = Object.freeze({
+  reason: 'outside-scope',
+  status: 'blocked',
+}) satisfies HistorySettlement;
 const RECORDED_HISTORY_RESULT = Object.freeze({
   status: 'recorded',
 }) satisfies HistoryRecordResult;
+const usesSelectiveReplay = (options?: HistoryReplayOptions): boolean =>
+  hasScopeFilter(options) || options?.onMissingParent !== undefined;
 
 const reportFirstWrite = (editor: Editor, cause: unknown) => {
   reportEditorLifecycleError({
@@ -2768,9 +2774,10 @@ const createHistoryPlugin = <
                 }
                 return editedDuringClaim || ownerResult.cascade === false
                   ? EMPTY_HISTORY_RESULT
-                  : scopedReplayOptions
+                  : scopedReplayOptions &&
+                      usesSelectiveReplay(scopedReplayOptions)
                     ? replaySelective(direction, scopedReplayOptions, false)
-                    : replayHead(direction, false);
+                    : replayHead(direction, false, scopedReplayOptions);
               }
               getEditorRuntime(owner).update(
                 (tx) => {
@@ -3016,7 +3023,12 @@ const createHistoryPlugin = <
 
           return replaySelective(
             direction,
-            { onMissingParent: 'block' },
+            {
+              ...(scopedReplayOptions?.matchEntry
+                ? { matchEntry: scopedReplayOptions.matchEntry }
+                : {}),
+              onMissingParent: 'block',
+            },
             false
           );
         }
@@ -3058,6 +3070,13 @@ const createHistoryPlugin = <
           } catch {
             return Object.freeze({ reason: 'read-only', status: 'blocked' });
           }
+        }
+
+        if (
+          scopedReplayOptions?.matchEntry &&
+          !scopedReplayOptions.matchEntry(entry.batch, direction)
+        ) {
+          return OUTSIDE_SCOPE_HISTORY_RESULT;
         }
 
         const sessionEffect = entry.batch.effects.find(
@@ -3115,8 +3134,8 @@ const createHistoryPlugin = <
             return replay(
               direction,
               false,
-              hasScopeFilter(replayOptions) ||
-                replayOptions?.onMissingParent !== undefined
+              usesSelectiveReplay(replayOptions) ||
+                replayOptions?.matchEntry !== undefined
                 ? replayOptions
                 : undefined
             );
@@ -3402,6 +3421,13 @@ const createHistoryPlugin = <
         );
 
         if (targetIndex === -1) return EMPTY_HISTORY_RESULT;
+        if (
+          targetIndex > 0 &&
+          replayOptions.matchEntry &&
+          !replayOptions.matchEntry(entries[targetIndex].batch, direction)
+        ) {
+          return OUTSIDE_SCOPE_HISTORY_RESULT;
+        }
 
         return replayEntryAtIndex(
           direction,
@@ -3760,18 +3786,16 @@ const createHistoryPlugin = <
         record: (effect, value, recordOptions) =>
           recordHistoryStep(editor, effect, value, recordOptions),
         redo: (replayOptions) =>
-          hasScopeFilter(replayOptions) ||
-          replayOptions?.onMissingParent !== undefined
+          usesSelectiveReplay(replayOptions)
             ? replaySelective('redo', replayOptions ?? {})
-            : replay('redo'),
+            : replay('redo', true, replayOptions),
         register: (effect, owner) =>
           registerHistorySessionOwner(editor, effect, owner),
         revert: (target, revertOptions) => revertEntries(target, revertOptions),
         undo: (replayOptions) =>
-          hasScopeFilter(replayOptions) ||
-          replayOptions?.onMissingParent !== undefined
+          usesSelectiveReplay(replayOptions)
             ? replaySelective('undo', replayOptions ?? {})
-            : replay('undo'),
+            : replay('undo', true, replayOptions),
       } satisfies HistoryApi;
     },
     enabled: options.enabled as TEnabled,
@@ -4010,25 +4034,6 @@ const createHistoryPlugin = <
 
               return matched;
             }),
-          flushSessionOwners: (targetEditor, direction) => {
-            const owner = getEditorRuntimeOwner(targetEditor);
-
-            if (targetEditor !== owner && targetEditor.read.view.isReadOnly()) {
-              return;
-            }
-            if (isProposeOnlyView(targetEditor)) return;
-            if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
-              return;
-            }
-            if (
-              readPendingHistoryReplay(targetEditor) ||
-              isFlushingHistorySessionOwners(targetEditor)
-            ) {
-              return;
-            }
-
-            flushHistorySessionOwners(targetEditor, direction);
-          },
           forgetStep: (step) => forgetHistoryStep(editor, step),
           hasPendingReplay: () =>
             withPublishedHistoryState(

@@ -267,6 +267,7 @@ export const applyModelOwnedHistoryIntent = ({
   focusPolicy = 'restore-root',
   origin = 'view',
   replayOptions,
+  requireHandled = false,
   rootCheck = 'check',
   runtime,
 }: {
@@ -275,6 +276,7 @@ export const applyModelOwnedHistoryIntent = ({
   focusPolicy?: EditorHistoryFocusPolicy;
   origin?: HistoryReplayOrigin;
   replayOptions?: HistoryReplayOptions;
+  requireHandled?: boolean;
   rootCheck?: HistoryRootCheck;
   runtime?: EditableDOMRuntime | null;
 }) => {
@@ -282,7 +284,7 @@ export const applyModelOwnedHistoryIntent = ({
 
   if (!historyRuntime || editor.read.view.isReadOnly()) return false;
 
-  historyRuntime.dispatchHistory(
+  const handled = historyRuntime.dispatchHistory(
     direction,
     focusPolicy,
     undefined,
@@ -290,7 +292,8 @@ export const applyModelOwnedHistoryIntent = ({
     origin,
     replayOptions
   );
-  return true;
+
+  return requireHandled ? handled : true;
 };
 
 export const applyModelOwnedHistoryRevert = ({

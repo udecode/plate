@@ -298,7 +298,6 @@ export {
   readEditorCommitHistoryEntry,
   readEditorCommitHistoryStep,
   findEditorUndoStepIds,
-  flushEditorHistorySessionOwners,
   hasEditorHistoryRuntime,
   hasEditorPendingHistoryReplay,
   readEditorHistoryHeadRoots,

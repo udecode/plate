@@ -6,7 +6,10 @@ import {
   useGlobalHistoryShortcuts as usePliteGlobalHistoryShortcuts,
   type UseGlobalHistoryShortcutsOptions as UsePliteGlobalHistoryShortcutsOptions,
 } from '../../plite-react';
-import { hasOpenBlockingOverlay } from '../../utils/shortcuts';
+import {
+  hasOpenBlockingOverlay,
+  type ShortcutDocumentLike,
+} from '../../utils/shortcuts';
 import { useOptionalEditor } from './useEditor';
 
 export type {
@@ -14,6 +17,19 @@ export type {
   GlobalHistoryShortcutRule,
   UseGlobalHistoryShortcutsOptions,
 } from '../../plite-react';
+
+const hasOverlayInShadowRoot = (
+  targetElement: Element | null,
+  root: Node | null | undefined
+): boolean =>
+  Boolean(
+    root &&
+    root.nodeType === 11 &&
+    hasOpenBlockingOverlay(
+      targetElement,
+      root as unknown as ShortcutDocumentLike
+    )
+  );
 
 /**
  * Bind document- or ShadowRoot-level `Mod+Z` / `Mod+Shift+Z` (`Ctrl+Y`)
@@ -26,18 +42,37 @@ export function useGlobalHistoryShortcuts(
   options: UsePliteGlobalHistoryShortcutsOptions = {}
 ): void {
   const { allowInOverlay = false, blockWhen, ...rest } = options;
-  const editor = useOptionalEditor();
+  const hasExplicitEditor = options.editor !== undefined;
+  const contextEditor = useOptionalEditor();
   const around = useOptionalEditorContext();
   const followsRoot =
-    editor !== null &&
+    contextEditor !== null &&
     around !== null &&
-    getViewPresentation(editor) === getViewPresentation(around);
+    getViewPresentation(contextEditor) === getViewPresentation(around);
+  const overlayEditor = hasExplicitEditor
+    ? options.editor
+    : (contextEditor ?? around);
 
   const resolvedBlockWhen: GlobalHistoryShortcutRule | undefined =
     allowInOverlay
       ? blockWhen
       : (context) => {
-          if (hasOpenBlockingOverlay(context.target, context.document)) {
+          if (hasOpenBlockingOverlay(context.targetElement, context.document)) {
+            return true;
+          }
+
+          const targetRoot = context.targetElement?.getRootNode();
+
+          if (hasOverlayInShadowRoot(context.targetElement, targetRoot)) {
+            return true;
+          }
+
+          const mountedRoot = overlayEditor?.api.dom.root?.()?.getRootNode();
+
+          if (
+            mountedRoot !== targetRoot &&
+            hasOverlayInShadowRoot(context.targetElement, mountedRoot)
+          ) {
             return true;
           }
           if (!blockWhen) return false;
@@ -53,8 +88,8 @@ export function useGlobalHistoryShortcuts(
     ...rest,
     allowInOverlay,
     blockWhen: resolvedBlockWhen,
-    ...(options.editor === undefined && editor && !followsRoot
-      ? { editor }
+    ...(!hasExplicitEditor && contextEditor && !followsRoot
+      ? { editor: contextEditor }
       : {}),
   });
 }
