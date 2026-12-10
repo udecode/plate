@@ -54,7 +54,13 @@ import {
   viewDisplayName,
 } from 'platejs/database';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   Popover,
@@ -456,7 +462,28 @@ export function DatabaseViewTabs({
 }) {
   const [menuViewId, setMenuViewId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const tablistRef = useRef<HTMLDivElement>(null);
   const canAdd = database.views.length < MAX_VIEWS;
+
+  useEffect(() => {
+    const list = tablistRef.current;
+    if (!list || list.scrollWidth <= list.clientWidth) return;
+
+    const activeTab = list.querySelector<HTMLElement>(
+      '[role="tab"][aria-selected="true"]'
+    );
+    if (!activeTab) return;
+
+    const pad = 16;
+    const listRect = list.getBoundingClientRect();
+    const tabRect = activeTab.getBoundingClientRect();
+
+    if (tabRect.right + pad > listRect.right) {
+      list.scrollLeft += tabRect.right + pad - listRect.right;
+    } else if (tabRect.left - pad < listRect.left) {
+      list.scrollLeft -= listRect.left - (tabRect.left - pad);
+    }
+  }, [activeView.id]);
 
   const handleAddView = (layout: DatabaseLayout) => {
     if (!edit) return;
@@ -471,7 +498,7 @@ export function DatabaseViewTabs({
 
   return (
     <div
-      className="flex max-w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto text-muted-foreground [scrollbar-width:none]"
+      className="flex max-w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto text-muted-foreground [scrollbar-width:none] max-sm:pr-4"
       onKeyDown={(event) => {
         if (
           menuViewId !== null ||
@@ -500,6 +527,7 @@ export function DatabaseViewTabs({
         event.preventDefault();
         tabs[nextIndex].focus();
       }}
+      ref={tablistRef}
       role="tablist"
       tabIndex={-1}
     >

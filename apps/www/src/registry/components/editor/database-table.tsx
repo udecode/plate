@@ -2810,7 +2810,7 @@ export function DatabaseTable({
       )}
       <div
         className={cn(
-          'relative z-50 max-h-[min(70vh,40rem)] overflow-auto pb-3',
+          'relative z-50 max-h-[min(70vh,40rem)] overflow-auto pb-3 max-sm:mr-[calc(50%-50vw)]',
           edit && '-ml-6 sm:-ml-15'
         )}
         data-database-table-scroll=""

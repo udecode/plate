@@ -455,7 +455,7 @@ export function DatabaseElement(
                 )}
               </div>
             )}
-            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-1.5">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-1.5 max-sm:mr-[calc(50%-50vw)] max-sm:flex-col max-sm:items-stretch">
               <DatabaseViewTabs
                 activeView={effectiveView}
                 database={data.database}

@@ -993,7 +993,7 @@ export function DatabaseBoard({
         </div>
       )}
       <div
-        className="flex items-start gap-3 overflow-x-auto pb-2"
+        className="flex items-start gap-3 overflow-x-auto pb-2 max-sm:mr-[calc(50%-50vw)] max-sm:pr-4"
         data-dragging={isDragging ? '' : undefined}
         ref={root}
       >
