@@ -7857,6 +7857,7 @@
       "dependsOn": [
         "source-hash:partition:authored",
         "source-hash:partition:ink",
+        "source-hash:partition:media",
         "source-hash:partition:mention",
         "source-hash:partition:sync",
         "source-hash:partition:sync-server",
