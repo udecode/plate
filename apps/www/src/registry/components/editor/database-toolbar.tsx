@@ -167,7 +167,7 @@ function LayoutGrid({
 }
 
 const tabButtonClassName =
-  'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-sm transition-colors hover:bg-accent disabled:opacity-50 [&_svg]:size-3.5';
+  'inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap transition-colors hover:bg-accent disabled:opacity-50 [&_svg]:size-3.5';
 
 const iconButtonClassName =
   'inline-flex h-7 items-center justify-center gap-1 rounded px-1.5 text-xs transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50 [&_svg]:size-3.5';
@@ -259,7 +259,7 @@ function ViewMenuPopover({
       open={open}
     >
       <FloatingPopoverAnchor element={anchorEl} />
-      <span className="inline-flex" ref={setAnchorEl}>
+      <span className="inline-flex shrink-0" ref={setAnchorEl}>
         {children}
       </span>
       <FloatingPopoverContent
@@ -471,7 +471,7 @@ export function DatabaseViewTabs({
 
   return (
     <div
-      className="flex flex-wrap items-center gap-1 text-muted-foreground"
+      className="flex max-w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto text-muted-foreground [scrollbar-width:none]"
       onKeyDown={(event) => {
         if (
           menuViewId !== null ||
@@ -569,7 +569,7 @@ export function DatabaseViewTabs({
           <PopoverTrigger asChild>
             <button
               aria-label="Add view"
-              className="inline-flex size-7 items-center justify-center rounded-full hover:bg-accent hover:text-foreground disabled:opacity-50 [&_svg]:size-3.5"
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-accent hover:text-foreground disabled:opacity-50 [&_svg]:size-3.5"
               disabled={!canAdd}
               title={canAdd ? 'Add view' : `Maximum ${MAX_VIEWS} views reached`}
               type="button"

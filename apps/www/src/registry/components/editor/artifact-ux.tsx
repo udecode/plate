@@ -319,15 +319,15 @@ export type ArtifactDesignOptions = Readonly<{
 }>;
 
 const ALL_DESIGN_OPTIONS: ArtifactDesignOptions = {
-  accent: ARTIFACT_DESIGN_ACCENTS,
-  padding: ARTIFACT_DESIGN_PADDINGS,
-  radius: ARTIFACT_DESIGN_RADII,
-  surface: ARTIFACT_DESIGN_SURFACES,
-  tone: ARTIFACT_DESIGN_TONES,
+  accent: ['default', 'blue', 'emerald', 'violet'],
+  padding: ['compact', 'comfortable', 'spacious'],
+  radius: ['sm', 'md', 'lg', 'xl', '2xl', 'full'],
+  surface: ['default', 'subtle', 'elevated', 'dark'],
+  tone: ['zinc', 'blue', 'emerald', 'amber', 'rose', 'violet'],
 };
 
 const SEGMENT_PILL =
-  'h-6 rounded-md px-2 text-xs font-medium text-muted-foreground capitalize transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs';
+  'h-6 shrink-0 rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground capitalize transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs';
 
 const SWATCH =
   'grid size-6 place-items-center rounded-full ring-offset-2 ring-offset-background transition-[box-shadow,transform] outline-none hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 aria-checked:ring-2 aria-checked:ring-foreground';
@@ -434,6 +434,12 @@ export function ArtifactDesignInspector({
   target: string;
   value: ArtifactDesignTokenValues;
 }) {
+  const activeTone = value.tone ?? 'zinc';
+  const activeAccent = value.accent ?? 'default';
+  const activeSurface = value.surface ?? 'default';
+  const activePadding = value.padding ?? 'comfortable';
+  const activeRadius = value.radius ?? 'md';
+
   const pills = <T extends string>(
     token: 'padding' | 'radius' | 'surface',
     values: readonly T[] | undefined,
@@ -458,7 +464,7 @@ export function ArtifactDesignInspector({
   return (
     <div
       className={cn(
-        'flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg',
+        'flex w-88 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg',
         className
       )}
       data-slot="artifact-design-inspector"
@@ -502,7 +508,7 @@ export function ArtifactDesignInspector({
             {options.tone.map((tone) => (
               <button
                 key={tone}
-                aria-checked={value.tone === tone}
+                aria-checked={activeTone === tone}
                 aria-label={`tone ${tone}`}
                 className={SWATCH}
                 disabled={locked}
@@ -523,7 +529,7 @@ export function ArtifactDesignInspector({
             {options.accent.map((accent) => (
               <button
                 key={accent}
-                aria-checked={value.accent === accent}
+                aria-checked={activeAccent === accent}
                 aria-label={`accent ${accent}`}
                 className={SWATCH}
                 disabled={locked}
@@ -541,8 +547,8 @@ export function ArtifactDesignInspector({
         ) : null}
         {options.surface ? (
           <TokenRow label="Surface">
-            <div className="flex flex-wrap rounded-lg bg-muted/60 p-0.5">
-              {pills('surface', options.surface, value.surface, (surface) => ({
+            <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
+              {pills('surface', options.surface, activeSurface, (surface) => ({
                 surface,
               }))}
             </div>
@@ -550,8 +556,8 @@ export function ArtifactDesignInspector({
         ) : null}
         {options.padding ? (
           <TokenRow label="Padding">
-            <div className="flex flex-wrap rounded-lg bg-muted/60 p-0.5">
-              {pills('padding', options.padding, value.padding, (padding) => ({
+            <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
+              {pills('padding', options.padding, activePadding, (padding) => ({
                 padding,
               }))}
             </div>
@@ -559,8 +565,8 @@ export function ArtifactDesignInspector({
         ) : null}
         {options.radius ? (
           <TokenRow label="Radius">
-            <div className="flex flex-wrap rounded-lg bg-muted/60 p-0.5">
-              {pills('radius', options.radius, value.radius, (radius) => ({
+            <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
+              {pills('radius', options.radius, activeRadius, (radius) => ({
                 radius,
               }))}
             </div>
@@ -813,7 +819,7 @@ export function ArtifactVersionPicker({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-72 gap-0 p-1.5"
+        className="w-88 max-w-[calc(100vw-2rem)] gap-0 p-1.5"
         data-slot="artifact-version-picker-content"
       >
         <div className="flex h-7 items-center justify-between gap-2 ps-2">
@@ -879,30 +885,25 @@ export function ArtifactVersionPicker({
                 {onRestore && !live ? (
                   <Button
                     aria-label={`Restore v${item.version}`}
-                    className="h-6 gap-1 px-1.5 text-xs"
+                    className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
                     data-slot="artifact-version-restore"
                     onClick={() => {
                       onRestore(item.id);
                       setOpen(false);
                     }}
-                    size="sm"
+                    size="icon-xs"
+                    title={`Restore v${item.version}`}
                     type="button"
                     variant="ghost"
                   >
                     <RotateCcwIcon className="size-3" />
-                    Restore
                   </Button>
                 ) : null}
                 {onToggleBookmark ? (
                   <button
                     aria-label={`${item.bookmarked ? 'Remove bookmark' : 'Bookmark'} v${item.version}`}
                     aria-pressed={Boolean(item.bookmarked)}
-                    className={cn(
-                      'grid size-6 shrink-0 place-items-center rounded-md transition-opacity outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50',
-                      item.bookmarked || current
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover/version:opacity-100 pointer-coarse:opacity-100'
-                    )}
+                    className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
                     data-slot="artifact-version-bookmark"
                     onClick={() => onToggleBookmark(item.id)}
                     type="button"
@@ -912,7 +913,7 @@ export function ArtifactVersionPicker({
                         'size-3',
                         item.bookmarked
                           ? 'fill-amber-400 text-amber-500'
-                          : 'text-muted-foreground'
+                          : 'text-muted-foreground/70'
                       )}
                     />
                   </button>

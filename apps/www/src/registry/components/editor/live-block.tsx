@@ -23,6 +23,8 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   LockIcon,
+  MinusIcon,
+  PlusIcon,
   RotateCcwIcon,
   ShieldCheckIcon,
   Trash2Icon,
@@ -1113,25 +1115,35 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
     ),
     Button: ({ emit, props }) => {
       const { inert } = React.useContext(LiveBlockRuntimeContext);
+      const isMinus = props.label === '-';
+      const isPlus = props.label === '+';
+      const isStepIcon = isMinus || isPlus;
 
       return (
         <Button
+          aria-label={isStepIcon ? props.label : undefined}
           aria-pressed={props.active}
-          className="shadow-none"
+          className={cn('shadow-none', isStepIcon && 'size-6 p-0')}
           disabled={inert || props.disabled}
-          size={BUTTON_SIZES[props.size ?? 'sm']}
+          size={isStepIcon ? 'icon-xs' : BUTTON_SIZES[props.size ?? 'sm']}
           type="button"
           variant={props.variant ?? (props.active ? 'default' : 'outline')}
           onClick={() => emit('press')}
         >
-          {props.label}
+          {isMinus ? (
+            <MinusIcon className="size-3" />
+          ) : isPlus ? (
+            <PlusIcon className="size-3" />
+          ) : (
+            props.label
+          )}
         </Button>
       );
     },
     Card: ({ children, props }) => (
       <Card
         className={cn(
-          'gap-2 py-3.5 shadow-xs transition-colors',
+          'flex h-full flex-col gap-2 py-3.5 shadow-xs transition-colors',
           props.active && 'border-primary ring-1 ring-primary/30',
           props.highlighted && !props.active && 'border-foreground/30'
         )}
@@ -1149,7 +1161,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
             ) : null}
           </CardHeader>
         ) : null}
-        <CardContent className="flex flex-col gap-2 px-3.5">
+        <CardContent className="flex flex-1 flex-col gap-2 px-3.5 [&>button:last-child]:mt-auto [&>button:last-child]:w-full">
           {children}
         </CardContent>
       </Card>
@@ -1406,17 +1418,31 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
         </Tabs>
       );
     },
-    Text: ({ props }) => (
-      <p
-        className={cn(
-          'text-sm',
-          props.tone === 'muted' && 'text-xs text-muted-foreground',
-          props.tone === 'strong' && 'font-medium'
-        )}
-      >
-        {props.content}
-      </p>
-    ),
+    Text: ({ props }) => {
+      const isBullet = props.content.startsWith('• ');
+
+      return (
+        <p
+          className={cn(
+            'm-0! text-sm',
+            props.tone === 'muted' && 'text-xs text-muted-foreground',
+            props.tone === 'strong' && 'leading-none font-medium tabular-nums',
+            isBullet && 'flex items-start gap-1.5 leading-snug'
+          )}
+        >
+          {isBullet ? (
+            <>
+              <span aria-hidden className="shrink-0">
+                •
+              </span>
+              <span className="min-w-0">{props.content.slice(2)}</span>
+            </>
+          ) : (
+            props.content
+          )}
+        </p>
+      );
+    },
   },
 });
 
@@ -1689,7 +1715,7 @@ export function LiveBlockElement(
             {canEdit && !locked ? (
               <Button
                 aria-label="Remove block"
-                className="size-6 rounded-full text-muted-foreground opacity-0 group-focus-within/live-block:opacity-100 group-hover/live-block:opacity-100 focus-visible:opacity-100 max-sm:opacity-100"
+                className="hidden size-6 rounded-full text-muted-foreground group-focus-within/live-block:inline-flex group-hover/live-block:inline-flex focus-visible:inline-flex max-sm:inline-flex pointer-coarse:inline-flex"
                 size="icon-xs"
                 type="button"
                 variant="ghost"

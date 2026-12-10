@@ -1205,7 +1205,7 @@ function LedgerViewsPanel({
 
   return (
     <div
-      className="mt-3 overflow-hidden rounded-lg border border-border bg-card text-card-foreground select-none"
+      className="mt-7 overflow-hidden rounded-lg border border-border bg-card text-card-foreground select-none"
       data-ledger-views={view}
     >
       <div
@@ -1355,7 +1355,7 @@ export function LedgerTableElement(
     <LedgerTableContext value={evaluation}>
       <TableElement
         {...props}
-        tableMinWidth={Math.max(660, evaluation.colCount * 136)}
+        tableMinWidth={Math.max(520, evaluation.colCount * 108)}
         afterTable={
           evaluation.colCount > 0 ? (
             <LedgerViewsPanel evaluation={evaluation} readOnly={!hasControls} />
@@ -1370,60 +1370,86 @@ export function LedgerTableElement(
             data-editor-root-chrome-ignore="true"
             data-ledger-summary-row="true"
           >
-            {evaluation.summaries.map((summary, idx) => (
-              <td
-                key={summary.col}
-                className="border-e border-t border-border bg-muted/40 px-3 py-1.5 align-middle last:border-e-0"
-              >
-                <div className="flex flex-col gap-1">
-                  {summary.sum && (
-                    <div className="flex flex-col gap-0.5">
-                      <span className="font-mono font-medium whitespace-nowrap text-foreground tabular-nums">
-                        SUM {formatRoundedDecimal(summary.sum.value, 2)}
-                      </span>
-                      <span className="text-[10px] whitespace-nowrap text-muted-foreground tabular-nums">
-                        AVG{' '}
-                        {summary.avg
-                          ? formatRoundedDecimal(summary.avg.value, 2)
-                          : '-'}{' '}
-                        · N={summary.count}
-                      </span>
-                    </div>
-                  )}
-                  {idx === 0 && (
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-foreground">
-                        <Radical className="size-3.5 shrink-0" />
-                        Ledger ({evaluation.formulaCount} fx)
-                      </span>
-                      {sheetName && (
-                        <span
-                          className="rounded bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground ring-1 ring-border"
-                          data-ledger-sheet={sheetName}
-                          title={`Reference as ${sheetName}!A1`}
-                        >
-                          {sheetName}
-                        </span>
-                      )}
-                      <button
-                        aria-label="Copy formula-safe CSV"
-                        className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
-                        data-ledger-export-csv="true"
-                        type="button"
-                        onClick={handleExportCsv}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                        }}
+            {evaluation.summaries.map((summary, idx) => {
+              const footerRows = evaluation.footerRowIndices;
+              const skipSum =
+                Boolean(footerRows && footerRows.size > 0) &&
+                [...(footerRows ?? [])].every((rowIdx) => {
+                  const footerCell = evaluation.cellByCoord.get(
+                    `${rowIdx}:${summary.col}`
+                  );
+                  return (
+                    !footerCell ||
+                    (!footerCell.isFormula &&
+                      (footerCell.value === null || footerCell.value === ''))
+                  );
+                });
+              const avgLabel = summary.avg
+                ? formatRoundedDecimal(summary.avg.value, 2)
+                : '-';
+
+              return (
+                <td
+                  key={summary.col}
+                  className="overflow-hidden border-e border-t border-border bg-muted/40 px-2 py-1.5 align-middle last:border-e-0"
+                >
+                  <div className="flex min-w-0 flex-col gap-1">
+                    {summary.sum && (
+                      <div
+                        className="flex min-w-0 flex-col gap-0.5"
+                        title={`AVG ${avgLabel} · N=${summary.count}`}
                       >
-                        <DownloadIcon className="size-3" />
-                        {copiedCsv ? 'Copied CSV' : 'CSV'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </td>
-            ))}
+                        {skipSum ? (
+                          <span className="truncate font-mono font-medium text-foreground tabular-nums">
+                            AVG {avgLabel}
+                          </span>
+                        ) : (
+                          <>
+                            <span className="truncate font-mono font-medium text-foreground tabular-nums">
+                              SUM {formatRoundedDecimal(summary.sum.value, 2)}
+                            </span>
+                            <span className="truncate text-[10px] text-muted-foreground tabular-nums">
+                              AVG {avgLabel}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {idx === 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-foreground">
+                          <Radical className="size-3.5 shrink-0" />
+                          Ledger ({evaluation.formulaCount} fx)
+                        </span>
+                        {sheetName && (
+                          <span
+                            className="rounded bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground ring-1 ring-border"
+                            data-ledger-sheet={sheetName}
+                            title={`Reference as ${sheetName}!A1`}
+                          >
+                            {sheetName}
+                          </span>
+                        )}
+                        <button
+                          aria-label="Copy formula-safe CSV"
+                          className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                          data-ledger-export-csv="true"
+                          type="button"
+                          onClick={handleExportCsv}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
+                        >
+                          <DownloadIcon className="size-3" />
+                          {copiedCsv ? 'Copied CSV' : 'CSV'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </td>
+              );
+            })}
           </tr>
         )}
       </TableElement>
@@ -1457,7 +1483,14 @@ export function LedgerTableCellElement(
   }
 
   return (
-    <TableCellElement {...props}>
+    <TableCellElement
+      {...props}
+      attributes={{
+        ...props.attributes,
+        title: cellResult.formula,
+      }}
+      className="overflow-hidden [&>div:not([data-ledger-result])]:truncate [&>div:not([data-ledger-result])]:font-mono [&>div:not([data-ledger-result])]:text-xs [&>div:not([data-ledger-result])]:text-muted-foreground"
+    >
       {props.children}
       <div
         className={cn(

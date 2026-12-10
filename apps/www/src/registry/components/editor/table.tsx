@@ -3528,7 +3528,11 @@ export function TableElement(
       {props.afterTable ? (
         <>
           {tableWrapper}
-          <div contentEditable={false} data-editor-root-chrome-ignore="true">
+          <div
+            className="sticky start-0 ps-4"
+            contentEditable={false}
+            data-editor-root-chrome-ignore="true"
+          >
             {props.afterTable}
           </div>
         </>
@@ -3699,11 +3703,12 @@ function buildPassiveCellClassName(
 }
 
 export function TableCellElement(
-  props: EditorElementProps<typeof TableCellPlugin>
+  props: EditorElementProps<typeof TableCellPlugin> & { className?: string }
 ) {
   const { element } = props;
   const isHeader = element.header === true;
   const { backgroundColor, colSpan, rowSpan } = element;
+  const baseClassName = buildPassiveCellClassName(element);
 
   return (
     <EditorElement
@@ -3714,7 +3719,9 @@ export function TableCellElement(
         ...(colSpan && colSpan > 1 ? { colSpan } : {}),
         ...(rowSpan && rowSpan > 1 ? { rowSpan } : {}),
       }}
-      className={buildPassiveCellClassName(element)}
+      className={
+        props.className ? cn(baseClassName, props.className) : baseClassName
+      }
       style={
         backgroundColor
           ? ({ '--cellBackground': backgroundColor } as React.CSSProperties)

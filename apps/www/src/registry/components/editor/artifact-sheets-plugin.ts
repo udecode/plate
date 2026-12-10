@@ -137,7 +137,7 @@ export function createInitialSheetDocument(): Value {
         ),
         ledgerRow('Total', '=SUM(qty)', '', '=SUM(line_total)', '=SUM(annual)'),
       ],
-      columnWidths: [148, 128, 112, 178, 152],
+      columnWidths: [106, 94, 86, 134, 130],
       type: 'table',
     },
     {
