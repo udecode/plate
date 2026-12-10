@@ -134,9 +134,9 @@ export type DOMRootRuntimeOptions<TRoot extends HTMLElement> = Omit<
     nodeSelectionFocus?: () => HTMLElement | null;
     onRegisterBoundary?: (boundary: DOMCoverageBoundary) => void;
     /**
-     * When true, defer creating and connecting DOMIntegrityObserver,
-     * DOMSyncMutationOwnership, and DOMPhaseScheduler until `activateInteractive()`
-     * or `wake()` is called.
+     * When true, defer creating and connecting DOMIntegrityObserver and
+     * DOMSyncMutationOwnership until `activateInteractive()` or `wake()` is
+     * called, and instantiate DOMPhaseScheduler lazily on first schedule or wake.
      */
     deferObserver?: boolean;
     onWake?: () => void;
@@ -2120,8 +2120,13 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
   private ensureScheduler(): DOMPhaseScheduler {
     if (!this.schedulerImplementation) {
       this.schedulerImplementation = this.createScheduler();
-      if (this.connected && this.rootRef.current) {
+      if (
+        this.connected &&
+        this.rootRef.current &&
+        !this.uninstallDOMPhaseScheduler
+      ) {
         this.installDOMPhaseScheduler();
+        notifyEditorDOMScopeListeners(this.editor);
       }
     }
 
@@ -2189,7 +2194,10 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
     this._active = true;
     this.ensureScheduler();
-    this.installDOMPhaseScheduler();
+    if (!this.uninstallDOMPhaseScheduler) {
+      this.installDOMPhaseScheduler();
+      notifyEditorDOMScopeListeners(this.editor);
+    }
     const observer = this.ensureObserverInstances();
 
     this._own?.connect(this.rootRef.current);
@@ -2210,6 +2218,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     this.destroyed = false;
     this.connected = true;
     const activationError = activateDOMRootRuntimeSteps([
+      () => this.installDOMPhaseScheduler(),
       () => this.registerRootOwner(),
       () => {
         if (!this._opts.deferObserver) this.activateInteractive();
@@ -2401,7 +2410,6 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
   private syncObservers(root: TRoot | null) {
     if (root && this._opts.deferObserver) return;
-    if (root) this.installDOMPhaseScheduler();
     this._own?.setRoot(root);
     this._obs?.setRoot(root);
   }
@@ -2431,6 +2439,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       },
     ]);
     const activationError = activateDOMRootRuntimeSteps([
+      () => this.installDOMPhaseScheduler(),
       () => this.registerRootOwner(),
       () => this.syncObservers(root),
       () => this._opts.afterRootMount?.(root),
@@ -2448,6 +2457,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
           this.rootRef.current = previousRoot;
           this.facts = previousFacts;
         },
+        () => this.installDOMPhaseScheduler(),
         () => this.registerRootOwner(),
         () => this.syncObservers(previousRoot),
         () => this._opts.afterRootMount?.(previousRoot),
@@ -2483,9 +2493,6 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     const root = this.rootRef.current;
 
     if (!this.connected || !root) return;
-    if (!this.schedulerImplementation) {
-      this.schedulerImplementation = this.createScheduler();
-    }
 
     this.uninstallDOMPhaseScheduler?.();
     this.uninstallDOMPhaseScheduler = installEditorDOMPhaseScheduler(
