@@ -26,9 +26,9 @@ import type {
   PlateModelPublication,
 } from './compilePlateModel';
 import {
-  assertShortcutDeclaration,
   createPluginInputRules,
   createPluginShortcuts,
+  resolveShortcutRoute,
 } from './compilePluginInputMaps';
 import type { ShortcutApiOwner } from './createPlateRuntimePlugins';
 import { DOM_HANDLER_PROP_BY_NAME, type DOMHandlerProp } from './domHandlers';
@@ -450,13 +450,26 @@ const buildShortcutApiSignature = (
 };
 
 const assertShortcutDeclarations = (
-  pluginList: readonly AnyBasePlugin[]
+  pluginList: readonly AnyBasePlugin[],
+  shortcutApiByPlugin: Readonly<Record<string, ShortcutApiOwner | undefined>>,
+  updateMethods: Readonly<Record<string, readonly string[] | undefined>>
 ): void => {
   for (const plugin of pluginList) {
-    if (!plugin.shortcuts) continue;
-    for (const [originalKey, hotkey] of Object.entries(plugin.shortcuts)) {
+    const { shortcuts } = plugin;
+
+    if (!shortcuts) continue;
+    for (const originalKey in shortcuts) {
+      if (!Object.hasOwn(shortcuts, originalKey)) continue;
+      const hotkey = shortcuts[originalKey];
+
       if (hotkey && typeof hotkey === 'object') {
-        assertShortcutDeclaration(`${plugin.name}.${originalKey}`, hotkey);
+        resolveShortcutRoute(
+          plugin.name,
+          originalKey,
+          hotkey,
+          shortcutApiByPlugin,
+          updateMethods
+        );
       }
     }
   }
@@ -836,7 +849,11 @@ export const createPlateModelPublication = (
     }
   }
 
-  assertShortcutDeclarations(publishedPluginList);
+  assertShortcutDeclarations(
+    publishedPluginList,
+    shortcutApiByPlugin,
+    core.publishedUpdateMethods
+  );
 
   let publishedPluginsMap = core.plugins;
 

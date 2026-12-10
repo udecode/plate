@@ -72,7 +72,7 @@ const createApiShortcutHandler =
     return Reflect.apply(command, commandApi, []);
   };
 
-export const assertShortcutDeclaration = (
+const assertShortcutDeclaration = (
   namespacedKey: string,
   hotkey: NonNullable<BasePlugin['shortcuts'][string]>
 ): void => {
@@ -113,6 +113,57 @@ export const assertShortcutDeclaration = (
   }
 };
 
+export const resolveShortcutRoute = (
+  pluginName: string,
+  originalKey: string,
+  hotkey: NonNullable<BasePlugin['shortcuts'][string]>,
+  shortcutApiByPlugin?: Readonly<Record<string, ShortcutApiOwner | undefined>>,
+  updateMethods?: Readonly<Record<string, readonly string[] | undefined>>
+): 'api' | 'update' | undefined => {
+  const namespacedKey = `${pluginName}.${originalKey}`;
+
+  assertShortcutDeclaration(namespacedKey, hotkey);
+
+  if (hotkey.handler || !updateMethods) return undefined;
+
+  const { target } = hotkey;
+  const hasUpdate = updateMethods[pluginName]?.includes(originalKey) === true;
+
+  if (target === 'update') {
+    if (!hasUpdate) {
+      throw new Error(
+        `Plate shortcut "${namespacedKey}" targets missing update command "${pluginName}.${originalKey}".`
+      );
+    }
+
+    return 'update';
+  }
+
+  const hasApi =
+    typeof shortcutApiByPlugin?.[pluginName]?.api?.[originalKey] === 'function';
+
+  if (target === 'api') {
+    if (!hasApi) {
+      throw new Error(
+        `Plate shortcut "${namespacedKey}" targets missing API command "${pluginName}.${originalKey}".`
+      );
+    }
+
+    return 'api';
+  }
+  if (hasUpdate && hasApi) {
+    throw new Error(
+      `Plate shortcut "${namespacedKey}" matches both update and API commands. Set target to "update" or "api".`
+    );
+  }
+  if (hasUpdate) return 'update';
+  if (hasApi) return 'api';
+
+  throw new Error(
+    `Plate shortcut "${namespacedKey}" does not match a public update or API command. Add a custom handler or define the command.`
+  );
+};
+
 export const createPluginShortcuts = (
   pluginList: readonly AnyBasePlugin[],
   shortcutApiByPlugin?: Readonly<Record<string, ShortcutApiOwner | undefined>>,
@@ -137,62 +188,32 @@ export const createPluginShortcuts = (
         if (hotkey === null) {
           delete shortcuts[namespacedKey];
         } else if (hotkey && typeof hotkey === 'object') {
-          assertShortcutDeclaration(namespacedKey, hotkey);
-          const { handler: declaredHandler, target, ...options } = hotkey;
+          const route = resolveShortcutRoute(
+            plugin.name,
+            originalKey,
+            hotkey,
+            shortcutApiByPlugin,
+            updateMethods
+          );
+          const {
+            handler: declaredHandler,
+            target: _target,
+            ...options
+          } = hotkey;
           let handler = declaredHandler;
 
-          if (!handler && updateMethods) {
-            const hasUpdate =
-              updateMethods[plugin.name]?.includes(originalKey) === true;
-            const apiScopes = shortcutApiByPlugin?.[plugin.name];
-            const apiOwner = apiScopes?.api;
-            const apiCommand = apiOwner?.[originalKey];
-            const hasApi = typeof apiCommand === 'function';
-            const route = (() => {
-              if (target === 'update') {
-                if (!hasUpdate) {
-                  throw new Error(
-                    `Plate shortcut "${namespacedKey}" targets missing update command "${plugin.name}.${originalKey}".`
-                  );
-                }
-
-                return 'update';
-              }
-              if (target === 'api') {
-                if (!hasApi) {
-                  throw new Error(
-                    `Plate shortcut "${namespacedKey}" targets missing API command "${plugin.name}.${originalKey}".`
-                  );
-                }
-
-                return 'api';
-              }
-              if (hasUpdate && hasApi) {
-                throw new Error(
-                  `Plate shortcut "${namespacedKey}" matches both update and API commands. Set target to "update" or "api".`
-                );
-              }
-              if (hasUpdate) return 'update';
-              if (hasApi) return 'api';
-
-              throw new Error(
-                `Plate shortcut "${namespacedKey}" does not match a public update or API command. Add a custom handler or define the command.`
-              );
-            })();
-
-            if (route === 'update') {
-              handler = createUpdateShortcutHandler(
-                plugin.name,
-                originalKey,
-                namespacedKey
-              );
-            } else {
-              handler = createApiShortcutHandler(
-                plugin.name,
-                originalKey,
-                namespacedKey
-              );
-            }
+          if (route === 'update') {
+            handler = createUpdateShortcutHandler(
+              plugin.name,
+              originalKey,
+              namespacedKey
+            );
+          } else if (route === 'api') {
+            handler = createApiShortcutHandler(
+              plugin.name,
+              originalKey,
+              namespacedKey
+            );
           }
 
           const priority = options.priority ?? 0;
