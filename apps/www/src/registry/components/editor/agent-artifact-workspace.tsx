@@ -2835,83 +2835,92 @@ function AgentChatHeader({
 
   return (
     <header
-      className="flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-background/90 px-3"
+      className="flex h-10 shrink-0 items-center border-b bg-background/90 px-3"
       data-slot="agent-chat-header"
     >
-      <span
-        className="inline-flex min-w-0 items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground"
-        data-kind={context.kind ?? 'artifact'}
-        data-slot="agent-context-chip"
-        title={context.label}
-      >
-        {context.kind === 'page' ? (
-          <LayoutGridIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        ) : (
-          <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <div
+        className={cn(
+          'flex min-w-0 flex-1 items-center justify-between gap-2',
+          mode === 'fullscreen' && 'mx-auto max-w-3xl'
         )}
-        <span className="max-w-[200px] truncate">{context.label}</span>
-      </span>
-      <Popover onOpenChange={setOpen} open={open}>
-        <PopoverTrigger asChild>
-          <Button
-            aria-label="AI panel options"
-            className="extend-touch-target shrink-0"
-            data-slot="agent-chat-menu-trigger"
-            size="icon-xs"
-            type="button"
-            variant="ghost"
-          >
-            <MoreHorizontalIcon />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="end"
-          className="w-44 p-1"
-          data-slot="agent-chat-menu"
+      >
+        <span
+          className="inline-flex min-w-0 items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground"
+          data-kind={context.kind ?? 'artifact'}
+          data-slot="agent-context-chip"
+          title={context.label}
         >
-          <div aria-label="AI panel" role="menu">
-            <p className={MENU_LABEL}>Layout</p>
-            {PANEL_MODES.map((item) => (
-              <button
-                key={item.mode}
-                aria-checked={mode === item.mode}
-                className={MENU_ITEM}
-                data-slot="agent-chat-menu-item"
-                onClick={() => {
-                  onModeChange(item.mode);
-                  setOpen(false);
-                }}
-                role="menuitemradio"
-                type="button"
-              >
-                {item.icon}
-                <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                {mode === item.mode ? (
-                  <CheckIcon className="size-3.5 shrink-0" />
-                ) : null}
-              </button>
-            ))}
-            {onClose ? (
-              <>
-                <div aria-hidden className="-mx-1 my-1 h-px bg-border" />
+          {context.kind === 'page' ? (
+            <LayoutGridIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          )}
+          <span className="max-w-[200px] truncate">{context.label}</span>
+        </span>
+        <Popover onOpenChange={setOpen} open={open}>
+          <PopoverTrigger asChild>
+            <Button
+              aria-label="AI panel options"
+              className="extend-touch-target shrink-0"
+              data-slot="agent-chat-menu-trigger"
+              size="icon-xs"
+              type="button"
+              variant="ghost"
+            >
+              <MoreHorizontalIcon />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="w-44 p-1"
+            data-slot="agent-chat-menu"
+          >
+            <div aria-label="AI panel" role="menu">
+              <p className={MENU_LABEL}>Layout</p>
+              {PANEL_MODES.map((item) => (
                 <button
+                  key={item.mode}
+                  aria-checked={mode === item.mode}
                   className={MENU_ITEM}
-                  data-slot="agent-chat-menu-close"
+                  data-slot="agent-chat-menu-item"
                   onClick={() => {
+                    onModeChange(item.mode);
                     setOpen(false);
-                    onClose();
                   }}
-                  role="menuitem"
+                  role="menuitemradio"
                   type="button"
                 >
-                  <XIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate">Hide AI panel</span>
+                  {item.icon}
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {mode === item.mode ? (
+                    <CheckIcon className="size-3.5 shrink-0" />
+                  ) : null}
                 </button>
-              </>
-            ) : null}
-          </div>
-        </PopoverContent>
-      </Popover>
+              ))}
+              {onClose ? (
+                <>
+                  <div aria-hidden className="-mx-1 my-1 h-px bg-border" />
+                  <button
+                    className={MENU_ITEM}
+                    data-slot="agent-chat-menu-close"
+                    onClick={() => {
+                      setOpen(false);
+                      onClose();
+                    }}
+                    role="menuitem"
+                    type="button"
+                  >
+                    <XIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">
+                      Hide AI panel
+                    </span>
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
     </header>
   );
 }
