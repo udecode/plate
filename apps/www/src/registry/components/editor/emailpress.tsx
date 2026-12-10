@@ -9,7 +9,8 @@ import {
   FileTextIcon,
   LockIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue } from 'platejs';
+import type { EditorDocumentValue, NodeTarget } from 'platejs';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type BentoCardStyle,
   type BentoCardSurface,
@@ -26,6 +27,8 @@ import {
   EditorElement,
   toReactPlugin,
   useEditor,
+  useEditorReadOnly,
+  useForeignSurface,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -116,6 +119,34 @@ export const EmailPressAudiencePlugin = toReactPlugin(
   },
 });
 
+function BentoCardBadge({
+  accent,
+  badge,
+  element,
+}: {
+  accent: string | null;
+  badge: string;
+  element: NodeTarget;
+}) {
+  const { attach, surfaceProps } = useForeignSurface({
+    at: element,
+    exitOnEscape: false,
+  });
+
+  return (
+    <div {...surfaceProps} ref={attach} className="mb-1.5">
+      <span
+        className="inline-block rounded-full bg-foreground/10 px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase"
+        style={
+          accent ? { backgroundColor: accent, color: '#ffffff' } : undefined
+        }
+      >
+        {badge}
+      </span>
+    </div>
+  );
+}
+
 export const BentoCardPlugin = toReactPlugin(BaseBentoCardPlugin).extend({
   slots: {
     wrapNodeChildren: ({ element }) => {
@@ -131,18 +162,11 @@ export const BentoCardPlugin = toReactPlugin(BaseBentoCardPlugin).extend({
             style={accent ? { borderColor: accent } : undefined}
           >
             {raw.badge ? (
-              <div className="mb-1.5" contentEditable={false}>
-                <span
-                  className="inline-block rounded-full bg-foreground/10 px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase"
-                  style={
-                    accent
-                      ? { backgroundColor: accent, color: '#ffffff' }
-                      : undefined
-                  }
-                >
-                  {raw.badge}
-                </span>
-              </div>
+              <BentoCardBadge
+                accent={accent}
+                badge={raw.badge}
+                element={element}
+              />
             ) : null}
             {children}
           </div>
@@ -154,10 +178,30 @@ export const BentoCardPlugin = toReactPlugin(BaseBentoCardPlugin).extend({
 
 function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
   const [editing, setEditing] = React.useState(false);
   const { body, ctaLabel, ctaUrl, heading, minTier } = props.element;
+  const {
+    attach: attachSurface,
+    exit: exitSurface,
+    surfaceProps,
+  } = useForeignSurface({
+    at: props.element,
+    exitOnEscape: readOnly ? false : 'block',
+    onExit: () => {
+      if (editing) {
+        setEditing(false);
+      }
+      return false;
+    },
+    onFocusChange: (focused) => {
+      if (!focused) setEditing(false);
+    },
+    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+  });
 
   const updateField = (patch: Record<string, string>) => {
+    if (readOnly) return;
     const entry = editor.read.nodes.get(props.element);
     if (!entry) return;
     editor.update((tx) => {
@@ -165,11 +209,22 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
     });
   };
 
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKeyEvent(e)) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setEditing(false);
+      exitSurface('block');
+    }
+  };
+
   return (
     <EditorElement {...props} className="group/selected my-5">
       <div
+        {...surfaceProps}
+        ref={attachSurface}
         className="rounded-xl border border-dashed border-amber-500/60 bg-amber-500/5 px-5 py-4 transition-colors group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-amber-500/40"
-        contentEditable={false}
         data-slot="paywall-divider"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -177,14 +232,16 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
             <LockIcon className="size-3.5" />
             <span>Paywall break · {minTier || 'paid'}+ subscribers below</span>
           </div>
-          <Button
-            onClick={() => setEditing((v) => !v)}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            {editing ? 'Done' : 'Edit CTA'}
-          </Button>
+          {!readOnly ? (
+            <Button
+              onClick={() => setEditing((v) => !v)}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {editing ? 'Done' : 'Edit CTA'}
+            </Button>
+          ) : null}
         </div>
 
         <div className="mt-2 text-center">
@@ -197,17 +254,19 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
           </p>
         </div>
 
-        {editing ? (
+        {editing && !readOnly ? (
           <div className="mt-3 grid gap-2 border-t border-border/60 pt-3 sm:grid-cols-2">
             <Input
               aria-label="Paywall heading"
               onChange={(e) => updateField({ heading: e.target.value })}
+              onKeyDown={handleInputKeyDown}
               placeholder="Paywall heading"
               value={heading ?? ''}
             />
             <Input
               aria-label="Required tier"
               onChange={(e) => updateField({ minTier: e.target.value })}
+              onKeyDown={handleInputKeyDown}
               placeholder="paid"
               value={minTier ?? 'paid'}
             />
@@ -215,18 +274,21 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
               aria-label="Paywall body"
               className="sm:col-span-2"
               onChange={(e) => updateField({ body: e.target.value })}
+              onKeyDown={handleInputKeyDown}
               placeholder="Upgrade prompt copy"
               value={body ?? ''}
             />
             <Input
               aria-label="CTA button label"
               onChange={(e) => updateField({ ctaLabel: e.target.value })}
+              onKeyDown={handleInputKeyDown}
               placeholder="Upgrade to Paid"
               value={ctaLabel ?? ''}
             />
             <Input
               aria-label="CTA button URL"
               onChange={(e) => updateField({ ctaUrl: e.target.value })}
+              onKeyDown={handleInputKeyDown}
               placeholder="https://..."
               value={ctaUrl ?? ''}
             />
@@ -242,10 +304,30 @@ function CtaButtonElement(
   props: EditorElementProps<typeof BaseCtaButtonPlugin>
 ) {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
   const [editing, setEditing] = React.useState(false);
   const { align, label, url, variant } = props.element;
+  const {
+    attach: attachSurface,
+    exit: exitSurface,
+    surfaceProps,
+  } = useForeignSurface({
+    at: props.element,
+    exitOnEscape: readOnly ? false : 'block',
+    onExit: () => {
+      if (editing) {
+        setEditing(false);
+      }
+      return false;
+    },
+    onFocusChange: (focused) => {
+      if (!focused) setEditing(false);
+    },
+    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+  });
 
   const updateField = (patch: Record<string, string>) => {
+    if (readOnly) return;
     const entry = editor.read.nodes.get(props.element);
     if (!entry) return;
     editor.update((tx) => {
@@ -264,11 +346,22 @@ function CtaButtonElement(
     allowMailto: true,
   });
 
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKeyEvent(e)) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setEditing(false);
+      exitSurface('block');
+    }
+  };
+
   return (
     <EditorElement {...props} className="group/selected my-4">
       <div
+        {...surfaceProps}
+        ref={attachSurface}
         className="rounded-lg p-1 transition-colors group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-primary/30"
-        contentEditable={false}
         data-slot="cta-button-block"
       >
         <div className={cn('flex items-center gap-2', alignClass)}>
@@ -279,7 +372,9 @@ function CtaButtonElement(
                 ? 'border border-border bg-muted text-foreground'
                 : 'bg-primary text-primary-foreground'
             )}
-            onClick={() => setEditing((v) => !v)}
+            onClick={() => {
+              if (!readOnly) setEditing((v) => !v);
+            }}
             type="button"
           >
             <span>{label || 'Continue reading'}</span>
@@ -288,17 +383,19 @@ function CtaButtonElement(
             <span className="text-xs text-destructive">Invalid URL</span>
           ) : null}
         </div>
-        {editing ? (
+        {editing && !readOnly ? (
           <div className="mt-2.5 grid gap-2 rounded-lg border border-border bg-muted/30 p-3 sm:grid-cols-2">
             <Input
               aria-label="Button label"
               onChange={(e) => updateField({ label: e.target.value })}
+              onKeyDown={handleInputKeyDown}
               placeholder="Button label"
               value={label ?? ''}
             />
             <Input
               aria-label="Button URL"
               onChange={(e) => updateField({ url: e.target.value })}
+              onKeyDown={handleInputKeyDown}
               placeholder="https://..."
               value={url ?? ''}
             />

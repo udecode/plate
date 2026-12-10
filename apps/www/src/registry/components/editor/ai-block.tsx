@@ -31,6 +31,7 @@ import {
   inspectAiBlockCloudSafe,
 } from 'platejs/ai/blocks';
 import { type AuthoredChange, AuthoredPlugin } from 'platejs/authored';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { MarkdownPlugin } from 'platejs/markdown';
 import {
   type EditorElementProps,
@@ -38,6 +39,7 @@ import {
   toReactPlugin,
   useEditor,
   useEditorSelector,
+  useForeignSurface,
   useSpeculativeLane,
 } from 'platejs/react';
 import * as React from 'react';
@@ -718,6 +720,27 @@ export function AiBlockElement(
   });
   const hasPrompt = prompt.trim().length > 0;
   const showForm = !readOnly && (editing || !hasPrompt);
+  const {
+    attach: attachChromeSurface,
+    exit: exitChromeSurface,
+    surfaceProps: chromeSurfaceProps,
+  } = useForeignSurface({
+    at: element,
+    exitOnEscape: readOnly ? false : 'block',
+    onExit: () => {
+      if (editing && hasPrompt) {
+        setEditing(false);
+      }
+      return false;
+    },
+    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+  });
+  const { attach: attachStatusSurface, surfaceProps: statusSurfaceProps } =
+    useForeignSurface({
+      at: element,
+      exitOnEscape: readOnly ? false : 'block',
+      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    });
   const lastSourceHash =
     lastRefresh?.sourceHash ?? pendingSourceHash ?? storedSource?.sourceHash;
   const [currentSourceHash, setCurrentSourceHash] = React.useState<
@@ -912,9 +935,11 @@ export function AiBlockElement(
       className="group/ai-block my-2 overflow-hidden rounded-lg border border-border bg-card shadow-2xs"
       data-slot="ai-block"
     >
-      {/* The editor reverts DOM it does not own, so everything that mounts or
-          unmounts lives inside a contentEditable={false} container that stays. */}
-      <div contentEditable={false} data-slot="ai-block-chrome">
+      <div
+        {...chromeSurfaceProps}
+        ref={attachChromeSurface}
+        data-slot="ai-block-chrome"
+      >
         {showForm ? (
           <AiBlockPromptForm
             blockId={blockId}
@@ -923,6 +948,7 @@ export function AiBlockElement(
             scope={scope}
             targetId={targetId}
             onCancel={hasPrompt ? () => setEditing(false) : undefined}
+            onExitSurface={() => exitChromeSurface('block')}
             onSubmit={saveConfig}
           />
         ) : (
@@ -1049,7 +1075,7 @@ export function AiBlockElement(
       >
         {props.children}
       </div>
-      <div contentEditable={false}>
+      <div {...statusSurfaceProps} ref={attachStatusSurface}>
         {!cloudSafe.allowed || promptEdited || status || failure ? (
           <div
             className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/70 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
@@ -1126,6 +1152,7 @@ function AiBlockPromptForm({
   blockId,
   editing,
   onCancel,
+  onExitSurface,
   onSubmit,
   prompt,
   scope,
@@ -1137,6 +1164,7 @@ function AiBlockPromptForm({
   prompt: string;
   scope: AiBlockContextScope;
   targetId: string | undefined;
+  onExitSurface?: () => boolean;
   onSubmit: (next: AiBlockPromptConfig) => void;
   onCancel?: () => void;
 }) {
@@ -1210,12 +1238,20 @@ function AiBlockPromptForm({
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
+          if (isComposingKeyEvent(event)) return;
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             event.currentTarget.form?.requestSubmit();
-          } else if (event.key === 'Escape' && onCancel) {
-            event.preventDefault();
-            onCancel();
+          } else if (event.key === 'Escape') {
+            if (onCancel) {
+              event.preventDefault();
+              event.stopPropagation();
+              onCancel();
+              onExitSurface?.();
+            } else if (onExitSurface?.()) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
           }
         }}
       />

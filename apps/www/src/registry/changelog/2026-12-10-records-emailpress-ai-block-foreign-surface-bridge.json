@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-records-emailpress-ai-block-foreign-surface-bridge",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-records-emailpress-ai-block-foreign-surface-bridge.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Route records, emailpress, and ai-block interactive islands through useForeignSurface",
+  "targets": [
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emailpress",
+      "files": [
+        "apps/www/src/registry/components/editor/emailpress-plugin.ts",
+        "apps/www/src/registry/components/editor/emailpress-static.tsx",
+        "apps/www/src/registry/components/editor/emailpress.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-block",
+      "files": ["apps/www/src/registry/components/editor/ai-block.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-records-route-emailpress-ai-block-675a1166",
+      "kind": "wiring",
+      "summary": "Route records, emailpress, and ai-block interactive islands through useForeignSurface",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records", "emailpress", "ai-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-records-emailpress-ai-block-foreign-surface-bridge",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
