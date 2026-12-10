@@ -205,11 +205,6 @@ export const inkStrokeTextBindingsIndex = defineIndex<
   equals: sameStrokeTextBindings,
 });
 
-/** Encode an `InkStrokePlaybackPayload` into deterministic UTF-8 bytes for `BlobStore`. */
-export const encodeInkStrokePayload = (
-  payload: InkStrokePlaybackPayload
-): Uint8Array => UTF8_ENCODER.encode(JSON.stringify(payload));
-
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
 
@@ -259,23 +254,14 @@ const isValidStroke = (value: unknown): value is InkPlaybackStroke => {
   return true;
 };
 
-/** Validate and decode UTF-8 `BlobStore` bytes into an `InkStrokePlaybackPayload`. */
-export const decodeInkStrokePayload = (
-  bytes: Uint8Array
+const validateInkStrokePayload = (
+  value: unknown
 ): InkStrokePlaybackPayload | null => {
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(UTF8_DECODER.decode(bytes));
-  } catch {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return null;
   }
 
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return null;
-  }
-
-  const candidate = parsed as Record<string, unknown>;
+  const candidate = value as Record<string, unknown>;
 
   if (
     !isFiniteNumber(candidate.width) ||
@@ -311,4 +297,37 @@ export const decodeInkStrokePayload = (
     strokes: candidate.strokes,
     width: candidate.width,
   };
+};
+
+export const assertValidInkStrokePayload = (
+  payload: InkStrokePlaybackPayload
+): InkStrokePlaybackPayload => {
+  const valid = validateInkStrokePayload(payload);
+
+  if (!valid) {
+    throw new TypeError('Invalid ink stroke playback payload.');
+  }
+
+  return valid;
+};
+
+/** Encode an `InkStrokePlaybackPayload` into deterministic UTF-8 bytes for `BlobStore`. */
+export const encodeInkStrokePayload = (
+  payload: InkStrokePlaybackPayload
+): Uint8Array =>
+  UTF8_ENCODER.encode(JSON.stringify(assertValidInkStrokePayload(payload)));
+
+/** Validate and decode UTF-8 `BlobStore` bytes into an `InkStrokePlaybackPayload`. */
+export const decodeInkStrokePayload = (
+  bytes: Uint8Array
+): InkStrokePlaybackPayload | null => {
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(UTF8_DECODER.decode(bytes));
+  } catch {
+    return null;
+  }
+
+  return validateInkStrokePayload(parsed);
 };

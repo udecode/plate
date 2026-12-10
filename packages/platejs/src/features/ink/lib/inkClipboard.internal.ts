@@ -51,6 +51,11 @@ export type InkClipboardBlockRef = Readonly<{
   voids?: string;
 }>;
 
+type InkSelectedClipboardBlock = InkClipboardBlockRef &
+  Readonly<{
+    sourceVoids?: string;
+  }>;
+
 type InkClipboardMarkBlock = Readonly<{
   blockIndex: number;
   height: number;
@@ -126,14 +131,17 @@ export const collectLowestInkBlocks = (
 const adaptBlockForCopiedSlice = (
   copy: InkCopy,
   block: InkMark['blocks'][number],
-  copied: InkClipboardBlockRef,
+  copied: InkSelectedClipboardBlock,
   blockIndex: number
 ): InkClipboardMarkBlock | null => {
+  const liveSourceVoids =
+    'sourceVoids' in copied ? copied.sourceVoids : copied.voids;
+
   if (copy.lines.length === 0) {
     if (
       copy.voids !== undefined &&
-      copied.voids !== undefined &&
-      copy.voids !== copied.voids
+      liveSourceVoids !== undefined &&
+      copy.voids !== liveSourceVoids
     ) {
       return null;
     }
@@ -185,12 +193,20 @@ const adaptBlockForCopiedSlice = (
     });
   }
 
+  const hasInlineVoid = copied.text.includes(INK_VOID);
+
+  if (
+    hasInlineVoid &&
+    copy.voids !== undefined &&
+    liveSourceVoids !== copy.voids
+  ) {
+    return null;
+  }
+
   const firstLine = copy.lines[0];
   const minLeft = Math.min(...shiftedRuns.map((run) => run.left));
   const maxRight = Math.max(...shiftedRuns.map((run) => run.left + run.width));
-  const voids = copied.text.includes(INK_VOID)
-    ? (copied.voids ?? copy.voids)
-    : undefined;
+  const voids = hasInlineVoid ? copied.voids : undefined;
 
   return {
     blockIndex,
@@ -218,6 +234,7 @@ type InkClipboardStateLike = Readonly<{
     blocks: (
       options: Readonly<{ at: Range; mode: 'lowest' }>
     ) => ReadonlyArray<readonly [Node, Path]>;
+    byId?: (id: string) => Readonly<{ node: Node }> | null | undefined;
     get: (at: Path) => readonly [Node, Path] | undefined;
   }>;
   schema: InkClipboardSchema;
@@ -228,10 +245,18 @@ export const collectSelectedInkBlocks = (
   state: InkClipboardStateLike,
   sliceContent: readonly Node[],
   explicitAt?: unknown
-): InkClipboardBlockRef[] => {
+): InkSelectedClipboardBlock[] => {
   const fromSlice = collectLowestInkBlocks(sliceContent, state.schema);
 
-  if (fromSlice.length > 0) return fromSlice;
+  if (fromSlice.length > 0) {
+    return fromSlice.map((block) => {
+      const liveNode = state.nodes.byId?.(block.id)?.node;
+
+      return liveNode
+        ? { ...block, sourceVoids: inkText(state.schema, liveNode).voids }
+        : block;
+    });
+  }
 
   const at = explicitAt ?? state.selection();
 
@@ -260,22 +285,24 @@ export const collectSelectedInkBlocks = (
   if (sliceFragments.length === sourceBlocks.length) {
     return sourceBlocks.map((block, index) => ({
       id: block.id,
+      sourceVoids: block.voids,
       text: sliceFragments[index].text,
       ...(sliceFragments[index].voids !== undefined
         ? { voids: sliceFragments[index].voids }
-        : block.voids !== undefined
-          ? { voids: block.voids }
-          : {}),
+        : {}),
     }));
   }
 
-  return sourceBlocks;
+  return sourceBlocks.map((block) => ({
+    ...block,
+    sourceVoids: block.voids,
+  }));
 };
 
 export const buildInkClipboardPayloadFromBlocks = (
   marks: readonly InkMark[],
   copyOf: (id: string) => InkCopy | undefined,
-  copiedBlocks: readonly InkClipboardBlockRef[]
+  copiedBlocks: readonly InkSelectedClipboardBlock[]
 ): InkClipboardPayload | null => {
   if (
     marks.length === 0 ||
@@ -343,7 +370,11 @@ export const buildInkClipboardPayloadFromBlocks = (
   if (serializedMarks.length === 0) return null;
 
   return {
-    blocks: copiedBlocks,
+    blocks: copiedBlocks.map(({ id, text, voids }) => ({
+      id,
+      text,
+      ...(voids !== undefined ? { voids } : {}),
+    })),
     marks: serializedMarks,
     version: 1,
   };

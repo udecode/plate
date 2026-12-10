@@ -60,7 +60,6 @@ type IndexedBlock = Readonly<{
 
 type MarkBlockIndex = Readonly<{
   byBlock: ReadonlyMap<string, readonly string[]>;
-  copyRefCounts: ReadonlyMap<string, number>;
 }>;
 
 const EMPTY_SET_KEY = {};
@@ -89,7 +88,6 @@ const getMarkBlockIndex = (
   inkWorkMetrics.indexBuilds += 1;
 
   const byBlock = new Map<string, string[]>();
-  const copyRefCounts = new Map<string, number>();
 
   if (marks && copies) {
     for (const id of recordSetIds(marks)) {
@@ -99,7 +97,6 @@ const getMarkBlockIndex = (
       const seenBlocks = new Set<string>();
 
       for (const copyId of copiesOf(rec) ?? []) {
-        copyRefCounts.set(copyId, (copyRefCounts.get(copyId) ?? 0) + 1);
         const copyRec = readRecord(copies, copyId);
 
         if (
@@ -120,7 +117,7 @@ const getMarkBlockIndex = (
     }
   }
 
-  const built: MarkBlockIndex = { byBlock, copyRefCounts };
+  const built: MarkBlockIndex = { byBlock };
 
   byCopies.set(copiesKey, built);
 

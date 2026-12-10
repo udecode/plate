@@ -1,5 +1,6 @@
 import { getInternalEditorRuntimeOwner } from '../../../facade';
 import {
+  assertValidInkStrokePayload,
   decodeInkStrokePayload,
   encodeInkStrokePayload,
   type InkPlaybackStroke,
@@ -96,6 +97,7 @@ type InkStrokeViewState = {
 
 export type InkStrokeRuntime = {
   blobStore: InkStrokeBlobStore | null;
+  failedLoads: Set<string>;
   listeners: Set<() => void>;
   mapTimeMs: ((timelineTimeMs: number) => number) | null;
   paint: InkStrokeTextPainter | null;
@@ -118,6 +120,7 @@ export const getStrokeRuntime = (editor: Editor): InkStrokeRuntime => {
   if (!runtime) {
     runtime = {
       blobStore: null,
+      failedLoads: new Set(),
       listeners: new Set(),
       mapTimeMs: null,
       paint: null,
@@ -251,6 +254,7 @@ export const setInkStrokeBlobStore = (
   const runtime = getStrokeRuntime(editor);
 
   runtime.blobStore = blobStore;
+  runtime.failedLoads.clear();
   runtime.pendingLoads.clear();
   notifyStrokeRuntime(runtime);
 };
@@ -267,9 +271,11 @@ export const registerInkStrokePayload = (
     );
   }
 
+  const valid = assertValidInkStrokePayload(payload);
   const runtime = getStrokeRuntime(editor);
 
-  runtime.payloads.set(blobUri, payload);
+  runtime.failedLoads.delete(blobUri);
+  runtime.payloads.set(blobUri, valid);
   notifyStrokeRuntime(runtime);
 };
 
@@ -285,10 +291,11 @@ export const storeInkStrokePayload = async (
     );
   }
 
-  const bytes = encodeInkStrokePayload(payload);
+  const valid = assertValidInkStrokePayload(payload);
+  const bytes = encodeInkStrokePayload(valid);
   const { uri } = await blobStore.put(bytes);
 
-  registerInkStrokePayload(editor, uri, payload);
+  registerInkStrokePayload(editor, uri, valid);
 
   return uri;
 };
@@ -308,17 +315,20 @@ export const readInkStrokePayload = (
   if (
     store &&
     isInkStrokeBlobUri(blobUri) &&
-    !runtime.pendingLoads.has(blobUri)
+    !runtime.pendingLoads.has(blobUri) &&
+    !runtime.failedLoads.has(blobUri)
   ) {
     const load = store
       .read(blobUri)
       .then((bytes) => {
-        if (!bytes) return;
+        if (!bytes || runtime.blobStore !== store) return;
         const decoded = decodeInkStrokePayload(bytes);
 
         if (decoded) {
           runtime.payloads.set(blobUri, decoded);
           notifyStrokeRuntime(runtime);
+        } else {
+          runtime.failedLoads.add(blobUri);
         }
       })
       .catch(() => {})

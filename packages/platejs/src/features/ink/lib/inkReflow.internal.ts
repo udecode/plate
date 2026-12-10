@@ -603,20 +603,26 @@ export const reflowMarginMark = ({
   const [{ block, copy, now }] = blocks;
   const [anchor] = anchors;
   const { samples } = mark;
-  const avgLh = avgLineHeightOf(blocks.flatMap((b) => b.copy.lines)) || 1;
-  const singleBlock = blocks.length === 1;
+  const tryVerticalSpan = (
+    subset: ReadonlyArray<(typeof blocks)[number]>,
+    subsetAnchors: readonly InkMarginAnchor[],
+    singleBlock: boolean
+  ): InkReflowResult | undefined => {
+    const avgLh = avgLineHeightOf(subset.flatMap((b) => b.copy.lines));
 
-  if (isVerticalSpanStroke(samples, avgLh)) {
-    const blockTop = singleBlock ? block.top : 0;
-    const blockDy = singleBlock ? now.box.top - block.top : 0;
+    if (!isVerticalSpanStroke(samples, avgLh)) return undefined;
+
+    const [{ block: firstBlock, now: firstNow }] = subset;
+    const blockTop = singleBlock ? firstBlock.top : 0;
+    const blockDy = singleBlock ? firstNow.box.top - firstBlock.top : 0;
     let savedTop = Number.POSITIVE_INFINITY;
     let savedBottom = Number.NEGATIVE_INFINITY;
     let liveTop = Number.POSITIVE_INFINITY;
     let liveBottom = Number.NEGATIVE_INFINITY;
 
-    for (let i = 0; i < blocks.length; i += 1) {
-      const b = blocks[i];
-      const a = anchors[i];
+    for (let i = 0; i < subset.length; i += 1) {
+      const b = subset[i];
+      const a = subsetAnchors[i];
 
       if (
         !a ||
@@ -654,14 +660,25 @@ export const reflowMarginMark = ({
         savedBottom,
         liveTop,
         liveBottom,
-        avgLh,
+        avgLh || 1,
         marginDx,
         blockTop,
         blockDy
       );
     }
-    if (singleBlock) return { dx: marginDx, dy: blockDy };
+
+    return singleBlock ? { dx: marginDx, dy: blockDy } : undefined;
+  };
+
+  if (blocks.length > 1) {
+    const multi = tryVerticalSpan(blocks, anchors, false);
+
+    if (multi) return multi;
   }
+
+  const single = tryVerticalSpan([blocks[0]], [anchor], true);
+
+  if (single) return single;
 
   const blockDy = now.box.top - block.top;
   const anchorStart = anchor.liveAnchorStart ?? anchor.liveStart;

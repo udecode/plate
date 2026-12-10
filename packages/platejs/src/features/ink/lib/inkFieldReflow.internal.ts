@@ -864,12 +864,12 @@ export const reflowMultiBlockInlineMark = ({
     !isBoxShapedStroke(
       samples,
       {
-        height: Math.max(1, savedBottom - savedTop),
+        height: savedBottom - savedTop,
         left: savedLeft,
         top: savedTop,
         width: savedRight - savedLeft,
       },
-      { minHeightRatio: 0.65, minWidthRatio: 0.65 }
+      { minHeightFloor: 1, minHeightRatio: 0.65, minWidthRatio: 0.65 }
     )
   ) {
     return undefined;

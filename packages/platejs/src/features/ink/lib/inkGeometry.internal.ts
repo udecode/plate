@@ -405,6 +405,7 @@ export const isBoxShapedStroke = (
   samples: readonly InkSample[],
   targetBox: InkBox,
   options: Readonly<{
+    minHeightFloor?: number;
     minHeightRatio?: number;
     minWidthRatio?: number;
     partialInlineVoid?: boolean;
@@ -442,8 +443,13 @@ export const isBoxShapedStroke = (
     );
   }
 
+  const effectiveHeight = Math.max(
+    options.minHeightFloor ?? 0,
+    targetBox.height
+  );
+
   return (
-    bounds.height >= (options.minHeightRatio ?? 0.7) * targetBox.height &&
+    bounds.height >= (options.minHeightRatio ?? 0.7) * effectiveHeight &&
     bounds.width >= (options.minWidthRatio ?? 0.8) * targetBox.width &&
     bounds.minX < centerX &&
     bounds.maxX > centerX
