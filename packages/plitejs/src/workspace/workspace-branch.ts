@@ -1,6 +1,5 @@
 import { createBranch } from '../core/branch';
 import type { DocumentChange } from '../core/change/document-change';
-import { cloneJson } from '../core/change/json';
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
 import type {
   EditorBranch,
@@ -130,6 +129,7 @@ export type WorkspaceBranchDeps<TEditor extends EditorRuntimeCarrier> =
     getWorkspaceRevision: () => number;
     graph: WorkspaceGraphStore;
     handles: Map<DocId, InternalHandle<TEditor>>;
+    invalidateSkeletonViewsForDoc: (docId: DocId) => void;
     isCommitting: () => boolean;
     isTrackedByUndoManager: (
       author: string | undefined,
@@ -153,6 +153,10 @@ export type WorkspaceBranchDeps<TEditor extends EditorRuntimeCarrier> =
     projection: DocProjectionSpec;
     sendWire: (message: WorkspaceWireClientMessage) => void;
     setCommitting: (value: boolean) => void;
+    teardownDeletedHandle: (
+      entry: InternalHandle<TEditor>,
+      options?: Readonly<{ notify?: boolean; sendDocClose?: boolean }>
+    ) => void;
     updateHandleSnapshotOnly: (entry: InternalHandle<TEditor>) => void;
   }>;
 
@@ -222,7 +226,6 @@ export const createWorkspaceBranchFactory = <
           baseSummaryMeta?: DocSummaryInput;
           checkpoint: EditorBranchCheckpoint<ValueOf<TEditor>>;
           record: CreatedRecord;
-          value: EditorDocumentValue;
         }>
       >;
       deletedEntries: ReadonlyMap<DocId, string>;
@@ -468,7 +471,6 @@ export const createWorkspaceBranchFactory = <
             baseSummaryMeta?: DocSummaryInput;
             checkpoint: EditorBranchCheckpoint<ValueOf<TEditor>>;
             record: CreatedRecord;
-            value: EditorDocumentValue;
           }>
         >();
 
@@ -477,7 +479,6 @@ export const createWorkspaceBranchFactory = <
             baseSummaryMeta: rec.baseSummaryMeta,
             checkpoint: rec.editor.checkpoint(),
             record: rec,
-            value: cloneJson((rec.editor as unknown as Editor).read.value()),
           });
         }
         const handle = Object.freeze({

@@ -5,6 +5,7 @@ import type { Frontiers } from '../sync/wire/coordinates';
 import { createCheckpointBranchController } from './checkpoints-branches';
 import { compareWorkspaceSnapshots } from './checkpoints-compare';
 import {
+  collectBranchBaseCheckpointIds,
   evictExcessCheckpoints,
   frontiersEqual,
   loadCheckpointRecords,
@@ -72,8 +73,8 @@ export type {
 /**
  * Creates a multi-document named checkpoint store over a `#6` `Workspace`.
  *
- * - Records only explicit `docIds` or hydrated/touched documents (never forcing
- *   O(N) cold hydration of an entire vault).
+ * - Records explicit `docIds` or all listed workspace documents (using
+ *   `readDocument` for idle/evicted documents without hydrating live editors).
  * - Restores atomically across all scoped documents inside one `WorkspaceBranch`
  *   cohort settlement.
  * - Supports milestone bookmarks with bookmark- and branch-aware bounded eviction,
@@ -105,6 +106,7 @@ export const createWorkspaceCheckpoints = (
   let versionWatermark = 0;
   const order: string[] = [];
   const records = new Map<string, NamedCheckpoint>();
+  const pendingIds = new Set<string>();
   const liveDocsByCheckpoint = new Map<
     string,
     Map<DocId, EditorDocumentValue>
@@ -141,6 +143,7 @@ export const createWorkspaceCheckpoints = (
         liveDocsByCheckpoint.delete(victimId);
       },
       order,
+      pinnedIds: collectBranchBaseCheckpointIds(branchController.branchesMap),
       ...(protectedId !== undefined ? { protectedId } : {}),
       records,
       referencedIds: branchController.referencedCheckpointIds(),
@@ -210,9 +213,20 @@ export const createWorkspaceCheckpoints = (
     }
 
     const referencedIds = branchController.referencedCheckpointIds();
+    const pinnedIds = collectBranchBaseCheckpointIds(
+      branchController.branchesMap
+    );
 
     while (order.length > maxCheckpoints) {
-      const idx = selectCheckpointEvictionIndex(order, records, referencedIds);
+      const idx = selectCheckpointEvictionIndex(
+        order,
+        records,
+        referencedIds,
+        undefined,
+        pinnedIds
+      );
+
+      if (idx < 0) break;
       const [victimId] = order.splice(idx, 1);
 
       if (victimId === undefined) break;
@@ -233,7 +247,7 @@ export const createWorkspaceCheckpoints = (
 
     if (createOptions?.id !== undefined) {
       id = validateNonEmptyId(createOptions.id, 'Checkpoint id');
-      if (records.has(id)) {
+      if (records.has(id) || pendingIds.has(id)) {
         throw new ContextValidationError(
           `Workspace checkpoint "${id}" already exists.`
         );
@@ -244,7 +258,7 @@ export const createWorkspaceCheckpoints = (
       do {
         seq += 1;
         id = `wscp-${now}-${seq}`;
-      } while (records.has(id));
+      } while (records.has(id) || pendingIds.has(id));
     }
 
     const branchId =
@@ -286,20 +300,7 @@ export const createWorkspaceCheckpoints = (
         ...new Set(createOptions.docIds.filter((d) => authorizedIds.has(d))),
       ];
     } else {
-      const union = new Set<DocId>();
-
-      for (const d of snapshottedTouched) {
-        if (authorizedIds.has(d)) union.add(d);
-      }
-      for (const s of workspace.list()) {
-        if (
-          workspace.doc(s.id).editor() !== null ||
-          getOplog?.(s.id) !== undefined
-        ) {
-          union.add(s.id);
-        }
-      }
-      scopeDocIds = [...union];
+      scopeDocIds = [...authorizedIds];
     }
 
     scopeDocIds.sort();
@@ -338,7 +339,7 @@ export const createWorkspaceCheckpoints = (
     }
 
     // Re-validate lineage & assign monotonic version at the synchronous commit point.
-    if (records.has(id)) {
+    if (records.has(id) || pendingIds.has(id)) {
       throw new ContextValidationError(
         `Workspace checkpoint "${id}" already exists.`
       );
@@ -357,12 +358,6 @@ export const createWorkspaceCheckpoints = (
       createOptions?.parentCheckpointId
     );
     const version = explicitVersion ?? versionWatermark + 1;
-
-    versionWatermark = Math.max(versionWatermark, version);
-
-    if (liveDocs.size > 0) {
-      liveDocsByCheckpoint.set(id, liveDocs);
-    }
 
     const record: NamedCheckpoint = Object.freeze({
       ...(createOptions?.author !== undefined
@@ -384,16 +379,54 @@ export const createWorkspaceCheckpoints = (
       version,
     });
 
-    order.push(id);
-    records.set(id, record);
-    for (const d of scopeDocIds) {
-      if (snapshottedTouched.has(d)) touchedSinceLast.delete(d);
+    pendingIds.add(id);
+
+    try {
+      const persistedDocIds: DocId[] = [];
+
+      try {
+        for (const [docId, docValue] of liveDocs) {
+          await persistCheckpointSnapshot(
+            storage,
+            namespace,
+            id,
+            docId,
+            docValue
+          );
+          persistedDocIds.push(docId);
+        }
+        await persistCheckpointRecord(storage, namespace, record);
+      } catch (error) {
+        if (persistedDocIds.length > 0) {
+          try {
+            await removeCheckpointSnapshots(
+              storage,
+              namespace,
+              id,
+              persistedDocIds
+            );
+          } catch {
+            // Best-effort cleanup of partially persisted snapshots.
+          }
+        }
+        throw error;
+      }
+
+      versionWatermark = Math.max(versionWatermark, version);
+      if (liveDocs.size > 0) {
+        liveDocsByCheckpoint.set(id, liveDocs);
+      }
+      if (!records.has(id)) {
+        order.push(id);
+      }
+      records.set(id, record);
+      for (const d of scopeDocIds) {
+        if (snapshottedTouched.has(d)) touchedSinceLast.delete(d);
+      }
+    } finally {
+      pendingIds.delete(id);
     }
 
-    for (const [docId, docValue] of liveDocs) {
-      await persistCheckpointSnapshot(storage, namespace, id, docId, docValue);
-    }
-    await persistCheckpointRecord(storage, namespace, record);
     await evictIfNeeded(id);
     notify();
 
@@ -428,20 +461,24 @@ export const createWorkspaceCheckpoints = (
     return loaded;
   };
 
-  const read: WorkspaceCheckpoints['read'] = async (
-    id
+  const readCheckpointDocs = async (
+    id: string,
+    readOptions?: Readonly<{ allowMissingDocs?: boolean }>
   ): Promise<WorkspaceCheckpointReadResult> => {
     const record = records.get(id);
 
     if (!record) return Object.freeze({ status: 'not-found' as const });
 
-    const authorizedIds = new Set(workspace.list().map((s) => s.id));
+    const allowMissingDocs = readOptions?.allowMissingDocs ?? false;
+    const authorizedIds = allowMissingDocs
+      ? undefined
+      : new Set(workspace.list().map((s) => s.id));
     const out: Record<DocId, EditorDocumentValue> = {};
 
     for (const [rawDocId, pointer] of Object.entries(record.docs)) {
       const docId = rawDocId as DocId;
 
-      if (!authorizedIds.has(docId)) {
+      if (authorizedIds && !authorizedIds.has(docId)) {
         return Object.freeze({ docId, status: 'not-found' as const });
       }
 
@@ -489,6 +526,8 @@ export const createWorkspaceCheckpoints = (
     });
   };
 
+  const read: WorkspaceCheckpoints['read'] = (id) => readCheckpointDocs(id);
+
   const bookmark: WorkspaceCheckpoints['bookmark'] = async (id, value) => {
     const existing = records.get(id);
 
@@ -519,8 +558,8 @@ export const createWorkspaceCheckpoints = (
       ...(existing.version !== undefined ? { version: existing.version } : {}),
     });
 
-    records.set(id, updated);
     await persistCheckpointRecord(storage, namespace, updated);
+    records.set(id, updated);
     notify();
 
     return updated;
@@ -556,7 +595,7 @@ export const createWorkspaceCheckpoints = (
       });
     }
 
-    const checked = await read(id);
+    const checked = await readCheckpointDocs(id, { allowMissingDocs: true });
 
     if (checked.status !== 'ok') {
       return Object.freeze({
@@ -634,18 +673,43 @@ export const createWorkspaceCheckpoints = (
       }
     }
 
+    const existingIds = new Set(workspace.list().map((s) => s.id));
     const branch = workspace.branch();
 
     try {
       const preRestoreDocs = new Map<DocId, EditorDocumentValue>();
+      const recreatedDocIds = new Set<DocId>();
 
       for (const docId of docIds) {
-        const staged = (await branch.open(docId)) as unknown as AnyEditor;
-
-        preRestoreDocs.set(docId, staged.read.value());
         const prepared = preparedChanges.get(docId);
 
         try {
+          if (!existingIds.has(docId)) {
+            if (prepared) {
+              const staged = branch.create({
+                id: docId,
+                initialValue: prepared.beforeDoc,
+              }) as unknown as AnyEditor;
+
+              recreatedDocIds.add(docId);
+              staged.update((tx) => {
+                tx.changes.apply(prepared.change);
+              });
+            } else {
+              const liveDoc =
+                preparedLiveDocs.get(docId) ?? checked.documents[docId];
+
+              if (liveDoc) {
+                branch.create({ id: docId, initialValue: liveDoc });
+                recreatedDocIds.add(docId);
+              }
+            }
+            continue;
+          }
+
+          const staged = (await branch.open(docId)) as unknown as AnyEditor;
+
+          preRestoreDocs.set(docId, staged.read.value());
           if (prepared) {
             staged.update((tx) => {
               tx.changes.apply(prepared.change);
@@ -749,6 +813,9 @@ export const createWorkspaceCheckpoints = (
                 });
               }
             }
+            for (const docId of recreatedDocIds) {
+              rollbackBranch.delete(docId);
+            }
             rollbackBranch.merge({
               ...(author !== undefined ? { author } : {}),
               origin: `${origin}:rollback`,
@@ -811,26 +878,24 @@ export const createWorkspaceCheckpoints = (
     create,
     delete: async (id) => {
       const existing = records.get(id);
-      const existed = records.delete(id);
 
+      if (!existing) return false;
+
+      await removeCheckpointRecord(storage, namespace, id);
+      records.delete(id);
       liveDocsByCheckpoint.delete(id);
       const idx = order.indexOf(id);
 
       if (idx !== -1) order.splice(idx, 1);
-      if (existed) {
-        await removeCheckpointRecord(storage, namespace, id);
-        if (existing) {
-          await removeCheckpointSnapshots(
-            storage,
-            namespace,
-            id,
-            Object.keys(existing.docs) as DocId[]
-          );
-        }
-        notify();
-      }
+      await removeCheckpointSnapshots(
+        storage,
+        namespace,
+        id,
+        Object.keys(existing.docs) as DocId[]
+      );
+      notify();
 
-      return existed;
+      return true;
     },
     destroy: () => {
       unsubCohorts?.();
@@ -841,6 +906,9 @@ export const createWorkspaceCheckpoints = (
     import: async (incoming) => {
       for (const record of incoming) {
         validateNonEmptyId(record.id, 'Checkpoint id');
+      }
+      for (const record of incoming) {
+        await persistCheckpointRecord(storage, namespace, record);
         if (records.has(record.id)) {
           liveDocsByCheckpoint.delete(record.id);
         } else {
@@ -850,7 +918,6 @@ export const createWorkspaceCheckpoints = (
           versionWatermark = Math.max(versionWatermark, record.version);
         }
         records.set(record.id, record);
-        await persistCheckpointRecord(storage, namespace, record);
       }
       sortCheckpointOrder(order, records);
       await evictIfNeeded();

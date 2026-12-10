@@ -329,14 +329,30 @@ export const loadCheckpointRecords = async (
   return loaded;
 };
 
+export const collectBranchBaseCheckpointIds = (
+  branches: ReadonlyMap<string, CheckpointBranch>
+): ReadonlySet<string> => {
+  const pinned = new Set<string>();
+
+  for (const branch of branches.values()) {
+    if (branch.baseCheckpointId !== undefined) {
+      pinned.add(branch.baseCheckpointId);
+    }
+  }
+
+  return pinned;
+};
+
 export const selectCheckpointEvictionIndex = (
   order: readonly string[],
   records: ReadonlyMap<string, NamedCheckpoint>,
   referencedIds: ReadonlySet<string>,
-  protectedId?: string
+  protectedId?: string,
+  pinnedIds?: ReadonlySet<string>
 ): number => {
   const isProtected = (id: string): boolean =>
-    protectedId !== undefined && id === protectedId && order.length > 1;
+    (protectedId !== undefined && id === protectedId && order.length > 1) ||
+    Boolean(pinnedIds?.has(id));
 
   for (let i = 0; i < order.length; i += 1) {
     const id = order[i];
@@ -345,6 +361,14 @@ export const selectCheckpointEvictionIndex = (
     const rec = records.get(id);
 
     if (!rec?.bookmarked && !referencedIds.has(id)) return i;
+  }
+
+  for (let i = 0; i < order.length; i += 1) {
+    const id = order[i];
+
+    if (id === undefined || isProtected(id)) continue;
+
+    if (!referencedIds.has(id)) return i;
   }
 
   for (let i = 0; i < order.length; i += 1) {
@@ -364,22 +388,23 @@ export const selectCheckpointEvictionIndex = (
     return i;
   }
 
-  return 0;
+  return -1;
 };
 
 /**
- * Shared 3-tier bookmark- and branch-aware FIFO eviction enforcing a strict
- * `maxCheckpoints` ceiling:
- * 1. Oldest unbookmarked checkpoint not referenced as a branch base/head (excluding `protectedId`).
- * 2. Oldest unbookmarked checkpoint (excluding `protectedId`).
- * 3. Oldest checkpoint excluding `protectedId` (even if bookmarked).
- * 4. Oldest remaining checkpoint as final fallback.
+ * Shared 4-tier bookmark- and branch-aware FIFO eviction enforcing the
+ * `maxCheckpoints` ceiling without dangling active branch base pointers:
+ * 1. Oldest unbookmarked checkpoint not referenced as a branch base/head (excluding `protectedId` and `pinnedIds`).
+ * 2. Oldest bookmarked checkpoint not referenced as a branch base/head (excluding `protectedId` and `pinnedIds`).
+ * 3. Oldest unbookmarked non-pinned checkpoint (excluding `protectedId` and `pinnedIds`).
+ * 4. Oldest remaining non-pinned checkpoint (excluding `protectedId` and `pinnedIds`).
  */
 export const evictExcessCheckpoints = async (params: {
   maxCheckpoints: number;
   namespace: string;
   onEvict?: (id: string, record: NamedCheckpoint | undefined) => void;
   order: string[];
+  pinnedIds?: ReadonlySet<string>;
   protectedId?: string;
   records: Map<string, NamedCheckpoint>;
   referencedIds: ReadonlySet<string>;
@@ -390,6 +415,7 @@ export const evictExcessCheckpoints = async (params: {
     namespace,
     onEvict,
     order,
+    pinnedIds,
     protectedId,
     records,
     referencedIds,
@@ -402,16 +428,23 @@ export const evictExcessCheckpoints = async (params: {
       order,
       records,
       referencedIds,
-      protectedId
+      protectedId,
+      pinnedIds
     );
-    const [victimId] = order.splice(idx, 1);
+
+    if (idx < 0) break;
+    const victimId = order[idx];
 
     if (victimId === undefined) break;
     const record = records.get(victimId);
 
+    await removeCheckpointRecord(storage, namespace, victimId);
+
+    const currentIdx = order.indexOf(victimId);
+
+    if (currentIdx !== -1) order.splice(currentIdx, 1);
     records.delete(victimId);
     onEvict?.(victimId, record);
-    await removeCheckpointRecord(storage, namespace, victimId);
     if (record) {
       await removeCheckpointSnapshots(
         storage,

@@ -30,7 +30,10 @@ import {
   type WorkspaceOplogHandle,
 } from './fs-bridge-helpers';
 import type { FsBridgeReconcileDeps } from './fs-bridge-reconcile';
-import { reconcileDiskOnlyFastForward } from './fs-bridge-reconcile-import';
+import {
+  isTerminalFollowUpResult,
+  reconcileDiskOnlyFastForward,
+} from './fs-bridge-reconcile-import';
 import { rebindDocumentIds } from './rebind-ids';
 
 export const reconcileDiskChanged = async <
@@ -394,7 +397,13 @@ export const reconcileDiskChanged = async <
       await storage.remove(intentKeyForPath(relPath));
 
       if (committed.concurrentEditMerged && casAttempt < MAX_CAS_RETRIES) {
-        await reconcileFileUnlocked(relPath, casAttempt + 1, skipSentinelScan);
+        const followUp = await reconcileFileUnlocked(
+          relPath,
+          casAttempt + 1,
+          skipSentinelScan
+        );
+
+        if (isTerminalFollowUpResult(followUp)) return followUp;
       }
 
       return Object.freeze({
@@ -561,7 +570,13 @@ export const reconcileDiskChanged = async <
       await storage.remove(intentKeyForPath(relPath));
 
       if (committed.concurrentEditMerged && casAttempt < MAX_CAS_RETRIES) {
-        await reconcileFileUnlocked(relPath, casAttempt + 1, skipSentinelScan);
+        const followUp = await reconcileFileUnlocked(
+          relPath,
+          casAttempt + 1,
+          skipSentinelScan
+        );
+
+        if (isTerminalFollowUpResult(followUp)) return followUp;
       }
 
       return Object.freeze({
@@ -730,7 +745,13 @@ export const reconcileDiskChanged = async <
       await storage.remove(intentKeyForPath(relPath));
 
       if (committed.concurrentEditMerged && casAttempt < MAX_CAS_RETRIES) {
-        await reconcileFileUnlocked(relPath, casAttempt + 1, skipSentinelScan);
+        const followUp = await reconcileFileUnlocked(
+          relPath,
+          casAttempt + 1,
+          skipSentinelScan
+        );
+
+        if (isTerminalFollowUpResult(followUp)) return followUp;
       }
 
       return Object.freeze({
@@ -904,6 +925,8 @@ export const reconcileDiskChanged = async <
       casAttempt + 1,
       skipSentinelScan
     );
+
+    if (isTerminalFollowUpResult(followUp)) return followUp;
 
     if (followUp.status === 'flushed-to-disk') {
       return Object.freeze({

@@ -39,6 +39,7 @@ import type {
   WorkspaceWireClientMessage,
 } from '../types';
 import { isValidDocId, parseDocId } from '../url';
+import { mergeSummaryMeta } from '../workspace-helpers';
 import { createPeerSubmitHandler } from './submit';
 import {
   type CohortDocDelta,
@@ -47,12 +48,12 @@ import {
   DEFAULT_MAX_LOG_ENTRIES,
   type HandleLog,
   memoryWorkspaceStorage,
-  mergeServerSummaryMeta,
   type PeerDocProjectionState,
   SERVER_ALLOWED_KEYS,
   type ServerDocRecord,
   type WorkspaceAuthRequest,
   type WorkspaceServerStorageBatchOp,
+  type WorkspaceServerStorageEntry,
   type WorkspaceSyncServer,
 } from './types';
 
@@ -330,12 +331,65 @@ export const createWorkspaceSyncServer = <
 
       return;
     }
-    for (const op of ops) {
+
+    if (ops.length === 1) {
+      const [op] = ops;
+
       if (op.op === 'put') {
         storage.put(op.docId, op.entry);
       } else {
         storage.delete(op.docId);
       }
+
+      return;
+    }
+
+    // Snapshot pre-batch entries so partial multi-doc writes roll back cleanly on failure.
+    const priorEntries = new Map<DocId, WorkspaceServerStorageEntry | null>();
+
+    for (const op of ops) {
+      if (!priorEntries.has(op.docId)) {
+        const existing = storage.get(op.docId);
+
+        priorEntries.set(
+          op.docId,
+          existing !== null ? cloneJson(existing) : null
+        );
+      }
+    }
+
+    const appliedDocIds: DocId[] = [];
+
+    try {
+      for (const op of ops) {
+        if (op.op === 'put') {
+          storage.put(op.docId, op.entry);
+        } else {
+          storage.delete(op.docId);
+        }
+        appliedDocIds.push(op.docId);
+      }
+    } catch (error) {
+      const rolledBack = new Set<DocId>();
+
+      for (let i = appliedDocIds.length - 1; i >= 0; i -= 1) {
+        const docId = appliedDocIds[i];
+
+        if (rolledBack.has(docId)) continue;
+        rolledBack.add(docId);
+        const prev = priorEntries.get(docId) ?? null;
+
+        try {
+          if (prev !== null) {
+            storage.put(docId, prev);
+          } else {
+            storage.delete(docId);
+          }
+        } catch {
+          // Best-effort reverse compensation before propagating the original failure.
+        }
+      }
+      throw error;
     }
   };
 
@@ -347,7 +401,7 @@ export const createWorkspaceSyncServer = <
     prevSummary?: DocSummary
   ): DocSummary => {
     const projected = editor.read.index(summaryIndex);
-    const merged = mergeServerSummaryMeta(projected, baseMeta);
+    const merged = mergeSummaryMeta(projected, baseMeta);
     const candidate = normalizeDocSummary(
       docId,
       merged,
@@ -425,6 +479,52 @@ export const createWorkspaceSyncServer = <
       lens,
       summary: peerSummary,
     });
+  };
+
+  const cachePeerIndexedBlocks = (
+    peer: ConnectedPeer,
+    doc: ServerDocRecord<TEditor>,
+    document: EditorDocumentValue,
+    hasLens: boolean
+  ): IndexedDocumentBlocks => {
+    const revisionContext = hasLens
+      ? `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}`
+      : `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}:v${doc.version}`;
+    const indexed = buildIndexedDocumentBlocks(document, { revisionContext });
+
+    peer.projectedBlockCache.set(doc.id, {
+      docVersion: doc.version,
+      grantGeneration: peer.grantGeneration,
+      indexed,
+    });
+
+    return indexed;
+  };
+
+  const getOrBuildPeerIndexedBlocks = (
+    peer: ConnectedPeer,
+    doc: ServerDocRecord<TEditor>
+  ): IndexedDocumentBlocks | null => {
+    const cached = peer.projectedBlockCache.get(doc.id);
+
+    if (
+      cached &&
+      cached.docVersion === doc.version &&
+      cached.grantGeneration === peer.grantGeneration
+    ) {
+      return cached.indexed;
+    }
+
+    const view = computePeerDocView(peer, doc, true, false);
+
+    if (!view || !view.document) {
+      peer.projectedBlockCache.delete(doc.id);
+      peer.skeletonDocs.delete(doc.id);
+
+      return null;
+    }
+
+    return cachePeerIndexedBlocks(peer, doc, view.document, view.lens !== null);
   };
 
   const fanoutCommit = (
@@ -643,8 +743,9 @@ export const createWorkspaceSyncServer = <
         if (!peer.skeletonDocs.has(docId)) continue;
 
         const doc = docs.get(docId);
+        const view = doc ? computePeerDocView(peer, doc, true, false) : null;
 
-        if (!doc) {
+        if (!doc || !view || !view.document) {
           peer.skeletonDocs.delete(docId);
           peer.knownDocs.delete(docId);
           if (
@@ -659,36 +760,12 @@ export const createWorkspaceSyncServer = <
           continue;
         }
 
-        const view = computePeerDocView(peer, doc, true, false);
-
-        if (!view || !view.document) {
-          peer.skeletonDocs.delete(docId);
-          peer.knownDocs.delete(docId);
-          if (
-            !cohortOps.some((op) => op.docId === docId && op.op === 'revoked')
-          ) {
-            peer.onMessage({
-              docId,
-              grantGeneration: peer.grantGeneration,
-              type: 'doc-revoked',
-            });
-          }
-          continue;
-        }
-
-        const revisionContext =
+        const nextIndexed = cachePeerIndexedBlocks(
+          peer,
+          doc,
+          view.document,
           view.lens !== null
-            ? `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}`
-            : `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}:v${doc.version}`;
-        const nextIndexed = buildIndexedDocumentBlocks(view.document, {
-          revisionContext,
-        });
-
-        peer.projectedBlockCache.set(docId, {
-          docVersion: doc.version,
-          grantGeneration: peer.grantGeneration,
-          indexed: nextIndexed,
-        });
+        );
 
         // Skip invalidating lens skeleton views when hidden-only edits leave the projected blocks identical.
         if (
@@ -1121,8 +1198,9 @@ export const createWorkspaceSyncServer = <
           return;
         }
         const doc = docs.get(message.docId);
+        const indexed = doc ? getOrBuildPeerIndexedBlocks(peer, doc) : null;
 
-        if (!doc) {
+        if (!indexed) {
           peer.onMessage({
             docId: message.docId,
             grantGeneration: peer.grantGeneration,
@@ -1132,45 +1210,6 @@ export const createWorkspaceSyncServer = <
           });
 
           return;
-        }
-        const cached = peer.projectedBlockCache.get(message.docId);
-        let indexed: IndexedDocumentBlocks | null = null;
-
-        if (
-          cached &&
-          cached.docVersion === doc.version &&
-          cached.grantGeneration === peer.grantGeneration
-        ) {
-          ({ indexed } = cached);
-        } else {
-          const view = computePeerDocView(peer, doc, true, false);
-
-          if (!view || !view.document) {
-            peer.projectedBlockCache.delete(message.docId);
-            peer.skeletonDocs.delete(message.docId);
-            peer.onMessage({
-              docId: message.docId,
-              grantGeneration: peer.grantGeneration,
-              requestId: message.requestId,
-              skeleton: null,
-              type: 'doc-skeleton-data',
-            });
-
-            return;
-          }
-          const revisionContext =
-            view.lens !== null
-              ? `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}`
-              : `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}:v${doc.version}`;
-
-          indexed = buildIndexedDocumentBlocks(view.document, {
-            revisionContext,
-          });
-          peer.projectedBlockCache.set(message.docId, {
-            docVersion: doc.version,
-            grantGeneration: peer.grantGeneration,
-            indexed,
-          });
         }
 
         peer.knownDocs.add(message.docId);
@@ -1200,8 +1239,9 @@ export const createWorkspaceSyncServer = <
           return;
         }
         const doc = docs.get(message.docId);
+        const indexed = doc ? getOrBuildPeerIndexedBlocks(peer, doc) : null;
 
-        if (!doc) {
+        if (!indexed) {
           peer.onMessage({
             batch: null,
             docId: message.docId,
@@ -1211,45 +1251,6 @@ export const createWorkspaceSyncServer = <
           });
 
           return;
-        }
-        const cached = peer.projectedBlockCache.get(message.docId);
-        let indexed: IndexedDocumentBlocks | null = null;
-
-        if (
-          cached &&
-          cached.docVersion === doc.version &&
-          cached.grantGeneration === peer.grantGeneration
-        ) {
-          ({ indexed } = cached);
-        } else {
-          const view = computePeerDocView(peer, doc, true, false);
-
-          if (!view || !view.document) {
-            peer.projectedBlockCache.delete(message.docId);
-            peer.skeletonDocs.delete(message.docId);
-            peer.onMessage({
-              batch: null,
-              docId: message.docId,
-              grantGeneration: peer.grantGeneration,
-              requestId: message.requestId,
-              type: 'doc-blocks-data',
-            });
-
-            return;
-          }
-          const revisionContext =
-            view.lens !== null
-              ? `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}`
-              : `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}:v${doc.version}`;
-
-          indexed = buildIndexedDocumentBlocks(view.document, {
-            revisionContext,
-          });
-          peer.projectedBlockCache.set(message.docId, {
-            docVersion: doc.version,
-            grantGeneration: peer.grantGeneration,
-            indexed,
-          });
         }
 
         peer.knownDocs.add(message.docId);
@@ -1469,20 +1470,57 @@ export const createWorkspaceSyncServer = <
       }
 
       const rawEditor = doc.editor as unknown as Editor;
+      const prevDoc = cloneJson(rawEditor.read.value());
       let capturedChange = DocumentChange.empty;
       const stopCapture = rawEditor.subscribeCommit((commit) => {
         capturedChange = capturedChange.compose(commit.changes);
       });
 
+      const restoreEditor = (): void => {
+        if (destroyed || docs.get(docId) !== doc) return;
+        if (
+          capturedChange.empty &&
+          jsonEqual(rawEditor.read.value(), prevDoc)
+        ) {
+          return;
+        }
+        rawEditor.update((tx) => {
+          tx.value.replace(prevDoc, { records: 'replace' });
+        });
+      };
+
       try {
         updater(doc.editor);
-      } finally {
+      } catch (error) {
         stopCapture();
+        restoreEditor();
+        throw error;
       }
+      stopCapture();
 
-      doc.version += 1;
+      const nextVersion = doc.version + 1;
       const nextDoc = cloneJson(rawEditor.read.value());
 
+      try {
+        commitStorageBatch([
+          {
+            docId,
+            entry: {
+              document: nextDoc,
+              ...(doc.baseSummaryMeta !== undefined
+                ? { summary: doc.baseSummaryMeta }
+                : {}),
+              version: nextVersion,
+            },
+            op: 'put',
+          },
+        ]);
+      } catch (error) {
+        restoreEditor();
+        throw error;
+      }
+
+      doc.version = nextVersion;
       doc.history.push(
         Object.freeze({
           change: capturedChange,
@@ -1498,19 +1536,6 @@ export const createWorkspaceSyncServer = <
         doc.baseSummaryMeta,
         doc.canonicalSummary
       );
-      commitStorageBatch([
-        {
-          docId,
-          entry: {
-            document: nextDoc,
-            ...(doc.baseSummaryMeta !== undefined
-              ? { summary: doc.baseSummaryMeta }
-              : {}),
-            version: doc.version,
-          },
-          op: 'put',
-        },
-      ]);
 
       fanoutCommit([{ change: capturedChange, docId, rebased: false }]);
 
@@ -1590,19 +1615,13 @@ export const createWorkspaceSyncServer = <
         }
 
         if (isSkeleton && view.document) {
-          const revisionContext =
+          const nextIndexed = cachePeerIndexedBlocks(
+            peer,
+            doc,
+            view.document,
             view.lens !== null
-              ? `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}`
-              : `ws:${peer.grant.projectionKey}:g${peer.grantGeneration}:${doc.id}:v${doc.version}`;
-          const nextIndexed = buildIndexedDocumentBlocks(view.document, {
-            revisionContext,
-          });
+          );
 
-          peer.projectedBlockCache.set(docId, {
-            docVersion: doc.version,
-            grantGeneration: peer.grantGeneration,
-            indexed: nextIndexed,
-          });
           skeletonInvalidations.push({
             docId,
             viewRevision: nextIndexed.viewRevision,

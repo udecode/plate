@@ -405,9 +405,17 @@ const readTransclusionIdFromNode = (
   if (!isPlainObject(node.childRoots)) return null;
   const bodyKey = node.childRoots[cfg.rootSlot];
 
-  return typeof bodyKey === 'string'
-    ? parseTransclusionRootKey(bodyKey, cfg)
-    : null;
+  if (typeof bodyKey === 'string') {
+    return parseTransclusionRootKey(bodyKey, cfg);
+  }
+  for (const value of Object.values(node.childRoots)) {
+    if (typeof value !== 'string') continue;
+    const parsed = parseTransclusionRootKey(value, cfg);
+
+    if (parsed !== null) return parsed;
+  }
+
+  return null;
 };
 
 const collectIdsFromNodes = (
@@ -2007,7 +2015,12 @@ export function createWorkspaceTransclusion<
 
   const notifyListeners = (): void => {
     for (const listener of [...listeners]) {
-      listener();
+      if (!listeners.has(listener)) continue;
+      try {
+        listener();
+      } catch {
+        // Isolate subscriber errors from peer listeners and sync passes.
+      }
     }
   };
 
@@ -2314,9 +2327,39 @@ export function createWorkspaceTransclusion<
     id: string,
     content: readonly Descendant[]
   ): readonly DocId[] => {
-    if (!isValidTransclusionId(id)) return [];
+    if (disposed || !isValidTransclusionId(id)) return [];
     const rootKey = toTransclusionRootKey(id, cfg);
     const parsedSourceUrl = resolveCanonicalSourceUrl(id);
+
+    // Block-scoped transclusions targeting a plain source block must remain a
+    // single element; reject multi-block splits before mutating canonical or peers.
+    if (parsedSourceUrl?.blockId !== undefined) {
+      const sourceDocEditor = getEditor(parsedSourceUrl.id);
+      const isPlainSourceBlock =
+        sourceDocEditor !== null
+          ? readRoot(sourceDocEditor.read.value().roots, rootKey) === undefined
+          : parsedSourceUrl.blockId !== id;
+
+      if (
+        isPlainSourceBlock &&
+        (content.length !== 1 || !ElementApi.isElement(content[0]))
+      ) {
+        const existingCanonical = canonical.get(id);
+        const editingEditor = getEditor(sourceDocId);
+
+        if (existingCanonical && editingEditor) {
+          writeRootToEditor(
+            sourceDocId,
+            editingEditor,
+            rootKey,
+            existingCanonical.content
+          );
+        }
+
+        return [];
+      }
+    }
+
     const rec = recordCanonical(id, content, {
       ...(parsedSourceUrl !== null
         ? {
@@ -2655,6 +2698,9 @@ export function createWorkspaceTransclusion<
   const attach = (
     input: AttachWorkspaceTransclusionInput
   ): AttachWorkspaceTransclusionResult => {
+    if (disposed) {
+      return { ok: false, reason: 'target-unavailable' };
+    }
     if (input.targetDocId === input.sourceDocId) {
       return { ok: false, reason: 'cycle' };
     }
@@ -2779,7 +2825,7 @@ export function createWorkspaceTransclusion<
     cachedSnapshot.entries.get(id)?.hosts ?? [];
 
   const detachAll = (id: string): void => {
-    if (!isValidTransclusionId(id)) return;
+    if (disposed || !isValidTransclusionId(id)) return;
 
     for (const summary of workspace.list()) {
       const editor = getEditor(summary.id);
@@ -2815,6 +2861,7 @@ export function createWorkspaceTransclusion<
   };
 
   const subscribe = (listener: () => void): (() => void) => {
+    if (disposed) return () => {};
     listeners.add(listener);
 
     return () => {

@@ -23,6 +23,7 @@ import { runWithCohortObserverGuard } from '../core/transaction-runner';
 import type { Editor, EditorDocumentValue } from '../interfaces/editor';
 import type { CrossTabCohortCommitDoc } from './coordinated-cohort';
 import { assertClosedWorkspaceOptions, WorkspaceError } from './errors';
+import { createDocSummaryIndex, normalizeDocSummary } from './projection';
 import type {
   DocId,
   DocSummary,
@@ -44,6 +45,7 @@ import {
   extractPublicRecordDelta,
   type InternalHandle,
   MERGE_ALLOWED_KEYS,
+  mergeSummaryMeta,
   type PreparedWorkspaceDispatch,
   REPLACE_RECORD_DELTA,
 } from './workspace-helpers';
@@ -78,7 +80,6 @@ export const executeWorkspaceBranchMerge = <
     cohortListeners,
     commitWorkspaceState,
     computeSummaryFromEditor,
-    coveringShapes,
     dispatchWorkspaceCommit,
     dispatchWorkspaceDelta,
     enqueuePersistenceCohort,
@@ -90,16 +91,17 @@ export const executeWorkspaceBranchMerge = <
     getTransportConn,
     graph,
     handles,
+    invalidateSkeletonViewsForDoc,
     isCommitting,
     isTrackedByUndoManager,
-    lruOrder,
     mintCohortTxId,
     mintDocIncarnation,
     options,
     persistence,
     prepareWorkspaceDelta,
-    sendWire,
+    projection,
     setCommitting,
+    teardownDeletedHandle,
     updateHandleSnapshotOnly,
   } = deps;
 
@@ -311,6 +313,7 @@ export const executeWorkspaceBranchMerge = <
       baseSummaryMeta?: DocSummaryInput;
       docId: DocId;
       liveEditor: TEditor;
+      overrideSummary: DocSummary;
       rec: CreatedRecord;
       stagedValue: EditorDocumentValue;
     }>
@@ -326,13 +329,30 @@ export const executeWorkspaceBranchMerge = <
         initialValue: cloneJson(stagedValue),
       });
 
-      preparedCreates.push({
-        baseSummaryMeta: rec.baseSummaryMeta,
-        docId,
-        liveEditor,
-        rec,
-        stagedValue,
-      });
+      try {
+        const summaryIndex = createDocSummaryIndex(docId, projection);
+        const projected = (liveEditor as unknown as Editor).read.index(
+          summaryIndex
+        );
+        const mergedMeta = mergeSummaryMeta(projected, rec.baseSummaryMeta);
+        const overrideSummary = normalizeDocSummary(docId, mergedMeta, 1);
+
+        preparedCreates.push({
+          baseSummaryMeta: rec.baseSummaryMeta,
+          docId,
+          liveEditor,
+          overrideSummary,
+          rec,
+          stagedValue,
+        });
+      } catch (summaryError) {
+        try {
+          (liveEditor as unknown as Editor).destroy();
+        } catch {
+          // Ignore teardown error during rollback.
+        }
+        throw summaryError;
+      }
     }
   } catch (error) {
     for (const item of preparedCreates) {
@@ -451,7 +471,7 @@ export const executeWorkspaceBranchMerge = <
   );
   const wireDocs: Array<{ change: DocumentChange; docId: DocId }> = [];
   const wireCreates: WorkspaceSubmitCreateEntry[] = [];
-  const wireDeletes: DocId[] = [...deletedIds];
+  const wireDeletes: DocId[] = [];
   const deleteWasReady = new Map<DocId, boolean>();
   const addedSummaries: DocId[] = [];
   const updatedSummaries: DocId[] = [];
@@ -587,6 +607,9 @@ export const executeWorkspaceBranchMerge = <
           }
           const bodyChanged =
             !res.change.empty && !isInternalRecordsOnlyChange(res.change);
+          if (bodyChanged) {
+            invalidateSkeletonViewsForDoc(docId);
+          }
           const recordDelta = extractPublicRecordDelta(
             beforeRecords,
             getValueRecords(liveAfterValue)
@@ -626,6 +649,7 @@ export const executeWorkspaceBranchMerge = <
           bindHydratedEditor(entry, item.liveEditor, {
             emitCommit: false,
             notify: false,
+            overrideSummary: item.overrideSummary,
           });
           recordedCreated.push(
             Object.freeze({
@@ -702,35 +726,15 @@ export const executeWorkspaceBranchMerge = <
               })
             );
             deleteWasReady.set(docId, entry.status === 'ready');
-            if (entry.editor !== null) {
-              entry.stopEditorSub?.();
-              entry.stopEditorSub = null;
-              const oldEditor = entry.editor;
-
-              entry.editor = null;
-              entry.summaryIndex = null;
-              entry.generation += 1;
-              lruOrder.delete(docId);
-              if (getTransportConn()) {
-                sendWire({ docId, type: 'doc-close' });
-              }
-              try {
-                (oldEditor as unknown as Editor).destroy();
-              } catch {
-                // Ignore teardown errors.
-              }
+            if (!entry.transportBlocked) {
+              wireDeletes.push(docId);
             }
-            entry.evictedDocument = undefined;
-            entry.baseSummaryMeta = undefined;
-            entry.lens = undefined;
-            entry.confirmedDoc = undefined;
-            entry.dirty = false;
-            entry.summary = null;
-            entry.status = 'unavailable';
-            updateHandleSnapshotOnly(entry);
+            teardownDeletedHandle(entry, {
+              notify: false,
+              sendDocClose: true,
+            });
             touchedHandles.push(entry);
           }
-          coveringShapes.delete(docId);
           removedSummaries.push(docId);
           branchDeltaEntries.push(
             Object.freeze({

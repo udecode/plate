@@ -84,7 +84,7 @@ export const coordinatedWorkspaceTransport = (
       const activeSkeletonDocs = new Set<DocId>();
       const projectedDocs = new Set<DocId>();
       const reopenedDocsOnReconnect = new Set<DocId>();
-      const replayedProjectedTxids = new Set<string>();
+      const replayedProjectedTxids = new Map<string, Set<DocId>>();
       const pendingSkeletonRpcs = new Map<
         string,
         Extract<WorkspaceWireClientMessage, { type: 'doc-skeleton' }>
@@ -214,22 +214,25 @@ export const coordinatedWorkspaceTransport = (
             const parsed = raw as WorkspaceWireServerMessage;
 
             if (parsed.type === 'workspace-receipt') {
-              const wasProjectedReplay = replayedProjectedTxids.delete(
+              const pendingProjected = replayedProjectedTxids.get(
                 parsed.receipt.txid
               );
 
-              unackedSubmits.delete(parsed.receipt.txid);
               if (
-                wasProjectedReplay &&
+                pendingProjected !== undefined &&
                 parsed.receipt.status === 'refused' &&
                 parsed.receipt.reason === 'stale-base'
               ) {
+                if (pendingProjected.size === 0) {
+                  replayedProjectedTxids.delete(parsed.receipt.txid);
+                }
                 // On a projected (lens) reconnect, the new peer starts at projectedVersion 1.
-                // Suppress the expected stale-base refusal for the unacked pre-reconnect replay
-                // so workspace.ts keeps inFlightSubmit, rebases it onto the incoming reconnect
-                // doc-snapshot, and resubmits it with the same txid and fresh baseVersion.
+                // Suppress expected stale-base refusals for the unacked pre-reconnect replay
+                // until every projected doc in the submit has received its reconnect snapshot.
                 return;
               }
+              replayedProjectedTxids.delete(parsed.receipt.txid);
+              unackedSubmits.delete(parsed.receipt.txid);
               if (
                 parsed.receipt.status === 'accepted' ||
                 parsed.receipt.status === 'duplicate'
@@ -298,6 +301,9 @@ export const coordinatedWorkspaceTransport = (
               outbound.type === 'doc-snapshot' &&
               reopenedDocsOnReconnect.delete(outbound.docId)
             ) {
+              for (const pendingSet of replayedProjectedTxids.values()) {
+                pendingSet.delete(outbound.docId);
+              }
               // On transport reconnect, converge the already-open live editor in place
               // instead of destroying the editor instance or dropping queued submits.
               outbound = {
@@ -338,11 +344,17 @@ export const coordinatedWorkspaceTransport = (
             replayedProjectedTxids.clear();
             for (const submit of unackedSubmits.values()) {
               if (closed || !activeLink) break;
-              if (
-                isReconnect &&
-                submit.docs.some((item) => projectedDocs.has(item.docId))
-              ) {
-                replayedProjectedTxids.add(submit.txid);
+              if (isReconnect) {
+                const pendingProjected = new Set<DocId>();
+
+                for (const item of submit.docs) {
+                  if (projectedDocs.has(item.docId)) {
+                    pendingProjected.add(item.docId);
+                  }
+                }
+                if (pendingProjected.size > 0) {
+                  replayedProjectedTxids.set(submit.txid, pendingProjected);
+                }
               }
               channelCodec.sendMessage(adjustOutboundSubmit(submit));
             }

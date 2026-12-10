@@ -28,7 +28,7 @@ import { evaluateShapeFilter } from './shape-filter';
 import type { DocId, ShapeFilter, Workspace } from './types';
 import { parseDocId, parseDocUrl } from './url';
 import {
-  assertWorkspaceNotAborted,
+  assertWorkspaceNotAborted as assertNotAborted,
   composeOptionalLenses,
   projectColdDocumentWithLens,
 } from './workspace-host';
@@ -326,13 +326,7 @@ export const hasOverlappingStructuralPaths = (
   return false;
 };
 
-export const assertNotAborted = (signal?: AbortSignal): void =>
-  assertWorkspaceNotAborted(
-    signal,
-    'The workspace search operation was aborted.'
-  );
-
-export { composeOptionalLenses, projectColdDocumentWithLens };
+export { assertNotAborted, composeOptionalLenses, projectColdDocumentWithLens };
 
 const normalizeDocIdInput = (idOrUrl: string): DocId | null => {
   const parsed = parseDocUrl(idOrUrl);

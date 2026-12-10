@@ -257,7 +257,9 @@ export const attachWorkspaceCohortCoordinator = <
   let lastAppliedEpoch = 0;
   let lastAppliedSeq = 0;
   let catchupInFlight = false;
+  let catchupPending = false;
   let commitCounter = 0;
+  const instanceToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   let drainingOutbox = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryDelayMs = 25;
@@ -397,7 +399,10 @@ export const attachWorkspaceCohortCoordinator = <
     }
     if (epoch < lastAppliedEpoch) return;
     if (epoch === lastAppliedEpoch && batch.cohortSeq <= lastAppliedSeq) return;
-    if (epoch === lastAppliedEpoch && batch.cohortSeq > lastAppliedSeq + 1) {
+    if (
+      (epoch === lastAppliedEpoch && batch.cohortSeq > lastAppliedSeq + 1) ||
+      (epoch > lastAppliedEpoch && batch.cohortSeq > 1)
+    ) {
       void runCatchup();
 
       return;
@@ -1058,7 +1063,12 @@ export const attachWorkspaceCohortCoordinator = <
   );
 
   const runCatchup = async (): Promise<void> => {
-    if (destroyed || catchupInFlight) return;
+    if (destroyed) return;
+    if (catchupInFlight) {
+      catchupPending = true;
+
+      return;
+    }
     catchupInFlight = true;
     try {
       const req: CatchupRequest = {
@@ -1121,6 +1131,10 @@ export const attachWorkspaceCohortCoordinator = <
       // Ignore catchup cancellation on close/failover; status change will retry.
     } finally {
       catchupInFlight = false;
+      if (catchupPending && !destroyed) {
+        catchupPending = false;
+        void runCatchup();
+      }
     }
   };
 
@@ -1330,8 +1344,12 @@ export const attachWorkspaceCohortCoordinator = <
     }
   });
 
-  if (coordinator.status().mode === 'shared-worker') {
+  const initialStatus = coordinator.status();
+
+  if (initialStatus.mode === 'shared-worker') {
     startSubAuthorityElection();
+  } else if (initialStatus.role === 'follower' && initialStatus.epoch > 0) {
+    void runCatchup();
   }
 
   const unsubResume =
@@ -1398,7 +1416,7 @@ export const attachWorkspaceCohortCoordinator = <
 
       if (docs.length === 0 && deletes.length === 0) return;
       commitCounter += 1;
-      const commitId = `${coordinator.tabId}:c:${commitCounter}`;
+      const commitId = `${coordinator.tabId}:${instanceToken}:c:${commitCounter}`;
       let resolveDone = () => {};
       let rejectDone: (error: unknown) => void = () => {};
       const done = new Promise<void>((resolve, reject) => {

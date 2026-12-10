@@ -1,4 +1,8 @@
-import type { DocumentChange } from '../core/change/document-change';
+import {
+  type DocumentChange,
+  rebaseDocumentChange,
+} from '../core/change/document-change';
+import type { JsonEditorValue } from '../core/change/tokens';
 import { isInternalRecordSet } from '../core/change/v4/types';
 import {
   type EditorRuntimeCarrier,
@@ -17,6 +21,7 @@ import type {
 } from '../interfaces/editor';
 import type { EditorIndex } from '../interfaces/index-engine';
 import type { EditorLens } from '../interfaces/lens';
+import { SYNC_REBASE } from '../sync/wire/protocol';
 import type { createDocumentSkeletonView } from './skeleton-view';
 import type {
   DocHandle,
@@ -154,6 +159,40 @@ const BLOCKED_STAGED_DOC_KEYS = new Set<PropertyKey>([
   'restore',
 ]);
 
+export const rebasePendingDocChanges = (
+  remoteChange: DocumentChange,
+  baseDoc: EditorDocumentValue,
+  pendingRefs: ReadonlyArray<{ change?: DocumentChange }>
+): Readonly<{
+  curRemote: DocumentChange;
+  nextChanges: readonly DocumentChange[];
+}> | null => {
+  let curRemote = remoteChange;
+  let docBase = baseDoc as unknown as JsonEditorValue;
+  const nextChanges: DocumentChange[] = [];
+
+  try {
+    for (const ref of pendingRefs) {
+      if (!ref.change) return null;
+      const rebased = rebaseDocumentChange(
+        curRemote,
+        ref.change,
+        docBase,
+        SYNC_REBASE
+      );
+
+      if (rebased.kind !== 'pair') return null;
+      docBase = ref.change.apply(docBase);
+      nextChanges.push(rebased.b);
+      curRemote = rebased.a;
+    }
+
+    return { curRemote, nextChanges };
+  } catch {
+    return null;
+  }
+};
+
 export const toAbortError = (signal: AbortSignal, fallback: string): Error =>
   signal.reason instanceof Error ? signal.reason : new Error(fallback);
 
@@ -196,6 +235,7 @@ export const createConfinedStagedDoc = <TEditor extends EditorRuntimeCarrier>(
 };
 
 export type InternalHandle<TEditor extends EditorRuntimeCarrier> = {
+  appliedLenses?: WeakSet<EditorLens>;
   baseSummaryMeta?: DocSummaryInput;
   confirmedDoc?: EditorDocumentValue;
   dirty: boolean;
@@ -212,7 +252,7 @@ export type InternalHandle<TEditor extends EditorRuntimeCarrier> = {
   listeners: Set<() => void>;
   pendingWaiters: Array<
     Readonly<{
-      reject: (error: unknown) => void;
+      reject: (error: Error) => void;
       resolve: (handle: DocHandle<TEditor>) => void;
     }>
   >;
@@ -233,7 +273,7 @@ export type InternalShapeSub = {
   id: string;
   listeners: Set<() => void>;
   liveWaiters: Array<
-    Readonly<{ reject: (error: unknown) => void; resolve: () => void }>
+    Readonly<{ reject: (error: Error) => void; resolve: () => void }>
   >;
   matchedSummaries: Map<DocId, DocSummary>;
   snapshot: WorkspaceShapeSnapshot;

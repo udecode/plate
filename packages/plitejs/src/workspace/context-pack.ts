@@ -26,7 +26,7 @@ import type {
   WorkspaceLinkKind,
 } from './types';
 import {
-  assertWorkspaceNotAborted,
+  assertWorkspaceNotAborted as assertNotAborted,
   composeOptionalLenses,
   getWorkspaceHost,
 } from './workspace-host';
@@ -365,10 +365,7 @@ export const rankWorkspaceGraph = (
   return Object.freeze(ranked);
 };
 
-export { composeOptionalLenses };
-
-export const assertNotAborted = (signal?: AbortSignal): void =>
-  assertWorkspaceNotAborted(signal, 'Operation aborted.');
+export { assertNotAborted, composeOptionalLenses };
 
 const DEFAULT_WS_CHUNK_INDEX = defineChunkIndex('ws-pack:default');
 

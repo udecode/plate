@@ -16,7 +16,6 @@ import type {
   DocSummaryInput,
   ShapeSpec,
   WorkspaceCreateDocOptions,
-  WorkspaceLinkRef,
   WorkspaceSubmitReceipt,
   WorkspaceWireClientMessage,
   WorkspaceWireServerMessage,
@@ -279,61 +278,6 @@ export type ConnectedPeer = {
   seenReceipts: Map<string, WorkspaceSubmitReceipt>;
   shapes: Map<string, PeerShapeState>;
   skeletonDocs: Set<DocId>;
-};
-
-const linkIdentityKey = (link: WorkspaceLinkRef): string =>
-  link.resolved
-    ? `r|${link.targetId}|${link.kind}|${link.root ?? ''}|${link.blockId ?? ''}|${link.sourceBlockId ?? ''}`
-    : `u|${link.unresolvedTarget}|${link.kind}|${link.root ?? ''}|${link.blockId ?? ''}|${link.sourceBlockId ?? ''}|${link.label ?? ''}`;
-
-const mergeSummaryLinks = (
-  projectedLinks: readonly WorkspaceLinkRef[] | undefined,
-  baseLinks: readonly WorkspaceLinkRef[] | undefined
-): readonly WorkspaceLinkRef[] | undefined => {
-  if (!baseLinks || baseLinks.length === 0) return projectedLinks;
-  if (!projectedLinks || projectedLinks.length === 0) return baseLinks;
-
-  const seen = new Set<string>();
-  const merged: WorkspaceLinkRef[] = [];
-
-  for (const link of baseLinks) {
-    const key = linkIdentityKey(link);
-
-    if (!seen.has(key)) {
-      seen.add(key);
-      merged.push(link);
-    }
-  }
-  for (const link of projectedLinks) {
-    const key = linkIdentityKey(link);
-
-    if (!seen.has(key)) {
-      seen.add(key);
-      merged.push(link);
-    }
-  }
-
-  return merged;
-};
-
-export const mergeServerSummaryMeta = (
-  projected: DocSummaryInput,
-  baseMeta?: DocSummaryInput
-): DocSummaryInput => {
-  if (!baseMeta) return projected;
-
-  return {
-    aliases:
-      projected.aliases !== undefined ? projected.aliases : baseMeta.aliases,
-    collection: projected.collection ?? baseMeta.collection,
-    links: mergeSummaryLinks(projected.links, baseMeta.links),
-    properties:
-      projected.properties !== undefined
-        ? { ...baseMeta.properties, ...projected.properties }
-        : baseMeta.properties,
-    tags: projected.tags !== undefined ? projected.tags : baseMeta.tags,
-    title: projected.title !== undefined ? projected.title : baseMeta.title,
-  };
 };
 
 export const isLensPermittingDocLifecycle = (

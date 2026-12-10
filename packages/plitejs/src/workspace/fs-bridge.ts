@@ -61,6 +61,7 @@ import {
   type WorkspaceOplogHandle,
 } from './fs-bridge-helpers';
 import { createFsBridgeReconciler } from './fs-bridge-reconcile';
+import { isTerminalFollowUpResult } from './fs-bridge-reconcile-import';
 import { rebindDocumentIds } from './rebind-ids';
 import type { DocId, DocSummary } from './types';
 import { getWorkspaceHost } from './workspace-host';
@@ -1052,6 +1053,14 @@ export const openWorkspaceFilesystemBridge = async <
       const existingRecord = await loadRecordByPath(targetPath);
 
       if (existingRecord) {
+        if (existingRecord.docId !== docId) {
+          return Object.freeze({
+            message: `Path collision: "${targetPath}" is already bound to "${existingRecord.docId}", cannot flush "${docId}".`,
+            relPath: targetPath,
+            status: 'error',
+          });
+        }
+
         return reconcileFileUnlocked(targetPath, 0, true);
       }
 
@@ -1483,7 +1492,9 @@ export const openWorkspaceFilesystemBridge = async <
       await storage.remove(conflictKeyForPath(relPath));
 
       if (committed.concurrentEditMerged) {
-        await reconcileFileUnlocked(relPath, 1, false);
+        const followUp = await reconcileFileUnlocked(relPath, 1, false);
+
+        if (isTerminalFollowUpResult(followUp)) return followUp;
       }
 
       return Object.freeze({

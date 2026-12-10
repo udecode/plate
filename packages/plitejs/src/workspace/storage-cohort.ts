@@ -443,7 +443,6 @@ export type WorkspacePersistenceRuntime = Readonly<{
   ) => void;
   flush: () => Promise<void>;
   hasPendingSave: (docId: DocId) => boolean;
-  loadDoc: (docId: DocId) => Promise<PersistedDocument | null>;
   loadDocWithRef: (docId: DocId) => Promise<LoadedPersistedCohortDoc | null>;
   refreshFromStorage: () => Promise<
     ReadonlyArray<
@@ -1058,11 +1057,6 @@ export const createWorkspacePersistenceRuntime = (
       }
     },
     hasPendingSave: (docId) => (pendingCounts.get(docId) ?? 0) > 0,
-    loadDoc: async (docId) => {
-      const loaded = await loadDocWithRef(docId);
-
-      return loaded ? loaded.envelope : null;
-    },
     loadDocWithRef,
     refreshFromStorage: async () => {
       await queue.catch(() => {});

@@ -615,6 +615,16 @@ export const createWorkspaceSearchMultiBuffer = async <
       continue;
     }
 
+    const blockIndexById = new Map<string, number>();
+
+    for (let i = 0; i < children.length; i += 1) {
+      const block = children[i];
+
+      if (ElementApi.isElement(block) && isPersistedBlockId(block.id)) {
+        blockIndexById.set(block.id, i);
+      }
+    }
+
     const intervals: Array<{
       end: number;
       hits: WorkspaceSearchHit[];
@@ -623,25 +633,36 @@ export const createWorkspaceSearchMultiBuffer = async <
     let needsFullDocFallback = false;
 
     for (const hit of group.hits) {
-      const topBlock = children[hit.blockIndex];
-      const persistedId =
-        topBlock &&
-        ElementApi.isElement(topBlock) &&
-        isPersistedBlockId(topBlock.id)
-          ? topBlock.id
-          : null;
+      let resolvedIndex: number | undefined;
 
-      if (!persistedId) {
-        if (fallbackToFullDoc) {
-          needsFullDocFallback = true;
-        } else {
+      if (hit.blockId !== undefined && isPersistedBlockId(hit.blockId)) {
+        resolvedIndex = blockIndexById.get(hit.blockId);
+        if (resolvedIndex === undefined) {
           skippedHits.push(hit);
+          continue;
         }
-        continue;
+      } else {
+        const topBlock = children[hit.blockIndex];
+        const persistedId =
+          topBlock &&
+          ElementApi.isElement(topBlock) &&
+          isPersistedBlockId(topBlock.id)
+            ? topBlock.id
+            : null;
+
+        if (!persistedId) {
+          if (fallbackToFullDoc) {
+            needsFullDocFallback = true;
+          } else {
+            skippedHits.push(hit);
+          }
+          continue;
+        }
+        resolvedIndex = hit.blockIndex;
       }
 
-      const start = Math.max(0, hit.blockIndex - contextBefore);
-      const end = Math.min(children.length - 1, hit.blockIndex + contextAfter);
+      const start = Math.max(0, resolvedIndex - contextBefore);
+      const end = Math.min(children.length - 1, resolvedIndex + contextAfter);
 
       intervals.push({ end, hits: [hit], start });
     }

@@ -29,6 +29,15 @@ import type { FsBridgeReconcileDeps } from './fs-bridge-reconcile';
 import { rebindDocumentIds } from './rebind-ids';
 import { parseDocId } from './url';
 
+export const isTerminalFollowUpResult = (
+  result: FileReconcileResult
+): boolean =>
+  result.status === 'authority-lost' ||
+  result.status === 'blocked-private' ||
+  result.status === 'conflict' ||
+  result.status === 'deleted' ||
+  result.status === 'error';
+
 export const reconcileDiskOnlyFastForward = async <
   TEditor extends EditorRuntimeCarrier,
 >(
@@ -144,7 +153,13 @@ export const reconcileDiskOnlyFastForward = async <
   await storage.remove(intentKeyForPath(relPath));
 
   if (committed.concurrentEditMerged && casAttempt < MAX_CAS_RETRIES) {
-    await reconcileFileUnlocked(relPath, casAttempt + 1, skipSentinelScan);
+    const followUp = await reconcileFileUnlocked(
+      relPath,
+      casAttempt + 1,
+      skipSentinelScan
+    );
+
+    if (isTerminalFollowUpResult(followUp)) return followUp;
   }
 
   return Object.freeze({

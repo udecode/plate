@@ -489,6 +489,7 @@ export const createWorkspaceUndoManager = <
         ? new Map(top.modified.map((item) => [item.docId, item]))
         : null;
     const canCoalesce =
+      !inFlight &&
       topModifiedByDocId !== null &&
       top !== undefined &&
       top.created.length === 0 &&
@@ -624,6 +625,13 @@ export const createWorkspaceUndoManager = <
       }>
     | Readonly<{ status: 'failed' }>
   > => {
+    const sourceStack = direction === 'undo' ? undoStack : redoStack;
+    const isStale = (): boolean =>
+      destroyed ||
+      !host.isAlive() ||
+      clearEpoch !== startClearEpoch ||
+      targetEntries.some((entry) => !sourceStack.includes(entry));
+
     if (direction === 'undo') {
       for (const entry of targetEntries) {
         for (const deleted of entry.deleted) {
@@ -634,11 +642,7 @@ export const createWorkspaceUndoManager = <
               deleted.beforeDoc = cloneJson(loaded);
             }
             deleted.beforeDocPromise = undefined;
-            if (
-              destroyed ||
-              !host.isAlive() ||
-              clearEpoch !== startClearEpoch
-            ) {
+            if (isStale()) {
               return Object.freeze({ status: 'failed' });
             }
           }
@@ -865,7 +869,7 @@ export const createWorkspaceUndoManager = <
             ? wb.doc(mod.docId)
             : await wb.open(mod.docId);
 
-          if (destroyed || !host.isAlive() || clearEpoch !== startClearEpoch) {
+          if (isStale()) {
             return Object.freeze({ status: 'failed' });
           }
           const postAwaitFence = verifyLiveFences();
@@ -921,11 +925,7 @@ export const createWorkspaceUndoManager = <
             if (!createdInBranch.has(created.docId)) {
               const staged = await wb.open(created.docId);
 
-              if (
-                destroyed ||
-                !host.isAlive() ||
-                clearEpoch !== startClearEpoch
-              ) {
+              if (isStale()) {
                 return Object.freeze({ status: 'failed' });
               }
               const postAwaitFence = verifyLiveFences();
@@ -961,11 +961,7 @@ export const createWorkspaceUndoManager = <
             if (!createdInBranch.has(deleted.docId)) {
               const staged = await wb.open(deleted.docId);
 
-              if (
-                destroyed ||
-                !host.isAlive() ||
-                clearEpoch !== startClearEpoch
-              ) {
+              if (isStale()) {
                 return Object.freeze({ status: 'failed' });
               }
               const postAwaitFence = verifyLiveFences();
@@ -996,7 +992,7 @@ export const createWorkspaceUndoManager = <
         });
       }
 
-      if (destroyed || !host.isAlive() || clearEpoch !== startClearEpoch) {
+      if (isStale()) {
         return Object.freeze({ status: 'failed' });
       }
       const preMergeFence = verifyLiveFences();

@@ -4,6 +4,7 @@ import type { AnyEditor, EditorDocumentValue } from '../interfaces';
 import type { Frontiers } from '../sync/wire/coordinates';
 import { createCheckpointBranchController } from './checkpoints-branches';
 import {
+  collectBranchBaseCheckpointIds,
   evictExcessCheckpoints,
   loadCheckpointRecords,
   loadCheckpointSnapshot,
@@ -76,6 +77,7 @@ export const createDocumentCheckpoints = (
   let versionWatermark = 0;
   const order: string[] = [];
   const records = new Map<string, NamedCheckpoint>();
+  const pendingIds = new Set<string>();
   const liveSnapshots = new Map<string, EditorDocumentValue>();
   const listeners = new Set<() => void>();
 
@@ -102,6 +104,7 @@ export const createDocumentCheckpoints = (
         liveSnapshots.delete(victimId);
       },
       order,
+      pinnedIds: collectBranchBaseCheckpointIds(branchController.branchesMap),
       ...(protectedId !== undefined ? { protectedId } : {}),
       records,
       referencedIds: branchController.referencedCheckpointIds(),
@@ -159,9 +162,20 @@ export const createDocumentCheckpoints = (
     }
 
     const referencedIds = branchController.referencedCheckpointIds();
+    const pinnedIds = collectBranchBaseCheckpointIds(
+      branchController.branchesMap
+    );
 
     while (order.length > maxCheckpoints) {
-      const idx = selectCheckpointEvictionIndex(order, records, referencedIds);
+      const idx = selectCheckpointEvictionIndex(
+        order,
+        records,
+        referencedIds,
+        undefined,
+        pinnedIds
+      );
+
+      if (idx < 0) break;
       const [victimId] = order.splice(idx, 1);
 
       if (victimId === undefined) break;
@@ -179,7 +193,7 @@ export const createDocumentCheckpoints = (
 
     if (createOptions?.id !== undefined) {
       id = validateNonEmptyId(createOptions.id, 'Checkpoint id');
-      if (records.has(id)) {
+      if (records.has(id) || pendingIds.has(id)) {
         throw new ContextValidationError(`Checkpoint "${id}" already exists.`);
       }
     } else {
@@ -188,7 +202,7 @@ export const createDocumentCheckpoints = (
       do {
         seq += 1;
         id = `cp-${now}-${seq}`;
-      } while (records.has(id));
+      } while (records.has(id) || pendingIds.has(id));
     }
 
     const branchId =
@@ -237,14 +251,10 @@ export const createDocumentCheckpoints = (
       }
       // O(1) structural-sharing reference capture: zero structuredClone, zero O(N) digest.
       liveDocToPersist = activeEditor.read.value();
-      liveSnapshots.set(id, liveDocToPersist);
       docPointer = Object.freeze({});
     }
 
     const version = explicitVersion ?? versionWatermark + 1;
-
-    versionWatermark = Math.max(versionWatermark, version);
-
     const record: NamedCheckpoint = Object.freeze({
       ...(createOptions?.author !== undefined
         ? { author: createOptions.author }
@@ -265,18 +275,46 @@ export const createDocumentCheckpoints = (
       version,
     });
 
-    order.push(id);
-    records.set(id, record);
-    if (liveDocToPersist !== undefined) {
-      await persistCheckpointSnapshot(
-        storage,
-        namespace,
-        id,
-        docId,
-        liveDocToPersist
-      );
+    pendingIds.add(id);
+
+    try {
+      let persistedSnapshot = false;
+
+      try {
+        if (liveDocToPersist !== undefined) {
+          await persistCheckpointSnapshot(
+            storage,
+            namespace,
+            id,
+            docId,
+            liveDocToPersist
+          );
+          persistedSnapshot = true;
+        }
+        await persistCheckpointRecord(storage, namespace, record);
+      } catch (error) {
+        if (persistedSnapshot) {
+          try {
+            await removeCheckpointSnapshots(storage, namespace, id, [docId]);
+          } catch {
+            // Best-effort cleanup of partially persisted snapshot.
+          }
+        }
+        throw error;
+      }
+
+      versionWatermark = Math.max(versionWatermark, version);
+      if (liveDocToPersist !== undefined) {
+        liveSnapshots.set(id, liveDocToPersist);
+      }
+      if (!records.has(id)) {
+        order.push(id);
+      }
+      records.set(id, record);
+    } finally {
+      pendingIds.delete(id);
     }
-    await persistCheckpointRecord(storage, namespace, record);
+
     await evictIfNeeded(id);
     notify();
 
@@ -374,8 +412,8 @@ export const createDocumentCheckpoints = (
       ...(existing.version !== undefined ? { version: existing.version } : {}),
     });
 
-    records.set(id, updated);
     await persistCheckpointRecord(storage, namespace, updated);
+    records.set(id, updated);
     notify();
 
     return updated;
@@ -709,32 +747,33 @@ export const createDocumentCheckpoints = (
     create,
     delete: async (id) => {
       const existing = records.get(id);
-      const existed = records.delete(id);
 
+      if (!existing) return false;
+
+      await removeCheckpointRecord(storage, namespace, id);
+      records.delete(id);
       liveSnapshots.delete(id);
       const idx = order.indexOf(id);
 
       if (idx !== -1) order.splice(idx, 1);
-      if (existed) {
-        await removeCheckpointRecord(storage, namespace, id);
-        if (existing) {
-          await removeCheckpointSnapshots(
-            storage,
-            namespace,
-            id,
-            Object.keys(existing.docs) as DocId[]
-          );
-        }
-        notify();
-      }
+      await removeCheckpointSnapshots(
+        storage,
+        namespace,
+        id,
+        Object.keys(existing.docs) as DocId[]
+      );
+      notify();
 
-      return existed;
+      return true;
     },
     export: () => list(),
     get: (id) => records.get(id),
     import: async (incoming) => {
       for (const record of incoming) {
         validateNonEmptyId(record.id, 'Checkpoint id');
+      }
+      for (const record of incoming) {
+        await persistCheckpointRecord(storage, namespace, record);
         if (records.has(record.id)) {
           liveSnapshots.delete(record.id);
         } else {
@@ -744,7 +783,6 @@ export const createDocumentCheckpoints = (
           versionWatermark = Math.max(versionWatermark, record.version);
         }
         records.set(record.id, record);
-        await persistCheckpointRecord(storage, namespace, record);
       }
       sortCheckpointOrder(order, records);
       await evictIfNeeded();

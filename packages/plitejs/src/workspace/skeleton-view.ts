@@ -349,7 +349,7 @@ export const createDocumentSkeletonView = (
       if (isClosedOrRevoked()) return null;
       if (!next) {
         status = 'revoked';
-        blockCache.clear();
+        cacheClear();
         measuredHeightById.clear();
         notify();
 

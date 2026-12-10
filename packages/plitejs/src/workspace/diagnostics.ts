@@ -168,9 +168,16 @@ export const connectWorkspaceDiagnostics = <
     if (disposed) return;
     detachDoc(docId);
     const handleLens = host?.getHandleLens(docId);
-    const targetEditor = handleLens
-      ? ((workspace.doc(docId).view() ?? rawEditor) as unknown as Editor)
-      : rawEditor;
+    let targetEditor: Editor;
+
+    if (handleLens) {
+      const view = workspace.doc(docId).view();
+
+      if (!view) return;
+      targetEditor = view as unknown as Editor;
+    } else {
+      targetEditor = rawEditor;
+    }
     const analyzers = resolveAnalyzers(
       docId,
       targetEditor as unknown as TEditor

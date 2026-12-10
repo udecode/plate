@@ -285,56 +285,6 @@ export const createMultiBuffer = <
     return cloned as unknown as Element;
   };
 
-  const remapNodeCompositeToSource = (
-    rec: InternalExcerptRecord,
-    node: Descendant,
-    newIdMap: Map<string, string>,
-    existingSourceIds: Set<string>
-  ): Descendant => {
-    if (!ElementApi.isElement(node)) return cloneJson(node);
-
-    const compositeId = getElementId(node);
-    let mappedId: string | undefined;
-
-    if (compositeId !== null) {
-      const known = rec.compositeToSource.get(compositeId);
-
-      if (known !== undefined) {
-        mappedId = known;
-      } else {
-        let minted = newIdMap.get(compositeId);
-
-        if (!minted) {
-          if (existingSourceIds.has(compositeId)) {
-            compositeIdSeq += 1;
-            minted = `mbn-${compositeIdSeq}-${compositeId}`;
-          } else {
-            minted = compositeId;
-          }
-          while (existingSourceIds.has(minted)) {
-            compositeIdSeq += 1;
-            minted = `mbn-${compositeIdSeq}`;
-          }
-          existingSourceIds.add(minted);
-          newIdMap.set(compositeId, minted);
-        }
-        mappedId = minted;
-      }
-    }
-
-    const nextChildren = node.children.map((child) =>
-      remapNodeCompositeToSource(rec, child, newIdMap, existingSourceIds)
-    );
-    const cloned = cloneJson(node) as Record<string, unknown>;
-
-    if (mappedId !== undefined) {
-      cloned.id = mappedId;
-    }
-    cloned.children = nextChildren;
-
-    return cloned as unknown as Descendant;
-  };
-
   const mapCompositeIdToSource = (
     rec: InternalExcerptRecord,
     compositeId: string,
@@ -362,6 +312,33 @@ export const createMultiBuffer = <
     }
 
     return minted;
+  };
+
+  const remapNodeCompositeToSource = (
+    rec: InternalExcerptRecord,
+    node: Descendant,
+    newIdMap: Map<string, string>,
+    existingSourceIds: Set<string>
+  ): Descendant => {
+    if (!ElementApi.isElement(node)) return cloneJson(node);
+
+    const compositeId = getElementId(node);
+    const mappedId =
+      compositeId !== null
+        ? mapCompositeIdToSource(rec, compositeId, newIdMap, existingSourceIds)
+        : undefined;
+
+    const nextChildren = node.children.map((child) =>
+      remapNodeCompositeToSource(rec, child, newIdMap, existingSourceIds)
+    );
+    const cloned = cloneJson(node) as Record<string, unknown>;
+
+    if (mappedId !== undefined) {
+      cloned.id = mappedId;
+    }
+    cloned.children = nextChildren;
+
+    return cloned as unknown as Descendant;
   };
 
   const compileRangeLens = (
@@ -1864,7 +1841,16 @@ export const createMultiBuffer = <
     throw error;
   }
 
+  const destroyCompositeEditorSafe = (): void => {
+    try {
+      (compositeEditor as unknown as Editor).destroy();
+    } catch {
+      // Ignore composite editor teardown errors.
+    }
+  };
+
   if (!pluginInstalled) {
+    destroyCompositeEditorSafe();
     throw new WorkspaceError(
       'invalid-shape',
       'CreateMultiBufferOptions.createEditor must include context.plugins in createEditor({ plugins: [...plugins, ...] }).'
@@ -1872,6 +1858,7 @@ export const createMultiBuffer = <
   }
 
   if (peekOwnerStore(compositeEditor)?.historyRuntime) {
+    destroyCompositeEditorSafe();
     throw new WorkspaceError(
       'invalid-shape',
       'MultiBuffer composite editor must not install HistoryPlugin; pass options.undoManager (WorkspaceUndoManager) instead.'
@@ -1919,267 +1906,53 @@ export const createMultiBuffer = <
     }
   );
 
-  // Validate dry-run editor.can() probes against MultiBuffer admission rules
-  // without mutating Workspace docs or emitting onEditRefused.
-  const stopAdmissionCheck = registerEditorAdmissionCheck(
-    compositeEditor,
-    (ctx) => {
-      if (!isEditorDryRun(compositeEditor) || reconcilingComposite) return;
-      if (ctx.commit.annotations[AROUND_RECONCILE_ANNOTATION.key] === true) {
-        return;
-      }
-      if (ctx.change.empty) return;
+  const createRefusalError = (
+    dryRun: boolean,
+    reason: MultiBufferRefusalReason,
+    message: string,
+    extra?: Readonly<{
+      docId?: DocId;
+      excerptId?: string;
+      lensCode?: EditorLensErrorCode;
+    }>
+  ): EditorRefusalError => {
+    const raw = makeRefusal(reason, message, extra);
+    const refusal = dryRun ? raw : notifyRefusal(raw);
 
-      if (disposed) {
-        const refusal = makeRefusal(
-          'disposed',
-          'MultiBuffer has been disposed.'
-        );
+    return new EditorRefusalError(refusal, refusal.message);
+  };
 
-        throw new EditorRefusalError(refusal, refusal.message);
-      }
-      if (tree.summary.blockCount === 0) {
-        const refusal = makeRefusal(
-          'empty-buffer',
-          'MultiBuffer has no ready blocks to edit.'
-        );
-
-        throw new EditorRefusalError(refusal, refusal.message);
-      }
-
-      const steps = getV4Steps(ctx.change);
-
-      if (!steps) {
-        const refusal = makeRefusal(
-          'invalid-range',
-          'Direct edit could not be represented as V4 steps.'
-        );
-
-        throw new EditorRefusalError(refusal, refusal.message);
-      }
-
-      const commandOwnerId = ctx.commit.annotations[
-        COMMAND_OWNER_ANNOTATION.key
-      ] as string | undefined;
-      const { boundaryError, excerptIds } = resolveStepOwnerExcerptIds(
-        steps,
-        ctx.before,
-        commandOwnerId
-      );
-
-      if (boundaryError || excerptIds.size > 1) {
-        const refusal = makeRefusal(
-          'cross-excerpt-boundary',
-          'Direct edit cannot cross or join across excerpt boundaries.'
-        );
-
-        throw new EditorRefusalError(refusal, refusal.message);
-      }
-      if (excerptIds.size === 0) {
-        const refusal = makeRefusal(
-          'invalid-range',
-          'Edit target does not resolve to any excerpt.'
-        );
-
-        throw new EditorRefusalError(refusal, refusal.message);
-      }
-
-      const [excerptId] = excerptIds;
-      const locator = idToLocator.get(excerptId);
-      const hit = locator ? tree.getByKey(locator) : null;
-      const effectiveLens = hit?.item.effectiveLens ?? null;
-
-      if (!hit || hit.item.status !== 'ready' || !effectiveLens) {
-        const refusal = makeRefusal(
-          'excerpt-unavailable',
-          `Excerpt "${excerptId}" is not ready.`
-        );
-
-        throw new EditorRefusalError(refusal, refusal.message);
-      }
-
-      const rec = hit.item;
-
-      if (!rec.writable) {
-        const refusal = makeRefusal(
-          'read-only',
-          `Excerpt "${rec.id}" is read-only.`,
-          { docId: rec.docId, excerptId: rec.id }
-        );
-
-        throw new EditorRefusalError(refusal, refusal.message);
-      }
-
-      const handleSnap = workspace.doc(rec.docId).snapshot();
-
-      if (handleSnap.status !== 'ready') {
-        const refusal = makeRefusal(
-          'excerpt-unavailable',
-          `Document "${rec.docId}" is not ready.`,
-          { docId: rec.docId, excerptId: rec.id }
-        );
-
-        throw new EditorRefusalError(refusal, refusal.message);
-      }
-
-      const sourceEditor = handleSnap.editor as unknown as Editor;
-      const baseDoc = sourceEditor.read.value();
-      const existingSourceIds = collectAllIdsInDoc(baseDoc);
-      const newIdMap = new Map<string, string>();
-      const remappedSteps = remapV4StepsForExcerpt(
-        steps,
-        rec,
-        hit.prefixSummary.blockCount,
-        newIdMap,
-        existingSourceIds
-      );
-      const localChange = createV4DocumentChange(remappedSteps);
-
-      if (localChange.empty) return;
-
-      let lifted: DocumentChange;
-
-      try {
-        lifted = liftLensChange({
-          ...(rec.authored ? { authored: rec.authored } : {}),
-          base: baseDoc,
-          change: localChange,
-          editor: sourceEditor,
-          lens: effectiveLens,
-        });
-      } catch (error) {
-        if (error instanceof EditorReadOnlyError) {
-          const refusal = makeRefusal('read-only', error.message, {
-            docId: rec.docId,
-            excerptId: rec.id,
-          });
-
-          throw new EditorRefusalError(refusal, refusal.message);
-        }
-        if (error instanceof EditorLensError) {
-          const refusal = makeRefusal('lens-denied', error.message, {
-            docId: rec.docId,
-            excerptId: rec.id,
-            lensCode: error.code,
-          });
-
-          throw new EditorRefusalError(refusal, refusal.message);
-        }
-        throw error;
-      }
-
-      if (lifted.empty) return;
-
-      const branch = workspace.branch();
-
-      try {
-        const stagedEditor = branch.doc(rec.docId) as unknown as Editor;
-
-        if (rec.authored?.intent === 'propose') {
-          withAuthoredPreLiftedProposal(stagedEditor, () => {
-            stagedEditor.update((tx) => {
-              tx.changes.apply(lifted);
-            });
-          });
-        } else {
-          stagedEditor.update((tx) => {
-            tx.changes.apply(lifted);
-          });
-        }
-
-        const preview = branch.merge({
-          ...(defaultAuthor !== undefined ? { author: defaultAuthor } : {}),
-          dryRun: true,
-          origin: defaultOrigin,
-        });
-
-        if (preview.status === 'conflict' || preview.status === 'blocked') {
-          const refusal = makeRefusal(
-            preview.status === 'conflict'
-              ? 'branch-conflict'
-              : 'branch-blocked',
-            preview.status === 'blocked'
-              ? preview.message
-              : `WorkspaceBranch merge conflicted on "${rec.docId}".`,
-            { docId: rec.docId, excerptId: rec.id }
-          );
-
-          throw new EditorRefusalError(refusal, refusal.message);
-        }
-      } finally {
-        branch.destroy();
-      }
-    }
-  );
-
-  // Register pre-publication transaction guard so EVERY direct editor.update()
-  // or native input mutation settles atomically into WorkspaceBranch BEFORE
-  // publishing to the composite editor (rolling back cleanly via EditorRefusalError).
-  const stopGuard = registerEditorTransactionGuard(compositeEditor, (ctx) => {
-    if (reconcilingComposite) return undefined;
-    if (ctx.commit.annotations[AROUND_RECONCILE_ANNOTATION.key] === true) {
-      const expectedBlocks = buildCompositeChildren();
-      const afterChildren = ctx.after.children;
-      let matchesReconciled = afterChildren.length === expectedBlocks.length;
-
-      if (matchesReconciled) {
-        for (let i = 0; i < afterChildren.length; i += 1) {
-          if (!jsonEqual(afterChildren[i], expectedBlocks[i])) {
-            matchesReconciled = false;
-            break;
-          }
-        }
-      }
-      if (!matchesReconciled) {
-        const refusal = notifyRefusal(
-          makeRefusal(
-            'cross-excerpt-boundary',
-            'Cannot mix additional composite edits in the same transaction as a cross-excerpt or multi-cursor command.'
-          )
-        );
-
-        throw new EditorRefusalError(refusal, refusal.message);
-      }
-
-      return () => {
-        syncCompositeIdsFromEditor();
-        emitChange();
-      };
-    }
-
-    if (ctx.change.empty) {
-      return () => {
-        emitChange();
-      };
-    }
-
+  const applyDirectCompositeEdit = (
+    ctx: Readonly<{
+      before: EditorDocumentValue;
+      change: DocumentChange;
+      commit: Readonly<{ annotations: Readonly<Record<string, unknown>> }>;
+    }>,
+    dryRun: boolean
+  ): (() => void) | undefined => {
     if (disposed) {
-      const refusal = notifyRefusal(
-        makeRefusal('disposed', 'MultiBuffer has been disposed.')
+      throw createRefusalError(
+        dryRun,
+        'disposed',
+        'MultiBuffer has been disposed.'
       );
-
-      throw new EditorRefusalError(refusal, refusal.message);
     }
-
     if (tree.summary.blockCount === 0) {
-      const refusal = notifyRefusal(
-        makeRefusal('empty-buffer', 'MultiBuffer has no ready blocks to edit.')
+      throw createRefusalError(
+        dryRun,
+        'empty-buffer',
+        'MultiBuffer has no ready blocks to edit.'
       );
-
-      throw new EditorRefusalError(refusal, refusal.message);
     }
 
     const steps = getV4Steps(ctx.change);
 
     if (!steps) {
-      const refusal = notifyRefusal(
-        makeRefusal(
-          'invalid-range',
-          'Direct edit could not be represented as V4 steps.'
-        )
+      throw createRefusalError(
+        dryRun,
+        'invalid-range',
+        'Direct edit could not be represented as V4 steps.'
       );
-
-      throw new EditorRefusalError(refusal, refusal.message);
     }
 
     const commandOwnerId = ctx.commit.annotations[
@@ -2192,25 +1965,18 @@ export const createMultiBuffer = <
     );
 
     if (boundaryError || excerptIds.size > 1) {
-      const refusal = notifyRefusal(
-        makeRefusal(
-          'cross-excerpt-boundary',
-          'Direct edit cannot cross or join across excerpt boundaries.'
-        )
+      throw createRefusalError(
+        dryRun,
+        'cross-excerpt-boundary',
+        'Direct edit cannot cross or join across excerpt boundaries.'
       );
-
-      throw new EditorRefusalError(refusal, refusal.message);
     }
-
     if (excerptIds.size === 0) {
-      const refusal = notifyRefusal(
-        makeRefusal(
-          'invalid-range',
-          'Edit target does not resolve to any excerpt.'
-        )
+      throw createRefusalError(
+        dryRun,
+        'invalid-range',
+        'Edit target does not resolve to any excerpt.'
       );
-
-      throw new EditorRefusalError(refusal, refusal.message);
     }
 
     const [excerptId] = excerptIds;
@@ -2219,42 +1985,37 @@ export const createMultiBuffer = <
     const effectiveLens = hit?.item.effectiveLens ?? null;
 
     if (!hit || hit.item.status !== 'ready' || !effectiveLens) {
-      const refusal = notifyRefusal(
-        makeRefusal(
-          'excerpt-unavailable',
-          `Excerpt "${excerptId}" is not ready.`,
-          { ...(hit ? { docId: hit.item.docId } : {}), excerptId }
-        )
+      throw createRefusalError(
+        dryRun,
+        'excerpt-unavailable',
+        `Excerpt "${excerptId}" is not ready.`,
+        { ...(hit ? { docId: hit.item.docId } : {}), excerptId }
       );
-
-      throw new EditorRefusalError(refusal, refusal.message);
     }
 
     const rec = hit.item;
 
     if (!rec.writable) {
-      const refusal = notifyRefusal(
-        makeRefusal('read-only', `Excerpt "${rec.id}" is read-only.`, {
+      throw createRefusalError(
+        dryRun,
+        'read-only',
+        `Excerpt "${rec.id}" is read-only.`,
+        {
           docId: rec.docId,
           excerptId: rec.id,
-        })
+        }
       );
-
-      throw new EditorRefusalError(refusal, refusal.message);
     }
 
     const handleSnap = workspace.doc(rec.docId).snapshot();
 
     if (handleSnap.status !== 'ready') {
-      const refusal = notifyRefusal(
-        makeRefusal(
-          'excerpt-unavailable',
-          `Document "${rec.docId}" is not ready.`,
-          { docId: rec.docId, excerptId: rec.id }
-        )
+      throw createRefusalError(
+        dryRun,
+        'excerpt-unavailable',
+        `Document "${rec.docId}" is not ready.`,
+        { docId: rec.docId, excerptId: rec.id }
       );
-
-      throw new EditorRefusalError(refusal, refusal.message);
     }
 
     const sourceEditor = handleSnap.editor as unknown as Editor;
@@ -2283,26 +2044,18 @@ export const createMultiBuffer = <
         lens: effectiveLens,
       });
     } catch (error) {
-      const refusal =
-        error instanceof EditorReadOnlyError
-          ? notifyRefusal(
-              makeRefusal('read-only', error.message, {
-                docId: rec.docId,
-                excerptId: rec.id,
-              })
-            )
-          : error instanceof EditorLensError
-            ? notifyRefusal(
-                makeRefusal('lens-denied', error.message, {
-                  docId: rec.docId,
-                  excerptId: rec.id,
-                  lensCode: error.code,
-                })
-              )
-            : null;
-
-      if (refusal) {
-        throw new EditorRefusalError(refusal, refusal.message);
+      if (error instanceof EditorReadOnlyError) {
+        throw createRefusalError(dryRun, 'read-only', error.message, {
+          docId: rec.docId,
+          excerptId: rec.id,
+        });
+      }
+      if (error instanceof EditorLensError) {
+        throw createRefusalError(dryRun, 'lens-denied', error.message, {
+          docId: rec.docId,
+          excerptId: rec.id,
+          lensCode: error.code,
+        });
       }
       throw error;
     }
@@ -2310,11 +2063,9 @@ export const createMultiBuffer = <
     if (lifted.empty) return undefined;
 
     const branch = workspace.branch();
-    const txid = nextTxid();
 
     try {
-      const staged = branch.doc(rec.docId);
-      const stagedEditor = staged as unknown as Editor;
+      const stagedEditor = branch.doc(rec.docId) as unknown as Editor;
 
       if (rec.authored?.intent === 'propose') {
         withAuthoredPreLiftedProposal(stagedEditor, () => {
@@ -2328,45 +2079,50 @@ export const createMultiBuffer = <
         });
       }
 
-      activeOwnMerge = true;
       let merged;
 
-      try {
+      if (dryRun) {
         merged = branch.merge({
           ...(defaultAuthor !== undefined ? { author: defaultAuthor } : {}),
+          dryRun: true,
           origin: defaultOrigin,
-          txid,
         });
-      } finally {
-        activeOwnMerge = false;
+      } else {
+        const txid = nextTxid();
+
+        activeOwnMerge = true;
+        try {
+          merged = branch.merge({
+            ...(defaultAuthor !== undefined ? { author: defaultAuthor } : {}),
+            origin: defaultOrigin,
+            txid,
+          });
+        } finally {
+          activeOwnMerge = false;
+        }
       }
 
       if (merged.status === 'conflict') {
-        flushDeferredDeltas();
-        const refusal = notifyRefusal(
-          makeRefusal(
-            'branch-conflict',
-            `WorkspaceBranch merge conflicted on "${rec.docId}".`,
-            { docId: rec.docId, excerptId: rec.id }
-          )
+        if (!dryRun) flushDeferredDeltas();
+        throw createRefusalError(
+          dryRun,
+          'branch-conflict',
+          `WorkspaceBranch merge conflicted on "${rec.docId}".`,
+          { docId: rec.docId, excerptId: rec.id }
         );
-
-        throw new EditorRefusalError(refusal, refusal.message);
       }
       if (merged.status === 'blocked') {
-        flushDeferredDeltas();
-        const refusal = notifyRefusal(
-          makeRefusal('branch-blocked', merged.message, {
-            docId: merged.docId ?? rec.docId,
-            excerptId: rec.id,
-          })
-        );
-
-        throw new EditorRefusalError(refusal, refusal.message);
+        if (!dryRun) flushDeferredDeltas();
+        throw createRefusalError(dryRun, 'branch-blocked', merged.message, {
+          docId: merged.docId ?? rec.docId,
+          excerptId: rec.id,
+        });
       }
     } finally {
       branch.destroy();
     }
+
+    if (dryRun) return undefined;
 
     // Preserve composite NodeKeys on newly split/inserted blocks by recording
     // (compositeId <-> canonicalId) in the excerpt's bijective table.
@@ -2432,6 +2188,61 @@ export const createMultiBuffer = <
       });
       flushDeferredDeltas(new Set([committedDocId]));
     };
+  };
+
+  // Validate dry-run editor.can() probes against MultiBuffer admission rules
+  // without mutating Workspace docs or emitting onEditRefused.
+  const stopAdmissionCheck = registerEditorAdmissionCheck(
+    compositeEditor,
+    (ctx) => {
+      if (!isEditorDryRun(compositeEditor) || reconcilingComposite) return;
+      if (ctx.commit.annotations[AROUND_RECONCILE_ANNOTATION.key] === true) {
+        return;
+      }
+      if (ctx.change.empty) return;
+      applyDirectCompositeEdit(ctx, true);
+    }
+  );
+
+  // Register pre-publication transaction guard so EVERY direct editor.update()
+  // or native input mutation settles atomically into WorkspaceBranch BEFORE
+  // publishing to the composite editor (rolling back cleanly via EditorRefusalError).
+  const stopGuard = registerEditorTransactionGuard(compositeEditor, (ctx) => {
+    if (reconcilingComposite) return undefined;
+    if (ctx.commit.annotations[AROUND_RECONCILE_ANNOTATION.key] === true) {
+      const expectedBlocks = buildCompositeChildren();
+      const afterChildren = ctx.after.children;
+      let matchesReconciled = afterChildren.length === expectedBlocks.length;
+
+      if (matchesReconciled) {
+        for (let i = 0; i < afterChildren.length; i += 1) {
+          if (!jsonEqual(afterChildren[i], expectedBlocks[i])) {
+            matchesReconciled = false;
+            break;
+          }
+        }
+      }
+      if (!matchesReconciled) {
+        throw createRefusalError(
+          false,
+          'cross-excerpt-boundary',
+          'Cannot mix additional composite edits in the same transaction as a cross-excerpt or multi-cursor command.'
+        );
+      }
+
+      return () => {
+        syncCompositeIdsFromEditor();
+        emitChange();
+      };
+    }
+
+    if (ctx.change.empty) {
+      return () => {
+        emitChange();
+      };
+    }
+
+    return applyDirectCompositeEdit(ctx, false);
   });
 
   // Subscribe once to workspace.subscribeDeltas (single channel; never suppress by global origin).
@@ -3008,45 +2819,48 @@ export const createMultiBuffer = <
     return nextSelection;
   };
 
+  const disposeImpl = (): void => {
+    if (disposed) return;
+    disposed = true;
+    stopMergeGuard();
+    stopAdmissionCheck();
+    stopGuard();
+    stopWorkspaceDeltaSub();
+    stopWorkspaceDestroySub();
+    autoOpenedDocs.clear();
+    deferredDeltaDocIds.clear();
+    deferredClearAll = false;
+
+    for (const entry of tree.toArray()) {
+      unregisterExcerptCompositeIds(entry.item);
+    }
+    for (const pin of docPins.values()) {
+      pin.generation += 1;
+      pin.abortController.abort();
+      pin.stopHandleSub();
+      pin.releasePin();
+    }
+    docPins.clear();
+    docToExcerptIds.clear();
+    idToLocator.clear();
+    compositeIdOwner.clear();
+    tree = SumTree.empty(EXCERPT_TREE_MONOID);
+    cachedSnapshot = null;
+    listeners.clear();
+    destroyCompositeEditorSafe();
+  };
+
   if (options.excerpts && options.excerpts.length > 0) {
-    insertExcerptsImpl(options.excerpts, 0);
+    try {
+      insertExcerptsImpl(options.excerpts, 0);
+    } catch (error) {
+      disposeImpl();
+      throw error;
+    }
   }
 
   const multiBufferObj: MultiBuffer<TCompositeEditor> = Object.freeze({
-    dispose: () => {
-      if (disposed) return;
-      disposed = true;
-      stopMergeGuard();
-      stopAdmissionCheck();
-      stopGuard();
-      stopWorkspaceDeltaSub();
-      stopWorkspaceDestroySub();
-      autoOpenedDocs.clear();
-      deferredDeltaDocIds.clear();
-      deferredClearAll = false;
-
-      for (const entry of tree.toArray()) {
-        unregisterExcerptCompositeIds(entry.item);
-      }
-      for (const pin of docPins.values()) {
-        pin.generation += 1;
-        pin.abortController.abort();
-        pin.stopHandleSub();
-        pin.releasePin();
-      }
-      docPins.clear();
-      docToExcerptIds.clear();
-      idToLocator.clear();
-      compositeIdOwner.clear();
-      tree = SumTree.empty(EXCERPT_TREE_MONOID);
-      cachedSnapshot = null;
-      listeners.clear();
-      try {
-        (compositeEditor as unknown as Editor).destroy();
-      } catch {
-        // Ignore composite editor teardown errors.
-      }
-    },
+    dispose: disposeImpl,
     editor: compositeEditor,
     excerpt: (id) => {
       const locator = idToLocator.get(id);
