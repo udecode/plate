@@ -55,6 +55,7 @@ function InkSwitchToolbarButtonInner() {
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);
   const hiddenAuthors = useViewStore(InkPlugin, (state) => state.hiddenAuthors);
   const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
+  const printInk = useViewStore(InkPlugin, (state) => state.printInk);
   const authors = useEditorSelector((current) => {
     const names = new Set<string>();
 
@@ -113,6 +114,13 @@ function InkSwitchToolbarButtonInner() {
             onSelect={() => editor.plugin(InkPlugin).api.setHidden(!hidden)}
           >
             Hide ink
+          </DropdownMenuCheckboxItem>
+
+          <DropdownMenuCheckboxItem
+            checked={printInk}
+            onSelect={() => editor.plugin(InkPlugin).api.setPrintInk(!printInk)}
+          >
+            Include ink when printing
           </DropdownMenuCheckboxItem>
 
           <DropdownMenuSeparator />

@@ -50,7 +50,7 @@ const SETTLE_MS = 250;
 const SLICE_MS = 3;
 
 const INK_FREEZE_STYLES =
-  '[data-ink-frozen="true"],[data-ink-frozen="true"] *{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;}';
+  '[data-ink-frozen="true"],[data-ink-frozen="true"] *{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;}@media print{[data-ink-layer][data-ink-print="hide"]{display:none!important;}}';
 
 type SharedInkFreezeStyleEntry = {
   count: number;
@@ -221,6 +221,7 @@ export function InkContent({
   const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
   const fingerDraws = useViewStore(InkPlugin, (state) => state.fingerDraws);
   const picked = useViewStore(InkPlugin, (state) => state.picked);
+  const printInk = useViewStore(InkPlugin, (state) => state.printInk);
   const readOnly = useEditorSelector(
     view,
     (current) =>
@@ -241,6 +242,7 @@ export function InkContent({
         fingerDraws={fingerDraws}
         hidden={hidden}
         picked={picked}
+        printInk={printInk}
         readOnly={readOnly}
         style={style}
       />
@@ -255,6 +257,7 @@ function InkLayer({
   fingerDraws,
   hidden,
   picked,
+  printInk,
   readOnly,
   style,
 }: {
@@ -264,6 +267,7 @@ function InkLayer({
   fingerDraws: boolean;
   hidden: boolean;
   picked: readonly string[];
+  printInk: boolean;
   readOnly: boolean;
   style?: React.CSSProperties;
 }) {
@@ -680,7 +684,13 @@ function InkLayer({
         return;
       }
       stopAudit();
-      show(printing ? placer.placeEvery() : placer.place());
+      show(
+        printing
+          ? tools.get('printInk')
+            ? placer.placeEvery()
+            : NOTHING_PLACED
+          : placer.place()
+      );
     };
     // A change that moves words and reports nothing, such as a style rule on
     // a neighbor, leaves a held decision stale, so the audit decides again
@@ -696,7 +706,12 @@ function InkLayer({
       cancelMove = undefined;
       cancelPaint ??= requestMeasure(view, {
         key: paintKey,
-        read: () => (printing ? placer.placeEvery() : placer.place()),
+        read: () =>
+          printing
+            ? tools.get('printInk')
+              ? placer.placeEvery()
+              : NOTHING_PLACED
+            : placer.place(),
         write: (next) => {
           cancelPaint = undefined;
           show(next);
@@ -743,7 +758,7 @@ function InkLayer({
       cancelMove = undefined;
       stopAudit();
       stopArriving();
-      show(placer.placeEvery());
+      show(tools.get('printInk') ? placer.placeEvery() : NOTHING_PLACED);
     };
     const onAfterPrint = () => {
       printing = false;
@@ -850,6 +865,7 @@ function InkLayer({
     <div
       className={className}
       data-ink-layer=""
+      data-ink-print={printInk ? undefined : 'hide'}
       data-ink-tool={activeTool?.type}
       ref={setLayer}
       style={{

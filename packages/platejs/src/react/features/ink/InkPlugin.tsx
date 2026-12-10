@@ -242,6 +242,12 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
         draft.fingerDraws = fingerDraws;
       });
     },
+    /** Control whether ink marks appear when printing this view. */
+    setPrintInk: (printInk: boolean) => {
+      viewStore.set((draft) => {
+        draft.printInk = printInk;
+      });
+    },
     /**
      * Turn the Draw tool on with `tool`, or off with `null`. Returns false and
      * changes nothing when it would turn the tool on in a read-only view, or

@@ -11,8 +11,9 @@ const REMOTE_STALE_MS = 4000;
 type RemotePointerLike = Readonly<{
   actor: string;
   meta?: Readonly<Record<string, unknown>>;
+  peer?: string;
   pointer: Readonly<{ surface?: string; x: number; y: number }>;
-  sessionId: string;
+  sessionId?: string;
 }>;
 
 type InkSyncPresenceApi = Readonly<{
@@ -21,9 +22,7 @@ type InkSyncPresenceApi = Readonly<{
   setPresencePointer: (
     pointer: Readonly<{ surface?: string; x: number; y: number }> | null
   ) => void;
-  subscribeRemotePointers: (
-    listener: (pointers: readonly RemotePointerLike[]) => void
-  ) => () => void;
+  subscribeRemotePointers: (listener: () => void) => () => void;
 }>;
 
 const readInkSyncApi = (editor: Editor): InkSyncPresenceApi | null => {
@@ -126,19 +125,20 @@ export const attachInkPresence = ({
     for (const item of pointers) {
       if (item.pointer.surface !== INK_PRESENCE_SURFACE) continue;
       const { x, y } = item.pointer;
+      const peerId = item.peer ?? item.sessionId;
 
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      activeIds.add(item.sessionId);
+      if (!peerId || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+      activeIds.add(peerId);
 
       const brush = brushFromMeta(item.meta);
-      let trail = trails.get(item.sessionId);
+      let trail = trails.get(peerId);
 
       if (!trail) {
         const group = doc.createElementNS(SVG_NS, 'g');
         const path = doc.createElementNS(SVG_NS, 'path');
         const nib = doc.createElementNS(SVG_NS, 'circle');
 
-        group.setAttribute('data-ink-remote-session', item.sessionId);
+        group.setAttribute('data-ink-remote-session', peerId);
         group.setAttribute('data-ink-remote-author', item.actor);
         path.setAttribute('data-ink-remote-stroke', '');
         nib.setAttribute('data-ink-remote-nib', '');
@@ -153,7 +153,7 @@ export const attachInkPresence = ({
           samples: [],
           updatedAt: now,
         };
-        trails.set(item.sessionId, trail);
+        trails.set(peerId, trail);
       }
 
       if (now - trail.updatedAt > REMOTE_STALE_MS) {
@@ -195,9 +195,12 @@ export const attachInkPresence = ({
     }
   };
 
-  const unsubscribe = sync.subscribeRemotePointers(renderRemotePointers);
+  const syncPointers = () => {
+    renderRemotePointers(sync.remotePointers());
+  };
+  const unsubscribe = sync.subscribeRemotePointers(syncPointers);
 
-  renderRemotePointers(sync.remotePointers());
+  syncPointers();
 
   return {
     detach: () => {

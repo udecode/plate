@@ -8,6 +8,7 @@ import {
   projectEditorView,
   type RuntimePluginReference,
 } from '../facade';
+import { getCompiledPlatePlugin } from '../internal/plugin/compilePlateModel';
 import {
   assertDetachedPlugins,
   assertOptionsObject,
@@ -58,6 +59,8 @@ export type RenderStaticHtmlOptions<
   component?: React.ComponentType<T>;
   /** Complete document to render. Defaults to the editor's current document. */
   document?: EditorDocumentValue;
+  /** Append a standalone inline-SVG section of live ink annotations when `BaseInkPlugin` is installed. Defaults to `false`. */
+  includeInk?: boolean;
   /** Rejected when rendering from a live editor. Pass a detached document first instead. */
   plugins?: never;
   /**
@@ -229,6 +232,7 @@ export async function renderStaticHtml<
   const {
     component: Component = EditorStatic as React.ComponentType<T>,
     document: documentOption,
+    includeInk = false,
     presentation,
     projection: rawProjection,
     props: rawProps,
@@ -314,9 +318,28 @@ export async function renderStaticHtml<
         editor: renderEditor,
       })
     );
+    let outputHtml = html;
+
+    if (includeInk) {
+      const compiledInk = getCompiledPlatePlugin(renderEditor, 'ink');
+
+      if (compiledInk) {
+        const portal = renderEditor.plugin(compiledInk) as Readonly<{
+          installed?: boolean;
+          read?: Readonly<{
+            documentSvg?: () => string | null;
+          }>;
+        }>;
+        const inkHtml = portal.installed ? portal.read?.documentSvg?.() : null;
+
+        if (inkHtml) {
+          outputHtml = `${outputHtml}${inkHtml}`;
+        }
+      }
+    }
 
     return Object.freeze({
-      data: html,
+      data: outputHtml,
       diagnostics: Object.freeze([
         ...projected.diagnostics,
         ...Array.from(missing.keys(), (plugin) =>

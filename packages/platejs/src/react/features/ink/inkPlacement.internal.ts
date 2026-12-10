@@ -49,7 +49,9 @@ import {
   intersectPinChains,
   lowestBlockElements,
   marginBoundsOf,
+  pageGutterBandsOf,
   resolvePinChain,
+  splitSamplesAroundGutters,
   stacksEditableChildren,
   touchedMarksOnMount,
 } from './inkScrollClip.internal';
@@ -278,6 +280,38 @@ const placeInkMarks = (
   }
 
   alignClusterPlacements(ink, (mark) => entryOf(mark)?.copies ?? []);
+
+  const pageGutters = pageGutterBandsOf(editable, origin);
+
+  if (pageGutters.length > 0) {
+    for (let i = ink.length - 1; i >= 0; i -= 1) {
+      const item = ink[i];
+
+      if (item.pin) continue;
+
+      const source = item.strokes ?? [item.mark.samples];
+      let changed = false;
+      const nextStrokes: Array<readonly InkSample[]> = [];
+
+      for (const polyline of source) {
+        const split = splitSamplesAroundGutters(polyline, item.dy, pageGutters);
+
+        if (split === null) {
+          nextStrokes.push(polyline);
+        } else {
+          changed = true;
+          nextStrokes.push(...split);
+        }
+      }
+
+      if (!changed) continue;
+      if (nextStrokes.length === 0) {
+        ink.splice(i, 1);
+      } else {
+        ink[i] = { ...item, strokes: nextStrokes };
+      }
+    }
+  }
 
   return {
     bottom: editable.offsetTop + editable.offsetHeight,

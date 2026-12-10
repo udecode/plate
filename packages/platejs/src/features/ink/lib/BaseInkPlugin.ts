@@ -57,6 +57,10 @@ import {
   roundSample,
 } from './inkCodec.internal';
 import {
+  type InkDocumentSvgOptions,
+  renderInkDocumentSvgFor,
+} from './inkDocumentSvg.internal';
+import {
   hasPendingInkLifecycle,
   reconcileInkLifecycle,
   recordInkTransactionChange,
@@ -114,6 +118,7 @@ const recordSetIds = (version: RecordSetVersion) =>
 export { encodeInkStrokePayload };
 
 export type {
+  InkDocumentSvgOptions,
   InkPassageSvg,
   InkPassageSvgBlockLayout,
   InkPassageSvgLineBox,
@@ -283,6 +288,7 @@ export type InkViewState = {
   hidden: boolean;
   hiddenAuthors: readonly string[];
   picked: readonly string[];
+  printInk: boolean;
   tool: InkTool | null;
 };
 
@@ -1330,6 +1336,7 @@ export const BaseInkPlugin = definePlugin('ink', {
     hidden: false,
     hiddenAuthors: [],
     picked: [],
+    printInk: true,
     tool: null,
   }),
   on: {
@@ -2030,6 +2037,9 @@ export const BaseInkPlugin = definePlugin('ink', {
           )
         );
       },
+      /** Pure-JS standalone HTML section of inline SVGs for every live ink passage, or `null` when none exist. */
+      documentSvg: (options?: InkDocumentSvgOptions): string | null =>
+        renderInkDocumentSvgFor(editor, read, options),
       /** Resolved stroke-backed editable text binding for `blockId`, or `null`. */
       strokeText: (blockId: string): InkStrokeTextBinding | null =>
         state.index(inkStrokeTextBindingIndex, blockId),
@@ -2573,6 +2583,22 @@ export function renderInkPassageSvg(
     editor,
     editor.plugin(BaseInkPlugin).read,
     passage,
+    options
+  );
+}
+
+/**
+ * Pure-JS zero-DOM HTML/SVG renderer for every live ink passage in `editor`,
+ * returning a self-contained `<section data-ink-export="true">` markup string
+ * or `null` when no live marks exist.
+ */
+export function renderInkDocumentSvg(
+  editor: Editor,
+  options?: InkDocumentSvgOptions
+): string | null {
+  return renderInkDocumentSvgFor(
+    editor,
+    editor.plugin(BaseInkPlugin).read,
     options
   );
 }

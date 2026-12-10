@@ -4611,10 +4611,10 @@
     "test:partition:ink": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
         "source-hash:partition:ink",
         "source-hash:partition:media",
         "source-hash:partition:mention",
+        "source-hash:partition:static",
         "source-hash:partition:sync",
         "source-hash:partition:sync-server",
         "source-hash:test-harness"
