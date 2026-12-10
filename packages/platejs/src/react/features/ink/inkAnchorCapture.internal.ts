@@ -691,11 +691,11 @@ export const createDocumentAnchorResolver = (
   const clipCache = new Map<Element, InkElementBoxes>();
   const voidTargets = inkVoidBlocks(view).flatMap((block) => {
     const rawBox = inkVoidBoxOf(block.element, origin);
-    const box =
+    const hitBox =
       rawBox &&
       clipCandidateBox(block.element, rawBox, origin, editable, clipCache);
 
-    return box ? [{ block, box }] : [];
+    return rawBox && hitBox ? [{ block, box: rawBox, hitBox }] : [];
   });
   const textCandidates: MeasuredTextCandidate[] = inkTextBlocks(view).flatMap(
     (block) => {
@@ -768,10 +768,11 @@ export const createDocumentAnchorResolver = (
     };
 
     const bestVoid = voidTargets
-      .filter((target) => footprintEnters(points, radius, target.box))
+      .filter((target) => footprintEnters(points, radius, target.hitBox))
       .map((target) => ({
-        area: overlapArea(strokeBox, target.box),
-        pointsInside: points.filter((pt) => pointInBox(pt, target.box)).length,
+        area: overlapArea(strokeBox, target.hitBox),
+        pointsInside: points.filter((pt) => pointInBox(pt, target.hitBox))
+          .length,
         target,
       }))
       .sort((a, b) => b.pointsInside - a.pointsInside || b.area - a.area)[0];

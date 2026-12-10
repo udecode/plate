@@ -162,12 +162,12 @@ const readElementBoxes = (
   const rect = element.getBoundingClientRect();
   const border = inkBoxIn(rect, origin);
   const scaleX =
-    element.offsetWidth > 0 && rect.width > 0
-      ? rect.width / element.offsetWidth
+    element.offsetWidth > 0 && border.width > 0
+      ? border.width / element.offsetWidth
       : 1;
   const scaleY =
-    element.offsetHeight > 0 && rect.height > 0
-      ? rect.height / element.offsetHeight
+    element.offsetHeight > 0 && border.height > 0
+      ? border.height / element.offsetHeight
       : 1;
   const useClientBox =
     element.clientWidth > 0 ||
@@ -261,11 +261,9 @@ export const resolvePinChain = (
     textStart ??
     (element instanceof HTMLElement ? element : element.parentElement);
 
-  for (
-    let node: HTMLElement | null = startNode;
-    node && node !== editable;
-    node = node.parentElement
-  ) {
+  let node: HTMLElement | null = startNode;
+
+  while (node && node !== editable) {
     const style = getComputedStyle(node);
 
     // Skip inline leaves/descendants inside a block so inline `overflow: hidden`
@@ -277,6 +275,7 @@ export const resolvePinChain = (
         node.getAttribute('data-editor-node') === 'text' ||
         style.display.startsWith('inline'))
     ) {
+      node = node.parentElement;
       continue;
     }
 
@@ -300,15 +299,10 @@ export const resolvePinChain = (
       }
       if (!containing || containing === editable) break;
       node = containing;
-      const cStyle = getComputedStyle(node);
-      const cX = OVERFLOW_CLIPS.test(cStyle.overflowX);
-      const cY = OVERFLOW_CLIPS.test(cStyle.overflowY);
-
-      if (cX || cY) {
-        clipAncestors.push({ clipsX: cX, clipsY: cY, element: node });
-        host ??= node;
-      }
+      continue;
     }
+
+    node = node.parentElement;
   }
 
   return { clipAncestors, host };

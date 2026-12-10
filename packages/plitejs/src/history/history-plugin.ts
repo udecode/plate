@@ -254,6 +254,7 @@ import {
   dropHistoryHead,
   attachKeptHistoryRedo,
   dropPendingHistoryReplayEntry,
+  getStore,
   historyFactsOf,
   historyProgramOf,
   historyStepId,
@@ -4471,6 +4472,17 @@ const createHistoryPlugin = <
       });
       const activationState = configured.state;
       let activationPublished = false;
+      let namedRefCache:
+        | Readonly<{
+            names: unknown;
+            namingSet: string;
+            pending: unknown;
+            redos: unknown;
+            refs: ReadonlySet<string>;
+            revision: number;
+            undos: unknown;
+          }>
+        | undefined;
 
       runtime.activation = activation;
       runtime.lastAutomaticGroupTime = undefined;
@@ -4535,70 +4547,125 @@ const createHistoryPlugin = <
           mintStepOf: (commit) => commitStepWith(commit, historyStepId),
           referencesNamedRecord: (namingSet, names, targetId) =>
             withPublishedHistoryState(editor, () => {
-              const seen = new WeakSet<Batch>();
-              const hasRef = (rec: unknown): boolean => {
+              const store = getStore(editor);
+
+              if (
+                namedRefCache &&
+                namedRefCache.revision === store.revision &&
+                namedRefCache.undos === store.undos &&
+                namedRefCache.redos === store.redos &&
+                namedRefCache.pending === store.pendingReplay &&
+                namedRefCache.namingSet === namingSet &&
+                namedRefCache.names === names
+              ) {
+                return namedRefCache.refs.has(targetId);
+              }
+
+              const refs = new Set<string>();
+              const seenBatches = new WeakSet<Batch>();
+              const seenBranches = new WeakSet<object>();
+              const collectRec = (rec: unknown) => {
                 let parsed: unknown = rec;
 
                 if (typeof parsed === 'string') {
                   try {
                     parsed = JSON.parse(parsed);
                   } catch {
-                    return false;
+                    return;
                   }
                 }
-                if (!parsed || typeof parsed !== 'object') return false;
+                if (!parsed || typeof parsed !== 'object') return;
                 try {
-                  return (
-                    names(
-                      parsed as Readonly<Record<string, unknown>>
-                    )?.includes(targetId) === true
+                  const found = names(
+                    parsed as Readonly<Record<string, unknown>>
                   );
+
+                  if (found) {
+                    for (const id of found) refs.add(id);
+                  }
                 } catch {
-                  return false;
+                  // Ignore malformed legacy or partial patch shapes.
                 }
               };
-              const checkChange = (change: DocumentChange | undefined) => {
-                if (!change) return false;
+              const collectChange = (change: DocumentChange | undefined) => {
+                if (!change) return;
                 for (const step of getV4RecordSteps(change)) {
-                  if (
-                    step.recordSet === namingSet &&
-                    ((step.action === 'put' && hasRef(step.record)) ||
-                      (step.action === 'patch' && hasRef(step.delta.set)))
-                  ) {
-                    return true;
-                  }
+                  if (step.recordSet !== namingSet) continue;
+                  if (step.action === 'put') collectRec(step.record);
+                  else if (step.action === 'patch') collectRec(step.delta.set);
                 }
                 const entries =
                   getInternalDocumentChangeRecords(change).get(namingSet);
 
                 if (entries) {
                   for (const value of entries.values()) {
-                    if (value !== null && hasRef(value)) return true;
+                    if (value !== null) collectRec(value);
                   }
                 }
-
-                return false;
               };
-              const visit = (batch: Batch | null | undefined): boolean => {
-                if (!batch || seen.has(batch)) return false;
-                seen.add(batch);
+              const collectBatch = (batch: Batch | null | undefined) => {
+                for (
+                  let current: Batch | null | undefined = batch;
+                  current && !seenBatches.has(current);
+                  current = historyFallbackOf(current)
+                ) {
+                  seenBatches.add(current);
+                  collectChange(current.change);
+                  collectChange(historyUnsettleOf(current));
+                  collectChange(historyRestOf(current));
+                }
+              };
+              const collectBranch = (
+                branch: HistoryBranch<Value> | null | undefined
+              ) => {
+                for (
+                  let current: HistoryBranch<Value> | null | undefined = branch;
+                  current && !seenBranches.has(current);
+                  current = current.next
+                ) {
+                  seenBranches.add(current);
+                  collectBatch(current.batch);
+                  const { kept } = current;
 
-                return (
-                  checkChange(batch.change) ||
-                  checkChange(historyUnsettleOf(batch)) ||
-                  checkChange(historyRestOf(batch)) ||
-                  visit(historyFallbackOf(batch))
-                );
+                  if (kept) {
+                    collectBranch(
+                      kept.kind === 'fallback' ? kept.plain : kept.branch
+                    );
+                  }
+                }
               };
 
-              for (const side of ['undos', 'redos'] as const) {
-                for (const entry of resolveHistoryStackEntries(editor, side)
-                  .entries) {
-                  if (visit(entry.batch)) return true;
+              collectBranch(store.undos);
+              collectBranch(store.redos);
+              if (store.pendingReplay) {
+                const { entry, undosAtClaim } = store.pendingReplay;
+
+                if (entry) {
+                  collectBatch(entry.batch);
+                  if (entry.kept) {
+                    collectBranch(
+                      entry.kept.kind === 'fallback'
+                        ? entry.kept.plain
+                        : entry.kept.branch
+                    );
+                  }
+                }
+                if (undosAtClaim && undosAtClaim !== 'trimmed') {
+                  collectBranch(undosAtClaim);
                 }
               }
 
-              return false;
+              namedRefCache = {
+                names,
+                namingSet,
+                pending: store.pendingReplay,
+                redos: store.redos,
+                refs,
+                revision: store.revision,
+                undos: store.undos,
+              };
+
+              return refs.has(targetId);
             }),
           replaceUndoStep: (step, change, matches) =>
             replaceUndoStep(editor, step, change, matches),

@@ -39,29 +39,6 @@ const DRAG_THRESHOLD_PX = 4;
 const TAP_HIT_PAD = 8;
 const EMPTY_ERASING: ReadonlySet<string> = new Set();
 
-const dragDelta = (
-  startClient: Point,
-  startOrigin: InkLayerOrigin | null,
-  clientX: number,
-  clientY: number,
-  endOrigin: InkLayerOrigin | null,
-  startPoint: Point,
-  endPoint: Point
-): Point => {
-  if (startOrigin && endOrigin) {
-    const [startX, startY] = inkPointIn(
-      startClient.x,
-      startClient.y,
-      startOrigin
-    );
-    const [endX, endY] = inkPointIn(clientX, clientY, endOrigin);
-
-    return { x: endX - startX, y: endY - startY };
-  }
-
-  return { x: endPoint.x - startPoint.x, y: endPoint.y - startPoint.y };
-};
-
 type DragItemSnapshot = Readonly<{
   dx: number;
   dy: number;
@@ -76,7 +53,6 @@ type Dragging = {
   readonly pointerId: number;
   readonly pointerType: string;
   readonly start: Point;
-  readonly startClient: Point;
   readonly startOrigin: InkLayerOrigin | null;
   readonly startScroll: Point;
   readonly tool: InkTool;
@@ -163,6 +139,15 @@ const touchesPolygon = (
   }
   if (localClip.right <= localClip.left || localClip.bottom <= localClip.top) {
     return false;
+  }
+
+  const inner = clipSegmentToRect(a, b, localClip);
+
+  if (
+    inner &&
+    (windsAround(points, inner[0]) || windsAround(points, inner[1]))
+  ) {
+    return true;
   }
 
   for (const probe of [a, b]) {
@@ -639,7 +624,6 @@ export const attachInkPick = ({
           pointerId,
           pointerType,
           start: point,
-          startClient: { x: event.clientX, y: event.clientY },
           startOrigin: inkLayerOriginOf(layer),
           startScroll: { x: scrollLeft, y: scrollTop },
           tool: current,
@@ -715,15 +699,8 @@ export const attachInkPick = ({
       if ('loop' in current) lasso(current, point);
       else if ('ids' in current) {
         const moveOrigin = inkLayerOriginOf(layer);
-        const delta = dragDelta(
-          current.startClient,
-          current.startOrigin,
-          sample.clientX,
-          sample.clientY,
-          moveOrigin,
-          current.start,
-          point
-        );
+        const rawDx = point.x - current.start.x;
+        const rawDy = point.y - current.start.y;
         const firstSnap = current.items[0];
         const firstLive = firstSnap
           ? painted().find((entry) => entry.mark.id === firstSnap.mark.id)
@@ -732,20 +709,18 @@ export const attachInkPick = ({
           firstSnap && firstLive ? firstSnap.dx - firstLive.dx : 0;
         const itemShiftY =
           firstSnap && firstLive ? firstSnap.dy - firstLive.dy : 0;
-        const dx = delta.x + itemShiftX;
-        const dy = delta.y + itemShiftY;
         const screenScaleX = moveOrigin?.scaleX ?? 1;
         const screenScaleY = moveOrigin?.scaleY ?? 1;
 
         if (
           !current.moved &&
-          Math.hypot(delta.x * screenScaleX, delta.y * screenScaleY) <
+          Math.hypot(rawDx * screenScaleX, rawDy * screenScaleY) <
             DRAG_THRESHOLD_PX
         ) {
           continue;
         }
         current.moved = true;
-        onDragOffset?.(current.ids, dx, dy);
+        onDragOffset?.(current.ids, rawDx + itemShiftX, rawDy + itemShiftY);
       } else {
         showRing(point, current.radius);
         collectEraseHits(current, point);
@@ -771,17 +746,8 @@ export const attachInkPick = ({
           dropOrigin !== null &&
           (Math.abs(current.startOrigin.left - dropOrigin.left) > 0.5 ||
             Math.abs(current.startOrigin.top - dropOrigin.top) > 0.5));
-      const delta = dragDelta(
-        current.startClient,
-        current.startOrigin,
-        event.clientX,
-        event.clientY,
-        dropOrigin,
-        current.start,
-        dropPoint
-      );
-      const deltaX = delta.x;
-      const deltaY = delta.y;
+      const deltaX = dropPoint.x - current.start.x;
+      const deltaY = dropPoint.y - current.start.y;
       const screenScaleX = dropOrigin?.scaleX ?? 1;
       const screenScaleY = dropOrigin?.scaleY ?? 1;
       const moved =

@@ -14,6 +14,7 @@ import {
 } from './inkCanvasPaint.internal';
 import {
   type InkLayerOrigin,
+  inkBoxIn,
   inkVoidBlockOf,
   inkVoidBoxOf,
   measureInkBlock,
@@ -162,16 +163,11 @@ const captureVoidMedia = (
     const rect = visibleImg.getBoundingClientRect();
 
     if (rect.width > 0 && rect.height > 0) {
-      const left = Math.max(box.left, rect.left - blockOrigin.left);
-      const top = Math.max(box.top, rect.top - blockOrigin.top);
-      const right = Math.min(
-        box.left + box.width,
-        rect.right - blockOrigin.left
-      );
-      const bottom = Math.min(
-        box.top + box.height,
-        rect.bottom - blockOrigin.top
-      );
+      const imgBox = inkBoxIn(rect, blockOrigin);
+      const left = Math.max(box.left, imgBox.left);
+      const top = Math.max(box.top, imgBox.top);
+      const right = Math.min(box.left + box.width, imgBox.left + imgBox.width);
+      const bottom = Math.min(box.top + box.height, imgBox.top + imgBox.height);
 
       if (right > left && bottom > top) {
         imageBox = {

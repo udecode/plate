@@ -207,6 +207,7 @@ export const attachInkCapture = ({
     Readonly<{
       block: InkVoidBlock;
       box: ReturnType<typeof inkBoxOf> | undefined;
+      hitBox: ReturnType<typeof inkBoxOf> | undefined;
       outer: ReturnType<typeof inkBoxOf>;
     }>
   > | null = null;
@@ -307,7 +308,7 @@ export const attachInkCapture = ({
         if (!outer) return [];
 
         const rawBox = inkVoidBoxOf(block.element, origin);
-        const box =
+        const hitBox =
           rawBox &&
           (clipCandidateBox(
             block.element,
@@ -318,7 +319,7 @@ export const attachInkCapture = ({
           ) ??
             undefined);
 
-        return [{ block, box, outer }];
+        return [{ block, box: rawBox, hitBox, outer }];
       });
     }
 
@@ -328,7 +329,10 @@ export const attachInkCapture = ({
   const voidTargetAt = (point: Point, origin: InkLayerOrigin) => {
     const targets = voidTargetsAt(origin);
     const visual = targets.find(
-      (target) => target.box !== undefined && pointInBox(point, target.box)
+      (target) =>
+        target.hitBox !== undefined &&
+        target.box !== undefined &&
+        pointInBox(point, target.hitBox)
     );
 
     if (visual?.box) {
@@ -347,7 +351,7 @@ export const attachInkCapture = ({
     const outer = targets.find((target) => pointInBox(point, target.outer));
 
     if (!outer) return undefined;
-    if (outer.box === undefined) {
+    if (outer.hitBox === undefined || outer.box === undefined) {
       return { kind: 'outside-void-box' as const };
     }
     if (blocksAt(origin).length === 0) {
