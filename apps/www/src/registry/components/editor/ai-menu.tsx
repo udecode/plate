@@ -580,7 +580,7 @@ export function AIMenu() {
     anchorNode &&
     menuHost?.key === (editor.key(anchorNode) ?? null) &&
     menuHost.element.isConnected &&
-    !menuHost.element.closest('td, th')
+    !menuHost.element.closest('td, th, [data-editor-paged-id]')
       ? menuHost.element
       : null;
   const inlineOpen = !!inlineHost && isFocusedLast;
@@ -615,20 +615,26 @@ export function AIMenu() {
     closeRef.current = close;
   });
 
-  // The floating popover closes on outside presses by itself; the in-flow
-  // card captures on window so dismissal runs before NodeSelectionDrag stops
-  // empty-area pointerdown on document.
+  // Capture outside presses on window so dismissal runs before
+  // NodeSelectionDrag stops empty-area pointerdown on document in both
+  // in-flow and floating-popover modes.
   React.useEffect(() => {
-    if (!inlineHost || !inlineOpen) return undefined;
+    const activeTarget = inlineOpen
+      ? inlineHost
+      : floatingOpen
+        ? anchorElement
+        : null;
 
-    const { ownerDocument } = inlineHost;
+    if (!activeTarget) return undefined;
+
+    const { ownerDocument } = activeTarget;
     const view = ownerDocument.defaultView;
     const listenerTarget = view ?? ownerDocument;
     const NodeCtor = view?.Node ?? Node;
     const ElementCtor = view?.Element ?? Element;
-    // The draft preview and the loading bar carry their own controls, such as
-    // the show changes toggle, so presses there keep the menu open, while
-    // presses on the anchored editable block itself close the menu.
+    // The menu card, draft preview, and loading bar carry their own controls,
+    // such as the show changes toggle, so presses there keep the menu open,
+    // while presses on the anchored editable block itself close the menu.
     const onPointerDown = (event: Event) => {
       const { target } = event;
 
@@ -637,9 +643,9 @@ export function AIMenu() {
           target instanceof ElementCtor ? target : target.parentElement;
 
         if (
-          inlineHost.contains(target) ||
+          (inlineHost && inlineHost.contains(target)) ||
           targetElement?.closest(
-            '[data-editor-ai-preview], [data-editor-ai-preview-label], [data-slot="ai-loading-bar"]'
+            '[data-editor-ai-menu], [data-editor-ai-preview], [data-editor-ai-preview-label], [data-slot="ai-loading-bar"]'
           )
         ) {
           return;
@@ -653,7 +659,7 @@ export function AIMenu() {
 
     return () =>
       listenerTarget.removeEventListener('pointerdown', onPointerDown, true);
-  }, [inlineHost, inlineOpen]);
+  }, [anchorElement, floatingOpen, inlineHost, inlineOpen]);
 
   const submit = (prompt: string, intent?: InlineAIIntent) => {
     const requested = intent ?? (ask ? 'ask' : undefined);
@@ -959,6 +965,7 @@ export function AIMenu() {
 
       <FloatingPopoverContent
         className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] border-none bg-transparent p-0 shadow-none ring-0 print:hidden"
+        data-editor-ai-menu=""
         onEscapeKeyDown={(event) => {
           event.preventDefault();
           dismiss();

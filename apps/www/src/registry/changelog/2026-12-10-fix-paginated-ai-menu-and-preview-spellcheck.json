@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-fix-paginated-ai-menu-and-preview-spellcheck",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-fix-paginated-ai-menu-and-preview-spellcheck.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Float AIMenu out of page flow in paginated editors and disable spellcheck in read-only and Authored preview views",
+  "targets": [
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-ai-menu-float-aimenu-out-page-47ecc179",
+      "kind": "fix",
+      "summary": "Float AIMenu out of page flow in paginated editors and disable spellcheck in read-only and Authored preview views",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-menu", "editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-fix-paginated-ai-menu-and-preview-spellcheck",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

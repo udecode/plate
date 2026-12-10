@@ -3,6 +3,7 @@
 import type { VariantProps } from 'class-variance-authority';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
+import { AuthoredPlugin } from 'platejs/authored';
 import {
   type EditorContentProps,
   type EditorPreviewProps,
@@ -11,6 +12,8 @@ import {
   EditorContainer as EditorContainerPrimitive,
   EditorContent,
   EditorPreview,
+  useEditorReadOnly,
+  useEditorSelector,
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import * as React from 'react';
@@ -134,12 +137,24 @@ export function Editor({
   className,
   disabled,
   focused,
+  spellCheck,
   variant,
   ref,
   ...props
 }: (EditorContentProps & VariantProps<typeof editorVariants>) & {
   ref?: React.Ref<HTMLDivElement>;
 }) {
+  const readOnly = useEditorReadOnly();
+  const isAuthoredPreview = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+      const view = authored.installed ? authored.read.view() : null;
+
+      return view !== null && 'preview' in view;
+    },
+    { dependsOn: 'authored' }
+  );
+
   return (
     <>
       <EditorContent
@@ -155,6 +170,7 @@ export function Editor({
         data-variant={variant ?? 'default'}
         disabled={disabled}
         disableDefaultStyles
+        spellCheck={readOnly || isAuthoredPreview ? false : spellCheck}
         {...props}
       />
       <NodeSelectionHighlight className="z-1 bg-(--node-selection-tint) print:hidden" />
