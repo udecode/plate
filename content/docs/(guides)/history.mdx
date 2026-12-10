@@ -37,7 +37,7 @@ Use [`useEditorHistory`](/docs/api/react-hooks) for toolbar undo and redo contro
 
 ## Global shortcuts and foreign surfaces
 
-Use `useGlobalHistoryShortcuts` instead of manual `document` or `window` `keydown` listeners to wire `Mod+Z` / `Mod+Shift+Z` (`Ctrl+Y`) across document chrome, toolbars, and side panels. Call it inside `EditorRoot` (or pass an explicit `editor` option):
+Use `useGlobalHistoryShortcuts` instead of manual `document` or `window` `keydown` listeners to wire `Mod+Z` / `Mod+Shift+Z` (`Ctrl+Y`) across document chrome, toolbars, and side panels. Call it inside `EditorRoot` (or pass an explicit `editor` option), and mark detached chrome or session-backed title inputs declaratively with `data-editor-history`:
 
 ```tsx
 import { useGlobalHistoryShortcuts } from "platejs/react";
@@ -47,13 +47,13 @@ function DocumentShell({
 }: {
   containerRef: React.RefObject<HTMLElement | null>;
 }) {
-  useGlobalHistoryShortcuts({
-    allowOutsideScope: "[data-comments-panel]",
-    allowTextTarget: "[data-document-title]",
-    scope: containerRef,
-  });
+  useGlobalHistoryShortcuts({ scope: containerRef });
 
-  return <div ref={containerRef} />;
+  return (
+    <div ref={containerRef}>
+      <input data-editor-history="text" />
+    </div>
+  );
 }
 ```
 
@@ -75,7 +75,7 @@ function DatabaseSurface({ databaseId }: { databaseId: string }) {
 }
 ```
 
-`useGlobalHistoryShortcuts` respects `useForeignSurface` boundaries, native form controls (`input`, `textarea`, `select`), nested editable hosts, ARIA/Radix blocking overlays, IME composition, read-only views, and Shadow DOM / iframe `ownerDocument` isolation. Opt specific controls (such as a document title input) into editor history with `allowTextTarget`, or route an embedded widget's undo through `useForeignSurface` (`mode: "host"` with optional `matchTopEntry`, or `mode: "local"` with custom `undo`/`redo`).
+`useGlobalHistoryShortcuts` stacks mounted scopes in LIFO order with focus and pointer promotion (so a drawer or side peek supersedes the background editor automatically and never leaks into it), and respects `useForeignSurface` boundaries, native form controls (`input`, `textarea`, `select`), nested editable hosts, ARIA/Radix blocking overlays, IME composition, read-only views, and Shadow DOM / iframe `ownerDocument` isolation. Use `data-editor-history="surface"` on detached panels or toolbars outside `scope` (native inputs inside them keep browser undo; add `data-editor-history-editor={editor.id}` when multiple editors share a document), `data-editor-history="text"` on text controls recorded in session history, and `data-editor-history="ignore"` to opt a subtree out (`allowOutsideScope`, `allowTextTarget`, and `blockWhen` remain available for custom predicates). Route an embedded widget's undo through `useForeignSurface` (`mode: "host"` with optional `matchTopEntry`, or `mode: "local"` with custom `undo`/`redo`).
 
 ## External session history
 

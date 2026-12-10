@@ -79,6 +79,7 @@ import {
   EditorContent,
   EditorRoot,
   useCreateEditor,
+  useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -681,6 +682,8 @@ function ArtifactEditorHost({
   initialValue,
   onValueChange,
   plugins,
+  shortcutsEnabled = true,
+  shortcutsScope,
   userId,
   wrapEditor,
 }: {
@@ -688,6 +691,8 @@ function ArtifactEditorHost({
   initialValue: EditorDocumentValue;
   onValueChange: (value: EditorDocumentValue) => void;
   plugins: readonly PluginReference[];
+  shortcutsEnabled?: boolean;
+  shortcutsScope?: React.RefObject<HTMLElement | null>;
   userId: string;
   wrapEditor?: (children: React.ReactNode) => React.ReactNode;
 }) {
@@ -695,6 +700,12 @@ function ArtifactEditorHost({
     initialValue,
     plugins,
     userId,
+  });
+
+  useGlobalHistoryShortcuts({
+    editor,
+    enabled: shortcutsEnabled,
+    scope: shortcutsScope,
   });
 
   const content = children(editor);
@@ -816,6 +827,7 @@ export function AgentArtifactWorkspace({
 }) {
   const cap = managedPolicyCap ?? 'auto';
   const persist = persistence?.enabled === false ? undefined : persistence;
+  const workspaceRef = React.useRef<HTMLDivElement>(null);
   const [activeId, setActiveId] = React.useState(
     () =>
       artifacts.find((item) => item.id === defaultTabId)?.id ??
@@ -1853,6 +1865,10 @@ export function AgentArtifactWorkspace({
           setDocs((prev) => ({ ...prev, [active.id]: value }));
         }}
         plugins={editorPlugins}
+        shortcutsEnabled={
+          !activeExtraTab && activePreview === null && paneMode === 'edit'
+        }
+        shortcutsScope={workspaceRef}
         userId={userId}
         wrapEditor={wrapEditor}
       >
@@ -2395,6 +2411,7 @@ export function AgentArtifactWorkspace({
 
           return (
             <div
+              ref={workspaceRef}
               aria-label={title}
               className={cn(
                 'flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background text-foreground',

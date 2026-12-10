@@ -637,6 +637,7 @@ export type SelectiveEntryLike<V extends Value = Value> = Readonly<{
   base: EditorDocumentValue<V>;
   batch: Batch<V>;
   identity: object;
+  origin?: Readonly<{ outside?: DocumentChange | null }> | null;
   replay: Readonly<{
     change: DocumentChange;
     record: () => Readonly<{ after: EditorDocumentValue<V> }>;
@@ -1129,20 +1130,27 @@ export const hasOrphanedVerdictDrop = (
   return (stepsOfChange(base, change, isSetValued)?.length ?? 0) === 0;
 };
 
-const filterRebasedImmutableRecords = (
+export const filterRebasedImmutableRecords = (
   entryRecords: ImmutableRecordOps,
   currentDoc: JsonEditorValue,
-  interveningRecords: ReadonlyArray<ImmutableRecordOps | undefined>
+  interveningRecords: ReadonlyArray<ImmutableRecordOps | undefined>,
+  baseDoc?: JsonEditorValue,
+  outside?: DocumentChange | null
 ): ImmutableRecordOps => {
   if (entryRecords.size === 0) return entryRecords;
 
   const currentStore = getValueRecords(currentDoc);
+  const baseStore = baseDoc ? getValueRecords(baseDoc) : null;
+  const outsideOps = outside ? getInternalDocumentChangeRecords(outside) : null;
   const filtered = new Map<string, Map<string, string | null>>();
 
   for (const [set, ops] of entryRecords) {
+    const outsideSet = outsideOps?.get(set);
     const kept = new Map<string, string | null>();
 
     for (const [id, json] of ops) {
+      if (outsideSet?.has(id)) continue;
+
       let shadowed = false;
 
       for (const forward of interveningRecords) {
@@ -1155,13 +1163,17 @@ const filterRebasedImmutableRecords = (
 
       const currentJson = getRecordText(currentStore, set, id);
 
+      if (baseStore && getRecordText(baseStore, set, id) !== currentJson) {
+        continue;
+      }
+
       if (json === null) {
         if (currentJson === undefined) continue;
       } else if (currentJson === json) {
         continue;
-      } else if (currentJson !== undefined) {
-        // Immutable record key already holds a different value; do not throw
-        // EditorRecordConflictError during selective rebase.
+      } else if (!baseStore && currentJson !== undefined) {
+        // Without a base snapshot, an existing different immutable record value
+        // cannot be safely overwritten without EditorRecordConflictError.
         continue;
       }
 
@@ -1569,7 +1581,9 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
   const rebasedRecords = filterRebasedImmutableRecords(
     getInternalDocumentChangeRecords(entry.batch.change),
     currentDoc,
-    interveningRecords
+    interveningRecords,
+    entry.base,
+    entry.origin?.outside
   );
 
   // Never apply orphaned immutable records when a mixed entry's tree steps were

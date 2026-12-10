@@ -11,6 +11,7 @@ import {
   EditorContainer as EditorContainerPrimitive,
   EditorContent,
   EditorPreview,
+  useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -39,10 +40,29 @@ const editorContainerVariants = cva(
 
 export function EditorFrame({
   className,
+  ref,
   ...props
 }: React.ComponentProps<'div'>) {
+  const frameRef = React.useRef<HTMLDivElement>(null);
+
+  useGlobalHistoryShortcuts({ scope: frameRef });
+
+  const setRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      frameRef.current = node;
+      if (typeof ref === 'function') {
+        return ref(node);
+      }
+      if (ref) {
+        ref.current = node;
+      }
+    },
+    [ref]
+  );
+
   return (
     <div
+      ref={setRef}
       className={cn(
         'relative flex h-full max-h-full min-h-0 w-full min-w-0 flex-col print:h-auto print:max-h-none',
         className

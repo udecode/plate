@@ -4,10 +4,7 @@ import {
   type EditorEffect,
   type Value,
 } from '..';
-import {
-  getInternalDocumentChangeRootKeys,
-  getV4RecordSteps,
-} from '../core/change/document-change';
+import { getInternalDocumentChangeRootKeys } from '../core/change/document-change';
 import { getEffectTypeRuntime } from '../core/state-handles';
 import { mapEffect } from '../core/transaction-values';
 import { countCoreWork } from '../core/work';
@@ -90,11 +87,10 @@ export const appendPendingReplayMapping = <
     ...(nextMapping !== null ? { replayMappings: nextMapping } : {}),
   });
 
-const isLegacyRecordOnlyChange = (change: DocumentChange): boolean =>
+const isRecordOnlyChange = (change: DocumentChange): boolean =>
   change.createRoots.size === 0 &&
   change.deleteRoots.size === 0 &&
-  getInternalDocumentChangeRootKeys(change).length === 0 &&
-  getV4RecordSteps(change).length === 0;
+  getInternalDocumentChangeRootKeys(change).length === 0;
 
 export type SessionReplaySettlementInput<V extends Value> = Readonly<{
   after?: EditorDocumentValue<V>;
@@ -504,7 +500,7 @@ const applySettledSessionEntry = <
   } else {
     nextRedos = nextRedos.filter((c) => c.identity !== claimed.identity);
     if (edited) {
-      if (!forward.empty && !isLegacyRecordOnlyChange(forward)) {
+      if (!forward.empty && !isRecordOnlyChange(forward)) {
         editedRedoAtHead = true;
         insertionIndex = 0;
         nextReplayEffects =

@@ -50,7 +50,6 @@ import {
 import {
   collapseDocumentElementPropertyWrites,
   collapseHistoryRegisterSteps,
-  createInternalDocumentChange,
   filterDocumentChangeRegisterKeys,
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
@@ -122,7 +121,6 @@ import {
 } from '../core/public-state';
 import {
   deriveValue,
-  getRecordText,
   getValueRecords,
   withValueRecords,
 } from '../core/record-store';
@@ -221,6 +219,7 @@ import {
 import {
   buildInitialSelectiveForwards,
   cancelSelectiveForwardDiamond,
+  filterRebasedImmutableRecords,
   stepsOfChange,
   hasOrphanedVerdictDrop,
   matchesRevertTarget,
@@ -1062,50 +1061,24 @@ const isRecordOnlyChange = (change: DocumentChange) =>
   change.deleteRoots.size === 0 &&
   getInternalDocumentChangeRootKeys(change).length === 0;
 
-const survivingSessionRecordChange = <V extends Value>(
-  base: EditorDocumentValue<V>,
-  current: EditorDocumentValue<V>,
-  outside: DocumentChange | null,
-  change: DocumentChange
-): DocumentChange => {
-  if (change.empty) return DocumentChange.empty;
+const hasDroppedImmutableRecord = (
+  change: DocumentChange,
+  base: EditorDocumentValue,
+  current: EditorDocumentValue,
+  outside: DocumentChange | null
+): boolean => {
+  const raw = getInternalDocumentChangeRecords(change);
 
-  const ops = getInternalDocumentChangeRecords(change);
+  if (raw.size === 0) return false;
 
-  if (ops.size === 0) return DocumentChange.empty;
+  const kept = filterRebasedImmutableRecords(raw, current, [], base, outside);
+  let rawCount = 0;
+  let keptCount = 0;
 
-  const baseRecords = getValueRecords(base);
-  const currentRecords = getValueRecords(current);
-  const outsideOps = outside ? getInternalDocumentChangeRecords(outside) : null;
-  const kept = new Map<string, Map<string, string | null>>();
+  for (const ops of raw.values()) rawCount += ops.size;
+  for (const ops of kept.values()) keptCount += ops.size;
 
-  for (const [set, writes] of ops) {
-    const outsideSet = outsideOps?.get(set);
-
-    for (const [id, op] of writes) {
-      if (outsideSet?.has(id)) continue;
-      if (
-        getRecordText(baseRecords, set, id) !==
-        getRecordText(currentRecords, set, id)
-      ) {
-        continue;
-      }
-
-      let setOps = kept.get(set);
-
-      if (!setOps) {
-        setOps = new Map();
-        kept.set(set, setOps);
-      }
-      setOps.set(id, op);
-    }
-  }
-
-  return kept.size === 0
-    ? DocumentChange.empty
-    : createInternalDocumentChange(new Map(), {
-        records: kept,
-      });
+  return keptCount !== rawCount;
 };
 
 const runHistoricUpdate = <V extends Value>(
@@ -2811,10 +2784,6 @@ const createHistoryPlugin = <
           entry.batch.change
         );
         const rawCompanionEffects = nonSessionEffects(entry.batch.effects);
-        const isLegacyRecordOnly =
-          !rawCompanionChange.empty &&
-          isRecordOnlyChange(rawCompanionChange) &&
-          getV4RecordSteps(rawCompanionChange).length === 0;
 
         const checkCompanionAccess = (
           companionChange: DocumentChange,
@@ -3016,23 +2985,16 @@ const createHistoryPlugin = <
             };
           }
 
-          if (isLegacyRecordOnly) {
-            return {
-              change: survivingSessionRecordChange(
-                entry.base,
-                currentDoc,
-                entry.origin?.outside ?? null,
-                rawCompanionChange
-              ),
-              effects: mapNonSessionEffects(
-                rawCompanionEffects,
-                interveningChanges
-              ),
-              ok: true,
-            };
-          }
-
-          if (pending?.phase === 'attached' && claimChanges.length === 0) {
+          if (
+            pending?.phase === 'attached' &&
+            claimChanges.length === 0 &&
+            !hasDroppedImmutableRecord(
+              rawCompanionChange,
+              entry.base,
+              currentDoc,
+              entry.origin?.outside ?? null
+            )
+          ) {
             return {
               change: rawCompanionChange,
               effects: rawCompanionEffects,
@@ -3115,7 +3077,15 @@ const createHistoryPlugin = <
 
             if (liveRefusal) return liveRefusal;
 
-            if (targetIndex === 0) {
+            if (
+              targetIndex === 0 &&
+              !hasDroppedImmutableRecord(
+                keptHistoryChange(editor, live.batch.change),
+                live.base,
+                currentDoc,
+                live.origin?.outside ?? null
+              )
+            ) {
               return {
                 change: keptHistoryChange(editor, live.batch.change),
                 effects: nonSessionEffects(live.batch.effects),
@@ -3190,55 +3160,19 @@ const createHistoryPlugin = <
             const currentDoc = getEditorDocumentValue(owner);
 
             if (ownerResult.status === 'skipped') {
-              const survivingLegacyRecords =
-                isLegacyRecordOnly &&
-                captureHistoryState(editor)?.pendingReplay?.phase !== 'dropped'
-                  ? survivingSessionRecordChange(
-                      entry.base,
-                      currentDoc,
-                      entry.origin?.outside ?? null,
-                      rawCompanionChange
-                    )
-                  : DocumentChange.empty;
-
-              if (survivingLegacyRecords.empty) {
-                const editedDuringClaim =
-                  captureHistoryState(editor)?.pendingReplay?.edited === true;
-                settleStatus('skipped');
-                if (holdsClaim()) {
-                  settleStatus('blocked');
-                  return FAILED_HISTORY_RESULT;
-                }
-                return editedDuringClaim || ownerResult.cascade === false
-                  ? EMPTY_HISTORY_RESULT
-                  : scopedReplayOptions &&
-                      usesSelectiveReplay(scopedReplayOptions)
-                    ? replaySelective(direction, scopedReplayOptions, false)
-                    : replayHead(direction, false, scopedReplayOptions);
-              }
-              const legacyAccessBlocked = checkCompanionAccess(
-                survivingLegacyRecords,
-                [],
-                currentDoc
-              );
-
-              if (legacyAccessBlocked) {
+              const editedDuringClaim =
+                captureHistoryState(editor)?.pendingReplay?.edited === true;
+              settleStatus('skipped');
+              if (holdsClaim()) {
                 settleStatus('blocked');
-                return legacyAccessBlocked;
+                return FAILED_HISTORY_RESULT;
               }
-              return finishApplied(
-                blockedOf(
-                  editor,
-                  (tx) => {
-                    applyCompanion(tx, survivingLegacyRecords, []);
-                    tx.annotations.set(historyReplaySettlement, {
-                      request,
-                      status: 'applied',
-                    });
-                  },
-                  { origin: replayOrigin }
-                )
-              );
+              return editedDuringClaim || ownerResult.cascade === false
+                ? EMPTY_HISTORY_RESULT
+                : scopedReplayOptions &&
+                    usesSelectiveReplay(scopedReplayOptions)
+                  ? replaySelective(direction, scopedReplayOptions, false)
+                  : replayHead(direction, false, scopedReplayOptions);
             }
 
             const companion = resolveCompanionForApply(currentDoc);

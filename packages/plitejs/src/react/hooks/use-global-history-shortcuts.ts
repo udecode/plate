@@ -112,6 +112,40 @@ const BLOCKING_OVERLAY_ANCESTOR_SELECTOR =
 const OPEN_BLOCKING_OVERLAY_SELECTOR =
   'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
 
+const HISTORY_ATTR = 'data-editor-history';
+const HISTORY_ATTR_SELECTOR = '[data-editor-history]';
+const HISTORY_EDITOR_ATTR = 'data-editor-history-editor';
+const HISTORY_EDITOR_ATTR_SELECTOR = '[data-editor-history-editor]';
+
+type DeclarativeHistoryMode = 'ignore' | 'surface' | 'text';
+
+const readDeclarativeHistoryMode = (
+  targetElement: Element | null
+): DeclarativeHistoryMode | null => {
+  if (!targetElement) return null;
+
+  const matched = closestShadowAware(targetElement, HISTORY_ATTR_SELECTOR);
+  const value = matched?.getAttribute(HISTORY_ATTR);
+
+  return value === 'ignore' || value === 'surface' || value === 'text'
+    ? value
+    : null;
+};
+
+const readDeclarativeHistoryEditorId = (
+  targetElement: Element | null
+): string | null => {
+  if (!targetElement) return null;
+
+  const matched = closestShadowAware(
+    targetElement,
+    HISTORY_EDITOR_ATTR_SELECTOR
+  );
+  const value = matched?.getAttribute(HISTORY_EDITOR_ATTR);
+
+  return value ? value : null;
+};
+
 const isInsideContentEditable = (element: Element): boolean => {
   const nearest = closestShadowAware(element, '[contenteditable]');
 
@@ -273,66 +307,65 @@ const resolveTrackingRuntime = ({
   return null;
 };
 
-const handleGlobalHistoryKeyDown = ({
-  contextScope,
-  event,
-  followsContext,
-  listenerTarget,
-  options,
-  ownerDocument,
-  resolvedEditor,
-}: Readonly<{
-  contextScope: HistoryGateScope | null;
-  event: KeyboardEvent;
+type ShortcutRegistration = {
+  contextScopeRef: RefObject<HistoryGateScope | null>;
   followsContext: boolean;
   listenerTarget: Document | ShadowRoot;
-  options: UseGlobalHistoryShortcutsOptions;
+  optionsRef: RefObject<UseGlobalHistoryShortcutsOptions>;
   ownerDocument: Document;
   resolvedEditor: ReactRuntimeEditor;
-}>): void => {
-  if (
-    event.defaultPrevented ||
-    isComposingKeyEvent(event) ||
-    event.altKey ||
-    options.enabled === false
-  ) {
-    return;
-  }
+};
 
-  const direction = getHistoryDirectionFromNativeEvent(event);
+type ShortcutDispatchOutcome = 'claimed' | 'unmatched';
 
-  if (!direction) return;
+const dispatchGlobalHistoryCandidate = ({
+  direction,
+  event,
+  historyEditorId,
+  historyMode,
+  inScope,
+  registration,
+  target,
+  targetElement,
+}: Readonly<{
+  direction: HistoryDirection;
+  event: KeyboardEvent;
+  historyEditorId: string | null;
+  historyMode: DeclarativeHistoryMode | null;
+  inScope: boolean;
+  registration: ShortcutRegistration;
+  target: EventTarget | null;
+  targetElement: Element | null;
+}>): ShortcutDispatchOutcome => {
+  const options = registration.optionsRef.current;
+
+  if (options.enabled === false) return 'unmatched';
 
   const { editor: targetEditor, runtime: targetRuntime } = resolveActiveTarget({
-    contextScope,
-    followsContext,
-    resolvedEditor,
+    contextScope: registration.contextScopeRef.current,
+    followsContext: registration.followsContext,
+    resolvedEditor: registration.resolvedEditor,
   });
 
   if (
     !targetEditor ||
     !targetRuntime ||
-    targetRuntime.rootElement?.ownerDocument !== ownerDocument
+    targetRuntime.rootElement?.ownerDocument !== registration.ownerDocument
   ) {
-    return;
+    return inScope ? 'claimed' : 'unmatched';
   }
 
   if (
-    targetEditor.read.view.isReadOnly() ||
-    isProposeOnlyView(targetEditor) ||
-    targetEditor.read.view.isComposing() ||
-    targetRuntime.readOnly ||
-    targetRuntime.hasForeignComposing() ||
-    !hasEditorHistoryRuntime(targetEditor)
+    historyEditorId !== null &&
+    targetEditor.id !== historyEditorId &&
+    registration.resolvedEditor.id !== historyEditorId
   ) {
-    return;
+    return 'unmatched';
   }
 
-  const target = resolveShortcutTarget(event, ownerDocument);
-  const targetElement = asShadowElement(target);
   const shortcutContext: GlobalHistoryShortcutContext = {
     direction,
-    document: ownerDocument,
+    document: registration.ownerDocument,
     event,
     rootElement: targetRuntime.rootElement,
     target,
@@ -343,15 +376,18 @@ const handleGlobalHistoryKeyDown = ({
     !options.allowInOverlay &&
     hasBlockingOverlay(
       targetElement,
-      ownerDocument,
-      listenerTarget,
+      registration.ownerDocument,
+      registration.listenerTarget,
       targetRuntime.rootElement
     )
   ) {
-    return;
+    return inScope ? 'claimed' : 'unmatched';
   }
-  if (matchesRule(options.blockWhen, shortcutContext)) {
-    return;
+  if (
+    historyMode === 'ignore' ||
+    matchesRule(options.blockWhen, shortcutContext)
+  ) {
+    return inScope ? 'claimed' : 'unmatched';
   }
 
   // Foreign surfaces own their own #14 undo routing via `useForeignSurface`.
@@ -360,44 +396,53 @@ const handleGlobalHistoryKeyDown = ({
     (targetElement &&
       closestShadowAware(targetElement, '[data-editor-foreign-surface]'))
   ) {
-    return;
+    return inScope ? 'claimed' : 'unmatched';
   }
 
-  const allowTextTarget = matchesRule(options.allowTextTarget, shortcutContext);
+  const allowTextTarget =
+    historyMode === 'text' ||
+    matchesRule(options.allowTextTarget, shortcutContext);
 
   if (
     targetElement &&
     isInsideContentEditable(targetElement) &&
     !allowTextTarget
   ) {
-    return;
+    return inScope ? 'claimed' : 'unmatched';
   }
   if (isNativeFormControlTarget(target) && !allowTextTarget) {
-    return;
+    return inScope ? 'claimed' : 'unmatched';
   }
 
-  if (options.scope !== undefined) {
+  if (options.scope !== undefined && !inScope) {
     const scopeElement = resolveScopeElement(options.scope);
 
-    if (!scopeElement) return;
+    if (!scopeElement) return 'unmatched';
 
-    const inScope = Boolean(
-      isDOMNode(target) && containsShadowAware(scopeElement, target)
-    );
+    const isDocumentCanvas =
+      target === registration.ownerDocument.body ||
+      target === registration.ownerDocument.documentElement ||
+      target === registration.listenerTarget;
 
-    if (!inScope) {
-      const isDocumentCanvas =
-        target === ownerDocument.body ||
-        target === ownerDocument.documentElement ||
-        target === listenerTarget;
-
-      if (
-        !isDocumentCanvas &&
-        !matchesRule(options.allowOutsideScope, shortcutContext)
-      ) {
-        return;
-      }
+    if (
+      !isDocumentCanvas &&
+      historyMode !== 'surface' &&
+      historyMode !== 'text' &&
+      !matchesRule(options.allowOutsideScope, shortcutContext)
+    ) {
+      return 'unmatched';
     }
+  }
+
+  if (
+    targetEditor.read.view.isReadOnly() ||
+    isProposeOnlyView(targetEditor) ||
+    targetEditor.read.view.isComposing() ||
+    targetRuntime.readOnly ||
+    targetRuntime.hasForeignComposing() ||
+    !hasEditorHistoryRuntime(targetEditor)
+  ) {
+    return 'claimed';
   }
 
   const replayOptions: HistoryReplayOptions | undefined = options.filter
@@ -413,14 +458,224 @@ const handleGlobalHistoryKeyDown = ({
     origin: 'control',
     replayOptions,
     requireHandled: true,
-    rootCheck: followsContext ? 'check' : 'skip',
+    rootCheck: registration.followsContext ? 'check' : 'skip',
     runtime: targetRuntime,
   });
 
-  if (!handled) return;
+  if (handled) {
+    // native-override: model history handled this global undo/redo shortcut
+    event.preventDefault();
+  }
 
-  // native-override: model history handled this global undo/redo shortcut
-  event.preventDefault();
+  return 'claimed';
+};
+
+type ShortcutRegistry = {
+  active: ShortcutRegistration[];
+  onActivate: (event: Event) => void;
+  onKeyDown: (event: Event) => void;
+};
+
+const shortcutRegistries = new WeakMap<
+  Document | ShadowRoot,
+  ShortcutRegistry
+>();
+const claimedShortcutEvents = new WeakSet<Event>();
+
+const resolveRegistrationOwnershipElement = (
+  registration: ShortcutRegistration
+): HTMLElement | null => {
+  const scopeElement = resolveScopeElement(
+    registration.optionsRef.current.scope
+  );
+
+  if (scopeElement) return scopeElement;
+
+  return (
+    resolveActiveTarget({
+      contextScope: registration.contextScopeRef.current,
+      followsContext: registration.followsContext,
+      resolvedEditor: registration.resolvedEditor,
+    }).runtime?.rootElement ?? null
+  );
+};
+
+const promoteMatchingRegistration = (
+  registry: ShortcutRegistry,
+  ownerDocument: Document,
+  event: Event
+): void => {
+  if (registry.active.length <= 1) return;
+
+  const target = resolveShortcutTarget(event as KeyboardEvent, ownerDocument);
+
+  if (!isDOMNode(target)) return;
+
+  let winner: ShortcutRegistration | null = null;
+  let winnerEl: HTMLElement | null = null;
+
+  for (let i = registry.active.length - 1; i >= 0; i -= 1) {
+    const reg = registry.active[i];
+
+    if (reg.optionsRef.current.enabled === false) continue;
+
+    const el = resolveRegistrationOwnershipElement(reg);
+
+    if (!el || !containsShadowAware(el, target)) continue;
+    if (!winnerEl || (winnerEl !== el && containsShadowAware(winnerEl, el))) {
+      winner = reg;
+      winnerEl = el;
+    }
+  }
+
+  if (!winner) return;
+
+  const idx = registry.active.indexOf(winner);
+
+  if (idx !== -1 && idx < registry.active.length - 1) {
+    registry.active.splice(idx, 1);
+    registry.active.push(winner);
+  }
+};
+
+const dispatchRegistryKeyDown = (
+  registry: ShortcutRegistry,
+  ownerDocument: Document,
+  rawEvent: Event
+): void => {
+  const event = rawEvent as KeyboardEvent;
+
+  if (
+    event.defaultPrevented ||
+    claimedShortcutEvents.has(event) ||
+    isComposingKeyEvent(event) ||
+    event.altKey
+  ) {
+    return;
+  }
+
+  const direction = getHistoryDirectionFromNativeEvent(event);
+
+  if (!direction) return;
+
+  const target = resolveShortcutTarget(event, ownerDocument);
+  const targetElement = asShadowElement(target);
+  const historyMode = readDeclarativeHistoryMode(targetElement);
+  const historyEditorId = readDeclarativeHistoryEditorId(targetElement);
+  const candidates = registry.active.slice().reverse();
+
+  // Pass 1: if target sits inside one or more mounted `scope` containers,
+  // route exclusively to the innermost (then most recently active) scope
+  // unless an explicit `data-editor-history-editor` targets another editor.
+  if (isDOMNode(target) && historyEditorId === null) {
+    let scopedWinner: ShortcutRegistration | null = null;
+    let scopedWinnerEl: HTMLElement | null = null;
+
+    for (const reg of candidates) {
+      if (reg.optionsRef.current.enabled === false) continue;
+
+      const scopeEl = resolveScopeElement(reg.optionsRef.current.scope);
+
+      if (!scopeEl || !containsShadowAware(scopeEl, target)) continue;
+      if (
+        !scopedWinnerEl ||
+        (scopedWinnerEl !== scopeEl &&
+          containsShadowAware(scopedWinnerEl, scopeEl))
+      ) {
+        scopedWinner = reg;
+        scopedWinnerEl = scopeEl;
+      }
+    }
+
+    if (scopedWinner) {
+      dispatchGlobalHistoryCandidate({
+        direction,
+        event,
+        historyEditorId,
+        historyMode,
+        inScope: true,
+        registration: scopedWinner,
+        target,
+        targetElement,
+      });
+      claimedShortcutEvents.add(event);
+
+      return;
+    }
+  }
+
+  // Pass 2: target is outside all explicit scopes (document canvas, portaled
+  // panels, or unscoped editors). Walk in priority order (most recently
+  // focused / mounted first) and stop at the first claiming registration.
+  for (const reg of candidates) {
+    const outcome = dispatchGlobalHistoryCandidate({
+      direction,
+      event,
+      historyEditorId,
+      historyMode,
+      inScope: false,
+      registration: reg,
+      target,
+      targetElement,
+    });
+
+    if (outcome === 'claimed') {
+      claimedShortcutEvents.add(event);
+      return;
+    }
+  }
+};
+
+const registerShortcut = (
+  listenerTarget: Document | ShadowRoot,
+  registration: ShortcutRegistration
+): (() => void) => {
+  let registry = shortcutRegistries.get(listenerTarget);
+
+  if (!registry) {
+    const { ownerDocument } = registration;
+    const created: ShortcutRegistry = {
+      active: [],
+      onActivate: (event) => {
+        promoteMatchingRegistration(created, ownerDocument, event);
+      },
+      onKeyDown: (event) => {
+        dispatchRegistryKeyDown(created, ownerDocument, event);
+      },
+    };
+
+    listenerTarget.addEventListener('keydown', created.onKeyDown);
+    listenerTarget.addEventListener('focusin', created.onActivate, true);
+    listenerTarget.addEventListener('pointerdown', created.onActivate, {
+      capture: true,
+      passive: true,
+    });
+    shortcutRegistries.set(listenerTarget, created);
+    registry = created;
+  }
+
+  registry.active.push(registration);
+
+  return () => {
+    const current = shortcutRegistries.get(listenerTarget);
+
+    if (!current) return;
+
+    const idx = current.active.indexOf(registration);
+
+    if (idx !== -1) current.active.splice(idx, 1);
+
+    if (current.active.length === 0) {
+      listenerTarget.removeEventListener('keydown', current.onKeyDown);
+      listenerTarget.removeEventListener('focusin', current.onActivate, true);
+      listenerTarget.removeEventListener(
+        'pointerdown',
+        current.onActivate,
+        true
+      );
+      shortcutRegistries.delete(listenerTarget);
+    }
+  };
 };
 
 const bindGlobalHistoryShortcuts = ({
@@ -450,16 +705,14 @@ const bindGlobalHistoryShortcuts = ({
   };
 
   let currentTarget: Document | ShadowRoot | null = null;
-  let currentListener: ((event: Event) => void) | null = null;
+  let unregisterCurrent: (() => void) | null = null;
   let trackedRuntime: EditableDOMRuntime | null = null;
   let unsubscribeRootChange: (() => void) | undefined;
 
   const detach = () => {
-    if (currentTarget && currentListener) {
-      currentTarget.removeEventListener('keydown', currentListener);
-    }
+    unregisterCurrent?.();
+    unregisterCurrent = null;
     currentTarget = null;
-    currentListener = null;
   };
 
   const attach = (nextTarget: Document | ShadowRoot | null) => {
@@ -471,21 +724,15 @@ const bindGlobalHistoryShortcuts = ({
       ? nextTarget.ownerDocument
       : nextTarget;
 
-    const onKeyDown = (rawEvent: Event) => {
-      handleGlobalHistoryKeyDown({
-        contextScope: contextScopeRef.current,
-        event: rawEvent as KeyboardEvent,
-        followsContext,
-        listenerTarget: nextTarget,
-        options: optionsRef.current,
-        ownerDocument,
-        resolvedEditor,
-      });
-    };
-
-    nextTarget.addEventListener('keydown', onKeyDown);
+    unregisterCurrent = registerShortcut(nextTarget, {
+      contextScopeRef,
+      followsContext,
+      listenerTarget: nextTarget,
+      optionsRef,
+      ownerDocument,
+      resolvedEditor,
+    });
     currentTarget = nextTarget;
-    currentListener = onKeyDown;
   };
 
   const syncTarget = () => {
@@ -531,9 +778,10 @@ const bindGlobalHistoryShortcuts = ({
 /**
  * Bind document- or ShadowRoot-level `Mod+Z` / `Mod+Shift+Z` (`Ctrl+Y`)
  * history shortcuts for an editor while respecting `ForeignSurface`
- * boundaries, native form controls, nested editable hosts, blocking overlays,
- * IME composition, read-only views, and Shadow DOM / iframe `ownerDocument`
- * isolation.
+ * boundaries, declarative `data-editor-history="surface" | "text" | "ignore"`
+ * markers, stacked/focused scopes, native form controls, nested editable hosts,
+ * blocking overlays, IME composition, read-only views, and Shadow DOM / iframe
+ * `ownerDocument` isolation.
  */
 export function useGlobalHistoryShortcuts(
   options: UseGlobalHistoryShortcutsOptions = {}

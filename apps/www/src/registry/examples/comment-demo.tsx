@@ -11,7 +11,11 @@ import {
   CommentToolbarButton,
 } from '@/registry/components/editor/comment-toolbar-button';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
-import { Editor, EditorContainer } from '@/registry/components/editor/editor';
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
@@ -53,17 +57,19 @@ function CommentBasicTab() {
   return (
     <UserDirectoryProvider initialUsers={commentUsers}>
       <EditorRoot editor={editor}>
-        <EditorContainer className="h-[420px]">
-          <Toolbar className="border-b px-3 py-1">
-            <CommentToolbarButton />
-            <AllCommentsButton />
-          </Toolbar>
-          <Editor
-            aria-label="Comments document"
-            className="h-auto min-h-[280px] ps-[clamp(24px,8%,48px)] pe-13 pb-16"
-            variant="demo"
-          />
-        </EditorContainer>
+        <EditorFrame>
+          <EditorContainer className="h-[420px]">
+            <Toolbar className="border-b px-3 py-1">
+              <CommentToolbarButton />
+              <AllCommentsButton />
+            </Toolbar>
+            <Editor
+              aria-label="Comments document"
+              className="h-auto min-h-[280px] ps-[clamp(24px,8%,48px)] pe-13 pb-16"
+              variant="demo"
+            />
+          </EditorContainer>
+        </EditorFrame>
       </EditorRoot>
     </UserDirectoryProvider>
   );

@@ -28,6 +28,7 @@ import {
   UnderlinePlugin,
   useCreateEditor,
   useEditor,
+  useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -545,15 +546,19 @@ export function PagedEditor({
   initialValue?: EditorDocumentValue;
 }) {
   const [pageColor, setPageColor] = React.useState<string | null>(null);
+  const containerRef = React.useRef<HTMLDivElement>(null);
   const editor = useCreateEditor({
     initialValue,
     plugins: PagedEditorKit,
   });
 
+  useGlobalHistoryShortcuts({ editor, scope: containerRef });
+
   return (
     <TooltipProvider>
       <PageColorContext value={pageColor}>
         <div
+          ref={containerRef}
           className={cn(
             'flex h-dvh w-full min-w-0 flex-col bg-background print:h-auto!',
             className
