@@ -206,7 +206,11 @@ export type AgentWorkspaceSlot =
   | ((api: AgentWorkspaceApi) => React.ReactNode);
 
 /** A durable save acknowledged by the host, at its server version. */
-export type AgentWorkspaceSaved = Readonly<{ version: number }>;
+export type AgentWorkspaceSaved = Readonly<{
+  checkpoints?: readonly ArtifactCheckpoint[];
+  document?: EditorDocumentValue;
+  version: number;
+}>;
 
 /** A durable read-only share link the host minted. */
 export type AgentWorkspaceShare = Readonly<{
@@ -331,6 +335,38 @@ function renderKindIcon(kind: AgentArtifactKind, className: string) {
   if (kind === 'plan') return <ListTodoIcon className={className} />;
   return <FileTextIcon className={className} />;
 }
+
+const parseCheckpointDocument = (json: string): EditorDocumentValue | null => {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      Array.isArray((parsed as { children?: unknown }).children)
+    ) {
+      return parsed as EditorDocumentValue;
+    }
+  } catch {
+    // Ignore malformed checkpoint payloads from storage.
+  }
+  return null;
+};
+
+const isBlankWorkspaceDocument = (doc?: EditorDocumentValue): boolean => {
+  const children = doc?.children;
+  if (!children || children.length === 0) return true;
+  if (children.length !== 1) return false;
+  const first = children[0] as {
+    children?: ReadonlyArray<{ text?: unknown }>;
+    type?: unknown;
+  };
+  return (
+    first?.type === 'paragraph' &&
+    Array.isArray(first.children) &&
+    first.children.length === 1 &&
+    first.children[0]?.text === ''
+  );
+};
 
 const renderSlot = (slot: AgentWorkspaceSlot, api: AgentWorkspaceApi) =>
   typeof slot === 'function' ? slot(api) : slot;
@@ -858,6 +894,17 @@ export function AgentArtifactWorkspace({
   const [savedVersions, setSavedVersions] = React.useState<
     Readonly<Record<string, number>>
   >({});
+  const [hydratedRevisions, setHydratedRevisions] = React.useState<
+    Readonly<Record<string, number>>
+  >({});
+  const savedVersionsRef = React.useRef<Record<string, number>>({});
+  const docsRef = React.useRef(docs);
+  const initialDocsRef = React.useRef(docs);
+  const dirtyArtifactsRef = React.useRef(new Set<string>());
+  const persistQueueRef = React.useRef<Record<string, Promise<unknown>>>({});
+  React.useEffect(() => {
+    docsRef.current = docs;
+  }, [docs]);
   const [preview, setPreview] = React.useState<VersionPreview | null>(null);
   const [designOpen, setDesignOpen] = React.useState(false);
   const [designSteps, setDesignSteps] = React.useState<readonly DesignStep[]>(
@@ -891,12 +938,29 @@ export function AgentArtifactWorkspace({
   const rememberSaved =
     (artifactId: string) => (saved: AgentWorkspaceSaved | null) => {
       if (!saved) return;
+      savedVersionsRef.current[artifactId] = saved.version;
       setSavedVersions((prev) =>
         prev[artifactId] === saved.version
           ? prev
           : { ...prev, [artifactId]: saved.version }
       );
     };
+
+  const enqueuePersist = (
+    artifactId: string,
+    task: (expectedVersion: number) => Promise<AgentWorkspaceSaved | null>
+  ) => {
+    const previous = persistQueueRef.current[artifactId] ?? Promise.resolve();
+    const next = previous
+      .catch(() => null)
+      .then(() => task(savedVersionsRef.current[artifactId] ?? 0))
+      .then((saved) => {
+        rememberSaved(artifactId)(saved);
+        return saved;
+      });
+    persistQueueRef.current[artifactId] = next;
+    return next;
+  };
 
   const stopTurn = (reason: ArtifactTurnStopReason) => {
     const { current } = turnRef;
@@ -924,11 +988,53 @@ export function AgentArtifactWorkspace({
 
     void loadArtifact(activeId).then((saved) => {
       if (cancelled || !saved) return;
+      savedVersionsRef.current[activeId] = saved.version;
       setSavedVersions((prev) =>
         prev[activeId] === saved.version
           ? prev
           : { ...prev, [activeId]: saved.version }
       );
+      const savedCheckpoints = saved.checkpoints;
+      if (savedCheckpoints && savedCheckpoints.length > 0) {
+        const nextSnapshots: Record<string, EditorDocumentValue> = {};
+        for (const entry of savedCheckpoints) {
+          const parsed = parseCheckpointDocument(entry.documentJson);
+          if (parsed) nextSnapshots[entry.id] = parsed;
+        }
+        setHistory((prev) => ({
+          checkpoints: [
+            ...prev.checkpoints.filter((item) => item.artifactId !== activeId),
+            ...savedCheckpoints,
+          ],
+          snapshots: { ...prev.snapshots, ...nextSnapshots },
+        }));
+      }
+      if (
+        saved.document &&
+        !isBlankWorkspaceDocument(saved.document) &&
+        !dirtyArtifactsRef.current.has(activeId)
+      ) {
+        const currentDoc = docsRef.current[activeId];
+        const initialDoc = initialDocsRef.current[activeId];
+        const currentCanon = currentDoc
+          ? canonicalizeWorkspaceJson(currentDoc)
+          : '';
+        const initialCanon = initialDoc
+          ? canonicalizeWorkspaceJson(initialDoc)
+          : '';
+        const savedCanon = canonicalizeWorkspaceJson(saved.document);
+        const unchangedFromStarter =
+          isBlankWorkspaceDocument(currentDoc) || currentCanon === initialCanon;
+        if (unchangedFromStarter && savedCanon !== currentCanon) {
+          const hydratedDoc = structuredClone(saved.document);
+          setDocs((prev) => ({ ...prev, [activeId]: hydratedDoc }));
+          setBaselines((prev) => ({ ...prev, [activeId]: hydratedDoc }));
+          setHydratedRevisions((prev) => ({
+            ...prev,
+            [activeId]: (prev[activeId] ?? 0) + 1,
+          }));
+        }
+      }
     });
 
     return () => {
@@ -1100,16 +1206,17 @@ export function AgentArtifactWorkspace({
 
     // A rewind saves through `onRewind`, so only turns save a checkpoint.
     if (!options.targetCheckpointId && persist?.onCheckpoint) {
-      void persist
-        .onCheckpoint({
+      const saveCheckpoint = persist.onCheckpoint;
+      void enqueuePersist(artifact.id, (expectedVersion) =>
+        saveCheckpoint({
           artifact,
           document,
-          expectedVersion: savedVersions[artifact.id] ?? 0,
+          expectedVersion,
           label: options.label,
           mutationId: `checkpoint-${id}-${createdAt}`,
           tier: options.tier,
         })
-        .then(rememberSaved(artifact.id));
+      );
     }
 
     return id;
@@ -1457,7 +1564,7 @@ export function AgentArtifactWorkspace({
     const label = describeTarget(target, { style: 'quote' });
 
     setMessages((list) => [
-      ...list,
+      ...(list.length > 0 ? list : initialMessages),
       { comments: attached, id: userMessageId, role: 'user', text: prompt },
       {
         id: messageId,
@@ -1642,9 +1749,23 @@ export function AgentArtifactWorkspace({
     if (!message.turn) return;
 
     if (decideChange(editor, message.turn.changeId, action)) {
+      const targetArtifact =
+        allArtifacts.find((item) => item.id === message.turn?.artifactId) ??
+        active;
+      dirtyArtifactsRef.current.add(targetArtifact.id);
+      const nextDoc = structuredClone(editor.read.value());
+      setDocs((prev) => ({ ...prev, [targetArtifact.id]: nextDoc }));
       patchTurn(message.id, {
         status: action === 'accept' ? 'approved' : 'rejected',
       });
+      attachCheckpoint(
+        message.id,
+        recordCheckpoint(editor, targetArtifact, {
+          label: action === 'accept' ? 'Approved edit' : 'Rejected edit',
+          tier,
+          turnIndex: nextTurnIndex(targetArtifact.id),
+        })
+      );
       return;
     }
     patchTurn(message.id, { status: 'review' });
@@ -1687,14 +1808,15 @@ export function AgentArtifactWorkspace({
       turnIndex,
     });
     if (persist?.onRewind) {
-      void persist
-        .onRewind({
+      const saveRewind = persist.onRewind;
+      void enqueuePersist(active.id, (expectedVersion) =>
+        saveRewind({
           artifactId: active.id,
-          expectedVersion: savedVersion ?? 0,
+          expectedVersion,
           mutationId: `rewind-${checkpointId}-${timestamp()}`,
           targetCheckpointId: found.checkpoint.id,
         })
-        .then(rememberSaved(active.id));
+      );
     }
     setMessages((list) => [
       ...list.map((message) =>
@@ -1717,11 +1839,19 @@ export function AgentArtifactWorkspace({
   return (
     <UserDirectoryProvider initialUsers={users}>
       <ArtifactEditorHost
-        key={active.id}
+        key={`${active.id}:${hydratedRevisions[active.id] ?? 0}`}
         initialValue={docs[active.id] ?? active.document}
-        onValueChange={(value) =>
-          setDocs((prev) => ({ ...prev, [active.id]: value }))
-        }
+        onValueChange={(value) => {
+          const prevDoc = docsRef.current[active.id];
+          if (
+            prevDoc &&
+            canonicalizeWorkspaceJson(value) !==
+              canonicalizeWorkspaceJson(prevDoc)
+          ) {
+            dirtyArtifactsRef.current.add(active.id);
+          }
+          setDocs((prev) => ({ ...prev, [active.id]: value }));
+        }}
         plugins={editorPlugins}
         userId={userId}
         wrapEditor={wrapEditor}
@@ -2302,39 +2432,42 @@ export function AgentArtifactWorkspace({
                         layout === 'inline' && 'mx-auto max-w-3xl'
                       )}
                     >
-                      {messages.map((message) => (
-                        <WorkspaceMessage
-                          key={message.id}
-                          actions={renderMessageActions?.(message)}
-                          activeArtifactId={active.id}
-                          body={renderMessageBody?.(message)}
-                          checkpoint={
-                            message.checkpointId
-                              ? history.checkpoints.find(
-                                  (item) => item.id === message.checkpointId
-                                )
-                              : undefined
-                          }
-                          liveCheckpointId={
-                            message.turn
-                              ? history.checkpoints.findLast(
-                                  (item) =>
-                                    item.artifactId === message.turn?.artifactId
-                                )?.id
-                              : undefined
-                          }
-                          message={message}
-                          onDecide={(action) =>
-                            decideTurn(editor, message, action)
-                          }
-                          onOpen={(artifactId) => selectArtifact(artifactId)}
-                          onPreview={previewVersion}
-                          onRetry={retryTurn(editor, message)}
-                          onToggleBookmark={toggleBookmark}
-                          previewId={activePreview?.checkpointId ?? null}
-                          titles={titles}
-                        />
-                      ))}
+                      {(messages.length > 0 ? messages : initialMessages).map(
+                        (message) => (
+                          <WorkspaceMessage
+                            key={message.id}
+                            actions={renderMessageActions?.(message)}
+                            activeArtifactId={active.id}
+                            body={renderMessageBody?.(message)}
+                            checkpoint={
+                              message.checkpointId
+                                ? history.checkpoints.find(
+                                    (item) => item.id === message.checkpointId
+                                  )
+                                : undefined
+                            }
+                            liveCheckpointId={
+                              message.turn
+                                ? history.checkpoints.findLast(
+                                    (item) =>
+                                      item.artifactId ===
+                                      message.turn?.artifactId
+                                  )?.id
+                                : undefined
+                            }
+                            message={message}
+                            onDecide={(action) =>
+                              decideTurn(editor, message, action)
+                            }
+                            onOpen={(artifactId) => selectArtifact(artifactId)}
+                            onPreview={previewVersion}
+                            onRetry={retryTurn(editor, message)}
+                            onToggleBookmark={toggleBookmark}
+                            previewId={activePreview?.checkpointId ?? null}
+                            titles={titles}
+                          />
+                        )
+                      )}
                       {renderSlot(chatExtras, api)}
                       {layout === 'inline' ? (
                         <div
