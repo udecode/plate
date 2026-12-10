@@ -21,7 +21,6 @@ import {
   NodeApi,
   type NodeEntry,
   type NodeKey,
-  SelectionApi,
 } from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import {
@@ -1745,27 +1744,6 @@ const collectOwnLockedKeys = (editor: Editor): readonly NodeKey[] => {
   return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
 };
 
-const resolveSelectionDraggableKey = (editor: Editor): NodeKey | null => {
-  if (editor.read.selection.nodeMode()) return null;
-
-  const selection = editor.read.selection();
-
-  if (!selection || SelectionApi.isNode(selection)) return null;
-
-  const anchorPath = selection.anchor.path;
-
-  for (let depth = anchorPath.length - 1; depth >= 1; depth--) {
-    const path = anchorPath.slice(0, depth);
-    const node = editor.read.nodes.get(path)?.[0];
-
-    if (ElementApi.isElement(node) && isBlockDraggable(editor, node, path)) {
-      return editor.key(node) ?? null;
-    }
-  }
-
-  return null;
-};
-
 const sameNodeKeys = (left: readonly NodeKey[], right: readonly NodeKey[]) =>
   left.length === right.length &&
   left.every((key, index) => key === right[index]);
@@ -1801,7 +1779,6 @@ type DndOverlayStateValue = Readonly<{
     nodeKey: NodeKey,
     menuExtension: BlockHandleMenuExtension | null
   ) => void;
-  touchSelectedKey: NodeKey | null;
 }>;
 
 const DndOverlayStateContext = React.createContext<DndOverlayStateValue | null>(
@@ -1990,7 +1967,6 @@ function DndBlockGutterOverlay({
   editableRef,
   isHovered,
   isNodeSelected,
-  isTouchSelected,
   nodeKey,
   onGutterButtonActive,
   onGutterPointerEnter,
@@ -2003,7 +1979,6 @@ function DndBlockGutterOverlay({
   editableRef: React.RefObject<HTMLDivElement | null>;
   isHovered: boolean;
   isNodeSelected: boolean;
-  isTouchSelected: boolean;
   nodeKey: NodeKey;
   onGutterButtonActive: (nodeKey: NodeKey, active: boolean) => void;
   onGutterPointerEnter: (nodeKey: NodeKey) => void;
@@ -2249,9 +2224,7 @@ function DndBlockGutterOverlay({
       className={cn(
         'start-auto end-auto',
         (isHovered || actionsOpen || ownLocked) && 'flex! opacity-100',
-        isNodeSelected && 'flex!',
-        isTouchSelected &&
-          '[@media(hover:none)]:flex! [@media(hover:none)]:opacity-100'
+        isNodeSelected && 'flex!'
       )}
       data-dnd-gutter-for={nodeKey}
       data-locked={ownLocked ? 'true' : undefined}
@@ -2279,7 +2252,7 @@ function DndBlockGutterOverlay({
         {topLevel && (!ownLocked || isHovered || actionsOpen) && (
           <button
             aria-label="Add block below"
-            className="hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground sm:flex [@media(hover:none)]:hidden"
+            className="flex h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground"
             data-editor-prevent-deselect
             data-editor-selectable
             type="button"
@@ -2345,54 +2318,6 @@ const subscribeSharedHashChange = (
     if (activeHub.listeners.size === 0) {
       win.removeEventListener('hashchange', activeHub.onHashChange);
       SHARED_HASH_HUBS.delete(win);
-    }
-  };
-};
-
-type SharedHoverNoneHub = {
-  listeners: Set<(matches: boolean) => void>;
-  media: MediaQueryList;
-  onChange: (event: MediaQueryListEvent) => void;
-};
-
-const SHARED_HOVER_NONE_HUBS = new WeakMap<Window, SharedHoverNoneHub>();
-
-const subscribeSharedHoverNone = (
-  win: Window,
-  onMatch: () => void
-): (() => void) => {
-  if (typeof win.matchMedia !== 'function') return () => {};
-
-  let hub = SHARED_HOVER_NONE_HUBS.get(win);
-
-  if (!hub) {
-    const media = win.matchMedia('(hover: none)');
-    const listeners = new Set<(matches: boolean) => void>();
-    const onChange = (event: MediaQueryListEvent) => {
-      for (const callback of listeners) callback(event.matches);
-    };
-
-    media.addEventListener?.('change', onChange);
-    hub = { listeners, media, onChange };
-    SHARED_HOVER_NONE_HUBS.set(win, hub);
-  }
-
-  if (hub.media.matches) onMatch();
-
-  const listener = (matches: boolean) => {
-    if (matches) onMatch();
-  };
-
-  hub.listeners.add(listener);
-
-  return () => {
-    const activeHub = SHARED_HOVER_NONE_HUBS.get(win);
-
-    if (!activeHub) return;
-    activeHub.listeners.delete(listener);
-    if (activeHub.listeners.size === 0) {
-      activeHub.media.removeEventListener?.('change', activeHub.onChange);
-      SHARED_HOVER_NONE_HUBS.delete(win);
     }
   };
 };
@@ -2589,7 +2514,6 @@ type InitialDndWakeState = Readonly<{
   clientY: number | null;
   editable: HTMLElement;
   pointerOverTarget: EventTarget | null;
-  touchDown: boolean;
 }>;
 
 const shouldDndOverlayStartActive = (editor: Editor): boolean => {
@@ -2628,7 +2552,6 @@ function ActiveDndOverlayController({
     null
   );
   const [hoveredKey, setHoveredKey] = React.useState<NodeKey | null>(null);
-  const [touchActive, setTouchActive] = React.useState(false);
 
   const hoveredKeyRef = React.useRef<NodeKey | null>(null);
   const hoveredElRef = React.useRef<HTMLElement | null>(null);
@@ -2668,21 +2591,6 @@ function ActiveDndOverlayController({
     dependsOn: 'document',
     equalityFn: sameNodeKeys,
   });
-
-  const touchSelectedKey = useEditorSelector(
-    (innerEditor) =>
-      touchActive ? resolveSelectionDraggableKey(innerEditor) : null,
-    { dependsOn: 'selection' }
-  );
-
-  React.useEffect(() => {
-    const win =
-      editableRef.current?.ownerDocument.defaultView ?? globalThis.window;
-
-    if (!win) return undefined;
-
-    return subscribeSharedHoverNone(win, () => setTouchActive(true));
-  }, [editableRef]);
 
   React.useLayoutEffect(() => {
     const editable = editableRef.current;
@@ -2945,13 +2853,6 @@ function ActiveDndOverlayController({
     }
   );
 
-  const onEditablePointerDown = React.useEffectEvent((event: PointerEvent) => {
-    if (inkDrawActive || isInkFrozenEditable(editableRef.current)) return;
-    if (event.pointerType === 'touch') {
-      setTouchActive(true);
-    }
-  });
-
   const onEditableCleanup = React.useEffectEvent(() => {
     clearHoverImmediate();
   });
@@ -2982,10 +2883,6 @@ function ActiveDndOverlayController({
       clearInitialWake();
       onHostPointerLeaveCapture(editable, hoverHost, event);
     };
-    const handlePointerDown = (event: PointerEvent) => {
-      clearInitialWake();
-      onEditablePointerDown(event);
-    };
 
     hoverHost.addEventListener('pointerover', handlePointerOver);
     hoverHost.addEventListener('pointermove', handlePointerMove, {
@@ -2993,7 +2890,6 @@ function ActiveDndOverlayController({
     });
     hoverHost.addEventListener('pointerout', handlePointerOut);
     hoverHost.addEventListener('pointerleave', handlePointerLeaveCapture, true);
-    editable.addEventListener('pointerdown', handlePointerDown);
 
     const initialWake = initialWakeEventRef.current;
 
@@ -3003,12 +2899,6 @@ function ActiveDndOverlayController({
           clientX: initialWake.clientX ?? Number.NaN,
           clientY: initialWake.clientY ?? Number.NaN,
           pointerType: 'mouse',
-          target: initialWake.pointerOverTarget,
-        } as PointerEvent);
-      }
-      if (initialWake.touchDown) {
-        onEditablePointerDown({
-          pointerType: 'touch',
           target: initialWake.pointerOverTarget,
         } as PointerEvent);
       }
@@ -3031,7 +2921,6 @@ function ActiveDndOverlayController({
         handlePointerLeaveCapture,
         true
       );
-      editable.removeEventListener('pointerdown', handlePointerDown);
       onEditableCleanup();
     };
   }, [editableRef, initialWakeEventRef]);
@@ -3191,7 +3080,6 @@ function ActiveDndOverlayController({
       onGutterPointerLeave,
       onMenuOpenChange: handleMenuOpenChange,
       openMenu,
-      touchSelectedKey,
     }),
     [
       visibleActiveMenu,
@@ -3206,7 +3094,6 @@ function ActiveDndOverlayController({
       onGutterPointerEnter,
       onGutterPointerLeave,
       openMenu,
-      touchSelectedKey,
     ]
   );
 
@@ -3243,10 +3130,9 @@ function subscribeColdDndWake({
           return;
         }
 
-        const prev =
-          initialWakeEventRef.current?.editable === editable
-            ? initialWakeEventRef.current
-            : null;
+        if ('pointerType' in event && event.pointerType === 'touch') {
+          return;
+        }
 
         if (event.type === 'pointerover') {
           initialWakeEventRef.current = {
@@ -3254,19 +3140,6 @@ function subscribeColdDndWake({
             clientY: 'clientY' in event ? event.clientY : null,
             editable,
             pointerOverTarget: event.target,
-            touchDown: prev?.touchDown ?? false,
-          };
-        } else if (
-          event.type === 'pointerdown' &&
-          'pointerType' in event &&
-          event.pointerType === 'touch'
-        ) {
-          initialWakeEventRef.current = {
-            clientX: prev?.clientX ?? null,
-            clientY: prev?.clientY ?? null,
-            editable,
-            pointerOverTarget: prev?.pointerOverTarget ?? null,
-            touchDown: true,
           };
         }
         wake();
@@ -3533,7 +3406,6 @@ function DndAfterEditableActive({
 
     pushUnique(overlayState.hoveredKey);
     pushUnique(overlayState.activeMenu?.nodeKey);
-    pushUnique(overlayState.touchSelectedKey);
 
     for (const key of overlayState.nodeSelectedKeys) {
       pushUnique(key);
@@ -3555,7 +3427,6 @@ function DndAfterEditableActive({
             editableRef={overlayState.editableRef}
             isHovered={overlayState.hoveredKey === nodeKey}
             isNodeSelected={nodeSelectedSet?.has(nodeKey) ?? false}
-            isTouchSelected={overlayState.touchSelectedKey === nodeKey}
             nodeKey={nodeKey}
             ownLocked={lockedSet?.has(nodeKey) ?? false}
             onGutterButtonActive={overlayState.onGutterButtonActive}
@@ -3581,7 +3452,8 @@ function Gutter({
         'editor-gutterLeft',
         'pointer-events-none absolute end-full top-0 z-50 flex h-full w-[22px] select-none opacity-0 hover:opacity-100 data-dnd-inside-cell:z-35 print:hidden',
         'focus-within:opacity-100',
-        className
+        className,
+        'max-sm:hidden! [@media(hover:none)]:hidden!'
       )}
       contentEditable={false}
       data-editor-selectable

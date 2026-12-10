@@ -25,6 +25,12 @@ import {
 } from '@/registry/components/editor/toolbar-overlay';
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
+const KeyboardToolbarContext = React.createContext(false);
+
+export function useIsKeyboardToolbar() {
+  return React.useContext(KeyboardToolbarContext);
+}
+
 export function FloatingToolbar({
   children,
   showInReadOnly = false,
@@ -48,11 +54,12 @@ export function FloatingToolbar({
 
   const touch = useCoarsePointer(editableElement?.ownerDocument);
 
-  if (hasNodeSelection) return null;
+  if (hasNodeSelection && !touch) return null;
 
   return touch ? (
     <KeyboardToolbar
       editableElement={editableElement}
+      hasNodeSelection={hasNodeSelection}
       showInReadOnly={showInReadOnly}
     >
       {children}
@@ -94,10 +101,12 @@ function readViewportBottom(view: Window | null) {
 function KeyboardToolbar({
   children,
   editableElement,
+  hasNodeSelection,
   showInReadOnly,
 }: {
   children: React.ReactNode;
   editableElement: HTMLElement | null;
+  hasNodeSelection: boolean;
   showInReadOnly: boolean;
 }) {
   const editor = useEditor();
@@ -153,6 +162,7 @@ function KeyboardToolbar({
     (editorFocused ||
       barFocused ||
       ownedOverlayOpen ||
+      (!readOnly && hasNodeSelection) ||
       (trackReadOnlySelection && readOnlyHasSelection));
   const viewportBottom = React.useSyncExternalStore(
     React.useCallback(
@@ -305,17 +315,19 @@ function KeyboardToolbar({
   if (!open || !portalRoot) return null;
 
   return createPortal(
-    <Toolbar
-      ref={barRef}
-      aria-label="Formatting toolbar"
-      data-editor-keep-selection-visible=""
-      data-slot="keyboard-toolbar"
-      onOverlayOpenChange={setOwnedOverlayOpen}
-      style={{ top: viewportBottom }}
-      className="fixed inset-x-0 z-50 no-scrollbar -translate-y-full overflow-x-auto border-t bg-popover p-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] whitespace-nowrap [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden"
-    >
-      {children}
-    </Toolbar>,
+    <KeyboardToolbarContext.Provider value>
+      <Toolbar
+        ref={barRef}
+        aria-label="Formatting toolbar"
+        data-editor-keep-selection-visible=""
+        data-slot="keyboard-toolbar"
+        onOverlayOpenChange={setOwnedOverlayOpen}
+        style={{ top: viewportBottom }}
+        className="fixed inset-x-0 z-50 no-scrollbar -translate-y-full overflow-x-auto border-t bg-popover p-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] whitespace-nowrap [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden"
+      >
+        {children}
+      </Toolbar>
+    </KeyboardToolbarContext.Provider>,
     portalRoot
   );
 }

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-mobile-keyboard-block-controls",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-mobile-keyboard-block-controls.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Move mobile block insert, reorder, and block actions into KeyboardToolbar bottom sheets and hide clipped mobile left gutters",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "insert-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/insert-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-dnd-move-mobile-block-insert-8140436d",
+      "kind": "behavior",
+      "summary": "Move mobile block insert, reorder, and block actions into KeyboardToolbar bottom sheets and hide clipped mobile left gutters",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "dnd",
+        "floating-toolbar",
+        "floating-toolbar-buttons",
+        "insert-toolbar-button"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-mobile-keyboard-block-controls",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
