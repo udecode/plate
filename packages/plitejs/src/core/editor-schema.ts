@@ -112,6 +112,7 @@ import {
   type ElementOwnedRootIndex,
   type ElementOwnedRootIssue,
 } from './element-owned-root-index';
+import { lowerEditorElementType } from './owner-store';
 import { assertCompatiblePostFitAdmission } from './persisted-compat';
 import { assertSharedStateRecordSet } from './persisted-document';
 import {
@@ -1702,15 +1703,21 @@ export const createEditorSchema = <V extends Value = Value>(
         : {}),
     });
 
+  const resolveElementTypeInput = (type: string): string =>
+    typeof type === 'string' || detached
+      ? type
+      : (lowerEditorElementType(getEditor(), type) as string);
+
   const getPublicElement = (type: string): EditorSchemaElement | null => {
+    const resolvedType = resolveElementTypeInput(type);
     const schema = getDeclarativeSchema();
 
     if (!schema) return null;
     ensurePublicViews(schema);
-    const known = publicElementViews.get(type);
+    const known = publicElementViews.get(resolvedType);
 
     if (known) return known;
-    const element = schema.elements.byType.get(type);
+    const element = schema.elements.byType.get(resolvedType);
 
     if (!element) return null;
     const value: EditorSchemaElement = Object.freeze({
@@ -1732,10 +1739,10 @@ export const createEditorSchema = <V extends Value = Value>(
       propertyIds: Object.freeze([...element.propertyIds].sort()),
       slice: element.slice,
       structure: element.structure,
-      type,
+      type: resolvedType,
     });
 
-    publicElementViews.set(type, value);
+    publicElementViews.set(resolvedType, value);
 
     return value;
   };
@@ -2446,21 +2453,25 @@ export const createEditorSchema = <V extends Value = Value>(
     });
 
   const allowsElementType = (parentType: string, childType: string) => {
+    const resolvedParent = resolveElementTypeInput(parentType);
+    const resolvedChild = resolveElementTypeInput(childType);
     const schema = getDeclarativeSchema();
-    const content = schema?.elements.byType.get(parentType)?.content;
+    const content = schema?.elements.byType.get(resolvedParent)?.content;
 
     if (!schema || !content) return false;
 
     return (
-      content.allowedElementTypes.has(childType) ||
+      content.allowedElementTypes.has(resolvedChild) ||
       (content.allowsUnknownElements &&
         schema.unknown === 'preserve' &&
-        !schema.elements.byType.has(childType))
+        !schema.elements.byType.has(resolvedChild))
     );
   };
 
   const isElementTypeInGroup = (type: string, group: string) =>
-    getDeclarativeSchema()?.elements.groups.get(group)?.has(type) ?? false;
+    getDeclarativeSchema()
+      ?.elements.groups.get(group)
+      ?.has(resolveElementTypeInput(type)) ?? false;
 
   const resolveElementProperty = (
     element: Element,
@@ -3234,7 +3245,14 @@ export const createEditorSchema = <V extends Value = Value>(
     creating: ReadonlySet<string> = new Set(),
     options: RuntimeTargetOptions = {}
   ): Element => {
-    const type = typeof element === 'string' ? element : element.type;
+    const lowered =
+      typeof element === 'string' || detached
+        ? element
+        : lowerEditorElementType(getEditor(), element);
+    const type =
+      typeof lowered === 'string'
+        ? lowered
+        : (lowered as Readonly<{ type: string }>).type;
     const declarative = getDeclarativeSchema();
 
     if (!declarative) {

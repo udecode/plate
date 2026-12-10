@@ -16,13 +16,11 @@ import { hasCustomRuntimeValidators } from './runtime-bindings';
 import {
   type CompiledEditorSchema,
   type CompiledSchemaRoot,
-  type CompiledSchemaWrapperPlan,
   compileFailure,
   type EditorSchemaContributionRecord,
   sortedStrings,
 } from './types';
 import { isDerivedSchemaDefinition } from './validation';
-import { getCompiledSchemaWrapperPlanKey } from './wrapper-plan';
 
 const compileEditorSchemaInternal = (
   inputRecords: readonly EditorSchemaContributionRecord[],
@@ -66,25 +64,6 @@ const compileEditorSchemaInternal = (
     }
   }
 
-  const wrapperPlans = new Map<string, CompiledSchemaWrapperPlan>();
-
-  for (const [programId, program] of frozenPrograms) {
-    const emptyPlan = Object.freeze([]) as CompiledSchemaWrapperPlan;
-
-    if (program.allowsText) {
-      wrapperPlans.set(
-        getCompiledSchemaWrapperPlanKey(programId, null),
-        emptyPlan
-      );
-    }
-    for (const type of program.allowedElementTypes) {
-      wrapperPlans.set(
-        getCompiledSchemaWrapperPlanKey(programId, type),
-        emptyPlan
-      );
-    }
-  }
-
   const roots = new Map<string, CompiledSchemaRoot>();
 
   for (const name of sortedStrings(rootNames)) {
@@ -123,7 +102,6 @@ const compileEditorSchemaInternal = (
     defaultPlans: freezeMap(defaultPlans),
     groups: frozenGroups,
     textGroups: freezeSet(textGroups),
-    wrapperPlans: freezeMap(wrapperPlans),
   });
   const identityMeta = isDerivedSchemaDefinition(definition)
     ? Object.freeze({ kind: 'derived' as const })

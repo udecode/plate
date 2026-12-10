@@ -607,49 +607,13 @@ const publishPlatePluginDescriptors = (
   return Object.freeze(publishedPluginList);
 };
 
-type CachedPublishedDescriptorSnapshot = Readonly<{
+export type CachedPublishedDescriptorSnapshot = Readonly<{
   bindings: CompiledPlateModel['bindings'];
   publishedByName: ReadonlyMap<string, AnyBasePlugin>;
   publishedList: readonly AnyBasePlugin[] | null;
   referencedNamesByPlugin: ReadonlyMap<string, ReadonlySet<string>>;
   sourcePlugins: ReadonlyArray<AnyBasePlugin | null>;
 }>;
-
-export type RenderSnapshotTrieNode = {
-  children?: WeakMap<object, RenderSnapshotTrieNode>;
-  snapshot?: CachedPublishedDescriptorSnapshot;
-};
-
-const lookupPublishedSnapshotNode = (
-  holder: { publishedSnapshotRoot?: RenderSnapshotTrieNode },
-  pluginList: readonly AnyBasePlugin[]
-): RenderSnapshotTrieNode => {
-  holder.publishedSnapshotRoot ??= {};
-  let node = holder.publishedSnapshotRoot;
-
-  for (const plugin of pluginList) {
-    const base = isStaticResolvedPlugin(plugin)
-      ? getRenderOnlyBasePlugin(plugin)
-      : undefined;
-
-    if (!base) continue;
-    node.children ??= new WeakMap();
-    let next = node.children.get(plugin);
-
-    if (!next) {
-      next = {};
-      node.children.set(plugin, next);
-    }
-    node = next;
-  }
-
-  return node;
-};
-
-const samePublishedPluginSource = (
-  current: AnyBasePlugin,
-  cached: AnyBasePlugin
-): boolean => current === cached;
 
 const dropReferencingPlugins = (
   reusableByName: Map<string, AnyBasePlugin>,
@@ -680,14 +644,13 @@ export const resolvePublishedPluginList = (
   pluginList: readonly AnyBasePlugin[],
   publishedModel: CompiledPlateModel,
   existingPublishedPluginList: readonly AnyBasePlugin[] | undefined,
-  blueprint: { publishedSnapshotRoot?: RenderSnapshotTrieNode } | undefined
+  blueprint:
+    | { publishedSnapshot?: CachedPublishedDescriptorSnapshot }
+    | undefined
 ): readonly AnyBasePlugin[] => {
   if (existingPublishedPluginList) return existingPublishedPluginList;
 
-  const snapshotNode = blueprint
-    ? lookupPublishedSnapshotNode(blueprint, pluginList)
-    : undefined;
-  const cached = snapshotNode?.snapshot;
+  const cached = blueprint?.publishedSnapshot;
 
   if (
     cached &&
@@ -701,7 +664,7 @@ export const resolvePublishedPluginList = (
       const current = pluginList[i];
       const prior = cached.sourcePlugins[i];
       const priorPublished =
-        prior && samePublishedPluginSource(current, prior)
+        prior && current === prior
           ? cached.publishedByName.get(current.name)
           : undefined;
 
@@ -726,7 +689,7 @@ export const resolvePublishedPluginList = (
     );
   }
 
-  const referencedNamesByPlugin = snapshotNode
+  const referencedNamesByPlugin = blueprint
     ? new Map<string, ReadonlySet<string>>()
     : undefined;
   const publishedList = publishPlatePluginDescriptors(
@@ -736,7 +699,7 @@ export const resolvePublishedPluginList = (
     referencedNamesByPlugin
   );
 
-  if (snapshotNode && !snapshotNode.snapshot && referencedNamesByPlugin) {
+  if (blueprint && !blueprint.publishedSnapshot && referencedNamesByPlugin) {
     const publishedByName = new Map<string, AnyBasePlugin>();
     const staticSources = new Array<AnyBasePlugin | null>(pluginList.length);
     const dynamicNames = new Set<string>();
@@ -744,7 +707,7 @@ export const resolvePublishedPluginList = (
     for (let i = 0; i < pluginList.length; i += 1) {
       const source = pluginList[i];
 
-      if (isStaticResolvedPlugin(source)) {
+      if (isStaticResolvedPlugin(source) && !getRenderOnlyBasePlugin(source)) {
         staticSources[i] = source;
         publishedByName.set(source.name, publishedList[i]);
       } else {
@@ -768,7 +731,7 @@ export const resolvePublishedPluginList = (
       }
     }
 
-    snapshotNode.snapshot = Object.freeze({
+    blueprint.publishedSnapshot = Object.freeze({
       bindings: publishedModel.bindings,
       publishedByName,
       publishedList: dynamicNames.size > 0 ? null : publishedList,

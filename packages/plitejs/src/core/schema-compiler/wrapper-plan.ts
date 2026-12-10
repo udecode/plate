@@ -12,11 +12,6 @@ import {
   UNKNOWN_TYPE,
 } from './types';
 
-export const getCompiledSchemaWrapperPlanKey = (
-  parentProgramId: string,
-  childType: string | null
-) => `${parentProgramId}\u0000${childType ?? '\u0000text'}`;
-
 const COMPILED_WRAPPER_PLAN_CACHE = new WeakMap<
   CompiledSchemaContentProgram,
   Map<string, CompiledSchemaWrapperPlan | null>

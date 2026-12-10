@@ -124,8 +124,13 @@ export const registerSchemaContribution = (
   };
 };
 
+type SchemaTupleEntry = {
+  compiled?: StructuralCompiledEditorSchema;
+  declarationKey?: string;
+};
+
 type DeclarationKeyTrieNode = {
-  byNames?: Map<string, string>;
+  byNames?: Map<string, SchemaTupleEntry>;
   children: WeakMap<object, DeclarationKeyTrieNode>;
 };
 
@@ -133,10 +138,10 @@ const DECLARATION_KEY_TRIE_ROOT: DeclarationKeyTrieNode = {
   children: new WeakMap(),
 };
 
-const getCachedDeclarationKey = (
+const lookupFrozenSchemaTupleEntry = (
   recordList: readonly EditorSchemaContributionRegistration[]
-): string => {
-  if (recordList.length === 0) return EMPTY_SCHEMA_DECLARATION_KEY;
+): SchemaTupleEntry | null => {
+  if (recordList.length === 0) return null;
   let node = DECLARATION_KEY_TRIE_ROOT;
   let namesKey = '';
 
@@ -148,7 +153,7 @@ const getCachedDeclarationKey = (
       typeof contribution !== 'object' ||
       !isDeeplyFrozenDeclaration(contribution)
     ) {
-      return getEditorSchemaDeclarationKey(recordList);
+      return null;
     }
     let next = node.children.get(contribution);
 
@@ -160,18 +165,37 @@ const getCachedDeclarationKey = (
     namesKey += i === 0 ? pluginName : `\u0000${pluginName}`;
   }
 
-  let key = node.byNames?.get(namesKey);
+  let { byNames } = node;
 
-  if (key === undefined) {
-    key = getEditorSchemaDeclarationKey(recordList);
-    let { byNames } = node;
+  if (!byNames) {
+    byNames = new Map();
+    node.byNames = byNames;
+  }
 
-    if (!byNames) {
-      byNames = new Map();
-      node.byNames = byNames;
-    }
+  let entry = byNames.get(namesKey);
 
-    if (byNames.size < 16) byNames.set(namesKey, key);
+  if (!entry) {
+    if (byNames.size >= 16) return null;
+    entry = {};
+    byNames.set(namesKey, entry);
+  }
+
+  return entry;
+};
+
+const resolveSchemaDeclarationKey = (
+  recordList: readonly EditorSchemaContributionRegistration[],
+  tupleEntry: SchemaTupleEntry | null
+): string => {
+  if (recordList.length === 0) return EMPTY_SCHEMA_DECLARATION_KEY;
+  if (tupleEntry?.declarationKey !== undefined) {
+    return tupleEntry.declarationKey;
+  }
+
+  const key = getEditorSchemaDeclarationKey(recordList);
+
+  if (tupleEntry) {
+    tupleEntry.declarationKey = key;
   }
 
   return key;
@@ -214,13 +238,11 @@ export const mergeSchemaContributionRegistries = (
 ): EditorSchemaContributionRegistry => {
   const records = new Map<string, EditorSchemaContributionRegistration>();
 
-  for (const registration of [
-    ...configured.records.values(),
-    ...base.records.values(),
-  ]) {
-    const known = records.get(registration.pluginName);
-
-    if (known) {
+  for (const registration of configured.records.values()) {
+    records.set(registration.pluginName, registration);
+  }
+  for (const registration of base.records.values()) {
+    if (records.has(registration.pluginName)) {
       throw new Error(
         `Configured schema contribution from "${registration.pluginName}" conflicts with a built-in contribution.`
       );
@@ -229,12 +251,41 @@ export const mergeSchemaContributionRegistries = (
   }
 
   const recordList = [...records.values()];
-  const declarationKey = getCachedDeclarationKey(recordList);
-  const fromPrevious = previous?.declarationKey === declarationKey;
-  const cachedStructural = fromPrevious
-    ? null
-    : getCachedSchema(declarationKey);
-  const reusable = fromPrevious ? previous.compiled : cachedStructural;
+  const isInitialFromEmpty = !previous || previous.records.size === 0;
+  const tupleEntry = lookupFrozenSchemaTupleEntry(recordList);
+
+  let declarationKey: string | null = null;
+  let fromPrevious = false;
+  let cachedStructural: StructuralCompiledEditorSchema | null = null;
+
+  if (recordList.length === 0) {
+    declarationKey = EMPTY_SCHEMA_DECLARATION_KEY;
+    fromPrevious = previous?.records.size === 0;
+    if (!fromPrevious) {
+      cachedStructural = getCachedSchema(EMPTY_SCHEMA_DECLARATION_KEY);
+    }
+  } else if (isInitialFromEmpty && tupleEntry) {
+    cachedStructural = tupleEntry.compiled ?? null;
+  } else {
+    declarationKey = resolveSchemaDeclarationKey(recordList, tupleEntry);
+    const previousKey =
+      previous === null
+        ? null
+        : (previous.declarationKey ??
+          resolveSchemaDeclarationKey(
+            [...previous.records.values()],
+            lookupFrozenSchemaTupleEntry([...previous.records.values()])
+          ));
+
+    fromPrevious = previousKey === declarationKey;
+    if (!fromPrevious) {
+      cachedStructural =
+        tupleEntry?.compiled ?? getCachedSchema(declarationKey);
+    }
+  }
+
+  const reusable =
+    fromPrevious && previous ? previous.compiled : cachedStructural;
   const elementIdMint = previous?.compiled.elementIdMint;
   const compiledBase = reusable
     ? rebindCompiledEditorSchemaRuntimeValidations(
@@ -272,16 +323,39 @@ export const mergeSchemaContributionRegistries = (
       })
     : compiledBase;
 
-  if (!cachedStructural) {
-    cacheSchema(declarationKey, compiled);
+  let structuralKey = cachedStructural;
+
+  if (!structuralKey) {
+    const stripped = stripCompiledEditorSchemaRuntimeValidations(compiled);
+
+    if (tupleEntry) {
+      tupleEntry.compiled = stripped;
+    }
+    if (declarationKey !== null) {
+      COMPILED_SCHEMA_CACHE.delete(declarationKey);
+      COMPILED_SCHEMA_CACHE.set(declarationKey, stripped);
+      while (COMPILED_SCHEMA_CACHE.size > COMPILED_SCHEMA_CACHE_LIMIT) {
+        const oldest = COMPILED_SCHEMA_CACHE.keys().next().value;
+
+        if (oldest === undefined) break;
+        COMPILED_SCHEMA_CACHE.delete(oldest);
+      }
+    }
+    structuralKey = stripped;
   }
-  const previousDeltaKey = previous
-    ? (getCachedSchema(previous.declarationKey ?? '') ?? previous.compiled)
-    : NULL_PREVIOUS_SCHEMA_KEY;
-  const delta = cachedStructural
+
+  const previousDeltaKey = !previous
+    ? NULL_PREVIOUS_SCHEMA_KEY
+    : previous.records.size === 0
+      ? (getCachedSchema(EMPTY_SCHEMA_DECLARATION_KEY) ?? previous.compiled)
+      : previous.declarationKey !== null
+        ? (getCachedSchema(previous.declarationKey) ?? previous.compiled)
+        : (lookupFrozenSchemaTupleEntry([...previous.records.values()])
+            ?.compiled ?? previous.compiled);
+  const delta = structuralKey
     ? getOrCreateCachedSchemaDelta(
         previousDeltaKey,
-        cachedStructural,
+        structuralKey,
         previous?.compiled ?? null,
         compiled
       )

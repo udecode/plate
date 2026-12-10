@@ -917,7 +917,6 @@ export {
   setEditorPluginInputValidator,
   setEditorStateViewTransform,
   setEditorTargetRuntime,
-  setEditorTransactionViewTransform,
   setElementFactoryRendererCapability,
   setPluginPortalFactory,
   setRetainedTextFlowRendererCapability,

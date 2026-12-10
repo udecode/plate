@@ -36,7 +36,7 @@ import { DOM_HANDLER_PROP_BY_NAME, type DOMHandlerProp } from './domHandlers';
 import { isEditOnly } from './isEditOnlyDisabled';
 import { type PlatePluginCache, STRUCTURAL_RULE_KEYS } from './plateRuntime';
 import {
-  type RenderSnapshotTrieNode,
+  type CachedPublishedDescriptorSnapshot,
   resolvePublishedPluginList,
 } from './pluginDescriptorSnapshot';
 import {
@@ -376,6 +376,7 @@ const CACHED_SCHEMA_HANDLES_REVISION = Object.freeze({});
 type ShortcutRuntimeValue = ReturnType<typeof createPluginShortcuts>;
 
 type CachedStaticPublicationCore = {
+  dynamicPluginNames: ReadonlyArray<string | null>;
   genericElementToggles: readonly string[];
   inputRules?: PlateModelPublication['inputRules'];
   pluginCache: PlatePluginCache;
@@ -390,7 +391,7 @@ type CachedStaticPublicationCore = {
 export type CompiledPlatePublicationBlueprint = {
   coreBySchema?: WeakMap<object, CachedStaticPublicationCore>;
   publishedModelBySchema?: WeakMap<object, CompiledPlateModel>;
-  publishedSnapshotRoot?: RenderSnapshotTrieNode;
+  publishedSnapshot?: CachedPublishedDescriptorSnapshot;
 };
 
 const getOrPublishCompiledSchemaHandles = (
@@ -813,6 +814,7 @@ export const createPlateModelPublication = (
     let hasPerEditorPlugins = false;
     let canCacheCoreOnBlueprint = Boolean(blueprint);
     const cachedSourcePlugins: Array<AnyBasePlugin | null> = [];
+    const dynamicPluginNames: Array<string | null> = [];
 
     for (const plugin of pluginList) {
       const renderBase = getRenderOnlyBasePlugin(plugin);
@@ -820,8 +822,12 @@ export const createPlateModelPublication = (
       if (!isStaticResolvedPlugin(plugin)) {
         hasPerEditorPlugins = true;
         if (canCacheCoreOnBlueprint) {
-          if (isMinimalDynamicPlugin(plugin)) cachedSourcePlugins.push(null);
-          else canCacheCoreOnBlueprint = false;
+          if (isMinimalDynamicPlugin(plugin)) {
+            cachedSourcePlugins.push(null);
+            dynamicPluginNames.push(plugin.name);
+          } else {
+            canCacheCoreOnBlueprint = false;
+          }
         }
         continue;
       }
@@ -836,10 +842,12 @@ export const createPlateModelPublication = (
       }
       if (canCacheCoreOnBlueprint) {
         cachedSourcePlugins.push(renderBase ?? plugin);
+        dynamicPluginNames.push(null);
       }
     }
 
     core = {
+      dynamicPluginNames: Object.freeze(dynamicPluginNames),
       genericElementToggles,
       pluginCache: publishedPluginCache,
       plugins: hasPerEditorPlugins ? null : Object.freeze(plugins),
@@ -855,8 +863,7 @@ export const createPlateModelPublication = (
     }
   }
 
-  const shouldValidateShortcutKeys =
-    !coreExactMatch || !core.shortcutsValidated;
+  const shouldValidateShortcutKeys = !core.shortcutsValidated;
 
   assertShortcutDeclarations(
     publishedPluginList,
@@ -864,9 +871,7 @@ export const createPlateModelPublication = (
     core.publishedUpdateMethods,
     shouldValidateShortcutKeys
   );
-  if (coreExactMatch && shouldValidateShortcutKeys) {
-    core.shortcutsValidated = true;
-  }
+  core.shortcutsValidated = true;
 
   let publishedPluginsMap = core.plugins;
 
@@ -906,9 +911,20 @@ export const createPlateModelPublication = (
     return cached;
   };
   let editorInputRules: PlateModelPublication['inputRules'] | undefined;
+  const canShareInputRules =
+    resolvedCore.sourcePlugins.length === pluginList.length &&
+    pluginList.every((plugin, index) => {
+      const prior = resolvedCore.sourcePlugins[index];
+
+      if (prior === null) {
+        return resolvedCore.dynamicPluginNames[index] === plugin.name;
+      }
+
+      return !plugin.inputRules?.length || plugin === prior;
+    });
   const getInputRules = (): PlateModelPublication['inputRules'] => {
     if (editorInputRules) return editorInputRules;
-    if (coreExactMatch && resolvedCore.inputRules) {
+    if (canShareInputRules && resolvedCore.inputRules) {
       editorInputRules = resolvedCore.inputRules;
 
       return editorInputRules;
@@ -917,7 +933,7 @@ export const createPlateModelPublication = (
       createPluginInputRules(publishedPluginList)
     );
 
-    if (coreExactMatch) {
+    if (canShareInputRules) {
       resolvedCore.inputRules = compiled;
     }
     editorInputRules = compiled;

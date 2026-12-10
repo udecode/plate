@@ -32,8 +32,8 @@ import {
   type InternalPluginPublicationEntry,
   isEnvelopeInput,
   isRuntimePlugin,
-  mapSemanticUpdateMethodArguments,
   type NativeAuthoredDocumentCapability,
+  type Node,
   type PersistedDocument,
   type PersistedSelection,
   projectEditorView,
@@ -46,7 +46,6 @@ import {
   setEditorDefaultAuthor,
   setEditorPluginInputValidator,
   setEditorStateViewTransform,
-  setEditorTransactionViewTransform,
   type SnapshotInput,
   type Value,
   withCompiledEditorSchemaCapabilityEntries,
@@ -181,143 +180,6 @@ const lowerPlateNodeType = (editor: Editor, type: unknown): unknown => {
     failInvariant('Expected value to be defined')
   );
 };
-
-const lowerPlateNodeOptions = (editor: Editor, options: unknown): unknown => {
-  if (typeof options !== 'object' || options === null) return options;
-
-  const record = options as Record<string, unknown>;
-  let changed = false;
-  const next = { ...record };
-
-  if ('type' in record) {
-    next.type = lowerPlateNodeType(editor, record.type);
-    changed = next.type !== record.type;
-  }
-  for (const key of ['split'] as const) {
-    if (!(key in record)) continue;
-    const lowered = lowerPlateNodeOptions(editor, record[key]);
-
-    if (lowered !== record[key]) {
-      next[key] = lowered;
-      changed = true;
-    }
-  }
-
-  return changed ? next : options;
-};
-
-const createPlateNodeOptionsProxy = (
-  editor: Editor,
-  target: object,
-  optionIndexes: Readonly<Record<string, number>>
-) => {
-  const methodCache = new Map<PropertyKey, unknown>();
-
-  return new Proxy(
-    typeof target === 'function'
-      ? (...args: unknown[]) => Reflect.apply(target, target, args)
-      : {},
-    {
-      get(source, key) {
-        const sourceDescriptor = Reflect.getOwnPropertyDescriptor(source, key);
-
-        if (
-          sourceDescriptor &&
-          !sourceDescriptor.configurable &&
-          'value' in sourceDescriptor &&
-          !sourceDescriptor.writable
-        ) {
-          return sourceDescriptor.value;
-        }
-
-        const value = Reflect.get(target, key, target);
-        const optionIndex =
-          typeof key === 'string' ? optionIndexes[key] : undefined;
-
-        if (typeof value !== 'function' || optionIndex === undefined) {
-          return value;
-        }
-
-        const cached = methodCache.get(key);
-
-        if (cached) return cached;
-
-        const mapped = mapSemanticUpdateMethodArguments(value, (input) => {
-          const args = [...input];
-
-          args[optionIndex] = lowerPlateNodeOptions(editor, args[optionIndex]);
-
-          return args;
-        });
-
-        methodCache.set(key, mapped);
-
-        return mapped;
-      },
-      getOwnPropertyDescriptor(source, key) {
-        const sourceDescriptor = Reflect.getOwnPropertyDescriptor(source, key);
-
-        if (sourceDescriptor && !sourceDescriptor.configurable) {
-          return sourceDescriptor;
-        }
-        const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
-
-        return descriptor ? { ...descriptor, configurable: true } : undefined;
-      },
-      has(_source, key) {
-        return Reflect.has(target, key);
-      },
-      ownKeys(source) {
-        return [
-          ...new Set([...Reflect.ownKeys(source), ...Reflect.ownKeys(target)]),
-        ];
-      },
-    }
-  );
-};
-
-const STATE_NODE_OPTION_INDEXES = Object.freeze({
-  above: 0,
-  block: 0,
-  blocks: 0,
-  entries: 0,
-  find: 0,
-  get: 1,
-  levels: 0,
-  next: 0,
-  parent: 1,
-  previous: 0,
-  some: 0,
-  toArray: 0,
-});
-
-const TRANSACTION_NODE_OPTION_INDEXES = Object.freeze({
-  ...STATE_NODE_OPTION_INDEXES,
-  insert: 1,
-  lift: 0,
-  merge: 0,
-  move: 0,
-  remove: 0,
-  set: 1,
-  split: 0,
-  unset: 1,
-  unwrap: 0,
-  wrap: 1,
-});
-
-const BLOCK_OPTION_INDEXES = Object.freeze({
-  duplicate: 0,
-  insert: 1,
-  set: 1,
-  toggle: 1,
-});
-
-const SELECTION_OPTION_INDEXES = Object.freeze({
-  isAcrossBlocks: 0,
-  isAtBlockEnd: 0,
-  isAtBlockStart: 0,
-  isWithinBlock: 0,
-});
 
 const EMPTY_INITIAL_VALUE =
   'Plate initialValue must contain at least one primary-root element.';
@@ -1262,81 +1124,11 @@ const installPlateModelAccessors = (editor: Editor) => {
     'schema'
   );
   const rawSchema = editor.read.schema;
-  const schemaFacade = new Proxy(rawSchema, {
-    get(target, key, receiver) {
-      if (key === 'create') {
-        return (
-          descriptor: unknown,
-          properties?: Readonly<Record<string, unknown>>
-        ) => {
-          if (!hasPlateSchemaDescriptorShape(descriptor)) {
-            return rawSchema.create(
-              descriptor as Parameters<typeof rawSchema.create>[0],
-              properties
-            );
-          }
-          const { binding } = resolvePlateSchemaDescriptor(
-            editor,
-            descriptor,
-            true
-          );
-
-          return rawSchema.create(
-            binding.elementType ??
-              failInvariant('Expected value to be defined'),
-            properties
-          );
-        };
-      }
-      if (key === 'allowsElementType') {
-        return (
-          parent: PlateSchemaDescriptor | string,
-          child: PlateSchemaDescriptor | string
-        ) =>
-          rawSchema.allowsElementType(
-            hasPlateSchemaDescriptorShape(parent)
-              ? (resolvePlateSchemaDescriptor(editor, parent, true).binding
-                  .elementType ?? failInvariant('Expected value to be defined'))
-              : parent,
-            hasPlateSchemaDescriptorShape(child)
-              ? (resolvePlateSchemaDescriptor(editor, child, true).binding
-                  .elementType ?? failInvariant('Expected value to be defined'))
-              : child
-          );
-      }
-      if (key === 'element') {
-        return (descriptor: PlateSchemaDescriptor | string) => {
-          if (!hasPlateSchemaDescriptorShape(descriptor)) {
-            return rawSchema.element(descriptor);
-          }
-          const { binding } = resolvePlateSchemaDescriptor(
-            editor,
-            descriptor,
-            true
-          );
-
-          return rawSchema.element(
-            binding.elementType ?? failInvariant('Expected value to be defined')
-          );
-        };
-      }
-      if (key === 'isElementTypeInGroup') {
-        return (descriptor: PlateSchemaDescriptor | string, group: string) =>
-          rawSchema.isElementTypeInGroup(
-            hasPlateSchemaDescriptorShape(descriptor)
-              ? (resolvePlateSchemaDescriptor(editor, descriptor, true).binding
-                  .elementType ?? failInvariant('Expected value to be defined'))
-              : descriptor,
-            group
-          );
-      }
-      if (key === 'isBlockContent') {
-        return (node: Parameters<typeof rawSchema.isBlock>[0]) =>
-          isPlateBlockContent(rawSchema, node);
-      }
-      return Reflect.get(target, key, receiver);
-    },
-  });
+  const schemaFacade = Object.freeze(
+    Object.assign(Object.create(rawSchema), {
+      isBlockContent: (node: Node) => isPlateBlockContent(rawSchema, node),
+    })
+  );
 
   Object.defineProperty(editor.read, 'schema', {
     configurable: true,
@@ -1627,11 +1419,9 @@ const prepareInitialPlatePlugins = (
     getPlateSourceCandidatesAndPortalMap(sourcePlugins, bucket);
   const applicationPolicy = schema;
   let restoreStateViewTransform: (() => void) | undefined;
-  let restoreTransactionViewTransform: (() => void) | undefined;
 
   const restore = () => {
     restoreStateViewTransform?.();
-    restoreTransactionViewTransform?.();
     clearPlateModelPublication(editor);
     clearPluginStores(editor);
   };
@@ -1645,56 +1435,15 @@ const prepareInitialPlatePlugins = (
         () => resolvePlugins(editor, sourcePlugins, sourceCandidates)
       )
     );
-    restoreStateViewTransform = setEditorStateViewTransform(editor, (state) => {
-      registerPlateStateViewEditor(state, editor);
-      if (typeof state.schema === 'object' && state.schema !== null) {
-        registerPlateStateViewEditor(state.schema, editor);
-      }
-      for (const [key, optionIndexes] of [
-        ['nodes', STATE_NODE_OPTION_INDEXES],
-        ['selection', SELECTION_OPTION_INDEXES],
-      ] as const) {
-        const group = state[key];
-
-        if (
-          (typeof group === 'object' && group !== null) ||
-          typeof group === 'function'
-        ) {
-          const proxied = createPlateNodeOptionsProxy(
-            editor,
-            group,
-            optionIndexes
-          );
-
-          state[key] = proxied;
-          if (key === 'nodes') {
-            registerPlateStateViewEditor(proxied, editor);
-          }
-        }
-      }
-    });
-    restoreTransactionViewTransform = setEditorTransactionViewTransform(
+    restoreStateViewTransform = setEditorStateViewTransform(
       editor,
-      (transaction) => {
-        for (const [key, optionIndexes] of [
-          ['blocks', BLOCK_OPTION_INDEXES],
-          ['nodes', TRANSACTION_NODE_OPTION_INDEXES],
-          ['selection', SELECTION_OPTION_INDEXES],
-        ] as const) {
-          const group = transaction[key];
-
-          if (
-            (typeof group === 'object' && group !== null) ||
-            typeof group === 'function'
-          ) {
-            transaction[key] = createPlateNodeOptionsProxy(
-              editor,
-              group,
-              optionIndexes
-            );
-          }
+      (state) => {
+        registerPlateStateViewEditor(state, editor);
+        if (typeof state.schema === 'object' && state.schema !== null) {
+          registerPlateStateViewEditor(state.schema, editor);
         }
-      }
+      },
+      (type) => lowerPlateNodeType(editor, type)
     );
     return {
       identity,

@@ -159,6 +159,8 @@ import {
   getOwnerStore,
   getReadProjection,
   getTransactionSnapshot,
+  lowerEditorElementType,
+  setEditorElementTypeLowerer,
   getTransactionSpecContext,
   getVersion,
   isInTransaction,
@@ -319,10 +321,14 @@ const incrementStateViewTransformGeneration = (editor: Editor) => {
  */
 export const setEditorStateViewTransform = (
   editor: Editor,
-  transform: ((state: Record<string, unknown>) => void) | undefined
+  transform: ((state: Record<string, unknown>) => void) | undefined,
+  lowerElementType?: (type: unknown) => unknown
 ) => {
   const owner = getEditorRuntimeOwner(editor);
   const previous = STATE_VIEW_TRANSFORMS.get(owner);
+  const restoreLowerer = lowerElementType
+    ? setEditorElementTypeLowerer(editor, lowerElementType)
+    : undefined;
 
   if (transform) {
     STATE_VIEW_TRANSFORMS.set(owner, transform);
@@ -332,6 +338,7 @@ export const setEditorStateViewTransform = (
   incrementStateViewTransformGeneration(owner);
 
   return () => {
+    restoreLowerer?.();
     if (STATE_VIEW_TRANSFORMS.get(owner) !== transform) return;
 
     if (previous) {
@@ -1075,7 +1082,7 @@ export const normalizeNodeMatchOption = <TOptions extends object>(
 type CallerCallbackOptions = {
   compare?: (...args: never[]) => unknown;
   merge?: (...args: never[]) => unknown;
-  split?: { match?: NodeMatch };
+  split?: { match?: NodeMatch; type?: NodeTypeSelector };
 };
 
 const keepCallbacksInCallerScope = <TOptions extends object>(
@@ -1083,16 +1090,27 @@ const keepCallbacksInCallerScope = <TOptions extends object>(
   options: TOptions
 ): TOptions => {
   const { compare, merge, split } = options as TOptions & CallerCallbackOptions;
+  const splitType = split?.type;
+  const loweredSplitType =
+    splitType === undefined || typeof splitType === 'string'
+      ? splitType
+      : (lowerEditorElementType(editor, splitType) as NodeTypeSelector);
+  const splitChanged = Boolean(split?.match) || loweredSplitType !== splitType;
 
-  if (!compare && !merge && !split?.match) return options;
+  if (!compare && !merge && !splitChanged) return options;
 
   return {
     ...options,
     ...(compare && { compare: inCallerScope(editor, compare) }),
     ...(merge && { merge: inCallerScope(editor, merge) }),
-    ...(split?.match && {
-      split: { ...split, match: inCallerScope(editor, split.match) },
-    }),
+    ...(splitChanged &&
+      split && {
+        split: {
+          ...split,
+          ...(split.match && { match: inCallerScope(editor, split.match) }),
+          ...(loweredSplitType !== splitType && { type: loweredSplitType }),
+        },
+      }),
   };
 };
 
@@ -1635,7 +1653,13 @@ export const normalizeCallerMatch = <T extends PliteNode>(
   editor: Editor,
   type: NodeTypeSelector | undefined,
   match: NodeMatch<T> | undefined
-) => normalizeNodeMatch(type, match && inCallerScope(editor, match));
+) =>
+  normalizeNodeMatch(
+    type === undefined || typeof type === 'string'
+      ? type
+      : (lowerEditorElementType(editor, type) as NodeTypeSelector),
+    match && inCallerScope(editor, match)
+  );
 
 const getCurrentRuntimeIndex = (editor: Editor): SnapshotIndex => {
   if (getReadProjection(editor)) {

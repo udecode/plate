@@ -334,10 +334,6 @@
     "packages/platejs/src/internal/utils/trustedContentSlice.ts": [
       "content: Parameters<typeof createDetachedContentSlice>[0],"
     ],
-    "packages/platejs/src/lib/editor/withPlite.ts": [
-      "descriptor as Parameters<typeof rawSchema.create>[0],",
-      "return (node: Parameters<typeof rawSchema.isBlock>[0]) =>"
-    ],
     "packages/platejs/src/lib/plugin/createPluginContext.internal.ts": [
       "editor as Parameters<typeof resolveInstalledPlugin>[0],"
     ],

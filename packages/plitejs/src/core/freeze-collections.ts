@@ -22,12 +22,20 @@ export const freezeInternalRecordList = <T extends object>(
     ? records
     : Object.freeze(records.map((record) => Object.freeze({ ...record })));
 
-const FROZEN_MAP_CLASSES = new Map<string, typeof Map>();
-const FROZEN_SET_CLASSES = new Map<string, typeof Set>();
+type FrozenMapCtor = new <K, V>(
+  source?: Iterable<readonly [K, V]>
+) => Map<K, V>;
+type FrozenSetCtor = new <T>(source?: Iterable<T>) => Set<T>;
+
+const FROZEN_MAP_CLASSES = new Map<string, FrozenMapCtor>();
+const FROZEN_SET_CLASSES = new Map<string, FrozenSetCtor>();
 const EMPTY_FROZEN_MAPS = new Map<string, ReadonlyMap<never, never>>();
 const EMPTY_FROZEN_SETS = new Map<string, ReadonlySet<never>>();
 
-const getFrozenMapClass = (message: string): typeof Map => {
+const EMPTY_PROD_MAP: ReadonlyMap<never, never> = new Map<never, never>();
+const EMPTY_PROD_SET: ReadonlySet<never> = new Set<never>();
+
+const getFrozenMapClass = (message: string): FrozenMapCtor => {
   let FrozenMapClass = FROZEN_MAP_CLASSES.get(message);
 
   if (!FrozenMapClass) {
@@ -36,6 +44,15 @@ const getFrozenMapClass = (message: string): typeof Map => {
     };
 
     FrozenMapClass = class FrozenMap<K, V> extends Map<K, V> {
+      constructor(source?: Iterable<readonly [K, V]>) {
+        super();
+        if (source) {
+          for (const [key, value] of source) {
+            Map.prototype.set.call(this, key, value);
+          }
+        }
+        Object.freeze(this);
+      }
       override clear(): void {
         fail();
       }
@@ -52,7 +69,7 @@ const getFrozenMapClass = (message: string): typeof Map => {
   return FrozenMapClass;
 };
 
-const getFrozenSetClass = (message: string): typeof Set => {
+const getFrozenSetClass = (message: string): FrozenSetCtor => {
   let FrozenSetClass = FROZEN_SET_CLASSES.get(message);
 
   if (!FrozenSetClass) {
@@ -61,6 +78,15 @@ const getFrozenSetClass = (message: string): typeof Set => {
     };
 
     FrozenSetClass = class FrozenSet<T> extends Set<T> {
+      constructor(source?: Iterable<T>) {
+        super();
+        if (source) {
+          for (const value of source) {
+            Set.prototype.add.call(this, value);
+          }
+        }
+        Object.freeze(this);
+      }
       override add(_value: T): this {
         return fail();
       }
@@ -81,6 +107,10 @@ export const freezeMap = <TKey, TValue>(
   source: ReadonlyMap<TKey, TValue>,
   message = DEFAULT_IMMUTABLE_MESSAGE
 ): ReadonlyMap<TKey, TValue> => {
+  if (IS_PRODUCTION) {
+    return source.size === 0 ? EMPTY_PROD_MAP : source;
+  }
+
   const FrozenMapClass = getFrozenMapClass(message);
 
   if (source instanceof FrozenMapClass && Object.isFrozen(source)) {
@@ -90,43 +120,31 @@ export const freezeMap = <TKey, TValue>(
     let empty = EMPTY_FROZEN_MAPS.get(message);
 
     if (!empty) {
-      const map = new Map<never, never>();
-
-      Object.setPrototypeOf(map, FrozenMapClass.prototype);
-      empty = Object.freeze(map);
+      empty = new FrozenMapClass<never, never>();
       EMPTY_FROZEN_MAPS.set(message, empty);
     }
 
     return empty;
   }
 
-  const map = new Map(source);
-
-  Object.setPrototypeOf(map, FrozenMapClass.prototype);
-
-  return Object.freeze(map);
-};
-
-export const freezeOwnMap = <TKey, TValue>(
-  map: Map<TKey, TValue>,
-  message = DEFAULT_IMMUTABLE_MESSAGE
-): ReadonlyMap<TKey, TValue> => {
-  const FrozenMapClass = getFrozenMapClass(message);
-
-  Object.setPrototypeOf(map, FrozenMapClass.prototype);
-  Object.freeze(map);
-
-  if (map.size === 0) {
-    return freezeMap(map, message);
-  }
-
-  return map;
+  return new FrozenMapClass(source);
 };
 
 export const freezeSet = <TValue>(
   source: Iterable<TValue>,
   message = DEFAULT_IMMUTABLE_MESSAGE
 ): ReadonlySet<TValue> => {
+  if (IS_PRODUCTION) {
+    if (source instanceof Set) {
+      return source.size === 0 ? EMPTY_PROD_SET : source;
+    }
+    if (Array.isArray(source) && source.length === 0) {
+      return EMPTY_PROD_SET;
+    }
+
+    return new Set(source);
+  }
+
   const FrozenSetClass = getFrozenSetClass(message);
 
   if (source instanceof FrozenSetClass && Object.isFrozen(source)) {
@@ -139,38 +157,29 @@ export const freezeSet = <TValue>(
     let empty = EMPTY_FROZEN_SETS.get(message);
 
     if (!empty) {
-      const set = new Set<never>();
-
-      Object.setPrototypeOf(set, FrozenSetClass.prototype);
-      empty = Object.freeze(set);
+      empty = new FrozenSetClass<never>();
       EMPTY_FROZEN_SETS.set(message, empty);
     }
 
     return empty;
   }
 
-  const set = new Set(source);
-
-  Object.setPrototypeOf(set, FrozenSetClass.prototype);
-
-  return Object.freeze(set);
+  return new FrozenSetClass(source);
 };
 
 export const freezeSetMap = (
   source: ReadonlyMap<string, Iterable<string>>,
   message = DEFAULT_IMMUTABLE_MESSAGE
-): ReadonlyMap<string, ReadonlySet<string>> =>
-  freezeMap(
-    new Map(
-      [...source]
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, values]) => [
-          key,
-          freezeSet(
-            [...values].sort((left, right) => left.localeCompare(right)),
-            message
-          ),
-        ])
-    ),
-    message
-  );
+): ReadonlyMap<string, ReadonlySet<string>> => {
+  if (source.size === 0) {
+    return freezeMap<string, ReadonlySet<string>>(EMPTY_PROD_MAP, message);
+  }
+
+  const next = new Map<string, ReadonlySet<string>>();
+
+  for (const [key, values] of source) {
+    next.set(key, freezeSet(values, message));
+  }
+
+  return freezeMap(next, message);
+};

@@ -308,7 +308,6 @@ export type CompiledEditorSchema = Readonly<{
     defaultPlans: ReadonlyMap<string, CompiledSchemaConstructionPlan>;
     groups: ReadonlyMap<string, ReadonlySet<string>>;
     textGroups: ReadonlySet<string>;
-    wrapperPlans: ReadonlyMap<string, CompiledSchemaWrapperPlan>;
   }>;
   getIdentity: () => EditorSchemaIdentity;
   identityMeta: Readonly<

@@ -358,7 +358,6 @@ export {
   getCorrectionUpdateView,
   getUpdateView,
   hasLazyUpdateGroups,
-  setEditorTransactionViewTransform,
 } from './transaction-view';
 
 let coreStateHostsRegistered = false;

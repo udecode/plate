@@ -160,7 +160,6 @@ export {
   isEditorPublishingCommit,
   scheduleAfterCommitNotification,
   setEditorPluginInputValidator,
-  setEditorTransactionViewTransform,
   setEditorStateViewTransform,
   setTargetRuntime as setEditorTargetRuntime,
   readEditorCommitChangesHistoryTopStep,

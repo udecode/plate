@@ -108,13 +108,26 @@ const HTML_FORMAT_CONTEXT_BY_EDITOR = new WeakMap<
 >();
 
 const getEditorHtmlFormatContext = (editor: Editor) => {
-  const getFormatContext = HTML_FORMAT_CONTEXT_BY_EDITOR.get(
-    getPlateRuntimeOwner(editor)
-  );
+  const owner = getPlateRuntimeOwner(editor);
+  const cached = HTML_FORMAT_CONTEXT_BY_EDITOR.get(owner);
 
-  if (!getFormatContext) {
+  if (cached) return cached;
+
+  const model =
+    getPlateModelPublication(editor)?.model ?? getCompiledPlateModel(editor);
+  const pending = PENDING_PLATE_HTML.get(model.revision);
+
+  if (!pending) {
     throw new Error('Plate HTML format is not compiled for this editor.');
   }
+
+  const getFormatContext = createPluginFormatOperationContext(
+    pending.editor,
+    model,
+    pending.plugins
+  );
+
+  HTML_FORMAT_CONTEXT_BY_EDITOR.set(owner, getFormatContext);
 
   return getFormatContext;
 };
@@ -356,22 +369,35 @@ const resolveDefaultHtmlBlockType = (
   );
 };
 
-const hasOnlyStaticHtmlOwners = (
-  plugins: readonly AnyBasePlugin[]
-): boolean => {
-  for (const plugin of plugins) {
-    const canonical = getRenderOnlyBasePlugin(plugin) ?? plugin;
+const DETACHED_HTML_MODEL_REVISION = Object.freeze({});
 
-    if (
-      getPluginDescriptorMetadata(canonical).htmlMappingContributions.length >
-        0 &&
-      !isStaticResolvedPlugin(canonical)
-    ) {
-      return false;
-    }
-  }
+const createLazyCompiledHtmlPlan = (
+  model: CompiledPlateModel,
+  rules: readonly CompiledHtmlRule[],
+  prepareDocument: readonly CompiledHtmlRule[]
+): CompiledHtmlPlan => {
+  const detachedModel = Object.freeze({
+    ...model,
+    revision: DETACHED_HTML_MODEL_REVISION,
+  });
+  let cachedMatcherIndex: ReturnType<typeof compileMatcherIndex> | undefined;
+  let cachedSerializerIndex:
+    | ReturnType<typeof compileSerializerIndex>
+    | undefined;
 
-  return true;
+  return Object.freeze({
+    get matcherIndex() {
+      return (cachedMatcherIndex ??= compileMatcherIndex(rules));
+    },
+    prepareDocument,
+    rules,
+    get serializerIndex() {
+      return (cachedSerializerIndex ??= compileSerializerIndex(
+        detachedModel,
+        rules
+      ));
+    },
+  });
 };
 
 const buildCompiledHtmlPlan = (
@@ -412,8 +438,6 @@ const buildCompiledHtmlPlan = (
   );
 
   assertStaticConflicts(rules);
-  const matcherIndex = compileMatcherIndex(rules);
-  const serializerIndex = compileSerializerIndex(model, rules);
   const prepareDocument = Object.freeze(
     rules.filter((rule) => rule.declaration.prepareDocument)
   );
@@ -429,12 +453,7 @@ const buildCompiledHtmlPlan = (
   });
 
   return {
-    plan: Object.freeze({
-      matcherIndex,
-      prepareDocument,
-      rules,
-      serializerIndex,
-    }),
+    plan: createLazyCompiledHtmlPlan(model, rules, prepareDocument),
     planIsEditorBound,
   };
 };
@@ -444,36 +463,43 @@ const resolveHtmlPlanTrieNode = (
   bindings: object,
   plugins: readonly AnyBasePlugin[],
   create: boolean
-): HtmlPlanTrieNode | undefined => {
-  if (!blueprintPlans) return undefined;
-  let current = blueprintPlans.get(bindings);
+): Readonly<{ allStatic: boolean; node: HtmlPlanTrieNode | undefined }> => {
+  let current = blueprintPlans?.get(bindings);
 
-  if (!current) {
-    if (!create) return undefined;
+  if (!current && blueprintPlans && create) {
     blueprintPlans.set(bindings, (current = {}));
   }
-  let node: HtmlPlanTrieNode = current;
+  let node: HtmlPlanTrieNode | undefined = current;
 
   for (const plugin of plugins) {
-    const { htmlMappingContributions } = getPluginDescriptorMetadata(
-      getRenderOnlyBasePlugin(plugin) ?? plugin
-    );
+    const canonical = getRenderOnlyBasePlugin(plugin) ?? plugin;
+    const { htmlMappingContributions } = getPluginDescriptorMetadata(canonical);
 
     if (htmlMappingContributions.length === 0) continue;
+    if (!isStaticResolvedPlugin(canonical)) {
+      return { allStatic: false, node: undefined };
+    }
+    if (!node) continue;
     const children =
       node.children ?? (create ? (node.children = new WeakMap()) : undefined);
 
-    if (!children) return undefined;
+    if (!children) {
+      node = undefined;
+      continue;
+    }
     let next = children.get(htmlMappingContributions);
 
     if (!next) {
-      if (!create) return undefined;
+      if (!create) {
+        node = undefined;
+        continue;
+      }
       children.set(htmlMappingContributions, (next = {}));
     }
     node = next;
   }
 
-  return node;
+  return { allStatic: true, node };
 };
 
 const resolveCompiledHtmlPlan = (
@@ -484,14 +510,14 @@ const resolveCompiledHtmlPlan = (
   blueprintPlans?: HtmlBlueprintPlanCache
 ): CompiledHtmlPlan => {
   const cacheKey = defaultBlockType ?? '';
-  const allHtmlOwnersStatic = hasOnlyStaticHtmlOwners(plugins);
-  const cached = allHtmlOwnersStatic
-    ? resolveHtmlPlanTrieNode(
-        blueprintPlans,
-        model.bindings,
-        plugins,
-        false
-      )?.byBlockType?.get(cacheKey)
+  const lookup = resolveHtmlPlanTrieNode(
+    blueprintPlans,
+    model.bindings,
+    plugins,
+    false
+  );
+  const cached = lookup.allStatic
+    ? lookup.node?.byBlockType?.get(cacheKey)
     : undefined;
 
   if (cached) return cached;
@@ -501,11 +527,11 @@ const resolveCompiledHtmlPlan = (
     model,
     plugins,
     defaultBlockType,
-    allHtmlOwnersStatic
+    lookup.allStatic
   );
 
   if (!built.planIsEditorBound) {
-    const node = resolveHtmlPlanTrieNode(
+    const { node } = resolveHtmlPlanTrieNode(
       blueprintPlans,
       model.bindings,
       plugins,
@@ -541,12 +567,7 @@ const ensureCompiledPlateHtml = (
     pending.blueprintPlans
   );
 
-  HTML_FORMAT_CONTEXT_BY_EDITOR.set(
-    getPlateRuntimeOwner(editor),
-    createPluginFormatOperationContext(pending.editor, model, pending.plugins)
-  );
   COMPILED_PLATE_HTML.set(model.revision, plan);
-  PENDING_PLATE_HTML.delete(model.revision);
 
   return plan;
 };
@@ -563,6 +584,7 @@ export const compilePlateHtmlFormat = (
 
   const owner = getPlateRuntimeOwner(editor);
 
+  HTML_FORMAT_CONTEXT_BY_EDITOR.delete(owner);
   PENDING_PLATE_HTML.set(
     model.revision,
     Object.freeze({ blueprintPlans, editor: owner, plugins })

@@ -569,6 +569,7 @@ export interface EditorOwnerStore {
   readonly draft: ActiveTransactionDraft;
   dryRunDepth: number;
   editedVersion: number;
+  elementTypeLowerer: ((type: unknown) => unknown) | undefined;
   fenceListeners: Set<EditorCommitListener> | undefined;
   guards: Set<EditorTransactionGuard> | undefined;
   recordCommitHooks: Set<EditorRecordCommitHook> | undefined;
@@ -656,6 +657,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   },
   dryRunDepth: 0,
   editedVersion: 0,
+  elementTypeLowerer: undefined,
   fenceListeners: undefined,
   guards: undefined,
   recordCommitHooks: undefined,
@@ -715,6 +717,39 @@ export const getOwnerStore = (editor: Editor): EditorOwnerStore => {
   }
 
   return store;
+};
+
+/**
+ * Install one host-owned element-type descriptor lowerer for non-string type
+ * arguments on node/schema queries and mutations.
+ *
+ * @internal
+ */
+export const setEditorElementTypeLowerer = (
+  editor: Editor,
+  lowerer: ((type: unknown) => unknown) | undefined
+): (() => void) => {
+  const store = getOwnerStore(editor);
+  const previous = store.elementTypeLowerer;
+
+  store.elementTypeLowerer = lowerer;
+
+  return () => {
+    if (store.elementTypeLowerer === lowerer) {
+      store.elementTypeLowerer = previous;
+    }
+  };
+};
+
+/** @internal */
+export const lowerEditorElementType = (
+  editor: Editor,
+  type: unknown
+): unknown => {
+  if (typeof type === 'string' || type === undefined) return type;
+  const lowerer = getOwnerStore(editor).elementTypeLowerer;
+
+  return lowerer ? lowerer(type) : type;
 };
 
 /** @internal */
