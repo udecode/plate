@@ -286,8 +286,15 @@ type MutableOperation =
       path: Path;
     };
 
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
 const deepFreeze = <T>(value: T): T => {
-  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {
+  if (
+    IS_PRODUCTION ||
+    typeof value !== 'object' ||
+    value === null ||
+    Object.isFrozen(value)
+  ) {
     return value;
   }
 
@@ -298,7 +305,8 @@ const deepFreeze = <T>(value: T): T => {
   return value;
 };
 
-const freezePath = (path: readonly number[]): Path => Object.freeze([...path]);
+const freezePath = (path: readonly number[]): Path =>
+  IS_PRODUCTION ? [...path] : Object.freeze([...path]);
 
 const freezeOperation = (operation: MutableOperation): TableOperation => {
   if ('path' in operation) operation.path = freezePath(operation.path);
@@ -311,11 +319,19 @@ const freezePlan = (
   operations: readonly MutableOperation[],
   selection?: TableSelectionRequest
 ): TableMutationPlan =>
-  Object.freeze({
-    kind: 'plan' as const,
-    operations: Object.freeze(operations.map(freezeOperation)),
-    ...(selection ? { selection: deepFreeze(cloneJsonValue(selection)) } : {}),
-  });
+  IS_PRODUCTION
+    ? {
+        kind: 'plan' as const,
+        operations: operations.map(freezeOperation),
+        ...(selection ? { selection } : {}),
+      }
+    : Object.freeze({
+        kind: 'plan' as const,
+        operations: Object.freeze(operations.map(freezeOperation)),
+        ...(selection
+          ? { selection: deepFreeze(cloneJsonValue(selection)) }
+          : {}),
+      });
 
 const missingAnchor = (target: TableTarget): TableMutationDiagnostic =>
   deepFreeze({
@@ -657,7 +673,7 @@ const planInsertColumn = (
   const affected = new Set<TableGridAnchor>();
 
   for (let row = 0; row < context.grid.height; row++) {
-    const anchor = context.grid.slots[row]?.[checkingCol];
+    const anchor = context.anchorAt(row, checkingCol);
 
     if (anchor) affected.add(anchor);
   }
@@ -754,11 +770,13 @@ const planInsertRow = (
     : intent.before
       ? selected.row - 1
       : selected.row + selected.rowSpan - 1;
-  const affected = new Set(
-    (context.grid.slots[checkingRow] ?? []).filter(
-      (anchor): anchor is TableGridAnchor => !!anchor
-    )
-  );
+  const affected = new Set<TableGridAnchor>();
+
+  for (let col = 0; col < context.grid.width; col++) {
+    const anchor = context.anchorAt(checkingRow, col);
+
+    if (anchor) affected.add(anchor);
+  }
   const operations: MutableOperation[] = [];
   const newCells: Array<{ cell: RuntimeTableCellElement; col: number }> = [];
 
@@ -767,7 +785,7 @@ const planInsertRow = (
 
     for (let rowIndex = 0; rowIndex < context.grid.height; rowIndex++) {
       if (rowIndex === excludeRow) continue;
-      const slot = context.grid.slots[rowIndex]?.[col];
+      const slot = context.anchorAt(rowIndex, col);
 
       if (!slot) continue;
       sawOtherRow = true;
@@ -853,29 +871,46 @@ const planRemoveColumn = (
   const operations: MutableOperation[] = [];
   const removals: MutableOperation[] = [];
 
-  for (const anchor of context.grid.anchors) {
-    const anchorEnd = anchor.col + anchor.colSpan - 1;
-    const overlap = Math.min(anchorEnd, end) - Math.max(anchor.col, start) + 1;
-
-    if (overlap <= 0) continue;
-
-    if (anchor.col < start || anchorEnd > end) {
-      operations.push(
-        ...spanOperations(context, anchor, 'colSpan', anchor.colSpan - overlap)
-      );
-    } else {
-      removals.push({
-        kind: 'remove-node',
-        path: absolutePath(context, anchor.path),
-      });
+  if (!context.grid.hasSpans && context.grid.problems.length === 0) {
+    for (let row = context.grid.height - 1; row >= 0; row -= 1) {
+      for (let col = end; col >= start; col -= 1) {
+        removals.push({
+          kind: 'remove-node',
+          path: absolutePath(context, [row, col]),
+        });
+      }
     }
+  } else {
+    for (const anchor of context.grid.anchors) {
+      const anchorEnd = anchor.col + anchor.colSpan - 1;
+      const overlap =
+        Math.min(anchorEnd, end) - Math.max(anchor.col, start) + 1;
+
+      if (overlap <= 0) continue;
+
+      if (anchor.col < start || anchorEnd > end) {
+        operations.push(
+          ...spanOperations(
+            context,
+            anchor,
+            'colSpan',
+            anchor.colSpan - overlap
+          )
+        );
+      } else {
+        removals.push({
+          kind: 'remove-node',
+          path: absolutePath(context, anchor.path),
+        });
+      }
+    }
+
+    removals.sort((left, right) => {
+      if (left.kind !== 'remove-node' || right.kind !== 'remove-node') return 0;
+
+      return comparePaths(right.path, left.path);
+    });
   }
-
-  removals.sort((left, right) => {
-    if (left.kind !== 'remove-node' || right.kind !== 'remove-node') return 0;
-
-    return comparePaths(right.path, left.path);
-  });
   operations.push(...removals);
 
   const currentColSizes = getTableColumnSizes(context.table);
@@ -944,21 +979,34 @@ const planRemoveRow = (
   const operations: MutableOperation[] = [];
   const moved: TableGridAnchor[] = [];
 
-  for (const anchor of context.grid.anchors) {
-    const anchorEnd = anchor.row + anchor.rowSpan - 1;
-    const overlap = Math.min(anchorEnd, end) - Math.max(anchor.row, start) + 1;
+  if (context.grid.hasSpans || context.grid.problems.length > 0) {
+    for (const anchor of context.grid.anchors) {
+      const anchorEnd = anchor.row + anchor.rowSpan - 1;
+      const overlap =
+        Math.min(anchorEnd, end) - Math.max(anchor.row, start) + 1;
 
-    if (overlap <= 0) continue;
+      if (overlap <= 0) continue;
 
-    if (anchor.row < start) {
-      operations.push(
-        ...spanOperations(context, anchor, 'rowSpan', anchor.rowSpan - overlap)
-      );
-    } else if (anchorEnd > end) {
-      operations.push(
-        ...spanOperations(context, anchor, 'rowSpan', anchor.rowSpan - overlap)
-      );
-      moved.push(anchor);
+      if (anchor.row < start) {
+        operations.push(
+          ...spanOperations(
+            context,
+            anchor,
+            'rowSpan',
+            anchor.rowSpan - overlap
+          )
+        );
+      } else if (anchorEnd > end) {
+        operations.push(
+          ...spanOperations(
+            context,
+            anchor,
+            'rowSpan',
+            anchor.rowSpan - overlap
+          )
+        );
+        moved.push(anchor);
+      }
     }
   }
 
@@ -1461,55 +1509,84 @@ const tryBatchRowCellOperations = (
 
   if (!table || !ElementApi.isElement(table)) return 0;
 
-  const nextRows = [...table.children];
-  const mutatedRowChildren = new Map<number, Descendant[]>();
+  type RowSpliceState = {
+    children: Descendant[];
+    count: number;
+    index: number;
+    kind: 'insert-node' | 'remove-node';
+    nextExpectedIndex: number;
+  };
+
+  const rowSplices = new Map<number, RowSpliceState>();
 
   for (let i = startIndex; i < endIndex; i += 1) {
     const op = operations[i];
     const rowIndex = op.path[tablePathLen];
     const cellIndex = op.path[tablePathLen + 1];
-    const row = nextRows[rowIndex];
+    const row = table.children[rowIndex];
 
     if (!row || !ElementApi.isElement(row)) return 0;
 
-    let cells = mutatedRowChildren.get(rowIndex);
-
-    if (!cells) {
-      cells = [...row.children];
-      mutatedRowChildren.set(rowIndex, cells);
-    }
+    const existing = rowSplices.get(rowIndex);
 
     if (op.kind === 'insert-node') {
-      if (cellIndex < 0 || cellIndex > cells.length) return 0;
-      cells.splice(cellIndex, 0, op.node);
+      if (!existing) {
+        if (cellIndex < 0 || cellIndex > row.children.length) return 0;
+        rowSplices.set(rowIndex, {
+          children: [op.node],
+          count: 0,
+          index: cellIndex,
+          kind: 'insert-node',
+          nextExpectedIndex: cellIndex + 1,
+        });
+      } else if (
+        existing.kind === 'insert-node' &&
+        cellIndex === existing.nextExpectedIndex
+      ) {
+        existing.children.push(op.node);
+        existing.nextExpectedIndex += 1;
+      } else {
+        return 0;
+      }
     } else if (op.kind === 'remove-node') {
-      if (cellIndex < 0 || cellIndex >= cells.length) return 0;
-      cells.splice(cellIndex, 1);
+      if (!existing) {
+        if (cellIndex < 0 || cellIndex >= row.children.length) return 0;
+        rowSplices.set(rowIndex, {
+          children: [],
+          count: 1,
+          index: cellIndex,
+          kind: 'remove-node',
+          nextExpectedIndex: cellIndex - 1,
+        });
+      } else if (
+        existing.kind === 'remove-node' &&
+        cellIndex === existing.nextExpectedIndex
+      ) {
+        existing.index = cellIndex;
+        existing.count += 1;
+        existing.nextExpectedIndex -= 1;
+      } else if (
+        existing.kind === 'remove-node' &&
+        cellIndex === existing.index
+      ) {
+        existing.count += 1;
+      } else {
+        return 0;
+      }
     }
   }
 
-  if (mutatedRowChildren.size === 1) {
-    const [[rowIndex, cells]] = mutatedRowChildren;
-    const rowPath = [...tablePath, rowIndex];
-
-    tx.nodes.replaceChildren(
-      cells,
-      root === undefined ? { at: rowPath } : { at: rowPath, root }
-    );
-
-    return count;
-  }
-
-  for (const [rowIndex, cells] of mutatedRowChildren) {
-    const row = nextRows[rowIndex] as Element;
-
-    nextRows[rowIndex] = { ...row, children: cells };
-  }
-
-  tx.nodes.replaceChildren(
-    nextRows,
-    root === undefined ? { at: tablePath } : { at: tablePath, root }
+  const orderedRows = Array.from(rowSplices.entries()).sort(
+    ([left], [right]) => left - right
   );
+  const splices = orderedRows.map(([rowIndex, splice]) => ({
+    at: [...tablePath, rowIndex],
+    children: splice.children,
+    count: splice.count,
+    index: splice.index,
+  }));
+
+  tx.nodes.replaceChildren(splices, root === undefined ? undefined : { root });
 
   return count;
 };

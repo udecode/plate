@@ -461,6 +461,18 @@ export type NodeTarget<N extends Descendant = Descendant> =
   | TextTarget<N>
   | ([Extract<N, Element>] extends [never] ? never : ElementIdTarget);
 
+type EditorReplaceChildrenSplice<V extends Value = Value> = Readonly<{
+  at: Path;
+  children: ReadonlyArray<ElementOrTextIn<V>>;
+  count?: number;
+  index?: number;
+}>;
+
+type EditorReplaceChildrenBatchOptions = Readonly<{
+  newSelection?: Selection | null;
+  root?: NamedRootKey;
+}>;
+
 export type EditorReplaceChildrenOptions = Omit<
   NodeReplaceChildrenOptions,
   'at'
@@ -1541,10 +1553,16 @@ export type EditorTransactionNodesApi<V extends Value = Value> =
       nodes: T | readonly T[],
       options: EditorReplaceNodeOptions
     ) => boolean;
-    replaceChildren: (
-      children: ReadonlyArray<ElementOrTextIn<V>>,
-      options: EditorReplaceChildrenOptions
-    ) => void;
+    replaceChildren: {
+      (
+        children: ReadonlyArray<ElementOrTextIn<V>>,
+        options: EditorReplaceChildrenOptions
+      ): void;
+      (
+        splices: ReadonlyArray<EditorReplaceChildrenSplice<V>>,
+        options?: EditorReplaceChildrenBatchOptions
+      ): void;
+    };
     set: EditorNodeSetObject<V>;
     split: {
       <const TType extends NodeTypeSelector>(options: {
@@ -3179,7 +3197,7 @@ export type EditorCorrectionContext<
 
 export type EditorCorrection<TEditor extends BaseEditor<any, any> = Editor> = {
   correct: (context: EditorCorrectionContext<TEditor>) => void;
-  event: EditorCorrectionEvent;
+  event: EditorCorrectionEvent | readonly EditorCorrectionEvent[];
   query?: EditorCorrectionQuery;
 };
 

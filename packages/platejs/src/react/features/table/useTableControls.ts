@@ -245,41 +245,39 @@ export const useTableControls = ({
   const readOnly = useEditorReadOnly();
   const tableNodeKey = editor.key(element);
   const { api } = editor.plugin(TablePlugin);
-  const authored = getOptionalAuthoredRead(editor);
-  const authoredView = useEditorSelector(
-    (current) => getOptionalAuthoredRead(current)?.view() ?? null,
-    { dependsOn: 'authored' }
-  );
-  const authoredPreview = authoredView !== null && 'preview' in authoredView;
-  const suggesting =
-    authoredView !== null &&
-    'intent' in authoredView &&
-    authoredView.intent === 'propose';
-  const gridLocked = useEditorSelector(
-    (innerEditor) => {
-      const table = tableNodeKey
-        ? innerEditor.read.nodes.get(tableNodeKey)?.[0]
-        : undefined;
-
-      return Boolean(table && authored?.gridLocked(table));
-    },
-    { dependsOn: ['structure', 'properties', 'authored'] }
-  );
   const {
+    authoredPreview,
+    gridLocked,
     hasMultiCellSelection,
     hasMultiRowSelection,
     selectedCellKey,
     selectedColumnIndex,
+    suggesting,
   } = useEditorSelector(
     (innerEditor) => {
+      const innerAuthored = getOptionalAuthoredRead(innerEditor);
+      const authoredView = innerAuthored?.view() ?? null;
+      const nextAuthoredPreview =
+        authoredView !== null && 'preview' in authoredView;
+      const nextSuggesting =
+        authoredView !== null &&
+        'intent' in authoredView &&
+        authoredView.intent === 'propose';
+      const table = tableNodeKey
+        ? innerEditor.read.nodes.get(tableNodeKey)?.[0]
+        : undefined;
+      const nextGridLocked = Boolean(table && innerAuthored?.gridLocked(table));
       const view = innerEditor.plugin(TablePlugin).read.selection();
 
       if (!tableNodeKey || view?.tableKey !== tableNodeKey) {
         return {
+          authoredPreview: nextAuthoredPreview,
+          gridLocked: nextGridLocked,
           hasMultiCellSelection: false,
           hasMultiRowSelection: false,
           selectedCellKey: null,
           selectedColumnIndex: null,
+          suggesting: nextSuggesting,
         };
       }
 
@@ -309,15 +307,21 @@ export const useTableControls = ({
       }
 
       return {
+        authoredPreview: nextAuthoredPreview,
+        gridLocked: nextGridLocked,
         hasMultiCellSelection: multiCell,
         hasMultiRowSelection: multiRow,
         selectedCellKey: view.focus,
         selectedColumnIndex: columnIndex,
+        suggesting: nextSuggesting,
       };
     },
     {
       dependsOn: ['selection', 'structure', 'properties', 'authored'],
       equalityFn: (a, b) =>
+        a.authoredPreview === b.authoredPreview &&
+        a.suggesting === b.suggesting &&
+        a.gridLocked === b.gridLocked &&
         a.selectedCellKey === b.selectedCellKey &&
         a.hasMultiCellSelection === b.hasMultiCellSelection &&
         a.hasMultiRowSelection === b.hasMultiRowSelection &&

@@ -1,7 +1,9 @@
+import * as React from 'react';
+
 import {
+  type Descendant,
   type EditorCoreUpdateTransaction,
   ElementApi,
-  type NodeDecoration,
   type NodeKey,
   NodeApi,
   PathApi,
@@ -16,6 +18,7 @@ import {
   getSelection,
   isHotkey,
   readDOMSelectionRange,
+  subscribeEditorDOMScope,
   usesAppleDOMHotkeys,
   writeEditableDOMSelection,
 } from '../../../dom/plite-dom.internal';
@@ -39,6 +42,7 @@ import {
 } from '../../../features/table/lib/internal/tabularText';
 import { failInvariant } from '../../../internal/failInvariant';
 import { type Editor, toReactPlugin } from '../../core';
+import { useEditorContext } from '../../internal/plite-components';
 
 const readInternalSelection = (
   editor: Editor,
@@ -534,225 +538,355 @@ const tabTable = (editor: Editor, reverse = false) =>
     });
   });
 
-export const TableCellPlugin = toReactPlugin(BaseTableCellPlugin);
+const useIsomorphicLayoutEffect =
+  typeof window === 'undefined' ? React.useEffect : React.useLayoutEffect;
 
-export const TableRowPlugin = toReactPlugin(BaseTableRowPlugin, {
-  dependencies: [TableCellPlugin],
-});
+type AppliedTableSelectionAttrs = Readonly<{
+  blockSelected?: boolean;
+  caretColor?: boolean;
+  cellSelected?: boolean;
+  edges?: string;
+  expandedSelection?: boolean;
+  multiRowSelection?: boolean;
+  rowSelected?: boolean;
+}>;
 
-const EMPTY_TABLE_DECORATIONS: readonly NodeDecoration[] = Object.freeze([]);
+const escapeAttrValue = (value: string) =>
+  typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(value)
+    : value.replace(/["\\]/g, '\\$&');
 
-const readActiveTableSelectionKey = (editor: Editor): NodeKey | null => {
-  const selection = editor.read.selection();
+const resolveTableDomNode = (
+  editor: Editor,
+  editable: HTMLElement | null,
+  node: Descendant,
+  nodeKey: NodeKey
+): HTMLElement | null => {
+  const resolved =
+    editor.api.dom.resolveDOMNode(nodeKey) ??
+    editor.api.dom.resolveDOMNode(node);
 
-  if (
-    !selection ||
-    (RangeApi.isRange(selection) && RangeApi.isCollapsed(selection))
-  ) {
-    return null;
+  if (resolved && (!editable || editable.contains(resolved))) {
+    return resolved;
   }
-  const view = readInternalSelection(editor);
+  if (editable) {
+    return editable.querySelector<HTMLElement>(
+      `[data-editor-node-key="${escapeAttrValue(nodeKey)}"]`
+    );
+  }
 
-  return view?.selectsCells ? view.tableKey : null;
+  return resolved;
 };
 
-/** Enables support for tables with React-specific features. */
-export const TablePlugin = toReactPlugin(BaseTablePlugin, {
-  decorate: {
-    observe: ({ editor, refresh }) => {
-      let previousTableKey = readActiveTableSelectionKey(editor);
+const syncBooleanDataAttr = (
+  element: HTMLElement,
+  attr: string,
+  prev: boolean | undefined,
+  next: boolean | undefined
+) => {
+  if (Boolean(prev) === Boolean(next)) return;
+  if (next) element.setAttribute(attr, 'true');
+  else element.removeAttribute(attr);
+};
 
-      refresh({
-        nodeKeys: previousTableKey ? [previousTableKey] : [],
-      });
+const syncAppliedTableAttrs = (
+  element: HTMLElement,
+  prev: AppliedTableSelectionAttrs | undefined,
+  next: AppliedTableSelectionAttrs | undefined
+) => {
+  syncBooleanDataAttr(
+    element,
+    'data-table-cell-selected',
+    prev?.cellSelected,
+    next?.cellSelected
+  );
+  if (prev?.edges !== next?.edges) {
+    if (next?.edges) {
+      element.setAttribute('data-table-cell-selection-edges', next.edges);
+    } else {
+      element.removeAttribute('data-table-cell-selection-edges');
+    }
+  }
+  if (Boolean(prev?.caretColor) !== Boolean(next?.caretColor)) {
+    if (next?.caretColor) {
+      element.style.caretColor = 'transparent';
+    } else {
+      element.style.removeProperty('caret-color');
+    }
+  }
+  syncBooleanDataAttr(
+    element,
+    'data-table-block-selected',
+    prev?.blockSelected,
+    next?.blockSelected
+  );
+  syncBooleanDataAttr(
+    element,
+    'data-table-expanded-selection',
+    prev?.expandedSelection,
+    next?.expandedSelection
+  );
+  syncBooleanDataAttr(
+    element,
+    'data-multi-row-selection',
+    prev?.multiRowSelection,
+    next?.multiRowSelection
+  );
+  syncBooleanDataAttr(
+    element,
+    'data-table-row-selected',
+    prev?.rowSelected,
+    next?.rowSelected
+  );
+};
 
-      const sync = () => {
-        const nextTableKey = readActiveTableSelectionKey(editor);
-        const touched = new Set<NodeKey>();
+function TableSelectionAttributesSync({
+  editableRef,
+}: Readonly<{ editableRef: React.RefObject<HTMLDivElement | null> }>) {
+  const view = useEditorContext();
+  const [, setSyncTick] = React.useState(0);
+  const appliedRef = React.useRef<Map<HTMLElement, AppliedTableSelectionAttrs>>(
+    new Map()
+  );
 
-        if (previousTableKey) touched.add(previousTableKey);
-        if (nextTableKey) touched.add(nextTableKey);
+  const clearApplied = React.useCallback(() => {
+    const applied = appliedRef.current;
 
-        previousTableKey = nextTableKey;
-        if (touched.size > 0) {
-          refresh({ nodeKeys: [...touched] });
+    if (applied.size === 0) return;
+    for (const [element, prev] of applied) {
+      syncAppliedTableAttrs(element, prev, undefined);
+    }
+    applied.clear();
+  }, []);
+
+  const syncSelectionAttributes = React.useCallback((): boolean => {
+    const selection = view.read.selection();
+
+    if (
+      !selection ||
+      (RangeApi.isRange(selection) && RangeApi.isCollapsed(selection))
+    ) {
+      clearApplied();
+
+      return false;
+    }
+
+    const tableView = readInternalSelection(view);
+
+    if (!tableView?.selectsCells) {
+      clearApplied();
+
+      return false;
+    }
+
+    const editable = editableRef.current;
+    const isTableBlockSelection =
+      SelectionApi.isNode(tableView.selection) &&
+      tableView.selection.paths.every((selectedPath) =>
+        PathApi.equals(selectedPath, tableView.tablePath)
+      );
+    const anchorPath = tableView.tablePath.concat(tableView.anchor.path);
+    const selectedAnchors = tableView.complete
+      ? null
+      : new Set(tableView.anchors);
+    const hasEdge = (
+      anchor: (typeof tableView.anchors)[number],
+      side: 'bottom' | 'end' | 'start' | 'top'
+    ) => {
+      if (tableView.complete) {
+        if (side === 'top') return anchor.row === tableView.bounds.minRow;
+        if (side === 'bottom') {
+          return anchor.row + anchor.rowSpan - 1 === tableView.bounds.maxRow;
         }
-      };
+        if (side === 'start') return anchor.col === tableView.bounds.minCol;
 
-      const stop = editor.subscribeCommit((commit) => {
-        if (
-          !commit.selectionChanged &&
-          !commit.changed.hasAny('selection') &&
-          !(previousTableKey && commit.changed.hasAny('structure'))
-        ) {
-          return;
-        }
-        sync();
-      });
-
-      return () => {
-        stop();
-        clearTableClipboardSelectionBridge(editor);
-      };
-    },
-    read: ({ editor, entry: [node, path] }) => {
-      const tableType = editor.plugin(BaseTablePlugin).schema.type;
-
-      if (!ElementApi.isElement(node) || node.type !== tableType) {
-        return EMPTY_TABLE_DECORATIONS;
+        return anchor.col + anchor.colSpan - 1 === tableView.bounds.maxCol;
       }
-      const selection = editor.read.selection();
 
-      if (
-        !selection ||
-        (RangeApi.isRange(selection) && RangeApi.isCollapsed(selection))
-      ) {
-        return EMPTY_TABLE_DECORATIONS;
-      }
+      if (side === 'top' || side === 'bottom') {
+        const neighborRow =
+          side === 'top' ? anchor.row - 1 : anchor.row + anchor.rowSpan;
 
-      const view = readInternalSelection(editor);
-
-      if (!view?.selectsCells || !PathApi.equals(view.tablePath, path)) {
-        return EMPTY_TABLE_DECORATIONS;
-      }
-
-      const isTableBlockSelection =
-        SelectionApi.isNode(view.selection) &&
-        view.selection.paths.every((selectedPath) =>
-          PathApi.equals(selectedPath, view.tablePath)
-        );
-      const anchorPath = view.tablePath.concat(view.anchor.path);
-      const selectedAnchors = view.complete ? null : new Set(view.anchors);
-      const hasEdge = (
-        anchor: (typeof view.anchors)[number],
-        side: 'bottom' | 'end' | 'start' | 'top'
-      ) => {
-        if (view.complete) {
-          if (side === 'top') return anchor.row === view.bounds.minRow;
-          if (side === 'bottom') {
-            return anchor.row + anchor.rowSpan - 1 === view.bounds.maxRow;
-          }
-          if (side === 'start') return anchor.col === view.bounds.minCol;
-
-          return anchor.col + anchor.colSpan - 1 === view.bounds.maxCol;
-        }
-
-        if (side === 'top' || side === 'bottom') {
-          const neighborRow =
-            side === 'top' ? anchor.row - 1 : anchor.row + anchor.rowSpan;
-
-          for (let { col } = anchor; col < anchor.col + anchor.colSpan; col++) {
-            const neighbor =
-              neighborRow >= 0 && neighborRow < view.grid.height
-                ? view.grid.slots[neighborRow]?.[col]
-                : null;
-
-            if (!neighbor || !selectedAnchors?.has(neighbor)) return true;
-          }
-
-          return false;
-        }
-
-        const neighborCol =
-          side === 'start' ? anchor.col - 1 : anchor.col + anchor.colSpan;
-
-        for (let { row } = anchor; row < anchor.row + anchor.rowSpan; row++) {
+        for (let { col } = anchor; col < anchor.col + anchor.colSpan; col++) {
           const neighbor =
-            neighborCol >= 0 && neighborCol < view.grid.width
-              ? view.grid.slots[row]?.[neighborCol]
+            neighborRow >= 0 && neighborRow < tableView.grid.height
+              ? tableView.context.anchorAt(neighborRow, col)
               : null;
 
           if (!neighbor || !selectedAnchors?.has(neighbor)) return true;
         }
 
         return false;
-      };
+      }
 
-      const decorations: NodeDecoration[] = view.cellEntries.map(
-        ([, cellPath], index): NodeDecoration => {
-          const isAnchor = PathApi.equals(cellPath, anchorPath);
-          const cellAnchor = view.anchors[index];
-          let edges = '';
+      const neighborCol =
+        side === 'start' ? anchor.col - 1 : anchor.col + anchor.colSpan;
 
-          if (!isTableBlockSelection && cellAnchor) {
-            const parts: string[] = [];
+      for (let { row } = anchor; row < anchor.row + anchor.rowSpan; row++) {
+        const neighbor =
+          neighborCol >= 0 && neighborCol < tableView.grid.width
+            ? tableView.context.anchorAt(row, neighborCol)
+            : null;
 
-            if (hasEdge(cellAnchor, 'top')) parts.push('top');
-            if (hasEdge(cellAnchor, 'bottom')) parts.push('bottom');
-            if (hasEdge(cellAnchor, 'start')) parts.push('start');
-            if (hasEdge(cellAnchor, 'end')) parts.push('end');
-            edges = parts.join(' ');
-          }
+        if (!neighbor || !selectedAnchors?.has(neighbor)) return true;
+      }
 
-          return {
-            at: cellPath,
-            attributes: {
-              'data-table-cell-selected': 'true',
-              ...(edges ? { 'data-table-cell-selection-edges': edges } : {}),
-              ...(isAnchor ? { style: { caretColor: 'transparent' } } : {}),
-            },
-            key: `table-cell-selected:${cellPath.join(',')}`,
-            kind: 'node',
-            ...(view.root === undefined ? {} : { root: view.root }),
-          };
-        }
+      return false;
+    };
+
+    const nextApplied = new Map<HTMLElement, AppliedTableSelectionAttrs>();
+    let missingDom = false;
+
+    for (let index = 0; index < tableView.cellEntries.length; index++) {
+      const [cellNode, cellPath] = tableView.cellEntries[index];
+      const cellKey = tableView.cellKeys[index];
+      const cellEl = resolveTableDomNode(view, editable, cellNode, cellKey);
+
+      if (!cellEl) {
+        missingDom = true;
+        continue;
+      }
+
+      const isAnchor = PathApi.equals(cellPath, anchorPath);
+      const cellAnchor = tableView.anchors[index];
+      let edges: string | undefined;
+
+      if (!isTableBlockSelection && cellAnchor) {
+        const parts: string[] = [];
+
+        if (hasEdge(cellAnchor, 'top')) parts.push('top');
+        if (hasEdge(cellAnchor, 'bottom')) parts.push('bottom');
+        if (hasEdge(cellAnchor, 'start')) parts.push('start');
+        if (hasEdge(cellAnchor, 'end')) parts.push('end');
+        if (parts.length > 0) edges = parts.join(' ');
+      }
+
+      nextApplied.set(cellEl, {
+        ...(isAnchor ? { caretColor: true } : {}),
+        cellSelected: true,
+        ...(edges ? { edges } : {}),
+      });
+    }
+
+    const hasExpandedCellSelection = tableView.cellEntries.length > 1;
+    const hasMultiRowSelection =
+      !isTableBlockSelection &&
+      tableView.complete &&
+      hasExpandedCellSelection &&
+      tableView.bounds.maxRow > tableView.bounds.minRow;
+
+    if (
+      isTableBlockSelection ||
+      hasExpandedCellSelection ||
+      hasMultiRowSelection
+    ) {
+      const tableEl = resolveTableDomNode(
+        view,
+        editable,
+        tableView.table,
+        tableView.tableKey
       );
 
-      const hasExpandedCellSelection = view.cellEntries.length > 1;
-      const hasMultiRowSelection =
-        !isTableBlockSelection &&
-        view.complete &&
-        hasExpandedCellSelection &&
-        view.bounds.maxRow > view.bounds.minRow;
+      if (tableEl) {
+        nextApplied.set(tableEl, {
+          ...(isTableBlockSelection ? { blockSelected: true } : {}),
+          ...(hasExpandedCellSelection ? { expandedSelection: true } : {}),
+          ...(hasMultiRowSelection ? { multiRowSelection: true } : {}),
+        });
+      } else {
+        missingDom = true;
+      }
+    }
+
+    if (
+      !isTableBlockSelection &&
+      tableView.complete &&
+      tableView.bounds.minRow === tableView.bounds.maxRow &&
+      tableView.bounds.minCol === 0 &&
+      tableView.bounds.maxCol === tableView.grid.width - 1
+    ) {
+      const rowNode = tableView.table.children[tableView.bounds.minRow];
+      const rowKey = view.key([
+        ...tableView.tablePath,
+        tableView.bounds.minRow,
+      ]);
+
+      if (rowNode && rowKey) {
+        const rowEl = resolveTableDomNode(view, editable, rowNode, rowKey);
+
+        if (rowEl) {
+          nextApplied.set(rowEl, { rowSelected: true });
+        } else {
+          missingDom = true;
+        }
+      }
+    }
+
+    const prevApplied = appliedRef.current;
+
+    for (const [element, prev] of prevApplied) {
+      if (!nextApplied.has(element)) {
+        syncAppliedTableAttrs(element, prev, undefined);
+      }
+    }
+    for (const [element, next] of nextApplied) {
+      syncAppliedTableAttrs(element, prevApplied.get(element), next);
+    }
+    appliedRef.current = nextApplied;
+
+    return missingDom;
+  }, [clearApplied, editableRef, view]);
+
+  useIsomorphicLayoutEffect(() => {
+    syncSelectionAttributes();
+
+    const stopCommit = view.subscribeCommit((commit) => {
+      if (
+        appliedRef.current.size === 0 &&
+        !commit.selectionChanged &&
+        !commit.changed.hasAny('selection')
+      ) {
+        return;
+      }
+      const missingDom = syncSelectionAttributes();
 
       if (
-        isTableBlockSelection ||
-        hasExpandedCellSelection ||
-        hasMultiRowSelection
+        missingDom ||
+        (appliedRef.current.size > 0 && commit.changed.hasAny('document'))
       ) {
-        decorations.push({
-          at: view.tablePath,
-          attributes: {
-            ...(isTableBlockSelection
-              ? { 'data-table-block-selected': 'true' }
-              : {}),
-            ...(hasExpandedCellSelection
-              ? { 'data-table-expanded-selection': 'true' }
-              : {}),
-            ...(hasMultiRowSelection
-              ? { 'data-multi-row-selection': 'true' }
-              : {}),
-          },
-          key: `table-selection-state:${view.tablePath.join(',')}`,
-          kind: 'node',
-          ...(view.root === undefined ? {} : { root: view.root }),
-        });
+        setSyncTick((tick) => tick + 1);
       }
+    });
+    const stopScope = subscribeEditorDOMScope(view, () => {
+      syncSelectionAttributes();
+    });
 
-      if (
-        !isTableBlockSelection &&
-        view.complete &&
-        view.bounds.minRow === view.bounds.maxRow &&
-        view.bounds.minCol === 0 &&
-        view.bounds.maxCol === view.grid.width - 1
-      ) {
-        const rowPath = [...view.tablePath, view.bounds.minRow];
+    return () => {
+      stopCommit();
+      stopScope();
+      clearApplied();
+      clearTableClipboardSelectionBridge(view);
+    };
+  }, [clearApplied, syncSelectionAttributes, view]);
 
-        decorations.push({
-          at: rowPath,
-          attributes: {
-            'data-table-row-selected': 'true',
-          },
-          key: `table-row-selected:${rowPath.join(',')}`,
-          kind: 'node',
-          ...(view.root === undefined ? {} : { root: view.root }),
-        });
-      }
+  useIsomorphicLayoutEffect(() => {
+    syncSelectionAttributes();
+  });
 
-      return decorations;
-    },
-    static: false,
+  return null;
+}
+
+export const TableCellPlugin = toReactPlugin(BaseTableCellPlugin);
+
+export const TableRowPlugin = toReactPlugin(BaseTableRowPlugin, {
+  dependencies: [TableCellPlugin],
+  slots: {
+    afterEditable: TableSelectionAttributesSync,
   },
+});
+
+/** Enables support for tables with React-specific features. */
+export const TablePlugin = toReactPlugin(BaseTablePlugin, {
   dependencies: [TableRowPlugin],
   shortcuts: {
     tab: {

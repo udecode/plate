@@ -86,6 +86,7 @@ import { fromDocxCellBorders, toDocxCellBorders } from './internal/docxBorders';
 import {
   compileDetachedTableGrid,
   compileTableGrid,
+  getTableColumnCount,
   getTableColumnSizes,
   getTableSpanIndex,
   isTableColumnSizes,
@@ -3839,7 +3840,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
 
             if (!entry) return false;
             const [node, path] = entry;
-            const columnCount = compileTableGrid(node).width;
+            const columnCount = getTableColumnCount(node);
             const current = getTableColumnSizes(node);
             const columnWidths = Array.from(
               { length: columnCount },
@@ -4587,7 +4588,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
             if (authored?.gridLocked(table)) {
               return false;
             }
-            const columnCount = compileTableGrid(table).width;
+            const columnCount = getTableColumnCount(table);
 
             if (columnCount === 0) return false;
             const { defaultTableWidth, minColumnWidth } = store.get();
@@ -4629,7 +4630,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
   .extend({
     corrections: [
       {
-        event: 'content',
+        event: ['children', 'properties'],
         query: { type: PLUGINS.table },
         correct({ editor, entry, tx }) {
           const tableType = editor.plugin(BaseTableSchemaPlugin).schema.type;

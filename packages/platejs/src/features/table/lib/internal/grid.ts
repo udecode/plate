@@ -6,7 +6,16 @@ import {
   type Path,
 } from '../../../../core';
 import type { TableCellElement, TableRowElement } from '../BaseTablePlugin';
+import {
+  createSpanFreeTableGrid,
+  freezeGridMap,
+  getSpanFreeRectangularDimensions,
+  getTableGridAnchorAt,
+  isSpanFreeTableGrid,
+} from './spanFreeGrid';
 import { getColSpan, getRowSpan } from './tableCellHtml';
+
+export { getTableGridAnchorAt };
 
 export type TableGridProblem =
   | Readonly<{
@@ -101,28 +110,7 @@ export const getTableColumnSizes = (node: Element) =>
   isTableColumnSizes(node.columnWidths) ? node.columnWidths : undefined;
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
-
-const freezeMap = <K, V>(map: Map<K, V>): ReadonlyMap<K, V> => {
-  if (IS_PRODUCTION) return map;
-  const view: ReadonlyMap<K, V> = {
-    [Symbol.iterator]: () => map[Symbol.iterator](),
-    entries: () => map.entries(),
-    forEach: (callback, thisArg) => {
-      map.forEach((value, key) => {
-        callback.call(thisArg, value, key, view);
-      });
-    },
-    get: (key) => map.get(key),
-    has: (key) => map.has(key),
-    keys: () => map.keys(),
-    get size() {
-      return map.size;
-    },
-    values: () => map.values(),
-  };
-
-  return Object.freeze(view);
-};
+const freezeMap = freezeGridMap;
 
 const createGridPathMap = (
   anchorsByRow: ReadonlyArray<readonly TableGridAnchor[]>,
@@ -188,6 +176,21 @@ const createGridPathMap = (
   };
 
   return IS_PRODUCTION ? view : Object.freeze(view);
+};
+
+export const getTableColumnCount = (table: Element): number => {
+  const cached = cache.get(table);
+
+  if (cached) return cached.width;
+
+  const dims = getSpanFreeRectangularDimensions(
+    table,
+    TABLE_CELL_OPERATION_KEY
+  );
+
+  if (dims) return dims.width;
+
+  return compileCachedTableGrid(table).width;
 };
 
 const buildTableGrid = (
@@ -597,6 +600,66 @@ const tryDeriveSingleCellGrid = (
       });
 };
 
+const tryDeriveSpanFreeSingleCell = (
+  table: Element,
+  baseTable: Element,
+  baseGrid: TableGrid
+): TableGrid | null => {
+  if (baseGrid.hasSpans || baseGrid.problems.length > 0) return null;
+  const rows = table.children;
+  const baseRows = baseTable.children;
+
+  if (rows.length !== baseRows.length || rows.length === 0) return null;
+
+  let changedRow = -1;
+
+  for (let r = 0; r < rows.length; r += 1) {
+    if (rows[r] !== baseRows[r]) {
+      if (changedRow !== -1) return null;
+      changedRow = r;
+    }
+  }
+
+  if (changedRow === -1) return baseGrid;
+
+  const rowNode = rows[changedRow];
+  const baseRowNode = baseRows[changedRow];
+
+  if (
+    !ElementApi.isElement(rowNode) ||
+    !ElementApi.isElement(baseRowNode) ||
+    rowNode.children.length !== baseGrid.width
+  ) {
+    return null;
+  }
+
+  let changedCellIndex = -1;
+
+  for (let c = 0; c < rowNode.children.length; c += 1) {
+    if (rowNode.children[c] !== baseRowNode.children[c]) {
+      if (changedCellIndex !== -1) return null;
+      changedCellIndex = c;
+    }
+  }
+
+  if (changedCellIndex === -1) return baseGrid;
+
+  const nextCell = rowNode.children[changedCellIndex] as TableCellElement;
+
+  if (
+    !ElementApi.isElement(nextCell) ||
+    nextCell.colSpan !== undefined ||
+    nextCell.rowSpan !== undefined ||
+    (nextCell as TableCellElement & { [TABLE_CELL_OPERATION_KEY]?: string })[
+      TABLE_CELL_OPERATION_KEY
+    ] !== undefined
+  ) {
+    return null;
+  }
+
+  return createSpanFreeTableGrid(table, baseGrid.height, baseGrid.width);
+};
+
 const compileCachedTableGrid = (table: Element): TableGrid => {
   const cached = cache.get(table);
 
@@ -621,7 +684,9 @@ const compileCachedTableGrid = (table: Element): TableGrid => {
       continue;
     }
 
-    const derived = tryDeriveSingleCellGrid(table, baseTable, baseGrid);
+    const derived = isSpanFreeTableGrid(baseGrid)
+      ? tryDeriveSpanFreeSingleCell(table, baseTable, baseGrid)
+      : tryDeriveSingleCellGrid(table, baseTable, baseGrid);
 
     if (derived) {
       cache.set(table, derived);
@@ -629,6 +694,28 @@ const compileCachedTableGrid = (table: Element): TableGrid => {
 
       return derived;
     }
+  }
+
+  const spanFreeDims = getSpanFreeRectangularDimensions(
+    table,
+    TABLE_CELL_OPERATION_KEY
+  );
+
+  if (spanFreeDims) {
+    compileCount += 1;
+    const grid = createSpanFreeTableGrid(
+      table,
+      spanFreeDims.height,
+      spanFreeDims.width
+    );
+
+    cache.set(table, grid);
+    if (spanFreeDims.height * spanFreeDims.width >= 16) {
+      recentBaseGrids.push(new WeakRef(table));
+      if (recentBaseGrids.length > 4) recentBaseGrids.shift();
+    }
+
+    return grid;
   }
 
   const grid = buildTableGrid(table);
@@ -738,11 +825,16 @@ export function compileTableGrid(
     }
 
     const base = compileCachedTableGrid(table);
+    const wrapped = Object.create(base, {
+      byKey: {
+        configurable: false,
+        enumerable: true,
+        value: createLazyKeyMap(base, state, tablePath, root),
+        writable: false,
+      },
+    }) as TableGrid;
 
-    return Object.freeze({
-      ...base,
-      byKey: createLazyKeyMap(base, state, tablePath, root),
-    });
+    return IS_PRODUCTION ? wrapped : Object.freeze(wrapped);
   }
 
   return compileCachedTableGrid(stateOrTable as Element);
@@ -768,14 +860,16 @@ export const getTableSpanIndex = (table: Element): TableSpanIndex => {
     rowIndex.set(row, index);
   });
 
-  for (const { row, rowSpan } of grid.anchors) {
-    if (rowSpan <= 1) continue;
+  if (grid.hasSpans) {
+    for (const { row, rowSpan } of grid.anchors) {
+      if (rowSpan <= 1) continue;
 
-    const endRow = Math.min(grid.height, row + rowSpan);
+      const endRow = Math.min(grid.height, row + rowSpan);
 
-    for (let r = row; r < endRow; r += 1) {
-      spannedRows.add(r);
-      if (r > row) spannedGaps.add(r);
+      for (let r = row; r < endRow; r += 1) {
+        spannedRows.add(r);
+        if (r > row) spannedGaps.add(r);
+      }
     }
   }
 

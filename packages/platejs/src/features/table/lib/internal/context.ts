@@ -6,7 +6,12 @@ import type {
 } from '../../../../core';
 import { ElementApi } from '../../../../core';
 import type { TableCellElement } from '../BaseTablePlugin';
-import { compileTableGrid, type TableGrid, type TableGridAnchor } from './grid';
+import {
+  compileTableGrid,
+  getTableGridAnchorAt,
+  type TableGrid,
+  type TableGridAnchor,
+} from './grid';
 
 export type TableContext = Readonly<{
   anchorAt: (row: number, col: number) => TableGridAnchor | null;
@@ -36,7 +41,8 @@ const createContext = (
   tablePath: Path,
   grid: TableGrid
 ): TableContext => {
-  const anchorAt = (row: number, col: number) => grid.slots[row]?.[col] ?? null;
+  const anchorAt = (row: number, col: number) =>
+    getTableGridAnchorAt(grid, row, col);
   const relativeCellPath = (path: Path) => {
     if (path.length === 2) return path;
     if (path.length !== tablePath.length + 2) return undefined;

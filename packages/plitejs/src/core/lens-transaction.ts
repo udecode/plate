@@ -1954,20 +1954,65 @@ export const wrapLensTransaction = <V extends Value>(
         );
       },
       replaceChildren: (
-        children: readonly Descendant[],
-        options: { at: Path }
+        arg: readonly unknown[],
+        options?: { at?: Path; newSelection?: unknown; root?: unknown }
       ) => {
         assertBlocksWritableHere();
         const snap = liveSnap();
+
+        if (!options?.at) {
+          const liftedSplices: Array<{
+            at: Path;
+            children: readonly Descendant[];
+            count?: number;
+            index?: number;
+          }> = [];
+
+          for (const splice of arg as ReadonlyArray<{
+            at: Path;
+            children: readonly Descendant[];
+            count?: number;
+            index?: number;
+          }>) {
+            const prepared = session.prepareInsertedBlocks(
+              splice.children,
+              viewRoot,
+              snap
+            );
+
+            runForTargetOrSelection(
+              { at: splice.at },
+              { mode: 'existing' },
+              (lifted) => {
+                if (lifted && PathApi.isPath(lifted.at)) {
+                  liftedSplices.push({
+                    ...splice,
+                    at: lifted.at,
+                    children: prepared,
+                  });
+                }
+              }
+            );
+          }
+          if (liftedSplices.length > 0) {
+            rawTx.nodes.replaceChildren(liftedSplices);
+          }
+          return;
+        }
+
         const prepared = session.prepareInsertedBlocks(
-          children,
+          arg as readonly Descendant[],
           viewRoot,
           snap
         );
 
-        runForTargetOrSelection(options, { mode: 'existing' }, (lifted) => {
-          rawTx.nodes.replaceChildren(prepared, lifted);
-        });
+        runForTargetOrSelection(
+          options as { at: Path },
+          { mode: 'existing' },
+          (lifted) => {
+            rawTx.nodes.replaceChildren(prepared, lifted);
+          }
+        );
       },
       set: (props: unknown, options?: { at?: unknown }) => {
         runForTargetOrSelection(

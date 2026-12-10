@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { Descendant, EditorCommit, NodeKey, Path } from '../..';
 import type { DocumentIndex } from '../../core/change/document-index';
 import { lazyRootOf } from '../../core/change/lazy-root';
+import { commitHasKeyRebinds } from '../../core/commit';
 import { getReadProjection } from '../../core/owner-store';
 import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
 import {
@@ -51,12 +52,13 @@ import {
   buildOrderedRootElements,
   createBlockFlowSpacerPool,
   type MountedTopLevelEntry,
+  populateWindowedEntriesFromFlat,
   pruneBlockFlowIslandsBeforeCommit,
   reconcileWindowedTopLevel,
   resolveBlockFlowIslandsAfterCommit,
   type RootIslandEntry,
   sameRootIslandEntries,
-  syncDirectBlockIndexAttr,
+  unwrapWindowedEntriesToFlat,
 } from './editable-block-flow-viewport';
 import { EditableDOMCommitFence } from './editable-dom-commit-fence';
 
@@ -303,19 +305,10 @@ export const EditableBlockFlow = ({
       };
 
       const convertFlatToWindowed = () => {
-        mountedEntries.clear();
-        for (let i = 0; i < topRecords.length; i += 1) {
-          const rec = topRecords[i];
-
-          mountedEntries.set(rec.nodeKey, {
-            index: i,
-            measured: false,
-            nodeKey: rec.nodeKey,
-            rec,
-            rowEl: null,
-          });
-        }
-        orderedEntries = Array.from(mountedEntries.values());
+        orderedEntries = populateWindowedEntriesFromFlat(
+          mountedEntries,
+          topRecords
+        );
         topRecords = [];
         lastDocIndex = null;
         isWindowedOrWrapped = true;
@@ -324,24 +317,9 @@ export const EditableBlockFlow = ({
       const convertWindowedToFlat = () => {
         spacerPool.clear();
         activeSpacerEls = [];
-        const carried: NativeChildRecord[] = [];
-
-        for (const entry of orderedEntries) {
-          if (entry.rowEl) {
-            if (entry.rec.dom && entry.rec.dom.parentNode === entry.rowEl) {
-              entry.rowEl.before(entry.rec.dom);
-            }
-            if (entry.rowEl.parentNode === rootEl) {
-              markDOMSyncMutationTarget(rootEl, 'childList');
-              entry.rowEl.remove();
-            }
-          }
-          syncDirectBlockIndexAttr(entry.rec.dom, entry.index, false);
-          carried.push(entry.rec);
-        }
+        topRecords = unwrapWindowedEntriesToFlat(rootEl, orderedEntries);
         mountedEntries.clear();
         orderedEntries = [];
-        topRecords = carried;
         lastDocIndex = null;
         isWindowedOrWrapped = false;
       };
@@ -457,7 +435,8 @@ export const EditableBlockFlow = ({
       const reconcileFromCurrentSnapshot = (
         forceSchema = false,
         forceSelectionExport = false,
-        extraForceKeys: ReadonlySet<NodeKey> | null = null
+        extraForceKeys: ReadonlySet<NodeKey> | null = null,
+        imperativeTrustKeys?: boolean
       ): Readonly<{ handledWithoutReact: boolean }> => {
         if (!host.isActive()) return { handledWithoutReact: false };
         if (host.hasBlockingStructuralDecorations()) {
@@ -509,32 +488,37 @@ export const EditableBlockFlow = ({
         const refreshedIslands = host.refreshDetachedIslands();
 
         reconciler.resetNeedsSelectionExport();
+        const trustKeys =
+          !schemaChanged &&
+          !isProjected &&
+          lastDocIndex !== null &&
+          (imperativeTrustKeys ?? pending.trustIdenticalChildKeys);
         const tailAnchor = getTailAnchor(rootEl);
         let updated: NativeChildRecord[] | null = null;
         let usedDelta = false;
         let deltaIslandMutated = false;
         let deltaSawIsland = false;
-
         const deltaResult = forcePlaceholderZero
           ? null
-          : host.runOwned(() =>
-              reconciler.tryReconcileRootByDelta({
-                forceCheckSchema: schemaChanged,
-                forceKeys: expandedForceKeys,
-                isProjected,
-                nextDocIndex,
-                prevDocIndex: lastDocIndex,
-                prevRecords: topRecords,
-                rootEl,
-                snapshotIndex: snapshot.index,
-                tailAnchor,
-              })
+          : reconciler.withTrustKeys(trustKeys, () =>
+              host.runOwned(() =>
+                reconciler.tryReconcileRootByDelta({
+                  forceCheckSchema: schemaChanged,
+                  forceKeys: expandedForceKeys,
+                  isProjected,
+                  nextDocIndex,
+                  prevDocIndex: lastDocIndex,
+                  prevRecords: topRecords,
+                  rootEl,
+                  snapshotIndex: snapshot.index,
+                  tailAnchor,
+                })
+              )
             );
 
         if (deltaResult) {
           if (deltaResult.kind === 'fallback') {
             host.triggerFallback();
-
             return { handledWithoutReact: false };
           }
           usedDelta = true;
@@ -544,19 +528,21 @@ export const EditableBlockFlow = ({
         } else {
           const nextRootKeys = readSnapshotRootNodeKeys(snapshot.index);
 
-          updated = host.runOwned(() =>
-            reconciler.reconcileChildren(
-              rootEl,
-              topRecords,
-              snapshot.children,
-              [],
-              null,
-              snapshot.index,
-              nextRootKeys,
-              tailAnchor,
-              schemaChanged,
-              expandedForceKeys,
-              forcePlaceholderZero
+          updated = reconciler.withTrustKeys(trustKeys, () =>
+            host.runOwned(() =>
+              reconciler.reconcileChildren(
+                rootEl,
+                topRecords,
+                snapshot.children,
+                [],
+                null,
+                snapshot.index,
+                nextRootKeys,
+                tailAnchor,
+                schemaChanged,
+                expandedForceKeys,
+                forcePlaceholderZero
+              )
             )
           );
         }
@@ -906,7 +892,9 @@ export const EditableBlockFlow = ({
             try {
               ({ handledWithoutReact } = reconcileFromCurrentSnapshot(
                 false,
-                commit.selectionChanged
+                commit.selectionChanged,
+                null,
+                !rootOrderChanged && !commitHasKeyRebinds(commit)
               ));
             } finally {
               editableRuntime.completeImperativeRootCommit(handledWithoutReact);

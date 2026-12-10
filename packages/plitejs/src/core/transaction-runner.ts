@@ -1617,6 +1617,8 @@ const buildCommonCommitFields = (
     dirtyStateKeys: [...snapshot.dirtyStateKeys],
     editor,
     effects: [...snapshot.effects],
+    hasKeyRebinds:
+      Boolean(snapshot.hadKeyRebinds) || snapshot.discardedNodeKeys.size > 0,
     ...(snapshot.origin !== undefined ? { origin: snapshot.origin } : {}),
     recreatedRoots:
       recreatedRoots && recreatedRoots.size > 0 ? recreatedRoots : undefined,
@@ -4319,6 +4321,9 @@ export const applyBuiltDocumentChange = (
   const { nodeKeyTransfers, storedCopies, ...applyOptions } = options;
 
   if (storedCopies?.length) {
+    const activeSnapshot = getTransactionSnapshot(editor);
+
+    if (activeSnapshot) activeSnapshot.hadKeyRebinds = true;
     const beforeIndex =
       step.indexedBefore.get(root) ?? valueRootIndex(step.before, root);
     const afterIndex =
@@ -4344,6 +4349,9 @@ export const applyBuiltDocumentChange = (
   }
 
   if (nodeKeyTransfers) {
+    const activeSnapshot = getTransactionSnapshot(editor);
+
+    if (activeSnapshot) activeSnapshot.hadKeyRebinds = true;
     const after = valueRootIndex(step.after, root);
     const owner = getEditorRuntimeOwner(editor);
     const lane = getReadProjectionLane(owner);

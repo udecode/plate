@@ -76,12 +76,11 @@ const targetKey = (
   root: string,
   nodeKey: NodeKey | null,
   path: Path,
-  event: EditorCorrectionEvent,
   correctionId: string
 ) =>
   `${root}\u0000${
     nodeKey ?? `${ROOT_NODE_KEY}:${path.join(',')}`
-  }\u0000${event}\u0000${correctionId}`;
+  }\u0000${correctionId}`;
 
 const fingerprintValue = (value: unknown) => {
   let left = 0x81_1c_9d_c5;
@@ -181,6 +180,9 @@ const INDEXED_CORRECTIONS_BY_REGISTRY = new WeakMap<
 
 const isImmutableCorrection = (correction: EditorCorrection): boolean => {
   if (!Object.isFrozen(correction)) return false;
+  if (Array.isArray(correction.event) && !Object.isFrozen(correction.event)) {
+    return false;
+  }
   const { query } = correction;
 
   if (typeof query !== 'object' || query === null) return true;
@@ -214,40 +216,46 @@ const indexCorrections = (editor: Editor) => {
     if (canCache && !isImmutableCorrection(correction)) {
       canCache = false;
     }
-    const bucket = getDefined(byEvent.get(correction.event));
+    const events = Array.isArray(correction.event)
+      ? correction.event
+      : [correction.event];
     const indexed: IndexedCorrection = { correction, id };
     const { query } = correction;
 
-    if (query === 'root') {
-      bucket.root.push(indexed);
-      continue;
-    }
+    for (const event of events) {
+      const bucket = getDefined(byEvent.get(event));
 
-    const queryType = query?.type;
-
-    if (typeof queryType === 'string') {
-      let list = bucket.byType.get(queryType);
-
-      if (!list) {
-        list = [];
-        bucket.byType.set(queryType, list);
+      if (query === 'root') {
+        bucket.root.push(indexed);
+        continue;
       }
-      list.push(indexed);
-    } else if (
-      Array.isArray(queryType) &&
-      queryType.every((t) => typeof t === 'string')
-    ) {
-      for (const typeName of queryType) {
-        let list = bucket.byType.get(typeName);
+
+      const queryType = query?.type;
+
+      if (typeof queryType === 'string') {
+        let list = bucket.byType.get(queryType);
 
         if (!list) {
           list = [];
-          bucket.byType.set(typeName, list);
+          bucket.byType.set(queryType, list);
         }
         list.push(indexed);
+      } else if (
+        Array.isArray(queryType) &&
+        queryType.every((t) => typeof t === 'string')
+      ) {
+        for (const typeName of queryType) {
+          let list = bucket.byType.get(typeName);
+
+          if (!list) {
+            list = [];
+            bucket.byType.set(typeName, list);
+          }
+          list.push(indexed);
+        }
+      } else {
+        bucket.wildcard.push(indexed);
       }
-    } else {
-      bucket.wildcard.push(indexed);
     }
   }
 
@@ -331,7 +339,7 @@ export const correctDocument = (
 
       const [, path] = entry;
       const nodeKey = getCachedNodeKey();
-      const key = targetKey(root, nodeKey, path, event, indexed.id);
+      const key = targetKey(root, nodeKey, path, indexed.id);
       const target: CorrectionTarget = {
         correction: indexed.correction,
         correctionId: indexed.id,

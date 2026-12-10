@@ -285,7 +285,7 @@ const syncItemRoleWrapper = (
   }
 };
 
-export const syncDirectBlockIndexAttr = (
+const syncDirectBlockIndexAttr = (
   el: HTMLElement | null,
   index: number,
   isVirtualized: boolean
@@ -916,4 +916,47 @@ export const alignResolvedNestedParents = (
   for (const parent of touchedNestedParents) {
     alignBlockFlowChildNodes(parent.contentHost, parent.children, 0, 0, null);
   }
+};
+
+export const populateWindowedEntriesFromFlat = (
+  mountedEntries: Map<NodeKey, MountedTopLevelEntry>,
+  topRecords: readonly NativeChildRecord[]
+): MountedTopLevelEntry[] => {
+  mountedEntries.clear();
+  for (let i = 0; i < topRecords.length; i += 1) {
+    const rec = topRecords[i];
+
+    mountedEntries.set(rec.nodeKey, {
+      index: i,
+      measured: false,
+      nodeKey: rec.nodeKey,
+      rec,
+      rowEl: null,
+    });
+  }
+
+  return Array.from(mountedEntries.values());
+};
+
+export const unwrapWindowedEntriesToFlat = (
+  rootEl: HTMLElement,
+  orderedEntries: readonly MountedTopLevelEntry[]
+): NativeChildRecord[] => {
+  const carried: NativeChildRecord[] = [];
+
+  for (const entry of orderedEntries) {
+    if (entry.rowEl) {
+      if (entry.rec.dom && entry.rec.dom.parentNode === entry.rowEl) {
+        entry.rowEl.before(entry.rec.dom);
+      }
+      if (entry.rowEl.parentNode === rootEl) {
+        markDOMSyncMutationTarget(rootEl, 'childList');
+        entry.rowEl.remove();
+      }
+    }
+    syncDirectBlockIndexAttr(entry.rec.dom, entry.index, false);
+    carried.push(entry.rec);
+  }
+
+  return carried;
 };

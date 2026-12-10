@@ -1,21 +1,19 @@
-import type {
-  EditorSelection,
-  EditorStateView,
-  Element,
-  ElementEntry,
-  GridCellSelection,
-  Location,
-  Node,
-  NodeKey,
-  NodeSelection,
-  NodeTarget,
-  Path,
-  Range,
-} from '../../../../core';
 import {
+  type EditorSelection,
+  type EditorStateView,
+  type Element,
   ElementApi,
+  type ElementEntry,
+  type GridCellSelection,
+  type Location,
+  type Node,
+  type NodeKey,
+  type NodeSelection,
+  type NodeTarget,
+  type Path,
   PathApi,
   PointApi,
+  type Range,
   RangeApi,
   SelectionApi,
 } from '../../../../core';
@@ -344,7 +342,7 @@ export const readTableSelection = (
       getTableSelectionBounds([anchor, focus]) ??
       failInvariant('Expected value to be defined');
     const bounds =
-      expansion === 'span-closure'
+      expansion === 'span-closure' && context.grid.hasSpans
         ? closeBoundsOverSpans(context, endpointBounds)
         : endpointBounds;
     const { anchors, complete } = getAnchorsWithinBounds(context, bounds);
@@ -434,16 +432,32 @@ export const readTableSelection = (
     const context =
       createTableContext(state, tablePath, root) ??
       failInvariant('Expected value to be defined');
+    const isSpanFree =
+      !context.grid.hasSpans && context.grid.problems.length === 0;
+    const totalCellCount = isSpanFree
+      ? context.grid.height * context.grid.width
+      : context.grid.anchors.length;
     const anchorsForPath = (path: Path): readonly TableGridAnchor[] => {
       if (path.length === tablePathLen) return context.grid.anchors;
       const relativeLen = path.length - tablePathLen;
 
       if (relativeLen === 1) {
-        return context.grid.anchorsByRow[path[tablePathLen]] ?? [];
+        if (!isSpanFree) {
+          return context.grid.anchorsByRow[path[tablePathLen]] ?? [];
+        }
+        const row = path[tablePathLen];
+        const list: TableGridAnchor[] = [];
+        for (let col = 0; col < context.grid.width; col += 1) {
+          const cellAnchor = context.anchorAt(row, col);
+          if (cellAnchor) list.push(cellAnchor);
+        }
+        return list;
       }
-      const anchor = context.anchorAtPath(
-        relativeLen === 2 ? path : path.slice(0, tablePathLen + 2)
-      );
+      const anchor = isSpanFree
+        ? context.anchorAt(path[tablePathLen], path[tablePathLen + 1])
+        : context.anchorAtPath(
+            relativeLen === 2 ? path : path.slice(0, tablePathLen + 2)
+          );
 
       return anchor ? [anchor] : [];
     };
@@ -456,7 +470,7 @@ export const readTableSelection = (
       anchors.forEach((anchor) => selected.add(anchor));
     }
     const anchors =
-      selected.size === context.grid.anchors.length
+      selected.size === totalCellCount
         ? [...context.grid.anchors]
         : Array.from(selected).sort((left, right) => left.order - right.order);
     const anchorCandidates = anchorsForPath(location.anchorPath);
@@ -468,11 +482,18 @@ export const readTableSelection = (
     const bounds =
       getTableSelectionBounds(anchors) ??
       failInvariant('Expected value to be defined');
-    const covered = getAnchorsWithinBounds(context, bounds);
-    const complete =
-      covered.complete &&
-      covered.anchors.length === anchors.length &&
-      covered.anchors.every((candidate) => selected.has(candidate));
+    const complete = isSpanFree
+      ? anchors.length ===
+        (bounds.maxRow - bounds.minRow + 1) *
+          (bounds.maxCol - bounds.minCol + 1)
+      : (() => {
+          const c = getAnchorsWithinBounds(context, bounds);
+          return (
+            c.complete &&
+            c.anchors.length === anchors.length &&
+            c.anchors.every((x) => selected.has(x))
+          );
+        })();
     const cellEntries = anchors.map((cell): ElementEntry<TableCellElement> => [
       cell.cell,
       tablePath.concat(cell.path),
@@ -888,18 +909,17 @@ export const createTableCellSelection = (
 
 export const createTableNodeSelection = (
   view: TableSelectionView
-): GridCellSelection | NodeSelection | null => {
-  if (view.cellEntries.length <= 1) return null;
-
-  return createTableCellSelection(
-    view.context,
-    view.tablePath,
-    view.anchors,
-    view.anchor,
-    view.focus,
-    view.root
-  );
-};
+): GridCellSelection | NodeSelection | null =>
+  view.cellEntries.length <= 1
+    ? null
+    : createTableCellSelection(
+        view.context,
+        view.tablePath,
+        view.anchors,
+        view.anchor,
+        view.focus,
+        view.root
+      );
 
 export const readTableSelectionViewMetrics = (): TableSelectionViewMetrics => ({
   cacheHitCount,
@@ -926,17 +946,20 @@ export const getTableSelectionNeighbor = (
       null
     );
   }
-
-  const target =
+  const row =
     direction === 'above'
-      ? { col: anchor.col, row: anchor.row - 1 }
+      ? anchor.row - 1
       : direction === 'below'
-        ? { col: anchor.col, row: anchor.row + anchor.rowSpan }
-        : direction === 'left'
-          ? { col: anchor.col - 1, row: anchor.row }
-          : { col: anchor.col + anchor.colSpan, row: anchor.row };
+        ? anchor.row + anchor.rowSpan
+        : anchor.row;
+  const col =
+    direction === 'left'
+      ? anchor.col - 1
+      : direction === 'right'
+        ? anchor.col + anchor.colSpan
+        : anchor.col;
 
-  return context.anchorAt(target.row, target.col);
+  return context.anchorAt(row, col);
 };
 
 export type TableSelectionEdge = 'bottom' | 'left' | 'right' | 'top';
@@ -944,32 +967,21 @@ export type TableSelectionEdge = 'bottom' | 'left' | 'right' | 'top';
 export const getTableSelectionExpansion = (
   view: TableSelectionView,
   edge: TableSelectionEdge
-): Readonly<{
-  anchor: TableGridAnchor;
-  focus: TableGridAnchor;
-}> | null => {
+): Readonly<{ anchor: TableGridAnchor; focus: TableGridAnchor }> | null => {
   const target = getTableSelectionNeighbor(
     view.context,
     view.focus,
     edge === 'top' ? 'above' : edge === 'bottom' ? 'below' : edge
   );
 
-  if (!target) return null;
-
-  return Object.freeze({ anchor: view.anchor, focus: target });
+  return target ? Object.freeze({ anchor: view.anchor, focus: target }) : null;
 };
 
-export const isRectangularTableSelection = (view: TableSelectionView) => {
-  const selectedArea = view.anchors.reduce(
-    (area, anchor) => area + anchor.colSpan * anchor.rowSpan,
-    0
-  );
-  const boundsArea =
+export const isRectangularTableSelection = (view: TableSelectionView) =>
+  view.complete &&
+  view.anchors.reduce((a, x) => a + x.colSpan * x.rowSpan, 0) ===
     (view.bounds.maxCol - view.bounds.minCol + 1) *
-    (view.bounds.maxRow - view.bounds.minRow + 1);
-
-  return view.complete && selectedArea === boundsArea;
-};
+      (view.bounds.maxRow - view.bounds.minRow + 1);
 
 export const projectTableSelection = (view: TableSelectionView): Element => {
   const rows = view.table.children

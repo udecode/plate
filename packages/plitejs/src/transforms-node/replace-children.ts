@@ -156,102 +156,93 @@ const findNewNodes = (
   return found;
 };
 
-const sameElementPropsExcludingChildren = (
-  left: Node,
-  right: Node
-): boolean => {
-  if (!ElementApi.isElement(left) || !ElementApi.isElement(right)) return false;
-  if (left.type !== right.type) return false;
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
+export const replaceChildSplices = <
+  V extends Value,
+  TPlugins extends readonly unknown[],
+>(
+  editor: Editor<V, TPlugins>,
+  splices: ReadonlyArray<
+    Readonly<{
+      at: Path;
+      children: ReadonlyArray<ElementOrTextIn<NoInfer<V>>>;
+      count?: number;
+      index?: number;
+    }>
+  >,
+  { newSelection }: Pick<NodeReplaceChildrenOptions, 'newSelection'> = {}
+) => {
+  const runs: Array<{
+    children: readonly Descendant[];
+    index: number;
+    path: Path;
+    removeCount: number;
+    removed: readonly Descendant[];
+  }> = [];
 
-  if (leftKeys.length !== rightKeys.length) return false;
-  for (const key of leftKeys) {
-    if (key === 'children') continue;
-    if (
-      !Object.hasOwn(right, key) ||
-      !Object.is(
-        (left as Record<string, unknown>)[key],
-        (right as Record<string, unknown>)[key]
-      )
-    ) {
-      return false;
-    }
-  }
+  for (const s of splices) {
+    const parent = getParentChildren(editor, s.at);
+    const idx = s.index ?? 0;
+    const removeCount = s.count ?? parent.length - idx;
 
-  return true;
-};
-
-type ExtractedChildRun = Readonly<{
-  children: readonly Descendant[];
-  index: number;
-  path: Path;
-  removeCount: number;
-  removed: readonly Descendant[];
-}>;
-
-const extractSingleSpliceChildRuns = (
-  replacedChildren: readonly Descendant[],
-  replacements: readonly Descendant[],
-  at: Path,
-  index: number
-): ExtractedChildRun[] | null => {
-  if (
-    replacedChildren.length !== replacements.length ||
-    replacements.length < 2
-  ) {
-    return null;
-  }
-
-  const runs: ExtractedChildRun[] = [];
-
-  for (let i = 0; i < replacements.length; i += 1) {
-    const before = replacedChildren[i];
-    const after = replacements[i];
-
-    if (before === after) continue;
-    if (!sameElementPropsExcludingChildren(before, after)) return null;
-
-    const beforeChildren = (before as { children: readonly Descendant[] })
-      .children;
-    const afterChildren = (after as { children: readonly Descendant[] })
-      .children;
-    const minLen = Math.min(beforeChildren.length, afterChildren.length);
-    let prefix = 0;
-
-    while (
-      prefix < minLen &&
-      beforeChildren[prefix] === afterChildren[prefix]
-    ) {
-      prefix += 1;
-    }
-
-    let suffix = 0;
-    const maxSuffix = minLen - prefix;
-
-    while (
-      suffix < maxSuffix &&
-      beforeChildren[beforeChildren.length - 1 - suffix] ===
-        afterChildren[afterChildren.length - 1 - suffix]
-    ) {
-      suffix += 1;
-    }
-
-    const removeCount = beforeChildren.length - prefix - suffix;
-    const insertedCount = afterChildren.length - prefix - suffix;
-
-    if (removeCount === 0 && insertedCount === 0) continue;
-
+    if (removeCount === 0 && s.children.length === 0) continue;
     runs.push({
-      children: afterChildren.slice(prefix, prefix + insertedCount),
-      index: prefix,
-      path: [...at, index + i],
+      children: s.children,
+      index: idx,
+      path: s.at,
       removeCount,
-      removed: beforeChildren.slice(prefix, prefix + removeCount),
+      removed:
+        removeCount > 0
+          ? (parent.slice(idx, idx + removeCount) as Descendant[])
+          : [],
     });
   }
+  if (runs.length === 0) return;
 
-  return runs.length > 0 ? runs : null;
+  const owner = getEditorRuntimeOwner(editor);
+  const kept = keepElementIds(
+    owner,
+    runs.map(
+      (r) =>
+        [r.removed, r.children] as [
+          readonly Descendant[],
+          readonly Descendant[],
+        ]
+    )
+  );
+  const storedCopies: Array<{ path: Path; source: Descendant }> = [];
+  const finalRuns: ChildRun[] = runs.map((r, i) => {
+    const next = mintMissingElementIds(editor, owner, kept[i]);
+
+    if (next.length > 0) {
+      storedCopies.push(...findNewNodes(owner, r.children, r.path, r.index));
+    }
+
+    return {
+      children: next,
+      index: r.index,
+      path: r.path,
+      removeCount: r.removeCount,
+    };
+  });
+  const apply = () =>
+    applyBuiltDocumentChange(
+      editor,
+      (builder, root) => builder.replaceChildRuns(root, finalRuns),
+      {
+        storedCopies: storedCopies.length > 0 ? storedCopies : undefined,
+        ...(newSelection === undefined
+          ? {}
+          : {
+              selection: {
+                root: getEditorUpdateRoot(editor),
+                value: newSelection,
+              },
+            }),
+      }
+    );
+
+  if (newSelection === undefined) withoutPlacement(editor, apply);
+  else apply();
 };
 
 export const replaceChildren = <
@@ -275,86 +266,6 @@ export const replaceChildren = <
     index + replacementCount
   ) as Descendant[];
   const owner = getEditorRuntimeOwner(editor);
-  const extractedRuns = extractSingleSpliceChildRuns(
-    replacedChildren,
-    replacements,
-    at,
-    index
-  );
-
-  if (extractedRuns) {
-    const keptSlices = keepElementIds(
-      owner,
-      extractedRuns.map(
-        (run) =>
-          [run.removed, run.children] as [
-            readonly Descendant[],
-            readonly Descendant[],
-          ]
-      )
-    );
-    const finalRuns: ChildRun[] = [];
-    const storedCopies: Array<{ path: Path; source: Descendant }> = [];
-    const nodeKeyTransfers: Array<{ path: Path; source: Descendant }> = [];
-
-    for (let i = 0; i < extractedRuns.length; i += 1) {
-      const run = extractedRuns[i];
-      const nextSlice = mintMissingElementIds(editor, owner, keptSlices[i]);
-
-      finalRuns.push({
-        children: nextSlice,
-        index: run.index,
-        path: run.path,
-        removeCount: run.removeCount,
-      });
-      if (nextSlice.length > 0) {
-        storedCopies.push(
-          ...findNewNodes(owner, run.children, run.path, run.index)
-        );
-      }
-      if (preserveKeys && run.removeCount > 0 && nextSlice.length > 0) {
-        const pairCount = Math.min(run.removeCount, nextSlice.length);
-
-        for (let j = 0; j < pairCount; j += 1) {
-          const source = run.removed[j];
-          const child = nextSlice[j];
-
-          if (
-            NodeApi.isElement(source) &&
-            Object.hasOwn(source, 'id') &&
-            NodeApi.isElement(child) &&
-            child.id !== source.id
-          ) {
-            continue;
-          }
-          nodeKeyTransfers.push({
-            path: [...run.path, run.index + j],
-            source,
-          });
-        }
-      }
-    }
-
-    const updateRoot = getEditorUpdateRoot(editor);
-    const apply = () =>
-      applyBuiltDocumentChange(
-        editor,
-        (builder, root) => builder.replaceChildRuns(root, finalRuns),
-        {
-          nodeKeyTransfers:
-            nodeKeyTransfers.length > 0 ? nodeKeyTransfers : undefined,
-          storedCopies: storedCopies.length > 0 ? storedCopies : undefined,
-          ...(newSelection === undefined
-            ? {}
-            : { selection: { root: updateRoot, value: newSelection } }),
-        }
-      );
-
-    if (newSelection === undefined) withoutPlacement(editor, apply);
-    else apply();
-
-    return;
-  }
 
   const [keptChildren] = keepElementIds(owner, [
     [replacedChildren, replacements],
@@ -368,27 +279,27 @@ export const replaceChildren = <
       updateRoot
       ? liveSelection
       : null;
-  const pointIsReplaced = (point: Point) =>
-    point.path.length > at.length &&
-    at.every((part, depth) => point.path[depth] === part) &&
-    point.path[at.length] >= index &&
-    point.path[at.length] < index + replacedChildren.length;
-  const mapPointByReference = (point: Point) => {
-    const target = NodeApi.get(editor, point.path);
-    const relativePath = findNodeReferencePath(replacements, target);
-
-    return relativePath
-      ? {
-          ...point,
-          path: [...at, index + relativePath[0], ...relativePath.slice(1)],
-        }
-      : null;
-  };
   const pathIsReplaced = (path: readonly number[]) =>
     path.length > at.length &&
     at.every((part, depth) => path[depth] === part) &&
     path[at.length] >= index &&
     path[at.length] < index + replacedChildren.length;
+  const mapPathByReference = (path: Path) => {
+    const relativePath = findNodeReferencePath(
+      replacements,
+      NodeApi.get(editor, path)
+    );
+
+    return relativePath
+      ? [...at, index + relativePath[0], ...relativePath.slice(1)]
+      : null;
+  };
+  const pointIsReplaced = (point: Point) => pathIsReplaced(point.path);
+  const mapPointByReference = (point: Point) => {
+    const path = mapPathByReference(point.path);
+
+    return path ? { ...point, path } : null;
+  };
   const retainedSelection = (() => {
     if (!selection) return undefined;
 
@@ -396,17 +307,10 @@ export const replaceChildren = <
       case 'node': {
         if (!selection.paths.every(pathIsReplaced)) return undefined;
         {
-          const mapped = selection.paths.map((path) => {
-            const target = NodeApi.get(editor, path);
-            const relativePath = findNodeReferencePath(replacements, target);
-
-            return {
-              path: relativePath
-                ? [...at, index + relativePath[0], ...relativePath.slice(1)]
-                : null,
-              source: path,
-            };
-          });
+          const mapped = selection.paths.map((path) => ({
+            path: mapPathByReference(path),
+            source: path,
+          }));
           const paths = mapped.flatMap(({ path }) => (path ? [path] : []));
           const first = paths[0];
 
@@ -437,16 +341,8 @@ export const replaceChildren = <
         ) {
           return undefined;
         }
-        const mapCell = (cellPath: Path) => {
-          const target = NodeApi.get(editor, cellPath);
-          const relativePath = findNodeReferencePath(replacements, target);
-
-          return relativePath
-            ? [...at, index + relativePath[0], ...relativePath.slice(1)]
-            : null;
-        };
-        const anchorCellPath = mapCell(selection.anchorCellPath);
-        const focusCellPath = mapCell(selection.focusCellPath);
+        const anchorCellPath = mapPathByReference(selection.anchorCellPath);
+        const focusCellPath = mapPathByReference(selection.focusCellPath);
 
         if (
           !anchorCellPath ||

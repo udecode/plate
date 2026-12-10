@@ -11,6 +11,7 @@ import type {
 } from '../types';
 import {
   compileTableGrid,
+  getTableColumnCount,
   getTableColumnSizes,
   isTableColumnSizes,
 } from './grid';
@@ -143,7 +144,7 @@ export const getResolvedColumnWidthsForReview = (
   reviewOf: NodeReviewReader | undefined,
   state: TableWidthState
 ): readonly number[] => {
-  const columnCount = compileTableGrid(table).width;
+  const columnCount = getTableColumnCount(table);
   const columnWidths = getShownColumnSizesForReview(table, reviewOf);
   const fallbackWidth = getFallbackColumnWidth({
     columnCount,
@@ -328,7 +329,7 @@ export const createTableResize = (
     };
   }
 
-  const columnCount = compileTableGrid(table).width;
+  const columnCount = getTableColumnCount(table);
   const index = target.colIndex;
 
   if (!Number.isSafeInteger(index) || index < 0 || index >= columnCount) {

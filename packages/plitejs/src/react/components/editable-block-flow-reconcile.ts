@@ -97,6 +97,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     disposeFlowRecord(textFlowByNodeKey, tf);
   const unbindSubtree = (rec: NativeChildRecord) =>
     unbindBlockFlowSubtree(ctx, rec);
+  let trustIdenticalChildKeys = false;
 
   let inBatchedInitialMount = false;
   const mountTextFlowOnElement = (
@@ -781,6 +782,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         prevRecords,
         revisionMap,
         snapshotIndex,
+        trustIdenticalChildKeys,
       }));
     }
 
@@ -985,5 +987,13 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     },
     tryReconcileRootByDelta,
     unbindSubtree,
+    withTrustKeys: <T>(trust: boolean, fn: () => T): T => {
+      trustIdenticalChildKeys = trust;
+      try {
+        return fn();
+      } finally {
+        trustIdenticalChildKeys = false;
+      }
+    },
   };
 };

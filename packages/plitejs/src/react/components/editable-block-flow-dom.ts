@@ -849,6 +849,7 @@ export const scanUnchangedBlockFlowEdges = ({
   prevRecords,
   revisionMap,
   snapshotIndex,
+  trustIdenticalChildKeys = false,
 }: Readonly<{
   checkHeldDetached: boolean;
   ctx: Readonly<{
@@ -867,6 +868,7 @@ export const scanUnchangedBlockFlowEdges = ({
   prevRecords: readonly NativeChildRecord[];
   revisionMap: ReadonlyMap<NodeKey, number> | undefined;
   snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
+  trustIdenticalChildKeys?: boolean;
 }>): Readonly<{ prefixLen: number; suffixLen: number }> => {
   const prevCount = prevRecords.length;
   const nextCount = nextChildren.length;
@@ -874,38 +876,40 @@ export const scanUnchangedBlockFlowEdges = ({
   const nextIsSingleChild = nextCount === 1;
   const probeDepth = parentPath.length;
   const probePath: number[] = isRootLevel ? [0] : [...parentPath, 0];
+  const canReuse = (
+    prevRec: NativeChildRecord,
+    child: Descendant,
+    idx: number
+  ) => {
+    if (
+      prevRec.node !== child ||
+      prevRec.isLast !== (idx === nextCount - 1) ||
+      prevRec.isSingleChild !== nextIsSingleChild
+    ) {
+      return false;
+    }
+    const childKey = explicitKeys
+      ? explicitKeys[idx]
+      : trustIdenticalChildKeys
+        ? prevRec.nodeKey
+        : ((probePath[probeDepth] = idx), snapshotIndex.keyAt(probePath));
+
+    return (
+      childKey !== null &&
+      prevRec.nodeKey === childKey &&
+      !forceKeys?.has(childKey) &&
+      (revisionMap?.get(childKey) ?? 0) === prevRec.ownRenderRevision &&
+      !lease?.keepsDrawn(childKey) &&
+      !(checkHeldDetached && readPathByNodeKey(ctx.editor, childKey) === null)
+    );
+  };
+
   let prefixLen = 0;
 
   while (prefixLen < minCount) {
     const prevRec = prevRecords[prefixLen];
-    const child = nextChildren[prefixLen];
 
-    if (
-      prevRec.node !== child ||
-      prevRec.isLast !== (prefixLen === nextCount - 1) ||
-      prevRec.isSingleChild !== nextIsSingleChild
-    ) {
-      break;
-    }
-    let childKey: NodeKey | null;
-    if (explicitKeys) {
-      childKey = explicitKeys[prefixLen];
-    } else {
-      probePath[probeDepth] = prefixLen;
-      childKey = snapshotIndex.keyAt(probePath);
-    }
-
-    if (
-      !childKey ||
-      prevRec.nodeKey !== childKey ||
-      forceKeys?.has(childKey) ||
-      (revisionMap ? (revisionMap.get(childKey) ?? 0) : 0) !==
-        prevRec.ownRenderRevision ||
-      lease?.keepsDrawn(childKey) ||
-      (checkHeldDetached && readPathByNodeKey(ctx.editor, childKey) === null)
-    ) {
-      break;
-    }
+    if (!canReuse(prevRec, nextChildren[prefixLen], prefixLen)) break;
     nextRecords[prefixLen] = prevRec;
     prefixLen += 1;
   }
@@ -914,37 +918,10 @@ export const scanUnchangedBlockFlowEdges = ({
   let suffixLen = 0;
 
   while (suffixLen < maxSuffix) {
-    const prevIdx = prevCount - 1 - suffixLen;
+    const prevRec = prevRecords[prevCount - 1 - suffixLen];
     const nextIdx = nextCount - 1 - suffixLen;
-    const prevRec = prevRecords[prevIdx];
-    const child = nextChildren[nextIdx];
 
-    if (
-      prevRec.node !== child ||
-      prevRec.isLast !== (nextIdx === nextCount - 1) ||
-      prevRec.isSingleChild !== nextIsSingleChild
-    ) {
-      break;
-    }
-    let childKey: NodeKey | null;
-    if (explicitKeys) {
-      childKey = explicitKeys[nextIdx];
-    } else {
-      probePath[probeDepth] = nextIdx;
-      childKey = snapshotIndex.keyAt(probePath);
-    }
-
-    if (
-      !childKey ||
-      prevRec.nodeKey !== childKey ||
-      forceKeys?.has(childKey) ||
-      (revisionMap ? (revisionMap.get(childKey) ?? 0) : 0) !==
-        prevRec.ownRenderRevision ||
-      lease?.keepsDrawn(childKey) ||
-      (checkHeldDetached && readPathByNodeKey(ctx.editor, childKey) === null)
-    ) {
-      break;
-    }
+    if (!canReuse(prevRec, nextChildren[nextIdx], nextIdx)) break;
     nextRecords[nextIdx] = prevRec;
     suffixLen += 1;
   }

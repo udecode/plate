@@ -2,6 +2,7 @@ import type React from 'react';
 
 import type { Descendant, EditorSnapshot, NodeKey } from '../..';
 import { lazyRootOf } from '../../core/change/lazy-root';
+import { commitHasKeyRebinds } from '../../core/commit';
 import { getEditorRuntime } from '../../core/editor-runtime';
 import { DOMEditor, IS_NODE_MAP_DIRTY } from '../../dom/internal';
 import { getNativeRendererTemplateResolver } from '../../internal/dom-text-sync';
@@ -132,6 +133,7 @@ export type PendingBlockFlowReconcile = Readonly<{
   forceKeys: Set<NodeKey> | null;
   hadDocCommit: boolean;
   schemaChanged: boolean;
+  trustIdenticalChildKeys: boolean;
 }>;
 
 type BlockFlowHostControllerOptions = Readonly<{
@@ -202,6 +204,7 @@ export const createBlockFlowHostController = ({
   let fellBack = false;
   let pendingSchemaChanged = false;
   let pendingDocCommit = false;
+  let pendingTrustIdenticalChildKeys = true;
   let pendingForceKeys: Set<NodeKey> | null = null;
   let activeTextPortals: NativeTextPortalEntry[] = [];
   let activeNestedIslands: NestedIslandPortalEntry[] = [];
@@ -298,14 +301,19 @@ export const createBlockFlowHostController = ({
     docCommit = false,
     forceKeys,
     schemaChanged = false,
+    trustIdenticalChildKeys = false,
   }: Readonly<{
     docCommit?: boolean;
     forceKeys?: readonly NodeKey[];
     schemaChanged?: boolean;
+    trustIdenticalChildKeys?: boolean;
   }>) => {
     if (!isActive()) return;
     if (schemaChanged) pendingSchemaChanged = true;
-    if (docCommit) pendingDocCommit = true;
+    if (docCommit) {
+      pendingDocCommit = true;
+      if (!trustIdenticalChildKeys) pendingTrustIdenticalChildKeys = false;
+    }
     if (forceKeys && forceKeys.length > 0) {
       pendingForceKeys ??= new Set<NodeKey>();
       for (const key of forceKeys) pendingForceKeys.add(key);
@@ -318,10 +326,15 @@ export const createBlockFlowHostController = ({
       forceKeys: pendingForceKeys,
       hadDocCommit: pendingDocCommit,
       schemaChanged: pendingSchemaChanged,
+      trustIdenticalChildKeys:
+        pendingDocCommit &&
+        !pendingSchemaChanged &&
+        pendingTrustIdenticalChildKeys,
     };
 
     pendingSchemaChanged = false;
     pendingDocCommit = false;
+    pendingTrustIdenticalChildKeys = true;
     pendingForceKeys = null;
     if (!editableRuntime?.compositionLease?.held) {
       deferredBlockingFallback = false;
@@ -532,7 +545,12 @@ export const createBlockFlowHostController = ({
         }
 
         onBeforeDocCommit?.(snapshot);
-        requestReconcile({ docCommit: true, schemaChanged });
+        requestReconcile({
+          docCommit: true,
+          schemaChanged,
+          trustIdenticalChildKeys:
+            !schemaChanged && !rootOrderChanged && !commitHasKeyRebinds(commit),
+        });
       }
     );
 

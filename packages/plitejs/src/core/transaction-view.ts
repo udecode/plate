@@ -16,6 +16,7 @@ import type {
   EditorDocumentValue,
   EditorEffectType,
   EditorMarks,
+  EditorReplaceChildrenOptions,
   EditorSelectionBlockOptions,
   EditorStateField,
   EditorStateMarksApi,
@@ -95,6 +96,7 @@ import {
   unwrapNodes,
   wrapNodes,
 } from '../transforms-node';
+import { replaceChildSplices } from '../transforms-node/replace-children';
 import {
   applyMove,
   collapse as collapseSelection,
@@ -1854,26 +1856,56 @@ export const getUpdateView = <
         return getActiveDocumentChangeBuilder(editor).changeRevision !== before;
       });
     }) ?? false;
-  const replaceChildrenNodes: EditorTransactionNodesApi<V>['replaceChildren'] =
-    (children, options) => {
-      if (options.root !== undefined) {
-        const { root, ...pathOptions } = options;
-
-        assertActive();
-        runWithMutationRoot(editor, toInternalRoot(root), () => {
-          replaceChildren(editor, children, pathOptions);
+  const replaceChildrenNodes = ((
+    arg: readonly unknown[],
+    options?: Record<string, unknown>
+  ) => {
+    if (!options || !('at' in options)) {
+      const batch = options as
+        | { newSelection?: Selection | null; root?: NamedRootKey }
+        | undefined;
+      const splices = arg as ReadonlyArray<
+        Readonly<{
+          at: Path;
+          children: ReadonlyArray<ElementOrTextIn<V>>;
+          count?: number;
+          index?: number;
+        }>
+      >;
+      const run = () =>
+        replaceChildSplices(editor, splices, {
+          newSelection: batch?.newSelection,
         });
-        return;
+
+      if (batch?.root !== undefined) {
+        assertActive();
+        runWithMutationRoot(editor, toInternalRoot(batch.root), run);
+      } else {
+        runActive(run);
       }
+      return;
+    }
 
-      runTargetMutation(options, (resolvedOptions) => {
-        const at = resolvedOptions?.at;
+    const single = options as EditorReplaceChildrenOptions;
+    const children = arg as ReadonlyArray<ElementOrTextIn<V>>;
 
-        if (!at || !LocationApi.isPath(at)) return;
+    if (single.root !== undefined) {
+      const { root, ...pathOptions } = single;
 
-        replaceChildren(editor, children, { ...options, at });
+      assertActive();
+      runWithMutationRoot(editor, toInternalRoot(root), () => {
+        replaceChildren(editor, children, pathOptions);
       });
-    };
+      return;
+    }
+
+    runTargetMutation(single, (resolvedOptions) => {
+      const at = resolvedOptions?.at;
+
+      if (!at || !LocationApi.isPath(at)) return;
+      replaceChildren(editor, children, { ...single, at });
+    });
+  }) as EditorTransactionNodesApi<V>['replaceChildren'];
 
   const { persisted: _persisted, ...transactionState } = state;
   const tx: EditorCoreUpdateTransaction<V> = {

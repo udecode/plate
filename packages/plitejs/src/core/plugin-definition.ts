@@ -344,12 +344,23 @@ const freezeCorrectionDescriptor = (correction: unknown): unknown => {
     }
   }
 
-  if (Object.isFrozen(record) && frozenQuery === query) {
+  const rawEvent = record.event;
+  const frozenEvent =
+    Array.isArray(rawEvent) && !Object.isFrozen(rawEvent)
+      ? Object.freeze(Array.from(rawEvent))
+      : rawEvent;
+
+  if (
+    Object.isFrozen(record) &&
+    frozenQuery === query &&
+    frozenEvent === rawEvent
+  ) {
     return record;
   }
 
   return Object.freeze({
     ...record,
+    ...(frozenEvent !== rawEvent ? { event: frozenEvent } : {}),
     ...(frozenQuery !== query ? { query: frozenQuery } : {}),
   });
 };

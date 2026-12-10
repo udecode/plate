@@ -2094,11 +2094,22 @@ const withViewTransaction = <V extends Value>(
             base(nodes, options)
           ) ?? false
       ),
-      replaceChildren: customPolicy((base) => (children, options) => {
-        runImplicitSelectionMutation({ at: options.at }, () => {
-          base(children, options);
-        });
-      }),
+      replaceChildren: customPolicy(
+        (base) =>
+          ((arg: readonly unknown[], options?: { at?: unknown }) => {
+            runImplicitSelectionMutation(
+              {
+                at:
+                  options && 'at' in options
+                    ? options.at
+                    : (arg as ReadonlyArray<{ at?: unknown }>)[0]?.at,
+              },
+              () => {
+                (base as (a: unknown, b?: unknown) => void)(arg, options);
+              }
+            );
+          }) as typeof base
+      ),
       set: customPolicy(
         (base) =>
           ((...args: Parameters<typeof base>) => {
