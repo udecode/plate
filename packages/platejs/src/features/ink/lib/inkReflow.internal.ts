@@ -155,12 +155,16 @@ export const classifyInkMark = (
         ? 0.8 * lh
         : 1.2 * lh;
 
+    const spanX = Math.abs(lastSample[0] - firstSample[0]);
+    const spanY = Math.abs(lastSample[1] - firstSample[1]);
+
     if (
       lh > 0 &&
       bounds.height <= maxFlowHeight &&
       bounds.width >= minFlowWidth &&
       pathLen > 0 &&
-      Math.abs(lastSample[0] - firstSample[0]) >= 0.75 * pathLen &&
+      spanX >= 0.75 * pathLen &&
+      spanY <= 0.25 * spanX &&
       isMonotoneAxis(samples, 0, 0.35 * lh)
     ) {
       return 'flow';

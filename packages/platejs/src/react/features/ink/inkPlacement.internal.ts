@@ -68,6 +68,7 @@ export type InkPlaced = Readonly<{
       mark: InkMark;
       pin?: InkScrollPin;
       strokes?: ReadonlyArray<readonly InkSample[]>;
+      wrapSplit?: true;
     }>
   >;
 }>;
@@ -268,6 +269,7 @@ const placeInkMarks = (
       mark,
       ...(pin && { pin: pinAt(pin, clipAncestors) }),
       ...(placement.strokes && { strokes: placement.strokes }),
+      ...(placement.wrapSplit && { wrapSplit: true as const }),
     });
   }
 

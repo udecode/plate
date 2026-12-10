@@ -188,9 +188,9 @@ export type InkCopy = Readonly<{
   lines: readonly InkLine[];
   text: string;
   /**
-   * A digest of the content properties of the block's inline voids at their
-   * offsets, excluding metadata such as ids and review marks, so a mention
-   * swapped for another reads as changed.
+   * A digest of the content properties of the block's inline voids in document
+   * order, excluding metadata such as ids and review marks, so a mention
+   * swapped for another reads as changed while prefix text edits stay live.
    */
   voids?: string;
   width: number;

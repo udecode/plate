@@ -938,6 +938,7 @@ export function renderInkPassageSvgFor(
     dy: number;
     mark: InkMark;
     strokes?: ReadonlyArray<readonly InkSample[]>;
+    wrapSplit?: true;
   }> = [];
   const copiesByMark = new Map<string, readonly InkCopy[]>();
 
@@ -958,6 +959,7 @@ export function renderInkPassageSvgFor(
     let dx = -blockEntry.left;
     let dy = -blockEntry.top;
     let drifted: true | undefined;
+    let wrapSplit: true | undefined;
     let strokes: ReadonlyArray<readonly InkSample[]> | undefined;
 
     if (!allExactSingleCopy) {
@@ -1062,6 +1064,7 @@ export function renderInkPassageSvgFor(
         if (!placed) continue;
         ({ dx, dy } = placed);
         if (placed.drifted) drifted = true;
+        if (placed.wrapSplit) wrapSplit = true;
         if (placed.strokes && placed.strokes.length > 0) {
           ({ strokes } = placed);
         }
@@ -1075,6 +1078,7 @@ export function renderInkPassageSvgFor(
       dy,
       mark,
       ...(strokes ? { strokes } : {}),
+      ...(wrapSplit ? { wrapSplit: true as const } : {}),
     });
   }
 

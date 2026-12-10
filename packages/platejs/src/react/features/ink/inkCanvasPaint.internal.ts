@@ -19,6 +19,7 @@ export type PlacedImageMark = {
   mark: InkMark;
   resynthesized?: true;
   strokes?: ReadonlyArray<readonly InkSample[]>;
+  wrapSplit?: true;
 };
 
 export const resolveVoidCanvasScale = (

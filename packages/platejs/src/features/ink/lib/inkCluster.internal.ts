@@ -61,6 +61,7 @@ export type InkClusterPlacedItem = Readonly<{
   dy: number;
   mark: InkMark;
   strokes?: ReadonlyArray<readonly InkSample[]>;
+  wrapSplit?: true;
 }>;
 
 /** Memoize immutable `(mark, copy)` projections keyed by object identity. */
@@ -750,7 +751,7 @@ const applyAligned = <T extends InkClusterPlacedItem>(
   const clearDrifted =
     item.drifted === true &&
     leaderDrifted === undefined &&
-    !hasOwnTextRuns(item.mark);
+    (!hasOwnTextRuns(item.mark) || item.wrapSplit === true);
 
   if (item.dx !== nextDx || item.dy !== nextDy || clearDrifted) {
     const next: T = { ...item, dx: nextDx, dy: nextDy };

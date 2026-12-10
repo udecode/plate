@@ -56,6 +56,7 @@ export type InkPlacement = Readonly<{
   resynthesized?: true;
   strokes?: ReadonlyArray<readonly InkSample[]>;
   type: 'ink';
+  wrapSplit?: true;
 }> | null;
 
 type Point = readonly [x: number, y: number];
@@ -113,9 +114,15 @@ export const inkText = (schema: InkSchema, block: Node): InkText => {
 
   if (!read) {
     let text = '';
+    let voidSlot = 0;
     const voids: string[] = [];
     const walk = (node: Node) => {
-      if (TextApi.isText(node)) text += node.text;
+      if (TextApi.isText(node)) {
+        for (const ch of node.text) {
+          if (ch === INK_VOID) voidSlot += 1;
+        }
+        text += node.text;
+      }
       if (!ElementApi.isElement(node)) return;
       for (const child of node.children) {
         if (
@@ -123,7 +130,8 @@ export const inkText = (schema: InkSchema, block: Node): InkText => {
           schema.isInline(child) &&
           schema.isVoid(child)
         ) {
-          voids.push(voidEntry(schema, child, text.length));
+          voids.push(voidEntry(schema, child, voidSlot));
+          voidSlot += 1;
           text += INK_VOID;
         } else {
           walk(child);
@@ -705,7 +713,7 @@ export const placeMark = ({
       primary.now.box.top - primary.block.top + (liveRun.top - savedLine.top);
     const dx = clampInlineDx(rawDx, primary.now);
 
-    return { drifted: true, dx, dy, type: 'ink' };
+    return { drifted: true, dx, dy, type: 'ink', wrapSplit: true };
   };
 
   if (matchedBlocks.length === 1) {

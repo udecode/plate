@@ -562,6 +562,7 @@ const capturePassage = (
         mark,
         ...(placement.resynthesized ? { resynthesized: true as const } : {}),
         ...(placement.strokes ? { strokes: placement.strokes } : {}),
+        ...(placement.wrapSplit ? { wrapSplit: true as const } : {}),
       });
     }
 
