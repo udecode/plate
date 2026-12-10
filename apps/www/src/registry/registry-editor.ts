@@ -470,7 +470,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'A two-pane agent workspace: thread sidebar with model, access tier and WebMCP controls, a chat column with traces, ask_user questionnaires, Quote to Composer and Queue & Steer, and a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.',
+      'A two-pane agent workspace: a collapsible thread sidebar, a chat column with a model, access tier and WebMCP settings popover, traces, ask_user questionnaires, Quote to Composer and Queue & Steer, and a live Docs, Board, Ink and Table workbench with agent suggestions to review, revisions and checkpoint rewind.',
     files: [
       {
         path: 'components/editor/agent-starter-questionnaire.tsx',

@@ -13,11 +13,15 @@ import {
   type StarterInkPayload,
   type StarterTablePayload,
 } from 'platejs/ai/starter';
+import { createEditor } from 'platejs/react';
 
+import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import type {
   PromptContextSource,
   PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
+import { SuggestionKit } from '@/registry/components/editor/suggestion';
 
 const BASE_MS = Date.UTC(2026, 10, 18, 14, 0);
 const minutes = (count: number) => BASE_MS + count * 60_000;
@@ -155,7 +159,7 @@ export const STARTER_SLOTS: readonly PromptSlotSpec[] = [
 ];
 
 export const STARTER_PROMPT =
-  'Tighten the **pricing section** for {{segment}} and flag anything that blocks the Sep 30 launch';
+  'Tighten the pricing section for Mid-market and flag anything that blocks the Sep 30 launch';
 
 const snapshot = (
   id: string,
@@ -196,6 +200,17 @@ const heading = (text: string) => ({
   level: 2,
   type: 'heading',
 });
+const milestone = (date: string, text: string) => ({
+  children: [{ bold: true, text: `${date} · ` }, { text }],
+  type: 'paragraph',
+});
+
+const PRICING_TEXT =
+  'Team is $22 per seat per month billed annually. The annual discount caps at 25% so Mid-market deals keep room to negotiate.';
+const RISKS_TEXT =
+  'Checkout overage copy still reads like a penalty, and admins get no warning before the bill lands. ';
+const PRICING_BLOCK = paragraph(PRICING_TEXT);
+const RISKS_BLOCK = paragraph(RISKS_TEXT);
 
 const LAUNCH_DOC_V1 = [
   heading('Q3 launch: Team plan'),
@@ -208,52 +223,144 @@ const LAUNCH_DOC_V2 = [
     'Ship the Team plan to self-serve customers on Sep 30, with annual billing at launch and monthly billing two weeks later.'
   ),
   heading('Pricing'),
-  paragraph(
-    'Team is $18 per seat per month billed annually. The annual discount caps at 20% so Mid-market deals keep room to negotiate.'
+  PRICING_BLOCK,
+  heading('Open risks'),
+  RISKS_BLOCK,
+  heading('Rollout & launch email'),
+  milestone(
+    'Sep 23',
+    'Beta dry run with 40 design partners. Billing ops checks seat proration and invoices before anything goes public.'
+  ),
+  milestone(
+    'Sep 30',
+    'Self-serve GA. The launch announcement goes out at 9am PT once pricing lead and channels are locked.'
+  ),
+  milestone(
+    'Oct 14',
+    'Monthly billing toggle ships. Existing trials get a reminder email three days before they convert.'
   ),
 ];
 
-const LAUNCH_DOC_V3 = [
-  ...LAUNCH_DOC_V2,
-  heading('Open risks'),
-  paragraph(
-    'Checkout overage copy still reads like a penalty. Revenue ops wants a usage alert at 80% before any overage charge.'
-  ),
-];
+/**
+ * The agent's edits land as `ai` proposals on top of the human draft, so the
+ * doc opens with live suggestions to review. Fixed change ids keep server and
+ * client renders identical. Edits run right to left inside each paragraph so
+ * every offset stays in the paragraph's first leaf.
+ */
+const proposeLaunchDocEdits = () => {
+  const editor = createEditor({
+    initialValue: LAUNCH_DOC_V2,
+    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...SuggestionKit],
+    userId: 'ai',
+  });
+  const pricing = LAUNCH_DOC_V2.indexOf(PRICING_BLOCK);
+  const risks = LAUNCH_DOC_V2.indexOf(RISKS_BLOCK);
+
+  editor.update((tx) => {
+    tx.history.skip();
+    tx.authored.propose({ changeId: 'agent-pricing' });
+    for (const [from, to] of [
+      ['25%', '20%'],
+      ['$22', '$18'],
+    ] as const) {
+      const start = PRICING_TEXT.indexOf(from);
+      const end = start + from.length;
+
+      tx.text.insert(to, { at: { offset: end, path: [pricing, 0] } });
+      tx.text.delete({
+        at: {
+          anchor: { offset: start, path: [pricing, 0] },
+          focus: { offset: end, path: [pricing, 0] },
+        },
+      });
+    }
+  });
+  editor.update((tx) => {
+    tx.history.skip();
+    tx.authored.propose({ changeId: 'agent-usage-alert' });
+    tx.text.insert('Send an 80% usage alert before any overage charge.', {
+      at: { offset: RISKS_TEXT.length, path: [risks, 0] },
+    });
+  });
+
+  return editor.read.value();
+};
+
+const LAUNCH_DOC_V3 = proposeLaunchDocEdits();
 
 const LAUNCH_BOARD: StarterBoardPayload = {
   cards: [
     {
       color: 'blue',
       id: 'card-anchor',
-      note: '$18 / seat annual, $22 monthly',
+      note: '$18 / seat annual, $22 month to month. Keeps Team under the $20 mid-market ceiling.\nOwner: Jonas · Pricing',
       title: 'Price anchor',
-      x: 24,
-      y: 28,
+      x: 28,
+      y: 36,
     },
     {
-      color: 'amber',
+      color: 'blue',
       id: 'card-discount',
-      note: 'Cap at 20%, sales can request 25%',
+      note: 'Cap self-serve at 20%; reps can request 25% with VP sign-off on multi-year deals.\nOwner: Jonas · Pricing',
       title: 'Annual discount',
-      x: 236,
-      y: 52,
+      x: 296,
+      y: 36,
     },
     {
-      color: 'rose',
-      id: 'card-overage',
-      note: 'Rewrite checkout copy before launch',
-      title: 'Overage risk',
-      x: 72,
-      y: 176,
+      color: 'blue',
+      id: 'card-seat-minimum',
+      note: 'Three-seat minimum keeps Team clearly above Starter without blocking small teams.\nOwner: Jonas · Pricing',
+      title: 'Seat minimum',
+      x: 564,
+      y: 36,
     },
     {
       color: 'emerald',
       id: 'card-channels',
-      note: 'Email, in-app banner, changelog',
+      note: 'Confirm mix of customer email, in-app banner and changelog post for 9am PT GA.\nOwner: Maya · Rollout',
       title: 'Launch channels',
+      x: 28,
+      y: 198,
+    },
+    {
+      color: 'emerald',
+      id: 'card-monthly',
+      note: 'Monthly toggle ships Oct 14, two weeks after GA. Existing trials get a 3-day reminder.\nOwner: Maya · Rollout',
+      title: 'Monthly billing',
       x: 296,
-      y: 196,
+      y: 198,
+    },
+    {
+      color: 'emerald',
+      id: 'card-dry-run',
+      note: 'Verify seat proration, tax lines and invoice PDFs with 40 design partners on Sep 23.\nOwner: Priya · Rollout',
+      title: 'Beta dry run',
+      x: 564,
+      y: 198,
+    },
+    {
+      color: 'rose',
+      id: 'card-overage',
+      note: 'Rewrite checkout copy and trigger an 80% usage alert before any overage charge.\nOwner: Priya · Risk & ops',
+      title: 'Overage risk',
+      x: 28,
+      y: 360,
+    },
+    {
+      color: 'rose',
+      id: 'card-proration',
+      note: 'Pro-rate mid-cycle upgrades from Starter automatically without resetting renewal dates.\nOwner: Priya · Risk & ops',
+      title: 'Starter upgrade path',
+      x: 296,
+      y: 360,
+    },
+    {
+      color: 'rose',
+      id: 'card-support-macros',
+      note: 'Publish overage FAQ, refund policy and billing alert macros before the Sep 30 send.\nOwner: Maya · Risk & ops',
+      title: 'Support macros',
+      x: 564,
+      y: 360,
     },
   ],
   frameTitle: 'Pricing decisions',
@@ -261,17 +368,29 @@ const LAUNCH_BOARD: StarterBoardPayload = {
 
 const LAUNCH_INK: StarterInkPayload = {
   passage:
-    'Team is $18 per seat per month billed annually. The annual discount caps at 20% so Mid-market deals keep room to negotiate. Usage beyond the seat allowance bills at list price the following month.',
+    'Team is $18 per seat per month billed annually, or $22 month to month. The annual discount caps at 20% so Mid-market deals keep room to negotiate, and sales can request 25% with VP sign-off. The seat minimum is three, so Team never undercuts Starter.\n\nUsage beyond the seat allowance bills at list price the following month. Admins get an 80% usage alert before any overage charge, and unused seats roll over for one billing cycle. Finance reviews any workspace that crosses 120% twice in one quarter.',
   strokes: [
     {
       color: '#e11d48',
-      id: 'stroke-1',
-      label: 'Unclear for buyers',
+      id: 'stroke-cap-owner',
+      label: 'Needs a cap owner',
       points: [
-        { x: 40, y: 118 },
-        { x: 120, y: 112 },
-        { x: 210, y: 116 },
-        { x: 300, y: 120 },
+        { x: 146, y: 100 },
+        { x: 204, y: 98.5 },
+        { x: 262, y: 100.5 },
+        { x: 318, y: 99 },
+        { x: 348, y: 100 },
+      ],
+    },
+    {
+      color: '#e11d48',
+      id: 'stroke-notify',
+      label: 'Who gets notified?',
+      points: [
+        { x: 128, y: 254 },
+        { x: 184, y: 252.5 },
+        { x: 246, y: 254.5 },
+        { x: 306, y: 253 },
       ],
     },
   ],
@@ -288,12 +407,36 @@ const LAUNCH_TABLE: StarterTablePayload = {
       status: 'On Track',
     },
     {
+      id: 'row-expansion',
+      metric: 'Expansion ARR ($k)',
+      owner: 'Jonas',
+      q1: 96,
+      q2: 132,
+      status: 'On Track',
+    },
+    {
       id: 'row-seats',
       metric: 'Paid seats',
       owner: 'Maya',
       q1: 3100,
       q2: 3640,
       status: 'On Track',
+    },
+    {
+      id: 'row-annual-mix',
+      metric: 'Annual billing mix (%)',
+      owner: 'Jonas',
+      q1: 38,
+      q2: 52,
+      status: 'On Track',
+    },
+    {
+      id: 'row-upgrades',
+      metric: 'Self-serve upgrades',
+      owner: 'Maya',
+      q1: 610,
+      q2: 574,
+      status: 'At Risk',
     },
     {
       id: 'row-trials',
@@ -304,12 +447,28 @@ const LAUNCH_TABLE: StarterTablePayload = {
       status: 'At Risk',
     },
     {
-      id: 'row-churn',
-      metric: 'Logo churn',
+      id: 'row-contracts',
+      metric: 'Annual contracts',
       owner: 'Priya',
-      q1: 41,
-      q2: 36,
+      q1: 84,
+      q2: 112,
       status: 'Done',
+    },
+    {
+      id: 'row-pilots',
+      metric: 'Design partner pilots',
+      owner: 'Priya',
+      q1: 28,
+      q2: 40,
+      status: 'Done',
+    },
+    {
+      id: 'row-nps',
+      metric: 'Beta cohort NPS',
+      owner: 'Maya',
+      q1: 48,
+      q2: 61,
+      status: 'On Track',
     },
   ],
   view: 'table',
@@ -320,22 +479,22 @@ const LAUNCH_MESSAGES: readonly StarterChatMessage[] = [
     createdAtMs: minutes(0),
     id: 'msg-launch-1',
     role: 'user',
-    text: 'Draft the pricing section for the Team plan launch from the pricing memo and the Q2 win-loss data.',
+    text: 'Draft Team plan pricing from Q2 win-loss.',
   },
   {
     createdAtMs: minutes(2),
     id: 'msg-launch-2',
     modelId: 'anthropic/claude-opus-5-5',
     role: 'assistant',
-    text: 'I drafted the Pricing section in the doc: $18 per seat billed annually with a 20% discount cap. Win-loss shows Mid-market deals stall above $20, so the anchor stays under that line. I also put the four open decisions on the board.',
+    text: 'Proposed $18/seat annual with a 20% cap in the doc, and added nine decisions to the board.',
     traceSummary:
-      'Read Pricing memo · Read win-loss-q2.csv (412 rows) · Edited doc › Pricing · Added 4 board cards',
+      'Read Pricing memo · Read win-loss-q2.csv (412 rows) · Proposed doc › Pricing · Proposed doc › Open risks · Added 9 board cards',
   },
   {
     createdAtMs: minutes(9),
     id: 'msg-launch-3',
     role: 'user',
-    text: 'Good. Before you write the launch email, check how we announce it.',
+    text: 'Check how we should announce it first.',
   },
   {
     createdAtMs: minutes(10),
@@ -376,7 +535,7 @@ const LAUNCH_MESSAGES: readonly StarterChatMessage[] = [
             question: 'Where should the launch go out?',
           },
         ],
-        title: 'Two calls before I draft the email',
+        title: 'Launch announcement',
       },
       status: 'pending',
       toolCallId: 'call-launch-ask-1',
@@ -452,8 +611,8 @@ const launchThread: AgentStarterThread = {
   artifacts: [
     snapshot('art-launch-doc', 'doc', 'Launch spec', [
       { label: 'Outline', payload: LAUNCH_DOC_V1 },
-      { label: 'Pricing drafted', payload: LAUNCH_DOC_V2 },
-      { label: 'Risks added', payload: LAUNCH_DOC_V3 },
+      { label: 'Draft from memo', payload: LAUNCH_DOC_V2 },
+      { label: 'Agent proposals', payload: LAUNCH_DOC_V3 },
     ]),
     snapshot('art-launch-board', 'board', 'Pricing board', [
       { label: 'Cards placed', payload: LAUNCH_BOARD },
@@ -476,7 +635,7 @@ const launchThread: AgentStarterThread = {
   id: 'thread-launch',
   messages: LAUNCH_MESSAGES,
   modelId: 'anthropic/claude-opus-5-5',
-  title: 'Q3 Launch Spec & Pricing',
+  title: 'Q3 Launch Spec',
   updatedAtMs: minutes(10),
 };
 

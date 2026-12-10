@@ -2,7 +2,6 @@
 
 import { cn } from 'cn';
 import {
-  CheckCheckIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
@@ -1005,7 +1004,7 @@ function SuggestionReviewBarContent({
 
       {activeGroup && (
         <div
-          className="order-1 flex min-w-0 basis-full items-center gap-1.5 text-muted-foreground @[48rem]/bar:order-none @[48rem]/bar:min-w-56 @[48rem]/bar:flex-1 @[48rem]/bar:basis-56"
+          className="order-1 flex min-w-36 flex-1 items-center gap-1.5 text-muted-foreground @[48rem]/bar:order-none @[48rem]/bar:min-w-56 @[48rem]/bar:basis-56"
           data-slot="suggestion-review-meta"
           title={
             summary.reason
@@ -1120,7 +1119,7 @@ function SuggestionReviewBarContent({
       </div>
 
       {groups.length > 1 && (
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="order-2 ml-auto flex shrink-0 flex-wrap items-center gap-1 @[34rem]/bar:order-none @[34rem]/bar:ml-0">
           <span
             aria-hidden="true"
             className="mx-0.5 hidden h-4 w-px bg-border @[48rem]/bar:block"
@@ -1139,7 +1138,6 @@ function SuggestionReviewBarContent({
             type="button"
             variant="ghost"
           >
-            <CheckCheckIcon className="size-3.5" />
             Accept all
             {filterName && (
               <span className="max-w-24 truncate">by {filterName}</span>

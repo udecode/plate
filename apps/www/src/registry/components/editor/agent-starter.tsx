@@ -4,10 +4,13 @@ import { cn } from 'cn';
 import {
   ArrowUpIcon,
   ChartColumnIcon,
+  CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   Columns2Icon,
   FileTextIcon,
   Grid2X2Icon,
+  GripHorizontalIcon,
   Loader2Icon,
   MessageSquareTextIcon,
   PenLineIcon,
@@ -18,7 +21,7 @@ import {
   UnplugIcon,
   XIcon,
 } from 'lucide-react';
-import type { Value } from 'platejs';
+import type { EditorDocumentValue, InitialValue, Value } from 'platejs';
 import {
   classifyPromptChipKind,
   createPromptQueueState,
@@ -49,7 +52,8 @@ import {
   toAskUserToolOutput,
 } from 'platejs/ai/starter';
 import { AuthoredPlugin } from 'platejs/authored';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { useActiveAuthored } from 'platejs/authored/react';
+import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -64,13 +68,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -117,6 +114,12 @@ import {
   type PromptCite,
   stripPromptTokens,
 } from '@/registry/components/editor/prompt-message';
+import { SuggestionKit } from '@/registry/components/editor/suggestion';
+import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
+import {
+  UserDirectoryProvider,
+  useUserDirectory,
+} from '@/registry/components/editor/user-directory';
 
 import { AgentStarterQuestionnaireCard } from './agent-starter-questionnaire';
 
@@ -182,7 +185,16 @@ const TABLE_STATUSES: ReadonlyArray<StarterTableRow['status']> = [
   'Done',
 ];
 
-const INK_VIEW = { height: 240, width: 400 };
+const INK_VIEW = { height: 300, width: 400 };
+
+/** Table rows whose metric is in thousands of dollars add up to a total. */
+const CURRENCY_UNIT = '($k)';
+
+/** The author id the agent's doc proposals carry. */
+const AGENT_AUTHOR_ID = 'ai';
+
+/** Matches Tailwind's `lg` breakpoint, where chat and workbench sit side by side. */
+const WIDE_QUERY = '(min-width: 64rem)';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -207,10 +219,14 @@ const isDocValue = (value: unknown): value is Value =>
   value.length > 0 &&
   value.every((node) => isRecord(node) && Array.isArray(node.children));
 
-const readDoc = (payload: string): Value => {
+/** A saved document keeps its proposal records beside `children`. */
+const isDocDocument = (value: unknown): value is EditorDocumentValue =>
+  isRecord(value) && isDocValue(value.children);
+
+const readDoc = (payload: string): InitialValue => {
   const raw = parseJson(payload);
 
-  return isDocValue(raw)
+  return isDocValue(raw) || isDocDocument(raw)
     ? raw
     : [{ children: [{ text: '' }], type: 'paragraph' }];
 };
@@ -477,16 +493,45 @@ function TraceSummary({ summary }: { summary: string }) {
   );
 }
 
+/** Keeps the agent's proposal author named after the thread's current model. */
+function AgentAuthorName({ name }: { name: string }) {
+  const directory = useUserDirectory();
+
+  React.useEffect(() => {
+    if (directory.getUser(AGENT_AUTHOR_ID)?.name === name) return;
+    directory.mergeUsers({ [AGENT_AUTHOR_ID]: { id: AGENT_AUTHOR_ID, name } });
+  }, [directory, name]);
+
+  return null;
+}
+
+function InitialActiveProposal() {
+  const editor = useEditor();
+  const { setActiveId } = useActiveAuthored();
+
+  React.useEffect(() => {
+    const first = editor.plugin(AuthoredPlugin).read.groups()[0];
+
+    if (first) setActiveId(first.id);
+  }, [editor, setActiveId]);
+
+  return null;
+}
+
 function DocPane({
+  agentName,
   artifact,
   onCommit,
 }: {
+  agentName: string;
   artifact: SnapshotOwnedArtifactRecord;
   onCommit: (payload: string) => void;
 }) {
+  // The viewer is `user`, so the agent's `ai` proposals stay reviewable.
   const editor = useCreateEditor({
     initialValue: readDoc(artifact.payload),
-    plugins: [...BasicBlocksKit, ...BasicMarksKit, AuthoredPlugin],
+    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...SuggestionKit],
+    userId: 'user',
   });
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -498,24 +543,38 @@ function DocPane({
   );
 
   return (
-    <EditorRoot
-      editor={editor}
-      onValueChange={({ value }) => {
-        if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(
-          () => onCommit(JSON.stringify(value)),
-          DOC_SAVE_MS
-        );
+    <UserDirectoryProvider
+      initialUsers={{
+        [AGENT_AUTHOR_ID]: { id: AGENT_AUTHOR_ID, name: agentName },
       }}
     >
-      <EditorContainer className="h-full" data-slot="agent-starter-doc">
-        <Editor
-          aria-label={artifact.title}
-          className="px-8 pt-6 pb-24 sm:px-12"
-          variant="none"
-        />
-      </EditorContainer>
-    </EditorRoot>
+      <AgentAuthorName name={agentName} />
+      <EditorRoot
+        editor={editor}
+        onValueChange={({ value }) => {
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(
+            () => onCommit(JSON.stringify(value)),
+            DOC_SAVE_MS
+          );
+        }}
+      >
+        <div
+          className="flex h-full min-h-0 flex-col"
+          data-slot="agent-starter-doc"
+        >
+          <InitialActiveProposal />
+          <SuggestionReviewBar className="min-h-10" showViewToggle={false} />
+          <EditorContainer className="min-h-0 flex-1">
+            <Editor
+              aria-label={artifact.title}
+              className="px-6 pt-5 pb-20 sm:px-12 sm:pt-7 [&>:first-child]:mt-0"
+              variant="none"
+            />
+          </EditorContainer>
+        </div>
+      </EditorRoot>
+    </UserDirectoryProvider>
   );
 }
 
@@ -590,14 +649,14 @@ function BoardPane({
             <div
               key={card.id}
               className={cn(
-                'group/card absolute flex w-44 flex-col rounded-lg border shadow-xs transition-shadow',
+                'group/card absolute flex min-h-[112px] w-60 flex-col rounded-lg border shadow-xs transition-shadow',
                 CARD_TONES[card.color],
                 dragging && 'z-10 shadow-lg'
               )}
               data-slot="agent-starter-board-card"
               style={{ left: x, top: y }}
             >
-              <div className="flex items-center px-1.5 pt-1.5">
+              <div className="flex items-center ps-1.5 pe-7 pt-1.5">
                 <div
                   aria-label={`Move ${card.title}`}
                   className="flex h-4 flex-1 cursor-grab touch-none items-center px-1 active:cursor-grabbing"
@@ -640,22 +699,22 @@ function BoardPane({
                     }
                   }}
                 >
-                  <span className="h-1 w-8 rounded-full bg-foreground/15" />
+                  <GripHorizontalIcon className="size-3.5 text-foreground/30" />
                 </div>
-                <button
-                  aria-label={`Remove ${card.title}`}
-                  className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/card:opacity-100 hover:text-foreground focus-visible:opacity-100"
-                  type="button"
-                  onClick={() =>
-                    save(
-                      board.cards.filter((item) => item.id !== card.id),
-                      'Card removed'
-                    )
-                  }
-                >
-                  <XIcon className="size-3" />
-                </button>
               </div>
+              <button
+                aria-label={`Remove ${card.title}`}
+                className="absolute end-1.5 top-1.5 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/card:opacity-100 hover:text-foreground focus-visible:opacity-100"
+                type="button"
+                onClick={() =>
+                  save(
+                    board.cards.filter((item) => item.id !== card.id),
+                    'Card removed'
+                  )
+                }
+              >
+                <XIcon className="size-3" />
+              </button>
               <input
                 key={`${card.id}-title-${artifact.revision}`}
                 aria-label="Card title"
@@ -676,9 +735,9 @@ function BoardPane({
               <textarea
                 key={`${card.id}-note-${artifact.revision}`}
                 aria-label="Card note"
-                className="mx-2 mb-2 resize-none bg-transparent text-xs leading-5 text-muted-foreground outline-none"
+                className="mx-2 mb-2.5 resize-none bg-transparent text-xs leading-5 text-foreground/75 outline-none"
                 defaultValue={card.note}
-                rows={2}
+                rows={4}
                 onBlur={(event) => {
                   if (event.target.value !== card.note) {
                     save(
@@ -738,11 +797,15 @@ function InkPane({
           Steer with Ink
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto p-6">
-        <div className="relative mx-auto aspect-[5/3] w-full max-w-xl rounded-xl border bg-background shadow-xs">
-          <p className="absolute inset-0 p-8 font-serif text-[15px] leading-8 text-foreground/90 select-none">
-            {ink.passage}
-          </p>
+      <div className="min-h-0 flex-1 overflow-auto px-6 py-8">
+        {/* Type sizes in container units so the passage wraps the same at any
+            width and strokes saved in view-box space stay on their words. */}
+        <div className="@container relative mx-auto aspect-4/3 w-full max-w-[720px] rounded-xl border bg-background shadow-xs">
+          <div className="absolute inset-0 flex flex-col gap-[4cqw] p-[5.5cqw] font-serif text-[3cqw] leading-[2.3] text-foreground/90 select-none">
+            {ink.passage.split('\n\n').map((paragraph) => (
+              <p key={paragraph}>{paragraph}</p>
+            ))}
+          </div>
           <svg
             aria-label="Ink canvas"
             className="absolute inset-0 size-full cursor-crosshair touch-none"
@@ -786,9 +849,11 @@ function InkPane({
                 />
                 {stroke.label && stroke.points[0] ? (
                   <text
-                    className="fill-rose-600 text-[9px] font-medium dark:fill-rose-400"
+                    className="fill-rose-600 stroke-background font-sans text-[8px] font-semibold [paint-order:stroke] dark:fill-rose-400"
+                    strokeLinejoin="round"
+                    strokeWidth={3}
                     x={stroke.points[0].x}
-                    y={stroke.points[0].y - 8}
+                    y={Math.max(...stroke.points.map((point) => point.y)) + 9}
                   >
                     {stroke.label}
                   </text>
@@ -810,7 +875,10 @@ function TablePane({
   onCommit: (payload: string, label: string) => void;
 }) {
   const table = readTable(artifact.payload);
-  const totals = table.rows.reduce(
+  const currencyRows = table.rows.filter((row) =>
+    row.metric.endsWith(CURRENCY_UNIT)
+  );
+  const totals = currencyRows.reduce(
     (sum, row) => ({ q1: sum.q1 + row.q1, q2: sum.q2 + row.q2 }),
     { q1: 0, q2: 0 }
   );
@@ -839,7 +907,10 @@ function TablePane({
       data-slot="agent-starter-table"
     >
       <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
-        <span className="text-sm font-medium">Q1 → Q2</span>
+        <span className="text-sm font-medium">Q1 → Q2 metrics</span>
+        <span className="text-xs text-muted-foreground">
+          {table.rows.length} {table.rows.length === 1 ? 'metric' : 'metrics'}
+        </span>
         <div
           aria-label="Table view"
           className="ms-auto flex rounded-md bg-muted p-0.5"
@@ -887,11 +958,14 @@ function TablePane({
             <tbody>
               {table.rows.map((row) => {
                 const delta = row.q2 - row.q1;
+                const lowerIsBetter = /\bchurn\b/i.test(row.metric);
+                const favorable = lowerIsBetter ? delta < 0 : delta > 0;
+                const unfavorable = lowerIsBetter ? delta > 0 : delta < 0;
 
                 return (
                   <tr
                     key={row.id}
-                    className="[&>td]:border-b [&>td]:px-2 [&>td]:py-1.5"
+                    className="[&>td]:border-b [&>td]:px-2 [&>td]:py-2"
                   >
                     <td className="ps-0! font-medium">{row.metric}</td>
                     <td className="text-muted-foreground">{row.owner}</td>
@@ -900,7 +974,7 @@ function TablePane({
                         <input
                           key={`${row.id}-${column}-${artifact.revision}`}
                           aria-label={`${row.metric} ${column.toUpperCase()}`}
-                          className="h-7 w-20 rounded-md border border-transparent bg-transparent px-1.5 text-right tabular-nums outline-none hover:border-input focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                          className="-me-1.5 h-7 w-20 [appearance:textfield] rounded-md bg-transparent px-1.5 text-right tabular-nums ring-1 ring-transparent outline-none ring-inset hover:ring-input focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                           defaultValue={row[column]}
                           inputMode="numeric"
                           type="number"
@@ -918,8 +992,8 @@ function TablePane({
                     <td
                       className={cn(
                         'text-right tabular-nums',
-                        delta > 0 && 'text-emerald-600 dark:text-emerald-400',
-                        delta < 0 && 'text-rose-600 dark:text-rose-400'
+                        favorable && 'text-emerald-600 dark:text-emerald-400',
+                        unfavorable && 'text-rose-600 dark:text-rose-400'
                       )}
                       data-slot="agent-starter-delta"
                     >
@@ -939,29 +1013,49 @@ function TablePane({
                 );
               })}
             </tbody>
-            <tfoot>
-              <tr className="text-sm font-semibold [&>td]:px-2 [&>td]:pt-2.5">
-                <td className="ps-0!">Total</td>
-                <td className="text-xs font-normal text-muted-foreground">
-                  All owners
-                </td>
-                <td className="text-right tabular-nums">
-                  {formatNumber(totals.q1)}
-                </td>
-                <td
-                  className="text-right tabular-nums"
-                  data-slot="agent-starter-total-q2"
-                >
-                  {formatNumber(totals.q2)}
-                </td>
-                <td className="text-right tabular-nums">
-                  {formatDelta(totals.q2 - totals.q1)}
-                </td>
-                <td>
-                  <span className="sr-only">No status</span>
-                </td>
-              </tr>
-            </tfoot>
+            {currencyRows.length > 0 ? (
+              <tfoot>
+                {(() => {
+                  const totalDelta = totals.q2 - totals.q1;
+
+                  return (
+                    <tr className="text-sm font-semibold [&>td]:px-2 [&>td]:pt-2.5">
+                      <td className="ps-0!">
+                        Total ARR {CURRENCY_UNIT}
+                        <span className="ms-1.5 text-xs font-normal text-muted-foreground">
+                          New + Expansion
+                        </span>
+                      </td>
+                      <td>
+                        <span className="sr-only">No owner</span>
+                      </td>
+                      <td className="text-right tabular-nums">
+                        {formatNumber(totals.q1)}
+                      </td>
+                      <td
+                        className="text-right tabular-nums"
+                        data-slot="agent-starter-total-q2"
+                      >
+                        {formatNumber(totals.q2)}
+                      </td>
+                      <td
+                        className={cn(
+                          'text-right tabular-nums',
+                          totalDelta > 0 &&
+                            'text-emerald-600 dark:text-emerald-400',
+                          totalDelta < 0 && 'text-rose-600 dark:text-rose-400'
+                        )}
+                      >
+                        {formatDelta(totalDelta)}
+                      </td>
+                      <td>
+                        <span className="sr-only">No status</span>
+                      </td>
+                    </tr>
+                  );
+                })()}
+              </tfoot>
+            ) : null}
           </table>
         ) : (
           <div className="flex flex-col gap-4" data-slot="agent-starter-chart">
@@ -1060,7 +1154,10 @@ export function AgentStarterWorkspace({
   const queueRef = React.useRef(queue);
   const [access, setAccess] = React.useState(defaultAccess);
   const [webMcp, setWebMcp] = React.useState(false);
-  const [sidebarOpen, setSidebarOpen] = React.useState(true);
+  const [sidebarOpen, setSidebarOpen] = React.useState(false);
+  const [mobilePane, setMobilePane] = React.useState<'chat' | 'workbench'>(
+    'workbench'
+  );
   const [notice, setNotice] = React.useState<string | null>(null);
   const [docEpoch, setDocEpoch] = React.useState(0);
   const timersRef = React.useRef(new Set<ReturnType<typeof setTimeout>>());
@@ -1079,7 +1176,15 @@ export function AgentStarterWorkspace({
     (item) => item.id === thread.activeArtifactId
   );
   const model = models.find((item) => item.id === thread.modelId) ?? models[0];
+  const modelLabel = model?.label ?? thread.modelId;
   const running = Boolean(queue.activeRunId);
+  const pendingQuestions = thread.messages.reduce(
+    (count, message) =>
+      message.pendingQuestionnaire?.status === 'pending'
+        ? count + message.pendingQuestionnaire.spec.questions.length
+        : count,
+    0
+  );
 
   React.useEffect(() => {
     const timers = timersRef.current;
@@ -1368,8 +1473,17 @@ export function AgentStarterWorkspace({
     composer.editorProps.onChange(
       composer.draft.trim() ? `${text}\n${composer.draft}` : text
     );
+    setMobilePane('chat');
     promptRef.current?.focus();
   };
+
+  const closeSidebarWhenNarrow = () => {
+    if (!window.matchMedia(WIDE_QUERY).matches) setSidebarOpen(false);
+  };
+
+  const accessMode =
+    ACCESS_MODES.find((mode) => mode.value === effectiveAccess) ??
+    ACCESS_MODES[0];
 
   const rewind = (checkpointId: string) => {
     if (artifact?.owner !== 'snapshot') return;
@@ -1396,24 +1510,119 @@ export function AgentStarterWorkspace({
       ? `Fill ${composer.missing.join(', ')} before sending.`
       : notice;
 
+  const settings = (
+    <div className="flex flex-col text-sm">
+      <div className="flex flex-col gap-0.5 p-1.5">
+        <span className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
+          Model
+        </span>
+        <div aria-label="Model" className="flex flex-col" role="radiogroup">
+          {models.map((item) => (
+            <button
+              key={item.id}
+              aria-checked={item.id === thread.modelId}
+              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted aria-checked:font-medium"
+              role="radio"
+              type="button"
+              onClick={() => {
+                if (item.id === thread.modelId) return;
+                apply({
+                  modelId: item.id,
+                  threadId: thread.id,
+                  type: 'set-thread-model',
+                  updatedAtMs: clockNow(),
+                });
+              }}
+            >
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              <span className="text-xs font-normal text-muted-foreground">
+                {item.provider}
+              </span>
+              <CheckIcon
+                className={cn(
+                  'size-3.5 shrink-0',
+                  item.id === thread.modelId ? 'text-foreground' : 'invisible'
+                )}
+              />
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-col gap-1.5 border-t p-3">
+        <span className="text-xs font-medium text-muted-foreground">
+          Agent access
+        </span>
+        <div
+          aria-label="Agent access"
+          className="grid grid-cols-3 rounded-lg bg-muted p-0.5"
+          role="radiogroup"
+        >
+          {ACCESS_MODES.map((mode) => {
+            const blocked = webMcp && mode.value === 'direct';
+
+            return (
+              <button
+                key={mode.value}
+                aria-checked={effectiveAccess === mode.value}
+                className="h-6 rounded-md text-xs font-medium text-muted-foreground transition-colors disabled:opacity-40 aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs"
+                disabled={blocked}
+                role="radio"
+                title={
+                  blocked
+                    ? 'WebMCP sessions stay at Read or Propose'
+                    : mode.hint
+                }
+                type="button"
+                onClick={() => setAccess(mode.value)}
+              >
+                {mode.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-xs text-muted-foreground">{accessMode.hint}</p>
+      </div>
+      <div className="flex items-center gap-2 border-t p-3 text-xs">
+        <UnplugIcon className="size-3.5 text-muted-foreground" />
+        <span className="flex-1">
+          <span className="font-medium">WebMCP</span>
+          <span className="block text-muted-foreground">
+            Let page tools call the agent
+          </span>
+        </span>
+        <Switch
+          aria-label="WebMCP"
+          checked={webMcp}
+          className="data-[state=unchecked]:border-muted-foreground/30 data-[state=unchecked]:bg-muted-foreground/35 [&_[data-slot=switch-thumb]]:shadow-xs"
+          size="sm"
+          onCheckedChange={setWebMcp}
+        />
+      </div>
+    </div>
+  );
+
   return (
     <div
       className={cn(
-        'flex h-full min-h-0 w-full overflow-hidden rounded-xl border bg-background text-foreground',
+        'relative flex h-full min-h-0 w-full overflow-hidden rounded-xl border bg-background text-foreground',
         className
       )}
       data-slot="agent-starter"
     >
-      <aside
-        className={cn(
-          'hidden shrink-0 flex-col border-e bg-muted/30 transition-[width] md:flex',
-          sidebarOpen ? 'w-60' : 'w-0 border-e-0'
-        )}
-        data-slot="agent-starter-sidebar"
-        data-state={sidebarOpen ? 'open' : 'closed'}
-      >
-        {sidebarOpen ? (
-          <>
+      {sidebarOpen ? (
+        <>
+          {/* Below `lg` the sidebar is a drawer over the panes. */}
+          <button
+            aria-label="Close sidebar"
+            className="absolute inset-0 z-20 bg-foreground/10 lg:hidden"
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+          />
+          <aside
+            className="absolute inset-y-0 start-0 z-30 flex w-64 max-w-[85%] flex-col border-e bg-background shadow-lg lg:static lg:z-auto lg:w-60 lg:shrink-0 lg:bg-muted/30 lg:shadow-none"
+            data-slot="agent-starter-sidebar"
+            data-state="open"
+          >
             <div className="flex h-11 shrink-0 items-center gap-1 px-2">
               <Button
                 className="h-8 flex-1 justify-start gap-2 px-2 text-sm"
@@ -1429,6 +1638,8 @@ export function AgentStarterWorkspace({
                     ),
                     type: 'create-thread',
                   });
+                  closeSidebarWhenNarrow();
+                  setMobilePane('chat');
                   promptRef.current?.focus();
                 }}
               >
@@ -1446,7 +1657,7 @@ export function AgentStarterWorkspace({
             </div>
             <nav
               aria-label="Threads"
-              className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2"
+              className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2"
             >
               {state.threads.map((item) => (
                 <button
@@ -1455,9 +1666,10 @@ export function AgentStarterWorkspace({
                   className="group/thread flex min-w-0 flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted aria-[current=page]:bg-background aria-[current=page]:shadow-xs aria-[current=page]:ring-1 aria-[current=page]:ring-border"
                   data-slot="agent-starter-thread"
                   type="button"
-                  onClick={() =>
-                    apply({ threadId: item.id, type: 'select-thread' })
-                  }
+                  onClick={() => {
+                    apply({ threadId: item.id, type: 'select-thread' });
+                    closeSidebarWhenNarrow();
+                  }}
                 >
                   <span className="truncate text-sm font-medium">
                     {item.title}
@@ -1475,491 +1687,475 @@ export function AgentStarterWorkspace({
                 </button>
               ))}
             </nav>
-            <div className="flex shrink-0 flex-col gap-3 border-t p-3">
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Model
-                </span>
-                <Select
-                  value={thread.modelId}
-                  onValueChange={(next) => {
-                    if (!next) return;
-                    apply({
-                      modelId: next,
-                      threadId: thread.id,
-                      type: 'set-thread-model',
-                      updatedAtMs: clockNow(),
-                    });
-                  }}
-                >
-                  <SelectTrigger
-                    aria-label="Model"
-                    className="w-full text-xs"
-                    size="sm"
-                  >
-                    <SelectValue>
-                      {models.find((item) => item.id === thread.modelId)
-                        ?.label ?? thread.modelId}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {models.map((item) => (
-                      <SelectItem
-                        key={item.id}
-                        className="text-xs"
-                        value={item.id}
-                      >
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Agent access
-                </span>
-                <div
-                  aria-label="Agent access"
-                  className="grid grid-cols-3 rounded-lg bg-muted p-0.5"
-                  role="radiogroup"
-                >
-                  {ACCESS_MODES.map((mode) => {
-                    const blocked = webMcp && mode.value === 'direct';
+          </aside>
+        </>
+      ) : null}
 
-                    return (
-                      <button
-                        key={mode.value}
-                        aria-checked={effectiveAccess === mode.value}
-                        className="h-6 rounded-md text-xs font-medium text-muted-foreground transition-colors disabled:opacity-40 aria-checked:bg-background aria-checked:text-foreground aria-checked:shadow-xs"
-                        disabled={blocked}
-                        role="radio"
-                        title={
-                          blocked
-                            ? 'WebMCP sessions stay at Read or Propose'
-                            : mode.hint
-                        }
-                        type="button"
-                        onClick={() => setAccess(mode.value)}
-                      >
-                        {mode.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="flex items-center gap-2 text-xs">
-                <UnplugIcon className="size-3.5 text-muted-foreground" />
-                <span className="flex-1">
-                  <span className="font-medium">WebMCP</span>
-                  <span className="block text-muted-foreground">
-                    Let page tools call the agent
-                  </span>
-                </span>
-                <Switch
-                  aria-label="WebMCP"
-                  checked={webMcp}
-                  size="sm"
-                  onCheckedChange={setWebMcp}
-                />
-              </div>
-            </div>
-          </>
-        ) : null}
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col lg:flex-row">
-        <section
-          aria-label="Chat"
-          className="flex min-h-[420px] min-w-0 flex-col border-b lg:w-[44%] lg:max-w-[480px] lg:border-e lg:border-b-0"
-          data-slot="agent-starter-chat"
-        >
-          <header className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
-            {sidebarOpen ? null : (
-              <Button
-                aria-label="Expand sidebar"
-                className="hidden md:inline-flex"
-                size="icon-sm"
-                variant="ghost"
-                onClick={() => setSidebarOpen(true)}
-              >
-                <Columns2Icon />
-              </Button>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1">
+          <section
+            aria-label="Chat"
+            className={cn(
+              'min-h-0 min-w-0 flex-1 flex-col lg:flex lg:w-[34%] lg:max-w-[420px] lg:flex-none lg:border-e',
+              mobilePane === 'chat' ? 'flex' : 'hidden'
             )}
-            <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
-              {thread.title}
-            </h2>
-            <Badge className="shrink-0 gap-1 font-normal" variant="outline">
-              <PlateAiIcon className="size-3" />
-              {model?.label ?? thread.modelId}
-            </Badge>
-          </header>
-
-          <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-            <MessageScroller className="min-h-0 flex-1">
-              <MessageScrollerViewport ref={messagesRef}>
-                <MessageScrollerContent className="gap-4 px-3.5 py-4">
-                  {thread.messages.length === 0 ? (
-                    <Marker className="m-auto w-auto" variant="default">
-                      <MarkerIcon>
-                        <PlateAiIcon />
-                      </MarkerIcon>
-                      <MarkerContent>
-                        Ask for a draft, a board or a table to get started.
-                      </MarkerContent>
-                    </Marker>
-                  ) : null}
-                  {thread.messages.map((message) => (
-                    <MessageScrollerItem
-                      key={message.id}
-                      className="flex flex-col gap-2"
-                      data-role={message.role}
-                      data-slot="agent-starter-message"
-                      messageId={message.id}
-                    >
-                      {message.steer ? (
-                        <Marker variant="separator">
-                          <MarkerContent>Steered mid-run</MarkerContent>
-                        </Marker>
-                      ) : null}
-                      {message.role === 'user' ? (
-                        <Bubble align="end" variant="muted">
-                          <BubbleContent>
-                            <MessageText
-                              text={message.text}
-                              onJumpToCite={(cite) => {
-                                scrollAndHighlightCite(
-                                  messagesRef.current,
-                                  cite
-                                );
-                              }}
-                            />
-                          </BubbleContent>
-                        </Bubble>
-                      ) : (
-                        <div className="group/cite-source flex gap-2.5">
-                          <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-                            <PlateAiIcon className="size-3.5" />
-                          </div>
-                          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                            <Bubble
-                              className="relative pe-7"
-                              data-cite-kind="assistant"
-                              data-cite-source={message.id}
-                              variant="ghost"
-                            >
-                              <BubbleContent>{message.text}</BubbleContent>
-                              <PromptCiteReplyButton
-                                className="absolute top-0 right-0"
-                                sourceId={message.id}
-                                text={message.text}
-                                onCite={(cite) => promptRef.current?.cite(cite)}
-                              />
-                            </Bubble>
-                            {message.traceSummary ? (
-                              <TraceSummary summary={message.traceSummary} />
-                            ) : null}
-                            {message.pendingQuestionnaire ? (
-                              <AgentStarterQuestionnaireCard
-                                spec={message.pendingQuestionnaire.spec}
-                                submitted={
-                                  message.pendingQuestionnaire.submission
-                                }
-                                toolCallId={
-                                  message.pendingQuestionnaire.toolCallId
-                                }
-                                onSubmit={(submission) =>
-                                  void answerQuestionnaire(
-                                    thread.id,
-                                    submission
-                                  )
-                                }
-                              />
-                            ) : null}
-                          </div>
-                        </div>
-                      )}
-                    </MessageScrollerItem>
-                  ))}
-                  {running ? (
-                    <Marker data-slot="agent-starter-running">
-                      <MarkerIcon>
-                        <Loader2Icon className="animate-spin" />
-                      </MarkerIcon>
-                      <MarkerContent>
-                        {model?.label ?? 'Agent'} is working…
-                      </MarkerContent>
-                    </Marker>
-                  ) : null}
-                </MessageScrollerContent>
-              </MessageScrollerViewport>
-              <MessageScrollerButton className="left-1/2" />
-            </MessageScroller>
-          </MessageScrollerProvider>
-          <PromptCiteSelectionPopover
-            containerRef={messagesRef}
-            onCite={(cite, sourceAnchor) =>
-              promptRef.current?.cite(cite, { sourceAnchor })
-            }
-          />
-
-          <form
-            className="flex shrink-0 flex-col gap-1.5 p-2.5"
-            onSubmit={send}
+            data-slot="agent-starter-chat"
           >
-            <PromptQueueRail
-              state={queue}
-              onBehaviorChange={(behavior) =>
-                dispatchQueue({ behavior, type: 'set-behavior' })
-              }
-              onEditLatest={() => {
-                const effect = dispatchQueue({ type: 'edit-latest' });
+            <header className="flex h-11 shrink-0 items-center gap-1.5 border-b px-2.5">
+              {sidebarOpen ? null : (
+                <Button
+                  aria-label="Expand sidebar"
+                  className="-ms-0.5 shrink-0"
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={() => setSidebarOpen(true)}
+                >
+                  <Columns2Icon />
+                </Button>
+              )}
+              <h2 className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight">
+                {thread.title}
+              </h2>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    aria-label={`Agent settings: ${modelLabel}, ${accessMode.label} access`}
+                    className="h-7 max-w-[60%] shrink-0 gap-1 px-2 text-xs font-normal"
+                    data-slot="agent-starter-settings"
+                    size="sm"
+                    variant="outline"
+                  >
+                    <PlateAiIcon className="size-3 shrink-0" />
+                    <span className="truncate">{modelLabel}</span>
+                    <span className="hidden shrink-0 text-muted-foreground sm:inline">
+                      · {accessMode.label}
+                    </span>
+                    <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-72 p-0">
+                  {settings}
+                </PopoverContent>
+              </Popover>
+            </header>
 
-                if (effect?.type === 'load-into-composer') {
-                  composer.restore(effect.item);
-                  promptRef.current?.focus();
-                }
-              }}
-              onRemove={(itemId) => dispatchQueue({ itemId, type: 'remove' })}
-              onSteerNow={() =>
-                dispatchQueue({
-                  deliveryId: nextId('promote'),
-                  type: 'promote-next',
-                })
+            <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+              <MessageScroller className="min-h-0 flex-1">
+                {/* Fades lines that scroll under the header instead of
+                    slicing them in half. */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 z-10 h-4 bg-linear-to-b from-background to-transparent"
+                />
+                <MessageScrollerViewport ref={messagesRef}>
+                  <MessageScrollerContent className="gap-3 px-3.5 pt-4 pb-3.5">
+                    {thread.messages.length === 0 ? (
+                      <Marker className="m-auto w-auto" variant="default">
+                        <MarkerIcon>
+                          <PlateAiIcon />
+                        </MarkerIcon>
+                        <MarkerContent>
+                          Ask for a draft, a board or a table to get started.
+                        </MarkerContent>
+                      </Marker>
+                    ) : null}
+                    {thread.messages.map((message) => (
+                      <MessageScrollerItem
+                        key={message.id}
+                        className="flex flex-col gap-2"
+                        data-role={message.role}
+                        data-slot="agent-starter-message"
+                        messageId={message.id}
+                      >
+                        {message.steer ? (
+                          <Marker variant="separator">
+                            <MarkerContent>Steered mid-run</MarkerContent>
+                          </Marker>
+                        ) : null}
+                        {message.role === 'user' ? (
+                          <Bubble align="end" variant="muted">
+                            <BubbleContent>
+                              <MessageText
+                                text={message.text}
+                                onJumpToCite={(cite) => {
+                                  scrollAndHighlightCite(
+                                    messagesRef.current,
+                                    cite
+                                  );
+                                }}
+                              />
+                            </BubbleContent>
+                          </Bubble>
+                        ) : (
+                          <div className="group/cite-source flex gap-2.5">
+                            <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
+                              <PlateAiIcon className="size-3.5" />
+                            </div>
+                            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                              <Bubble
+                                className="relative pe-7"
+                                data-cite-kind="assistant"
+                                data-cite-source={message.id}
+                                variant="ghost"
+                              >
+                                <BubbleContent>{message.text}</BubbleContent>
+                                <PromptCiteReplyButton
+                                  className="absolute top-0 right-0"
+                                  sourceId={message.id}
+                                  text={message.text}
+                                  onCite={(cite) =>
+                                    promptRef.current?.cite(cite)
+                                  }
+                                />
+                              </Bubble>
+                              {message.traceSummary ? (
+                                <TraceSummary summary={message.traceSummary} />
+                              ) : null}
+                              {message.pendingQuestionnaire ? (
+                                <AgentStarterQuestionnaireCard
+                                  spec={message.pendingQuestionnaire.spec}
+                                  submitted={
+                                    message.pendingQuestionnaire.submission
+                                  }
+                                  toolCallId={
+                                    message.pendingQuestionnaire.toolCallId
+                                  }
+                                  onSubmit={(submission) =>
+                                    void answerQuestionnaire(
+                                      thread.id,
+                                      submission
+                                    )
+                                  }
+                                />
+                              ) : null}
+                            </div>
+                          </div>
+                        )}
+                      </MessageScrollerItem>
+                    ))}
+                    {running ? (
+                      <Marker data-slot="agent-starter-running">
+                        <MarkerIcon>
+                          <Loader2Icon className="animate-spin" />
+                        </MarkerIcon>
+                        <MarkerContent>
+                          {model?.label ?? 'Agent'} is working…
+                        </MarkerContent>
+                      </Marker>
+                    ) : null}
+                  </MessageScrollerContent>
+                </MessageScrollerViewport>
+                <MessageScrollerButton className="left-1/2" />
+              </MessageScroller>
+            </MessageScrollerProvider>
+            <PromptCiteSelectionPopover
+              containerRef={messagesRef}
+              onCite={(cite, sourceAnchor) =>
+                promptRef.current?.cite(cite, { sourceAnchor })
               }
             />
-            {hint ? (
-              <p className="px-1 text-xs text-muted-foreground" role="status">
-                {hint}
-              </p>
-            ) : null}
-            <InputGroup className="bg-background">
-              {composer.pinned.length > 0 || composer.attachments.length > 0 ? (
-                <InputGroupAddon
-                  align="block-start"
-                  className="flex-wrap gap-1 pb-0"
-                >
-                  <PinnedSkillBar
-                    pinned={composer.pinned}
-                    skills={skills ?? []}
-                    onUnpin={composer.unpin}
-                  />
-                  <PromptAttachmentStrip
-                    attachments={composer.attachments}
-                    onRemove={composer.removeAttachment}
-                  />
-                </InputGroupAddon>
-              ) : null}
-              <PromptEditor
-                {...composer.editorProps}
-                ref={promptRef}
-                aria-label="Message the agent"
-                citeContainerRef={messagesRef}
-                className="max-h-32 min-h-10 overflow-y-auto px-3 py-2"
-                markdownReveal
-                placeholder="Ask the agent · @ sources · # refs · $ skills"
-                refSources={refSources}
-                skills={skills}
-                sources={sources}
-                onJumpToCite={(cite) => {
-                  scrollAndHighlightCite(messagesRef.current, cite);
-                }}
-              />
-              <InputGroupAddon
-                align="block-end"
-                className="flex-col items-stretch gap-1.5 pt-1 pb-2"
-              >
-                {slots.length > 0 ? (
-                  <PromptSlotStrip
-                    activeSlot={composer.activeSlot}
-                    message={composer.draft}
-                    missing={composer.missing}
-                    slots={slots}
-                    values={composer.slotValues}
-                    onChange={composer.updateSlot}
-                  />
-                ) : null}
-                <div className="flex min-w-0 items-center gap-1">
-                  <PromptStashDrawer
-                    entries={composer.stash}
-                    onRestore={composer.restoreStash}
-                  />
-                  <span className="hidden truncate text-xs text-muted-foreground/80 xl:inline">
-                    ⌘S stash · ↑ recall · Tab fills slots
-                  </span>
-                  <InputGroupButton
-                    className="ms-auto h-7 shrink-0 rounded-full ps-3 pe-2.5"
-                    disabled={
-                      !composer.draft.trim() &&
-                      composer.attachments.length === 0
-                    }
-                    size="sm"
-                    type="submit"
-                    variant="default"
-                  >
-                    {running
-                      ? queue.followUpBehavior === 'steer'
-                        ? 'Steer'
-                        : 'Queue'
-                      : 'Send'}
-                    <ArrowUpIcon className="size-3.5" />
-                  </InputGroupButton>
-                </div>
-              </InputGroupAddon>
-            </InputGroup>
-          </form>
-        </section>
 
-        <section
-          aria-label="Workbench"
-          className="flex min-h-[480px] min-w-0 flex-1 flex-col bg-muted/20"
-          data-slot="agent-starter-workbench"
-        >
-          <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-background px-2">
-            <Tabs
-              value={artifact?.kind ?? 'doc'}
-              onValueChange={(kind) => {
-                const target = thread.artifacts.find(
-                  (item) => item.kind === kind
-                );
-
-                if (target) {
-                  apply({
-                    artifactId: target.id,
-                    threadId: thread.id,
-                    type: 'select-artifact',
-                  });
-                }
-              }}
+            <form
+              className="flex shrink-0 flex-col gap-1.5 p-2.5"
+              onSubmit={send}
             >
-              <TabsList variant="line">
-                {ARTIFACT_TABS.map((tab) => (
-                  <TabsTrigger
-                    key={tab.kind}
-                    className="gap-1 px-1.5 text-xs sm:gap-1.5 sm:px-2"
-                    disabled={
-                      !thread.artifacts.some((item) => item.kind === tab.kind)
-                    }
-                    value={tab.kind}
-                  >
-                    {tab.icon}
-                    {tab.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-            {artifact ? (
-              <div className="ms-auto flex min-w-0 items-center gap-1.5">
-                <span className="hidden truncate text-xs text-muted-foreground sm:inline">
-                  {artifact.title}
-                </span>
-                {artifact.owner === 'snapshot' ? (
-                  <>
-                    <Badge
-                      className="font-mono tabular-nums"
-                      data-revision={artifact.revision}
-                      data-slot="agent-starter-revision"
-                      variant="secondary"
-                    >
-                      r{artifact.revision}
-                    </Badge>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          aria-label="Checkpoints"
-                          size="icon-sm"
-                          variant="ghost"
-                        >
-                          <RotateCcwIcon />
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent align="end" className="w-72 p-1.5">
-                        <div className="px-2 pt-1 pb-2 text-xs font-medium text-muted-foreground">
-                          Checkpoints
-                        </div>
-                        <ol
-                          className="flex max-h-72 flex-col gap-0.5 overflow-y-auto"
-                          data-slot="agent-starter-checkpoints"
-                        >
-                          {artifact.checkpoints
-                            .toReversed()
-                            .map((checkpoint) => {
-                              const current =
-                                checkpoint.revision === artifact.revision;
+              <PromptQueueRail
+                state={queue}
+                onBehaviorChange={(behavior) =>
+                  dispatchQueue({ behavior, type: 'set-behavior' })
+                }
+                onEditLatest={() => {
+                  const effect = dispatchQueue({ type: 'edit-latest' });
 
-                              return (
-                                <li
-                                  key={checkpoint.id}
-                                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
-                                >
-                                  <span className="w-7 shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-                                    r{checkpoint.revision}
-                                  </span>
-                                  <span className="min-w-0 flex-1 truncate">
-                                    {checkpoint.label}
-                                  </span>
-                                  {current ? (
-                                    <span className="text-xs text-muted-foreground">
-                                      Current
-                                    </span>
-                                  ) : (
-                                    <Button
-                                      aria-label={`Rewind to r${checkpoint.revision}`}
-                                      className="h-6 px-2 text-xs"
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => rewind(checkpoint.id)}
-                                    >
-                                      Rewind
-                                    </Button>
-                                  )}
-                                </li>
-                              );
-                            })}
-                        </ol>
-                      </PopoverContent>
-                    </Popover>
-                  </>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          <div className="min-h-0 flex-1 overflow-hidden bg-background">
-            {artifact?.owner === 'snapshot' ? (
-              artifact.kind === 'doc' ? (
-                <DocPane
-                  key={`${artifact.id}:${docEpoch}`}
-                  artifact={artifact}
-                  onCommit={(payload) => commitActive(payload, 'Doc edited')}
-                />
-              ) : artifact.kind === 'board' ? (
-                <BoardPane artifact={artifact} onCommit={commitActive} />
-              ) : artifact.kind === 'ink' ? (
-                <InkPane
-                  artifact={artifact}
-                  onCommit={commitActive}
-                  onSteer={(ink) =>
-                    insertIntoComposer(
-                      `Revise the passage where I left ${ink.strokes.length} ink ${
-                        ink.strokes.length === 1 ? 'mark' : 'marks'
-                      }${ink.strokes
-                        .flatMap((stroke) =>
-                          stroke.label ? [` (${stroke.label})`] : []
-                        )
-                        .join('')}: "${ink.passage.slice(0, 120)}"`
-                    )
+                  if (effect?.type === 'load-into-composer') {
+                    composer.restore(effect.item);
+                    promptRef.current?.focus();
                   }
+                }}
+                onRemove={(itemId) => dispatchQueue({ itemId, type: 'remove' })}
+                onSteerNow={() =>
+                  dispatchQueue({
+                    deliveryId: nextId('promote'),
+                    type: 'promote-next',
+                  })
+                }
+              />
+              {hint ? (
+                <p className="px-1 text-xs text-muted-foreground" role="status">
+                  {hint}
+                </p>
+              ) : null}
+              <InputGroup className="bg-background">
+                {composer.pinned.length > 0 ||
+                composer.attachments.length > 0 ? (
+                  <InputGroupAddon
+                    align="block-start"
+                    className="flex-wrap gap-1 pb-0"
+                  >
+                    <PinnedSkillBar
+                      pinned={composer.pinned}
+                      skills={skills ?? []}
+                      onUnpin={composer.unpin}
+                    />
+                    <PromptAttachmentStrip
+                      attachments={composer.attachments}
+                      onRemove={composer.removeAttachment}
+                    />
+                  </InputGroupAddon>
+                ) : null}
+                <PromptEditor
+                  {...composer.editorProps}
+                  ref={promptRef}
+                  aria-label="Message the agent"
+                  citeContainerRef={messagesRef}
+                  className="max-h-32 min-h-10 overflow-y-auto px-3 py-2"
+                  markdownReveal
+                  placeholder="Ask the agent · @ sources · # refs · $ skills"
+                  refSources={refSources}
+                  skills={skills}
+                  sources={sources}
+                  onJumpToCite={(cite) => {
+                    scrollAndHighlightCite(messagesRef.current, cite);
+                  }}
                 />
-              ) : (
-                <TablePane artifact={artifact} onCommit={commitActive} />
-              )
-            ) : (
-              <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                This artifact is shared live. Open it in its room.
-              </div>
+                <InputGroupAddon
+                  align="block-end"
+                  className="flex-col items-stretch gap-1.5 pt-1 pb-2"
+                >
+                  {slots.length > 0 ? (
+                    <PromptSlotStrip
+                      activeSlot={composer.activeSlot}
+                      message={composer.draft}
+                      missing={composer.missing}
+                      slots={slots}
+                      values={composer.slotValues}
+                      onChange={composer.updateSlot}
+                    />
+                  ) : null}
+                  <div className="flex min-w-0 items-center gap-1">
+                    <PromptStashDrawer
+                      entries={composer.stash}
+                      onRestore={composer.restoreStash}
+                    />
+                    <span className="hidden truncate text-xs text-muted-foreground/80 xl:inline">
+                      ⌘S stash · ↑ recall · Tab fills slots
+                    </span>
+                    <InputGroupButton
+                      className="ms-auto h-7 shrink-0 rounded-full ps-3 pe-2.5"
+                      disabled={
+                        !composer.draft.trim() &&
+                        composer.attachments.length === 0
+                      }
+                      size="sm"
+                      type="submit"
+                      variant="default"
+                    >
+                      {running
+                        ? queue.followUpBehavior === 'steer'
+                          ? 'Steer'
+                          : 'Queue'
+                        : 'Send'}
+                      <ArrowUpIcon className="size-3.5" />
+                    </InputGroupButton>
+                  </div>
+                </InputGroupAddon>
+              </InputGroup>
+            </form>
+          </section>
+
+          <section
+            aria-label="Workbench"
+            className={cn(
+              'min-h-0 min-w-0 flex-1 flex-col bg-muted/20 lg:flex',
+              mobilePane === 'workbench' ? 'flex' : 'hidden'
             )}
-          </div>
-        </section>
+            data-slot="agent-starter-workbench"
+          >
+            <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-background px-2">
+              <Tabs
+                value={artifact?.kind ?? 'doc'}
+                onValueChange={(kind) => {
+                  const target = thread.artifacts.find(
+                    (item) => item.kind === kind
+                  );
+
+                  if (target) {
+                    apply({
+                      artifactId: target.id,
+                      threadId: thread.id,
+                      type: 'select-artifact',
+                    });
+                  }
+                }}
+              >
+                <TabsList variant="line">
+                  {ARTIFACT_TABS.map((tab) => (
+                    <TabsTrigger
+                      key={tab.kind}
+                      className="gap-1 px-1.5 text-xs sm:gap-1.5 sm:px-2"
+                      disabled={
+                        !thread.artifacts.some((item) => item.kind === tab.kind)
+                      }
+                      value={tab.kind}
+                    >
+                      {tab.icon}
+                      {tab.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+              {artifact ? (
+                <div className="ms-auto flex min-w-0 items-center gap-1.5">
+                  <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                    {artifact.title}
+                  </span>
+                  {artifact.owner === 'snapshot' ? (
+                    <>
+                      <Badge
+                        className="font-mono tabular-nums"
+                        data-revision={artifact.revision}
+                        data-slot="agent-starter-revision"
+                        variant="secondary"
+                      >
+                        r{artifact.revision}
+                      </Badge>
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <Button
+                            aria-label="Checkpoints"
+                            size="icon-sm"
+                            variant="ghost"
+                          >
+                            <RotateCcwIcon />
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent align="end" className="w-72 p-1.5">
+                          <div className="px-2 pt-1 pb-2 text-xs font-medium text-muted-foreground">
+                            Checkpoints
+                          </div>
+                          <ol
+                            className="flex max-h-72 flex-col gap-0.5 overflow-y-auto"
+                            data-slot="agent-starter-checkpoints"
+                          >
+                            {artifact.checkpoints
+                              .toReversed()
+                              .map((checkpoint) => {
+                                const current =
+                                  checkpoint.revision === artifact.revision;
+
+                                return (
+                                  <li
+                                    key={checkpoint.id}
+                                    className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
+                                  >
+                                    <span className="w-7 shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                                      r{checkpoint.revision}
+                                    </span>
+                                    <span className="min-w-0 flex-1 truncate">
+                                      {checkpoint.label}
+                                    </span>
+                                    {current ? (
+                                      <span className="text-xs text-muted-foreground">
+                                        Current
+                                      </span>
+                                    ) : (
+                                      <Button
+                                        aria-label={`Rewind to r${checkpoint.revision}`}
+                                        className="h-6 px-2 text-xs"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => rewind(checkpoint.id)}
+                                      >
+                                        Rewind
+                                      </Button>
+                                    )}
+                                  </li>
+                                );
+                              })}
+                          </ol>
+                        </PopoverContent>
+                      </Popover>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden bg-background">
+              {artifact?.owner === 'snapshot' ? (
+                artifact.kind === 'doc' ? (
+                  <DocPane
+                    key={`${artifact.id}:${docEpoch}`}
+                    agentName={modelLabel}
+                    artifact={artifact}
+                    onCommit={(payload) => commitActive(payload, 'Doc edited')}
+                  />
+                ) : artifact.kind === 'board' ? (
+                  <BoardPane artifact={artifact} onCommit={commitActive} />
+                ) : artifact.kind === 'ink' ? (
+                  <InkPane
+                    artifact={artifact}
+                    onCommit={commitActive}
+                    onSteer={(ink) =>
+                      insertIntoComposer(
+                        `Revise the passage where I left ${ink.strokes.length} ink ${
+                          ink.strokes.length === 1 ? 'mark' : 'marks'
+                        }${ink.strokes
+                          .flatMap((stroke) =>
+                            stroke.label ? [` (${stroke.label})`] : []
+                          )
+                          .join('')}: "${ink.passage.slice(0, 120)}"`
+                      )
+                    }
+                  />
+                ) : (
+                  <TablePane artifact={artifact} onCommit={commitActive} />
+                )
+              ) : (
+                <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                  This artifact is shared live. Open it in its room.
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+
+        <div
+          aria-label="Workspace panes"
+          className="grid shrink-0 grid-cols-2 gap-1 border-t bg-background p-1.5 lg:hidden"
+          data-slot="agent-starter-pane-switcher"
+          role="group"
+        >
+          {(['workbench', 'chat'] as const).map((pane) => (
+            <button
+              key={pane}
+              aria-pressed={mobilePane === pane}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+              type="button"
+              onClick={() => setMobilePane(pane)}
+            >
+              {pane === 'workbench' ? (
+                <>
+                  <FileTextIcon className="size-4" />
+                  Workbench
+                </>
+              ) : (
+                <>
+                  <MessageSquareTextIcon className="size-4" />
+                  Chat
+                  {pendingQuestions > 0 && mobilePane !== 'chat' ? (
+                    <Badge
+                      className="h-5 px-1.5 text-[11px]"
+                      data-slot="agent-starter-pending-cue"
+                    >
+                      {pendingQuestions}{' '}
+                      {pendingQuestions === 1 ? 'question' : 'questions'}
+                    </Badge>
+                  ) : null}
+                </>
+              )}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );
