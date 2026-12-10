@@ -393,9 +393,13 @@ const relocateMarkViaTextQuote = (
   let savedRunLeft = Number.POSITIVE_INFINITY;
 
   for (const run of blockEntry.runs) {
-    if (run.start < copyStart) copyStart = run.start;
+    if (run.start < copyStart) {
+      copyStart = run.start;
+      savedRunLeft = run.left;
+    } else if (run.start === copyStart && run.left < savedRunLeft) {
+      savedRunLeft = run.left;
+    }
     if (run.end > copyEnd) copyEnd = run.end;
-    if (run.left < savedRunLeft) savedRunLeft = run.left;
   }
 
   if (
@@ -530,7 +534,8 @@ const createSyntheticLiveBlock = (
   lines: readonly InkLine[],
   width: number,
   originLeft = 0,
-  originTop = 0
+  originTop = 0,
+  direction: 'ltr' | 'rtl' = 'ltr'
 ): InkLiveBlock => {
   const lastLine = lines.at(-1);
   const height = lastLine
@@ -561,12 +566,17 @@ const createSyntheticLiveBlock = (
       const len = Math.max(1, line.end - lStart);
       const charW = line.width / len;
       const clampedEnd = Math.min(line.end, safeEnd);
+      const measuredW = Math.max(charW * 0.5, (clampedEnd - safeStart) * charW);
+      const left =
+        direction === 'rtl'
+          ? line.left + line.width - (clampedEnd - lStart) * charW
+          : line.left + (safeStart - lStart) * charW;
 
       return {
         height: line.height,
-        left: line.left + (safeStart - lStart) * charW,
+        left,
         top: line.top,
-        width: Math.max(charW * 0.5, (clampedEnd - safeStart) * charW),
+        width: measuredW,
       };
     },
     text,
@@ -880,6 +890,11 @@ export function renderInkPassageSvgFor(
 
   if (!isVoidBlock && liveLines.length === 0) return null;
 
+  const passageDirection: 'ltr' | 'rtl' = marks.some(
+    (m) => m.direction === 'rtl'
+  )
+    ? 'rtl'
+    : 'ltr';
   const syntheticLive: InkLiveBlock = isVoidBlock
     ? {
         box: {
@@ -896,7 +911,10 @@ export function renderInkPassageSvgFor(
         now.text,
         now.voids,
         liveLines,
-        measuredPassage ? measuredPassage.width : metrics.width
+        measuredPassage ? measuredPassage.width : metrics.width,
+        0,
+        0,
+        passageDirection
       );
 
   // Filter lines overlapping `[passage.start, passage.start + passage.text.length]`.
@@ -1029,7 +1047,8 @@ export function renderInkPassageSvgFor(
           siblingLines,
           siblingMeasured ? siblingMeasured.width : siblingMetrics.width,
           sibOriginLeft,
-          sibOriginTop
+          sibOriginTop,
+          mark.direction
         );
       });
       const singleBlockCopy =
@@ -1057,7 +1076,10 @@ export function renderInkPassageSvgFor(
         const placed = placeMark({
           copies: resolvedCopies,
           live: liveForMark,
-          margins: { left: 160, right: 160 },
+          margins: {
+            left: Number.POSITIVE_INFINITY,
+            right: Number.POSITIVE_INFINITY,
+          },
           mark,
         });
 
@@ -1234,7 +1256,7 @@ export function renderInkPassageSvgFor(
   const bg = `<rect x="${round2(originX)}" y="${round2(originY)}" width="${round2(rawW)}" height="${round2(rawH)}" fill="#ffffff" />`;
 
   const inkAlone = `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="${viewBox}">${bg}${highlightLayers}${penLayers}</svg>`;
-  const inkOnText = `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="${viewBox}">${bg}${highlightLayers}<g data-ink-text="true">${textLayer}</g>${penLayers}</svg>`;
+  const inkOnText = `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="${viewBox}">${bg}<g data-ink-text="true">${textLayer}</g>${highlightLayers}${penLayers}</svg>`;
 
   return { boxes, inkAlone, inkOnText, voids };
 }

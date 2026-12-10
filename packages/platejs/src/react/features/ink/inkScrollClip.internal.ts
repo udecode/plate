@@ -30,6 +30,8 @@ export type InkPinChain = Readonly<{
 export type InkElementBoxes = Readonly<{
   border: InkBox;
   client: InkBox;
+  scaleX: number;
+  scaleY: number;
 }>;
 
 export type InkScrollPin = Readonly<{
@@ -47,6 +49,17 @@ const STICKY_OR_FIXED = /sticky|fixed/;
 const LOWEST_ELEMENT = '[data-editor-node="element"]:not([data-editor-inline])';
 const AUTO = new Set(['', 'auto']);
 
+const FIXED_CONTAIN = /layout|paint|strict|content/;
+const FIXED_WILL_CHANGE = /transform|perspective|filter/;
+
+const createsFixedContainingBlock = (style: CSSStyleDeclaration): boolean =>
+  (style.transform !== '' && style.transform !== 'none') ||
+  (style.perspective !== '' && style.perspective !== 'none') ||
+  (style.filter !== '' && style.filter !== 'none') ||
+  (style.backdropFilter !== '' && style.backdropFilter !== 'none') ||
+  FIXED_CONTAIN.test(style.contain) ||
+  FIXED_WILL_CHANGE.test(style.willChange);
+
 export const isVirtualizedEditable = (editable: HTMLElement): boolean =>
   editable.getAttribute('data-editor-virtualized') === 'true';
 
@@ -56,9 +69,11 @@ export const isVirtualizedSpacer = (
 ): boolean =>
   isVirtualizedEditable(editable) &&
   element.parentElement === editable &&
-  !element.hasAttribute('data-editor-node') &&
-  !element.hasAttribute('data-editor-virtualized-item-key') &&
-  element.querySelector('[data-editor-node="element"]') === null;
+  (element.hasAttribute('data-editor-viewport-spacer') ||
+    element.hasAttribute('data-editor-viewport-boundary') ||
+    (!element.hasAttribute('data-editor-node') &&
+      !element.hasAttribute('data-editor-virtualized-item-key') &&
+      element.querySelector('[data-editor-node="element"]') === null));
 
 export const stacksEditableChildren = (
   editable: HTMLElement,
@@ -146,6 +161,14 @@ const readElementBoxes = (
 
   const rect = element.getBoundingClientRect();
   const border = inkBoxIn(rect, origin);
+  const scaleX =
+    element.offsetWidth > 0 && rect.width > 0
+      ? rect.width / element.offsetWidth
+      : 1;
+  const scaleY =
+    element.offsetHeight > 0 && rect.height > 0
+      ? rect.height / element.offsetHeight
+      : 1;
   const useClientBox =
     element.clientWidth > 0 ||
     element.clientHeight > 0 ||
@@ -153,13 +176,13 @@ const readElementBoxes = (
     element.offsetHeight > 0;
   const client: InkBox = useClientBox
     ? {
-        height: element.clientHeight,
-        left: border.left + element.clientLeft,
-        top: border.top + element.clientTop,
-        width: element.clientWidth,
+        height: element.clientHeight * scaleY,
+        left: border.left + element.clientLeft * scaleX,
+        top: border.top + element.clientTop * scaleY,
+        width: element.clientWidth * scaleX,
       }
     : border;
-  const boxes: InkElementBoxes = { border, client };
+  const boxes: InkElementBoxes = { border, client, scaleX, scaleY };
 
   boxCache?.set(element, boxes);
 
@@ -219,17 +242,24 @@ const sameClipRect = (
 
 export const resolvePinChain = (
   element: Element,
-  editable: HTMLElement
+  editable: HTMLElement | null
 ): InkPinChain => {
   let host: HTMLElement | undefined;
   const clipAncestors: InkClipAncestor[] = [];
-  const innerText = element.querySelector('[data-editor-node="text"]');
-  const startNode =
-    innerText?.parentElement && element.contains(innerText.parentElement)
+  const inkBoxEl = element.querySelector<HTMLElement>('[data-ink-box]');
+  const innerText = inkBoxEl
+    ? null
+    : element.querySelector('[data-editor-node="text"]');
+  const textStart =
+    innerText?.parentElement &&
+    element.contains(innerText.parentElement) &&
+    innerText.parentElement.closest('[data-editor-inline]') === null
       ? innerText.parentElement
-      : element instanceof HTMLElement
-        ? element
-        : element.parentElement;
+      : null;
+  const startNode =
+    inkBoxEl ??
+    textStart ??
+    (element instanceof HTMLElement ? element : element.parentElement);
 
   for (
     let node: HTMLElement | null = startNode;
@@ -238,13 +268,12 @@ export const resolvePinChain = (
   ) {
     const style = getComputedStyle(node);
 
-    // Skip inline leaves/spans inside a block so inline `overflow: hidden` badges
-    // never clip the whole paragraph, while preserving block-level scroll wrappers
-    // like `<pre>` inside a code block.
+    // Skip inline leaves/descendants inside a block so inline `overflow: hidden`
+    // badges never clip the whole paragraph, while keeping block-level wrappers.
     if (
       node !== element &&
       element.contains(node) &&
-      (node.hasAttribute('data-editor-inline') ||
+      (node.closest('[data-editor-inline]') !== null ||
         node.getAttribute('data-editor-node') === 'text' ||
         style.display.startsWith('inline'))
     ) {
@@ -261,9 +290,52 @@ export const resolvePinChain = (
     } else if (stickyOrFixed) {
       host ??= node;
     }
+
+    if (style.position === 'fixed') {
+      let containing: HTMLElement | null = node.parentElement;
+
+      while (containing && containing !== editable) {
+        if (createsFixedContainingBlock(getComputedStyle(containing))) break;
+        containing = containing.parentElement;
+      }
+      if (!containing || containing === editable) break;
+      node = containing;
+      const cStyle = getComputedStyle(node);
+      const cX = OVERFLOW_CLIPS.test(cStyle.overflowX);
+      const cY = OVERFLOW_CLIPS.test(cStyle.overflowY);
+
+      if (cX || cY) {
+        clipAncestors.push({ clipsX: cX, clipsY: cY, element: node });
+        host ??= node;
+      }
+    }
   }
 
   return { clipAncestors, host };
+};
+
+export const clipCandidateBox = (
+  element: Element,
+  box: InkBox,
+  origin: InkLayerOrigin,
+  editable: HTMLElement | null,
+  boxCache?: Map<Element, InkElementBoxes>
+): InkBox | null => {
+  if (box.width <= 0 || box.height <= 0) return null;
+
+  const { clipAncestors } = resolvePinChain(element, editable);
+  const clip = intersectClipAncestors(clipAncestors, origin, boxCache);
+
+  if (!clip) return box;
+
+  const left = Math.max(box.left, clip.left);
+  const top = Math.max(box.top, clip.top);
+  const right = Math.min(box.left + box.width, clip.right);
+  const bottom = Math.min(box.top + box.height, clip.bottom);
+
+  if (right <= left || bottom <= top) return null;
+
+  return { height: bottom - top, left, top, width: right - left };
 };
 
 export const intersectPinChains = (
@@ -334,12 +406,22 @@ const followScrollPin = (
   dx: number;
   dy: number;
 }> => {
-  const { border } = readElementBoxes(pin.element, origin, boxCache);
+  const { border, scaleX, scaleY } = readElementBoxes(
+    pin.element,
+    origin,
+    boxCache
+  );
 
   return {
     clip: intersectClipAncestors(pin.clipAncestors, origin, boxCache),
-    dx: border.left - pin.at.left - (pin.element.scrollLeft - pin.scrollLeft),
-    dy: border.top - pin.at.top - (pin.element.scrollTop - pin.scrollTop),
+    dx:
+      border.left -
+      pin.at.left -
+      (pin.element.scrollLeft - pin.scrollLeft) * scaleX,
+    dy:
+      border.top -
+      pin.at.top -
+      (pin.element.scrollTop - pin.scrollTop) * scaleY,
   };
 };
 
@@ -419,109 +501,6 @@ export const clipSegmentToRect = (
     { x: a.x + dx * t0, y: a.y + dy * t0 },
     { x: a.x + dx * t1, y: a.y + dy * t1 },
   ];
-};
-
-const clipPolyHalfPlane = (
-  poly: readonly Point2D[],
-  inside: (p: Point2D) => boolean,
-  intersect: (a: Point2D, b: Point2D) => Point2D
-): Point2D[] => {
-  let prev = poly.at(-1);
-
-  if (!prev) return [];
-
-  const out: Point2D[] = [];
-  let prevInside = inside(prev);
-
-  for (const curr of poly) {
-    const currInside = inside(curr);
-
-    if (currInside) {
-      if (!prevInside) out.push(intersect(prev, curr));
-      out.push(curr);
-    } else if (prevInside) {
-      out.push(intersect(prev, curr));
-    }
-    prev = curr;
-    prevInside = currInside;
-  }
-
-  return out;
-};
-
-/** Sutherland-Hodgman clip of a polygon against an axis-aligned clip rect. */
-export const clipPolygonToRect = (
-  polygon: readonly Point2D[],
-  clip: InkClipRect
-): readonly Point2D[] => {
-  if (
-    polygon.length === 0 ||
-    clip.right <= clip.left ||
-    clip.bottom <= clip.top
-  ) {
-    return [];
-  }
-
-  let out: readonly Point2D[] = polygon;
-
-  if (Number.isFinite(clip.left)) {
-    const edge = clip.left;
-
-    out = clipPolyHalfPlane(
-      out,
-      (p) => p.x >= edge,
-      (a, b) => {
-        const dx = b.x - a.x;
-        const t = dx === 0 ? 0 : (edge - a.x) / dx;
-
-        return { x: edge, y: a.y + (b.y - a.y) * t };
-      }
-    );
-  }
-  if (out.length > 0 && Number.isFinite(clip.right)) {
-    const edge = clip.right;
-
-    out = clipPolyHalfPlane(
-      out,
-      (p) => p.x <= edge,
-      (a, b) => {
-        const dx = b.x - a.x;
-        const t = dx === 0 ? 0 : (edge - a.x) / dx;
-
-        return { x: edge, y: a.y + (b.y - a.y) * t };
-      }
-    );
-  }
-  if (out.length > 0 && Number.isFinite(clip.top)) {
-    const edge = clip.top;
-
-    out = clipPolyHalfPlane(
-      out,
-      (p) => p.y >= edge,
-      (a, b) => {
-        const dy = b.y - a.y;
-        const t = dy === 0 ? 0 : (edge - a.y) / dy;
-
-        return { x: a.x + (b.x - a.x) * t, y: edge };
-      }
-    );
-  }
-  if (out.length > 0 && Number.isFinite(clip.bottom)) {
-    const edge = clip.bottom;
-
-    out = clipPolyHalfPlane(
-      out,
-      (p) => p.y <= edge,
-      (a, b) => {
-        const dy = b.y - a.y;
-        const t = dy === 0 ? 0 : (edge - a.y) / dy;
-
-        return { x: a.x + (b.x - a.x) * t, y: edge };
-      }
-    );
-  }
-
-  return out;
 };
 
 export const clipPlacedCandidate = (
@@ -704,14 +683,44 @@ export const containerOwnsMarkedBlock = (
     }
   }
 
-  for (const key of collectElementKeys([target])) {
-    const id = idOf(view.read.nodes.get(key)?.[0]);
+  for (const blockId of byBlock.keys()) {
+    const hit = view.read((state) => state.nodes.byId(blockId));
 
-    if (id !== undefined && byBlock.has(id)) {
-      markedKeys.add(key);
+    if (!hit) continue;
+
+    const el = view.api.dom.resolveDOMNode(hit.key);
+
+    if (el && (el === target || target.contains(el) || el.contains(target))) {
+      markedKeys.add(hit.key);
 
       return true;
     }
+  }
+
+  return false;
+};
+
+const directChildOf = (el: Element, root: Element): Element | null => {
+  let cur: Element | null = el;
+
+  while (cur && cur.parentElement !== root) cur = cur.parentElement;
+
+  return cur;
+};
+
+const precedesOrEqualsInRoot = (
+  el: Element,
+  target: Element,
+  root: Element
+): boolean => {
+  const elTop = directChildOf(el, root);
+  const targetTop = directChildOf(target, root);
+
+  if (!elTop || !targetTop) return false;
+  if (elTop === targetTop) return true;
+
+  for (let cur = elTop.nextElementSibling; cur; cur = cur.nextElementSibling) {
+    if (cur === targetTop) return true;
   }
 
   return false;
@@ -723,7 +732,8 @@ export const touchedMarksOnMount = (
   byBlock: ReadonlyMap<string, readonly InkMark[]>,
   held: Map<string, Readonly<{ firstKey: NodeKey }>>,
   lowestOf: WeakMap<Element, readonly HTMLElement[]>,
-  view: Editor
+  view: Editor,
+  editable?: Element
 ): boolean => {
   let affects = false;
 
@@ -739,6 +749,35 @@ export const touchedMarksOnMount = (
       }
     }
   }
+
+  if (!affects && held.size > 0) {
+    const mountedHeld: Element[] = [];
+
+    for (const [id, kept] of held) {
+      const el = view.api.dom.resolveDOMNode(kept.firstKey);
+
+      if (!el?.isConnected) {
+        held.delete(id);
+        affects = true;
+      } else {
+        mountedHeld.push(el);
+      }
+    }
+    if (!affects && mountedHeld.length > 0 && editable) {
+      for (const el of touched) {
+        if (!el.isConnected) continue;
+        if (
+          mountedHeld.some((target) =>
+            precedesOrEqualsInRoot(el, target, editable)
+          )
+        ) {
+          affects = true;
+          break;
+        }
+      }
+    }
+  }
+
   if (affects) {
     for (const el of touched) lowestOf.delete(el);
     for (const [id, kept] of held) {

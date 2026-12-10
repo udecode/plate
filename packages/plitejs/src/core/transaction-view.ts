@@ -217,6 +217,7 @@ import { hasSlotCarryHosts, querySlotCarryHosts } from './root-target';
 import { normalizeSelectionRoot } from './selection-helpers';
 import { assertSelectionSupported } from './selection-protocol';
 import { defineSemanticUpdateMethod } from './semantic-update-method';
+import { isBoundToSharedRoom } from './shared-room';
 import {
   createCheckedSliceSpec,
   createSliceFitTransactionSpec,
@@ -2327,6 +2328,19 @@ export const getUpdateView = <
                   }
                 }
               }
+            }
+
+            if (
+              spec?.history === 'retain' &&
+              spec.namedBy !== undefined &&
+              (isBoundToSharedRoom(editor) ||
+                peekOwnerStore(editor)?.historyRuntime?.referencesNamedRecord?.(
+                  spec.namedBy.set,
+                  spec.namedBy.names,
+                  id
+                ))
+            ) {
+              return;
             }
 
             if (spec?.mutable && compiled) {

@@ -2,6 +2,7 @@ import type { Node } from '../../../facade';
 import type { InkCopy, InkMark } from '../../../features/ink/lib';
 import {
   type InkLiveBlock,
+  inkText,
   placeMark,
 } from '../../../features/ink/lib/inkMatch.internal';
 import { safeMediaBasename } from '../../../features/ink/lib/inkSvg.internal';
@@ -15,11 +16,18 @@ import {
   type InkLayerOrigin,
   inkVoidBlockOf,
   inkVoidBoxOf,
+  measureInkBlock,
 } from './inkMeasure.internal';
 
 export type CapturedVoidMedia = Readonly<{
   height: number;
   image?: HTMLCanvasElement;
+  imageBox?: Readonly<{
+    height: number;
+    left: number;
+    top: number;
+    width: number;
+  }>;
   label: string;
   left: number;
   metadata: string;
@@ -129,6 +137,7 @@ const captureVoidMedia = (
   node: Node,
   doc: Document,
   box: InkLiveBlock['box'],
+  blockOrigin: InkLayerOrigin,
   scale: number
 ): CapturedVoidMedia => {
   const record = node as Readonly<Record<string, unknown>>;
@@ -144,16 +153,49 @@ const captureVoidMedia = (
   const basename = safeMediaBasename(record.url);
   const dims = `${Math.round(box.width)}x${Math.round(box.height)}`;
   const metadata = [basename, dims].filter(Boolean).join(' · ');
+
+  let imageBox:
+    | Readonly<{ height: number; left: number; top: number; width: number }>
+    | undefined;
+
+  if (visibleImg) {
+    const rect = visibleImg.getBoundingClientRect();
+
+    if (rect.width > 0 && rect.height > 0) {
+      const left = Math.max(box.left, rect.left - blockOrigin.left);
+      const top = Math.max(box.top, rect.top - blockOrigin.top);
+      const right = Math.min(
+        box.left + box.width,
+        rect.right - blockOrigin.left
+      );
+      const bottom = Math.min(
+        box.top + box.height,
+        rect.bottom - blockOrigin.top
+      );
+
+      if (right > left && bottom > top) {
+        imageBox = {
+          height: bottom - top,
+          left,
+          top,
+          width: right - left,
+        };
+      }
+    }
+  }
+
+  const targetBox = imageBox ?? box;
   const image = extractReadableImageCanvas(
     visibleImg,
     doc,
-    box.width * scale,
-    box.height * scale
+    targetBox.width * scale,
+    targetBox.height * scale
   );
 
   return {
     height: box.height,
     ...(image ? { image } : {}),
+    ...(imageBox ? { imageBox } : {}),
     label,
     left: box.left,
     metadata,
@@ -174,6 +216,7 @@ export const captureVoidPassage = ({
   priorMarkIds,
   read,
   schema,
+  view,
 }: Readonly<{
   blockId: string;
   blockOrigin: InkLayerOrigin;
@@ -189,10 +232,55 @@ export const captureVoidPassage = ({
     mark: (id: string) => InkMark | undefined;
   }>;
   schema: Editor['read']['schema'];
+  view?: Editor;
 }>) => {
   const voidLive = voidLiveOf(schema, node, element, blockOrigin);
 
   if (!voidLive) return null;
+
+  const siblingCache = new Map<string, InkLiveBlock | undefined>();
+  const resolveSiblingLive = (siblingBlockId: string) => {
+    if (!view) return undefined;
+    if (siblingCache.has(siblingBlockId)) {
+      return siblingCache.get(siblingBlockId);
+    }
+
+    const siblingHolder = view.read((state) =>
+      state.nodes.byId(siblingBlockId)
+    );
+    const siblingElement = siblingHolder
+      ? view.api.dom.resolveDOMNode(siblingHolder.key)
+      : null;
+    let resolved: InkLiveBlock | undefined;
+
+    if (siblingHolder && siblingElement) {
+      resolved = voidLiveOf(
+        schema,
+        siblingHolder.node,
+        siblingElement,
+        blockOrigin
+      );
+      if (!resolved) {
+        const siblingNow = inkText(schema, siblingHolder.node);
+        const siblingMeasured = measureInkBlock(
+          siblingElement,
+          siblingNow.text,
+          blockOrigin
+        );
+
+        if (siblingMeasured) {
+          resolved =
+            siblingNow.voids !== undefined
+              ? { ...siblingMeasured, voids: siblingNow.voids }
+              : siblingMeasured;
+        }
+      }
+    }
+
+    siblingCache.set(siblingBlockId, resolved);
+
+    return resolved;
+  };
 
   const placed: PlacedImageMark[] = [];
 
@@ -211,7 +299,9 @@ export const captureVoidPassage = ({
 
     const placement = placeMark({
       copies,
-      live: copies.map((c) => (c.block === blockId ? voidLive : undefined)),
+      live: copies.map((c) =>
+        c.block === blockId ? voidLive : resolveSiblingLive?.(c.block)
+      ),
       margins: {
         left: Number.POSITIVE_INFINITY,
         right: Number.POSITIVE_INFINITY,
@@ -230,6 +320,7 @@ export const captureVoidPassage = ({
       mark,
       ...(placement.resynthesized ? { resynthesized: true as const } : {}),
       ...(placement.strokes ? { strokes: placement.strokes } : {}),
+      ...(placement.wrapSplit ? { wrapSplit: true as const } : {}),
     });
   }
 
@@ -255,7 +346,14 @@ export const captureVoidPassage = ({
     baseFrame.cssHeight,
     maxSide
   );
-  const voidMedia = captureVoidMedia(element, node, doc, voidLive.box, scale);
+  const voidMedia = captureVoidMedia(
+    element,
+    node,
+    doc,
+    voidLive.box,
+    blockOrigin,
+    scale
+  );
   const frame = {
     ...baseFrame,
     voidMedia,
@@ -281,11 +379,16 @@ export const paintVoidMedia = (
   textColor: string
 ) => {
   if (media.image) {
-    ctx.drawImage(media.image, x, y, media.width, media.height);
+    const imgX = media.imageBox ? x + (media.imageBox.left - media.left) : x;
+    const imgY = media.imageBox ? y + (media.imageBox.top - media.top) : y;
+    const imgW = media.imageBox ? media.imageBox.width : media.width;
+    const imgH = media.imageBox ? media.imageBox.height : media.height;
+
+    ctx.drawImage(media.image, imgX, imgY, imgW, imgH);
     ctx.save();
     ctx.strokeStyle = '#d1d5db';
     ctx.lineWidth = 1;
-    ctx.strokeRect(x, y, media.width, media.height);
+    ctx.strokeRect(imgX, imgY, imgW, imgH);
     ctx.restore();
 
     return;

@@ -7,6 +7,10 @@ import type {
   InkRun,
   InkSample,
 } from './BaseInkPlugin';
+import {
+  avgLineHeightOf as linesAvgHeight,
+  boundsOfSamples,
+} from './inkGeometry.internal';
 import { placedPolylinesOf } from './inkMatch.internal';
 import { byMark } from './inkPlaces.internal';
 import { classifyInkMark } from './inkReflow.internal';
@@ -76,28 +80,20 @@ const sampleBounds = (
   offsetY: number,
   radius: number
 ): Box | null => {
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
+  if (samples.length === 0) return null;
 
-  for (const [rawX, rawY] of samples) {
-    const x = rawX - offsetX;
-    const y = rawY - offsetY;
+  const b = boundsOfSamples(samples);
 
-    if (x - radius < minX) minX = x - radius;
-    if (y - radius < minY) minY = y - radius;
-    if (x + radius > maxX) maxX = x + radius;
-    if (y + radius > maxY) maxY = y + radius;
-  }
-
-  return Number.isFinite(minX) ? { maxX, maxY, minX, minY } : null;
+  return {
+    maxX: b.maxX - offsetX + radius,
+    maxY: b.maxY - offsetY + radius,
+    minX: b.minX - offsetX - radius,
+    minY: b.minY - offsetY - radius,
+  };
 };
 
 const avgLineHeightOf = (copy: InkCopy): number =>
-  copy.lines.length > 0
-    ? copy.lines.reduce((sum, line) => sum + line.height, 0) / copy.lines.length
-    : 24;
+  copy.lines.length > 0 ? linesAvgHeight(copy.lines) : 24;
 
 const runsOverlap = (a: readonly InkRun[], b: readonly InkRun[]): boolean => {
   for (const ra of a) {
@@ -345,16 +341,23 @@ const clusterInkMarks = (
       if (ra === rb) return false;
 
       for (const ma of compMembers[ra]) {
+        const markA = members[ma].mark;
         const pa = projByIndex.get(ma);
 
-        if (!pa) continue;
         for (const mb of compMembers[rb]) {
+          const markB = members[mb].mark;
+
+          if (
+            markA.margin &&
+            markB.margin &&
+            markA.margin.side !== markB.margin.side
+          ) {
+            return false;
+          }
           const pb = projByIndex.get(mb);
 
-          if (!pb) continue;
-          if (
-            !pairCompatible(members[ma].mark, pa, members[mb].mark, pb, mode)
-          ) {
+          if (!pa || !pb) continue;
+          if (!pairCompatible(markA, pa, markB, pb, mode)) {
             return false;
           }
         }
@@ -454,21 +457,9 @@ const extremePointOf = (
 ): readonly [number, number] | null => {
   if (points.length === 0) return null;
   if (mode === 'center') {
-    let [minX, maxX, minY, maxY] = [
-      points[0][0],
-      points[0][0],
-      points[0][1],
-      points[0][1],
-    ];
+    const b = boundsOfSamples(points);
 
-    for (const [x, y] of points) {
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
-      minY = Math.min(minY, y);
-      maxY = Math.max(maxY, y);
-    }
-
-    return [(minX + maxX) / 2, (minY + maxY) / 2];
+    return [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2];
   }
 
   let best = points[0];
@@ -703,14 +694,16 @@ const pickClusterLeaderIndex = <T extends InkClusterPlacedItem>(
       : cluster.kind === 'mixed'
         ? cluster.indices.filter((i) => !items[i].mark.margin)
         : cluster.indices;
+  if (cluster.kind !== 'margin') {
+    const withRuns = pool.filter((i) => hasOwnTextRuns(items[i].mark));
+
+    if (withRuns.length > 0) {
+      return withRuns.find((i) => !items[i].drifted) ?? withRuns[0];
+    }
+  }
+
   const nonDrifted = pool.filter((i) => !items[i].drifted);
   const candidates = nonDrifted.length > 0 ? nonDrifted : pool;
-
-  if (cluster.kind !== 'margin') {
-    const withRuns = candidates.filter((i) => hasOwnTextRuns(items[i].mark));
-
-    if (withRuns.length > 0) return withRuns[0];
-  }
 
   return candidates[0] ?? cluster.indices[0];
 };
@@ -800,6 +793,13 @@ export const alignClusterPlacements = <T extends InkClusterPlacedItem>(
 
         const [leaderBlock, , itemBlock] = origins;
 
+        if (
+          leader.mark.blocks.length > 1 &&
+          leaderBlock !== leader.mark.blocks[0]
+        ) {
+          return [];
+        }
+
         return [
           {
             dxInLeader: items[idx].dx - (leaderBlock.left - itemBlock.left),
@@ -888,6 +888,14 @@ export const alignClusterPlacements = <T extends InkClusterPlacedItem>(
       if (!origins) continue;
 
       const [leaderBlock, leaderCopy, followerBlock] = origins;
+
+      if (
+        leader.strokes === undefined &&
+        leader.mark.blocks.length > 1 &&
+        leaderBlock !== leader.mark.blocks[0]
+      ) {
+        continue;
+      }
 
       if (
         !follower.mark.margin &&

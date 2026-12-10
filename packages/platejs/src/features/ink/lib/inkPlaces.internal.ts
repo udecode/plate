@@ -204,7 +204,18 @@ const trackCopy = (
 };
 
 const invalidateBlockMarks = (places: InkPlaces, entry: BlockEntry) => {
-  for (const mark of entry.marks) places.indexed.delete(mark);
+  for (const mark of entry.marks) {
+    const indexed = places.indexed.get(mark);
+
+    places.indexed.delete(mark);
+    if (indexed) {
+      for (const copy of indexed.copies) {
+        const sibling = places.blocks.get(copy.block);
+
+        if (sibling && sibling !== entry) sibling.marks.delete(mark);
+      }
+    }
+  }
   entry.marks.clear();
 };
 
@@ -267,21 +278,30 @@ export const advanceInkPlaces = (
   for (const id of copiesChanged) untrackCopy(places, id);
   if (marksChanged.length > 0) {
     const changedIds = new Set(marksChanged);
-    const candidateCopies = new Set<string>();
 
     for (const [mark, indexed] of [...places.indexed.entries()]) {
       if (!changedIds.has(mark.id)) continue;
       places.indexed.delete(mark);
       for (const copy of indexed.copies) {
         places.blocks.get(copy.block)?.marks.delete(mark);
-        candidateCopies.add(copy.id);
       }
     }
-    if (candidateCopies.size > 0) {
-      for (const indexed of places.indexed.values()) {
-        for (const copy of indexed.copies) candidateCopies.delete(copy.id);
+    if (places.copies.size > 0) {
+      const referenced = new Set<string>();
+      const liveMarkSet = sets[MARKS];
+
+      for (const markId of recordSetChanges(null, liveMarkSet)) {
+        const rec = readRecord(liveMarkSet, markId);
+        const raw = rec?.copies;
+
+        if (typeof raw !== 'string' || raw.length === 0) continue;
+        for (const cid of raw.split(' ')) {
+          if (cid) referenced.add(cid);
+        }
       }
-      for (const cid of candidateCopies) untrackCopy(places, cid);
+      for (const cid of [...places.copies.keys()]) {
+        if (!referenced.has(cid)) untrackCopy(places, cid);
+      }
     }
   }
   if (

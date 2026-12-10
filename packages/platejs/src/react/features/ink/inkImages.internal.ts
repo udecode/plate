@@ -19,6 +19,7 @@ import {
   inkBoxIn,
   inkElementSpans,
   inkLayerOriginOf,
+  inkVoidBlockOf,
   measureInkBlock,
 } from './inkMeasure.internal';
 import type { InkImagesOptions, InkPassageImages } from './InkPlugin';
@@ -314,9 +315,7 @@ const capturePassage = (
 
   if (!blockOrigin) return null;
 
-  const measuredLive = measureInkBlock(element, now.text, blockOrigin);
-
-  if (!measuredLive || measuredLive.lines.length === 0) {
+  if (inkVoidBlockOf(view.read.schema, holder.node)) {
     return captureVoidPassage({
       blockId,
       blockOrigin,
@@ -329,8 +328,13 @@ const capturePassage = (
       priorMarkIds,
       read,
       schema: view.read.schema,
+      view,
     });
   }
+
+  const measuredLive = measureInkBlock(element, now.text, blockOrigin);
+
+  if (!measuredLive || measuredLive.lines.length === 0) return null;
 
   const liveWidth = measuredLive.box.width;
   const range = doc.createRange();
@@ -795,7 +799,12 @@ const drawCapturedPassage = (
 
     const ctx = canvas.getContext('2d');
 
-    if (!ctx) return null;
+    if (!ctx) {
+      canvas.width = 0;
+      canvas.height = 0;
+
+      return null;
+    }
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, captured.width, captured.height);
     ctx.scale(captured.scale, captured.scale);
@@ -960,13 +969,26 @@ export const renderInkPassageImages = (
 ): Promise<ReadonlyArray<InkPassageImages | null>> => {
   const priorSet: ReadonlySet<string> =
     priorMarkIds && priorMarkIds.length > 0 ? new Set(priorMarkIds) : new Set();
-  const snapshots = passages.map((passage) =>
-    capturePassage(view, passage, maxSide, priorSet)
-  );
+  const results: Array<InkPassageImages | null> = [];
 
-  return Promise.resolve(
-    snapshots.map((snapshot) =>
-      snapshot ? drawCapturedPassage(snapshot) : null
-    )
-  );
+  for (const passage of passages) {
+    const snapshot = capturePassage(view, passage, maxSide, priorSet);
+
+    if (!snapshot) {
+      results.push(null);
+      continue;
+    }
+    try {
+      results.push(drawCapturedPassage(snapshot));
+    } finally {
+      for (const frame of snapshot.frames) {
+        if (frame.voidMedia?.image) {
+          frame.voidMedia.image.width = 0;
+          frame.voidMedia.image.height = 0;
+        }
+      }
+    }
+  }
+
+  return Promise.resolve(results);
 };

@@ -313,6 +313,7 @@ function InkLayer({
   const eraserRing = React.useRef<SVGCircleElement>(null);
 
   const wasDrawingRef = React.useRef(false);
+  const pickerCancelRef = React.useRef<(() => void) | null>(null);
 
   React.useEffect(() => {
     const doc =
@@ -490,10 +491,12 @@ function InkLayer({
       event.preventDefault();
       event.stopPropagation();
       if (!removes) {
+        pickerCancelRef.current?.();
         ink.api.setPicked([]);
 
         return;
       }
+      pickerCancelRef.current?.();
       editor.update((tx) => {
         tx.plugin(BaseInkPlugin).remove(picks);
       });
@@ -584,6 +587,7 @@ function InkLayer({
       view,
     });
     cancelPickTouch = picker.cancelTouch;
+    pickerCancelRef.current = picker.cancel;
     const placer = createInkPlacer({ editable, layer, view });
     const page = layer.ownerDocument;
     const win = page.defaultView;
@@ -682,7 +686,7 @@ function InkLayer({
       if (
         target instanceof Element &&
         target !== editable &&
-        editable.contains(target)
+        !target.contains(editable)
       ) {
         return;
       }
@@ -699,7 +703,7 @@ function InkLayer({
           read: () => placer.follow(painted),
           write: (ink) => {
             cancelMove = undefined;
-            if (ink !== painted.ink) {
+            if (ink !== surface.painted()) {
               surface.paint(ink);
             }
           },
@@ -776,6 +780,7 @@ function InkLayer({
     schedule();
 
     return () => {
+      pickerCancelRef.current = null;
       cancelPaint?.();
       cancelPaint = undefined;
       cancelMove?.();

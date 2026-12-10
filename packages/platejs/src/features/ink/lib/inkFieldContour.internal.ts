@@ -5,6 +5,8 @@ import {
   type InkLiveBlock,
   type InkLiveSegment,
   measureLiveRunSegments,
+  pointInPolygon2D as pointInPolygon,
+  signedPolygonArea as signedArea,
 } from './inkGeometry.internal';
 
 export type Pt = readonly [x: number, y: number];
@@ -42,30 +44,7 @@ const sdRect = (px: number, py: number, box: InkBox) => {
   );
 };
 
-const pointInPolygon = (px: number, py: number, poly: readonly Pt[]) => {
-  let inside = false;
-
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
-    const [xi, yi] = poly[i];
-    const [xj, yj] = poly[j];
-
-    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-
-  return inside;
-};
-
-export const signedArea = (poly: readonly Pt[]) => {
-  let area = 0;
-
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
-    area += poly[j][0] * poly[i][1] - poly[i][0] * poly[j][1];
-  }
-
-  return area * 0.5;
-};
+export { signedArea };
 
 export const minDistToBoxes = (
   px: number,

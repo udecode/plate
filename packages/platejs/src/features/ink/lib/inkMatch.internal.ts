@@ -495,12 +495,20 @@ export const placeMark = ({
 
   if (blocks.length === 0 || blocks.length < mark.blocks.length) return null;
 
+  const minBlockLeft = Math.min(...blocks.map((b) => b.now.box.left));
   const maxBlockRight = Math.max(
     ...blocks.map((b) => b.now.box.left + b.now.box.width)
   );
-  const layerWidth = maxBlockRight + margins.right;
-  const hasLayerWidth =
-    Number.isFinite(layerWidth) && layerWidth > LAYER_CLAMP_INSET * 2;
+  const minBound = Number.isFinite(margins.left)
+    ? minBlockLeft - margins.left + LAYER_CLAMP_INSET
+    : Number.NEGATIVE_INFINITY;
+  const maxBound = Number.isFinite(margins.right)
+    ? maxBlockRight + margins.right - LAYER_CLAMP_INSET
+    : Number.POSITIVE_INFINITY;
+  const hasLayerBounds =
+    Number.isFinite(minBound) &&
+    Number.isFinite(maxBound) &&
+    maxBound > minBound;
 
   if (mark.margin) {
     const [{ block, copy, now }] = blocks;
@@ -533,14 +541,8 @@ export const placeMark = ({
             mark,
             now,
           });
-    const dx = hasLayerWidth
-      ? clampHorizontalDx(
-          mark,
-          placed.dx,
-          LAYER_CLAMP_INSET,
-          layerWidth - LAYER_CLAMP_INSET,
-          placed.strokes
-        )
+    const dx = hasLayerBounds
+      ? clampHorizontalDx(mark, placed.dx, minBound, maxBound, placed.strokes)
       : placed.dx;
 
     return {
@@ -598,21 +600,12 @@ export const placeMark = ({
       return clampHorizontalDx(
         mark,
         dx,
-        hasLayerWidth
-          ? Math.max(LAYER_CLAMP_INSET, now.box.left)
-          : now.box.left,
-        hasLayerWidth
-          ? Math.min(layerWidth - LAYER_CLAMP_INSET, blockRight)
-          : blockRight
+        hasLayerBounds ? Math.max(minBound, now.box.left) : now.box.left,
+        hasLayerBounds ? Math.min(maxBound, blockRight) : blockRight
       );
     }
-    if (hasLayerWidth) {
-      return clampHorizontalDx(
-        mark,
-        dx,
-        LAYER_CLAMP_INSET,
-        layerWidth - LAYER_CLAMP_INSET
-      );
+    if (hasLayerBounds) {
+      return clampHorizontalDx(mark, dx, minBound, maxBound);
     }
 
     return dx;

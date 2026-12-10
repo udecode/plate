@@ -41,7 +41,7 @@ export type SampleBounds = Readonly<{
 }>;
 
 export const boundsOfSamples = (
-  samples: readonly InkSample[]
+  samples: ReadonlyArray<readonly [number, number, ...unknown[]]>
 ): SampleBounds => {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
@@ -69,7 +69,9 @@ export const boundsOfSamples = (
   };
 };
 
-export const pathLengthOf = (samples: readonly InkSample[]) => {
+export const pathLengthOf = (
+  samples: ReadonlyArray<readonly [number, number, ...unknown[]]>
+) => {
   let total = 0;
 
   for (let i = 1; i < samples.length; i += 1) {
@@ -82,8 +84,61 @@ export const pathLengthOf = (samples: readonly InkSample[]) => {
   return total;
 };
 
+export const pointInPolygon2D = (
+  px: number,
+  py: number,
+  poly: ReadonlyArray<readonly [number, number]>
+) => {
+  let inside = false;
+
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+
+  return inside;
+};
+
+export const signedPolygonArea = (
+  poly: ReadonlyArray<readonly [number, number]>
+) => {
+  let area = 0;
+
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    area += poly[j][0] * poly[i][1] - poly[i][0] * poly[j][1];
+  }
+
+  return area * 0.5;
+};
+
+export const segmentsCross2D = (
+  a: readonly [number, number],
+  b: readonly [number, number],
+  c: readonly [number, number],
+  d: readonly [number, number]
+) => {
+  const ccw = (
+    p: readonly [number, number],
+    q: readonly [number, number],
+    r: readonly [number, number]
+  ) => (r[1] - p[1]) * (q[0] - p[0]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const d1 = ccw(a, b, c);
+  const d2 = ccw(a, b, d);
+  const d3 = ccw(c, d, a);
+  const d4 = ccw(c, d, b);
+
+  return (
+    ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
+    ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+  );
+};
+
 export const isMonotoneAxis = (
-  samples: readonly InkSample[],
+  samples: ReadonlyArray<readonly [number, number, ...unknown[]]>,
   axis: 0 | 1,
   maxReversal: number
 ) => {

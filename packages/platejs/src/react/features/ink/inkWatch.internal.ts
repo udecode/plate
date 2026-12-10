@@ -332,13 +332,22 @@ export const observeInkLayout = (
     const mounted: Element[] = [];
     const virtualized = isVirtualizedEditable(editable);
 
-    for (const { addedNodes, removedNodes, target, type } of records) {
+    for (const {
+      addedNodes,
+      nextSibling,
+      removedNodes,
+      target,
+      type,
+    } of records) {
       if (virtualized && type === 'childList' && target === editable) {
         for (const node of addedNodes) {
           if (node instanceof Element) mounted.push(node);
         }
         for (const node of removedNodes) {
           if (node instanceof Element) mounted.push(node);
+        }
+        if (removedNodes.length > 0 && nextSibling instanceof Element) {
+          mounted.push(nextSibling);
         }
         continue;
       }
@@ -347,13 +356,14 @@ export const observeInkLayout = (
 
       if (!element) continue;
       if (type !== 'attributes') {
-        if (!named.has(element)) named.set(element, 'words');
-      } else if (
-        element !== editable &&
-        !isVirtualizedSpacer(element, editable)
-      ) {
-        // `restyle` reports the Editable's own attributes.
-        named.set(element, 'styles');
+        named.set(element, 'words');
+      } else if (element !== editable) {
+        if (isVirtualizedSpacer(element, editable)) {
+          mounted.push(element);
+        } else if (named.get(element) !== 'words') {
+          // `restyle` reports the Editable's own attributes.
+          named.set(element, 'styles');
+        }
       }
     }
     if (mounted.length > 0) emit('mount', editable, mounted);

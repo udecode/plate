@@ -437,8 +437,11 @@ export const createInkSurface = (
     }
   };
 
+  let destroyed = false;
+
   return {
     destroy: () => {
+      destroyed = true;
       clearFlash();
       for (const entry of paths.values()) {
         entry.wrapper?.remove();
@@ -453,7 +456,7 @@ export const createInkSurface = (
     },
     flashAnchors: (rects: readonly InkBox[]) => {
       clearFlash();
-      if (rects.length === 0) return;
+      if (destroyed || hidden || rects.length === 0) return;
 
       const doc = highlightsInto.ownerDocument;
       const win = doc.defaultView;
@@ -492,20 +495,26 @@ export const createInkSurface = (
       highlightsInto.append(group);
       flashGroup = group;
 
+      const armTimer = () => {
+        flashTimer = setTimeout(() => {
+          if (flashGroup === group) clearFlash();
+        }, ANCHOR_FLASH_MS + 48);
+      };
+
       if (win?.requestAnimationFrame) {
         flashRaf = win.requestAnimationFrame(() => {
           if (flashGroup !== group) return;
           flashRaf = win.requestAnimationFrame(() => {
             flashRaf = null;
-            if (flashGroup === group) group.style.opacity = '0';
+            if (flashGroup !== group) return;
+            group.style.opacity = '0';
+            armTimer();
           });
         });
       } else {
         group.style.opacity = '0';
+        armTimer();
       }
-      flashTimer = setTimeout(() => {
-        if (flashGroup === group) clearFlash();
-      }, ANCHOR_FLASH_MS + 48);
     },
     painted: () => ink,
     paint: (placed: InkPlaced['ink']) => {
@@ -538,6 +547,7 @@ export const createInkSurface = (
       hidden = nextHidden;
       picked = nextPicked;
       digitizedMode = nextDigitizedMode;
+      if (hidden) clearFlash();
       draw();
     },
   };

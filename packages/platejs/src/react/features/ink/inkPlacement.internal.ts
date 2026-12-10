@@ -325,7 +325,7 @@ export const createInkPlacer = ({
 }: Readonly<{ editable: HTMLElement; layer: HTMLElement; view: Editor }>) => {
   const { read } = view.plugin(InkPlugin);
   const layouts = createInkLayouts();
-  const lowestOf = new WeakMap<Element, readonly HTMLElement[]>();
+  let lowestOf = new WeakMap<Element, readonly HTMLElement[]>();
   const textBlocks = new WeakMap<
     object,
     WeakMap<object, ResolvedBlock | undefined>
@@ -436,6 +436,7 @@ export const createInkPlacer = ({
   };
 
   const openPass = (span: Span, fresh: boolean) => {
+    if (fresh) lowestOf = new WeakMap();
     const { marks, showDigitized, shownMarks } = activeMarks();
 
     if (marks.length === 0) return undefined;
@@ -611,7 +612,13 @@ export const createInkPlacer = ({
 
       const firstBlock = blockAt(kept.firstKey);
 
-      if (!firstBlock) return undefined;
+      if (
+        !firstBlock ||
+        (kept.pin && !kept.pin.isConnected) ||
+        kept.clipAncestors.some(({ element }) => !element.isConnected)
+      ) {
+        return undefined;
+      }
 
       const { left, top } = firstBlock.box;
 
@@ -723,17 +730,27 @@ export const createInkPlacer = ({
 
         return needsLines ? measure(place.key) : boxOnly(place.key);
       });
-      const firstMeasured = measuredLive.find((block) => block !== undefined);
+      const presentLive = measuredLive.filter(
+        (block): block is InkLiveBlock => block !== undefined
+      );
+      const minBlockLeft =
+        presentLive.length > 0
+          ? Math.min(...presentLive.map((b) => b.box.left))
+          : 0;
+      const maxBlockRight =
+        presentLive.length > 0
+          ? Math.max(...presentLive.map((b) => b.box.left + b.box.width))
+          : 0;
       const candidate = placeMark({
         copies,
         live: measuredLive,
-        margins: firstMeasured
-          ? {
-              left: firstMeasured.box.left,
-              right:
-                layerWidth - firstMeasured.box.left - firstMeasured.box.width,
-            }
-          : { left: 0, right: 0 },
+        margins:
+          presentLive.length > 0
+            ? {
+                left: Math.max(0, minBlockLeft),
+                right: Math.max(0, layerWidth - maxBlockRight),
+              }
+            : { left: 0, right: 0 },
         mark,
       });
       const { band, crossing, first, keys, live } = inkInputs(
@@ -1087,7 +1104,8 @@ export const createInkPlacer = ({
             indexed(marks).byBlock,
             held,
             lowestOf,
-            view
+            view,
+            editable
           )
         );
       }

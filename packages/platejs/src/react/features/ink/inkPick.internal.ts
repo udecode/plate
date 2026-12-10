@@ -26,7 +26,6 @@ import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import { InkPlugin } from './InkPlugin';
 import {
-  clipPolygonToRect,
   clipSegmentToRect,
   type InkClipRect,
   pointInClipRect,
@@ -39,12 +38,23 @@ const DRAG_HIT_PAD = 10;
 const DRAG_THRESHOLD_PX = 4;
 const EMPTY_ERASING: ReadonlySet<string> = new Set();
 
+type DragItemSnapshot = Readonly<{
+  dx: number;
+  dy: number;
+  mark: InkMark;
+  strokes?: ReadonlyArray<readonly InkSample[]>;
+}>;
+
 type Dragging = {
   readonly ids: ReadonlySet<string>;
+  readonly items: readonly DragItemSnapshot[];
   moved: boolean;
   readonly pointerId: number;
   readonly pointerType: string;
   readonly start: Point;
+  readonly startClient: Point;
+  readonly startOrigin: InkLayerOrigin | null;
+  readonly startScroll: Point;
   readonly tool: InkTool;
 };
 
@@ -106,19 +116,58 @@ const boxOf = (points: readonly Point[]): Box => {
   return { bottom, left, right, top };
 };
 
+const clampPointToClip = (point: Point, clip: InkClipRect): Point => ({
+  x: Math.min(clip.right, Math.max(clip.left, point.x)),
+  y: Math.min(clip.bottom, Math.max(clip.top, point.y)),
+});
+
 const touchesPolygon = (
   points: readonly Point[],
   a: Point,
   b: Point,
-  radius: number
+  radius: number,
+  localClip?: InkClipRect
 ) => {
   metrics.segmentTests += 1;
-  if (windsAround(points, a)) return true;
+  if (!localClip) {
+    if (windsAround(points, a)) return true;
 
-  return points.some(
-    (corner, at) =>
-      segmentGap(a, b, corner, points[(at + 1) % points.length]) <= radius
-  );
+    return points.some(
+      (corner, at) =>
+        segmentGap(a, b, corner, points[(at + 1) % points.length]) <= radius
+    );
+  }
+  if (localClip.right <= localClip.left || localClip.bottom <= localClip.top) {
+    return false;
+  }
+
+  for (const probe of [a, b]) {
+    const clamped = clampPointToClip(probe, localClip);
+
+    if (
+      Math.hypot(probe.x - clamped.x, probe.y - clamped.y) <= radius &&
+      windsAround(points, clamped)
+    ) {
+      return true;
+    }
+  }
+
+  for (let at = 0; at < points.length; at += 1) {
+    const clippedEdge = clipSegmentToRect(
+      points[at],
+      points[(at + 1) % points.length],
+      localClip
+    );
+
+    if (
+      clippedEdge &&
+      segmentGap(a, b, clippedEdge[0], clippedEdge[1]) <= radius
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 };
 
 const touches = (
@@ -128,11 +177,10 @@ const touches = (
   radius: number,
   localClip?: InkClipRect
 ) =>
-  polygons.some((points) => {
-    const visible = localClip ? clipPolygonToRect(points, localClip) : points;
-
-    return visible.length >= 3 && touchesPolygon(visible, a, b, radius);
-  });
+  polygons.some(
+    (points) =>
+      points.length >= 3 && touchesPolygon(points, a, b, radius, localClip)
+  );
 
 const strokesMostlyInside = (
   loop: readonly Point[],
@@ -308,7 +356,17 @@ export const attachInkPick = ({
         continue;
       }
 
-      const clippedSeg = clip ? clipSegmentToRect(from, to, clip) : [from, to];
+      const inflatedClip = clip
+        ? {
+            bottom: clip.bottom + radius,
+            left: clip.left - radius,
+            right: clip.right + radius,
+            top: clip.top - radius,
+          }
+        : undefined;
+      const clippedSeg = inflatedClip
+        ? clipSegmentToRect(from, to, inflatedClip)
+        : [from, to];
 
       if (!clippedSeg) continue;
 
@@ -487,12 +545,30 @@ export const attachInkPick = ({
       const dragItems = pickedDragTargetsAt(point);
 
       if (dragItems) {
+        const rootKey = view.key([]);
+        const editableNode = rootKey
+          ? view.api.dom.resolveDOMNode(rootKey)
+          : null;
+        const scrollLeft =
+          editableNode instanceof HTMLElement ? editableNode.scrollLeft : 0;
+        const scrollTop =
+          editableNode instanceof HTMLElement ? editableNode.scrollTop : 0;
+
         contact = {
           ids: new Set(dragItems.map(({ mark }) => mark.id)),
+          items: dragItems.map(({ dx, dy, mark, strokes }) => ({
+            dx,
+            dy,
+            mark,
+            ...(strokes ? { strokes } : {}),
+          })),
           moved: false,
           pointerId,
           pointerType,
           start: point,
+          startClient: { x: event.clientX, y: event.clientY },
+          startOrigin: inkLayerOriginOf(layer),
+          startScroll: { x: scrollLeft, y: scrollTop },
           tool: current,
         };
 
@@ -565,10 +641,41 @@ export const attachInkPick = ({
 
       if ('loop' in current) lasso(current, point);
       else if ('ids' in current) {
-        const dx = point.x - current.start.x;
-        const dy = point.y - current.start.y;
+        const moveOrigin = inkLayerOriginOf(layer);
+        const clientDx = sample.clientX - current.startClient.x;
+        const clientDy = sample.clientY - current.startClient.y;
+        const originShiftX =
+          current.startOrigin && moveOrigin
+            ? current.startOrigin.left - moveOrigin.left
+            : 0;
+        const originShiftY =
+          current.startOrigin && moveOrigin
+            ? current.startOrigin.top - moveOrigin.top
+            : 0;
+        const firstSnap = current.items[0];
+        const firstLive = firstSnap
+          ? painted().find((entry) => entry.mark.id === firstSnap.mark.id)
+          : undefined;
+        const itemShiftX =
+          firstSnap && firstLive ? firstSnap.dx - firstLive.dx : 0;
+        const itemShiftY =
+          firstSnap && firstLive ? firstSnap.dy - firstLive.dy : 0;
+        const dx =
+          current.startOrigin && moveOrigin
+            ? clientDx + originShiftX + itemShiftX
+            : point.x - current.start.x;
+        const dy =
+          current.startOrigin && moveOrigin
+            ? clientDy + originShiftY + itemShiftY
+            : point.y - current.start.y;
 
-        if (!current.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) continue;
+        if (
+          !current.moved &&
+          Math.hypot(clientDx + originShiftX, clientDy + originShiftY) <
+            DRAG_THRESHOLD_PX
+        ) {
+          continue;
+        }
         current.moved = true;
         onDragOffset?.(current.ids, dx, dy);
       } else {
@@ -582,22 +689,53 @@ export const attachInkPick = ({
 
     if (!current) return;
     if ('ids' in current) {
+      const dropOrigin = inkLayerOriginOf(layer);
       const dropPoint = pointOf(event);
-      const dx = dropPoint.x - current.start.x;
-      const dy = dropPoint.y - current.start.y;
-      const moved = current.moved || Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX;
-      const { ids } = current;
+      const rootKey = view.key([]);
+      const editableNode = rootKey
+        ? view.api.dom.resolveDOMNode(rootKey)
+        : null;
+      const scrolled =
+        (editableNode instanceof HTMLElement &&
+          (editableNode.scrollLeft !== current.startScroll.x ||
+            editableNode.scrollTop !== current.startScroll.y)) ||
+        (current.startOrigin !== null &&
+          dropOrigin !== null &&
+          (Math.abs(current.startOrigin.left - dropOrigin.left) > 0.5 ||
+            Math.abs(current.startOrigin.top - dropOrigin.top) > 0.5));
+      const clientDx = event.clientX - current.startClient.x;
+      const clientDy = event.clientY - current.startClient.y;
+      const deltaX =
+        current.startOrigin && dropOrigin
+          ? current.startOrigin.left - dropOrigin.left + clientDx
+          : dropPoint.x - current.start.x;
+      const deltaY =
+        current.startOrigin && dropOrigin
+          ? current.startOrigin.top - dropOrigin.top + clientDy
+          : dropPoint.y - current.start.y;
+      const moved =
+        current.moved || Math.hypot(deltaX, deltaY) >= DRAG_THRESHOLD_PX;
+      const { items } = current;
 
       end();
       if (moved) {
-        const origin = inkLayerOriginOf(layer);
-        const liveItems = painted().filter(
-          ({ digitized, mark }) =>
-            !digitized && ids.has(mark.id) && canErase(mark)
+        const paintedById = new Map(
+          painted().map((entry) => [entry.mark.id, entry])
         );
+        const liveItems = items
+          .filter(({ mark }) => canErase(mark) && holds(mark))
+          .map((snap) => {
+            const live = !scrolled ? paintedById.get(snap.mark.id) : undefined;
 
-        if (origin && liveItems.length === ids.size && liveItems.length > 0) {
-          const resolver = createDocumentAnchorResolver(view, origin);
+            return live ?? snap;
+          });
+
+        if (
+          dropOrigin &&
+          liveItems.length === items.length &&
+          liveItems.length > 0
+        ) {
+          const resolver = createDocumentAnchorResolver(view, dropOrigin);
           const anchored: Array<
             Readonly<{
               flashRects: readonly InkBox[];
@@ -611,8 +749,8 @@ export const attachInkPick = ({
 
             const sourceSamples =
               item.strokes?.length === 1 ? item.strokes[0] : item.mark.samples;
-            const shiftX = item.dx + dx;
-            const shiftY = item.dy + dy;
+            const shiftX = item.dx + deltaX;
+            const shiftY = item.dy + deltaY;
             const shifted = sourceSamples.map(([x, y, p, t]) =>
               roundSample([x + shiftX, y + shiftY, p, t])
             );

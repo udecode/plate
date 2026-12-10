@@ -250,6 +250,13 @@ export type EditorHistoryRuntime = Readonly<{
     onMissingParent?: HistoryMissingParentPolicy
   ) => EditorHistoryHeadRoots;
   mintStepOf: (commit: EditorCommit) => EditorHistoryStep | null;
+  referencesNamedRecord?: (
+    namingSet: string,
+    names: (
+      record: Readonly<Record<string, unknown>>
+    ) => readonly string[] | null,
+    targetId: string
+  ) => boolean;
   replaceUndoStep: (
     step: string,
     change: DocumentChange,

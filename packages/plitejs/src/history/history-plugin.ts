@@ -276,6 +276,7 @@ import {
 } from './history-state';
 import {
   historyCarriedOf,
+  historyFallbackOf,
   historyRefusalOf,
   historyRestOf,
   type HistoryStepAttribution,
@@ -4457,6 +4458,73 @@ const createHistoryPlugin = <
           headRoots: (direction, filter, onMissingParent) =>
             readHeadRoots(editor, direction, filter, onMissingParent),
           mintStepOf: (commit) => commitStepWith(commit, historyStepId),
+          referencesNamedRecord: (namingSet, names, targetId) =>
+            withPublishedHistoryState(editor, () => {
+              const seen = new WeakSet<Batch>();
+              const hasRef = (rec: unknown): boolean => {
+                let parsed: unknown = rec;
+
+                if (typeof parsed === 'string') {
+                  try {
+                    parsed = JSON.parse(parsed);
+                  } catch {
+                    return false;
+                  }
+                }
+                if (!parsed || typeof parsed !== 'object') return false;
+                try {
+                  return (
+                    names(
+                      parsed as Readonly<Record<string, unknown>>
+                    )?.includes(targetId) === true
+                  );
+                } catch {
+                  return false;
+                }
+              };
+              const checkChange = (change: DocumentChange | undefined) => {
+                if (!change) return false;
+                for (const step of getV4RecordSteps(change)) {
+                  if (
+                    step.recordSet === namingSet &&
+                    ((step.action === 'put' && hasRef(step.record)) ||
+                      (step.action === 'patch' && hasRef(step.delta.set)))
+                  ) {
+                    return true;
+                  }
+                }
+                const entries =
+                  getInternalDocumentChangeRecords(change).get(namingSet);
+
+                if (entries) {
+                  for (const value of entries.values()) {
+                    if (value !== null && hasRef(value)) return true;
+                  }
+                }
+
+                return false;
+              };
+              const visit = (batch: Batch | null | undefined): boolean => {
+                if (!batch || seen.has(batch)) return false;
+                seen.add(batch);
+
+                return (
+                  checkChange(batch.change) ||
+                  checkChange(historyUnsettleOf(batch)) ||
+                  checkChange(historyRestOf(batch)) ||
+                  visit(historyFallbackOf(batch))
+                );
+              };
+
+              for (const side of ['undos', 'redos'] as const) {
+                for (const entry of resolveHistoryStackEntries(editor, side)
+                  .entries) {
+                  if (visit(entry.batch)) return true;
+                }
+              }
+
+              return false;
+            }),
           replaceUndoStep: (step, change, matches) =>
             replaceUndoStep(editor, step, change, matches),
           restores: (commit) =>

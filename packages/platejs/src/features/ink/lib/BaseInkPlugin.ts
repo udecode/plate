@@ -15,7 +15,6 @@ import {
   PathApi,
   property,
   type RecordSetVersion,
-  type RuntimeAnyEditor,
   readAuthoredChangeBridge,
   readEditorSyncAccess,
   readRecord,
@@ -375,95 +374,7 @@ const copiesOf = ({ copies }: Readonly<Record<string, unknown>>) => {
   return ids.length > 0 && ids.every((id) => id !== '') ? ids : null;
 };
 
-const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const pendingSplitReconcile = new WeakSet<object>();
-
-const historyReferencedCopyIds = (
-  editor: RuntimeAnyEditor
-): ReadonlySet<string> => {
-  type HistoryBatchLike = Readonly<{
-    change: { toJSON(): unknown };
-    fallback?: HistoryBatchLike;
-    rest?: { toJSON(): unknown };
-    unsettle?: { toJSON(): unknown };
-  }>;
-  const readHistory = (
-    editor.read as {
-      history?: () => Readonly<{
-        redos: readonly HistoryBatchLike[];
-        undos: readonly HistoryBatchLike[];
-      }>;
-    }
-  ).history;
-
-  if (typeof readHistory !== 'function') return EMPTY_STRING_SET;
-
-  let history: ReturnType<typeof readHistory>;
-
-  try {
-    history = readHistory();
-  } catch {
-    return EMPTY_STRING_SET;
-  }
-
-  const ids = new Set<string>();
-  const collectRecord = (rec: unknown) => {
-    let parsed: unknown = rec;
-
-    if (typeof parsed === 'string') {
-      try {
-        parsed = JSON.parse(parsed);
-      } catch {
-        return;
-      }
-    }
-    if (!parsed || typeof parsed !== 'object') return;
-    for (const cid of copiesOf(parsed as Readonly<Record<string, unknown>>) ??
-      []) {
-      ids.add(cid);
-    }
-  };
-  const collectChange = (change: { toJSON(): unknown } | undefined) => {
-    if (!change) return;
-    const json = change.toJSON() as {
-      records?: Record<string, Record<string, unknown>>;
-      steps?: ReadonlyArray<Record<string, unknown>>;
-    };
-
-    if (Array.isArray(json.steps)) {
-      for (const step of json.steps) {
-        if (step.op !== 'patch_record' || step.recordSet !== MARKS) continue;
-        if (step.action === 'put') collectRecord(step.record);
-        else if (step.action === 'patch') {
-          const delta = step.delta as
-            | { set?: Record<string, unknown> }
-            | undefined;
-
-          collectRecord(delta?.set);
-        }
-      }
-    }
-
-    const markOps = json.records?.[MARKS];
-
-    if (markOps && typeof markOps === 'object') {
-      for (const val of Object.values(markOps)) collectRecord(val);
-    }
-  };
-  const collectBatch = (batch: HistoryBatchLike | undefined) => {
-    if (!batch) return;
-    collectChange(batch.change);
-    collectChange(batch.unsettle);
-    collectChange(batch.rest);
-    collectBatch(batch.fallback);
-  };
-
-  for (const batch of [...history.undos, ...history.redos]) {
-    collectBatch(batch);
-  }
-
-  return ids;
-};
 
 const scheduleConvergedSplitReconcile = (editor: Editor) => {
   const owner = getInternalEditorRuntimeOwner(editor);
@@ -1258,13 +1169,10 @@ const writeEncodedMark = (
 };
 
 const inkLifecycleCodec: InkLifecycleCodec = {
-  canReclaimSupersededCopies: (editor) =>
-    readEditorSyncAccess(editor) === undefined,
   canRemoveMarkAuthor,
   copiesOf,
   decodeMark: markIn,
   encodeMark,
-  historyCopyIds: historyReferencedCopyIds,
   isDigitized: (editor, digitized, id) =>
     readEffectiveDigitized(editor, digitized, id) !== undefined,
   isInkRefusal,
@@ -2057,7 +1965,7 @@ export const BaseInkPlugin = definePlugin('ink', {
       tx.history.skip();
 
       const dropSet = new Set(toDrop);
-      const usedCopies = new Set<string>(historyReferencedCopyIds(editor));
+      const usedCopies = new Set<string>();
 
       for (const id of recordSetIds(marks)) {
         if (dropSet.has(id)) continue;
@@ -2191,15 +2099,11 @@ export const BaseInkPlugin = definePlugin('ink', {
           updated.push(id);
         }
 
-        if (
-          tx.tags.has('history-skip') &&
-          supersededCopies.size > 0 &&
-          readEditorSyncAccess(editor) === undefined
-        ) {
+        if (tx.tags.has('history-skip') && supersededCopies.size > 0) {
           const finalStore = getValueRecords(tx.value());
           const finalMarks = getRecordSetVersion(finalStore, MARKS);
           const finalCopies = getRecordSetVersion(finalStore, COPIES);
-          const usedCopies = new Set<string>(historyReferencedCopyIds(editor));
+          const usedCopies = new Set<string>();
 
           for (const markId of recordSetIds(finalMarks)) {
             const markRecord = readRecord(finalMarks, markId);
