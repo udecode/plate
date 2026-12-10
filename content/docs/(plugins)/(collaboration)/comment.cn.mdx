@@ -385,9 +385,9 @@ await ai.plugin(CommentsPlugin).api.createThread({
 
 ### 历史版本
 
-除非传入 `history: 'skip'`、处于只读视图或 `writePolicy: 'propose-only'` 视图，成功创建的本地线程会进入与正文编辑相同的会话撤销顺序。History 会先等待配置的 mutation adapter，再移动分支。撤销仅删除仍未变化且只有首条消息的线程；重做恢复其已保存的目标和规范线程（并向 `mutate` 传递重放视图的 `actorId`）。若线程已有回复、编辑、解决状态、mutation 被拒绝或存储失败，本次回放会阻塞并停留在当前历史头，不会跳过线程而继续撤销下一条正文操作。
+除非通过调用参数或插件配置传入 `history: 'skip'`、处于只读视图或 `writePolicy: 'propose-only'` 视图，成功创建的本地线程会进入与正文编辑相同的会话撤销顺序。History 会先等待配置的 mutation adapter，再移动分支。撤销仅删除仍未变化且只有首条消息的线程；重做恢复其已保存的目标和规范线程（并向 `mutate` 传递重放视图的 `actorId`）。若线程已有回复、编辑或解决状态变更，回放所有者会返回 `{ status: 'skipped', reason: 'comments-thread-changed' }`，由 History 丢弃该过期创建步骤并级联到前一条编辑（使撤销结算为前一条记录的结果或 `{ status: 'empty' }`）；仅不可跳过的拒绝 mutation、只读 lens 视图或存储错误才会阻塞在历史头。
 
-除非传入 `history: 'skip'`，成功的本地解决与重新打开操作同样会进入会话撤销历史；回放会保留所有消息，若线程已被删除或解决状态已分叉则以 `skipped` 结算。回复、编辑消息和显式删除消息或线程仍不进入文档历史。撤销文本删除可以恢复高亮，但不会重建已显式删除的对话。
+成功的本地解决与重新打开操作同样遵循上述排除条件（只读视图、`writePolicy: 'propose-only'` 以及调用级或插件级 `history: 'skip'`）加入会话撤销历史，并保留所有消息；若线程已被删除或解决状态已分叉，回放所有者返回 `{ status: 'skipped' }`，由 History 丢弃该步骤并级联到前一条记录。回复、编辑消息和显式删除消息或线程仍不进入文档历史。撤销文本删除可以恢复高亮，但不会重建已显式删除的对话。
 
 接受或拒绝建议属于可撤销的文档操作。决定及其撤销保留讨论正文和解决状态；带有 change 目标的线程会在拆分与裁决后继续跟随其 authored change ID 和记录的成员化身。
 

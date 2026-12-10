@@ -163,7 +163,7 @@ Claim and replay the newest redo batch matching optional `options`.
 
 #### `editor.api.history.revert(target, options?): HistoryResult`
 
-Atomically revert every surviving undo batch matching `target` (`{ kind: "author", author }`, `{ kind: "origin", origin }`, `{ kind: "txId", txId }`, or `{ kind: "stepIds", stepIds }`) in one editor update, respecting `onMissingParent` (`"block"` by default, or `"skip"`).
+Atomically revert every surviving undo batch matching `target` (`{ kind: "author", author }`, `{ kind: "origin", origin }`, `{ kind: "txId", txId }`, or `{ kind: "stepIds", stepIds }`) in one editor update, respecting `onMissingParent` (`"block"` by default, or `"skip"`). Returns `{ status: "blocked", reason: "session-effect-unsupported" }` when any matching batch carries a session effect.
 
 ```typescript
 type HistorySettlement =
@@ -184,11 +184,11 @@ type HistoryResult =
 
 Both methods return `{ status: "applied" }` after a replay and `{ status: "empty" }` when no surviving batch exists. A replay requested while another live-session replay is pending returns `{ status: "busy" }` and does not claim another batch. Redo also returns `{ status: "busy" }` while a first write holds the redo it cleared.
 
-A live-session batch returns `{ status: "pending", settled }` while its owner works, unless the owner answers synchronously. `settled` never rejects; it resolves to `{ status: "applied" }`, to `{ status: "blocked", reason }` when the owner refuses, or to `{ status: "failed" }` when the owner or the settlement threw. A failure goes to the editor's `lifecycleErrorSink`. With no sink, it goes to `reportError`, or to `console.error` where `reportError` does not exist. A blocked or failed live-session replay leaves the same batch at the branch head, except that a first write that resolves `blocked` takes its step back even while an undo of that step waits. A document replay that throws while it resolves or applies its batch, for example because the schema rejects the restored document, reports the error the same way, drops that batch and returns `{ status: "failed" }`, so the next call replays the batch below. A batch below the head that can no longer map onto the document is dropped and reported the same way. The batch right below a dropped batch maps by comparing documents, so it can drop too when the comparison cannot place it, such as a letter typed beside an equal letter that another change deleted. An error raised when the replay commits, such as a sync session guard error, also reports and returns `{ status: "failed" }`, but the batch stays at the head. Invalid runtime use throws.
+A live-session batch returns `{ status: "pending", settled }` while its owner works, unless the owner answers synchronously. `settled` never rejects; it resolves to `{ status: "applied" }`, `{ status: "empty" }` (for example when a skipped step drops with no surviving entry below it or with `cascade: false`), `{ status: "blocked", reason }` when the owner refuses, or `{ status: "failed" }` when the owner or the settlement threw. A failure goes to the editor's `lifecycleErrorSink`. With no sink, it goes to `reportError`, or to `console.error` where `reportError` does not exist. A blocked or failed live-session replay leaves the same batch at the branch head, except that a first write that resolves `blocked` or `skipped` takes its step back even while an undo of that step waits. A document replay that throws while it resolves or applies its batch, for example because the schema rejects the restored document, reports the error the same way, drops that batch and returns `{ status: "failed" }`, so the next call replays the batch below. A batch below the head that can no longer map onto the document is dropped and reported the same way. The batch right below a dropped batch maps by comparing documents, so it can drop too when the comparison cannot place it, such as a letter typed beside an equal letter that another change deleted. An error raised when the replay commits, such as a sync session guard error, also reports and returns `{ status: "failed" }`, but the batch stays at the head. Invalid runtime use throws.
 
 Undo and redo leave out what a batch writes to a record set the current schema retains, even a set that became retained after the batch was saved. When that leaves a batch with nothing to apply, the call drops it and replays the batch below.
 
-Call these services outside `editor.read(...)` and `editor.update(...)`. A history batch can cover several document roots; replay always applies the complete batch. A live-session batch is local to the current session, excluded from serialized History, and never merged with another batch; it carries its session effect and any synchronous companion document update passed through `options.update`.
+Call these services outside `editor.read(...)` and `editor.update(...)`. A history batch can cover several document roots; replay always applies the complete batch. A live-session batch is local to the current session and never merged with another batch; it carries its session effect and any synchronous companion document update passed through `options.update`. `History.toJSON` strips only `history: "session"` effects and drops pure effect-only session batches, while companion document edits recorded via `options.update` survive serialization and restore as normal document batches.
 
 #### `editor.api.history.register(effect, owner): () => void`
 
@@ -206,7 +206,7 @@ type HistorySessionOwner<TValue = unknown> =
     }>;
 ```
 
-At the start of `undo()`, `redo()`, and `revert()` (after in-transaction, read-only, propose-only, and busy guards, and before peeking the stack), History runs all registered `flush()` callbacks synchronously so debounced edits land on top of the stack before replay reads the head. Any re-entrant `undo()`, `redo()`, or `revert()` inside `flush()` returns `{ status: "busy" }`. Each `flush()` runs in isolation; thrown errors report through `lifecycleErrorSink` without stopping remaining callbacks.
+At the start of `undo()`, `redo()`, and `revert()` (after in-transaction, read-only, propose-only, and busy guards, and before peeking the stack), History runs all `flush()` callbacks registered on the calling scope synchronously so debounced edits land on top of the stack before replay reads the head. Any re-entrant `undo()`, `redo()`, or `revert()` inside `flush()` returns `{ status: "busy" }`. Each `flush()` runs in isolation; thrown errors report through `lifecycleErrorSink` without stopping remaining callbacks.
 
 #### `editor.api.history.record(effect, value, options?): HistoryRecordResult`
 
@@ -223,17 +223,17 @@ type HistoryRecordResult =
   | Readonly<{ status: "recorded" }>;
 ```
 
-Use `options.update` to commit companion document edits (blocks, records, shared state fields, or named roots) in the same atomic batch as the session effect. Companion edits are preflighted against view permissions, lens confinement, admission checks, and transaction guards before `replay` runs, then rebased and re-checked at settlement. If a previously recorded step's `replay` owner was later disposed, replay settles `{ status: "skipped", reason: "history-owner-unregistered" }` and cascades to the next entry.
+Use `options.update` to commit companion document edits (blocks, records, shared state fields, or named roots) in the same atomic batch as the session effect. Companion edits are preflighted against view permissions, lens confinement, admission checks, and transaction guards before `replay` runs, then rebased and re-checked at settlement. If a previously recorded step's `replay` owner was later disposed, the unregistered-owner fallback returns `{ status: "skipped", reason: "history-owner-unregistered" }`, so History drops that stale step and cascades to the next entry (settling `undo()`/`redo()` to the next entry's outcome or `{ status: "empty" }`).
 
 A replay owner returns:
 
 - `{ status: "applied", value }` with the canonical transition applied.
-- `{ status: "skipped", reason?, cascade? }` when external state is stale, deleted, or diverged, dropping the step and continuing to the next entry (`cascade: false` drops the step without cascading).
+- `{ status: "skipped", reason?, cascade? }` when external state is stale, deleted, or diverged, causing History to drop the step and cascade to the next entry (`cascade: false` drops the step without cascading, settling `{ status: "empty" }`).
 - `{ status: "blocked", reason }` for real refusals or conflicts (for example 409 conflict, read-only view, or guard refusal), keeping the step at the branch head.
 
 `options.firstWrite` takes the promise of the owner's write while it still runs (mutually exclusive with `options.update`). Until it answers, the step stays in undo. When the record cleared a redo and no other live-session replay is pending, History holds that redo: `redos` still lists it, `hasRedo()` returns `false` and redo returns `{ status: "busy" }`. `History.toJSON(editor)` leaves it out, and so does a restore of a read taken while History holds it. A later record with its own first write shares the hold. An edit that History records, a record without a first write, or an undo that applies drops the held redo. A skipped edit maps it like any other redo, and redo returns `{ status: "empty" }` when no entry survives.
 
-A first write that resolves `blocked` takes the step back and gives back the redo it held, once no other first write still holds it. One that resolves `applied` or rejects keeps the step and drops the held redo. A rejection, or an answer of any other shape, reports with phase `apply` the way a failure does. Each undo of the step gets a promise of that answer as `firstWrite` in its replay context until an undo of the step applies. A redo, and a step recorded without a first write, get `null`.
+A first write that resolves `blocked` or `skipped` takes the step back and gives back the redo it held, once no other first write still holds it (a waiting undo settles `{ status: "blocked", reason }` on `blocked`, or cascades to the next entry on `skipped` unless `cascade: false`). One that resolves `applied` or rejects keeps the step and drops the held redo. A rejection, or an answer of any other shape, reports with phase `apply` the way a failure does. Each undo of the step gets a promise of that answer as `firstWrite` in its replay context until an undo of the step applies. A redo, and a step recorded without a first write, get `null`.
 
 #### `tx.history.restore(history): void`
 
@@ -320,19 +320,24 @@ See [Authored Changes](/docs/plite/libraries/plite-authored).
 
 Render ephemeral previews from local state, decorations, or sidecar UI until the user commits them. Do not mutate document content for a preview and then try to make that preview history later.
 
-Use a local `defineStateField` without `persist` and with `history: 'skip'` for preview state. Cancel by clearing that field. Accept by clearing the preview and applying the real document edit in one normal update.
+Register a local `defineStateField` without `persist` and with `history: 'skip'` in your plugin's `stateFields` for preview state. Cancel by clearing that field. Accept by clearing the preview and applying the real document edit in one normal update.
 
 ```tsx
+import { definePlugin, defineStateField } from "plitejs";
+
 const previewReplacement = defineStateField<string | null>({
   key: "local.preview.replacement",
   history: "skip",
   initial: () => null,
 });
 
+const previewPlugin = definePlugin("preview", {
+  stateFields: [previewReplacement],
+});
+
 editor.update((tx) => {
   tx.setField(previewReplacement, null);
-  tx.text.delete({ at: selectedRange });
-  tx.text.insert(acceptedText);
+  tx.text.insert(acceptedText, { at: selectedRange });
 });
 ```
 

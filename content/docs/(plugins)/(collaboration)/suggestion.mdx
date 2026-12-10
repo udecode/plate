@@ -376,7 +376,7 @@ if (result.status === 'applied') {
 }
 ```
 
-Preserve input for non-applied results and thrown errors. Comments authorizes durable writes through `initialState.mutate` and publishes only the canonical committed record. Accepting or rejecting a change is a document action that can be undone; it hides the review card without deleting or resolving its discussion. **All comments** then labels the thread with what the review did, such as **Suggestion accepted**; see [Comments](/docs/comment#discover-conversations). Undo restores the pending change with its messages and resolution intact. Resolving or reopening the thread stays outside document undo. When connected to [Sync](/docs/sync), kept offline edits can also be submitted as suggestions via `editor.api.sync.decide(id, 'suggest')` (returning `{ status: 'suggested', seq }`).
+Preserve input for non-applied results and thrown errors. Comments authorizes durable writes through `initialState.mutate` and publishes only the canonical committed record. Accepting or rejecting a change is a document action that can be undone; it hides the review card without deleting or resolving its discussion. **All comments** then labels the thread with what the review did, such as **Suggestion accepted**; see [Comments](/docs/comment#discover-conversations). Undo restores the pending change with its messages and resolution intact. Manual resolve and reopen transitions join session undo by default (pass `{ history: 'skip' }` for automatic resolution after accepting or rejecting a suggestion). When connected to [Sync](/docs/sync), kept offline edits can also be submitted as suggestions via `editor.api.sync.decide(id, 'suggest')` (returning `{ status: 'suggested', seq }`).
 
 ## API Reference
 

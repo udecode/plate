@@ -328,7 +328,7 @@ if (result.status === 'applied') {
 }
 ```
 
-结果不是 `applied` 或抛出异常时保留输入。Comments 通过 `initialState.mutate` 授权持久化写入，只发布已提交的规范记录。接受或拒绝 change 是可撤销的文档操作；它隐藏审阅卡片，但不删除或解决讨论。之后 **All comments** 会用审阅结果标注该 thread，例如 **Suggestion accepted**；见[评论](/cn/docs/comment#发现对话)。Undo 恢复待处理 change，并保留消息与解决状态。解决或重新打开 thread 不进入文档 undo。
+结果不是 `applied` 或抛出异常时保留输入。Comments 通过 `initialState.mutate` 授权持久化写入，只发布已提交的规范记录。接受或拒绝 change 是可撤销的文档操作；它隐藏审阅卡片，但不删除或解决讨论。之后 **All comments** 会用审阅结果标注该 thread，例如 **Suggestion accepted**；见[评论](/cn/docs/comment#发现对话)。Undo 恢复待处理 change，并保留消息与解决状态。手动解决或重新打开 thread 默认加入会话撤销（接受或拒绝建议后的自动解决可传入 `{ history: 'skip' }`）。
 
 ## API 参考
 

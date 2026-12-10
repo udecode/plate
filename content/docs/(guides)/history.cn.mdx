@@ -33,30 +33,45 @@ editor.update({ history: "skip" }).text.insert("draft");
 
 使用 `editor.update({ history: "isolate" | "skip" | "merge" | "new-batch" }, fn)` 或事务内的 `tx.history.isolate()`、`tx.history.skip()`、`tx.history.merge()`、`tx.history.newBatch()` 控制单次更新的分组行为。
 
-界面上的撤销/重做按钮使用 [`useEditorHistory`](/cn/docs/api/react-hooks)。可通过 `editor.read.history()`、`hasUndo(filter?)`、`hasRedo(filter?)` 和 `entries(branch?, filter?)` 读取不可变栈。若需跨刷新持久化本地文档历史，可使用 `platejs/history` 导出的 `History.toJSON(editor)`、`History.fromJSON(editor, json, { value: savedDoc })` 与 `tx.history.restore(decoded)` 编解码 v8 历史包（要求完全匹配的 schema fingerprint，不包含实时会话效果）。
+界面上的撤销/重做按钮使用 [`useEditorHistory`](/cn/docs/api/react-hooks)。可通过 `editor.read.history()`、`hasUndo(filter?)`、`hasRedo(filter?)` 和 `entries(branch?, filter?)` 读取不可变栈。若需跨刷新持久化本地文档历史，可使用 `platejs/history` 导出的 `History.toJSON(editor)`、`History.fromJSON(editor, json, { value: savedDoc })` 与 `tx.history.restore(decoded)` 编解码 v8 历史包（要求完全匹配的 schema fingerprint）。核心更新与效果合约请参阅 [Editor API](/cn/docs/api/editor-api) 与 [Editor Transactions](/cn/docs/api/editor-transforms)。
 
 ## 全局快捷键与外部表面 [#global-shortcuts-and-foreign-surfaces]
 
-使用 `useGlobalHistoryShortcuts` 替代手写的 `document` 或 `window` `keydown` 监听器，将 `Mod+Z` / `Mod+Shift+Z`（`Ctrl+Y`）统一路由到文档工具栏、标题栏与侧边面板：
+使用 `useGlobalHistoryShortcuts` 替代手写的 `document` 或 `window` `keydown` 监听器，将 `Mod+Z` / `Mod+Shift+Z`（`Ctrl+Y`）统一路由到文档工具栏、标题栏与侧边面板。请在 `EditorRoot` 内调用（或显式传入 `editor` 选项）：
 
-```tsx showLineNumbers {1,5-11}
-import { useForeignSurface, useGlobalHistoryShortcuts } from "platejs/react";
+```tsx
+import { useGlobalHistoryShortcuts } from "platejs/react";
 
-function DocumentShell({ containerRef }: { containerRef: React.RefObject<HTMLElement | null> }) {
+function DocumentShell({
+  containerRef,
+}: {
+  containerRef: React.RefObject<HTMLElement | null>;
+}) {
   useGlobalHistoryShortcuts({
     allowOutsideScope: "[data-comments-panel]",
     allowTextTarget: "[data-document-title]",
     scope: containerRef,
   });
 
+  return <div ref={containerRef} />;
+}
+```
+
+对于渲染在可编辑正文内的嵌入式组件（例如数据库块），请在节点组件中调用 `useForeignSurface`，同时绑定 `ref={grid.attach}` 与 `{...grid.surfaceProps}`，并用 `matchTopEntry` 限定当前实例：
+
+```tsx
+import { isDatabaseHistoryEntry } from "platejs/database";
+import { useForeignSurface } from "platejs/react";
+
+function DatabaseSurface({ databaseId }: { databaseId: string }) {
   const grid = useForeignSurface({
     undo: {
-      matchTopEntry: (entry) => entry.effects.some((e) => e.type.key === "database.write"),
+      matchTopEntry: (entry) => isDatabaseHistoryEntry(entry, databaseId),
       mode: "host",
     },
   });
 
-  return <div {...grid.surfaceProps} />;
+  return <div {...grid.surfaceProps} ref={grid.attach} />;
 }
 ```
 
@@ -66,7 +81,7 @@ function DocumentShell({ containerRef }: { containerRef: React.RefObject<HTMLEle
 
 当撤销和重做需要回放文档之外的状态时，声明 `history: "session"` 效果，并通过 `editor.api.history.register` 在每个编辑器实例上绑定实时 `replay` 与可选的同步回放前 `flush` 所有者：
 
-```tsx showLineNumbers {5-9,12-27,31}
+```tsx showLineNumbers {5-9,12-30,33-34}
 import { createEditor, defineEffect } from "platejs";
 
 type TitleStep = Readonly<{ after: string; before: string }>;
@@ -89,22 +104,28 @@ const dispose = editor.api.history.register(titleEffect, {
     if (res.status === 409) {
       return { reason: "title-conflict", status: "blocked" };
     }
+    if (!res.ok) {
+      throw new Error(`Title save failed with ${res.status}.`);
+    }
 
     store.title = after;
     return { status: "applied", value: { after, before } };
   },
 });
 
-editor.api.history.record(titleEffect, { after: "Roadmap", before: "Untitled" });
-dispose();
+const previous = store.title;
+store.title = "Roadmap";
+editor.api.history.record(titleEffect, { after: "Roadmap", before: previous });
 ```
+
+先更新本地状态再调用 `record`，并在组件卸载或编辑器销毁时调用 `dispose()`。
 
 会话注册规则：
 
 - **动态准入与 LIFO 叠加：** `register` 会直接在该编辑器或 lens 作用域内准入此会话效果，无需声明插件的 `effectTypes`；多次挂载按 LIFO 顺序叠加并返回幂等的清理函数。根编辑器上的注册同时作为未覆盖该效果的 `passthrough` lens 视图的回退所有者。
-- **回放前同步 `flush()`：** 在 `undo()`、`redo()`、`revert()` 开始且检查栈顶之前，History 会同步执行所有已注册的 `flush()` 回调，确保防抖中的输入先落入栈顶。组件也可以单独注册仅含 `flush` 的所有者（`register(effect, { flush })`）。
-- **`skipped` 与 `blocked` 的边界：** 当外部状态已过期、被删除或发生分叉时，默认返回 `{ status: "skipped", reason?, cascade? }`，让回放丢弃该步骤并级联到下一条记录（`cascade: false` 仅丢弃不级联）。仅在真正的拒绝或冲突（如 HTTP 409、只读视图或守卫拒绝）时返回 `{ status: "blocked", reason }`，使该步骤停留在栈顶。若已记录步骤的 `replay` 所有者随后被卸载，回放会以 `{ status: "skipped", reason: "history-owner-unregistered" }` 结算，避免撤销卡死。
-- **会话生命周期：** 实时会话批次仅属于当前会话，不包含在 `History.toJSON` 中，且绝不与其他批次合并。
+- **回放前同步 `flush()`：** 在 `undo()`、`redo()`、`revert()` 开始且检查栈顶之前，History 会同步执行调用作用域上所有已注册的 `flush()` 回调，确保防抖中的输入先落入栈顶。组件也可以单独注册仅含 `flush` 的所有者（`register(effect, { flush })`）。
+- **`skipped` 与 `blocked` 的边界：** `HistorySettlement` 仅包含 `"applied" | "blocked" | "empty" | "failed"`。当外部状态已过期、被删除或发生分叉时，回放所有者返回 `{ status: "skipped", reason?, cascade? }`，由 History 丢弃该步骤并级联到下一条记录（`cascade: false` 仅丢弃不级联），使 `undo()`/`redo()` 结算为下一条记录的结果或 `{ status: "empty" }`。若已记录步骤的 `replay` 所有者随后被卸载，未注册回退会返回 `{ status: "skipped", reason: "history-owner-unregistered" }` 并执行相同的丢弃与级联。仅在真正的拒绝或冲突（如 HTTP 409、只读视图或守卫拒绝）时返回 `{ status: "blocked", reason }`，使该步骤停留在栈顶。
+- **会话生命周期与序列化：** 实时会话步骤仅属于当前会话且绝不与其他批次合并。`History.toJSON` 仅剥离 `history: "session"` 效果并丢弃纯效果的会话批次；通过 `options.update` 记录的伴随文档变更会保留在序列化结果中，并在恢复时作为普通文档批次还原。
 
 ### 伴随文档更新与在途写入 [#companion-document-updates-and-in-flight-writes]
 
@@ -131,13 +152,13 @@ const firstWrite: Promise<EditorEffectHistoryReplayResult<CellStep>> =
 editor.api.history.record(cellEffect, step, { firstWrite });
 ```
 
-`record` 会立即返回 `{ status: "recorded" }`，由 History 监听 `firstWrite`：结算前暂存被清空的重做分支（`hasRedo()` 返回 `false`，`redo()` 返回 `{ status: "busy" }`），遇到 `{ status: "blocked" }` 时自动撤回步骤并恢复暂存重做，遇到 `{ status: "applied", value }` 或拒绝时保留步骤，并在撤销时通过 `context.firstWrite` 传给 `replay`（重做时为 `null`）。
+`record` 会立即返回 `{ status: "recorded" }`，由 History 监听 `firstWrite`：结算前暂存被清空的重做分支（`hasRedo()` 返回 `false`，`redo()` 返回 `{ status: "busy" }`），当 `firstWrite` 解析为 `{ status: "blocked" }` 或 `{ status: "skipped" }` 时自动撤回步骤并恢复暂存重做（除非 `cascade: false`，否则级联等待中的撤销），遇到 `{ status: "applied", value }` 或拒绝时保留步骤，并在撤销时通过 `context.firstWrite` 传给 `replay`（重做时为 `null`）。
 
 ## 评论、审阅变更与受控预览 [#comments-authored-changes-and-previews]
 
 ### 评论 [#comments]
 
-本地创建线程、解决（`api.resolve`）和重新打开（`api.reopen`）默认加入会话撤销（可通过 `{ history: "skip" }` 跳过）。撤销或重做 `resolve` 与 `reopen` 会保留全部消息；若线程已被删除或状态已分叉，回放返回 `{ status: "skipped" }`。回复、编辑消息和显式删除线程仍位于文档撤销之外。修订与版本恢复规则请参阅 [评论](/cn/docs/comment#历史版本)。
+本地创建线程、解决（`api.resolve`）和重新打开（`api.reopen`）默认加入会话撤销（可通过 `{ history: "skip" }` 跳过）。撤销或重做 `resolve` 与 `reopen` 会保留全部消息；若线程已被删除或状态已分叉，回放所有者返回 `{ status: "skipped" }`，由 History 丢弃该步骤并级联到前一条记录。回复、编辑消息和显式删除线程仍位于文档撤销之外。修订与版本恢复规则请参阅 [评论](/cn/docs/comment#历史版本)。
 
 ### 审阅变更 [#authored-changes]
 
@@ -145,10 +166,10 @@ editor.api.history.record(cellEffect, step, { firstWrite });
 
 ### 受控预览 [#controlled-previews]
 
-将临时预览保存在 `history: "skip"` 的本地 `defineStateField` 中；取消时清除该字段，接受时在同一次常规更新中清除预览并写入真正的文档编辑：
+在插件的 `stateFields` 中注册一个 `history: "skip"` 的本地 `defineStateField`；取消时清除该字段，接受时在同一次常规更新中清除预览并写入真正的文档编辑：
 
 ```typescript
-import { defineStateField } from "platejs";
+import { definePlugin, defineStateField } from "platejs";
 
 const previewReplacement = defineStateField<string | null>({
   history: "skip",
@@ -156,10 +177,13 @@ const previewReplacement = defineStateField<string | null>({
   key: "local.preview.replacement",
 });
 
+const PreviewPlugin = definePlugin("preview", {
+  stateFields: [previewReplacement],
+});
+
 editor.update((tx) => {
   tx.setField(previewReplacement, null);
-  tx.text.delete({ at: selectedRange });
-  tx.text.insert(acceptedText);
+  tx.text.insert(acceptedText, { at: selectedRange });
 });
 ```
 
@@ -175,7 +199,7 @@ editor.api.history.undo({ authors: ["alice"], onMissingParent: "block" });
 editor.api.history.revert({ author: "agent-b", kind: "author" });
 ```
 
-使用 `onMissingParent: "block"`（默认）可在并发编辑删除目标容器时保留条目并检查 `missingParents`，或使用 `"skip"` 丢弃孤立步骤并应用其余步骤。
+使用 `onMissingParent: "block"`（默认）可在并发编辑删除目标容器时保留条目并检查 `missingParents`，或使用 `"skip"` 丢弃孤立步骤并应用其余步骤。若任意匹配批次包含会话效果，`revert()` 返回 `{ status: "blocked", reason: "session-effect-unsupported" }`。
 
 若需跨多个工作区文档执行原子撤销、重做和选择性回退，请使用 `createWorkspaceUndoManager`：
 
