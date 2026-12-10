@@ -131,7 +131,7 @@ export const createPlatePackageConfig = ({
       unbundle: declarationsOnly ? false : unbundle,
       dts: declarationsOnly ? { emitDtsOnly: true, sourcemap: false } : false,
       exports: false,
-      failOnWarn: 'ci-only',
+      failOnWarn: true,
       plugins: declarationsOnly
         ? []
         : [
