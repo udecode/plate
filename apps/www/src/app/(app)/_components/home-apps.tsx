@@ -415,3 +415,29 @@ export function HomeAppMark({
     </span>
   );
 }
+
+export const HOME_MAYA_COLOR = '#7C3AED';
+
+/** Who is in the document, for the tile header and the stage bar. */
+export function HomeDocsPresenceStack({ label }: { label: string }) {
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+      data-slot="home-presence-stack"
+    >
+      <span className="flex -space-x-1">
+        <span
+          className="flex size-5 items-center justify-center rounded-full text-xs font-semibold text-white ring-2 ring-card"
+          style={{ backgroundColor: HOME_MAYA_COLOR }}
+        >
+          M
+        </span>
+        <span className="flex size-5 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background ring-2 ring-card">
+          Y
+        </span>
+      </span>
+      <span className="size-1.5 rounded-full bg-emerald-500" />
+      {label}
+    </span>
+  );
+}

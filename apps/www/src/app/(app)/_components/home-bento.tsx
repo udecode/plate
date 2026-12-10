@@ -32,6 +32,7 @@ import {
   type HomeApp,
   type HomeAppId,
   HomeAppMark,
+  HomeDocsPresenceStack,
   type HomeLocale,
   isHomeProApp,
 } from './home-apps';
@@ -42,7 +43,6 @@ import {
   HOME_PROMPT,
   type HomeReaction,
 } from './home-content';
-import { HomeDocsPresenceStack } from './home-docs-editor';
 
 const LEGAL_SERIF =
   'font-[Iowan_Old_Style,Palatino_Linotype,Palatino,Georgia,serif]';

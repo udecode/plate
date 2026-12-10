@@ -26,6 +26,7 @@ import {
   HOME_STAGE_BODY_HEIGHT,
   HOME_STARTERS,
   HomeAppMark,
+  HomeDocsPresenceStack,
   type HomeAppId,
   type HomeLocale,
   isHomeAppId,
@@ -33,7 +34,6 @@ import {
 } from './home-apps';
 import { HomeBento } from './home-bento';
 import { HomeDock } from './home-dock';
-import { HomeDocsPresenceStack } from './home-docs-editor';
 
 const COPY = {
   cn: {

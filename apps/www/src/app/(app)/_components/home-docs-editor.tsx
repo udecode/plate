@@ -21,6 +21,7 @@ import { EditorKit } from '@/registry/components/editor/plugins';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
+import { HOME_MAYA_COLOR } from './home-apps';
 import {
   HOME_DOCS_PRESENCE,
   HOME_DOCS_THREAD,
@@ -29,7 +30,6 @@ import {
   homeDocsValue,
 } from './home-content';
 
-const MAYA_COLOR = '#7C3AED';
 const MAYA_DWELL_MS = 3600;
 
 // The margin column for discussion cards appears from this container width.
@@ -158,7 +158,7 @@ function MayaPresence({ container }: { container: HTMLElement | null }) {
       contentEditable={false}
       data-slot="home-presence-caret"
       style={{
-        backgroundColor: MAYA_COLOR,
+        backgroundColor: HOME_MAYA_COLOR,
         height: caret.height,
         transform: `translate(${caret.left}px, ${caret.top}px)`,
       }}
@@ -168,36 +168,12 @@ function MayaPresence({ container }: { container: HTMLElement | null }) {
           'absolute bottom-full rounded-sm px-1 text-xs leading-4 font-semibold whitespace-nowrap text-white',
           caret.flip ? 'right-0 rounded-br-none' : 'left-0 rounded-bl-none'
         )}
-        style={{ backgroundColor: MAYA_COLOR }}
+        style={{ backgroundColor: HOME_MAYA_COLOR }}
       >
         Maya
       </span>
     </span>,
     container
-  );
-}
-
-/** Who is in the document, for the tile header and the stage bar. */
-export function HomeDocsPresenceStack({ label }: { label: string }) {
-  return (
-    <span
-      className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
-      data-slot="home-presence-stack"
-    >
-      <span className="flex -space-x-1">
-        <span
-          className="flex size-5 items-center justify-center rounded-full text-xs font-semibold text-white ring-2 ring-card"
-          style={{ backgroundColor: MAYA_COLOR }}
-        >
-          M
-        </span>
-        <span className="flex size-5 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background ring-2 ring-card">
-          Y
-        </span>
-      </span>
-      <span className="size-1.5 rounded-full bg-emerald-500" />
-      {label}
-    </span>
   );
 }
 
