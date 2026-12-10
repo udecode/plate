@@ -763,6 +763,47 @@ export const shouldRunAttribution = ({
   return { reason: null, run: true };
 };
 
+export const sameFailureSignature = (a = [], b = []) => {
+  const listA = Array.isArray(a) ? a : [];
+  const listB = Array.isArray(b) ? b : [];
+  if (listB.length === 0) return listA.length === 0;
+  return listB.every((key) => listA.includes(key));
+};
+
+export const shouldWakeForRedEvent = (events, candidate) => {
+  if (!candidate || candidate.kind !== 'red') return false;
+  if (candidate.known || candidate.attributionUpdate) return false;
+  const candidateDry = Boolean(candidate.dry);
+  const candidateOffNext = Boolean(candidate.offNext);
+  const candidatePrivate = candidate.privateTip ?? null;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (Boolean(event.dry) !== candidateDry) continue;
+    if (Boolean(event.offNext) !== candidateOffNext) continue;
+    if (event.kind === 'passed' && event.step === candidate.step) {
+      return true;
+    }
+    if (
+      event.kind === 'green' &&
+      !isDeployStep(candidate.step) &&
+      !isPerfStep(candidate.step)
+    ) {
+      return true;
+    }
+    if (
+      event.kind === 'red' &&
+      event.step === candidate.step &&
+      event.wake === true &&
+      event.tip === candidate.tip &&
+      (event.privateTip ?? null) === candidatePrivate &&
+      sameFailureSignature(event.failures, candidate.failures)
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
 export const lastRunReds = (events, tip) => {
   const reds = new Map();
   if (!tip) return reds;
