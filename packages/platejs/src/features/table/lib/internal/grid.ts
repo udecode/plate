@@ -7,6 +7,7 @@ import {
 } from '../../../../core';
 import type { TableCellElement, TableRowElement } from '../BaseTablePlugin';
 import {
+  createGridPathMap as createIndexedGridPathMap,
   createSpanFreeTableGrid,
   freezeGridMap,
   getSpanFreeRectangularDimensions,
@@ -82,7 +83,7 @@ type TableSpanIndexMetrics = Readonly<{
 }>;
 
 const cache = new WeakMap<Element, TableGrid>();
-const spanIndexCache = new WeakMap<TableGrid, TableSpanIndex>();
+const spanIndexCache = new WeakMap<Element, TableSpanIndex>();
 export const TABLE_CELL_OPERATION_KEY = Symbol('tableCellOperationKey');
 let cacheHitCount = 0;
 let compileCount = 0;
@@ -115,68 +116,13 @@ const freezeMap = freezeGridMap;
 const createGridPathMap = (
   anchorsByRow: ReadonlyArray<readonly TableGridAnchor[]>,
   size: number
-): ReadonlyMap<string, TableGridAnchor> => {
-  const lookup = (pathStr: string): TableGridAnchor | undefined => {
-    if (typeof pathStr !== 'string') return undefined;
-    const comma = pathStr.indexOf(',');
-
-    if (comma <= 0 || comma >= pathStr.length - 1) return undefined;
-    const row = Number(pathStr.slice(0, comma));
-    const cellIndex = Number(pathStr.slice(comma + 1));
-
-    if (
-      !Number.isInteger(row) ||
-      !Number.isInteger(cellIndex) ||
-      row < 0 ||
-      cellIndex < 0 ||
-      `${row},${cellIndex}` !== pathStr
-    ) {
-      return undefined;
-    }
-
-    return anchorsByRow[row]?.[cellIndex];
-  };
-  const view: ReadonlyMap<string, TableGridAnchor> = {
-    [Symbol.iterator]: () => view.entries(),
-    *entries(): MapIterator<[string, TableGridAnchor]> {
-      for (let r = 0; r < anchorsByRow.length; r += 1) {
-        const rowAnchors = anchorsByRow[r];
-
-        for (let c = 0; c < rowAnchors.length; c += 1) {
-          yield [`${r},${c}`, rowAnchors[c]];
-        }
-      }
-    },
-    forEach(callback, thisArg) {
-      for (const [k, v] of view.entries()) {
-        callback.call(thisArg, v, k, view);
-      }
-    },
-    get: lookup,
-    has: (key) => lookup(key) !== undefined,
-    *keys(): MapIterator<string> {
-      for (let r = 0; r < anchorsByRow.length; r += 1) {
-        const rowAnchors = anchorsByRow[r];
-
-        for (let c = 0; c < rowAnchors.length; c += 1) {
-          yield `${r},${c}`;
-        }
-      }
-    },
-    get size() {
-      return size;
-    },
-    *values(): MapIterator<TableGridAnchor> {
-      for (const rowAnchors of anchorsByRow) {
-        for (const anchor of rowAnchors) {
-          yield anchor;
-        }
-      }
-    },
-  };
-
-  return IS_PRODUCTION ? view : Object.freeze(view);
-};
+): ReadonlyMap<string, TableGridAnchor> =>
+  createIndexedGridPathMap(
+    (row, col) => anchorsByRow[row]?.[col],
+    anchorsByRow.length,
+    (row) => anchorsByRow[row]?.length ?? 0,
+    size
+  );
 
 export const getTableColumnCount = (table: Element): number => {
   const cached = cache.get(table);
@@ -458,12 +404,20 @@ const createOverlayMap = <K, V>(
   return IS_PRODUCTION ? view : Object.freeze(view);
 };
 
-const tryDeriveSingleCellGrid = (
+const findSingleChangedCell = (
   table: Element,
   baseTable: Element,
-  baseGrid: TableGrid
-): TableGrid | null => {
-  if (baseGrid.problems.length > 0) return null;
+  expectedWidth?: number
+):
+  | Readonly<{ kind: 'same' }>
+  | Readonly<{
+      baseRowNode: Element;
+      changedCellIndex: number;
+      changedRow: number;
+      kind: 'cell';
+      rowNode: Element;
+    }>
+  | null => {
   const rows = table.children;
   const baseRows = baseTable.children;
 
@@ -478,7 +432,7 @@ const tryDeriveSingleCellGrid = (
     }
   }
 
-  if (changedRow === -1) return baseGrid;
+  if (changedRow === -1) return { kind: 'same' };
 
   const rowNode = rows[changedRow];
   const baseRowNode = baseRows[changedRow];
@@ -486,7 +440,7 @@ const tryDeriveSingleCellGrid = (
   if (
     !ElementApi.isElement(rowNode) ||
     !ElementApi.isElement(baseRowNode) ||
-    rowNode.children.length !== baseRowNode.children.length
+    rowNode.children.length !== (expectedWidth ?? baseRowNode.children.length)
   ) {
     return null;
   }
@@ -500,7 +454,30 @@ const tryDeriveSingleCellGrid = (
     }
   }
 
-  if (changedCellIndex === -1) return baseGrid;
+  if (changedCellIndex === -1) return { kind: 'same' };
+
+  return {
+    baseRowNode,
+    changedCellIndex,
+    changedRow,
+    kind: 'cell',
+    rowNode,
+  };
+};
+
+const tryDeriveSingleCellGrid = (
+  table: Element,
+  baseTable: Element,
+  baseGrid: TableGrid
+): TableGrid | null => {
+  if (baseGrid.problems.length > 0) return null;
+
+  const diff = findSingleChangedCell(table, baseTable);
+
+  if (!diff) return null;
+  if (diff.kind === 'same') return baseGrid;
+
+  const { baseRowNode, changedCellIndex, changedRow, rowNode } = diff;
 
   const nextCell = rowNode.children[changedCellIndex];
   const prevCell = baseRowNode.children[changedCellIndex];
@@ -606,45 +583,15 @@ const tryDeriveSpanFreeSingleCell = (
   baseGrid: TableGrid
 ): TableGrid | null => {
   if (baseGrid.hasSpans || baseGrid.problems.length > 0) return null;
-  const rows = table.children;
-  const baseRows = baseTable.children;
 
-  if (rows.length !== baseRows.length || rows.length === 0) return null;
+  const diff = findSingleChangedCell(table, baseTable, baseGrid.width);
 
-  let changedRow = -1;
+  if (!diff) return null;
+  if (diff.kind === 'same') return baseGrid;
 
-  for (let r = 0; r < rows.length; r += 1) {
-    if (rows[r] !== baseRows[r]) {
-      if (changedRow !== -1) return null;
-      changedRow = r;
-    }
-  }
-
-  if (changedRow === -1) return baseGrid;
-
-  const rowNode = rows[changedRow];
-  const baseRowNode = baseRows[changedRow];
-
-  if (
-    !ElementApi.isElement(rowNode) ||
-    !ElementApi.isElement(baseRowNode) ||
-    rowNode.children.length !== baseGrid.width
-  ) {
-    return null;
-  }
-
-  let changedCellIndex = -1;
-
-  for (let c = 0; c < rowNode.children.length; c += 1) {
-    if (rowNode.children[c] !== baseRowNode.children[c]) {
-      if (changedCellIndex !== -1) return null;
-      changedCellIndex = c;
-    }
-  }
-
-  if (changedCellIndex === -1) return baseGrid;
-
-  const nextCell = rowNode.children[changedCellIndex] as TableCellElement;
+  const nextCell = diff.rowNode.children[
+    diff.changedCellIndex
+  ] as TableCellElement;
 
   if (
     !ElementApi.isElement(nextCell) ||
@@ -841,8 +788,7 @@ export function compileTableGrid(
 }
 
 export const getTableSpanIndex = (table: Element): TableSpanIndex => {
-  const grid = compileCachedTableGrid(table);
-  const cached = spanIndexCache.get(grid);
+  const cached = spanIndexCache.get(table);
 
   if (cached) {
     spanIndexCacheHitCount += 1;
@@ -850,6 +796,7 @@ export const getTableSpanIndex = (table: Element): TableSpanIndex => {
     return cached;
   }
 
+  const grid = compileCachedTableGrid(table);
   spanIndexBuildCount += 1;
 
   const spannedGaps = new Set<number>();
@@ -879,7 +826,7 @@ export const getTableSpanIndex = (table: Element): TableSpanIndex => {
     spannedRows,
   });
 
-  spanIndexCache.set(grid, index);
+  spanIndexCache.set(table, index);
 
   return index;
 };

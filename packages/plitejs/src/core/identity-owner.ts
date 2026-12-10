@@ -1758,6 +1758,7 @@ export class TopologyBuilder {
     let childSummary: TypeSummary | null = null;
     let children = NO_TREE;
     let soleChild = false;
+    let committed = false;
 
     try {
       if (kind !== TEXT_KIND) {
@@ -1796,9 +1797,13 @@ export class TopologyBuilder {
       });
       if (!this.bulk) this.reorderOwnersOf(kind);
       this.holdAll(cell, held);
+      committed = true;
       return { address: cell, summary };
     } finally {
-      if (nodeKey) this.inFlightKeys.delete(cell);
+      if (nodeKey) {
+        this.inFlightKeys.delete(cell);
+        if (!committed) this.deleteKey(nodeKey);
+      }
     }
   }
 

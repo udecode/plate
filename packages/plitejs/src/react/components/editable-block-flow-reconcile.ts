@@ -599,6 +599,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         !forceCheckSchema &&
         !isForced &&
         !revisionChanged &&
+        (trustIdenticalChildKeys || prevRec.kind !== 'element') &&
         prevRec.node === child &&
         prevRec.isLast === isLast &&
         prevRec.isSingleChild === isSingleChild
@@ -912,6 +913,8 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     const revisionMap = getEditorTextRenderRevisionMap(editor);
 
     if (
+      !opts.prevDocIndex ||
+      !opts.nextDocIndex ||
       !canRunRootDeltaReconcile({
         forceCheckSchema: opts.forceCheckSchema,
         forceKeys: opts.forceKeys,
@@ -922,9 +925,8 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         nextDocIndex: opts.nextDocIndex,
         prevDocIndex: opts.prevDocIndex,
         prevRecordsLength: opts.prevRecords.length,
-      }) ||
-      !opts.prevDocIndex ||
-      !opts.nextDocIndex
+        trustIdenticalChildKeys,
+      })
     ) {
       return null;
     }
@@ -966,9 +968,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     buildRecord,
     consumeNeedsSelectionExport: () => {
       const value = needsSelectionExport;
-
       needsSelectionExport = false;
-
       return value;
     },
     markNeedsSelectionExport: () => {

@@ -4,7 +4,6 @@ import type { JsonRecord } from './json';
 import {
   addSection,
   applyPropertyModifications,
-  type ChildRun,
   type DocumentSetPropertyResolver,
   getDocumentPropertyContext,
   propertyDeltaFromModifications,
@@ -355,51 +354,4 @@ export const splitAndSetTextMarksChange = (
       replacementLeaves
     ),
   };
-};
-
-/**
- * Coalesce same-slot child runs in input order when an earlier pure insert
- * shares `(path, index)` with a subsequent run, so local `RootChange.create`
- * and descending V4 recording emit the same child order.
- *
- * @internal
- */
-export const coalesceSameSlotChildRuns = (
-  runs: readonly ChildRun[]
-): readonly ChildRun[] => {
-  if (runs.length <= 1) return runs;
-
-  const bySlot = new Map<string, number>();
-  let coalesced: ChildRun[] | null = null;
-
-  for (let i = 0; i < runs.length; i += 1) {
-    const run = getDefined(runs[i]);
-    const slotKey = `${run.path.join(',')}:${run.index}`;
-    const prevIdx = bySlot.get(slotKey);
-
-    if (prevIdx !== undefined) {
-      const targetList: ChildRun[] = coalesced ?? runs.slice(0, i);
-      const prev = getDefined(targetList[prevIdx]);
-
-      if (prev.removeCount === 0) {
-        targetList[prevIdx] = {
-          children: [...prev.children, ...run.children],
-          index: prev.index,
-          path: prev.path,
-          removeCount: run.removeCount,
-        };
-        coalesced = targetList;
-        continue;
-      }
-    }
-
-    if (coalesced) {
-      bySlot.set(slotKey, coalesced.length);
-      coalesced.push(run);
-    } else {
-      bySlot.set(slotKey, i);
-    }
-  }
-
-  return coalesced ?? runs;
 };

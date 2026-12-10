@@ -116,6 +116,7 @@ const acquireDocumentLiveRegion = (doc: Document): (() => void) => {
 
     element.setAttribute('aria-atomic', 'true');
     element.setAttribute('aria-live', 'polite');
+    element.setAttribute('contenteditable', 'false');
     element.setAttribute('data-editor-live-region', 'true');
     element.setAttribute('data-editor-root-chrome-ignore', 'true');
     element.setAttribute('role', 'status');
@@ -240,7 +241,10 @@ const chooseSpeakerAnchor = (
 
 const createAnnouncer = (owner: Editor): AnnouncerRecord => {
   const anchors = new Map<HTMLElement, AnchorReg>();
-  const extraDocs = new Map<Document, () => void>();
+  const extraDocs = new Map<
+    Document,
+    { fromSource: boolean; hadDefaultView: boolean; release: () => void }
+  >();
   let lastVersion = getLastDeliveredCommitVersion(owner);
   let lastSpeakerDoc: Document | null = null;
 
@@ -258,14 +262,25 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
     }
   };
 
-  const releaseExtraDoc = (doc: Document) => {
-    const release = extraDocs.get(doc);
+  const isExtraDocConnected = (doc: Document, hadDefaultView: boolean) => {
+    if (!doc.body?.isConnected) return false;
+    if (!hadDefaultView) return true;
+    const view = doc.defaultView;
 
-    if (!release) return;
+    if (!view) return false;
+    const frame = view.frameElement;
+
+    return !frame || frame.isConnected;
+  };
+
+  const releaseExtraDoc = (doc: Document) => {
+    const info = extraDocs.get(doc);
+
+    if (!info) return;
     extraDocs.delete(doc);
     if (!hasAnchorInDoc(doc)) rescueLiveRegion(doc, owner);
     clearDocIfUnused(doc);
-    release();
+    info.release();
   };
 
   const syncAnchorDocs = () => {
@@ -293,11 +308,23 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
     }
     for (const doc of liveMountedDocs) {
       if (!hasAnchorInDoc(doc) && !extraDocs.has(doc)) {
-        extraDocs.set(doc, acquireDocumentLiveRegion(doc));
+        extraDocs.set(doc, {
+          fromSource: false,
+          hadDefaultView: doc.defaultView !== null,
+          release: acquireDocumentLiveRegion(doc),
+        });
       }
     }
-    for (const doc of [...extraDocs.keys()]) {
-      if (!liveMountedDocs.has(doc)) releaseExtraDoc(doc);
+    for (const [doc, info] of [...extraDocs.entries()]) {
+      if (hasAnchorInDoc(doc)) {
+        releaseExtraDoc(doc);
+      } else if (info.fromSource) {
+        if (!isExtraDocConnected(doc, info.hadDefaultView)) {
+          releaseExtraDoc(doc);
+        }
+      } else if (!liveMountedDocs.has(doc)) {
+        releaseExtraDoc(doc);
+      }
     }
   };
 
@@ -321,12 +348,18 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
         }
       }
     }
-    if (
-      targetDoc &&
-      !DOCUMENT_LIVE_REGIONS.has(targetDoc) &&
-      !extraDocs.has(targetDoc)
-    ) {
-      extraDocs.set(targetDoc, acquireDocumentLiveRegion(targetDoc));
+    if (targetDoc && !hasAnchorInDoc(targetDoc)) {
+      const existingExtra = extraDocs.get(targetDoc);
+
+      if (existingExtra) {
+        if (sourceElement) existingExtra.fromSource = true;
+      } else {
+        extraDocs.set(targetDoc, {
+          fromSource: Boolean(sourceElement),
+          hadDefaultView: targetDoc.defaultView !== null,
+          release: acquireDocumentLiveRegion(targetDoc),
+        });
+      }
     }
     const entry = targetDoc ? DOCUMENT_LIVE_REGIONS.get(targetDoc) : undefined;
 

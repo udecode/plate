@@ -445,6 +445,7 @@ export const reconcileWindowedTopLevel = ({
   rootEl,
   runOwned,
   spacerPool,
+  trustIdenticalChildKeys = false,
 }: Readonly<{
   activeItemRole: VirtualizedFlowItemRole | null;
   canUseReactIslands: boolean;
@@ -462,6 +463,7 @@ export const reconcileWindowedTopLevel = ({
   rootEl: HTMLDivElement;
   runOwned: <T>(fn: () => T) => T;
   spacerPool: BlockFlowSpacerPool;
+  trustIdenticalChildKeys?: boolean;
 }>): Readonly<{
   activeSpacerEls: HTMLDivElement[];
   enteredForMeasure: HTMLElement[];
@@ -599,6 +601,7 @@ export const reconcileWindowedTopLevel = ({
           !forceCheckSchema &&
           !forceIsland &&
           !expandedForceKeys?.has(nodeKey) &&
+          (trustIdenticalChildKeys || existing.rec.kind !== 'element') &&
           existing.rec.node === child &&
           existing.rec.isLast === isLast &&
           existing.rec.isSingleChild === isSingleChild &&
@@ -608,25 +611,29 @@ export const reconcileWindowedTopLevel = ({
           const prevKind = existing.rec.kind;
           const prevDom = existing.rec.dom;
           const container = existing.rowEl ?? rootEl;
-          const nextRec = reconciler.reconcileSingleRecord({
-            appendReplacementToContainer: Boolean(existing.rowEl),
-            child,
-            childKey: nodeKey,
-            childPath: [index] as Path,
-            contentHost: container,
-            curRenderRevision: curRevision,
-            forceCheckSchema,
-            forceIsland,
-            forceKeys: expandedForceKeys,
-            isForced: Boolean(expandedForceKeys?.has(nodeKey)),
-            isLast,
-            isRootLevel: true,
-            isSingleChild,
-            lease: editableRuntime?.compositionLease,
-            parentElement: null,
-            prevRec: existing.rec,
-            snapshotIndex: snapshot.index,
-          });
+          const nextRec = reconciler.withTrustKeys(
+            trustIdenticalChildKeys,
+            () =>
+              reconciler.reconcileSingleRecord({
+                appendReplacementToContainer: Boolean(existing.rowEl),
+                child,
+                childKey: nodeKey,
+                childPath: [index] as Path,
+                contentHost: container,
+                curRenderRevision: curRevision,
+                forceCheckSchema,
+                forceIsland,
+                forceKeys: expandedForceKeys,
+                isForced: Boolean(expandedForceKeys?.has(nodeKey)),
+                isLast,
+                isRootLevel: true,
+                isSingleChild,
+                lease: editableRuntime?.compositionLease,
+                parentElement: null,
+                prevRec: existing.rec,
+                snapshotIndex: snapshot.index,
+              })
+          );
 
           if (!nextRec) {
             ok = false;

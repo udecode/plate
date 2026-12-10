@@ -17,7 +17,7 @@ import type { Descendant } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
-import { SelectionApi } from '../interfaces/selection';
+import { type Selection, SelectionApi } from '../interfaces/selection';
 import { TextApi } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
 import { readNamedRootChildren } from '../internal/root-location';
@@ -1955,139 +1955,265 @@ export const wrapLensTransaction = <V extends Value>(
       },
       replaceChildren: (
         arg: readonly unknown[],
-        options?: { at?: Path; newSelection?: unknown; root?: unknown }
+        options?: {
+          at?: Path;
+          count?: number;
+          index?: number;
+          newSelection?: unknown;
+          root?: unknown;
+        }
       ) => {
         assertBlocksWritableHere();
+        const isBatch = !options || !('at' in options);
+
+        if (
+          !isBatch &&
+          (options.at === undefined || !PathApi.isPath(options.at))
+        ) {
+          return;
+        }
+
         const snap = liveSnap();
+        const targetRoot =
+          options?.root !== undefined
+            ? toInternalRoot(options.root as RootKey)
+            : viewRoot;
 
-        if (!options?.at) {
-          const targetRoot =
-            options?.root !== undefined
-              ? toInternalRoot(options.root as RootKey)
-              : viewRoot;
+        if (
+          options?.root !== undefined &&
+          !session.isRootAllowedInSnapshot(targetRoot, snap)
+        ) {
+          throw new EditorLensError(
+            'hidden-target',
+            `Root "${targetRoot}" is hidden by this lens.`
+          );
+        }
 
-          if (
-            options?.root !== undefined &&
-            !session.isRootAllowedInSnapshot(targetRoot, snap)
-          ) {
-            throw new EditorLensError(
-              'hidden-target',
-              `Root "${targetRoot}" is hidden by this lens.`
-            );
+        const mapping = snap.rootMappings.get(targetRoot);
+
+        if (!mapping || mapping.missingSubtree) {
+          throw new EditorLensError(
+            'subtree-missing',
+            mapping?.hoistAnchorId
+              ? `Focused hoist target "${mapping.hoistAnchorId}" is missing.`
+              : `Root "${targetRoot}" is unavailable in this lens.`
+          );
+        }
+
+        const rawSplices = isBatch
+          ? (arg as ReadonlyArray<{
+              at: Path;
+              children: readonly Descendant[];
+              count?: number;
+              index?: number;
+            }>)
+          : [
+              {
+                at: options.at as Path,
+                children: arg as readonly Descendant[],
+                ...(options.count !== undefined
+                  ? { count: options.count }
+                  : {}),
+                ...(options.index !== undefined
+                  ? { index: options.index }
+                  : {}),
+              },
+            ];
+
+        const liftedSplices: Array<{
+          at: Path;
+          children: readonly Descendant[];
+          count?: number;
+          index?: number;
+        }> = [];
+
+        for (const splice of rawSplices) {
+          const children =
+            splice.at.length === 0
+              ? session.prepareInsertedBlocks(splice.children, targetRoot, snap)
+              : splice.children;
+          const liftedAt = session.liftViewPath(
+            splice.at,
+            splice.at.length === 0 ? 'insert' : 'existing',
+            targetRoot,
+            snap
+          );
+
+          if (splice.at.length > 0) {
+            const cIdx = extractCanonicalTopIndex(liftedAt, mapping.basePath);
+
+            session.assertBlocksWritable([cIdx], targetRoot, snap);
+            liftedSplices.push({
+              ...splice,
+              at: liftedAt,
+              children,
+            });
+            continue;
           }
 
-          const mapping = snap.rootMappings.get(targetRoot);
+          session.assertEnclosingContainersWritable(targetRoot, snap);
 
-          if (!mapping || mapping.missingSubtree) {
-            throw new EditorLensError(
-              'subtree-missing',
-              mapping?.hoistAnchorId
-                ? `Focused hoist target "${mapping.hoistAnchorId}" is missing.`
-                : `Root "${targetRoot}" is unavailable in this lens.`
-            );
-          }
-
-          const liftedSplices: Array<{
-            at: Path;
-            children: readonly Descendant[];
-            count?: number;
-            index?: number;
-          }> = [];
-
-          for (const splice of arg as ReadonlyArray<{
-            at: Path;
-            children: readonly Descendant[];
-            count?: number;
-            index?: number;
-          }>) {
-            const prepared = session.prepareInsertedBlocks(
-              splice.children,
-              targetRoot,
-              snap
-            );
-            const liftedAt = session.liftViewPath(
-              splice.at,
-              splice.at.length === 0 ? 'insert' : 'existing',
-              targetRoot,
-              snap
-            );
-
-            if (splice.at.length > 0) {
-              const cIdx = extractCanonicalTopIndex(liftedAt, mapping.basePath);
-
-              session.assertBlocksWritable([cIdx], targetRoot, snap);
-            } else {
-              session.assertEnclosingContainersWritable(targetRoot, snap);
+          if (splice.index === undefined) {
+            if (mapping.hiddenIndices.length > 0) {
+              throw new EditorLensError(
+                'non-interference',
+                'Cannot replace the entire root of a lens with hidden blocks.'
+              );
+            }
+            if (mapping.viewToCanonical.length > 0) {
+              session.assertBlocksRemovable(
+                mapping.viewToCanonical,
+                targetRoot,
+                snap
+              );
+              session.assertBlocksWritable(
+                mapping.viewToCanonical,
+                targetRoot,
+                snap
+              );
             }
             liftedSplices.push({
               ...splice,
               at: liftedAt,
-              children: prepared,
+              children,
             });
+            continue;
           }
 
-          if (liftedSplices.length > 0) {
-            let liftedNewSelection: unknown;
+          const visibleCount = mapping.viewToCanonical.length;
+          const startView = Math.max(0, Math.min(splice.index, visibleCount));
+          const removeCount =
+            splice.count === undefined
+              ? Math.max(0, visibleCount - startView)
+              : Math.max(0, Math.min(splice.count, visibleCount - startView));
+          const removedCanonical: number[] = [];
 
-            if (options?.newSelection !== undefined) {
-              if (options.newSelection === null) {
-                liftedNewSelection = null;
-              } else {
-                const mappedSelection = session.liftSelectionTarget(
-                  options.newSelection as Parameters<
-                    LensSession['liftSelectionTarget']
-                  >[0],
-                  targetRoot,
-                  snap
-                );
+          for (let v = startView; v < startView + removeCount; v += 1) {
+            removedCanonical.push(getDefined(mapping.viewToCanonical[v]));
+          }
+          if (removedCanonical.length > 0) {
+            session.assertBlocksRemovable(removedCanonical, targetRoot, snap);
+            session.assertBlocksWritable(removedCanonical, targetRoot, snap);
+          }
 
-                if (mappedSelection) {
-                  liftedNewSelection = mappedSelection;
-                } else if (
-                  mapping.hiddenIndices.length === 0 &&
-                  mapping.basePath.length === 0 &&
-                  !session.hasTextMask()
-                ) {
-                  liftedNewSelection = options.newSelection;
-                } else {
-                  throw new EditorLensError(
-                    'hidden-target',
-                    'Selection targets a hidden node.'
-                  );
-                }
-              }
+          if (removedCanonical.length === 0) {
+            const insertPath = session.liftViewPath(
+              [startView],
+              'insert',
+              targetRoot,
+              snap
+            );
+            const insertCanonicalIndex = getDefined(
+              insertPath[mapping.basePath.length]
+            );
+
+            liftedSplices.push({
+              at: liftedAt,
+              children,
+              count: 0,
+              index: insertCanonicalIndex,
+            });
+            continue;
+          }
+
+          let runStart = removedCanonical[0];
+          let runLength = 1;
+          let emittedInserted = false;
+
+          for (let i = 1; i <= removedCanonical.length; i += 1) {
+            if (
+              i < removedCanonical.length &&
+              removedCanonical[i] === runStart + runLength
+            ) {
+              runLength += 1;
+              continue;
             }
-
-            const batchOptions =
-              options?.root !== undefined || liftedNewSelection !== undefined
-                ? {
-                    ...(options?.root !== undefined
-                      ? { root: options.root }
-                      : {}),
-                    ...(liftedNewSelection !== undefined
-                      ? { newSelection: liftedNewSelection }
-                      : {}),
-                  }
-                : undefined;
-
-            rawTx.nodes.replaceChildren(liftedSplices, batchOptions);
+            liftedSplices.push({
+              at: liftedAt,
+              children: emittedInserted ? [] : children,
+              count: runLength,
+              index: runStart,
+            });
+            emittedInserted = true;
+            if (i < removedCanonical.length) {
+              runStart = removedCanonical[i];
+              runLength = 1;
+            }
           }
-          return;
         }
 
-        const prepared = session.prepareInsertedBlocks(
-          arg as readonly Descendant[],
-          viewRoot,
-          snap
-        );
+        const runAsBatch = isBatch || liftedSplices.length > 1;
 
-        runForTargetOrSelection(
-          options as { at: Path },
-          { mode: 'existing' },
-          (lifted) => {
-            rawTx.nodes.replaceChildren(prepared, lifted);
+        if (runAsBatch) {
+          if (liftedSplices.length > 0) {
+            rawTx.nodes.replaceChildren(
+              liftedSplices,
+              options?.root !== undefined ? { root: options.root } : undefined
+            );
           }
-        );
+        } else {
+          const first = liftedSplices[0];
+          const { newSelection: _ignored, ...restOptions } = options;
+
+          rawTx.nodes.replaceChildren(first.children, {
+            ...restOptions,
+            at: first.at,
+            ...(first.count !== undefined ? { count: first.count } : {}),
+            ...(first.index !== undefined ? { index: first.index } : {}),
+          });
+        }
+
+        if (options?.newSelection !== undefined) {
+          if (options.newSelection === null) {
+            baseTx.selection.set(null);
+          } else {
+            const postSnap = liveSnap();
+            const rawSelRoot = SelectionApi.root(
+              options.newSelection as NonNullable<Selection>
+            );
+            const selectionRoot =
+              rawSelRoot !== undefined
+                ? toInternalRoot(rawSelRoot)
+                : targetRoot;
+
+            if (!session.isRootAllowedInSnapshot(selectionRoot, postSnap)) {
+              throw new EditorLensError(
+                'hidden-target',
+                `Root "${selectionRoot}" is hidden by this lens.`
+              );
+            }
+            const mappedSelection = session.liftSelectionTarget(
+              options.newSelection as Parameters<
+                LensSession['liftSelectionTarget']
+              >[0],
+              selectionRoot,
+              postSnap
+            );
+
+            if (!mappedSelection) {
+              throw new EditorLensError(
+                'hidden-target',
+                'Selection targets a hidden node.'
+              );
+            }
+            if (selectionRoot !== viewRoot) {
+              withActiveScopeFrame(
+                owner,
+                {
+                  activeChildrenRoot: selectionRoot,
+                  activeUpdateRoot: selectionRoot,
+                },
+                () => {
+                  baseTx.selection.set(mappedSelection);
+                }
+              );
+            } else {
+              baseTx.selection.set(mappedSelection);
+            }
+          }
+        } else {
+          clampSelectionIfHidden();
+        }
       },
       set: (props: unknown, options?: { at?: unknown }) => {
         runForTargetOrSelection(

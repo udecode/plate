@@ -2089,8 +2089,18 @@ const mapChangedNodeKeys = (
     }
 
     if (publishNodeKeys) {
+      const liveElsewhere =
+        currentNodeKey !== null &&
+        (usedNodeKeys.has(currentNodeKey) ||
+          isKeyLiveInOtherRoot?.(
+            currentNodeKey,
+            index.pathOf(currentNodeKey) != null
+          ) === true);
+
       claim(
-        assignFreshNodeKey(targetNode, editor, lane),
+        liveElsewhere
+          ? allocateNodeKey(editor)
+          : assignFreshNodeKey(targetNode, editor, lane),
         targetPath,
         targetKey
       );
@@ -2749,12 +2759,38 @@ export const mapSnapshotIndexThroughChange = (
             nodeKey = inherited;
           }
         }
-        nodeKey ??= publishNodeKeys
-          ? assignFreshNodeKey(node, editor, lane)
-          : allocateDraftNodeKey();
+        const existingKey = getNodeKeyForNode(node, editor, lane);
+        const existingLiveElsewhere =
+          existingKey !== null &&
+          (usedNodeKeys.has(existingKey) ||
+            claimedInFlight.has(existingKey) ||
+            isKeyLiveInOtherRoot?.(existingKey) === true);
+
+        if (!nodeKey) {
+          if (publishNodeKeys) {
+            if (existingLiveElsewhere) {
+              nodeKey = allocateNodeKey(editor);
+            } else {
+              nodeKey = assignFreshNodeKey(node, editor, lane);
+              if (existingKey !== null && existingKey !== nodeKey) {
+                onKeyRebind?.();
+              }
+            }
+          } else {
+            nodeKey = allocateDraftNodeKey();
+          }
+        }
       }
+      const existingKeyAfter = getNodeKeyForNode(node, editor, lane);
+      const existingLiveElsewhereAfter =
+        existingKeyAfter !== null &&
+        existingKeyAfter !== nodeKey &&
+        (usedNodeKeys.has(existingKeyAfter) ||
+          claimedInFlight.has(existingKeyAfter) ||
+          isKeyLiveInOtherRoot?.(existingKeyAfter) === true);
+
       claimedInFlight.add(nodeKey);
-      if (getNodeKeyForNode(node, editor, lane) !== nodeKey) {
+      if (existingKeyAfter !== nodeKey && !existingLiveElsewhereAfter) {
         bindNodeKey(node, editor, nodeKey);
       }
 
@@ -2972,6 +3008,7 @@ export const mapSnapshotIndexThroughChange = (
       builder.cellOfKey(nodeKey) === undefined
     ) {
       builder.rekey(cell, nodeKey);
+      onKeyRebind?.();
     }
   }
   for (const path of [...ancestors.values(), ...retyped.values()]) {
@@ -3136,12 +3173,16 @@ export const advancePathStableSnapshotIndex = (
           countCoreWork('identityClaimsExamined');
           const node = after.node(prefix) as unknown as Descendant;
           const nodeKey = readKey(prefix);
+          const currentNodeKey = getNodeKeyForNode(node, editor, lane);
 
-          if (nodeKey && isKeyLiveInOtherRoot?.(nodeKey)) {
+          if (
+            (nodeKey && isKeyLiveInOtherRoot?.(nodeKey)) ||
+            (currentNodeKey !== null && currentNodeKey !== nodeKey)
+          ) {
             crossRootConflict = true;
             return;
           }
-          if (nodeKey && getNodeKeyForNode(node, editor, lane) !== nodeKey) {
+          if (nodeKey && currentNodeKey === null) {
             pendingBinds.push([node, nodeKey]);
           }
         }

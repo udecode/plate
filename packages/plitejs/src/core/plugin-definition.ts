@@ -345,10 +345,39 @@ const freezeCorrectionDescriptor = (correction: unknown): unknown => {
   }
 
   const rawEvent = record.event;
-  const frozenEvent =
-    Array.isArray(rawEvent) && !Object.isFrozen(rawEvent)
-      ? Object.freeze(Array.from(rawEvent))
-      : rawEvent;
+  let frozenEvent = rawEvent;
+
+  if (Array.isArray(rawEvent)) {
+    if (rawEvent.length === 0) {
+      throw new Error('Editor correction event list must not be empty.');
+    }
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+
+    for (const item of rawEvent) {
+      if (item !== 'children' && item !== 'content' && item !== 'properties') {
+        throw new Error(
+          `Invalid editor correction event "${String(item)}". Expected "children", "content", or "properties".`
+        );
+      }
+      if (!seen.has(item)) {
+        seen.add(item);
+        deduped.push(item);
+      }
+    }
+    frozenEvent =
+      Object.isFrozen(rawEvent) && deduped.length === rawEvent.length
+        ? rawEvent
+        : Object.freeze(deduped);
+  } else if (
+    rawEvent !== 'children' &&
+    rawEvent !== 'content' &&
+    rawEvent !== 'properties'
+  ) {
+    throw new Error(
+      `Invalid editor correction event "${String(rawEvent)}". Expected "children", "content", or "properties".`
+    );
+  }
 
   if (
     Object.isFrozen(record) &&

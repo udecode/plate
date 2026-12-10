@@ -136,7 +136,7 @@ const assertSyncPluginApiObject = (
   pluginName: string
 ): Record<PropertyKey, unknown> => {
   if (
-    typeof value === 'object' &&
+    (typeof value === 'object' || typeof value === 'function') &&
     value !== null &&
     typeof (value as { then?: unknown }).then === 'function'
   ) {

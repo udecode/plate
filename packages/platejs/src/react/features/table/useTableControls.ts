@@ -498,6 +498,20 @@ export const useTableControls = ({
     return path ? editor.plugin(TablePlugin).read.cell({ at: path }) : null;
   };
 
+  React.useEffect(
+    () =>
+      editor.subscribeCommit((commit) => {
+        if (
+          commit.changed.hasAny('structure') ||
+          commit.changed.hasAny('properties') ||
+          commit.changed.hasAny('replace')
+        ) {
+          cellInfoRef.current = null;
+        }
+      }),
+    [editor]
+  );
+
   const cellInfo = (cell: HTMLTableCellElement) => {
     const cached = cellInfoRef.current;
 

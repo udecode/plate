@@ -3918,15 +3918,35 @@ const sameTableSummary = (
   if (left.children.length !== right.children.length) return false;
   if (!sameOwnPropsExceptChildren(left, right)) return false;
 
-  const leftFirst = left.children[0];
-  const rightFirst = right.children[0];
+  for (let r = 0; r < left.children.length; r += 1) {
+    const leftRow = left.children[r];
+    const rightRow = right.children[r];
 
-  if (leftFirst === rightFirst) return true;
-  if (!ElementApi.isElement(leftFirst) || !ElementApi.isElement(rightFirst)) {
-    return false;
+    if (leftRow === rightRow) continue;
+    if (!ElementApi.isElement(leftRow) || !ElementApi.isElement(rightRow)) {
+      return false;
+    }
+    if (leftRow.children.length !== rightRow.children.length) return false;
+
+    for (let c = 0; c < leftRow.children.length; c += 1) {
+      const leftCell = leftRow.children[c];
+      const rightCell = rightRow.children[c];
+
+      if (leftCell === rightCell) continue;
+      if (!ElementApi.isElement(leftCell) || !ElementApi.isElement(rightCell)) {
+        return false;
+      }
+      if (
+        leftCell.type !== rightCell.type ||
+        leftCell.colSpan !== rightCell.colSpan ||
+        leftCell.rowSpan !== rightCell.rowSpan
+      ) {
+        return false;
+      }
+    }
   }
 
-  return leftFirst.children.length === rightFirst.children.length;
+  return true;
 };
 
 type PassiveTableRemountListener = (force: boolean) => void;

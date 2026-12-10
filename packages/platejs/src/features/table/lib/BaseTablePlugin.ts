@@ -506,8 +506,86 @@ const initialState: TablePluginState = {
 const MAX_IMPORTED_TABLE_CONSTRAINT_WORK = 10_000;
 const TABLE_WIDTH_CONSTRAINT_EPSILON = 0.001;
 
-const CLEAN_TABLE_KEYS = new WeakMap<Editor, Set<string>>();
-const STRUCTURAL_TABLE_PASSES = new WeakSet<Element>();
+const CLEAN_TABLE_BY_ROW = new WeakMap<Element, Element>();
+
+const getPreviousCleanTable = (table: Element): Element | undefined => {
+  const r0 = table.children[0];
+  const r1 = table.children[1];
+
+  return (
+    (ElementApi.isElement(r0) ? CLEAN_TABLE_BY_ROW.get(r0) : undefined) ??
+    (ElementApi.isElement(r1) ? CLEAN_TABLE_BY_ROW.get(r1) : undefined)
+  );
+};
+
+const recordCleanRectangularTable = (table: Element) => {
+  const r0 = table.children[0];
+  const r1 = table.children[1];
+
+  if (!ElementApi.isElement(r0) || !ElementApi.isElement(r1)) return;
+  CLEAN_TABLE_BY_ROW.set(r0, table);
+  CLEAN_TABLE_BY_ROW.set(r1, table);
+};
+
+const matchesCleanRectangularTable = (
+  previous: Element,
+  current: Element,
+  isContent: (node: Node) => boolean
+): boolean => {
+  if (previous === current) return true;
+  if ('authored' in current) return false;
+
+  const prevRows = previous.children;
+  const nextRows = current.children;
+
+  if (prevRows.length !== nextRows.length) return false;
+
+  let changedRowIndex = -1;
+
+  for (let r = 0; r < nextRows.length; r += 1) {
+    if (prevRows[r] !== nextRows[r]) {
+      if (changedRowIndex !== -1) return false;
+      changedRowIndex = r;
+    }
+  }
+
+  if (changedRowIndex === -1) return true;
+
+  const prevRow = prevRows[changedRowIndex];
+  const nextRow = nextRows[changedRowIndex];
+
+  if (
+    !ElementApi.isElement(prevRow) ||
+    !ElementApi.isElement(nextRow) ||
+    'authored' in nextRow ||
+    !isContent(nextRow) ||
+    prevRow.children.length !== nextRow.children.length
+  ) {
+    return false;
+  }
+
+  const prevCells = prevRow.children as readonly TableCellElement[];
+  const nextCells = nextRow.children as readonly TableCellElement[];
+
+  for (let c = 0; c < nextCells.length; c += 1) {
+    const prevCell = prevCells[c];
+    const nextCell = nextCells[c];
+
+    if (prevCell === nextCell) continue;
+    if (
+      !ElementApi.isElement(nextCell) ||
+      'authored' in nextCell ||
+      !isContent(nextCell) ||
+      nextCell.type !== prevCell.type ||
+      (nextCell.colSpan !== undefined && nextCell.colSpan !== 1) ||
+      (nextCell.rowSpan !== undefined && nextCell.rowSpan !== 1)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
 
 const hasAuthoredTableStructure = (table: Element): boolean => {
   if ('authored' in table) return true;
@@ -4647,21 +4725,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
   .extend({
     corrections: [
       {
-        event: ['children', 'properties'],
-        query: { type: PLUGINS.table },
-        correct({ editor, entry }) {
-          const [node, path] = entry;
-
-          if (!ElementApi.isElement(node)) return;
-          STRUCTURAL_TABLE_PASSES.add(node);
-          const tableKey = editor.key(path);
-
-          if (tableKey) {
-            CLEAN_TABLE_KEYS.get(editor)?.delete(tableKey);
-          }
-        },
-      },
-      {
         event: 'content',
         query: { type: PLUGINS.table },
         correct({ editor, entry, tx }) {
@@ -4674,33 +4737,24 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
 
           if (node.type === tableType) {
             const table = node;
-            const tableKey = editor.key(path);
+            const previousClean = getPreviousCleanTable(table);
 
-            if (tableKey && CLEAN_TABLE_KEYS.get(editor)?.has(tableKey)) {
+            if (
+              previousClean &&
+              matchesCleanRectangularTable(
+                previousClean,
+                table,
+                tx.nodes.isContent
+              )
+            ) {
+              recordCleanRectangularTable(table);
               return;
             }
 
-            const markTableClean = () => {
-              if (
-                !tableKey ||
-                STRUCTURAL_TABLE_PASSES.has(table) ||
-                hasAuthoredTableStructure(table)
-              ) {
-                return;
-              }
-              let keys = CLEAN_TABLE_KEYS.get(editor);
-
-              if (!keys) {
-                keys = new Set();
-                CLEAN_TABLE_KEYS.set(editor, keys);
-              } else if (keys.size > 256) {
-                keys.clear();
-              }
-              keys.add(tableKey);
-            };
-
             if (isCleanRectangularTable(table, tx.nodes.isContent)) {
-              markTableClean();
+              if (!hasAuthoredTableStructure(table)) {
+                recordCleanRectangularTable(table);
+              }
               return;
             }
 
@@ -4720,7 +4774,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               content === table &&
               compileTableGrid(table).problems.length === 0
             ) {
-              markTableClean();
               return;
             }
 

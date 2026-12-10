@@ -27,6 +27,16 @@ const createSelectionTransport = (document: Document) => {
   let singleRegistration: SelectionChangeRegistration | undefined;
   let handoffRoots: Set<HTMLElement> | null = null;
 
+  const teardownIfEmpty = () => {
+    if (registrations.size === 0 && handoffRoots === null) {
+      document.removeEventListener(
+        'selectionchange',
+        handleNativeSelectionChange
+      );
+      DOCUMENT_TO_SELECTION_TRANSPORT.delete(document);
+    }
+  };
+
   const notifyWithHandoff = (run: () => void) => {
     const prev = handoffRoots;
 
@@ -35,6 +45,7 @@ const createSelectionTransport = (document: Document) => {
       run();
     } finally {
       handoffRoots = prev;
+      teardownIfEmpty();
     }
   };
 
@@ -168,13 +179,7 @@ const createSelectionTransport = (document: Document) => {
           }
         });
 
-        if (registrations.size === 0) {
-          document.removeEventListener(
-            'selectionchange',
-            handleNativeSelectionChange
-          );
-          DOCUMENT_TO_SELECTION_TRANSPORT.delete(document);
-        }
+        teardownIfEmpty();
       };
     },
   };

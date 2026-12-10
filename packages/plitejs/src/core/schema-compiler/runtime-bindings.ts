@@ -13,9 +13,14 @@ import {
   createReservedElementIdProperty,
   type ElementIdMint,
 } from '../reserved-element-id';
+import { stableStringify } from './canonical';
 import { readSchemaIdentity } from './fingerprint';
 import { isDeeplyFrozenDeclaration } from './overrides';
-import { canonicalDescriptor, clonePropertyDescriptor } from './properties';
+import {
+  canonicalDescriptor,
+  canonicalizePropertyValue,
+  clonePropertyDescriptor,
+} from './properties';
 import { getCompiledSchemaPropertyId } from './targets';
 import {
   assertName,
@@ -1588,9 +1593,51 @@ const replaceCompiledPropertyDescriptors = (
     ('elementIdMint' in schema ? schema.elementIdMint : createElementIdMint());
   const reservedElementId = createReservedElementIdProperty(mint);
   const frozenById = freezeMap(byId);
-  const validationMeta = hasCustomRuntimeValidators(frozenById, recordSets)
-    ? Object.freeze({})
-    : schema.identityMeta;
+  const hasCustom = hasCustomRuntimeValidators(frozenById, recordSets);
+
+  if (hasCustom) {
+    for (const [programId, program] of schema.elements.contentPrograms) {
+      for (const [index, slot] of (program.prefix ?? []).entries()) {
+        const path = `${programId}.prefix.${index}`;
+        const allowedIds =
+          schema.properties.elementAllowedByType.get(slot.type) ??
+          new Set<string>();
+
+        for (const [key, value] of Object.entries(slot.properties)) {
+          const candidates = [...allowedIds]
+            .map((id) => frozenById.get(id))
+            .filter(
+              (property): property is CompiledSchemaProperty =>
+                property?.placement === 'element' && property.key === key
+            );
+
+          if (candidates.length !== 1) continue;
+          const candidate = candidates[0];
+          const source: Source<unknown> = {
+            path: `${path}.properties.${key}`,
+            pluginName: candidate.owner,
+            value,
+          };
+          const canonical = canonicalizePropertyValue(
+            candidate.descriptor,
+            value,
+            source
+          );
+
+          if (stableStringify(canonical) !== stableStringify(value)) {
+            compileFailure(
+              'invalid-content-prefix-property',
+              `Schema content slot property "${key}" at ${path} must use its canonical value.`,
+              [source],
+              source.path
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const validationMeta = hasCustom ? Object.freeze({}) : schema.identityMeta;
   const compiled: CompiledEditorSchema = Object.freeze({
     ...schema,
     elementIdMint: mint,

@@ -217,13 +217,19 @@ const indexCorrections = (editor: Editor) => {
       canCache = false;
     }
     const events = Array.isArray(correction.event)
-      ? correction.event
+      ? new Set(correction.event)
       : [correction.event];
     const indexed: IndexedCorrection = { correction, id };
     const { query } = correction;
 
     for (const event of events) {
-      const bucket = getDefined(byEvent.get(event));
+      const bucket = byEvent.get(event);
+
+      if (!bucket) {
+        throw new Error(
+          `Invalid editor correction event "${String(event)}". Expected "children", "content", or "properties".`
+        );
+      }
 
       if (query === 'root') {
         bucket.root.push(indexed);

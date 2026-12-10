@@ -18,6 +18,7 @@ import {
   admitEditorDocument,
   editorDocumentAdmission,
 } from './core/document-admission';
+import { schemaHasCustomValidator } from './core/document-fit';
 import { getEditorDocumentValue } from './core/document-revisions';
 import {
   adoptDocumentJson,
@@ -322,7 +323,8 @@ const readViewDocument = (
 
 const assertViewDocument = (editor: Editor, document: EditorDocumentValue) => {
   const schema = getCompiledEditorSchema(editor);
-  let documents = VALIDATED_DOCUMENTS.get(schema);
+  const cacheable = !schemaHasCustomValidator(schema);
+  let documents = cacheable ? VALIDATED_DOCUMENTS.get(schema) : undefined;
 
   if (documents?.has(document)) return;
 
@@ -330,7 +332,7 @@ const assertViewDocument = (editor: Editor, document: EditorDocumentValue) => {
 
   // A caller's document can change after validation; validation registers a
   // frozen document of owned values as owned, and only that one is cached.
-  if (!isOwnedJsonValue(document)) return;
+  if (!cacheable || !isOwnedJsonValue(document)) return;
   if (!documents) {
     documents = new WeakSet();
     VALIDATED_DOCUMENTS.set(schema, documents);
@@ -368,13 +370,14 @@ const readViewFragment = (
 
 const assertViewFragment = (editor: Editor, document: EditorDocumentValue) => {
   const schema = getCompiledEditorSchema(editor);
-  let fragments = VALIDATED_FRAGMENTS.get(schema);
+  const cacheable = !schemaHasCustomValidator(schema);
+  let fragments = cacheable ? VALIDATED_FRAGMENTS.get(schema) : undefined;
 
   if (fragments?.has(document)) return;
 
   editor.read.schema.assertFragment(document.children);
 
-  if (!isOwnedJsonValue(document)) return;
+  if (!cacheable || !isOwnedJsonValue(document)) return;
   if (!fragments) {
     fragments = new WeakSet();
     VALIDATED_FRAGMENTS.set(schema, fragments);

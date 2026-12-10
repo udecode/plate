@@ -449,10 +449,12 @@ const publishPlatePluginDescriptors = (
       publishedByName.set(plugin.name, preReused);
       reusedNames.add(plugin.name);
     } else {
-      publishedByName.set(
-        plugin.name,
-        brandPluginDescriptor({} as AnyBasePlugin, plugin)
-      );
+      const published = brandPluginDescriptor({} as AnyBasePlugin, plugin);
+
+      if (isLazyApiSafePlugin(plugin)) {
+        markLazyApiSafePlugin(published);
+      }
+      publishedByName.set(plugin.name, published);
     }
   }
 

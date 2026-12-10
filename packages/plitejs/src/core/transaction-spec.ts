@@ -1427,6 +1427,16 @@ const applyTransactionSpecContents = <V extends Value>(
         effectiveSpecChanges !== spec.changes ||
         !applyPreparedTransactionSpecChange(editor, spec, options)
       ) {
+        const prepared = PREPARED_TRANSACTION_SPECS.get(spec);
+        const snapshot = prepared ? getTransactionSnapshot(editor) : undefined;
+
+        if (prepared && snapshot) {
+          if (prepared.deferValidation) snapshot.builder.requireValidation();
+          if (prepared.hadKeyRebinds) snapshot.hadKeyRebinds = true;
+          for (const nodeKey of prepared.discardedNodeKeys) {
+            snapshot.discardedNodeKeys.add(nodeKey);
+          }
+        }
         getTransactionSpecHost().applyDocumentChange(
           editor,
           effectiveSpecChanges,

@@ -636,7 +636,7 @@ const planWithSelection = (
     operations,
     target
       ? {
-          tablePath: context.tablePath,
+          tablePath: freezePath(context.tablePath),
           target,
           ...(!insertedHasSpans &&
           !context.grid.hasSpans &&
@@ -872,8 +872,11 @@ const planRemoveColumn = (
   const removals: MutableOperation[] = [];
 
   if (!context.grid.hasSpans && context.grid.problems.length === 0) {
+    const clampedStart = Math.max(0, start);
+    const clampedEnd = Math.min(end, context.grid.width - 1);
+
     for (let row = context.grid.height - 1; row >= 0; row -= 1) {
-      for (let col = end; col >= start; col -= 1) {
+      for (let col = clampedEnd; col >= clampedStart; col -= 1) {
         removals.push({
           kind: 'remove-node',
           path: absolutePath(context, [row, col]),
@@ -1560,14 +1563,16 @@ const tryBatchRowCellOperations = (
         });
       } else if (
         existing.kind === 'remove-node' &&
-        cellIndex === existing.nextExpectedIndex
+        cellIndex === existing.nextExpectedIndex &&
+        cellIndex >= 0
       ) {
         existing.index = cellIndex;
         existing.count += 1;
         existing.nextExpectedIndex -= 1;
       } else if (
         existing.kind === 'remove-node' &&
-        cellIndex === existing.index
+        cellIndex === existing.index &&
+        existing.index + existing.count < row.children.length
       ) {
         existing.count += 1;
       } else {

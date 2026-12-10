@@ -365,7 +365,8 @@ export const EditableBlockFlow = ({
       const runWindowedReconcile = (
         forceCheckSchema = false,
         forceKeys: ReadonlySet<NodeKey> | null = null,
-        forceSelectionExport = false
+        forceSelectionExport = false,
+        trustIdenticalChildKeys = false
       ): Readonly<{ handledWithoutReact: boolean }> => {
         const plan = viewportPlanRef.current;
         const refreshedIslands = host.refreshDetachedIslands(mountedEntries);
@@ -386,6 +387,7 @@ export const EditableBlockFlow = ({
           rootEl,
           runOwned: host.runOwned,
           spacerPool,
+          trustIdenticalChildKeys,
         });
 
         if (!result.ok) {
@@ -463,10 +465,19 @@ export const EditableBlockFlow = ({
             host.runOwned(convertFlatToWindowed);
           }
 
+          const isProjectedWindowed = editor.read(() =>
+            Boolean(getReadProjection(editor))
+          );
+          const windowedTrustKeys =
+            !schemaChanged &&
+            !isProjectedWindowed &&
+            (imperativeTrustKeys ?? pending.trustIdenticalChildKeys);
+
           return runWindowedReconcile(
             schemaChanged,
             mergedForceKeys,
-            forceSelectionExport
+            forceSelectionExport,
+            windowedTrustKeys
           );
         }
 

@@ -60,6 +60,7 @@ import {
   isInternalRecordSet,
 } from './change/v4/types';
 import {
+  commitHasKeyRebinds,
   createEditorCommit,
   getEditorCommitSessionRecords,
   getEditorCommitSnapshot,
@@ -6131,6 +6132,7 @@ export class LensSession {
             : sourceCommit.dirtyStateKeys,
         editor: this.owner,
         effects: [],
+        hasKeyRebinds: commitHasKeyRebinds(sourceCommit),
         ...(sourceCommit.origin !== undefined
           ? { origin: sourceCommit.origin }
           : {}),

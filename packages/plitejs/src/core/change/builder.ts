@@ -4,7 +4,6 @@ import type { OrderedPrefixEvent } from '../content-completion';
 import { getValueRecords, type RecordStore } from '../record-store';
 import { countCoreWork } from '../work';
 import {
-  coalesceSameSlotChildRuns,
   setNodesChangeWithIndex,
   splitAndSetTextMarksChange,
   type SplitChainLevel,
@@ -18,6 +17,7 @@ import {
   mapCarriedRunThrough,
   trimRunLeaves,
 } from './carried-run';
+import { type ChildRun, normalizeChildRuns } from './child-runs';
 import {
   classifyRootChange,
   classifyRootChangeWithRuntimeCandidates,
@@ -85,7 +85,6 @@ import {
   removeNodeChange,
   removeTextChange,
   replaceChildrenChange,
-  type ChildRun,
   replaceChildRunsChange,
 } from './root-change';
 import {
@@ -2952,11 +2951,21 @@ export class ChangeDraft {
 
   replaceChildRuns(root: string, runs: readonly ChildRun[]) {
     const document = this.getIndex(root);
-    const coalesced = coalesceSameSlotChildRuns(runs);
-    const change = replaceChildRunsChange(document, coalesced);
+    const normalized = normalizeChildRuns(document, runs);
+
+    if (normalized.length === 0) {
+      return this.applyRoot(
+        root,
+        'replace',
+        RootChange.empty(document.length),
+        document
+      );
+    }
+
+    const change = replaceChildRunsChange(document, normalized);
 
     if (this.v4Ops) {
-      const runsCopy = coalesced.map((run) => ({
+      const runsCopy = normalized.map((run) => ({
         children: cloneFrozen(run.children),
         index: run.index,
         path: [...run.path],
@@ -2967,7 +2976,7 @@ export class ChangeDraft {
         r.recordReplaceChildRuns(document, root, runsCopy)
       );
     }
-    for (const run of coalesced) {
+    for (const run of normalized) {
       if (run.removeCount > 0 && run.children.length === 0) {
         for (let i = 0; i < run.removeCount; i += 1) {
           const childPath = [...run.path, run.index + i];
@@ -2982,14 +2991,14 @@ export class ChangeDraft {
     }
 
     const after =
-      coalesced.length === 1
+      normalized.length === 1
         ? document.withSplicedNodes(
-            coalesced[0].path,
-            coalesced[0].index,
-            coalesced[0].removeCount,
-            coalesced[0].children
+            normalized[0].path,
+            normalized[0].index,
+            normalized[0].removeCount,
+            normalized[0].children
           )
-        : document.withSplicedChildRuns(coalesced);
+        : document.withSplicedChildRuns(normalized);
 
     return this.applyRoot(root, 'replace', change, after);
   }

@@ -1,4 +1,5 @@
-import type { ChildRun } from '../core/change/root-change';
+import { type ChildRun, normalizeChildRuns } from '../core/change/child-runs';
+import type { JsonNode } from '../core/change/tokens';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { keepElementIds } from '../core/element-id';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
@@ -220,6 +221,74 @@ const resolvePostEditSplicePlacement = (
   };
 };
 
+const collectSubtreeNodes = (node: Node, into: Set<Node>) => {
+  into.add(node);
+  if (ElementApi.isElement(node)) {
+    for (const child of node.children) collectSubtreeNodes(child, into);
+  }
+};
+
+const cloneDetachedNode = (node: Descendant): Descendant => {
+  if (!ElementApi.isElement(node)) {
+    return { ...node };
+  }
+
+  return {
+    ...node,
+    children: node.children.map((child) => cloneDetachedNode(child)),
+  };
+};
+
+const detachLiveOrDuplicateNodes = (
+  owner: Editor,
+  nodes: readonly Descendant[],
+  removedNodes: ReadonlySet<Node>,
+  seenInserted: Set<Node>,
+  lane: ReturnType<typeof getReadProjectionLane>
+): Readonly<{ hasExistingKeys: boolean; nodes: readonly Descendant[] }> => {
+  let hasExistingKeys = false;
+  const visit = (node: Descendant): Descendant => {
+    const existingKey = getNodeKeyForNode(node, owner, lane);
+
+    if (existingKey !== null) hasExistingKeys = true;
+    if (
+      seenInserted.has(node) ||
+      (existingKey !== null && !removedNodes.has(node))
+    ) {
+      return cloneDetachedNode(node);
+    }
+    seenInserted.add(node);
+    if (!ElementApi.isElement(node)) return node;
+
+    let nextChildren: Descendant[] | null = null;
+
+    for (let i = 0; i < node.children.length; i += 1) {
+      const child = node.children[i];
+      const nextChild = visit(child);
+
+      if (nextChild !== child) {
+        nextChildren ??= node.children.slice();
+        nextChildren[i] = nextChild;
+      }
+    }
+
+    return nextChildren ? { ...node, children: nextChildren } : node;
+  };
+
+  let changed: Descendant[] | null = null;
+
+  for (let i = 0; i < nodes.length; i += 1) {
+    const next = visit(nodes[i]);
+
+    if (next !== nodes[i]) {
+      changed ??= nodes.slice();
+      changed[i] = next;
+    }
+  }
+
+  return { hasExistingKeys, nodes: changed ?? nodes };
+};
+
 export const replaceChildSplices = <
   V extends Value,
   TPlugins extends readonly unknown[],
@@ -242,41 +311,98 @@ export const replaceChildSplices = <
     removeCount: number;
     removed: readonly Descendant[];
   }> = [];
+  const removedNodes = new Set<Node>();
 
   for (const s of splices) {
     const parent = getParentChildren(editor, s.at);
     const idx = s.index ?? 0;
-    const removeCount = s.count ?? parent.length - idx;
+    const rawRemove = s.count ?? parent.length - idx;
+    const inBounds = idx >= 0 && idx <= parent.length;
+    const removeCount = inBounds
+      ? Math.max(0, Math.min(rawRemove, parent.length - idx))
+      : Math.max(0, rawRemove);
 
     if (removeCount === 0 && s.children.length === 0) continue;
+    const removed =
+      removeCount > 0 && inBounds
+        ? (parent.slice(idx, idx + removeCount) as Descendant[])
+        : [];
+
+    for (const node of removed) collectSubtreeNodes(node, removedNodes);
     runs.push({
       children: s.children,
       index: idx,
       path: s.at,
       removeCount,
-      removed:
-        removeCount > 0
-          ? (parent.slice(idx, idx + removeCount) as Descendant[])
-          : [],
+      removed,
     });
   }
-  if (runs.length === 0) return;
 
   const owner = getEditorRuntimeOwner(editor);
+  const lane = getReadProjectionLane(owner);
+  const seenInserted = new Set<Node>();
+  let hasExistingKeys = false;
+  const detachedRuns = runs.map((r) => {
+    const detached = detachLiveOrDuplicateNodes(
+      owner,
+      r.children,
+      removedNodes,
+      seenInserted,
+      lane
+    );
+
+    if (detached.hasExistingKeys) hasExistingKeys = true;
+
+    return {
+      ...r,
+      detachedChildren: detached.nodes,
+    };
+  });
   const kept = keepElementIds(
     owner,
-    runs.map(
+    detachedRuns.map(
       (r) =>
-        [r.removed, r.children] as [
+        [r.removed, r.detachedChildren] as [
           readonly Descendant[],
           readonly Descendant[],
         ]
     )
   );
-  const storedCopies: Array<{ path: Path; source: Descendant }> = [];
-  let hasExistingKeys = false;
-  const finalRuns: ChildRun[] = runs.map((r, i) => ({
-    children: mintMissingElementIds(editor, owner, kept[i]),
+  const candidateRuns = detachedRuns.map((r, i) => ({
+    children: mintMissingElementIds(
+      editor,
+      owner,
+      kept[i]
+    ) as readonly JsonNode[],
+    index: r.index,
+    path: r.path,
+    removeCount: r.removeCount,
+    sources: r.children,
+  }));
+  const normalizedRuns = normalizeChildRuns(
+    (path) => getParentChildren(editor, path) as readonly JsonNode[],
+    candidateRuns,
+    (left, right) => ({ sources: [...left.sources, ...right.sources] })
+  );
+
+  if (normalizedRuns.length === 0) {
+    if (newSelection !== undefined) {
+      applyBuiltDocumentChange(
+        editor,
+        (builder, root) => builder.replaceChildRuns(root, []),
+        {
+          selection: {
+            root: getEditorUpdateRoot(editor),
+            value: newSelection,
+          },
+        }
+      );
+    }
+    return;
+  }
+
+  const finalRuns: ChildRun[] = normalizedRuns.map((r) => ({
+    children: r.children,
     index: r.index,
     path: r.path,
     removeCount: r.removeCount,
@@ -288,13 +414,14 @@ export const replaceChildSplices = <
     path: r.path,
     removeCount: r.removeCount,
   }));
+  const storedCopies: Array<{ path: Path; source: Descendant }> = [];
 
-  for (let i = 0; i < runs.length; i += 1) {
+  for (let i = 0; i < normalizedRuns.length; i += 1) {
     if (finalRuns[i].children.length === 0) continue;
     const placement = resolvePostEditSplicePlacement(runMeta, i);
     const scanned = findNewNodes(
       owner,
-      runs[i].children,
+      normalizedRuns[i].sources,
       placement.path,
       placement.index
     );
@@ -345,9 +472,20 @@ export const replaceChildren = <
     index + replacementCount
   ) as Descendant[];
   const owner = getEditorRuntimeOwner(editor);
+  const lane = getReadProjectionLane(owner);
+  const removedNodes = new Set<Node>();
+
+  for (const node of replacedChildren) collectSubtreeNodes(node, removedNodes);
+  const detached = detachLiveOrDuplicateNodes(
+    owner,
+    replacements,
+    removedNodes,
+    new Set<Node>(),
+    lane
+  );
 
   const [keptChildren] = keepElementIds(owner, [
-    [replacedChildren, replacements],
+    [replacedChildren, detached.nodes],
   ]);
   const children = mintMissingElementIds(editor, owner, keptChildren);
   const updateRoot = getEditorUpdateRoot(editor);
@@ -521,7 +659,6 @@ export const replaceChildren = <
           ...children,
         ] as Descendant[]),
       {
-        hasKeyRebinds: hasExistingKeys || undefined,
         nodeKeyTransfers: preserveKeys
           ? children
               .slice(0, replacedChildren.length)
@@ -545,6 +682,7 @@ export const replaceChildren = <
                 ];
               })
           : undefined,
+        hasKeyRebinds: hasExistingKeys || detached.hasExistingKeys || undefined,
         storedCopies,
         ...(selectionAfter === undefined
           ? {}

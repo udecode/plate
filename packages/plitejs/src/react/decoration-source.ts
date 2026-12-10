@@ -2928,26 +2928,22 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
               }
               if (!activeStates) return;
 
-              const rawContentInputKeys = getCommitDecorationContentKeys(
+              let contentInputKeys = getCommitDecorationContentKeys(
                 change,
                 readerPublicRoot
               );
-              const needsSubtreeExpansion =
-                Boolean(rawContentInputKeys) &&
+
+              if (
+                contentInputKeys &&
                 (change.changed.hasAny('structure') ||
-                  change.changed.hasAny('properties'));
-              const expandContentInputKeys = (
-                includeAncestorPropDescendants: boolean
-              ): readonly NodeKey[] => {
-                if (!needsSubtreeExpansion || !rawContentInputKeys) {
-                  return rawContentInputKeys;
-                }
+                  change.changed.hasAny('properties'))
+              ) {
                 const beforeSnapshot = getEditorCommitSnapshot(
                   change,
                   readerRoot,
                   'before'
                 );
-                const expanded = new Set(rawContentInputKeys);
+                const expanded = new Set(contentInputKeys);
                 const visit = (
                   node: Descendant,
                   path: Path,
@@ -2969,8 +2965,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
                     if (
                       beforeNode &&
                       NodeApi.isElement(beforeNode) &&
-                      (!includeAncestorPropDescendants ||
-                        sameOwnElementProps(beforeNode, node))
+                      sameOwnElementProps(beforeNode, node)
                     ) {
                       const beforeChildrenSet = new Set<Descendant>(
                         beforeNode.children
@@ -2997,11 +2992,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
                     index < node.children.length;
                     index += 1
                   ) {
-                    visit(
-                      node.children[index],
-                      [...path, index],
-                      includeAncestorPropDescendants
-                    );
+                    visit(node.children[index], [...path, index], true);
                   }
                 };
 
@@ -3014,10 +3005,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
                   if (node && path) visit(node, path);
                 }
-
-                return [...expanded];
-              };
-              const contentInputKeys = expandContentInputKeys(false);
+                contentInputKeys = [...expanded];
+              }
 
               let cachedPathKeys: readonly NodeKey[] | undefined;
               const getPathKeys = () =>
@@ -3030,13 +3019,12 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
                 if (cachedFullInputKeys !== undefined) {
                   return cachedFullInputKeys;
                 }
-                const deepKeys = expandContentInputKeys(true);
                 const pathKeys = getPathKeys();
 
                 if (pathKeys.length === 0) {
-                  cachedFullInputKeys = deepKeys;
+                  cachedFullInputKeys = contentInputKeys;
                 } else {
-                  const merged = new Set(deepKeys);
+                  const merged = new Set(contentInputKeys);
 
                   for (const key of pathKeys) merged.add(key);
                   cachedFullInputKeys = [...merged];

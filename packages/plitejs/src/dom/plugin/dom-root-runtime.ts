@@ -2012,6 +2012,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
   private readonly pendingReconnectSchedules: Array<{
     active: boolean;
     callback: (frameTime?: number) => void;
+    cancelReal: (() => void) | null;
     label: string;
     phase: DOMPhase;
     scheduleOptions: DOMPhaseScheduleOptions | undefined;
@@ -2110,9 +2111,10 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       pending: () => this.schedulerImplementation?.pending() ?? 0,
       schedule: (phase, label, callback, scheduleOptions) => {
         if (this.destroyed) {
-          const entry = {
+          const entry: (typeof this.pendingReconnectSchedules)[number] = {
             active: true,
             callback,
+            cancelReal: null,
             label,
             phase,
             scheduleOptions,
@@ -2129,6 +2131,8 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
           return () => {
             entry.active = false;
+            entry.cancelReal?.();
+            entry.cancelReal = null;
           };
         }
         const scheduler = this.ensureScheduler();
@@ -2281,13 +2285,22 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
         const queued = this.pendingReconnectSchedules.splice(0);
 
         for (const entry of queued) {
+          if (!entry.active) continue;
+          const cancelReal = this.domPhaseScheduler.schedule(
+            entry.phase,
+            entry.label,
+            (frameTime) => {
+              if (!entry.active) return;
+              entry.cancelReal = null;
+              entry.callback(frameTime);
+            },
+            entry.scheduleOptions
+          );
+
           if (entry.active) {
-            this.domPhaseScheduler.schedule(
-              entry.phase,
-              entry.label,
-              entry.callback,
-              entry.scheduleOptions
-            );
+            entry.cancelReal = cancelReal;
+          } else {
+            cancelReal();
           }
         }
       }
@@ -2486,7 +2499,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
         if (previousRoot !== null) this.destroyScheduler();
       },
       () => {
-        if (root !== null) this.destroyed = false;
+        if (root !== null && this.connected) this.destroyed = false;
         this.rootRef.current = root;
         this.facts = root
           ? resolveDOMRootFacts(

@@ -92,6 +92,80 @@ export const getTableGridAnchorAt = (
   return fast ? fast(row, col) : (grid.slots[row]?.[col] ?? null);
 };
 
+export const createGridPathMap = (
+  anchorAt: (row: number, col: number) => TableGridAnchor | null | undefined,
+  rowCount: number,
+  rowLengthAt: (row: number) => number,
+  size: number
+): ReadonlyMap<string, TableGridAnchor> => {
+  const lookup = (pathStr: string): TableGridAnchor | undefined => {
+    if (typeof pathStr !== 'string') return undefined;
+    const comma = pathStr.indexOf(',');
+
+    if (comma <= 0 || comma >= pathStr.length - 1) return undefined;
+    const row = Number(pathStr.slice(0, comma));
+    const col = Number(pathStr.slice(comma + 1));
+
+    if (
+      !Number.isInteger(row) ||
+      !Number.isInteger(col) ||
+      row < 0 ||
+      col < 0 ||
+      `${row},${col}` !== pathStr
+    ) {
+      return undefined;
+    }
+
+    return anchorAt(row, col) ?? undefined;
+  };
+  const view: ReadonlyMap<string, TableGridAnchor> = {
+    [Symbol.iterator]: () => view.entries(),
+    *entries(): MapIterator<[string, TableGridAnchor]> {
+      for (let r = 0; r < rowCount; r += 1) {
+        const len = rowLengthAt(r);
+
+        for (let c = 0; c < len; c += 1) {
+          const anchor = anchorAt(r, c);
+
+          if (anchor) yield [`${r},${c}`, anchor];
+        }
+      }
+    },
+    forEach(callback, thisArg) {
+      for (const [k, v] of view.entries()) {
+        callback.call(thisArg, v, k, view);
+      }
+    },
+    get: lookup,
+    has: (key) => lookup(key) !== undefined,
+    *keys(): MapIterator<string> {
+      for (let r = 0; r < rowCount; r += 1) {
+        const len = rowLengthAt(r);
+
+        for (let c = 0; c < len; c += 1) {
+          yield `${r},${c}`;
+        }
+      }
+    },
+    get size() {
+      return size;
+    },
+    *values(): MapIterator<TableGridAnchor> {
+      for (let r = 0; r < rowCount; r += 1) {
+        const len = rowLengthAt(r);
+
+        for (let c = 0; c < len; c += 1) {
+          const anchor = anchorAt(r, c);
+
+          if (anchor) yield anchor;
+        }
+      }
+    },
+  };
+
+  return IS_PRODUCTION ? view : Object.freeze(view);
+};
+
 export const createSpanFreeTableGrid = (
   table: Element,
   height: number,
@@ -207,62 +281,7 @@ export const createSpanFreeTableGrid = (
     return materializedByCell;
   };
 
-  const lookupPath = (pathStr: string): TableGridAnchor | undefined => {
-    if (typeof pathStr !== 'string') return undefined;
-    const comma = pathStr.indexOf(',');
-
-    if (comma <= 0 || comma >= pathStr.length - 1) return undefined;
-    const row = Number(pathStr.slice(0, comma));
-    const col = Number(pathStr.slice(comma + 1));
-
-    if (
-      !Number.isInteger(row) ||
-      !Number.isInteger(col) ||
-      row < 0 ||
-      col < 0 ||
-      `${row},${col}` !== pathStr
-    ) {
-      return undefined;
-    }
-
-    return anchorAt(row, col) ?? undefined;
-  };
-
-  const byPath: ReadonlyMap<string, TableGridAnchor> = {
-    [Symbol.iterator]: () => byPath.entries(),
-    *entries(): MapIterator<[string, TableGridAnchor]> {
-      for (let r = 0; r < height; r += 1) {
-        for (let c = 0; c < width; c += 1) {
-          yield [`${r},${c}`, anchorAt(r, c) as TableGridAnchor];
-        }
-      }
-    },
-    forEach(callback, thisArg) {
-      for (const [k, v] of byPath.entries()) {
-        callback.call(thisArg, v, k, byPath);
-      }
-    },
-    get: lookupPath,
-    has: (key) => lookupPath(key) !== undefined,
-    *keys(): MapIterator<string> {
-      for (let r = 0; r < height; r += 1) {
-        for (let c = 0; c < width; c += 1) {
-          yield `${r},${c}`;
-        }
-      }
-    },
-    get size() {
-      return total;
-    },
-    *values(): MapIterator<TableGridAnchor> {
-      for (let r = 0; r < height; r += 1) {
-        for (let c = 0; c < width; c += 1) {
-          yield anchorAt(r, c) as TableGridAnchor;
-        }
-      }
-    },
-  };
-  const frozenByPath = IS_PRODUCTION ? byPath : Object.freeze(byPath);
+  const frozenByPath = createGridPathMap(anchorAt, height, () => width, total);
 
   const grid: SpanFreeTableGrid = {
     [SPAN_FREE_ANCHOR_AT]: anchorAt,

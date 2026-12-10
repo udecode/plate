@@ -19,6 +19,7 @@
   ],
   "uncounted": {
     "packages/plitejs/src/core/change/atomic-ops.ts": "It constructs forward atomic RootChange sections for batched node property updates, multi-level splits, and single-leaf mark splits without inferring moves, splits, joins, wraps or restored letters from positions.",
+    "packages/plitejs/src/core/change/child-runs.ts": "It clamps, deduplicates, and coalesces forward ChildRun child-list splices without inferring moves, splits, joins, wraps or restored letters from positions.",
     "packages/plitejs/src/core/change/range-content.ts": "It reads whether a range covers a letter or a whole void. It works out no move, split, join or wrap.",
     "packages/plitejs/src/core/change/replay-step-order.ts": "It carries recorded join-boundary insert positions on changes across replay steps and breaks replay insertion ties without inferring moves, splits, joins, wraps or restored letters from positions.",
     "packages/plitejs/src/core/change/schema-containment.ts": "It validates declarative schema parent-child containment and token open/close balance without inferring moves, splits, joins, wraps or restored letters from positions.",

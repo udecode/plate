@@ -10,6 +10,7 @@ import { profileCoreDuration } from '../profiling';
 import * as storedIds from '../stored-element-id';
 import { assertEditorJsonValue } from '../value-codec';
 import { countCoreWork } from '../work';
+import { type ChildRun, normalizeChildRuns } from './child-runs';
 import {
   type ChangedOutputRange,
   decodeNodes,
@@ -7152,55 +7153,22 @@ export const replaceChildRunsChange = (
   document: DocumentIndex,
   runs: readonly ChildRun[]
 ) => {
-  const patches = [];
+  const normalized = normalizeChildRuns(document, runs);
 
-  for (const { children, index, path, removeCount } of runs) {
-    const parent = path.length === 0 ? null : document.node(path);
-
-    if (parent && !isElementNode(parent)) {
-      throw new Error(`Node at [${path}] is not an element.`);
-    }
-
-    const totalLength = parent ? parent.children.length : document.nodes.length;
-    const inBounds = index >= 0 && index <= totalLength;
-    const effectiveRemove = inBounds
-      ? Math.max(0, Math.min(removeCount, totalLength - index))
-      : 0;
-
-    if (inBounds && effectiveRemove === children.length) {
-      let allEqual = true;
-
-      for (let i = 0; i < effectiveRemove; i += 1) {
-        const existing = parent
-          ? parent.children[index + i]
-          : document.child(index + i);
-
-        if (!jsonEqual(existing, children[i])) {
-          allEqual = false;
-          break;
-        }
-      }
-      if (allEqual) continue;
-    }
-
-    patches.push({
-      from: document.childPosition(path, index),
-      insert: PreparedTokenSlice.fromNodes(children),
-      to: document.childPosition(path, index + effectiveRemove),
-    });
+  if (normalized.length === 0) {
+    return RootChange.empty(document.length);
   }
 
-  return patches.length === 0
-    ? RootChange.empty(document.length)
-    : RootChange.create(document, patches);
+  const patches = normalized.map(({ children, index, path, removeCount }) => ({
+    from: document.childPosition(path, index),
+    insert: PreparedTokenSlice.fromNodes(children),
+    to: document.childPosition(path, index + removeCount),
+  }));
+
+  return RootChange.create(document, patches);
 };
 
-export type ChildRun = Readonly<{
-  children: readonly JsonNode[];
-  index: number;
-  path: readonly number[];
-  removeCount: number;
-}>;
+export type { ChildRun };
 
 /**
  * Build one canonical child reconciliation without applying it.

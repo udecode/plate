@@ -6474,8 +6474,10 @@ export const createEditorSchema = <V extends Value = Value>(
     };
     const readRoot = (name: RootKey) =>
       Object.hasOwn(roots, name) ? roots[name] : undefined;
-    // Element-owned roots validate across owners, so their nodes are not reused.
-    const reuseRootNodes = !hasContentRoots();
+    // Element-owned roots validate across owners, and custom validators can
+    // depend on external state, so their nodes are not reused.
+    const reuseRootNodes =
+      !hasContentRoots() && !schemaHasCustomValidator(schema);
     const ownershipSummary = hasContentRoots()
       ? getDocumentOwnershipSummary(schema, value)
       : null;
@@ -6656,7 +6658,7 @@ export const createEditorSchema = <V extends Value = Value>(
           }
         }
         validateDeclarativeDocument(value, declarative);
-        if (!hasContentRoots()) {
+        if (!hasContentRoots() && !schemaHasCustomValidator(declarative)) {
           let validated = VALIDATED_ROOT_NODES.get(declarative);
 
           if (!validated) {

@@ -1,9 +1,9 @@
 import { getDefined } from '../../../internal/get-defined';
-import { coalesceSameSlotChildRuns, mergeNodeProps } from '../atomic-ops';
+import { mergeNodeProps } from '../atomic-ops';
+import { type ChildRun, normalizeChildRuns } from '../child-runs';
 import type { DocumentIndex } from '../document-index';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
 import {
-  type ChildRun,
   type DocumentSetPropertyResolver,
   getDocumentPropertyContext,
   type RootChange,
@@ -536,6 +536,17 @@ class V4BuilderRecorder {
     this.pending = [];
     this.pendingPlaceholders = [];
     this.deletedRoots.clear();
+  }
+
+  private hasPendingAt(root: string, path: readonly number[]): boolean {
+    const matches = (
+      entry: Readonly<{ path: readonly number[]; root: string }>
+    ) =>
+      entry.root === root &&
+      entry.path.length === path.length &&
+      path.every((seg, i) => seg === entry.path[i]);
+
+    return this.pending.some(matches) || this.pendingPlaceholders.some(matches);
   }
 
   private allocatePlaceholder(root: string, path: readonly number[]): string {
@@ -1271,6 +1282,14 @@ class V4BuilderRecorder {
     const node = document.node(path);
 
     if (isTextNode(node)) {
+      const beforeProps = nodeProps(node);
+      const afterProps = nodeProps({ ...properties, text: '' });
+      const marksChanged = !jsonEqual(beforeProps, afterProps);
+
+      if (marksChanged && position >= node.text.length) {
+        this.invalidate();
+        return;
+      }
       this.shiftPendingForSplice(
         root,
         path.slice(0, -1),
@@ -1278,13 +1297,13 @@ class V4BuilderRecorder {
         0,
         1
       );
-      if (this.steps !== null) {
+      if (this.steps !== null && marksChanged) {
         this.recordTextLeafMarkDelta(
           document,
           root,
           path,
           node,
-          nodeProps({ ...properties, text: '' }),
+          afterProps,
           position,
           node.text.length - position,
           isSetValued
@@ -1361,8 +1380,20 @@ class V4BuilderRecorder {
     for (let i = 0; i < splits.length; i += 1) {
       if (this.steps === null) return;
       const { path, position, properties } = getDefined(splits[i]);
+      const targetNode = document.node(path);
 
-      if (i === 0 && isTextNode(document.node(path))) {
+      if (i === 0 && isTextNode(targetNode)) {
+        if (
+          splits.length >= 2 &&
+          position === 0 &&
+          !jsonEqual(
+            nodeProps(targetNode),
+            nodeProps({ ...properties, text: '' })
+          )
+        ) {
+          this.invalidate();
+          return;
+        }
         textSplit = { leafIndex: getDefined(path.at(-1)), offset: position };
       }
       this.recordSplitNode(
@@ -1467,6 +1498,18 @@ class V4BuilderRecorder {
     );
 
     if (isElementNode(node)) {
+      if (!jsonEqual(beforeProps.id, afterProps.id)) {
+        const fillsPendingId =
+          beforeProps.id === undefined &&
+          typeof afterProps.id === 'string' &&
+          afterProps.id.length > 0 &&
+          this.hasPendingAt(root, path);
+
+        if (!fillsPendingId) {
+          this.invalidate();
+          return;
+        }
+      }
       if (isEmptyPropDelta(delta)) return;
       const targetId = idOf(node);
 
@@ -1876,17 +1919,20 @@ class V4BuilderRecorder {
   ) {
     if (this.steps === null || runs.length === 0) return;
 
-    const coalesced = coalesceSameSlotChildRuns(runs);
+    const normalized = normalizeChildRuns(document, runs);
+
+    if (normalized.length === 0) return;
+
     const ordered =
-      coalesced.length > 1
-        ? coalesced
+      normalized.length > 1
+        ? normalized
             .map((run) => ({
               pos: document.childPosition(run.path, run.index),
               run,
             }))
             .sort((left, right) => right.pos - left.pos)
             .map((entry) => entry.run)
-        : coalesced;
+        : normalized;
 
     for (const run of ordered) {
       if (this.steps === null) return;

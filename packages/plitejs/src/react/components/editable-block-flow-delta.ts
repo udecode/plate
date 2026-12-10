@@ -487,6 +487,7 @@ export const canRunRootDeltaReconcile = ({
   nextDocIndex,
   prevDocIndex,
   prevRecordsLength,
+  trustIdenticalChildKeys,
 }: Readonly<{
   forceCheckSchema: boolean;
   forceKeys: ReadonlySet<NodeKey> | null;
@@ -497,8 +498,10 @@ export const canRunRootDeltaReconcile = ({
   nextDocIndex: DocumentIndex | null;
   prevDocIndex: DocumentIndex | null;
   prevRecordsLength: number;
+  trustIdenticalChildKeys: boolean;
 }>): boolean => {
   if (
+    !trustIdenticalChildKeys ||
     forceCheckSchema ||
     isProjected ||
     leaseHeld ||

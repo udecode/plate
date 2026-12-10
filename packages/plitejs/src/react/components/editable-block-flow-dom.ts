@@ -883,6 +883,7 @@ export const scanUnchangedBlockFlowEdges = ({
   ) => {
     if (
       prevRec.node !== child ||
+      (!trustIdenticalChildKeys && prevRec.kind === 'element') ||
       prevRec.isLast !== (idx === nextCount - 1) ||
       prevRec.isSingleChild !== nextIsSingleChild
     ) {
