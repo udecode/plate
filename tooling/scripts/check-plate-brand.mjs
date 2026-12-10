@@ -21,6 +21,8 @@ import { fileURLToPath } from 'node:url';
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PLITE_MENTION_RE = /\bplite(?:js)?\b/iu;
 const V2_CODENAME_RE = /\b(?:plate|space|potion|paper)\s+v2\b|\bv2\s+beta\b/iu;
+const PRELAUNCH_COMMERCIAL_COPY_RE =
+  /\b(?:early[- ]access|beta\s+rates?|coming[- ]soon)\b|早期访问|Beta\s*价|抢先体验/iu;
 const MAX_COMMERCIAL_BULLET_WORDS = 55;
 const MAX_COMMERCIAL_BULLET_COMMAS = 8;
 const CODE_SPAN_RE = /\\.|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/gu;
@@ -85,6 +87,24 @@ const isCommercialBuyerCopy = (file) =>
   file.startsWith('content/docs/business/') ||
   file === 'skills/plate/references/pricing.md';
 
+const isPrelaunchGuardedSurface = (file) =>
+  !file.endsWith('.cn.mdx') &&
+  (file === 'apps/www/src/app/(app)/page.tsx' ||
+    file === 'apps/www/src/app/cn/page.tsx' ||
+    file === 'apps/www/src/lib/pricing.ts' ||
+    file === 'apps/www/src/lib/editor-comparison.ts' ||
+    file === 'content/docs/(guides)/comparison.mdx' ||
+    file === 'skills/plate/references/pricing.md' ||
+    file.startsWith('apps/www/src/app/(app)/_components/') ||
+    file.startsWith('apps/www/src/app/(app)/pricing/') ||
+    file.startsWith('apps/www/src/app/(app)/pricing.md/') ||
+    file.startsWith('apps/www/src/app/(app)/account/') ||
+    file.startsWith('apps/www/src/app/(app)/blocks/') ||
+    file.startsWith('apps/www/src/app/cn/pricing/') ||
+    file.startsWith('apps/www/src/app/cn/account/') ||
+    file.startsWith('content/docs/pro/') ||
+    file.startsWith('content/docs/business/'));
+
 const PLITE_ALLOWLISTED_FILES = new Set([
   'content/docs/(guides)/comparison.cn.mdx',
   'content/docs/(guides)/comparison.mdx',
@@ -128,6 +148,7 @@ const SCANNED_DIRS = [
   { dir: 'apps/www/src/app/(app)/pricing', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/pricing.md', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/(app)/account', ext: /\.(?:ts|tsx)$/u },
+  { dir: 'apps/www/src/app/(app)/blocks', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/cn/pricing', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/cn/account', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/components/sink', ext: /\.(?:ts|tsx)$/u },
@@ -171,6 +192,7 @@ export const scanPlateBrandText = (file, source) => {
     !PLITE_ALLOWLISTED_FILES.has(file) && !V2_ONLY_FILES.has(file);
   const checkCommercial = isCommercialDoc(file);
   const checkBuyerCopy = isCommercialBuyerCopy(file);
+  const checkPrelaunch = isPrelaunchGuardedSurface(file);
   const findings = [];
   const lines = source.split(/\r?\n/u);
   let inCodeFence = false;
@@ -196,6 +218,18 @@ export const scanPlateBrandText = (file, source) => {
         line: index + 1,
         rule: 'no-v2-codename',
         text: trimmed,
+      });
+    }
+    if (
+      checkPrelaunch &&
+      !inCodeFence &&
+      PRELAUNCH_COMMERCIAL_COPY_RE.test(lineText)
+    ) {
+      findings.push({
+        file,
+        line: index + 1,
+        rule: 'no-prelaunch-commercial-copy',
+        text: `Remove pre-launch label ("early access", "Beta rate", "coming soon") and write live platejs.org copy: ${trimmed.slice(0, 120)}`,
       });
     }
     if (checkCommercial && !inCodeFence) {

@@ -7,7 +7,7 @@ export type ProSliceCategory =
   | 'workspace';
 
 export type ProTemplateItem = {
-  availability: 'available' | 'early-access';
+  availability: 'available';
   cloneCommand: string;
   demoHref?: string;
   description: string;

@@ -104,7 +104,6 @@ const COPY = {
       '先在下方生成组织 API 密钥并写入 .env.local 的 PLATE_API_KEY，然后点击任意模块或技能一键复制安装命令。',
     syncCommandLabel: '3-way 增量同步命令',
     templateAvailable: '已可用',
-    templateEarlyAccess: '早期访问',
     unlockedCountSuffix: '项已解锁',
     upgradeCta: '查看方案与升级',
   },
@@ -144,7 +143,6 @@ const COPY = {
       'Set PLATE_API_KEY in .env.local from Org API keys below, add the registry config to components.json, and click any unlocked item to copy its install command.',
     syncCommandLabel: '3-way upgrade sync',
     templateAvailable: 'Available now',
-    templateEarlyAccess: 'Early access',
     unlockedCountSuffix: 'unlocked',
     upgradeCta: 'View plans',
   },
@@ -428,15 +426,9 @@ export function UnlockedCatalog({
                       </span>
                       <Badge
                         className="h-5 px-1.5 text-xs font-normal"
-                        variant={
-                          template.availability === 'available'
-                            ? 'secondary'
-                            : 'outline'
-                        }
+                        variant="secondary"
                       >
-                        {template.availability === 'available'
-                          ? t.templateAvailable
-                          : t.templateEarlyAccess}
+                        {t.templateAvailable}
                       </Badge>
                     </div>
                     <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">

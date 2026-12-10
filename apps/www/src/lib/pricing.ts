@@ -21,16 +21,9 @@ export {
   PRO_SLICE_COUNT,
 };
 
-export type DeliverableAvailability =
-  | 'available'
-  | 'coming-soon'
-  | 'early-access';
+export type DeliverableAvailability = 'available';
 
-export type TierCheckoutMode =
-  | 'contact'
-  | 'early-access'
-  | 'free'
-  | 'stripe-handoff';
+export type TierCheckoutMode = 'contact' | 'free' | 'stripe-handoff';
 
 export type PricingTierId = 'business' | 'enterprise' | 'free' | 'pro';
 
@@ -627,8 +620,6 @@ export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read ${PLATE_SITE_URL}/pricing.md
 
 const AVAILABILITY_LABELS: Record<DeliverableAvailability, string> = {
   available: 'Available now',
-  'coming-soon': 'Coming soon',
-  'early-access': 'Early access',
 };
 
 function formatAvailabilityTag(availability: DeliverableAvailability): string {
