@@ -45,7 +45,7 @@ registerSkillsCommand(program);
 program
   .command('verify')
   .description(
-    'Forward all arguments verbatim to plate-verify from node_modules/.bin or PATH.'
+    'Forward all arguments verbatim to plate-verify, bootstrapping the signed release bundle when PLATE_VERIFY_KEY is set.'
   )
   .allowUnknownOption(true)
   .argument('[args...]', 'arguments forwarded to plate-verify');
@@ -189,7 +189,16 @@ migrateCommand
   );
 
 if (process.argv[2] === 'verify') {
-  process.exitCode = runVerifyPassthrough(process.argv.slice(3));
+  runVerifyPassthrough(process.argv.slice(3))
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((error: unknown) => {
+      process.stderr.write(
+        `${error instanceof Error ? error.message : String(error)}\n`
+      );
+      process.exitCode = 2;
+    });
 } else {
   program.parseAsync().catch((error: unknown) => {
     process.stderr.write(

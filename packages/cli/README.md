@@ -88,10 +88,10 @@ Flags: `-i, --install`, `-y, --yes`, `-L, --latest`, `-c, --cwd <path>`, `-s, --
 
 ### `plate verify [args...]`
 
-Forward all arguments verbatim to `plate-verify` from `node_modules/.bin` or `PATH`.
+Forward all arguments verbatim to a local `plate-verify` executable in `node_modules/.bin` or `PATH`. When `plate-verify` is not installed locally and `PLATE_VERIFY_KEY` is set, downloads, SHA-256 and Ed25519 verifies, caches, and executes the signed `plate-verify` bundle while exposing `@platejs/cli`'s bundled `esbuild` for TypeScript entrypoints.
 
 ```bash
-npx @platejs/cli verify --help
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify --suite editor,sync-security,ai-sandbox
 ```
 
 ## License
