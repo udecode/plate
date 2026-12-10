@@ -2276,13 +2276,10 @@ function DndBlockGutterOverlay({
         onPointerEnter={() => onGutterButtonActive(nodeKey, true)}
         onPointerLeave={() => onGutterButtonActive(nodeKey, false)}
       >
-        {topLevel && (
+        {topLevel && (!ownLocked || isHovered || actionsOpen) && (
           <button
             aria-label="Add block below"
-            className={cn(
-              'hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground sm:flex [@media(hover:none)]:hidden',
-              ownLocked && !isHovered && 'opacity-0 focus-visible:opacity-100'
-            )}
+            className="hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground sm:flex [@media(hover:none)]:hidden"
             data-editor-prevent-deselect
             data-editor-selectable
             type="button"

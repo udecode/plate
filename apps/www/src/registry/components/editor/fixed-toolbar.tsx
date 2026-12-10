@@ -1,32 +1,61 @@
 'use client';
 
 import { cn } from 'cn';
-import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
-import { useComposedRef } from 'platejs/react';
+import { MoreHorizontalIcon } from 'lucide-react';
+import { useComposedRef, useIsomorphicLayoutEffect } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
-import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
+  FloatingPopover,
+  FloatingPopoverContent,
+  FloatingPopoverTrigger,
+} from '@/registry/components/editor/floating-popover';
+import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
+import {
+  type FixedToolbarOverflow,
+  FixedToolbarOverflowContext,
   getOwnerWindow,
   useToolbarKeyboardShortcut,
 } from '@/registry/components/editor/toolbar-overlay';
 
-function syncObservedChildren(
+type OverflowLayout = Pick<
+  FixedToolbarOverflow,
+  'lastVisibleGroupId' | 'overflowItems'
+>;
+
+const NO_OVERFLOW: OverflowLayout = {
+  lastVisibleGroupId: null,
+  overflowItems: new Map(),
+};
+
+const layoutKey = ({ lastVisibleGroupId, overflowItems }: OverflowLayout) =>
+  `${lastVisibleGroupId}|${Array.from(
+    overflowItems,
+    ([id, { separatorBefore }]) => `${id}${separatorBefore ? '+' : ''}`
+  ).join(',')}`;
+
+const px = (value: string | undefined) => Number.parseFloat(value ?? '') || 0;
+
+function syncObserved(
   toolbar: HTMLDivElement,
   resizeObserver: ResizeObserver,
-  observedChildren: Set<Element>
+  observed: Set<Element>
 ) {
-  for (const child of toolbar.children) {
-    if (!observedChildren.has(child)) {
-      observedChildren.add(child);
-      resizeObserver.observe(child);
+  const targets = new Set<Element>([
+    ...toolbar.children,
+    ...toolbar.querySelectorAll('div[data-fixed-toolbar-item]'),
+  ]);
+
+  for (const target of targets) {
+    if (!observed.has(target)) {
+      observed.add(target);
+      resizeObserver.observe(target);
     }
   }
-  for (const child of observedChildren) {
-    if (child.parentElement !== toolbar) {
-      observedChildren.delete(child);
-      resizeObserver.unobserve(child);
+  for (const target of observed) {
+    if (!targets.has(target)) {
+      observed.delete(target);
+      resizeObserver.unobserve(target);
     }
   }
 }
@@ -42,110 +71,206 @@ export function FixedToolbar({
 }) {
   const [toolbar, setToolbar] = React.useState<HTMLDivElement | null>(null);
   const toolbarRef = useComposedRef(ref, setToolbar);
-  const [overflow, setOverflow] = React.useState({ end: false, start: false });
+  const [layout, setLayout] = React.useState(NO_OVERFLOW);
+  const [overflowOpen, setOverflowOpen] = React.useState(false);
+  const [overflowContainer, setOverflowContainer] =
+    React.useState<HTMLDivElement | null>(null);
   const [overlayOpen, setOverlayOpen] = React.useState(false);
+  const pressInOverflowTreeRef = React.useRef(false);
+  const pointerOpenedRef = React.useRef(false);
+  const hasOverflow = layout.overflowItems.size > 0;
 
-  useToolbarKeyboardShortcut(toolbar, 'fixed', { overlayOpen });
+  useToolbarKeyboardShortcut(toolbar, 'fixed', {
+    overlayOpen: overlayOpen || overflowOpen,
+  });
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!toolbar) return undefined;
 
-    const ownerWindow = getOwnerWindow(toolbar);
+    const view = getOwnerWindow(toolbar);
+    const itemWidths = new Map<string, number>();
+    let separatorWidth = 13;
+    let triggerWidth = 40;
+    let currentKey = layoutKey(NO_OVERFLOW);
 
-    // RTL scrollLeft runs from 0 down to -max, so the distance from the start
-    // edge is its absolute value in both directions.
+    const apply = (next: OverflowLayout) => {
+      const nextKey = layoutKey(next);
+
+      if (nextKey === currentKey) return;
+      currentKey = nextKey;
+      setLayout(next);
+      if (next.overflowItems.size === 0) setOverflowOpen(false);
+    };
+
     const measure = () => {
-      const afterStyle = ownerWindow?.getComputedStyle(toolbar, '::after');
-      const spacerWidth =
-        afterStyle &&
-        afterStyle.content !== '' &&
-        afterStyle.content !== 'none' &&
-        afterStyle.display !== 'none'
-          ? Number.parseFloat(afterStyle.width) || 0
-          : 0;
-      const contentWidth = toolbar.scrollWidth - spacerWidth;
-      if (contentWidth <= toolbar.clientWidth + 1) {
-        setOverflow((current) =>
-          current.start || current.end ? { end: false, start: false } : current
-        );
+      if (!view || toolbar.clientWidth <= 0) {
+        apply(NO_OVERFLOW);
         return;
       }
 
-      const max = toolbar.scrollWidth - toolbar.clientWidth;
-      const offset = Math.abs(toolbar.scrollLeft);
-      const start = offset > 1;
-      const end = max - offset > 1;
+      const style = view.getComputedStyle(toolbar);
+      const gap = px(style.columnGap);
+      let available =
+        toolbar.clientWidth - px(style.paddingLeft) - px(style.paddingRight);
 
-      setOverflow((current) =>
-        current.start === start && current.end === end
-          ? current
-          : { end, start }
+      for (const child of toolbar.children) {
+        if (
+          !(child instanceof view.HTMLElement) ||
+          child.querySelector('[data-fixed-toolbar-item]')
+        ) {
+          continue;
+        }
+        if (child.dataset.slot === 'fixed-toolbar-overflow') {
+          triggerWidth = child.getBoundingClientRect().width || triggerWidth;
+          continue;
+        }
+
+        const childStyle = view.getComputedStyle(child);
+
+        if (childStyle.display === 'none' || px(childStyle.flexGrow) > 0) {
+          continue;
+        }
+        available -= child.getBoundingClientRect().width + gap;
+      }
+
+      for (const separator of toolbar.querySelectorAll<HTMLElement>(
+        '[data-slot="toolbar-group-separator"]'
+      )) {
+        const { width } = separator.getBoundingClientRect();
+
+        if (width > 0) {
+          const separatorStyle = view.getComputedStyle(separator);
+
+          separatorWidth =
+            width +
+            px(separatorStyle.marginLeft) +
+            px(separatorStyle.marginRight);
+          break;
+        }
+      }
+
+      const items = Array.from(
+        toolbar.querySelectorAll<HTMLElement>('[data-fixed-toolbar-item]'),
+        (element) => {
+          const id = element.dataset.fixedToolbarItem ?? '';
+
+          if (!element.hidden) {
+            itemWidths.set(id, element.getBoundingClientRect().width);
+          }
+
+          return {
+            group: element.dataset.fixedToolbarGroup ?? '',
+            id,
+            width: itemWidths.get(id) ?? 0,
+          };
+        }
       );
-    };
-    const onWheel = (event: WheelEvent) => {
-      if (
-        event.ctrlKey ||
-        Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
-        toolbar.scrollWidth <= toolbar.clientWidth
-      ) {
+
+      const fit = (budget: number) => {
+        let used = 0;
+        let count = 0;
+        let lastGroup: string | null = null;
+
+        for (const item of items) {
+          if (item.width > 0) {
+            const next =
+              used +
+              item.width +
+              (lastGroup !== null && item.group !== lastGroup
+                ? separatorWidth + gap
+                : 0);
+
+            if (next > budget + 0.5) break;
+            used = next;
+            lastGroup = item.group;
+          }
+          count += 1;
+        }
+
+        return { count, lastGroup };
+      };
+
+      const all = fit(available);
+
+      if (all.count === items.length) {
+        apply({ lastVisibleGroupId: all.lastGroup, overflowItems: new Map() });
         return;
       }
 
-      const max = toolbar.scrollWidth - toolbar.clientWidth;
-      const offset = Math.abs(toolbar.scrollLeft);
+      const kept = fit(available - triggerWidth - gap);
+      const overflowItems = new Map<
+        string,
+        { order: number; separatorBefore: boolean }
+      >();
+      let previousGroup: string | null = null;
 
-      if (event.deltaY > 0 ? max - offset <= 1 : offset <= 1) return;
+      for (const [order, item] of items.slice(kept.count).entries()) {
+        const separatorBefore =
+          item.width > 0 &&
+          previousGroup !== null &&
+          item.group !== previousGroup;
 
-      event.preventDefault();
-      const delta =
-        event.deltaMode === (ownerWindow?.WheelEvent.DOM_DELTA_LINE ?? 1)
-          ? event.deltaY * 16
-          : event.deltaY;
-      toolbar.scrollBy({
-        left:
-          ownerWindow?.getComputedStyle(toolbar).direction === 'rtl'
-            ? -delta
-            : delta,
-      });
+        if (item.width > 0) previousGroup = item.group;
+        overflowItems.set(item.id, { order, separatorBefore });
+      }
+
+      apply({ lastVisibleGroupId: kept.lastGroup, overflowItems });
     };
 
-    // The toolbar box keeps its size when buttons mount or grow, so watch the
-    // content as well as the box.
-    const observedChildren = new Set<Element>();
+    const observed = new Set<Element>();
     const resizeObserver = new ResizeObserver(measure);
 
     resizeObserver.observe(toolbar);
-    syncObservedChildren(toolbar, resizeObserver, observedChildren);
+    syncObserved(toolbar, resizeObserver, observed);
     const mutationObserver = new MutationObserver(() => {
-      syncObservedChildren(toolbar, resizeObserver, observedChildren);
+      syncObserved(toolbar, resizeObserver, observed);
       measure();
     });
     mutationObserver.observe(toolbar, { childList: true, subtree: true });
-    toolbar.addEventListener('scroll', measure, { passive: true });
-    toolbar.addEventListener('wheel', onWheel, { passive: false });
     measure();
 
     return () => {
       resizeObserver.disconnect();
       mutationObserver.disconnect();
-      toolbar.removeEventListener('scroll', measure);
-      toolbar.removeEventListener('wheel', onWheel);
     };
   }, [toolbar]);
 
-  const scrollToward = (side: 'end' | 'start') => {
-    if (!toolbar) return;
+  // Portaled tray items keep their React parent in the track, so their nested
+  // menus are outside the popover's React tree; these marks keep presses and
+  // focus there from closing the tray.
+  React.useEffect(() => {
+    if (!overflowOpen || !toolbar) return undefined;
 
-    const rtl =
-      getOwnerWindow(toolbar)?.getComputedStyle(toolbar).direction === 'rtl';
-    const distance = toolbar.clientWidth * 0.75;
-    toolbar.scrollBy({
-      behavior: 'smooth',
-      left: (side === 'end') === rtl ? -distance : distance,
-    });
-  };
+    const doc = toolbar.ownerDocument;
+    const reset = () => {
+      pressInOverflowTreeRef.current = false;
+    };
+    doc.addEventListener('focusin', reset, true);
+    doc.addEventListener('pointerdown', reset, true);
+    doc.addEventListener('touchstart', reset, true);
 
-  const hasOverflow = overflow.start || overflow.end;
+    return () => {
+      doc.removeEventListener('focusin', reset, true);
+      doc.removeEventListener('pointerdown', reset, true);
+      doc.removeEventListener('touchstart', reset, true);
+    };
+  }, [overflowOpen, toolbar]);
+
+  const overflow = React.useMemo<FixedToolbarOverflow>(() => {
+    const mark = () => {
+      pressInOverflowTreeRef.current = true;
+    };
+
+    return {
+      ...layout,
+      overflowContainer,
+      overflowTreeProps: {
+        onFocusCapture: mark,
+        onPointerDownCapture: mark,
+        onTouchStartCapture: mark,
+      },
+    };
+  }, [layout, overflowContainer]);
 
   return (
     // z-50 keeps the toolbar above Base UI modal menu backdrops so touch swipes reach it while staying below Find's z-60.
@@ -159,66 +284,68 @@ export function FixedToolbar({
       }}
       ref={toolbarRef}
       className={cn(
-        'no-scrollbar z-50 w-full shrink-0 justify-between overflow-x-auto rounded-t-lg border-b border-b-border bg-background p-1 print:hidden',
-        // after:self-stretch gives the empty spacer non-zero height so Gecko
-        // includes it in scrollWidth and scrolls the last control past the end stepper.
-        hasOverflow &&
-          'after:block after:w-14 after:shrink-0 after:self-stretch after:content-[""]',
+        'group/fixed-toolbar z-50 w-full shrink-0 justify-start overflow-hidden rounded-t-lg border-b border-b-border bg-background p-1 print:hidden',
         className
       )}
+      data-overflow={hasOverflow ? 'true' : undefined}
       data-slot="fixed-toolbar"
     >
-      {/* One sticky layer the width of the visible toolbar, with negative
-          inline margins so it adds nothing to scrollWidth. */}
+      <FixedToolbarOverflowContext.Provider value={overflow}>
+        {children}
+      </FixedToolbarOverflowContext.Provider>
       {hasOverflow && (
-        <div className="pointer-events-none sticky -start-1 z-10 -my-1 -ms-1 -me-[calc(100%+0.25rem)] flex w-[calc(100%+0.5rem)] shrink-0 self-stretch">
-          {overflow.start && (
-            <div
-              className="w-6 bg-linear-to-r from-background via-background/80 to-transparent [&:dir(rtl)]:bg-linear-to-l"
-              data-slot="fixed-toolbar-fade-start"
-            />
-          )}
+        <div
+          className="ms-auto flex shrink-0 items-center"
+          data-slot="fixed-toolbar-overflow"
+        >
           <div
-            className={cn(
-              'ms-auto flex items-center bg-linear-to-l from-background via-70% via-background/95 to-transparent pe-1 [&:dir(rtl)]:bg-linear-to-r',
-              overflow.end ? 'ps-6' : 'ps-3'
-            )}
-            data-slot="fixed-toolbar-scroll-controls"
+            className="mx-1 h-5 w-px shrink-0 bg-border"
+            aria-hidden="true"
+          />
+          <FloatingPopover
+            isInside={() => pressInOverflowTreeRef.current}
+            open={overflowOpen}
+            onOpenChange={setOverflowOpen}
           >
-            {overflow.start && (
-              <Button
-                className="pointer-events-auto text-muted-foreground"
-                aria-label="Scroll toolbar to start"
-                data-toolbar-scroll-control=""
-                size="icon-sm"
-                tabIndex={-1}
-                type="button"
-                variant="ghost"
-                onClick={() => scrollToward('start')}
-                onMouseDown={(event) => event.preventDefault()}
+            <FloatingPopoverTrigger>
+              <ToolbarButton
+                aria-label="More toolbar items"
+                data-slot="fixed-toolbar-overflow-trigger"
+                pressed={overflowOpen}
+                tooltip="More tools"
+                onKeyDown={() => {
+                  pointerOpenedRef.current = false;
+                }}
+                onPointerDown={() => {
+                  pointerOpenedRef.current = true;
+                }}
               >
-                <ChevronLeftIcon className="[&:dir(rtl)]:rotate-180" />
-              </Button>
-            )}
-            {overflow.end && (
-              <Button
-                className="pointer-events-auto text-muted-foreground"
-                aria-label="Scroll toolbar to end"
-                data-toolbar-scroll-control=""
-                size="icon-sm"
+                <MoreHorizontalIcon />
+              </ToolbarButton>
+            </FloatingPopoverTrigger>
+            <FloatingPopoverContent
+              className="ignore-click-outside/toolbar w-auto max-w-[min(22rem,calc(100vw-1rem))] rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-md"
+              align="end"
+              side="bottom"
+              sideOffset={6}
+              onInitialFocus={(event) => {
+                if (!pointerOpenedRef.current) return;
+                pointerOpenedRef.current = false;
+                event.preventDefault();
+                overflowContainer?.focus({ preventScroll: true });
+              }}
+            >
+              <div
+                ref={setOverflowContainer}
+                className="flex flex-wrap items-center gap-0.5 outline-none"
+                aria-label="More toolbar items"
+                role="toolbar"
                 tabIndex={-1}
-                type="button"
-                variant="ghost"
-                onClick={() => scrollToward('end')}
-                onMouseDown={(event) => event.preventDefault()}
-              >
-                <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />
-              </Button>
-            )}
-          </div>
+              />
+            </FloatingPopoverContent>
+          </FloatingPopover>
         </div>
       )}
-      {children}
     </Toolbar>
   );
 }

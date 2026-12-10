@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-fixed-toolbar-overflow-more-menu",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-fixed-toolbar-overflow-more-menu.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Replace FixedToolbar horizontal scroll chevrons with a ResizeObserver More overflow menu and remove locked-block gutter opacity hole",
+  "targets": [
+    {
+      "name": "fixed-toolbar",
+      "files": ["apps/www/src/registry/components/editor/fixed-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "fixed-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/fixed-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toolbar-overlay",
+      "files": ["apps/www/src/registry/components/editor/toolbar-overlay.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-fixed-toolbar-replace-fixedtoolbar-horizontal-scroll-176e5e4f",
+      "kind": "fix",
+      "summary": "Replace FixedToolbar horizontal scroll chevrons with a ResizeObserver More overflow menu and remove locked-block gutter opacity hole",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "fixed-toolbar",
+        "fixed-toolbar-buttons",
+        "toolbar-overlay",
+        "dnd"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-fixed-toolbar-overflow-more-menu",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

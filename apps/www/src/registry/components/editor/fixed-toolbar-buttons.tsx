@@ -84,7 +84,7 @@ export function FixedToolbarButtons({
   const readOnly = useEditorReadOnly();
 
   return (
-    <div className="flex w-max min-w-full shrink-0 items-center">
+    <>
       <ToolbarGroup>
         {!viewing && (
           <>
@@ -188,7 +188,7 @@ export function FixedToolbarButtons({
         </>
       )}
 
-      <div className="grow" />
+      <div className="in-data-[overflow=true]/fixed-toolbar:hidden grow" />
 
       <ToolbarGroup>
         {!readOnly && (
@@ -203,7 +203,7 @@ export function FixedToolbarButtons({
       <ToolbarGroup>
         <ModeToolbarButton />
       </ToolbarGroup>
-    </div>
+    </>
   );
 }
 

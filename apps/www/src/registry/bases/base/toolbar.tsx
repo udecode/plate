@@ -99,11 +99,8 @@ export function Toolbar({
             event.currentTarget.querySelectorAll<HTMLElement>(
               'button:not(:disabled):not([data-disabled]), [role="button"]:not([aria-disabled="true"]):not([data-disabled])'
             )
-          ).filter(
-            (candidate) =>
-              !candidate.closest(
-                '[data-slot="fixed-toolbar-scroll-controls"]'
-              ) && isToolbarItemVisible(candidate, event.currentTarget)
+          ).filter((candidate) =>
+            isToolbarItemVisible(candidate, event.currentTarget)
           );
           const destination = event.key === 'Home' ? items[0] : items.at(-1);
 

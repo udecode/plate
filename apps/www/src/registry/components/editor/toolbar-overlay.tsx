@@ -12,6 +12,7 @@ import {
   useOptionalEditor,
 } from 'platejs/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 export function getOwnerWindow(
   node?: Node | null
@@ -422,10 +423,49 @@ export function ToolbarSplitButton({
   );
 }
 
+export type FixedToolbarOverflow = {
+  lastVisibleGroupId: string | null;
+  /** The open overflow tray, or null while it is closed. */
+  overflowContainer: HTMLElement | null;
+  overflowItems: ReadonlyMap<
+    string,
+    { order: number; separatorBefore: boolean }
+  >;
+  /** Marks presses and focus inside portaled tray items as inside the tray. */
+  overflowTreeProps: Pick<
+    React.DOMAttributes<HTMLElement>,
+    'onFocusCapture' | 'onPointerDownCapture' | 'onTouchStartCapture'
+  >;
+};
+
+export const FixedToolbarOverflowContext =
+  React.createContext<FixedToolbarOverflow | null>(null);
+
+function flattenToolbarItems(
+  children: React.ReactNode,
+  prefix = ''
+): Array<{ key: string; node: React.ReactNode }> {
+  return React.Children.toArray(children).flatMap((child, index) => {
+    const key = `${prefix}${React.isValidElement(child) && child.key !== null ? child.key : index}`;
+
+    if (
+      React.isValidElement<{ children?: React.ReactNode }>(child) &&
+      child.type === React.Fragment
+    ) {
+      return flattenToolbarItems(child.props.children, `${key}/`);
+    }
+
+    return [{ key, node: child }];
+  });
+}
+
 export function ToolbarGroup({
   children,
   className,
 }: React.ComponentProps<'div'>) {
+  const overflow = React.useContext(FixedToolbarOverflowContext);
+  const groupId = React.useId();
+
   return (
     <div
       className={cn(
@@ -434,11 +474,62 @@ export function ToolbarGroup({
         className
       )}
     >
-      <div className="flex shrink-0 items-center">{children}</div>
+      <div className="flex shrink-0 items-center">
+        {overflow
+          ? flattenToolbarItems(children).map(({ key, node }) => {
+              const itemId = `${groupId}${key}`;
+              const overflowItem = overflow.overflowItems.get(itemId);
+
+              if (!overflowItem) {
+                return (
+                  <div
+                    key={key}
+                    className="inline-flex shrink-0 items-center"
+                    data-fixed-toolbar-group={groupId}
+                    data-fixed-toolbar-item={itemId}
+                  >
+                    {node}
+                  </div>
+                );
+              }
+
+              return (
+                <React.Fragment key={key}>
+                  <span
+                    data-fixed-toolbar-group={groupId}
+                    data-fixed-toolbar-item={itemId}
+                    hidden
+                  />
+                  {overflow.overflowContainer &&
+                    createPortal(
+                      <div
+                        {...overflow.overflowTreeProps}
+                        className="flex shrink-0 items-center gap-0.5"
+                        style={{ order: overflowItem.order }}
+                      >
+                        {overflowItem.separatorBefore && (
+                          <div
+                            className="mx-0.5 h-5 w-px bg-border"
+                            aria-hidden="true"
+                          />
+                        )}
+                        {node}
+                      </div>,
+                      overflow.overflowContainer
+                    )}
+                </React.Fragment>
+              );
+            })
+          : children}
+      </div>
 
       <div
-        className="mx-1.5 h-6 w-px bg-border group-last/toolbar-group:hidden!"
+        className={cn(
+          'mx-1.5 h-6 w-px bg-border group-last/toolbar-group:hidden!',
+          overflow?.lastVisibleGroupId === groupId && 'hidden'
+        )}
         aria-hidden="true"
+        data-slot="toolbar-group-separator"
       />
     </div>
   );
@@ -1119,7 +1210,7 @@ function findFirstFocusableToolbarControl(
   toolbar: HTMLElement
 ): HTMLElement | null {
   const buttons = toolbar.querySelectorAll<HTMLElement>(
-    'button:not([disabled]):not([data-toolbar-scroll-control]), [role="button"]:not([aria-disabled="true"])'
+    'button:not([disabled]), [role="button"]:not([aria-disabled="true"])'
   );
   let fallbackButton: HTMLElement | null = null;
 
