@@ -144,7 +144,10 @@ export type AgentWorkspaceExtraTab = Readonly<{
   /** Short label shown instead of `title` on narrow screens. */
   kindLabel?: string;
   render: (
-    helpers: Readonly<{ appendPrompt: (text: string) => void }>
+    helpers: Readonly<{
+      appendPrompt: (text: string) => void;
+      headerTarget?: HTMLElement | null;
+    }>
   ) => React.ReactNode;
   title: string;
 }>;
@@ -838,6 +841,8 @@ export function AgentArtifactWorkspace({
   const [activeExtraTabId, setActiveExtraTabId] = React.useState<string | null>(
     () => extraTabs?.find((item) => item.id === defaultTabId)?.id ?? null
   );
+  const [extraHeaderTarget, setExtraHeaderTarget] =
+    React.useState<HTMLDivElement | null>(null);
   const [layout, setLayout] = React.useState(defaultLayout);
   const [paneMode, setPaneMode] = React.useState<'diff' | 'edit'>('edit');
   const [docs, setDocs] = React.useState<
@@ -2147,6 +2152,13 @@ export function AgentArtifactWorkspace({
                     <span className="hidden sm:inline">Open beside chat</span>
                   </Button>
                 ) : null}
+                {layout === 'split' && !isDocPane ? (
+                  <div
+                    className="flex shrink-0 items-center gap-1"
+                    data-slot="artifact-extra-header-actions"
+                    ref={setExtraHeaderTarget}
+                  />
+                ) : null}
                 {layout === 'split' && isDocPane ? (
                   <>
                     <div
@@ -2631,7 +2643,10 @@ export function AgentArtifactWorkspace({
                   >
                     {header}
                     <div className="flex min-h-0 flex-1 flex-col">
-                      {activeExtraTab.render({ appendPrompt })}
+                      {activeExtraTab.render({
+                        appendPrompt,
+                        headerTarget: extraHeaderTarget,
+                      })}
                     </div>
                   </section>
                 ) : layout === 'split' ? (

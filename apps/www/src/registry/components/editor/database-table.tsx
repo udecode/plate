@@ -977,7 +977,7 @@ function TitleCell({
   const inlineEditing = Boolean(edit && editing && !editing.anchor);
 
   return (
-    <div className="group flex items-center gap-2">
+    <div className="group relative flex items-center gap-2">
       {row.icon && <span>{row.icon}</span>}
       {inlineEditing && edit && editing ? (
         <div className="min-w-0 flex-1">
@@ -1011,7 +1011,7 @@ function TitleCell({
       )}
       {row.canOpen && !(edit && editing) && (
         <button
-          className="shrink-0 rounded border border-border px-1.5 text-xs text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent focus-visible:opacity-100"
+          className="pointer-events-none absolute top-1/2 right-0 -translate-y-1/2 rounded border border-border bg-background px-1.5 text-xs text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-accent focus-visible:pointer-events-auto focus-visible:opacity-100"
           onClick={() => openPage(row.id)}
           tabIndex={-1}
           type="button"
@@ -1290,7 +1290,7 @@ function RowActionsMenu({
           canReorder ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
           open
             ? 'opacity-100'
-            : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-60'
+            : 'invisible opacity-0 group-hover/row:visible group-hover/row:opacity-100 focus-visible:visible focus-visible:opacity-100 [@media(hover:none)]:visible [@media(hover:none)]:opacity-60'
         )}
         data-row-handle={row.id}
         draggable={canReorder}
@@ -1455,7 +1455,7 @@ function TableRow({
           <div className="flex items-center justify-end gap-0.5">
             <button
               aria-label={`Insert row below ${row.title || 'Untitled'}`}
-              className="hidden size-4.5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 sm:inline-flex"
+              className="invisible hidden size-4.5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/row:visible group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:visible focus-visible:opacity-100 sm:inline-flex"
               data-row-insert={row.id}
               onClick={(event) => {
                 event.stopPropagation();
@@ -1486,7 +1486,7 @@ function TableRow({
                 'max-sm:hidden',
                 hasRowSelection || isRowSelected
                   ? 'opacity-100'
-                  : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100'
+                  : 'invisible opacity-0 group-hover/row:visible group-hover/row:opacity-100 focus-visible:visible focus-visible:opacity-100'
               )}
               data-row-select={row.id}
               onCheckedChange={(checked) => onToggleRowSelect(checked === true)}
@@ -2934,7 +2934,7 @@ export function DatabaseTable({
                         'max-sm:hidden',
                         hasRowSelection
                           ? 'opacity-100'
-                          : 'opacity-0 group-hover/header:opacity-100 hover:opacity-100 focus-visible:opacity-100'
+                          : 'invisible opacity-0 group-hover/header:visible group-hover/header:opacity-100 hover:visible hover:opacity-100 focus-visible:visible focus-visible:opacity-100'
                       )}
                       data-select-all=""
                       disabled={rows.length === 0}

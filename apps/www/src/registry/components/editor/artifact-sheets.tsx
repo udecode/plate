@@ -29,6 +29,7 @@ import {
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -628,15 +629,17 @@ function SheetsCanvasViewport({
 export function ArtifactSheetsWorkspace({
   aiAutofill,
   className,
+  headerTarget,
   initialDocument,
   onQuoteToChat,
   plugins,
   syncEnabled = false,
   syncStatusSlot,
-  title = 'Q4 Pricing Sheet & Pipeline',
+  title = 'Q4 Pricing & Capacity Model',
 }: {
   aiAutofill?: DatabaseAutofillAdapter;
   className?: string;
+  headerTarget?: HTMLElement | null;
   initialDocument?: Value;
   onQuoteToChat?: (text: string) => void;
   plugins?: readonly PluginReference[];
@@ -668,6 +671,28 @@ export function ArtifactSheetsWorkspace({
     [syncEnabled]
   );
 
+  const headerActions = (
+    <>
+      {syncStatusSlot}
+      {onQuoteToChat && (
+        <Button
+          className="extend-touch-target h-7 gap-1 px-2 text-xs"
+          onClick={() =>
+            onQuoteToChat(
+              'Check the Q4 Pricing Sheet totals and the Pilot Pipeline monthly value, and flag margin risk for 20% annual discounts.'
+            )
+          }
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <QuoteIcon className="size-3.5" />
+          <span className="hidden sm:inline">Cite sheet</span>
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <SheetsContext value={context}>
       <EditorRoot editor={editor}>
@@ -678,31 +703,19 @@ export function ArtifactSheetsWorkspace({
           )}
           data-slot="artifact-sheets"
         >
-          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <TableIcon className="size-4 shrink-0 text-muted-foreground" />
-              <span className="truncate text-sm font-medium">{title}</span>
+          {headerTarget === undefined ? (
+            <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <TableIcon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="truncate text-sm font-medium">{title}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {headerActions}
+              </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {syncStatusSlot}
-              {onQuoteToChat && (
-                <Button
-                  className="extend-touch-target h-7 gap-1 px-2 text-xs"
-                  onClick={() =>
-                    onQuoteToChat(
-                      'Check the Q4 Pricing Sheet totals and the Pilot Pipeline monthly value, and flag margin risk for 20% annual discounts.'
-                    )
-                  }
-                  size="sm"
-                  type="button"
-                  variant="ghost"
-                >
-                  <QuoteIcon className="size-3.5" />
-                  <span className="hidden sm:inline">Cite sheet</span>
-                </Button>
-              )}
-            </div>
-          </div>
+          ) : headerTarget ? (
+            createPortal(headerActions, headerTarget)
+          ) : null}
 
           <SheetsCanvasViewport syncEnabled={syncEnabled} title={title} />
         </div>

@@ -5,7 +5,9 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   Calendar,
+  CalendarDaysIcon,
   ChartColumnIcon,
+  ChartGanttIcon,
   ChevronDownIcon,
   ChevronsUpDown,
   Code2Icon,
@@ -15,6 +17,7 @@ import {
   Grid3x3Icon,
   GripVerticalIcon,
   ImageIcon,
+  LayoutGridIcon,
   Link2Icon,
   ListIcon,
   Radical,
@@ -1168,17 +1171,17 @@ export const writeLedgerTableCell = (
 };
 
 const LEDGER_VIEWS = [
-  ['table', 'Table only'],
-  ['timeline', 'Timeline'],
-  ['calendar', 'Calendar'],
-  ['gallery', 'Gallery'],
-  ['pivot', 'Pivot'],
-  ['chart', 'Chart'],
+  { icon: <TableIcon />, label: 'Table', value: 'table' },
+  { icon: <ChartGanttIcon />, label: 'Timeline', value: 'timeline' },
+  { icon: <CalendarDaysIcon />, label: 'Calendar', value: 'calendar' },
+  { icon: <LayoutGridIcon />, label: 'Gallery', value: 'gallery' },
+  { icon: <Grid3x3Icon />, label: 'Pivot', value: 'pivot' },
+  { icon: <ChartColumnIcon />, label: 'Chart', value: 'chart' },
 ] as const;
-type LedgerView = (typeof LEDGER_VIEWS)[number][0];
+type LedgerView = (typeof LEDGER_VIEWS)[number]['value'];
 
 /**
- * Live views under an inline ledger. The table above stays mounted and
+ * Live views above an inline ledger. The table below stays mounted and
  * editable; every edit re-projects its formula-evaluated rows here.
  */
 function LedgerViewsPanel({
@@ -1217,26 +1220,27 @@ function LedgerViewsPanel({
     <div
       {...viewsSurfaceProps}
       ref={attachViewsSurface}
-      className="mt-7 overflow-hidden rounded-lg border border-border bg-card text-card-foreground select-none"
+      className="mb-2 select-none"
       data-ledger-views={view}
     >
       <div
         aria-label="Ledger views"
-        className="flex flex-wrap items-center gap-1 border-b border-border bg-muted/30 px-2 py-1.5"
+        className="flex flex-wrap items-center gap-1"
         role="group"
       >
-        {LEDGER_VIEWS.map(([value, label]) => (
+        {LEDGER_VIEWS.map(({ icon, label, value }) => (
           <button
             key={value}
             aria-pressed={view === value}
             className={cn(
-              'h-6 rounded px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground',
-              view === value && 'bg-background text-foreground shadow-xs'
+              'inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-3.5',
+              view === value && 'bg-accent/80 font-medium text-foreground'
             )}
             data-ledger-view-option={value}
             type="button"
             onClick={() => setView(value)}
           >
+            {icon}
             {label}
           </button>
         ))}
@@ -1244,18 +1248,31 @@ function LedgerViewsPanel({
           {rows.length} {rows.length === 1 ? 'row' : 'rows'} · live
         </span>
       </div>
-      {view === 'timeline' && (
-        <RecordsTimelineView readOnly={readOnly} rows={rows} />
-      )}
-      {view === 'calendar' && <RecordsCalendarView rows={rows} />}
-      {view === 'gallery' && (
-        <RecordsGalleryView columnLabels={projected.columnLabels} rows={rows} />
-      )}
-      {view === 'pivot' && (
-        <RecordsPivotView columnLabels={projected.columnLabels} rows={rows} />
-      )}
-      {view === 'chart' && (
-        <RecordsChartView columnLabels={projected.columnLabels} rows={rows} />
+      {view !== 'table' && (
+        <div className="mt-2 overflow-hidden rounded-lg border border-border bg-card text-card-foreground">
+          {view === 'timeline' && (
+            <RecordsTimelineView readOnly={readOnly} rows={rows} />
+          )}
+          {view === 'calendar' && <RecordsCalendarView rows={rows} />}
+          {view === 'gallery' && (
+            <RecordsGalleryView
+              columnLabels={projected.columnLabels}
+              rows={rows}
+            />
+          )}
+          {view === 'pivot' && (
+            <RecordsPivotView
+              columnLabels={projected.columnLabels}
+              rows={rows}
+            />
+          )}
+          {view === 'chart' && (
+            <RecordsChartView
+              columnLabels={projected.columnLabels}
+              rows={rows}
+            />
+          )}
+        </div>
       )}
     </div>
   );
@@ -1376,7 +1393,7 @@ export function LedgerTableElement(
       <TableElement
         {...props}
         tableMinWidth={Math.max(520, evaluation.colCount * 108)}
-        afterTable={
+        beforeTable={
           evaluation.colCount > 0 ? (
             <LedgerViewsPanel
               element={props.element}

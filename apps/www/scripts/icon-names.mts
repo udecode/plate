@@ -1032,6 +1032,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiAddLine',
     tabler: 'IconPlus',
   },
+  Presentation: {
+    hugeicons: 'PresentationIcon',
+    lucide: 'PresentationIcon',
+    phosphor: 'PresentationIcon',
+    remixicon: 'RiPresentationLine',
+    tabler: 'IconPresentation',
+  },
   Printer: {
     hugeicons: 'PrinterIcon',
     lucide: 'PrinterIcon',
@@ -1095,6 +1102,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiFullscreenLine',
     tabler: 'IconMaximize',
   },
+  Save: {
+    hugeicons: 'FloppyDiskIcon',
+    lucide: 'SaveIcon',
+    phosphor: 'FloppyDiskIcon',
+    remixicon: 'RiSaveLine',
+    tabler: 'IconDeviceFloppy',
+  },
   Scissors: {
     hugeicons: 'ScissorIcon',
     lucide: 'ScissorsIcon',
@@ -1129,6 +1143,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     phosphor: 'GearIcon',
     remixicon: 'RiSettingsLine',
     tabler: 'IconSettings',
+  },
+  Shapes: {
+    hugeicons: 'ShapesIcon',
+    lucide: 'ShapesIcon',
+    phosphor: 'ShapesIcon',
+    remixicon: 'RiShapesLine',
+    tabler: 'IconShape',
   },
   Share: {
     hugeicons: 'Share08Icon',

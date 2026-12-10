@@ -4,14 +4,15 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   Maximize2Icon,
-  FilmIcon,
   PlusIcon,
+  PresentationIcon,
   QuoteIcon,
   XIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -294,6 +295,7 @@ function SlidePresenter({
  */
 export function ArtifactSlidesWorkspace({
   className,
+  headerTarget,
   initialState,
   onChange,
   onQuoteToChat,
@@ -301,6 +303,7 @@ export function ArtifactSlidesWorkspace({
   title = 'Q4 Launch Deck',
 }: Readonly<{
   className?: string;
+  headerTarget?: HTMLElement | null;
   initialState?: ArtifactSlidesState;
   onChange?: (next: ArtifactSlidesState) => void;
   onQuoteToChat?: (text: string) => void;
@@ -378,61 +381,71 @@ export function ArtifactSlidesWorkspace({
 
   if (!activeSlide) return null;
 
+  const headerActions = (
+    <>
+      {syncStatusSlot}
+      {onQuoteToChat ? (
+        <Button
+          aria-label="Cite slide"
+          className="extend-touch-target h-7 gap-1 px-2 text-xs"
+          onClick={() =>
+            onQuoteToChat(
+              `Tighten slide ${activeIndex + 1} ("${activeSlide.title}") into three crisp executive bullets.`
+            )
+          }
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <QuoteIcon className="size-3.5" />
+          <span className="hidden sm:inline">Cite slide</span>
+        </Button>
+      ) : null}
+      <Button
+        aria-label="Add slide"
+        className="extend-touch-target h-7 gap-1 px-2 text-xs"
+        onClick={addSlide}
+        size="sm"
+        type="button"
+        variant="ghost"
+      >
+        <PlusIcon className="size-3.5" />
+        <span className="hidden sm:inline">Add slide</span>
+      </Button>
+      <Button
+        className="extend-touch-target h-7 gap-1 px-2.5 text-xs"
+        onClick={() => setPresenting(true)}
+        size="sm"
+        type="button"
+        variant="outline"
+      >
+        <Maximize2Icon className="size-3.5" />
+        Present
+      </Button>
+    </>
+  );
+
   return (
     <div
       className={cn('flex h-full min-h-0 flex-col bg-background', className)}
       data-slot="artifact-slides-pane"
     >
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <FilmIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-sm font-medium">{title}</span>
-          <span className="hidden shrink-0 rounded-full border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums sm:inline-flex">
-            {activeIndex + 1} / {slides.length}
-          </span>
+      {headerTarget === undefined ? (
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <PresentationIcon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate text-sm font-medium">{title}</span>
+            <span className="hidden shrink-0 rounded-full border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums sm:inline-flex">
+              {activeIndex + 1} / {slides.length}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {headerActions}
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {syncStatusSlot}
-          {onQuoteToChat ? (
-            <Button
-              aria-label="Cite slide"
-              className="extend-touch-target h-7 gap-1 px-2 text-xs"
-              onClick={() =>
-                onQuoteToChat(
-                  `Tighten slide ${activeIndex + 1} ("${activeSlide.title}") into three crisp executive bullets.`
-                )
-              }
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <QuoteIcon className="size-3.5" />
-              <span className="hidden sm:inline">Cite slide</span>
-            </Button>
-          ) : null}
-          <Button
-            aria-label="Add slide"
-            className="extend-touch-target h-7 gap-1 px-2 text-xs"
-            onClick={addSlide}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            <PlusIcon className="size-3.5" />
-            <span className="hidden sm:inline">Add slide</span>
-          </Button>
-          <Button
-            className="extend-touch-target h-7 gap-1 px-2.5 text-xs"
-            onClick={() => setPresenting(true)}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            <Maximize2Icon className="size-3.5" />
-            Present
-          </Button>
-        </div>
-      </div>
+      ) : headerTarget ? (
+        createPortal(headerActions, headerTarget)
+      ) : null}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         <nav

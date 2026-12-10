@@ -4,6 +4,7 @@ import {
   CheckIcon,
   PaletteIcon,
   RefreshCwIcon,
+  SaveIcon,
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import {
   useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -41,7 +43,6 @@ import {
   createTrackerLiveBlockSpec,
   LIVE_BLOCK_TYPE,
 } from './live-block-engine';
-import { PlateAiIcon } from './plate-ai-icon';
 
 /** Design record target that styles the whole canvas frame. */
 export const DESIGN_FRAME_ID = 'design-studio-frame';
@@ -331,6 +332,7 @@ function DesignPresetsCard({
  */
 export function ArtifactDesignWorkspace({
   className,
+  headerTarget,
   initialDocument,
   onDeletePreset,
   onReloadBlocks,
@@ -346,6 +348,7 @@ export function ArtifactDesignWorkspace({
   title = 'Design & Live Blocks',
 }: Readonly<{
   className?: string;
+  headerTarget?: HTMLElement | null;
   initialDocument?: EditorDocumentValue;
   onDeletePreset?: (presetId: string) => void;
   onReloadBlocks?: (editor: Editor) => Promise<void> | void;
@@ -391,6 +394,44 @@ export function ArtifactDesignWorkspace({
     applyArtifactDesignRecordUpdate(editor, DESIGN_FRAME_ID, patch);
   };
 
+  const headerActions = (
+    <>
+      {syncStatusSlot}
+      {onReloadBlocks ? (
+        <Button
+          aria-label="Reload blocks"
+          className="extend-touch-target h-7 gap-1 px-2 text-xs"
+          disabled={reloadingBlocks}
+          onClick={() => void onReloadBlocks(editor)}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          <RefreshCwIcon
+            className={cn('size-3.5', reloadingBlocks && 'animate-spin')}
+          />
+          <span className="hidden sm:inline">
+            {reloadingBlocks ? 'Reloading…' : 'Reload blocks'}
+          </span>
+        </Button>
+      ) : null}
+      {onSaveBlockState ? (
+        <Button
+          aria-label="Save state"
+          className="extend-touch-target h-7 gap-1 px-2 text-xs"
+          disabled={savingState}
+          onClick={() => void onSaveBlockState()}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <SaveIcon className="size-3.5" />
+          <span className="hidden sm:inline">Save state</span>
+        </Button>
+      ) : null}
+    </>
+  );
+
   return (
     <EditorRoot editor={editor}>
       <div
@@ -400,47 +441,19 @@ export function ArtifactDesignWorkspace({
         )}
         data-slot="artifact-design-pane"
       >
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <PaletteIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate text-sm font-medium">{title}</span>
+        {headerTarget === undefined ? (
+          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <PaletteIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span className="truncate text-sm font-medium">{title}</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {headerActions}
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {syncStatusSlot}
-            {onReloadBlocks ? (
-              <Button
-                aria-label="Reload blocks"
-                className="extend-touch-target h-7 gap-1 px-2 text-xs"
-                disabled={reloadingBlocks}
-                onClick={() => void onReloadBlocks(editor)}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <PlateAiIcon className="size-3.5" />
-                <span className="hidden sm:inline">
-                  {reloadingBlocks ? 'Reloading…' : 'Reload blocks'}
-                </span>
-              </Button>
-            ) : null}
-            {onSaveBlockState ? (
-              <Button
-                aria-label="Save state"
-                className="extend-touch-target h-7 gap-1 px-2 text-xs"
-                disabled={savingState}
-                onClick={() => void onSaveBlockState()}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                <RefreshCwIcon
-                  className={cn('size-3.5', savingState && 'animate-spin')}
-                />
-                <span className="hidden sm:inline">Save state</span>
-              </Button>
-            ) : null}
-          </div>
-        </div>
+        ) : headerTarget ? (
+          createPortal(headerActions, headerTarget)
+        ) : null}
 
         {status ? (
           <div

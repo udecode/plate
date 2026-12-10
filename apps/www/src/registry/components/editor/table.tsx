@@ -3411,6 +3411,7 @@ const TABLE_PASSIVE_WRAPPER_CLASS =
 export function TableElement(
   props: EditorElementProps<typeof TablePlugin> & {
     afterTable?: React.ReactNode;
+    beforeTable?: React.ReactNode;
     /** Minimum table width in px so narrow viewports scroll instead of crushing columns. */
     tableMinWidth?: number;
   }
@@ -3525,16 +3526,27 @@ export function TableElement(
       }
       style={marginLeft ? { paddingInlineStart: marginLeft } : undefined}
     >
-      {props.afterTable ? (
+      {props.beforeTable || props.afterTable ? (
         <>
+          {props.beforeTable && (
+            <div
+              className="sticky start-0 ps-4"
+              contentEditable={false}
+              data-editor-root-chrome-ignore="true"
+            >
+              {props.beforeTable}
+            </div>
+          )}
           {tableWrapper}
-          <div
-            className="sticky start-0 ps-4"
-            contentEditable={false}
-            data-editor-root-chrome-ignore="true"
-          >
-            {props.afterTable}
-          </div>
+          {props.afterTable && (
+            <div
+              className="sticky start-0 ps-4"
+              contentEditable={false}
+              data-editor-root-chrome-ignore="true"
+            >
+              {props.afterTable}
+            </div>
+          )}
         </>
       ) : (
         tableWrapper

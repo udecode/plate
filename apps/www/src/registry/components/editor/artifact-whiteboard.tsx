@@ -1,11 +1,11 @@
 'use client';
 
 import {
-  Grid2X2Icon,
   Loader2Icon,
   PenLineIcon,
   QuoteIcon,
   RefreshCwIcon,
+  ShapesIcon,
   StickyNoteIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
@@ -33,6 +33,7 @@ import {
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -157,12 +158,10 @@ const WHITEBOARD_MESSAGES: BoardMessages = {
 
 function WhiteboardElement(props: EditorElementProps<typeof BoardPlugin>) {
   return (
-    <div className="overflow-hidden rounded-xl border bg-muted/15">
-      <BoardSurface
-        {...props}
-        height={BOARD_HEIGHT}
-        messages={WHITEBOARD_MESSAGES}
-      />
+    <div className="relative min-h-[460px] flex-1 overflow-hidden rounded-xl border bg-muted/15">
+      <div className="absolute inset-0">
+        <BoardSurface {...props} height="100%" messages={WHITEBOARD_MESSAGES} />
+      </div>
     </div>
   );
 }
@@ -288,7 +287,7 @@ function WhiteboardCanvasViewport({
       <EditorContent
         aria-label="Whiteboard canvas"
         className={cn(
-          'min-h-[460px] outline-none',
+          'flex min-h-[460px] flex-1 flex-col outline-none [&>*]:flex [&>*]:min-h-0 [&>*]:flex-1 [&>*]:flex-col',
           (isStopped || isWaitingForBoard) && 'sr-only'
         )}
       />
@@ -302,6 +301,7 @@ function WhiteboardCanvasViewport({
  */
 export function ArtifactWhiteboardWorkspace({
   className,
+  headerTarget,
   initialDocument,
   onQuoteToChat,
   plugins,
@@ -310,6 +310,7 @@ export function ArtifactWhiteboardWorkspace({
   title = 'Whiteboard & Ink',
 }: Readonly<{
   className?: string;
+  headerTarget?: HTMLElement | null;
   initialDocument?: EditorDocumentValue;
   onQuoteToChat?: (text: string) => void;
   plugins?: readonly PluginReference[];
@@ -362,60 +363,70 @@ export function ArtifactWhiteboardWorkspace({
     ink.setTool(toolForInkKind(getInkBrushPrefs(editor), 'pen'));
   };
 
+  const headerActions = (
+    <>
+      {syncStatusSlot}
+      <Button
+        aria-label="Add note"
+        className="extend-touch-target h-7 gap-1 px-2 text-xs"
+        onClick={addStickyNote}
+        size="sm"
+        type="button"
+        variant="ghost"
+      >
+        <StickyNoteIcon className="size-3.5" />
+        <span className="hidden sm:inline">Add note</span>
+      </Button>
+      <Button
+        aria-pressed={inkEnabled}
+        className="extend-touch-target h-7 gap-1 px-2 text-xs"
+        onClick={toggleInk}
+        size="sm"
+        type="button"
+        variant={inkEnabled ? 'secondary' : 'ghost'}
+      >
+        <PenLineIcon className="size-3.5" />
+        Ink
+      </Button>
+      {onQuoteToChat ? (
+        <Button
+          aria-label="Cite board"
+          className="extend-touch-target h-7 gap-1 px-2 text-xs"
+          onClick={() =>
+            onQuoteToChat(
+              'Synthesize the @board sticky notes (Price anchor, Annual discount, Overage risk, Lazy hydration) into the Q4 Launch Spec.'
+            )
+          }
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <QuoteIcon className="size-3.5" />
+          <span className="hidden sm:inline">Cite board</span>
+        </Button>
+      ) : null}
+    </>
+  );
+
   return (
     <EditorRoot editor={editor}>
       <div
         className={cn('flex h-full min-h-0 flex-col bg-background', className)}
         data-slot="artifact-whiteboard-pane"
       >
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <Grid2X2Icon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate text-sm font-medium">{title}</span>
+        {headerTarget === undefined ? (
+          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <ShapesIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span className="truncate text-sm font-medium">{title}</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {headerActions}
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {syncStatusSlot}
-            <Button
-              aria-label="Add note"
-              className="extend-touch-target h-7 gap-1 px-2 text-xs"
-              onClick={addStickyNote}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <StickyNoteIcon className="size-3.5" />
-              <span className="hidden sm:inline">Add note</span>
-            </Button>
-            <Button
-              aria-pressed={inkEnabled}
-              className="extend-touch-target h-7 gap-1 px-2 text-xs"
-              onClick={toggleInk}
-              size="sm"
-              type="button"
-              variant={inkEnabled ? 'secondary' : 'ghost'}
-            >
-              <PenLineIcon className="size-3.5" />
-              Ink
-            </Button>
-            {onQuoteToChat ? (
-              <Button
-                aria-label="Cite @board"
-                className="extend-touch-target h-7 gap-1 px-2 text-xs"
-                onClick={() =>
-                  onQuoteToChat(
-                    'Synthesize the @board sticky notes (Price anchor, Annual discount, Overage risk, Lazy hydration) into the Q4 Launch Spec.'
-                  )
-                }
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <QuoteIcon className="size-3.5" />
-                <span className="hidden sm:inline">Cite @board</span>
-              </Button>
-            ) : null}
-          </div>
-        </div>
+        ) : headerTarget ? (
+          createPortal(headerActions, headerTarget)
+        ) : null}
 
         <WhiteboardCanvasViewport syncEnabled={syncEnabled} />
       </div>
