@@ -26,6 +26,7 @@ import {
   createElementIdMint,
   type ElementIdMint,
 } from '../../core/reserved-element-id';
+import { areEditorSchemaIdentitiesEqual } from '../../core/schema-compiler/canonical';
 import {
   getSchemaLensGraphValidator,
   isForwardSchemaTransition,
@@ -34,6 +35,7 @@ import {
   translateDocumentChangeWithSchemaLens,
   translateDocumentWithSchemaLens,
 } from '../../core/schema-lens';
+import { computeLegacyIdentityKeyOrderWireSchemaFingerprint } from '../../core/schema-wire-fingerprint';
 import { DEFAULT_SENSITIVITY_LATTICE } from '../../core/sensitivity';
 import {
   bindSharedRoom,
@@ -567,6 +569,64 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         serveFromHead(room);
 
         return room;
+      }
+
+      // One-way repair for rooms saved under the non-canonical identity key order
+      // wire hash (`fingerprint` serialized last): SHA-256 proves identity,
+      // record contracts, records, and rules match verbatim.
+      if (
+        stored.rules <= SYNC_RULES &&
+        areEditorSchemaIdentitiesEqual(stored.schemaIdentity, schemaIdentity) &&
+        stored.schema ===
+          computeLegacyIdentityKeyOrderWireSchemaFingerprint(
+            editor,
+            stored.rules
+          )
+      ) {
+        const replaySchema =
+          schemaLenses && !attempt(() => schemaLenses.version(stored.schema))
+            ? schema
+            : stored.schema;
+        const { baseValue } = replayEntries(
+          name,
+          snapshot.checkpoint,
+          snapshot.entries,
+          stored.head,
+          stored.schemaBoundaries ?? [],
+          replaySchema
+        );
+
+        if (!validateZeroRewrite(baseValue, isSetValued)) {
+          return room;
+        }
+
+        const promoted = await withUncertainStorageWrite(
+          slots.get(name) ?? null,
+          () =>
+            storage.updateSchema(name, {
+              expected: {
+                epoch: stored.epoch,
+                head: stored.head,
+                revision: stored.revision,
+              },
+              expectedSchema: stored.schema,
+              rules: SYNC_RULES,
+              schema,
+              schemaIdentity,
+              upgradeVersion: stored.head,
+            })
+        );
+
+        if (!promoted.ok) continue;
+
+        const promotedRoom = makeRoom(promoted.room);
+
+        promotedRoom.value = baseValue;
+        promotedRoom.checkpointed = snapshot.checkpoint.version;
+        promotedRoom.logged = snapshot.logged;
+        serveFromHead(promotedRoom);
+
+        return promotedRoom;
       }
 
       // Live schema-lens forward boundary promotion: preserves epoch, history, floor,
