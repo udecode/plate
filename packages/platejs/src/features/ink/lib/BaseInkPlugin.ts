@@ -1191,7 +1191,7 @@ const writeEncodedMark = (
       patch: (
         set: string,
         id: string,
-        delta: Readonly<{ set?: SavedRecord }>
+        delta: Readonly<{ set?: SavedRecord; unset?: readonly string[] }>
       ) => void;
       put: (set: string, id: string, record: SavedRecord) => void;
     }>;
@@ -1205,10 +1205,8 @@ const writeEncodedMark = (
   points: string,
   replaceExisting: boolean
 ) => {
-  const existingCopies = getRecordSetVersion(
-    getValueRecords(tx.value()),
-    COPIES
-  );
+  const store = getValueRecords(tx.value());
+  const existingCopies = getRecordSetVersion(store, COPIES);
   const copyIds: string[] = [];
 
   for (const copy of encoded.copies) {
@@ -1229,15 +1227,35 @@ const writeEncodedMark = (
     }
   }
   if (replaceExisting) {
+    const existingMark = readRecord(getRecordSetVersion(store, MARKS), id);
     const patchSet: Record<string, unknown> = {
       copies: copyIds.join(' '),
       origins: encoded.mark.origins,
     };
+    const patchUnset: string[] = [];
 
+    if (existingMark?.points !== points) {
+      patchSet.points = points;
+    }
+    if (
+      typeof encoded.mark.direction === 'string' &&
+      existingMark?.direction !== encoded.mark.direction
+    ) {
+      patchSet.direction = encoded.mark.direction;
+    }
     if (typeof encoded.mark.runs === 'string') {
       patchSet.runs = encoded.mark.runs;
+      if (existingMark && 'reach' in existingMark) patchUnset.push('reach');
+      if (existingMark && 'side' in existingMark) patchUnset.push('side');
+    } else if (typeof encoded.mark.side === 'string') {
+      patchSet.side = encoded.mark.side;
+      patchSet.reach = encoded.mark.reach;
+      if (existingMark && 'runs' in existingMark) patchUnset.push('runs');
     }
-    tx.records.patch(MARKS, id, { set: patchSet });
+    tx.records.patch(MARKS, id, {
+      set: patchSet,
+      ...(patchUnset.length > 0 ? { unset: patchUnset } : {}),
+    });
 
     return;
   }
@@ -2107,6 +2125,67 @@ export const BaseInkPlugin = definePlugin('ink', {
 
       return toDrop;
     }),
+    /**
+     * Re-anchor one or more existing marks in place under their original ids as
+     * one atomic undo step, patching copies, origins, direction, runs/margin,
+     * and samples while keeping author, brush, rounds, and selection identity.
+     * Skips missing, digitized, or unauthorized marks. Returns the re-anchored
+     * mark ids.
+     */
+    reanchor: txStored(
+      (
+        entries: ReadonlyArray<Readonly<{ id: string; input: InkMarkInput }>>
+      ): string[] => {
+        const store = getValueRecords(tx.value());
+        const marks = getRecordSetVersion(store, MARKS);
+        const digitized = getRecordSetVersion(store, DIGITIZED);
+        const updated: string[] = [];
+        const seen = new Set<string>();
+
+        for (const { id, input } of entries) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+
+          const record = readRecord(marks, id);
+
+          if (
+            !record ||
+            !canRemoveMarkAuthor(editor, record.author) ||
+            readEffectiveDigitized(editor, digitized, id) !== undefined ||
+            !input.blocks.every((block) => tx.nodes.byId(block.block))
+          ) {
+            continue;
+          }
+
+          const author =
+            typeof record.author === 'string'
+              ? record.author
+              : readEditorAuthor(editor);
+          const at =
+            typeof record.at === 'number' && Number.isFinite(record.at)
+              ? record.at
+              : input.at;
+          const encoded = encodeMark(
+            { ...input, at },
+            author,
+            (block, text) => {
+              if (!text.includes(INK_VOID)) return undefined;
+
+              const holder = tx.nodes.byId(block);
+              const now = holder && inkText(tx.schema, holder.node);
+
+              return now?.text === text ? now.voids : undefined;
+            }
+          );
+          const points = encodeSamples(input.samples);
+
+          writeEncodedMark(tx, id, encoded, points, true);
+          updated.push(id);
+        }
+
+        return updated;
+      }
+    ),
     /** Drop the marks `ids` names and their digitized records (skipping foreign marks when restricted). Their copies stay. */
     remove: txLocate(false, (ids: readonly string[]) => {
       const store = getValueRecords(tx.value());

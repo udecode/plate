@@ -39,7 +39,7 @@ export type LifecycleTx = Readonly<{
     patch: (
       set: string,
       id: string,
-      delta: Readonly<{ set?: SavedRecord }>
+      delta: Readonly<{ set?: SavedRecord; unset?: readonly string[] }>
     ) => void;
     put: (set: string, id: string, record: SavedRecord) => void;
   }>;

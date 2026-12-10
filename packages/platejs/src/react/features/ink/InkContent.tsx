@@ -540,6 +540,7 @@ function InkLayer({
       highlightPreview: highlightPreview.current ?? undefined,
       holdPreviewUntilPaint: true,
       layer,
+      onAnchorFlash: surface.flashAnchors,
       onPenDown: () => {
         cancelPickTouch?.();
       },
@@ -570,11 +571,14 @@ function InkLayer({
           ? view.plugin(InkPlugin).read.mark(mark.id) === mark
           : isShownMark(mark),
       layer,
+      onAnchorFlash: surface.flashAnchors,
+      onDragOffset: surface.setDragOffset,
       onErasingChange: surface.setErasing,
       onPenDown: () => {
         attached.cancelTouch();
       },
       painted: surface.painted,
+      picked: () => tools.get('picked'),
       preview: path,
       tool: live,
       view,

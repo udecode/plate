@@ -1,11 +1,14 @@
 import {
   BaseInkPlugin,
+  type InkBox,
   type InkMark,
   type InkSample,
   type InkTool,
 } from '../../../features/ink/lib';
+import { roundSample } from '../../../features/ink/lib/inkCodec.internal';
 import { segmentGap, windsAround } from '../../../internal/penStroke.internal';
 import type { Editor } from '../../core';
+import { anchorSamplesToDocument } from './inkAnchorCapture.internal';
 import {
   dispatchInkPassthrough,
   focusInkView,
@@ -32,7 +35,21 @@ import {
 type Point = Readonly<{ x: number; y: number }>;
 
 const DEFAULT_STYLUS_ERASER_RADIUS = 8;
+const DRAG_HIT_PAD = 10;
+const DRAG_THRESHOLD_PX = 4;
 const EMPTY_ERASING: ReadonlySet<string> = new Set();
+
+type Dragging = {
+  dx: number;
+  dy: number;
+  readonly ids: ReadonlySet<string>;
+  readonly items: ReadonlyArray<InkPlaced['ink'][number]>;
+  moved: boolean;
+  readonly pointerId: number;
+  readonly pointerType: string;
+  readonly start: Point;
+  readonly tool: InkTool;
+};
 
 type Erasing = {
   readonly buttonMask: 1 | 32;
@@ -182,9 +199,12 @@ export const attachInkPick = ({
   fingerDraws = () => false,
   holds,
   layer,
+  onAnchorFlash,
+  onDragOffset,
   onErasingChange,
   onPenDown,
   painted,
+  picked = () => [],
   preview,
   tool,
   view,
@@ -195,16 +215,19 @@ export const attachInkPick = ({
   fingerDraws?: () => boolean;
   holds: (mark: InkMark) => boolean;
   layer: HTMLElement;
+  onAnchorFlash?: (rects: readonly InkBox[]) => void;
+  onDragOffset?: (ids: ReadonlySet<string>, dx: number, dy: number) => void;
   onErasingChange?: (ids: ReadonlySet<string>) => void;
   onPenDown?: () => void;
   painted: () => InkPlaced['ink'];
+  picked?: () => readonly string[];
   preview: SVGPathElement;
   tool: () => InkTool | null;
   view: Editor;
 }>) => {
   const outlines = new WeakMap<object, Outline>();
   const win = layer.ownerDocument.defaultView;
-  let contact: Erasing | Lassoing | null = null;
+  let contact: Dragging | Erasing | Lassoing | null = null;
   let hoverOrigin: InkLayerOrigin | null = null;
 
   const showRing = (point: Point, radius: number) => {
@@ -376,6 +399,35 @@ export const attachInkPick = ({
     view.plugin(InkPlugin).api.setPicked(picks.map(({ mark }) => mark.id));
   };
 
+  const pickedDragTargetsAt = (point: Point) => {
+    const pickedIds = picked();
+
+    if (pickedIds.length === 0) return null;
+
+    const pickedSet = new Set(pickedIds);
+    const items = painted().filter(
+      ({ digitized, mark }) =>
+        !digitized && pickedSet.has(mark.id) && canErase(mark)
+    );
+
+    if (items.length === 0) return null;
+
+    const hit = items.some(({ clip, dx, dy, mark, strokes }) => {
+      if (clip && !pointInClipRect(point.x, point.y, clip)) return false;
+
+      const { box } = outlineOf(mark, strokes);
+
+      return (
+        point.x >= box.left + dx - DRAG_HIT_PAD &&
+        point.x <= box.right + dx + DRAG_HIT_PAD &&
+        point.y >= box.top + dy - DRAG_HIT_PAD &&
+        point.y <= box.bottom + dy + DRAG_HIT_PAD
+      );
+    });
+
+    return hit ? items : null;
+  };
+
   const end = () => {
     if (contact && 'loop' in contact) {
       preview.setAttribute('d', '');
@@ -384,6 +436,8 @@ export const attachInkPick = ({
       }
     } else if (contact && 'pendingIds' in contact) {
       onErasingChange?.(EMPTY_ERASING);
+    } else if (contact && 'items' in contact) {
+      onDragOffset?.(EMPTY_ERASING, 0, 0);
     }
     contact = null;
     hoverOrigin = null;
@@ -433,6 +487,24 @@ export const attachInkPick = ({
     const { pointerId, pointerType } = event;
 
     if (!stylusEraser && current.type === 'lasso') {
+      const dragItems = pickedDragTargetsAt(point);
+
+      if (dragItems) {
+        contact = {
+          dx: 0,
+          dy: 0,
+          ids: new Set(dragItems.map(({ mark }) => mark.id)),
+          items: dragItems,
+          moved: false,
+          pointerId,
+          pointerType,
+          start: point,
+          tool: current,
+        };
+
+        return;
+      }
+
       contact = { loop: [], path: '', pointerId, pointerType, tool: current };
       for (const [name, value] of Object.entries(LOOP)) {
         preview.setAttribute(name, value);
@@ -498,7 +570,16 @@ export const attachInkPick = ({
       const point = pointOf(sample);
 
       if ('loop' in current) lasso(current, point);
-      else {
+      else if ('items' in current) {
+        const dx = point.x - current.start.x;
+        const dy = point.y - current.start.y;
+
+        if (!current.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) continue;
+        current.moved = true;
+        current.dx = dx;
+        current.dy = dy;
+        onDragOffset?.(current.ids, dx, dy);
+      } else {
         showRing(point, current.radius);
         collectEraseHits(current, point);
       }
@@ -508,6 +589,92 @@ export const attachInkPick = ({
     const current = holdOrEnd(event);
 
     if (!current) return;
+    if ('items' in current) {
+      const dropPoint = pointOf(event);
+      const dx = dropPoint.x - current.start.x;
+      const dy = dropPoint.y - current.start.y;
+      const moved = current.moved || Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX;
+      const { items } = current;
+
+      end();
+      if (moved) {
+        const origin = inkLayerOriginOf(layer);
+
+        if (origin) {
+          const anchored: Array<
+            Readonly<{
+              flashRects: readonly InkBox[];
+              id: string;
+              input: NonNullable<
+                ReturnType<typeof anchorSamplesToDocument>
+              >['input'];
+            }>
+          > = [];
+
+          for (const item of items) {
+            let sourceSamples = item.mark.samples;
+            let shiftX = item.dx + dx;
+            let shiftY = item.dy + dy;
+
+            if (item.strokes?.length === 1) {
+              sourceSamples = item.strokes[0];
+            } else if (item.strokes && item.strokes.length > 1) {
+              const renderedBox = boxOf(
+                item.strokes.flat().map(([x, y]): Point => ({ x, y }))
+              );
+              const rawBox = boxOf(
+                item.mark.samples.map(([x, y]): Point => ({ x, y }))
+              );
+
+              shiftX +=
+                (renderedBox.left + renderedBox.right) / 2 -
+                (rawBox.left + rawBox.right) / 2;
+              shiftY +=
+                (renderedBox.top + renderedBox.bottom) / 2 -
+                (rawBox.top + rawBox.bottom) / 2;
+            }
+
+            const shifted = sourceSamples.map(([x, y, p, t]) =>
+              roundSample([x + shiftX, y + shiftY, p, t])
+            );
+            const result = anchorSamplesToDocument({
+              at: item.mark.at,
+              brush: item.mark.brush,
+              origin,
+              samples: shifted,
+              view,
+            });
+
+            if (!result) break;
+            anchored.push({
+              flashRects: result.flashRects,
+              id: item.mark.id,
+              input: result.input,
+            });
+          }
+
+          if (anchored.length === items.length && anchored.length > 0) {
+            let reanchored: string[] = [];
+
+            editor.update((tx) => {
+              reanchored = tx
+                .plugin(BaseInkPlugin)
+                .reanchor(anchored.map(({ id, input }) => ({ id, input })));
+            });
+            if (reanchored.length > 0) {
+              const flashRects = anchored.flatMap((entry) => entry.flashRects);
+
+              if (flashRects.length > 0) onAnchorFlash?.(flashRects);
+            }
+          }
+        }
+      }
+      if (event.pointerType === 'mouse') {
+        focusInkView(view, layer);
+      }
+
+      return;
+    }
     if ('loop' in current) {
       lasso(current, pointOf(event));
       end();

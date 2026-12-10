@@ -7,9 +7,8 @@ import {
 } from '../../../facade';
 import {
   BaseInkPlugin,
+  type InkBox,
   type InkBrush,
-  type InkMarkInput,
-  type InkRun,
   type InkSample,
   type InkTool,
 } from '../../../features/ink/lib';
@@ -17,13 +16,16 @@ import {
   roundPixel,
   roundSample,
 } from '../../../features/ink/lib/inkCodec.internal';
-import {
-  footprintEnters,
-  gapAround,
-  inkTouchedWords,
-  inkWords,
-} from '../../../features/ink/lib/inkMatch.internal';
+import { footprintEnters } from '../../../features/ink/lib/inkMatch.internal';
 import { type Editor, HistoryPlugin } from '../../core';
+import {
+  type EnteredTextBlock,
+  type EnteredVoidBlock,
+  type InkPoint2D,
+  buildAnchoredCapture,
+  pointInBox,
+  readSealBoxes,
+} from './inkAnchorCapture.internal';
 import {
   dispatchInkPassthrough,
   focusInkView,
@@ -36,7 +38,6 @@ import {
 } from './inkInput.internal';
 import {
   type InkLayerOrigin,
-  type InkMeasuredBlock,
   type InkTextBlock,
   type InkVoidBlock,
   inkBoxOf,
@@ -45,7 +46,6 @@ import {
   inkTextBlocks,
   inkVoidBlocks,
   inkVoidBoxOf,
-  inkWordBoxes,
   measureInkBlock,
   sameInkBox,
   sameInkLayout,
@@ -53,19 +53,9 @@ import {
 import { inkOutline } from './inkPaint.internal';
 import { type InkLayoutChange, keepsLayouts } from './inkWatch.internal';
 
-type Point = readonly [x: number, y: number];
-
-type Entered = Readonly<{
-  block: InkTextBlock;
-  direction: InkMarkInput['direction'];
-  live: InkMeasuredBlock;
-}>;
-
-type EnteredVoid = Readonly<{
-  block: InkVoidBlock;
-  box: ReturnType<typeof inkBoxOf>;
-  direction: InkMarkInput['direction'];
-}>;
+type Point = InkPoint2D;
+type Entered = EnteredTextBlock;
+type EnteredVoid = EnteredVoidBlock;
 
 type Epoch = {
   readonly at: number;
@@ -172,459 +162,6 @@ const buildStraightSamples = (
 const heldBy = (epoch: Epoch) =>
   epoch.blocks.length > 0 || !epoch.note ? epoch.blocks : [epoch.note];
 
-const lineStart = (live: InkMeasuredBlock, index: number) =>
-  index === 0 ? 0 : live.lines[index - 1].end;
-
-const UNDERLINE_MAX_HEIGHT = 16;
-const UNDERLINE_MAX_UPWARD_REACH = 22;
-const MAX_LOOP_VERTICES = 48;
-
-const boundsOfPoints = (points: readonly Point[]) => {
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-
-  for (const [x, y] of points) {
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-
-  return {
-    height: maxY - minY,
-    maxX,
-    maxY,
-    minX,
-    minY,
-    width: maxX - minX,
-  };
-};
-
-const avgLineHeightOf = (live: InkMeasuredBlock) =>
-  live.lines.length === 0
-    ? 0
-    : live.lines.reduce((sum, line) => sum + line.height, 0) /
-      live.lines.length;
-
-const isMonotoneX = (points: readonly Point[], maxReversal: number) => {
-  if (points.length < 2) return false;
-
-  const first = points[0][0];
-  const last = points.at(-1)?.[0] ?? first;
-  const dir = last >= first ? 1 : -1;
-  let extreme = first * dir;
-
-  for (let i = 1; i < points.length; i += 1) {
-    const val = points[i][0] * dir;
-
-    if (val > extreme) extreme = val;
-    else if (extreme - val > maxReversal) return false;
-  }
-
-  return true;
-};
-
-const thinPoints = (points: readonly Point[]): readonly Point[] => {
-  if (points.length <= MAX_LOOP_VERTICES) return points;
-
-  const step = (points.length - 1) / (MAX_LOOP_VERTICES - 1);
-  const out: Point[] = [];
-
-  for (let i = 0; i < MAX_LOOP_VERTICES - 1; i += 1) {
-    out.push(points[Math.round(i * step)]);
-  }
-  const tail = points.at(-1);
-
-  if (tail) out.push(tail);
-
-  return out;
-};
-
-const polygonArea = (poly: readonly Point[]) => {
-  let sum = 0;
-
-  for (let i = 0; i < poly.length; i += 1) {
-    const [x1, y1] = poly[i];
-    const [x2, y2] = poly[(i + 1) % poly.length];
-
-    sum += x1 * y2 - x2 * y1;
-  }
-
-  return Math.abs(sum) / 2;
-};
-
-const segmentsCross = (a: Point, b: Point, c: Point, d: Point) => {
-  const ccw = (p: Point, q: Point, r: Point) =>
-    (r[1] - p[1]) * (q[0] - p[0]) - (q[1] - p[1]) * (r[0] - p[0]);
-  const d1 = ccw(a, b, c);
-  const d2 = ccw(a, b, d);
-  const d3 = ccw(c, d, a);
-  const d4 = ccw(c, d, b);
-
-  return (
-    ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) &&
-    ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
-  );
-};
-
-const pointInPolygon = ([px, py]: Point, poly: readonly Point[]) => {
-  let inside = false;
-
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
-    const [xi, yi] = poly[i];
-    const [xj, yj] = poly[j];
-
-    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-
-  return inside;
-};
-
-const loopPolygonOf = (
-  points: readonly Point[],
-  avgLh: number,
-  requireClosedPerimeter = false
-): readonly Point[] | undefined => {
-  if (points.length < 4 || avgLh <= 0) return undefined;
-
-  const verts = thinPoints(points);
-  const bounds = boundsOfPoints(verts);
-  const diag = Math.hypot(bounds.width, bounds.height);
-  const first = verts[0];
-  const last = verts.at(-1);
-
-  if (!first || !last) return undefined;
-
-  let wholeLen = 0;
-
-  if (requireClosedPerimeter) {
-    for (let i = 1; i < verts.length; i += 1) {
-      wholeLen += Math.hypot(
-        verts[i][0] - verts[i - 1][0],
-        verts[i][1] - verts[i - 1][1]
-      );
-    }
-  }
-
-  if (
-    diag > 0 &&
-    bounds.height >= 0.45 * avgLh &&
-    bounds.width >= 0.5 * avgLh &&
-    Math.hypot(last[0] - first[0], last[1] - first[1]) <=
-      (requireClosedPerimeter ? 0.45 : 0.55) * diag &&
-    (!requireClosedPerimeter || wholeLen >= 1.95 * diag) &&
-    polygonArea(verts) >= 0.2 * bounds.width * bounds.height
-  ) {
-    return verts;
-  }
-
-  if (verts.length < 5) return undefined;
-
-  const cumLen = new Float64Array(verts.length);
-
-  for (let i = 1; i < verts.length; i += 1) {
-    cumLen[i] =
-      cumLen[i - 1] +
-      Math.hypot(verts[i][0] - verts[i - 1][0], verts[i][1] - verts[i - 1][1]);
-  }
-
-  let best: readonly Point[] | undefined;
-  let bestArea = 0;
-
-  for (let i = 0; i <= verts.length - 4; i += 1) {
-    for (let j = i + 3; j < verts.length; j += 1) {
-      const sub = verts.slice(i, j + 1);
-      const subBounds = boundsOfPoints(sub);
-
-      if (subBounds.height < 0.45 * avgLh || subBounds.width < 0.5 * avgLh) {
-        continue;
-      }
-
-      const subDiag = Math.hypot(subBounds.width, subBounds.height);
-      const endGap = Math.hypot(
-        verts[j][0] - verts[i][0],
-        verts[j][1] - verts[i][1]
-      );
-      const subPathLen = cumLen[j] - cumLen[i];
-      const closes =
-        (endGap <= 0.45 * subDiag && subPathLen >= 2 * subDiag) ||
-        segmentsCross(verts[i], verts[i + 1], verts[j - 1], verts[j]);
-
-      if (!closes) continue;
-
-      const area = polygonArea(sub);
-
-      if (area >= 0.2 * subBounds.width * subBounds.height && area > bestArea) {
-        bestArea = area;
-        best = sub;
-      }
-    }
-  }
-
-  return best;
-};
-
-const enclosedWordRuns = (
-  live: InkMeasuredBlock,
-  poly: readonly Point[]
-): InkRun[] => {
-  const { maxY, minY } = boundsOfPoints(poly);
-  const runs: InkRun[] = [];
-  const words = inkWords(live.text);
-
-  for (const [index, line] of live.lines.entries()) {
-    const lineTop = live.box.top + line.top;
-
-    if (lineTop > maxY || lineTop + line.height < minY) continue;
-
-    const startOfLine = lineStart(live, index);
-
-    for (const [wordStart, wordEnd] of words) {
-      if (wordEnd <= startOfLine) continue;
-      if (wordStart >= line.end) break;
-
-      const from = Math.max(wordStart, startOfLine);
-      const to = Math.min(wordEnd, line.end);
-      const box = from < to ? live.measure(from, to) : undefined;
-
-      if (!box) continue;
-
-      const center: Point = [
-        live.box.left + box.left + box.width / 2,
-        live.box.top + box.top + box.height / 2,
-      ];
-
-      if (pointInPolygon(center, poly)) {
-        runs.push({ end: to, left: box.left, start: from, width: box.width });
-      }
-    }
-  }
-
-  const isSeparatorToken = (run: InkRun) =>
-    /^[\u2014\u2013/]$/u.test(live.text.slice(run.start, run.end));
-
-  while (runs.length > 0 && isSeparatorToken(runs[0])) runs.shift();
-  while (runs.length > 0) {
-    const tail = runs.at(-1);
-
-    if (!tail || !isSeparatorToken(tail)) break;
-    runs.pop();
-  }
-
-  return runs;
-};
-
-const runsOnLineInXSpan = (
-  live: InkMeasuredBlock,
-  lineIndex: number,
-  points: readonly Point[],
-  radius: number
-): InkRun[] => {
-  const targetLine = live.lines[lineIndex];
-  const targetStart = lineStart(live, lineIndex);
-  const targetMidY = live.box.top + targetLine.top + targetLine.height / 2;
-  const shifted: Point[] = points.map(([x]) => [x, targetMidY]);
-
-  return (inkTouchedWords(live, shifted, radius) ?? []).flatMap(
-    ([start, end]) => {
-      const from = Math.max(start, targetStart);
-      const to = Math.min(end, targetLine.end);
-      const box = from < to ? live.measure(from, to) : undefined;
-
-      return box
-        ? [{ end: to, left: box.left, start: from, width: box.width }]
-        : [];
-    }
-  );
-};
-
-const underlineFallbackRuns = (
-  live: InkMeasuredBlock,
-  points: readonly Point[],
-  radius: number
-): InkRun[] => {
-  if (points.length === 0 || live.lines.length === 0) return [];
-
-  const {
-    height: boundsHeight,
-    minY,
-    width: boundsWidth,
-  } = boundsOfPoints(points);
-  const avgLh = avgLineHeightOf(live);
-  const maxHeight = Math.max(UNDERLINE_MAX_HEIGHT, 0.75 * avgLh);
-
-  if (boundsHeight >= maxHeight || boundsWidth <= boundsHeight * 2) {
-    return [];
-  }
-
-  let bestIndex = -1;
-  let bestBottom = Number.NEGATIVE_INFINITY;
-
-  for (const [index, line] of live.lines.entries()) {
-    const lineTop = live.box.top + line.top;
-    const lineBottom = lineTop + line.height;
-    const gap = Math.max(0, minY - lineBottom);
-    const maxReach = Math.min(UNDERLINE_MAX_UPWARD_REACH, line.height);
-
-    if (lineTop < minY && gap <= maxReach && lineBottom > bestBottom) {
-      bestBottom = lineBottom;
-      bestIndex = index;
-    }
-  }
-
-  if (bestIndex === -1) return [];
-
-  return runsOnLineInXSpan(live, bestIndex, points, radius);
-};
-
-const runsOf = (
-  live: InkMeasuredBlock,
-  points: readonly Point[],
-  radius: number
-): InkRun[] => {
-  const avgLh = avgLineHeightOf(live);
-  const loopPoly = loopPolygonOf(points, avgLh);
-
-  if (loopPoly) {
-    const enclosed = enclosedWordRuns(live, loopPoly);
-
-    if (enclosed.length > 0) return enclosed;
-  }
-
-  const runs = (inkTouchedWords(live, points, radius) ?? []).flatMap(
-    ([start, end]) =>
-      live.lines.flatMap((line, index) => {
-        const from = Math.max(start, lineStart(live, index));
-        const to = Math.min(end, line.end);
-        const box = from < to ? live.measure(from, to) : undefined;
-
-        return box
-          ? [{ end: to, left: box.left, start: from, width: box.width }]
-          : [];
-      })
-  );
-
-  if (runs.length > 0) {
-    if (avgLh > 0) {
-      const bounds = boundsOfPoints(points);
-      const maxHeight = Math.max(UNDERLINE_MAX_HEIGHT, 0.75 * avgLh);
-
-      if (
-        bounds.height < maxHeight &&
-        bounds.width > bounds.height * 2 &&
-        isMonotoneX(points, 0.35 * avgLh)
-      ) {
-        const lineIndices = new Set(
-          runs.map((run) =>
-            live.lines.findIndex((line) => run.start < line.end)
-          )
-        );
-
-        if (lineIndices.size === 1) {
-          const [lineIndex] = lineIndices;
-
-          if (lineIndex >= 0) {
-            const targetLine = live.lines[lineIndex];
-            const meanY =
-              points.reduce((sum, [, y]) => sum + y, 0) / points.length;
-
-            if (
-              meanY >=
-              live.box.top + targetLine.top + 0.6 * targetLine.height
-            ) {
-              const spanned = runsOnLineInXSpan(
-                live,
-                lineIndex,
-                points,
-                radius
-              );
-
-              if (spanned.length > runs.length) return spanned;
-            }
-          }
-        }
-      }
-    }
-
-    return runs;
-  }
-
-  const underlineRuns = underlineFallbackRuns(live, points, radius);
-
-  if (underlineRuns.length > 0) return underlineRuns;
-
-  const index = live.lines.findIndex((line) =>
-    footprintEnters(points, radius, {
-      ...line,
-      left: live.box.left + line.left,
-      top: live.box.top + line.top,
-    })
-  );
-
-  if (index === -1) return [];
-
-  const middle =
-    points.reduce((sum, [x]) => sum + x, 0) / points.length - live.box.left;
-  let offset = lineStart(live, index);
-
-  for (const { offset: after, word } of placesOnLine(live, index)) {
-    if (word && word.left + word.width / 2 < middle) offset = after;
-  }
-
-  const place = placeAt(live, offset);
-
-  return place
-    ? [{ end: offset, left: place.left, start: offset, width: place.width }]
-    : [];
-};
-
-const placesOnLine = (live: InkMeasuredBlock, index: number) => {
-  const start = lineStart(live, index);
-  const { end } = live.lines[index];
-
-  return [
-    { offset: start, word: undefined },
-    ...inkWords(live.text)
-      .filter(([from]) => from >= start && from < end)
-      .map(([from, to]) => ({
-        offset: Math.min(to, end),
-        word: live.measure(from, Math.min(to, end)),
-      })),
-  ];
-};
-
-const placeAt = (live: InkMeasuredBlock, offset: number) =>
-  live.measure(...gapAround(live.text, offset)) ?? live.measure(offset, offset);
-
-const readSealBoxes = (live: InkMeasuredBlock) => {
-  inkWordBoxes(live);
-  for (const index of live.lines.keys()) {
-    for (const { offset } of placesOnLine(live, index)) placeAt(live, offset);
-  }
-};
-
-const marginOf = (
-  live: InkMeasuredBlock,
-  points: readonly Point[],
-  radius: number
-) => {
-  const xs = points.map(([x]) => x);
-  const left = Math.min(...xs) - radius;
-  const right = Math.max(...xs) + radius;
-  const edge = live.box.left + live.box.width;
-
-  if (right <= live.box.left) {
-    return { reach: live.box.left - left, side: 'left' as const };
-  }
-  if (left >= edge) return { reach: right - edge, side: 'right' as const };
-
-  return undefined;
-};
-
 const hasStylusTouch = (event: TouchEvent) =>
   Array.from(event.changedTouches).some(isStylusTouch) ||
   Array.from(event.touches).some(isStylusTouch);
@@ -635,6 +172,7 @@ export const attachInkCapture = ({
   highlightPreview,
   holdPreviewUntilPaint = false,
   layer,
+  onAnchorFlash,
   onPenDown,
   preview,
   tool,
@@ -645,6 +183,7 @@ export const attachInkCapture = ({
   highlightPreview?: SVGPathElement;
   holdPreviewUntilPaint?: boolean;
   layer: HTMLElement;
+  onAnchorFlash?: (rects: readonly InkBox[]) => void;
   onPenDown?: () => void;
   preview: SVGPathElement;
   tool: () => InkTool | null;
@@ -737,12 +276,6 @@ export const attachInkCapture = ({
 
     return voidTargets;
   };
-
-  const pointInBox = ([x, y]: Point, box: ReturnType<typeof inkBoxOf>) =>
-    x >= box.left &&
-    x <= box.left + box.width &&
-    y >= box.top &&
-    y <= box.top + box.height;
 
   const voidTargetAt = (point: Point, origin: InkLayerOrigin) => {
     const targets = voidTargetsAt(origin);
@@ -855,136 +388,19 @@ export const attachInkCapture = ({
     return nearest && enter(nearest.block, origin);
   };
 
-  const inputOf = (done: Epoch, brush: InkBrush): InkMarkInput | undefined => {
-    if (done.voidBlock) {
-      const { block, box, direction } = done.voidBlock;
+  const anchorOf = (done: Epoch, brush: InkBrush) => {
+    const origin = originOf();
 
-      return {
-        at: done.at,
-        blocks: [
-          {
-            block: block.id,
-            height: box.height,
-            left: box.left,
-            lines: [],
-            runs: [],
-            text: '',
-            top: box.top,
-            width: box.width,
-          },
-        ],
-        brush,
-        direction,
-        samples: done.samples,
-      };
-    }
-
-    const points = done.samples.map(([x, y]): Point => [x, y]);
-    const radius = brush.size / 2;
-    const entered = heldBy(done);
-    const [first] = entered;
-
-    if (!first) return undefined;
-
-    const margin =
-      done.blocks.length === 0
-        ? marginOf(first.live, points, radius)
-        : undefined;
-
-    let captured: Array<Readonly<{ entry: Entered; runs: InkRun[] }>>;
-
-    if (margin) {
-      const origin = originOf();
-      const bounds = boundsOfPoints(points);
-      const spanned: Entered[] = [];
-
-      if (origin && bounds) {
-        const candidates = blocksAt(origin)
-          .filter(
-            ({ box }) =>
-              box.top <= bounds.maxY + radius &&
-              box.top + box.height >= bounds.minY - radius
-          )
-          .sort((a, b) => a.box.top - b.box.top);
-
-        for (const candidate of candidates) {
-          const entry =
-            candidate.block.id === first.block.id
-              ? first
-              : enter(candidate.block, origin);
-
-          if (
-            entry &&
-            marginOf(entry.live, points, radius)?.side === margin.side
-          ) {
-            spanned.push(entry);
-          }
-        }
-      }
-
-      const marginEntries = spanned.length > 0 ? spanned : entered;
-
-      captured = marginEntries.map((entry) => ({ entry, runs: [] }));
-    } else if (entered.length > 1) {
-      const enclosedEntries = entered.map((entry) => {
-        const poly = loopPolygonOf(points, avgLineHeightOf(entry.live), true);
-
-        return {
-          entry,
-          runs: poly ? enclosedWordRuns(entry.live, poly) : [],
-        };
-      });
-      const withEnclosed = enclosedEntries.filter(
-        ({ runs }) => runs.length > 0
-      );
-
-      if (withEnclosed.length > 0) {
-        captured = withEnclosed;
-      } else {
-        const raw = entered.map((entry) => ({
-          entry,
-          runs: runsOf(entry.live, points, radius),
-        }));
-        const withWords = raw.filter(({ runs }) =>
-          runs.some((run) => run.end > run.start)
-        );
-
-        captured = withWords.length > 0 ? withWords : raw;
-      }
-    } else {
-      captured = entered.map((entry) => ({
-        entry,
-        runs: runsOf(entry.live, points, radius),
-      }));
-    }
-
-    const [primary] = captured;
-
-    if (!primary) return undefined;
-
-    const resolvedMargin =
-      margin && primary.entry !== first
-        ? (marginOf(primary.entry.live, points, radius) ?? margin)
-        : margin;
-
-    return {
+    return buildAnchoredCapture({
+      allowMargin: done.blocks.length === 0,
       at: done.at,
-      blocks: captured.map(({ entry: { block, live }, runs }) => ({
-        block: block.id,
-        height: live.box.height,
-        left: live.box.left,
-        lines: live.lines,
-        runs,
-        text: live.text,
-        top: live.box.top,
-        voids: block.voids,
-        width: live.box.width,
-      })),
+      blocksAtOrigin: () => (origin ? blocksAt(origin) : []),
       brush,
-      direction: primary.entry.direction,
-      ...(resolvedMargin ? { margin: resolvedMargin } : {}),
+      enterBlock: (block) => (origin ? enter(block, origin) : undefined),
+      entered: heldBy(done),
       samples: done.samples,
-    };
+      voidBlock: done.voidBlock,
+    });
   };
 
   const seal = (): boolean => {
@@ -1021,10 +437,11 @@ export const attachInkCapture = ({
       }
     }
 
-    const input = contact && inputOf(done, contact.brush);
+    const anchored = contact && anchorOf(done, contact.brush);
 
-    if (!contact || !input) return false;
+    if (!contact || !anchored) return false;
 
+    const { flashRects, input, isEnclosure } = anchored;
     const by = contact.tool;
 
     scheduleAfterCommitNotification(editor, () => {
@@ -1046,6 +463,9 @@ export const attachInkCapture = ({
         if (addedId !== null) {
           savedAt = tracked ? editor.read.history().revision : undefined;
           if (pendingPreview) pendingMarkId = addedId;
+          if (isEnclosure && flashRects.length > 0) {
+            onAnchorFlash?.(flashRects);
+          }
         }
       } finally {
         if (addedId === null && pendingPreview) {

@@ -1,4 +1,5 @@
 import type {
+  InkBox,
   InkBrush,
   InkDigitizedMode,
   InkMark,
@@ -76,6 +77,9 @@ type InkPath = Readonly<{
 }>;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const ANCHOR_FLASH_MS = 250;
+const ANCHOR_FLASH_PAD_X = 2;
+const ANCHOR_FLASH_PAD_Y = 1;
 const CLIP_FALLBACK_SPAN = 1e7;
 const DIGITIZED_OPACITY = 0.3;
 const DRIFTED_OPACITY = 0.35;
@@ -129,10 +133,66 @@ export const createInkSurface = (
     }
   >();
   let digitizedMode: InkDigitizedMode = 'hide';
+  let dragDx = 0;
+  let dragDy = 0;
+  let dragIds: ReadonlySet<string> = EMPTY_ERASING;
   let erasingIds: ReadonlySet<string> = EMPTY_ERASING;
+  let flashGroup: SVGGElement | null = null;
+  let flashRaf: number | null = null;
+  let flashTimer: ReturnType<typeof setTimeout> | null = null;
   let hidden = false;
   let ink: InkPlaced['ink'] = [];
   let picked: readonly string[] = [];
+
+  const clearFlash = () => {
+    const win = highlightsInto.ownerDocument.defaultView;
+
+    if (flashRaf !== null) {
+      win?.cancelAnimationFrame(flashRaf);
+      flashRaf = null;
+    }
+    if (flashTimer !== null) {
+      clearTimeout(flashTimer);
+      flashTimer = null;
+    }
+    flashGroup?.remove();
+    flashGroup = null;
+  };
+
+  const applyDragTransforms = (
+    prevIds: ReadonlySet<string>,
+    nextIds: ReadonlySet<string>,
+    nextDx: number,
+    nextDy: number
+  ) => {
+    for (const id of prevIds) {
+      if (nextIds.has(id)) continue;
+      const entry = paths.get(id);
+
+      if (entry) {
+        entry.path.setAttribute(
+          'transform',
+          `translate(${entry.dx} ${entry.dy})`
+        );
+        if (entry.wrapper && entry.clipId) {
+          entry.wrapper.setAttribute('clip-path', `url(#${entry.clipId})`);
+        }
+      }
+    }
+    for (const id of nextIds) {
+      const entry = paths.get(id);
+
+      if (entry) {
+        entry.path.setAttribute(
+          'transform',
+          `translate(${entry.dx + nextDx} ${entry.dy + nextDy})`
+        );
+        if (entry.wrapper) {
+          entry.wrapper.removeAttribute('clip-path');
+        }
+      }
+    }
+  };
 
   const ensureClipId = (
     group: SVGGElement,
@@ -289,7 +349,16 @@ export const createInkSurface = (
       } else if (!halo && kept?.halo) {
         for (const name of HALO) path.removeAttribute(name);
       }
-      if (moved) path.setAttribute('transform', `translate(${dx} ${dy})`);
+      const dragging = dragIds.has(mark.id);
+      const effectiveDx = dragging ? dx + dragDx : dx;
+      const effectiveDy = dragging ? dy + dragDy : dy;
+
+      if (moved || dragging) {
+        path.setAttribute(
+          'transform',
+          `translate(${effectiveDx} ${effectiveDy})`
+        );
+      }
 
       let wrapper = kept?.wrapper ?? null;
 
@@ -298,7 +367,9 @@ export const createInkSurface = (
           wrapper = targetGroup.ownerDocument.createElementNS(SVG_NS, 'g');
           wrapper.setAttribute('data-ink-clip', '');
         }
-        if (clipChanged || !kept?.wrapper) {
+        if (dragging) {
+          wrapper.removeAttribute('clip-path');
+        } else if (clipChanged || !kept?.wrapper) {
           wrapper.setAttribute('clip-path', `url(#${clipId})`);
         }
         if (path.parentNode !== wrapper) wrapper.append(path);
@@ -368,18 +439,83 @@ export const createInkSurface = (
 
   return {
     destroy: () => {
+      clearFlash();
       for (const entry of paths.values()) {
         entry.wrapper?.remove();
         entry.path.remove();
       }
       paths.clear();
+      dragIds = EMPTY_ERASING;
+      dragDx = 0;
+      dragDy = 0;
       ink = [];
       pruneClips(new Map());
+    },
+    flashAnchors: (rects: readonly InkBox[]) => {
+      clearFlash();
+      if (rects.length === 0) return;
+
+      const doc = highlightsInto.ownerDocument;
+      const win = doc.defaultView;
+
+      if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        return;
+      }
+
+      const group = doc.createElementNS(SVG_NS, 'g');
+
+      group.setAttribute('data-ink-anchor-flash', '');
+      group.setAttribute('pointer-events', 'none');
+      group.style.opacity = '1';
+      group.style.transition = `opacity ${ANCHOR_FLASH_MS}ms ease-out`;
+
+      for (const box of rects) {
+        const rect = doc.createElementNS(SVG_NS, 'rect');
+
+        rect.setAttribute('x', String(box.left - ANCHOR_FLASH_PAD_X));
+        rect.setAttribute('y', String(box.top - ANCHOR_FLASH_PAD_Y));
+        rect.setAttribute(
+          'width',
+          String(Math.max(1, box.width + ANCHOR_FLASH_PAD_X * 2))
+        );
+        rect.setAttribute(
+          'height',
+          String(Math.max(1, box.height + ANCHOR_FLASH_PAD_Y * 2))
+        );
+        rect.setAttribute('rx', '3');
+        rect.setAttribute('ry', '3');
+        rect.setAttribute('fill', 'var(--ink-anchor-flash, #3b82f6)');
+        rect.setAttribute('fill-opacity', '0.16');
+        group.append(rect);
+      }
+
+      highlightsInto.append(group);
+      flashGroup = group;
+
+      if (win?.requestAnimationFrame) {
+        flashRaf = win.requestAnimationFrame(() => {
+          flashRaf = null;
+          if (flashGroup === group) group.style.opacity = '0';
+        });
+      } else {
+        group.style.opacity = '0';
+      }
+      flashTimer = setTimeout(() => {
+        if (flashGroup === group) clearFlash();
+      }, ANCHOR_FLASH_MS + 16);
     },
     painted: () => ink,
     paint: (placed: InkPlaced['ink']) => {
       ink = placed;
       draw();
+    },
+    setDragOffset: (ids: ReadonlySet<string>, dx: number, dy: number) => {
+      const prevIds = dragIds;
+
+      dragIds = ids.size > 0 ? ids : EMPTY_ERASING;
+      dragDx = ids.size > 0 ? dx : 0;
+      dragDy = ids.size > 0 ? dy : 0;
+      applyDragTransforms(prevIds, dragIds, dragDx, dragDy);
     },
     setErasing: (nextErasing: ReadonlySet<string>) => {
       if (
