@@ -1,5 +1,27 @@
 # platejs
 
+## 54.0.0-beta.40
+
+### Patch Changes
+
+- [`674c595`](https://github.com/udecode/plate/commit/674c595a6169220377f7b1dc8605ef319b98be9a) by [@zbeyens](https://github.com/zbeyens) – Fix `BaseBookmarkPlugin` duplicating bookmark slugs on Enter splits, block duplicates, direct writes, and colliding HTML pastes, and reveal collapsed blocks when scrolling in `BookmarkPlugin.api.jump`.
+
+- [`127b535`](https://github.com/udecode/plate/commit/127b535b2600a58d81fa3dbc7ef22b4db00196c2) by [@zbeyens](https://github.com/zbeyens) – Anchor multi-block range comments in `useCommentThreadIndex().blockThreads` to only their first shown top-level block so collapsed right-margin discussion badges render once per comment and re-anchor when the first block is emptied or removed.
+
+- [`05f91ea`](https://github.com/udecode/plate/commit/05f91eaab68fe1e9cc3e311623dfcfa30ef1f2a9) by [@zbeyens](https://github.com/zbeyens) – Remove `lodash` runtime imports from core `platejs`, `platejs/react`, `platejs/static`, comments, and media modules to shrink browser consumer bundles.
+
+- [`ecf342b`](https://github.com/udecode/plate/commit/ecf342b425ea1db77ae251af01f9fd4d7f52e682) by [@zbeyens](https://github.com/zbeyens) – Re-export `HistoryBatchEntry` from `platejs/history` and fix Shadow DOM overlay detection in `useGlobalHistoryShortcuts` and `hasOpenBlockingOverlay`
+
+- [`fc5b3e7`](https://github.com/udecode/plate/commit/fc5b3e790f4f593ce5ea0b5a9337b9e3b2711285) by [@zbeyens](https://github.com/zbeyens) – Record comment `resolve` and `reopen` in session undo (with per-call `history` option), remove `BaseDatabasePlugin` `replayWrite` store/API, and return native `skipped` results from `createDatabaseHistory`
+
+  **Migration:** Register database history replay directly with `editor.api.history.register(databaseWriteEffect, { replay: history.replayWrite })` instead of setting `replayWrite` on `BaseDatabasePlugin` state.
+
+- [`3fa3d25`](https://github.com/udecode/plate/commit/3fa3d25886c337b278abe59f2bbfbf43d095dda6) by [@zbeyens](https://github.com/zbeyens) – Sync DOCX `w:tblHeader` import and export with table `stickyHeader` on safe leading header rows.
+
+- [`5bac3d9`](https://github.com/udecode/plate/commit/5bac3d9522062724d95489dc74fd3d1ef590dfd7) by [@zbeyens](https://github.com/zbeyens) – Focus newly projected page-bottom footnote bands immediately after inserting a footnote in Paged mode so typed text lands in order without garbling the first character.
+
+- [`8a705a8`](https://github.com/udecode/plate/commit/8a705a8239477af9471864c89700598770d3e0f5) by [@zbeyens](https://github.com/zbeyens) – Wire `platejs/outline` heading-section folding, view-local hoist-root lenses, and `revealTarget` search auto-unfold through `BaseTocPlugin` (`api.fold`, `unfold`, `toggleFold`, `foldAll`, `unfoldAll`, `isFolded`, `foldRegion`, `foldSnapshot`, `foldController`, `hoist`, `unhoist`, `zoomOut`, `hoistState`, `hoistController`) and `TocPlugin` (`TocHoistLensView`, `TocFoldPlaceholderRenderer`, `useTocFoldSnapshot`, `useTocHoistState`).
+
 ## 54.0.0-beta.39
 
 ### Patch Changes
