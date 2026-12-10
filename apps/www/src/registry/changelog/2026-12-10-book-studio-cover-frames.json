@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-book-studio-cover-frames",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-book-studio-cover-frames.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Eliminate Book Studio cover open and close frame drops",
+  "targets": [
+    {
+      "name": "book-studio",
+      "files": ["apps/www/src/registry/components/editor/book-studio.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-book-studio-eliminate-cover-open-close-3f98531c",
+      "kind": "fix",
+      "summary": "Eliminate Book Studio cover open and close frame drops",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["book-studio"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-book-studio-cover-frames",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

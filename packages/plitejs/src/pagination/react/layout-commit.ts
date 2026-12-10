@@ -186,6 +186,9 @@ export const readMountedResidualCorrections = (
 ) => {
   if (ctx.isDisposed() || state.breaksByKey.size === 0) return null;
   const editableTop = ctx.editable.getBoundingClientRect().top;
+  const sortedBreaks = Array.from(state.breaksByKey.entries()).sort(
+    (a, b) => a[1].index - b[1].index
+  );
   const corrections: Array<{
     actualDelta: number;
     corrected: number;
@@ -193,12 +196,14 @@ export const readMountedResidualCorrections = (
     key: string;
     residual: number;
   }> = [];
+  let runDelta = 0;
 
-  for (const [key, entry] of state.breaksByKey) {
+  for (const [key, entry] of sortedBreaks) {
     const el = resolveEl(key, entry.index);
 
     if (!el || !el.isConnected) continue;
-    const actualTop = (el.getBoundingClientRect().top - editableTop) / zoom;
+    const actualTop =
+      (el.getBoundingClientRect().top - editableTop) / zoom + runDelta;
     const residual =
       actualTop - resolveBreakTargetTop(state, entry, ctx.metrics);
 
@@ -209,7 +214,10 @@ export const readMountedResidualCorrections = (
         : Math.max(0, rawCorrected);
       const actualDelta = corrected - entry.appliedMarginTop;
 
-      corrections.push({ actualDelta, corrected, entry, key, residual });
+      if (Math.abs(actualDelta) > 0.25) {
+        corrections.push({ actualDelta, corrected, entry, key, residual });
+        runDelta += actualDelta;
+      }
     }
   }
 

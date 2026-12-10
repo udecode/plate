@@ -324,6 +324,10 @@ export function initialCoverShiftPx(
     : '0px';
 }
 
+function formatBookTransform(scale: number, shift: string): string {
+  return `translate(-50%, -50%) scale(${scale}) translateX(${shift})`;
+}
+
 export type BookSpreadState = Readonly<{
   /** True when the hardcover front cover is closed over Page 1. */
   coverClosed: boolean;
@@ -2184,19 +2188,22 @@ function CoverLayer({
     const resting = mode === 'closed' && value === 0 && !draggingRef.current;
     const tilt = resting ? tiltRef.current : { x: 0, y: 0 };
 
-    bookRef.current?.style.setProperty(
-      '--cover-shift',
-      spread ? `${(-PAGE_W / 2) * (1 - value)}px` : '0px'
-    );
+    if (bookRef.current) {
+      bookRef.current.style.transform = formatBookTransform(
+        scale,
+        spread ? `${(-PAGE_W / 2) * (1 - value)}px` : '0px'
+      );
+    }
     if (castShadowRef.current) {
-      castShadowRef.current.style.background = `linear-gradient(to right, rgb(0 0 0 / ${pose.castShadowOpacity}), transparent ${pose.castShadowReachPct}%)`;
+      castShadowRef.current.style.opacity = String(pose.castShadowOpacity);
+      castShadowRef.current.style.transform = `scaleX(${pose.castShadowReachPct / 100})`;
     }
     if (coverBtnRef.current) {
       coverBtnRef.current.style.transform = `rotateY(${pose.rotateYDeg + tilt.y}deg) rotateX(${tilt.x}deg)`;
     }
     if (sheenRef.current) {
-      sheenRef.current.style.left = `${pose.sheenXPercent}%`;
       sheenRef.current.style.opacity = String(pose.sheenOpacity);
+      sheenRef.current.style.transform = `translateX(${pose.sheenXPercent * 1.5}%)`;
     }
   };
 
@@ -2237,7 +2244,7 @@ function CoverLayer({
 
   return (
     <div
-      className="absolute inset-y-0 z-40 print:hidden"
+      className="pointer-events-auto absolute inset-y-0 z-40 print:hidden"
       data-slot="book-cover"
       style={{
         left: spread ? PAGE_W : 0,
@@ -2246,10 +2253,11 @@ function CoverLayer({
       }}
     >
       <div
-        className="pointer-events-none absolute inset-0"
+        className="pointer-events-none absolute inset-0 origin-left bg-linear-to-r from-black to-transparent"
         ref={castShadowRef}
         style={{
-          background: `linear-gradient(to right, rgb(0 0 0 / ${initialPose.castShadowOpacity}), transparent ${initialPose.castShadowReachPct}%)`,
+          opacity: initialPose.castShadowOpacity,
+          transform: `scaleX(${initialPose.castShadowReachPct / 100})`,
         }}
       />
       <button
@@ -2335,11 +2343,11 @@ function CoverLayer({
             Jane Austen
           </span>
           <span
-            className="pointer-events-none absolute inset-y-0 w-2/3 bg-linear-to-r from-transparent via-white to-transparent mix-blend-soft-light"
+            className="pointer-events-none absolute inset-y-0 left-0 w-2/3 bg-linear-to-r from-transparent via-white to-transparent mix-blend-soft-light"
             ref={sheenRef}
             style={{
-              left: `${initialPose.sheenXPercent}%`,
               opacity: initialPose.sheenOpacity,
+              transform: `translateX(${initialPose.sheenXPercent * 1.5}%)`,
             }}
           />
           <span className="absolute inset-y-0 left-0 w-3 bg-linear-to-r from-black/40 to-transparent" />
@@ -2384,7 +2392,9 @@ function PageStack({
       aria-hidden
       className={cn(
         'absolute top-1 bottom-1 touch-none shadow-[0_6px_14px_rgb(0_0_0/0.14)] print:hidden',
-        disabled ? 'pointer-events-none' : 'cursor-ns-resize',
+        disabled
+          ? 'pointer-events-none'
+          : 'pointer-events-auto cursor-ns-resize',
         side === 'left' ? 'rounded-s-[3px]' : 'rounded-e-[3px]'
       )}
       data-book-stack={side}
@@ -2825,7 +2835,13 @@ function BookReader({
   const expectedTopRef = React.useRef(0);
   const isMouseSelectingRef = React.useRef(false);
   const dragCleanupRef = React.useRef<(() => void) | null>(null);
-  const clickStreakRef = React.useRef({ count: 0, time: 0, x: 0, y: 0 });
+  const clickStreakRef = React.useRef({
+    count: 0,
+    page: -1,
+    time: 0,
+    x: 0,
+    y: 0,
+  });
   const lastCaretPageRef = React.useRef(-1);
   const turnIdRef = React.useRef(0);
   const docEditTimeRef = React.useRef(0);
@@ -3115,9 +3131,9 @@ function BookReader({
 
   React.useLayoutEffect(() => {
     if (stage.kind !== 'cover' && bookRef.current) {
-      bookRef.current.style.setProperty('--cover-shift', '0px');
+      bookRef.current.style.transform = formatBookTransform(scale, '0px');
     }
-  }, [stage.kind]);
+  }, [scale, stage.kind]);
 
   React.useEffect(
     () => () => {
@@ -3780,13 +3796,15 @@ function BookReader({
     const now = performance.now();
     const prevClick = clickStreakRef.current;
     const isRepeat =
-      !isShiftExtend &&
+      !event.shiftKey &&
+      prevClick.page === resolved.page &&
       now - prevClick.time < 500 &&
       Math.hypot(event.clientX - prevClick.x, event.clientY - prevClick.y) < 12;
     const clickCount = isRepeat ? Math.min(3, prevClick.count + 1) : 1;
 
     clickStreakRef.current = {
       count: clickCount,
+      page: resolved.page,
       time: now,
       x: event.clientX,
       y: event.clientY,
@@ -4447,56 +4465,63 @@ function BookReader({
           ref={bookRef}
           style={
             paged && !printing
-              ? ({
-                  '--cover-shift': initialCoverShiftPx(stage, spread),
+              ? {
                   height: PAGE_H,
-                  transform: `translate(-50%, -50%) scale(${scale}) translateX(var(--cover-shift))`,
+                  transform: formatBookTransform(
+                    scale,
+                    initialCoverShiftPx(stage, spread)
+                  ),
                   width: pagesWidth,
-                } as React.CSSProperties)
+                }
               : undefined
           }
         >
-          {paged && !printing && !coverMode && (
-            <PageStack
-              activePage={activePage}
-              disabled={activePage === 0}
-              layers={stacks.leftLayers}
-              pageCount={pageCount}
-              side="left"
-              width={stacks.leftWidthPx}
-              onScrub={(delta) => jumpTo(activePage + delta)}
-            />
-          )}
-          {paged && !printing && (
-            <PageStack
-              activePage={activePage}
-              disabled={coverMode !== null || activePage >= pageCount - 1}
-              layers={stacks.rightLayers}
-              pageCount={pageCount}
-              side="right"
-              width={stacks.rightWidthPx}
-              onScrub={(delta) => jumpTo(activePage + delta)}
-            />
-          )}
-          {paged && !printing && (
-            <div
-              className="absolute inset-y-0 shadow-[0_24px_60px_-20px_rgb(0_0_0/0.45),0_2px_6px_rgb(0_0_0/0.12)] print:hidden"
-              data-slot="book-shadow"
-              style={
-                isCoverShadowConfined(stage, spread)
-                  ? { left: PAGE_W, width: PAGE_W }
-                  : { insetInline: 0 }
-              }
-            />
-          )}
+          <div
+            className="pointer-events-none absolute inset-0 print:hidden"
+            data-slot="book-back-chrome"
+          >
+            {paged && !printing && !coverMode && (
+              <PageStack
+                activePage={activePage}
+                disabled={activePage === 0}
+                layers={stacks.leftLayers}
+                pageCount={pageCount}
+                side="left"
+                width={stacks.leftWidthPx}
+                onScrub={(delta) => jumpTo(activePage + delta)}
+              />
+            )}
+            {paged && !printing && (
+              <PageStack
+                activePage={activePage}
+                disabled={coverMode !== null || activePage >= pageCount - 1}
+                layers={stacks.rightLayers}
+                pageCount={pageCount}
+                side="right"
+                width={stacks.rightWidthPx}
+                onScrub={(delta) => jumpTo(activePage + delta)}
+              />
+            )}
+            {paged && !printing && (
+              <div
+                className="absolute inset-y-0 shadow-[0_24px_60px_-20px_rgb(0_0_0/0.45),0_2px_6px_rgb(0_0_0/0.12)] print:hidden"
+                data-slot="book-shadow"
+                style={
+                  isCoverShadowConfined(stage, spread)
+                    ? { left: PAGE_W, width: PAGE_W }
+                    : { insetInline: 0 }
+                }
+              />
+            )}
+          </div>
           <div
             className={cn(
-              'print:visible print:static print:h-auto print:w-auto print:overflow-visible',
+              'print:static print:h-auto print:w-auto print:overflow-visible print:opacity-100 print:[clip-path:none]',
               paged && !printing
                 ? 'absolute top-0 h-(--page-h) w-(--page-w) overflow-hidden'
                 : 'absolute inset-0',
               isLivePageHidden(stage, paged, printing, spread, liveLeft) &&
-                'pointer-events-none invisible'
+                'opacity-0 [clip-path:inset(50%)]'
             )}
             ref={livePageRef}
             role="presentation"
@@ -4575,123 +4600,130 @@ function BookReader({
               />
             </EditorContainer>
           </div>
-          {spread && !coverMode && !printing && (
-            <div
-              className={cn(
-                'absolute inset-y-0 print:hidden',
-                partnerIndex !== null && 'cursor-text'
-              )}
-              ref={partnerRef}
-              role="presentation"
-              style={{ left: PAGE_W - liveLeft, width: PAGE_W }}
-              onPointerDown={(event) =>
-                handleSpreadPointerDown(event, 'partner')
-              }
-            >
-              {partnerIndex === null && spreadState.spreadIndex === 0 ? (
-                <Bookplate
-                  asset={asset}
-                  loading={loading}
-                  onDarcy={() =>
-                    darcyChapter !== undefined &&
-                    jumpToBlock(darcyChapter.blockIndex)
-                  }
-                  onRewrite={() => {
-                    const preset = BOOK_REWRITE_PRESETS[0];
-
-                    if (preset) runRewrite(preset);
-                  }}
-                />
-              ) : (
-                renderFace(
-                  partnerIndex,
-                  liveLeft === 0 ? 'right' : 'left',
-                  true
-                )
-              )}
-            </div>
-          )}
-          {paged &&
-            !printing &&
-            (!cover || cover.phase !== 'closed' || cover.revealed) && (
+          <div
+            className="pointer-events-none absolute inset-0 print:hidden"
+            data-slot="book-front-chrome"
+          >
+            {spread && !coverMode && !printing && (
               <div
                 className={cn(
-                  'pointer-events-none absolute top-0 z-[5] h-(--page-h) w-(--page-w) print:hidden',
-                  cover?.phase === 'closing' &&
-                    spread &&
-                    liveLeft === 0 &&
-                    'invisible'
+                  'pointer-events-auto absolute inset-y-0 print:hidden',
+                  partnerIndex !== null && 'cursor-text'
                 )}
-                style={
-                  {
-                    '--page-h': `${PAGE_H}px`,
-                    '--page-w': `${PAGE_W}px`,
-                    left: liveLeft,
-                  } as React.CSSProperties
+                ref={partnerRef}
+                role="presentation"
+                style={{ left: PAGE_W - liveLeft, width: PAGE_W }}
+                onPointerDown={(event) =>
+                  handleSpreadPointerDown(event, 'partner')
                 }
               >
-                <RunningHead
-                  chapterTitle={chapterTitleFor(activePage)}
-                  hidden={openingPages.has(activePage)}
-                  pageIndex={activePage}
-                />
-                {spread && <SpineShade pageIndex={activePage} />}
+                {partnerIndex === null && spreadState.spreadIndex === 0 ? (
+                  <Bookplate
+                    asset={asset}
+                    loading={loading}
+                    onDarcy={() =>
+                      darcyChapter !== undefined &&
+                      jumpToBlock(darcyChapter.blockIndex)
+                    }
+                    onRewrite={() => {
+                      const preset = BOOK_REWRITE_PRESETS[0];
+
+                      if (preset) runRewrite(preset);
+                    }}
+                  />
+                ) : (
+                  renderFace(
+                    partnerIndex,
+                    liveLeft === 0 ? 'right' : 'left',
+                    true
+                  )
+                )}
               </div>
             )}
-          {paged && spread && !coverMode && !printing && (
-            <div
-              className={cn(
-                'pointer-events-none absolute inset-y-0 left-1/2 z-[6] w-px -translate-x-1/2 print:hidden',
-                dark ? 'bg-white/10' : 'bg-black/10'
-              )}
-            />
-          )}
-          {paged && !turn && !coverMode && !printing && (
-            <>
-              <div
-                className="pointer-events-none absolute inset-y-0 left-0 z-10 *:pointer-events-auto print:hidden"
-                style={{ width: PAGE_W }}
-              >
-                {edgeStrip('left')}
-              </div>
-              {getAdjacentBookTarget(activePage, pageCount, mode, 'next') !==
-                null && (
+            {paged &&
+              !printing &&
+              (!cover || cover.phase !== 'closed' || cover.revealed) && (
                 <div
-                  className="pointer-events-none absolute inset-y-0 right-0 z-10 *:pointer-events-auto print:hidden"
-                  style={{ width: PAGE_W }}
+                  className={cn(
+                    'pointer-events-none absolute top-0 z-[5] h-(--page-h) w-(--page-w) print:hidden',
+                    cover?.phase === 'closing' &&
+                      spread &&
+                      liveLeft === 0 &&
+                      'invisible'
+                  )}
+                  style={
+                    {
+                      '--page-h': `${PAGE_H}px`,
+                      '--page-w': `${PAGE_W}px`,
+                      left: liveLeft,
+                    } as React.CSSProperties
+                  }
                 >
-                  {edgeStrip('right')}
+                  <RunningHead
+                    chapterTitle={chapterTitleFor(activePage)}
+                    hidden={openingPages.has(activePage)}
+                    pageIndex={activePage}
+                  />
+                  {spread && <SpineShade pageIndex={activePage} />}
                 </div>
               )}
-            </>
-          )}
-          {paged && turn && !printing && (
-            <TurnLayer
-              key={turn.id}
-              pageCount={pageCount}
-              renderFace={renderFace}
-              scale={scale}
-              spread={spread}
-              turn={turn}
-              onSettle={(committed) => {
-                if (committed) setActivePage(turn.to);
-                dispatchStage({ type: 'settle-turn' });
-              }}
-            />
-          )}
-          {paged && cover && !printing && (
-            <CoverLayer
-              asset={asset}
-              bookRef={bookRef}
-              drag={cover.drag}
-              key={`${cover.phase}:${cover.drag ? cover.drag.pointerId : 'auto'}`}
-              mode={cover.phase}
-              scale={scale}
-              spread={spread}
-              onOpenStart={() => dispatchStage({ type: 'reveal-cover' })}
-              onSettle={(open) => dispatchStage({ open, type: 'settle-cover' })}
-            />
-          )}
+            {paged && spread && !coverMode && !printing && (
+              <div
+                className={cn(
+                  'pointer-events-none absolute inset-y-0 left-1/2 z-[6] w-px -translate-x-1/2 print:hidden',
+                  dark ? 'bg-white/10' : 'bg-black/10'
+                )}
+              />
+            )}
+            {paged && !turn && !coverMode && !printing && (
+              <>
+                <div
+                  className="pointer-events-none absolute inset-y-0 left-0 z-10 *:pointer-events-auto print:hidden"
+                  style={{ width: PAGE_W }}
+                >
+                  {edgeStrip('left')}
+                </div>
+                {getAdjacentBookTarget(activePage, pageCount, mode, 'next') !==
+                  null && (
+                  <div
+                    className="pointer-events-none absolute inset-y-0 right-0 z-10 *:pointer-events-auto print:hidden"
+                    style={{ width: PAGE_W }}
+                  >
+                    {edgeStrip('right')}
+                  </div>
+                )}
+              </>
+            )}
+            {paged && turn && !printing && (
+              <TurnLayer
+                key={turn.id}
+                pageCount={pageCount}
+                renderFace={renderFace}
+                scale={scale}
+                spread={spread}
+                turn={turn}
+                onSettle={(committed) => {
+                  if (committed) setActivePage(turn.to);
+                  dispatchStage({ type: 'settle-turn' });
+                }}
+              />
+            )}
+            {paged && cover && !printing && (
+              <CoverLayer
+                asset={asset}
+                bookRef={bookRef}
+                drag={cover.drag}
+                key={`${cover.phase}:${cover.drag ? cover.drag.pointerId : 'auto'}`}
+                mode={cover.phase}
+                scale={scale}
+                spread={spread}
+                onOpenStart={() => dispatchStage({ type: 'reveal-cover' })}
+                onSettle={(open) =>
+                  dispatchStage({ open, type: 'settle-cover' })
+                }
+              />
+            )}
+          </div>
         </div>
       </div>
 

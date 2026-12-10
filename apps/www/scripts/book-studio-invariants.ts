@@ -314,6 +314,26 @@ check(
   'Use reduceBookStage discriminated union instead of scattered turn/cover booleans.'
 );
 
+check(
+  'no-inherited-cover-recalc',
+  'direct-book-transform-and-non-inherited-hide',
+  !source.includes("'--cover-shift'") &&
+    !source.includes('var(--cover-shift)') &&
+    !source.includes("'pointer-events-none invisible'") &&
+    source.includes('opacity-0 [clip-path:inset(50%)]'),
+  'book-studio.tsx mutates inherited CSS properties (--cover-shift or visibility/pointer-events) on an ancestor of the full-book editor DOM [plate-private#452].',
+  'Write bookRef.style.transform directly and hide livePageRef with non-inherited opacity-0 + clip-path:inset(50%) instead of inherited custom properties or visibility/pointer-events.'
+);
+
+check(
+  'live-page-sibling-isolation',
+  'stable-book-stage-slots',
+  source.includes('data-slot="book-back-chrome"') &&
+    source.includes('data-slot="book-front-chrome"'),
+  'livePageRef must sit between stable book-back-chrome and book-front-chrome containers so mounting/unmounting cover or page chrome never triggers sibling-selector style recalculation across all book blocks [plate-private#452].',
+  'Wrap dynamic back chrome (PageStack, book-shadow) in data-slot="book-back-chrome" and dynamic front overlays (partner, RunningHead, edges, TurnLayer, CoverLayer) in data-slot="book-front-chrome".'
+);
+
 if (violations.length > 0) {
   for (const v of violations) {
     console.error(
