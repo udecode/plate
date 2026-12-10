@@ -2636,7 +2636,8 @@ const createHistoryPlugin = <
       const replaySession = (
         direction: HistoryAction,
         entry: NonNullable<ReturnType<typeof peekHistoryEntry>>,
-        sessionEffect: EditorEffect
+        sessionEffect: EditorEffect,
+        scopedReplayOptions?: HistoryReplayOptions
       ): HistoryResult => {
         if (getEffectTypeRuntime(sessionEffect.type).history !== 'session') {
           throw new Error(
@@ -2767,7 +2768,9 @@ const createHistoryPlugin = <
                 }
                 return editedDuringClaim || ownerResult.cascade === false
                   ? EMPTY_HISTORY_RESULT
-                  : replayHead(direction, false);
+                  : scopedReplayOptions
+                    ? replaySelective(direction, scopedReplayOptions, false)
+                    : replayHead(direction, false);
               }
               getEditorRuntime(owner).update(
                 (tx) => {
@@ -2912,7 +2915,8 @@ const createHistoryPlugin = <
       };
       const replayHead = (
         direction: HistoryAction,
-        shouldFlush = true
+        shouldFlush = true,
+        scopedReplayOptions?: HistoryReplayOptions
       ): HistoryResult => {
         const owner = getEditorRuntimeOwner(editor);
 
@@ -3061,15 +3065,16 @@ const createHistoryPlugin = <
         );
 
         return sessionEffect
-          ? replaySession(direction, entry, sessionEffect)
+          ? replaySession(direction, entry, sessionEffect, scopedReplayOptions)
           : applyReplay(direction);
       };
       const replay = (
         direction: HistoryAction,
-        shouldFlush = true
+        shouldFlush = true,
+        scopedReplayOptions?: HistoryReplayOptions
       ): HistoryResult => {
         try {
-          return replayHead(direction, shouldFlush);
+          return replayHead(direction, shouldFlush, scopedReplayOptions);
         } finally {
           for (const cause of takeDroppedHistoryCauses(editor)) {
             reportFailedHistoryReplay(editor, direction, cause);
@@ -3081,7 +3086,8 @@ const createHistoryPlugin = <
         direction: HistoryAction,
         entries: ReturnType<typeof resolveHistoryStackEntries>['entries'],
         targetIndex: number,
-        onMissingParent?: HistoryMissingParentPolicy
+        onMissingParent?: HistoryMissingParentPolicy,
+        replayOptions?: HistoryReplayOptions
       ): HistoryResult => {
         const owner = getEditorRuntimeOwner(editor);
         const targetEntry = entries[targetIndex];
@@ -3106,7 +3112,14 @@ const createHistoryPlugin = <
               !orphanedVerdict &&
               (onMissingParent === undefined || onMissingParent === 'block'))
           ) {
-            return replay(direction, false);
+            return replay(
+              direction,
+              false,
+              hasScopeFilter(replayOptions) ||
+                replayOptions?.onMissingParent !== undefined
+                ? replayOptions
+                : undefined
+            );
           }
         } else if (hasSessionEffect) {
           return Object.freeze({
@@ -3394,7 +3407,8 @@ const createHistoryPlugin = <
           direction,
           entries,
           targetIndex,
-          replayOptions.onMissingParent
+          replayOptions.onMissingParent,
+          replayOptions
         );
       };
 
@@ -3766,10 +3780,13 @@ const createHistoryPlugin = <
 
       if (lensSession) {
         const owner = getEditorRuntimeOwner(editor);
-        const isHeadEntryConfined = (stack: 'redos' | 'undos'): boolean => {
-          const entry = peekHistoryEntry(owner, stack);
-
-          if (!entry) return false;
+        const isEntryConfined = (
+          entry: Readonly<{
+            base: EditorDocumentValue;
+            batch: Batch;
+            identity: object;
+          }>
+        ): boolean => {
           if (
             entry.batch.effects.length > 0 &&
             lensSession.getStateFieldsPolicy() !== 'passthrough'
@@ -3786,14 +3803,14 @@ const createHistoryPlugin = <
             return false;
           }
           try {
-            const currentDoc = getEditorDocumentValue(owner);
+            const baseDoc = entry.base;
             const currentSession = getEditorSessionRecords(owner);
             const candidateDoc = entry.batch.change.empty
-              ? currentDoc
-              : (entry.batch.change.apply(currentDoc) as EditorDocumentValue);
+              ? baseDoc
+              : entry.batch.change.apply(baseDoc);
 
             return lensSession.isCanonicalChangeConfined(
-              currentDoc,
+              baseDoc,
               candidateDoc,
               currentSession,
               currentSession,
@@ -3802,6 +3819,11 @@ const createHistoryPlugin = <
           } catch {
             return false;
           }
+        };
+        const isHeadEntryConfined = (stack: 'redos' | 'undos'): boolean => {
+          const entry = peekHistoryEntry(owner, stack);
+
+          return entry ? isEntryConfined(entry) : false;
         };
 
         return Object.assign(
@@ -3821,14 +3843,18 @@ const createHistoryPlugin = <
                 listHistoryEntries(
                   owner,
                   branch === 'redo' ? 'redos' : 'undos',
-                  filter
+                  filter,
+                  isEntryConfined
                 )
               ),
             hasRedo: (filter?: HistoryScopeFilter) =>
               withPublishedHistoryState(owner, () => {
                 if (isRedoFrozen(owner)) return false;
                 if (hasScopeFilter(filter)) {
-                  return listHistoryEntries(owner, 'redos', filter).length > 0;
+                  return (
+                    listHistoryEntries(owner, 'redos', filter, isEntryConfined)
+                      .length > 0
+                  );
                 }
 
                 return isHeadEntryConfined('redos');
@@ -3836,7 +3862,10 @@ const createHistoryPlugin = <
             hasUndo: (filter?: HistoryScopeFilter) =>
               withPublishedHistoryState(owner, () => {
                 if (hasScopeFilter(filter)) {
-                  return listHistoryEntries(owner, 'undos', filter).length > 0;
+                  return (
+                    listHistoryEntries(owner, 'undos', filter, isEntryConfined)
+                      .length > 0
+                  );
                 }
 
                 return isHeadEntryConfined('undos');

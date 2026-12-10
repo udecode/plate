@@ -4671,8 +4671,14 @@ const createEditorAgentRuntime = (
       return execCommentMutation(
         () =>
           action === 'resolve'
-            ? authorCommentsApi.resolve(thread.id, signalOption)
-            : authorCommentsApi.reopen(thread.id, signalOption),
+            ? authorCommentsApi.resolve(thread.id, {
+                ...signalOption,
+                history: 'skip',
+              })
+            : authorCommentsApi.reopen(thread.id, {
+                ...signalOption,
+                history: 'skip',
+              }),
         `Failed to ${action} comment thread "${threadId}"`,
         () => ({
           affectedBlockIds,

@@ -24,6 +24,15 @@
       "diagnostics": []
     },
     {
+      "name": "floating-discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-discussion-layout.ts",
+        "apps/www/src/registry/components/editor/floating-discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
       "name": "suggestion",
       "files": ["apps/www/src/registry/components/editor/suggestion.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
@@ -50,11 +59,12 @@
     {
       "id": "2026-12-10-discussion-skip-undo-history-when-80f76841",
       "kind": "fix",
-      "summary": "Skip undo history when auto-resolving suggestion threads",
+      "summary": "Skip undo history when auto-resolving suggestion threads or undoing a resolved-thread toast",
       "details": [],
       "migrationNotes": [],
       "targets": [
         "discussion",
+        "floating-discussion",
         "suggestion",
         "suggestion-review-bar",
         "mode-toolbar-button"

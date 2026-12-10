@@ -285,7 +285,8 @@ export const replaceHistoryHead = <V extends Value>(
 export const listHistoryEntries = <V extends Value>(
   editor: Editor<V>,
   stack: HistoryStack,
-  filter?: HistoryScopeFilter
+  filter?: HistoryScopeFilter,
+  predicate?: (entry: ResolvedHistoryEntry<V>) => boolean
 ): readonly HistoryEntrySummary[] => {
   const ops = historySelectiveOps<V>();
   const store = ops.getStore(editor);
@@ -294,6 +295,8 @@ export const listHistoryEntries = <V extends Value>(
   const out: HistoryEntrySummary[] = [];
 
   for (const entry of entries) {
+    if (predicate && !predicate(entry)) continue;
+
     const attr = stepAttributionOf(entry.identity);
 
     if (!matchesHistoryScopeFilter(attr, filter)) continue;

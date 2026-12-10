@@ -73,7 +73,9 @@ export const announceCommentThreadAction = (
     action: {
       label: 'Undo',
       onClick: () => {
-        void editor.plugin(CommentsPlugin).api.reopen(threadId);
+        void editor
+          .plugin(CommentsPlugin)
+          .api.reopen(threadId, { history: 'skip' });
       },
     },
   });
