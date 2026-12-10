@@ -118,8 +118,10 @@ export const inkText = (schema: InkSchema, block: Node): InkText => {
     const voids: string[] = [];
     const walk = (node: Node) => {
       if (TextApi.isText(node)) {
-        for (const ch of node.text) {
-          if (ch === INK_VOID) voidSlot += 1;
+        if (node.text.includes(INK_VOID)) {
+          for (const ch of node.text) {
+            if (ch === INK_VOID) voidSlot += 1;
+          }
         }
         text += node.text;
       }
@@ -678,6 +680,28 @@ export const placeMark = ({
     matchedBlocks.push({ block, copy, now, runs: matched.runs });
   }
 
+  const isRealLineWrapSplit = (): boolean => {
+    if (matchedBlocks.length !== 1) return false;
+
+    const [{ copy, now, runs }] = matchedBlocks;
+    const savedLines = new Set<number>();
+    const liveLines = new Set<number>();
+
+    for (const run of runs) {
+      if (run.end <= run.start || run.copyEnd <= run.copyStart) continue;
+      savedLines.add(lineOf(copy.lines, run.copyStart));
+      savedLines.add(lineOf(copy.lines, run.copyEnd - 1));
+
+      const startLine = now.line(run.start);
+      const endLine = now.line(run.end - 1);
+
+      if (startLine) liveLines.add(startLine.end);
+      if (endLine) liveLines.add(endLine.end);
+    }
+
+    return savedLines.size > 0 && liveLines.size > savedLines.size;
+  };
+
   const pinToPrimaryRun = (): NonNullable<InkPlacement> => {
     const primary = matchedBlocks[0];
     const primaryRun = primary?.runs.find((run) => run.end > run.start);
@@ -706,7 +730,13 @@ export const placeMark = ({
       primary.now.box.top - primary.block.top + (liveRun.top - savedLine.top);
     const dx = clampInlineDx(rawDx, primary.now);
 
-    return { drifted: true, dx, dy, type: 'ink', wrapSplit: true };
+    return {
+      drifted: true,
+      dx,
+      dy,
+      type: 'ink',
+      ...(isRealLineWrapSplit() ? { wrapSplit: true as const } : {}),
+    };
   };
 
   if (matchedBlocks.length === 1) {

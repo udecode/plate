@@ -244,6 +244,52 @@ const nonSpaceLen = (text: string, start: number, end: number) => {
   return count;
 };
 
+const countVoids = (text: string, from: number, to: number): number => {
+  let count = 0;
+  let at = text.indexOf(INK_VOID, from);
+
+  while (at !== -1 && at < to) {
+    count += 1;
+    at = text.indexOf(INK_VOID, at + 1);
+  }
+
+  return count;
+};
+
+const spanTouchesOrHasVoid = (
+  text: string,
+  start: number,
+  end: number
+): boolean =>
+  text.slice(start, end).includes(INK_VOID) ||
+  (start > 0 && text[start - 1] === INK_VOID) ||
+  (end < text.length && text[end] === INK_VOID);
+
+const voidSpanOrdinalHolds = (
+  copyText: string,
+  liveText: string,
+  copyStart: number,
+  copyEnd: number,
+  liveStart: number,
+  liveEnd: number
+): boolean => {
+  const copyCount = countVoids(copyText, copyStart, copyEnd);
+  const liveCount = countVoids(liveText, liveStart, liveEnd);
+
+  if (copyCount !== liveCount) return false;
+  if (
+    copyCount > 0 ||
+    spanTouchesOrHasVoid(copyText, copyStart, copyEnd) ||
+    spanTouchesOrHasVoid(liveText, liveStart, liveEnd)
+  ) {
+    return (
+      countVoids(copyText, 0, copyStart) === countVoids(liveText, 0, liveStart)
+    );
+  }
+
+  return true;
+};
+
 const mapElasticSpan = (
   alignment: InkTextAlignment,
   copyText: string,
@@ -316,7 +362,15 @@ const mapElasticSpan = (
   }
 
   if (hits.length === 0) {
-    return isTypoEdit(savedSlice, liveSlice)
+    return isTypoEdit(savedSlice, liveSlice) &&
+      voidSpanOrdinalHolds(
+        copyText,
+        liveText,
+        copyStart,
+        copyEnd,
+        liveStart,
+        liveEnd
+      )
       ? { end: liveEnd, start: liveStart }
       : undefined;
   }
@@ -365,6 +419,19 @@ const mapElasticSpan = (
   const savedLen = copyEnd - copyStart;
 
   if (liveEnd - liveStart > Math.max(savedLen * 2.5, savedLen + 40)) {
+    return undefined;
+  }
+
+  if (
+    !voidSpanOrdinalHolds(
+      copyText,
+      liveText,
+      copyStart,
+      copyEnd,
+      liveStart,
+      liveEnd
+    )
+  ) {
     return undefined;
   }
 
@@ -417,6 +484,37 @@ export const matchMarkBlock = (
         return { kind: 'changed' };
       }
 
+      if (touchesVoid) {
+        if (
+          countVoids(copy.text, 0, group.start) !==
+          countVoids(now.text, 0, liveAt)
+        ) {
+          return { kind: 'changed' };
+        }
+        const [liveGapStart, liveGapEnd] = gapAround(now.text, liveAt);
+
+        if (
+          gapStart > 0 &&
+          copy.text[gapStart - 1] === INK_VOID &&
+          (liveGapStart === 0 ||
+            now.text[liveGapStart - 1] !== INK_VOID ||
+            countVoids(copy.text, 0, gapStart - 1) !==
+              countVoids(now.text, 0, liveGapStart - 1))
+        ) {
+          return { kind: 'changed' };
+        }
+        if (
+          gapEnd < copy.text.length &&
+          copy.text[gapEnd] === INK_VOID &&
+          (liveGapEnd >= now.text.length ||
+            now.text[liveGapEnd] !== INK_VOID ||
+            countVoids(copy.text, 0, gapEnd) !==
+              countVoids(now.text, 0, liveGapEnd))
+        ) {
+          return { kind: 'changed' };
+        }
+      }
+
       const run = block.runs[group.indices[0]];
 
       mapped.push({
@@ -429,9 +527,10 @@ export const matchMarkBlock = (
       continue;
     }
 
-    const slice = copy.text.slice(group.start, group.end);
-
-    if (slice.includes(INK_VOID) && now.voids !== copy.voids) {
+    if (
+      spanTouchesOrHasVoid(copy.text, group.start, group.end) &&
+      now.voids !== copy.voids
+    ) {
       return { kind: 'changed' };
     }
 
@@ -443,6 +542,14 @@ export const matchMarkBlock = (
       if (
         !boundariesHold(
           alignment,
+          copy.text,
+          now.text,
+          group.start,
+          group.end,
+          liveStart,
+          liveEnd
+        ) ||
+        !voidSpanOrdinalHolds(
           copy.text,
           now.text,
           group.start,

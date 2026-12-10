@@ -739,8 +739,8 @@ const applyAligned = <T extends InkClusterPlacedItem>(
   leaderDrifted: true | undefined
 ): void => {
   const item = items[idx];
-  // Only clear drift on unanchored helper strokes (no text runs); never mask
-  // real text-anchor drift on word-anchored marks.
+  // Only clear drift on unanchored helper strokes (no text runs) or single-block
+  // line-wrap splits; never mask real text-anchor drift on word-anchored marks.
   const clearDrifted =
     item.drifted === true &&
     leaderDrifted === undefined &&
