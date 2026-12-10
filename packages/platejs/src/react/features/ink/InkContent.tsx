@@ -19,6 +19,7 @@ import {
   type WrapContentProps,
 } from '../../core';
 import { PlateDOMEditabilityFreezeContext } from '../../internal/plate-context';
+import { InkA11y } from './InkA11y.internal';
 import { registerInkLayerHost } from './inkAnchor.internal';
 import { InkBrushCursor } from './InkBrushCursor.internal';
 import { attachInkCapture } from './inkCapture.internal';
@@ -31,6 +32,7 @@ import {
   isActiveInkView,
   markActiveInkView,
   requestInkExitFocus,
+  retainSharedInkFreezeStyles,
 } from './inkInput.internal';
 import { attachInkLaser } from './inkLaser.internal';
 import { createInkSurface } from './inkPaint.internal';
@@ -54,45 +56,6 @@ import { observeInkLayout } from './inkWatch.internal';
 const ARRIVE_MS = 50;
 const SETTLE_MS = 250;
 const SLICE_MS = 3;
-
-const INK_FREEZE_STYLES =
-  '[data-ink-frozen="true"],[data-ink-frozen="true"] *{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;}@media print{[data-ink-layer][data-ink-print="hide"]{display:none!important;}}';
-
-type SharedInkFreezeStyleEntry = {
-  count: number;
-  element: HTMLStyleElement;
-};
-
-const SHARED_INK_FREEZE_STYLES = new WeakMap<
-  Document,
-  SharedInkFreezeStyleEntry
->();
-
-const retainSharedInkFreezeStyles = (doc: Document): (() => void) => {
-  let entry = SHARED_INK_FREEZE_STYLES.get(doc);
-
-  if (!entry) {
-    const element = doc.createElement('style');
-
-    element.setAttribute('data-ink-freeze-styles', '');
-    element.textContent = INK_FREEZE_STYLES;
-    (doc.head ?? doc.documentElement)?.append(element);
-    entry = { count: 0, element };
-    SHARED_INK_FREEZE_STYLES.set(doc, entry);
-  }
-  entry.count += 1;
-
-  return () => {
-    const active = SHARED_INK_FREEZE_STYLES.get(doc);
-
-    if (!active) return;
-    active.count -= 1;
-    if (active.count <= 0) {
-      active.element.remove();
-      SHARED_INK_FREEZE_STYLES.delete(doc);
-    }
-  };
-};
 
 const isInkUndoKey = (event: KeyboardEvent): boolean =>
   typeof event.key === 'string' &&
@@ -342,6 +305,7 @@ function InkLayer({
 
   const wasDrawingRef = React.useRef(false);
   const pickerCancelRef = React.useRef<(() => void) | null>(null);
+  const cancelTouchRef = React.useRef<(() => void) | null>(null);
 
   React.useEffect(() => {
     const doc =
@@ -641,6 +605,10 @@ function InkLayer({
     });
     cancelPickTouch = picker.cancelTouch;
     pickerCancelRef.current = picker.cancel;
+    cancelTouchRef.current = () => {
+      attached.cancelTouch();
+      picker.cancelTouch();
+    };
     const placer = createInkPlacer({ editable, layer, view });
     const page = layer.ownerDocument;
     const win = page.defaultView;
@@ -871,6 +839,7 @@ function InkLayer({
 
     return () => {
       pickerCancelRef.current = null;
+      cancelTouchRef.current = null;
       cancelPaint?.();
       cancelPaint = undefined;
       cancelMove?.();
@@ -947,6 +916,18 @@ function InkLayer({
           strokeWidth={1.5}
         />
       </svg>
+      <InkA11y
+        activeTool={activeTool}
+        cancelTouchRef={cancelTouchRef}
+        editor={editor}
+        hidden={hidden}
+        layer={layer}
+        onAnchorFlash={surface?.flashAnchors}
+        paintedRef={paintedRef}
+        picked={picked}
+        readOnly={readOnly}
+        view={view}
+      />
       <InkBrushCursor activeTool={activeTool} layer={layer} />
       <InkRuler activeTool={activeTool} layer={layer} view={view} />
       <InkSelectionBox

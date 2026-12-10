@@ -146,6 +146,7 @@ export const attachInkCapture = ({
   let dwellPoint: Point | null = null;
   let pendingPreview = false;
   let pendingMarkId: string | null = null;
+  let predictedSamples: InkSample[] = [];
 
   const clearDwell = () => {
     if (dwellTimer !== null) {
@@ -310,6 +311,7 @@ export const attachInkCapture = ({
   const clearPreview = () => {
     pendingPreview = false;
     pendingMarkId = null;
+    predictedSamples = [];
     preview.setAttribute('d', '');
     highlightPreview?.setAttribute('d', '');
   };
@@ -330,13 +332,17 @@ export const attachInkCapture = ({
         : preview;
     const inactivePreview =
       activePreview === preview ? highlightPreview : preview;
+    const previewSamples =
+      predictedSamples.length > 0 && !epoch.snapped
+        ? [...epoch.samples, ...predictedSamples]
+        : epoch.samples;
 
     inactivePreview?.setAttribute('d', '');
     activePreview.setAttribute('fill', contact.brush.color);
     activePreview.setAttribute('opacity', String(contact.brush.opacity));
     activePreview.setAttribute(
       'd',
-      inkOutline(epoch.samples, contact.brush, { last: false })
+      inkOutline(previewSamples, contact.brush, { last: false })
     );
   };
 
@@ -678,7 +684,11 @@ export const attachInkCapture = ({
 
   const onTouch = (event: TouchEvent) => {
     if (event.defaultPrevented || !event.cancelable || !tool()) return;
-    if (fingerDraws() || hasStylusTouch(event)) {
+    const stylus = hasStylusTouch(event);
+
+    // Let 2+ finger non-stylus gestures pass through for native pinch-zoom and pan.
+    if (!stylus && event.touches.length >= 2) return;
+    if (fingerDraws() || stylus) {
       // native-override: block touch scroll and selection callouts during active stylus or finger-draw ink input
       event.preventDefault();
     }
@@ -754,6 +764,8 @@ export const attachInkCapture = ({
   const onPointerMove = (event: PointerEvent) => {
     if (!holdOrEnd(event)) return;
 
+    predictedSamples = [];
+
     const origin = originOf();
 
     if (!origin) return;
@@ -768,6 +780,65 @@ export const attachInkCapture = ({
 
       if (!sampleOrigin) return;
       take(sample, sampleOrigin);
+    }
+    if (contact && epoch && !epoch.snapped) {
+      const predicted = event.getPredictedEvents?.() ?? [];
+
+      if (predicted.length > 0) {
+        const predOrigin = originOf();
+
+        if (predOrigin) {
+          const rulerState = ruler?.();
+          const base = epoch.samples.at(-1);
+          let prevX = base?.[0];
+          let prevY = base?.[1];
+          let prevP = base?.[2] ?? 0.5;
+          let prevT = base?.[3] ?? 0;
+
+          for (const candidate of predicted.slice(0, 6)) {
+            let [px, py] = inkPointIn(
+              candidate.clientX,
+              candidate.clientY,
+              predOrigin
+            );
+
+            if (
+              rulerState?.visible &&
+              (contact.rulerEdge === -1 || contact.rulerEdge === 1)
+            ) {
+              [px, py] = projectPointToInkRulerEdge(
+                px,
+                py,
+                rulerState,
+                contact.rulerEdge
+              );
+            }
+            const rx = roundPixel(px);
+            const ry = roundPixel(py);
+
+            if (prevX === rx && prevY === ry) continue;
+
+            const dist =
+              prevX === undefined || prevY === undefined
+                ? 0
+                : Math.hypot(rx - prevX, ry - prevY);
+            const nextP = inkPressure(
+              candidate,
+              prevX === undefined
+                ? undefined
+                : { distance: dist, pressure: prevP },
+              contact.brush.size
+            );
+            const nextT = Math.max(prevT, candidate.timeStamp - epoch.start);
+
+            predictedSamples.push(roundSample([rx, ry, nextP, nextT]));
+            prevX = rx;
+            prevY = ry;
+            prevP = nextP;
+            prevT = nextT;
+          }
+        }
+      }
     }
     draw();
   };

@@ -154,3 +154,42 @@ export const focusInkView = (_view: Editor, layer: HTMLElement) => {
     layer.focus({ preventScroll: true });
   }
 };
+
+const INK_FREEZE_STYLES =
+  '[data-ink-frozen="true"],[data-ink-frozen="true"] *{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;}@media print{[data-ink-layer][data-ink-print="hide"]{display:none!important;}}';
+
+type SharedInkFreezeStyleEntry = {
+  count: number;
+  element: HTMLStyleElement;
+};
+
+const SHARED_INK_FREEZE_STYLES = new WeakMap<
+  Document,
+  SharedInkFreezeStyleEntry
+>();
+
+export const retainSharedInkFreezeStyles = (doc: Document): (() => void) => {
+  let entry = SHARED_INK_FREEZE_STYLES.get(doc);
+
+  if (!entry) {
+    const element = doc.createElement('style');
+
+    element.setAttribute('data-ink-freeze-styles', '');
+    element.textContent = INK_FREEZE_STYLES;
+    (doc.head ?? doc.documentElement)?.append(element);
+    entry = { count: 0, element };
+    SHARED_INK_FREEZE_STYLES.set(doc, entry);
+  }
+  entry.count += 1;
+
+  return () => {
+    const active = SHARED_INK_FREEZE_STYLES.get(doc);
+
+    if (!active) return;
+    active.count -= 1;
+    if (active.count <= 0) {
+      active.element.remove();
+      SHARED_INK_FREEZE_STYLES.delete(doc);
+    }
+  };
+};

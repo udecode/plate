@@ -313,11 +313,20 @@ export const measureInkBlock = (
           range.setEnd(piece.node, to - span.start);
         }
 
-        const rect = (
-          piece instanceof Element ? piece : range
-        ).getBoundingClientRect();
+        if (piece instanceof Element) {
+          found = inkBoxIn(piece.getBoundingClientRect(), client);
+        } else {
+          const clientRects = Array.from(range.getClientRects?.() ?? []).filter(
+            (candidate) => candidate.width > 0 || candidate.height > 0
+          );
 
-        found = inkBoxIn(rect, client);
+          found =
+            clientRects.length > 0
+              ? union(
+                  clientRects.map((candidate) => inkBoxIn(candidate, client))
+                )
+              : inkBoxIn(range.getBoundingClientRect(), client);
+        }
         blockBoxesBySpanRange.set(key, found);
       }
 
@@ -384,6 +393,13 @@ export const measureInkBlock = (
 
     return low;
   };
+  const computed = element.ownerDocument.defaultView?.getComputedStyle(element);
+  const writingMode = computed?.writingMode ?? '';
+  const vertical =
+    writingMode.startsWith('vertical') || writingMode.startsWith('sideways');
+  const verticalRl =
+    writingMode === 'vertical-rl' || writingMode === 'sideways-rl';
+  const rtlBlock = computed?.direction === 'rtl';
   const lines: InkLine[] = [];
 
   for (let first = 0; first < size;) {
@@ -392,15 +408,38 @@ export const measureInkBlock = (
 
     if (headAt < size) {
       const head = char(headAt);
-      const threshold = (head?.top ?? 0) + (head?.height ?? 0) / 2;
-      const below = (offset: number) => {
-        const at = firstRenderedOffsetFrom(offset);
+      const nextLine = vertical
+        ? verticalRl
+          ? (offset: number) => {
+              const at = firstRenderedOffsetFrom(offset);
+              const boxAt = at < size ? char(at) : undefined;
 
-        return at < size && (char(at)?.top ?? 0) >= threshold;
-      };
+              return (
+                boxAt !== undefined &&
+                boxAt.left + boxAt.width <=
+                  (head?.left ?? 0) + (head?.width ?? 0) / 2
+              );
+            }
+          : (offset: number) => {
+              const at = firstRenderedOffsetFrom(offset);
+              const boxAt = at < size ? char(at) : undefined;
+
+              return (
+                boxAt !== undefined &&
+                boxAt.left >= (head?.left ?? 0) + (head?.width ?? 0) / 2
+              );
+            }
+        : (offset: number) => {
+            const at = firstRenderedOffsetFrom(offset);
+
+            return (
+              at < size &&
+              (char(at)?.top ?? 0) >= (head?.top ?? 0) + (head?.height ?? 0) / 2
+            );
+          };
 
       end = firstRenderedOffsetFrom(
-        firstOffsetBelowByHalving(headAt + 1, below)
+        firstOffsetBelowByHalving(headAt + 1, nextLine)
       );
     }
     lines.push({ end, ...run(first, end) });
@@ -457,24 +496,48 @@ export const measureInkBlock = (
     },
     measure: (start, end) => {
       const index = indexAt(start);
-      const { height, top } = lines[index];
+      const { height, left: lineLeft, top, width: lineWidth } = lines[index];
 
       if (start === end) {
         const after =
           start > 0 && indexAt(start - 1) === index
             ? reader.char(start - 1)
             : undefined;
+
+        if (vertical) {
+          const caretTop = after
+            ? after.top + after.height
+            : (reader.char(start)?.top ?? top);
+
+          return { height: 0, left: lineLeft, top: caretTop, width: lineWidth };
+        }
+
+        const before =
+          start < size && indexAt(start) === index
+            ? reader.char(start)
+            : undefined;
         const left = after
-          ? after.left + after.width
-          : (reader.char(start)?.left ?? lines[index].left);
+          ? rtlBlock && before && before.left < after.left
+            ? after.left
+            : after.left + after.width
+          : (before?.left ?? lineLeft);
 
         return { height, left, top, width: 0 };
       }
       if (indexAt(end - 1) !== index) return undefined;
 
-      const { left, width } = reader.run(start, end);
+      const measured = reader.run(start, end);
 
-      return { height, left, top, width };
+      if (vertical) {
+        return {
+          height: measured.height,
+          left: lineLeft,
+          top: measured.top,
+          width: lineWidth,
+        };
+      }
+
+      return { height, left: measured.left, top, width: measured.width };
     },
     text,
   });

@@ -92,6 +92,12 @@ export type InkPassageImages = Readonly<{
 }>;
 
 const heldKeys = new WeakMap<object, string>();
+const previousTools = new WeakMap<object, InkTool>();
+const DEFAULT_TOGGLE_PEN: InkTool = {
+  brush: { color: 'currentColor', opacity: 1, size: 2.5 },
+  type: 'draw',
+};
+const DEFAULT_TOGGLE_ERASER: InkTool = { size: 12, type: 'erase' };
 
 /**
  * Pen markup on a document's text, with each view's Draw tool. A view keeps
@@ -322,9 +328,49 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
           return false;
         }
       }
+      const prior = viewStore.get('tool');
+
+      if (prior !== null && tool !== null && prior.type !== tool.type) {
+        previousTools.set(editor, prior);
+      }
       viewStore.set((draft) => {
         draft.tool = tool;
         if (tool?.type !== 'lasso' && draft.picked.length) draft.picked = [];
+      });
+      const next = viewStore.get();
+
+      setInkDrawOverlayActive(editor, next.tool !== null && !next.hidden);
+
+      return true;
+    },
+    /**
+     * Toggle between the current ink tool and the previously active tool (or
+     * between pen and eraser when no previous tool was recorded). Designed for
+     * stylus double-tap, barrel-button switches, and host shortcuts.
+     */
+    toggleLastTool: (): boolean => {
+      const current = viewStore.get('tool');
+
+      if (
+        current === null ||
+        editor.read.view.isReadOnly() ||
+        readShownPreview(editor) !== undefined
+      ) {
+        return false;
+      }
+
+      const saved = previousTools.get(editor);
+      const target =
+        saved && saved.type !== current.type
+          ? saved
+          : current.type === 'erase'
+            ? DEFAULT_TOGGLE_PEN
+            : DEFAULT_TOGGLE_ERASER;
+
+      previousTools.set(editor, current);
+      viewStore.set((draft) => {
+        draft.tool = target;
+        if (target.type !== 'lasso' && draft.picked.length) draft.picked = [];
       });
       const next = viewStore.get();
 
