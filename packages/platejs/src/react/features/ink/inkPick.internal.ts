@@ -9,11 +9,13 @@ import { roundSample } from '../../../features/ink/lib/inkCodec.internal';
 import { segmentGap, windsAround } from '../../../internal/penStroke.internal';
 import type { Editor } from '../../core';
 import { createDocumentAnchorResolver } from './inkAnchorCapture.internal';
+import { applyPartialErase } from './inkEraseSplit.internal';
 import {
   dispatchInkPassthrough,
   focusInkView,
   inkDraws,
   inkSamplesOf,
+  isStylusBarrelButton,
   isStylusEraser,
   markActiveInkView,
 } from './inkInput.internal';
@@ -61,6 +63,7 @@ type Dragging = {
 type Erasing = {
   readonly buttonMask: 1 | 32;
   last: Point;
+  readonly path: Point[];
   readonly pendingIds: Set<string>;
   readonly pointerId: number;
   readonly pointerType: string;
@@ -351,6 +354,7 @@ export const attachInkPick = ({
   };
 
   const collectEraseHits = (erasing: Erasing, to: Point) => {
+    erasing.path.push(to);
     const { last: from, pendingIds, radius } = erasing;
     let added = false;
 
@@ -577,14 +581,20 @@ export const attachInkPick = ({
     if (!current || contact !== null) return;
 
     const stylusEraser = isStylusEraser(event);
+    const stylusBarrel = !stylusEraser && isStylusBarrelButton(event);
 
     if (
       !stylusEraser &&
+      !stylusBarrel &&
       (current.type === 'draw' || !inkDraws(event, false, fingerDraws()))
     ) {
       return;
     }
-    if (!stylusEraser && dispatchInkPassthrough(event, layer)) {
+    if (
+      !stylusEraser &&
+      !stylusBarrel &&
+      dispatchInkPassthrough(event, layer)
+    ) {
       return;
     }
     // native-override: keep active erase, lasso, and stylus-eraser drags from starting browser text selection or drags in the editable
@@ -599,7 +609,7 @@ export const attachInkPick = ({
     const point = pointOf(event);
     const { pointerId, pointerType } = event;
 
-    if (!stylusEraser && current.type === 'lasso') {
+    if (!stylusEraser && (current.type === 'lasso' || stylusBarrel)) {
       const dragItems = pickedDragTargetsAt(point);
 
       if (dragItems) {
@@ -656,6 +666,7 @@ export const attachInkPick = ({
     contact = {
       buttonMask,
       last: point,
+      path: [point],
       pendingIds: new Set(),
       pointerId,
       pointerType,
@@ -681,7 +692,12 @@ export const attachInkPick = ({
     }
     if (event.pointerId !== active.pointerId) return;
 
-    const mask = 'buttonMask' in active ? active.buttonMask : 1;
+    const mask =
+      'buttonMask' in active
+        ? active.buttonMask
+        : active.pointerType === 'pen' && (event.buttons & 2) !== 0
+          ? 2
+          : 1;
 
     // A chord reports the active button's lift as a move.
     if (!(event.buttons & mask)) {
@@ -874,11 +890,17 @@ export const attachInkPick = ({
     collectEraseHits(current, releasePoint);
 
     const { read } = view.plugin(InkPlugin);
+    const isPartial =
+      current.tool.type === 'erase' && current.tool.mode === 'partial';
+    const erasePath = current.path;
+    const eraseRadius = current.radius;
     const toRemove = [...current.pendingIds].filter((id) => {
       const mark = read.mark(id);
 
       return mark !== undefined && canErase(mark);
     });
+    const paintedSnapshot = isPartial ? painted() : [];
+    const dropOrigin = isPartial ? inkLayerOriginOf(layer) : null;
 
     end();
     if (event.pointerType === 'mouse' && tool()?.type === 'erase') {
@@ -889,9 +911,25 @@ export const attachInkPick = ({
       }
     }
     if (toRemove.length > 0) {
-      editor.update((tx) => {
-        tx.plugin(BaseInkPlugin).remove(toRemove);
-      });
+      if (isPartial && dropOrigin) {
+        const hitSet = new Set(toRemove);
+        const items = paintedSnapshot.filter((entry) =>
+          hitSet.has(entry.mark.id)
+        );
+
+        applyPartialErase({
+          editor,
+          eraserPath: erasePath,
+          eraserRadius: eraseRadius,
+          items,
+          origin: dropOrigin,
+          view,
+        });
+      } else {
+        editor.update((tx) => {
+          tx.plugin(BaseInkPlugin).remove(toRemove);
+        });
+      }
     }
     if (event.pointerType === 'mouse') {
       focusInkView(view, layer);

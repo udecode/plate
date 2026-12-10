@@ -42,6 +42,7 @@ import {
 } from './inkPlacement.internal';
 import { InkPlugin } from './InkPlugin';
 import { attachInkPresence } from './inkPresence.internal';
+import { InkSelectionBox } from './InkSelectionBox.internal';
 import { observeInkLayout } from './inkWatch.internal';
 
 const ARRIVE_MS = 50;
@@ -314,6 +315,9 @@ function InkLayer({
     null
   );
   const paintedRef = React.useRef<InkPlaced>(NOTHING_PLACED);
+  const [selectionPainted, setSelectionPainted] = React.useState<
+    InkPlaced['ink']
+  >([]);
   const surface = React.useMemo(
     () =>
       highlightsGroup && strokesGroup
@@ -624,6 +628,9 @@ function InkLayer({
       surface.paint(next.ink);
       attached.onPainted();
       layer.style.setProperty('min-height', `${next.bottom}px`);
+      if (tools.get('picked').length > 0) {
+        setSelectionPainted(next.ink);
+      }
     };
     const stopArriving = () => {
       stopArrival?.();
@@ -788,6 +795,9 @@ function InkLayer({
         end();
         schedule();
       }
+      if (state.picked !== previous.picked) {
+        setSelectionPainted(state.picked.length > 0 ? painted.ink : []);
+      }
     });
     const stopViewState = subscribeEditorViewState(view, (change) => {
       if (change !== 'readOnly' && change !== 'authored') return;
@@ -873,6 +883,16 @@ function InkLayer({
         />
       </svg>
       <InkBrushCursor activeTool={activeTool} layer={layer} />
+      <InkSelectionBox
+        activeTool={activeTool?.type === 'lasso'}
+        editor={editor}
+        layer={layer}
+        onAnchorFlash={surface?.flashAnchors}
+        painted={selectionPainted}
+        picked={picked}
+        readOnly={readOnly}
+        view={view}
+      />
       <InkHoverCard
         activeTool={activeTool !== null}
         editableRef={editableRef}

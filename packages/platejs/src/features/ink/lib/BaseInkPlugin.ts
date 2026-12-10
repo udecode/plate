@@ -266,7 +266,7 @@ export type InkMarkInput = Readonly<{
  */
 export type InkTool =
   | Readonly<{ brush: InkBrush; type: 'draw' }>
-  | Readonly<{ size: number; type: 'erase' }>
+  | Readonly<{ mode?: 'partial' | 'stroke'; size: number; type: 'erase' }>
   | Readonly<{ type: 'lasso' }>;
 
 /** How a view renders digitized marks: hidden, dimmed at 30% opacity, or full opacity. */
@@ -2275,6 +2275,117 @@ export const BaseInkPlugin = definePlugin('ink', {
         if (readRecord(digitized, id)) tx.records.drop(DIGITIZED, id);
       }
     }),
+    /**
+     * Update brush properties (`color`, `opacity`, `size`) on one or more
+     * authorized, non-digitized marks in one atomic undo step. Returns updated
+     * mark ids.
+     */
+    updateMarks: txLocate(
+      false,
+      (
+        ids: readonly string[],
+        patch: Readonly<{ brush: Partial<InkBrush> }>
+      ): string[] => {
+        const { brush } = patch;
+        const set: Record<string, unknown> = {};
+
+        if (brush.color !== undefined) {
+          if (typeof brush.color !== 'string' || brush.color.length === 0) {
+            return [];
+          }
+          set.color = brush.color;
+        }
+        if (brush.opacity !== undefined) {
+          if (
+            !Number.isFinite(brush.opacity) ||
+            brush.opacity <= 0 ||
+            brush.opacity > 1
+          ) {
+            return [];
+          }
+          set.opacity = brush.opacity;
+        }
+        if (brush.size !== undefined) {
+          if (!Number.isFinite(brush.size) || brush.size <= 0) {
+            return [];
+          }
+          set.size = brush.size;
+        }
+        if (Object.keys(set).length === 0) return [];
+
+        const store = getValueRecords(tx.value());
+        const marks = getRecordSetVersion(store, MARKS);
+        const digitized = getRecordSetVersion(store, DIGITIZED);
+        const updated: string[] = [];
+
+        for (const id of new Set(ids)) {
+          const record = readRecord(marks, id);
+
+          if (
+            !record ||
+            readEffectiveDigitized(editor, digitized, id) !== undefined ||
+            !canRemoveMarkAuthor(editor, record.author)
+          ) {
+            continue;
+          }
+          tx.records.patch(MARKS, id, { set });
+          updated.push(id);
+        }
+
+        return updated;
+      }
+    ),
+    /**
+     * Duplicate one or more authorized, non-digitized marks with an optional
+     * pixel offset (`dx`, `dy`, default 12px each) in one atomic undo step.
+     * Returns the newly created mark ids.
+     */
+    duplicateMarks: txStored(
+      (
+        ids: readonly string[],
+        offset: Readonly<{ dx?: number; dy?: number }> = {}
+      ): string[] => {
+        const dx = Number.isFinite(offset.dx) ? (offset.dx as number) : 12;
+        const dy = Number.isFinite(offset.dy) ? (offset.dy as number) : 12;
+        const store = getValueRecords(tx.value());
+        const marks = getRecordSetVersion(store, MARKS);
+        const copies = getRecordSetVersion(store, COPIES);
+        const digitized = getRecordSetVersion(store, DIGITIZED);
+        const author = readEditorAuthor(editor);
+        const created: string[] = [];
+
+        for (const id of new Set(ids)) {
+          const record = readRecord(marks, id);
+
+          if (
+            !record ||
+            readEffectiveDigitized(editor, digitized, id) !== undefined ||
+            !canRemoveMarkAuthor(editor, record.author)
+          ) {
+            continue;
+          }
+
+          const decoded = markIn(id, record, copies);
+
+          if (!decoded) continue;
+
+          const shiftedSamples: InkSample[] = decoded.samples.map(
+            ([x, y, p, t]) => roundSample([x + dx, y + dy, p, t])
+          );
+          const nextId = `m_${nanoid()}`;
+
+          tx.records.put(MARKS, nextId, {
+            ...record,
+            at: Date.now(),
+            author,
+            points: encodeSamples(shiftedSamples),
+          });
+          created.push(nextId);
+        }
+
+        return created;
+      }
+    ),
     /**
      * Mark or unmark `ids` as digitized. Passing `InkDigitizedMeta` always
      * writes the normalized metadata so round and provenance fields update

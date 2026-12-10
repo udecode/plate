@@ -5,6 +5,7 @@ import {
   CheckCheckIcon,
   CheckIcon,
   ChevronDownIcon,
+  CopyIcon,
   EyeIcon,
   EyeOffIcon,
   HandIcon,
@@ -1277,6 +1278,26 @@ export function InkDock() {
     });
   };
 
+  const handleDuplicate = () => {
+    if (!canEdit || pickedDeletable.length === 0) return;
+
+    let created: string[] = [];
+
+    editor.update((tx) => {
+      created = tx.plugin(InkPlugin).duplicateMarks(pickedDeletable);
+    });
+    if (created.length > 0) {
+      editor.plugin(InkPlugin).api.setPicked(created);
+    }
+  };
+
+  const handleRecolorPicked = (patch: Partial<InkBrush>) => {
+    if (!canEdit || pickedDeletable.length === 0) return;
+    editor.update((tx) => {
+      tx.plugin(InkPlugin).updateMarks(pickedDeletable, { brush: patch });
+    });
+  };
+
   const setKind = (
     kind: InkToolKind,
     byKeyboard: boolean,
@@ -1306,8 +1327,18 @@ export function InkDock() {
     const ink = editor.plugin(InkPlugin);
     const current = ink.viewStore.get('tool');
 
-    if (current?.type === 'erase') ink.api.setTool({ size, type: 'erase' });
-    else setBrush({ size });
+    if (current?.type === 'erase') {
+      ink.api.setTool({ mode: current.mode, size, type: 'erase' });
+    } else setBrush({ size });
+  };
+
+  const setEraserMode = (mode: 'partial' | 'stroke') => {
+    const ink = editor.plugin(InkPlugin);
+    const current = ink.viewStore.get('tool');
+
+    if (current?.type === 'erase') {
+      ink.api.setTool({ mode, size: current.size, type: 'erase' });
+    }
   };
 
   const showLasso = pickedShown.length > 0 || pickedDigitized.length > 0;
@@ -1428,17 +1459,71 @@ export function InkDock() {
                   </Button>
                 )}
                 {pickedDeletable.length > 0 && (
-                  <Button
-                    className="group"
-                    disabled={!canEdit}
-                    onClick={handleDelete}
-                    onMouseDown={keepFocus}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <InkTrashIcon className="me-1.5 size-3.5" />
-                    Delete
-                  </Button>
+                  <>
+                    <div
+                      aria-label="Recolor selected ink"
+                      className="flex items-center gap-1 px-1"
+                      role="group"
+                    >
+                      {INK_PEN_COLORS.map((swatch) => (
+                        <button
+                          aria-label={`Color ${swatch.label}`}
+                          className="size-4 rounded-full border border-border/80 transition-transform hover:scale-110"
+                          disabled={!canEdit}
+                          key={swatch.value}
+                          onClick={() =>
+                            handleRecolorPicked({ color: swatch.value })
+                          }
+                          onMouseDown={keepFocus}
+                          style={{ background: swatch.value }}
+                          title={`Recolor ${swatch.label}`}
+                          type="button"
+                        />
+                      ))}
+                    </div>
+                    <div
+                      aria-label="Width of selected ink"
+                      className="flex items-center gap-0.5"
+                      role="group"
+                    >
+                      {INK_PEN_SIZES.map((size, idx) => (
+                        <button
+                          aria-label={`Set width ${SIZE_NAMES[idx][0]}`}
+                          className="h-6 rounded px-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                          disabled={!canEdit}
+                          key={size}
+                          onClick={() => handleRecolorPicked({ size })}
+                          onMouseDown={keepFocus}
+                          title={`Width ${SIZE_NAMES[idx][0]}`}
+                          type="button"
+                        >
+                          {SIZE_NAMES[idx][1]}
+                        </button>
+                      ))}
+                    </div>
+                    <Button
+                      aria-label="Duplicate selected ink"
+                      disabled={!canEdit}
+                      onClick={handleDuplicate}
+                      onMouseDown={keepFocus}
+                      size="icon-sm"
+                      title="Duplicate selected ink"
+                      variant="ghost"
+                    >
+                      <CopyIcon className="size-3.5" />
+                    </Button>
+                    <Button
+                      className="group"
+                      disabled={!canEdit}
+                      onClick={handleDelete}
+                      onMouseDown={keepFocus}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      <InkTrashIcon className="me-1.5 size-3.5" />
+                      Delete
+                    </Button>
+                  </>
                 )}
               </>
             )}
@@ -1779,6 +1864,32 @@ export function InkDock() {
                     </button>
                   ))}
                 </div>
+                {activeKind === 'eraser' && tool?.type === 'erase' && (
+                  <div
+                    aria-label="Eraser mode"
+                    className="grid grid-cols-2 gap-1"
+                    data-slot="ink-eraser-mode-toggle"
+                    role="group"
+                  >
+                    {(
+                      [
+                        ['stroke', 'Whole'],
+                        ['partial', 'Partial'],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <button
+                        aria-pressed={(tool.mode ?? 'stroke') === mode}
+                        className="flex h-7 items-center justify-center rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                        key={mode}
+                        onClick={() => setEraserMode(mode)}
+                        onMouseDown={keepFocus}
+                        type="button"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {activeBrush && (
                   <>
                     <div

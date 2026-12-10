@@ -12,6 +12,10 @@ export const isStylusEraser = (event: PointerEvent) =>
   event.pointerType === 'pen' &&
   (event.button === 5 || (event.buttons & 32) !== 0);
 
+export const isStylusBarrelButton = (event: PointerEvent) =>
+  event.pointerType === 'pen' &&
+  (event.button === 2 || (event.buttons & 2) !== 0);
+
 export const isStylusTouch = (touch: Touch) =>
   (touch as Touch & { touchType?: string }).touchType === 'stylus';
 
@@ -39,7 +43,12 @@ export const inkPressure = (
   size: number
 ) => {
   if (event.pointerType === 'pen') {
-    return Math.min(1, Math.max(0, event.pressure));
+    const base = Math.min(1, Math.max(0, event.pressure));
+    const tiltDeg = Math.hypot(event.tiltX || 0, event.tiltY || 0);
+    const tiltBoost =
+      tiltDeg > 25 ? Math.min(0.25, ((tiltDeg - 25) / 65) * 0.25) : 0;
+
+    return Math.min(1, base + tiltBoost);
   }
 
   return previous

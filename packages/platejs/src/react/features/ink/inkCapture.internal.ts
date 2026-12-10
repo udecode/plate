@@ -55,6 +55,14 @@ import {
   clipCandidateBox,
   type InkElementBoxes,
 } from './inkScrollClip.internal';
+import {
+  buildStraightSamples,
+  HOLD_SNAP_MS,
+  HOLD_SNAP_RADIUS,
+  snapAxisEndpoint,
+  snapHeldStroke,
+  snapHighlighterSamples,
+} from './inkShapes.internal';
 import { type InkLayoutChange, keepsLayouts } from './inkWatch.internal';
 
 type Point = InkPoint2D;
@@ -69,98 +77,6 @@ type Epoch = {
   snapped: 'hold' | 'shift' | false;
   readonly start: number;
   readonly voidBlock?: EnteredVoid;
-};
-
-const HOLD_SNAP_MS = 350;
-const HOLD_SNAP_RADIUS = 6;
-const HOLD_SNAP_MIN_LENGTH = 28;
-const HOLD_SNAP_MIN_STRAIGHTNESS = 0.88;
-const AXIS_SNAP_SLOPE = Math.tan((8 * Math.PI) / 180);
-const STRAIGHT_STEP_PX = 12;
-
-const snapAxisEndpoint = (start: Point, end: Point): Point => {
-  const dx = end[0] - start[0];
-  const dy = end[1] - start[1];
-
-  if (
-    Math.abs(dx) >= Math.abs(dy) &&
-    Math.abs(dy) <= Math.abs(dx) * AXIS_SNAP_SLOPE
-  ) {
-    return [roundPixel(end[0]), roundPixel(start[1])];
-  }
-  if (
-    Math.abs(dy) > Math.abs(dx) &&
-    Math.abs(dx) <= Math.abs(dy) * AXIS_SNAP_SLOPE
-  ) {
-    return [roundPixel(start[0]), roundPixel(end[1])];
-  }
-
-  return [roundPixel(end[0]), roundPixel(end[1])];
-};
-
-const canStraightenStroke = (samples: readonly InkSample[]): boolean => {
-  if (samples.length < 3) return false;
-
-  const first = samples[0];
-  const last = samples.at(-1);
-
-  if (!last) return false;
-  const dx = last[0] - first[0];
-  const dy = last[1] - first[1];
-  const chord = Math.hypot(dx, dy);
-
-  if (chord < HOLD_SNAP_MIN_LENGTH) return false;
-
-  let pathLength = 0;
-  let maxDeviation = 0;
-
-  for (let i = 1; i < samples.length; i += 1) {
-    const prev = samples[i - 1];
-    const curr = samples[i];
-
-    pathLength += Math.hypot(curr[0] - prev[0], curr[1] - prev[1]);
-    const cross = Math.abs(
-      dx * (curr[1] - first[1]) - dy * (curr[0] - first[0])
-    );
-    const deviation = cross / chord;
-
-    if (deviation > maxDeviation) maxDeviation = deviation;
-  }
-
-  if (pathLength === 0 || chord / pathLength < HOLD_SNAP_MIN_STRAIGHTNESS) {
-    return false;
-  }
-
-  return maxDeviation <= Math.max(12, chord * 0.14);
-};
-
-const buildStraightSamples = (
-  start: InkSample,
-  endPoint: Point,
-  endPressure: number,
-  endTime: number
-): InkSample[] => {
-  const dist = Math.hypot(endPoint[0] - start[0], endPoint[1] - start[1]);
-  const steps = Math.max(2, Math.ceil(dist / STRAIGHT_STEP_PX));
-  const safeEndTime = Math.max(start[3], endTime);
-  const next: InkSample[] = [];
-
-  for (let i = 0; i <= steps; i += 1) {
-    const t = i / steps;
-    const prevTime = next.at(-1)?.[3] ?? start[3];
-    const rawTime = start[3] + (safeEndTime - start[3]) * t;
-
-    next.push(
-      roundSample([
-        start[0] + (endPoint[0] - start[0]) * t,
-        start[1] + (endPoint[1] - start[1]) * t,
-        start[2] + (endPressure - start[2]) * t,
-        Math.max(prevTime, rawTime),
-      ])
-    );
-  }
-
-  return next;
 };
 
 const heldBy = (epoch: Epoch) =>
@@ -244,22 +160,12 @@ export const attachInkCapture = ({
     dwellTimer = setTimeout(() => {
       dwellTimer = null;
       if (!contact || !epoch || epoch.snapped) return;
-      if (!canStraightenStroke(epoch.samples)) return;
 
-      const first = epoch.samples[0];
-      const last = epoch.samples.at(-1);
+      const snapped = snapHeldStroke(epoch.samples);
 
-      if (!last) return;
-      const snappedEnd = snapAxisEndpoint(
-        [first[0], first[1]],
-        [last[0], last[1]]
-      );
+      if (!snapped) return;
 
-      epoch.samples.splice(
-        0,
-        epoch.samples.length,
-        ...buildStraightSamples(first, snappedEnd, last[2], last[3])
-      );
+      epoch.samples.splice(0, epoch.samples.length, ...snapped);
       epoch.snapped = 'hold';
       draw();
     }, HOLD_SNAP_MS);
@@ -466,6 +372,24 @@ export const attachInkCapture = ({
 
     epoch = null;
     if (!done) return false;
+
+    if (
+      contact &&
+      contact.brush.opacity < 1 &&
+      !done.snapped &&
+      !done.voidBlock &&
+      done.blocks.length === 1
+    ) {
+      const snapped = snapHighlighterSamples(
+        done.samples,
+        done.blocks[0].live.lines,
+        done.blocks[0].live.box.top
+      );
+
+      if (snapped) {
+        done.samples.splice(0, done.samples.length, ...snapped);
+      }
+    }
 
     if (
       done.snapped &&

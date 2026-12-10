@@ -19,6 +19,7 @@ export type InkToolKind = 'eraser' | 'highlighter' | 'lasso' | 'pen';
 
 /** The brush each Draw tool comes back with, shared by every view of one editor. */
 export type InkBrushPrefs = Readonly<{
+  eraserMode: 'partial' | 'stroke';
   eraserSize: number;
   highlighter: InkBrush;
   lastKind: InkToolKind;
@@ -50,6 +51,7 @@ export const INK_HIGHLIGHT_SIZES = [12, 16, 22] as const;
 export const INK_ERASER_SIZES = [12, 16, 24] as const;
 
 const DEFAULT_PREFS: InkBrushPrefs = Object.freeze({
+  eraserMode: 'stroke',
   eraserSize: INK_ERASER_SIZES[1],
   highlighter: Object.freeze({
     color: INK_HIGHLIGHT_COLORS[0].value,
@@ -83,6 +85,7 @@ const sameBrush = (a: InkBrush, b: InkBrush) =>
   a.color === b.color && a.opacity === b.opacity && a.size === b.size;
 
 const samePrefs = (a: InkBrushPrefs, b: InkBrushPrefs) =>
+  a.eraserMode === b.eraserMode &&
   a.eraserSize === b.eraserSize &&
   a.lastKind === b.lastKind &&
   sameBrush(a.highlighter, b.highlighter) &&
@@ -101,7 +104,13 @@ export const toolForInkKind = (
   prefs: InkBrushPrefs,
   kind: InkToolKind
 ): InkTool => {
-  if (kind === 'eraser') return { size: prefs.eraserSize, type: 'erase' };
+  if (kind === 'eraser') {
+    return {
+      mode: prefs.eraserMode,
+      size: prefs.eraserSize,
+      type: 'erase',
+    };
+  }
   if (kind === 'lasso') return { type: 'lasso' };
 
   return { brush: prefs[kind], type: 'draw' };
@@ -142,7 +151,12 @@ const rememberTool = (editor: Editor, tool: InkTool) => {
 
   updateInkBrushPrefs(editor, (prefs) => {
     if (tool.type === 'erase') {
-      return { ...prefs, eraserSize: tool.size, lastKind: kind };
+      return {
+        ...prefs,
+        eraserMode: tool.mode ?? 'stroke',
+        eraserSize: tool.size,
+        lastKind: kind,
+      };
     }
     if (tool.type === 'lasso') return { ...prefs, lastKind: kind };
 
