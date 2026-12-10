@@ -8,7 +8,12 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import type { Editor, EditorDocumentValue, PluginReference } from 'platejs';
+import type {
+  Editor,
+  EditorApplicationSchema,
+  EditorDocumentValue,
+  PluginReference,
+} from 'platejs';
 import {
   ARTIFACT_DESIGN_TOKEN_KEYS,
   type ArtifactDesignRecord,
@@ -342,6 +347,7 @@ export function ArtifactDesignWorkspace({
   reloadingBlocks = false,
   savedPresets,
   savingState = false,
+  schema,
   status = null,
   syncEnabled = false,
   syncStatusSlot,
@@ -358,6 +364,7 @@ export function ArtifactDesignWorkspace({
   reloadingBlocks?: boolean;
   savedPresets?: readonly DesignSystemPreset[];
   savingState?: boolean;
+  schema?: EditorApplicationSchema;
   status?: Readonly<{ ok: boolean; text: string }> | null;
   syncEnabled?: boolean;
   syncStatusSlot?: React.ReactNode;
@@ -368,6 +375,7 @@ export function ArtifactDesignWorkspace({
       ? undefined
       : (initialDocument ?? buildInitialDesignDoc()),
     plugins: [...ArtifactDesignKit, ...(plugins ?? [])],
+    ...(schema ? { schema } : {}),
   });
   // Selecting on the record set re-renders for local edits, undo, and
   // remote room commits alike.

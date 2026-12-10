@@ -9,7 +9,11 @@ import {
   StickyNoteIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue, PluginReference } from 'platejs';
+import type {
+  EditorApplicationSchema,
+  EditorDocumentValue,
+  PluginReference,
+} from 'platejs';
 import {
   BoardArrowPlugin,
   BoardFramePlugin,
@@ -305,6 +309,7 @@ export function ArtifactWhiteboardWorkspace({
   initialDocument,
   onQuoteToChat,
   plugins,
+  schema,
   syncEnabled = false,
   syncStatusSlot,
   title = 'Whiteboard & Ink',
@@ -314,6 +319,7 @@ export function ArtifactWhiteboardWorkspace({
   initialDocument?: EditorDocumentValue;
   onQuoteToChat?: (text: string) => void;
   plugins?: readonly PluginReference[];
+  schema?: EditorApplicationSchema;
   syncEnabled?: boolean;
   syncStatusSlot?: React.ReactNode;
   title?: string;
@@ -324,6 +330,7 @@ export function ArtifactWhiteboardWorkspace({
       ? SYNCED_PLACEHOLDER_DOC
       : (initialDocument ?? INITIAL_WHITEBOARD_DOC),
     plugins: [...ArtifactWhiteboardKit, ...(plugins ?? [])],
+    ...(schema ? { schema } : {}),
   });
 
   const addStickyNote = () => {

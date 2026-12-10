@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import {
   createEditorView,
+  type EditorApplicationSchema,
   type EditorDocumentValue,
   type PluginReference,
 } from 'platejs';
@@ -698,6 +699,7 @@ function ArtifactEditorHost({
   initialValue,
   onValueChange,
   plugins,
+  schema,
   shortcutsEnabled = true,
   shortcutsScope,
   userId,
@@ -707,6 +709,7 @@ function ArtifactEditorHost({
   initialValue: EditorDocumentValue;
   onValueChange: (value: EditorDocumentValue) => void;
   plugins: readonly PluginReference[];
+  schema?: EditorApplicationSchema;
   shortcutsEnabled?: boolean;
   shortcutsScope?: React.RefObject<HTMLElement | null>;
   userId: string;
@@ -715,6 +718,7 @@ function ArtifactEditorHost({
   const editor = useCreateEditor({
     initialValue,
     plugins,
+    ...(schema ? { schema } : {}),
     userId,
   });
 
@@ -779,6 +783,7 @@ export function AgentArtifactWorkspace({
   renderMessageBody,
   renderShare,
   reviewComments = NO_COMMENTS,
+  schema,
   stageOverride,
   starterPrompts,
   streamIntervalMs = 55,
@@ -847,6 +852,8 @@ export function AgentArtifactWorkspace({
   /** Replaces the Share popover body while keeping the header Share trigger anchored `align="end"`. */
   renderShare?: (ctx: AgentWorkspaceShareRenderContext) => React.ReactNode;
   reviewComments?: readonly ArtifactReviewComment[];
+  /** Optional named schema passed to the live artifact editor. */
+  schema?: EditorApplicationSchema;
   /** Replaces the artifact stage in the split layout while the chat stays mounted. */
   stageOverride?: React.ReactNode;
   /** One-click prompts shown above the composer; each sends a turn. */
@@ -1915,6 +1922,7 @@ export function AgentArtifactWorkspace({
           setDocs((prev) => ({ ...prev, [active.id]: value }));
         }}
         plugins={editorPlugins}
+        schema={schema}
         shortcutsEnabled={
           !activeExtraTab && activePreview === null && paneMode === 'edit'
         }

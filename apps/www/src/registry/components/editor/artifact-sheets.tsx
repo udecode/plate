@@ -9,7 +9,7 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import type { PluginReference, Value } from 'platejs';
+import type { EditorApplicationSchema, PluginReference, Value } from 'platejs';
 import {
   createMemoryDatabaseStore,
   type DatabaseAutofillAdapter,
@@ -633,6 +633,7 @@ export function ArtifactSheetsWorkspace({
   initialDocument,
   onQuoteToChat,
   plugins,
+  schema,
   syncEnabled = false,
   syncStatusSlot,
   title = 'Q4 Pricing & Capacity Model',
@@ -643,6 +644,7 @@ export function ArtifactSheetsWorkspace({
   initialDocument?: Value;
   onQuoteToChat?: (text: string) => void;
   plugins?: readonly PluginReference[];
+  schema?: EditorApplicationSchema;
   syncEnabled?: boolean;
   syncStatusSlot?: React.ReactNode;
   title?: string;
@@ -656,6 +658,7 @@ export function ArtifactSheetsWorkspace({
       ? SYNCED_PLACEHOLDER_SHEET_DOC
       : (initialDocument ?? createInitialSheetDocument()),
     plugins: [...ArtifactSheetsKit, ...(plugins ?? [])],
+    ...(schema ? { schema } : {}),
   });
 
   React.useEffect(() => {
