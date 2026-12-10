@@ -1,18 +1,21 @@
 import { hasAuthoredRuntime } from '../core/authored-runtime';
-import { isDocumentView } from '../core/document-view-read';
-import { getActiveEditorTransaction } from '../core/public-state';
+import {
+  getActiveEditorTransaction,
+  withEditorUpdateRootScope,
+  withTransactionSpecDraftRead,
+} from '../core/public-state';
 import { createEditorViewRuntime } from '../editor-runtime-view';
 import type {
-  Decoration,
   DecorationRefresh,
+  Descendant,
   Editor,
   EditorCommit,
-  NodeEntry,
+  EditorCoreUpdateTransaction,
   NodeKey,
   Point,
   RootKey,
 } from '../index';
-import { NodeApi, PathApi, PointApi, RangeApi, TextApi } from '../index';
+import { PointApi, RangeApi } from '../index';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
 import {
   getAttachedTelemetrySink,
@@ -23,35 +26,46 @@ import {
 import { TelemetryOp } from '../telemetry/types';
 import {
   addRootKey,
-  buildSegments,
+  applyIncrementalCommit,
+  sameMatch,
+} from './controller-index';
+import {
+  buildFullSearchState,
+  type ControllerMutableSlots,
+  createReplaceOps,
+  findReplaceToken,
+} from './controller-replace';
+import {
+  isAuthoredPreview,
+  type ProjectedViewCache,
+  readSearchControllerDecorations,
+  REGISTERED_SEARCH_CONTROLLERS,
+} from './decorations';
+import { createForeignSearchManager } from './foreign-sources';
+import {
+  DEFAULT_SEARCH_OPTIONS,
+  isValidRangeInChildren,
+  type NormalizedSearchOptions,
+  normalizeSearchOptions,
+  sameSearchOptions,
+} from './query';
+import {
+  createActiveAnchor,
   EMPTY_INDEXED_MATCHES,
   firstNotBefore,
-  freezeMatch,
-  recordParentShift,
-  rootOfPoint,
-  type RootSearchCache,
-  sameMatch,
-  sameSegments,
-  stampRoot,
-} from './controller-helpers';
-import { createControllerIndexer } from './controller-index';
-import { createControllerMatcher } from './controller-match';
-import { createControllerReplacer } from './controller-replace';
-import {
-  CONTROLLER_BRIDGES,
-  createControllerRuntime,
-  defaultFindAttributes,
-  findReplaceToken,
   getGlobalIndexOf,
-  getMatchAt,
-  getSearchControllerBridge,
-  isAuthoredPreview,
+  getMatchEntryAt,
   materializeMatches,
-  type SearchDecorationReadOptions,
-} from './controller-state';
-import { normalizeSearchOptions, sameSearchOptions } from './query';
+  resolveActiveAnchorStart,
+  resolveActiveIndex,
+  resolveDeletedUnownedIndex,
+  rootOfMatch,
+  rootOfPoint,
+  type SearchState,
+} from './root-order';
 import type {
   IndexedSearchMatch,
+  SearchActiveEntry,
   SearchController,
   SearchControllerOptions,
   SearchControllerReplaceOptions,
@@ -60,7 +74,27 @@ import type {
   SearchOptions,
 } from './types';
 
-export { getSearchControllerBridge };
+type HeldRootRefresh = Readonly<{
+  children: readonly Descendant[];
+  keys: Set<NodeKey> | 'all';
+}>;
+
+const sameSnapshot = (
+  a: SearchControllerSnapshot,
+  b: SearchControllerSnapshot
+): boolean =>
+  a.activeIndex === b.activeIndex &&
+  a.activeMatch === b.activeMatch &&
+  a.activeForeignMatch === b.activeForeignMatch &&
+  a.caseSensitive === b.caseSensitive &&
+  a.count === b.count &&
+  a.foreignCount === b.foreignCount &&
+  a.totalCount === b.totalCount &&
+  a.error === b.error &&
+  a.query === b.query &&
+  a.regexp === b.regexp &&
+  a.version === b.version &&
+  a.wholeWord === b.wholeWord;
 
 let nextSearchPoolSeq = 0;
 
@@ -73,336 +107,554 @@ export const createSearchController = (
   editor: Editor,
   options?: SearchControllerOptions
 ): SearchController => {
-  const rt = createControllerRuntime(editor);
-  const matcher = createControllerMatcher(rt);
-  const indexer = createControllerIndexer(rt, matcher);
-
-  rt.activateDocumentIndex = (index: number) => {
-    indexer.setActiveIndexInternal(index);
+  const slots: ControllerMutableSlots = {
+    anchored: null,
+    currentActiveIndex: -1,
+    pendingReplaceAfter: null,
+    pendingSkipAdvance: null,
+    searchState: null,
+    txDraft: null,
   };
-  const replacer = createControllerReplacer(rt, matcher, indexer);
+  let currentError: Error | null = null;
+  let currentVersion = 0;
+  let destroyed = false;
+  let nextMatchSeq = 0;
+  let suppressNotifyDepth = 0;
+  let pendingNotify = false;
+  const projectedCache: ProjectedViewCache = {
+    compiled: null,
+    map: new WeakMap(),
+  };
   let unregisterGovernorPool: (() => void) | null = null;
 
-  const observeDecorations = (
-    view: Editor,
-    refresher: (input: DecorationRefresh) => void
-  ): (() => void) => {
-    const viewRoot = view.read.view.root() ?? MAIN_ROOT_KEY;
-    let set = rt.refreshers.get(viewRoot);
+  const heldByRoot = new Map<RootKey, HeldRootRefresh>();
+  const refreshers = new Map<
+    RootKey,
+    Set<(input: DecorationRefresh) => void>
+  >();
+  const snapshotListeners = new Set<
+    (snapshot: SearchControllerSnapshot) => void
+  >();
 
-    if (!set) {
-      set = new Set();
-      rt.refreshers.set(viewRoot, set);
-    }
-    set.add(refresher);
-    if (!rt.search || rt.search.failed) {
-      refresher({ nodeKeys: [] });
-    }
+  const readCommittedChildren = (root: RootKey): readonly Descendant[] =>
+    root === MAIN_ROOT_KEY ? editor.read.children() : editor.read.root(root);
 
-    return () => {
-      const current = rt.refreshers.get(viewRoot);
+  const readDraftChildren = (root: RootKey): readonly Descendant[] =>
+    withTransactionSpecDraftRead(editor, () => readCommittedChildren(root));
 
-      if (!current) return;
-      current.delete(refresher);
-      if (current.size === 0) rt.refreshers.delete(viewRoot);
-    };
+  const allocMatchId = (key: NodeKey | null): string => {
+    nextMatchSeq += 1;
+
+    return `${key ?? ''}:${nextMatchSeq}`;
   };
 
-  const readDecorations = (
-    view: Editor,
-    entry: NodeEntry,
-    readOpts?: SearchDecorationReadOptions
-  ): readonly Decoration[] => {
-    const [node, path] = entry;
+  const releaseAnchored = () => {
+    if (!slots.anchored) return;
+    slots.anchored.anchor.release();
+    for (const fallback of slots.anchored.fallbacks) fallback.release();
+    slots.anchored = null;
+  };
 
-    if (!TextApi.isText(node) || !rt.search || rt.search.failed) return [];
-    const viewRoot = view.read.view.root() ?? MAIN_ROOT_KEY;
-    const rootCache = rt.search.byRoot.get(viewRoot);
+  const releasePendingReplaceAfter = () => {
+    slots.pendingReplaceAfter?.anchor.release();
+    slots.pendingReplaceAfter = null;
+  };
 
-    if (!rootCache) return [];
-    const viewChildren = view.read.children();
-    let matches: readonly IndexedSearchMatch[];
+  const releasePendingSkipAdvance = () => {
+    slots.pendingSkipAdvance?.anchor.release();
+    slots.pendingSkipAdvance = null;
+  };
 
-    if (viewChildren === rootCache.children) {
-      ({ matches } = rootCache);
+  const anchorTo = (
+    match: IndexedSearchMatch | undefined,
+    owners = slots.searchState?.owners
+  ) => {
+    releaseAnchored();
+    if (match) slots.anchored = createActiveAnchor(editor, match, owners);
+  };
+
+  const foreign = createForeignSearchManager(editor, () => {
+    const docCount =
+      slots.searchState && !slots.searchState.failed
+        ? slots.searchState.count
+        : 0;
+    const fState = foreign.state();
+
+    if (
+      docCount === 0 &&
+      fState.matches.length > 0 &&
+      fState.activeForeignIndex === -1
+    ) {
+      foreign.setActiveForeignIndex(0);
     } else if (
-      !rt.search.fromDraft &&
-      rt.search.compiled &&
-      !isDocumentView(view) &&
-      isAuthoredPreview(view) &&
-      rootCache.children === rt.readCommittedChildren(viewRoot)
+      docCount > 0 &&
+      slots.currentActiveIndex === -1 &&
+      fState.activeForeignIndex === -1
     ) {
-      if (rt.projectedViewCacheCompiled !== rt.search.compiled) {
-        rt.projectedViewCache = new WeakMap();
-        rt.projectedViewCacheCompiled = rt.search.compiled;
-      }
-      let projected = rt.projectedViewCache.get(viewChildren);
-
-      if (!projected) {
-        const ranges = NodeApi.findTextRanges(
-          {
-            children: () => viewChildren,
-            nodes: view.read.nodes,
-            schema: view.read.schema,
-          },
-          rt.search.compiled,
-          { caseSensitive: rt.search.options.caseSensitive }
-        );
-
-        projected = ranges.map((range, i) =>
-          freezeMatch(`proj:${viewRoot}:${i}`, stampRoot(range, viewRoot))
-        );
-        rt.projectedViewCache.set(viewChildren, projected);
-      }
-      matches = projected;
-    } else {
-      return [];
+      setActiveIndexInternal(0);
     }
+    currentVersion += 1;
+    notifySnapshotIfChanged();
+  });
 
-    const active = getMatchAt(rt.search, rt.currentActiveIndex);
-    const getAttributes = readOpts?.attributes ?? defaultFindAttributes;
-    const decorations: Decoration[] = [];
+  const buildSnapshot = (): SearchControllerSnapshot => {
+    const s = slots.searchState;
+    const expectedOptions = s?.options ?? DEFAULT_SEARCH_OPTIONS;
+    const docCount = s && !s.failed ? s.count : 0;
+    const activeMatch =
+      getMatchEntryAt(s, slots.currentActiveIndex)?.match ?? null;
+    const fState = foreign.state();
+    const activeForeignMatch =
+      activeMatch === null ? fState.activeForeignMatch : null;
+    const activeEntry: SearchActiveEntry | null = activeMatch
+      ? Object.freeze({ kind: 'document' as const, match: activeMatch })
+      : activeForeignMatch
+        ? Object.freeze({ kind: 'foreign' as const, match: activeForeignMatch })
+        : null;
 
-    for (
-      let index = firstNotBefore(matches, (match) =>
-        PathApi.isBefore(match.range.anchor.path, path)
+    return Object.freeze({
+      activeEntry,
+      activeForeignMatch,
+      activeIndex: slots.currentActiveIndex,
+      activeMatch,
+      caseSensitive: expectedOptions.caseSensitive,
+      count: docCount,
+      error: currentError,
+      foreignCount: fState.matches.length,
+      query: s?.query ?? '',
+      regexp: expectedOptions.regexp,
+      totalCount: docCount + fState.matches.length,
+      version: currentVersion,
+      wholeWord: expectedOptions.wholeWord,
+    });
+  };
+
+  let cachedSnapshot: SearchControllerSnapshot = buildSnapshot();
+
+  const notifySnapshotIfChanged = () => {
+    if (suppressNotifyDepth > 0) {
+      pendingNotify = true;
+
+      return;
+    }
+    const next = buildSnapshot();
+
+    if (sameSnapshot(cachedSnapshot, next)) return;
+    cachedSnapshot = next;
+    for (const listener of snapshotListeners) listener(cachedSnapshot);
+  };
+
+  const batchNotify = (fn: () => void) => {
+    suppressNotifyDepth += 1;
+    try {
+      fn();
+    } finally {
+      suppressNotifyDepth -= 1;
+      if (suppressNotifyDepth === 0 && pendingNotify) {
+        pendingNotify = false;
+        notifySnapshotIfChanged();
+      }
+    }
+  };
+
+  const emitRefresh = (root: RootKey, input: DecorationRefresh) => {
+    const set = refreshers.get(root);
+
+    if (set) for (const refresher of set) refresher(input);
+  };
+
+  const refreshRoots = (changedByRoot: ReadonlyMap<RootKey, Set<NodeKey>>) => {
+    for (const [root, keys] of changedByRoot) {
+      if (keys.size === 0) continue;
+      const s = slots.searchState;
+      const cached = s?.byRoot.get(root);
+
+      if (cached && cached.children !== readCommittedChildren(root)) {
+        const existing = heldByRoot.get(root);
+        const same = existing && existing.children === cached.children;
+
+        if (same && existing.keys === 'all') {
+          heldByRoot.set(root, { children: cached.children, keys: 'all' });
+        } else {
+          const target =
+            same && existing.keys !== 'all'
+              ? existing.keys
+              : new Set<NodeKey>();
+
+          for (const key of keys) target.add(key);
+          heldByRoot.set(root, { children: cached.children, keys: target });
+        }
+      } else if (!s || s.failed || !cached || cached.matches.length === 0) {
+        emitRefresh(root, { clear: true, nodeKeys: [] });
+      } else {
+        emitRefresh(root, { nodeKeys: [...keys] });
+      }
+    }
+  };
+
+  const settle = (
+    next: SearchState,
+    opts: Readonly<{
+      changedKeys: Map<RootKey, Set<NodeKey>>;
+      error: Error | null;
+      followActive: boolean;
+      matchesChanged: boolean;
+      replaceAfterPoint: Point | null;
+    }>
+  ) => {
+    const {
+      changedKeys,
+      error,
+      followActive,
+      matchesChanged,
+      replaceAfterPoint,
+    } = opts;
+    const previousSearch = slots.searchState;
+    const previousActiveIndex = slots.currentActiveIndex;
+    const previousActiveEntry = getMatchEntryAt(
+      previousSearch,
+      previousActiveIndex
+    );
+    const previousError = currentError;
+    const stored = previousActiveEntry?.match;
+
+    const activeAnchor =
+      next.count > 0 &&
+      followActive &&
+      slots.anchored !== null &&
+      sameMatch(stored, slots.anchored.match)
+        ? slots.anchored
+        : null;
+    const primaryRange = activeAnchor ? activeAnchor.anchor.resolve() : null;
+    const activeStart =
+      replaceAfterPoint ??
+      (primaryRange !== null
+        ? RangeApi.start(primaryRange)
+        : resolveActiveAnchorStart(activeAnchor));
+
+    let nextActiveIndex = -1;
+
+    if (followActive && foreign.state().activeForeignIndex >= 0) {
+      nextActiveIndex = -1;
+    } else if (replaceAfterPoint !== null) {
+      nextActiveIndex =
+        next.count > 0
+          ? resolveActiveIndex(next, replaceAfterPoint, 'after-start')
+          : -1;
+    } else if (
+      !matchesChanged &&
+      primaryRange !== null &&
+      stored !== undefined &&
+      RangeApi.equals(primaryRange, stored.range) &&
+      previousActiveIndex >= 0 &&
+      previousActiveIndex < next.count
+    ) {
+      nextActiveIndex = previousActiveIndex;
+    } else if (activeStart) {
+      nextActiveIndex = resolveActiveIndex(next, activeStart, 'after-end');
+    } else if (activeAnchor && activeAnchor.rootOrder !== null) {
+      nextActiveIndex = resolveDeletedUnownedIndex(
+        next,
+        activeAnchor.rootOrder
       );
-      index < matches.length &&
-      PathApi.equals(matches[index].range.anchor.path, path);
-      index += 1
-    ) {
-      const match = matches[index];
-      const isActive = sameMatch(match, active ?? undefined);
-
-      decorations.push({
-        attributes: getAttributes(match, isActive),
-        key: match.id,
-        range: match.range,
-      });
+    } else if (next.count > 0) {
+      nextActiveIndex = followActive
+        ? Math.max(0, previousActiveIndex) % next.count
+        : 0;
     }
 
-    return decorations;
+    if (nextActiveIndex >= 0) {
+      foreign.setActiveForeignIndex(-1);
+    } else if (
+      followActive &&
+      next.count === 0 &&
+      foreign.matches().length > 0 &&
+      foreign.state().activeForeignIndex === -1
+    ) {
+      foreign.setActiveForeignIndex(0);
+    }
+
+    const activeEntry = getMatchEntryAt(next, nextActiveIndex);
+    const active = activeEntry?.match;
+
+    slots.searchState = next;
+    slots.currentActiveIndex = nextActiveIndex;
+    currentError = error;
+
+    const ownerGraphChanged =
+      active !== undefined &&
+      rootOfMatch(active) !== MAIN_ROOT_KEY &&
+      next.owners !== previousSearch?.owners;
+
+    if (
+      !sameMatch(active, slots.anchored?.match) ||
+      ownerGraphChanged ||
+      (primaryRange && active && !RangeApi.equals(primaryRange, active.range))
+    ) {
+      anchorTo(active, next.owners);
+    }
+
+    const queryOrOptionsChanged =
+      !previousSearch ||
+      next.query !== previousSearch.query ||
+      !sameSearchOptions(next.options, previousSearch.options);
+
+    if (
+      followActive &&
+      !matchesChanged &&
+      !queryOrOptionsChanged &&
+      error === previousError &&
+      nextActiveIndex === previousActiveIndex
+    ) {
+      notifySnapshotIfChanged();
+      if (changedKeys.size > 0) refreshRoots(changedKeys);
+
+      return;
+    }
+
+    if (matchesChanged) currentVersion += 1;
+
+    if (
+      active?.id !== stored?.id ||
+      (active && stored && rootOfMatch(active) !== rootOfMatch(stored))
+    ) {
+      if (previousActiveEntry) {
+        addRootKey(
+          changedKeys,
+          previousActiveEntry.root,
+          previousActiveEntry.anchorKey
+        );
+      }
+      if (activeEntry) {
+        addRootKey(changedKeys, activeEntry.root, activeEntry.anchorKey);
+      }
+    }
+
+    notifySnapshotIfChanged();
+    refreshRoots(changedKeys);
+  };
+
+  const publish = (
+    query: string,
+    opts: NormalizedSearchOptions,
+    followActive: boolean,
+    replaceAfterPoint: Point | null = null
+  ) => {
+    const built = buildFullSearchState(
+      editor,
+      query,
+      opts,
+      slots.searchState,
+      false,
+      allocMatchId
+    );
+
+    if (
+      slots.searchState?.fromDraft &&
+      !built.state.fromDraft &&
+      heldByRoot.size > 0
+    ) {
+      for (const [root, entry] of heldByRoot) {
+        if (
+          entry.children === readCommittedChildren(root) ||
+          entry.keys === 'all'
+        ) {
+          continue;
+        }
+        for (const heldKey of entry.keys) {
+          const alive = withEditorUpdateRootScope(editor, root, () =>
+            Boolean(editor.read.nodes.path(heldKey))
+          );
+
+          if (alive) addRootKey(built.changedKeys, root, heldKey);
+          else built.changedKeys.get(root)?.delete(heldKey);
+        }
+      }
+    }
+
+    settle(built.state, {
+      changedKeys: built.changedKeys,
+      error: built.error,
+      followActive,
+      matchesChanged: built.anyMatchesChanged,
+      replaceAfterPoint,
+    });
+  };
+
+  const setActiveIndexInternal = (index: number): boolean => {
+    const s = slots.searchState;
+
+    if (
+      !s ||
+      s.failed ||
+      s.count === 0 ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= s.count
+    ) {
+      return false;
+    }
+    slots.txDraft = null;
+    releasePendingReplaceAfter();
+    releasePendingSkipAdvance();
+    if (index === slots.currentActiveIndex) {
+      notifySnapshotIfChanged();
+
+      return true;
+    }
+
+    const prevEntry = getMatchEntryAt(s, slots.currentActiveIndex);
+    const nextEntry = getMatchEntryAt(s, index);
+
+    if (!nextEntry) return false;
+
+    slots.currentActiveIndex = index;
+    const cached = s.byRoot.get(nextEntry.root);
+
+    anchorTo(
+      cached &&
+        readDraftChildren(nextEntry.root) === cached.children &&
+        isValidRangeInChildren(cached.children, nextEntry.match.range)
+        ? nextEntry.match
+        : undefined
+    );
+
+    const changedKeys = new Map<RootKey, Set<NodeKey>>();
+
+    if (prevEntry) addRootKey(changedKeys, prevEntry.root, prevEntry.anchorKey);
+    addRootKey(changedKeys, nextEntry.root, nextEntry.anchorKey);
+
+    notifySnapshotIfChanged();
+    refreshRoots(changedKeys);
+
+    return true;
+  };
+
+  const activateGlobal = (index: number): boolean => {
+    const s = slots.searchState;
+    const docCount = s && !s.failed ? s.count : 0;
+    const foreignCount = foreign.matches().length;
+
+    if (index >= 0 && index < docCount) {
+      foreign.setActiveForeignIndex(-1);
+
+      return setActiveIndexInternal(index);
+    }
+    if (index >= docCount && index < docCount + foreignCount) {
+      if (slots.currentActiveIndex !== -1 && s) {
+        const prevActive = getMatchEntryAt(s, slots.currentActiveIndex)?.match;
+
+        slots.currentActiveIndex = -1;
+        releaseAnchored();
+        if (prevActive) {
+          emitRefresh(rootOfPoint(prevActive.range.anchor), {
+            nodeKeys: 'all',
+          });
+        }
+      }
+      foreign.setActiveForeignIndex(index - docCount);
+      currentVersion += 1;
+      notifySnapshotIfChanged();
+
+      return true;
+    }
+
+    return setActiveIndexInternal(index);
+  };
+
+  const replaceOps = createReplaceOps({
+    allocMatchId,
+    editor,
+    publish,
+    readCommittedChildren,
+    readDraftChildren,
+    releasePendingReplaceAfter,
+    releasePendingSkipAdvance,
+    setActiveIndexInternal,
+    slots,
+  });
+
+  const runInTx = <T>(
+    targetView: Editor,
+    fn: (tx: EditorCoreUpdateTransaction) => T
+  ): T => {
+    const activeTx = getActiveEditorTransaction(targetView);
+
+    if (activeTx) return fn(activeTx);
+    let result!: T;
+
+    targetView.update((tx) => {
+      result = fn(tx);
+    });
+
+    return result;
   };
 
   const handleCommit = (commit: EditorCommit) => {
-    if (rt.destroyed) return;
-    rt.txDraft = null;
+    if (destroyed) return;
+    slots.txDraft = null;
     const replaceAfterPoint =
-      rt.pendingReplaceAfter &&
-      commit.annotations[findReplaceToken.key] === rt.pendingReplaceAfter.token
-        ? rt.pendingReplaceAfter.anchor.resolve()
+      slots.pendingReplaceAfter &&
+      commit.annotations[findReplaceToken.key] ===
+        slots.pendingReplaceAfter.token
+        ? slots.pendingReplaceAfter.anchor.resolve()
         : null;
 
-    rt.releasePendingReplaceAfter();
+    releasePendingReplaceAfter();
 
-    if (rt.search && !rt.search.query) {
+    const s = slots.searchState;
+
+    if (s && !s.query) {
       for (const root of commit.changes.deleteRoots) {
-        rt.search.byRoot.delete(root);
-        rt.search.activeRoots.delete(root);
+        s.byRoot.delete(root);
+        s.activeRoots.delete(root);
       }
     }
 
-    if (rt.search?.query) {
-      const schemaCurrent =
-        rt.search.schema === rt.editor.read.schema.identity();
-
+    if (s?.query) {
       if (
-        !schemaCurrent ||
-        rt.search.failed ||
-        rt.search.fromDraft ||
-        !rt.search.compiled
+        s.schema !== editor.read.schema.identity() ||
+        s.failed ||
+        s.fromDraft
       ) {
-        indexer.publish(
-          rt.search.query,
-          rt.search.options,
-          true,
-          replaceAfterPoint
-        );
+        publish(s.query, s.options, true, replaceAfterPoint);
       } else {
-        const changedRangeCount = new Map<RootKey, number>();
+        const result = applyIncrementalCommit(
+          editor,
+          s,
+          commit,
+          readDraftChildren,
+          allocMatchId
+        );
 
-        commit.changes.iterChangedRanges((root) => {
-          const key = root ?? MAIN_ROOT_KEY;
-
-          changedRangeCount.set(key, (changedRangeCount.get(key) ?? 0) + 1);
-        });
-        const changedRoots = new Set<RootKey>(changedRangeCount.keys());
-
-        for (const root of commit.changes.createRoots) {
-          changedRoots.add(root);
-        }
-        for (const root of commit.changes.deleteRoots) {
-          changedRoots.add(root);
-        }
-
-        if (changedRoots.size > 0) {
-          const pendingUpdates: Array<
-            readonly [RootKey, RootSearchCache | null]
-          > = [];
-          const pendingShifts: Array<
-            readonly [RootKey, Readonly<{ delta: number; from: number }>]
-          > = [];
-          const changedKeys = new Map<RootKey, Set<NodeKey>>();
-          let anyMatchesChanged = false;
-          let needsOwnerRefresh =
-            commit.changes.createRoots.size > 0 ||
-            commit.changes.deleteRoots.size > 0;
-          let failed = false;
-
-          for (const root of changedRoots) {
-            if (
-              root !== MAIN_ROOT_KEY &&
-              commit.changes.deleteRoots.has(root)
-            ) {
-              const prev = rt.search.byRoot.get(root);
-
-              if (prev) {
-                if (prev.matches.length > 0) {
-                  anyMatchesChanged = true;
-                  for (const key of prev.anchorKeys) {
-                    addRootKey(changedKeys, root, key);
-                  }
-                }
-                pendingUpdates.push([root, null]);
-              }
-              continue;
-            }
-
-            const prevCache = rt.search.byRoot.get(root);
-            const nextChildren = rt.readDraftChildren(root);
-
-            if (prevCache && nextChildren === prevCache.children) continue;
-
-            let hintRange: readonly [number, number] | null = null;
-
-            if (
-              prevCache &&
-              (root !== MAIN_ROOT_KEY ||
-                commit.before.children === prevCache.children) &&
-              changedRangeCount.get(root) === 1
-            ) {
-              const topRanges = commit.changed.topLevelRanges(
-                root === MAIN_ROOT_KEY ? undefined : root
-              );
-
-              if (topRanges.length === 1) {
-                [hintRange] = topRanges;
-              }
-            }
-
-            const updated = indexer.updateRootCache(
-              root,
-              prevCache,
-              nextChildren,
-              rt.search.compiled,
-              rt.search.options,
-              changedKeys,
-              hintRange
-            );
-
-            if (!updated) {
-              failed = true;
-              break;
-            }
-            pendingUpdates.push([root, updated.cache]);
-            if (updated.shift) pendingShifts.push([root, updated.shift]);
-            if (updated.matchesChanged) anyMatchesChanged = true;
-            if (updated.touchedOwners) needsOwnerRefresh = true;
-          }
-
-          if (failed) {
-            indexer.publish(
-              rt.search.query,
-              rt.search.options,
-              true,
-              replaceAfterPoint
-            );
-          } else {
-            const nextOwners = needsOwnerRefresh
-              ? matcher.readOwnerGraph()
-              : rt.search.owners;
-            const activeRoots = new Set(rt.search.activeRoots);
-            const byRoot = new Map(rt.search.byRoot);
-
-            for (const [root, cache] of pendingUpdates) {
-              if (cache === null) {
-                byRoot.delete(root);
-                activeRoots.delete(root);
-              } else {
-                byRoot.set(root, cache);
-                if (cache.matches.length > 0) activeRoots.add(root);
-                else activeRoots.delete(root);
-              }
-            }
-            if (!needsOwnerRefresh) {
-              for (const [parentRoot, shift] of pendingShifts) {
-                recordParentShift(
-                  nextOwners,
-                  parentRoot,
-                  shift.from,
-                  shift.delta
-                );
-              }
-            }
-            const built =
-              !anyMatchesChanged && !needsOwnerRefresh
-                ? {
-                    byRootSegments: rt.search.byRootSegments,
-                    count: rt.search.count,
-                    segments: rt.search.segments,
-                  }
-                : buildSegments(byRoot, activeRoots, nextOwners);
-            const segmentsChanged = !sameSegments(
-              rt.search.segments,
-              built.segments
-            );
-            const matchesChanged = anyMatchesChanged || segmentsChanged;
-
-            const currentSearch = rt.search;
-
-            rt.batchNotify(() => {
-              rt.foreign.reorder();
-              indexer.settle(
-                {
-                  ...currentSearch,
-                  activeRoots,
-                  byRoot,
-                  byRootSegments: built.byRootSegments,
-                  count: built.count,
-                  fromDraft: false,
-                  mergedMatches: matchesChanged
-                    ? null
-                    : currentSearch.mergedMatches,
-                  owners: nextOwners,
-                  segments: built.segments,
-                },
-                {
-                  changedKeys,
-                  error: null,
-                  followActive: true,
-                  matchesChanged,
-                  replaceAfterPoint,
-                }
-              );
+        if (result === 'fallback') {
+          publish(s.query, s.options, true, replaceAfterPoint);
+        } else if (result !== 'noop') {
+          batchNotify(() => {
+            foreign.reorder();
+            settle(result.nextState, {
+              changedKeys: result.changedKeys,
+              error: null,
+              followActive: true,
+              matchesChanged: result.matchesChanged,
+              replaceAfterPoint,
             });
-          }
+          });
         }
       }
     }
 
-    if (rt.heldAllRoots) {
-      rt.heldAllRoots = false;
-      rt.heldByRoot.clear();
-      rt.sendAllRoots();
-    } else if (rt.heldByRoot.size > 0) {
-      const entries = [...rt.heldByRoot];
+    if (heldByRoot.size > 0) {
+      const entries = [...heldByRoot];
 
-      rt.heldByRoot.clear();
+      heldByRoot.clear();
       for (const [root, entry] of entries) {
-        if (entry.children === rt.readCommittedChildren(root)) {
-          rt.sendToRoot(root, entry.keys === 'all' ? 'all' : [...entry.keys]);
-        } else if (!rt.search?.query) {
-          rt.sendToRoot(root, 'all');
+        if (entry.children === readCommittedChildren(root)) {
+          emitRefresh(root, {
+            nodeKeys: entry.keys === 'all' ? 'all' : [...entry.keys],
+          });
+        } else if (!slots.searchState?.query) {
+          emitRefresh(root, { nodeKeys: 'all' });
         }
       }
     }
@@ -411,7 +663,7 @@ export const createSearchController = (
   const resolveWriteView = (
     opts?: SearchControllerReplaceOptions
   ): Editor | null => {
-    const baseView = opts?.view ?? rt.editor;
+    const baseView = opts?.view ?? editor;
 
     if (opts?.intent !== 'propose') return baseView;
     if (!hasAuthoredRuntime(baseView) || isAuthoredPreview(baseView)) {
@@ -427,329 +679,232 @@ export const createSearchController = (
   const unsubscribeCommit =
     options?.commitMode === 'manual'
       ? null
-      : rt.editor.subscribeCommit(handleCommit);
-
-  const destroy = () => {
-    if (rt.destroyed) return;
-    rt.destroyed = true;
-    unsubscribeCommit?.();
-    rt.foreign.destroy();
-    rt.releaseAnchored();
-    rt.releasePendingReplaceAfter();
-    rt.releasePendingSkipAdvance();
-    rt.txDraft = null;
-    rt.projectedViewCache = new WeakMap();
-    rt.projectedViewCacheCompiled = null;
-    rt.refreshers.clear();
-    rt.invalidationListeners.clear();
-    rt.snapshotListeners.clear();
-    rt.heldByRoot.clear();
-    rt.heldAllRoots = false;
-    unregisterGovernorPool?.();
-    unregisterGovernorPool = null;
-  };
+      : editor.subscribeCommit(handleCommit);
 
   const resolveSearchSink = () =>
-    getAttachedTelemetrySink(controller) ?? getAttachedTelemetrySink(rt.editor);
+    getAttachedTelemetrySink(controller) ?? getAttachedTelemetrySink(editor);
 
   const searchApi = (query: string, opts?: SearchOptions) =>
     runTelemetrySyncSpan(resolveSearchSink(), TelemetryOp.SearchQuery, () => {
-      rt.txDraft = null;
-      rt.releasePendingReplaceAfter();
-      rt.releasePendingSkipAdvance();
+      slots.txDraft = null;
+      releasePendingReplaceAfter();
+      releasePendingSkipAdvance();
       const normalized = normalizeSearchOptions(opts);
+      const s = slots.searchState;
 
       if (
-        !rt.search ||
-        query !== rt.search.query ||
-        !sameSearchOptions(normalized, rt.search.options) ||
-        rt.search.failed ||
-        rt.search.fromDraft ||
-        rt.search.schema !== rt.editor.read.schema.identity() ||
-        getActiveEditorTransaction(rt.editor) !== null
+        !s ||
+        query !== s.query ||
+        !sameSearchOptions(normalized, s.options) ||
+        s.failed ||
+        s.fromDraft ||
+        s.schema !== editor.read.schema.identity() ||
+        getActiveEditorTransaction(editor) !== null
       ) {
-        rt.batchNotify(() => {
-          indexer.publish(query, normalized, false);
-          const failed = rt.search?.failed ?? false;
+        batchNotify(() => {
+          publish(query, normalized, false);
+          const failed = slots.searchState?.failed ?? false;
 
-          rt.foreign.query(query, normalized, failed);
-          if (
+          foreign.query(query, normalized, failed);
+          foreign.setActiveForeignIndex(
             !failed &&
-            query !== '' &&
-            (rt.search?.count ?? 0) === 0 &&
-            rt.foreign.matches().length > 0
-          ) {
-            rt.foreign.setActiveForeignIndex(0);
-          } else {
-            rt.foreign.setActiveForeignIndex(-1);
-          }
+              query !== '' &&
+              (slots.searchState?.count ?? 0) === 0 &&
+              foreign.matches().length > 0
+              ? 0
+              : -1
+          );
         });
       }
 
-      rt.notifySnapshotIfChanged();
+      notifySnapshotIfChanged();
     });
 
   const controller: SearchController = Object.freeze({
     clear: () => {
-      rt.foreign.clear();
+      foreign.clear();
       searchApi('');
     },
-    destroy,
-    foreignMatches: () => rt.foreign.matches(),
+    destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
+      unsubscribeCommit?.();
+      foreign.destroy();
+      releaseAnchored();
+      releasePendingReplaceAfter();
+      releasePendingSkipAdvance();
+      slots.txDraft = null;
+      projectedCache.map = new WeakMap();
+      projectedCache.compiled = null;
+      refreshers.clear();
+      snapshotListeners.clear();
+      heldByRoot.clear();
+      unregisterGovernorPool?.();
+      unregisterGovernorPool = null;
+    },
+    foreignMatches: () => foreign.matches(),
     handleCommit,
     matchAt: (point: Point): SearchMatchLocation | null => {
-      if (!rt.search || rt.search.failed || rt.search.count === 0) return null;
+      const s = slots.searchState;
+
+      if (!s || s.failed || s.count === 0) return null;
       const root = rootOfPoint(point);
-      const cache = rt.search.byRoot.get(root);
+      const cache = s.byRoot.get(root);
 
       if (!cache || cache.matches.length === 0) return null;
 
       const localIndex = firstNotBefore(
         cache.matches,
-        (match) => PointApi.compare(RangeApi.end(match.range), point) < 0
+        (m) => PointApi.compare(RangeApi.end(m.range), point) < 0
       );
       const match = cache.matches[localIndex];
 
-      if (!match) return null;
       if (
+        !match ||
         PointApi.compare(RangeApi.start(match.range), point) > 0 ||
         PointApi.compare(point, RangeApi.end(match.range)) > 0
       ) {
         return null;
       }
-      const index = getGlobalIndexOf(rt.search, root, localIndex);
+      const index = getGlobalIndexOf(s, root, localIndex);
 
       return index === -1 ? null : { index, match };
     },
     matches: (
       opts?: Readonly<{ root?: RootKey }>
     ): readonly IndexedSearchMatch[] => {
-      if (!rt.search || rt.search.failed || rt.search.count === 0) {
-        return EMPTY_INDEXED_MATCHES;
-      }
-      if (opts?.root !== undefined) {
-        return (
-          rt.search.byRoot.get(opts.root)?.matches ?? EMPTY_INDEXED_MATCHES
-        );
-      }
+      const s = slots.searchState;
 
-      return materializeMatches(rt.search);
+      if (!s || s.failed || s.count === 0) return EMPTY_INDEXED_MATCHES;
+
+      return opts?.root !== undefined
+        ? (s.byRoot.get(opts.root)?.matches ?? EMPTY_INDEXED_MATCHES)
+        : materializeMatches(s);
     },
     move: (delta: -1 | 1) => {
-      if (!rt.search || rt.search.failed) return;
-      const docCount = rt.search.count;
-      const foreignCount = rt.foreign.matches().length;
-      const totalCount = docCount + foreignCount;
+      const s = slots.searchState;
+
+      if (!s || s.failed) return;
+      const docCount = s.count;
+      const totalCount = docCount + foreign.matches().length;
 
       if (totalCount === 0) return;
-
-      const currentForeign = rt.foreign.state().activeForeignIndex;
+      const currentForeign = foreign.state().activeForeignIndex;
       const currentGlobal =
-        rt.currentActiveIndex >= 0
-          ? rt.currentActiveIndex
+        slots.currentActiveIndex >= 0
+          ? slots.currentActiveIndex
           : currentForeign >= 0
             ? docCount + currentForeign
             : 0;
-      const nextGlobal = (currentGlobal + delta + totalCount) % totalCount;
 
-      if (nextGlobal < docCount) {
-        rt.foreign.setActiveForeignIndex(-1);
-        indexer.setActiveIndexInternal(nextGlobal);
-      } else {
-        if (rt.currentActiveIndex !== -1) {
-          const prevActive = getMatchAt(rt.search, rt.currentActiveIndex);
-
-          rt.currentActiveIndex = -1;
-          rt.releaseAnchored();
-          if (prevActive) {
-            const root = rootOfPoint(prevActive.range.anchor);
-
-            rt.sendToRoot(root, 'all');
-          }
-        }
-        rt.foreign.setActiveForeignIndex(nextGlobal - docCount);
-        rt.currentVersion += 1;
-        rt.notifySnapshotIfChanged();
-      }
+      activateGlobal((currentGlobal + delta + totalCount) % totalCount);
     },
-    observeDecorations,
-    readDecorations,
-    registerForeignSource: (source) => rt.foreign.register(source),
-    replace: (
-      replacement: string,
-      opts?: SearchControllerReplaceOptions
-    ): boolean =>
-      runTelemetrySyncSpan(
-        resolveSearchSink(),
-        TelemetryOp.SearchReplace,
-        () => {
-          const targetView = resolveWriteView(opts);
+    observeDecorations: (view, refresher) => {
+      const viewRoot = view.read.view.root() ?? MAIN_ROOT_KEY;
+      const set = refreshers.get(viewRoot) ?? new Set();
 
-          if (!targetView) return false;
-          const activeTx = getActiveEditorTransaction(targetView);
-
-          if (activeTx) {
-            return replacer.replaceInTx(
-              targetView,
-              activeTx,
-              replacement,
-              opts
-            );
-          }
-          let result = false;
-
-          targetView.update((tx) => {
-            result = replacer.replaceInTx(targetView, tx, replacement, opts);
-          });
-
-          return result;
-        }
-      ),
-    replaceAll: (
-      replacement: string,
-      opts?: SearchControllerReplaceOptions
-    ): number =>
-      runTelemetrySyncSpan(
-        resolveSearchSink(),
-        TelemetryOp.SearchReplace,
-        () => {
-          const targetView = resolveWriteView(opts);
-
-          if (!targetView) return 0;
-          const activeTx = getActiveEditorTransaction(targetView);
-
-          if (activeTx) {
-            return replacer.replaceAllInTx(
-              targetView,
-              activeTx,
-              replacement,
-              opts
-            );
-          }
-          let replaced = 0;
-
-          targetView.update((tx) => {
-            replaced = replacer.replaceAllInTx(
-              targetView,
-              tx,
-              replacement,
-              opts
-            );
-          });
-
-          return replaced;
-        }
-      ),
-    replaceAllInTx: replacer.replaceAllInTx,
-    replaceForeignMatch: (id: string, replacement: string): boolean =>
-      rt.foreign.replace(id, replacement),
-    replaceInTx: replacer.replaceInTx,
-    revealForeignMatch: (id: string): boolean => rt.foreign.reveal(id),
-    search: searchApi,
-    select: (opts?: Readonly<{ view?: Editor }>): boolean => {
-      const targetView = opts?.view ?? rt.editor;
-      const activeTx = getActiveEditorTransaction(targetView);
-
-      if (activeTx) {
-        return replacer.selectInTx(targetView, activeTx);
+      set.add(refresher);
+      refreshers.set(viewRoot, set);
+      if (!slots.searchState || slots.searchState.failed) {
+        refresher({ nodeKeys: [] });
       }
-      let selected = false;
-
-      targetView.update((tx) => {
-        selected = replacer.selectInTx(targetView, tx);
-      });
-
-      return selected;
-    },
-    selectInTx: replacer.selectInTx,
-    setActiveIndex: (index: number): boolean => {
-      const docCount = rt.search && !rt.search.failed ? rt.search.count : 0;
-      const foreignCount = rt.foreign.matches().length;
-
-      if (index >= 0 && index < docCount) {
-        rt.foreign.setActiveForeignIndex(-1);
-        return indexer.setActiveIndexInternal(index);
-      }
-      if (index >= docCount && index < docCount + foreignCount) {
-        if (rt.currentActiveIndex !== -1 && rt.search) {
-          const prevActive = getMatchAt(rt.search, rt.currentActiveIndex);
-
-          rt.currentActiveIndex = -1;
-          rt.releaseAnchored();
-          if (prevActive) {
-            rt.sendToRoot(rootOfPoint(prevActive.range.anchor), 'all');
-          }
-        }
-        rt.foreign.setActiveForeignIndex(index - docCount);
-        rt.currentVersion += 1;
-        rt.notifySnapshotIfChanged();
-        return true;
-      }
-
-      return indexer.setActiveIndexInternal(index);
-    },
-    snapshot: (): SearchControllerSnapshot => rt.cachedSnapshot,
-    subscribe: (listener: (snapshot: SearchControllerSnapshot) => void) => {
-      rt.snapshotListeners.add(listener);
 
       return () => {
-        rt.snapshotListeners.delete(listener);
+        const current = refreshers.get(viewRoot);
+
+        if (!current) return;
+        current.delete(refresher);
+        if (current.size === 0) refreshers.delete(viewRoot);
+      };
+    },
+    readDecorations: (view, entry, readOpts) =>
+      readSearchControllerDecorations(
+        slots.searchState,
+        slots.currentActiveIndex,
+        readCommittedChildren,
+        projectedCache,
+        view,
+        entry,
+        readOpts
+      ),
+    registerForeignSource: (source) => foreign.register(source),
+    replace: (replacement, opts) =>
+      runTelemetrySyncSpan(
+        resolveSearchSink(),
+        TelemetryOp.SearchReplace,
+        () => {
+          const targetView = resolveWriteView(opts);
+
+          return targetView
+            ? runInTx(targetView, (tx) =>
+                replaceOps.replaceInTx(targetView, tx, replacement, opts)
+              )
+            : false;
+        }
+      ),
+    replaceAll: (replacement, opts) =>
+      runTelemetrySyncSpan(
+        resolveSearchSink(),
+        TelemetryOp.SearchReplace,
+        () => {
+          const targetView = resolveWriteView(opts);
+
+          return targetView
+            ? runInTx(targetView, (tx) =>
+                replaceOps.replaceAllInTx(targetView, tx, replacement, opts)
+              )
+            : 0;
+        }
+      ),
+    replaceForeignMatch: (id, replacement) => foreign.replace(id, replacement),
+    revealForeignMatch: (id) => foreign.reveal(id),
+    search: searchApi,
+    select: (opts) => runInTx(opts?.view ?? editor, replaceOps.selectInTx),
+    setActiveIndex: activateGlobal,
+    snapshot: () => cachedSnapshot,
+    subscribe: (listener) => {
+      snapshotListeners.add(listener);
+
+      return () => {
+        snapshotListeners.delete(listener);
       };
     },
   });
 
-  CONTROLLER_BRIDGES.set(
-    controller,
-    Object.freeze({
-      editor: rt.editor,
-      handleCommit,
-      observeDecorations,
-      readDecorations,
-      replaceAllInTx: replacer.replaceAllInTx,
-      replaceInTx: replacer.replaceInTx,
-      selectInTx: replacer.selectInTx,
-      subscribeInvalidation: (listener) => {
-        rt.invalidationListeners.add(listener);
-
-        return () => {
-          rt.invalidationListeners.delete(listener);
-        };
-      },
-    })
-  );
-
+  REGISTERED_SEARCH_CONTROLLERS.add(controller);
   registerTelemetryHost(controller);
   registerMemoryGovernorHost(controller, {
     attach: (governor) => {
       nextSearchPoolSeq += 1;
-      const poolId = `search:${nextSearchPoolSeq}`;
       const estimatePinnedBytes = (): number => {
-        if (!rt.search) return 0;
+        const s = slots.searchState;
+
+        if (!s) return 0;
         let bytes = 0;
 
-        for (const rootCache of rt.search.byRoot.values()) {
+        for (const rootCache of s.byRoot.values()) {
           bytes += 128 + rootCache.matches.length * 160;
         }
 
         return bytes;
       };
       const estimateDisposableBytes = (): number =>
-        rt.search?.mergedMatches ? rt.search.mergedMatches.length * 96 : 0;
+        slots.searchState?.mergedMatches
+          ? slots.searchState.mergedMatches.length * 96
+          : 0;
 
       const unregister = governor.registerPool({
         evictBytes: (targetBytes) => {
           if (targetBytes <= 0) return 0;
           const disposable = estimateDisposableBytes();
 
-          if (rt.search) {
-            rt.search.mergedMatches = null;
-          }
-          rt.projectedViewCache = new WeakMap();
-          rt.projectedViewCacheCompiled = null;
+          if (slots.searchState) slots.searchState.mergedMatches = null;
+          projectedCache.map = new WeakMap();
+          projectedCache.compiled = null;
 
           return disposable;
         },
-        id: poolId,
+        id: `search:${nextSearchPoolSeq}`,
         pinnedBytes: estimatePinnedBytes,
         tier: 0,
         usedBytes: () => estimatePinnedBytes() + estimateDisposableBytes(),

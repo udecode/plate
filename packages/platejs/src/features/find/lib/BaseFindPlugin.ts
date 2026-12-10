@@ -152,19 +152,19 @@ export const BaseFindPlugin = definePlugin('find', {
         return controller.snapshot().count;
       },
     },
-    update: ({ editor: view, tx }) => ({
+    update: ({ editor: view }) => ({
       /**
        * Select the current result in its document root from any view; returns
        * false without an active match. Focus remains owned by the caller's view.
        */
-      select: txSelection(() => controller.selectInTx(view, tx)),
+      select: txSelection(() => controller.select({ view })),
       /**
        * Replace the active match with `replacement` text as its own undo step
        * (when no history tag is already set) and advance past the replaced range.
        */
       replace: txStored(
         (replacement: string, options?: FindReplaceOptions): boolean =>
-          controller.replaceInTx(view, tx, replacement, options)
+          controller.replace(replacement, { ...options, view })
       ),
       /**
        * Replace every writable, content-only match in the current query with
@@ -172,7 +172,7 @@ export const BaseFindPlugin = definePlugin('find', {
        */
       replaceAll: txStored(
         (replacement: string, options?: FindReplaceOptions): number =>
-          controller.replaceAllInTx(view, tx, replacement, options)
+          controller.replaceAll(replacement, { ...options, view })
       ),
     }),
     decorate: {

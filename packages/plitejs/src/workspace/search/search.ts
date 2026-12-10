@@ -3,6 +3,7 @@ import type {
   Descendant,
   Editor,
   EditorDocumentValue,
+  EditorLens,
   Element,
   NamedRootKey,
   RootKey,
@@ -23,9 +24,10 @@ import {
   createMultiBuffer,
   type ExcerptInput,
 } from '../multibuffer/multibuffer';
+import type { DocumentBlockBatch } from '../skeleton/index';
 import { openDocumentSkeleton } from '../skeleton/open-skeleton';
 import type { DocId, Workspace } from '../types';
-import { getWorkspaceHost } from '../workspace-host';
+import { getWorkspaceHost, type WorkspaceRuntimeHost } from '../workspace-host';
 import {
   assertNotAborted,
   composeOptionalLenses,
@@ -62,6 +64,36 @@ export {
   type WorkspaceSearchPrefilter,
   type WorkspaceSearchQuery,
 } from './search-types';
+
+const assertBatchMatchesRevision = (
+  batch: DocumentBlockBatch | null,
+  pinnedRevision: string
+): DocumentBlockBatch => {
+  if (
+    batch === null ||
+    batch.revisionMismatch ||
+    batch.viewRevision !== pinnedRevision
+  ) {
+    throw new SearchRevisionMismatchError(
+      pinnedRevision,
+      batch?.viewRevision ?? null
+    );
+  }
+
+  return batch;
+};
+
+const addBatchBlocks = (
+  target: Map<number, Readonly<{ id: string; node: Descendant }>>,
+  batch: DocumentBlockBatch
+): void => {
+  for (const item of batch.blocks) {
+    target.set(item.index, {
+      id: item.id,
+      node: item.node as unknown as Descendant,
+    });
+  }
+};
 
 /**
  * Stream literal, whole-word, or regular-expression matches across a `#27` `DocumentSkeletonView`
@@ -114,6 +146,7 @@ export async function* createSkeletonSearchCursor(
   );
   const maxMatchesPerRun =
     options?.maxMatchesPerRun ?? DEFAULT_MAX_MATCHES_PER_RUN;
+  const fetchOpts = options?.signal ? { signal: options.signal } : undefined;
 
   const assertRevisionCurrent = (): void => {
     assertNotAborted(options?.signal);
@@ -134,7 +167,7 @@ export async function* createSkeletonSearchCursor(
   while (cursor < endBlock) {
     assertRevisionCurrent();
     const batchEnd = Math.min(endBlock, cursor + batchSize);
-    const batch = await source.blocks(
+    const rawBatch = await source.blocks(
       {
         expectedRevision: pinnedRevision,
         ...(options?.maxBatchBytes !== undefined
@@ -142,33 +175,17 @@ export async function* createSkeletonSearchCursor(
           : {}),
         range: { end: batchEnd, start: cursor },
       },
-      options?.signal ? { signal: options.signal } : undefined
+      fetchOpts
     );
 
     assertRevisionCurrent();
-
-    if (
-      batch === null ||
-      batch.revisionMismatch ||
-      batch.viewRevision !== pinnedRevision
-    ) {
-      throw new SearchRevisionMismatchError(
-        pinnedRevision,
-        batch?.viewRevision ?? null
-      );
-    }
-
+    const batch = assertBatchMatchesRevision(rawBatch, pinnedRevision);
     const hydratedByIndex = new Map<
       number,
       Readonly<{ id: string; node: Descendant }>
     >();
 
-    for (const item of batch.blocks) {
-      hydratedByIndex.set(item.index, {
-        id: item.id,
-        node: item.node as unknown as Descendant,
-      });
-    }
+    addBatchBlocks(hydratedByIndex, batch);
 
     if (batch.unchangedIds && batch.unchangedIds.length > 0) {
       const missingIds: string[] = [];
@@ -183,7 +200,6 @@ export async function* createSkeletonSearchCursor(
 
         if (meta) indexById.set(meta.id, idx);
       }
-
       for (const unchangedId of batch.unchangedIds) {
         const idx = indexById.get(unchangedId);
 
@@ -199,44 +215,27 @@ export async function* createSkeletonSearchCursor(
           missingIds.push(unchangedId);
         }
       }
-
       if (missingIds.length > 0) {
-        const refetched = await source.blocks(
-          {
-            blockIds: missingIds,
-            expectedRevision: pinnedRevision,
-          },
-          options?.signal ? { signal: options.signal } : undefined
+        const rawRefetched = await source.blocks(
+          { blockIds: missingIds, expectedRevision: pinnedRevision },
+          fetchOpts
         );
 
         assertRevisionCurrent();
-        if (
-          refetched === null ||
-          refetched.revisionMismatch ||
-          refetched.viewRevision !== pinnedRevision
-        ) {
-          throw new SearchRevisionMismatchError(
-            pinnedRevision,
-            refetched?.viewRevision ?? null
-          );
-        }
-        for (const item of refetched.blocks) {
-          hydratedByIndex.set(item.index, {
-            id: item.id,
-            node: item.node as unknown as Descendant,
-          });
-        }
+        addBatchBlocks(
+          hydratedByIndex,
+          assertBatchMatchesRevision(rawRefetched, pinnedRevision)
+        );
       }
     }
 
-    const sortedIndexes = [...hydratedByIndex.keys()].sort((a, b) => a - b);
-
-    for (const blockIndex of sortedIndexes) {
+    for (const blockIndex of [...hydratedByIndex.keys()].sort(
+      (a, b) => a - b
+    )) {
       assertRevisionCurrent();
       const entry = hydratedByIndex.get(blockIndex);
 
       if (!entry) continue;
-
       for (const match of iterateNodeTextMatches(
         entry.node,
         [blockIndex],
@@ -299,6 +298,73 @@ const iterateDocumentValueRoots = (
   return roots;
 };
 
+const readProjectedColdDoc = async <
+  TEditor extends EditorRuntimeCarrier = Editor,
+>(
+  workspace: Workspace<TEditor>,
+  host: WorkspaceRuntimeHost | undefined,
+  docId: DocId,
+  effectiveLens: EditorLens | undefined,
+  isGrantChanged: () => boolean
+): Promise<EditorDocumentValue | null> => {
+  const rawDoc = await workspace.readDocument(docId);
+
+  if (isGrantChanged() || !rawDoc) return null;
+
+  return effectiveLens
+    ? projectColdDocumentWithLens(host, docId, rawDoc, effectiveLens)
+    : rawDoc;
+};
+
+function* scanSourceHits(
+  docId: DocId,
+  source: Editor | readonly Descendant[],
+  query: WorkspaceSearchQuery,
+  compiledText: CompiledSearchQuery | null,
+  options: Readonly<{
+    allRoots?: boolean;
+    contentOnly?: boolean;
+    limit: number;
+    root?: RootKey;
+    signal?: AbortSignal;
+  }>
+): IterableIterator<WorkspaceSearchHit> {
+  if (query.kind === 'text' && compiledText) {
+    for (const match of createSearchCursor(source, compiledText, options)) {
+      yield {
+        ...(match.blockId !== undefined ? { blockId: match.blockId } : {}),
+        blockIndex: match.blockIndex,
+        docId,
+        kind: 'text',
+        range: match.range,
+        ...(match.root !== undefined ? { root: match.root } : {}),
+        textMatch: match,
+      };
+    }
+
+    return;
+  }
+
+  if (query.kind === 'pattern') {
+    for (const match of matchNodes(source, query.pattern, {
+      allRoots: options.allRoots,
+      limit: options.limit,
+      root: options.root,
+      signal: options.signal,
+    })) {
+      yield {
+        ...(match.blockId !== undefined ? { blockId: match.blockId } : {}),
+        blockIndex: match.blockIndex,
+        docId,
+        kind: 'pattern',
+        patternMatch: match,
+        range: match.range,
+        ...(match.root !== undefined ? { root: match.root } : {}),
+      };
+    }
+  }
+}
+
 /**
  * Stream literal, whole-word, regex, or structural `NodePattern` matches across a `#6` `Workspace`.
  * Enforces `#4`/`#13` `EditorLens` confinement uniformly across open docs and cold/evicted docs,
@@ -345,8 +411,10 @@ export async function* searchWorkspace<
     assertNotAborted(options?.signal);
     if (isGrantChanged()) return;
     const handle = workspace.doc(docId);
-    const handleLens = host?.getHandleLens(docId);
-    const effectiveLens = composeOptionalLenses(handleLens, options?.lens);
+    const effectiveLens = composeOptionalLenses(
+      host?.getHandleLens(docId),
+      options?.lens
+    );
     let docYielded = 0;
 
     if (handle?.editor()) {
@@ -354,52 +422,22 @@ export async function* searchWorkspace<
         ? handle.view(options.lens)
         : handle.view()) as unknown as Editor;
 
-      if (query.kind === 'text' && compiledText) {
-        for (const match of createSearchCursor(readEditor, compiledText, {
-          allRoots: true,
-          contentOnly: options?.contentOnly,
-          limit: Math.min(limit - totalYielded, limitPerDoc - docYielded),
-          signal: options?.signal,
-        })) {
-          yield {
-            ...(match.blockId !== undefined ? { blockId: match.blockId } : {}),
-            blockIndex: match.blockIndex,
-            docId,
-            kind: 'text',
-            range: match.range,
-            ...(match.root !== undefined ? { root: match.root } : {}),
-            textMatch: match,
-          };
-          docYielded += 1;
-          totalYielded += 1;
-          if (totalYielded >= limit || docYielded >= limitPerDoc) break;
-        }
-      } else if (query.kind === 'pattern') {
-        for (const match of matchNodes(readEditor, query.pattern, {
-          allRoots: true,
-          limit: Math.min(limit - totalYielded, limitPerDoc - docYielded),
-          signal: options?.signal,
-        })) {
-          yield {
-            ...(match.blockId !== undefined ? { blockId: match.blockId } : {}),
-            blockIndex: match.blockIndex,
-            docId,
-            kind: 'pattern',
-            patternMatch: match,
-            range: match.range,
-            ...(match.root !== undefined ? { root: match.root } : {}),
-          };
-          docYielded += 1;
-          totalYielded += 1;
-          if (totalYielded >= limit || docYielded >= limitPerDoc) break;
-        }
+      for (const hit of scanSourceHits(docId, readEditor, query, compiledText, {
+        allRoots: true,
+        contentOnly: options?.contentOnly,
+        limit: Math.min(limit - totalYielded, limitPerDoc - docYielded),
+        signal: options?.signal,
+      })) {
+        yield hit;
+        docYielded += 1;
+        totalYielded += 1;
+        if (totalYielded >= limit || docYielded >= limitPerDoc) break;
       }
 
       if (totalYielded >= limit) return;
       continue;
     }
 
-    // Cold/evicted doc: use #27 skeleton streaming ONLY when unlensed and text search requested.
     if (
       options?.useSkeletons &&
       !effectiveLens &&
@@ -456,61 +494,34 @@ export async function* searchWorkspace<
       }
     }
 
-    const rawDoc = await workspace.readDocument(docId);
+    const projectedDoc = await readProjectedColdDoc(
+      workspace,
+      host,
+      docId,
+      effectiveLens,
+      isGrantChanged
+    );
 
     if (isGrantChanged()) return;
-    if (!rawDoc) continue;
+    if (!projectedDoc) continue;
 
-    const projectedDoc = effectiveLens
-      ? projectColdDocumentWithLens(host, docId, rawDoc, effectiveLens)
-      : rawDoc;
-
-    const roots = iterateDocumentValueRoots(projectedDoc);
-
-    for (const rootEntry of roots) {
+    for (const rootEntry of iterateDocumentValueRoots(projectedDoc)) {
       assertNotAborted(options?.signal);
-      if (query.kind === 'text' && compiledText) {
-        for (const match of createSearchCursor(
-          rootEntry.children,
-          compiledText,
-          {
-            limit: Math.min(limit - totalYielded, limitPerDoc - docYielded),
-            root: rootEntry.root,
-            signal: options?.signal,
-          }
-        )) {
-          yield {
-            ...(match.blockId !== undefined ? { blockId: match.blockId } : {}),
-            blockIndex: match.blockIndex,
-            docId,
-            kind: 'text',
-            range: match.range,
-            ...(match.root !== undefined ? { root: match.root } : {}),
-            textMatch: match,
-          };
-          docYielded += 1;
-          totalYielded += 1;
-          if (totalYielded >= limit || docYielded >= limitPerDoc) break;
-        }
-      } else if (query.kind === 'pattern') {
-        for (const match of matchNodes(rootEntry.children, query.pattern, {
+      for (const hit of scanSourceHits(
+        docId,
+        rootEntry.children,
+        query,
+        compiledText,
+        {
           limit: Math.min(limit - totalYielded, limitPerDoc - docYielded),
           root: rootEntry.root,
           signal: options?.signal,
-        })) {
-          yield {
-            ...(match.blockId !== undefined ? { blockId: match.blockId } : {}),
-            blockIndex: match.blockIndex,
-            docId,
-            kind: 'pattern',
-            patternMatch: match,
-            range: match.range,
-            ...(match.root !== undefined ? { root: match.root } : {}),
-          };
-          docYielded += 1;
-          totalYielded += 1;
-          if (totalYielded >= limit || docYielded >= limitPerDoc) break;
         }
+      )) {
+        yield hit;
+        docYielded += 1;
+        totalYielded += 1;
+        if (totalYielded >= limit || docYielded >= limitPerDoc) break;
       }
       if (totalYielded >= limit || docYielded >= limitPerDoc) break;
     }
@@ -544,22 +555,19 @@ export const createWorkspaceSearchMultiBuffer = async <
 
   const byDocRoot = new Map<
     string,
-    {
-      docId: DocId;
-      hits: WorkspaceSearchHit[];
-      root: NamedRootKey | undefined;
-    }
+    { docId: DocId; hits: WorkspaceSearchHit[]; root: NamedRootKey | undefined }
   >();
 
   for (const hit of hits) {
     const key = `${hit.docId}\u0000${hit.root ?? ''}`;
-    let group = byDocRoot.get(key);
+    const group = byDocRoot.get(key) ?? {
+      docId: hit.docId,
+      hits: [],
+      root: hit.root,
+    };
 
-    if (!group) {
-      group = { docId: hit.docId, hits: [], root: hit.root };
-      byDocRoot.set(key, group);
-    }
     group.hits.push(hit);
+    byDocRoot.set(key, group);
   }
 
   const excerpts: ExcerptInput[] = [];
@@ -585,23 +593,20 @@ export const createWorkspaceSearchMultiBuffer = async <
 
       children = group.root ? view.read.root(group.root) : view.read.children();
     } else {
-      const rawDoc = await workspace.readDocument(group.docId);
+      const projected = await readProjectedColdDoc(
+        workspace,
+        host,
+        group.docId,
+        effectiveLens,
+        isGrantChanged
+      );
 
       if (isGrantChanged()) {
         skippedHits.push(...group.hits);
         continue;
       }
 
-      if (rawDoc) {
-        const projected = effectiveLens
-          ? projectColdDocumentWithLens(
-              host,
-              group.docId,
-              rawDoc,
-              effectiveLens
-            )
-          : rawDoc;
-
+      if (projected) {
         const projectedRoots = projected.roots as
           | Record<string, readonly Descendant[]>
           | undefined;
@@ -655,20 +660,18 @@ export const createWorkspaceSearchMultiBuffer = async <
             : null;
 
         if (!persistedId) {
-          if (fallbackToFullDoc) {
-            needsFullDocFallback = true;
-          } else {
-            skippedHits.push(hit);
-          }
+          if (fallbackToFullDoc) needsFullDocFallback = true;
+          else skippedHits.push(hit);
           continue;
         }
         resolvedIndex = hit.blockIndex;
       }
 
-      const start = Math.max(0, resolvedIndex - contextBefore);
-      const end = Math.min(children.length - 1, resolvedIndex + contextAfter);
-
-      intervals.push({ end, hits: [hit], start });
+      intervals.push({
+        end: Math.min(children.length - 1, resolvedIndex + contextAfter),
+        hits: [hit],
+        start: Math.max(0, resolvedIndex - contextBefore),
+      });
     }
 
     if (needsFullDocFallback) {
@@ -728,17 +731,14 @@ export const createWorkspaceSearchMultiBuffer = async <
         continue;
       }
 
-      const startBlockId = (children[startIdx] as Element & { id: string }).id;
-      const endBlockId = (children[endIdx] as Element & { id: string }).id;
-
       excerpts.push({
         ...(options?.authored ? { authored: options.authored } : {}),
         doc: group.docId,
         ...(options?.lens ? { lens: options.lens } : {}),
         range: {
-          endBlockId,
+          endBlockId: (children[endIdx] as Element & { id: string }).id,
           kind: 'blocks',
-          startBlockId,
+          startBlockId: (children[startIdx] as Element & { id: string }).id,
         },
         ...(group.root !== undefined ? { root: group.root } : {}),
       });
@@ -755,17 +755,12 @@ export const createWorkspaceSearchMultiBuffer = async <
     ...mbOptions
   } = options ?? {};
 
-  const multiBuffer = createMultiBuffer<TSourceEditor, TCompositeEditor>(
-    workspace,
-    {
-      ...mbOptions,
-      excerpts,
-    }
-  );
-
   return Object.freeze({
     excerptCount: excerpts.length,
-    multiBuffer,
+    multiBuffer: createMultiBuffer<TSourceEditor, TCompositeEditor>(workspace, {
+      ...mbOptions,
+      excerpts,
+    }),
     skippedHits: Object.freeze(skippedHits),
   });
 };

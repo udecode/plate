@@ -1,133 +1,201 @@
-import { hasNonWritableAt } from '../core/non-writable';
 import {
   afterActiveTransactionEnds,
   getActiveEditorTransaction,
   isEditorDryRun,
+  withEditorUpdateRootScope,
+  withTransactionSpecDraftRead,
 } from '../core/public-state';
 import type {
+  Anchor,
   Descendant,
   Editor,
+  EditorCanonicalUpdateTag,
   EditorCoreUpdateTransaction,
   NodeKey,
   Point,
   Range,
   RootKey,
 } from '../index';
-import { ElementApi, RangeApi } from '../index';
+import { defineUpdateAnnotation, ElementApi, RangeApi } from '../index';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
 import {
-  buildSegments,
-  EMPTY_INDEXED_MATCHES,
-  isRangeContentAndNonVoid,
-  isValidRangeInChildren,
-  type OwnerGraph,
-  type RootSearchCache,
+  findMatchesInChildren,
+  markCacheKeys,
+  reconcileMatches,
   sameMatch,
-} from './controller-helpers';
-import type { ControllerIndexer } from './controller-index';
-import type { ControllerMatcher } from './controller-match';
+} from './controller-index';
 import {
-  type CompiledFindRunner,
-  type ControllerRuntime,
-  findReplaceToken,
-  type FoundRanges,
-  getMatchAt,
-  getMatchEntryAt,
-  HISTORY_TAGS,
-  resolveActiveIndex,
-  type SearchState,
-  type TxDraftState,
-} from './controller-state';
-import {
-  applyPreserveCase,
   type CachedRunSegment,
+  checkReplaceableTextRange,
   type CompiledQueryInternal,
   compileSearchQuery,
-  expandCaptureTemplate,
+  compileStickyCaptureRegExp,
   getCompiledQueryInternal,
-  isWholeWordMatch,
-  resolveRangeRunMatch,
-  toFindTextRangesQuery,
-  toStickyRegExp,
+  isValidRangeInChildren,
+  type NormalizedSearchOptions,
+  planTextMatchReplacement,
 } from './query';
+import {
+  type ActiveAnchor,
+  buildSegments,
+  EMPTY_INDEXED_MATCHES,
+  getMatchEntryAt,
+  type OwnerGraph,
+  readOwnerGraph,
+  resolveActiveIndex,
+  type RootSearchCache,
+  type RootSegment,
+  sameSegments,
+  type SearchState,
+} from './root-order';
 import type { SearchReplaceOptions } from './types';
 
-export const createControllerReplacer = (
-  rt: ControllerRuntime,
-  matcher: ControllerMatcher,
-  indexer: ControllerIndexer
+export const findReplaceToken = defineUpdateAnnotation<number>({
+  key: 'find.replaceToken',
+});
+
+const HISTORY_TAGS = [
+  'history-isolate',
+  'history-merge',
+  'history-push',
+  'history-skip',
+] as const satisfies readonly EditorCanonicalUpdateTag[];
+
+type TxDraftState = Readonly<{
+  activeIndex: number;
+  search: SearchState;
+  tx: object;
+}>;
+
+type PendingReplaceAfter = Readonly<{
+  anchor: Anchor<Point>;
+  root: RootKey;
+  token: number;
+  tx: object;
+}>;
+
+export type ControllerMutableSlots = {
+  anchored: ActiveAnchor | null;
+  currentActiveIndex: number;
+  pendingReplaceAfter: PendingReplaceAfter | null;
+  pendingSkipAdvance: Readonly<{ anchor: Anchor<Point>; token: number }> | null;
+  searchState: SearchState | null;
+  txDraft: TxDraftState | null;
+};
+
+export type ControllerReplaceHost = Readonly<{
+  allocMatchId: (key: NodeKey | null) => string;
+  editor: Editor;
+  publish: (
+    query: string,
+    opts: NormalizedSearchOptions,
+    followActive: boolean,
+    replaceAfterPoint?: Point | null
+  ) => void;
+  readCommittedChildren: (root: RootKey) => readonly Descendant[];
+  readDraftChildren: (root: RootKey) => readonly Descendant[];
+  releasePendingReplaceAfter: () => void;
+  releasePendingSkipAdvance: () => void;
+  setActiveIndexInternal: (index: number) => boolean;
+  slots: ControllerMutableSlots;
+}>;
+
+const hasDraftRootDelta = (editor: Editor, owners: OwnerGraph): boolean => {
+  if (!getActiveEditorTransaction(editor)) return false;
+  const committedRoots = editor.read.roots();
+
+  return (
+    committedRoots.length !== owners.order.length ||
+    committedRoots.some((entry, i) => entry.root !== owners.order[i])
+  );
+};
+
+/** Unified full-root scan used by both `publish` and mid-transaction `txDraft`. */
+export const buildFullSearchState = (
+  editor: Editor,
+  query: string,
+  opts: NormalizedSearchOptions,
+  baseSearch: SearchState | null,
+  reuseUnchangedRoots: boolean,
+  allocMatchId: (key: NodeKey | null) => string
 ) => {
-  const hasUncommittedDraftChanges = (owners: OwnerGraph): boolean => {
-    if (indexer.hasDraftRootDelta(owners)) return true;
-    const allRoots: RootKey[] = [MAIN_ROOT_KEY, ...owners.order];
+  const previousByRoot = baseSearch?.byRoot;
+  const owners = readOwnerGraph(editor);
+  const allRoots: RootKey[] = [MAIN_ROOT_KEY, ...owners.order];
+  const byRoot = new Map<RootKey, RootSearchCache>();
+  const activeRoots = new Set<RootKey>();
+  const changedKeys = new Map<RootKey, Set<NodeKey>>();
+  const schemaIdentity = editor.read.schema.identity();
+  let fromDraft = reuseUnchangedRoots || hasDraftRootDelta(editor, owners);
+  let searchError: Error | null = null;
+  let internal: CompiledQueryInternal | null = null;
+  let anyMatchesChanged = false;
 
-    for (const root of allRoots) {
-      if (rt.readDraftChildren(root) !== rt.readCommittedChildren(root)) {
-        return true;
-      }
-    }
+  const readCommitted = (root: RootKey) =>
+    root === MAIN_ROOT_KEY ? editor.read.children() : editor.read.root(root);
 
-    return false;
-  };
-
-  const computeTxDraft = (
-    activeTx: object,
-    baseSearch: SearchState,
-    baseActiveIndex: number,
-    replaceAfterPoint: Point | null
-  ): TxDraftState | null => {
-    const owners = matcher.readOwnerGraph();
-    const allRoots: RootKey[] = [MAIN_ROOT_KEY, ...owners.order];
-    const byRoot = new Map<RootKey, RootSearchCache>();
-    const activeRoots = new Set<RootKey>();
-    const ignoredChangedKeys = new Map<RootKey, Set<NodeKey>>();
-
-    let internal: CompiledQueryInternal | null = null;
-    let compiled: CompiledFindRunner | null = null;
-
+  if (query) {
     try {
-      const compiledHandle = compileSearchQuery(
-        baseSearch.query,
-        baseSearch.options
-      );
-
-      internal = getCompiledQueryInternal(compiledHandle);
-      compiled = toFindTextRangesQuery(internal);
-    } catch {
-      return null;
+      internal = getCompiledQueryInternal(compileSearchQuery(query, opts));
+    } catch (error) {
+      searchError = error instanceof Error ? error : new Error(String(error));
     }
-    if (!compiled) return null;
+  }
 
-    for (const root of allRoots) {
-      const children = rt.readDraftChildren(root);
-      const prevCache = baseSearch.byRoot.get(root);
+  for (const root of allRoots) {
+    const committed = readCommitted(root);
+    const children = withTransactionSpecDraftRead(editor, () =>
+      readCommitted(root)
+    );
 
-      if (
-        prevCache &&
-        prevCache.children === children &&
-        baseSearch.schema === rt.editor.read.schema.identity()
-      ) {
-        if (prevCache.matches.length > 0) activeRoots.add(root);
-        byRoot.set(root, prevCache);
-        continue;
-      }
-      let found: FoundRanges;
+    if (!fromDraft && children !== committed) fromDraft = true;
+    const prevCache = previousByRoot?.get(root);
 
+    if (
+      reuseUnchangedRoots &&
+      !searchError &&
+      prevCache &&
+      prevCache.children === children &&
+      baseSearch?.schema === schemaIdentity
+    ) {
+      if (prevCache.matches.length > 0) activeRoots.add(root);
+      byRoot.set(root, prevCache);
+      continue;
+    }
+
+    let found = {
+      keys: [] as ReadonlyArray<NodeKey | null>,
+      ranges: [] as readonly Range[],
+    };
+
+    if (internal && !internal.isEmpty && !searchError) {
       try {
-        found = matcher.findIn(root, children, compiled, baseSearch.options);
-      } catch {
-        return null;
+        found = findMatchesInChildren(editor, root, children, internal);
+      } catch (error) {
+        searchError = error instanceof Error ? error : new Error(String(error));
       }
-      const nextRoot = matcher.toMatches(
+    }
+
+    if (searchError) {
+      if (markCacheKeys(changedKeys, root, prevCache)) anyMatchesChanged = true;
+      byRoot.set(root, {
+        anchorKeys: [],
+        children,
+        matches: EMPTY_INDEXED_MATCHES,
+      });
+    } else {
+      const nextRoot = reconcileMatches(
         root,
         found,
         prevCache?.matches ?? EMPTY_INDEXED_MATCHES,
         prevCache?.anchorKeys ?? [],
         prevCache?.children,
         children,
-        ignoredChangedKeys
+        changedKeys,
+        allocMatchId
       );
 
+      if (nextRoot.changed) anyMatchesChanged = true;
       if (nextRoot.matches.length > 0) activeRoots.add(root);
       byRoot.set(root, {
         anchorKeys: nextRoot.anchorKeys,
@@ -135,64 +203,96 @@ export const createControllerReplacer = (
         matches: nextRoot.matches,
       });
     }
+  }
 
-    const built = buildSegments(byRoot, activeRoots, owners);
-    const draftSearch: SearchState = {
-      activeRoots,
-      byRoot,
-      byRootSegments: built.byRootSegments,
-      compiled,
-      count: built.count,
-      failed: false,
-      fromDraft: true,
-      internal,
-      mergedMatches: null,
-      options: baseSearch.options,
-      owners,
-      query: baseSearch.query,
-      schema: rt.editor.read.schema.identity(),
-      segments: built.segments,
-    };
-
-    let nextActiveIndex = -1;
-
-    if (draftSearch.count > 0) {
-      if (replaceAfterPoint !== null) {
-        nextActiveIndex = resolveActiveIndex(
-          draftSearch,
-          replaceAfterPoint,
-          'after-start'
-        );
-      } else {
-        const stored = getMatchAt(baseSearch, baseActiveIndex);
-        const primaryRange =
-          baseSearch === rt.search &&
-          rt.anchored !== null &&
-          sameMatch(stored ?? undefined, rt.anchored.match)
-            ? rt.anchored.anchor.resolve()
-            : null;
-
-        if (primaryRange !== null) {
-          nextActiveIndex = resolveActiveIndex(
-            draftSearch,
-            RangeApi.start(primaryRange),
-            'after-end'
-          );
-        } else {
-          nextActiveIndex = Math.max(0, baseActiveIndex) % draftSearch.count;
+  if (searchError) {
+    activeRoots.clear();
+    for (const [root, cache] of byRoot) {
+      if (markCacheKeys(changedKeys, root, cache)) {
+        anyMatchesChanged = true;
+        byRoot.set(root, {
+          anchorKeys: [],
+          children: cache.children,
+          matches: EMPTY_INDEXED_MATCHES,
+        });
+      }
+    }
+    if (previousByRoot) {
+      for (const [root, prevCache] of previousByRoot) {
+        if (markCacheKeys(changedKeys, root, prevCache)) {
+          anyMatchesChanged = true;
         }
       }
     }
+  } else if (previousByRoot) {
+    for (const [root, prevCache] of previousByRoot) {
+      if (!byRoot.has(root) && markCacheKeys(changedKeys, root, prevCache)) {
+        anyMatchesChanged = true;
+      }
+    }
+  }
 
-    const nextDraft: TxDraftState = {
-      activeIndex: nextActiveIndex,
-      search: draftSearch,
-      tx: activeTx,
-    };
+  const built = searchError
+    ? {
+        byRootSegments: new Map<RootKey, readonly RootSegment[]>(),
+        count: 0,
+        segments: [] as readonly RootSegment[],
+      }
+    : buildSegments(byRoot, activeRoots, owners);
 
-    rt.txDraft = nextDraft;
+  if (
+    !anyMatchesChanged &&
+    baseSearch &&
+    (built.count !== baseSearch.count ||
+      !sameSegments(baseSearch.segments, built.segments))
+  ) {
+    anyMatchesChanged = true;
+  }
 
-    return nextDraft;
+  return {
+    anyMatchesChanged,
+    changedKeys,
+    error: searchError,
+    state: {
+      activeRoots,
+      byRoot,
+      byRootSegments: built.byRootSegments,
+      count: built.count,
+      failed: searchError !== null,
+      fromDraft,
+      internal,
+      mergedMatches: null,
+      options: opts,
+      owners,
+      query,
+      schema: schemaIdentity,
+      segments: built.segments,
+    } satisfies SearchState,
+  };
+};
+
+export const createReplaceOps = (host: ControllerReplaceHost) => {
+  const { editor, slots } = host;
+  let nextReplaceToken = 0;
+  let nextSkipToken = 0;
+
+  const inRoot = <T>(root: RootKey, fn: () => T): T =>
+    withEditorUpdateRootScope(editor, root, fn);
+
+  const activeDraftOrCommitted = () => {
+    const activeTx = getActiveEditorTransaction(editor);
+
+    return activeTx && slots.txDraft && slots.txDraft.tx === activeTx
+      ? {
+          activeIndex: slots.txDraft.activeIndex,
+          activeTx,
+          search: slots.txDraft.search,
+        }
+      : {
+          activeIndex: slots.currentActiveIndex,
+          activeTx,
+          search: slots.searchState,
+        };
   };
 
   const ensureFreshForUpdate = (
@@ -200,44 +300,38 @@ export const createControllerReplacer = (
       consumeReplaceAfter?: boolean;
       rootsToCheck?: Iterable<RootKey>;
     }>
-  ): Readonly<{
-    activeIndex: number;
-    isDraft: boolean;
-    search: SearchState;
-  }> | null => {
-    if (!rt.search || !rt.search.query || rt.search.failed) return null;
-    const activeTx = getActiveEditorTransaction(rt.editor);
+  ): Readonly<{ activeIndex: number; search: SearchState }> | null => {
+    const committedSearch = slots.searchState;
+
+    if (!committedSearch || !committedSearch.query || committedSearch.failed) {
+      return null;
+    }
+    const activeTx = getActiveEditorTransaction(editor);
     const consumeReplaceAfter = opts?.consumeReplaceAfter ?? true;
 
-    if (rt.txDraft && rt.txDraft.tx !== activeTx) {
-      rt.txDraft = null;
-    }
+    if (slots.txDraft && slots.txDraft.tx !== activeTx) slots.txDraft = null;
 
     let replaceAfterPoint: Point | null = null;
 
-    if (rt.pendingReplaceAfter) {
-      if (activeTx && rt.pendingReplaceAfter.tx === activeTx) {
-        replaceAfterPoint = rt.pendingReplaceAfter.anchor.resolve();
-        if (consumeReplaceAfter) rt.releasePendingReplaceAfter();
+    if (slots.pendingReplaceAfter) {
+      if (activeTx && slots.pendingReplaceAfter.tx === activeTx) {
+        replaceAfterPoint = slots.pendingReplaceAfter.anchor.resolve();
+        if (consumeReplaceAfter) host.releasePendingReplaceAfter();
       } else {
-        rt.releasePendingReplaceAfter();
+        host.releasePendingReplaceAfter();
       }
     }
 
-    const baseSearch =
-      activeTx && rt.txDraft && rt.txDraft.tx === activeTx
-        ? rt.txDraft.search
-        : rt.search;
-    const baseActiveIndex =
-      activeTx && rt.txDraft && rt.txDraft.tx === activeTx
-        ? rt.txDraft.activeIndex
-        : rt.currentActiveIndex;
+    const { activeIndex: baseActiveIndex, search: baseSearch } =
+      activeDraftOrCommitted();
+
+    if (!baseSearch) return null;
 
     let stale =
       replaceAfterPoint !== null ||
-      baseSearch.schema !== rt.editor.read.schema.identity() ||
-      indexer.hasDraftRootDelta(baseSearch.owners) ||
-      (baseSearch === rt.search && rt.search.fromDraft);
+      baseSearch.schema !== editor.read.schema.identity() ||
+      hasDraftRootDelta(editor, baseSearch.owners) ||
+      (baseSearch === committedSearch && committedSearch.fromDraft);
 
     if (!stale) {
       const targetRoots = opts?.rootsToCheck ?? [
@@ -248,7 +342,7 @@ export const createControllerReplacer = (
       for (const root of targetRoots) {
         const cached = baseSearch.byRoot.get(root);
 
-        if (!cached || rt.readDraftChildren(root) !== cached.children) {
+        if (!cached || host.readDraftChildren(root) !== cached.children) {
           stale = true;
           break;
         }
@@ -256,132 +350,76 @@ export const createControllerReplacer = (
     }
 
     if (!stale) {
-      if (baseSearch.failed || baseSearch.count === 0) return null;
-
-      return {
-        activeIndex: baseActiveIndex,
-        isDraft: baseSearch !== rt.search,
-        search: baseSearch,
-      };
+      return baseSearch.failed || baseSearch.count === 0
+        ? null
+        : { activeIndex: baseActiveIndex, search: baseSearch };
     }
 
-    if (
-      activeTx &&
-      (replaceAfterPoint !== null ||
-        hasUncommittedDraftChanges(baseSearch.owners))
-    ) {
-      const nextDraft = computeTxDraft(
-        activeTx,
-        baseSearch,
-        baseActiveIndex,
-        replaceAfterPoint
+    const hasDraftChanges =
+      hasDraftRootDelta(editor, baseSearch.owners) ||
+      [MAIN_ROOT_KEY, ...baseSearch.owners.order].some(
+        (root) =>
+          host.readDraftChildren(root) !== host.readCommittedChildren(root)
       );
 
-      if (!nextDraft || nextDraft.search.count === 0) return null;
+    if (activeTx && (replaceAfterPoint !== null || hasDraftChanges)) {
+      const built = buildFullSearchState(
+        editor,
+        baseSearch.query,
+        baseSearch.options,
+        baseSearch,
+        true,
+        host.allocMatchId
+      );
 
-      return {
-        activeIndex: nextDraft.activeIndex,
-        isDraft: true,
-        search: nextDraft.search,
+      if (built.error) return null;
+      if (built.state.count === 0) {
+        slots.txDraft = { activeIndex: -1, search: built.state, tx: activeTx };
+
+        return null;
+      }
+
+      const stored = getMatchEntryAt(baseSearch, baseActiveIndex)?.match;
+      const primaryRange =
+        replaceAfterPoint === null &&
+        baseSearch === committedSearch &&
+        slots.anchored !== null &&
+        sameMatch(stored, slots.anchored.match)
+          ? slots.anchored.anchor.resolve()
+          : null;
+      const nextActiveIndex =
+        replaceAfterPoint !== null
+          ? resolveActiveIndex(built.state, replaceAfterPoint, 'after-start')
+          : primaryRange !== null
+            ? resolveActiveIndex(
+                built.state,
+                RangeApi.start(primaryRange),
+                'after-end'
+              )
+            : Math.max(0, baseActiveIndex) % built.state.count;
+
+      slots.txDraft = {
+        activeIndex: nextActiveIndex,
+        search: built.state,
+        tx: activeTx,
       };
+
+      return { activeIndex: nextActiveIndex, search: built.state };
     }
 
-    rt.txDraft = null;
-    indexer.publish(
-      rt.search.query,
-      rt.search.options,
+    slots.txDraft = null;
+    host.publish(
+      committedSearch.query,
+      committedSearch.options,
       true,
       replaceAfterPoint
     );
-    if (!rt.search || rt.search.failed || rt.search.count === 0) return null;
 
-    return {
-      activeIndex: rt.currentActiveIndex,
-      isDraft: false,
-      search: rt.search,
-    };
-  };
-
-  const isReplaceableRange = (
-    tx: EditorCoreUpdateTransaction,
-    matchRoot: RootKey,
-    range: Range
-  ): boolean => {
-    const children = rt.readDraftChildren(matchRoot);
-
-    if (!isValidRangeInChildren(children, range)) return false;
-    const nonWritable = rt.inRoot(matchRoot, () =>
-      hasNonWritableAt(rt.editor, range)
-    );
-
-    if (nonWritable) return false;
-
-    return rt.inRoot(matchRoot, () =>
-      isRangeContentAndNonVoid(
-        children,
-        range,
-        (node) => tx.nodes.isContent(node),
-        (node) => ElementApi.isElement(node) && tx.schema.isVoid(node)
-      )
-    );
-  };
-
-  const resolveMatchReplacement = (
-    tx: EditorCoreUpdateTransaction,
-    activeSearch: SearchState,
-    matchRoot: RootKey,
-    rootChildren: readonly Descendant[],
-    range: Range,
-    template: string,
-    opts: SearchReplaceOptions | undefined,
-    stickyRegexp: RegExp | null,
-    runCache?: Map<string, readonly CachedRunSegment[]>
-  ): Readonly<{ matchedText: string; replacement: string }> | null => {
-    const runMatch = rt.inRoot(matchRoot, () =>
-      resolveRangeRunMatch(tx.schema, rootChildren, range, runCache)
-    );
-
-    if (!runMatch) return null;
-
-    let resolvedText = template;
-    let hasDynamicCapture = false;
-
-    if (opts?.expandCaptures && activeSearch.options.regexp && stickyRegexp) {
-      stickyRegexp.lastIndex = runMatch.runStart;
-      const exec = stickyRegexp.exec(runMatch.runText);
-      const expectedLength = runMatch.runEnd - runMatch.runStart;
-
-      if (
-        !exec ||
-        exec.index !== runMatch.runStart ||
-        exec[0].length !== expectedLength ||
-        (activeSearch.options.wholeWord &&
-          !isWholeWordMatch(
-            runMatch.runText,
-            runMatch.runStart,
-            runMatch.runEnd
-          ))
-      ) {
-        return null;
-      }
-      const expanded = expandCaptureTemplate(
-        template,
-        exec[0] ?? '',
-        exec.slice(1),
-        exec.groups
-      );
-
-      ({ hasDynamicCapture, text: resolvedText } = expanded);
-    }
-
-    if (opts?.preserveCase && !hasDynamicCapture) {
-      resolvedText = applyPreserveCase(runMatch.matchedText, resolvedText);
-    }
-
-    return {
-      matchedText: runMatch.matchedText,
-      replacement: resolvedText,
-    };
+    return slots.searchState &&
+      !slots.searchState.failed &&
+      slots.searchState.count > 0
+      ? { activeIndex: slots.currentActiveIndex, search: slots.searchState }
+      : null;
   };
 
   const applySingleReplacement = (
@@ -390,35 +428,41 @@ export const createControllerReplacer = (
     range: Range,
     replacement: string
   ): boolean => {
-    const beforeChildren = rt.readDraftChildren(matchRoot);
-    const activeTx = getActiveEditorTransaction(rt.editor) ?? tx;
+    const beforeChildren = host.readDraftChildren(matchRoot);
+    const activeTx = getActiveEditorTransaction(editor) ?? tx;
 
-    rt.inRoot(matchRoot, () => {
-      if (replacement.length === 0) {
-        activeTx.text.delete({ at: range });
-      } else {
-        activeTx.text.insert(replacement, { at: range });
-      }
+    inRoot(matchRoot, () => {
+      if (replacement.length === 0) activeTx.text.delete({ at: range });
+      else activeTx.text.insert(replacement, { at: range });
     });
 
-    return rt.readDraftChildren(matchRoot) !== beforeChildren;
+    return host.readDraftChildren(matchRoot) !== beforeChildren;
   };
 
-  const selectInTx = (
-    _view: Editor,
-    tx: EditorCoreUpdateTransaction
-  ): boolean => {
-    const activeTx = getActiveEditorTransaction(rt.editor);
-    const activeSearch =
-      activeTx && rt.txDraft && rt.txDraft.tx === activeTx
-        ? rt.txDraft.search
-        : rt.search;
-    const activeIndex =
-      activeTx && rt.txDraft && rt.txDraft.tx === activeTx
-        ? rt.txDraft.activeIndex
-        : rt.currentActiveIndex;
-    const current = getMatchEntryAt(activeSearch, activeIndex);
-    const resolved = rt.search?.query
+  const isReplaceable = (
+    tx: EditorCoreUpdateTransaction,
+    matchRoot: RootKey,
+    range: Range
+  ): boolean =>
+    checkReplaceableTextRange(
+      editor,
+      matchRoot,
+      host.readDraftChildren(matchRoot),
+      range,
+      (node) => tx.nodes.isContent(node),
+      (node) => ElementApi.isElement(node) && tx.schema.isVoid(node)
+    ) === 'ok';
+
+  const ensureHistoryTag = (tx: EditorCoreUpdateTransaction) => {
+    if (!HISTORY_TAGS.some((tag) => tx.tags.has(tag))) {
+      tx.tags.add('history-isolate');
+    }
+  };
+
+  const selectInTx = (tx: EditorCoreUpdateTransaction): boolean => {
+    const { activeIndex, activeTx, search } = activeDraftOrCommitted();
+    const current = getMatchEntryAt(search, activeIndex);
+    const resolved = slots.searchState?.query
       ? ensureFreshForUpdate({
           consumeReplaceAfter: false,
           rootsToCheck: current ? [current.root] : undefined,
@@ -428,16 +472,17 @@ export const createControllerReplacer = (
       ? getMatchEntryAt(resolved.search, resolved.activeIndex)
       : null;
 
-    if (!entry) return false;
-    const targetChildren = rt.readDraftChildren(entry.root);
-
-    if (!isValidRangeInChildren(targetChildren, entry.match.range)) {
+    if (
+      !entry ||
+      !isValidRangeInChildren(
+        host.readDraftChildren(entry.root),
+        entry.match.range
+      )
+    ) {
       return false;
     }
-    const targetTx = activeTx ?? tx;
-
-    rt.inRoot(entry.root, () => {
-      targetTx.selection.set(entry.match.range);
+    inRoot(entry.root, () => {
+      (activeTx ?? tx).selection.set(entry.match.range);
     });
 
     return true;
@@ -453,11 +498,10 @@ export const createControllerReplacer = (
     const resolved = ensureFreshForUpdate();
 
     if (!resolved) return false;
-
     const entry = getMatchEntryAt(resolved.search, resolved.activeIndex);
 
     if (!entry) return false;
-    const activeTx = getActiveEditorTransaction(rt.editor) ?? tx;
+    const activeTx = getActiveEditorTransaction(editor) ?? tx;
 
     const advanceSkipped = () => {
       if (resolved.search.count <= 1) return;
@@ -465,121 +509,113 @@ export const createControllerReplacer = (
       const nextEntry = getMatchEntryAt(resolved.search, nextIndex);
 
       if (!nextEntry) return;
-      rt.txDraft = {
+      slots.txDraft = {
         activeIndex: nextIndex,
         search: resolved.search,
         tx: activeTx,
       };
-      rt.releasePendingSkipAdvance();
-      rt.nextSkipToken += 1;
-      const skipToken = rt.nextSkipToken;
-      const skipAnchor = rt.inRoot(nextEntry.root, () =>
-        rt.editor.anchor(RangeApi.start(nextEntry.match.range), {
-          association: 'forward',
-          deletion: 'nearest',
-        })
-      );
+      host.releasePendingSkipAdvance();
+      nextSkipToken += 1;
+      const skipToken = nextSkipToken;
 
-      rt.pendingSkipAdvance = { anchor: skipAnchor, token: skipToken };
+      slots.pendingSkipAdvance = {
+        anchor: inRoot(nextEntry.root, () =>
+          editor.anchor(RangeApi.start(nextEntry.match.range), {
+            association: 'forward',
+            deletion: 'nearest',
+          })
+        ),
+        token: skipToken,
+      };
       const applySkipAfterTx = () => {
         if (
-          isEditorDryRun(rt.editor) ||
-          rt.pendingSkipAdvance?.token !== skipToken
+          isEditorDryRun(editor) ||
+          slots.pendingSkipAdvance?.token !== skipToken
         ) {
           return;
         }
-        const targetPoint = rt.pendingSkipAdvance.anchor.resolve();
+        const targetPoint = slots.pendingSkipAdvance.anchor.resolve();
 
-        rt.releasePendingSkipAdvance();
-        if (!rt.search || rt.search.failed || rt.search.count === 0) return;
-        const resolvedIndex = targetPoint
-          ? resolveActiveIndex(rt.search, targetPoint, 'after-start')
-          : nextIndex % rt.search.count;
+        host.releasePendingSkipAdvance();
+        const latest = slots.searchState;
 
-        indexer.setActiveIndexInternal(resolvedIndex);
+        if (!latest || latest.failed || latest.count === 0) return;
+        host.setActiveIndexInternal(
+          targetPoint
+            ? resolveActiveIndex(latest, targetPoint, 'after-start')
+            : nextIndex % latest.count
+        );
       };
 
-      if (!afterActiveTransactionEnds(rt.editor, applySkipAfterTx)) {
+      if (!afterActiveTransactionEnds(editor, applySkipAfterTx)) {
         applySkipAfterTx();
       }
     };
 
-    if (!isReplaceableRange(tx, entry.root, entry.match.range)) {
+    if (!isReplaceable(tx, entry.root, entry.match.range)) {
       advanceSkipped();
 
       return false;
     }
 
-    const { internal } = resolved.search;
-    const stickyRegexp =
-      opts?.expandCaptures &&
-      resolved.search.options.regexp &&
-      internal?.captureSource !== null &&
-      internal?.captureFlags !== null &&
-      internal
-        ? toStickyRegExp(internal.captureSource, internal.captureFlags)
-        : null;
-    const resolvedReplacement = resolveMatchReplacement(
-      tx,
-      resolved.search,
+    const planned = planTextMatchReplacement(
+      editor,
+      tx.schema,
       entry.root,
-      rt.readDraftChildren(entry.root),
+      host.readDraftChildren(entry.root),
       entry.match.range,
       replacement,
-      opts,
-      stickyRegexp
+      {
+        expandCaptures: opts?.expandCaptures,
+        preserveCase: opts?.preserveCase,
+        regexp: resolved.search.options.regexp,
+        wholeWord: resolved.search.options.wholeWord,
+      },
+      compileStickyCaptureRegExp(resolved.search.internal, opts?.expandCaptures)
     );
 
-    if (
-      !resolvedReplacement ||
-      resolvedReplacement.matchedText === resolvedReplacement.replacement
-    ) {
+    if (!planned || planned.matchedText === planned.replacement) {
       advanceSkipped();
 
       return false;
     }
 
-    rt.releasePendingReplaceAfter();
-    rt.releasePendingSkipAdvance();
-    const endPoint = RangeApi.end(entry.match.range);
-    const afterAnchor = rt.inRoot(entry.root, () =>
-      rt.editor.anchor(endPoint, {
+    host.releasePendingReplaceAfter();
+    host.releasePendingSkipAdvance();
+    const afterAnchor = inRoot(entry.root, () =>
+      editor.anchor(RangeApi.end(entry.match.range), {
         association: 'forward',
         deletion: 'nearest',
       })
     );
 
     try {
-      const mutated = applySingleReplacement(
-        tx,
-        entry.root,
-        entry.match.range,
-        resolvedReplacement.replacement
-      );
-
-      if (!mutated) {
+      if (
+        !applySingleReplacement(
+          tx,
+          entry.root,
+          entry.match.range,
+          planned.replacement
+        )
+      ) {
         afterAnchor.release();
 
         return false;
       }
-      if (!HISTORY_TAGS.some((tag) => activeTx.tags.has(tag))) {
-        activeTx.tags.add('history-isolate');
-      }
-      rt.nextReplaceToken += 1;
-      const replaceToken = rt.nextReplaceToken;
-
-      activeTx.annotations.set(findReplaceToken, replaceToken);
-      rt.pendingReplaceAfter = {
+      ensureHistoryTag(activeTx);
+      nextReplaceToken += 1;
+      activeTx.annotations.set(findReplaceToken, nextReplaceToken);
+      slots.pendingReplaceAfter = {
         anchor: afterAnchor,
         root: entry.root,
-        token: replaceToken,
+        token: nextReplaceToken,
         tx: activeTx,
       };
 
       return true;
     } catch (error) {
       afterAnchor.release();
-      rt.releasePendingReplaceAfter();
+      host.releasePendingReplaceAfter();
       throw error;
     }
   };
@@ -595,16 +631,10 @@ export const createControllerReplacer = (
 
     if (!resolved) return 0;
 
-    const { internal } = resolved.search;
-    const stickyRegexp =
-      opts?.expandCaptures &&
-      resolved.search.options.regexp &&
-      internal?.captureSource !== null &&
-      internal?.captureFlags !== null &&
-      internal
-        ? toStickyRegExp(internal.captureSource, internal.captureFlags)
-        : null;
-
+    const stickyRegexp = compileStickyCaptureRegExp(
+      resolved.search.internal,
+      opts?.expandCaptures
+    );
     const batchByRoot = new Map<
       RootKey,
       Array<Readonly<{ range: Range; text: string }>>
@@ -619,67 +649,56 @@ export const createControllerReplacer = (
       const cache = resolved.search.byRoot.get(seg.root);
 
       if (!cache) continue;
-      const rootChildren = rt.readDraftChildren(seg.root);
-      let runCache = runCaches.get(seg.root);
+      const rootChildren = host.readDraftChildren(seg.root);
+      const runCache = runCaches.get(seg.root) ?? new Map();
 
-      if (!runCache) {
-        runCache = new Map();
-        runCaches.set(seg.root, runCache);
-      }
+      runCaches.set(seg.root, runCache);
       for (let i = seg.localStart; i < seg.localEnd; i += 1) {
         const match = cache.matches[i];
 
-        if (!isReplaceableRange(tx, seg.root, match.range)) continue;
-        const resolvedReplacement = resolveMatchReplacement(
-          tx,
-          resolved.search,
+        if (!isReplaceable(tx, seg.root, match.range)) continue;
+        const planned = planTextMatchReplacement(
+          editor,
+          tx.schema,
           seg.root,
           rootChildren,
           match.range,
           replacement,
-          opts,
+          {
+            expandCaptures: opts?.expandCaptures,
+            preserveCase: opts?.preserveCase,
+            regexp: resolved.search.options.regexp,
+            wholeWord: resolved.search.options.wholeWord,
+          },
           stickyRegexp,
           runCache
         );
 
-        if (
-          !resolvedReplacement ||
-          resolvedReplacement.matchedText === resolvedReplacement.replacement
-        ) {
-          continue;
-        }
-        let list = batchByRoot.get(seg.root);
+        if (!planned || planned.matchedText === planned.replacement) continue;
+        const list = batchByRoot.get(seg.root) ?? [];
 
-        if (!list) {
-          list = [];
-          batchByRoot.set(seg.root, list);
-        }
-        list.push({
-          range: match.range,
-          text: resolvedReplacement.replacement,
-        });
+        list.push({ range: match.range, text: planned.replacement });
+        batchByRoot.set(seg.root, list);
         totalEligible += 1;
       }
     }
 
     if (totalEligible === 0) return 0;
 
-    const activeTx = getActiveEditorTransaction(rt.editor) ?? tx;
+    ensureHistoryTag(getActiveEditorTransaction(editor) ?? tx);
+    host.releasePendingReplaceAfter();
+    host.releasePendingSkipAdvance();
 
-    if (!HISTORY_TAGS.some((tag) => activeTx.tags.has(tag))) {
-      activeTx.tags.add('history-isolate');
-    }
-
-    rt.releasePendingReplaceAfter();
-    rt.releasePendingSkipAdvance();
     let replaced = 0;
 
     for (const [root, items] of batchByRoot) {
       for (let i = items.length - 1; i >= 0; i -= 1) {
         const item = items[i];
 
-        if (!isReplaceableRange(tx, root, item.range)) continue;
-        if (applySingleReplacement(tx, root, item.range, item.text)) {
+        if (
+          isReplaceable(tx, root, item.range) &&
+          applySingleReplacement(tx, root, item.range, item.text)
+        ) {
           replaced += 1;
         }
       }
@@ -688,15 +707,5 @@ export const createControllerReplacer = (
     return replaced;
   };
 
-  return {
-    applySingleReplacement,
-    computeTxDraft,
-    ensureFreshForUpdate,
-    hasUncommittedDraftChanges,
-    isReplaceableRange,
-    replaceAllInTx,
-    replaceInTx,
-    resolveMatchReplacement,
-    selectInTx,
-  };
+  return { replaceAllInTx, replaceInTx, selectInTx };
 };

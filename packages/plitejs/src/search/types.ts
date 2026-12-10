@@ -6,7 +6,6 @@ import type {
   Editor,
   EditorCommit,
   EditorJsonValue,
-  EditorCoreUpdateTransaction,
   NamedRootKey,
   NodeEntry,
   NodeKey,
@@ -311,23 +310,10 @@ export type SearchController = Readonly<{
     replacement: string,
     options?: SearchControllerReplaceOptions
   ) => number;
-  replaceAllInTx: (
-    view: Editor,
-    tx: EditorCoreUpdateTransaction,
-    replacement: string,
-    options?: SearchReplaceOptions
-  ) => number;
   replaceForeignMatch: (id: string, replacement: string) => boolean;
-  replaceInTx: (
-    view: Editor,
-    tx: EditorCoreUpdateTransaction,
-    replacement: string,
-    options?: SearchReplaceOptions
-  ) => boolean;
   revealForeignMatch: (id: string) => boolean;
   search: (query: string, options?: SearchOptions) => void;
   select: (options?: Readonly<{ view?: Editor }>) => boolean;
-  selectInTx: (view: Editor, tx: EditorCoreUpdateTransaction) => boolean;
   setActiveIndex: (index: number) => boolean;
   snapshot: () => SearchControllerSnapshot;
   subscribe: (

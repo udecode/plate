@@ -1,20 +1,13 @@
-export {
-  isRangeContentAndNonVoid,
-  isValidRangeInChildren,
-} from './controller-helpers';
-export { iterateNodeTextMatches } from './cursor';
-export {
-  applyPreserveCase,
-  compileSearchQuery,
-  DEFAULT_MAX_MATCHES_PER_RUN,
-  expandCaptureTemplate,
-  getCompiledQueryInternal,
-  isWholeWordMatch,
-  resolveRangeRunMatch,
-  toStickyRegExp,
-} from './query';
-export { createSearchCursor } from './cursor';
+export { createSearchCursor, iterateNodeTextMatches } from './cursor';
 export { matchNodes } from './pattern';
+export {
+  checkReplaceableTextRange,
+  compileSearchQuery,
+  compileStickyCaptureRegExp,
+  DEFAULT_MAX_MATCHES_PER_RUN,
+  getCompiledQueryInternal,
+  planTextMatchReplacement,
+} from './query';
 export type {
   CompiledSearchQuery,
   NodePattern,

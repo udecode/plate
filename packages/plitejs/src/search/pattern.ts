@@ -18,6 +18,7 @@ import {
   DEFAULT_MAX_MATCHES_PER_RUN,
   getCompiledQueryInternal,
 } from './query';
+import { assertNotAborted, stampRoot } from './root-order';
 import type {
   MatchNodesOptions,
   NodePattern,
@@ -41,43 +42,28 @@ const VALID_OPS = new Set([
   'regex',
 ]);
 
-const assertNotAborted = (signal?: AbortSignal): void => {
-  if (!signal?.aborted) return;
-  if (signal.reason instanceof Error) throw signal.reason;
-  throw new DOMException(
-    'The structural match operation was aborted.',
-    'AbortError'
-  );
-};
-
 const isJsonEqual = (a: unknown, b: unknown): boolean => {
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-      return false;
-    }
-
-    for (let i = 0; i < a.length; i += 1) {
-      if (!isJsonEqual(a[i], b[i])) return false;
-    }
-
-    return true;
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, i) => isJsonEqual(item, b[i]))
+    );
   }
   if (typeof a === 'object' && typeof b === 'object') {
     const aRec = a as Record<string, unknown>;
     const bRec = b as Record<string, unknown>;
     const aKeys = Object.keys(aRec);
-    const bKeys = Object.keys(bRec);
 
-    if (aKeys.length !== bKeys.length) return false;
-    for (const key of aKeys) {
-      if (!Object.hasOwn(bRec, key) || !isJsonEqual(aRec[key], bRec[key])) {
-        return false;
-      }
-    }
-
-    return true;
+    return (
+      aKeys.length === Object.keys(bRec).length &&
+      aKeys.every(
+        (key) => Object.hasOwn(bRec, key) && isJsonEqual(aRec[key], bRec[key])
+      )
+    );
   }
 
   return false;
@@ -85,16 +71,14 @@ const isJsonEqual = (a: unknown, b: unknown): boolean => {
 
 const readOwnPath = (
   target: Record<string, unknown>,
-  dotPath: string
+  parts: readonly string[]
 ): Readonly<{ found: boolean; value: unknown }> => {
-  const parts = dotPath.split('.');
   let current: unknown = target;
 
   for (const part of parts) {
-    if (part.length === 0 || FORBIDDEN_PATH_KEYS.has(part)) {
-      return { found: false, value: undefined };
-    }
     if (
+      part.length === 0 ||
+      FORBIDDEN_PATH_KEYS.has(part) ||
       current === null ||
       typeof current !== 'object' ||
       !Object.hasOwn(current, part)
@@ -107,26 +91,11 @@ const readOwnPath = (
   return { found: true, value: current };
 };
 
-const compileMatcherRegex = (
-  pattern: RegExp | string,
-  flags?: string
-): RegExp => {
-  const rawSource = pattern instanceof RegExp ? pattern.source : pattern;
-  const rawFlags =
-    flags !== undefined
-      ? flags
-      : pattern instanceof RegExp
-        ? pattern.flags
-        : '';
-  const safeFlags = rawFlags.replace(/[gy]/g, '');
-
-  return new RegExp(rawSource, safeFlags);
-};
-
 const matchesValue = (
   found: boolean,
   actual: unknown,
-  matcher: ValueMatcher
+  matcher: ValueMatcher,
+  regexCache: Map<ValueMatcher, RegExp>
 ): boolean => {
   if (
     matcher === null ||
@@ -192,31 +161,39 @@ const matchesValue = (
       return actual <= expected;
     }
     case 'in': {
-      if (!found) return false;
-      const { values } = matcher as { values: readonly EditorJsonValue[] };
-
-      return values.some((candidate) => isJsonEqual(actual, candidate));
+      return (
+        found &&
+        (matcher as { values: readonly EditorJsonValue[] }).values.some((c) =>
+          isJsonEqual(actual, c)
+        )
+      );
     }
     case 'contains': {
       if (!found) return false;
       const needle = (matcher as { value: EditorJsonValue }).value;
 
-      if (typeof actual === 'string' && typeof needle === 'string') {
-        return actual.includes(needle);
-      }
-      if (Array.isArray(actual)) {
-        return actual.some((item) => isJsonEqual(item, needle));
-      }
-
-      return false;
+      return typeof actual === 'string' && typeof needle === 'string'
+        ? actual.includes(needle)
+        : Array.isArray(actual) && actual.some((i) => isJsonEqual(i, needle));
     }
     case 'regex': {
       if (!found || typeof actual !== 'string') return false;
-      const { flags, pattern } = matcher as {
-        flags?: string;
-        pattern: RegExp | string;
-      };
-      const regex = compileMatcherRegex(pattern, flags);
+      let regex = regexCache.get(matcher);
+
+      if (!regex) {
+        const { flags, pattern } = matcher as {
+          flags?: string;
+          pattern: RegExp | string;
+        };
+        const rawFlags =
+          flags ?? (pattern instanceof RegExp ? pattern.flags : '');
+
+        regex = new RegExp(
+          pattern instanceof RegExp ? pattern.source : pattern,
+          rawFlags.replace(/[gy]/g, '')
+        );
+        regexCache.set(matcher, regex);
+      }
 
       return regex.test(actual);
     }
@@ -227,9 +204,7 @@ const matchesValue = (
 };
 
 const compileTextPattern = (pattern: TextPattern): CompiledQueryInternal => {
-  if (typeof pattern === 'string') {
-    return getCompiledQueryInternal(pattern);
-  }
+  if (typeof pattern === 'string') return getCompiledQueryInternal(pattern);
   if (pattern instanceof RegExp) {
     return getCompiledQueryInternal(pattern.source, {
       caseSensitive: !pattern.ignoreCase,
@@ -237,36 +212,20 @@ const compileTextPattern = (pattern: TextPattern): CompiledQueryInternal => {
     });
   }
 
-  return getCompiledQueryInternal(pattern.query, {
-    caseSensitive: pattern.caseSensitive,
-    regexp: pattern.regexp,
-    wholeWord: pattern.wholeWord,
-  });
+  return getCompiledQueryInternal(pattern.query, pattern);
 };
 
 type CaptureMap = Map<string, NodeEntry[]>;
 
-const addCapture = (captures: CaptureMap, name: string, entry: NodeEntry) => {
-  let list = captures.get(name);
-
-  if (!list) {
-    list = [];
-    captures.set(name, list);
-  }
-  list.push(entry);
-};
-
-const mergeCaptures = (target: CaptureMap, source: CaptureMap) => {
-  for (const [key, entries] of source.entries()) {
+const mergeCaptures = (target: CaptureMap, source: CaptureMap): void => {
+  for (const [key, entries] of source) {
     let list = target.get(key);
 
     if (!list) {
       list = [];
       target.set(key, list);
     }
-    for (const entry of entries) {
-      list.push(entry);
-    }
+    list.push(...entries);
   }
 };
 
@@ -275,7 +234,7 @@ const freezeCaptures = (
 ): Readonly<Record<string, readonly NodeEntry[]>> => {
   const out: Record<string, readonly NodeEntry[]> = Object.create(null);
 
-  for (const [key, entries] of captures.entries()) {
+  for (const [key, entries] of captures) {
     out[key] = Object.freeze(entries.slice());
   }
 
@@ -290,42 +249,28 @@ const inferPatternKind = (pattern: NodePattern): 'any' | 'element' | 'text' => {
     pattern.hasDescendant !== undefined;
   const textOnly = pattern.marks !== undefined;
 
-  if (elementOnly && !textOnly) return 'element';
-  if (textOnly && !elementOnly) return 'text';
-
-  return 'any';
+  return elementOnly && !textOnly
+    ? 'element'
+    : textOnly && !elementOnly
+      ? 'text'
+      : 'any';
 };
 
-const stampRootRange = (range: Range, root: RootKey): Range =>
-  root === MAIN_ROOT_KEY
-    ? range
-    : {
-        anchor: { ...range.anchor, root },
-        focus: { ...range.focus, root },
-      };
-
-const firstTextLeaf = (
+const boundaryTextLeaf = (
   node: Descendant,
-  path: Path
+  path: Path,
+  fromEnd: boolean
 ): NodeEntry<Text> | null => {
   if (TextApi.isText(node)) return [node, path];
   if (!ElementApi.isElement(node)) return null;
+  const { children } = node;
 
-  for (let i = 0; i < node.children.length; i += 1) {
-    const found = firstTextLeaf(node.children[i], path.concat(i));
-
-    if (found) return found;
-  }
-
-  return null;
-};
-
-const lastTextLeaf = (node: Descendant, path: Path): NodeEntry<Text> | null => {
-  if (TextApi.isText(node)) return [node, path];
-  if (!ElementApi.isElement(node)) return null;
-
-  for (let i = node.children.length - 1; i >= 0; i -= 1) {
-    const found = lastTextLeaf(node.children[i], path.concat(i));
+  for (
+    let i = fromEnd ? children.length - 1 : 0;
+    fromEnd ? i >= 0 : i < children.length;
+    i += fromEnd ? -1 : 1
+  ) {
+    const found = boundaryTextLeaf(children[i], path.concat(i), fromEnd);
 
     if (found) return found;
   }
@@ -341,7 +286,7 @@ const computeNodeRange = (
 ): Range | null => {
   if (textMatch) return textMatch.range;
   if (TextApi.isText(node)) {
-    return stampRootRange(
+    return stampRoot(
       {
         anchor: { offset: 0, path },
         focus: { offset: node.text.length, path },
@@ -349,18 +294,18 @@ const computeNodeRange = (
       root
     );
   }
-  const first = firstTextLeaf(node, path);
-  const last = lastTextLeaf(node, path);
+  const first = boundaryTextLeaf(node, path, false);
+  const last = boundaryTextLeaf(node, path, true);
 
-  if (!first || !last) return null;
-
-  return stampRootRange(
-    {
-      anchor: { offset: 0, path: first[1] },
-      focus: { offset: last[0].text.length, path: last[1] },
-    },
-    root
-  );
+  return first && last
+    ? stampRoot(
+        {
+          anchor: { offset: 0, path: first[1] },
+          focus: { offset: last[0].text.length, path: last[1] },
+        },
+        root
+      )
+    : null;
 };
 
 type EvalResult = Readonly<{
@@ -373,9 +318,12 @@ type EvalContext = Readonly<{
   blockId?: string;
   blockIndex: number;
   descendantMemo: WeakMap<object, Map<NodePattern, EvalResult>>;
+  pathPartsCache: Map<string, readonly string[]>;
+  regexCache: Map<ValueMatcher, RegExp>;
   root: RootKey;
   schema?: NodeTextRangeView['schema'];
   textPatternCache: Map<TextPattern, CompiledQueryInternal>;
+  usesAncestorsCache: Map<NodePattern, boolean>;
 }>;
 
 const NO_MATCH: EvalResult = Object.freeze({
@@ -383,10 +331,30 @@ const NO_MATCH: EvalResult = Object.freeze({
   matched: false,
 });
 
+const patternUsesAncestors = (
+  pattern: NodePattern,
+  cache: Map<NodePattern, boolean>
+): boolean => {
+  const cached = cache.get(pattern);
+
+  if (cached !== undefined) return cached;
+  const uses =
+    pattern.parent !== undefined ||
+    pattern.ancestor !== undefined ||
+    (pattern.allOf?.some((sub) => patternUsesAncestors(sub, cache)) ?? false) ||
+    (pattern.anyOf?.some((sub) => patternUsesAncestors(sub, cache)) ?? false) ||
+    (pattern.not !== undefined && patternUsesAncestors(pattern.not, cache));
+
+  cache.set(pattern, uses);
+
+  return uses;
+};
+
 const evaluatePattern = (
   node: Descendant,
   path: Path,
-  ancestors: ReadonlyArray<NodeEntry<Element>>,
+  ancestors: Array<NodeEntry<Element>>,
+  ancDepth: number,
   pattern: NodePattern,
   ctx: EvalContext
 ): EvalResult => {
@@ -394,16 +362,17 @@ const evaluatePattern = (
   const isText = TextApi.isText(node);
   const kind = inferPatternKind(pattern);
 
-  if (kind === 'element' && !isElement) return NO_MATCH;
-  if (kind === 'text' && !isText) return NO_MATCH;
+  if ((kind === 'element' && !isElement) || (kind === 'text' && !isText)) {
+    return NO_MATCH;
+  }
 
   if (pattern.type !== undefined) {
     if (!isElement) return NO_MATCH;
-    const nodeType = node.type;
-
-    if (typeof pattern.type === 'string') {
-      if (nodeType !== pattern.type) return NO_MATCH;
-    } else if (!pattern.type.includes(nodeType)) {
+    if (
+      typeof pattern.type === 'string'
+        ? node.type !== pattern.type
+        : !pattern.type.includes(node.type)
+    ) {
       return NO_MATCH;
     }
   }
@@ -418,7 +387,14 @@ const evaluatePattern = (
       }
       const found = Object.hasOwn(record, markKey);
 
-      if (!matchesValue(found, found ? record[markKey] : undefined, matcher)) {
+      if (
+        !matchesValue(
+          found,
+          found ? record[markKey] : undefined,
+          matcher,
+          ctx.regexCache
+        )
+      ) {
         return NO_MATCH;
       }
     }
@@ -428,9 +404,15 @@ const evaluatePattern = (
     const record = node as unknown as Record<string, unknown>;
 
     for (const [propPath, matcher] of Object.entries(pattern.props)) {
-      const { found, value } = readOwnPath(record, propPath);
+      let parts = ctx.pathPartsCache.get(propPath);
 
-      if (!matchesValue(found, value, matcher)) {
+      if (!parts) {
+        parts = propPath.split('.');
+        ctx.pathPartsCache.set(propPath, parts);
+      }
+      const { found, value } = readOwnPath(record, parts);
+
+      if (!matchesValue(found, value, matcher, ctx.regexCache)) {
         return NO_MATCH;
       }
     }
@@ -446,99 +428,106 @@ const evaluatePattern = (
       compiled = compileTextPattern(pattern.text);
       ctx.textPatternCache.set(pattern.text, compiled);
     }
-
-    const iter = iterateNodeTextMatches(node, path, compiled, {
+    const first = iterateNodeTextMatches(node, path, compiled, {
       blockId: ctx.blockId,
       blockIndex: ctx.blockIndex,
       maxMatchesPerRun: DEFAULT_MAX_MATCHES_PER_RUN,
       root: ctx.root,
       schema: ctx.schema,
-    });
-    const first = iter.next();
+    }).next();
 
     if (first.done) return NO_MATCH;
     matchedText = first.value;
   }
 
   if (pattern.parent !== undefined) {
-    const parentEntry = ancestors.at(-1);
-
-    if (!parentEntry) return NO_MATCH;
-    const [parentNode, parentPath] = parentEntry;
-    const parentResult = evaluatePattern(
+    if (ancDepth === 0) return NO_MATCH;
+    const [parentNode, parentPath] = ancestors[ancDepth - 1];
+    const res = evaluatePattern(
       parentNode,
       parentPath,
-      ancestors.slice(0, -1),
+      ancestors,
+      ancDepth - 1,
       pattern.parent,
       ctx
     );
 
-    if (!parentResult.matched) return NO_MATCH;
-    mergeCaptures(localCaptures, parentResult.captures);
+    if (!res.matched) return NO_MATCH;
+    mergeCaptures(localCaptures, res.captures);
   }
 
   if (pattern.ancestor !== undefined) {
-    let ancestorResult: EvalResult | null = null;
+    let matchedAnc: EvalResult | null = null;
 
-    for (let i = ancestors.length - 1; i >= 0; i -= 1) {
+    for (let i = ancDepth - 1; i >= 0; i -= 1) {
       const [ancNode, ancPath] = ancestors[i];
       const res = evaluatePattern(
         ancNode,
         ancPath,
-        ancestors.slice(0, i),
+        ancestors,
+        i,
         pattern.ancestor,
         ctx
       );
 
       if (res.matched) {
-        ancestorResult = res;
+        matchedAnc = res;
         break;
       }
     }
-    if (!ancestorResult) return NO_MATCH;
-    mergeCaptures(localCaptures, ancestorResult.captures);
+    if (!matchedAnc) return NO_MATCH;
+    mergeCaptures(localCaptures, matchedAnc.captures);
   }
 
   if (pattern.hasChild !== undefined) {
     if (!isElement) return NO_MATCH;
-    const childAncestors = [...ancestors, [node, path] as NodeEntry<Element>];
-    let childResult: EvalResult | null = null;
+    const saved = ancestors[ancDepth];
 
-    for (let i = 0; i < node.children.length; i += 1) {
-      const res = evaluatePattern(
-        node.children[i],
-        path.concat(i),
-        childAncestors,
-        pattern.hasChild,
-        ctx
-      );
+    ancestors[ancDepth] = [node, path];
+    let matchedChild: EvalResult | null = null;
 
-      if (res.matched) {
-        childResult = res;
-        break;
+    try {
+      for (let i = 0; i < node.children.length; i += 1) {
+        const res = evaluatePattern(
+          node.children[i],
+          path.concat(i),
+          ancestors,
+          ancDepth + 1,
+          pattern.hasChild,
+          ctx
+        );
+
+        if (res.matched) {
+          matchedChild = res;
+          break;
+        }
       }
+    } finally {
+      if (saved === undefined) ancestors.length = ancDepth;
+      else ancestors[ancDepth] = saved;
     }
-    if (!childResult) return NO_MATCH;
-    mergeCaptures(localCaptures, childResult.captures);
+    if (!matchedChild) return NO_MATCH;
+    mergeCaptures(localCaptures, matchedChild.captures);
   }
 
   if (pattern.hasDescendant !== undefined) {
     if (!isElement) return NO_MATCH;
-    const descendantResult = evaluateHasDescendant(
+    const res = evaluateHasDescendant(
       node,
       path,
       ancestors,
+      ancDepth,
       pattern.hasDescendant,
       ctx
     );
 
-    if (!descendantResult.matched) return NO_MATCH;
-    mergeCaptures(localCaptures, descendantResult.captures);
+    if (!res.matched) return NO_MATCH;
+    mergeCaptures(localCaptures, res.captures);
   }
 
   if (pattern.allOf !== undefined) {
     for (const sub of pattern.allOf) {
-      const res = evaluatePattern(node, path, ancestors, sub, ctx);
+      const res = evaluatePattern(node, path, ancestors, ancDepth, sub, ctx);
 
       if (!res.matched) return NO_MATCH;
       mergeCaptures(localCaptures, res.captures);
@@ -550,7 +539,7 @@ const evaluatePattern = (
     let anyResult: EvalResult | null = null;
 
     for (const sub of pattern.anyOf) {
-      const res = evaluatePattern(node, path, ancestors, sub, ctx);
+      const res = evaluatePattern(node, path, ancestors, ancDepth, sub, ctx);
 
       if (res.matched) {
         anyResult = res;
@@ -562,14 +551,21 @@ const evaluatePattern = (
     if (!matchedText && anyResult.textMatch) matchedText = anyResult.textMatch;
   }
 
-  if (pattern.not !== undefined) {
-    const negated = evaluatePattern(node, path, ancestors, pattern.not, ctx);
-
-    if (negated.matched) return NO_MATCH;
+  if (
+    pattern.not !== undefined &&
+    evaluatePattern(node, path, ancestors, ancDepth, pattern.not, ctx).matched
+  ) {
+    return NO_MATCH;
   }
 
   if (pattern.capture !== undefined) {
-    addCapture(localCaptures, pattern.capture, [node, path]);
+    let list = localCaptures.get(pattern.capture);
+
+    if (!list) {
+      list = [];
+      localCaptures.set(pattern.capture, list);
+    }
+    list.push([node, path]);
   }
 
   return {
@@ -579,64 +575,63 @@ const evaluatePattern = (
   };
 };
 
-const patternUsesAncestors = (pattern: NodePattern): boolean =>
-  pattern.parent !== undefined ||
-  pattern.ancestor !== undefined ||
-  (pattern.allOf?.some(patternUsesAncestors) ?? false) ||
-  (pattern.anyOf?.some(patternUsesAncestors) ?? false) ||
-  (pattern.not !== undefined && patternUsesAncestors(pattern.not));
-
 const evaluateHasDescendant = (
   element: Element,
   elementPath: Path,
-  ancestors: ReadonlyArray<NodeEntry<Element>>,
+  ancestors: Array<NodeEntry<Element>>,
+  ancDepth: number,
   subpattern: NodePattern,
   ctx: EvalContext
 ): EvalResult => {
-  const canMemoize = !patternUsesAncestors(subpattern);
+  const canMemoize = !patternUsesAncestors(subpattern, ctx.usesAncestorsCache);
 
   if (canMemoize) {
-    const byPattern = ctx.descendantMemo.get(element);
-    const cached = byPattern?.get(subpattern);
+    const cached = ctx.descendantMemo.get(element)?.get(subpattern);
 
     if (cached) return cached;
   }
 
-  const nextAncestors = [
-    ...ancestors,
-    [element, elementPath] as NodeEntry<Element>,
-  ];
+  const saved = ancestors[ancDepth];
+
+  ancestors[ancDepth] = [element, elementPath];
   let result: EvalResult = NO_MATCH;
 
-  for (let i = 0; i < element.children.length; i += 1) {
-    const child = element.children[i];
-    const childPath = elementPath.concat(i);
-    const direct = evaluatePattern(
-      child,
-      childPath,
-      nextAncestors,
-      subpattern,
-      ctx
-    );
-
-    if (direct.matched) {
-      result = direct;
-      break;
-    }
-    if (ElementApi.isElement(child)) {
-      const nested = evaluateHasDescendant(
+  try {
+    for (let i = 0; i < element.children.length; i += 1) {
+      const child = element.children[i];
+      const childPath = elementPath.concat(i);
+      const direct = evaluatePattern(
         child,
         childPath,
-        nextAncestors,
+        ancestors,
+        ancDepth + 1,
         subpattern,
         ctx
       );
 
-      if (nested.matched) {
-        result = nested;
+      if (direct.matched) {
+        result = direct;
         break;
       }
+      if (ElementApi.isElement(child)) {
+        const nested = evaluateHasDescendant(
+          child,
+          childPath,
+          ancestors,
+          ancDepth + 1,
+          subpattern,
+          ctx
+        );
+
+        if (nested.matched) {
+          result = nested;
+          break;
+        }
+      }
     }
+  } finally {
+    if (saved === undefined) ancestors.length = ancDepth;
+    else ancestors[ancDepth] = saved;
   }
 
   if (canMemoize) {
@@ -665,7 +660,9 @@ export function* matchNodes(
   pattern: NodePattern,
   options?: MatchNodesOptions
 ): IterableIterator<NodePatternMatch> {
-  assertNotAborted(options?.signal);
+  const abortMsg = 'The structural match operation was aborted.';
+
+  assertNotAborted(options?.signal, abortMsg);
 
   const limit = options?.limit ?? Number.POSITIVE_INFINITY;
 
@@ -674,11 +671,18 @@ export function* matchNodes(
   const maxDepth = options?.maxDepth ?? 64;
   const roots = resolveSearchRoots(source, options);
   const textPatternCache = new Map<TextPattern, CompiledQueryInternal>();
-
+  const pathPartsCache = new Map<string, readonly string[]>();
+  const regexCache = new Map<ValueMatcher, RegExp>();
+  const usesAncestorsCache = new Map<NodePattern, boolean>();
+  const ancestors: Array<NodeEntry<Element>> = [];
   let yielded = 0;
 
+  type WalkFrame =
+    | Readonly<{ depth: number; kind: 'enter'; node: Descendant; path: Path }>
+    | Readonly<{ depth: number; kind: 'exit' }>;
+
   for (const searchable of roots) {
-    assertNotAborted(options?.signal);
+    assertNotAborted(options?.signal, abortMsg);
     const descendantMemo = new WeakMap<object, Map<NodePattern, EvalResult>>();
 
     for (
@@ -686,7 +690,6 @@ export function* matchNodes(
       blockIndex < searchable.children.length;
       blockIndex += 1
     ) {
-      assertNotAborted(options?.signal);
       const topBlock = searchable.children[blockIndex];
 
       if (!topBlock) continue;
@@ -699,74 +702,74 @@ export function* matchNodes(
         blockId,
         blockIndex,
         descendantMemo,
+        pathPartsCache,
+        regexCache,
         root: searchable.root,
         schema: searchable.schema,
         textPatternCache,
+        usesAncestorsCache,
       };
+      const stack: WalkFrame[] = [
+        { depth: 0, kind: 'enter', node: topBlock, path: [blockIndex] },
+      ];
 
-      const stack: Array<
-        Readonly<{
-          ancestors: ReadonlyArray<NodeEntry<Element>>;
-          depth: number;
-          node: Descendant;
-          path: Path;
-        }>
-      > = [{ ancestors: [], depth: 0, node: topBlock, path: [blockIndex] }];
+      try {
+        while (stack.length > 0) {
+          assertNotAborted(options?.signal, abortMsg);
+          const frame = stack.pop();
 
-      while (stack.length > 0) {
-        assertNotAborted(options?.signal);
-        const frame = stack.pop();
+          if (!frame) break;
+          if (frame.kind === 'exit') {
+            ancestors.length = frame.depth;
+            continue;
+          }
 
-        if (!frame) break;
-        const evalResult = evaluatePattern(
-          frame.node,
-          frame.path,
-          frame.ancestors,
-          pattern,
-          ctx
-        );
-
-        if (evalResult.matched) {
-          const range = computeNodeRange(
+          const evalResult = evaluatePattern(
             frame.node,
             frame.path,
-            searchable.root,
-            evalResult.textMatch
+            ancestors,
+            frame.depth,
+            pattern,
+            ctx
           );
 
-          yield {
-            ...(blockId !== undefined ? { blockId } : {}),
-            blockIndex,
-            captures: freezeCaptures(evalResult.captures),
-            node: frame.node,
-            path: frame.path,
-            range,
-            ...(searchable.root !== MAIN_ROOT_KEY
-              ? { root: searchable.root }
-              : {}),
-            ...(evalResult.textMatch !== undefined
-              ? { textMatch: evalResult.textMatch }
-              : {}),
-          };
-          yielded += 1;
-          if (yielded >= limit) return;
-        }
+          if (evalResult.matched) {
+            yield {
+              ...(blockId !== undefined ? { blockId } : {}),
+              blockIndex,
+              captures: freezeCaptures(evalResult.captures),
+              node: frame.node,
+              path: frame.path,
+              range: computeNodeRange(
+                frame.node,
+                frame.path,
+                ctx.root,
+                evalResult.textMatch
+              ),
+              ...(ctx.root !== MAIN_ROOT_KEY ? { root: ctx.root } : {}),
+              ...(evalResult.textMatch !== undefined
+                ? { textMatch: evalResult.textMatch }
+                : {}),
+            };
+            yielded += 1;
+            if (yielded >= limit) return;
+          }
 
-        if (ElementApi.isElement(frame.node) && frame.depth < maxDepth) {
-          const nextAncestors = [
-            ...frame.ancestors,
-            [frame.node, frame.path] as NodeEntry<Element>,
-          ];
-
-          for (let i = frame.node.children.length - 1; i >= 0; i -= 1) {
-            stack.push({
-              ancestors: nextAncestors,
-              depth: frame.depth + 1,
-              node: frame.node.children[i],
-              path: frame.path.concat(i),
-            });
+          if (ElementApi.isElement(frame.node) && frame.depth < maxDepth) {
+            ancestors[frame.depth] = [frame.node, frame.path];
+            stack.push({ depth: frame.depth, kind: 'exit' });
+            for (let i = frame.node.children.length - 1; i >= 0; i -= 1) {
+              stack.push({
+                depth: frame.depth + 1,
+                kind: 'enter',
+                node: frame.node.children[i],
+                path: frame.path.concat(i),
+              });
+            }
           }
         }
+      } finally {
+        ancestors.length = 0;
       }
     }
   }

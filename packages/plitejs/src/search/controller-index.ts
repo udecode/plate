@@ -1,777 +1,971 @@
-import { getActiveEditorTransaction } from '../core/public-state';
-import type { Descendant, NodeKey, Point, Range, RootKey } from '../index';
-import { PathApi, RangeApi } from '../index';
+import { withTransactionSpecDraftRead } from '../core/public-state';
+import type {
+  Descendant,
+  Editor,
+  EditorCommit,
+  NodeKey,
+  NodeTextRangeView,
+  Path,
+  Point,
+  Range,
+  RootKey,
+} from '../index';
+import { ElementApi, NodeApi, PathApi, RangeApi, TextApi } from '../index';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
+import { isTextRun } from '../internal/text-run';
+import { type CompiledQueryInternal, execQueryInRun } from './query';
 import {
-  addRootKey,
   buildSegments,
   EMPTY_INDEXED_MATCHES,
   firstNotBefore,
-  getTextSearchScope,
-  hasContentRootOwner,
-  isRootTextRun,
-  isValidRangeInChildren,
-  MAX_WINDOW_BLOCKS,
-  type OwnerGraph,
-  rootOfMatch,
+  readOwnerGraph,
   type RootSearchCache,
-  type RootSegment,
-  sameMatch,
   sameSegments,
-  scopeTouchedOwners,
-  shiftMatchTop,
-} from './controller-helpers';
-import type { ControllerMatcher } from './controller-match';
-import {
-  type CompiledFindRunner,
-  type ControllerRuntime,
-  type FoundRanges,
-  getMatchEntryAt,
-  resolveActiveIndex,
-  resolveDeletedUnownedIndex,
   type SearchState,
-} from './controller-state';
-import {
-  type CompiledQueryInternal,
-  compileSearchQuery,
-  getCompiledQueryInternal,
-  type NormalizedSearchOptions,
-  sameSearchOptions,
-  toFindTextRangesQuery,
-} from './query';
+  shiftOwnerGraphParent,
+  stampRoot,
+} from './root-order';
+import type { IndexedSearchMatch } from './types';
 
-export const createControllerIndexer = (
-  rt: ControllerRuntime,
-  matcher: ControllerMatcher
-) => {
-  const settle = (
-    next: SearchState,
-    {
-      changedKeys,
-      error,
-      followActive,
-      matchesChanged,
-      replaceAfterPoint,
-    }: Readonly<{
-      changedKeys: Map<RootKey, Set<NodeKey>>;
-      error: Error | null;
-      followActive: boolean;
-      matchesChanged: boolean;
-      replaceAfterPoint: Point | null;
-    }>
-  ) => {
-    const previousSearch = rt.search;
-    const previousActiveEntry = getMatchEntryAt(
-      previousSearch,
-      rt.currentActiveIndex
-    );
-    const previousActiveIndex = rt.currentActiveIndex;
-    const previousError = rt.currentError;
-    const previousOwners = previousSearch?.owners;
-    const stored = previousActiveEntry?.match;
+const MAX_WINDOW_BLOCKS = 16;
 
-    const activeAnchor =
-      next.count > 0 &&
-      followActive &&
-      rt.anchored !== null &&
-      sameMatch(stored, rt.anchored.match)
-        ? rt.anchored
-        : null;
-    const primaryRange = activeAnchor ? activeAnchor.anchor.resolve() : null;
-    const activeStart =
-      replaceAfterPoint ??
-      (primaryRange !== null
-        ? RangeApi.start(primaryRange)
-        : activeAnchor
-          ? matcher.resolveActiveStart()
-          : null);
+export type FoundRanges = Readonly<{
+  keys: ReadonlyArray<NodeKey | null>;
+  ranges: readonly Range[];
+}>;
 
-    const hadActiveForeign =
-      followActive && rt.foreign.state().activeForeignIndex >= 0;
+const freezePoint = (point: Point): Point =>
+  Object.freeze({
+    offset: point.offset,
+    path: Object.freeze([...point.path]),
+    ...(point.root !== undefined ? { root: point.root } : {}),
+  });
 
-    let nextActiveIndex = -1;
+export const freezeMatch = (id: string, range: Range): IndexedSearchMatch =>
+  Object.freeze({
+    id,
+    range: Object.freeze({
+      anchor: freezePoint(range.anchor),
+      focus: freezePoint(range.focus),
+    }),
+  });
 
-    if (hadActiveForeign) {
-      nextActiveIndex = -1;
-    } else if (replaceAfterPoint !== null) {
-      nextActiveIndex =
-        next.count > 0
-          ? resolveActiveIndex(next, replaceAfterPoint, 'after-start')
-          : -1;
-    } else if (
-      !matchesChanged &&
-      primaryRange !== null &&
-      stored !== undefined &&
-      RangeApi.equals(primaryRange, stored.range) &&
-      previousActiveIndex >= 0 &&
-      previousActiveIndex < next.count
-    ) {
-      nextActiveIndex = previousActiveIndex;
-    } else if (activeStart) {
-      nextActiveIndex = resolveActiveIndex(next, activeStart, 'after-end');
-    } else if (activeAnchor && activeAnchor.rootOrder !== null) {
-      nextActiveIndex = resolveDeletedUnownedIndex(
-        next,
-        activeAnchor.rootOrder
+export const sameMatch = (
+  a: IndexedSearchMatch | undefined,
+  b: IndexedSearchMatch | undefined
+): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.id === b.id &&
+    RangeApi.equals(a.range, b.range));
+
+const shiftMatchTop = (
+  match: IndexedSearchMatch,
+  delta: number
+): IndexedSearchMatch =>
+  delta === 0
+    ? match
+    : freezeMatch(match.id, {
+        anchor: {
+          ...match.range.anchor,
+          path: [
+            match.range.anchor.path[0] + delta,
+            ...match.range.anchor.path.slice(1),
+          ],
+        },
+        focus: {
+          ...match.range.focus,
+          path: [
+            match.range.focus.path[0] + delta,
+            ...match.range.focus.path.slice(1),
+          ],
+        },
+      });
+
+export const addRootKey = (
+  byRoot: Map<RootKey, Set<NodeKey>>,
+  root: RootKey,
+  key: NodeKey | null
+): void => {
+  if (!key) return;
+  const keys = byRoot.get(root) ?? new Set<NodeKey>();
+
+  keys.add(key);
+  byRoot.set(root, keys);
+};
+
+export const markCacheKeys = (
+  byRoot: Map<RootKey, Set<NodeKey>>,
+  root: RootKey,
+  cache: RootSearchCache | undefined
+): boolean => {
+  if (!cache || cache.matches.length === 0) return false;
+  for (const key of cache.anchorKeys) addRootKey(byRoot, root, key);
+
+  return true;
+};
+
+const sameRelativePath = (a: Path, b: Path): boolean =>
+  a.length === b.length && a.every((v, i) => i === 0 || v === b[i]);
+
+const sameSingleLeafOffsets = (a: Range, b: Range): boolean =>
+  a.anchor.offset === b.anchor.offset &&
+  a.focus.offset === b.focus.offset &&
+  PathApi.equals(a.anchor.path, a.focus.path) &&
+  PathApi.equals(b.anchor.path, b.focus.path);
+
+const isPureTopShiftOfUnchangedBlock = (
+  prevChildren: readonly Descendant[] | undefined,
+  nextChildren: readonly Descendant[],
+  oldRange: Range,
+  nextRange: Range
+): boolean => {
+  if (!prevChildren) return false;
+  const oldTop = oldRange.anchor.path[0];
+  const nextTop = nextRange.anchor.path[0];
+
+  return (
+    oldTop !== undefined &&
+    nextTop !== undefined &&
+    oldTop === oldRange.focus.path[0] &&
+    nextTop === nextRange.focus.path[0] &&
+    prevChildren[oldTop] === nextChildren[nextTop] &&
+    oldRange.anchor.offset === nextRange.anchor.offset &&
+    oldRange.focus.offset === nextRange.focus.offset &&
+    sameRelativePath(oldRange.anchor.path, nextRange.anchor.path) &&
+    sameRelativePath(oldRange.focus.path, nextRange.focus.path)
+  );
+};
+
+const getTextAtPath = (
+  children: readonly Descendant[] | undefined,
+  path: Path
+): string | null => {
+  if (!children || path.length === 0) return null;
+  let current: readonly Descendant[] = children;
+
+  for (let i = 0; i < path.length; i += 1) {
+    const node = current[path[i]];
+
+    if (!node) return null;
+    if (i === path.length - 1) return TextApi.isText(node) ? node.text : null;
+    if (!ElementApi.isElement(node)) return null;
+    current = node.children;
+  }
+
+  return null;
+};
+
+const getMinimalTextEditWindow = (prevText: string, nextText: string) => {
+  const minLength = Math.min(prevText.length, nextText.length);
+  let editStart = 0;
+
+  while (
+    editStart < minLength &&
+    prevText.charCodeAt(editStart) === nextText.charCodeAt(editStart)
+  ) {
+    editStart += 1;
+  }
+  let prevEditEnd = prevText.length;
+  let nextEditEnd = nextText.length;
+
+  while (
+    prevEditEnd > editStart &&
+    nextEditEnd > editStart &&
+    prevText.charCodeAt(prevEditEnd - 1) ===
+      nextText.charCodeAt(nextEditEnd - 1)
+  ) {
+    prevEditEnd -= 1;
+    nextEditEnd -= 1;
+  }
+
+  return { delta: nextText.length - prevText.length, editStart, prevEditEnd };
+};
+
+const isRootTextRun = (
+  schemaApi: Editor['read']['schema'],
+  children: readonly Descendant[]
+): boolean =>
+  children.length > 0 &&
+  (TextApi.isText(children[0]) || schemaApi.isInline(children[0]));
+
+const hasOwnContentRoots = (
+  schemaApi: Editor['read']['schema'],
+  node: Descendant
+): boolean => {
+  if (!ElementApi.isElement(node)) return false;
+  const contentRoots = schemaApi.element(node.type)?.contentRoots;
+
+  return contentRoots !== undefined && Object.keys(contentRoots).length > 0;
+};
+
+const hasContentRootOwner = (
+  schemaApi: Editor['read']['schema'],
+  node: Descendant
+): boolean =>
+  ElementApi.isElement(node) &&
+  (hasOwnContentRoots(schemaApi, node) ||
+    node.children.some((child) => hasContentRootOwner(schemaApi, child)));
+
+const sameOwnElementProps = (a: Descendant, b: Descendant): boolean => {
+  if (a === b) return true;
+  if (!ElementApi.isElement(a) || !ElementApi.isElement(b)) return false;
+  const aKeys = Object.keys(a);
+
+  return (
+    aKeys.length === Object.keys(b).length &&
+    aKeys.every(
+      (key) =>
+        key === 'children' || (Object.hasOwn(b, key) && a[key] === b[key])
+    )
+  );
+};
+
+const getTextSearchScope = (
+  schema: NodeTextRangeView['schema'] | undefined,
+  before: readonly Descendant[],
+  after: readonly Descendant[]
+): Path | null => {
+  const path: number[] = [];
+  let beforeChildren = before;
+  let afterChildren = after;
+
+  while (
+    beforeChildren.length === afterChildren.length &&
+    !isTextRun(schema, beforeChildren) &&
+    !isTextRun(schema, afterChildren)
+  ) {
+    let slot = -1;
+
+    for (let i = 0; i < afterChildren.length; i += 1) {
+      if (beforeChildren[i] === afterChildren[i]) continue;
+      if (slot !== -1) return path.length > 0 ? path : null;
+      slot = i;
+    }
+    if (slot === -1) break;
+    const beforeChild = beforeChildren[slot];
+    const afterChild = afterChildren[slot];
+
+    path.push(slot);
+    if (TextApi.isText(beforeChild) || TextApi.isText(afterChild)) return path;
+    beforeChildren = beforeChild.children;
+    afterChildren = afterChild.children;
+  }
+
+  return path.length > 0 ? path : null;
+};
+
+const scopeTouchedOwners = (
+  schemaApi: Editor['read']['schema'],
+  prevChildren: readonly Descendant[],
+  nextChildren: readonly Descendant[],
+  scope: Path
+): boolean => {
+  let prevList = prevChildren;
+  let nextList = nextChildren;
+
+  for (let depth = 0; depth < scope.length; depth += 1) {
+    const prevNode = prevList[scope[depth]];
+    const nextNode = nextList[scope[depth]];
+
+    if (depth === scope.length - 1) {
+      return (
+        (prevNode !== undefined && hasContentRootOwner(schemaApi, prevNode)) ||
+        (nextNode !== undefined && hasContentRootOwner(schemaApi, nextNode))
       );
-    } else if (next.count > 0) {
-      nextActiveIndex = followActive
-        ? Math.max(0, previousActiveIndex) % next.count
-        : 0;
     }
-
-    if (nextActiveIndex >= 0) {
-      rt.foreign.setActiveForeignIndex(-1);
-    } else if (
-      followActive &&
-      next.count === 0 &&
-      rt.foreign.matches().length > 0 &&
-      rt.foreign.state().activeForeignIndex === -1
-    ) {
-      rt.foreign.setActiveForeignIndex(0);
-    }
-
-    const activeEntry = getMatchEntryAt(next, nextActiveIndex);
-    const active = activeEntry?.match;
-
-    rt.search = next;
-    rt.currentActiveIndex = nextActiveIndex;
-    rt.currentError = error;
-
-    const ownerGraphChanged =
-      active !== undefined &&
-      rootOfMatch(active) !== MAIN_ROOT_KEY &&
-      next.owners !== previousOwners;
-
     if (
-      !sameMatch(active, rt.anchored?.match) ||
-      ownerGraphChanged ||
-      (primaryRange && active && !RangeApi.equals(primaryRange, active.range))
+      prevNode !== nextNode &&
+      prevNode !== undefined &&
+      nextNode !== undefined &&
+      (hasOwnContentRoots(schemaApi, prevNode) ||
+        hasOwnContentRoots(schemaApi, nextNode)) &&
+      !sameOwnElementProps(prevNode, nextNode)
     ) {
-      matcher.anchorTo(active, next.owners);
-    }
-
-    const queryOrOptionsChanged =
-      !previousSearch ||
-      next.query !== previousSearch.query ||
-      !sameSearchOptions(next.options, previousSearch.options);
-
-    if (
-      followActive &&
-      !matchesChanged &&
-      !queryOrOptionsChanged &&
-      error === previousError &&
-      nextActiveIndex === previousActiveIndex
-    ) {
-      rt.notifySnapshotIfChanged();
-      if (changedKeys.size > 0) rt.refreshRoots(changedKeys);
-
-      return;
-    }
-
-    if (matchesChanged) {
-      rt.currentVersion += 1;
-    }
-
-    if (
-      active?.id !== stored?.id ||
-      (active && stored && rootOfMatch(active) !== rootOfMatch(stored))
-    ) {
-      if (previousActiveEntry) {
-        addRootKey(
-          changedKeys,
-          previousActiveEntry.root,
-          previousActiveEntry.anchorKey
-        );
-      }
-      if (activeEntry) {
-        addRootKey(changedKeys, activeEntry.root, activeEntry.anchorKey);
-      }
-    }
-
-    rt.notifySnapshotIfChanged();
-    rt.refreshRoots(changedKeys);
-  };
-
-  const hasDraftRootDelta = (owners: OwnerGraph): boolean => {
-    if (!getActiveEditorTransaction(rt.editor)) return false;
-    const committedRoots = rt.editor.read.roots();
-
-    if (committedRoots.length !== owners.order.length) return true;
-    for (let i = 0; i < committedRoots.length; i += 1) {
-      if (committedRoots[i].root !== owners.order[i]) return true;
-    }
-
-    return false;
-  };
-
-  const publish = (
-    query: string,
-    opts: NormalizedSearchOptions,
-    followActive: boolean,
-    replaceAfterPoint: Point | null = null
-  ) => {
-    const previousByRoot = rt.search?.byRoot;
-    const owners = matcher.readOwnerGraph();
-    const allRoots: RootKey[] = [MAIN_ROOT_KEY, ...owners.order];
-    const byRoot = new Map<RootKey, RootSearchCache>();
-    const activeRoots = new Set<RootKey>();
-    const changedKeys = new Map<RootKey, Set<NodeKey>>();
-    let fromDraft = hasDraftRootDelta(owners);
-    let searchError: Error | null = null;
-    let internal: CompiledQueryInternal | null = null;
-    let compiled: CompiledFindRunner | null = null;
-    let anyMatchesChanged = false;
-
-    if (query) {
-      try {
-        const compiledHandle = compileSearchQuery(query, opts);
-
-        internal = getCompiledQueryInternal(compiledHandle);
-        compiled = toFindTextRangesQuery(internal);
-      } catch (error) {
-        searchError = error instanceof Error ? error : new Error(String(error));
-      }
-    }
-
-    for (const root of allRoots) {
-      const children = rt.readDraftChildren(root);
-
-      if (!fromDraft && children !== rt.readCommittedChildren(root)) {
-        fromDraft = true;
-      }
-      const prevCache = previousByRoot?.get(root);
-      let found: FoundRanges = { keys: [], ranges: [] };
-
-      if (compiled && !searchError) {
-        try {
-          found = matcher.findIn(root, children, compiled, opts);
-        } catch (error) {
-          searchError =
-            error instanceof Error ? error : new Error(String(error));
-        }
-      }
-      if (searchError) {
-        if (prevCache && prevCache.matches.length > 0) {
-          anyMatchesChanged = true;
-          for (const key of prevCache.anchorKeys) {
-            addRootKey(changedKeys, root, key);
-          }
-        }
-        byRoot.set(root, {
-          anchorKeys: [],
-          children,
-          matches: EMPTY_INDEXED_MATCHES,
-        });
-      } else {
-        const nextRoot = matcher.toMatches(
-          root,
-          found,
-          prevCache?.matches ?? EMPTY_INDEXED_MATCHES,
-          prevCache?.anchorKeys ?? [],
-          prevCache?.children,
-          children,
-          changedKeys
-        );
-
-        if (nextRoot.changed) anyMatchesChanged = true;
-        if (nextRoot.matches.length > 0) activeRoots.add(root);
-        byRoot.set(root, {
-          anchorKeys: nextRoot.anchorKeys,
-          children,
-          matches: nextRoot.matches,
-        });
-      }
-    }
-
-    if (searchError) {
-      activeRoots.clear();
-      for (const [root, cache] of byRoot) {
-        if (cache.matches.length > 0) {
-          anyMatchesChanged = true;
-          for (const key of cache.anchorKeys) {
-            addRootKey(changedKeys, root, key);
-          }
-          byRoot.set(root, {
-            anchorKeys: [],
-            children: cache.children,
-            matches: EMPTY_INDEXED_MATCHES,
-          });
-        }
-      }
-      if (previousByRoot) {
-        for (const [root, prevCache] of previousByRoot) {
-          if (prevCache.matches.length > 0) {
-            anyMatchesChanged = true;
-            for (const key of prevCache.anchorKeys) {
-              addRootKey(changedKeys, root, key);
-            }
-          }
-        }
-      }
-    } else if (previousByRoot) {
-      for (const [root, prevCache] of previousByRoot) {
-        if (byRoot.has(root)) continue;
-        if (prevCache.matches.length > 0) {
-          anyMatchesChanged = true;
-          for (const key of prevCache.anchorKeys) {
-            addRootKey(changedKeys, root, key);
-          }
-        }
-      }
-    }
-
-    const built = searchError
-      ? {
-          byRootSegments: new Map<RootKey, readonly RootSegment[]>(),
-          count: 0,
-          segments: [] as readonly RootSegment[],
-        }
-      : buildSegments(byRoot, activeRoots, owners);
-
-    if (
-      !anyMatchesChanged &&
-      rt.search &&
-      (built.count !== rt.search.count ||
-        !sameSegments(rt.search.segments, built.segments))
-    ) {
-      anyMatchesChanged = true;
-    }
-
-    if (rt.search?.fromDraft && !fromDraft && rt.heldByRoot.size > 0) {
-      for (const [root, entry] of rt.heldByRoot) {
-        if (entry.children === rt.readCommittedChildren(root)) continue;
-        if (entry.keys === 'all') continue;
-        for (const heldKey of entry.keys) {
-          const aliveInCommitted = rt.inRoot(root, () =>
-            Boolean(rt.editor.read.nodes.path(heldKey))
-          );
-
-          if (aliveInCommitted) {
-            addRootKey(changedKeys, root, heldKey);
-          } else {
-            changedKeys.get(root)?.delete(heldKey);
-          }
-        }
-      }
-    }
-
-    settle(
-      {
-        activeRoots,
-        byRoot,
-        byRootSegments: built.byRootSegments,
-        compiled,
-        count: built.count,
-        failed: searchError !== null,
-        fromDraft,
-        internal,
-        mergedMatches: null,
-        options: opts,
-        owners,
-        query,
-        schema: rt.editor.read.schema.identity(),
-        segments: built.segments,
-      },
-      {
-        changedKeys,
-        error: searchError,
-        followActive,
-        matchesChanged: anyMatchesChanged,
-        replaceAfterPoint,
-      }
-    );
-  };
-
-  const computeChangedSlice = (
-    prevChildren: readonly Descendant[],
-    nextChildren: readonly Descendant[],
-    hintRange: readonly [number, number] | null
-  ): Readonly<{ nextEnd: number; prefix: number; prevEnd: number }> => {
-    if (hintRange) {
-      const [rawStart, rawEnd] = hintRange;
-      const delta = nextChildren.length - prevChildren.length;
-      let prefix = rawStart;
-      let nextEnd = rawEnd + 1;
-      let prevEnd = nextEnd - delta;
-
-      if (
-        prefix >= 0 &&
-        prevEnd >= prefix &&
-        prevEnd <= prevChildren.length &&
-        nextEnd <= nextChildren.length
-      ) {
-        while (
-          prefix > 0 &&
-          prevChildren[prefix - 1] !== nextChildren[prefix - 1]
-        ) {
-          prefix -= 1;
-        }
-        while (
-          prevEnd < prevChildren.length &&
-          nextEnd < nextChildren.length &&
-          prevChildren[prevEnd] !== nextChildren[nextEnd]
-        ) {
-          prevEnd += 1;
-          nextEnd += 1;
-        }
-        while (
-          prefix < prevEnd &&
-          prefix < nextEnd &&
-          prevChildren[prefix] === nextChildren[prefix]
-        ) {
-          prefix += 1;
-        }
-        while (
-          prevEnd > prefix &&
-          nextEnd > prefix &&
-          prevChildren[prevEnd - 1] === nextChildren[nextEnd - 1]
-        ) {
-          prevEnd -= 1;
-          nextEnd -= 1;
-        }
-
-        return { nextEnd, prefix, prevEnd };
-      }
-    }
-
-    const minLength = Math.min(prevChildren.length, nextChildren.length);
-    let prefix = 0;
-
-    while (
-      prefix < minLength &&
-      prevChildren[prefix] === nextChildren[prefix]
-    ) {
-      prefix += 1;
-    }
-    let prevEnd = prevChildren.length;
-    let nextEnd = nextChildren.length;
-
-    while (
-      prevEnd > prefix &&
-      nextEnd > prefix &&
-      prevChildren[prevEnd - 1] === nextChildren[nextEnd - 1]
-    ) {
-      prevEnd -= 1;
-      nextEnd -= 1;
-    }
-
-    return { nextEnd, prefix, prevEnd };
-  };
-
-  const sliceTouchedOwners = (
-    prevChildren: readonly Descendant[],
-    nextChildren: readonly Descendant[],
-    prefix: number,
-    prevEnd: number,
-    nextEnd: number
-  ): boolean => {
-    for (let i = prefix; i < prevEnd; i += 1) {
-      if (hasContentRootOwner(rt.editor.read.schema, prevChildren[i])) {
-        return true;
-      }
-    }
-    for (let i = prefix; i < nextEnd; i += 1) {
-      if (hasContentRootOwner(rt.editor.read.schema, nextChildren[i])) {
-        return true;
-      }
-    }
-
-    return false;
-  };
-
-  const updateRootCache = (
-    root: RootKey,
-    prevCache: RootSearchCache | undefined,
-    nextChildren: readonly Descendant[],
-    compiled: CompiledFindRunner,
-    opts: NormalizedSearchOptions,
-    changedKeys: Map<RootKey, Set<NodeKey>>,
-    hintRange: readonly [number, number] | null
-  ): Readonly<{
-    cache: RootSearchCache;
-    matchesChanged: boolean;
-    shift: Readonly<{ delta: number; from: number }> | null;
-    touchedOwners: boolean;
-  }> | null => {
-    let fallbackTouchedOwners = true;
-    let fallbackShift: Readonly<{ delta: number; from: number }> | null = null;
-
-    if (prevCache) {
-      const prevChildren = prevCache.children;
-      const textRunRoot =
-        isRootTextRun(rt.editor.read.schema, prevChildren) ||
-        isRootTextRun(rt.editor.read.schema, nextChildren);
-      const { nextEnd, prefix, prevEnd } = computeChangedSlice(
-        prevChildren,
-        nextChildren,
-        hintRange
-      );
-
-      if (!textRunRoot && prevEnd === prefix + 1 && nextEnd === prefix + 1) {
-        const subScope = getTextSearchScope(
-          rt.editor.read.schema,
-          [prevChildren[prefix]],
-          [nextChildren[prefix]]
-        );
-        const scope = subScope ? [prefix, ...subScope.slice(1)] : null;
-
-        if (scope) {
-          let found: FoundRanges;
-
-          try {
-            found = matcher.findIn(root, nextChildren, compiled, opts, scope);
-          } catch {
-            return null;
-          }
-          const start = firstNotBefore(prevCache.matches, (match) =>
-            PathApi.isBefore(match.range.anchor.path, scope)
-          );
-          const end = firstNotBefore(
-            prevCache.matches,
-            (match) => !PathApi.isAfter(match.range.anchor.path, scope)
-          );
-          const before = prevCache.matches.slice(start, end);
-          const beforeKeys = prevCache.anchorKeys.slice(start, end);
-          const keyless =
-            found.keys.includes(null) || beforeKeys.includes(null);
-
-          if (!keyless) {
-            const scoped = matcher.toMatches(
-              root,
-              found,
-              before,
-              beforeKeys,
-              prevChildren,
-              nextChildren,
-              changedKeys
-            );
-            const matchesChanged = scoped.changed;
-            const matches = matchesChanged
-              ? Object.freeze([
-                  ...prevCache.matches.slice(0, start),
-                  ...scoped.matches,
-                  ...prevCache.matches.slice(end),
-                ])
-              : prevCache.matches;
-            const anchorKeys = matchesChanged
-              ? [
-                  ...prevCache.anchorKeys.slice(0, start),
-                  ...scoped.anchorKeys,
-                  ...prevCache.anchorKeys.slice(end),
-                ]
-              : prevCache.anchorKeys;
-
-            return {
-              cache: { anchorKeys, children: nextChildren, matches },
-              matchesChanged,
-              shift: null,
-              touchedOwners: scopeTouchedOwners(
-                rt.editor.read.schema,
-                prevChildren,
-                nextChildren,
-                scope
-              ),
-            };
-          }
-        }
-      }
-
-      const windowSize = nextEnd - prefix;
-
-      if (
-        !textRunRoot &&
-        windowSize <= MAX_WINDOW_BLOCKS &&
-        (nextChildren.length === 0 || windowSize * 2 <= nextChildren.length)
-      ) {
-        const windowRanges: Range[] = [];
-        const windowKeys: Array<NodeKey | null> = [];
-        let windowFailed = false;
-
-        for (let blockIndex = prefix; blockIndex < nextEnd; blockIndex += 1) {
-          try {
-            const found = matcher.findIn(root, nextChildren, compiled, opts, [
-              blockIndex,
-            ]);
-
-            windowRanges.push(...found.ranges);
-            windowKeys.push(...found.keys);
-          } catch {
-            windowFailed = true;
-            break;
-          }
-        }
-
-        if (!windowFailed) {
-          const matchStart = firstNotBefore(
-            prevCache.matches,
-            (match) => match.range.anchor.path[0] < prefix
-          );
-          const matchEnd = firstNotBefore(
-            prevCache.matches,
-            (match) => match.range.anchor.path[0] < prevEnd
-          );
-          const before = prevCache.matches.slice(matchStart, matchEnd);
-          const beforeKeys = prevCache.anchorKeys.slice(matchStart, matchEnd);
-          const keyless =
-            windowKeys.includes(null) || beforeKeys.includes(null);
-
-          if (!keyless) {
-            const delta = nextChildren.length - prevChildren.length;
-            const scoped = matcher.toMatches(
-              root,
-              { keys: windowKeys, ranges: windowRanges },
-              before,
-              beforeKeys,
-              prevChildren,
-              nextChildren,
-              changedKeys
-            );
-            const tail =
-              delta === 0
-                ? prevCache.matches.slice(matchEnd)
-                : prevCache.matches
-                    .slice(matchEnd)
-                    .map((match) => shiftMatchTop(match, delta));
-            const matchesChanged =
-              scoped.changed ||
-              (delta !== 0 && matchEnd < prevCache.matches.length);
-            const matches = matchesChanged
-              ? Object.freeze([
-                  ...prevCache.matches.slice(0, matchStart),
-                  ...scoped.matches,
-                  ...tail,
-                ])
-              : prevCache.matches;
-            const anchorKeys = matchesChanged
-              ? [
-                  ...prevCache.anchorKeys.slice(0, matchStart),
-                  ...scoped.anchorKeys,
-                  ...prevCache.anchorKeys.slice(matchEnd),
-                ]
-              : prevCache.anchorKeys;
-            const touchedOwners = sliceTouchedOwners(
-              prevChildren,
-              nextChildren,
-              prefix,
-              prevEnd,
-              nextEnd
-            );
-
-            return {
-              cache: { anchorKeys, children: nextChildren, matches },
-              matchesChanged,
-              shift:
-                !touchedOwners && delta !== 0 ? { delta, from: prevEnd } : null,
-              touchedOwners,
-            };
-          }
-        }
-      }
-
-      fallbackTouchedOwners = sliceTouchedOwners(
-        prevChildren,
-        nextChildren,
-        prefix,
-        prevEnd,
-        nextEnd
-      );
-      const fallbackDelta = nextChildren.length - prevChildren.length;
-
-      if (!fallbackTouchedOwners && fallbackDelta !== 0) {
-        fallbackShift = { delta: fallbackDelta, from: prevEnd };
-      }
-    }
-
-    let found: FoundRanges;
-
-    try {
-      found = matcher.findIn(root, nextChildren, compiled, opts);
-    } catch {
-      return null;
-    }
-    const prevMatches = prevCache?.matches ?? EMPTY_INDEXED_MATCHES;
-    const prevKeys = prevCache?.anchorKeys ?? [];
-    const nextRoot = matcher.toMatches(
-      root,
-      found,
-      prevMatches,
-      prevKeys,
-      prevCache?.children,
-      nextChildren,
-      changedKeys
-    );
-
-    return {
-      cache: {
-        anchorKeys: nextRoot.anchorKeys,
-        children: nextChildren,
-        matches: nextRoot.matches,
-      },
-      matchesChanged: nextRoot.changed,
-      shift: fallbackShift,
-      touchedOwners: fallbackTouchedOwners,
-    };
-  };
-
-  const setActiveIndexInternal = (index: number): boolean => {
-    if (
-      !rt.search ||
-      rt.search.failed ||
-      rt.search.count === 0 ||
-      !Number.isInteger(index) ||
-      index < 0 ||
-      index >= rt.search.count
-    ) {
-      return false;
-    }
-    rt.txDraft = null;
-    rt.releasePendingReplaceAfter();
-    rt.releasePendingSkipAdvance();
-    if (index === rt.currentActiveIndex) {
-      rt.notifySnapshotIfChanged();
-
       return true;
     }
+    if (!ElementApi.isElement(prevNode) || !ElementApi.isElement(nextNode)) {
+      return true;
+    }
+    prevList = prevNode.children;
+    nextList = nextNode.children;
+  }
 
-    const prevEntry = getMatchEntryAt(rt.search, rt.currentActiveIndex);
-    const nextEntry = getMatchEntryAt(rt.search, index);
+  return false;
+};
 
-    if (!nextEntry) return false;
+export const findRangesViaNodeApi = (
+  view: NodeTextRangeView,
+  compiled: CompiledQueryInternal,
+  at?: Path
+): readonly Range[] =>
+  compiled.isEmpty
+    ? []
+    : NodeApi.findTextRanges(
+        view,
+        (text) => execQueryInRun(compiled, text, Number.POSITIVE_INFINITY),
+        { at, caseSensitive: compiled.options.caseSensitive }
+      );
 
-    rt.currentActiveIndex = index;
-    const cached = rt.search.byRoot.get(nextEntry.root);
-
-    matcher.anchorTo(
-      cached &&
-        rt.readDraftChildren(nextEntry.root) === cached.children &&
-        isValidRangeInChildren(cached.children, nextEntry.match.range)
-        ? nextEntry.match
-        : undefined
+export const findMatchesInChildren = (
+  editor: Editor,
+  root: RootKey,
+  children: readonly Descendant[],
+  compiled: CompiledQueryInternal,
+  at?: Path
+): FoundRanges =>
+  withTransactionSpecDraftRead(editor, () => {
+    const ranges = findRangesViaNodeApi(
+      {
+        children: () => children,
+        nodes: editor.read.nodes,
+        schema: editor.read.schema,
+      },
+      compiled,
+      at
     );
 
-    const changedKeys = new Map<RootKey, Set<NodeKey>>();
+    return ranges.length === 0
+      ? { keys: [], ranges }
+      : {
+          keys: ranges.map((range) =>
+            editor.key(
+              root === MAIN_ROOT_KEY
+                ? range.anchor.path
+                : { offset: 0, path: range.anchor.path, root }
+            )
+          ),
+          ranges,
+        };
+  });
 
-    if (prevEntry) {
-      addRootKey(changedKeys, prevEntry.root, prevEntry.anchorKey);
+const pushMapList = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
+  const list = map.get(key) ?? [];
+
+  list.push(value);
+  map.set(key, list);
+};
+
+export const reconcileMatches = (
+  root: RootKey,
+  found: FoundRanges,
+  previous: readonly IndexedSearchMatch[],
+  previousKeys: ReadonlyArray<NodeKey | null>,
+  prevChildren: readonly Descendant[] | undefined,
+  nextChildren: readonly Descendant[],
+  changedKeys: Map<RootKey, Set<NodeKey>>,
+  allocMatchId: (key: NodeKey | null) => string
+): Readonly<{
+  anchorKeys: ReadonlyArray<NodeKey | null>;
+  changed: boolean;
+  matches: readonly IndexedSearchMatch[];
+}> => {
+  const prevByKey = new Map<
+    NodeKey | null,
+    Array<Readonly<{ index: number; match: IndexedSearchMatch }>>
+  >();
+  const nextByKey = new Map<
+    NodeKey | null,
+    Array<Readonly<{ index: number; range: Range }>>
+  >();
+
+  for (let i = 0; i < previous.length; i += 1) {
+    pushMapList(prevByKey, previousKeys[i] ?? null, {
+      index: i,
+      match: previous[i],
+    });
+  }
+  for (let i = 0; i < found.ranges.length; i += 1) {
+    pushMapList(nextByKey, found.keys[i] ?? null, {
+      index: i,
+      range: stampRoot(found.ranges[i], root),
+    });
+  }
+
+  const result: IndexedSearchMatch[] = new Array(found.ranges.length);
+  let reusedAll = found.ranges.length === previous.length;
+
+  for (const [key, nextGroup] of nextByKey) {
+    const prevGroup = prevByKey.get(key);
+
+    prevByKey.delete(key);
+
+    if (!prevGroup || prevGroup.length === 0) {
+      reusedAll = false;
+      addRootKey(changedKeys, root, key);
+      for (const item of nextGroup) {
+        result[item.index] = freezeMatch(allocMatchId(key), item.range);
+      }
+      continue;
     }
-    addRootKey(changedKeys, nextEntry.root, nextEntry.anchorKey);
 
-    rt.notifySnapshotIfChanged();
-    rt.refreshRoots(changedKeys);
+    const usedPrev = new Set<number>();
+    const matchedPrevForNext = new Map<number, IndexedSearchMatch>();
+    const allSingleLeaf =
+      key !== null &&
+      prevGroup.every((p) =>
+        PathApi.equals(p.match.range.anchor.path, p.match.range.focus.path)
+      ) &&
+      nextGroup.every((n) =>
+        PathApi.equals(n.range.anchor.path, n.range.focus.path)
+      );
 
-    return true;
-  };
+    if (allSingleLeaf) {
+      const prevText = getTextAtPath(
+        prevChildren,
+        prevGroup[0].match.range.anchor.path
+      );
+      const nextText = getTextAtPath(
+        nextChildren,
+        nextGroup[0].range.anchor.path
+      );
+
+      if (prevText !== null && nextText !== null) {
+        const { delta, editStart, prevEditEnd } = getMinimalTextEditWindow(
+          prevText,
+          nextText
+        );
+        const prevByOffset = new Map<string, number>();
+
+        for (let i = 0; i < prevGroup.length; i += 1) {
+          const r = prevGroup[i].match.range;
+
+          if (r.focus.offset <= editStart) {
+            prevByOffset.set(`${r.anchor.offset}:${r.focus.offset}`, i);
+          } else if (r.anchor.offset >= prevEditEnd) {
+            prevByOffset.set(
+              `${r.anchor.offset + delta}:${r.focus.offset + delta}`,
+              i
+            );
+          }
+        }
+        for (const item of nextGroup) {
+          const prevIdx = prevByOffset.get(
+            `${item.range.anchor.offset}:${item.range.focus.offset}`
+          );
+
+          if (prevIdx !== undefined && !usedPrev.has(prevIdx)) {
+            usedPrev.add(prevIdx);
+            matchedPrevForNext.set(item.index, prevGroup[prevIdx].match);
+          }
+        }
+      }
+    }
+
+    for (const item of nextGroup) {
+      if (matchedPrevForNext.has(item.index)) continue;
+      for (let i = 0; i < prevGroup.length; i += 1) {
+        if (usedPrev.has(i)) continue;
+        const oldMatch = prevGroup[i].match;
+
+        if (
+          RangeApi.equals(oldMatch.range, item.range) ||
+          isPureTopShiftOfUnchangedBlock(
+            prevChildren,
+            nextChildren,
+            oldMatch.range,
+            item.range
+          )
+        ) {
+          usedPrev.add(i);
+          matchedPrevForNext.set(item.index, oldMatch);
+          break;
+        }
+      }
+    }
+
+    let groupPaintChanged = usedPrev.size !== prevGroup.length;
+
+    for (const item of nextGroup) {
+      const old = matchedPrevForNext.get(item.index);
+
+      if (old && RangeApi.equals(old.range, item.range)) {
+        if (old !== previous[item.index]) reusedAll = false;
+        if (
+          !PathApi.equals(item.range.anchor.path, item.range.focus.path) &&
+          (!prevChildren ||
+            prevChildren[old.range.anchor.path[0]] !==
+              nextChildren[item.range.anchor.path[0]])
+        ) {
+          groupPaintChanged = true;
+        }
+        result[item.index] = old;
+        continue;
+      }
+      reusedAll = false;
+      if (old) {
+        if (
+          !sameSingleLeafOffsets(old.range, item.range) &&
+          !isPureTopShiftOfUnchangedBlock(
+            prevChildren,
+            nextChildren,
+            old.range,
+            item.range
+          )
+        ) {
+          groupPaintChanged = true;
+        }
+        result[item.index] = freezeMatch(old.id, item.range);
+      } else {
+        groupPaintChanged = true;
+        result[item.index] = freezeMatch(allocMatchId(key), item.range);
+      }
+    }
+
+    if (groupPaintChanged) addRootKey(changedKeys, root, key);
+  }
+
+  for (const [removedKey, removedGroup] of prevByKey) {
+    if (removedGroup.length > 0) {
+      reusedAll = false;
+      addRootKey(changedKeys, root, removedKey);
+    }
+  }
+
+  return reusedAll
+    ? { anchorKeys: previousKeys, changed: false, matches: previous }
+    : {
+        anchorKeys: found.keys,
+        changed: true,
+        matches: Object.freeze(result),
+      };
+};
+
+const computeChangedSlice = (
+  prevChildren: readonly Descendant[],
+  nextChildren: readonly Descendant[],
+  hintRange: readonly [number, number] | null
+) => {
+  let prefix = 0;
+  let prevEnd = prevChildren.length;
+  let nextEnd = nextChildren.length;
+
+  if (hintRange) {
+    const [rawStart, rawEnd] = hintRange;
+    const hNextEnd = rawEnd + 1;
+    const hPrevEnd = hNextEnd - (nextChildren.length - prevChildren.length);
+
+    if (
+      rawStart >= 0 &&
+      hPrevEnd >= rawStart &&
+      hPrevEnd <= prevChildren.length &&
+      hNextEnd <= nextChildren.length
+    ) {
+      prefix = rawStart;
+      prevEnd = hPrevEnd;
+      nextEnd = hNextEnd;
+      while (
+        prefix > 0 &&
+        prevChildren[prefix - 1] !== nextChildren[prefix - 1]
+      ) {
+        prefix -= 1;
+      }
+      while (
+        prevEnd < prevChildren.length &&
+        nextEnd < nextChildren.length &&
+        prevChildren[prevEnd] !== nextChildren[nextEnd]
+      ) {
+        prevEnd += 1;
+        nextEnd += 1;
+      }
+    }
+  }
+
+  while (
+    prefix < prevEnd &&
+    prefix < nextEnd &&
+    prevChildren[prefix] === nextChildren[prefix]
+  ) {
+    prefix += 1;
+  }
+  while (
+    prevEnd > prefix &&
+    nextEnd > prefix &&
+    prevChildren[prevEnd - 1] === nextChildren[nextEnd - 1]
+  ) {
+    prevEnd -= 1;
+    nextEnd -= 1;
+  }
+
+  return { nextEnd, prefix, prevEnd };
+};
+
+const sliceTouchedOwners = (
+  schemaApi: Editor['read']['schema'],
+  prevChildren: readonly Descendant[],
+  nextChildren: readonly Descendant[],
+  prefix: number,
+  prevEnd: number,
+  nextEnd: number
+): boolean => {
+  for (let i = prefix; i < prevEnd; i += 1) {
+    if (hasContentRootOwner(schemaApi, prevChildren[i])) return true;
+  }
+  for (let i = prefix; i < nextEnd; i += 1) {
+    if (hasContentRootOwner(schemaApi, nextChildren[i])) return true;
+  }
+
+  return false;
+};
+
+const spliceScopedMatches = (
+  root: RootKey,
+  prevCache: RootSearchCache,
+  found: FoundRanges,
+  matchStart: number,
+  matchEnd: number,
+  delta: number,
+  nextChildren: readonly Descendant[],
+  changedKeys: Map<RootKey, Set<NodeKey>>,
+  allocMatchId: (key: NodeKey | null) => string
+): Readonly<{ cache: RootSearchCache; matchesChanged: boolean }> | null => {
+  const before = prevCache.matches.slice(matchStart, matchEnd);
+  const beforeKeys = prevCache.anchorKeys.slice(matchStart, matchEnd);
+
+  if (found.keys.includes(null) || beforeKeys.includes(null)) return null;
+
+  const scoped = reconcileMatches(
+    root,
+    found,
+    before,
+    beforeKeys,
+    prevCache.children,
+    nextChildren,
+    changedKeys,
+    allocMatchId
+  );
+  const tail =
+    delta === 0
+      ? prevCache.matches.slice(matchEnd)
+      : prevCache.matches
+          .slice(matchEnd)
+          .map((match) => shiftMatchTop(match, delta));
+  const matchesChanged =
+    scoped.changed || (delta !== 0 && matchEnd < prevCache.matches.length);
 
   return {
-    computeChangedSlice,
-    hasDraftRootDelta,
-    publish,
-    setActiveIndexInternal,
-    settle,
-    sliceTouchedOwners,
-    updateRootCache,
+    cache: {
+      anchorKeys: matchesChanged
+        ? [
+            ...prevCache.anchorKeys.slice(0, matchStart),
+            ...scoped.anchorKeys,
+            ...prevCache.anchorKeys.slice(matchEnd),
+          ]
+        : prevCache.anchorKeys,
+      children: nextChildren,
+      matches: matchesChanged
+        ? Object.freeze([
+            ...prevCache.matches.slice(0, matchStart),
+            ...scoped.matches,
+            ...tail,
+          ])
+        : prevCache.matches,
+    },
+    matchesChanged,
   };
 };
 
-export type ControllerIndexer = ReturnType<typeof createControllerIndexer>;
+const updateRootSearchCache = (
+  editor: Editor,
+  root: RootKey,
+  prevCache: RootSearchCache | undefined,
+  nextChildren: readonly Descendant[],
+  compiled: CompiledQueryInternal,
+  changedKeys: Map<RootKey, Set<NodeKey>>,
+  hintRange: readonly [number, number] | null,
+  allocMatchId: (key: NodeKey | null) => string
+): Readonly<{
+  cache: RootSearchCache;
+  matchesChanged: boolean;
+  shift: Readonly<{ delta: number; from: number }> | null;
+  touchedOwners: boolean;
+}> | null => {
+  let fallbackTouchedOwners = true;
+  let fallbackShift: Readonly<{ delta: number; from: number }> | null = null;
+
+  if (prevCache) {
+    const prevChildren = prevCache.children;
+    const textRunRoot =
+      isRootTextRun(editor.read.schema, prevChildren) ||
+      isRootTextRun(editor.read.schema, nextChildren);
+    const { nextEnd, prefix, prevEnd } = computeChangedSlice(
+      prevChildren,
+      nextChildren,
+      hintRange
+    );
+
+    if (!textRunRoot && prevEnd === prefix + 1 && nextEnd === prefix + 1) {
+      const subScope = getTextSearchScope(
+        editor.read.schema,
+        [prevChildren[prefix]],
+        [nextChildren[prefix]]
+      );
+      const scope = subScope ? [prefix, ...subScope.slice(1)] : null;
+
+      if (scope) {
+        let found: FoundRanges;
+
+        try {
+          found = findMatchesInChildren(
+            editor,
+            root,
+            nextChildren,
+            compiled,
+            scope
+          );
+        } catch {
+          return null;
+        }
+        const spliced = spliceScopedMatches(
+          root,
+          prevCache,
+          found,
+          firstNotBefore(prevCache.matches, (m) =>
+            PathApi.isBefore(m.range.anchor.path, scope)
+          ),
+          firstNotBefore(
+            prevCache.matches,
+            (m) => !PathApi.isAfter(m.range.anchor.path, scope)
+          ),
+          0,
+          nextChildren,
+          changedKeys,
+          allocMatchId
+        );
+
+        if (spliced) {
+          return {
+            ...spliced,
+            shift: null,
+            touchedOwners: scopeTouchedOwners(
+              editor.read.schema,
+              prevChildren,
+              nextChildren,
+              scope
+            ),
+          };
+        }
+      }
+    }
+
+    const touchedOwners = sliceTouchedOwners(
+      editor.read.schema,
+      prevChildren,
+      nextChildren,
+      prefix,
+      prevEnd,
+      nextEnd
+    );
+    const delta = nextChildren.length - prevChildren.length;
+    const shift =
+      !touchedOwners && delta !== 0 ? { delta, from: prevEnd } : null;
+    const windowSize = nextEnd - prefix;
+
+    if (
+      !textRunRoot &&
+      windowSize <= MAX_WINDOW_BLOCKS &&
+      (nextChildren.length === 0 || windowSize * 2 <= nextChildren.length)
+    ) {
+      const windowRanges: Range[] = [];
+      const windowKeys: Array<NodeKey | null> = [];
+      let windowFailed = false;
+
+      for (let blockIndex = prefix; blockIndex < nextEnd; blockIndex += 1) {
+        try {
+          const found = findMatchesInChildren(
+            editor,
+            root,
+            nextChildren,
+            compiled,
+            [blockIndex]
+          );
+
+          windowRanges.push(...found.ranges);
+          windowKeys.push(...found.keys);
+        } catch {
+          windowFailed = true;
+          break;
+        }
+      }
+
+      if (!windowFailed) {
+        const spliced = spliceScopedMatches(
+          root,
+          prevCache,
+          { keys: windowKeys, ranges: windowRanges },
+          firstNotBefore(
+            prevCache.matches,
+            (m) => m.range.anchor.path[0] < prefix
+          ),
+          firstNotBefore(
+            prevCache.matches,
+            (m) => m.range.anchor.path[0] < prevEnd
+          ),
+          delta,
+          nextChildren,
+          changedKeys,
+          allocMatchId
+        );
+
+        if (spliced) return { ...spliced, shift, touchedOwners };
+      }
+    }
+
+    fallbackTouchedOwners = touchedOwners;
+    fallbackShift = shift;
+  }
+
+  let found: FoundRanges;
+
+  try {
+    found = findMatchesInChildren(editor, root, nextChildren, compiled);
+  } catch {
+    return null;
+  }
+  const nextRoot = reconcileMatches(
+    root,
+    found,
+    prevCache?.matches ?? EMPTY_INDEXED_MATCHES,
+    prevCache?.anchorKeys ?? [],
+    prevCache?.children,
+    nextChildren,
+    changedKeys,
+    allocMatchId
+  );
+
+  return {
+    cache: {
+      anchorKeys: nextRoot.anchorKeys,
+      children: nextChildren,
+      matches: nextRoot.matches,
+    },
+    matchesChanged: nextRoot.changed,
+    shift: fallbackShift,
+    touchedOwners: fallbackTouchedOwners,
+  };
+};
+
+export const applyIncrementalCommit = (
+  editor: Editor,
+  current: SearchState,
+  commit: EditorCommit,
+  readDraftChildren: (root: RootKey) => readonly Descendant[],
+  allocMatchId: (key: NodeKey | null) => string
+):
+  | Readonly<{
+      changedKeys: Map<RootKey, Set<NodeKey>>;
+      matchesChanged: boolean;
+      nextState: SearchState;
+    }>
+  | 'fallback'
+  | 'noop' => {
+  if (!current.internal || current.internal.isEmpty) return 'fallback';
+
+  const changedRangeCount = new Map<RootKey, number>();
+
+  commit.changes.iterChangedRanges((root) => {
+    const key = root ?? MAIN_ROOT_KEY;
+
+    changedRangeCount.set(key, (changedRangeCount.get(key) ?? 0) + 1);
+  });
+  const changedRoots = new Set<RootKey>([
+    ...changedRangeCount.keys(),
+    ...commit.changes.createRoots,
+    ...commit.changes.deleteRoots,
+  ]);
+
+  if (changedRoots.size === 0) return 'noop';
+
+  const byRoot = new Map(current.byRoot);
+  const activeRoots = new Set(current.activeRoots);
+  const pendingShifts: Array<
+    readonly [RootKey, Readonly<{ delta: number; from: number }>]
+  > = [];
+  const changedKeys = new Map<RootKey, Set<NodeKey>>();
+  let anyMatchesChanged = false;
+  let needsOwnerRefresh =
+    commit.changes.createRoots.size > 0 || commit.changes.deleteRoots.size > 0;
+
+  for (const root of changedRoots) {
+    if (root !== MAIN_ROOT_KEY && commit.changes.deleteRoots.has(root)) {
+      const prev = current.byRoot.get(root);
+
+      if (prev) {
+        if (markCacheKeys(changedKeys, root, prev)) anyMatchesChanged = true;
+        byRoot.delete(root);
+        activeRoots.delete(root);
+      }
+      continue;
+    }
+
+    const prevCache = current.byRoot.get(root);
+    const nextChildren = readDraftChildren(root);
+
+    if (prevCache && nextChildren === prevCache.children) continue;
+
+    const topRanges =
+      prevCache &&
+      (root !== MAIN_ROOT_KEY ||
+        commit.before.children === prevCache.children) &&
+      changedRangeCount.get(root) === 1
+        ? commit.changed.topLevelRanges(
+            root === MAIN_ROOT_KEY ? undefined : root
+          )
+        : null;
+    const updated = updateRootSearchCache(
+      editor,
+      root,
+      prevCache,
+      nextChildren,
+      current.internal,
+      changedKeys,
+      topRanges && topRanges.length === 1 ? topRanges[0] : null,
+      allocMatchId
+    );
+
+    if (!updated) return 'fallback';
+    byRoot.set(root, updated.cache);
+    if (updated.cache.matches.length > 0) activeRoots.add(root);
+    else activeRoots.delete(root);
+    if (updated.shift) pendingShifts.push([root, updated.shift]);
+    if (updated.matchesChanged) anyMatchesChanged = true;
+    if (updated.touchedOwners) needsOwnerRefresh = true;
+  }
+
+  const nextOwners = needsOwnerRefresh
+    ? readOwnerGraph(editor)
+    : current.owners;
+
+  if (!needsOwnerRefresh) {
+    for (const [parentRoot, shift] of pendingShifts) {
+      shiftOwnerGraphParent(nextOwners, parentRoot, shift.from, shift.delta);
+    }
+  }
+  const built =
+    !anyMatchesChanged && !needsOwnerRefresh
+      ? {
+          byRootSegments: current.byRootSegments,
+          count: current.count,
+          segments: current.segments,
+        }
+      : buildSegments(byRoot, activeRoots, nextOwners);
+  const matchesChanged =
+    anyMatchesChanged || !sameSegments(current.segments, built.segments);
+
+  return {
+    changedKeys,
+    matchesChanged,
+    nextState: {
+      ...current,
+      activeRoots,
+      byRoot,
+      byRootSegments: built.byRootSegments,
+      count: built.count,
+      fromDraft: false,
+      mergedMatches: matchesChanged ? null : current.mergedMatches,
+      owners: nextOwners,
+      segments: built.segments,
+    },
+  };
+};

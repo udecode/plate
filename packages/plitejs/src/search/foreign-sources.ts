@@ -1,5 +1,6 @@
 import { type Editor, type NodeKey, PathApi } from '../index';
 import { createSearchCursor } from './cursor';
+import { DEFAULT_SEARCH_OPTIONS } from './query';
 import type {
   ForeignSearchHit,
   ForeignSearchMatch,
@@ -12,25 +13,6 @@ type RegisteredForeignSource = Readonly<{
   order: number;
   source: ForeignSearchSource;
   unsubscribe?: () => void;
-}>;
-
-type ForeignSearchState = Readonly<{
-  activeForeignIndex: number;
-  activeForeignMatch: ForeignSearchMatch | null;
-  matches: readonly ForeignSearchMatch[];
-}>;
-
-export type ForeignSearchManager = Readonly<{
-  clear: () => void;
-  destroy: () => void;
-  matches: () => readonly ForeignSearchMatch[];
-  query: (query: string, options: SearchOptions, failed: boolean) => void;
-  register: (source: ForeignSearchSource) => () => void;
-  reorder: () => void;
-  replace: (id: string, replacement: string) => boolean;
-  reveal: (id: string) => boolean;
-  setActiveForeignIndex: (index: number) => void;
-  state: () => ForeignSearchState;
 }>;
 
 const EMPTY_FOREIGN_MATCHES: readonly ForeignSearchMatch[] = Object.freeze([]);
@@ -47,29 +29,19 @@ const safeCall = <T>(fn: (() => T) | undefined, fallback: T): T => {
 export const createForeignSearchManager = (
   editor: Editor,
   onChange: () => void
-): ForeignSearchManager => {
+) => {
   const sources = new Map<string, RegisteredForeignSource>();
   const hitsBySource = new Map<string, readonly ForeignSearchHit[]>();
   let nextOrder = 0;
   let lastQuery = '';
-  let lastOptions: SearchOptions = {
-    caseSensitive: false,
-    regexp: false,
-    wholeWord: false,
-  };
+  let lastOptions: SearchOptions = DEFAULT_SEARCH_OPTIONS;
   let lastFailed = false;
   let currentMatches: readonly ForeignSearchMatch[] = EMPTY_FOREIGN_MATCHES;
   let activeForeignIndex = -1;
   let destroyed = false;
 
-  const resolveAnchorPath = (key: NodeKey | undefined) => {
-    if (!key) return null;
-    try {
-      return editor.read.nodes.path(key) ?? null;
-    } catch {
-      return null;
-    }
-  };
+  const resolveAnchorPath = (key: NodeKey | undefined) =>
+    key ? safeCall(() => editor.read.nodes.path(key) ?? null, null) : null;
 
   const syncHighlights = () => {
     const activeMatch =
@@ -84,9 +56,7 @@ export const createForeignSearchManager = (
         safeCall(() => source.clearHighlights?.(), undefined);
       } else {
         const activeId =
-          activeMatch && activeMatch.sourceId === source.id
-            ? activeMatch.matchId
-            : null;
+          activeMatch?.sourceId === source.id ? activeMatch.matchId : null;
 
         safeCall(() => source.highlight?.(hits, activeId), undefined);
       }
@@ -106,6 +76,7 @@ export const createForeignSearchManager = (
         safeCall(() => source.clearHighlights?.(), undefined);
       }
       if (notify && hadMatches) onChange();
+
       return;
     }
 
@@ -195,6 +166,16 @@ export const createForeignSearchManager = (
     if (notify) onChange();
   };
 
+  const lookupSource = (id: string) => {
+    if (destroyed) return null;
+    const match = currentMatches.find((entry) => entry.id === id);
+
+    if (!match) return null;
+    const entry = sources.get(match.sourceId);
+
+    return entry ? { match, source: entry.source } : null;
+  };
+
   return {
     clear: () => {
       lastQuery = '';
@@ -214,13 +195,13 @@ export const createForeignSearchManager = (
       activeForeignIndex = -1;
     },
     matches: () => currentMatches,
-    query: (query, options, failed) => {
+    query: (query: string, options: SearchOptions, failed: boolean) => {
       lastQuery = query;
       lastOptions = options;
       lastFailed = failed;
       recompute(false);
     },
-    register: (source) => {
+    register: (source: ForeignSearchSource) => {
       if (destroyed) return () => {};
       if (sources.has(source.id)) {
         throw new Error(
@@ -232,15 +213,11 @@ export const createForeignSearchManager = (
 
       nextOrder += 1;
       const unsubscribe = source.subscribe?.(() => {
-        if (!destroyed && sources.has(source.id)) {
-          recompute(true);
-        }
+        if (!destroyed && sources.has(source.id)) recompute(true);
       });
 
       sources.set(source.id, { order, source, unsubscribe });
-      if (lastQuery && !lastFailed) {
-        recompute(true);
-      }
+      if (lastQuery && !lastFailed) recompute(true);
 
       let disposed = false;
 
@@ -252,52 +229,38 @@ export const createForeignSearchManager = (
         hitsBySource.delete(source.id);
         safeCall(() => unsubscribe?.(), undefined);
         safeCall(() => source.clearHighlights?.(), undefined);
-        if (!destroyed) {
-          recompute(true);
-        }
+        if (!destroyed) recompute(true);
       };
     },
     reorder: () => {
-      if (destroyed || currentMatches.length === 0 || sources.size < 2) return;
-      recompute(false);
+      if (!destroyed && currentMatches.length > 0 && sources.size >= 2) {
+        recompute(false);
+      }
     },
-    replace: (id, replacement) => {
-      if (destroyed) return false;
-      const match = currentMatches.find((entry) => entry.id === id);
+    replace: (id: string, replacement: string): boolean => {
+      const found = lookupSource(id);
 
-      if (!match) return false;
-      const entry = sources.get(match.sourceId);
-
-      if (!entry?.source.replace) return false;
-
+      if (!found?.source.replace) return false;
       const replaced = safeCall(
-        () => entry.source.replace?.(match.matchId, replacement) ?? false,
+        () => found.source.replace?.(found.match.matchId, replacement) ?? false,
         false
       );
 
-      if (replaced) {
-        recompute(true);
-      }
+      if (replaced) recompute(true);
 
       return replaced;
     },
-    reveal: (id) => {
-      if (destroyed) return false;
-      const match = currentMatches.find((entry) => entry.id === id);
+    reveal: (id: string): boolean => {
+      const found = lookupSource(id);
 
-      if (!match) return false;
-      const entry = sources.get(match.sourceId);
+      if (!found?.source.reveal) return false;
 
-      if (!entry?.source.reveal) return false;
-
-      const result = safeCall(
-        () => entry.source.reveal?.(match.matchId),
+      return (
+        safeCall(() => found.source.reveal?.(found.match.matchId), false) !==
         false
       );
-
-      return result !== false;
     },
-    setActiveForeignIndex: (index) => {
+    setActiveForeignIndex: (index: number) => {
       const clamped = index >= 0 && index < currentMatches.length ? index : -1;
 
       if (clamped === activeForeignIndex) return;
@@ -342,30 +305,28 @@ export const createNestedEditorSearchSource = (
       const nextMap = new Map<string, SearchMatch>();
       const hits: ForeignSearchHit[] = [];
 
-      if (!query) {
-        latestMatches = nextMap;
-        return hits;
-      }
+      if (query) {
+        let index = 0;
 
-      let index = 0;
+        for (const match of createSearchCursor(editor, query, {
+          ...searchOptions,
+          allRoots: true,
+        })) {
+          const matchId = `${match.root ?? 'main'}:${match.range.anchor.path.join('.')}:${match.range.anchor.offset}:${index}`;
 
-      for (const match of createSearchCursor(editor, query, {
-        ...searchOptions,
-        allRoots: true,
-      })) {
-        const matchId = `${match.root ?? 'main'}:${match.range.anchor.path.join('.')}:${match.range.anchor.offset}:${index}`;
-
-        index += 1;
-        nextMap.set(matchId, match);
-        hits.push({
-          from: match.range.anchor.offset,
-          id: matchId,
-          text: match.text,
-          to: match.range.focus.offset,
-        });
+          index += 1;
+          nextMap.set(matchId, match);
+          hits.push({
+            from: match.range.anchor.offset,
+            id: matchId,
+            text: match.text,
+            to: match.range.focus.offset,
+          });
+        }
       }
 
       latestMatches = nextMap;
+
       return hits;
     },
     replace: (matchId, replacement) => {
@@ -384,12 +345,11 @@ export const createNestedEditorSearchSource = (
       const match = latestMatches.get(matchId);
 
       if (!match) return false;
-      if (options.onReveal) {
-        return options.onReveal(match) !== false;
-      }
+      if (options.onReveal) return options.onReveal(match) !== false;
       editor.update((tx) => {
         tx.selection.set(match.range);
       });
+
       return true;
     },
     subscribe: (onInvalidate) => editor.subscribeCommit(() => onInvalidate()),

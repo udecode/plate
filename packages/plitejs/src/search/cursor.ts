@@ -1,7 +1,6 @@
 import type {
   Descendant,
   Editor,
-  NamedRootKey,
   NodeEntry,
   NodeTextRangeView,
   Path,
@@ -10,7 +9,7 @@ import type {
   RootKey,
   Text,
 } from '../index';
-import { ElementApi, NodeApi, PathApi, PointApi, TextApi } from '../index';
+import { ElementApi, NodeApi, PointApi, TextApi } from '../index';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
 import { isTextRun } from '../internal/text-run';
 import {
@@ -18,7 +17,13 @@ import {
   DEFAULT_MAX_MATCHES_PER_RUN,
   execQueryInRun,
   getCompiledQueryInternal,
+  type RunTextMatch,
 } from './query';
+import {
+  assertNotAborted,
+  collectEditorRootsInReadingOrder,
+  stampRoot,
+} from './root-order';
 import type {
   CompiledSearchQuery,
   SearchCursorOptions,
@@ -33,10 +38,6 @@ type SearchableRoot = Readonly<{
   schema?: NodeTextRangeView['schema'];
 }>;
 
-const isEditorSource = (
-  source: Editor | NodeTextRangeView | readonly Descendant[]
-): source is Editor => NodeApi.isEditor(source);
-
 const isNodeTextRangeView = (
   source: Editor | NodeTextRangeView | readonly Descendant[]
 ): source is NodeTextRangeView =>
@@ -44,107 +45,14 @@ const isNodeTextRangeView = (
   !NodeApi.isEditor(source) &&
   typeof (source as { children?: unknown }).children === 'function';
 
-const assertNotAborted = (signal?: AbortSignal): void => {
-  if (!signal?.aborted) return;
-  if (signal.reason instanceof Error) throw signal.reason;
-  throw new DOMException('The search operation was aborted.', 'AbortError');
-};
-
-const stampRootRange = (range: Range, root: RootKey): Range =>
-  root === MAIN_ROOT_KEY
-    ? range
-    : {
-        anchor: { ...range.anchor, root },
-        focus: { ...range.focus, root },
-      };
-
-const compareOwnerPaths = (a: Path, b: Path): number => {
-  const cmp = PathApi.compare(a, b);
-
-  return cmp !== 0 ? cmp : b.length - a.length;
-};
-
-const collectEditorRootsInReadingOrder = (
-  editor: Editor
-): readonly RootKey[] => {
-  const entries = editor.read.roots();
-  const allRootKeys = new Set<RootKey>([MAIN_ROOT_KEY]);
-
-  for (const entry of entries) {
-    allRootKeys.add(entry.root);
-  }
-
-  const childrenByParent = new Map<
-    RootKey,
-    Array<Readonly<{ ownerPath: Path; root: NamedRootKey }>>
-  >();
-  const unowned: NamedRootKey[] = [];
-
-  for (const entry of entries) {
-    const owner = entry.owners[0];
-
-    if (owner && allRootKeys.has(owner.root ?? MAIN_ROOT_KEY)) {
-      const parent = owner.root ?? MAIN_ROOT_KEY;
-      let list = childrenByParent.get(parent);
-
-      if (!list) {
-        list = [];
-        childrenByParent.set(parent, list);
-      }
-      list.push({ ownerPath: owner.path, root: entry.root });
-    } else {
-      unowned.push(entry.root);
-    }
-  }
-
-  for (const list of childrenByParent.values()) {
-    list.sort((a, b) => {
-      const cmp = compareOwnerPaths(a.ownerPath, b.ownerPath);
-
-      return cmp !== 0 ? cmp : a.root < b.root ? -1 : a.root > b.root ? 1 : 0;
-    });
-  }
-  unowned.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-
-  const ordered: RootKey[] = [];
-  const visited = new Set<RootKey>();
-
-  const visitRoot = (root: RootKey) => {
-    if (visited.has(root)) return;
-    visited.add(root);
-    ordered.push(root);
-    const owned = childrenByParent.get(root);
-
-    if (owned) {
-      for (const child of owned) {
-        visitRoot(child.root);
-      }
-    }
-  };
-
-  visitRoot(MAIN_ROOT_KEY);
-  for (const root of unowned) {
-    visitRoot(root);
-  }
-  for (const root of allRootKeys) {
-    visitRoot(root);
-  }
-
-  return ordered;
-};
-
 const readEditorRootChildren = (
   editor: Editor,
   rootKey: RootKey
-): readonly Descendant[] => {
-  const viewRoot = editor.read.view.root() ?? MAIN_ROOT_KEY;
-
-  if (rootKey === viewRoot) return editor.read.children();
-
-  return rootKey === MAIN_ROOT_KEY
+): readonly Descendant[] =>
+  rootKey === (editor.read.view.root() ?? MAIN_ROOT_KEY) ||
+  rootKey === MAIN_ROOT_KEY
     ? editor.read.children()
     : editor.read.root(rootKey);
-};
 
 export const resolveSearchRoots = (
   source: Editor | NodeTextRangeView | readonly Descendant[],
@@ -184,7 +92,7 @@ export const resolveSearchRoots = (
     );
   }
 
-  if (isEditorSource(source)) {
+  if (NodeApi.isEditor(source)) {
     const schema = options?.schema ?? source.read.schema;
     const isContent = options?.contentOnly
       ? (text: Text) => source.read.nodes.isContent(text)
@@ -212,28 +120,24 @@ export const resolveSearchRoots = (
       ];
     }
 
-    const activeRoot = source.read.view.root() ?? MAIN_ROOT_KEY;
-
     return [
       {
         children: source.read.children(),
         isContent,
-        root: activeRoot,
+        root: source.read.view.root() ?? MAIN_ROOT_KEY,
         schema,
       },
     ];
   }
 
   if (isNodeTextRangeView(source)) {
-    const root = options?.root ?? MAIN_ROOT_KEY;
-
     return [
       {
         children: source.children(),
         isContent: options?.contentOnly
           ? (text: Text) => source.nodes.isContent(text)
           : undefined,
-        root,
+        root: options?.root ?? MAIN_ROOT_KEY,
         schema: options?.schema ?? source.schema,
       },
     ];
@@ -274,10 +178,73 @@ const segmentOffsetToPoint = (
     }
   }
 
-  const [, path] = segment[lo];
-
-  return { offset: offset - starts[lo], path };
+  return { offset: offset - starts[lo], path: segment[lo][1] };
 };
+
+function* iterateSegmentMatches(
+  segment: ReadonlyArray<NodeEntry<Text>>,
+  compiled: CompiledQueryInternal,
+  maxMatchesPerRun: number,
+  options: Readonly<{
+    blockId?: string;
+    blockIndex: number;
+    root: RootKey;
+  }>
+): IterableIterator<SearchMatch> {
+  if (segment.length === 1) {
+    const [leaf, path] = segment[0];
+
+    for (const hit of execQueryInRun(compiled, leaf.text, maxMatchesPerRun)) {
+      yield toSearchMatch(
+        {
+          anchor: { offset: hit.start, path },
+          focus: { offset: hit.end, path },
+        },
+        hit,
+        options
+      );
+    }
+
+    return;
+  }
+
+  let runText = '';
+  const starts: number[] = [];
+
+  for (const [leaf] of segment) {
+    starts.push(runText.length);
+    runText += leaf.text;
+  }
+
+  for (const hit of execQueryInRun(compiled, runText, maxMatchesPerRun)) {
+    yield toSearchMatch(
+      {
+        anchor: segmentOffsetToPoint(segment, starts, hit.start, false),
+        focus: segmentOffsetToPoint(segment, starts, hit.end, true),
+      },
+      hit,
+      options
+    );
+  }
+}
+
+const toSearchMatch = (
+  range: Range,
+  hit: RunTextMatch,
+  options: Readonly<{
+    blockId?: string;
+    blockIndex: number;
+    root: RootKey;
+  }>
+): SearchMatch => ({
+  ...(options.blockId !== undefined ? { blockId: options.blockId } : {}),
+  blockIndex: options.blockIndex,
+  ...(hit.groups !== undefined ? { groups: hit.groups } : {}),
+  ...(hit.namedGroups !== undefined ? { namedGroups: hit.namedGroups } : {}),
+  range: stampRoot(range, options.root),
+  ...(options.root !== MAIN_ROOT_KEY ? { root: options.root } : {}),
+  text: hit.text,
+});
 
 export function* iterateNodeTextMatches(
   node: Descendant,
@@ -294,68 +261,29 @@ export function* iterateNodeTextMatches(
 ): IterableIterator<SearchMatch> {
   if (TextApi.isText(node)) {
     if (options.isContent && !options.isContent(node)) return;
-    const hits = execQueryInRun(compiled, node.text, options.maxMatchesPerRun);
-
-    for (const hit of hits) {
-      yield {
-        ...(options.blockId !== undefined ? { blockId: options.blockId } : {}),
-        blockIndex: options.blockIndex,
-        ...(hit.groups !== undefined ? { groups: hit.groups } : {}),
-        ...(hit.namedGroups !== undefined
-          ? { namedGroups: hit.namedGroups }
-          : {}),
-        range: stampRootRange(
-          {
-            anchor: { offset: hit.start, path },
-            focus: { offset: hit.end, path },
-          },
-          options.root
-        ),
-        ...(options.root !== MAIN_ROOT_KEY ? { root: options.root } : {}),
-        text: hit.text,
-      };
-    }
+    yield* iterateSegmentMatches(
+      [[node, path]],
+      compiled,
+      options.maxMatchesPerRun,
+      options
+    );
 
     return;
   }
 
-  if (ElementApi.isElement(node) && options.schema?.isVoid?.(node)) {
-    return;
-  }
+  if (ElementApi.isElement(node) && options.schema?.isVoid?.(node)) return;
 
   const { children } = node;
   const segments: Array<Array<NodeEntry<Text>>> = [];
 
   if (isTextRun(options.schema, children, path, segments, options.isContent)) {
     for (const segment of segments) {
-      let runText = '';
-      const starts: number[] = [];
-
-      for (const [leaf] of segment) {
-        starts.push(runText.length);
-        runText += leaf.text;
-      }
-
-      const hits = execQueryInRun(compiled, runText, options.maxMatchesPerRun);
-
-      for (const hit of hits) {
-        const anchor = segmentOffsetToPoint(segment, starts, hit.start, false);
-        const focus = segmentOffsetToPoint(segment, starts, hit.end, true);
-
-        yield {
-          ...(options.blockId !== undefined
-            ? { blockId: options.blockId }
-            : {}),
-          blockIndex: options.blockIndex,
-          ...(hit.groups !== undefined ? { groups: hit.groups } : {}),
-          ...(hit.namedGroups !== undefined
-            ? { namedGroups: hit.namedGroups }
-            : {}),
-          range: stampRootRange({ anchor, focus }, options.root),
-          ...(options.root !== MAIN_ROOT_KEY ? { root: options.root } : {}),
-          text: hit.text,
-        };
-      }
+      yield* iterateSegmentMatches(
+        segment,
+        compiled,
+        options.maxMatchesPerRun,
+        options
+      );
     }
 
     return;
@@ -430,7 +358,6 @@ export function* createSearchCursor(
 
     for (let blockIndex = startBlock; blockIndex <= endBlock; blockIndex += 1) {
       assertNotAborted(options?.signal);
-
       const block = searchable.children[blockIndex];
 
       if (!block) continue;
@@ -453,15 +380,17 @@ export function* createSearchCursor(
           schema: searchable.schema,
         }
       )) {
-        if (activeFrom) {
-          const anchor = stripRootFromPoint(match.range.anchor);
-
-          if (PointApi.isBefore(anchor, activeFrom)) continue;
+        if (
+          activeFrom &&
+          PointApi.isBefore(stripRootFromPoint(match.range.anchor), activeFrom)
+        ) {
+          continue;
         }
-        if (activeTo) {
-          const focus = stripRootFromPoint(match.range.focus);
-
-          if (PointApi.isAfter(focus, activeTo)) return;
+        if (
+          activeTo &&
+          PointApi.isAfter(stripRootFromPoint(match.range.focus), activeTo)
+        ) {
+          return;
         }
 
         yield match;

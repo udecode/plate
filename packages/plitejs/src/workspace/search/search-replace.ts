@@ -3,24 +3,19 @@ import {
   isAuthoredPreview,
 } from '../../core/authored-runtime';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
-import { hasNonWritableAt } from '../../core/non-writable';
 import { withEditorUpdateRootScope } from '../../core/public-state';
 import { createEditorViewRuntime } from '../../editor-runtime-view';
 import type { Editor, EditorLens, Range, RootKey } from '../../index';
 import { ElementApi, PathApi } from '../../index';
 import { MAIN_ROOT_KEY } from '../../internal/root-location';
 import {
-  applyPreserveCase,
+  checkReplaceableTextRange,
   compileSearchQuery,
+  compileStickyCaptureRegExp,
   createSearchCursor,
-  expandCaptureTemplate,
   getCompiledQueryInternal,
-  isRangeContentAndNonVoid,
-  isValidRangeInChildren,
-  isWholeWordMatch,
   matchNodes,
-  resolveRangeRunMatch,
-  toStickyRegExp,
+  planTextMatchReplacement,
 } from '../../search/internal-bridge';
 import type { StagedDoc, WorkspaceBranch } from '../history/branch-types';
 import { createWorkspaceBranch } from '../history/workspace-branch';
@@ -35,6 +30,7 @@ import {
   isLensOrReadOnlyError,
   type PlannedStructuralEdit,
   type WorkspaceReplaceDocOutcome,
+  type WorkspaceReplaceDocStatus,
   type WorkspaceReplaceOptions,
   type WorkspaceReplaceResult,
   type WorkspaceReplaceSpec,
@@ -43,6 +39,48 @@ import {
 } from './search-types';
 
 let replaceTxCounter = 0;
+
+const makeDocOutcome = (
+  docId: DocId,
+  status: WorkspaceReplaceDocStatus,
+  opts?: Readonly<{
+    previewedCount?: number;
+    reason?: string;
+    replacedCount?: number;
+    skippedCount?: number;
+  }>
+): WorkspaceReplaceDocOutcome =>
+  Object.freeze({
+    docId,
+    previewedCount: opts?.previewedCount ?? 0,
+    ...(opts?.reason !== undefined ? { reason: opts.reason } : {}),
+    replacedCount: opts?.replacedCount ?? 0,
+    skippedCount: opts?.skippedCount ?? 0,
+    status,
+  });
+
+const makeResult = (
+  status: WorkspaceReplaceResult['status'],
+  dryRun: boolean,
+  docs: readonly WorkspaceReplaceDocOutcome[],
+  opts?: Readonly<{
+    committed?: boolean;
+    previewedCount?: number;
+    reason?: string;
+    replacedCount?: number;
+    skippedCount?: number;
+  }>
+): WorkspaceReplaceResult =>
+  Object.freeze({
+    committed: opts?.committed ?? false,
+    docs: Object.freeze([...docs]),
+    dryRun,
+    previewedCount: opts?.previewedCount ?? 0,
+    ...(opts?.reason !== undefined ? { reason: opts.reason } : {}),
+    replacedCount: opts?.replacedCount ?? 0,
+    skippedCount: opts?.skippedCount ?? 0,
+    status,
+  });
 
 const stageDocReplacements = (
   docId: DocId,
@@ -59,16 +97,11 @@ const stageDocReplacements = (
     options.intent === 'propose' &&
     (!hasAuthoredRuntime(stagedEditor) || isAuthoredPreview(stagedEditor))
   ) {
+    const installed = hasAuthoredRuntime(stagedEditor);
+
     return {
-      outcome: Object.freeze({
-        docId,
-        previewedCount: 0,
-        reason: hasAuthoredRuntime(stagedEditor)
-          ? 'read-only'
-          : 'authored-not-installed',
-        replacedCount: 0,
-        skippedCount: 0,
-        status: hasAuthoredRuntime(stagedEditor) ? 'read-only' : 'refused',
+      outcome: makeDocOutcome(docId, installed ? 'read-only' : 'refused', {
+        reason: installed ? 'read-only' : 'authored-not-installed',
       }),
       refused: true,
     };
@@ -76,7 +109,7 @@ const stageDocReplacements = (
 
   let writeTarget: Editor = stagedEditor;
 
-  if (effectiveLens) {
+  if (effectiveLens || options.intent === 'propose') {
     writeTarget = createEditorViewRuntime(stagedEditor, {
       ...(options.intent === 'propose'
         ? {
@@ -86,25 +119,13 @@ const stageDocReplacements = (
               : {}),
           }
         : {}),
-      lens: effectiveLens,
-    });
-  } else if (options.intent === 'propose') {
-    writeTarget = createEditorViewRuntime(stagedEditor, {
-      authored: { intent: 'propose' },
-      ...(options.authorId !== undefined ? { authorId: options.authorId } : {}),
+      ...(effectiveLens ? { lens: effectiveLens } : {}),
     });
   }
 
   if (writeTarget.read.view.isReadOnly()) {
     return {
-      outcome: Object.freeze({
-        docId,
-        previewedCount: 0,
-        reason: 'read-only',
-        replacedCount: 0,
-        skippedCount: 0,
-        status: 'read-only',
-      }),
+      outcome: makeDocOutcome(docId, 'read-only', { reason: 'read-only' }),
       refused: true,
     };
   }
@@ -116,15 +137,10 @@ const stageDocReplacements = (
 
   if (spec.kind === 'text') {
     const compiled = compileSearchQuery(spec.query, spec.options);
-    const internal = getCompiledQueryInternal(compiled);
-    const stickyRegexp =
-      spec.expandCaptures &&
-      spec.options?.regexp &&
-      internal.captureSource !== null &&
-      internal.captureFlags !== null
-        ? toStickyRegExp(internal.captureSource, internal.captureFlags)
-        : null;
-
+    const stickyRegexp = compileStickyCaptureRegExp(
+      getCompiledQueryInternal(compiled),
+      spec.expandCaptures
+    );
     const plannedByRoot = new Map<
       RootKey,
       Array<Readonly<{ range: Range; text: string }>>
@@ -139,15 +155,6 @@ const stageDocReplacements = (
     })) {
       if (plannedCount >= limitPerDoc) break;
       const rootKey: RootKey = match.root ?? MAIN_ROOT_KEY;
-      const hit: WorkspaceSearchHit = {
-        ...(match.blockId !== undefined ? { blockId: match.blockId } : {}),
-        blockIndex: match.blockIndex,
-        docId,
-        kind: 'text',
-        range: match.range,
-        ...(match.root !== undefined ? { root: match.root } : {}),
-        textMatch: match,
-      };
 
       if (
         options.canWrite &&
@@ -166,92 +173,54 @@ const stageDocReplacements = (
         rootKey === MAIN_ROOT_KEY
           ? writeTarget.read.children()
           : writeTarget.read.root(rootKey);
-
-      if (!isValidRangeInChildren(rootChildren, match.range)) {
-        skippedCount += 1;
-        continue;
-      }
-
-      const nonWritable = withEditorUpdateRootScope(writeTarget, rootKey, () =>
-        hasNonWritableAt(writeTarget, match.range)
+      const check = checkReplaceableTextRange(
+        writeTarget,
+        rootKey,
+        rootChildren,
+        match.range,
+        (node) => writeTarget.read.nodes.isContent(node),
+        (node) =>
+          ElementApi.isElement(node) && writeTarget.read.schema.isVoid(node)
       );
 
-      if (nonWritable) {
+      if (check !== 'ok') {
         skippedCount += 1;
-        hitDenied = true;
-        continue;
-      }
-
-      const contentSafe = withEditorUpdateRootScope(writeTarget, rootKey, () =>
-        isRangeContentAndNonVoid(
-          rootChildren,
-          match.range,
-          (node) => writeTarget.read.nodes.isContent(node),
-          (node) =>
-            ElementApi.isElement(node) && writeTarget.read.schema.isVoid(node)
-        )
-      );
-
-      if (!contentSafe) {
-        skippedCount += 1;
+        if (check === 'non-writable') hitDenied = true;
         continue;
       }
 
       let resolvedText: string | null;
 
       if (typeof spec.replacement === 'function') {
+        const hit: WorkspaceSearchHit = {
+          ...(match.blockId !== undefined ? { blockId: match.blockId } : {}),
+          blockIndex: match.blockIndex,
+          docId,
+          kind: 'text',
+          range: match.range,
+          ...(match.root !== undefined ? { root: match.root } : {}),
+          textMatch: match,
+        };
+
         resolvedText = spec.replacement(hit);
       } else {
-        const runMatch = withEditorUpdateRootScope(writeTarget, rootKey, () =>
-          resolveRangeRunMatch(
-            writeTarget.read.schema,
-            rootChildren,
-            match.range
-          )
+        const planned = planTextMatchReplacement(
+          writeTarget,
+          writeTarget.read.schema,
+          rootKey,
+          rootChildren,
+          match.range,
+          spec.replacement,
+          {
+            expandCaptures: spec.expandCaptures,
+            preserveCase: spec.preserveCase,
+            regexp: spec.options?.regexp,
+            wholeWord: spec.options?.wholeWord,
+          },
+          stickyRegexp
         );
 
-        if (!runMatch) {
-          skippedCount += 1;
-          continue;
-        }
-
-        let nextText = spec.replacement;
-        let hasDynamicCapture = false;
-
-        if (spec.expandCaptures && spec.options?.regexp && stickyRegexp) {
-          stickyRegexp.lastIndex = runMatch.runStart;
-          const exec = stickyRegexp.exec(runMatch.runText);
-          const expectedLength = runMatch.runEnd - runMatch.runStart;
-
-          if (
-            !exec ||
-            exec.index !== runMatch.runStart ||
-            exec[0].length !== expectedLength ||
-            (spec.options?.wholeWord &&
-              !isWholeWordMatch(
-                runMatch.runText,
-                runMatch.runStart,
-                runMatch.runEnd
-              ))
-          ) {
-            skippedCount += 1;
-            continue;
-          }
-          const expanded = expandCaptureTemplate(
-            spec.replacement,
-            exec[0] ?? '',
-            exec.slice(1),
-            exec.groups
-          );
-
-          ({ hasDynamicCapture, text: nextText } = expanded);
-        }
-
-        if (spec.preserveCase && !hasDynamicCapture) {
-          nextText = applyPreserveCase(runMatch.matchedText, nextText);
-        }
-
-        resolvedText = nextText;
+        resolvedText = planned ? planned.replacement : null;
       }
 
       if (resolvedText === null || resolvedText === match.text) {
@@ -271,13 +240,9 @@ const stageDocReplacements = (
 
     if (hitDenied && options.atomic !== false) {
       return {
-        outcome: Object.freeze({
-          docId,
-          previewedCount: 0,
+        outcome: makeDocOutcome(docId, 'refused', {
           reason: 'write-guard-refused',
-          replacedCount: 0,
           skippedCount,
-          status: 'refused',
         }),
         refused: true,
       };
@@ -285,13 +250,7 @@ const stageDocReplacements = (
 
     if (plannedCount === 0) {
       return {
-        outcome: Object.freeze({
-          docId,
-          previewedCount: 0,
-          replacedCount: 0,
-          skippedCount,
-          status: 'skipped',
-        }),
+        outcome: makeDocOutcome(docId, 'skipped', { skippedCount }),
         refused: false,
       };
     }
@@ -305,45 +264,38 @@ const stageDocReplacements = (
             const edit = edits[i];
 
             withEditorUpdateRootScope(writeTarget, rootKey, () => {
-              if (edit.text.length === 0) {
-                tx.text.delete({ at: edit.range });
-              } else {
-                tx.text.insert(edit.text, { at: edit.range });
-              }
+              if (edit.text.length === 0) tx.text.delete({ at: edit.range });
+              else tx.text.insert(edit.text, { at: edit.range });
             });
             mutatedCount += 1;
           }
         }
       });
     } catch (error) {
-      const classified = isLensOrReadOnlyError(error);
-
       return {
-        outcome: Object.freeze({
+        outcome: makeDocOutcome(
           docId,
-          previewedCount: 0,
-          reason: error instanceof Error ? error.message : String(error),
-          replacedCount: 0,
-          skippedCount: skippedCount + plannedCount,
-          status: classified ?? 'refused',
-        }),
+          isLensOrReadOnlyError(error) ?? 'refused',
+          {
+            reason: error instanceof Error ? error.message : String(error),
+            skippedCount: skippedCount + plannedCount,
+          }
+        ),
         refused: true,
       };
     }
 
     return {
-      outcome: Object.freeze({
-        docId,
+      outcome: makeDocOutcome(docId, options.dryRun ? 'dry-run' : 'applied', {
         previewedCount: mutatedCount,
         replacedCount: options.dryRun ? 0 : mutatedCount,
         skippedCount,
-        status: options.dryRun ? 'dry-run' : 'applied',
       }),
       refused: false,
     };
   }
 
-  // Structural pattern replace: declarative edits validated before post-order NodeKey-resolved mutation.
+  // Structural pattern replace: validate overlaps before deepest-first NodeKey-resolved mutation.
   const plannedEdits: PlannedStructuralEdit[] = [];
   let skippedCount = 0;
   let hitDenied = false;
@@ -397,13 +349,9 @@ const stageDocReplacements = (
 
   if (hitDenied && options.atomic !== false) {
     return {
-      outcome: Object.freeze({
-        docId,
-        previewedCount: 0,
+      outcome: makeDocOutcome(docId, 'refused', {
         reason: 'write-guard-refused',
-        replacedCount: 0,
         skippedCount,
-        status: 'refused',
       }),
       refused: true,
     };
@@ -411,13 +359,9 @@ const stageDocReplacements = (
 
   if (hasOverlappingStructuralPaths(plannedEdits)) {
     return {
-      outcome: Object.freeze({
-        docId,
-        previewedCount: 0,
+      outcome: makeDocOutcome(docId, 'refused', {
         reason: 'overlapping-structural-edits',
-        replacedCount: 0,
         skippedCount: skippedCount + plannedEdits.length,
-        status: 'refused',
       }),
       refused: true,
     };
@@ -425,18 +369,11 @@ const stageDocReplacements = (
 
   if (plannedEdits.length === 0) {
     return {
-      outcome: Object.freeze({
-        docId,
-        previewedCount: 0,
-        replacedCount: 0,
-        skippedCount,
-        status: 'skipped',
-      }),
+      outcome: makeDocOutcome(docId, 'skipped', { skippedCount }),
       refused: false,
     };
   }
 
-  // Sort deepest-first, reverse sibling order so earlier edits never invalidate later NodeKeys/paths.
   const orderedEdits = [...plannedEdits].sort((a, b) => {
     if (a.root !== b.root) return a.root < b.root ? -1 : 1;
     if (a.path.length !== b.path.length) return b.path.length - a.path.length;
@@ -457,11 +394,6 @@ const stageDocReplacements = (
         }
 
         withEditorUpdateRootScope(writeTarget, item.root, () => {
-          const at =
-            item.root === MAIN_ROOT_KEY
-              ? currentPath
-              : { offset: 0, path: currentPath, root: item.root };
-
           switch (item.edit.kind) {
             case 'setProps': {
               tx.nodes.set(item.edit.props, { at: currentPath });
@@ -485,7 +417,6 @@ const stageDocReplacements = (
                 skippedCount += 1;
                 break;
               }
-              void at;
               if (item.edit.text.length === 0) {
                 tx.text.delete({ at: targetRange });
               } else {
@@ -499,28 +430,24 @@ const stageDocReplacements = (
       }
     });
   } catch (error) {
-    const classified = isLensOrReadOnlyError(error);
-
     return {
-      outcome: Object.freeze({
+      outcome: makeDocOutcome(
         docId,
-        previewedCount: 0,
-        reason: error instanceof Error ? error.message : String(error),
-        replacedCount: 0,
-        skippedCount: skippedCount + orderedEdits.length,
-        status: classified ?? 'refused',
-      }),
+        isLensOrReadOnlyError(error) ?? 'refused',
+        {
+          reason: error instanceof Error ? error.message : String(error),
+          skippedCount: skippedCount + orderedEdits.length,
+        }
+      ),
       refused: true,
     };
   }
 
   return {
-    outcome: Object.freeze({
-      docId,
+    outcome: makeDocOutcome(docId, options.dryRun ? 'dry-run' : 'applied', {
       previewedCount: mutatedCount,
       replacedCount: options.dryRun ? 0 : mutatedCount,
       skippedCount,
-      status: options.dryRun ? 'dry-run' : 'applied',
     }),
     refused: false,
   };
@@ -540,21 +467,13 @@ export const replaceInWorkspace = async <
   options: WorkspaceReplaceOptions = {}
 ): Promise<WorkspaceReplaceResult> => {
   assertNotAborted(options.signal);
+  const dryRun = Boolean(options.dryRun);
 
   if (spec.kind === 'text' && spec.query.length === 0) {
-    return Object.freeze({
-      committed: false,
-      docs: Object.freeze([]),
-      dryRun: Boolean(options.dryRun),
-      previewedCount: 0,
-      replacedCount: 0,
-      skippedCount: 0,
-      status: 'no-op',
-    });
+    return makeResult('no-op', dryRun, []);
   }
 
   const atomic = options.atomic !== false;
-  const dryRun = Boolean(options.dryRun);
   const maxDocs = Math.max(1, options.maxDocs ?? DEFAULT_REPLACE_MAX_DOCS);
   const globalLimit = options.limit ?? Number.POSITIVE_INFINITY;
   const origin = options.origin ?? 'workspace-search-replace';
@@ -569,7 +488,7 @@ export const replaceInWorkspace = async <
   const isGrantChanged = (): boolean =>
     startGrantGen !== undefined && host?.getGrantGeneration() !== startGrantGen;
 
-  // Find touched doc IDs authoritatively first (respecting lens, where, docIds) so untouched docs are never opened.
+  // Find touched doc IDs authoritatively first so untouched docs are never opened.
   const matchedDocIds: DocId[] = [];
   const seenDocs = new Set<DocId>();
 
@@ -580,59 +499,23 @@ export const replaceInWorkspace = async <
     where: options.where,
   })) {
     if (isGrantChanged()) {
-      return Object.freeze({
-        committed: false,
-        docs: Object.freeze([]),
-        dryRun,
-        previewedCount: 0,
-        reason: 'grant-changed',
-        replacedCount: 0,
-        skippedCount: 0,
-        status: 'refused',
-      });
+      return makeResult('refused', dryRun, [], { reason: 'grant-changed' });
     }
     if (!seenDocs.has(hit.docId)) {
       seenDocs.add(hit.docId);
       matchedDocIds.push(hit.docId);
       if (matchedDocIds.length > maxDocs) {
-        return Object.freeze({
-          committed: false,
-          docs: Object.freeze([]),
-          dryRun,
-          previewedCount: 0,
+        return makeResult('refused', dryRun, [], {
           reason: `max-docs-exceeded:${maxDocs}`,
-          replacedCount: 0,
-          skippedCount: 0,
-          status: 'refused',
         });
       }
     }
   }
 
   if (isGrantChanged()) {
-    return Object.freeze({
-      committed: false,
-      docs: Object.freeze([]),
-      dryRun,
-      previewedCount: 0,
-      reason: 'grant-changed',
-      replacedCount: 0,
-      skippedCount: 0,
-      status: 'refused',
-    });
+    return makeResult('refused', dryRun, [], { reason: 'grant-changed' });
   }
-
-  if (matchedDocIds.length === 0) {
-    return Object.freeze({
-      committed: false,
-      docs: Object.freeze([]),
-      dryRun,
-      previewedCount: 0,
-      replacedCount: 0,
-      skippedCount: 0,
-      status: 'no-op',
-    });
-  }
+  if (matchedDocIds.length === 0) return makeResult('no-op', dryRun, []);
 
   const mergeBatch = (
     branch: WorkspaceBranch<TEditor>
@@ -647,11 +530,58 @@ export const replaceInWorkspace = async <
     });
   };
 
+  const openAndStageDoc = async (
+    branch: WorkspaceBranch<TEditor>,
+    docId: DocId,
+    remainingBudget: number
+  ): Promise<
+    | Readonly<{ kind: 'grant-changed' }>
+    | Readonly<{ kind: 'open-failed'; outcome: WorkspaceReplaceDocOutcome }>
+    | Readonly<{
+        kind: 'staged';
+        outcome: WorkspaceReplaceDocOutcome;
+        refused: boolean;
+      }>
+  > => {
+    let stagedDoc: StagedDoc<TEditor>;
+
+    try {
+      stagedDoc = await branch.open(docId);
+    } catch (error) {
+      return {
+        kind: 'open-failed',
+        outcome: makeDocOutcome(docId, 'refused', {
+          reason: error instanceof Error ? error.message : String(error),
+        }),
+      };
+    }
+
+    if (isGrantChanged()) return { kind: 'grant-changed' };
+
+    const effectiveLens = composeOptionalLenses(
+      host?.getHandleLens(docId),
+      options.lens
+    );
+    const staged = stageDocReplacements(
+      docId,
+      stagedDoc as unknown as Editor,
+      spec,
+      options,
+      effectiveLens,
+      remainingBudget
+    );
+
+    return { kind: 'staged', ...staged };
+  };
+
+  const docOutcomes: WorkspaceReplaceDocOutcome[] = [];
+  let totalPreviewed = 0;
+  let totalReplaced = 0;
+  let totalSkipped = 0;
+  let anyConflict = false;
+
   if (atomic) {
     const branch = createWorkspaceBranch(workspace);
-    const docOutcomes: WorkspaceReplaceDocOutcome[] = [];
-    let totalPreviewed = 0;
-    let totalSkipped = 0;
 
     try {
       for (const docId of matchedDocIds) {
@@ -659,179 +589,86 @@ export const replaceInWorkspace = async <
         if (isGrantChanged()) {
           branch.destroy();
 
-          return Object.freeze({
-            committed: false,
-            docs: Object.freeze(docOutcomes),
-            dryRun,
-            previewedCount: 0,
+          return makeResult('refused', dryRun, docOutcomes, {
             reason: 'grant-changed',
-            replacedCount: 0,
             skippedCount: totalSkipped,
-            status: 'refused',
           });
         }
         const remainingBudget = globalLimit - totalPreviewed;
 
         if (remainingBudget <= 0) break;
 
-        let stagedDoc: StagedDoc<TEditor>;
+        const step = await openAndStageDoc(branch, docId, remainingBudget);
 
-        try {
-          stagedDoc = await branch.open(docId);
-        } catch (error) {
-          docOutcomes.push(
-            Object.freeze({
-              docId,
-              previewedCount: 0,
-              reason: error instanceof Error ? error.message : String(error),
-              replacedCount: 0,
-              skippedCount: 0,
-              status: 'refused',
-            })
-          );
+        if (step.kind === 'grant-changed') {
           branch.destroy();
 
-          return Object.freeze({
-            committed: false,
-            docs: Object.freeze(docOutcomes),
-            dryRun,
-            previewedCount: 0,
-            reason: 'open-failed',
-            replacedCount: 0,
-            skippedCount: totalSkipped,
-            status: 'refused',
-          });
-        }
-
-        if (isGrantChanged()) {
-          branch.destroy();
-
-          return Object.freeze({
-            committed: false,
-            docs: Object.freeze(docOutcomes),
-            dryRun,
-            previewedCount: 0,
+          return makeResult('refused', dryRun, docOutcomes, {
             reason: 'grant-changed',
-            replacedCount: 0,
             skippedCount: totalSkipped,
-            status: 'refused',
           });
         }
-
-        const effectiveLens = composeOptionalLenses(
-          host?.getHandleLens(docId),
-          options.lens
-        );
-        const staged = stageDocReplacements(
-          docId,
-          stagedDoc as unknown as Editor,
-          spec,
-          options,
-          effectiveLens,
-          remainingBudget
-        );
-
-        docOutcomes.push(staged.outcome);
-        totalSkipped += staged.outcome.skippedCount;
-
-        if (staged.refused) {
+        docOutcomes.push(step.outcome);
+        if (step.kind === 'open-failed') {
           branch.destroy();
 
-          return Object.freeze({
-            committed: false,
-            docs: Object.freeze(docOutcomes),
-            dryRun,
-            previewedCount: 0,
-            reason: staged.outcome.reason ?? staged.outcome.status,
-            replacedCount: 0,
+          return makeResult('refused', dryRun, docOutcomes, {
+            reason: 'open-failed',
             skippedCount: totalSkipped,
-            status: 'refused',
           });
         }
+        totalSkipped += step.outcome.skippedCount;
+        if (step.refused) {
+          branch.destroy();
 
-        totalPreviewed += staged.outcome.previewedCount;
+          return makeResult('refused', dryRun, docOutcomes, {
+            reason: step.outcome.reason ?? step.outcome.status,
+            skippedCount: totalSkipped,
+          });
+        }
+        totalPreviewed += step.outcome.previewedCount;
       }
 
       if (totalPreviewed === 0) {
         branch.destroy();
 
-        return Object.freeze({
-          committed: false,
-          docs: Object.freeze(docOutcomes),
-          dryRun,
-          previewedCount: 0,
-          replacedCount: 0,
+        return makeResult('no-op', dryRun, docOutcomes, {
           skippedCount: totalSkipped,
-          status: 'no-op',
         });
       }
-
       if (isGrantChanged()) {
         branch.destroy();
 
-        return Object.freeze({
-          committed: false,
-          docs: Object.freeze(docOutcomes),
-          dryRun,
-          previewedCount: 0,
+        return makeResult('refused', dryRun, docOutcomes, {
           reason: 'grant-changed',
-          replacedCount: 0,
           skippedCount: totalSkipped,
-          status: 'refused',
         });
       }
 
       const mergeResult = mergeBatch(branch);
 
-      if (dryRun) {
-        branch.destroy();
-        if (mergeResult.status !== 'merged') {
-          return Object.freeze({
-            committed: false,
-            docs: Object.freeze(docOutcomes),
-            dryRun: true,
-            previewedCount: 0,
-            reason: mergeResult.status,
-            replacedCount: 0,
-            skippedCount: totalSkipped,
-            status: 'conflict',
-          });
-        }
-
-        return Object.freeze({
-          committed: false,
-          docs: Object.freeze(docOutcomes),
-          dryRun: true,
-          previewedCount: totalPreviewed,
-          replacedCount: 0,
-          skippedCount: totalSkipped,
-          status: 'dry-run',
-        });
-      }
-
       if (mergeResult.status !== 'merged') {
         branch.destroy();
 
-        return Object.freeze({
-          committed: false,
-          docs: Object.freeze(docOutcomes),
-          dryRun: false,
-          previewedCount: 0,
+        return makeResult('conflict', dryRun, docOutcomes, {
           reason: mergeResult.status,
-          replacedCount: 0,
           skippedCount: totalSkipped,
-          status: 'conflict',
+        });
+      }
+      if (dryRun) {
+        branch.destroy();
+
+        return makeResult('dry-run', true, docOutcomes, {
+          previewedCount: totalPreviewed,
+          skippedCount: totalSkipped,
         });
       }
 
-      return Object.freeze({
+      return makeResult('committed', false, docOutcomes, {
         committed: true,
-        docs: Object.freeze(docOutcomes),
-        dryRun: false,
         previewedCount: totalPreviewed,
         replacedCount: totalPreviewed,
         skippedCount: totalSkipped,
-        status: 'committed',
       });
     } catch (error) {
       branch.destroy();
@@ -839,25 +676,12 @@ export const replaceInWorkspace = async <
     }
   }
 
-  // Non-atomic mode: isolate each document in its own WorkspaceBranch so one refusal/conflict never rolls back others.
-  const docOutcomes: WorkspaceReplaceDocOutcome[] = [];
-  let totalPreviewed = 0;
-  let totalReplaced = 0;
-  let totalSkipped = 0;
-  let anyConflict = false;
-
+  // Non-atomic mode: isolate each document in its own WorkspaceBranch.
   for (const docId of matchedDocIds) {
     assertNotAborted(options.signal);
     if (isGrantChanged()) {
       docOutcomes.push(
-        Object.freeze({
-          docId,
-          previewedCount: 0,
-          reason: 'grant-changed',
-          replacedCount: 0,
-          skippedCount: 0,
-          status: 'refused',
-        })
+        makeDocOutcome(docId, 'refused', { reason: 'grant-changed' })
       );
       break;
     }
@@ -868,71 +692,33 @@ export const replaceInWorkspace = async <
     const branch = createWorkspaceBranch(workspace);
 
     try {
-      let stagedDoc: StagedDoc<TEditor>;
+      const step = await openAndStageDoc(branch, docId, remainingBudget);
 
-      try {
-        stagedDoc = await branch.open(docId);
-      } catch (error) {
+      if (step.kind === 'grant-changed') {
         branch.destroy();
         docOutcomes.push(
-          Object.freeze({
-            docId,
-            previewedCount: 0,
-            reason: error instanceof Error ? error.message : String(error),
-            replacedCount: 0,
-            skippedCount: 0,
-            status: 'refused',
-          })
-        );
-        continue;
-      }
-
-      if (isGrantChanged()) {
-        branch.destroy();
-        docOutcomes.push(
-          Object.freeze({
-            docId,
-            previewedCount: 0,
-            reason: 'grant-changed',
-            replacedCount: 0,
-            skippedCount: 0,
-            status: 'refused',
-          })
+          makeDocOutcome(docId, 'refused', { reason: 'grant-changed' })
         );
         break;
       }
-
-      const effectiveLens = composeOptionalLenses(
-        host?.getHandleLens(docId),
-        options.lens
-      );
-      const staged = stageDocReplacements(
-        docId,
-        stagedDoc as unknown as Editor,
-        spec,
-        options,
-        effectiveLens,
-        remainingBudget
-      );
-
-      totalSkipped += staged.outcome.skippedCount;
-
-      if (staged.refused || staged.outcome.previewedCount === 0) {
+      if (step.kind === 'open-failed') {
         branch.destroy();
-        docOutcomes.push(staged.outcome);
+        docOutcomes.push(step.outcome);
         continue;
       }
 
+      totalSkipped += step.outcome.skippedCount;
+      if (step.refused || step.outcome.previewedCount === 0) {
+        branch.destroy();
+        docOutcomes.push(step.outcome);
+        continue;
+      }
       if (isGrantChanged()) {
         branch.destroy();
         docOutcomes.push(
-          Object.freeze({
-            docId,
-            previewedCount: 0,
+          makeDocOutcome(docId, 'refused', {
             reason: 'grant-changed',
-            replacedCount: 0,
-            skippedCount: staged.outcome.skippedCount,
-            status: 'refused',
+            skippedCount: step.outcome.skippedCount,
           })
         );
         break;
@@ -940,52 +726,44 @@ export const replaceInWorkspace = async <
 
       const mergeResult = mergeBatch(branch);
 
-      if (dryRun) {
-        branch.destroy();
-      }
+      if (dryRun || mergeResult.status !== 'merged') branch.destroy();
       if (mergeResult.status !== 'merged') {
-        if (!dryRun) branch.destroy();
         anyConflict = true;
         docOutcomes.push(
-          Object.freeze({
-            docId,
-            previewedCount: 0,
+          makeDocOutcome(docId, 'conflict', {
             reason: mergeResult.status,
-            replacedCount: 0,
             skippedCount:
-              staged.outcome.skippedCount + staged.outcome.previewedCount,
-            status: 'conflict',
+              step.outcome.skippedCount + step.outcome.previewedCount,
           })
         );
         continue;
       }
 
-      totalPreviewed += staged.outcome.previewedCount;
-      if (!dryRun) totalReplaced += staged.outcome.previewedCount;
-      docOutcomes.push(staged.outcome);
+      totalPreviewed += step.outcome.previewedCount;
+      if (!dryRun) totalReplaced += step.outcome.previewedCount;
+      docOutcomes.push(step.outcome);
     } catch (error) {
       branch.destroy();
       throw error;
     }
   }
 
-  return Object.freeze({
+  const finalStatus = dryRun
+    ? totalPreviewed > 0
+      ? 'dry-run'
+      : anyConflict
+        ? 'conflict'
+        : 'no-op'
+    : totalReplaced > 0
+      ? 'committed'
+      : anyConflict
+        ? 'conflict'
+        : 'no-op';
+
+  return makeResult(finalStatus, dryRun, docOutcomes, {
     committed: !dryRun && totalReplaced > 0,
-    docs: Object.freeze(docOutcomes),
-    dryRun,
     previewedCount: totalPreviewed,
     replacedCount: totalReplaced,
     skippedCount: totalSkipped,
-    status: dryRun
-      ? totalPreviewed > 0
-        ? 'dry-run'
-        : anyConflict
-          ? 'conflict'
-          : 'no-op'
-      : totalReplaced > 0
-        ? 'committed'
-        : anyConflict
-          ? 'conflict'
-          : 'no-op',
   });
 };
