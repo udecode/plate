@@ -753,9 +753,11 @@ const MAX_TRANSITIVE_TOTAL = 80;
 const isPackageTestHelper = (file, tests) =>
   /\/(?:test|__tests__)\//u.test(file) && !tests.has(file);
 
+const PLITE_AREA_RE = /^packages\/plitejs\/src\/([^/]+)\//u;
+
 const testOwnsModule = (test, mod) => {
   if (dirname(test) === dirname(mod)) return true;
-  const pliteArea = /^packages\/plitejs\/src\/([^/]+)\//u.exec(mod);
+  const pliteArea = PLITE_AREA_RE.exec(mod);
   return Boolean(
     pliteArea && test.startsWith(`packages/plitejs/test/${pliteArea[1]}`)
   );
@@ -820,14 +822,17 @@ export const directPackageTestImporters = (files) => {
     // 1-hop test helpers count as direct test bridges (e.g. root barrels),
     // except for narrow 1-3 direct-test files so they keep their narrow slow cap.
     const found = new Map();
-    const record = (test, depth, owned) => {
+    const record = (test, depth, ownerDepth) => {
+      const owned = ownerDepth < Infinity;
       const prev = found.get(test);
       if (
         !prev ||
         (owned && !prev.owned) ||
-        (owned === prev.owned && depth < prev.depth)
+        (owned === prev.owned &&
+          (depth < prev.depth ||
+            (depth === prev.depth && ownerDepth < prev.ownerDepth)))
       ) {
-        found.set(test, { depth, owned });
+        found.set(test, { depth, owned, ownerDepth });
       }
     };
     if (directCount === 0 || directCount > 3) {
@@ -836,7 +841,7 @@ export const directPackageTestImporters = (files) => {
         const helperTests = directTests.get(importer);
         if (!helperTests || helperTests.size > MAX_TEST_HELPER_FANOUT) continue;
         for (const test of helperTests) {
-          record(test, 2, true);
+          record(test, 2, 0);
         }
       }
     }
@@ -851,7 +856,22 @@ export const directPackageTestImporters = (files) => {
     ) {
       const maxDepth = directCount === 0 ? MAX_PACKAGE_TEST_DEPTH : 2;
       const visited = new Set([file]);
-      const visitedDirs = new Set([dirname(file)]);
+      const ownerDirs = new Map([[dirname(file), 0]]);
+      const ownerAreas = new Map();
+      const fileArea = PLITE_AREA_RE.exec(file)?.[1];
+      if (fileArea) ownerAreas.set(fileArea, 0);
+      const knownOwnerDepth = (test) => {
+        let best = ownerDirs.get(dirname(test)) ?? Infinity;
+        for (const [area, areaDepth] of ownerAreas) {
+          if (
+            areaDepth < best &&
+            test.startsWith(`packages/plitejs/test/${area}`)
+          ) {
+            best = areaDepth;
+          }
+        }
+        return best;
+      };
       let frontier = [file];
       for (
         let depth = 1;
@@ -871,27 +891,38 @@ export const directPackageTestImporters = (files) => {
               importers.size > MAX_NON_BARREL_HUB_FANOUT);
           for (const importer of importers) {
             if (tests.has(importer)) {
-              const owned =
-                helper ||
-                testOwnsModule(importer, node) ||
-                testOwnsModule(importer, file) ||
-                (!restrictToOwners && visitedDirs.has(dirname(importer)));
+              let ownerDepth = Infinity;
+              if (testOwnsModule(importer, file)) {
+                ownerDepth = 0;
+              } else {
+                const known = knownOwnerDepth(importer);
+                if (helper || testOwnsModule(importer, node)) {
+                  ownerDepth = Math.min(depth - 1, known);
+                } else if (!restrictToOwners) {
+                  ownerDepth = known;
+                }
+              }
+              const owned = ownerDepth < Infinity;
               if (
                 (restrictToOwners || (directCount > 3 && depth === 2)) &&
                 !owned
               ) {
                 continue;
               }
-              record(importer, depth, owned);
+              record(importer, depth, ownerDepth);
             } else if (!visited.has(importer) && !restrictToOwners) {
               visited.add(importer);
               if (PACKAGE_ROOT_BARRELS.has(importer)) continue;
-              if (!PACKAGE_BARREL_RE.test(importer)) {
-                visitedDirs.add(dirname(importer));
-              }
               next.push(importer);
             }
           }
+        }
+        for (const mod of next) {
+          if (PACKAGE_BARREL_RE.test(mod)) continue;
+          const dir = dirname(mod);
+          if (!ownerDirs.has(dir)) ownerDirs.set(dir, depth);
+          const area = PLITE_AREA_RE.exec(mod)?.[1];
+          if (area && !ownerAreas.has(area)) ownerAreas.set(area, depth);
         }
         frontier = next;
       }
@@ -904,6 +935,7 @@ export const directPackageTestImporters = (files) => {
         (a, b) =>
           Number(b.owned) - Number(a.owned) ||
           a.depth - b.depth ||
+          a.ownerDepth - b.ownerDepth ||
           a.test.localeCompare(b.test)
       )
       .slice(0, MAX_TRANSITIVE_PER_FILE);
