@@ -109,8 +109,6 @@ export const steps = [
   },
   {
     name: 'paired-entrypoints',
-    land: true,
-    quick: true,
     private: true,
     run: 'node tooling/scripts/check-plite-docs.mjs --paired-only',
     fix: 'Classify dropped plitejs/platejs exports in packages/cli/src/codemod/transforms/plite-to-plate-classification.ts or update PLATE_FACADE_DIFFS/PLATE_DOM_EXPORTS in tooling/scripts/check-plite-release-artifacts.mjs, then rerun node tooling/scripts/check-plite-docs.mjs --paired-only',

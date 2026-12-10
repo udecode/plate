@@ -332,6 +332,44 @@ export function restoreRegistryFromCache(appRoot, cacheHash, options = {}) {
   }
 }
 
+function findLatestCachedHash(appRoot, options = {}) {
+  const cacheDir = resolveRegistryCacheDir(appRoot, options);
+  if (!cacheDir) return null;
+
+  let names;
+  try {
+    names = readdirSync(cacheDir);
+  } catch {
+    return null;
+  }
+
+  const completed = [];
+  for (const name of names) {
+    if (!HEX_64_RE.test(name)) continue;
+    const entryDir = path.join(cacheDir, name);
+    if (!existsSync(path.join(entryDir, '.ready'))) continue;
+    if (
+      !REQUIRED_OUTPUT_FILES.every((relPath) =>
+        existsSync(path.join(entryDir, relPath))
+      )
+    ) {
+      continue;
+    }
+    try {
+      const stat = statSync(entryDir);
+      if (stat.isDirectory()) completed.push({ mtimeMs: stat.mtimeMs, name });
+    } catch {
+      continue;
+    }
+  }
+
+  completed.sort(
+    (left, right) =>
+      right.mtimeMs - left.mtimeMs || byCodeUnit(left.name, right.name)
+  );
+  return completed[0]?.name ?? null;
+}
+
 export function pruneRegistryCache(
   cacheDir,
   keepHash,
@@ -703,6 +741,21 @@ export function ensureRegistry(
           );
         }
         return { cacheHash, status: 'cache-hit' };
+      }
+
+      if (onlyIfMissing) {
+        const latestHash = findLatestCachedHash(appRoot, { cacheDir });
+        if (
+          latestHash &&
+          restoreRegistryFromCache(appRoot, latestHash, { cacheDir })
+        ) {
+          if (!quiet) {
+            console.info(
+              `Restored latest cached registry outputs (${latestHash.slice(0, 12)}).`
+            );
+          }
+          return { cacheHash: latestHash, status: 'cache-hit-latest' };
+        }
       }
     }
 

@@ -1,21 +1,24 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { registrySchema } from 'shadcn/schema';
+import { type Registry, registrySchema } from 'shadcn/schema';
 
 import { listDocPages } from '../../../tooling/scripts/docs-sources.mjs';
 import registryShadcnData from '../registry-shadcn.json';
 import {
+  PLATE_DEFAULT_REGISTRY_BASE,
   PLATE_DEFAULT_REGISTRY_STYLE,
   PLATE_REGISTRY_BASES,
+  type PlateRegistryBase,
 } from '../src/lib/plate-registry-styles';
-import { getRegistryMetadata } from '../src/lib/registry-metadata';
+import { createPlateRegistry } from '../src/registry/registry';
 import { registryFeatures } from '../src/registry/registry-features';
 import {
   assertSourceColorReads,
   assertThemeEntries,
   REGISTRY_COLOR_ITEMS,
 } from './css-reads.mts';
+import { REGISTRY_HOMEPAGE } from './registry-build-targets.mts';
 import {
   toPublicRegistryDependencySpecifier,
   toRegistryDependencySpecifier,
@@ -25,6 +28,10 @@ import {
   parseModuleImports,
 } from './registry-imports.mts';
 import { createRegistryInstalledTargetResolver } from './registry-installed-targets.mts';
+import {
+  createDeriveRegistryDependenciesCache,
+  deriveRegistryDependencies,
+} from './registry-package-dependencies.mts';
 import { getShadcnRegistryName } from './vendored-shadcn.mts';
 
 const ABSOLUTE_URL_REGEX = /^https?:\/\//;
@@ -86,7 +93,22 @@ const REMOVED_FAMILY_ITEM_NAMES = new Set([
   'toggle-node',
 ]);
 
-const sourceRegistry = getRegistryMetadata();
+const sourceRoot = fileURLToPath(new URL('../src/registry', import.meta.url));
+const deriveCache = createDeriveRegistryDependenciesCache();
+const sourceRegistries = Object.fromEntries(
+  PLATE_REGISTRY_BASES.map((base) => [
+    base,
+    deriveRegistryDependencies(
+      createPlateRegistry(REGISTRY_HOMEPAGE, { base }),
+      { cache: deriveCache, sourceRoot }
+    ),
+  ])
+) as Record<PlateRegistryBase, Registry>;
+const getSourceRegistry = (
+  base: PlateRegistryBase = PLATE_DEFAULT_REGISTRY_BASE
+) => sourceRegistries[base];
+
+const sourceRegistry = getSourceRegistry();
 const normalizedRegistry = registrySchema.parse({
   ...sourceRegistry,
   items: sourceRegistry.items.map((item) => ({
@@ -734,7 +756,7 @@ const missingPlateUiEdges: string[] = [];
 
 for (const base of PLATE_REGISTRY_BASES) {
   const servedItems = new Map(
-    getRegistryMetadata(base).items.map((item) => [item.name, item])
+    getSourceRegistry(base).items.map((item) => [item.name, item])
   );
 
   for (const colorItem of REGISTRY_COLOR_ITEMS) {

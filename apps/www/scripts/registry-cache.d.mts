@@ -48,5 +48,5 @@ export declare function ensureRegistry(
 ): {
   cacheHash?: string;
   generation?: string;
-  status: 'cache-hit' | 'fresh' | 'present' | 'rebuilt';
+  status: 'cache-hit' | 'cache-hit-latest' | 'fresh' | 'present' | 'rebuilt';
 };
