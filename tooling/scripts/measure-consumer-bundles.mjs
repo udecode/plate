@@ -234,6 +234,72 @@ function buildSourceTsconfig(resolvedRoot) {
   };
 }
 
+const STATIC_RELATIVE_IMPORT_RE =
+  /import\s*(?:[^;"']*?\s*from\s*)?["']\.\/([^"']+\.js)["']/gu;
+const UI_SDK_CHUNK_RE = /^(?:ui-sdk|ui-vendor)\b/u;
+
+/**
+ * Detect static circular ESM import cycles between built client chunks.
+ * Circular chunks inside @ui-sdk cause var-hoisted popup presets to capture
+ * undefined placement/resetStyles at evaluation time, pinning popups to (0, 0).
+ */
+export function findClientChunkCycles(
+  clientAssetsDir,
+  { filter = () => true } = {}
+) {
+  if (!existsSync(clientAssetsDir)) return [];
+
+  const files = readdirSync(clientAssetsDir)
+    .filter((name) => name.endsWith('.js'))
+    .sort((a, b) => a.localeCompare(b));
+  const fileSet = new Set(files);
+  const adj = new Map();
+
+  for (const file of files) {
+    const source = readFileSync(path.join(clientAssetsDir, file), 'utf-8');
+    const deps = new Set();
+    for (const match of source.matchAll(STATIC_RELATIVE_IMPORT_RE)) {
+      const target = match[1];
+      if (target && fileSet.has(target)) deps.add(target);
+    }
+    adj.set(
+      file,
+      [...deps].sort((a, b) => a.localeCompare(b))
+    );
+  }
+
+  const visited = new Set();
+  const stack = new Set();
+  const seenKeys = new Set();
+  const cycles = [];
+
+  function dfs(node, trail) {
+    visited.add(node);
+    stack.add(node);
+    for (const next of adj.get(node) ?? []) {
+      if (stack.has(next)) {
+        const cycle = trail.slice(trail.indexOf(next)).concat(next);
+        if (cycle.some((chunk) => filter(chunk))) {
+          const key = cycle.join(' -> ');
+          if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            cycles.push(cycle);
+          }
+        }
+      } else if (!visited.has(next)) {
+        dfs(next, trail.concat(next));
+      }
+    }
+    stack.delete(node);
+  }
+
+  for (const file of files) {
+    if (!visited.has(file)) dfs(file, [file]);
+  }
+
+  return cycles;
+}
+
 /**
  * Parse Space's built TanStack Start manifest for the interactive document
  * route chain (`__root__` + `/_main` + `/_main/$documentId`).
@@ -472,6 +538,15 @@ export async function collectConsumerBundleMetrics(
         path.join(resolvedRoot, 'private-apps/space')
       );
 
+  const uiSdkChunkCycles = packagesOnly
+    ? []
+    : ['private-apps/space', 'private-apps/paper'].flatMap((appRel) =>
+        findClientChunkCycles(
+          path.join(resolvedRoot, appRel, 'dist/client/assets'),
+          { filter: (chunk) => UI_SDK_CHUNK_RE.test(chunk) }
+        ).map((cycle) => ({ app: appRel, cycle }))
+      );
+
   const forbiddenImports = [
     { data: pliteCore, entry: 'pliteCore' },
     { data: pliteReact, entry: 'pliteReact' },
@@ -514,6 +589,7 @@ export async function collectConsumerBundleMetrics(
       },
       spaceDoc,
       staleArtifacts,
+      uiSdkChunkCycles,
     },
     distFingerprint,
     measuredAt,
@@ -558,6 +634,7 @@ export function evaluateShrinkOnlyBudget(
     staleArtifacts = [],
     toleranceCount = DEFAULT_PRELOAD_COUNT_TOLERANCE,
     toleranceKb = DEFAULT_TOLERANCE_KB,
+    uiSdkChunkCycles = [],
   } = {}
 ) {
   const regressions = [];
@@ -624,10 +701,12 @@ export function evaluateShrinkOnlyBudget(
       regressions.length === 0 &&
       missing.length === 0 &&
       staleArtifacts.length === 0 &&
-      forbiddenImports.length === 0,
+      forbiddenImports.length === 0 &&
+      uiSdkChunkCycles.length === 0,
     regressions,
     skipped,
     staleArtifacts,
+    uiSdkChunkCycles,
   };
 }
 
@@ -733,6 +812,7 @@ async function main() {
       spaceToleranceKb,
       staleArtifacts: result.details.staleArtifacts,
       toleranceKb,
+      uiSdkChunkCycles: result.details.uiSdkChunkCycles,
     });
   }
 
@@ -771,6 +851,11 @@ async function main() {
         for (const item of budget.forbiddenImports ?? []) {
           console.error(
             `  FORBIDDEN LENS LEAK ${item.entry}: ${item.modules.join(', ')}`
+          );
+        }
+        for (const item of budget.uiSdkChunkCycles ?? []) {
+          console.error(
+            `  CIRCULAR UI-SDK CHUNK ${item.app}: ${item.cycle.join(' -> ')}`
           );
         }
         for (const r of budget.regressions) {
