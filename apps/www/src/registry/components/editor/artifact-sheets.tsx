@@ -1,6 +1,14 @@
 'use client';
 
-import { BracesIcon, QuoteIcon, TableIcon, Trash2Icon } from 'lucide-react';
+import {
+  BracesIcon,
+  Loader2Icon,
+  QuoteIcon,
+  RefreshCwIcon,
+  TableIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import type { PluginReference, Value } from 'platejs';
 import {
   createMemoryDatabaseStore,
@@ -19,6 +27,7 @@ import {
   useEditor,
   useEditorSelector,
 } from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -507,6 +516,114 @@ function SeedLocalSheet({ enabled }: { enabled: boolean }) {
   return null;
 }
 
+// A synced client starts blank and takes the room snapshot, so its local
+// value never races or duplicates the server's seeded ledger and database.
+const SYNCED_PLACEHOLDER_SHEET_DOC: Value = [
+  { children: [{ text: '' }], type: 'paragraph' },
+];
+
+const SHEET_STOP_MESSAGES: Readonly<Record<string, string>> = {
+  auth: 'Your session expired before this sheet could sync. Recover to reconnect.',
+  room: 'This sheet room is temporarily unavailable. Recover to retry.',
+  schema: 'This sheet needs a schema refresh to reconnect.',
+};
+
+function SheetsCanvasViewport({
+  syncEnabled,
+  title,
+}: Readonly<{ syncEnabled: boolean; title: string }>) {
+  const editor = useEditor();
+  const syncApi = useSyncApi(editor);
+  const status = useSyncStatus(syncApi ? editor : null);
+  const hasSheetContent = useEditorSelector(
+    (current) =>
+      current.read
+        .value()
+        .children.some(
+          (node) =>
+            'type' in node &&
+            (node.type === 'table' || node.type === 'database')
+        ),
+    { dependsOn: 'document' }
+  );
+  const [recovering, setRecovering] = React.useState(false);
+
+  const isStopped = Boolean(
+    syncEnabled && syncApi && status.connection === 'stopped'
+  );
+  const isWaitingForSheet = Boolean(
+    syncEnabled && syncApi && !isStopped && !hasSheetContent
+  );
+
+  const handleRecover = async () => {
+    if (!syncApi || recovering) return;
+    setRecovering(true);
+    try {
+      await syncApi.recover();
+    } finally {
+      setRecovering(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 py-5 sm:px-5">
+      {isStopped ? (
+        <div
+          className="flex min-h-[360px] flex-1 items-center justify-center rounded-xl border border-dashed bg-muted/15 p-6"
+          data-slot="sheets-recovery-state"
+          role="status"
+        >
+          <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-xl border bg-card p-6 text-center shadow-xs">
+            <div className="flex size-10 items-center justify-center rounded-full border bg-muted text-foreground">
+              <TriangleAlertIcon className="size-4" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-foreground">
+                Sheet sync paused
+              </p>
+              <p className="text-xs text-pretty text-muted-foreground">
+                {SHEET_STOP_MESSAGES[status.stoppedReason ?? ''] ??
+                  'Live sync stopped unexpectedly. Recover to reconnect.'}
+              </p>
+            </div>
+            <Button
+              className="extend-touch-target gap-1.5"
+              data-sync-action="canvas-recover"
+              disabled={recovering}
+              onClick={() => {
+                void handleRecover();
+              }}
+              size="sm"
+              type="button"
+            >
+              <RefreshCwIcon className="size-3.5" />
+              {recovering ? 'Recovering…' : 'Recover'}
+            </Button>
+          </div>
+        </div>
+      ) : isWaitingForSheet ? (
+        <div
+          className="flex min-h-[360px] flex-1 items-center justify-center rounded-xl border bg-muted/15 p-6 text-xs text-muted-foreground"
+          data-slot="sheets-connecting-state"
+          role="status"
+        >
+          <div className="inline-flex items-center gap-2">
+            <Loader2Icon className="size-4 animate-spin" />
+            <span>Connecting sheet…</span>
+          </div>
+        </div>
+      ) : null}
+      <EditorContent
+        aria-label={title}
+        className={cn(
+          'mx-auto w-full max-w-5xl min-w-0 outline-none [&_h2]:mb-2 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground',
+          (isStopped || isWaitingForSheet) && 'sr-only'
+        )}
+      />
+    </div>
+  );
+}
+
 /** Ledger + synced database workspace with formula columns, AI autofill, and a side-peek row drawer. */
 export function ArtifactSheetsWorkspace({
   aiAutofill,
@@ -532,7 +649,9 @@ export function ArtifactSheetsWorkspace({
     rowId: string;
   } | null>(null);
   const editor = useCreateEditor({
-    initialValue: initialDocument ?? createInitialSheetDocument(),
+    initialValue: syncEnabled
+      ? SYNCED_PLACEHOLDER_SHEET_DOC
+      : (initialDocument ?? createInitialSheetDocument()),
     plugins: [...ArtifactSheetsKit, ...(plugins ?? [])],
   });
 
@@ -585,12 +704,7 @@ export function ArtifactSheetsWorkspace({
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-8">
-            <EditorContent
-              aria-label={title}
-              className="mx-auto max-w-5xl outline-none [&_h2]:mb-2 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground"
-            />
-          </div>
+          <SheetsCanvasViewport syncEnabled={syncEnabled} title={title} />
         </div>
         <SeedLocalSheet enabled={!syncEnabled} />
         <RowPeekDrawer

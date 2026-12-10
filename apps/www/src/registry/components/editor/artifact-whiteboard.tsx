@@ -2,9 +2,12 @@
 
 import {
   Grid2X2Icon,
+  Loader2Icon,
   PenLineIcon,
   QuoteIcon,
+  RefreshCwIcon,
   StickyNoteIcon,
+  TriangleAlertIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue, PluginReference } from 'platejs';
 import {
@@ -25,7 +28,10 @@ import {
   EditorContent,
   EditorRoot,
   useCreateEditor,
+  useEditor,
+  useEditorSelector,
 } from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -193,6 +199,103 @@ export const ArtifactWhiteboardKit = [
   ...InkKit,
 ];
 
+const WHITEBOARD_STOP_MESSAGES: Readonly<Record<string, string>> = {
+  auth: 'Your session expired before this board could sync. Recover to reconnect.',
+  room: 'This whiteboard room is temporarily unavailable. Recover to retry.',
+  schema: 'This board needs a schema refresh to reconnect.',
+};
+
+function WhiteboardCanvasViewport({
+  syncEnabled,
+}: Readonly<{ syncEnabled: boolean }>) {
+  const editor = useEditor();
+  const syncApi = useSyncApi(editor);
+  const status = useSyncStatus(syncApi ? editor : null);
+  const hasBoard = useEditorSelector(
+    (current) =>
+      current.read
+        .value()
+        .children.some((node) => 'type' in node && node.type === 'board'),
+    { dependsOn: 'document' }
+  );
+  const [recovering, setRecovering] = React.useState(false);
+
+  const isStopped = Boolean(
+    syncEnabled && syncApi && status.connection === 'stopped'
+  );
+  const isWaitingForBoard = Boolean(
+    syncEnabled && syncApi && !isStopped && !hasBoard
+  );
+
+  const handleRecover = async () => {
+    if (!syncApi || recovering) return;
+    setRecovering(true);
+    try {
+      await syncApi.recover();
+    } finally {
+      setRecovering(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain p-3 sm:p-4">
+      {isStopped ? (
+        <div
+          className="flex min-h-[360px] flex-1 items-center justify-center rounded-xl border border-dashed bg-muted/15 p-6"
+          data-slot="whiteboard-recovery-state"
+          role="status"
+        >
+          <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-xl border bg-card p-6 text-center shadow-xs">
+            <div className="flex size-10 items-center justify-center rounded-full border bg-muted text-foreground">
+              <TriangleAlertIcon className="size-4" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-foreground">
+                Whiteboard sync paused
+              </p>
+              <p className="text-xs text-pretty text-muted-foreground">
+                {WHITEBOARD_STOP_MESSAGES[status.stoppedReason ?? ''] ??
+                  'Live sync stopped unexpectedly. Recover to reconnect.'}
+              </p>
+            </div>
+            <Button
+              className="extend-touch-target gap-1.5"
+              data-sync-action="canvas-recover"
+              disabled={recovering}
+              onClick={() => {
+                void handleRecover();
+              }}
+              size="sm"
+              type="button"
+            >
+              <RefreshCwIcon className="size-3.5" />
+              {recovering ? 'Recovering…' : 'Recover'}
+            </Button>
+          </div>
+        </div>
+      ) : isWaitingForBoard ? (
+        <div
+          className="flex min-h-[360px] flex-1 items-center justify-center rounded-xl border bg-muted/15 p-6 text-xs text-muted-foreground"
+          data-slot="whiteboard-connecting-state"
+          role="status"
+        >
+          <div className="inline-flex items-center gap-2">
+            <Loader2Icon className="size-4 animate-spin" />
+            <span>Connecting whiteboard…</span>
+          </div>
+        </div>
+      ) : null}
+      <EditorContent
+        aria-label="Whiteboard canvas"
+        className={cn(
+          'min-h-[460px] outline-none',
+          (isStopped || isWaitingForBoard) && 'sr-only'
+        )}
+      />
+    </div>
+  );
+}
+
 /**
  * Whiteboard workspace with sticky notes, shapes, arrows and ink. Notes are
  * inserted through the board API so each one is its own synced shape.
@@ -314,12 +417,7 @@ export function ArtifactWhiteboardWorkspace({
           </div>
         </div>
 
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4">
-          <EditorContent
-            aria-label="Whiteboard canvas"
-            className="min-h-[460px] outline-none"
-          />
-        </div>
+        <WhiteboardCanvasViewport syncEnabled={syncEnabled} />
       </div>
     </EditorRoot>
   );
