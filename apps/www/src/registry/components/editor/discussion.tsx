@@ -81,6 +81,7 @@ import {
 } from '@/registry/components/editor/floating-popover';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
+  getUserInitials,
   isAIAuthorId,
   useUser,
 } from '@/registry/components/editor/user-directory';
@@ -1094,7 +1095,9 @@ export function SuggestionDiscussionCard({
               <PlateAiIcon className="size-3" />
             </AvatarFallback>
           ) : (
-            <AvatarFallback>{user?.name?.[0] ?? '?'}</AvatarFallback>
+            <AvatarFallback className="text-xs font-medium">
+              {getUserInitials(user?.name)}
+            </AvatarFallback>
           )}
         </Avatar>
         <span className="mx-2 text-sm leading-none font-semibold">

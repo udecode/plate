@@ -36,6 +36,8 @@ export function SyncStatusIndicator({
 
   const connected = status.connection === 'connected';
   const stopped = status.connection === 'stopped';
+  const destructive =
+    stopped || status.connection === 'offline' || (connected && status.stalled);
   const statusLabel =
     status.connection === 'connected'
       ? status.stalled
@@ -75,7 +77,7 @@ export function SyncStatusIndicator({
     >
       <Badge
         data-peer-status={status.connection}
-        variant={connected && !status.stalled ? 'secondary' : 'destructive'}
+        variant={destructive ? 'destructive' : 'secondary'}
       >
         {statusLabel}
       </Badge>

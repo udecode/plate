@@ -66,7 +66,7 @@ import {
 import { BaseLinkKit } from '@/registry/components/editor/link-static';
 
 import { Editor, EditorContainer, EditorView } from './editor';
-import { useUser, useUserDirectory } from './user-directory';
+import { getUserInitials, useUser, useUserDirectory } from './user-directory';
 
 export const commentDecorationAttributes: DecorationAttributes = {
   className:
@@ -775,8 +775,8 @@ function CommentInput({
                   alt={currentUser?.name}
                   src={currentUser?.avatarUrl}
                 />
-                <AvatarFallback className="text-xs">
-                  {currentUser?.name?.[0] ?? '?'}
+                <AvatarFallback className="text-xs font-medium">
+                  {getUserInitials(currentUser?.name)}
                 </AvatarFallback>
               </Avatar>
               <EditorContainer
@@ -906,8 +906,8 @@ function CommentInput({
                                 alt={user.name}
                                 src={user.avatarUrl}
                               />
-                              <AvatarFallback className="text-[10px]">
-                                {user.name[0] ?? '?'}
+                              <AvatarFallback className="text-xs font-medium">
+                                {getUserInitials(user.name)}
                               </AvatarFallback>
                             </Avatar>
                             <span className="truncate">{user.name}</span>
@@ -1302,7 +1302,9 @@ function CommentMessageRow({
       <div className="flex items-start gap-2">
         <Avatar className="mt-0.5 size-5 shrink-0">
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
-          <AvatarFallback>{user?.name?.[0] ?? '?'}</AvatarFallback>
+          <AvatarFallback className="text-xs font-medium">
+            {getUserInitials(user?.name)}
+          </AvatarFallback>
         </Avatar>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">

@@ -79,6 +79,19 @@ const AI_AUTHORS: Readonly<Record<string, UserProfile>> = Object.freeze({
 export const isAIAuthorId = (id: string | null | undefined) =>
   !!id && (id === 'ai' || id.startsWith('ai:') || id.startsWith('agent:'));
 
+/** Up to two uppercase initials for a display name, or `?` when empty. */
+export function getUserInitials(name: string | null | undefined): string {
+  const trimmed = name?.trim();
+  if (!trimmed) return '?';
+  const initials = trimmed
+    .split(/[\s@._-]+/u)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('');
+  return initials || '?';
+}
+
 export const useUser = (
   id: string | null | undefined
 ): UserProfile | undefined =>
