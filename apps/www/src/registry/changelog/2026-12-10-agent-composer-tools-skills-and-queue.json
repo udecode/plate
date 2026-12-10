@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-agent-composer-tools-skills-and-queue",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-agent-composer-tools-skills-and-queue.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add unified composer tools palette, model and effort picker, live bare $ skill trigger, and single-row streaming queue controls",
+  "targets": [
+    {
+      "name": "agent-composer",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-composer-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-automations",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-automations.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "deep-research",
+      "files": ["apps/www/src/registry/components/editor/deep-research.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-agent-composer-unified-tools-palette-model-2a5ce385",
+      "kind": "new",
+      "summary": "Add `PromptToolsPalette`, `PromptModelEffortPicker`, `PromptVoiceButton`, `usePromptDictation`, file/image/PDF attachments, and web search pill support to `prompt-composer-bar.tsx`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-composer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-agent-composer-tools-skills-and-queue",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-10-agent-composer-tools-skills-and-queue-2",
+      "kind": "behavior",
+      "summary": "Open the `$` skill picker on bare `$` while preserving currency dismissal, and expose `insertText` on `PromptEditorHandle`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-agent-composer-tools-skills-and-queue",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-10-agent-composer-tools-skills-and-queue-3",
+      "kind": "behavior",
+      "summary": "Consolidate the composer footer into a single non-clipping row and keep queue submission enabled alongside `Stop` while streaming.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-artifact-workspace"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-agent-composer-tools-skills-and-queue",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-10-agent-composer-tools-skills-and-queue-4",
+      "kind": "behavior",
+      "summary": "Add `hideTrigger` to `AutomationsSheet` and `DeepResearchSheet` for host-controlled menu launches.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-automations", "deep-research"],
+      "source": {
+        "line": 17,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-agent-composer-tools-skills-and-queue",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

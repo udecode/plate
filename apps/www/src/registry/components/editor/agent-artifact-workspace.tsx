@@ -2211,9 +2211,48 @@ export function AgentArtifactWorkspace({
             <TierPicker cap={cap} onRequest={requestTier} tier={tier} />
           );
           const tools = renderSlot(composerTools, api);
-          const sendButton = streaming ? (
+          const sendButton = !streaming ? (
             <Button
-              className="ms-auto h-7.5 shrink-0 gap-1.5 rounded-full px-3 text-xs"
+              aria-label={submitLabel}
+              className="size-7 shrink-0 rounded-full"
+              data-slot="agent-composer-submit"
+              disabled={!canSend}
+              size="icon-sm"
+              title={submitLabel}
+              type="submit"
+            >
+              <ArrowUpIcon className="size-4" />
+            </Button>
+          ) : canSend ? (
+            <>
+              <Button
+                aria-label="Stop response"
+                className="size-7 shrink-0 rounded-full"
+                data-slot="agent-composer-stop"
+                onClick={() => stopTurn('stopped')}
+                size="icon-sm"
+                title="Stop response"
+                type="button"
+                variant="outline"
+              >
+                <SquareIcon className="size-3 fill-current" />
+              </Button>
+              <Button
+                aria-label="Queue follow-up"
+                className="size-7 shrink-0 rounded-full"
+                data-slot="agent-composer-queue"
+                size="icon-sm"
+                title="Enter to queue · Cmd+Enter to steer"
+                type="submit"
+              >
+                <ArrowUpIcon className="size-4" />
+              </Button>
+            </>
+          ) : (
+            <Button
+              aria-label="Stop response"
+              className="h-7 shrink-0 gap-1 rounded-full px-2.5 text-xs"
+              data-slot="agent-composer-stop"
               onClick={() => stopTurn('stopped')}
               size="sm"
               type="button"
@@ -2221,16 +2260,6 @@ export function AgentArtifactWorkspace({
             >
               <SquareIcon className="size-3 fill-current" />
               Stop
-            </Button>
-          ) : (
-            <Button
-              className="ms-auto h-7.5 shrink-0 gap-1 rounded-full px-3 text-xs"
-              disabled={!canSend}
-              size="sm"
-              type="submit"
-            >
-              {submitLabel}
-              <ArrowUpIcon className="size-3.5" />
             </Button>
           );
 
@@ -2427,28 +2456,19 @@ export function AgentArtifactWorkspace({
                           value={composer.prompt}
                         />
                       )}
-                      {tools ? (
-                        <>
-                          <div className="flex min-w-0 flex-wrap items-center gap-1">
-                            {tierPicker}
-                            {renderSlot(composerControls, api)}
-                          </div>
-                          <div className="flex min-w-0 items-center justify-between gap-1.5 border-t border-border/50 pt-1">
-                            <div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
-                              {tools}
-                            </div>
-                            {sendButton}
-                          </div>
-                        </>
-                      ) : (
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <div className="flex min-w-0 flex-wrap items-center gap-1">
-                            {tierPicker}
-                            {renderSlot(composerControls, api)}
-                          </div>
+                      <div
+                        className="flex min-w-0 items-center gap-1"
+                        data-slot="agent-composer-footer"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-1">
+                          {tools}
+                          {tierPicker}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {renderSlot(composerControls, api)}
                           {sendButton}
                         </div>
-                      )}
+                      </div>
                     </div>
                   </form>
                 </section>
@@ -2642,16 +2662,19 @@ function TierPicker({
       <PopoverTrigger asChild>
         <Button
           aria-label={`Agent permission: ${TIER_LABEL[tier]}`}
-          className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+          className="h-7 min-w-0 gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+          data-capped={capped || undefined}
           data-slot="artifact-tier-trigger"
           data-tier={tier}
           size="sm"
           type="button"
           variant="ghost"
         >
-          {renderTierIcon(tier, 'size-3.5')}
-          {TIER_LABEL[tier]}
-          {capped ? <LockIcon aria-hidden className="size-3" /> : null}
+          {renderTierIcon(tier, 'size-3.5 shrink-0')}
+          <span className="truncate">{TIER_LABEL[tier]}</span>
+          {capped ? (
+            <LockIcon aria-hidden className="size-2.5 shrink-0 opacity-70" />
+          ) : null}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-64 gap-0 p-1.5" side="top">

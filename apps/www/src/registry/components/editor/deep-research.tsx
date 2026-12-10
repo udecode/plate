@@ -1059,6 +1059,8 @@ const EMPTY_TAINT: ResearchTaintState = {
 export type DeepResearchSheetProps = Readonly<{
   busy?: boolean;
   costMicrosUsd?: number;
+  /** Keeps the sheet mounted without its header trigger, for hosts that open it elsewhere. */
+  hideTrigger?: boolean;
   onApproveAndRun: () => void;
   /** Shows an `Insert report` action in the footer. */
   onInsertReport?: () => void;
@@ -1082,6 +1084,7 @@ export type DeepResearchSheetProps = Readonly<{
 export function DeepResearchSheet({
   busy = false,
   costMicrosUsd,
+  hideTrigger = false,
   onApproveAndRun,
   onInsertReport,
   onInsertSource,
@@ -1115,18 +1118,20 @@ export function DeepResearchSheet({
       }}
       open={open}
     >
-      <SheetTrigger asChild>
-        <Button
-          className="shrink-0 px-2.5"
-          data-slot="deep-research-sheet-trigger"
-          data-testid="agent-deep-research-trigger"
-          size="sm"
-          variant="ghost"
-        >
-          <GlobeIcon />
-          <span>Research</span>
-        </Button>
-      </SheetTrigger>
+      {hideTrigger ? null : (
+        <SheetTrigger asChild>
+          <Button
+            className="shrink-0 px-2.5"
+            data-slot="deep-research-sheet-trigger"
+            data-testid="agent-deep-research-trigger"
+            size="sm"
+            variant="ghost"
+          >
+            <GlobeIcon />
+            <span>Research</span>
+          </Button>
+        </SheetTrigger>
+      )}
       <SheetContent
         className="w-[min(28rem,100vw)] gap-0 p-0 sm:max-w-md"
         showCloseButton={false}

@@ -109,6 +109,15 @@ export type PromptEditorHandle = {
     item: { label?: string; ref: string },
     options?: { focus?: boolean; trailingSpace?: boolean }
   ) => boolean;
+  /**
+   * Inserts plain text at the caret (or the end), spacing it from prior text.
+   * `typed` focuses and inserts through the typing path, so `$` / `@` / `#` /
+   * `/` open their menus.
+   */
+  insertText: (
+    text: string,
+    options?: { focus?: boolean; typed?: boolean }
+  ) => boolean;
 };
 
 /** Context passed to a `PromptEditor` inline ghost-text completion provider. */
@@ -1219,7 +1228,6 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
 
       <InlineCombobox
         editableRef={editableRef}
-        hideWhenNoValue
         trigger="$"
         triggerPreviousCharPattern={MENTION_PREVIOUS_CHAR_PATTERN}
         triggerQuery={hasPromptSkills}
@@ -1866,7 +1874,7 @@ function PromptSkillOptions({
                   ) : null}
                 </div>
                 {skill.description ? (
-                  <div className="truncate text-xs text-muted-foreground">
+                  <div className="line-clamp-2 text-xs leading-snug whitespace-normal text-muted-foreground">
                     {skill.description}
                   </div>
                 ) : null}
@@ -1874,7 +1882,7 @@ function PromptSkillOptions({
               {onPinSkill ? (
                 <button
                   aria-label={`Pin ${skill.label}`}
-                  className="ms-auto inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="ms-auto inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                   title="Pin as Custom Mode (Alt+Enter)"
                   type="button"
                   onClick={(event) => {
@@ -1886,8 +1894,7 @@ function PromptSkillOptions({
                     event.preventDefault();
                   }}
                 >
-                  <PinIcon className="size-3" />
-                  Pin
+                  <PinIcon className="size-3.5" />
                 </button>
               ) : null}
             </InlineComboboxItem>
@@ -2699,6 +2706,72 @@ export function PromptEditor({
         }
 
         return true;
+      },
+      insertText: (
+        text: string,
+        options?: { focus?: boolean; typed?: boolean }
+      ) => {
+        if (disabled || editor.read.view.isReadOnly() || text.length === 0) {
+          return false;
+        }
+
+        let inserted = false;
+        const root = options?.typed ? editor.api.dom.root() : null;
+
+        if (options?.typed && !root) return false;
+
+        editor.update({ history: 'new-batch' }, (tx) => {
+          const selection = tx.selection();
+
+          if (!selection) {
+            const end = tx.points.end([]);
+
+            if (!end) return;
+            tx.selection.set({ anchor: end, focus: end });
+          } else if (!RangeApi.isCollapsed(selection)) {
+            tx.text.delete({ at: selection });
+          }
+
+          const target = tx.selection()?.anchor;
+
+          if (!target) return;
+
+          const leaf = tx.nodes.get(target.path)?.[0];
+          let needsLeadingSpace = false;
+
+          if (TextApi.isText(leaf) && target.offset > 0) {
+            needsLeadingSpace = !/\s/.test(leaf.text[target.offset - 1] ?? '');
+          } else if (target.offset === 0 && (target.path.at(-1) ?? 0) > 0) {
+            const prev = tx.nodes.get(PathApi.previous(target.path))?.[0];
+
+            needsLeadingSpace =
+              ElementApi.isElement(prev) ||
+              (TextApi.isText(prev) && /\S$/.test(prev.text));
+          }
+
+          if (root) {
+            if (needsLeadingSpace) tx.text.insert(' ');
+          } else {
+            tx.text.insert(needsLeadingSpace ? ` ${text}` : text);
+          }
+          inserted = true;
+        });
+
+        if (root && inserted) {
+          editor.api.dom.focus();
+          root.dispatchEvent(
+            new InputEvent('beforeinput', {
+              bubbles: true,
+              cancelable: true,
+              data: text,
+              inputType: 'insertText',
+            })
+          );
+        } else if (inserted && options?.focus !== false) {
+          editor.api.dom.focus();
+        }
+
+        return inserted;
       },
     }),
     [disabled, editor, mentionType]

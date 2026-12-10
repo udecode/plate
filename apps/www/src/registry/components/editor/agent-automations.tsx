@@ -1819,11 +1819,14 @@ function AutomationSkillsTab({
 /** The automations panel as a right slide-over, with a header trigger that counts pending approvals. */
 export function AutomationsSheet({
   headerActions,
+  hideTrigger = false,
   onOpenChange,
   open: openProp,
   ...props
 }: AutomationsPanelProps &
   Readonly<{
+    /** Keeps the sheet mounted without its header trigger, for hosts that open it elsewhere. */
+    hideTrigger?: boolean;
     onOpenChange?: (open: boolean) => void;
     /** Controls the sheet. Omit to let the trigger own it. */
     open?: boolean;
@@ -1842,28 +1845,30 @@ export function AutomationsSheet({
       }}
       open={open}
     >
-      <SheetTrigger asChild>
-        <Button
-          aria-label={
-            pendingCount > 0
-              ? `Automations, ${pendingCount} pending approvals`
-              : 'Automations'
-          }
-          className="shrink-0 px-2.5"
-          data-slot="automations-sheet-trigger"
-          data-testid="agent-automations-trigger"
-          size="sm"
-          variant="ghost"
-        >
-          <CalendarIcon />
-          <span>Automations</span>
-          {pendingCount > 0 && (
-            <span className="rounded-full bg-amber-500 px-1.5 text-xs leading-4 font-semibold text-white tabular-nums">
-              {pendingCount}
-            </span>
-          )}
-        </Button>
-      </SheetTrigger>
+      {hideTrigger ? null : (
+        <SheetTrigger asChild>
+          <Button
+            aria-label={
+              pendingCount > 0
+                ? `Automations, ${pendingCount} pending approvals`
+                : 'Automations'
+            }
+            className="shrink-0 px-2.5"
+            data-slot="automations-sheet-trigger"
+            data-testid="agent-automations-trigger"
+            size="sm"
+            variant="ghost"
+          >
+            <CalendarIcon />
+            <span>Automations</span>
+            {pendingCount > 0 && (
+              <span className="rounded-full bg-amber-500 px-1.5 text-xs leading-4 font-semibold text-white tabular-nums">
+                {pendingCount}
+              </span>
+            )}
+          </Button>
+        </SheetTrigger>
+      )}
       <SheetContent
         className="w-[min(28rem,100vw)] gap-0 overscroll-contain p-0 sm:max-w-md"
         showCloseButton={false}
