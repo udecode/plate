@@ -166,7 +166,6 @@ const OXLINT_IGNORED_PREFIXES = [
   'docs/',
   'private-apps/',
   'skills/',
-  'templates/',
   'tooling/plite/donor/',
   'tooling/scripts/__fixtures__/load-trace/',
 ];

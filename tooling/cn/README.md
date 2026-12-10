@@ -10,15 +10,19 @@ Plate
   <a target="_blank" href="https://github.com/udecode/plate/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </div>
 
-## 模板
+## 启动器与模板
 
-您可以选择以下模板之一开始使用：
+使用 shadcn CLI 创建新项目，或在 [platejs.org/create](https://platejs.org/create) 自定义配置：
+
+```bash
+npx shadcn@latest create @plate/editor-markdown --preset b0 --base ui-sdk
+```
 
 | 选项 | Plate | 插件 | AI | 后端 |
 | --- | --- | --- | --- | --- |
 | [Plate Space、Paper 与 Agent (Pro)](https://platejs.org/cn/pricing) | ✅ | ✅ | ✅ | ✅ |
-| [Plate 演示模板](https://github.com/udecode/plate-playground-template) | ✅ | ✅ | ✅ |  |
-| [Plate 最小模板](https://github.com/udecode/plate-template) | ✅ |  |  |  |
+| [AI 编辑器启动器 (`@plate/editor-ai`)](https://platejs.org/create?editor=editor-ai) | ✅ | ✅ | ✅ |  |
+| [MIT 编辑器启动器 (`/create`)](https://platejs.org/create) | ✅ | ✅ |  |  |
 
 ## 文档
 

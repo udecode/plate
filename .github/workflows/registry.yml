@@ -71,29 +71,6 @@ jobs:
       - name: 🏗 Build Registry
         run: pnpm --filter www build:registry && pnpm --filter www build:tw
 
-      - name: 🔄 Update templates
-        env:
-          TEMPLATE_SKIP_VERIFY: 'true'
-        run: pnpm templates:update --local
-
-      - name: 📦 Override templates with local workspace packages
-        env:
-          TEMPLATE_LOCAL_PACKAGE_BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          node tooling/scripts/prepare-local-template-packages.mjs \
-            templates/plate-template \
-            templates/plate-playground-template
-
-      - name: ✅ Run template CI
-        run: |
-          cd templates/plate-template
-          bun install --no-frozen-lockfile
-          bun run build
-
-          cd ../plate-playground-template
-          bun install --no-frozen-lockfile
-          bun run build
-
   update-registry:
     name: Update Registry
     runs-on: ubuntu-latest
@@ -152,42 +129,15 @@ jobs:
         if: ${{ steps.changesets.outputs.present != 'true' }}
         run: pnpm --filter www build:registry && pnpm --filter www build:tw
 
-      - name: 🔄 Update templates
-        if: ${{ steps.changesets.outputs.present != 'true' }}
-        env:
-          TEMPLATE_SKIP_VERIFY: 'true'
-        run: pnpm templates:update --local
-
-      - name: 🔍 Detect template changes
-        if: ${{ steps.changesets.outputs.present != 'true' }}
-        id: template-changes
-        run: |
-          if [[ -n "$(git status --porcelain --untracked-files=all -- templates)" ]]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: ✅ Run template CI
-        if: ${{ steps.changesets.outputs.present != 'true' && steps.template-changes.outputs.changed == 'true' }}
-        run: |
-          cd templates/plate-template
-          bun install --no-frozen-lockfile
-          bun run build
-
-          cd ../plate-playground-template
-          bun install --no-frozen-lockfile
-          bun run build
-
-      - name: ⬆️ Push template updates
+      - name: ⬆️ Push registry updates
         if: ${{ steps.changesets.outputs.present != 'true' }}
         run: |
-          git add -- templates apps/www/public/tailwind.css
+          git add -- apps/www/public/tailwind.css
 
           if git diff --cached --quiet; then
-            echo "No template changes to publish."
+            echo "No registry changes to publish."
             exit 0
           fi
 
-          git commit -m "chore: sync templates [skip release]"
+          git commit -m "chore: sync registry tailwind.css [skip release]"
           git push origin HEAD:main

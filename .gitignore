@@ -5,7 +5,6 @@
 # Allow claude to read these files
 apps/www/public/rd
 **/*.tsbuildinfo
-templates/my-app
 .cursor/local
 .bun
 **/screenshots

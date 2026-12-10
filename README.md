@@ -10,15 +10,19 @@ Plate
   <a target="_blank" href="https://github.com/udecode/plate/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </div>
 
-## Templates
+## Starters & Templates
 
-You can choose one of the following templates to get started:
+Start a new project with the shadcn CLI or customize one at [platejs.org/create](https://platejs.org/create):
+
+```bash
+npx shadcn@latest create @plate/editor-markdown --preset b0 --base ui-sdk
+```
 
 | Option | Plate | Plugins | AI | Backend |
 | --- | --- | --- | --- | --- |
 | [Plate Space, Paper & Agent (Pro)](https://platejs.org/pricing) | ✅ | ✅ | ✅ | ✅ |
-| [Plate playground template](https://github.com/udecode/plate-playground-template) | ✅ | ✅ | ✅ |  |
-| [Plate minimal template](https://github.com/udecode/plate-template) | ✅ |  |  |  |
+| [AI editor starter (`@plate/editor-ai`)](https://platejs.org/create?editor=editor-ai) | ✅ | ✅ | ✅ |  |
+| [MIT editor starters (`/create`)](https://platejs.org/create) | ✅ | ✅ |  |  |
 
 ## Documentation
 

@@ -97,8 +97,7 @@ export const steps = [
             /\.tsx?$/u.test(file)) ||
           (/(?:^|\/)package\.json$/u.test(file) &&
             !file.startsWith('apps/www/public/') &&
-            !file.startsWith('docs/transplant/') &&
-            !file.startsWith('templates/'))
+            !file.startsWith('docs/transplant/'))
       ),
     key: [],
   },

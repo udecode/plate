@@ -74,7 +74,6 @@ export const PLATE_CREATE_TEMPLATES = [
   { label: 'TanStack Start', value: 'start' },
   { label: 'React Router', value: 'react-router' },
   { label: 'Astro', value: 'astro' },
-  { label: 'Laravel', value: 'laravel' },
 ] as const;
 
 export type PlateCreateTemplate =

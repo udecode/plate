@@ -12,7 +12,6 @@ import { entrypointDags } from './tooling/entrypoints/entrypoint-dag.mjs';
 
 const plateOxlintIgnorePatterns = [
   'private-apps/**',
-  'templates/**',
   '**/.agents/**',
   '**/.claude/**',
   '**/.codex/**',

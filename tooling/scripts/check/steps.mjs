@@ -48,10 +48,6 @@ export const manualOnly = {
     'Runs plitejs, platejs and @platejs/test together, which the plitejs-test-* shard, platejs-test-* shard and test-package-test steps cover.',
   'plite:typecheck':
     'Typechecks plitejs, platejs and @platejs/test, which the typecheck step covers.',
-  'templates:check':
-    'templates/** is CI-generated output; ci-templates.yml builds it.',
-  'templates:test':
-    'Installs registry items into templates/**, which CI generates.',
   'test:coverage': 'Reports coverage for the root suite; it gates nothing.',
   'test:deferred':
     'Runs quarantined __deferred__ specs, which are kept out of every gate.',

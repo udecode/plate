@@ -19,11 +19,7 @@ const BASELINE = 'tooling/scripts/check-react-compiler-contract-baseline.json';
 const RENDER_STATE_READ = 'render-state-read';
 const registryRoot = 'apps/www/src/registry/';
 const copiedUiRoot = 'apps/www/src/registry/components/editor/';
-const skippedManifestRoots = [
-  'apps/www/public/',
-  'docs/transplant/',
-  'templates/',
-];
+const skippedManifestRoots = ['apps/www/public/', 'docs/transplant/'];
 const exactReactVersion = '19.2.8';
 
 const getMemberName = (node) => {

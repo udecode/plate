@@ -26,7 +26,6 @@ export default {
     'packages/cli',
     'packages/test',
     'private-apps/*',
-    'templates/*',
   ],
   workspaces: {
     '.': { entry: [], project: [] },

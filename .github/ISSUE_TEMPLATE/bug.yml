@@ -62,7 +62,7 @@ body:
     attributes:
       label: Public reproduction URL
       description: Link a minimal GitHub repo, StackBlitz, CodeSandbox, or demo page. If none exists, use `NOT_ENOUGH_INFO`.
-      placeholder: https://codesandbox.io/p/github/udecode/plate-template/main
+      placeholder: https://github.com/your-org/minimal-plate-repro (or platejs.org/create)
   - type: textarea
     id: repro
     attributes:
@@ -158,7 +158,7 @@ body:
     attributes:
       label: Framework / app setup
       description: Effective framework or app environment under test.
-      placeholder: Next.js 15 / Vite / plain React / plate-template
+      placeholder: Next.js 16 / Vite / TanStack Start / plain React
     validations:
       required: true
   - type: input
