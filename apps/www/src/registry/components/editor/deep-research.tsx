@@ -497,6 +497,10 @@ export function ResearchPlanCard({
     [plan]
   );
 
+  const canRun =
+    plan.steps.some((s) => s.enabled) ||
+    (plan.steps.length === 0 && plan.prompt.trim().length > 0);
+
   const handleAddStep = () => {
     const title = newStepTitle.trim();
     if (!title) return;
@@ -518,39 +522,40 @@ export function ResearchPlanCard({
       className="space-y-3 rounded-xl border border-border bg-card p-3.5 text-card-foreground"
       data-slot="research-plan-card"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h3 className="text-sm font-semibold">Research Plan</h3>
-          {editablePrompt ? (
-            <div className="flex flex-col gap-1">
-              <label
-                className="text-xs font-medium text-muted-foreground"
-                htmlFor={promptId}
-              >
-                Research question
-              </label>
-              <Textarea
-                className="max-h-32 min-h-16 text-base sm:text-sm"
-                data-slot="research-plan-prompt"
-                id={promptId}
-                onChange={(e) =>
-                  onPlanChange({
-                    ...plan,
-                    prompt: e.target.value,
-                    revision: plan.revision + 1,
-                  })
-                }
-                value={plan.prompt}
-              />
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">{plan.prompt}</p>
-          )}
-        </div>
-        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-          pin:{shortResearchDigest(planDigest)}
-        </span>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">Research Plan</h3>
+        {plan.prompt.trim().length > 0 || plan.steps.length > 0 ? (
+          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+            pin:{shortResearchDigest(planDigest)}
+          </span>
+        ) : null}
       </div>
+      {editablePrompt ? (
+        <div className="flex w-full flex-col gap-1">
+          <label
+            className="text-xs font-medium text-muted-foreground"
+            htmlFor={promptId}
+          >
+            Research question
+          </label>
+          <Textarea
+            className="max-h-32 min-h-20 w-full text-base sm:text-sm"
+            data-slot="research-plan-prompt"
+            id={promptId}
+            onChange={(e) =>
+              onPlanChange({
+                ...plan,
+                prompt: e.target.value,
+                revision: plan.revision + 1,
+              })
+            }
+            placeholder="What should the agent research and verify?"
+            value={plan.prompt}
+          />
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">{plan.prompt}</p>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-2">
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -657,10 +662,10 @@ export function ResearchPlanCard({
         ))}
       </ul>
 
-      <div className="flex flex-wrap gap-1.5" role="group">
+      <div className="flex flex-col gap-1.5" role="group">
         <Input
           aria-label="New research step title"
-          className="h-8 min-w-36 flex-1 text-base sm:text-xs"
+          className="h-8 w-full text-base sm:text-xs"
           onChange={(e) => setNewStepTitle(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -671,34 +676,37 @@ export function ResearchPlanCard({
           placeholder="Add research step..."
           value={newStepTitle}
         />
-        <Input
-          aria-label="Optional search query"
-          className="h-8 min-w-36 flex-1 text-base sm:text-xs"
-          onChange={(e) => setNewStepQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              handleAddStep();
-            }
-          }}
-          placeholder="Search query (optional)"
-          value={newStepQuery}
-        />
-        <Button
-          onClick={handleAddStep}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          <PlusIcon className="size-3.5" />
-          Add
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Input
+            aria-label="Optional search query"
+            className="h-8 min-w-0 flex-1 text-base sm:text-xs"
+            onChange={(e) => setNewStepQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddStep();
+              }
+            }}
+            placeholder="Search query (optional)"
+            value={newStepQuery}
+          />
+          <Button
+            className="shrink-0"
+            onClick={handleAddStep}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <PlusIcon className="size-3.5" />
+            Add
+          </Button>
+        </div>
       </div>
 
       <div className="flex items-center justify-end gap-2 pt-1">
         <Button
           data-action="approve-research-plan"
-          disabled={running || plan.steps.every((s) => !s.enabled)}
+          disabled={running || !canRun}
           onClick={onApprove}
           size="sm"
           type="button"
@@ -1187,17 +1195,19 @@ export function DeepResearchSheet({
             plan={plan}
             running={busy}
           />
-          <ResearchProgressRail
-            budget={clamped.budget}
-            costMicrosUsd={spent}
-            onInsertSource={onInsertSource}
-            onRecheckCitations={onRecheckCitations}
-            runId={runId}
-            sources={sources}
-            steps={steps}
-            taintState={taintState}
-            verification={verification}
-          />
+          {steps.length > 0 || sources.length > 0 ? (
+            <ResearchProgressRail
+              budget={clamped.budget}
+              costMicrosUsd={spent}
+              onInsertSource={onInsertSource}
+              onRecheckCitations={onRecheckCitations}
+              runId={runId}
+              sources={sources}
+              steps={steps}
+              taintState={taintState}
+              verification={verification}
+            />
+          ) : null}
         </div>
         {onInsertReport && (
           <footer className="flex items-center gap-2 border-t px-3 py-2">

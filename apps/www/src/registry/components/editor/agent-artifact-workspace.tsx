@@ -14,12 +14,16 @@ import {
   FileUpIcon,
   GitBranchIcon,
   GitForkIcon,
+  LayoutGridIcon,
   ListTodoIcon,
   LockIcon,
+  Maximize2Icon,
   MessageSquareTextIcon,
   MoreHorizontalIcon,
   PaletteIcon,
+  PanelRightIcon,
   PencilIcon,
+  PictureInPicture2Icon,
   PrinterIcon,
   QuoteIcon,
   RotateCcwIcon,
@@ -159,6 +163,15 @@ export type AgentWorkspaceStarterPrompt = Readonly<{
 }>;
 
 type AgentWorkspaceLayout = 'inline' | 'split';
+
+/** Where the split layout docks the chat: beside, over, or instead of the stage. */
+export type AgentPanelMode = 'floating' | 'fullscreen' | 'sidebar';
+
+/** The page or artifact the chat header names as the agent's context. */
+export type AgentWorkspaceActiveContext = Readonly<{
+  kind?: 'artifact' | 'page';
+  label: string;
+}>;
 
 type AgentWorkspaceTurn = Readonly<{
   artifactId: string;
@@ -729,6 +742,7 @@ function ArtifactEditorHost({
  * review bar, a turn diff, review comment chips, and per-turn rewind.
  */
 export function AgentArtifactWorkspace({
+  activeContext,
   agentId = 'agent',
   artifactStatus,
   artifacts,
@@ -740,6 +754,7 @@ export function AgentArtifactWorkspace({
   composerTop,
   defaultArtifactId,
   defaultLayout = 'split',
+  defaultPanelMode = 'sidebar',
   defaultTabId,
   defaultTier = 'supervised',
   extraPlugins,
@@ -751,15 +766,20 @@ export function AgentArtifactWorkspace({
   messagesContainerRef,
   moreActions,
   onActiveArtifactChange,
+  onClosePanel,
   onComposerSubmit,
+  onPanelModeChange,
+  onPromptChange,
   onSubmitTurn,
   onTierChange,
+  panelMode,
   persistence,
   renderComposerInput,
   renderMessageActions,
   renderMessageBody,
   renderShare,
   reviewComments = NO_COMMENTS,
+  stageOverride,
   starterPrompts,
   streamIntervalMs = 55,
   submitLabel = 'Send',
@@ -768,6 +788,8 @@ export function AgentArtifactWorkspace({
   users,
   wrapEditor,
 }: {
+  /** Chat header context chip; defaults to the active artifact or tab. */
+  activeContext?: AgentWorkspaceActiveContext;
   /** Author id of the agent's tracked suggestions. */
   agentId?: string;
   /** Compact status beside the version picker, such as a sync indicator. */
@@ -786,6 +808,7 @@ export function AgentArtifactWorkspace({
   composerTop?: AgentWorkspaceSlot;
   defaultArtifactId?: string;
   defaultLayout?: AgentWorkspaceLayout;
+  defaultPanelMode?: AgentPanelMode;
   /** Initial artifact or extra tab id; wins over `defaultArtifactId`. */
   defaultTabId?: string;
   defaultTier?: AgentPermissionTier;
@@ -804,10 +827,17 @@ export function AgentArtifactWorkspace({
   /** Extra items at the end of the artifact More menu. */
   moreActions?: AgentWorkspaceSlot;
   onActiveArtifactChange?: (artifactId: string) => void;
+  /** Adds a Hide AI panel item to the chat header menu. */
+  onClosePanel?: () => void;
   /** With `renderComposerInput`, sends the host draft through `api.sendPrompt`. */
   onComposerSubmit?: (api: AgentWorkspaceApi) => void;
+  onPanelModeChange?: (mode: AgentPanelMode) => void;
+  /** Built-in textarea draft changes, for hosts that persist drafts. */
+  onPromptChange?: (prompt: string) => void;
   onSubmitTurn: AgentTurnHandler;
   onTierChange?: (tier: AgentPermissionTier) => void;
+  /** Controlled chat panel mode for the split layout. */
+  panelMode?: AgentPanelMode;
   persistence?: AgentWorkspacePersistence;
   /** Replaces the built-in textarea with a host-owned input. */
   renderComposerInput?: (api: AgentWorkspaceApi) => React.ReactNode;
@@ -817,6 +847,8 @@ export function AgentArtifactWorkspace({
   /** Replaces the Share popover body while keeping the header Share trigger anchored `align="end"`. */
   renderShare?: (ctx: AgentWorkspaceShareRenderContext) => React.ReactNode;
   reviewComments?: readonly ArtifactReviewComment[];
+  /** Replaces the artifact stage in the split layout while the chat stays mounted. */
+  stageOverride?: React.ReactNode;
   /** One-click prompts shown above the composer; each sends a turn. */
   starterPrompts?: readonly AgentWorkspaceStarterPrompt[];
   /** Delay between streamed words when a turn returns its rewrite at once. */
@@ -844,6 +876,12 @@ export function AgentArtifactWorkspace({
   const [extraHeaderTarget, setExtraHeaderTarget] =
     React.useState<HTMLDivElement | null>(null);
   const [layout, setLayout] = React.useState(defaultLayout);
+  const [ownPanelMode, setOwnPanelMode] = React.useState(defaultPanelMode);
+  const resolvedPanelMode = panelMode ?? ownPanelMode;
+  const changePanelMode = (mode: AgentPanelMode) => {
+    setOwnPanelMode(mode);
+    onPanelModeChange?.(mode);
+  };
   const [paneMode, setPaneMode] = React.useState<'diff' | 'edit'>('edit');
   const [docs, setDocs] = React.useState<
     Readonly<Record<string, EditorDocumentValue>>
@@ -856,6 +894,13 @@ export function AgentArtifactWorkspace({
   const [composer, setComposer] = React.useState<AgentWorkspaceComposer>(
     initialComposer ?? { comments: [], prompt: '' }
   );
+  const promptChangeRef = React.useRef(onPromptChange);
+  React.useEffect(() => {
+    promptChangeRef.current = onPromptChange;
+  });
+  React.useEffect(() => {
+    promptChangeRef.current?.(composer.prompt);
+  }, [composer.prompt]);
   const [comments, setComments] = React.useState(reviewComments);
   const [requestedTier, setRequestedTier] = React.useState(defaultTier);
   const [notice, setNotice] = React.useState<string | null>(null);
@@ -2421,6 +2466,17 @@ export function AgentArtifactWorkspace({
             </Button>
           );
 
+          const hasStageOverride = layout === 'split' && Boolean(stageOverride);
+          const centered =
+            layout === 'inline' || resolvedPanelMode === 'fullscreen';
+          const stagePaneClass = cn(
+            'flex min-w-0 flex-1 flex-col',
+            resolvedPanelMode === 'floating'
+              ? 'min-h-0 w-full'
+              : 'min-h-[460px] border-t md:min-h-0 md:border-s md:border-t-0',
+            resolvedPanelMode === 'fullscreen' && 'hidden'
+          );
+
           return (
             <div
               ref={workspaceRef}
@@ -2431,7 +2487,9 @@ export function AgentArtifactWorkspace({
               )}
               data-access={permissionTierToAgentAccess(tier)}
               data-layout={layout}
+              data-panel-mode={resolvedPanelMode}
               data-slot="agent-artifact-workspace"
+              data-stage-override={hasStageOverride || undefined}
               data-state={streaming ? 'streaming' : 'idle'}
               data-tier={tier}
             >
@@ -2442,23 +2500,38 @@ export function AgentArtifactWorkspace({
                   className={cn(
                     'flex min-w-0 flex-col overflow-hidden bg-muted/25',
                     layout === 'split'
-                      ? 'md:w-[38%] md:max-w-[440px] md:min-w-[340px] md:shrink-0'
+                      ? CHAT_PANE_CLASS[resolvedPanelMode]
                       : 'min-h-0 flex-1'
                   )}
                   data-slot="agent-artifact-chat"
                 >
+                  {layout === 'split' ? (
+                    <AgentChatHeader
+                      context={
+                        activeContext ?? {
+                          kind: 'artifact',
+                          label: activeExtraTab?.title ?? active.title,
+                        }
+                      }
+                      mode={resolvedPanelMode}
+                      onClose={onClosePanel}
+                      onModeChange={changePanelMode}
+                    />
+                  ) : null}
                   <div
                     ref={messagesContainerRef}
                     className={cn(
                       'flex min-h-0 flex-1 flex-col-reverse overflow-y-auto overscroll-contain px-3 py-3.5 sm:px-4',
-                      layout === 'split' && 'max-h-72 md:max-h-none'
+                      layout === 'split' &&
+                        resolvedPanelMode === 'sidebar' &&
+                        'max-h-72 md:max-h-none'
                     )}
                     data-slot="agent-workspace-messages"
                   >
                     <div
                       className={cn(
                         'mb-auto flex w-full flex-col gap-3.5',
-                        layout === 'inline' && 'mx-auto max-w-3xl'
+                        centered && 'mx-auto max-w-3xl'
                       )}
                     >
                       {(messages.length > 0 ? messages : initialMessages).map(
@@ -2526,8 +2599,7 @@ export function AgentArtifactWorkspace({
                   <form
                     className={cn(
                       'flex shrink-0 flex-col gap-1.5 border-t bg-background p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:p-3 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]',
-                      layout === 'inline' &&
-                        'md:px-[max(0.75rem,calc((100%-48rem)/2))]'
+                      centered && 'md:px-[max(0.75rem,calc((100%-48rem)/2))]'
                     )}
                     onSubmit={(event) => {
                       event.preventDefault();
@@ -2635,10 +2707,20 @@ export function AgentArtifactWorkspace({
                   </form>
                 </section>
 
+                {hasStageOverride ? (
+                  <section
+                    aria-label={activeContext?.label ?? title}
+                    className={cn(stagePaneClass, 'overflow-hidden')}
+                    data-slot="agent-workspace-stage-override"
+                  >
+                    {stageOverride}
+                  </section>
+                ) : null}
+
                 {layout === 'split' && activeExtraTab ? (
                   <section
                     aria-label={activeExtraTab.title}
-                    className="flex min-h-[460px] min-w-0 flex-1 flex-col border-t md:min-h-0 md:border-s md:border-t-0"
+                    className={cn(stagePaneClass, hasStageOverride && 'hidden')}
                     data-slot="agent-artifact-extra-pane"
                   >
                     {header}
@@ -2652,7 +2734,7 @@ export function AgentArtifactWorkspace({
                 ) : layout === 'split' ? (
                   <section
                     aria-label={active.title}
-                    className="flex min-h-[460px] min-w-0 flex-1 flex-col border-t md:min-h-0 md:border-s md:border-t-0"
+                    className={cn(stagePaneClass, hasStageOverride && 'hidden')}
                     data-slot="agent-artifact-pane"
                     data-state={paneMode}
                   >
@@ -2704,6 +2786,133 @@ export function AgentArtifactWorkspace({
         }}
       </ArtifactEditorHost>
     </UserDirectoryProvider>
+  );
+}
+
+const PANEL_MODES: ReadonlyArray<
+  Readonly<{ icon: React.ReactNode; label: string; mode: AgentPanelMode }>
+> = [
+  {
+    icon: (
+      <PanelRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+    ),
+    label: 'Sidebar',
+    mode: 'sidebar',
+  },
+  {
+    icon: (
+      <PictureInPicture2Icon className="size-3.5 shrink-0 text-muted-foreground" />
+    ),
+    label: 'Floating',
+    mode: 'floating',
+  },
+  {
+    icon: <Maximize2Icon className="size-3.5 shrink-0 text-muted-foreground" />,
+    label: 'Full screen',
+    mode: 'fullscreen',
+  },
+];
+
+const CHAT_PANE_CLASS: Readonly<Record<AgentPanelMode, string>> = {
+  floating:
+    'fixed end-2 bottom-2 z-40 h-[min(600px,calc(100dvh-5rem))] w-[min(420px,calc(100vw-1rem))] rounded-2xl border bg-background shadow-xl sm:end-4 sm:bottom-4 sm:w-[min(420px,calc(100vw-2rem))]',
+  fullscreen: 'min-h-0 w-full flex-1',
+  sidebar: 'md:w-[38%] md:max-w-[440px] md:min-w-[340px] md:shrink-0',
+};
+
+function AgentChatHeader({
+  context,
+  mode,
+  onClose,
+  onModeChange,
+}: {
+  context: AgentWorkspaceActiveContext;
+  mode: AgentPanelMode;
+  onClose?: () => void;
+  onModeChange: (mode: AgentPanelMode) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+
+  return (
+    <header
+      className="flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-background/90 px-3"
+      data-slot="agent-chat-header"
+    >
+      <span
+        className="inline-flex min-w-0 items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground"
+        data-kind={context.kind ?? 'artifact'}
+        data-slot="agent-context-chip"
+        title={context.label}
+      >
+        {context.kind === 'page' ? (
+          <LayoutGridIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        ) : (
+          <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        )}
+        <span className="max-w-[200px] truncate">{context.label}</span>
+      </span>
+      <Popover onOpenChange={setOpen} open={open}>
+        <PopoverTrigger asChild>
+          <Button
+            aria-label="AI panel options"
+            className="extend-touch-target shrink-0"
+            data-slot="agent-chat-menu-trigger"
+            size="icon-xs"
+            type="button"
+            variant="ghost"
+          >
+            <MoreHorizontalIcon />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          className="w-44 p-1"
+          data-slot="agent-chat-menu"
+        >
+          <div aria-label="AI panel" role="menu">
+            <p className={MENU_LABEL}>Layout</p>
+            {PANEL_MODES.map((item) => (
+              <button
+                key={item.mode}
+                aria-checked={mode === item.mode}
+                className={MENU_ITEM}
+                data-slot="agent-chat-menu-item"
+                onClick={() => {
+                  onModeChange(item.mode);
+                  setOpen(false);
+                }}
+                role="menuitemradio"
+                type="button"
+              >
+                {item.icon}
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {mode === item.mode ? (
+                  <CheckIcon className="size-3.5 shrink-0" />
+                ) : null}
+              </button>
+            ))}
+            {onClose ? (
+              <>
+                <div aria-hidden className="-mx-1 my-1 h-px bg-border" />
+                <button
+                  className={MENU_ITEM}
+                  data-slot="agent-chat-menu-close"
+                  onClick={() => {
+                    setOpen(false);
+                    onClose();
+                  }}
+                  role="menuitem"
+                  type="button"
+                >
+                  <XIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">Hide AI panel</span>
+                </button>
+              </>
+            ) : null}
+          </div>
+        </PopoverContent>
+      </Popover>
+    </header>
   );
 }
 
