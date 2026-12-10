@@ -1,5 +1,9 @@
 import type { AnyEditor } from '../interfaces/editor';
-import type { EditorSchemaUnknownPolicy } from '../interfaces/schema';
+import type {
+  EditorSchemaUnknownPolicy,
+  PropertyValueDescriptor,
+  SchemaTarget,
+} from '../interfaces/schema';
 import { gridSchemaSpecOf } from './change/v4/grid';
 import { V4_RECORD_META_SET, V4_REGISTER_SET } from './change/v4/types';
 import { getCompiledEditorSchema } from './plugin-registry';
@@ -13,9 +17,12 @@ import type {
 } from './schema-compiler';
 import { canonicalJson } from './schema-compiler/canonical';
 import { readSchemaIdentity } from './schema-compiler/fingerprint';
-import { canonicalDescriptor } from './schema-compiler/properties';
-import type { CompiledSchemaContentProgram } from './schema-compiler/types';
+import type {
+  CompiledSchemaContentProgram,
+  StructuralPropertyValueDescriptor,
+} from './schema-compiler/types';
 import { sha256HexSync } from './sha256';
+import { buildLocalOplogContract } from './sync-wire-oplog';
 
 /** Raised whenever either end changes how it rebases or judges a batch. */
 export const SYNC_RULES = 12;
@@ -28,9 +35,6 @@ const LOCAL_OPLOG_WIRE_PREFIX = 'v4-oplog:';
 
 const compareStrings = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
-
-const canonicalPropertyKey = (key: CompiledSchemaProperty['key']): unknown =>
-  typeof key === 'string' ? key : canonicalJson(key);
 
 const projectGridContract = (compiled: CompiledEditorSchema) => {
   const spec = gridSchemaSpecOf(compiled);
@@ -76,163 +80,176 @@ const projectGridContract = (compiled: CompiledEditorSchema) => {
   };
 };
 
-const projectSetValuedContract = (compiled: CompiledEditorSchema) =>
-  [...compiled.properties.byId.values()]
-    .filter((property) => property.merge === 'set')
-    .map((property) =>
-      canonicalJson({
-        descriptor: canonicalDescriptor(property.descriptor),
-        key: canonicalPropertyKey(property.key),
-        placement: property.placement,
-        target: property.target,
-      })
-    )
-    .sort((left, right) =>
-      compareStrings(JSON.stringify(left), JSON.stringify(right))
-    );
-
-const projectEmptyTextKeptContract = (compiled: CompiledEditorSchema) =>
-  [...compiled.properties.byId.values()]
-    .filter((property) => {
-      if (property.placement !== 'text') return false;
-      const { descriptor } = property;
-
-      return (
-        property.role === 'metadata' ||
-        descriptor.required ||
-        descriptor.generate !== undefined ||
-        Object.hasOwn(descriptor, 'default')
-      );
-    })
-    .map((property) => {
-      const { descriptor } = property;
-
-      return canonicalJson({
-        ...(Object.hasOwn(descriptor, 'default')
-          ? { default: descriptor.default }
-          : {}),
-        descriptor: canonicalDescriptor(descriptor),
-        generated: descriptor.generate !== undefined,
-        key: canonicalPropertyKey(property.key),
-        required: Boolean(descriptor.required),
-        role: property.role,
-        target: property.target,
-      });
-    })
-    .sort((left, right) =>
-      compareStrings(JSON.stringify(left), JSON.stringify(right))
-    );
-
-const projectLifecycleContract = (compiled: CompiledEditorSchema) =>
-  [...compiled.properties.byId.values()]
-    .filter((property) => {
-      const { descriptor, lifecycle } = property;
-
-      return (
-        lifecycle.unique === true ||
-        descriptor.required ||
-        descriptor.generate !== undefined ||
-        (Object.hasOwn(descriptor, 'default') && !descriptor.omitDefault) ||
-        lifecycle.split === 'drop' ||
-        lifecycle.copy === 'drop'
-      );
-    })
-    .map((property) => {
-      const { descriptor, lifecycle } = property;
-      const materializedDefault =
-        Object.hasOwn(descriptor, 'default') && !descriptor.omitDefault;
-
-      return canonicalJson({
-        copy: lifecycle.copy,
-        ...(materializedDefault ? { default: descriptor.default } : {}),
-        descriptor: canonicalDescriptor(descriptor),
-        generated: descriptor.generate !== undefined,
-        key: canonicalPropertyKey(property.key),
-        omitDefault: Boolean(descriptor.omitDefault),
-        placement: property.placement,
-        required: Boolean(descriptor.required),
-        split: lifecycle.split,
-        target: property.target,
-        unique: Boolean(lifecycle.unique),
-      });
-    })
-    .sort((left, right) =>
-      compareStrings(JSON.stringify(left), JSON.stringify(right))
-    );
-
-const projectExclusiveMarksContract = (compiled: CompiledEditorSchema) =>
-  [...compiled.properties.byId.values()]
-    .filter((property) => property.exclusiveGroupIds.length > 0)
-    .map((property) =>
-      canonicalJson({
-        exclusiveGroupIds: [...property.exclusiveGroupIds].sort(compareStrings),
-        key: canonicalPropertyKey(property.key),
-        placement: property.placement,
-        target: property.target,
-      })
-    )
-    .sort((left, right) =>
-      compareStrings(JSON.stringify(left), JSON.stringify(right))
-    );
+export type WirePropertyDescriptor = Readonly<Record<string, unknown>>;
 
 export type WireContentProgram = Readonly<{
-  allowedElementTypes: readonly string[];
-  allowsText: boolean;
-  allowsUnknownElements: boolean;
-  max: number | null;
-  min: number;
+  allowedElementTypes: number;
+  allowsText?: true;
+  allowsUnknownElements?: true;
+  max?: number;
+  min?: number;
   prefix?: unknown;
   remainder?: WireContentProgram;
 }>;
 
+type WireElementSpec = Readonly<{
+  content?: WireContentProgram;
+  contentMarks?: false;
+  inline?: true;
+  void?: true;
+}>;
+
+export type WirePropertyFlags = Readonly<{
+  copy?: 'drop';
+  exclusiveGroupIds?: readonly string[];
+  merge?: 'set';
+  role?: 'metadata';
+  split?: 'drop';
+  unique?: true;
+}>;
+
+export type WirePropertyEntry =
+  | readonly [
+      id: string,
+      placement: 'element' | 'text',
+      key: CompiledSchemaProperty['key'],
+      descriptor: number,
+      target: number | null,
+    ]
+  | readonly [
+      id: string,
+      placement: 'element' | 'text',
+      key: CompiledSchemaProperty['key'],
+      descriptor: number,
+      target: number | null,
+      flags: WirePropertyFlags,
+    ];
+
+const compactWireDescriptor = (
+  descriptor: PropertyValueDescriptor | StructuralPropertyValueDescriptor
+): WirePropertyDescriptor => {
+  const generated =
+    ('generated' in descriptor && Boolean(descriptor.generated)) ||
+    ('generate' in descriptor && descriptor.generate !== undefined);
+
+  return {
+    ...(Object.hasOwn(descriptor, 'default')
+      ? { default: canonicalJson(descriptor.default) }
+      : {}),
+    ...(descriptor.kind === 'set'
+      ? {
+          item: compactWireDescriptor(
+            (
+              descriptor as PropertyValueDescriptor & {
+                item: PropertyValueDescriptor;
+              }
+            ).item
+          ),
+        }
+      : {}),
+    ...(descriptor.kind === 'enum'
+      ? {
+          values: (
+            descriptor as PropertyValueDescriptor & {
+              values: readonly string[];
+            }
+          ).values,
+        }
+      : {}),
+    kind: descriptor.kind,
+    ...(generated ? { generated: true } : {}),
+    ...(descriptor.omitDefault ? { omitDefault: true } : {}),
+    ...(descriptor.required ? { required: true } : {}),
+    ...(descriptor.validationVersion
+      ? { validationVersion: descriptor.validationVersion }
+      : {}),
+  };
+};
+
+type WireCanonicalPool<T> = Readonly<{
+  indexOf: (value: T) => number;
+  values: readonly T[];
+}>;
+
+const buildCanonicalPool = <T>(
+  rawValues: readonly T[]
+): WireCanonicalPool<T> => {
+  const byKey = new Map<string, T>();
+
+  for (const value of rawValues) {
+    const canonical = canonicalJson(value);
+    const key = JSON.stringify(canonical);
+
+    if (!byKey.has(key)) byKey.set(key, canonical);
+  }
+
+  const sortedEntries = [...byKey.entries()].sort(([left], [right]) =>
+    compareStrings(left, right)
+  );
+  const indexByKey = new Map<string, number>();
+  const values: T[] = [];
+
+  for (const [key, entry] of sortedEntries) {
+    indexByKey.set(key, values.length);
+    values.push(entry);
+  }
+
+  return {
+    indexOf: (value) => {
+      const key = JSON.stringify(canonicalJson(value));
+      const index = indexByKey.get(key);
+
+      if (index === undefined) {
+        throw new Error('Wire contract pool missing collected entry.');
+      }
+
+      return index;
+    },
+    values,
+  };
+};
+
+const collectContentProgramTypeSets = (
+  program: CompiledSchemaContentProgram,
+  into: Array<readonly string[]>
+) => {
+  into.push([...program.allowedElementTypes].sort(compareStrings));
+  if (program.remainder !== undefined) {
+    collectContentProgramTypeSets(program.remainder, into);
+  }
+};
+
 const projectFullContentProgramForWire = (
-  program: CompiledSchemaContentProgram
+  program: CompiledSchemaContentProgram,
+  typeSets: WireCanonicalPool<readonly string[]>
 ): WireContentProgram => ({
-  allowedElementTypes: [...program.allowedElementTypes].sort(compareStrings),
-  allowsText: program.allowsText,
-  allowsUnknownElements: program.allowsUnknownElements,
-  max: program.max,
-  min: program.min,
+  allowedElementTypes: typeSets.indexOf(
+    [...program.allowedElementTypes].sort(compareStrings)
+  ),
+  ...(program.allowsText ? { allowsText: true as const } : {}),
+  ...(program.allowsUnknownElements
+    ? { allowsUnknownElements: true as const }
+    : {}),
+  ...(program.max !== null ? { max: program.max } : {}),
+  ...(program.min !== 0 ? { min: program.min } : {}),
   ...(program.prefix !== undefined
     ? { prefix: canonicalJson(program.prefix) }
     : {}),
   ...(program.remainder !== undefined
-    ? { remainder: projectFullContentProgramForWire(program.remainder) }
-    : {}),
-});
-
-const projectOplogContentProgram = (
-  program: CompiledSchemaContentProgram
-): unknown => ({
-  ...(program.allowsUnknownElements
-    ? {}
-    : {
-        allowedElementTypes: [...program.allowedElementTypes].sort(
-          compareStrings
+    ? {
+        remainder: projectFullContentProgramForWire(
+          program.remainder,
+          typeSets
         ),
-      }),
-  allowsText: program.allowsText,
-  allowsUnknownElements: program.allowsUnknownElements,
-  max: program.max,
-  min: program.min,
-  ...(program.prefix !== undefined ? { prefix: program.prefix } : {}),
-  ...(program.remainder !== undefined
-    ? { remainder: projectOplogContentProgram(program.remainder) }
+      }
     : {}),
 });
 
-type WireElementEntry = readonly [
-  string,
-  Readonly<{
-    content: WireContentProgram | null;
-    contentMarks: boolean;
-    inline: boolean;
-    void: boolean;
-  }>,
-];
+type WireElementEntry = readonly [string, WireElementSpec];
 
 const projectElementsContract = (
-  compiled: CompiledEditorSchema
+  compiled: CompiledEditorSchema,
+  typeSets: WireCanonicalPool<readonly string[]>
 ): readonly WireElementEntry[] =>
   [...compiled.elements.byType.entries()]
     .sort(([left], [right]) => compareStrings(left, right))
@@ -241,12 +258,19 @@ const projectElementsContract = (
         [
           type,
           {
-            content: element.content
-              ? projectFullContentProgramForWire(element.content)
-              : null,
-            contentMarks: element.behavior.contentMarks,
-            inline: element.behavior.inline,
-            void: element.behavior.void,
+            ...(element.content
+              ? {
+                  content: projectFullContentProgramForWire(
+                    element.content,
+                    typeSets
+                  ),
+                }
+              : {}),
+            ...(element.behavior.contentMarks
+              ? {}
+              : { contentMarks: false as const }),
+            ...(element.behavior.inline ? { inline: true as const } : {}),
+            ...(element.behavior.void ? { void: true as const } : {}),
           },
         ] as const
     );
@@ -270,7 +294,8 @@ type WireContentRootSlotEntry = readonly [
 ];
 
 const projectContentRootsContract = (
-  compiled: CompiledEditorSchema
+  compiled: CompiledEditorSchema,
+  typeSets: WireCanonicalPool<readonly string[]>
 ): ReadonlyArray<readonly [string, readonly WireContentRootSlotEntry[]]> =>
   [...compiled.elements.byType.entries()]
     .filter(([, element]) => element.contentRoots.size > 0)
@@ -286,7 +311,10 @@ const projectContentRootsContract = (
                 [
                   slot,
                   {
-                    content: projectFullContentProgramForWire(root.content),
+                    content: projectFullContentProgramForWire(
+                      root.content,
+                      typeSets
+                    ),
                     ownership: root.ownership,
                     ...(root.structure !== undefined && root.structure !== null
                       ? { structure: canonicalJson(root.structure) }
@@ -297,69 +325,19 @@ const projectContentRootsContract = (
         ] as const
     );
 
-const projectOplogContentRootsContract = (compiled: CompiledEditorSchema) =>
-  [...compiled.elements.byType.entries()]
-    .filter(([, element]) => element.contentRoots.size > 0)
-    .sort(([left], [right]) => compareStrings(left, right))
-    .map(([type, element]) => [
-      type,
-      [...element.contentRoots.entries()]
-        .sort(([left], [right]) => compareStrings(left, right))
-        .map(([slot, root]) => [
-          slot,
-          canonicalJson({
-            content: projectOplogContentProgram(root.content),
-            ownership: root.ownership,
-            ...(root.structure !== undefined
-              ? { structure: root.structure }
-              : {}),
-          }),
-        ]),
-    ]);
-
-const projectContentMarksDisabledContract = (compiled: CompiledEditorSchema) =>
-  [...compiled.elements.byType.entries()]
-    .filter(([, element]) => !element.behavior.contentMarks)
-    .map(([type]) => type)
-    .sort(compareStrings);
-
-const projectClosedElementsContract = (compiled: CompiledEditorSchema) =>
-  [...compiled.elements.byType.entries()]
-    .sort(([left], [right]) => compareStrings(left, right))
-    .flatMap(([type, element]) => {
-      if (
-        element.behavior.void ||
-        element.content === null ||
-        element.content.allowsUnknownElements
-      ) {
-        return [];
-      }
-
-      return [
-        [
-          type,
-          canonicalJson(projectOplogContentProgram(element.content)),
-        ] as const,
-      ];
-    });
-
 const projectNamedRootsContract = (
-  compiled: CompiledEditorSchema
+  compiled: CompiledEditorSchema,
+  typeSets: WireCanonicalPool<readonly string[]>
 ): ReadonlyArray<readonly [string, WireContentProgram]> =>
   [...compiled.roots.entries()]
     .sort(([left], [right]) => compareStrings(left, right))
     .map(
       ([name, root]) =>
-        [name, projectFullContentProgramForWire(root.content)] as const
+        [
+          name,
+          projectFullContentProgramForWire(root.content, typeSets),
+        ] as const
     );
-
-const projectOplogNamedRootsContract = (compiled: CompiledEditorSchema) =>
-  [...compiled.roots.entries()]
-    .sort(([left], [right]) => compareStrings(left, right))
-    .map(([name, root]) => [
-      name,
-      canonicalJson(projectOplogContentProgram(root.content)),
-    ]);
 
 const projectDeclaredRecordSetsContract = (
   compiled: CompiledEditorSchema
@@ -408,24 +386,74 @@ const projectAuthoredContract = (compiled: CompiledEditorSchema) => {
   };
 };
 
-const projectPropertiesContract = (compiled: CompiledEditorSchema) =>
+const projectPropertiesContract = (
+  compiled: CompiledEditorSchema,
+  descriptors: WireCanonicalPool<WirePropertyDescriptor>,
+  targets: WireCanonicalPool<SchemaTarget>
+): readonly WirePropertyEntry[] =>
   [...compiled.properties.byId.values()]
-    .filter((prop) => {
-      const keyName = typeof prop.key === 'string' ? prop.key : prop.key.prefix;
-
-      return keyName !== 'authored' && !keyName.startsWith('authored-');
-    })
     .sort((left, right) => compareStrings(left.id, right.id))
-    .map((prop) => ({
-      descriptor: canonicalDescriptor(prop.descriptor),
-      id: prop.id,
-      key: prop.key,
-      placement: prop.placement,
-      required: prop.descriptor.required,
-      target: prop.target ?? null,
-    }));
+    .map((prop) => {
+      const descIdx = descriptors.indexOf(
+        compactWireDescriptor(prop.descriptor)
+      );
+      const targetIdx =
+        prop.target === null || prop.target === undefined
+          ? null
+          : targets.indexOf(prop.target);
+      const flags: {
+        copy?: 'drop';
+        exclusiveGroupIds?: readonly string[];
+        merge?: 'set';
+        role?: 'metadata';
+        split?: 'drop';
+        unique?: true;
+      } = {};
+      let hasFlags = false;
 
-const projectPlainRecordFieldsContract = (compiled: CompiledEditorSchema) =>
+      if (prop.lifecycle.copy === 'drop') {
+        flags.copy = 'drop';
+        hasFlags = true;
+      }
+      if (prop.exclusiveGroupIds.length > 0) {
+        flags.exclusiveGroupIds = [...prop.exclusiveGroupIds].sort(
+          compareStrings
+        );
+        hasFlags = true;
+      }
+      if (prop.merge === 'set') {
+        flags.merge = 'set';
+        hasFlags = true;
+      }
+      if (prop.placement === 'text' && prop.role === 'metadata') {
+        flags.role = 'metadata';
+        hasFlags = true;
+      }
+      if (prop.lifecycle.split === 'drop') {
+        flags.split = 'drop';
+        hasFlags = true;
+      }
+      if (prop.lifecycle.unique === true) {
+        flags.unique = true;
+        hasFlags = true;
+      }
+
+      return hasFlags
+        ? ([
+            prop.id,
+            prop.placement,
+            prop.key,
+            descIdx,
+            targetIdx,
+            flags,
+          ] as const)
+        : ([prop.id, prop.placement, prop.key, descIdx, targetIdx] as const);
+    });
+
+const projectPlainRecordFieldsContract = (
+  compiled: CompiledEditorSchema,
+  descriptors: WireCanonicalPool<WirePropertyDescriptor>
+): ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, number]>]> =>
   [...compiled.recordSets.entries()]
     .filter(
       ([name, spec]) =>
@@ -446,10 +474,7 @@ const projectPlainRecordFieldsContract = (compiled: CompiledEditorSchema) =>
               ([fieldName, field]) =>
                 [
                   fieldName,
-                  {
-                    descriptor: canonicalDescriptor(field.descriptor),
-                    required: field.descriptor.required,
-                  },
+                  descriptors.indexOf(compactWireDescriptor(field.descriptor)),
                 ] as const
             ),
         ] as const
@@ -466,21 +491,20 @@ export type PreserveSyncWireContract = Readonly<{
   authored: ReturnType<typeof projectAuthoredContract>;
   contentRoots: ReturnType<typeof projectContentRootsContract>;
   declaredRecordSets: ReturnType<typeof projectDeclaredRecordSetsContract>;
+  descriptors: readonly WirePropertyDescriptor[];
   elementGroups: ReturnType<typeof projectElementGroupsContract>;
   elements: ReturnType<typeof projectElementsContract>;
-  emptyTextKept: ReturnType<typeof projectEmptyTextKeptContract>;
-  exclusiveMarks: ReturnType<typeof projectExclusiveMarksContract>;
   grid: ReturnType<typeof projectGridContract>;
-  lifecycle: ReturnType<typeof projectLifecycleContract>;
   lineage: Readonly<{ id: string; version: number }> | null;
   plainRecordFields: ReturnType<typeof projectPlainRecordFieldsContract>;
   primaryRoot: WireContentProgram;
-  properties: ReturnType<typeof projectPropertiesContract>;
+  properties: readonly WirePropertyEntry[];
   protocol: 5;
   records: ReturnType<typeof projectNonPlainRecordsContract>;
   roots: ReturnType<typeof projectNamedRootsContract>;
   rules: number;
-  setValued: ReturnType<typeof projectSetValuedContract>;
+  targets: readonly SchemaTarget[];
+  typeSets: ReadonlyArray<readonly string[]>;
   unknown: 'preserve';
 }>;
 
@@ -612,29 +636,72 @@ export const computeSyncWireContract = (
   }
 
   const identity = editor.read.schema.identity();
+  const rawTypeSets: Array<readonly string[]> = [];
+
+  collectContentProgramTypeSets(compiled.primaryRoot.content, rawTypeSets);
+  for (const element of compiled.elements.byType.values()) {
+    if (element.content) {
+      collectContentProgramTypeSets(element.content, rawTypeSets);
+    }
+    for (const root of element.contentRoots.values()) {
+      collectContentProgramTypeSets(root.content, rawTypeSets);
+    }
+  }
+  for (const root of compiled.roots.values()) {
+    collectContentProgramTypeSets(root.content, rawTypeSets);
+  }
+
+  const rawDescriptors: WirePropertyDescriptor[] = [];
+  const rawTargets: SchemaTarget[] = [];
+
+  for (const prop of compiled.properties.byId.values()) {
+    rawDescriptors.push(compactWireDescriptor(prop.descriptor));
+    if (prop.target !== null && prop.target !== undefined) {
+      rawTargets.push(prop.target);
+    }
+  }
+  for (const [name, spec] of compiled.recordSets.entries()) {
+    if (
+      name !== V4_RECORD_META_SET &&
+      name !== V4_REGISTER_SET &&
+      !name.startsWith('authored-') &&
+      spec.scope !== 'session' &&
+      !isNonPlainRecordSet(name, spec)
+    ) {
+      for (const field of spec.fields?.values() ?? []) {
+        rawDescriptors.push(compactWireDescriptor(field.descriptor));
+      }
+    }
+  }
+
+  const typeSets = buildCanonicalPool(rawTypeSets);
+  const descriptors = buildCanonicalPool(rawDescriptors);
+  const targets = buildCanonicalPool(rawTargets);
 
   return Object.freeze({
     authored: projectAuthoredContract(compiled),
-    contentRoots: projectContentRootsContract(compiled),
+    contentRoots: projectContentRootsContract(compiled, typeSets),
     declaredRecordSets: projectDeclaredRecordSetsContract(compiled),
+    descriptors: descriptors.values,
     elementGroups: projectElementGroupsContract(compiled),
-    elements: projectElementsContract(compiled),
-    emptyTextKept: projectEmptyTextKeptContract(compiled),
-    exclusiveMarks: projectExclusiveMarksContract(compiled),
+    elements: projectElementsContract(compiled, typeSets),
     grid: projectGridContract(compiled),
-    lifecycle: projectLifecycleContract(compiled),
     lineage:
       identity.kind === 'named'
         ? { id: identity.id, version: identity.version }
         : null,
-    plainRecordFields: projectPlainRecordFieldsContract(compiled),
-    primaryRoot: projectFullContentProgramForWire(compiled.primaryRoot.content),
-    properties: projectPropertiesContract(compiled),
+    plainRecordFields: projectPlainRecordFieldsContract(compiled, descriptors),
+    primaryRoot: projectFullContentProgramForWire(
+      compiled.primaryRoot.content,
+      typeSets
+    ),
+    properties: projectPropertiesContract(compiled, descriptors, targets),
     protocol: 5 as const,
     records: projectNonPlainRecordsContract(compiled),
-    roots: projectNamedRootsContract(compiled),
+    roots: projectNamedRootsContract(compiled, typeSets),
     rules,
-    setValued: projectSetValuedContract(compiled),
+    targets: targets.values,
+    typeSets: typeSets.values,
     unknown: 'preserve' as const,
   });
 };
@@ -664,36 +731,24 @@ export const computeSyncWireFingerprint = (
     computeSyncWireContract(editor, rules)
   );
 
-const buildLocalOplogContract = (
+const buildEditorLocalOplogContract = (
   editor: AnyEditor,
   rules: number,
   unknownLiteral: 'preserve' | 'preserve-remote'
 ) => {
   const compiled = getCompiledEditorSchema(editor);
-  const identity = editor.read.schema.identity();
 
-  return {
-    authored: projectAuthoredContract(compiled),
-    closedElements: projectClosedElementsContract(compiled),
-    contentMarksDisabled: projectContentMarksDisabledContract(compiled),
-    contentRoots: projectOplogContentRootsContract(compiled),
-    emptyTextKept: projectEmptyTextKeptContract(compiled),
-    grid: projectGridContract(compiled),
-    lifecycle: projectLifecycleContract(compiled),
-    lineage:
-      identity.kind === 'named'
-        ? { id: identity.id, version: identity.version }
-        : null,
-    primaryRoot: canonicalJson(
-      projectOplogContentProgram(compiled.primaryRoot.content)
-    ),
-    protocol: 4 as const,
-    records: projectNonPlainRecordsContract(compiled),
-    roots: projectOplogNamedRootsContract(compiled),
+  return buildLocalOplogContract(
+    compiled,
+    editor.read.schema.identity(),
     rules,
-    setValued: projectSetValuedContract(compiled),
-    unknown: unknownLiteral,
-  };
+    unknownLiteral,
+    {
+      authored: projectAuthoredContract(compiled),
+      grid: projectGridContract(compiled),
+      records: projectNonPlainRecordsContract(compiled),
+    }
+  );
 };
 
 /**
@@ -729,7 +784,7 @@ export const computeLocalOplogSchemaFingerprint = (
 
   return `${LOCAL_OPLOG_WIRE_PREFIX}${sha256HexSync(
     JSON.stringify(
-      canonicalJson(buildLocalOplogContract(editor, rules, 'preserve'))
+      canonicalJson(buildEditorLocalOplogContract(editor, rules, 'preserve'))
     )
   )}`;
 };
@@ -762,7 +817,9 @@ export const computeLegacyV4WireFingerprint = (
 
   return `${SYNC_WIRE_PREFIX}${sha256HexSync(
     JSON.stringify(
-      canonicalJson(buildLocalOplogContract(editor, rules, 'preserve-remote'))
+      canonicalJson(
+        buildEditorLocalOplogContract(editor, rules, 'preserve-remote')
+      )
     )
   )}`;
 };
@@ -815,7 +872,9 @@ export const computeLegacyPreserveRemoteOplogSchemaFingerprint = (
 
   return `${LOCAL_OPLOG_WIRE_PREFIX}${sha256HexSync(
     JSON.stringify(
-      canonicalJson(buildLocalOplogContract(editor, rules, 'preserve-remote'))
+      canonicalJson(
+        buildEditorLocalOplogContract(editor, rules, 'preserve-remote')
+      )
     )
   )}`;
 };

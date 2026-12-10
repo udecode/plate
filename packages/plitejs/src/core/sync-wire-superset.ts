@@ -8,7 +8,14 @@ import {
   isValidTargetAst,
   validateSyncWireContractShape,
 } from './sync-wire-contract-shape';
-import type { SyncWireContract, WireContentProgram } from './sync-wire-schema';
+import type {
+  PreserveSyncWireContract,
+  SyncWireContract,
+  WireContentProgram,
+  WirePropertyDescriptor,
+  WirePropertyEntry,
+  WirePropertyFlags,
+} from './sync-wire-schema';
 
 export { isPreserveSyncWireContract, validateSyncWireContractShape };
 
@@ -19,37 +26,46 @@ const canonicalEqual = (left: unknown, right: unknown): boolean =>
   JSON.stringify(canonicalJson(left)) === JSON.stringify(canonicalJson(right));
 
 const contentProgramMatchesOnClientTypes = (
-  serverProgram: WireContentProgram | null,
-  clientProgram: WireContentProgram | null,
+  serverProgram: WireContentProgram | undefined,
+  serverTypeSets: ReadonlyArray<readonly string[]>,
+  clientProgram: WireContentProgram | undefined,
+  clientTypeSets: ReadonlyArray<readonly string[]>,
   clientDeclared: ReadonlySet<string>
 ): boolean => {
-  if (serverProgram === null || clientProgram === null) {
+  if (serverProgram === undefined || clientProgram === undefined) {
     return serverProgram === clientProgram;
   }
+  const serverAllowsText = serverProgram.allowsText === true;
+  const clientAllowsText = clientProgram.allowsText === true;
+  const serverAllowsUnknown = serverProgram.allowsUnknownElements === true;
+  const clientAllowsUnknown = clientProgram.allowsUnknownElements === true;
+  const serverMin = serverProgram.min ?? 0;
+  const clientMin = clientProgram.min ?? 0;
+  const serverMax = serverProgram.max ?? null;
+  const clientMax = clientProgram.max ?? null;
+
   if (
-    serverProgram.allowsText !== clientProgram.allowsText ||
-    serverProgram.allowsUnknownElements !==
-      clientProgram.allowsUnknownElements ||
-    serverProgram.min !== clientProgram.min ||
-    serverProgram.max !== clientProgram.max ||
+    serverAllowsText !== clientAllowsText ||
+    serverAllowsUnknown !== clientAllowsUnknown ||
+    serverMin !== clientMin ||
+    serverMax !== clientMax ||
     !canonicalEqual(serverProgram.prefix ?? null, clientProgram.prefix ?? null)
   ) {
     return false;
   }
-  if (!clientProgram.allowsUnknownElements) {
-    if (
-      !canonicalEqual(
-        serverProgram.allowedElementTypes,
-        clientProgram.allowedElementTypes
-      )
-    ) {
+
+  const serverAllowed = serverTypeSets[serverProgram.allowedElementTypes] ?? [];
+  const clientAllowed = clientTypeSets[clientProgram.allowedElementTypes] ?? [];
+
+  if (!clientAllowsUnknown) {
+    if (!canonicalEqual(serverAllowed, clientAllowed)) {
       return false;
     }
   } else {
-    const serverOnClient = serverProgram.allowedElementTypes.filter((type) =>
+    const serverOnClient = serverAllowed.filter((type) =>
       clientDeclared.has(type)
     );
-    const clientOnClient = clientProgram.allowedElementTypes.filter((type) =>
+    const clientOnClient = clientAllowed.filter((type) =>
       clientDeclared.has(type)
     );
 
@@ -66,12 +82,123 @@ const contentProgramMatchesOnClientTypes = (
   if (serverProgram.remainder && clientProgram.remainder) {
     return contentProgramMatchesOnClientTypes(
       serverProgram.remainder,
+      serverTypeSets,
       clientProgram.remainder,
+      clientTypeSets,
       clientDeclared
     );
   }
 
   return true;
+};
+
+type ResolvedWireProperty = Readonly<{
+  descriptor: WirePropertyDescriptor;
+  flags: WirePropertyFlags | undefined;
+  id: string;
+  key: WirePropertyEntry[2];
+  placement: 'element' | 'text';
+  required: boolean;
+  target: SchemaTarget | null;
+}>;
+
+const resolveWireProperties = (
+  contract: PreserveSyncWireContract
+): readonly ResolvedWireProperty[] =>
+  contract.properties.map((entry) => {
+    const [id, placement, key, descIdx, targetIdx, flags] = entry;
+    const descriptor = contract.descriptors[descIdx];
+    const target =
+      targetIdx === null ? null : (contract.targets[targetIdx] ?? null);
+
+    return {
+      descriptor,
+      flags,
+      id,
+      key,
+      placement,
+      required: descriptor.required === true,
+      target,
+    };
+  });
+
+const isAuthoredWireProperty = (key: WirePropertyEntry[2]): boolean => {
+  const keyName = typeof key === 'string' ? key : key.prefix;
+
+  return keyName === 'authored' || keyName.startsWith('authored-');
+};
+
+const derivePropertyTraits = (properties: readonly ResolvedWireProperty[]) => {
+  const emptyTextKept: Array<Record<string, unknown>> = [];
+  const lifecycle: Array<Record<string, unknown>> = [];
+  const setValued: Array<Record<string, unknown>> = [];
+  const exclusiveMarks: Array<Record<string, unknown>> = [];
+
+  for (const prop of properties) {
+    const { descriptor, flags, key, placement, required, target } = prop;
+    const hasDefault = Object.hasOwn(descriptor, 'default');
+    const omitDefault = descriptor.omitDefault === true;
+    const generated = descriptor.generated === true;
+    const copy = flags?.copy ?? 'preserve';
+    const split = flags?.split ?? 'preserve';
+    const unique = flags?.unique === true;
+    const role = flags?.role ?? 'content';
+
+    if (
+      placement === 'text' &&
+      (role === 'metadata' || required || generated || hasDefault)
+    ) {
+      emptyTextKept.push({
+        ...(hasDefault ? { default: descriptor.default } : {}),
+        descriptor,
+        generated,
+        key,
+        required,
+        role,
+        target,
+      });
+    }
+    if (
+      unique ||
+      required ||
+      generated ||
+      (hasDefault && !omitDefault) ||
+      split === 'drop' ||
+      copy === 'drop'
+    ) {
+      lifecycle.push({
+        copy,
+        ...(hasDefault && !omitDefault ? { default: descriptor.default } : {}),
+        descriptor,
+        generated,
+        key,
+        omitDefault,
+        placement,
+        required,
+        split,
+        target,
+        unique,
+      });
+    }
+    if (flags?.merge === 'set') {
+      setValued.push({
+        descriptor,
+        key,
+        placement,
+        target,
+      });
+    }
+    if (flags?.exclusiveGroupIds && flags.exclusiveGroupIds.length > 0) {
+      exclusiveMarks.push({
+        exclusiveGroupIds: flags.exclusiveGroupIds,
+        key,
+        placement,
+        target,
+      });
+    }
+  }
+
+  return { emptyTextKept, exclusiveMarks, lifecycle, setValued };
 };
 
 const wildcardRootsOverlap = (left: string, right: string): boolean => {
@@ -297,16 +424,18 @@ export const isWireContractSuperset = (
 
     if (!serverEl) return false;
     if (
-      serverEl.inline !== clientEl.inline ||
-      serverEl.void !== clientEl.void ||
-      serverEl.contentMarks !== clientEl.contentMarks
+      (serverEl.inline === true) !== (clientEl.inline === true) ||
+      (serverEl.void === true) !== (clientEl.void === true) ||
+      (serverEl.contentMarks !== false) !== (clientEl.contentMarks !== false)
     ) {
       return false;
     }
     if (
       !contentProgramMatchesOnClientTypes(
         serverEl.content,
+        server.typeSets,
         clientEl.content,
+        client.typeSets,
         clientDeclared
       )
     ) {
@@ -332,7 +461,9 @@ export const isWireContractSuperset = (
   if (
     !contentProgramMatchesOnClientTypes(
       server.primaryRoot,
+      server.typeSets,
       client.primaryRoot,
+      client.typeSets,
       clientDeclared
     )
   ) {
@@ -355,7 +486,9 @@ export const isWireContractSuperset = (
       !serverRoot ||
       !contentProgramMatchesOnClientTypes(
         serverRoot,
+        server.typeSets,
         clientRoot,
+        client.typeSets,
         clientDeclared
       )
     ) {
@@ -396,7 +529,9 @@ export const isWireContractSuperset = (
         ) ||
         !contentProgramMatchesOnClientTypes(
           serverSpec.content,
+          server.typeSets,
           clientSpec.content,
+          client.typeSets,
           clientDeclared
         )
       ) {
@@ -409,6 +544,11 @@ export const isWireContractSuperset = (
     if (clientContentRoots.has(type)) continue;
     if (clientDeclared.has(type) || clientHasWildcardRoot) return false;
   }
+
+  const serverResolvedProps = resolveWireProperties(server);
+  const clientResolvedProps = resolveWireProperties(client);
+  const serverTraits = derivePropertyTraits(serverResolvedProps);
+  const clientTraits = derivePropertyTraits(clientResolvedProps);
 
   const checkDisjointPropertyEntries = (
     serverEntries: readonly unknown[],
@@ -442,14 +582,17 @@ export const isWireContractSuperset = (
   };
 
   if (
-    !checkDisjointPropertyEntries(server.emptyTextKept, client.emptyTextKept)
+    !checkDisjointPropertyEntries(
+      serverTraits.emptyTextKept,
+      clientTraits.emptyTextKept
+    )
   ) {
     return false;
   }
 
   const clientUniqueKeys = new Set<string>();
 
-  for (const entry of client.lifecycle) {
+  for (const entry of clientTraits.lifecycle) {
     if (isPlainRecord(entry) && Boolean(entry.unique)) {
       clientUniqueKeys.add(JSON.stringify(canonicalJson(entry.key)));
     }
@@ -457,8 +600,8 @@ export const isWireContractSuperset = (
 
   if (
     !checkDisjointPropertyEntries(
-      server.lifecycle,
-      client.lifecycle,
+      serverTraits.lifecycle,
+      clientTraits.lifecycle,
       (entry) => {
         if (
           entry.unique === true &&
@@ -474,13 +617,18 @@ export const isWireContractSuperset = (
     return false;
   }
 
-  if (!checkDisjointPropertyEntries(server.setValued, client.setValued)) {
+  if (
+    !checkDisjointPropertyEntries(
+      serverTraits.setValued,
+      clientTraits.setValued
+    )
+  ) {
     return false;
   }
 
   const clientExclusiveGroups = new Set<string>();
 
-  for (const entry of client.exclusiveMarks) {
+  for (const entry of clientTraits.exclusiveMarks) {
     if (isPlainRecord(entry) && isStringArray(entry.exclusiveGroupIds)) {
       for (const groupId of entry.exclusiveGroupIds) {
         clientExclusiveGroups.add(groupId);
@@ -490,8 +638,8 @@ export const isWireContractSuperset = (
 
   if (
     !checkDisjointPropertyEntries(
-      server.exclusiveMarks,
-      client.exclusiveMarks,
+      serverTraits.exclusiveMarks,
+      clientTraits.exclusiveMarks,
       (entry) => {
         if (!isStringArray(entry.exclusiveGroupIds)) return false;
         for (const groupId of entry.exclusiveGroupIds) {
@@ -571,8 +719,16 @@ export const isWireContractSuperset = (
     }
   }
 
-  const serverPropsById = new Map(server.properties.map((p) => [p.id, p]));
-  const clientPropsById = new Map(client.properties.map((p) => [p.id, p]));
+  const serverPropsById = new Map(
+    serverResolvedProps
+      .filter((p) => !isAuthoredWireProperty(p.key))
+      .map((p) => [p.id, p])
+  );
+  const clientPropsById = new Map(
+    clientResolvedProps
+      .filter((p) => !isAuthoredWireProperty(p.key))
+      .map((p) => [p.id, p])
+  );
 
   for (const [id, clientProp] of clientPropsById) {
     const serverProp = serverPropsById.get(id);
@@ -635,19 +791,25 @@ export const isWireContractSuperset = (
     const serverFieldMap = new Map(serverFields);
     const clientFieldMap = new Map(clientFields);
 
-    for (const [fieldName, clientField] of clientFieldMap) {
-      const serverField = serverFieldMap.get(fieldName);
+    for (const [fieldName, clientDescIdx] of clientFieldMap) {
+      const serverDescIdx = serverFieldMap.get(fieldName);
+
+      if (serverDescIdx === undefined) return false;
+      const serverDesc = server.descriptors[serverDescIdx];
+      const clientDesc = client.descriptors[clientDescIdx];
 
       if (
-        !serverField ||
-        (serverField.required && !clientField.required) ||
-        !isDescriptorSuperset(serverField.descriptor, clientField.descriptor)
+        (serverDesc.required === true && clientDesc.required !== true) ||
+        !isDescriptorSuperset(serverDesc, clientDesc)
       ) {
         return false;
       }
     }
-    for (const [fieldName, serverField] of serverFieldMap) {
-      if (!clientFieldMap.has(fieldName) && serverField.required) {
+    for (const [fieldName, serverDescIdx] of serverFieldMap) {
+      if (
+        !clientFieldMap.has(fieldName) &&
+        server.descriptors[serverDescIdx]?.required === true
+      ) {
         return false;
       }
     }

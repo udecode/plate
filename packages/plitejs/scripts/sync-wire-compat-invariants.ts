@@ -24,7 +24,10 @@ import {
   computeSyncWireFingerprint,
   SYNC_RULES,
 } from '../src/core/sync-wire-schema';
-import { isWireContractSuperset } from '../src/core/sync-wire-superset';
+import {
+  isWireContractSuperset,
+  validateSyncWireContractShape,
+} from '../src/core/sync-wire-superset';
 import { history } from '../src/history';
 import {
   createEditor,
@@ -46,6 +49,7 @@ import { createMemoryLocks } from '../src/sync/wire/locks';
 import {
   documentOf,
   sameDocument,
+  SYNC_MAX_CAPABILITIES_BYTES,
   SYNC_PROTOCOL,
   type SyncServerMessage,
 } from '../src/sync/wire/protocol';
@@ -515,6 +519,169 @@ const runDeterministicGates = async () => {
   assert.equal(promoted?.schema, vNewWakeFp);
   assert.equal(promoted?.upgradeVersion, 0);
   wakeConn.close();
+  // Gate 9: Paper-scale schema wire contract stays well within SYNC_MAX_CAPABILITIES_BYTES
+  // and validateSyncWireContractShape fails closed on out-of-bounds pool indices / non-canonical defaults.
+  const makeLargeScalePlugins = (includeExtra: boolean) => {
+    const elements: Record<
+      string,
+      | ReturnType<typeof schema.element.textBlock>
+      | { content: ReturnType<typeof schema.content.openBlocks> }
+    > = {
+      paragraph: schema.element.textBlock(),
+    };
+    const elementTypes = ['paragraph'];
+
+    for (let i = 0; i < 45; i += 1) {
+      const name = `block_${i}`;
+
+      elementTypes.push(name);
+      elements[name] =
+        i % 3 === 0
+          ? {
+              content: schema.content.openBlocks({
+                default: { type: 'paragraph' },
+                min: 1,
+              }),
+            }
+          : schema.element.textBlock();
+    }
+    if (includeExtra) {
+      elements.futureWidget = schema.element.textBlock();
+    }
+
+    const sharedTarget = target.types(elementTypes.slice(1, 21));
+    const props = [];
+
+    for (let i = 0; i < 180; i += 1) {
+      props.push(
+        schema.elementProperty(
+          `prop_${i}`,
+          i % 3 === 0
+            ? property.string({ default: 'v' })
+            : i % 3 === 1
+              ? property.number()
+              : property.enum(['a', 'b', 'c']),
+          {
+            ...(i % 3 === 0 ? { split: 'drop' as const } : {}),
+            target: sharedTarget,
+          }
+        )
+      );
+    }
+
+    return [
+      defineEditorSchema('large-scale', {
+        elements,
+        id: 'large-scale',
+        properties: props,
+        root: schema.content.openBlocks({
+          default: { type: 'paragraph' },
+          min: 1,
+        }),
+        unknown: 'preserve',
+        version: 1,
+      }),
+    ] as const;
+  };
+
+  const largeClientEd = createEditor({
+    initialValue: [{ children: [{ text: 'large' }], type: 'paragraph' }],
+    plugins: [...makeLargeScalePlugins(false)],
+  });
+  const largeContract = computeSyncWireContract(largeClientEd);
+  const largeBytes = Buffer.byteLength(JSON.stringify(largeContract), 'utf-8');
+
+  assert.ok(
+    largeBytes < SYNC_MAX_CAPABILITIES_BYTES / 2,
+    `Expected compact PreserveSyncWireContract to stay well below half of SYNC_MAX_CAPABILITIES_BYTES, got ${largeBytes} bytes`
+  );
+  assert.ok(
+    validateSyncWireContractShape(JSON.parse(JSON.stringify(largeContract))),
+    'Serialized compact contract must validate cleanly'
+  );
+
+  const cloned = JSON.parse(JSON.stringify(largeContract)) as Record<
+    string,
+    any
+  >;
+
+  assert.equal(
+    validateSyncWireContractShape({
+      ...cloned,
+      primaryRoot: { ...cloned.primaryRoot, allowedElementTypes: 999_999 },
+    }),
+    null,
+    'Out-of-bounds typeSets index must fail validation'
+  );
+  assert.equal(
+    validateSyncWireContractShape({
+      ...cloned,
+      primaryRoot: { ...cloned.primaryRoot, min: 0 },
+    }),
+    null,
+    'Non-canonical min: 0 must fail validation'
+  );
+  assert.equal(
+    validateSyncWireContractShape({
+      ...cloned,
+      properties: [
+        [...cloned.properties[0].slice(0, 3), 999_999, null],
+        ...cloned.properties.slice(1),
+      ],
+    }),
+    null,
+    'Out-of-bounds descriptor index must fail validation'
+  );
+  assert.equal(
+    validateSyncWireContractShape({
+      ...cloned,
+      properties: [
+        [...cloned.properties[0].slice(0, 4), 999_999],
+        ...cloned.properties.slice(1),
+      ],
+    }),
+    null,
+    'Out-of-bounds target index must fail validation'
+  );
+  assert.equal(
+    validateSyncWireContractShape({
+      ...cloned,
+      descriptors: [
+        { ...cloned.descriptors[0], required: false },
+        ...cloned.descriptors.slice(1),
+      ],
+    }),
+    null,
+    'Non-canonical required: false in descriptor must fail validation'
+  );
+
+  const largeServer = createSyncServer({
+    authorize: auth,
+    editor: () =>
+      createEditor({
+        initialValue: [{ children: [{ text: 'large' }], type: 'paragraph' }],
+        plugins: [...makeLargeScalePlugins(true)],
+      }),
+    storage: memoryStorage(),
+    unload: 'host',
+  });
+  const largeClient = await openSyncClient({
+    actor: 'large-old',
+    editor: largeClientEd,
+    locks: createMemoryLocks(),
+    room: 'large-scale-room',
+    store: createMemoryOutboxStore(),
+    transport: loopbackTransport(largeServer, {
+      room: 'large-scale-room',
+      token: 'large-old',
+    }),
+  });
+
+  await largeClient.whenSynced();
+  assert.equal(largeClient.state().joined, true);
+  assert.equal(largeClient.state().stopped, null);
+  largeClient.destroy();
+  largeClientEd.destroy();
 };
 
 const runMixedVersionFuzz = async () => {
@@ -771,5 +938,5 @@ const runMixedVersionFuzz = async () => {
 await runDeterministicGates();
 await runMixedVersionFuzz();
 console.log(
-  `sync-wire-compat-invariants: PASS (8 deterministic gates + ${FUZZ_SEEDS} mixed-version fuzz seeds)`
+  `sync-wire-compat-invariants: PASS (9 deterministic gates + ${FUZZ_SEEDS} mixed-version fuzz seeds)`
 );

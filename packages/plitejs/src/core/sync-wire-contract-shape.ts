@@ -14,12 +14,10 @@ const PRESERVE_CONTRACT_KEYS = new Set([
   'authored',
   'contentRoots',
   'declaredRecordSets',
+  'descriptors',
   'elementGroups',
   'elements',
-  'emptyTextKept',
-  'exclusiveMarks',
   'grid',
-  'lifecycle',
   'lineage',
   'plainRecordFields',
   'primaryRoot',
@@ -28,8 +26,35 @@ const PRESERVE_CONTRACT_KEYS = new Set([
   'records',
   'roots',
   'rules',
-  'setValued',
+  'targets',
+  'typeSets',
   'unknown',
+]);
+
+const WIRE_CONTENT_PROGRAM_KEYS = new Set([
+  'allowedElementTypes',
+  'allowsText',
+  'allowsUnknownElements',
+  'max',
+  'min',
+  'prefix',
+  'remainder',
+]);
+
+const WIRE_ELEMENT_SPEC_KEYS = new Set([
+  'content',
+  'contentMarks',
+  'inline',
+  'void',
+]);
+
+const WIRE_PROPERTY_FLAGS_KEYS = new Set([
+  'copy',
+  'exclusiveGroupIds',
+  'merge',
+  'role',
+  'split',
+  'unique',
 ]);
 
 export const isPlainRecord = (
@@ -126,25 +151,112 @@ export const isValidTargetAst = (value: unknown, depth = 0): boolean => {
   }
 };
 
+const isPoolIndex = (value: unknown, length: number): value is number =>
+  isSafeInt(value) && value >= 0 && value < length;
+
 const isValidWireContentProgram = (
   value: unknown,
+  typeSetsLength: number,
   depth = 0
 ): value is WireContentProgram => {
   if (depth > MAX_CONTENT_PROGRAM_DEPTH || !isPlainRecord(value)) return false;
-  if (!isStringArray(value.allowedElementTypes)) return false;
+  for (const key of Object.keys(value)) {
+    if (!WIRE_CONTENT_PROGRAM_KEYS.has(key)) return false;
+  }
+  if (!isPoolIndex(value.allowedElementTypes, typeSetsLength)) return false;
+  if (value.allowsText !== undefined && value.allowsText !== true) return false;
   if (
-    typeof value.allowsText !== 'boolean' ||
-    typeof value.allowsUnknownElements !== 'boolean'
+    value.allowsUnknownElements !== undefined &&
+    value.allowsUnknownElements !== true
   ) {
     return false;
   }
-  if (!isSafeInt(value.min)) return false;
-  if (value.max !== null && !isSafeInt(value.max)) return false;
+  if (value.min !== undefined && (!isSafeInt(value.min) || value.min < 1)) {
+    return false;
+  }
+  if (value.max !== undefined && (!isSafeInt(value.max) || value.max < 0)) {
+    return false;
+  }
 
   return (
     value.remainder === undefined ||
-    isValidWireContentProgram(value.remainder, depth + 1)
+    isValidWireContentProgram(value.remainder, typeSetsLength, depth + 1)
   );
+};
+
+const isValidWireElementSpec = (
+  value: unknown,
+  typeSetsLength: number
+): boolean => {
+  if (!isPlainRecord(value)) return false;
+  for (const key of Object.keys(value)) {
+    if (!WIRE_ELEMENT_SPEC_KEYS.has(key)) return false;
+  }
+  if (value.contentMarks !== undefined && value.contentMarks !== false) {
+    return false;
+  }
+  if (value.inline !== undefined && value.inline !== true) return false;
+  if (value.void !== undefined && value.void !== true) return false;
+
+  return (
+    value.content === undefined ||
+    isValidWireContentProgram(value.content, typeSetsLength)
+  );
+};
+
+const isValidWireDescriptor = (value: unknown, depth = 0): boolean => {
+  if (depth > MAX_JSON_DEPTH || !isPlainRecord(value)) return false;
+  if (typeof value.kind !== 'string' || value.kind.length === 0) return false;
+  if (value.generated !== undefined && value.generated !== true) return false;
+  if (value.omitDefault !== undefined && value.omitDefault !== true) {
+    return false;
+  }
+  if (value.required !== undefined && value.required !== true) return false;
+  if (
+    value.validationVersion !== undefined &&
+    (!isSafeInt(value.validationVersion) || value.validationVersion < 1)
+  ) {
+    return false;
+  }
+  if (value.values !== undefined && !isStringArray(value.values)) return false;
+  if (
+    value.item !== undefined &&
+    !isValidWireDescriptor(value.item, depth + 1)
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
+const isValidWirePropertyKey = (value: unknown): boolean =>
+  typeof value === 'string' ||
+  (isPlainRecord(value) &&
+    typeof value.prefix === 'string' &&
+    Object.keys(value).length === 1);
+
+const isValidWirePropertyFlags = (value: unknown): boolean => {
+  if (!isPlainRecord(value)) return false;
+  const keys = Object.keys(value);
+
+  if (keys.length === 0) return false;
+  for (const key of keys) {
+    if (!WIRE_PROPERTY_FLAGS_KEYS.has(key)) return false;
+  }
+  if (value.copy !== undefined && value.copy !== 'drop') return false;
+  if (
+    value.exclusiveGroupIds !== undefined &&
+    (!isStringArray(value.exclusiveGroupIds) ||
+      value.exclusiveGroupIds.length === 0)
+  ) {
+    return false;
+  }
+  if (value.merge !== undefined && value.merge !== 'set') return false;
+  if (value.role !== undefined && value.role !== 'metadata') return false;
+  if (value.split !== undefined && value.split !== 'drop') return false;
+  if (value.unique !== undefined && value.unique !== true) return false;
+
+  return true;
 };
 
 const isValidGridContract = (value: unknown): boolean => {
@@ -172,12 +284,6 @@ const isValidGridContract = (value: unknown): boolean => {
     validPairList(value.rows)
   );
 };
-
-const isValidPropertyEntryArray = (value: unknown): boolean =>
-  Array.isArray(value) &&
-  value.every(
-    (entry) => isPlainRecord(entry) && isValidTargetAst(entry.target)
-  );
 
 /**
  * Validates an untrusted wire-supplied `SyncWireContract` payload without
@@ -233,7 +339,32 @@ export const validateSyncWireContractShape = (
   ) {
     return null;
   }
-  if (!isValidWireContentProgram(raw.primaryRoot)) return null;
+  if (
+    !Array.isArray(raw.typeSets) ||
+    !raw.typeSets.every((entry) => isStringArray(entry))
+  ) {
+    return null;
+  }
+  if (
+    !Array.isArray(raw.descriptors) ||
+    !raw.descriptors.every((entry) => isValidWireDescriptor(entry))
+  ) {
+    return null;
+  }
+  if (
+    !Array.isArray(raw.targets) ||
+    !raw.targets.every(
+      (entry) => isPlainRecord(entry) && isValidTargetAst(entry)
+    )
+  ) {
+    return null;
+  }
+
+  const typeSetsLength = raw.typeSets.length;
+  const descriptorsLength = raw.descriptors.length;
+  const targetsLength = raw.targets.length;
+
+  if (!isValidWireContentProgram(raw.primaryRoot, typeSetsLength)) return null;
   if (
     !Array.isArray(raw.elements) ||
     !raw.elements.every(
@@ -241,12 +372,7 @@ export const validateSyncWireContractShape = (
         Array.isArray(entry) &&
         entry.length === 2 &&
         typeof entry[0] === 'string' &&
-        isPlainRecord(entry[1]) &&
-        typeof entry[1].contentMarks === 'boolean' &&
-        typeof entry[1].inline === 'boolean' &&
-        typeof entry[1].void === 'boolean' &&
-        (entry[1].content === null ||
-          isValidWireContentProgram(entry[1].content))
+        isValidWireElementSpec(entry[1], typeSetsLength)
     )
   ) {
     return null;
@@ -270,7 +396,7 @@ export const validateSyncWireContractShape = (
         Array.isArray(entry) &&
         entry.length === 2 &&
         typeof entry[0] === 'string' &&
-        isValidWireContentProgram(entry[1])
+        isValidWireContentProgram(entry[1], typeSetsLength)
     )
   ) {
     return null;
@@ -290,7 +416,7 @@ export const validateSyncWireContractShape = (
             typeof slotEntry[0] === 'string' &&
             isPlainRecord(slotEntry[1]) &&
             typeof slotEntry[1].ownership === 'string' &&
-            isValidWireContentProgram(slotEntry[1].content)
+            isValidWireContentProgram(slotEntry[1].content, typeSetsLength)
         )
     )
   ) {
@@ -322,23 +448,17 @@ export const validateSyncWireContractShape = (
   }
   if (!isValidGridContract(raw.grid)) return null;
   if (
-    !isValidPropertyEntryArray(raw.emptyTextKept) ||
-    !isValidPropertyEntryArray(raw.lifecycle) ||
-    !isValidPropertyEntryArray(raw.setValued) ||
-    !isValidPropertyEntryArray(raw.exclusiveMarks)
-  ) {
-    return null;
-  }
-  if (
     !Array.isArray(raw.properties) ||
     !raw.properties.every(
       (entry) =>
-        isPlainRecord(entry) &&
-        typeof entry.id === 'string' &&
-        (entry.placement === 'element' || entry.placement === 'text') &&
-        typeof entry.required === 'boolean' &&
-        isPlainRecord(entry.descriptor) &&
-        isValidTargetAst(entry.target)
+        Array.isArray(entry) &&
+        (entry.length === 5 || entry.length === 6) &&
+        typeof entry[0] === 'string' &&
+        (entry[1] === 'element' || entry[1] === 'text') &&
+        isValidWirePropertyKey(entry[2]) &&
+        isPoolIndex(entry[3], descriptorsLength) &&
+        (entry[4] === null || isPoolIndex(entry[4], targetsLength)) &&
+        (entry.length === 5 || isValidWirePropertyFlags(entry[5]))
     )
   ) {
     return null;
@@ -356,9 +476,7 @@ export const validateSyncWireContractShape = (
             Array.isArray(field) &&
             field.length === 2 &&
             typeof field[0] === 'string' &&
-            isPlainRecord(field[1]) &&
-            typeof field[1].required === 'boolean' &&
-            isPlainRecord(field[1].descriptor)
+            isPoolIndex(field[1], descriptorsLength)
         )
     )
   ) {
