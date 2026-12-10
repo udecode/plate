@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-fix-table-code-wrap-and-preview-read-only",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-fix-table-code-wrap-and-preview-read-only.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Default line wrap on for code blocks inside table cells, hide empty AI block output strip, and hide editing chrome during Authored read-only previews",
+  "targets": [
+    {
+      "name": "code-block",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-lowlight.ts",
+        "apps/www/src/registry/components/editor/code-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-block",
+      "files": ["apps/www/src/registry/components/editor/ai-block.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-code-block-default-line-wrap-blocks-810471db",
+      "kind": "fix",
+      "summary": "Default line wrap on for code blocks inside table cells, hide empty AI block output strip, and hide editing chrome during Authored read-only previews",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "code-block",
+        "ai-block",
+        "page-chrome",
+        "suggestion-review-bar"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-fix-table-code-wrap-and-preview-read-only",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

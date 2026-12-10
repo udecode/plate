@@ -13,6 +13,7 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from 'lucide-react';
+import { AuthoredPlugin } from 'platejs/authored';
 import { getActiveElement, isComposingKeyEvent } from 'platejs/dom';
 import {
   type PageChromeConfig,
@@ -601,7 +602,16 @@ export function PageChromeStoryBand({
   props: ChromeRenderProps;
 }) {
   const editor = useEditor();
-  const readOnly = useEditorReadOnly();
+  const isAuthoredPreview = useEditorSelector(
+    (current) => {
+      const authored = current.plugin(AuthoredPlugin);
+      const view = authored.installed ? authored.read.view() : null;
+
+      return view !== null && 'preview' in view;
+    },
+    { dependsOn: 'authored' }
+  );
+  const readOnly = useEditorReadOnly() || isAuthoredPreview;
   const introspector = useLayoutIntrospector();
   const { active, setActive } = usePageChrome();
   const { page, pageCount, settings } = props;
@@ -705,7 +715,7 @@ export function PageChromeStoryBand({
               page={numbering.pageNumber}
               pageCount={pageCount}
             />
-          ) : (
+          ) : readOnly ? null : (
             <span className="opacity-0 transition-opacity group-hover/story:opacity-100">
               Add {label}
             </span>

@@ -1057,7 +1057,7 @@ function SuggestionReviewBarContent({
         >
           <ActiveAuthorLabel authorId={activeGroup.authorId} />
           <span className="shrink-0 whitespace-nowrap">· {summary.label}</span>
-          {isPreview && (
+          {isPreview && !previewEditBlocked && (
             <span
               className="shrink-0 whitespace-nowrap text-amber-600 dark:text-amber-400"
               data-slot="suggestion-review-preview-notice"

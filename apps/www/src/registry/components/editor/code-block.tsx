@@ -1,7 +1,12 @@
 'use client';
 
 import { cn } from 'cn';
-import type { CodeHighlightLowlight } from 'platejs';
+import {
+  type CodeHighlightLowlight,
+  type Editor,
+  type Element,
+  ElementApi,
+} from 'platejs';
 import { CodeHighlightPlugin } from 'platejs/react';
 import * as React from 'react';
 
@@ -30,13 +35,33 @@ const cloneLowlightReference = (
     : Object.assign(Object.create(proto), latest);
 };
 
+const isInsideTableCell = (editor: Editor, element: Element): boolean => {
+  const path = editor.read.nodes.path(element);
+
+  if (!path) return false;
+
+  return Boolean(
+    editor.read.nodes.above({
+      at: path,
+      match: (node) =>
+        ElementApi.isElement(node) &&
+        (node.type === 'tableCell' ||
+          node.type === 'tableHeaderCell' ||
+          node.type === 'td' ||
+          node.type === 'th'),
+    })
+  );
+};
+
 export function CodeBlockElement({
   addon,
   defaultLineWrap = false,
   showLanguageLabel = true,
   ...props
 }: CodeBlockElementProps) {
-  const [lineWrap, setLineWrap] = React.useState(defaultLineWrap);
+  const [lineWrap, setLineWrap] = React.useState(
+    () => defaultLineWrap || isInsideTableCell(props.editor, props.element)
+  );
 
   React.useEffect(() => {
     const highlight = props.editor.plugin(CodeHighlightPlugin);

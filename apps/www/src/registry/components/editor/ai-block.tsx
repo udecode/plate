@@ -718,28 +718,37 @@ export function AiBlockElement(
     docMeta: refreshContext.docMeta,
     frontmatter: refreshContext.frontmatter,
   });
+  const isPreview = authoredView !== null && 'preview' in authoredView;
+  const effectiveReadOnly = readOnly || isPreview;
   const hasPrompt = prompt.trim().length > 0;
-  const showForm = !readOnly && (editing || !hasPrompt);
+  const hasBodyContent = NodeApi.string(element).trim().length > 0;
+  const showForm = !effectiveReadOnly && (editing || !hasPrompt);
+  const hideEmptyBody =
+    !hasBodyContent && !busy && (showForm || effectiveReadOnly);
   const {
     attach: attachChromeSurface,
     exit: exitChromeSurface,
     surfaceProps: chromeSurfaceProps,
   } = useForeignSurface({
     at: element,
-    exitOnEscape: readOnly ? false : 'block',
+    exitOnEscape: effectiveReadOnly ? false : 'block',
     onExit: () => {
       if (editing && hasPrompt) {
         setEditing(false);
       }
       return false;
     },
-    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    undo: effectiveReadOnly
+      ? undefined
+      : { focusPolicy: 'preserve', mode: 'host' },
   });
   const { attach: attachStatusSurface, surfaceProps: statusSurfaceProps } =
     useForeignSurface({
       at: element,
-      exitOnEscape: readOnly ? false : 'block',
-      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+      exitOnEscape: effectiveReadOnly ? false : 'block',
+      undo: effectiveReadOnly
+        ? undefined
+        : { focusPolicy: 'preserve', mode: 'host' },
     });
   const lastSourceHash =
     lastRefresh?.sourceHash ?? pendingSourceHash ?? storedSource?.sourceHash;
@@ -926,7 +935,6 @@ export function AiBlockElement(
         : lastRefresh && lastOutcome === 'rejected'
           ? 'Last refresh rejected'
           : null;
-  const isPreview = authoredView !== null && 'preview' in authoredView;
   const canReview = pendingAt !== null && (!readOnly || isPreview) && !busy;
 
   return (
@@ -944,6 +952,7 @@ export function AiBlockElement(
           <AiBlockPromptForm
             blockId={blockId}
             editing={editing}
+            hasBody={!hideEmptyBody}
             prompt={prompt}
             scope={scope}
             targetId={targetId}
@@ -953,7 +962,10 @@ export function AiBlockElement(
           />
         ) : (
           <div
-            className="flex flex-col gap-1.5 border-b border-border/80 bg-muted/30 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-2"
+            className={cn(
+              'flex flex-col gap-1.5 bg-muted/30 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-2',
+              !hideEmptyBody && 'border-b border-border/80'
+            )}
             data-slot="ai-block-header"
           >
             <div className="flex min-w-0 flex-1 items-start gap-2 sm:grow-999 sm:basis-40 sm:items-center">
@@ -992,7 +1004,7 @@ export function AiBlockElement(
               >
                 {scopeLabel}
               </span>
-              {readOnly ? null : (
+              {effectiveReadOnly ? null : (
                 <div className="ms-auto flex shrink-0 items-center gap-0.5">
                   <Button
                     aria-label="Edit AI prompt"
@@ -1071,7 +1083,11 @@ export function AiBlockElement(
         ) : null}
       </div>
       <div
-        className={cn('px-3 py-2', busy && 'pointer-events-none opacity-40')}
+        className={cn(
+          hideEmptyBody ? 'h-0 overflow-hidden' : 'px-3 py-2',
+          busy && 'pointer-events-none opacity-40'
+        )}
+        data-slot="ai-block-body"
       >
         {props.children}
       </div>
@@ -1151,6 +1167,7 @@ export function AiBlockElement(
 function AiBlockPromptForm({
   blockId,
   editing,
+  hasBody = true,
   onCancel,
   onExitSurface,
   onSubmit,
@@ -1161,6 +1178,7 @@ function AiBlockPromptForm({
   blockId: string;
   /** The user opened the form, as opposed to a block that has no prompt yet. */
   editing: boolean;
+  hasBody?: boolean;
   prompt: string;
   scope: AiBlockContextScope;
   targetId: string | undefined;
@@ -1212,7 +1230,10 @@ function AiBlockPromptForm({
 
   return (
     <form
-      className="flex flex-col gap-2 border-b border-border/80 bg-muted/30 p-3"
+      className={cn(
+        'flex flex-col gap-2 bg-muted/30 p-3',
+        hasBody && 'border-b border-border/80'
+      )}
       data-slot="ai-block-form"
       onSubmit={(event) => {
         event.preventDefault();
