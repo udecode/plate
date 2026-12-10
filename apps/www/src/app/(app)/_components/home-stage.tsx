@@ -295,10 +295,10 @@ function StageBar({
           className={isHomeProApp(app) ? 'size-[18px]' : 'text-foreground'}
           id={app}
         />
-        <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight max-md:flex-1">
+        <h2 className="shrink-0 text-sm font-semibold tracking-tight whitespace-nowrap">
           {meta.label[locale]}
         </h2>
-        <p className="hidden min-w-0 truncate text-sm text-muted-foreground md:block">
+        <p className="hidden min-w-0 flex-1 truncate text-sm text-muted-foreground md:block">
           {meta.value[locale]}
         </p>
         {app === 'docs' && (
@@ -311,17 +311,23 @@ function StageBar({
       <div className="flex shrink-0 items-center gap-1.5">
         {isHomeProApp(app) ? (
           <>
+            <Button asChild className={BAR_BUTTON} size="sm" variant="ghost">
+              <Link href={hrefWithLocale('/pricing', locale)}>
+                {locale === 'cn' ? (
+                  copy.pricing
+                ) : (
+                  <span>
+                    Pro<span className="max-sm:hidden"> pricing</span>
+                  </span>
+                )}
+              </Link>
+            </Button>
             <Button
               asChild
               className={cn(BAR_BUTTON, 'max-sm:hidden')}
               size="sm"
-              variant="ghost"
+              variant="outline"
             >
-              <Link href={hrefWithLocale('/pricing', locale)}>
-                {copy.pricing}
-              </Link>
-            </Button>
-            <Button asChild className={BAR_BUTTON} size="sm" variant="outline">
               <a
                 href={TEMPLATE_DEMOS[app].demoHref}
                 rel="noreferrer"
@@ -392,45 +398,86 @@ function ProBridgeBar({
 
 function StageView({
   app,
+  locale,
   playgroundPreviewData,
 }: {
   app: Exclude<HomeAppId, 'docs' | 'overview'>;
+  locale: HomeLocale;
   playgroundPreviewData: PlaygroundPreviewData | null;
 }) {
   if (isHomeProApp(app)) {
     const template = TEMPLATE_DEMOS[app];
+    const meta = getHomeApp(app);
 
     return (
       <div
         className={cn(
           'relative overflow-hidden bg-background',
-          HOME_STAGE_BODY_HEIGHT
+          'md:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))]'
         )}
         data-slot="home-stage-embed"
       >
-        <Image
-          alt=""
-          aria-hidden
-          className="pointer-events-none absolute inset-0 size-full object-cover object-top opacity-40 blur-[1px] dark:hidden"
-          height={760}
-          src={template.lightImage}
-          width={1200}
-        />
-        <Image
-          alt=""
-          aria-hidden
-          className="pointer-events-none absolute inset-0 hidden size-full object-cover object-top opacity-40 blur-[1px] dark:block"
-          height={760}
-          src={template.darkImage}
-          width={1200}
-        />
-        <TemplateEmbedFrame
-          className="relative z-10 bg-transparent"
-          demoHref={template.demoHref}
-          embedOrigin={template.embedOrigin}
-          embedUrl={template.embedUrl}
-          title={template.name}
-        />
+        <div className="flex flex-col gap-4 p-4 md:hidden">
+          <div className="overflow-hidden rounded-xl border bg-muted/30 shadow-xs">
+            <Image
+              alt={template.name}
+              className="aspect-[16/10] w-full object-cover object-left-top dark:hidden"
+              height={760}
+              src={template.lightImage}
+              width={1200}
+            />
+            <Image
+              alt={template.name}
+              className="hidden aspect-[16/10] w-full object-cover object-left-top dark:block"
+              height={760}
+              src={template.darkImage}
+              width={1200}
+            />
+          </div>
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-pretty text-muted-foreground">
+              {meta.value[locale]}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild size="sm">
+                <a href={template.demoHref} rel="noreferrer" target="_blank">
+                  {COPY[locale].newTab}
+                  <ArrowUpRightIcon className="size-3.5" />
+                </a>
+              </Button>
+              <Button asChild size="sm" variant="outline">
+                <Link href={hrefWithLocale('/pricing', locale)}>
+                  {COPY[locale].pricing}
+                </Link>
+              </Button>
+            </div>
+          </div>
+        </div>
+        <div className="relative hidden size-full md:block">
+          <Image
+            alt=""
+            aria-hidden
+            className="pointer-events-none absolute inset-0 size-full object-cover object-left-top dark:hidden"
+            height={760}
+            src={template.lightImage}
+            width={1200}
+          />
+          <Image
+            alt=""
+            aria-hidden
+            className="pointer-events-none absolute inset-0 hidden size-full object-cover object-left-top dark:block"
+            height={760}
+            src={template.darkImage}
+            width={1200}
+          />
+          <TemplateEmbedFrame
+            className="relative z-10 bg-transparent"
+            demoHref={template.demoHref}
+            embedOrigin={template.embedOrigin}
+            embedUrl={template.embedUrl}
+            title={template.name}
+          />
+        </div>
       </div>
     );
   }
@@ -541,6 +588,7 @@ export function HomeStage({
             ) : (
               <StageView
                 app={app}
+                locale={locale}
                 playgroundPreviewData={playgroundPreviewData}
               />
             )}

@@ -258,17 +258,16 @@ export function HomePromptView() {
   return (
     <div
       className={cn(
-        'grid overflow-hidden lg:grid-cols-[minmax(0,1fr)_21rem]',
-        HOME_STAGE_BODY_HEIGHT,
+        'grid lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem-var(--home-stage-footer,0px)))] lg:grid-cols-[minmax(0,1fr)_21rem] lg:overflow-hidden',
         CANVAS
       )}
     >
       <div
         ref={chatRef}
-        className="flex min-h-0 min-w-0 flex-col justify-end overflow-hidden px-4 py-4 sm:px-8 sm:py-5"
+        className="flex min-h-0 min-w-0 flex-col justify-end overflow-hidden px-3 py-3 sm:px-8 sm:py-5"
       >
         <LazyPromptComposer
-          className="flex min-h-0 max-w-[44rem] flex-1 flex-col justify-end [&_[data-slot=prompt-messages]]:min-h-0 [&_[data-slot=prompt-messages]]:overflow-y-auto [&_[data-slot=prompt-messages]]:[mask-image:linear-gradient(to_bottom,transparent,black_2.5rem)] [&_[data-slot=prompt-messages]]:pt-6 [&_[data-slot=prompt-messages]]:pr-1"
+          className="flex min-h-0 max-w-[44rem] flex-1 flex-col justify-end [&_[data-slot=prompt-messages]]:min-h-0 [&_[data-slot=prompt-messages]]:overflow-y-auto [&_[data-slot=prompt-messages]]:[mask-image:linear-gradient(to_bottom,transparent,black_1.5rem)] [&_[data-slot=prompt-messages]]:pt-3"
           commands={PROMPT_CONTRACT_COMMANDS}
           initialFiles={files}
           initialMessages={HOME_PROMPT_MESSAGES}
@@ -280,35 +279,35 @@ export function HomePromptView() {
       </div>
       <aside
         aria-label="Prompt context"
-        className="hidden min-h-0 min-w-0 flex-col gap-3 overflow-y-auto border-l bg-background p-4 lg:flex"
+        className="hidden min-h-0 min-w-0 flex-col gap-2.5 overflow-y-auto border-l bg-background p-3.5 lg:flex"
       >
         <PanelLabel>In context</PanelLabel>
         <section className="rounded-lg border">
-          <header className="flex items-center gap-2 border-b px-3 py-2 text-xs font-medium">
+          <header className="flex items-center gap-2 border-b px-3 py-1.5 text-xs font-medium">
             <FileTextIcon className="size-3.5 text-muted-foreground" />@
             {HOME_PROMPT.file.label}
             <span className="ml-auto font-normal text-muted-foreground">
               Section 8.2
             </span>
           </header>
-          <div className="px-3 py-2.5">
+          <div className="px-3 py-2">
             <ClauseExcerpt />
           </div>
         </section>
         <section className="rounded-lg border">
-          <header className="flex items-center gap-2 border-b px-3 py-2 text-xs font-medium">
+          <header className="flex items-center gap-2 border-b px-3 py-1.5 text-xs font-medium">
             <QuoteIcon className="size-3.5 text-muted-foreground" />
             Cited reply
           </header>
-          <p className="border-l-2 border-foreground/30 px-3 py-2.5 text-[13px] leading-5 text-muted-foreground">
+          <p className="border-l-2 border-foreground/30 px-3 py-2 text-[13px] leading-5 text-muted-foreground">
             {HOME_PROMPT.citeText}
           </p>
         </section>
-        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">
-          <header className="flex items-center gap-2 border-b px-3 py-2 font-mono text-xs font-medium">
+        <section className="flex min-h-0 flex-col overflow-hidden rounded-lg border">
+          <header className="flex items-center gap-2 border-b px-3 py-1.5 font-mono text-xs font-medium">
             {HOME_PROMPT.attachment}
           </header>
-          <pre className="min-h-0 flex-1 overflow-auto bg-muted/40 px-3 py-2.5 font-mono text-xs leading-[1.6] text-foreground/90">
+          <pre className="min-h-0 overflow-auto bg-muted/40 px-3 py-2 font-mono text-xs leading-[1.55] text-foreground/90">
             {HOME_PROMPT_DIFF}
           </pre>
         </section>
@@ -331,7 +330,7 @@ export function HomeMarkdownView() {
     <LazyMarkdownEditor
       className={cn(
         HOME_STAGE_BODY_HEIGHT,
-        'rounded-none border-0 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)] shadow-none [&_[data-editor=true]]:px-[max(1.5rem,calc(50%-24rem))] [&_[data-editor=true]]:pt-5 [&_[data-editor=true]>:first-child]:mt-0 [&_textarea]:px-[max(1.5rem,calc(50%-24rem))]'
+        'rounded-none border-0 [mask-image:linear-gradient(to_bottom,black_calc(100%-3rem),transparent)] shadow-none [&_[data-editor=true]]:px-[max(1.5rem,calc(50%-24rem))] [&_[data-editor=true]]:pt-5 [&_[data-editor=true]>:first-child]:mt-0 [&_textarea]:px-[max(1.5rem,calc(50%-24rem))]'
       )}
       value={markdown}
       onChange={setMarkdown}
@@ -833,7 +832,7 @@ function RedlineMessage({
               <span className="font-mono text-xs">playbooks/liability.md</span>
             </span>
           </p>
-          <div className="flex items-center gap-1.5 border-t bg-muted/30 px-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 border-t bg-muted/30 px-2 py-1.5">
             {status === 'pending' ? (
               <>
                 <Button
@@ -852,8 +851,8 @@ function RedlineMessage({
                 >
                   Dismiss
                 </Button>
-                <span className="ms-auto truncate text-xs text-muted-foreground">
-                  Applies to §8.2
+                <span className="ms-auto shrink-0 text-xs text-muted-foreground">
+                  <span className="max-sm:hidden">Applies to </span>§8.2
                 </span>
               </>
             ) : (
@@ -899,7 +898,7 @@ function MsaDocument({
           <p className={cn('truncate text-[15px] font-semibold', LEGAL_SERIF)}>
             {HOME_MSA.title}
           </p>
-          <p className="truncate text-xs text-muted-foreground">
+          <p className="text-xs text-pretty text-muted-foreground">
             {HOME_MSA.parties}
           </p>
         </div>
@@ -1023,10 +1022,10 @@ export function HomeCommentView() {
           <span className="truncate text-sm font-semibold">
             8.2 Liability cap
           </span>
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          <span className="hidden shrink-0 text-xs text-muted-foreground tabular-nums sm:inline">
             {replies} {replies === 1 ? 'reply' : 'replies'}
           </span>
-          <span aria-hidden className="ms-auto hidden -space-x-1.5 sm:flex">
+          <span aria-hidden className="ms-auto hidden -space-x-1 sm:flex">
             {['Maya Chen', 'Devon Brooks', 'Ana Ruiz'].map((name) => (
               <span
                 key={name}
@@ -1067,7 +1066,7 @@ export function HomeCommentView() {
         </header>
         <ol
           ref={listRef}
-          className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_2.5rem)] px-2 pt-6 pb-2"
+          className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_1rem)] px-2 pt-2.5 pb-2"
         >
           <li aria-hidden className="mt-auto" />
           {items.map((item, index) => {
@@ -1120,7 +1119,7 @@ export function HomeCommentView() {
           <LazyCommentEditor
             className="[&_[aria-label=Comment]]:min-h-11"
             mentionSources={THREAD_MENTIONS}
-            placeholder="Reply to thread... (@ to mention, : for emoji)"
+            placeholder="Reply… (@ mention, : emoji)"
             submitLabel="Reply"
             onSubmit={handleSubmit}
           />
@@ -1149,7 +1148,7 @@ export function HomeBasicView() {
     >
       <section className="flex min-h-0 min-w-0 flex-col gap-4 rounded-xl border bg-background p-5">
         <PanelLabel>New matter</PanelLabel>
-        <dl className="grid grid-cols-2 gap-3 text-sm xl:grid-cols-4">
+        <dl className="grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2 2xl:grid-cols-4">
           {INTAKE_FIELDS.map(([label, fieldValue]) => (
             <div key={label} className="min-w-0">
               <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -1162,7 +1161,7 @@ export function HomeBasicView() {
         <div className="flex min-h-0 flex-1 flex-col gap-1.5">
           <span className="text-xs text-muted-foreground">Summary</span>
           <LazyBasicEditor
-            className="min-h-0 flex-1 shadow-none [&_[data-editor=true]]:px-4 [&_[data-editor=true]>:first-child]:mt-0 [&_[data-slot=editor-container]]:min-h-0"
+            className="min-h-0 flex-1 shadow-none [&_[data-editor=true]]:px-4 [&_[data-editor=true]]:pb-5 [&_[data-editor=true]>:first-child]:mt-0 [&_[data-slot=editor-container]]:min-h-0 [&_[data-slot=editor-container]]:[mask-image:linear-gradient(to_bottom,black_86%,transparent_100%)]"
             initialValue={HOME_BASIC_VALUE}
             onValueChange={setValue}
           />
@@ -1177,7 +1176,7 @@ export function HomeBasicView() {
           </span>
         </header>
         <pre
-          className="min-h-0 flex-1 overflow-auto [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-4 py-3 font-mono text-xs leading-[1.65] text-foreground/90"
+          className="min-h-0 flex-1 overflow-auto [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-4 py-3 font-mono text-xs leading-[1.65] break-words whitespace-pre-wrap text-foreground/90"
           data-slot="home-basic-json"
         >
           {JSON.stringify(value, null, 2)}

@@ -181,7 +181,13 @@ const useLiveMeasure = <T extends Record<string, unknown>>(
  * A scripted teammate caret. It reads its position from the live DOM, so it
  * follows reflow and edits, and steps through the review stops on a timer.
  */
-function MayaPresence({ container }: { container: HTMLElement | null }) {
+function MayaPresence({
+  compact,
+  container,
+}: {
+  compact: boolean;
+  container: HTMLElement | null;
+}) {
   const [stop, setStop] = React.useState(0);
 
   React.useEffect(() => {
@@ -201,13 +207,27 @@ function MayaPresence({ container }: { container: HTMLElement | null }) {
           root,
           HOME_DOCS_PRESENCE[(stop + step) % HOME_DOCS_PRESENCE.length]
         );
+        const block =
+          range?.startContainer.parentElement?.closest<HTMLElement>(
+            '[data-slate-node="element"], h1, h2, p'
+          ) ?? null;
 
         range?.collapse(false);
 
         const box = range && boxOf(root, range);
 
         if (box) {
+          if (compact && box.top + box.height > root.clientHeight - 28) {
+            continue;
+          }
+
+          const frame = root.getBoundingClientRect();
+          const blockTop = block
+            ? block.getBoundingClientRect().top - frame.top + root.scrollTop
+            : box.top;
+
           return {
+            below: box.top - blockTop > 6,
             flip: box.left > root.clientWidth - MAYA_LABEL_WIDTH,
             height: box.height,
             left: box.left,
@@ -218,7 +238,7 @@ function MayaPresence({ container }: { container: HTMLElement | null }) {
 
       return null;
     },
-    [stop]
+    [compact, stop]
   );
   const caret = useLiveMeasure(container, read);
 
@@ -238,8 +258,15 @@ function MayaPresence({ container }: { container: HTMLElement | null }) {
     >
       <span
         className={cn(
-          'absolute bottom-full rounded-sm px-1 text-xs leading-4 font-semibold whitespace-nowrap text-white',
-          caret.flip ? 'right-0 rounded-br-none' : 'left-0 rounded-bl-none'
+          'absolute rounded-sm px-1 text-xs leading-4 font-semibold whitespace-nowrap text-white',
+          caret.below ? 'top-full' : 'bottom-full',
+          caret.flip
+            ? caret.below
+              ? 'right-0 rounded-tr-none'
+              : 'right-0 rounded-br-none'
+            : caret.below
+              ? 'left-0 rounded-tl-none'
+              : 'left-0 rounded-bl-none'
         )}
         style={{ backgroundColor: HOME_MAYA_COLOR }}
       >
@@ -431,14 +458,22 @@ function PlateAiLint({
  * narrow editor shows the open thread as a sheet over the text, so it stays
  * closed there.
  */
-function OpenThread({ container }: { container: HTMLElement | null }) {
+function OpenThread({
+  compact,
+  container,
+}: {
+  compact: boolean;
+  container: HTMLElement | null;
+}) {
   const editor = useEditor();
 
   React.useEffect(() => {
-    if (!container || container.clientWidth < MARGIN_COLUMN_MIN) return;
+    const minWidth = compact ? MARGIN_COLUMN_MIN : 860;
+
+    if (!container || container.clientWidth < minWidth) return;
 
     editor.plugin(CommentsPlugin).api.setActive([HOME_DOCS_THREAD]);
-  }, [container, editor]);
+  }, [compact, container, editor]);
 
   return null;
 }
@@ -535,7 +570,7 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
               // avatar indent and sets its rationale smaller. On short screens
               // the thread drops its reply box so both cards fit the tile.
               compact &&
-                '[&_[data-suggestion-review]>div]:ps-0 [&_[data-slot=suggestion-reason]]:py-1.5 [&_[data-slot=suggestion-reason]]:text-[13px] [@media(max-height:1000px)]:[&_[data-comment-thread]>div:has([data-slot=comment-composer])]:hidden'
+                '[&_[data-suggestion-review]>div]:ps-0 [&_[data-slot=suggestion-reason]]:py-1.5 [&_[data-slot=suggestion-reason]]:text-[13px] [@media(max-height:1000px)]:[&_[data-comment-thread]>div:nth-of-type(n+2)]:hidden'
             )}
             data-compact={compact ? '' : undefined}
           >
@@ -547,8 +582,8 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
                   // The start padding clears the block gutter, which hangs
                   // 22px left of each block and holds the lock on §8.4.
                   compact
-                    ? 'ps-9 pe-5 pt-4 pb-6 text-sm [&_h1]:text-[1.375rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
-                    : 'ps-[max(2.25rem,calc(50%-470px))] pe-6 pt-8 pb-16',
+                    ? 'ps-9 pe-5 pt-4 pb-6 text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
+                    : 'ps-5 pe-4 pt-6 pb-16 sm:ps-[max(2.25rem,calc(50%-470px))] sm:pe-6 sm:pt-8',
                   // The margin column is reserved only while it has cards.
                   // Clearing the last one eases the text back to full width;
                   // a new card reserves the column at once so it never opens
@@ -556,20 +591,20 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
                   cards
                     ? compact
                       ? '@min-[560px]:pe-[264px]'
-                      : '@min-[720px]:pe-[max(324px,calc(50%-170px))]'
+                      : '@min-[860px]:pe-[max(324px,calc(50%-170px))]'
                     : [
                         'transition-[padding] duration-300 ease-out motion-reduce:transition-none',
                         compact
                           ? '@min-[560px]:pe-9'
-                          : '@min-[720px]:ps-[max(2.25rem,calc(50%-340px))] @min-[720px]:pe-[max(2.25rem,calc(50%-340px))]',
+                          : '@min-[860px]:ps-[max(2.25rem,calc(50%-340px))] @min-[860px]:pe-[max(2.25rem,calc(50%-340px))]',
                       ]
                 )}
                 variant="none"
               />
             </EditorContainer>
-            <MayaPresence container={container} />
+            <MayaPresence compact={compact} container={container} />
             <PlateAiLint container={container} frame={frame} />
-            <OpenThread container={container} />
+            <OpenThread compact={compact} container={container} />
           </EditorFrame>
         </EditorRoot>
       </UserDirectoryProvider>

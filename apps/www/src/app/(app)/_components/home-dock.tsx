@@ -38,7 +38,7 @@ function DockButton({
       aria-label={label}
       aria-selected={active}
       className={cn(
-        'group/dock relative flex h-9 w-full min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:h-auto md:w-[4.75rem] md:shrink-0 md:snap-start md:px-1.5 md:pt-2 md:pb-2.5',
+        'group/dock relative flex h-9 w-full min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:h-auto md:w-[4.125rem] md:shrink-0 md:snap-start md:px-1 md:pt-2 md:pb-2.5 lg:w-[4.75rem] lg:px-1.5',
         active
           ? 'bg-muted text-foreground'
           : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted'
@@ -143,7 +143,7 @@ export function HomeDock({
   return (
     <nav
       className={cn(
-        'pointer-events-none mt-3 flex justify-center md:sticky md:bottom-[max(0.75rem,env(safe-area-inset-bottom))] md:z-40 md:mt-4 md:px-2',
+        'pointer-events-none mt-3 flex justify-center lg:sticky lg:bottom-[max(0.75rem,env(safe-area-inset-bottom))] lg:z-40 lg:mt-4 lg:px-2',
         active === 'overview' &&
           'sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40'
       )}
@@ -154,7 +154,7 @@ export function HomeDock({
           ref={listRef}
           aria-label={TABLIST_LABEL[locale]}
           className={cn(
-            'no-scrollbar grid grid-cols-10 gap-0.5 overflow-x-auto p-1 md:flex md:flex-nowrap md:snap-x md:snap-mandatory md:items-center md:gap-1 md:p-1.5',
+            'no-scrollbar grid grid-cols-10 gap-0.5 overflow-x-auto p-1 md:flex md:flex-nowrap md:snap-x md:snap-mandatory md:items-center md:gap-0.5 md:p-1 lg:gap-1 lg:p-1.5',
             maskClass
           )}
           role="tablist"
@@ -168,6 +168,10 @@ export function HomeDock({
               onSelect={onSelect}
             />
           ))}
+          <span
+            aria-hidden
+            className="mx-0.5 hidden h-6 w-px shrink-0 bg-border md:block"
+          />
           {HOME_PRO_APPS.map((app) => (
             <DockButton
               key={app.id}

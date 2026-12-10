@@ -295,7 +295,7 @@ export function FixedToolbar({
       </FixedToolbarOverflowContext.Provider>
       {hasOverflow && (
         <div
-          className="ms-auto flex shrink-0 items-center"
+          className="flex shrink-0 items-center"
           data-slot="fixed-toolbar-overflow"
         >
           <div

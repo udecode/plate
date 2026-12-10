@@ -56,7 +56,7 @@ const COPY = {
     },
     demo: 'Live demo',
     description:
-      'Six production capabilities you can open, inspect, and copy directly into your codebase.',
+      'Production capabilities you can open, inspect, and copy directly into your codebase.',
     docs: 'Docs',
     eyebrow: 'Plate capabilities',
     heading: 'Built for real document apps',
@@ -229,31 +229,34 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
           ))}
 
           <article
-            className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground md:col-span-2 lg:col-span-3"
+            className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground md:col-span-2 md:grid md:grid-cols-2 lg:col-span-3 lg:flex lg:flex-col"
             data-slot="home-capabilities-bases"
           >
             <div
               aria-hidden
-              className="relative flex h-40 flex-col justify-center gap-2 overflow-hidden border-b bg-muted/60 px-5 font-mono text-xs dark:bg-muted/30"
+              className="relative h-40 overflow-hidden border-b bg-muted/60 md:h-auto md:border-r md:border-b-0 lg:h-40 lg:border-r-0 lg:border-b dark:bg-muted/30"
             >
-              <p className="truncate">
-                <span className="text-muted-foreground select-none">$ </span>
-                npx shadcn@latest add @plate/editor-kit
-              </p>
-              {['ui-sdk', 'Base UI', 'Radix'].map((base, index) => (
-                <p
-                  key={base}
-                  className="flex items-center gap-2 text-muted-foreground"
-                >
-                  <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
-                  {base}
-                  {index === 0 && (
-                    <span className="rounded border px-1 font-sans text-[10px]">
-                      default
-                    </span>
-                  )}
+              <Sheet className="inset-x-5 top-5 bottom-0 flex flex-col justify-center gap-1.5 rounded-b-none border-b-0 font-mono text-[11px] sm:text-xs">
+                <p className="leading-4">
+                  <span className="text-muted-foreground select-none">$ </span>
+                  npx shadcn@latest add{' '}
+                  <span className="whitespace-nowrap">@plate/editor-kit</span>
                 </p>
-              ))}
+                {['ui-sdk', 'Base UI', 'Radix'].map((base, index) => (
+                  <p
+                    key={base}
+                    className="flex items-center gap-2 text-muted-foreground"
+                  >
+                    <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
+                    {base}
+                    {index === 0 && (
+                      <span className="rounded border px-1 font-sans text-[10px]">
+                        default
+                      </span>
+                    )}
+                  </p>
+                ))}
+              </Sheet>
             </div>
             <div className="flex flex-1 flex-col gap-1.5 p-5">
               <h3 className="font-semibold tracking-tight">
@@ -533,7 +536,7 @@ function Specimen({ id }: { id: CapabilityId }) {
     }
     case 'guardrails': {
       return (
-        <Sheet className="inset-x-5 top-5 bottom-0 rounded-b-none border-b-0">
+        <Sheet className="inset-x-5 top-5 bottom-0 flex flex-col justify-center gap-2 rounded-b-none border-b-0">
           <p className="text-xs leading-relaxed text-muted-foreground">
             Our fund offers{' '}
             <span className="text-foreground underline decoration-red-500 decoration-wavy underline-offset-2">
@@ -541,26 +544,26 @@ function Specimen({ id }: { id: CapabilityId }) {
             </span>{' '}
             for every investor.
           </p>
-          <div className="absolute top-12 left-10 w-48 rounded-md border bg-popover p-2 text-xs shadow-md">
-            <div className="mb-1 font-medium text-red-600 dark:text-red-400">
-              Banned claim
-            </div>
-            <div className="flex items-center justify-between gap-2 text-muted-foreground">
-              <span className="truncate">
-                Use &quot;historical returns&quot;
+          <div className="rounded-md border bg-popover p-2 text-xs shadow-sm">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span className="font-medium text-red-600 dark:text-red-400">
+                Banned claim · FINRA 2210
               </span>
-              <span className="rounded bg-foreground px-1.5 py-px text-background">
+              <span className="rounded bg-foreground px-1.5 py-px font-medium text-background">
                 Fix
               </span>
             </div>
+            <p className="truncate text-muted-foreground">
+              Replace with &quot;historical returns&quot;
+            </p>
           </div>
         </Sheet>
       );
     }
     default: {
       return (
-        <div className="absolute inset-0 flex items-center gap-3 px-5">
-          <div className="h-24 w-20 shrink-0 rounded-md border bg-background p-2.5 shadow-xs">
+        <Sheet className="inset-x-5 top-5 bottom-0 flex items-center gap-3 rounded-b-none border-b-0">
+          <div className="h-20 w-16 shrink-0 rounded-md border bg-muted/30 p-2">
             <div className="flex flex-col gap-1.5">
               <Bar className="w-2/3 bg-foreground/30" />
               <Bar className="w-full" />
@@ -573,14 +576,14 @@ function Specimen({ id }: { id: CapabilityId }) {
             {['Email', 'DOCX', 'MD', 'PDF'].map((format) => (
               <span
                 key={format}
-                className="flex items-center justify-between gap-1 rounded-md border bg-background px-2 py-1.5 font-mono text-xs shadow-xs"
+                className="flex items-center justify-between gap-1 rounded-md border bg-card px-2 py-1.5 font-mono text-xs"
               >
                 {format}
                 <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
               </span>
             ))}
           </div>
-        </div>
+        </Sheet>
       );
     }
   }

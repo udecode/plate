@@ -170,10 +170,10 @@ export const homeDocsValue: EditorDocumentValue = {
           type: 'paragraph',
         },
       ],
-      icon: '🔒',
       id: 'lr.locked',
       locked: true,
       type: 'callout',
+      variant: 'note',
     },
     {
       children: [{ text: 'Sign-off' }],
@@ -283,9 +283,9 @@ export const homeDocsComments: SavedComments = {
  * it at every width, so her name tag never covers a line of text.
  */
 export const HOME_DOCS_PRESENCE: readonly string[] = [
-  'Go / no-go',
-  ' Dec\u00A018',
   HOME_DOCS_TITLE,
+  ' Dec\u00A018',
+  'Go / no-go',
 ];
 
 const clause = (label: string, value: string) =>

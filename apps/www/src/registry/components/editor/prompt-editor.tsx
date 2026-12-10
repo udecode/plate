@@ -968,7 +968,7 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
                 event.stopPropagation();
               }}
             >
-              <XIcon className="size-2.5" />
+              <XIcon className="size-3" />
             </button>
           </>
         )}

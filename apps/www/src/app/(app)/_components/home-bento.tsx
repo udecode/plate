@@ -6,7 +6,6 @@ import {
   ArrowUpIcon,
   ArrowUpRightIcon,
   BoldIcon,
-  FileSpreadsheetIcon,
   FileTextIcon,
   ItalicIcon,
   LinkIcon,
@@ -93,7 +92,13 @@ function TileHeader({
       <h3 className="shrink-0 text-[13px] font-semibold tracking-tight">
         {app.label[locale]}
       </h3>
-      <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+      <p
+        className={cn(
+          'min-w-0 flex-1 truncate text-xs text-muted-foreground',
+          children && 'max-sm:hidden',
+          pro && 'max-lg:hidden sm:max-lg:hidden'
+        )}
+      >
         {app.brief[locale]}
       </p>
       {children}
@@ -294,20 +299,20 @@ function PromptGlimpse() {
 }
 
 const MD_SOURCE: ReadonlyArray<readonly [string, string, string]> = [
-  ['h2', 'text-sky-700 dark:text-sky-400', '## Standard positions'],
+  ['h2', 'text-sky-700 dark:text-sky-400', '## Positions'],
   ['blank', '', ''],
-  ['head', '', '| Clause | Standard |'],
+  ['head', '', '| Clause | Cap |'],
   ['sep', 'text-muted-foreground', '| --- | --- |'],
-  ['row', '', '| 8.2 Cap | **12 months** |'],
-  ['todo', '', '- [x] Cap tied to fees'],
+  ['row', '', '| 8.2 | **12 mo** |'],
+  ['todo', '', '- [x] Fee cap'],
 ];
 
 function MarkdownGlimpse() {
   return (
     <div className="grid h-full grid-cols-2 divide-x">
-      <div className="min-w-0 bg-muted/40 px-2.5 py-2 font-mono text-[10px] leading-[1.7] dark:bg-muted/15">
+      <div className="min-w-0 overflow-hidden bg-muted/40 [mask-image:linear-gradient(to_right,black_88%,transparent)] px-2.5 py-2 font-mono text-[10px] leading-[1.7] dark:bg-muted/15">
         {MD_SOURCE.map(([id, tone, line], index) => (
-          <div key={id} className={cn('truncate whitespace-pre', tone)}>
+          <div key={id} className={cn('whitespace-pre', tone)}>
             <span className="mr-2 text-muted-foreground/50 select-none">
               {index + 1}
             </span>
@@ -315,27 +320,25 @@ function MarkdownGlimpse() {
           </div>
         ))}
       </div>
-      <div className="min-w-0 px-2.5 py-2">
+      <div className="min-w-0 overflow-hidden px-2.5 py-2">
         <p className="text-xs leading-4 font-semibold tracking-tight">
-          Standard positions
+          Positions
         </p>
         <div className="mt-1.5 overflow-hidden rounded-md border text-[10px] leading-none">
           <div className="grid grid-cols-[1fr_auto] gap-2 border-b bg-muted/50 px-1.5 py-1 font-medium text-muted-foreground">
             <span>Clause</span>
-            <span>Standard</span>
+            <span>Cap</span>
           </div>
           <div className="grid grid-cols-[1fr_auto] gap-2 px-1.5 py-1">
-            <span className="truncate">8.2 Cap</span>
-            <strong className="font-semibold">12 months</strong>
+            <span>8.2</span>
+            <strong className="font-semibold">12 mo</strong>
           </div>
         </div>
         <p className="mt-1.5 flex items-center gap-1.5 text-[10.5px] leading-none">
-          <span className="flex size-3 items-center justify-center rounded-[3px] bg-foreground text-[8px] text-background">
+          <span className="flex size-3 shrink-0 items-center justify-center rounded-[3px] bg-foreground text-[8px] text-background">
             ✓
           </span>
-          <span className="truncate text-muted-foreground line-through">
-            Cap tied to fees
-          </span>
+          <span className="text-muted-foreground line-through">Fee cap</span>
         </p>
       </div>
     </div>
@@ -377,17 +380,20 @@ function CommentGlimpse() {
           {first.initials}
         </span>
         <div className="min-w-0 flex-1 text-[11px] leading-[1.45]">
-          <p className="flex items-baseline gap-1.5">
+          <p className="flex min-w-0 items-baseline gap-1">
             <span className="shrink-0 font-semibold">{first.author}</span>
-            <span className="truncate text-[10px] text-muted-foreground">
-              {first.role} · {first.timestamp}
+            <span className="hidden min-w-0 truncate text-[10px] text-muted-foreground 2xl:inline">
+              {first.role}
+            </span>
+            <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
+              · {first.timestamp}
             </span>
           </p>
           <p className="truncate">
             <span className="rounded-sm bg-sky-500/15 px-0.5 font-medium text-sky-700 dark:text-sky-300">
               @Devon
             </span>{' '}
-            the 2x super-cap needs CFO sign-off before we send the redline.
+            the 2x super-cap needs CFO sign-off.
           </p>
           <span className="mt-1 flex">
             <GlimpseReactions reactions={first.reactions} />
@@ -399,20 +405,16 @@ function CommentGlimpse() {
           {second.initials}
         </span>
         <div className="min-w-0 flex-1 text-[11px] leading-[1.45]">
-          <p className="flex items-baseline gap-1.5">
+          <p className="flex min-w-0 items-baseline gap-1">
             <span className="shrink-0 font-semibold">{second.author}</span>
-            <span className="truncate text-[10px] text-muted-foreground">
-              {second.role} · {second.timestamp}
+            <span className="hidden min-w-0 truncate text-[10px] text-muted-foreground 2xl:inline">
+              {second.role}
+            </span>
+            <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
+              · {second.timestamp}
             </span>
           </p>
           <p className="truncate">{second.text}</p>
-          <span className="mt-1 flex items-center gap-1">
-            <span className="inline-flex h-4 min-w-0 items-center gap-1 rounded-md border bg-muted/40 px-1.5 text-[10px] text-muted-foreground">
-              <FileSpreadsheetIcon className="size-2.5 shrink-0 text-emerald-600" />
-              <span className="truncate">exposure-model.xlsx</span>
-            </span>
-            <GlimpseReactions reactions={second.reactions} />
-          </span>
         </div>
       </div>
     </div>
@@ -460,11 +462,11 @@ function BasicGlimpse() {
           )
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden px-3 py-2">
+      <div className="min-h-0 flex-1 overflow-hidden [mask-image:linear-gradient(to_bottom,black_80%,transparent)] px-3 py-2">
         <p className="text-[13px] leading-5 font-semibold tracking-tight">
           {title}
         </p>
-        <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-[1.5] text-muted-foreground">
+        <p className="mt-0.5 text-[11.5px] leading-[1.5] text-pretty text-muted-foreground">
           <strong className="font-semibold text-foreground">36-month</strong>{' '}
           renewal with new <em>data protection</em> terms and a{' '}
           <span className="text-foreground underline underline-offset-2">
@@ -474,9 +476,9 @@ function BasicGlimpse() {
         </p>
         <ul className="mt-1 space-y-px text-[11.5px] leading-[1.5]">
           {BASIC_BULLETS.map((item) => (
-            <li key={item} className="flex items-center gap-2 ps-1">
-              <span className="size-1 shrink-0 rounded-full bg-foreground/70" />
-              <span className="truncate">{item}</span>
+            <li key={item} className="flex items-start gap-2 ps-1">
+              <span className="mt-[7px] size-1 shrink-0 rounded-full bg-foreground/70" />
+              <span>{item}</span>
             </li>
           ))}
         </ul>
@@ -486,28 +488,24 @@ function BasicGlimpse() {
 }
 
 /**
- * Crops past each template's left sidebar/chat rail by pinning the right edge
- * and sizing width so the document canvas starts cleanly at every viewport.
+ * Anchors every Pro preview cleanly from the document top with uniform zoom so
+ * titles stay readable and never start mid-element on mobile or desktop.
  */
 const PRO_CROP: Record<
   TemplateAppId,
-  { anchor: 'bottom' | 'top'; offsetPct: number; widthPct: number }
+  { translateX: number; translateY: number; widthPct: number }
 > = {
-  agent: { anchor: 'bottom', offsetPct: 0, widthPct: 147 },
-  paper: { anchor: 'top', offsetPct: 7, widthPct: 128 },
-  space: { anchor: 'top', offsetPct: 8, widthPct: 130 },
+  agent: { translateX: -31.4, translateY: -13.4, widthPct: 146 },
+  paper: { translateX: -21.4, translateY: 0, widthPct: 128 },
+  space: { translateX: -20.4, translateY: 0, widthPct: 126 },
 };
 
 function ProShot({ id }: { id: TemplateAppId }) {
   const template = TEMPLATE_DEMOS[id];
   const crop = PRO_CROP[id];
-  const style: React.CSSProperties =
-    crop.anchor === 'bottom'
-      ? { bottom: `${-crop.offsetPct}%`, width: `${crop.widthPct}%` }
-      : { top: `${-crop.offsetPct}%`, width: `${crop.widthPct}%` };
 
   return (
-    <>
+    <div className="relative size-full overflow-hidden [mask-image:linear-gradient(to_bottom,black_68%,transparent_98%)]">
       {[
         { className: 'dark:hidden', src: template.lightImage },
         { className: 'hidden dark:block', src: template.darkImage },
@@ -516,18 +514,21 @@ function ProShot({ id }: { id: TemplateAppId }) {
           key={image.src}
           alt=""
           className={cn(
-            'absolute right-0 h-auto min-h-full max-w-none object-cover object-right',
+            'absolute top-0 left-0 h-auto max-w-none',
             image.className
           )}
           height={760}
           loading="eager"
           sizes="(min-width: 1024px) 640px, 100vw"
           src={image.src}
-          style={style}
+          style={{
+            transform: `translate(${crop.translateX}%, ${crop.translateY}%)`,
+            width: `${crop.widthPct}%`,
+          }}
           width={1200}
         />
       ))}
-    </>
+    </div>
   );
 }
 
@@ -570,7 +571,12 @@ export function HomeBento({
       <div
         // The document runs past the frame; fade it out instead of cutting a
         // table row in half.
-        className="min-h-0 flex-1 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]"
+        className={cn(
+          'min-h-0 flex-1',
+          expanded
+            ? '[mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]'
+            : '[mask-image:linear-gradient(to_bottom,black_calc(100%-3.5rem),transparent_calc(100%-0.5rem))]'
+        )}
         data-slot={expanded ? 'home-starter-canvas' : 'home-docs-live'}
       >
         <LazyDocsEditor compact={!expanded} />

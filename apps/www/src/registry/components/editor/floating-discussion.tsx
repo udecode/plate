@@ -387,7 +387,7 @@ const readColumnMinTop = (
   column: HTMLElement,
   editable: HTMLElement | null
 ) => {
-  let minTop = editable?.hasAttribute('data-editor-paged') ? PAGED_MIN_TOP : 0;
+  let minTop = editable?.hasAttribute('data-editor-paged') ? PAGED_MIN_TOP : 16;
   const scope =
     column.offsetParent instanceof HTMLElement ? column.offsetParent : null;
   const findButton = scope?.querySelector('[data-slot="find-button"]');
@@ -456,8 +456,8 @@ function FloatingCard({
       className={cn(
         'pointer-events-auto absolute inset-x-0 top-0 rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xs transition-[translate,opacity] duration-150 ease-out motion-reduce:transition-none',
         animate && placed && 'transition-[transform,translate,opacity]',
-        'data-[active=true]:z-10 data-[active=true]:-translate-x-1.5 data-[active=true]:border-foreground/20 data-[active=true]:bg-popover data-[active=true]:shadow-md data-[active=true]:ring-1 data-[active=true]:ring-ring/25',
-        'data-[hover=true]:-translate-x-0.5 data-[hover=true]:border-foreground/15 data-[hover=true]:bg-popover',
+        'data-[active=true]:z-10 data-[active=true]:border-foreground/20 data-[active=true]:bg-popover data-[active=true]:shadow-md data-[active=true]:ring-1 data-[active=true]:ring-ring/25',
+        'data-[hover=true]:border-foreground/15 data-[hover=true]:bg-popover',
         top === undefined && 'invisible'
       )}
       data-active={active}

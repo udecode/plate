@@ -216,6 +216,17 @@ function PagedEditorSurface({
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const [size, setSize] = React.useState({ height: 0, width: 0 });
+  const mobileCheckedRef = React.useRef(false);
+
+  // Reflow to readable 16px pageless text on phone viewports instead of
+  // shrinking an 816px Letter sheet to ~6px type; users can still pick Letter.
+  React.useEffect(() => {
+    if (mobileCheckedRef.current) return;
+    mobileCheckedRef.current = true;
+    if (window.matchMedia('(max-width: 639px)').matches) {
+      pagination.setEnabled(false);
+    }
+  }, [pagination]);
 
   const pageWidth =
     layout?.pages.reduce((max, item) => Math.max(max, item.width), 0) ||
@@ -396,7 +407,8 @@ function PagedEditorSurface({
           >
             <SelectTrigger
               aria-label="Page format"
-              className="h-8 w-24 text-xs"
+              className="h-7! w-auto min-w-[4.5rem] gap-1 border-input px-2 text-xs shadow-none"
+              size="sm"
             >
               <SelectValue />
             </SelectTrigger>
@@ -415,7 +427,8 @@ function PagedEditorSurface({
             >
               <SelectTrigger
                 aria-label="Zoom"
-                className="hidden h-8 w-20 text-xs 2xl:inline-flex"
+                className="hidden h-7! w-20 border-input px-2 text-xs shadow-none 2xl:inline-flex"
+                size="sm"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -430,9 +443,10 @@ function PagedEditorSurface({
           ) : null}
           <Button
             aria-label="Page setup"
+            className="h-7 gap-1 px-2 text-xs shadow-none"
             size="sm"
             type="button"
-            variant="ghost"
+            variant="outline"
             onClick={() => setSetupOpen(true)}
             onMouseDown={(event) => event.preventDefault()}
           >
@@ -441,7 +455,12 @@ function PagedEditorSurface({
           </Button>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger>
-              <Button size="sm" type="button" variant="outline">
+              <Button
+                className="h-7 gap-1 px-2 text-xs shadow-none"
+                size="sm"
+                type="button"
+                variant="outline"
+              >
                 <PrinterIcon className="size-3.5" />
                 <span className="hidden lg:inline">Export</span>
                 <ChevronDownIcon className="size-3.5" />
@@ -474,7 +493,9 @@ function PagedEditorSurface({
         ref={canvasRef}
         className={cn(
           'flex-1 overflow-x-auto py-6 print:overflow-visible! print:bg-transparent! print:py-0!',
-          paged ? 'bg-muted/50 dark:bg-muted/20' : 'bg-background'
+          paged
+            ? 'bg-muted/50 dark:bg-muted/20'
+            : 'bg-background [mask-image:linear-gradient(to_bottom,black_calc(100%-2.5rem),transparent)] pb-10'
         )}
       >
         <div
@@ -487,7 +508,13 @@ function PagedEditorSurface({
             data-page-zoom={String(effectiveZoom)}
             style={contentStyle}
           >
-            <Editor aria-label="Paged document" className="[&_h1]:mt-0" />
+            <Editor
+              aria-label="Paged document"
+              className={cn(
+                '[&_h1]:mt-0',
+                !paged && 'px-5 py-4 sm:px-10 sm:py-6'
+              )}
+            />
           </div>
         </div>
       </EditorContainer>

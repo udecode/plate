@@ -388,13 +388,13 @@ export function PromptComposer({
         />
         {suggestions && suggestions.length > 0 ? (
           <div
-            className="mb-2 flex flex-wrap gap-1.5"
+            className="mb-2 no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible"
             data-slot="prompt-suggestions"
           >
             {suggestions.map((suggestion) => (
               <button
                 key={suggestion.label}
-                className="inline-flex h-7 cursor-pointer items-center rounded-full border bg-background px-2.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted motion-reduce:transition-none pointer-coarse:h-9 pointer-coarse:px-3"
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full border bg-background px-2.5 text-xs font-medium whitespace-nowrap text-foreground shadow-2xs transition-colors hover:bg-muted motion-reduce:transition-none pointer-coarse:h-9 pointer-coarse:px-3"
                 type="button"
                 onClick={() => {
                   setText(suggestion.prompt);
@@ -421,6 +421,7 @@ export function PromptComposer({
                   <MiddleTruncate>{file.name}</MiddleTruncate>
                   <InputGroupButton
                     aria-label={`Remove ${file.name}`}
+                    className="size-4 text-muted-foreground hover:text-foreground"
                     size="icon-xs"
                     onClick={() => {
                       setFiles((current) =>
@@ -429,7 +430,7 @@ export function PromptComposer({
                       focus();
                     }}
                   >
-                    <XIcon />
+                    <XIcon className="size-3" />
                   </InputGroupButton>
                 </span>
               ))}

@@ -421,7 +421,8 @@ export function computeParagraphIndentDrag({
 function buildRulerTicks(
   pageWidthPx: number,
   originPx: number,
-  unit: RulerUnit
+  unit: RulerUnit,
+  hideNearPx?: readonly number[]
 ) {
   const majorStep = unit === 'cm' ? RULER_PX_PER_CM : RULER_PX_PER_INCH;
   const subDivisions = unit === 'cm' ? 4 : 8;
@@ -443,10 +444,15 @@ function buildRulerTicks(
     if (remainder === 0) {
       const majorValue = Math.abs(Math.round(i / subDivisions));
       const nearEdge = xPx < 8 || xPx > pageWidthPx - 8;
+      const nearHandle =
+        hideNearPx?.some((target) => Math.abs(xPx - target) < 12) ?? false;
 
       ticks.push({
         kind: 'major',
-        label: majorValue === 0 || nearEdge ? undefined : String(majorValue),
+        label:
+          majorValue === 0 || nearEdge || nearHandle
+            ? undefined
+            : String(majorValue),
         xPx,
       });
     } else if (remainder === subDivisions / 2) {
@@ -1019,7 +1025,10 @@ export function PageRuler({
 
   const { scale } = geometry;
   const scaledPageWidth = pageWidthPx * scale;
-  const ticks = buildRulerTicks(pageWidthPx, leftMarginPx, unit);
+  const ticks = buildRulerTicks(pageWidthPx, leftMarginPx, unit, [
+    rightIndentPageX,
+    pageWidthPx - rightMarginPx,
+  ]);
 
   const commitMargin = (side: 'left' | 'right', nextMarginPx: number) => {
     if (readOnly || !paginationInstalled) return;

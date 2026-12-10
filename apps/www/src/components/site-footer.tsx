@@ -30,26 +30,27 @@ export function SiteFooter() {
     >
       <div className="container-wrapper px-4 xl:px-6">
         <div className="flex min-h-(--footer-height) flex-wrap items-center justify-center gap-x-4 gap-y-1 py-3">
-          <p className="px-1 text-center text-sm leading-loose text-muted-foreground">
-            <span>From </span>
-            <a
-              className="font-medium underline underline-offset-4"
-              href={siteConfig.links.twitter}
-              rel="noreferrer"
-              target="_blank"
-            >
-              {siteConfig.author}
-            </a>
-            <span>. Source on </span>
-            <a
-              className="font-medium underline underline-offset-4"
-              href={siteConfig.links.github}
-              rel="noreferrer"
-              target="_blank"
-            >
-              GitHub
-            </a>
-            <span> · </span>
+          <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-1 text-center text-sm leading-relaxed text-balance text-muted-foreground">
+            <span>
+              From{' '}
+              <a
+                className="font-medium underline underline-offset-4"
+                href={siteConfig.links.twitter}
+                rel="noreferrer"
+                target="_blank"
+              >
+                {siteConfig.author}
+              </a>
+              . Source on{' '}
+              <a
+                className="font-medium underline underline-offset-4"
+                href={siteConfig.links.github}
+                rel="noreferrer"
+                target="_blank"
+              >
+                GitHub
+              </a>
+            </span>
             <a
               className="font-medium underline underline-offset-4"
               href={siteConfig.links.discord}
@@ -58,28 +59,24 @@ export function SiteFooter() {
             >
               Discord
             </a>
-            <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
               href={isCn ? '/cn/pricing' : '/pricing'}
             >
               {isCn ? '定价' : 'Pricing'}
             </Link>
-            <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
               href={isCn ? '/cn/account' : '/account'}
             >
               {isCn ? '账户' : 'Account'}
             </Link>
-            <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
               href="/docs/plite"
             >
               Plite
             </Link>
-            <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
               href="/llms.txt"
@@ -87,28 +84,24 @@ export function SiteFooter() {
             >
               llms.txt
             </Link>
-            <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
               href="/docs/license"
             >
               {isCn ? '许可证' : 'License'}
             </Link>
-            <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
               href="/terms"
             >
               {isCn ? '条款' : 'Terms'}
             </Link>
-            <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
               href="/privacy"
             >
               {isCn ? '隐私' : 'Privacy'}
             </Link>
-            <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
               href="/security"
