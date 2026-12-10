@@ -51,7 +51,6 @@ import {
 import {
   createBlockFlowSpecResolver,
   isTextDescendant,
-  sameElementOwnProps,
 } from './editable-block-flow-spec';
 
 export type BlockFlowReconcilerContext = Readonly<{
@@ -630,19 +629,11 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       }
 
       if (prevRec.kind === 'element' && !isTextDescendant(child)) {
-        const canReuseElementSpec =
-          !forceCheckSchema &&
-          !isForced &&
-          !revisionChanged &&
-          sameElementOwnProps(prevRec.node, child);
-        const resolved = canReuseElementSpec
-          ? null
-          : resolveElementSpec(child, childPath);
+        const resolved = resolveElementSpec(child, childPath);
         const sameElement =
-          canReuseElementSpec ||
-          (resolved !== null &&
-            prevRec.isInline === resolved.isInline &&
-            specsEqual(prevRec.spec, resolved.spec));
+          resolved !== null &&
+          prevRec.isInline === resolved.isInline &&
+          specsEqual(prevRec.spec, resolved.spec);
         const canPatchInPlace =
           !sameElement &&
           resolved !== null &&

@@ -77,13 +77,16 @@ export const expandBlockFlowForceKeys = (
   if (!forceKeys || forceKeys.size === 0) return null;
 
   const expanded = new Set<NodeKey>(forceKeys);
+  const visitedOld = getParentElement ? new Set<NodeKey>() : null;
+  const visitedNew = new Set<NodeKey>();
 
   for (const key of forceKeys) {
-    if (getParentElement) {
+    if (getParentElement && visitedOld) {
       let anc = getParentElement(key);
 
       while (anc) {
-        if (expanded.has(anc.nodeKey)) break;
+        if (visitedOld.has(anc.nodeKey)) break;
+        visitedOld.add(anc.nodeKey);
         expanded.add(anc.nodeKey);
         anc = anc.parentElement;
       }
@@ -96,7 +99,8 @@ export const expandBlockFlowForceKeys = (
       const ancKey = snapshotIndex.keyAt(p.slice(0, len));
 
       if (!ancKey) continue;
-      if (expanded.has(ancKey)) break;
+      if (visitedNew.has(ancKey)) break;
+      visitedNew.add(ancKey);
       expanded.add(ancKey);
     }
   }
@@ -146,6 +150,7 @@ export type PendingBlockFlowReconcile = Readonly<{
   forceKeys: Set<NodeKey> | null;
   hadDocCommit: boolean;
   schemaChanged: boolean;
+  skipDelta: boolean;
 }>;
 
 type BlockFlowHostControllerOptions = Readonly<{
@@ -216,6 +221,7 @@ export const createBlockFlowHostController = ({
   let fellBack = false;
   let pendingSchemaChanged = false;
   let pendingDocCommit = false;
+  let pendingSkipDelta = false;
   let pendingForceKeys: Set<NodeKey> | null = null;
   let activeTextPortals: NativeTextPortalEntry[] = [];
   let activeNestedIslands: NestedIslandPortalEntry[] = [];
@@ -312,14 +318,17 @@ export const createBlockFlowHostController = ({
     docCommit = false,
     forceKeys,
     schemaChanged = false,
+    skipDelta = false,
   }: Readonly<{
     docCommit?: boolean;
     forceKeys?: Iterable<NodeKey>;
     schemaChanged?: boolean;
+    skipDelta?: boolean;
   }>) => {
     if (!isActive()) return;
     if (schemaChanged) pendingSchemaChanged = true;
     if (docCommit) pendingDocCommit = true;
+    if (skipDelta) pendingSkipDelta = true;
     if (forceKeys) {
       for (const key of forceKeys) {
         pendingForceKeys ??= new Set<NodeKey>();
@@ -334,10 +343,12 @@ export const createBlockFlowHostController = ({
       forceKeys: pendingForceKeys,
       hadDocCommit: pendingDocCommit,
       schemaChanged: pendingSchemaChanged,
+      skipDelta: pendingSkipDelta,
     };
 
     pendingSchemaChanged = false;
     pendingDocCommit = false;
+    pendingSkipDelta = false;
     pendingForceKeys = null;
     if (!editableRuntime?.compositionLease?.held) {
       deferredBlockingFallback = false;
@@ -374,7 +385,7 @@ export const createBlockFlowHostController = ({
     if (hasBlockingStructuralDecorations()) {
       triggerFallback();
     } else if (needsReplay) {
-      requestReconcile({ docCommit: true });
+      requestReconcile({ docCommit: true, skipDelta: true });
     }
   };
 
@@ -526,7 +537,7 @@ export const createBlockFlowHostController = ({
           return;
         }
         if (!commit) {
-          requestReconcile({ docCommit: true });
+          requestReconcile({ docCommit: true, skipDelta: true });
 
           return;
         }
@@ -599,6 +610,7 @@ export const createBlockFlowHostController = ({
           change === 'readOnly' ||
           change === 'authored' ||
           change === 'admission',
+        skipDelta: true,
       });
     });
 

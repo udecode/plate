@@ -65,6 +65,7 @@ import type {
   EditorCommit,
   EditorDocumentValue,
   EditorSnapshot,
+  NodeKey,
 } from '../../interfaces/editor';
 import type { Selection } from '../../interfaces/selection';
 import { getDefined } from '../../internal/get-defined';
@@ -1612,6 +1613,16 @@ export class ReviewLedger {
         leans
       );
 
+    let projectedReboundKeys: Set<NodeKey> | null = null;
+    const noteProjectedKeyRebind = (
+      previousKey: NodeKey | null,
+      nextKey: NodeKey
+    ) => {
+      projectedReboundKeys ??= new Set<NodeKey>();
+      if (previousKey !== null) projectedReboundKeys.add(previousKey);
+      projectedReboundKeys.add(nextKey);
+    };
+
     if (!changes.empty) {
       inheritEditorProjectionIndexes(
         this.owner,
@@ -1620,7 +1631,8 @@ export class ReviewLedger {
         changes,
         undefined,
         mode,
-        storedAfter
+        storedAfter,
+        noteProjectedKeyRebind
       );
     }
 
@@ -1658,6 +1670,20 @@ export class ReviewLedger {
       for (const root of Object.keys(after.roots)) checkRekeyedRoot(root);
     }
 
+    const storedRebounds = getCommitReboundNodeKeys(commit);
+    let reboundNodeKeys: ReadonlySet<NodeKey> | 'all' | null;
+
+    if (rekeyedRoots.size > 0 || storedRebounds === 'all') {
+      reboundNodeKeys = 'all';
+    } else if (storedRebounds && projectedReboundKeys) {
+      reboundNodeKeys = new Set<NodeKey>([
+        ...storedRebounds,
+        ...projectedReboundKeys,
+      ]);
+    } else {
+      reboundNodeKeys = projectedReboundKeys ?? storedRebounds;
+    }
+
     const projected = createEditorCommit(
       {
         after: snapshotOf(
@@ -1682,8 +1708,7 @@ export class ReviewLedger {
         dirtyStateKeys: commit.dirtyStateKeys,
         editor: this.owner,
         effects: commit.effects,
-        reboundNodeKeys:
-          rekeyedRoots.size > 0 ? 'all' : getCommitReboundNodeKeys(commit),
+        reboundNodeKeys,
         ...(rekeyedRoots.size > 0 ? { rekeyedRoots } : {}),
         replace: commit.changed.hasAny('replace'),
         schemas,

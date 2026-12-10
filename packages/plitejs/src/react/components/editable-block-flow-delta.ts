@@ -598,14 +598,16 @@ export const reconcileBlockFlowChildMiddle = ({
     return nextRecords;
   }
 
+  const resolveChildKey = (idx: number): NodeKey | null =>
+    explicitKeys
+      ? explicitKeys[idx]
+      : snapshotIndex.keyAt(
+          isRootLevel ? ([idx] as Path) : ([...parentPath, idx] as Path)
+        );
+
   if (prevMiddleEnd === prefixLen) {
     for (let i = prefixLen; i < nextMiddleEnd; i += 1) {
-      const childPath = isRootLevel
-        ? ([i] as Path)
-        : ([...parentPath, i] as Path);
-      const childKey = explicitKeys
-        ? explicitKeys[i]
-        : snapshotIndex.keyAt(childPath);
+      const childKey = resolveChildKey(i);
 
       if (!childKey) return null;
       const nextRec = reconcileChildAt(i, childKey, undefined);
@@ -655,21 +657,11 @@ export const reconcileBlockFlowChildMiddle = ({
   const middleNextCount = nextMiddleEnd - prefixLen;
   const middleNextKeys = new Array<NodeKey>(middleNextCount);
 
-  if (explicitKeys) {
-    for (let i = 0; i < middleNextCount; i += 1) {
-      middleNextKeys[i] = explicitKeys[prefixLen + i];
-    }
-  } else {
-    for (let i = 0; i < middleNextCount; i += 1) {
-      const idx = prefixLen + i;
-      const childPath = isRootLevel
-        ? ([idx] as Path)
-        : ([...parentPath, idx] as Path);
-      const key = snapshotIndex.keyAt(childPath);
+  for (let i = 0; i < middleNextCount; i += 1) {
+    const key = resolveChildKey(prefixLen + i);
 
-      if (!key) return null;
-      middleNextKeys[i] = key;
-    }
+    if (!key) return null;
+    middleNextKeys[i] = key;
   }
 
   const prevByKey = new Map<NodeKey, NativeChildRecord>();

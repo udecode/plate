@@ -448,13 +448,10 @@ export const EditableBlockFlow = ({
             return { handledWithoutReact: false };
           }
           host.triggerFallback();
-
           return { handledWithoutReact: false };
         }
-
         const pending = host.consumePendingReconcile();
         const schemaChanged = forceSchema || pending.schemaChanged;
-
         const mergedForceKeys =
           extraForceKeys && pending.forceKeys
             ? new Set<NodeKey>([...pending.forceKeys, ...extraForceKeys])
@@ -463,20 +460,14 @@ export const EditableBlockFlow = ({
           viewportPlanRef.current !== null || itemRoleRef.current !== null;
 
         if (wantsWindowedOrWrapped) {
-          if (!isWindowedOrWrapped) {
-            host.runOwned(convertFlatToWindowed);
-          }
-
+          if (!isWindowedOrWrapped) host.runOwned(convertFlatToWindowed);
           return runWindowedReconcile(
             schemaChanged,
             mergedForceKeys,
             forceSelectionExport
           );
         }
-
-        if (isWindowedOrWrapped) {
-          host.runOwned(convertWindowedToFlat);
-        }
+        if (isWindowedOrWrapped) host.runOwned(convertWindowedToFlat);
 
         const { isProjected, snapshot } = editor.read((state) => ({
           isProjected: Boolean(getReadProjection(editor)),
@@ -498,7 +489,6 @@ export const EditableBlockFlow = ({
           host.getParentElement
         );
         const forcePlaceholderZero = placeholderActiveRef.current;
-
         const refreshedIslands = host.refreshDetachedIslands();
 
         reconciler.resetNeedsSelectionExport();
@@ -507,21 +497,22 @@ export const EditableBlockFlow = ({
         let usedDelta = false;
         let deltaIslandMutated = false;
         let deltaSawIsland = false;
-        const deltaResult = forcePlaceholderZero
-          ? null
-          : host.runOwned(() =>
-              reconciler.tryReconcileRootByDelta({
-                forceCheckSchema: schemaChanged,
-                forceKeys: expandedForceKeys,
-                isProjected,
-                nextDocIndex,
-                prevDocIndex: lastDocIndex,
-                prevRecords: topRecords,
-                rootEl,
-                snapshotIndex: snapshot.index,
-                tailAnchor,
-              })
-            );
+        const deltaResult =
+          forcePlaceholderZero || pending.skipDelta
+            ? null
+            : host.runOwned(() =>
+                reconciler.tryReconcileRootByDelta({
+                  forceCheckSchema: schemaChanged,
+                  forceKeys: expandedForceKeys,
+                  isProjected,
+                  nextDocIndex,
+                  prevDocIndex: lastDocIndex,
+                  prevRecords: topRecords,
+                  rootEl,
+                  snapshotIndex: snapshot.index,
+                  tailAnchor,
+                })
+              );
 
         if (deltaResult) {
           if (deltaResult.kind === 'fallback') {
@@ -557,9 +548,14 @@ export const EditableBlockFlow = ({
 
           return { handledWithoutReact: false };
         }
+        const hasHeldComposition = Boolean(
+          editableRuntime?.compositionLease?.held ||
+          editableRuntime?.state.isComposing
+        );
         topRecords = updated;
-        lastDocIndex = nextDocIndex;
-        lastChildren = nextDocIndex ? null : snapshot.children;
+        lastDocIndex = hasHeldComposition ? null : nextDocIndex;
+        lastChildren =
+          hasHeldComposition || nextDocIndex ? null : snapshot.children;
 
         host.alignRefreshedIslands(refreshedIslands, topRecords);
 

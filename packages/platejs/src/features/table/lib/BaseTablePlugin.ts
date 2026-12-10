@@ -546,6 +546,8 @@ const isSpanFreeCleanPlanOperations = (
       ) {
         return false;
       }
+    } else if (op.kind !== 'remove-node') {
+      return false;
     }
   }
 

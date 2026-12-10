@@ -786,6 +786,7 @@ export const advanceSnapshotIndex = (
     classification?: DocumentChangeRootClassification;
     discardedNodeKeys?: ReadonlySet<NodeKey>;
     lane?: ProjectionLane;
+    onKeyRebind?: (previousKey: NodeKey | null, nextKey: NodeKey) => void;
   }>
 ) => {
   const discardedNodeKeys = options.discardedNodeKeys ?? new Set<NodeKey>();
@@ -818,7 +819,9 @@ export const advanceSnapshotIndex = (
         options.binding,
         property === 'reroot',
         lane,
-        true
+        true,
+        undefined,
+        options.onKeyRebind
       )
     : mapSnapshotIndexThroughChange(
         beforeDocument,
@@ -829,7 +832,10 @@ export const advanceSnapshotIndex = (
         discardedNodeKeys,
         undefined,
         options.binding,
-        lane
+        lane,
+        undefined,
+        false,
+        options.onKeyRebind
       );
 };
 
@@ -840,7 +846,8 @@ export const inheritEditorProjectionIndexes = (
   change: DocumentChange,
   discardedNodeKeys: ReadonlySet<NodeKey> = new Set(),
   lane: ProjectionLane = getReadProjectionLane(editor),
-  storedAfter?: EditorDocumentValue
+  storedAfter?: EditorDocumentValue,
+  onKeyRebind?: (previousKey: NodeKey | null, nextKey: NodeKey) => void
 ) => {
   const owner = getEditorRuntimeOwner(editor);
   const projected = projectedLists(owner, lane);
@@ -884,6 +891,7 @@ export const inheritEditorProjectionIndexes = (
           classification: getInternalDocumentChangeClassification(change, root),
           discardedNodeKeys,
           lane,
+          onKeyRebind,
         }
       ),
       lane
@@ -4560,44 +4568,32 @@ export const applyBuiltDocumentChange = (
     const after = valueRootIndex(step.after, root);
     const owner = getEditorRuntimeOwner(editor);
     const lane = getReadProjectionLane(owner);
-    const recordTransferredKeyDiffs = (
-      target: Descendant,
-      source: Descendant
-    ) => {
-      if (!activeSnapshot || activeSnapshot.reboundNodeKeys === 'all') return;
-      const sourceKey = getNodeKeyForNode(source, owner, lane);
+    const onTransferRebind =
+      activeSnapshot && activeSnapshot.reboundNodeKeys !== 'all'
+        ? (previousKey: NodeKey, nextKey: NodeKey) => {
+            if (activeSnapshot.reboundNodeKeys === 'all') return;
+            let bucket = activeSnapshot.reboundNodeKeys;
 
-      if (sourceKey !== null) {
-        const targetKey = getNodeKeyForNode(target, owner, lane);
+            if (!bucket) {
+              bucket = new Set<NodeKey>();
+              activeSnapshot.reboundNodeKeys = bucket;
+            }
 
-        if (targetKey !== null && targetKey !== sourceKey) {
-          let bucket = activeSnapshot.reboundNodeKeys;
-
-          if (!bucket) {
-            bucket = new Set<NodeKey>();
-            activeSnapshot.reboundNodeKeys = bucket;
+            bucket.add(previousKey);
+            bucket.add(nextKey);
           }
-
-          bucket.add(targetKey);
-          bucket.add(sourceKey);
-        }
-      }
-      if (
-        NodeApi.isElement(target) &&
-        NodeApi.isElement(source) &&
-        target.children.length === source.children.length
-      ) {
-        for (let i = 0; i < target.children.length; i += 1) {
-          recordTransferredKeyDiffs(target.children[i], source.children[i]);
-        }
-      }
-    };
+        : undefined;
 
     for (const transfer of nodeKeyTransfers) {
       const targetNode = after.node(transfer.path) as Descendant;
 
-      recordTransferredKeyDiffs(targetNode, transfer.source);
-      inheritNodeKeys(targetNode, transfer.source, owner, lane);
+      inheritNodeKeys(
+        targetNode,
+        transfer.source,
+        owner,
+        lane,
+        onTransferRebind
+      );
     }
   }
 
@@ -4852,6 +4848,21 @@ const inheritDocumentChangeStepNodeKeys = (
       inProgressRoots.add(root);
       try {
         const source = getSourceIndex();
+        const markKeyRebind = (
+          previousKey: NodeKey | null,
+          nextKey: NodeKey
+        ) => {
+          if (snapshot.reboundNodeKeys === 'all') return;
+          let target = snapshot.reboundNodeKeys;
+
+          if (!target) {
+            target = new Set<NodeKey>();
+            snapshot.reboundNodeKeys = target;
+          }
+
+          if (previousKey !== null) target.add(previousKey);
+          target.add(nextKey);
+        };
         const preparedRoot = options.preparedRootIndexes?.get(root);
 
         if (
@@ -4865,7 +4876,8 @@ const inheritDocumentChangeStepNodeKeys = (
                 owner,
                 preparedRoot.index,
                 after,
-                lane
+                lane,
+                markKeyRebind
               )
             : preparedRoot.index;
 
@@ -4890,22 +4902,6 @@ const inheritDocumentChangeStepNodeKeys = (
           snapshot.discardedNodeKeys.size === 0;
 
         const stepCandidates = step.runtimeCandidates.get(root);
-
-        const markKeyRebind = (
-          previousKey: NodeKey | null,
-          nextKey: NodeKey
-        ) => {
-          if (snapshot.reboundNodeKeys === 'all') return;
-          let target = snapshot.reboundNodeKeys;
-
-          if (!target) {
-            target = new Set<NodeKey>();
-            snapshot.reboundNodeKeys = target;
-          }
-
-          if (previousKey !== null) target.add(previousKey);
-          target.add(nextKey);
-        };
 
         return profileCoreDuration('transaction-runtime-map-index', () =>
           pathStable

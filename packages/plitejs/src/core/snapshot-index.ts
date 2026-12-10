@@ -1730,7 +1730,8 @@ const mapChangedNodeKeys = (
   lane: ProjectionLane = 'stored',
   isKeyLiveInOtherRoot?: (key: NodeKey, changedRootsOnly?: boolean) => boolean,
   onPublishRemapNeeded?: () => void,
-  onBoundNode?: (node: object, key: NodeKey) => void
+  onBoundNode?: (node: object, key: NodeKey) => void,
+  onKeyRebind?: (previousKey: NodeKey | null, nextKey: NodeKey) => void
 ) => {
   const publishNodeKeys = binding !== 'inherited';
   const sourcePaths = new Map<string, Path>();
@@ -1947,11 +1948,18 @@ const mapChangedNodeKeys = (
                 const freshKey = allocateNodeKey(editor);
                 const targetKey = pathKey(targetPath);
 
+                onKeyRebind?.(nodeKey, freshKey);
                 usedNodeKeys.add(freshKey);
                 usedTargetPaths.add(targetKey);
                 assignments.set(targetKey, freshKey);
               } else {
-                claim(assignFreshNodeKey(targetNode, editor, lane), targetPath);
+                const previousKey = getNodeKeyForNode(targetNode, editor, lane);
+                const freshKey = assignFreshNodeKey(targetNode, editor, lane);
+
+                if (previousKey !== null && previousKey !== freshKey) {
+                  onKeyRebind?.(previousKey, freshKey);
+                }
+                claim(freshKey, targetPath);
               }
             } else {
               onPublishRemapNeeded?.();
@@ -2096,14 +2104,14 @@ const mapChangedNodeKeys = (
             currentNodeKey,
             index.pathOf(currentNodeKey) != null
           ) === true);
+      const freshKey = liveElsewhere
+        ? allocateNodeKey(editor)
+        : assignFreshNodeKey(targetNode, editor, lane);
 
-      claim(
-        liveElsewhere
-          ? allocateNodeKey(editor)
-          : assignFreshNodeKey(targetNode, editor, lane),
-        targetPath,
-        targetKey
-      );
+      if (currentNodeKey !== null && currentNodeKey !== freshKey) {
+        onKeyRebind?.(currentNodeKey, freshKey);
+      }
+      claim(freshKey, targetPath, targetKey);
     } else {
       if (getOwnNodeKeyForLane(targetNode, editor, lane) !== null) {
         onPublishRemapNeeded?.();
@@ -2436,6 +2444,7 @@ type InheritedIndexMeta = Readonly<{
   boundNodes: ReadonlyMap<object, NodeKey>;
   lane: ProjectionLane;
   needsPublishRemap: boolean;
+  reboundKeys: readonly NodeKey[] | null;
 }>;
 
 const INHERITED_INDEX_META = new WeakMap<SnapshotIndex, InheritedIndexMeta>();
@@ -2459,7 +2468,8 @@ export const promoteInheritedSnapshotIndex = (
   editor: Editor,
   index: SnapshotIndex,
   after: DocumentIndex,
-  lane: ProjectionLane = 'stored'
+  lane: ProjectionLane = 'stored',
+  onKeyRebind?: (previousKey: NodeKey | null, nextKey: NodeKey) => void
 ): SnapshotIndex | null => {
   const meta = INHERITED_INDEX_META.get(index);
 
@@ -2472,8 +2482,21 @@ export const promoteInheritedSnapshotIndex = (
     return null;
   }
 
+  if (meta.reboundKeys) {
+    for (const key of meta.reboundKeys) onKeyRebind?.(null, key);
+  }
+
   for (const [node, nodeKey] of meta.boundNodes) {
-    if (getOwnNodeKeyForLane(node, editor, lane) !== nodeKey) {
+    const previousOwnKey = getOwnNodeKeyForLane(node, editor, lane);
+
+    if (previousOwnKey !== nodeKey) {
+      const previousKey =
+        previousOwnKey ??
+        (lane !== 'stored' ? getNodeKeyForNode(node, editor, lane) : null);
+
+      if (previousKey !== null && previousKey !== nodeKey) {
+        onKeyRebind?.(previousKey, nodeKey);
+      }
       setNodeKey(node, editor, nodeKey, lane, true);
     }
   }
@@ -2553,7 +2576,9 @@ export const mapSnapshotIndexThroughChange = (
     ? null
     : new Map<object, NodeKey>(prevInheritedMeta?.boundNodes);
   let needsPublishRemap = Boolean(prevInheritedMeta?.needsPublishRemap);
-  let reboundKeys: Set<NodeKey> | null = null;
+  let reboundKeys: Set<NodeKey> | null = prevInheritedMeta?.reboundKeys
+    ? new Set<NodeKey>(prevInheritedMeta.reboundKeys)
+    : null;
   const noteKeyRebind = (previousKey: NodeKey | null, nextKey: NodeKey) => {
     reboundKeys ??= new Set<NodeKey>();
     if (previousKey !== null) reboundKeys.add(previousKey);
@@ -2702,7 +2727,8 @@ export const mapSnapshotIndexThroughChange = (
             ? (node, key) => {
                 boundNodes.set(node, key);
               }
-            : undefined
+            : undefined,
+          noteKeyRebind
         )
     );
     const { usedNodeKeys } = claimed;
@@ -3044,6 +3070,7 @@ export const mapSnapshotIndexThroughChange = (
         boundNodes,
         lane,
         needsPublishRemap: needsPublishRemap || crossRootCollided,
+        reboundKeys: reboundKeys ? [...reboundKeys] : null,
       })
     );
   }
@@ -3152,10 +3179,18 @@ export const advancePathStableSnapshotIndex = (
       ? new Map<object, NodeKey>(prevInheritedMeta?.boundNodes)
       : null;
   let needsPublishRemap = Boolean(prevInheritedMeta?.needsPublishRemap);
+  let inheritedReboundKeys: Set<NodeKey> | null = prevInheritedMeta?.reboundKeys
+    ? new Set<NodeKey>(prevInheritedMeta.reboundKeys)
+    : null;
   const bindNodeKey = (node: object, owner: Editor, nodeKey: NodeKey) => {
     const previousKey = getNodeKeyForNode(node, owner, lane);
 
     if (previousKey !== null && previousKey !== nodeKey) {
+      if (binding === 'inherited') {
+        inheritedReboundKeys ??= new Set<NodeKey>();
+        inheritedReboundKeys.add(previousKey);
+        inheritedReboundKeys.add(nodeKey);
+      }
       onKeyRebind?.(previousKey, nodeKey);
     }
     if (binding !== 'inherited') {
@@ -3233,6 +3268,7 @@ export const advancePathStableSnapshotIndex = (
         boundNodes,
         lane,
         needsPublishRemap,
+        reboundKeys: inheritedReboundKeys ? [...inheritedReboundKeys] : null,
       })
     );
   }

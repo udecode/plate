@@ -515,13 +515,22 @@ export const inheritNodeKey = (
   nextNode: object,
   previousNode: object,
   owner?: Editor,
-  lane: ProjectionLane = 'stored'
+  lane: ProjectionLane = 'stored',
+  onRebind?: (previousKey: NodeKey, nextKey: NodeKey) => void
 ) => {
   const editor = owner ?? NODE_OWNERS.get(previousNode);
   const nodeKey = editor ? getNodeKeyForNode(previousNode, editor, lane) : null;
 
   if (!nodeKey || !editor) {
     return;
+  }
+
+  if (onRebind) {
+    const existingKey = getNodeKeyForNode(nextNode, editor, lane);
+
+    if (existingKey !== null && existingKey !== nodeKey) {
+      onRebind(existingKey, nodeKey);
+    }
   }
 
   setNodeKey(nextNode, editor, nodeKey, lane);
@@ -531,9 +540,10 @@ export const inheritNodeKeys = (
   nextNode: Descendant,
   previousNode: Descendant,
   editor: Editor,
-  lane: ProjectionLane = 'stored'
+  lane: ProjectionLane = 'stored',
+  onRebind?: (previousKey: NodeKey, nextKey: NodeKey) => void
 ) => {
-  inheritNodeKey(nextNode, previousNode, editor, lane);
+  inheritNodeKey(nextNode, previousNode, editor, lane, onRebind);
 
   if (
     !('children' in nextNode) ||
@@ -549,7 +559,7 @@ export const inheritNodeKeys = (
     const previousChild = previousNode.children[index];
 
     if (nextChild && previousChild) {
-      inheritNodeKeys(nextChild, previousChild, editor, lane);
+      inheritNodeKeys(nextChild, previousChild, editor, lane, onRebind);
     }
   }
 };

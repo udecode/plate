@@ -851,32 +851,3 @@ export const createBlockFlowSpecResolver = ({
     resolveLeafSpec,
   };
 };
-
-export const sameElementOwnProps = (
-  prev: ElementNode,
-  next: ElementNode
-): boolean => {
-  if (prev === next) return true;
-  if (prev.type !== next.type) return false;
-  let prevCount = 0;
-
-  for (const key in prev) {
-    if (key === 'children' || !Object.hasOwn(prev, key)) continue;
-    prevCount += 1;
-    if (
-      !Object.hasOwn(next, key) ||
-      (prev as Record<string, unknown>)[key] !==
-        (next as Record<string, unknown>)[key]
-    ) {
-      return false;
-    }
-  }
-  let nextCount = 0;
-
-  for (const key in next) {
-    if (key === 'children' || !Object.hasOwn(next, key)) continue;
-    nextCount += 1;
-  }
-
-  return prevCount === nextCount;
-};
