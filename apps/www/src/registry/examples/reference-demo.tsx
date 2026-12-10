@@ -28,13 +28,14 @@ import {
   ReferenceKit,
   ReferenceWorkspaceProvider,
 } from '@/registry/components/editor/reference';
+
 import {
   countDriftedCitations,
   extractDemoBlocks,
   INITIAL_WORKSPACE_DOCS,
   linkUnlinkedMention,
   toggleClauseFourRevision,
-} from '@/registry/examples/values/reference-value';
+} from './values/reference-value';
 
 const ReferenceDemoKit = [
   ...BasicBlocksKit,

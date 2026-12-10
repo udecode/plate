@@ -1,7 +1,4 @@
-import {
-  field,
-  type SubmitLease,
-} from '@/registry/examples/values/field-submit-value';
+import { field, type SubmitLease } from '../field-submit-value';
 
 export const submitLease: SubmitLease = {
   app: '应用',

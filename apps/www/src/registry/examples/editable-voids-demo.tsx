@@ -20,7 +20,8 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
-import { editableVoidsValue } from '@/registry/examples/values/editable-voids-value';
+
+import { editableVoidsValue } from './values/editable-voids-value';
 
 export const EditableVoidPlugin = definePlugin('editableVoid', {
   schema: { element: { void: 'block' } },

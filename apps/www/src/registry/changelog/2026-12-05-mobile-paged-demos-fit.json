@@ -38,10 +38,8 @@
     {
       "name": "pagination-demo",
       "files": [
-        "apps/www/src/registry/examples/pagination-demo-panels.tsx",
         "apps/www/src/registry/examples/pagination-demo.tsx",
-        "apps/www/src/registry/examples/values/page-chrome-value.ts",
-        "apps/www/src/registry/examples/values/pagination-value.ts"
+        "apps/www/src/registry/examples/values/page-chrome-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []

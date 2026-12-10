@@ -11,7 +11,8 @@ import {
 } from '@/registry/components/editor/editor';
 import { FindKit } from '@/registry/components/editor/find';
 import { EditorKit } from '@/registry/components/editor/plugins';
-import { findValue } from '@/registry/examples/values/find-value';
+
+import { findValue } from './values/find-value';
 
 export default function FindDemo() {
   const [secondView, setSecondView] = React.useState(false);

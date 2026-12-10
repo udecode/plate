@@ -18,12 +18,13 @@ import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+
 import {
   SuggestionFormatTab,
   SuggestionPersistenceTab,
   SuggestionTableTab,
   SuggestionViewTab,
-} from '@/registry/examples/suggestion-demo-tabs';
+} from './suggestion-demo-tabs';
 
 type SuggestionDemoTab = 'basic' | 'format' | 'table' | 'view' | 'persistence';
 

@@ -30,11 +30,7 @@
       "name": "agent-starter-demo",
       "files": [
         "apps/www/src/registry/examples/agent-starter-demo.tsx",
-        "apps/www/src/registry/examples/agent-starter-panels.tsx",
-        "apps/www/src/registry/examples/values/agent-canvas-presets.ts",
-        "apps/www/src/registry/examples/values/agent-starter-presets.ts",
-        "apps/www/src/registry/examples/values/chat-doc-artifact-presets.ts",
-        "apps/www/src/registry/examples/values/workspace-ai-chat-value.ts"
+        "apps/www/src/registry/examples/values/agent-starter-presets.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []

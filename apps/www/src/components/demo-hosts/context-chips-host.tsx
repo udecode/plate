@@ -4,16 +4,10 @@ import { Chat, useChat } from '@ai-sdk/react';
 import { convertFileListToFileUIParts, type UIMessage } from 'ai';
 import {
   ArrowUpIcon,
-  CheckCheckIcon,
   ClipboardPasteIcon,
-  Code2Icon,
-  FileCodeIcon,
   FileTextIcon,
-  GitBranchIcon,
   PlayIcon,
   PlusIcon,
-  SearchIcon,
-  UsersIcon,
   XIcon,
 } from 'lucide-react';
 import * as React from 'react';
@@ -24,7 +18,6 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from '@/components/ui/input-group';
-import { CommandBar } from '@/registry/components/editor/command-bar';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
@@ -56,6 +49,7 @@ import {
   PromptQueueRail,
   usePromptQueue,
 } from '@/registry/components/editor/prompt-queue';
+import ContextChipsDemo from '@/registry/examples/context-chips-demo';
 import {
   type ChatMessage as ComposerMessage,
   COMMAND_PRESETS,
@@ -74,23 +68,6 @@ import {
   VOICE_TERMS,
 } from '@/registry/examples/values/agent-composer-presets';
 import {
-  activeCommandFor,
-  AGENT_COMMANDS,
-  ALL_CONTEXT_ITEMS,
-  appendToDraft,
-  askAgent,
-  CONTEXT_GROUPS,
-  contextItem,
-  draftSourcesLabel,
-  INITIAL_COMMAND,
-  INITIAL_DRAFT,
-  keyedPromptParts,
-  type Message,
-  mentionToken,
-  SEED_MESSAGES,
-  submitLabel,
-} from '@/registry/examples/values/context-chips-value';
-import {
   createPromptDemoTransport,
   formatFilePartData,
   PROMPT_INITIAL_MESSAGES,
@@ -99,13 +76,16 @@ import {
   suggestPromptContinuation,
 } from '@/registry/examples/values/prompt-editor-value';
 
+export type ContextChipsMode = 'basic' | 'chips' | 'skills';
+
 const LARGE_PASTE_CHARS = 2000;
 const LARGE_PASTE_LINES = 20;
 
-const COMMAND_ICONS: Record<string, React.ReactNode> = {
-  review: <CheckCheckIcon className="size-4" />,
-  summarize: <PlateAiIcon className="size-4" />,
-};
+const COMPOSER_MODES: ReadonlyArray<{ id: ContextChipsMode; label: string }> = [
+  { id: 'chips', label: 'Context Chips' },
+  { id: 'skills', label: 'Skills & Slots' },
+  { id: 'basic', label: 'Prompt Chat' },
+];
 
 const COMPOSER_COMMANDS: readonly PromptCommand[] = COMMAND_PRESETS.map(
   ({ template, ...spec }) => ({
@@ -114,250 +94,11 @@ const COMPOSER_COMMANDS: readonly PromptCommand[] = COMMAND_PRESETS.map(
   })
 );
 
-function GroupIcon({ group }: { group?: string }) {
-  if (group === 'Diffs') return <Code2Icon className="size-3.5" />;
-  if (group === 'Files') return <FileCodeIcon className="size-3.5" />;
-  if (group === 'People') return <UsersIcon className="size-3.5" />;
-  return <FileTextIcon className="size-3.5" />;
-}
-
-const CONTEXT_SOURCES = CONTEXT_GROUPS.map((group) => ({
-  ...group,
-  icon: <GroupIcon group={group.label} />,
-}));
-
-function ContextChip({ refId }: { refId: string }) {
-  const item = contextItem(refId);
-
-  return (
-    <span className="mx-0.5 inline-flex items-center gap-1 rounded-md border bg-background px-1.5 py-px align-baseline text-[13px] font-medium text-foreground shadow-xs [&>svg]:size-3 [&>svg]:text-muted-foreground">
-      <GroupIcon group={item?.group} />
-      {item?.label ?? refId}
-    </span>
-  );
-}
-
 const AgentAvatar = () => (
   <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
     <PlateAiIcon className="size-3.5" />
   </div>
 );
-
-function ChipsMessageView({ message }: { message: Message }) {
-  if (message.role === 'user') {
-    return (
-      <div className="max-w-[85%] self-end rounded-2xl rounded-ee-sm border bg-background px-3.5 py-1.5 text-sm leading-6 shadow-xs">
-        {message.command ? (
-          <span className="me-1 font-medium text-primary">
-            /{message.command.name}
-          </span>
-        ) : null}
-        {keyedPromptParts(message.text).map((item) =>
-          'ref' in item ? (
-            <ContextChip key={item.key} refId={item.ref} />
-          ) : (
-            <React.Fragment key={item.key}>{item.text}</React.Fragment>
-          )
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex gap-2.5">
-      <AgentAvatar />
-      <div className="min-w-0 flex-1 rounded-xl border bg-background p-3 shadow-xs">
-        <div className="text-sm font-semibold">{message.title}</div>
-        <p className="text-[13px] text-muted-foreground">{message.summary}</p>
-        <ul className="mt-2.5 flex flex-col gap-1.5">
-          {message.findings.map(({ severity, text }) => (
-            <li key={text} className="flex gap-2.5 text-sm leading-5">
-              {severity ? (
-                <span
-                  className="mt-0.5 inline-flex h-5 w-14 shrink-0 items-center justify-center rounded-md border text-[11px] font-medium capitalize data-[severity=high]:border-red-500/20 data-[severity=high]:bg-red-500/10 data-[severity=high]:text-red-700 data-[severity=low]:bg-muted data-[severity=low]:text-muted-foreground data-[severity=medium]:border-amber-500/25 data-[severity=medium]:bg-amber-500/10 data-[severity=medium]:text-amber-700 dark:data-[severity=high]:text-red-300 dark:data-[severity=medium]:text-amber-300"
-                  data-severity={severity}
-                >
-                  {severity}
-                </span>
-              ) : (
-                <span className="mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
-              )}
-              <span>{text}</span>
-            </li>
-          ))}
-        </ul>
-        {message.sources.length > 0 ? (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1 border-t pt-2 text-xs text-muted-foreground">
-            <span className="me-1">Sources</span>
-            {message.sources.map((ref) => (
-              <ContextChip key={ref} refId={ref} />
-            ))}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-export function ContextChipsPanel({
-  modeSwitcher,
-}: {
-  modeSwitcher: React.ReactNode;
-}) {
-  const [draft, setDraft] = React.useState(INITIAL_DRAFT);
-  const [command, setCommand] = React.useState(INITIAL_COMMAND);
-  const [messages, setMessages] = React.useState(SEED_MESSAGES);
-  const [thinking, setThinking] = React.useState<string | null>(null);
-  const [barOpen, setBarOpen] = React.useState(false);
-  const promptRef = React.useRef<{ focus: () => void }>(null);
-  const timerRef = React.useRef<number | undefined>(undefined);
-
-  React.useEffect(() => () => clearTimeout(timerRef.current), []);
-
-  const attach = (text: string) => {
-    setDraft((prev) => appendToDraft(prev, text));
-    promptRef.current?.focus();
-  };
-
-  const promptCommands = React.useMemo<readonly PromptCommand[]>(
-    () =>
-      AGENT_COMMANDS.map((spec) => ({
-        ...spec,
-        icon: COMMAND_ICONS[spec.name],
-        onRun: ({ args, insertText }) => {
-          setCommand(activeCommandFor(spec.name, args));
-          if (args.notes?.trim()) insertText(`${args.notes.trim()} `);
-        },
-      })),
-    []
-  );
-
-  const send = (event: React.FormEvent) => {
-    event.preventDefault();
-    const text = draft.trim();
-    if (!text || thinking) return;
-    const { question, reply, status } = askAgent(text, command);
-    setMessages((prev) => [...prev, question]);
-    setThinking(status);
-    setDraft('');
-    setCommand(null);
-    timerRef.current = window.setTimeout(() => {
-      setMessages((prev) => [...prev, reply]);
-      setThinking(null);
-    }, 450);
-  };
-
-  return (
-    <>
-      <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5">
-        {modeSwitcher}
-        <span className="hidden min-w-0 items-center gap-1 rounded-md border bg-background px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground md:inline-flex">
-          <GitBranchIcon className="size-3 shrink-0" />
-          <span className="truncate">feat/stripe-idempotency</span>
-        </span>
-        <Button
-          className="ms-auto h-7 gap-1.5 px-2 text-muted-foreground"
-          size="sm"
-          variant="outline"
-          onClick={() => setBarOpen(true)}
-        >
-          <SearchIcon className="size-3.5" />
-          <span className="sr-only text-xs sm:not-sr-only">Commands</span>
-          <kbd className="rounded border px-1 font-sans text-[10px]">⌘K</kbd>
-        </Button>
-      </header>
-
-      <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto bg-muted/20 px-3 py-3.5 sm:px-5">
-        <div className="mb-auto flex flex-col gap-3">
-          {messages.map((message) => (
-            <ChipsMessageView key={message.id} message={message} />
-          ))}
-          {thinking ? (
-            <div className="flex animate-pulse items-center gap-2.5 text-sm text-muted-foreground">
-              <AgentAvatar />
-              {thinking}
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      <form className="shrink-0 border-t p-2" onSubmit={send}>
-        <InputGroup className="bg-background">
-          {command ? (
-            <InputGroupAddon align="block-start" className="pt-2 pb-0">
-              <span
-                className="inline-flex h-6 items-center gap-1.5 rounded-md bg-primary/10 ps-2 pe-1 text-xs font-medium text-primary"
-                data-slot="command-pill"
-              >
-                /{command.name}
-                <span className="text-primary/70">· {command.detail}</span>
-                <button
-                  aria-label={`Remove /${command.name}`}
-                  className="inline-flex size-4 items-center justify-center rounded-sm hover:bg-primary/15"
-                  type="button"
-                  onClick={() => setCommand(null)}
-                >
-                  <XIcon className="size-3" />
-                </button>
-              </span>
-            </InputGroupAddon>
-          ) : null}
-          <PromptEditor
-            ref={promptRef}
-            aria-label="Review prompt"
-            className="max-h-24 min-h-10 px-3 py-2"
-            commands={promptCommands}
-            placeholder="Ask about this release, @ to add context, / for commands"
-            sources={CONTEXT_SOURCES}
-            value={draft}
-            onChange={setDraft}
-          />
-          <InputGroupAddon align="block-end" className="gap-2 pt-1 pb-2">
-            <InputGroupButton
-              className="text-muted-foreground"
-              onClick={() => setBarOpen(true)}
-            >
-              <PlusIcon />
-              Add context
-            </InputGroupButton>
-            <span className="text-xs font-normal text-muted-foreground/80">
-              {draftSourcesLabel(draft)}
-            </span>
-            <InputGroupButton
-              className="ms-auto h-7 rounded-full ps-3 pe-2.5"
-              disabled={!draft.trim() || Boolean(thinking)}
-              size="sm"
-              type="submit"
-              variant="default"
-            >
-              {submitLabel(command)}
-              <ArrowUpIcon className="size-3.5" />
-            </InputGroupButton>
-          </InputGroupAddon>
-        </InputGroup>
-      </form>
-
-      <CommandBar
-        commands={promptCommands.map(({ name, onRun, ...spec }) => ({
-          ...spec,
-          id: name,
-          onRun: (args) =>
-            onRun({
-              args,
-              insertMention: (item) => attach(mentionToken(item)),
-              insertText: attach,
-              message: draft,
-              setMessage: setDraft,
-            }),
-        }))}
-        items={ALL_CONTEXT_ITEMS}
-        open={barOpen}
-        onOpenChange={setBarOpen}
-        onSelectItem={(item) => attach(mentionToken(item))}
-      />
-    </>
-  );
-}
 
 function ComposerMessageView({ message }: { message: ComposerMessage }) {
   if (message.role === 'assistant') {
@@ -408,7 +149,7 @@ function ComposerMessageView({ message }: { message: ComposerMessage }) {
   );
 }
 
-export function SkillsSlotsPanel({
+function AgentComposerPanel({
   modeSwitcher,
 }: {
   modeSwitcher: React.ReactNode;
@@ -450,21 +191,21 @@ export function SkillsSlotsPanel({
           <Button
             className="h-7 gap-1.5 px-2 text-xs"
             disabled={running}
+            onClick={session.simulate}
             size="sm"
             variant="outline"
-            onClick={session.simulate}
           >
             <PlayIcon className="size-3.5" />
             <span className="hidden sm:inline">Simulate run</span>
           </Button>
           <Button
             className="h-7 gap-1.5 px-2 text-xs"
-            size="sm"
-            variant="outline"
             onClick={() => {
               composer.addPaste(PASTE_SAMPLE);
               promptRef.current?.focus();
             }}
+            size="sm"
+            variant="outline"
           >
             <ClipboardPasteIcon className="size-3.5" />
             <span className="hidden sm:inline">Paste log</span>
@@ -485,7 +226,6 @@ export function SkillsSlotsPanel({
         onSubmit={send}
       >
         <ComposerQueueRail
-          state={queue}
           onBehaviorChange={(behavior) =>
             session.dispatch({ behavior, type: 'set-behavior' })
           }
@@ -499,6 +239,7 @@ export function SkillsSlotsPanel({
           }}
           onRemove={(itemId) => session.dispatch({ itemId, type: 'remove' })}
           onSteerNow={session.sendNext}
+          state={queue}
         />
         {hint ? (
           <p className="px-1 text-xs text-muted-foreground" role="status">
@@ -517,9 +258,9 @@ export function SkillsSlotsPanel({
               className="flex-wrap gap-1 pt-2 pb-0"
             >
               <PinnedSkillBar
+                onUnpin={composer.unpin}
                 pinned={composer.pinned}
                 skills={SKILLS}
-                onUnpin={composer.unpin}
               />
               <PromptAttachmentStrip
                 attachments={composer.attachments}
@@ -529,12 +270,12 @@ export function SkillsSlotsPanel({
           ) : null}
           <PromptEditor
             {...composer.editorProps}
-            ref={promptRef}
             aria-label="Message the agent"
             className="max-h-24 min-h-10 px-3 py-2"
             commands={COMPOSER_COMMANDS}
             markdownReveal
             placeholder="Ask the agent, @ for context, # for refs, $ for skills"
+            ref={promptRef}
             refSources={REF_SOURCES}
             skills={SKILLS}
             sources={COMPOSER_CONTEXT_SOURCES}
@@ -547,17 +288,17 @@ export function SkillsSlotsPanel({
               activeSlot={composer.activeSlot}
               message={composer.draft}
               missing={composer.missing}
+              onChange={composer.updateSlot}
               slots={PROMPT_SLOTS}
               values={composer.slotValues}
-              onChange={composer.updateSlot}
             />
             <div className="flex min-w-0 items-center gap-1">
               <PromptVoiceControl
                 aliases={VOICE_ALIASES}
                 correctionCue={VOICE_CUE}
+                onTranscript={composer.appendText}
                 samples={VOICE_SAMPLES}
                 terms={VOICE_TERMS}
-                onTranscript={composer.appendText}
               />
               <PromptStashDrawer
                 entries={composer.stash}
@@ -587,7 +328,7 @@ export function SkillsSlotsPanel({
   );
 }
 
-export function PromptChatPanel({
+function PromptEditorPanel({
   modeSwitcher,
 }: {
   modeSwitcher: React.ReactNode;
@@ -614,7 +355,6 @@ export function PromptChatPanel({
 
   const queue = usePromptQueue({
     draft: { files, text },
-    status,
     onLoad: (draft) => {
       setText(draft?.text ?? '');
       setFiles([...(draft?.files ?? [])]);
@@ -631,6 +371,7 @@ export function PromptChatPanel({
         text: item.text,
       });
     },
+    status,
   });
 
   const addFiles = (added: File[]) => setFiles((cur) => [...cur, ...added]);
@@ -665,9 +406,9 @@ export function PromptChatPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto bg-muted/20 px-3 py-3.5 sm:px-5">
         <ol
-          ref={listRef}
           className="flex flex-col gap-3 text-sm"
           data-slot="chat-messages"
+          ref={listRef}
         >
           {messages.map((message) => {
             const reply = message.parts
@@ -676,10 +417,10 @@ export function PromptChatPanel({
 
             return (
               <li
-                key={message.id}
                 className="group/cite-source relative flex flex-col gap-1.5 rounded-xl border bg-background p-3 shadow-xs"
                 data-role={message.role}
                 data-slot="chat-message"
+                key={message.id}
               >
                 {message.role === 'user' ? (
                   modelParts[message.id]?.map((part, index) => {
@@ -706,8 +447,8 @@ export function PromptChatPanel({
                         <div key={index}>
                           {cites.map((cite, citeIndex) => (
                             <PromptCiteEmbed
-                              key={`${cite.sourceId}-${citeIndex}`}
                               cite={cite}
+                              key={`${cite.sourceId}-${citeIndex}`}
                               onJump={jumpToCite}
                             />
                           ))}
@@ -752,9 +493,9 @@ export function PromptChatPanel({
                     {!(queue.busy && message.id === messages.at(-1)?.id) && (
                       <PromptCiteReplyButton
                         className="absolute top-2 right-2"
+                        onCite={(cite) => editorRef.current?.cite(cite)}
                         sourceId={message.id}
                         text={reply}
-                        onCite={(cite) => editorRef.current?.cite(cite)}
                       />
                     )}
                   </>
@@ -778,15 +519,15 @@ export function PromptChatPanel({
       >
         <PromptQueueRail {...queue.railProps} className="mb-2" />
         <input
-          ref={inputRef}
           className="sr-only"
           multiple
-          tabIndex={-1}
-          type="file"
           onChange={(event) => {
             addFiles(Array.from(event.target.files ?? []));
             event.target.value = '';
           }}
+          ref={inputRef}
+          tabIndex={-1}
+          type="file"
         />
         <InputGroup className="bg-background">
           {files.length > 0 && (
@@ -803,11 +544,11 @@ export function PromptChatPanel({
                   <MiddleTruncate>{file.name}</MiddleTruncate>
                   <InputGroupButton
                     aria-label={`Remove ${file.name}`}
-                    size="icon-xs"
                     onClick={() => {
                       setFiles(files.filter((f) => f !== file));
                       focus();
                     }}
+                    size="icon-xs"
                   >
                     <XIcon />
                   </InputGroupButton>
@@ -816,34 +557,83 @@ export function PromptChatPanel({
             </InputGroupAddon>
           )}
           <PromptEditor
-            ref={editorRef}
             aria-label="Message"
             citeContainerRef={listRef}
             className="max-h-24 min-h-10 px-3 py-2"
             complete={suggestPromptContinuation}
             items={PROMPT_MENTION_ITEMS}
-            placeholder="Ask the agent to change your code..."
-            value={text}
             onChange={setText}
             onFiles={addFiles}
             onJumpToCite={jumpToCite}
             onKeyDown={queue.onKeyDown}
             onPaste={handlePaste}
+            placeholder="Ask the agent to change your code..."
+            ref={editorRef}
+            value={text}
           />
           <InputGroupAddon align="block-end">
             <InputGroupButton
               aria-label="Attach files"
               className="rounded-full"
+              onClick={() => inputRef.current?.click()}
               size="icon-sm"
               variant="outline"
-              onClick={() => inputRef.current?.click()}
             >
               <PlusIcon />
             </InputGroupButton>
-            <PromptComposerActions queue={queue} onStop={() => void stop()} />
+            <PromptComposerActions onStop={() => void stop()} queue={queue} />
           </InputGroupAddon>
         </InputGroup>
       </form>
     </>
+  );
+}
+
+export default function ContextChipsHost({
+  defaultMode = 'chips',
+}: {
+  defaultMode?: ContextChipsMode;
+}) {
+  const [mode, setMode] = React.useState<ContextChipsMode>(defaultMode);
+
+  const modeSwitcher = (
+    <div
+      aria-label="Composer mode"
+      className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5"
+      role="tablist"
+    >
+      {COMPOSER_MODES.map((item) => (
+        <button
+          aria-selected={mode === item.id}
+          className="h-6 shrink-0 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-xs"
+          data-composer-mode={item.id}
+          key={item.id}
+          onClick={() => setMode(item.id)}
+          role="tab"
+          type="button"
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (mode === 'chips') {
+    return <ContextChipsDemo headerStart={modeSwitcher} />;
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl p-3 sm:p-4">
+      <div
+        className="flex h-[min(524px,calc(100dvh-1.5rem))] min-h-[460px] w-full flex-col overflow-hidden rounded-xl border bg-card shadow-xs"
+        data-slot="context-chips-demo"
+      >
+        {mode === 'skills' ? (
+          <AgentComposerPanel modeSwitcher={modeSwitcher} />
+        ) : (
+          <PromptEditorPanel modeSwitcher={modeSwitcher} />
+        )}
+      </div>
+    </div>
   );
 }

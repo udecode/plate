@@ -1,8 +1,8 @@
 import cloneDeep from 'lodash/cloneDeep.js';
 import type { InitialValue } from 'platejs';
 
-import { calloutValue } from '@/registry/examples/values/callout-value';
-import { playgroundValue } from '@/registry/examples/values/playground-value';
+import { calloutValue } from './callout-value';
+import { playgroundValue } from './playground-value';
 
 import { aiValue } from './ai-value';
 import { alignValue } from './align-value';

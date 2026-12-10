@@ -13,8 +13,9 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { Toolbar } from '@/registry/components/editor/toolbar';
-import { alignValue } from '@/registry/examples/values/align-value';
-import { alignValue as alignValueCn } from '@/registry/examples/values/cn/align-value';
+
+import { alignValue } from './values/align-value';
+import { alignValue as alignValueCn } from './values/cn/align-value';
 
 export default function AlignDemo() {
   const initialValue = useLocale() === 'cn' ? alignValueCn : alignValue;

@@ -39,13 +39,14 @@ import { MentionKit } from '@/registry/components/editor/mention';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { TableKit } from '@/registry/components/editor/table';
 import { TocKit } from '@/registry/components/editor/toc';
-import { StreamInspector } from '@/registry/examples/markdown-streaming-inspector';
+
+import { StreamInspector } from './markdown-streaming-inspector';
 import {
   initialBrief,
   statusLabels,
   useMarkdownStreamPlayer,
   useStreamFollow,
-} from '@/registry/examples/values/markdown-streaming-value';
+} from './values/markdown-streaming-value';
 
 // The editable preview holds streamed content only, like the static one. AI
 // and suggestions record every node write as an authored change, so a preview

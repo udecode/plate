@@ -32,7 +32,8 @@ import {
 } from 'slate-react';
 
 import { Button } from '@/components/ui/button';
-import { createHugeDocumentValue } from '@/registry/examples/values/huge-document-value';
+
+import { createHugeDocumentValue } from './values/huge-document-value';
 
 const getBrowserSupportsEventTiming = () =>
   typeof window !== 'undefined' && 'PerformanceEventTiming' in window;

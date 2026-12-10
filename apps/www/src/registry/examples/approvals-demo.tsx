@@ -20,14 +20,12 @@ import { LockKit } from '@/registry/components/editor/lock';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { TocKit } from '@/registry/components/editor/toc';
-import {
-  SectorPresetPicker,
-  useSectorPreset,
-} from '@/registry/examples/sector-preset-picker';
+
+import { SectorPresetPicker, useSectorPreset } from './sector-preset-picker';
 import {
   APPROVALS_SECTOR_PRESETS,
   type ApprovalsSectorPreset,
-} from '@/registry/examples/values/approvals-presets';
+} from './values/approvals-presets';
 
 function ApprovalsWorkbench({
   onPresetChange,

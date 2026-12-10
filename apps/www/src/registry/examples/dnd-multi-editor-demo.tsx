@@ -13,11 +13,12 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { TableKit } from '@/registry/components/editor/table';
+
 import {
   dndDocumentValue,
   dndOtherEditorValue,
-} from '@/registry/examples/values/dnd-multi-editor-value';
-import { dndTableValue } from '@/registry/examples/values/dnd-table-value';
+} from './values/dnd-multi-editor-value';
+import { dndTableValue } from './values/dnd-table-value';
 
 type DndMultiEditorDemoTab = 'multi-editor' | 'table';
 

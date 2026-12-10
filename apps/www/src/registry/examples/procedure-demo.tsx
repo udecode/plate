@@ -34,11 +34,12 @@ import {
   toggleProcedureStep,
 } from '@/registry/components/editor/procedure-runner';
 import { SlashKit } from '@/registry/components/editor/slash';
+
 import {
   PROCEDURE_STOP_STEP_ID,
   procedureRules,
   procedureValue,
-} from '@/registry/examples/values/procedure-value';
+} from './values/procedure-value';
 
 const AGENT_NOTICES: Record<string, string> = {
   'step-capture-snapshot': 'Ops agent captured canary latency snapshot.',

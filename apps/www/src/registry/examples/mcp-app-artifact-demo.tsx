@@ -12,12 +12,13 @@ import {
   formatPromptMention,
   parsePromptMessage,
 } from '@/registry/components/editor/prompt-message';
+
 import {
   PRICING_ARTIFACT,
   PRICING_THREAD,
   type PricingThreadMessage,
   replyToPricingPrompt,
-} from '@/registry/examples/values/mcp-app-artifact-presets';
+} from './values/mcp-app-artifact-presets';
 
 export function McpAppArtifactDemo() {
   const [messages, setMessages] =

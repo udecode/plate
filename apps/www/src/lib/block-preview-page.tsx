@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import * as React from 'react';
 
+import { getDemoHost } from '@/components/demo-hosts';
 import { getAllBlocks } from '@/lib/blocks';
 import { createOgImageUrl } from '@/lib/og-signature';
 import { getRegistryComponent } from '@/lib/registry-component';
@@ -146,7 +147,9 @@ export async function BlockPreviewPage({
 
   const item = getRegistryDefinition(name);
   const preview = item ? undefined : getAppPreview(name);
-  const Component = item ? getRegistryComponent(name) : preview?.component;
+  const Component =
+    getDemoHost(name) ??
+    (item ? getRegistryComponent(name) : preview?.component);
 
   if ((!item && !preview) || !Component) {
     notFound();

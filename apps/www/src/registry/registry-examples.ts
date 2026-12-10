@@ -114,15 +114,6 @@ export const examples: Registry['items'] = [
         path: 'examples/values/context-chips-value.ts',
         type: 'registry:example',
       },
-      { path: 'examples/context-chips-panels.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/agent-composer-presets.ts',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/prompt-editor-value.ts',
-        type: 'registry:example',
-      },
     ],
     meta: {
       docs: [
@@ -143,19 +134,6 @@ export const examples: Registry['items'] = [
         path: 'examples/values/agent-starter-presets.ts',
         type: 'registry:example',
       },
-      { path: 'examples/agent-starter-panels.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/agent-canvas-presets.ts',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/chat-doc-artifact-presets.ts',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/workspace-ai-chat-value.ts',
-        type: 'registry:example',
-      },
     ],
     meta: {
       docs: [{ route: '/docs/prompt-editor' }],
@@ -171,17 +149,6 @@ export const examples: Registry['items'] = [
       { path: 'examples/records-demo.tsx', type: 'registry:example' },
       { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
       { path: 'examples/values/records-presets.ts', type: 'registry:example' },
-      { path: 'examples/records-demo-panels.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/ai-autofill-views-presets.ts',
-        type: 'registry:example',
-      },
-      { path: 'examples/values/portal-presets.ts', type: 'registry:example' },
-      {
-        path: 'examples/values/row-automations-presets.ts',
-        type: 'registry:example',
-      },
-      { path: 'examples/values/tableio-presets.ts', type: 'registry:example' },
     ],
     meta: {
       docs: [{ route: '/docs/table' }],
@@ -444,10 +411,6 @@ export const examples: Registry['items'] = [
         path: 'examples/values/agent-automations-presets.ts',
         type: 'registry:example',
       },
-      {
-        path: 'examples/agent-skills-tasks-panels.tsx',
-        type: 'registry:example',
-      },
     ],
     meta: {
       containerClassName: 'h-dvh',
@@ -488,6 +451,10 @@ export const examples: Registry['items'] = [
       },
       {
         path: 'examples/values/supertags-value.ts',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/workspace-query-value.ts',
         type: 'registry:example',
       },
     ],
@@ -540,11 +507,6 @@ export const examples: Registry['items'] = [
         path: 'examples/values/vault-bridge-workbench-value.ts',
         type: 'registry:example',
       },
-      { path: 'examples/vault-bridge-panels.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/workspace-query-value.ts',
-        type: 'registry:example',
-      },
     ],
     meta: {
       docs: [
@@ -578,110 +540,330 @@ export const examples: Registry['items'] = [
     name: 'tabbable-demo',
     type: 'registry:example',
   },
+
+  {
+    description:
+      'A checkout launch whiteboard with notes, shapes, arrows, a frame and pen strokes, opening with the pen armed and a Sketch callout trigger.',
+    files: [
+      {
+        path: 'examples/board-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/board-value.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [
+        {
+          route: '/docs/board',
+          title: 'Board',
+        },
+      ],
+    },
+    name: 'board-demo',
+    title: 'Board',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Pen markup over editable text and media with 1-tap Send to the document agent, saved with comments to local storage.',
+    files: [
+      {
+        path: 'examples/ink-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/ink-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [
+        {
+          route: '/docs/ink',
+          title: 'Ink',
+        },
+      ],
+    },
+    name: 'ink-demo',
+    title: 'Ink',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Live slide deck presenter over structured headings, two-column layouts, collapsible speaker notes, and isolated whiteboard frames.',
+    files: [
+      {
+        path: 'examples/deck-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [
+        {
+          route: '/docs/deck',
+          title: 'Deck',
+        },
+      ],
+    },
+    name: 'deck-demo',
+    title: 'Deck',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Switch between an author, a security lead, and a coding agent: sections lock on sign-off, edits ask for a fresh sign-off, and the agent waits until the plan is approved.',
+    files: [
+      {
+        path: 'examples/approvals-demo.tsx',
+        type: 'registry:example',
+      },
+      { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/approvals-presets.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      containerClassName: 'min-h-[680px]',
+      docs: [
+        {
+          route: '/docs/lock',
+          title: 'Lock & Approvals',
+        },
+      ],
+    },
+    name: 'approvals-demo',
+    title: 'Formal approvals',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Live data-bound interactive explainer connecting LiveBlockKit sliders, exact-decimal Records workbook formulas, live SVG charts, reactive KaTeX equations, and step-through Mermaid diagrams synced two-way with Plate Board.',
+    files: [
+      { path: 'examples/live-explainer-demo.tsx', type: 'registry:example' },
+    ],
+    meta: {
+      containerClassName: 'h-dvh',
+      docs: [
+        {
+          route: '/docs/live-block',
+          title: 'Live Blocks',
+        },
+        {
+          route: '/docs/table',
+          title: 'Table',
+        },
+        {
+          route: '/docs/board',
+          title: 'Board',
+        },
+      ],
+    },
+    name: 'live-explainer-demo',
+    title: 'Live data-bound explainers',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Real-time compliance guardrails: evasion-resistant banned-claim and DLP rules with inline one-click fixes, cross-block disclosures, and a live compliance panel.',
+    files: [{ path: 'examples/guardrails-demo.tsx', type: 'registry:example' }],
+    meta: {
+      docs: [{ route: '/docs/lint' }],
+      iframeHeight: 760,
+    },
+    name: 'guardrails-demo',
+    title: 'Compliance Guardrails',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Visual living engineering RFC and docs workbench with diff-minimal .md/.mdx patching, preserved frontmatter comments and MDX islands, synced RFC checklists, and pre-PR checks.',
+    files: [
+      {
+        path: 'examples/gitsync-demo.tsx',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/markdown' }],
+      iframeHeight: 760,
+    },
+    name: 'gitsync-demo',
+    title: 'Git/MDX Sync & Living RFCs',
+    type: 'registry:example',
+  },
+  {
+    description:
+      "Review each block's comments and suggestions in Floating Discussion.",
+    files: [{ path: 'examples/discussion-demo.tsx', type: 'registry:example' }],
+    meta: {
+      docs: [
+        {
+          route: '/docs/comment',
+          title: 'Comments',
+        },
+        {
+          route: '/docs/discussion',
+          title: 'Discussion',
+        },
+        {
+          route: '/docs/suggestion',
+          title: 'Suggestion',
+        },
+      ],
+    },
+    name: 'discussion-demo',
+    title: 'Discussion',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Plate content on measured pages, with plugin elements, marks, comments and drag handles.',
+    files: [
+      { path: 'examples/pagination-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/page-chrome-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/pagination', title: 'Pagination' }],
+    },
+    name: 'pagination-demo',
+    title: 'Pagination',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Run a Checkout API rollback runbook: Stop-Step gated checklist, inline severity fields, a confirm-gated rollback callout, a SEV-1 escalation branch, and an ops agent that waits on the Stop Step, all logged to the run history.',
+    files: [
+      { path: 'examples/procedure-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/procedure-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/callout', title: 'Callout' }],
+    },
+    name: 'procedure-demo',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Author locked contract templates with typed variables, conditional if/else clauses, repeating pricing table rows, schema-derived Q&A intake forms, signature capture, and isolated batch mail-merge.',
+    files: [
+      { path: 'examples/template-demo.tsx', type: 'registry:example' },
+      { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
+      { path: 'examples/values/template-presets.ts', type: 'registry:example' },
+    ],
+    meta: {
+      docs: [{ route: '/docs/field', title: 'Field' }],
+    },
+    name: 'template-demo',
+    title: 'Locked Templates & Intake',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Run a product launch dossier as nested document tabs: a pageless overview, a US Letter rollout brief, an A4 partner SLA and a go-live checklist, each with its own link, heading outline and Markdown or HTML export.',
+    files: [
+      { path: 'examples/document-tabs-demo.tsx', type: 'registry:example' },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/toc', title: 'Table of Contents' },
+        { route: '/docs/pagination', title: 'Pagination' },
+      ],
+    },
+    name: 'document-tabs-demo',
+    title: 'Document Tabs & Subtabs',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Write a newsletter issue once, then preview it as an inbox email, a mobile or dark-mode email, a web page, or plain text, with a paywall break, subscriber-tier previews, and a live Gmail size meter.',
+    files: [{ path: 'examples/emailpress-demo.tsx', type: 'registry:example' }],
+    meta: {
+      docs: [{ route: '/docs/examples/export', title: 'Export' }],
+    },
+    name: 'emailpress-demo',
+    title: 'Newsletter & Email Dual-Publisher',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Share one launch gate, release vote, and milestone tracker between two documents, so every edit, vote, and status change shows up in both at once.',
+    files: [
+      { path: 'examples/synced-block-demo.tsx', type: 'registry:example' },
+    ],
+    meta: {
+      docs: [{ route: '/docs/roots', title: 'Roots' }],
+    },
+    name: 'synced-block-demo',
+    title: 'Synced Blocks & Loop Components',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Author Tufte margin sidenotes, auto-numbered @fig/@tbl/@eq/@sec cross-references, BibTeX/CSL bibliographies (APA, Chicago, IEEE, Bluebook), and a span-cited diligence matrix with deterministic corpus grounding.',
+    files: [
+      { path: 'examples/citations-demo.tsx', type: 'registry:example' },
+      { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/citations-presets.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/footnote', title: 'Footnote' }],
+    },
+    name: 'citations-demo',
+    title: 'Citations & Sidenotes',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Switch between Engineering, Sales, and Guest views in a Q4 launch brief to see live GitHub, Linear, and HubSpot smart chips adapt per viewer.',
+    files: [{ path: 'examples/smart-chip-demo.tsx', type: 'registry:example' }],
+    meta: {
+      docs: [{ route: '/docs/link', title: 'Link' }],
+    },
+    name: 'smart-chip-demo',
+    title: 'Smart Chips',
+    type: 'registry:example',
+  },
+  {
+    description:
+      'Bidirectional wikilinks, rename-safe backlinks panel, hover transclusion cards, and version-pinned citation drift detection.',
+    files: [
+      { path: 'examples/reference-demo.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/reference-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [
+        {
+          route: '/docs/reference',
+          title: 'Reference',
+        },
+      ],
+    },
+    name: 'reference-demo',
+    title: 'Reference',
+    type: 'registry:example',
+  },
 ];
 
 export const demoExamples: Registry['items'] = (
   [
-    {
-      description:
-        'A checkout launch whiteboard with notes, shapes, arrows, a frame and pen strokes, opening with the pen armed and a Sketch callout trigger.',
-      files: [
-        {
-          path: 'examples/board-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/board-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [
-          {
-            route: '/docs/board',
-            title: 'Board',
-          },
-        ],
-      },
-      name: 'board-demo',
-      title: 'Board',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Pen markup over editable text and media with 1-tap Send to the document agent, saved with comments to local storage.',
-      files: [
-        {
-          path: 'examples/ink-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/ink-value.ts',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/ink',
-            title: 'Ink',
-          },
-        ],
-      },
-      name: 'ink-demo',
-      title: 'Ink',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Live slide deck presenter over structured headings, two-column layouts, collapsible speaker notes, and isolated whiteboard frames.',
-      files: [
-        {
-          path: 'examples/deck-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/deck',
-            title: 'Deck',
-          },
-        ],
-      },
-      name: 'deck-demo',
-      title: 'Deck',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Switch between an author, a security lead, and a coding agent: sections lock on sign-off, edits ask for a fresh sign-off, and the agent waits until the plan is approved.',
-      files: [
-        {
-          path: 'examples/approvals-demo.tsx',
-          type: 'registry:example',
-        },
-        { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/approvals-presets.ts',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'min-h-[680px]',
-        docs: [
-          {
-            route: '/docs/lock',
-            title: 'Lock & Approvals',
-          },
-        ],
-      },
-      name: 'approvals-demo',
-      title: 'Formal approvals',
-      type: 'registry:example',
-    },
     {
       description:
         'Edit Lisbon weekend trip notes in a Plate WebView on a phone, format them from a native toolbar, open the keyboard or lock the note, and reload the WebView to watch the draft come straight back.',
@@ -701,37 +883,6 @@ export const demoExamples: Registry['items'] = (
       },
       name: 'mobile-webview-bridge-demo',
       title: 'Mobile WebView Bridge',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Live data-bound interactive explainer connecting LiveBlockKit sliders, exact-decimal Records workbook formulas, live SVG charts, reactive KaTeX equations, and step-through Mermaid diagrams synced two-way with Plate Board.',
-      files: [
-        { path: 'examples/live-explainer-demo.tsx', type: 'registry:example' },
-        {
-          path: 'examples/live-explainer-panels.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/live-block',
-            title: 'Live Blocks',
-          },
-          {
-            route: '/docs/table',
-            title: 'Table',
-          },
-          {
-            route: '/docs/board',
-            title: 'Board',
-          },
-        ],
-      },
-      name: 'live-explainer-demo',
-      title: 'Live data-bound explainers',
       type: 'registry:example',
     },
     {
@@ -790,42 +941,6 @@ export const demoExamples: Registry['items'] = (
         },
       ],
       name: 'timeline-demo',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Real-time compliance guardrails: evasion-resistant banned-claim and DLP rules with inline one-click fixes, cross-block disclosures, and a live compliance panel.',
-      files: [
-        { path: 'examples/guardrails-demo.tsx', type: 'registry:example' },
-        {
-          path: 'examples/guardrails-demo-panels.tsx',
-          type: 'registry:example',
-        },
-        { path: 'examples/values/lint-value.tsx', type: 'registry:example' },
-      ],
-      meta: {
-        docs: [{ route: '/docs/lint' }],
-        iframeHeight: 760,
-      },
-      name: 'guardrails-demo',
-      title: 'Compliance Guardrails',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Visual living engineering RFC and docs workbench with diff-minimal .md/.mdx patching, preserved frontmatter comments and MDX islands, synced RFC checklists, and pre-PR checks.',
-      files: [
-        {
-          path: 'examples/gitsync-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [{ route: '/docs/markdown' }],
-        iframeHeight: 760,
-      },
-      name: 'gitsync-demo',
-      title: 'Git/MDX Sync & Living RFCs',
       type: 'registry:example',
     },
     {
@@ -1072,57 +1187,6 @@ export const demoExamples: Registry['items'] = (
       type: 'registry:example',
     },
     {
-      description:
-        "Review each block's comments and suggestions in Floating Discussion.",
-      files: [
-        { path: 'examples/discussion-demo.tsx', type: 'registry:example' },
-      ],
-      meta: {
-        docs: [
-          {
-            route: '/docs/comment',
-            title: 'Comments',
-          },
-          {
-            route: '/docs/discussion',
-            title: 'Discussion',
-          },
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestion',
-          },
-        ],
-      },
-      name: 'discussion-demo',
-      title: 'Discussion',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Plate content on measured pages, with plugin elements, marks, comments and drag handles.',
-      files: [
-        { path: 'examples/pagination-demo.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/pagination-value.ts',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/pagination-demo-panels.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/page-chrome-value.ts',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [{ route: '/docs/pagination', title: 'Pagination' }],
-      },
-      name: 'pagination-demo',
-      title: 'Pagination',
-      type: 'registry:example',
-    },
-    {
       description: 'Inline date elements with calendar selection interface.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1161,118 +1225,6 @@ export const demoExamples: Registry['items'] = (
         docs: [{ route: '/docs/field', title: 'Field' }],
       },
       name: 'field-demo',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Run a Checkout API rollback runbook: Stop-Step gated checklist, inline severity fields, a confirm-gated rollback callout, a SEV-1 escalation branch, and an ops agent that waits on the Stop Step, all logged to the run history.',
-      files: [
-        { path: 'examples/procedure-demo.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/procedure-value.ts',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [{ route: '/docs/callout', title: 'Callout' }],
-      },
-      name: 'procedure-demo',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Author locked contract templates with typed variables, conditional if/else clauses, repeating pricing table rows, schema-derived Q&A intake forms, signature capture, and isolated batch mail-merge.',
-      files: [
-        { path: 'examples/template-demo.tsx', type: 'registry:example' },
-        { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/template-presets.ts',
-          type: 'registry:example',
-        },
-        { path: 'examples/template-demo-panels.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/format-blocks-value.ts',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [{ route: '/docs/field', title: 'Field' }],
-      },
-      name: 'template-demo',
-      title: 'Locked Templates & Intake',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Run a product launch dossier as nested document tabs: a pageless overview, a US Letter rollout brief, an A4 partner SLA and a go-live checklist, each with its own link, heading outline and Markdown or HTML export.',
-      files: [
-        { path: 'examples/document-tabs-demo.tsx', type: 'registry:example' },
-      ],
-      meta: {
-        docs: [
-          { route: '/docs/toc', title: 'Table of Contents' },
-          { route: '/docs/pagination', title: 'Pagination' },
-        ],
-      },
-      name: 'document-tabs-demo',
-      title: 'Document Tabs & Subtabs',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Write a newsletter issue once, then preview it as an inbox email, a mobile or dark-mode email, a web page, or plain text, with a paywall break, subscriber-tier previews, and a live Gmail size meter.',
-      files: [
-        { path: 'examples/emailpress-demo.tsx', type: 'registry:example' },
-      ],
-      meta: {
-        docs: [{ route: '/docs/examples/export', title: 'Export' }],
-      },
-      name: 'emailpress-demo',
-      title: 'Newsletter & Email Dual-Publisher',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Share one launch gate, release vote, and milestone tracker between two documents, so every edit, vote, and status change shows up in both at once.',
-      files: [
-        { path: 'examples/synced-block-demo.tsx', type: 'registry:example' },
-      ],
-      meta: {
-        docs: [{ route: '/docs/roots', title: 'Roots' }],
-      },
-      name: 'synced-block-demo',
-      title: 'Synced Blocks & Loop Components',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Author Tufte margin sidenotes, auto-numbered @fig/@tbl/@eq/@sec cross-references, BibTeX/CSL bibliographies (APA, Chicago, IEEE, Bluebook), and a span-cited diligence matrix with deterministic corpus grounding.',
-      files: [
-        { path: 'examples/citations-demo.tsx', type: 'registry:example' },
-        { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/citations-presets.ts',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [{ route: '/docs/footnote', title: 'Footnote' }],
-      },
-      name: 'citations-demo',
-      title: 'Citations & Sidenotes',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Switch between Engineering, Sales, and Guest views in a Q4 launch brief to see live GitHub, Linear, and HubSpot smart chips adapt per viewer.',
-      files: [
-        { path: 'examples/smart-chip-demo.tsx', type: 'registry:example' },
-      ],
-      meta: {
-        docs: [{ route: '/docs/link', title: 'Link' }],
-      },
-      name: 'smart-chip-demo',
-      title: 'Smart Chips',
       type: 'registry:example',
     },
     {
@@ -1584,28 +1536,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'mention-demo',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Bidirectional wikilinks, rename-safe backlinks panel, hover transclusion cards, and version-pinned citation drift detection.',
-      files: [
-        { path: 'examples/reference-demo.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/reference-value.ts',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [
-          {
-            route: '/docs/reference',
-            title: 'Reference',
-          },
-        ],
-      },
-      name: 'reference-demo',
-      title: 'Reference',
       type: 'registry:example',
     },
     {

@@ -408,6 +408,7 @@ function getInstalledPackages(itemName: string) {
 }
 
 const duplicateDependencies: string[] = [];
+const exampleAliasImports: string[] = [];
 const invalidPackageDependencies: string[] = [];
 const missingPackageDependencies: string[] = [];
 const unresolvedCopiedImports: string[] = [];
@@ -427,6 +428,16 @@ for (const item of normalizedRegistry.items) {
   }
   if (new Set(registryDependencies).size !== registryDependencies.length) {
     duplicateDependencies.push(`${item.name}: registryDependencies`);
+  }
+
+  for (const file of item.files ?? []) {
+    if (item.type === 'registry:example' || file.path.startsWith('examples/')) {
+      for (const specifier of getRegistryFileImportSources(file.path)) {
+        if (specifier.startsWith('@/registry/examples/')) {
+          exampleAliasImports.push(`${item.name}:${file.path} -> ${specifier}`);
+        }
+      }
+    }
   }
 
   if (runtimeItemsByName.get(item.name)?.meta?.registry === false) continue;
@@ -468,6 +479,14 @@ for (const item of normalizedRegistry.items) {
     }
   }
 }
+
+assert(
+  exampleAliasImports.length === 0,
+  [
+    'Use relative imports (`./...`) between files in `src/registry/examples/` instead of `@/registry/examples/...` so `npx shadcn add` and Code tab copies resolve cleanly.',
+    ...exampleAliasImports,
+  ].join('\n')
+);
 
 assert(
   duplicateDependencies.length === 0 &&

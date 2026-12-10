@@ -24,14 +24,12 @@ import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-rev
 import { TableKit } from '@/registry/components/editor/table';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-import {
-  SectorPresetPicker,
-  useSectorPreset,
-} from '@/registry/examples/sector-preset-picker';
+
+import { SectorPresetPicker, useSectorPreset } from './sector-preset-picker';
 import {
   PLAYBOOK_SECTOR_PRESETS,
   type PlaybookSectorPreset,
-} from '@/registry/examples/values/playbook-value';
+} from './values/playbook-value';
 
 const demoUsers = {
   reviewer: { id: 'reviewer', name: 'Firm Reviewer' },

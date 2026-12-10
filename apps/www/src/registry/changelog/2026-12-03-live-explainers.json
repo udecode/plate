@@ -38,10 +38,7 @@
     },
     {
       "name": "live-explainer-demo",
-      "files": [
-        "apps/www/src/registry/examples/live-explainer-demo.tsx",
-        "apps/www/src/registry/examples/live-explainer-panels.tsx"
-      ],
+      "files": ["apps/www/src/registry/examples/live-explainer-demo.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     }

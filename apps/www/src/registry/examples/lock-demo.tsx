@@ -23,7 +23,8 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { TableKit } from '@/registry/components/editor/table';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
-import { lockValue } from '@/registry/examples/values/lock-value';
+
+import { lockValue } from './values/lock-value';
 
 function LockToolbar() {
   const editor = useEditor();

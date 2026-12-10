@@ -14,13 +14,14 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+
 import {
   chunkSizeOptions,
   type MarkdownStreamPlayer,
   previewOptions,
   speedOptions,
   splitChunksByLinebreak,
-} from '@/registry/examples/values/markdown-streaming-value';
+} from './values/markdown-streaming-value';
 
 /** Developer controls for the streaming demo: pacing, chunking and tokens. */
 export function StreamInspector({ player }: { player: MarkdownStreamPlayer }) {

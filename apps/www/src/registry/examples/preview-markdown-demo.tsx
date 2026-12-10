@@ -8,7 +8,8 @@ import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
-import { previewMdValue } from '@/registry/examples/values/preview-md-value';
+
+import { previewMdValue } from './values/preview-md-value';
 
 import 'prismjs/components/prism-markdown.js';
 

@@ -9,7 +9,8 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
-import { copilotValue } from '@/registry/examples/values/copilot-value';
+
+import { copilotValue } from './values/copilot-value';
 
 export default function CopilotDemo() {
   const editor = useCreateEditor({

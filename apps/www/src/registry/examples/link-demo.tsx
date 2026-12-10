@@ -17,7 +17,8 @@ import {
 import { LinkKit } from '@/registry/components/editor/link';
 import { LinkToolbarButton } from '@/registry/components/editor/link-toolbar-button';
 import { Toolbar } from '@/registry/components/editor/toolbar';
-import { linkValue } from '@/registry/examples/values/link-value';
+
+import { linkValue } from './values/link-value';
 
 const linkDemoValue: Value = [
   ...linkValue,

@@ -13,8 +13,9 @@ import {
 import { LineHeightKit } from '@/registry/components/editor/line-height';
 import { LineHeightToolbarButton } from '@/registry/components/editor/line-height-toolbar-button';
 import { Toolbar } from '@/registry/components/editor/toolbar';
-import { lineHeightValue as lineHeightValueCn } from '@/registry/examples/values/cn/line-height-value';
-import { lineHeightValue } from '@/registry/examples/values/line-height-value';
+
+import { lineHeightValue as lineHeightValueCn } from './values/cn/line-height-value';
+import { lineHeightValue } from './values/line-height-value';
 
 export default function LineHeightDemo() {
   const initialValue =

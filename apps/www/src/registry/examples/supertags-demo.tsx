@@ -29,6 +29,7 @@ import {
   patchDocSupertagProperty,
   toggleDocSupertag,
 } from '@/registry/components/editor/supertags-plugin';
+
 import {
   createSqliteWasmDriver,
   SUPERTAGS_DEMO_BASE_YAML,
@@ -36,7 +37,7 @@ import {
   SUPERTAGS_DEMO_DOCS,
   SUPERTAGS_DEMO_GENERATED_COLUMNS,
   SUPERTAGS_DEMO_REGISTRY,
-} from '@/registry/examples/values/supertags-value';
+} from './values/supertags-value';
 
 const PLUGINS = [...BasicNodesKit, ...SupertagsKit];
 const REGISTRY = SUPERTAGS_DEMO_REGISTRY;

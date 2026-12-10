@@ -38,11 +38,7 @@
       "name": "agent-starter-demo",
       "files": [
         "apps/www/src/registry/examples/agent-starter-demo.tsx",
-        "apps/www/src/registry/examples/agent-starter-panels.tsx",
-        "apps/www/src/registry/examples/values/agent-canvas-presets.ts",
-        "apps/www/src/registry/examples/values/agent-starter-presets.ts",
-        "apps/www/src/registry/examples/values/chat-doc-artifact-presets.ts",
-        "apps/www/src/registry/examples/values/workspace-ai-chat-value.ts"
+        "apps/www/src/registry/examples/values/agent-starter-presets.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
@@ -51,10 +47,7 @@
       "name": "context-chips-demo",
       "files": [
         "apps/www/src/registry/examples/context-chips-demo.tsx",
-        "apps/www/src/registry/examples/context-chips-panels.tsx",
-        "apps/www/src/registry/examples/values/agent-composer-presets.ts",
-        "apps/www/src/registry/examples/values/context-chips-value.ts",
-        "apps/www/src/registry/examples/values/prompt-editor-value.ts"
+        "apps/www/src/registry/examples/values/context-chips-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
@@ -63,7 +56,6 @@
       "name": "agent-skills-tasks-demo",
       "files": [
         "apps/www/src/registry/examples/agent-skills-tasks-demo.tsx",
-        "apps/www/src/registry/examples/agent-skills-tasks-panels.tsx",
         "apps/www/src/registry/examples/values/agent-automations-presets.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
@@ -73,8 +65,6 @@
       "name": "vault-bridge-workbench-demo",
       "files": [
         "apps/www/src/registry/examples/values/vault-bridge-workbench-value.ts",
-        "apps/www/src/registry/examples/values/workspace-query-value.ts",
-        "apps/www/src/registry/examples/vault-bridge-panels.tsx",
         "apps/www/src/registry/examples/vault-bridge-workbench-demo.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
@@ -83,14 +73,9 @@
     {
       "name": "records-demo",
       "files": [
-        "apps/www/src/registry/examples/records-demo-panels.tsx",
         "apps/www/src/registry/examples/records-demo.tsx",
         "apps/www/src/registry/examples/sector-preset-picker.tsx",
-        "apps/www/src/registry/examples/values/ai-autofill-views-presets.ts",
-        "apps/www/src/registry/examples/values/portal-presets.ts",
-        "apps/www/src/registry/examples/values/records-presets.ts",
-        "apps/www/src/registry/examples/values/row-automations-presets.ts",
-        "apps/www/src/registry/examples/values/tableio-presets.ts"
+        "apps/www/src/registry/examples/values/records-presets.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
@@ -98,20 +83,15 @@
     {
       "name": "pagination-demo",
       "files": [
-        "apps/www/src/registry/examples/pagination-demo-panels.tsx",
         "apps/www/src/registry/examples/pagination-demo.tsx",
-        "apps/www/src/registry/examples/values/page-chrome-value.ts",
-        "apps/www/src/registry/examples/values/pagination-value.ts"
+        "apps/www/src/registry/examples/values/page-chrome-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },
     {
       "name": "live-explainer-demo",
-      "files": [
-        "apps/www/src/registry/examples/live-explainer-demo.tsx",
-        "apps/www/src/registry/examples/live-explainer-panels.tsx"
-      ],
+      "files": ["apps/www/src/registry/examples/live-explainer-demo.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },
@@ -119,9 +99,7 @@
       "name": "template-demo",
       "files": [
         "apps/www/src/registry/examples/sector-preset-picker.tsx",
-        "apps/www/src/registry/examples/template-demo-panels.tsx",
         "apps/www/src/registry/examples/template-demo.tsx",
-        "apps/www/src/registry/examples/values/format-blocks-value.ts",
         "apps/www/src/registry/examples/values/template-presets.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
@@ -138,11 +116,7 @@
     },
     {
       "name": "guardrails-demo",
-      "files": [
-        "apps/www/src/registry/examples/guardrails-demo-panels.tsx",
-        "apps/www/src/registry/examples/guardrails-demo.tsx",
-        "apps/www/src/registry/examples/values/lint-value.tsx"
-      ],
+      "files": ["apps/www/src/registry/examples/guardrails-demo.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

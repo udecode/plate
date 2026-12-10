@@ -3,12 +3,13 @@
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+
 import {
   FieldAuthoringTab,
   FieldFillTab,
   FieldSerializationTab,
   FieldSubmitTab,
-} from '@/registry/examples/field-demo-tabs';
+} from './field-demo-tabs';
 
 type FieldDemoTab = 'authoring' | 'fill' | 'submit' | 'serialization';
 

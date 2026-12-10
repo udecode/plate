@@ -12,8 +12,9 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import { columnValue as columnValueCn } from '@/registry/examples/values/cn/column-value';
-import { columnValue } from '@/registry/examples/values/column-value';
+
+import { columnValue as columnValueCn } from './values/cn/column-value';
+import { columnValue } from './values/column-value';
 
 export default function ColumnDemo() {
   const initialValue = useLocale() === 'cn' ? columnValueCn : columnValue;

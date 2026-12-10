@@ -27,6 +27,7 @@ import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+
 import {
   actorForRole,
   createDocShareSeed,
@@ -39,7 +40,7 @@ import {
   SPEC_TITLE,
   SPEC_VALUE,
   VERSION_SNAPSHOTS,
-} from '@/registry/examples/values/doc-share-value';
+} from './values/doc-share-value';
 
 const PLUGINS = [...BasicNodesKit, ...SuggestionKit];
 

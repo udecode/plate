@@ -7,6 +7,7 @@ import {
   BlockViewer,
   type BlockViewerContext,
 } from '@/components/block-viewer';
+import { getDemoHost } from '@/components/demo-hosts';
 import {
   ExampleConsole,
   ExampleConsoleProvider,
@@ -147,10 +148,14 @@ function ComponentPreviewInner({
   const exampleConsole = useExampleConsole();
   const registryEntry: unknown = Index[name];
   const appPreview = registryEntry ? undefined : getAppPreview(name);
-  const Component = Index[name]?.component ?? appPreview?.component;
+  const Component =
+    getDemoHost(name) ?? Index[name]?.component ?? appPreview?.component;
 
   const Preview = Component ? (
-    <Component {...props} id={props.id ?? name.replace('-demo', '')} />
+    React.createElement(Component, {
+      ...props,
+      id: props.id ?? name.replace('-demo', ''),
+    })
   ) : (
     <p className="text-sm text-muted-foreground">
       Component{' '}

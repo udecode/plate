@@ -6,7 +6,8 @@ import * as React from 'react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
-import { createMultiEditorsValue } from '@/registry/examples/values/multi-editors-value';
+
+import { createMultiEditorsValue } from './values/multi-editors-value';
 
 const editors = createMultiEditorsValue().map((value, index) => ({
   id: String(index + 1),

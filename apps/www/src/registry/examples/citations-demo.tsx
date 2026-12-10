@@ -30,14 +30,12 @@ import {
 } from '@/registry/components/editor/reference';
 import { TableKit } from '@/registry/components/editor/table';
 import { Toolbar } from '@/registry/components/editor/toolbar';
-import {
-  SectorPresetPicker,
-  useSectorPreset,
-} from '@/registry/examples/sector-preset-picker';
+
+import { SectorPresetPicker, useSectorPreset } from './sector-preset-picker';
 import {
   CITATIONS_SECTOR_PRESETS,
   type CitationsSectorPreset,
-} from '@/registry/examples/values/citations-presets';
+} from './values/citations-presets';
 
 function CitationsWorkbench({
   onPresetChange,

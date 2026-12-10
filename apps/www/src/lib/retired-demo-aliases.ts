@@ -29,6 +29,7 @@ export const RETIRED_DEMO_ALIASES: Readonly<Record<string, RetiredDemoAlias>> =
     'comment-review-demo': { tab: 'review', target: 'comment-demo' },
     'database-portal-demo': { tab: 'portals', target: 'records-demo' },
     'dnd-table-demo': { tab: 'table', target: 'dnd-multi-editor-demo' },
+    'document-migration-demo': { target: 'document-migration' },
     'field-authoring-demo': { tab: 'authoring', target: 'field-demo' },
     'field-fill-demo': { tab: 'fill', target: 'field-demo' },
     'field-serialization-demo': { tab: 'serialization', target: 'field-demo' },

@@ -44,10 +44,8 @@ import {
 import { createBrowserUploadKit } from '@/registry/components/editor/upload/browser';
 import { aiUser } from '@/registry/components/editor/use-chat';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-import {
-  boardValue,
-  SKETCH_CALLOUT,
-} from '@/registry/examples/values/board-value';
+
+import { boardValue, SKETCH_CALLOUT } from './values/board-value';
 
 const BOARD_DEMO_USERS = {
   local: { id: 'local', name: 'You' },

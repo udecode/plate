@@ -21,10 +21,11 @@ import { SlashKit } from '@/registry/components/editor/slash';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+
 import {
   inlineTabsAiBlockValue,
   LAUNCH_SPEC_TITLE,
-} from '@/registry/examples/values/inline-tabs-ai-block-value';
+} from './values/inline-tabs-ai-block-value';
 
 const OWNER_ID = 'maya';
 

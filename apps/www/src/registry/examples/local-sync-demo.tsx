@@ -14,12 +14,13 @@ import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
 import { LocalSyncStatusBar } from '@/registry/components/editor/local-sync-status';
 import { RecoveryKitSheet } from '@/registry/components/editor/recovery-kit-sheet';
+
 import {
   LOCAL_SYNC_DEVICES,
   LOCAL_SYNC_DOCS,
   LOCAL_SYNC_WINDOW_PATH,
   LOCAL_SYNC_WINDOW_TEXT,
-} from '@/registry/examples/values/local-sync-value';
+} from './values/local-sync-value';
 
 const boot = async () => {
   // One blind relay and one key epoch chain per linked doc; the Laptop is the room admin.

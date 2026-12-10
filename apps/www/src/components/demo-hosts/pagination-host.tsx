@@ -1,16 +1,8 @@
 'use client';
 
-import {
-  ChevronDownIcon,
-  DownloadIcon,
-  FileTextIcon,
-  PrinterIcon,
-  RefreshCwIcon,
-  ScrollTextIcon,
-} from 'lucide-react';
+import { FileTextIcon, PrinterIcon, ScrollTextIcon } from 'lucide-react';
 import { createEditor } from 'platejs';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { DEFAULT_WATERMARK_CONFIG } from 'platejs/page-chrome';
 import type { PagePreset } from 'platejs/pagination';
 import {
   PaginationContent,
@@ -22,12 +14,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
   NativeSelect,
   NativeSelectOption,
 } from '@/components/ui/native-select';
@@ -37,150 +23,24 @@ import { CalloutKit } from '@/registry/components/editor/callout';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import { DndKit } from '@/registry/components/editor/dnd';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
-import { FieldKit } from '@/registry/components/editor/field';
-import { FootnoteKit } from '@/registry/components/editor/footnote';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
-import {
-  PageChromeContent,
-  PageChromeKit,
-  PageChromeWorkspace,
-  PageSetupPopover,
-  usePageChrome,
-} from '@/registry/components/editor/page-chrome';
-import { refreshPageChrome } from '@/registry/components/editor/page-chrome-plugin';
 import { PageRuler } from '@/registry/components/editor/page-ruler';
 import { TableKit } from '@/registry/components/editor/table';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-import { pageChromeValue } from '@/registry/examples/values/page-chrome-value';
+import { PageChromePanel } from '@/registry/examples/pagination-demo';
 import {
   createProposalComments,
   proposalUsers,
   proposalValue,
 } from '@/registry/examples/values/pagination-value';
 
-function ContractToolbar({ switcher }: { switcher: React.ReactNode }) {
-  const editor = useEditor();
-  const { setActive } = usePageChrome();
-  const layout = usePageLayout();
-  const paged = layout !== null;
-  const page = () => editor.plugin(PaginationPlugin).api.getPage();
+type PaginationTab = 'chrome' | 'pages';
 
-  const downloadWord = async () => {
-    refreshPageChrome(editor, page());
-    const { exportDocx } = await import('platejs/docx/export');
-    const result = await exportDocx(editor, {
-      lossPolicy: 'allow',
-      projection: 'accepted',
-    });
-    if (!result.ok) return;
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(result.blob);
-    link.download = 'acme-northwind-msa.docx';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  };
-
-  return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b bg-background px-3 py-2 print:hidden">
-      {switcher}
-      <output className="hidden shrink-0 rounded-full border px-2 py-0.5 text-xs text-muted-foreground tabular-nums sm:inline">
-        {paged ? `${layout.pageCount} pages` : 'Pageless'}
-      </output>
-      <div className="flex flex-wrap items-center gap-1 sm:ms-auto">
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            setActive(null);
-            editor.plugin(PaginationPlugin).api.toggle();
-          }}
-          onMouseDown={(e) => e.preventDefault()}
-        >
-          {paged ? <ScrollTextIcon /> : <FileTextIcon />}
-          {paged ? 'Pageless' : 'Paged'}
-        </Button>
-        <PageSetupPopover />
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => refreshPageChrome(editor, page())}
-        >
-          <RefreshCwIcon />
-          Refresh captions
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm" variant="outline">
-              <PrinterIcon />
-              Print / Export
-              <ChevronDownIcon />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => window.print()}>
-              <PrinterIcon />
-              Print
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void downloadWord()}>
-              <DownloadIcon />
-              Word document (.docx)
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </div>
-  );
-}
-
-export function PageChromePanel({ switcher }: { switcher: React.ReactNode }) {
-  const editor = useCreateEditor({
-    initialValue: pageChromeValue,
-    plugins: [
-      ...BasicBlocksKit,
-      ...BasicMarksKit,
-      ...TableKit,
-      ...FieldKit,
-      ...FootnoteKit,
-      ...PageChromeKit,
-      PaginationPlugin.configure({
-        initialState: {
-          enabled: true,
-          page: {
-            footerRoots: { default: 'footer:default' },
-            headerRoots: { default: 'header:default' },
-            margins: 72,
-            preset: 'letter',
-          },
-          pageGap: 24,
-        },
-        slots: { wrapContent: PageChromeContent },
-      }),
-    ],
-  });
-
-  return (
-    <EditorRoot editor={editor}>
-      <PageChromeWorkspace
-        initialChrome={{
-          watermark: {
-            ...DEFAULT_WATERMARK_CONFIG,
-            enabled: true,
-            text: 'CONFIDENTIAL DRAFT',
-          },
-        }}
-      >
-        <ContractToolbar switcher={switcher} />
-        <EditorContainer className="min-h-0 flex-1 overflow-x-auto bg-muted/50 py-6 dark:bg-muted/20">
-          <Editor
-            aria-label="Master services agreement"
-            className="[&_h1]:mt-0"
-          />
-        </EditorContainer>
-      </PageChromeWorkspace>
-    </EditorRoot>
-  );
-}
+const TABS: ReadonlyArray<{ id: PaginationTab; label: string }> = [
+  { id: 'chrome', label: 'Paged Contract' },
+  { id: 'pages', label: 'Multi-Page Editor' },
+];
 
 const ProposalKit = [
   ...BasicBlocksKit,
@@ -411,11 +271,7 @@ const createPaginationWrap = (
   />
 );
 
-export function PaginationPagesPanel({
-  switcher,
-}: {
-  switcher: React.ReactNode;
-}) {
+function PaginationPagesPanel({ switcher }: { switcher: React.ReactNode }) {
   const editor = useCreateEditor({
     initialValue,
     plugins: [
@@ -439,5 +295,49 @@ export function PaginationPagesPanel({
         <ProposalWorkspace switcher={switcher} />
       </EditorRoot>
     </UserDirectoryProvider>
+  );
+}
+
+export default function PaginationHost({
+  defaultTab = 'chrome',
+}: {
+  defaultTab?: PaginationTab;
+} = {}) {
+  const [activeTab, setActiveTab] = React.useState<PaginationTab>(defaultTab);
+
+  const switcher = (
+    <div
+      aria-label="Pagination demos"
+      className="flex flex-wrap items-center gap-0.5 rounded-full border bg-muted/40 p-0.5"
+      role="tablist"
+    >
+      {TABS.map((tab) => (
+        <Button
+          key={tab.id}
+          aria-selected={activeTab === tab.id}
+          className="h-6 rounded-full px-2.5 text-xs"
+          role="tab"
+          size="xs"
+          type="button"
+          variant={activeTab === tab.id ? 'secondary' : 'ghost'}
+          onClick={() => setActiveTab(tab.id)}
+        >
+          {tab.label}
+        </Button>
+      ))}
+    </div>
+  );
+
+  return (
+    <div
+      className="flex h-[760px] max-h-full w-full min-w-0 flex-col bg-background print:h-auto!"
+      data-slot="pagination-demo"
+    >
+      {activeTab === 'chrome' ? (
+        <PageChromePanel switcher={switcher} />
+      ) : (
+        <PaginationPagesPanel switcher={switcher} />
+      )}
+    </div>
   );
 }

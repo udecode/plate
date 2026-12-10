@@ -37,11 +37,12 @@ import { LinkKit } from '@/registry/components/editor/link';
 import { BaseLinkKit } from '@/registry/components/editor/link-static';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+
 import {
   commentUsers,
   commentValue,
   createCommentSnapshot,
-} from '@/registry/examples/values/comment-value';
+} from './values/comment-value';
 
 const overlapText =
   'Edit these overlapping comments, then undo and redo your changes.';

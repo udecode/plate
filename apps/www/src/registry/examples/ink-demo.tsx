@@ -50,6 +50,7 @@ import {
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+
 import {
   clearSavedInkDemo,
   EDITORIAL_PEN,
@@ -64,7 +65,7 @@ import {
   useInkDemoReflow,
   USERS,
   useSavedInkDemo,
-} from '@/registry/examples/values/ink-value';
+} from './values/ink-value';
 
 const createInkDemoPlugins = (comments: SavedInkDemoState['comments']) => [
   ...EditorKit.filter((plugin) => plugin !== FixedToolbarPlugin),

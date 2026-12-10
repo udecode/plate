@@ -41,11 +41,12 @@ import {
   type UserProfile,
   useUserDirectory,
 } from '@/registry/components/editor/user-directory';
+
 import {
   createDocxDemoEditor,
   DocxImportKit,
   docxDemoUsers,
-} from '@/registry/examples/values/deserialize-docx-value';
+} from './values/deserialize-docx-value';
 
 const PROJECTIONS = [
   { key: 'review', label: 'Review', view: { intent: 'edit' } },

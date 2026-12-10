@@ -1,7 +1,14 @@
 'use client';
 
-import { cn } from 'cn';
-import { FileTextIcon, SearchIcon, UsersIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  FileTextIcon,
+  LayoutGridIcon,
+  PanelRightIcon,
+  SearchIcon,
+  UsersIcon,
+} from 'lucide-react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -11,10 +18,12 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 import { AgentArtifactWorkspace } from '@/registry/components/editor/agent-artifact-workspace';
 import { AgentCanvasWorkspace } from '@/registry/components/editor/agent-canvas';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
@@ -22,6 +31,7 @@ import {
   AgentAccessSettingsPanel,
   WorkspaceAiDrawer,
 } from '@/registry/components/editor/workspace-ai-drawer';
+import { AgentStarterDemo } from '@/registry/examples/agent-starter-demo';
 import { AGENT_CANVAS_THREAD } from '@/registry/examples/values/agent-canvas-presets';
 import {
   CHAT_DOC_ARTIFACTS,
@@ -47,6 +57,44 @@ import {
   type WorkspaceDocId,
 } from '@/registry/examples/values/workspace-ai-chat-value';
 
+export type AgentStarterTab =
+  | 'artifact'
+  | 'canvas'
+  | 'starter'
+  | 'workspace-ai';
+
+const AGENT_VIEWS: ReadonlyArray<{
+  description: string;
+  icon: React.ReactNode;
+  id: AgentStarterTab;
+  label: string;
+}> = [
+  {
+    description: 'Q3 launch chat, ask-user cards, and Docs/Board/Ink/Table',
+    icon: <PlateAiIcon className="size-3.5 shrink-0" />,
+    id: 'starter',
+    label: 'Agent starter',
+  },
+  {
+    description: 'Ledger, Timeline, Chart, Pivot & board fairies',
+    icon: <LayoutGridIcon className="size-3.5 shrink-0" />,
+    id: 'canvas',
+    label: 'Canvas & views',
+  },
+  {
+    description: 'Quote-to-diff & Docs/Plans/Code turn rewind',
+    icon: <FileTextIcon className="size-3.5 shrink-0" />,
+    id: 'artifact',
+    label: 'Doc artifacts',
+  },
+  {
+    description: 'Docked active-page AI drawer & access clamps',
+    icon: <PanelRightIcon className="size-3.5 shrink-0" />,
+    id: 'workspace-ai',
+    label: 'Page AI drawer',
+  },
+];
+
 const WORKSPACE_AI_PLUGINS = [...BasicNodesKit, ...SuggestionKit];
 
 const WORKSPACE_AI_DOCS: ReadonlyArray<{ id: WorkspaceDocId; title: string }> =
@@ -58,7 +106,7 @@ const WORKSPACE_AI_DOCS: ReadonlyArray<{ id: WorkspaceDocId; title: string }> =
 const isDocId = (pageId: string): pageId is WorkspaceDocId =>
   WORKSPACE_AI_DOCS.some((doc) => doc.id === pageId);
 
-export function AgentCanvasPanel() {
+function AgentCanvasPanel() {
   return (
     <div
       className="h-full min-h-0 w-full overflow-auto rounded-xl border bg-background p-2 sm:p-4"
@@ -69,7 +117,7 @@ export function AgentCanvasPanel() {
   );
 }
 
-export function AgentArtifactPanel() {
+function AgentArtifactPanel() {
   return (
     <AgentArtifactWorkspace
       artifacts={CHAT_DOC_ARTIFACTS}
@@ -86,7 +134,7 @@ export function AgentArtifactPanel() {
   );
 }
 
-export function WorkspaceAiChatPanel() {
+function WorkspaceAiChatPanel() {
   const [nowMs] = React.useState(() => Date.now());
   const [activeId, setActiveId] = React.useState<WorkspaceDocId>('q4-launch');
   const [settingsByPage, setSettingsByPage] = React.useState(INITIAL_SETTINGS);
@@ -222,5 +270,119 @@ export function WorkspaceAiChatPanel() {
         </div>
       </div>
     </UserDirectoryProvider>
+  );
+}
+
+export default function AgentStarterHost({
+  defaultTab = 'starter',
+}: {
+  defaultTab?: AgentStarterTab;
+}) {
+  const [tab, setTab] = React.useState<AgentStarterTab>(defaultTab);
+  const [open, setOpen] = React.useState(false);
+  const menuRef = React.useRef<HTMLDivElement>(null);
+  const activeView =
+    AGENT_VIEWS.find((item) => item.id === tab) ?? AGENT_VIEWS[0];
+
+  React.useEffect(() => {
+    if (!open) return undefined;
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="flex h-full min-h-[560px] w-full flex-col gap-1.5 p-2 in-data-[block-preview]:min-h-0 in-data-[block-preview]:gap-0 in-data-[block-preview]:p-0 sm:p-3">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-muted/20 px-2.5 py-1.5">
+        <div className="relative" ref={menuRef}>
+          <Button
+            aria-expanded={open}
+            aria-haspopup="menu"
+            aria-label="Switch agent view"
+            className="h-7 gap-1.5 px-2 text-xs font-medium shadow-none"
+            data-slot="agent-starter-view-trigger"
+            onClick={() => setOpen((current) => !current)}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {activeView.icon}
+            <span>{activeView.label}</span>
+            <ChevronDownIcon className="size-3 text-muted-foreground" />
+          </Button>
+          {open && (
+            <div
+              className="absolute top-full left-0 z-50 mt-1 flex w-72 flex-col gap-0.5 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+              role="menu"
+            >
+              {AGENT_VIEWS.map((item) => {
+                const selected = item.id === tab;
+
+                return (
+                  <button
+                    aria-checked={selected}
+                    className="flex w-full items-start gap-2 rounded-sm px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted/70"
+                    data-agent-tab={item.id}
+                    key={item.id}
+                    onClick={() => {
+                      setTab(item.id);
+                      setOpen(false);
+                    }}
+                    role="menuitemradio"
+                    type="button"
+                  >
+                    <span className="mt-0.5 text-muted-foreground">
+                      {item.icon}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium text-foreground">
+                        {item.label}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        {item.description}
+                      </span>
+                    </span>
+                    {selected && (
+                      <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-foreground" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <span className="text-xs text-muted-foreground">
+          {AGENT_VIEWS.length} views
+        </span>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col">
+        {tab === 'starter' ? (
+          <div className="flex min-h-0 flex-1 flex-col *:min-h-0! *:p-0!">
+            <AgentStarterDemo />
+          </div>
+        ) : tab === 'canvas' ? (
+          <AgentCanvasPanel />
+        ) : tab === 'artifact' ? (
+          <AgentArtifactPanel />
+        ) : (
+          <WorkspaceAiChatPanel />
+        )}
+      </div>
+    </div>
   );
 }

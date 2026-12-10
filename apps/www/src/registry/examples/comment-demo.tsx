@@ -15,15 +15,13 @@ import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+
 import {
   CommentOverlapTab,
   CommentPersistenceTab,
   CommentReviewTab,
-} from '@/registry/examples/comment-demo-tabs';
-import {
-  commentUsers,
-  createCommentSnapshot,
-} from '@/registry/examples/values/comment-value';
+} from './comment-demo-tabs';
+import { commentUsers, createCommentSnapshot } from './values/comment-value';
 
 type CommentDemoTab = 'basic' | 'overlap' | 'persistence' | 'review';
 

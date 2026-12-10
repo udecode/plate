@@ -1,0 +1,250 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-decouple-blocks-hosts-and-publish-all",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-decouple-blocks-hosts-and-publish-all.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Publish all 31 /blocks demos to the registry with lean single-workbench install payloads and relative example imports",
+  "targets": [
+    {
+      "name": "agent-starter-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-starter-demo.tsx",
+        "apps/www/src/registry/examples/values/agent-starter-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "context-chips-demo",
+      "files": [
+        "apps/www/src/registry/examples/context-chips-demo.tsx",
+        "apps/www/src/registry/examples/values/context-chips-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-skills-tasks-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-skills-tasks-demo.tsx",
+        "apps/www/src/registry/examples/values/agent-automations-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "vault-bridge-workbench-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/vault-bridge-workbench-value.ts",
+        "apps/www/src/registry/examples/vault-bridge-workbench-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-demo",
+      "files": [
+        "apps/www/src/registry/examples/records-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/records-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "pagination-demo",
+      "files": [
+        "apps/www/src/registry/examples/pagination-demo.tsx",
+        "apps/www/src/registry/examples/values/page-chrome-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-explainer-demo",
+      "files": ["apps/www/src/registry/examples/live-explainer-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "template-demo",
+      "files": [
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/template-demo.tsx",
+        "apps/www/src/registry/examples/values/template-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "guardrails-demo",
+      "files": ["apps/www/src/registry/examples/guardrails-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "supertags-demo",
+      "files": [
+        "apps/www/src/registry/examples/supertags-demo.tsx",
+        "apps/www/src/registry/examples/values/supertags-value.ts",
+        "apps/www/src/registry/examples/values/workspace-query-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "approvals-demo",
+      "files": [
+        "apps/www/src/registry/examples/approvals-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/approvals-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board-demo",
+      "files": [
+        "apps/www/src/registry/examples/board-demo.tsx",
+        "apps/www/src/registry/examples/values/board-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "citations-demo",
+      "files": [
+        "apps/www/src/registry/examples/citations-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/citations-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "deck-demo",
+      "files": ["apps/www/src/registry/examples/deck-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion-demo",
+      "files": ["apps/www/src/registry/examples/discussion-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs-demo",
+      "files": ["apps/www/src/registry/examples/document-tabs-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "emailpress-demo",
+      "files": ["apps/www/src/registry/examples/emailpress-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "gitsync-demo",
+      "files": ["apps/www/src/registry/examples/gitsync-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-demo",
+      "files": [
+        "apps/www/src/registry/examples/ink-demo.tsx",
+        "apps/www/src/registry/examples/values/ink-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "procedure-demo",
+      "files": [
+        "apps/www/src/registry/examples/procedure-demo.tsx",
+        "apps/www/src/registry/examples/values/procedure-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "reference-demo",
+      "files": [
+        "apps/www/src/registry/examples/reference-demo.tsx",
+        "apps/www/src/registry/examples/values/reference-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "smart-chip-demo",
+      "files": ["apps/www/src/registry/examples/smart-chip-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "synced-block-demo",
+      "files": ["apps/www/src/registry/examples/synced-block-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-agent-starter-publish-all-31-blocks-72a0a426",
+      "kind": "wiring",
+      "summary": "Publish all 31 /blocks demos to the registry with lean single-workbench install payloads and relative example imports",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "agent-starter-demo",
+        "context-chips-demo",
+        "agent-skills-tasks-demo",
+        "vault-bridge-workbench-demo",
+        "records-demo",
+        "pagination-demo",
+        "live-explainer-demo",
+        "template-demo",
+        "guardrails-demo",
+        "supertags-demo",
+        "approvals-demo",
+        "board-demo",
+        "citations-demo",
+        "deck-demo",
+        "discussion-demo",
+        "document-tabs-demo",
+        "emailpress-demo",
+        "gitsync-demo",
+        "ink-demo",
+        "procedure-demo",
+        "reference-demo",
+        "smart-chip-demo",
+        "synced-block-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-decouple-blocks-hosts-and-publish-all",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

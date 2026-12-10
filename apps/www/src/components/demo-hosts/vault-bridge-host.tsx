@@ -1,7 +1,12 @@
 'use client';
 
-import { cn } from 'cn';
-import { DiffIcon, Grid2X2Icon, PlusIcon } from 'lucide-react';
+import {
+  DiffIcon,
+  FileTextIcon,
+  Grid2X2Icon,
+  PlusIcon,
+  SearchIcon,
+} from 'lucide-react';
 import { createEditor, EditorRoot } from 'platejs/react';
 import {
   createPlateDocProjection,
@@ -13,6 +18,7 @@ import { createWorkspaceQueryStore } from 'platejs/workspace/query';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
@@ -28,6 +34,29 @@ import {
   WORKSPACE_QUERY_FACETS,
   WORKSPACE_QUERY_GENERATED_COLUMNS,
 } from '@/registry/examples/values/workspace-query-value';
+import { VaultBridgeWorkbenchDemo } from '@/registry/examples/vault-bridge-workbench-demo';
+
+export type VaultBridgeTab = 'search' | 'vault';
+
+const TABS: ReadonlyArray<{
+  hint: string;
+  icon: React.ReactNode;
+  id: VaultBridgeTab;
+  label: string;
+}> = [
+  {
+    hint: 'Lossless Markdown, CloudSafe receipt, Agent diff & 3-way Clash reconcile',
+    icon: <FileTextIcon className="size-3.5 shrink-0" />,
+    id: 'vault',
+    label: 'Vault Bridge',
+  },
+  {
+    hint: 'SQLite FTS5 BM25 search, facets, keyset paging & live budget rollup',
+    icon: <SearchIcon className="size-3.5 shrink-0" />,
+    id: 'search',
+    label: 'SQLite Search',
+  },
+];
 
 const PLUGINS = [...BasicNodesKit, ...ListKit, DeliverablesPlugin];
 
@@ -97,7 +126,7 @@ const nextStatus = (status: string) =>
     (DELIVERABLE_STATUSES.indexOf(status) + 1) % DELIVERABLE_STATUSES.length
   ];
 
-export function WorkspaceQueryPanel() {
+function WorkspaceQueryPanel() {
   const [runtime, setRuntime] = React.useState<Runtime>();
   const [activeId, setActiveId] = React.useState(WORKSPACE_QUERY_DOCS[0].id);
   const [deliverables, setDeliverables] = React.useState<DeliverableRow[]>([]);
@@ -253,6 +282,58 @@ export function WorkspaceQueryPanel() {
             </ul>
           </footer>
         </section>
+      </div>
+    </div>
+  );
+}
+
+export default function VaultBridgeHost({
+  defaultTab = 'vault',
+}: {
+  defaultTab?: VaultBridgeTab;
+}): React.ReactNode {
+  const [tab, setTab] = React.useState<VaultBridgeTab>(defaultTab);
+  const activeTab = TABS.find((item) => item.id === tab) ?? TABS[0];
+
+  return (
+    <div
+      className="mx-auto flex h-full min-h-[620px] w-full max-w-6xl flex-col gap-2 p-3 in-data-[block-preview]:min-h-0 sm:p-4"
+      data-slot="vault-bridge-host"
+    >
+      <div className="flex shrink-0 items-center gap-2">
+        <div
+          aria-label="Vault workbench view"
+          className="inline-flex items-center gap-0.5 rounded-lg border bg-muted/40 p-0.5"
+          role="tablist"
+        >
+          {TABS.map((item) => (
+            <button
+              aria-selected={tab === item.id}
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-xs"
+              data-vault-tab={item.id}
+              key={item.id}
+              onClick={() => setTab(item.id)}
+              role="tab"
+              type="button"
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <span className="hidden min-w-0 truncate text-xs text-muted-foreground md:inline">
+          {activeTab.hint}
+        </span>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col">
+        {tab === 'vault' ? (
+          <div className="flex min-h-0 flex-1 flex-col *:min-h-0! *:p-0!">
+            <VaultBridgeWorkbenchDemo />
+          </div>
+        ) : (
+          <WorkspaceQueryPanel />
+        )}
       </div>
     </div>
   );

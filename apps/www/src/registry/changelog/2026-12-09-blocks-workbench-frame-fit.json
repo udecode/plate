@@ -30,11 +30,7 @@
       "name": "agent-starter-demo",
       "files": [
         "apps/www/src/registry/examples/agent-starter-demo.tsx",
-        "apps/www/src/registry/examples/agent-starter-panels.tsx",
-        "apps/www/src/registry/examples/values/agent-canvas-presets.ts",
-        "apps/www/src/registry/examples/values/agent-starter-presets.ts",
-        "apps/www/src/registry/examples/values/chat-doc-artifact-presets.ts",
-        "apps/www/src/registry/examples/values/workspace-ai-chat-value.ts"
+        "apps/www/src/registry/examples/values/agent-starter-presets.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
@@ -82,10 +78,7 @@
       "name": "context-chips-demo",
       "files": [
         "apps/www/src/registry/examples/context-chips-demo.tsx",
-        "apps/www/src/registry/examples/context-chips-panels.tsx",
-        "apps/www/src/registry/examples/values/agent-composer-presets.ts",
-        "apps/www/src/registry/examples/values/context-chips-value.ts",
-        "apps/www/src/registry/examples/values/prompt-editor-value.ts"
+        "apps/www/src/registry/examples/values/context-chips-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
@@ -162,8 +155,6 @@
       "name": "vault-bridge-workbench-demo",
       "files": [
         "apps/www/src/registry/examples/values/vault-bridge-workbench-value.ts",
-        "apps/www/src/registry/examples/values/workspace-query-value.ts",
-        "apps/www/src/registry/examples/vault-bridge-panels.tsx",
         "apps/www/src/registry/examples/vault-bridge-workbench-demo.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],

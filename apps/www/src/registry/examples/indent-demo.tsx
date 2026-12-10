@@ -16,8 +16,9 @@ import {
   OutdentToolbarButton,
 } from '@/registry/components/editor/indent-toolbar-button';
 import { Toolbar } from '@/registry/components/editor/toolbar';
-import { indentValue as indentValueCn } from '@/registry/examples/values/cn/indent-value';
-import { indentValue } from '@/registry/examples/values/indent-value';
+
+import { indentValue as indentValueCn } from './values/cn/indent-value';
+import { indentValue } from './values/indent-value';
 
 export default function IndentDemo() {
   const initialValue = useLocale() === 'cn' ? indentValueCn : indentValue;

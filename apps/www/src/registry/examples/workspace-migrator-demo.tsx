@@ -3,7 +3,8 @@
 import * as React from 'react';
 
 import { WorkspaceMigratorWorkbench } from '@/registry/components/editor/workspace-migrator';
-import { WORKSPACE_MIGRATOR_PRESETS } from '@/registry/examples/values/workspace-migrator-presets';
+
+import { WORKSPACE_MIGRATOR_PRESETS } from './values/workspace-migrator-presets';
 
 export default function WorkspaceMigratorDemo() {
   return (

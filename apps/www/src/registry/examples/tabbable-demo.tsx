@@ -18,7 +18,8 @@ import {
 } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { TabbableKit } from '@/registry/components/editor/tabbable';
-import { tabbableValue } from '@/registry/examples/values/tabbable-value';
+
+import { tabbableValue } from './values/tabbable-value';
 
 const TabbableElementPlugin = definePlugin('tabbableElement', {
   schema: { element: { void: 'block' } },

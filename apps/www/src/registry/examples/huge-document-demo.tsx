@@ -2,6 +2,8 @@
 
 import { useCallback, useState } from 'react';
 
+import { useMounted } from '@/registry/hooks/use-mounted';
+
 import {
   defaultStatistics,
   type EngineKind,
@@ -12,8 +14,7 @@ import {
   type HugeDocumentConfig,
   PerformanceControls,
   writeHugeDocumentSearchParams,
-} from '@/registry/examples/huge-document-workbench';
-import { useMounted } from '@/registry/hooks/use-mounted';
+} from './huge-document-workbench';
 
 export default function HugeDocumentDemo() {
   const browserReady = useMounted();

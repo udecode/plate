@@ -10,13 +10,14 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
+
 import {
   CodeBlockCodeMirrorTab,
   CodeBlockDiagramTab,
   CodeBlockHugeTab,
   CodeBlockViewsTab,
-} from '@/registry/examples/code-block-demo-tabs';
-import { codeBlockValue } from '@/registry/examples/values/code-block-value';
+} from './code-block-demo-tabs';
+import { codeBlockValue } from './values/code-block-value';
 
 type CodeBlockDemoTab = 'basic' | 'diagram' | 'codemirror' | 'huge' | 'views';
 

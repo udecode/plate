@@ -37,7 +37,8 @@ import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-import { DEEP_RESEARCH_DEMO_ORG_POLICY } from '@/registry/examples/values/deep-research-presets';
+
+import { DEEP_RESEARCH_DEMO_ORG_POLICY } from './values/deep-research-presets';
 
 const NOW = 1_796_500_000_000;
 const USERS = {

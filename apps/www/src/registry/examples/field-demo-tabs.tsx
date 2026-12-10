@@ -49,7 +49,8 @@ import { MentionKit } from '@/registry/components/editor/mention';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { TableKit } from '@/registry/components/editor/table';
 import { Toolbar } from '@/registry/components/editor/toolbar';
-import { submitLease as submitLeaseCn } from '@/registry/examples/values/cn/field-submit-value';
+
+import { submitLease as submitLeaseCn } from './values/cn/field-submit-value';
 import {
   noneAccepted,
   prefillSubmission,
@@ -59,7 +60,7 @@ import {
   type SubmitLease,
   submitLease,
   summaryGroups,
-} from '@/registry/examples/values/field-submit-value';
+} from './values/field-submit-value';
 
 const AUTHOR = 'author';
 

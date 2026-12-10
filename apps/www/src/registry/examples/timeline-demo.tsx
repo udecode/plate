@@ -22,7 +22,8 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
-import { timelineValue } from '@/registry/examples/values/timeline-value';
+
+import { timelineValue } from './values/timeline-value';
 
 const BEAT_MS = 1500;
 const GLIDE_MS = 650;

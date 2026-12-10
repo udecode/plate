@@ -32,11 +32,12 @@ import {
 } from '@/registry/components/editor/editor';
 import { ExitBreakKit } from '@/registry/components/editor/exit-break';
 import { EditorKit } from '@/registry/components/editor/plugins';
-import { codeBlockDiagramValue } from '@/registry/examples/values/code-block-diagram-value';
+
+import { codeBlockDiagramValue } from './values/code-block-diagram-value';
 import {
   codeBlockPreviewValue,
   hugeCodeBlockValue,
-} from '@/registry/examples/values/huge-code-block-value';
+} from './values/huge-code-block-value';
 
 const diagramCodeBlockPlugin = createCodeBlockPlugin(
   withDiagrams(CodeBlockElement, {

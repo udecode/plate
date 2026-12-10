@@ -14,7 +14,8 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
-import { rtlValues } from '@/registry/examples/values/rtl-value';
+
+import { rtlValues } from './values/rtl-value';
 
 type Language = keyof typeof rtlValues;
 

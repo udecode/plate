@@ -33,7 +33,8 @@ import { TableKit } from '@/registry/components/editor/table';
 import { TableToolbarButton } from '@/registry/components/editor/table-toolbar-button';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
-import { createSuggestionDocument } from '@/registry/examples/values/suggestion-document';
+
+import { createSuggestionDocument } from './values/suggestion-document';
 
 const formatUsers = {
   alice: { id: 'alice', name: 'Alice' },
