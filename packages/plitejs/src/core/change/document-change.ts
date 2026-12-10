@@ -489,6 +489,7 @@ type LazyV4SnapshotFallback = Readonly<{
 
 type V4StepTree =
   | readonly V4Step[]
+  | DocumentChange
   | Readonly<{ left: V4StepTree; right: V4StepTree }>;
 
 type LazyV4Source =
@@ -1092,29 +1093,55 @@ export const copyV4StepsMetadata = (
   }
 };
 
-const mergeExplicitRegisters = (
+const commitResolvedV4Steps = (
   state: DocumentChangeState,
   computed: readonly V4Step[]
-): readonly V4Step[] =>
-  state.registerSteps === null
-    ? computed
-    : [
-        ...computed.filter((step) => step.op !== 'patch_record'),
-        ...state.registerSteps,
-      ];
+): readonly V4Step[] => {
+  const frozen = Object.freeze(
+    state.registerSteps === null
+      ? [...computed]
+      : [
+          ...computed.filter((step) => step.op !== 'patch_record'),
+          ...state.registerSteps,
+        ]
+  );
+
+  state.steps = frozen;
+  state.lazySteps = null;
+
+  return frozen;
+};
+
+const detachLazyV4 = <T extends Readonly<{ attached?: boolean }>>(
+  lazy: T
+): T => (lazy.attached ? { ...lazy, attached: false } : lazy);
 
 const resolveLazyV4Compose = (
   state: DocumentChangeState,
-  lazy: Extract<LazyV4Source, { kind: 'compose' }>
-): readonly V4Step[] => {
+  lazy: Extract<LazyV4Source, { kind: 'compose' }>,
+  authoritativeOnly: boolean
+): readonly V4Step[] | null => {
   const flat: V4Step[] = [];
   const stack: V4StepTree[] = [lazy.tree];
+  let allAuthoritative = state.authoritative;
 
   while (stack.length > 0) {
     const current = getDefined(stack.pop());
 
     if (Array.isArray(current)) {
       for (const step of current) flat.push(step);
+    } else if (current instanceof DocumentChange) {
+      const steps = readV4Steps(current, authoritativeOnly);
+
+      if (!requireDocumentChangeState(current).authoritative) {
+        allAuthoritative = false;
+      }
+      if (!steps || (authoritativeOnly && !allAuthoritative)) {
+        state.authoritative = false;
+        state.lazySteps = authoritativeOnly ? detachLazyV4(lazy) : null;
+        return null;
+      }
+      for (const step of steps) flat.push(step);
     } else {
       const branch = current as Readonly<{
         left: V4StepTree;
@@ -1124,48 +1151,38 @@ const resolveLazyV4Compose = (
       stack.push(branch.right, branch.left);
     }
   }
-  const frozen = Object.freeze([...mergeExplicitRegisters(state, flat)]);
 
-  state.steps = frozen;
-  state.lazySteps = null;
+  state.authoritative = allAuthoritative;
 
-  return frozen;
+  return commitResolvedV4Steps(state, flat);
 };
 
 const extractComposedV4Tree = (
   change: DocumentChange,
   state: DocumentChangeState
-): Readonly<{
-  attached: boolean;
-  authoritative: boolean;
-  tree: V4StepTree;
-}> | null => {
-  if (change.empty) {
-    return { attached: true, authoritative: true, tree: [] };
-  }
-  if (state.steps !== null) {
-    return {
-      attached: true,
-      authoritative: state.authoritative,
-      tree: state.steps,
-    };
-  }
-  if (state.lazySteps?.kind === 'compose') {
-    return {
-      attached: state.lazySteps.attached === true,
-      authoritative: state.authoritative,
-      tree: state.lazySteps.tree,
-    };
-  }
-  const steps = getV4Steps(change);
+): V4StepTree | null => {
+  if (change.empty) return [];
+  if (state.steps !== null) return state.steps;
 
-  return steps
-    ? {
-        attached: state.authoritative,
-        authoritative: state.authoritative,
-        tree: steps,
-      }
-    : null;
+  const lazy = state.lazySteps;
+
+  if (!lazy) return null;
+  if (lazy.kind === 'compose') return lazy.tree;
+  if (
+    lazy.kind === 'compute' &&
+    state.authoritative &&
+    (lazy.attached || lazy.keepOnDowngrade)
+  ) {
+    // Resolve authoritative deferred builder/inverse ops without snapshot
+    // fallback so grouped history merges release intermediate snapshots while
+    // downgraded or snapshot-backed changes stay lazy.
+    const steps = readV4Steps(change, true);
+
+    if (steps !== null) return steps;
+    if (state.lazySteps === null) return null;
+  }
+
+  return change;
 };
 
 const resolveLazyV4Compute = (
@@ -1177,21 +1194,14 @@ const resolveLazyV4Compute = (
   try {
     const computed = lazy.compute(downgradeToSnapshot);
 
-    if (computed) {
-      const frozen = Object.freeze([
-        ...mergeExplicitRegisters(state, computed),
-      ]);
-
-      state.steps = frozen;
-      return frozen;
-    }
+    if (computed) return commitResolvedV4Steps(state, computed);
   } catch {
     // Fall through to non-authoritative downgrade or snapshot fallback.
   }
 
   state.authoritative = false;
   if (downgradeToSnapshot && lazy.keepOnDowngrade) {
-    state.lazySteps = lazy.attached ? { ...lazy, attached: false } : lazy;
+    state.lazySteps = detachLazyV4(lazy);
     return null;
   }
   if (!lazy.fallback) return null;
@@ -1209,73 +1219,83 @@ const extractLazySnapshotSteps = (
 ): readonly V4Step[] | null => {
   try {
     if (snapshot.fromBuilder) countV4BuilderFallbackDiff();
-    const extracted = Object.freeze([
-      ...mergeExplicitRegisters(
-        state,
-        extractV4Between(snapshot.before, snapshot.after, {
-          isSetValued: snapshot.isSetValued,
-        })
-      ),
-    ]);
-
-    state.steps = extracted;
-    state.lazySteps = null;
-    return extracted;
+    return commitResolvedV4Steps(
+      state,
+      extractV4Between(snapshot.before, snapshot.after, {
+        isSetValued: snapshot.isSetValued,
+      })
+    );
   } catch {
     return null;
   }
 };
 
-/** @internal */
-export const getAuthoritativeV4Steps = (
-  change: DocumentChange
+const readV4Steps = (
+  change: DocumentChange,
+  authoritativeOnly: boolean
 ): readonly V4Step[] | null => {
   const state = requireDocumentChangeState(change);
 
-  if (!state.authoritative) return null;
-  if (state.steps !== null) return state.steps;
-
-  const lazy = state.lazySteps;
-
-  if (lazy?.kind === 'compose') {
-    return resolveLazyV4Compose(state, lazy);
-  }
-  if (lazy?.kind === 'compute') {
-    const computed = resolveLazyV4Compute(state, lazy, true);
-
-    return state.authoritative ? computed : null;
-  }
-
-  const steps = getV4Steps(change);
-
-  return state.authoritative ? steps : null;
-};
-
-/** @internal */
-export const getDocumentChangeLazyBefore = (
-  change: DocumentChange
-): JsonEditorValue | undefined => {
-  const state = requireDocumentChangeState(change);
-
-  return state.lazySteps?.before;
-};
-
-/** @internal */
-export const getV4Steps = (
-  change: DocumentChange
-): readonly V4Step[] | null => {
-  const state = requireDocumentChangeState(change);
-
+  if (authoritativeOnly && !state.authoritative) return null;
   if (state.steps !== null) return state.steps;
 
   const lazy = state.lazySteps;
 
   if (!lazy) return null;
-  if (lazy.kind === 'compose') return resolveLazyV4Compose(state, lazy);
-  if (lazy.kind === 'compute') return resolveLazyV4Compute(state, lazy, false);
+  const steps =
+    lazy.kind === 'compose'
+      ? resolveLazyV4Compose(state, lazy, authoritativeOnly)
+      : lazy.kind === 'compute'
+        ? resolveLazyV4Compute(state, lazy, authoritativeOnly)
+        : extractLazySnapshotSteps(state, lazy);
 
-  return extractLazySnapshotSteps(state, lazy);
+  return !authoritativeOnly || state.authoritative ? steps : null;
 };
+
+const loweredRootsForBase = (
+  change: DocumentChange,
+  state: DocumentChangeState,
+  base: JsonEditorValue | undefined,
+  method: 'iterChangedRanges' | 'mapPosition',
+  skipProjectionBase: boolean
+): ReadonlyMap<string, RootChange> | null => {
+  if (state.projection === null) {
+    if (!base) {
+      throw new Error(
+        `DocumentChange.${method} requires options.base for an unbound v4 change.`
+      );
+    }
+    return lowerV4Steps(state.steps ?? [], base, change).roots;
+  }
+  if (
+    base !== undefined &&
+    (!skipProjectionBase || !isDocumentChangeProjectionBase(base, change))
+  ) {
+    const steps =
+      state.lazySteps?.kind === 'snapshot' && state.lazySteps.before === base
+        ? state.steps
+        : (state.steps ?? getV4Steps(change));
+
+    if (steps) return lowerV4Steps(steps, base, change).roots;
+  }
+
+  return null;
+};
+
+/** @internal */
+export const getAuthoritativeV4Steps = (
+  change: DocumentChange
+): readonly V4Step[] | null => readV4Steps(change, true);
+
+/** @internal */
+export const getDocumentChangeLazyBefore = (
+  change: DocumentChange
+): JsonEditorValue | undefined =>
+  requireDocumentChangeState(change).lazySteps?.before;
+
+/** @internal */
+export const getV4Steps = (change: DocumentChange): readonly V4Step[] | null =>
+  readV4Steps(change, false);
 
 /** @internal */
 export const createV4DocumentChange = (
@@ -2595,19 +2615,22 @@ export class DocumentChange {
       composedState.registerSteps = Object.freeze(combinedRegisters);
     }
     if (hasV4StepsSource(this) && hasV4StepsSource(other)) {
-      const leftTree = extractComposedV4Tree(this, this.#state);
-      const rightTree = extractComposedV4Tree(other, otherState);
+      const left = extractComposedV4Tree(this, this.#state);
+      const right = extractComposedV4Tree(other, otherState);
 
-      if (leftTree && rightTree) {
-        const composedAttached = leftTree.attached && rightTree.attached;
+      if (left && right) {
+        const composedAttached =
+          (this.empty || hasAttachedV4Steps(this)) &&
+          (other.empty || hasAttachedV4Steps(other));
 
         composedState.lazySteps = {
           ...(composedAttached ? { attached: true } : {}),
           kind: 'compose',
-          tree: { left: leftTree.tree, right: rightTree.tree },
+          tree: { left, right },
         };
         composedState.authoritative =
-          leftTree.authoritative && rightTree.authoritative;
+          (this.empty || this.#state.authoritative) &&
+          (other.empty || otherState.authoritative);
         composedState.fromLoweredV4 =
           this.#state.fromLoweredV4 && otherState.fromLoweredV4;
       }
@@ -2640,47 +2663,16 @@ export class DocumentChange {
     }
     ensureMaterializedState(this.#state);
 
-    if (this.#state.projection === null) {
-      if (!options.base) {
-        throw new Error(
-          'DocumentChange.iterChangedRanges requires options.base for an unbound v4 change.'
-        );
-      }
-      const steps = this.#state.steps ?? [];
-      const lowered = lowerV4Steps(steps, options.base, this);
+    const roots =
+      loweredRootsForBase(
+        this,
+        this.#state,
+        options.base,
+        'iterChangedRanges',
+        true
+      ) ?? getInternalDocumentChangeEntries(this);
 
-      for (const [root, change] of lowered.roots) {
-        change.iterChangedRanges((...range) => {
-          visit(root === 'main' ? null : root, ...range);
-        });
-      }
-      return;
-    }
-
-    if (
-      options.base !== undefined &&
-      !isDocumentChangeProjectionBase(options.base, this)
-    ) {
-      const sameSnapshotBase =
-        this.#state.lazySteps?.kind === 'snapshot' &&
-        this.#state.lazySteps.before === options.base;
-      const steps = sameSnapshotBase
-        ? this.#state.steps
-        : (this.#state.steps ?? getV4Steps(this));
-
-      if (steps) {
-        const lowered = lowerV4Steps(steps, options.base, this);
-
-        for (const [root, change] of lowered.roots) {
-          change.iterChangedRanges((...range) => {
-            visit(root === 'main' ? null : root, ...range);
-          });
-        }
-        return;
-      }
-    }
-
-    for (const [root, change] of getInternalDocumentChangeEntries(this)) {
+    for (const [root, change] of roots) {
       change.iterChangedRanges((...range) => {
         visit(root === 'main' ? null : root, ...range);
       });
@@ -2700,37 +2692,23 @@ export class DocumentChange {
 
     ensureMaterializedState(this.#state);
 
-    const association = options.association === 'forward' ? 1 : -1;
-    let change: RootChange | undefined;
-
-    if (this.#state.projection === null) {
-      if (!options.base) {
-        throw new Error(
-          'DocumentChange.mapPosition requires options.base for an unbound v4 change.'
-        );
-      }
-      change = lowerV4Steps(
-        this.#state.steps ?? [],
-        options.base,
-        this
-      ).roots.get(root);
-    } else if (options.base !== undefined) {
-      const sameSnapshotBase =
-        this.#state.lazySteps?.kind === 'snapshot' &&
-        this.#state.lazySteps.before === options.base;
-      const steps = sameSnapshotBase
-        ? this.#state.steps
-        : (this.#state.steps ?? getV4Steps(this));
-
-      change = steps
-        ? lowerV4Steps(steps, options.base, this).roots.get(root)
-        : getInternalDocumentRootChange(this, root);
-    } else {
-      change = getInternalDocumentRootChange(this, root);
-    }
+    const lowered = loweredRootsForBase(
+      this,
+      this.#state,
+      options.base,
+      'mapPosition',
+      false
+    );
+    const change = lowered
+      ? lowered.get(root)
+      : getInternalDocumentRootChange(this, root);
 
     return change
-      ? change.mapPos(position, association, options.track)
+      ? change.mapPos(
+          position,
+          options.association === 'forward' ? 1 : -1,
+          options.track
+        )
       : position;
   }
 
