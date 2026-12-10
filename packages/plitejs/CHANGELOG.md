@@ -1,5 +1,32 @@
 # plite
 
+## 54.0.0-beta.40
+
+### Patch Changes
+
+- [`ecf342b`](https://github.com/udecode/plate/commit/ecf342b425ea1db77ae251af01f9fd4d7f52e682) by [@zbeyens](https://github.com/zbeyens) – Enforce lens confinement across `History.toJSON`, `tx.history.restore`, `revert`, `entries`, `pending`, and filtered `undo`/`redo`, fix `matchEntry` enforcement, `firstWrite` skipped settlement, single-pass pre-flush gate order, and `contenteditable="false"` handling in `useGlobalHistoryShortcuts`, and re-export `HistoryBatchEntry` from `plitejs/history`
+
+- [`fc5b3e7`](https://github.com/udecode/plate/commit/fc5b3e790f4f593ce5ea0b5a9337b9e3b2711285) by [@zbeyens](https://github.com/zbeyens) – Replace static `defineEffect({ history: { replay } })` with `defineEffect({ history: 'session' })` and editor-scoped `editor.api.history.register(effect, owner)` with optional pre-replay `flush()`
+
+  **Migration:** Declare session effects with `history: 'session'` and register replay or flush callbacks on each editor:
+
+  ```ts
+  const stepEffect = defineEffect<Step>({
+    history: 'session',
+    invert: ({ previous, value }) => ({ previous: value, value: previous }),
+    key: 'app.step',
+  });
+
+  const dispose = editor.api.history.register(stepEffect, {
+    flush: flushPendingEdits,
+    replay: (value, { editor, firstWrite }) => ({ status: 'applied', value }),
+  });
+  ```
+
+- [`95771b7`](https://github.com/udecode/plate/commit/95771b700b95d0ed5572c58bc3448976c61e8bde) by [@zbeyens](https://github.com/zbeyens) – Fix per-author `history.revert` garbling text across multiple small deletes when document records exist
+
+- [`3fa3d25`](https://github.com/udecode/plate/commit/3fa3d25886c337b278abe59f2bbfbf43d095dda6) by [@zbeyens](https://github.com/zbeyens) – Set `-webkit-user-select: none` on continuation table header mirror rows so Safari keeps them non-selectable.
+
 ## 54.0.0-beta.39
 
 ### Patch Changes
