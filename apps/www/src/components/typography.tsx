@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import type { NpmCommands } from '@/types/unist';
 
 import { CopyButton } from './copy-button';
+import { MdxTableScroll } from './mdx-table-scroll';
 
 export const H1 = ({
   children,
@@ -37,7 +38,7 @@ export const H2 = ({
     )}
     {...props}
   >
-    {children}
+    <span className="min-w-0">{children}</span>
   </h2>
 );
 
@@ -150,7 +151,7 @@ export const LI = ({
   className,
   ...props
 }: React.HTMLAttributes<HTMLElement>) => (
-  <li className={cn('mt-2 mb-0 *:[ul]:my-0', className)} {...props} />
+  <li className={cn('mt-2 mb-0 leading-7 *:[ul]:my-0', className)} {...props} />
 );
 
 export const Blockquote = ({
@@ -180,15 +181,15 @@ export const Table = ({
   className,
   ...props
 }: React.HTMLAttributes<HTMLTableElement>) => (
-  <div className="my-6 w-full overflow-x-auto">
+  <MdxTableScroll>
     <table
       className={cn(
-        'relative w-full border-collapse border-none text-sm',
+        'relative w-full min-w-[40rem] border-collapse border-none text-sm',
         className
       )}
       {...props}
     />
-  </div>
+  </MdxTableScroll>
 );
 
 export const TR = ({
@@ -210,7 +211,7 @@ export const TH = ({
 }: React.HTMLAttributes<HTMLTableCellElement>) => (
   <th
     className={cn(
-      'px-3 py-2 text-left font-semibold [&[align=center]]:text-center [&[align=right]]:text-right',
+      'px-3 py-2 text-left font-semibold whitespace-nowrap [&[align=center]]:text-center [&[align=right]]:text-right',
       className
     )}
     {...props}
@@ -223,7 +224,7 @@ export const TD = ({
 }: React.HTMLAttributes<HTMLTableCellElement>) => (
   <td
     className={cn(
-      'px-3 py-2.5 align-top text-left [overflow-wrap:anywhere] not-first:min-w-[9rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_code]:text-[0.8125rem] [&_code]:[overflow-wrap:anywhere]',
+      'px-3 py-2.5 align-top text-left break-words not-first:not-last:min-w-[16rem] last:min-w-[8rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_a[data-external]]:whitespace-nowrap last:[&_a]:whitespace-nowrap [&_code]:text-[0.8125rem] [&_code]:break-normal [&_code]:[overflow-wrap:break-word] [&_code[data-short-code]]:whitespace-nowrap first:[&_code]:whitespace-nowrap',
       className
     )}
     {...props}
@@ -303,7 +304,7 @@ export const Pre = ({
   return (
     <Comp
       className={cn(
-        'max-h-[650px] w-full min-w-0 max-w-full overflow-x-auto bg-code py-4 leading-5 text-code-foreground *:[code]:bg-inherit',
+        'max-h-[650px] w-full min-w-0 max-w-full overflow-x-auto bg-code py-4 leading-5 text-code-foreground *:[code]:border-0 *:[code]:bg-inherit *:[code]:p-0',
         __withMeta__ ? 'mb-0 rounded-none' : 'relative mt-6 mb-4 rounded-lg',
         className
       )}

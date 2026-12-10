@@ -10,12 +10,19 @@ export function Code({
 }: React.HTMLAttributes<HTMLElement> & {
   __html__?: string;
 }) {
+  const isShortCode =
+    __html__ === undefined &&
+    typeof children === 'string' &&
+    children.length <= 36 &&
+    !children.includes('\n');
+
   return (
     <code
       className={cn(
-        'relative rounded bg-muted px-[0.3rem] py-[0.2rem] font-mono text-[max(87.5%,.875rem)] [overflow-wrap:anywhere]',
+        'relative rounded-sm border border-border/60 bg-muted/80 px-[0.22rem] py-[0.1rem] font-mono text-[max(87.5%,.875rem)] break-words',
         className
       )}
+      data-short-code={isShortCode ? '' : undefined}
       {...props}
       {...(__html__ !== undefined
         ? { dangerouslySetInnerHTML: { __html: __html__ } }

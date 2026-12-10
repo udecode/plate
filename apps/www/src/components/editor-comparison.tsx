@@ -137,6 +137,7 @@ function ScrollFade({
   children,
   className,
   hint,
+  reserveHintSpace = false,
   scrollClassName,
   ...dataProps
 }: {
@@ -144,6 +145,7 @@ function ScrollFade({
   hint: string;
   scrollClassName: string;
   className?: string;
+  reserveHintSpace?: boolean;
   'data-editor-comparison'?: string;
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -182,15 +184,16 @@ function ScrollFade({
   }, [measure]);
 
   const showCue = overflow.scrollable && !overflow.atEnd;
+  const renderHint = reserveHintSpace || overflow.scrollable;
 
   return (
     <div className={cn('min-w-0', className)} {...dataProps}>
-      {overflow.scrollable && (
+      {renderHint && (
         <p
           aria-hidden
           className={cn(
             'mb-1.5 flex items-center justify-end gap-1 text-xs text-muted-foreground transition-opacity',
-            !showCue && 'opacity-0'
+            !showCue && 'invisible opacity-0'
           )}
         >
           {hint}
@@ -232,7 +235,10 @@ function ComparisonMatrixTable({
   const showGroupHeaders = groups.length > 1;
 
   return (
-    <div className="mt-6 flex flex-col gap-3" data-editor-comparison={dataName}>
+    <div
+      className="mt-6 flex flex-col gap-1.5"
+      data-editor-comparison={dataName}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           aria-label={t.filter}
@@ -263,6 +269,7 @@ function ComparisonMatrixTable({
 
       <ScrollFade
         hint={t.scrollHint}
+        reserveHintSpace
         scrollClassName="relative overflow-x-auto rounded-xl border bg-card [--cap-w:128px] sm:[--cap-w:184px]"
       >
         <table className="w-full border-separate border-spacing-0 text-left text-sm">

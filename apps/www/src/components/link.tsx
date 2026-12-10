@@ -20,12 +20,13 @@ export function Link({
   return (
     <LinkPrimitive
       className={cn(
-        'relative inline-block h-5 font-medium text-foreground',
+        'relative font-medium text-foreground',
+        isSection ? 'inline-block h-5' : 'inline',
         !isExternal && 'underline underline-offset-4',
-        isExternal &&
-          'hover:after:-bottom-1 no-underline hover:after:absolute hover:after:left-0 hover:after:h-[1.5px] hover:after:w-[calc(100%-2px)] hover:after:bg-primary',
+        isExternal && 'no-underline underline-offset-4 hover:underline',
         className
       )}
+      data-external={isExternal || undefined}
       data-slot="mdx-link"
       target={isExternal ? '_blank' : undefined}
       {...props}
@@ -38,7 +39,7 @@ export function Link({
 
       {props.children}
       {(isExternal || showArrow) && (
-        <span className="inline-flex group-data-[empty=true]/subheading:hidden">
+        <span className="inline-flex align-text-bottom whitespace-nowrap group-data-[empty=true]/subheading:hidden">
           <ArrowUpRight className="size-[14px]" />
         </span>
       )}

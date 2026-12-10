@@ -11,7 +11,7 @@ Plate Business includes everything in [Plate Pro](/docs/pro), plus copy-owned Ty
 
 ## Install Business modules and skill
 
-Configure `@plate-business` in `components.json` per [Pro Installation](/docs/pro/installation), set `PLATE_API_KEY` in your environment, and sync all three modules plus the hardening skill:
+Configure `@plate-business` in `components.json` per [Pro Installation](/docs/pro/installation), set `PLATE_API_KEY` in your environment, and sync all three modules into `src/server/plate-security/<module>/*` plus the hardening skill:
 
 ```bash
 npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/compliance-pdf @plate-business/security-proof
@@ -23,11 +23,11 @@ Then sync the `plate-security-hardening` coding-agent skill:
 npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
 ```
 
-| Module | Install path | What it enforces | Docs |
-| --- | --- | --- | --- |
-| `@plate-business/security-kernel` | `src/server/plate-security/security-kernel/*` | Unified `createPlateSecurity(policy)` kernel: wire-level `projectRead` redaction, multi-root document tab and synced-block ACLs, propose-only AI agent sandboxes, mutation budgets, revision-pinned approvals, signed comparison receipts, append-only SHA-256 audit chains, and `PlateSecurityProfile` export. | [Security Kernel](/docs/business/security-kernel) |
-| `@plate-business/compliance-pdf` | `src/server/plate-security/compliance-pdf/*` | Zero-network `renderCompliancePdf` worker: irreversible AST and byte-level raster image-region redaction, EXIF/metadata stripping before HTML/Typst render, SSRF-hardened media inlining, JS-disabled offline Chromium/Playwright or Typst PDF/A-2b rendering, forensic watermarks, `/Info` and `/ID` metadata scrubbing, and signed SHA-256 attestations. | [Compliance PDF](/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | All 63 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired into all 26 `plate verify` CI suites. | [Security Proof](/docs/business/security-proof) |
+| Module | What it enforces | Docs |
+| --- | --- | --- |
+| `@plate-business/security-kernel` | Unified `createPlateSecurity(policy)` kernel: wire-level `projectRead` redaction, multi-root document tab and synced-block ACLs, propose-only AI agent sandboxes, mutation budgets, revision-pinned approvals, signed comparison receipts, append-only SHA-256 audit chains, and `PlateSecurityProfile` export. | [Security Kernel](/docs/business/security-kernel) |
+| `@plate-business/compliance-pdf` | Zero-network `renderCompliancePdf` worker: irreversible AST and byte-level raster image-region redaction, EXIF/metadata stripping before HTML/Typst render, SSRF-hardened media inlining, JS-disabled offline Chromium/Playwright or Typst PDF/A-2b rendering, forensic watermarks, `/Info` and `/ID` metadata scrubbing, and signed SHA-256 attestations. | [Compliance PDF](/docs/business/compliance-pdf) |
+| `@plate-business/security-proof` | All 63 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired into all 26 `plate verify` CI suites. | [Security Proof](/docs/business/security-proof) |
 
 ### Wire-redaction scope
 
