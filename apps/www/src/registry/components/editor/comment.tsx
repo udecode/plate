@@ -1257,52 +1257,50 @@ function CommentMessageRow({
   };
 
   return (
-    <div
-      aria-busy={saving}
-      className="focus-within:[&>div>.editor-comment-actions]:pointer-events-auto focus-within:[&>div>.editor-comment-actions]:opacity-100 hover:[&>div>.editor-comment-actions]:pointer-events-auto hover:[&>div>.editor-comment-actions]:opacity-100"
-      data-comment-message={message.id}
-    >
-      <div className="relative flex items-center">
-        <Avatar className="size-5">
+    <div aria-busy={saving} data-comment-message={message.id}>
+      <div className="flex items-start gap-2">
+        <Avatar className="mt-0.5 size-5 shrink-0">
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
           <AvatarFallback>{user?.name?.[0] ?? '?'}</AvatarFallback>
         </Avatar>
-        <h4 className="mx-2 text-sm leading-none font-semibold">
-          {user?.name ?? 'Unknown'}
-        </h4>
-        <div className="text-xs leading-none text-muted-foreground/80 tabular-nums">
-          <span className="me-1">
-            {formatCommentDate(message.editedAt ?? message.createdAt)}
-          </span>
-          {message.editedAt && <span>(edited)</span>}
-          {resolved && index === 0 && <span className="ms-1">Resolved</span>}
-        </div>
-        {saving && (
-          <span aria-label="Saving" className="ms-2 inline-flex" role="status">
-            <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
-          </span>
-        )}
-        {kind && (
-          <span
-            className={cn(
-              'ms-2 rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
-              COMMENT_KIND_STYLES[kind]
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h4 className="min-w-0 truncate text-sm leading-tight font-semibold">
+              {user?.name ?? 'Unknown'}
+            </h4>
+            {saving && (
+              <span
+                aria-label="Saving"
+                className="inline-flex shrink-0"
+                role="status"
+              >
+                <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
+              </span>
             )}
-            data-comment-kind={kind}
-            data-slot="comment-kind"
-          >
-            {COMMENT_KIND_LABELS[kind]}
-          </span>
-        )}
+            {kind && (
+              <span
+                className={cn(
+                  'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
+                  COMMENT_KIND_STYLES[kind]
+                )}
+                data-comment-kind={kind}
+                data-slot="comment-kind"
+              >
+                {COMMENT_KIND_LABELS[kind]}
+              </span>
+            )}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-xs leading-none text-muted-foreground/80 tabular-nums">
+            <span>
+              {formatCommentDate(message.editedAt ?? message.createdAt)}
+            </span>
+            {message.editedAt && <span>(edited)</span>}
+            {resolved && index === 0 && <span>Resolved</span>}
+          </div>
+        </div>
 
         {!editing && (
-          <div
-            className={cn(
-              'editor-comment-actions pointer-events-none absolute top-0 end-0 flex gap-1 opacity-0 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
-              (menuOpen || reactionMenuOpen) &&
-                'pointer-events-auto opacity-100'
-            )}
-          >
+          <div className="editor-comment-actions ms-auto -me-1 flex shrink-0 items-center gap-0.5">
             <DropdownMenu
               modal={false}
               open={reactionMenuOpen}
@@ -1311,7 +1309,7 @@ function CommentMessageRow({
               <DropdownMenuTrigger>
                 <Button
                   aria-label="Add reaction"
-                  className="extend-touch-target h-6 p-1 text-muted-foreground hover:text-foreground"
+                  className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
                   data-ink-passthrough=""
                   disabled={saving}
                   type="button"
@@ -1356,7 +1354,7 @@ function CommentMessageRow({
             {canResolve && (
               <Button
                 aria-label={resolved ? 'Reopen thread' : 'Resolve thread'}
-                className="extend-touch-target h-6 p-1 text-muted-foreground hover:text-foreground"
+                className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
                 data-ink-passthrough=""
                 disabled={saving}
                 onClick={() => void mutate(resolved ? 'reopen' : 'resolve')}
@@ -1380,7 +1378,7 @@ function CommentMessageRow({
                 <DropdownMenuTrigger>
                   <Button
                     aria-label="More comment actions"
-                    className="extend-touch-target h-6 p-1 text-muted-foreground hover:text-foreground"
+                    className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
                     data-ink-passthrough=""
                     disabled={saving}
                     type="button"
