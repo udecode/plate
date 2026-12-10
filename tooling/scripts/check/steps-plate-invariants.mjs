@@ -464,6 +464,7 @@ export const steps = [
     affected: runsScript(
       'apps/www/scripts/mobile-layout-invariants.ts',
       'apps/www/src/components/code-block-command.tsx',
+      'apps/www/src/components/demo-hosts/pagination-host.tsx',
       'apps/www/src/components/ui/alert.tsx',
       'apps/www/src/registry/components/editor/document-tabs.tsx',
       'apps/www/src/registry/components/editor/editor-static.tsx',

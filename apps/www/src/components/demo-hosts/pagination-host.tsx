@@ -38,8 +38,8 @@ import {
 type PaginationTab = 'chrome' | 'pages';
 
 const TABS: ReadonlyArray<{ id: PaginationTab; label: string }> = [
-  { id: 'chrome', label: 'Paged Contract' },
   { id: 'pages', label: 'Multi-Page Editor' },
+  { id: 'chrome', label: 'Paged Contract' },
 ];
 
 const ProposalKit = [
@@ -299,7 +299,7 @@ function PaginationPagesPanel({ switcher }: { switcher: React.ReactNode }) {
 }
 
 export default function PaginationHost({
-  defaultTab = 'chrome',
+  defaultTab = 'pages',
 }: {
   defaultTab?: PaginationTab;
 } = {}) {
@@ -334,7 +334,12 @@ export default function PaginationHost({
       data-slot="pagination-demo"
     >
       {activeTab === 'chrome' ? (
-        <PageChromePanel switcher={switcher} />
+        <div
+          className="flex min-h-0 w-full min-w-0 flex-1 flex-col print:h-auto!"
+          data-slot="page-chrome-demo"
+        >
+          <PageChromePanel switcher={switcher} />
+        </div>
       ) : (
         <PaginationPagesPanel switcher={switcher} />
       )}

@@ -204,6 +204,7 @@ export const steps = [
         'Guarded mobile surfaces (/docs/ink, /blocks/ink-demo, /docs/examples/html-export, /docs/installation/{next,react}, /docs/markdown, /docs/pagination, /blocks/pagination-demo) keep zero horizontal page overflow, unclipped controls, readable previews, and >= 24px export margins at 390px/411px.',
       files: [
         'apps/www/src/components/code-block-command.tsx',
+        'apps/www/src/components/demo-hosts/pagination-host.tsx',
         'apps/www/src/components/ui/alert.tsx',
         'apps/www/src/registry/blocks/html-export/page.tsx',
         'apps/www/src/registry/components/editor/document-tabs.tsx',
