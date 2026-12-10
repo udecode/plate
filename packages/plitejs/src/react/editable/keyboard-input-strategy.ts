@@ -109,6 +109,7 @@ import {
   applyEditableCommand,
   applyModelOwnedTextInput,
 } from './mutation-controller';
+import { dispatchEditableCoordinatedHistory } from './mutation-history';
 import { moveByRenderedLines } from './rendered-line-motion';
 import {
   getEditorRuntimeOwner,
@@ -536,12 +537,21 @@ export const applyEditableKeyDown = ({
   viewportBackedSelection: boolean;
 }): EditableKeyDownResult => {
   const replay = (direction: 'redo' | 'undo') => {
+    const runtime = getMountedEditableDOMRuntime(editor);
+    const coordinated = dispatchEditableCoordinatedHistory({
+      direction,
+      editor,
+      readOnly,
+      runtime,
+    });
+
+    if (coordinated === 'handled') return true;
+    if (coordinated === 'blocked') return false;
+
     if (dispatchHistory) {
       dispatchHistory(direction);
       return true;
     }
-
-    const runtime = getMountedEditableDOMRuntime(editor);
 
     if (!runtime) return false;
     runtime.dispatchHistory(direction);

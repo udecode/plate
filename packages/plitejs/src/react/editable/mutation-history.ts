@@ -1,8 +1,12 @@
-import { getEditorSchema } from '../../core/editor-runtime';
+import {
+  getEditorRuntimeOwner,
+  getEditorSchema,
+} from '../../core/editor-runtime';
 import { toInternalRoot } from '../../core/public-root';
 import {
   type EditorHistoryHeadRoots,
   getEditorDocumentValue,
+  getEditorHistoryCoordinator,
   hasEditorHistoryRuntime,
   readEditorHistoryHeadRoots,
   readEditorHistoryRevertRoots,
@@ -15,6 +19,8 @@ import {
 } from '../../core/root-target';
 import type { ViewPresentation } from '../../core/view-presentation';
 import { countCoreWork } from '../../core/work';
+import { closestShadowAware } from '../../dom';
+import { isProposeOnlyView } from '../../editor-runtime-view';
 import type {
   Editor,
   EditorDocumentValue,
@@ -340,6 +346,57 @@ export const shouldForceRenderAfterModelOwnedHistory = (
   );
 };
 
+export const dispatchEditableCoordinatedHistory = ({
+  direction,
+  editor,
+  readOnly = false,
+  runtime,
+}: {
+  direction: 'redo' | 'undo';
+  editor: ReactRuntimeEditor;
+  readOnly?: boolean;
+  runtime?: EditableDOMRuntime | null;
+}): 'blocked' | 'handled' | 'unmanaged' => {
+  const coordinator = getEditorHistoryCoordinator(editor);
+
+  if (!coordinator) return 'unmanaged';
+
+  const historyRuntime = runtime ?? getHistoryRuntime(editor);
+
+  if (
+    readOnly ||
+    !historyRuntime ||
+    historyRuntime.readOnly ||
+    historyRuntime.hasForeignComposing() ||
+    editor.read.view.isReadOnly() ||
+    isProposeOnlyView(editor) ||
+    editor.read.view.isComposing() ||
+    !historyRuntime.settleInput()
+  ) {
+    return 'blocked';
+  }
+
+  const ownerId = getEditorRuntimeOwner(editor).id;
+  const scopedAttr = historyRuntime.rootElement
+    ? closestShadowAware(
+        historyRuntime.rootElement,
+        '[data-editor-history-editor]'
+      )?.getAttribute('data-editor-history-editor')
+    : null;
+  const scopedEditorId =
+    scopedAttr && (scopedAttr === editor.id || scopedAttr === ownerId)
+      ? scopedAttr
+      : undefined;
+
+  return coordinator.dispatchFromEditable(direction, {
+    ...(scopedEditorId ? { editorId: scopedEditorId } : {}),
+    focusPolicy: 'restore-root',
+    origin: 'view',
+  })
+    ? 'handled'
+    : 'unmanaged';
+};
+
 export const applyModelOwnedNativeHistoryEvent = ({
   editor,
   event,
@@ -360,7 +417,17 @@ export const applyModelOwnedNativeHistoryEvent = ({
         ? 'redo'
         : null;
 
-  return direction
-    ? applyModelOwnedHistoryIntent({ direction, editor, runtime })
-    : false;
+  if (!direction) return false;
+
+  const coordinated = dispatchEditableCoordinatedHistory({
+    direction,
+    editor,
+    readOnly,
+    runtime,
+  });
+
+  if (coordinated === 'handled') return true;
+  if (coordinated === 'blocked') return false;
+
+  return applyModelOwnedHistoryIntent({ direction, editor, runtime });
 };

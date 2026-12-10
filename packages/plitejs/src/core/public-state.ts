@@ -306,6 +306,17 @@ export {
   readEditorHistoryHeadRoots,
   readEditorHistoryReplayReceipt,
   readEditorHistoryRevertRoots,
+  readCoordinatorHistoryReplayContext,
+  registerEditorHistoryCoordinator,
+  registerHistoryCoordinatorShortcutBridge,
+  registerMountedEditorHistoryBridge,
+  dispatchMountedEditorHistory,
+  getEditorHistoryCoordinator,
+  getHistoryCoordinatorShortcutBridge,
+  isSingleStepHistoryReplay,
+  settleMountedEditorHistoryInput,
+  withCoordinatorHistoryReplayContext,
+  withSingleStepHistoryReplay,
   undoEditorHistoryStepById,
   readEditorStored,
   recordEditorHistoryReplayReceipt,
@@ -350,6 +361,7 @@ export {
 } from './transaction-runner';
 export type {
   ImplicitTargetResolution,
+  MountedEditorHistoryOutcome,
   RecordedDraft,
 } from './transaction-runner';
 export {

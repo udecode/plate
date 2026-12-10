@@ -23,8 +23,11 @@ import { getInstalledPlugin } from '../../core/plugin';
 import {
   type EditorHistoryReplayReceipt,
   getMutationVersion,
+  type MountedEditorHistoryOutcome,
   readEditorHistoryReplayReceipt,
+  registerMountedEditorHistoryBridge,
   withPreFlushedEditorHistorySession,
+  withSingleStepHistoryReplay,
   withUpdateTagContext,
 } from '../../core/public-state';
 import {
@@ -160,6 +163,7 @@ import {
 } from './interaction-owner';
 import type { DeferredMutation } from './model-input-strategy';
 import {
+  getHistoryRuntime,
   type HistoryGateScope,
   readHistoryGate,
   shouldForceRenderAfterModelOwnedHistory,
@@ -599,6 +603,34 @@ const getFocusedViewRuntime = (
   );
 };
 
+let mountedEditorHistoryBridgeRegistered = false;
+
+const ensureMountedEditorHistoryBridgeRegistered = () => {
+  if (mountedEditorHistoryBridgeRegistered) return;
+  mountedEditorHistoryBridgeRegistered = true;
+  registerMountedEditorHistoryBridge({
+    dispatch: (editor, direction, opts) => {
+      const runtime = getHistoryRuntime(editor as ReactRuntimeEditor);
+
+      if (!runtime || !runtime.connected) return null;
+
+      return runtime.dispatchHistoryForCoordinator(
+        direction,
+        opts.focusPolicy,
+        opts.origin,
+        opts.replayOptions,
+        opts.onStarted,
+        opts.singleStep ?? true
+      );
+    },
+    settleInput: (editor) => {
+      const runtime = getHistoryRuntime(editor as ReactRuntimeEditor);
+
+      return Boolean(runtime && runtime.connected && runtime.settleInput());
+    },
+  });
+};
+
 const checkHistoryPreflight = (
   runtime: EditableDOMRuntime,
   checkReadOnly = false
@@ -938,6 +970,7 @@ export class EditableDOMRuntime {
     editor: ReactRuntimeEditor;
     testRootFacts?: DOMRootRuntimeOptions<HTMLDivElement>['testRootFacts'];
   }) {
+    ensureMountedEditorHistoryBridgeRegistered();
     this.viewportRuntimeValue = viewportRuntime;
     this.nodeSelectionFocus = nodeSelectionFocus;
     this.editorValue = editor;
@@ -2357,13 +2390,26 @@ export class EditableDOMRuntime {
     rootCheck: HistoryRootCheck,
     origin: HistoryReplayOrigin,
     replayOptions?: HistoryReplayOptions,
-    onStarted?: (handled: boolean) => void
+    onStarted?: (handled: boolean) => void,
+    singleStep = false
   ): Promise<EditableHistoryReplayResult> {
-    const preflight = checkHistoryPreflight(this);
+    if (singleStep && this.readOnlyValue) {
+      onStarted?.(false);
+
+      return Object.freeze({ reason: 'read-only', status: 'blocked' });
+    }
+
+    const preflight = checkHistoryPreflight(this, singleStep);
 
     if (!preflight.ok) {
+      onStarted?.(false);
+
+      if (preflight.reason === 'read-only') {
+        return Object.freeze({ reason: 'read-only', status: 'blocked' });
+      }
+
       return {
-        reason: preflight.reason as 'composing' | 'not-installed' | 'unmounted',
+        reason: preflight.reason,
         status: 'unavailable',
       };
     }
@@ -2406,10 +2452,16 @@ export class EditableDOMRuntime {
         };
       }
 
-      const run = () =>
-        replayOptions
-          ? history[direction](replayOptions)
-          : history[direction]();
+      const run = () => {
+        const invoke = () =>
+          replayOptions
+            ? history[direction](replayOptions)
+            : history[direction]();
+
+        return singleStep
+          ? withSingleStepHistoryReplay(replayEditor, invoke)
+          : invoke();
+      };
       const replayed =
         focusPolicy === 'preserve'
           ? withUpdateTagContext(
@@ -2439,6 +2491,7 @@ export class EditableDOMRuntime {
           : runReplay();
 
       if (step.kind === 'unavailable') {
+        onStarted?.(false);
         finishWatch();
         return step.outcome;
       }
@@ -2448,7 +2501,8 @@ export class EditableDOMRuntime {
       onStarted?.(
         replayed.status === 'applied' ||
           replayed.status === 'pending' ||
-          replayed.status === 'busy'
+          replayed.status === 'busy' ||
+          (replayed as { status: string }).status === 'skipped'
       );
 
       // A settled result also waits one microtask, so focus repair has one timing for every replay.
@@ -2588,6 +2642,44 @@ export class EditableDOMRuntime {
     });
 
     return handled;
+  }
+
+  dispatchHistoryForCoordinator(
+    direction: 'redo' | 'undo',
+    focusPolicy: EditorHistoryFocusPolicy = 'restore-root',
+    origin: HistoryReplayOrigin = 'control',
+    replayOptions?: HistoryReplayOptions,
+    onStarted?: (handled: boolean) => void,
+    singleStep = true
+  ): Promise<MountedEditorHistoryOutcome> {
+    const deliver = (result: EditableHistoryReplayResult) => {
+      if ((result as { status: string }).status !== 'skipped') {
+        observeHistoryReplay(this.editorValue, direction, () =>
+          this.historyReplayHandler({ direction, result })
+        );
+      }
+
+      return result as MountedEditorHistoryOutcome;
+    };
+
+    return this.replayHistory(
+      direction,
+      focusPolicy,
+      'check',
+      origin,
+      replayOptions,
+      onStarted,
+      singleStep
+    ).then(deliver, (error: unknown) => {
+      reportHistoryReplayError(this.editorValue, direction, 'replay', error);
+      const failed: EditableHistoryReplayResult = { status: 'failed' };
+
+      observeHistoryReplay(this.editorValue, direction, () =>
+        this.historyReplayHandler({ direction, result: failed })
+      );
+
+      return failed;
+    });
   }
 
   dispatchRevert(

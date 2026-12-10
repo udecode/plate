@@ -20,6 +20,8 @@ import type {
   EditorUpdateTag,
   EditorUpdateTransaction,
   HistoryMissingParentPolicy,
+  HistoryOutcome,
+  HistoryReplayOptions,
   HistoryResult,
   HistoryRevertTarget,
   HistoryScopeFilter,
@@ -1121,6 +1123,151 @@ export const recordEditorHistoryReplayReceipt = (
 /** Read private mounted-view metadata from an applied replay result. */
 export const readEditorHistoryReplayReceipt = (result: object) =>
   EDITOR_HISTORY_REPLAY_RECEIPTS.get(result);
+
+type CoordinatorHistoryFocusPolicy = 'none' | 'preserve' | 'restore-root';
+
+type CoordinatorHistoryReplayOrigin = 'control' | 'view';
+
+type CoordinatorHistoryReplayContext = Readonly<{
+  focusPolicy: CoordinatorHistoryFocusPolicy;
+  origin: CoordinatorHistoryReplayOrigin;
+}>;
+
+export type MountedEditorHistoryOutcome =
+  | HistoryOutcome
+  | Readonly<{ reason?: string; status: 'skipped' | 'unavailable' }>;
+
+type MountedEditorHistoryBridge = Readonly<{
+  dispatch: (
+    editor: Editor,
+    direction: 'redo' | 'undo',
+    options: Readonly<{
+      focusPolicy: CoordinatorHistoryFocusPolicy;
+      onStarted?: (started: boolean) => void;
+      origin: CoordinatorHistoryReplayOrigin;
+      replayOptions?: HistoryReplayOptions;
+      singleStep?: boolean;
+    }>
+  ) => Promise<MountedEditorHistoryOutcome> | null;
+  settleInput: (editor: Editor) => boolean;
+}>;
+
+type EditorHistoryCoordinatorBinding = Readonly<{
+  dispatchFromEditable: (
+    direction: 'redo' | 'undo',
+    options: Readonly<{
+      editorId?: string;
+      focusPolicy: CoordinatorHistoryFocusPolicy;
+      origin: CoordinatorHistoryReplayOrigin;
+    }>
+  ) => boolean;
+}>;
+
+type CoordinatorShortcutBridge = Readonly<{
+  runShortcut: (
+    direction: 'redo' | 'undo',
+    options: Readonly<{
+      editorId?: string;
+      filter?: HistoryScopeFilter;
+      focusPolicy: CoordinatorHistoryFocusPolicy;
+    }>
+  ) => boolean;
+}>;
+
+const SINGLE_STEP_HISTORY_REPLAYS = new WeakMap<object, number>();
+const EDITOR_COORDINATOR_BINDINGS = new WeakMap<
+  object,
+  EditorHistoryCoordinatorBinding
+>();
+const COORDINATOR_SHORTCUT_BRIDGES = new WeakMap<
+  object,
+  CoordinatorShortcutBridge
+>();
+const COORDINATOR_REPLAY_CONTEXTS: CoordinatorHistoryReplayContext[] = [];
+let mountedEditorHistoryBridge: MountedEditorHistoryBridge | null = null;
+
+export const withSingleStepHistoryReplay = <T>(
+  editor: Editor,
+  fn: () => T
+): T => {
+  const owner = getEditorRuntimeOwner(editor);
+  const prev = SINGLE_STEP_HISTORY_REPLAYS.get(owner) ?? 0;
+
+  SINGLE_STEP_HISTORY_REPLAYS.set(owner, prev + 1);
+  try {
+    return fn();
+  } finally {
+    if (prev === 0) SINGLE_STEP_HISTORY_REPLAYS.delete(owner);
+    else SINGLE_STEP_HISTORY_REPLAYS.set(owner, prev);
+  }
+};
+
+export const isSingleStepHistoryReplay = (editor: Editor): boolean =>
+  (SINGLE_STEP_HISTORY_REPLAYS.get(getEditorRuntimeOwner(editor)) ?? 0) > 0;
+
+export const registerMountedEditorHistoryBridge = (
+  bridge: MountedEditorHistoryBridge
+): void => {
+  mountedEditorHistoryBridge = bridge;
+};
+
+export const dispatchMountedEditorHistory = (
+  editor: Editor,
+  direction: 'redo' | 'undo',
+  options: Parameters<MountedEditorHistoryBridge['dispatch']>[2]
+): Promise<MountedEditorHistoryOutcome> | null =>
+  mountedEditorHistoryBridge?.dispatch(editor, direction, options) ?? null;
+
+export const settleMountedEditorHistoryInput = (editor: Editor): boolean =>
+  mountedEditorHistoryBridge?.settleInput(editor) ?? false;
+
+export const registerEditorHistoryCoordinator = (
+  editor: Editor,
+  binding: EditorHistoryCoordinatorBinding
+): (() => void) => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  EDITOR_COORDINATOR_BINDINGS.set(owner, binding);
+
+  return () => {
+    if (EDITOR_COORDINATOR_BINDINGS.get(owner) === binding) {
+      EDITOR_COORDINATOR_BINDINGS.delete(owner);
+    }
+  };
+};
+
+export const getEditorHistoryCoordinator = (
+  editor: Editor
+): EditorHistoryCoordinatorBinding | null =>
+  EDITOR_COORDINATOR_BINDINGS.get(getEditorRuntimeOwner(editor)) ?? null;
+
+export const registerHistoryCoordinatorShortcutBridge = (
+  target: object,
+  bridge: CoordinatorShortcutBridge
+): void => {
+  COORDINATOR_SHORTCUT_BRIDGES.set(target, bridge);
+};
+
+export const getHistoryCoordinatorShortcutBridge = (
+  target: object
+): CoordinatorShortcutBridge | null =>
+  COORDINATOR_SHORTCUT_BRIDGES.get(target) ?? null;
+
+export const withCoordinatorHistoryReplayContext = <T>(
+  context: CoordinatorHistoryReplayContext,
+  fn: () => T
+): T => {
+  COORDINATOR_REPLAY_CONTEXTS.push(context);
+  try {
+    return fn();
+  } finally {
+    COORDINATOR_REPLAY_CONTEXTS.pop();
+  }
+};
+
+export const readCoordinatorHistoryReplayContext =
+  (): CoordinatorHistoryReplayContext | null =>
+    COORDINATOR_REPLAY_CONTEXTS.at(-1) ?? null;
 
 export const getReadProjectionLane = (editor: Editor): ProjectionLane => {
   const frame = getReadProjectionFrame(editor);

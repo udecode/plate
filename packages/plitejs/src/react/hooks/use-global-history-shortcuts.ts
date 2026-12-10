@@ -1,7 +1,11 @@
 import { type RefObject, useEffect, useRef } from 'react';
 
 import type { HistoryReplayOptions, HistoryScopeFilter } from '../..';
-import { hasEditorHistoryRuntime } from '../../core/public-state';
+import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import {
+  getHistoryCoordinatorShortcutBridge,
+  hasEditorHistoryRuntime,
+} from '../../core/public-state';
 import {
   readLatestShownWritableView,
   subscribeRootViewPresentation,
@@ -242,32 +246,18 @@ const hasBlockingOverlay = (
   ) {
     return true;
   }
-  if (
-    isShadowRootNode(listenerTarget) &&
-    listenerTarget.querySelector(OPEN_BLOCKING_OVERLAY_SELECTOR)
-  ) {
-    return true;
-  }
 
-  const targetRoot = targetElement?.getRootNode();
-
-  if (
-    isShadowRootNode(targetRoot) &&
-    targetRoot !== listenerTarget &&
-    targetRoot.querySelector(OPEN_BLOCKING_OVERLAY_SELECTOR)
-  ) {
-    return true;
-  }
-
-  const mountedRootNode = mountedRoot?.getRootNode();
-
-  if (
-    isShadowRootNode(mountedRootNode) &&
-    mountedRootNode !== listenerTarget &&
-    mountedRootNode !== targetRoot &&
-    mountedRootNode.querySelector(OPEN_BLOCKING_OVERLAY_SELECTOR)
-  ) {
-    return true;
+  for (const root of new Set([
+    listenerTarget,
+    targetElement?.getRootNode(),
+    mountedRoot?.getRootNode(),
+  ])) {
+    if (
+      isShadowRootNode(root) &&
+      root.querySelector(OPEN_BLOCKING_OVERLAY_SELECTOR)
+    ) {
+      return true;
+    }
   }
 
   return Boolean(ownerDocument.querySelector(OPEN_BLOCKING_OVERLAY_SELECTOR));
@@ -487,6 +477,24 @@ const dispatchGlobalHistoryCandidate = ({
       historyTarget.matchesEditorId
         ? historyEditorId
         : undefined;
+    const coordinatorBridge =
+      getHistoryCoordinatorShortcutBridge(historyTarget);
+
+    if (coordinatorBridge) {
+      const handled = coordinatorBridge.runShortcut(direction, {
+        ...(scopedEditorId !== undefined ? { editorId: scopedEditorId } : {}),
+        ...(options.filter !== undefined ? { filter: options.filter } : {}),
+        focusPolicy: options.focusPolicy ?? 'preserve',
+      });
+
+      if (handled) {
+        // native-override: target history handled this global undo/redo shortcut
+        event.preventDefault();
+      }
+
+      return 'claimed';
+    }
+
     const targetOptions =
       options.filter !== undefined || scopedEditorId !== undefined
         ? {
@@ -498,22 +506,14 @@ const dispatchGlobalHistoryCandidate = ({
         : undefined;
     const canRun =
       direction === 'undo'
-        ? targetOptions !== undefined
-          ? (historyTarget.canUndo?.(targetOptions) ?? true)
-          : (historyTarget.canUndo?.() ?? true)
-        : targetOptions !== undefined
-          ? (historyTarget.canRedo?.(targetOptions) ?? true)
-          : (historyTarget.canRedo?.() ?? true);
+        ? (historyTarget.canUndo?.(targetOptions) ?? true)
+        : (historyTarget.canRedo?.(targetOptions) ?? true);
 
     if (canRun) {
       const outcome =
         direction === 'undo'
-          ? targetOptions !== undefined
-            ? historyTarget.undo(targetOptions)
-            : historyTarget.undo()
-          : targetOptions !== undefined
-            ? historyTarget.redo(targetOptions)
-            : historyTarget.redo();
+          ? historyTarget.undo(targetOptions)
+          : historyTarget.redo(targetOptions);
 
       if (outcome !== false) {
         // native-override: target history handled this global undo/redo shortcut
@@ -593,6 +593,78 @@ const resolveRegistrationOwnershipElement = (
   );
 };
 
+const isOwnedByAncestorTarget = (
+  reg: ShortcutRegistration,
+  candidates: readonly ShortcutRegistration[]
+): boolean => {
+  if (reg.resolvedTarget || !reg.resolvedEditor) return false;
+
+  const ids = [
+    reg.resolvedEditor.id,
+    getEditorRuntimeOwner(reg.resolvedEditor).id,
+  ];
+  const active = resolveActiveTarget({
+    contextScope: reg.contextScopeRef.current,
+    followsContext: reg.followsContext,
+    resolvedEditor: reg.resolvedEditor,
+  }).editor;
+
+  if (active && !ids.includes(active.id)) ids.push(active.id);
+
+  const regScopeEl = resolveRegistrationOwnershipElement(reg);
+
+  for (const candidate of candidates) {
+    if (
+      candidate === reg ||
+      candidate.optionsRef.current.enabled === false ||
+      !candidate.resolvedTarget?.matchesEditorId
+    ) {
+      continue;
+    }
+
+    const candidateScope = resolveScopeElement(
+      candidate.optionsRef.current.scope
+    );
+
+    if (
+      candidateScope &&
+      regScopeEl &&
+      !containsShadowAware(candidateScope, regScopeEl)
+    ) {
+      continue;
+    }
+    if (ids.some((id) => candidate.resolvedTarget?.matchesEditorId?.(id))) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const pickInnermostRegistration = (
+  registrations: readonly ShortcutRegistration[],
+  target: Node,
+  resolveEl: (reg: ShortcutRegistration) => HTMLElement | null
+): ShortcutRegistration | null => {
+  let winner: ShortcutRegistration | null = null;
+  let winnerEl: HTMLElement | null = null;
+
+  for (const reg of registrations) {
+    if (reg.optionsRef.current.enabled === false) continue;
+    if (isOwnedByAncestorTarget(reg, registrations)) continue;
+
+    const el = resolveEl(reg);
+
+    if (!el || !containsShadowAware(el, target)) continue;
+    if (!winnerEl || (winnerEl !== el && containsShadowAware(winnerEl, el))) {
+      winner = reg;
+      winnerEl = el;
+    }
+  }
+
+  return winner;
+};
+
 const promoteMatchingRegistration = (
   registry: ShortcutRegistry,
   ownerDocument: Document,
@@ -604,22 +676,11 @@ const promoteMatchingRegistration = (
 
   if (!isDOMNode(target)) return;
 
-  let winner: ShortcutRegistration | null = null;
-  let winnerEl: HTMLElement | null = null;
-
-  for (let i = registry.active.length - 1; i >= 0; i -= 1) {
-    const reg = registry.active[i];
-
-    if (reg.optionsRef.current.enabled === false) continue;
-
-    const el = resolveRegistrationOwnershipElement(reg);
-
-    if (!el || !containsShadowAware(el, target)) continue;
-    if (!winnerEl || (winnerEl !== el && containsShadowAware(winnerEl, el))) {
-      winner = reg;
-      winnerEl = el;
-    }
-  }
+  const winner = pickInnermostRegistration(
+    registry.active.slice().reverse(),
+    target,
+    resolveRegistrationOwnershipElement
+  );
 
   if (!winner) return;
 
@@ -657,28 +718,12 @@ const dispatchRegistryKeyDown = (
   const historyEditorId = readDeclarativeHistoryEditorId(targetElement);
   const candidates = registry.active.slice().reverse();
 
-  // Pass 1: if target sits inside one or more mounted `scope` containers,
-  // route exclusively to the innermost (then most recently active) scope
+  // Pass 1: route exclusively to the innermost matching `scope` container
   // unless an explicit `data-editor-history-editor` targets another editor.
   if (isDOMNode(target) && historyEditorId === null) {
-    let scopedWinner: ShortcutRegistration | null = null;
-    let scopedWinnerEl: HTMLElement | null = null;
-
-    for (const reg of candidates) {
-      if (reg.optionsRef.current.enabled === false) continue;
-
-      const scopeEl = resolveScopeElement(reg.optionsRef.current.scope);
-
-      if (!scopeEl || !containsShadowAware(scopeEl, target)) continue;
-      if (
-        !scopedWinnerEl ||
-        (scopedWinnerEl !== scopeEl &&
-          containsShadowAware(scopedWinnerEl, scopeEl))
-      ) {
-        scopedWinner = reg;
-        scopedWinnerEl = scopeEl;
-      }
-    }
+    const scopedWinner = pickInnermostRegistration(candidates, target, (reg) =>
+      resolveScopeElement(reg.optionsRef.current.scope)
+    );
 
     if (scopedWinner) {
       dispatchGlobalHistoryCandidate({
@@ -701,6 +746,8 @@ const dispatchRegistryKeyDown = (
   // panels, or unscoped editors). Walk in priority order (most recently
   // focused / mounted first) and stop at the first claiming registration.
   for (const reg of candidates) {
+    if (isOwnedByAncestorTarget(reg, candidates)) continue;
+
     const outcome = dispatchGlobalHistoryCandidate({
       direction,
       event,

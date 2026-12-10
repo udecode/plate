@@ -107,8 +107,11 @@ import {
   getCurrentSelectionRoot,
   getEditorDocumentValue,
   getEditorUpdateRoot,
+  hasEditorHistoryRuntime,
   isBuildingTransactionSpec,
   isInTransaction,
+  isSingleStepHistoryReplay,
+  withSingleStepHistoryReplay,
   type EditorHistoryEntry,
   type EditorHistoryHeadRoots,
   type EditorHistoryReplayReceipt,
@@ -260,6 +263,7 @@ import {
   peekHistoryEntry,
   peekHistoryReplayEntry,
   peekJoinableUndoEntry,
+  publish,
   type ResolvedHistoryEntry,
   takeDroppedHistoryCauses,
   queuePendingHistoryReplayMapping,
@@ -288,7 +292,7 @@ import {
   withHistoryRest,
   withHistoryUnsettle,
 } from './history-step-id';
-import { getHistoryRuntime } from './history-store';
+import { getHistoryRuntime, peekHistoryRuntime } from './history-store';
 
 export type {
   HistoryBatchEntry,
@@ -982,6 +986,15 @@ const OUTSIDE_SCOPE_HISTORY_RESULT = Object.freeze({
 const RECORDED_HISTORY_RESULT = Object.freeze({
   status: 'recorded',
 }) satisfies HistoryRecordResult;
+const SKIPPED_HISTORY_RESULT = Object.freeze({
+  status: 'skipped',
+}) as unknown as HistorySettlement;
+type HistoryCoordinatorControlAction = 'all' | 'redos';
+const historyCoordinatorControl =
+  defineUpdateAnnotation<HistoryCoordinatorControlAction>({
+    combine: (_previous, next) => next,
+    key: 'history.coordinator-control',
+  });
 const usesSelectiveReplay = (options?: HistoryReplayOptions): boolean =>
   hasScopeFilter(options) || options?.onMissingParent !== undefined;
 
@@ -1652,6 +1665,7 @@ const commitChangesHistoryTopStep = (
     commit.tags.includes('historic') ||
     commit.annotations[documentReplacement.key] === true ||
     commit.annotations[historyRestore.key] !== undefined ||
+    commit.annotations[historyCoordinatorControl.key] !== undefined ||
     commit.annotations[historyReplayDrop.key] !== undefined ||
     commit.annotations[historyReplaySettlement.key] !== undefined
   ) {
@@ -1851,6 +1865,9 @@ const createHistoryPlugin = <
         if (!identity) settleFirstWrite(editor, step, 'confirmed');
         ON_COMMIT_PUBLISHED.set(commit, () => releaseFirstWrite(step));
       }
+      if (identity && claim) {
+        COMMIT_STEPS.set(commit, { how: claim.direction, identity });
+      }
       return identity && claim
         ? Object.freeze({
             receipt: Object.freeze({
@@ -1886,6 +1903,50 @@ const createHistoryPlugin = <
         normalizeRestoredHistory(editor, restoredHistory, after, schema),
         after
       );
+      runtime.lastAutomaticGroupTime = undefined;
+      return undefined;
+    }
+
+    const coordinatorControl = commit.annotations[
+      historyCoordinatorControl.key
+    ] as HistoryCoordinatorControlAction | undefined;
+
+    if (coordinatorControl === 'all') {
+      const pending = readPendingHistoryReplay(editor);
+
+      if (pending?.direction === 'undo') {
+        const step = pending.identity;
+
+        settleFirstWrite(editor, step, 'confirmed');
+        ON_COMMIT_PUBLISHED.set(commit, () => releaseFirstWrite(step));
+      }
+      dropPendingHistoryReplayEntry(editor);
+      const latest = captureHistoryState(editor);
+
+      if (latest) {
+        publish(editor, latest, {
+          evictedDepth: false,
+          pendingReplay: null,
+          redoFreeze: null,
+          redos: null,
+          undos: null,
+        });
+      }
+      runtime.lastAutomaticGroupTime = undefined;
+      return undefined;
+    }
+
+    if (coordinatorControl === 'redos') {
+      const store = captureHistoryState(editor);
+
+      if (store?.pendingReplay) {
+        markPendingHistoryReplayEdited(editor);
+      }
+      const latest = captureHistoryState(editor);
+
+      if (latest && (latest.redos !== null || latest.redoFreeze !== null)) {
+        publish(editor, latest, { redoFreeze: null, redos: null });
+      }
       runtime.lastAutomaticGroupTime = undefined;
       return undefined;
     }
@@ -2701,7 +2762,8 @@ const createHistoryPlugin = <
         direction: HistoryAction,
         entry: NonNullable<ReturnType<typeof peekHistoryEntry>>,
         sessionEffect: EditorEffect,
-        scopedReplayOptions?: HistoryReplayOptions
+        scopedReplayOptions?: HistoryReplayOptions,
+        singleStep = false
       ): HistoryResult => {
         if (getEffectTypeRuntime(sessionEffect.type).history !== 'session') {
           throw new Error(
@@ -3168,6 +3230,7 @@ const createHistoryPlugin = <
                 settleStatus('blocked');
                 return FAILED_HISTORY_RESULT;
               }
+              if (singleStep) return SKIPPED_HISTORY_RESULT;
               return editedDuringClaim || ownerResult.cascade === false
                 ? EMPTY_HISTORY_RESULT
                 : scopedReplayOptions &&
@@ -3311,6 +3374,10 @@ const createHistoryPlugin = <
                       withdrawn = true;
                       releaseAdmitted();
                       if (withdrawal.status === 'skipped') {
+                        if (singleStep) {
+                          resolve(SKIPPED_HISTORY_RESULT);
+                          return;
+                        }
                         if (!withdrawal.cascade) {
                           resolve(EMPTY_HISTORY_RESULT);
                           return;
@@ -3412,6 +3479,7 @@ const createHistoryPlugin = <
         shouldFlush = true,
         scopedReplayOptions?: HistoryReplayOptions
       ): HistoryResult => {
+        const singleStep = isSingleStepHistoryReplay(editor);
         const blockedPreFlight = prepareHistoryReplay(
           direction,
           'replay',
@@ -3448,6 +3516,7 @@ const createHistoryPlugin = <
             dropHistoryHeadStep(editor, direction, {
               ignoreGuardRefusals: true,
             });
+            if (singleStep) return SKIPPED_HISTORY_RESULT;
             // A commit listener can record during the drop.
             if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
             const frozenAfterDrop = frozenRedo();
@@ -3514,7 +3583,13 @@ const createHistoryPlugin = <
         );
 
         return sessionEffect
-          ? replaySession(direction, entry, sessionEffect, scopedReplayOptions)
+          ? replaySession(
+              direction,
+              entry,
+              sessionEffect,
+              scopedReplayOptions,
+              singleStep
+            )
           : applyReplay(direction);
       };
       const replay = (
@@ -4639,4 +4714,83 @@ export const history = <const TEnabled extends boolean | undefined = undefined>(
   }
 
   return createHistoryPlugin(options);
+};
+
+// Intra-package coordinator helpers (not re-exported from plitejs/history or plitejs/internal).
+export const breakHistoryAutomaticGroup = (editor: Editor): void => {
+  const runtime = peekHistoryRuntime(editor);
+
+  if (runtime) runtime.lastAutomaticGroupTime = undefined;
+};
+
+export const clearEditorHistoryForCoordinator = (
+  editor: Editor,
+  mode: HistoryCoordinatorControlAction
+): void => {
+  breakHistoryAutomaticGroup(editor);
+  if (!hasEditorHistoryRuntime(editor)) return;
+
+  const owner = getEditorRuntimeOwner(editor);
+  const store = captureHistoryState(owner);
+
+  if (!store) return;
+
+  const hasWork =
+    mode === 'all'
+      ? store.undos !== null ||
+        store.redos !== null ||
+        store.redoFreeze !== null ||
+        store.pendingReplay !== null
+      : store.redos !== null ||
+        store.redoFreeze !== null ||
+        store.pendingReplay !== null;
+
+  if (!hasWork || isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
+    return;
+  }
+
+  getEditorRuntime(owner).update(
+    (tx) => {
+      tx.tags.add('history-skip');
+      tx.annotations.set(historyCoordinatorControl, mode);
+    },
+    { ignoreGuardRefusals: true }
+  );
+};
+
+export const readLiveEditorHistoryStepIds = (
+  editor: Editor
+): Readonly<{ redoIds: Set<string>; undoIds: Set<string> }> => {
+  const collect = (branch: HistoryBranch<Value> | null): Set<string> => {
+    const ids = new Set<string>();
+    let cursor = branch;
+
+    while (cursor) {
+      ids.add(historyStepId(cursor.identity));
+      cursor = cursor.next;
+    }
+
+    return ids;
+  };
+  const store = captureHistoryState(editor);
+
+  return {
+    redoIds: collect((store?.redos as HistoryBranch<Value> | null) ?? null),
+    undoIds: collect((store?.undos as HistoryBranch<Value> | null) ?? null),
+  };
+};
+
+export const replayEditorHistorySingleStep = (
+  editor: Editor,
+  direction: 'redo' | 'undo',
+  replayOptions?: HistoryReplayOptions
+): HistoryResult => {
+  const api = (editor as unknown as { api: { history?: HistoryApi } }).api
+    .history;
+
+  if (!api) return EMPTY_HISTORY_RESULT;
+
+  return withSingleStepHistoryReplay(editor, () =>
+    direction === 'undo' ? api.undo(replayOptions) : api.redo(replayOptions)
+  );
 };
