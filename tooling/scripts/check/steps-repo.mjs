@@ -815,11 +815,13 @@ export const steps = [
     invariant:
       'Generated api/src/pro/catalog-manifest.generated.ts and api/src/generated/business-manifest.generated.ts match api/pro/ and business/ sources.',
     affected: touches(
+      'api/pnpm-workspace.yaml',
       'api/pro/registry/',
       'api/pro/skills/',
       'api/scripts/build-pro-catalog.ts',
       'api/src/generated/business-manifest.generated.ts',
       'api/src/pro/catalog-manifest.generated.ts',
+      'business/pnpm-workspace.yaml',
       'business/scripts/build-artifacts.ts',
       'business/skills/',
       'business/src/registry/',
