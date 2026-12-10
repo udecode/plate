@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 
-import { highlightFiles } from '@/lib/highlight-code';
 import {
   getAllRegistrySourceNames,
   getFullHighlightedRegistryFiles,
   getRegistrySourceFiles,
+  getSingleHighlightedRegistryFile,
   hasRegistrySource,
   type HighlightedRegistryFile,
 } from '@/lib/registry-source-cache';
@@ -13,6 +13,8 @@ import {
 const CACHE_HEADERS = {
   'Cache-Control': 'public, max-age=3600, s-maxage=86400',
 };
+
+const ALLOWED_QUERY_KEYS = new Set(['file', 'lazy']);
 
 const ParamsSchema = z.object({
   name: z.string().min(1, 'Name parameter is required'),
@@ -56,6 +58,17 @@ export async function GET(
     }
 
     const { searchParams } = new URL(request.url);
+    for (const key of searchParams.keys()) {
+      if (!ALLOWED_QUERY_KEYS.has(key)) {
+        return NextResponse.json(
+          { error: 'Unsupported query parameter' },
+          {
+            headers: { 'Cache-Control': 'public, s-maxage=300' },
+            status: 400,
+          }
+        );
+      }
+    }
     const requestedFile = searchParams.get('file');
 
     if (requestedFile) {
@@ -73,10 +86,13 @@ export async function GET(
         );
       }
 
-      const highlighted = await highlightFiles([match]);
+      const highlighted = await getSingleHighlightedRegistryFile(
+        `${name}\0${match.target ?? match.path}`,
+        match
+      );
 
       return NextResponse.json(
-        { file: highlighted?.[0] ?? null },
+        { file: highlighted },
         { headers: CACHE_HEADERS }
       );
     }
@@ -86,7 +102,10 @@ export async function GET(
         return NextResponse.json({ files: [] }, { headers: CACHE_HEADERS });
       }
 
-      const [entry] = (await highlightFiles([files[0]])) ?? [];
+      const entry = await getSingleHighlightedRegistryFile(
+        `${name}\0${files[0].target ?? files[0].path}`,
+        files[0]
+      );
       const lazyFiles: HighlightedRegistryFile[] = [
         ...(entry ? [entry] : []),
         ...files.slice(1).map((file) => ({

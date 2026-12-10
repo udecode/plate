@@ -39,11 +39,11 @@ jobs:
       GENERATED_RELEASE_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'changeset-release/') }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: ${{ env.GENERATED_RELEASE_PR != 'true' }}
         with:
           fetch-depth: 0
-          persist-credentials: ${{ github.event_name == 'push' }}
+          persist-credentials: false
           token: ${{ github.event_name == 'push' && (secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN) || secrets.GITHUB_TOKEN }}
 
       - name: ✅ Skip generated release PR
@@ -52,13 +52,13 @@ jobs:
 
       - name: Setup Node.js
         if: ${{ env.GENERATED_RELEASE_PR != 'true' }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
       - name: Install bun
         if: ${{ env.GENERATED_RELEASE_PR != 'true' }}
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.4
 
@@ -69,7 +69,7 @@ jobs:
       - name: ♻️ Restore packages cache
         id: packages-cache
         if: ${{ env.GENERATED_RELEASE_PR != 'true' }}
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ${{ github.workspace }}/.cache
@@ -108,7 +108,7 @@ jobs:
 
       - name: 💾 Save packages cache
         if: ${{ env.GENERATED_RELEASE_PR != 'true' && steps.packages-cache.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ${{ github.workspace }}/.cache
@@ -124,10 +124,12 @@ jobs:
 
       - name: ⬆️ Push barrel updates
         if: ${{ env.GENERATED_RELEASE_PR != 'true' && github.event_name == 'push' && steps.barrel-changes.outputs.changed == 'true' && github.repository == 'udecode/plate' }}
+        env:
+          GH_TOKEN: ${{ secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
         run: |
           git add packages
           git commit -m "chore: sync barrels [skip ci] [skip release]"
-          git push origin HEAD:${{ github.ref_name }}
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:${{ github.ref_name }}
 
   # notify-failure:
   #   name: Discord Notification

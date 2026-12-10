@@ -25,7 +25,7 @@ on:
       - 'apps/www/src/registry/**'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -48,17 +48,17 @@ jobs:
 
     steps:
       - name: 📥 Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: ♻️ Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         name: Install bun
         with:
           bun-version: 1.4.4
@@ -75,6 +75,8 @@ jobs:
     name: Update Registry
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
     if: ${{ github.event_name == 'push' && github.repository == 'udecode/plate' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip release]') }}
 
     concurrency:
@@ -83,9 +85,10 @@ jobs:
 
     steps:
       - name: 📥 Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
           token: ${{ secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
 
       - name: 🔎 Detect pending changesets
@@ -103,11 +106,11 @@ jobs:
 
       - name: ♻️ Setup Node.js
         if: ${{ steps.changesets.outputs.present != 'true' }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         if: ${{ steps.changesets.outputs.present != 'true' }}
         name: Install bun
         with:
@@ -131,6 +134,8 @@ jobs:
 
       - name: ⬆️ Push registry updates
         if: ${{ steps.changesets.outputs.present != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
         run: |
           git add -- apps/www/public/tailwind.css
 
@@ -140,4 +145,4 @@ jobs:
           fi
 
           git commit -m "chore: sync registry tailwind.css [skip release]"
-          git push origin HEAD:main
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main

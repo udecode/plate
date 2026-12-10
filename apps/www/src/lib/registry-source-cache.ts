@@ -24,6 +24,14 @@ const fullHighlightedCache = new LRUCache<string, HighlightedRegistryFile[]>({
   ttl: 1000 * 60 * 60,
 });
 
+const singleFileHighlightedCache = new LRUCache<
+  string,
+  HighlightedRegistryFile
+>({
+  max: 256,
+  ttl: 1000 * 60 * 60,
+});
+
 export function getAllRegistrySourceNames(): string[] {
   return [
     ...registry.items.map(({ name }) => name),
@@ -69,4 +77,21 @@ export async function getFullHighlightedRegistryFiles(
   fullHighlightedCache.set(name, highlightedFiles);
 
   return highlightedFiles;
+}
+
+export async function getSingleHighlightedRegistryFile(
+  cacheKey: string,
+  file: RegistryItemFile
+): Promise<HighlightedRegistryFile | null> {
+  const cached = singleFileHighlightedCache.get(cacheKey);
+  if (cached) return cached;
+
+  const highlightedList = await highlightFiles([file]);
+  const highlighted = highlightedList?.[0] ?? null;
+
+  if (highlighted) {
+    singleFileHighlightedCache.set(cacheKey, highlighted);
+  }
+
+  return highlighted;
 }

@@ -35,7 +35,7 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
       - name: 📥 Checkout next
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: next
           fetch-depth: 0
@@ -84,14 +84,13 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git add -A
 
           if git diff --cached --quiet; then
             echo "No version changes to commit."
           else
             git commit -m "chore: exit beta pre-release mode for v${VERSION} [skip release]"
-            git push origin next
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" next
           fi
 
       - name: 🔀 Create promote PR
