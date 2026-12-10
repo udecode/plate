@@ -8,7 +8,6 @@ import {
   type InkStrokePlaybackPayload,
   type InkTool,
 } from '../../../features/ink/lib';
-import { isInkBrushStyle } from '../../../features/ink/lib/inkBrushStyle.internal';
 import {
   collectLowestInkBlocks,
   INK_CLIPBOARD_MIME,
@@ -16,6 +15,7 @@ import {
   rebindInkClipboardMarks,
   resolveClipboardTargetBlocks,
 } from '../../../features/ink/lib/inkClipboard.internal';
+import { isValidInkBrush } from '../../../features/ink/lib/inkCodec.internal';
 import { setInkDrawOverlayActive } from '../../../internal/plugin/domFreeze.internal';
 import { isComposingKeyEvent, toReactPlugin } from '../../core';
 import {
@@ -112,81 +112,8 @@ const DEFAULT_TOGGLE_ERASER: InkTool = { size: 12, type: 'erase' };
  */
 export const InkPlugin = toReactPlugin(BaseInkPlugin, {
   decorate: createInkStrokeTextDecoration(),
-  api: ({ editor, viewStore }) => ({
-    /**
-     * Add an ink mark authored in layout-relative `(u, v)` coordinates against
-     * a live block, `[data-ink-box]` void, text span, `TextQuoteSelector`, or
-     * `RelativeAnchorOffset` measured via `#22` `LineBoxAnchors` and
-     * `RangeAnchorGeometry`. Returns the new mark id, or `null` when refused.
-     */
-    addAnchoredMark: (input: InkAnchoredMarkInput): string | null =>
-      addAnchoredInkMark(editor, input),
-    /**
-     * Draw two PNG pictures (`inkAlone` and `inkOnText`) for each passage in
-     * Canvas 2D from the live view, reading every input synchronously before
-     * returning. Returns `null` for a passage whose block is not live or whose
-     * cropped long side passes `maxSide`.
-     */
-    images: (
-      passages: readonly InkPassage[],
-      options: InkImagesOptions
-    ): Promise<ReadonlyArray<InkPassageImages | null>> =>
-      renderInkPassageImages(editor, passages, options),
-    /**
-     * Measure container-relative layout geometry for a block, `[data-ink-box]`
-     * void, text span, `TextQuoteSelector`, or `RelativeAnchorOffset` on top of
-     * `#22` `LineBoxAnchors` and `RangeAnchorGeometry`.
-     */
-    measureAnchor: (
-      target: InkAnchorTarget,
-      options?: InkAnchorMeasureOptions
-    ): InkAnchorLayout | null => measureInkAnchor(editor, target, options),
-    /** Synchronously register a decoded stroke-playback payload under its `blob:` URI. */
-    registerStrokePayload: (
-      blobUri: string,
-      payload: InkStrokePlaybackPayload
-    ): void => registerInkStrokePayload(editor, blobUri, payload),
-    /** Resolve the active nib tip for a bound text block from its live DOM anchor geometry. */
-    resolveStrokeTipAnchor: (
-      blockId: string,
-      timeMs?: number,
-      container?: HTMLElement | null
-    ): InkStrokeTipAnchor | null =>
-      resolveInkStrokeTipAnchor(editor, blockId, timeMs, container),
-    /** Attach a `BlobStore` (`platejs/workspace/blobs`) for resolving stroke payloads by URI. */
-    setStrokeBlobStore: (blobStore: InkStrokeBlobStore | null): void =>
-      setInkStrokeBlobStore(editor, blobStore),
-    /** Set a static stroke-playback timestamp in ms, or `null` for settled strokes. */
-    setStrokePlaybackTime: (timeMs: number | null): void =>
-      setInkStrokePlaybackTime(editor, timeMs),
-    /** Bind a deterministic `platejs/timeline` clock and optional custom painter. */
-    setStrokePlaybackTimeline: (
-      timeline: InkStrokeTimeline | null,
-      options?: InkStrokePlaybackOptions
-    ): void => setInkStrokePlaybackTimeline(editor, timeline, options),
-    /** Store `payload` in `blobStore` and warm `editor`'s synchronous playback cache. */
-    storeStrokePayload: (
-      blobStore: InkStrokeBlobStore,
-      payload: InkStrokePlaybackPayload
-    ): Promise<string> => storeInkStrokePayload(editor, blobStore, payload),
-    /** Pick the marks `ids` names, which the layer paints distinctly. */
-    setPicked: (ids: readonly string[]) => {
-      viewStore.set((draft) => {
-        draft.picked = [...ids];
-      });
-    },
-    /** Hide or show this view's ink. Hiding clears the pick. */
-    setHidden: (hidden: boolean) => {
-      viewStore.set((draft) => {
-        draft.hidden = hidden;
-        if (hidden && draft.picked.length > 0) draft.picked = [];
-      });
-      const next = viewStore.get();
-
-      setInkDrawOverlayActive(editor, next.tool !== null && !next.hidden);
-    },
-    /** Hide ink drawn by the named authors in this view. */
-    setHiddenAuthors: (authors: readonly string[]) => {
+  api: ({ editor, viewStore }) => {
+    const applyHiddenAuthors = (authors: readonly string[]) => {
       const nextHidden = [...new Set(authors)];
       const hiddenSet = new Set(nextHidden);
 
@@ -203,136 +130,9 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
           if (kept.length !== draft.picked.length) draft.picked = kept;
         }
       });
-    },
-    /** Toggle visibility for one ink author in this view. */
-    toggleAuthor: (author: string) => {
-      const current = viewStore.get('hiddenAuthors');
-      const nextHidden = current.includes(author)
-        ? current.filter((item) => item !== author)
-        : [...current, author];
-      const hiddenSet = new Set(nextHidden);
+    };
 
-      viewStore.set((draft) => {
-        draft.hiddenAuthors = nextHidden;
-        if (hiddenSet.size > 0 && draft.picked.length > 0) {
-          const readInk = editor.plugin(BaseInkPlugin).read;
-          const kept = draft.picked.filter((id) => {
-            const mark = readInk.mark(id);
-
-            return mark !== undefined && !hiddenSet.has(mark.author);
-          });
-
-          if (kept.length !== draft.picked.length) draft.picked = kept;
-        }
-      });
-    },
-    /**
-     * Control how digitized marks render: `'hide'` omits them, `'dim'` draws
-     * them at 30% opacity, and `'show'` draws them at full opacity. Both
-     * `'dim'` and `'show'` let the lasso pick them; switching to `'hide'`
-     * drops digitized marks from the pick.
-     */
-    setDigitizedMode: (digitizedMode: InkDigitizedMode) => {
-      viewStore.set((draft) => {
-        draft.digitizedMode = digitizedMode;
-        if (digitizedMode === 'hide' && draft.picked.length > 0) {
-          const shown = new Set(
-            editor
-              .plugin(BaseInkPlugin)
-              .read.shownMarks()
-              .map((mark) => mark.id)
-          );
-          const kept = draft.picked.filter((id) => shown.has(id));
-
-          if (kept.length !== draft.picked.length) draft.picked = kept;
-        }
-      });
-    },
-    /**
-     * Allow finger touches to draw, erase, and lasso instead of panning the
-     * page while an ink tool is active.
-     */
-    setFingerDraws: (fingerDraws: boolean) => {
-      viewStore.set((draft) => {
-        draft.fingerDraws = fingerDraws;
-      });
-    },
-    /** Control whether ink marks appear when printing this view. */
-    setPrintInk: (printInk: boolean) => {
-      viewStore.set((draft) => {
-        draft.printInk = printInk;
-      });
-    },
-    /** Play back placed freehand ink marks chronologically in this view. */
-    replayMarks: (options?: InkReplayOptions): boolean =>
-      startInkReplay(editor, options),
-    /** Stop any active ink replay in this view and restore all marks immediately. */
-    stopReplay: (): void => {
-      stopInkReplay(editor);
-    },
-    /** Show, hide, move, or rotate the on-screen straightedge ruler for this view. */
-    setRuler: (patch: Partial<InkRulerState>) => {
-      viewStore.set((draft) => {
-        const next = draft.ruler;
-
-        draft.ruler = {
-          angle:
-            patch.angle !== undefined
-              ? normalizeRulerAngle(patch.angle)
-              : next.angle,
-          visible: patch.visible ?? next.visible,
-          x:
-            typeof patch.x === 'number' && Number.isFinite(patch.x)
-              ? patch.x
-              : next.x,
-          y:
-            typeof patch.y === 'number' && Number.isFinite(patch.y)
-              ? patch.y
-              : next.y,
-        };
-      });
-    },
-    /**
-     * Turn the Draw tool on with `tool`, or off with `null`. Returns false and
-     * changes nothing when it would turn the tool on in a read-only view, or
-     * with an eraser or brush `size` that is not a finite number above 0, a
-     * brush `opacity` that is not a number above 0 and at most 1, or a brush
-     * `color` that is not a non-empty string.
-     * Any tool but the lasso clears the pick.
-     */
-    setTool: (tool: InkTool | null) => {
-      if (tool !== null) {
-        const size =
-          tool.type === 'draw'
-            ? tool.brush.size
-            : tool.type === 'erase'
-              ? tool.size
-              : 1;
-        const within = (value: number, max: number) =>
-          Number.isFinite(value) && value > 0 && value <= max;
-
-        if (
-          editor.read.view.isReadOnly() ||
-          readShownPreview(editor) !== undefined ||
-          !within(size, Number.POSITIVE_INFINITY) ||
-          (tool.type === 'draw' &&
-            (!within(tool.brush.opacity, 1) ||
-              typeof tool.brush.color !== 'string' ||
-              tool.brush.color.length === 0 ||
-              (tool.brush.style !== undefined &&
-                !isInkBrushStyle(tool.brush.style)))) ||
-          (tool.type === 'laser' &&
-            tool.color !== undefined &&
-            (typeof tool.color !== 'string' || tool.color.length === 0))
-        ) {
-          return false;
-        }
-      }
-      const prior = viewStore.get('tool');
-
-      if (prior !== null && tool !== null && prior.type !== tool.type) {
-        previousTools.set(editor, prior);
-      }
+    const applyTool = (tool: InkTool | null) => {
       viewStore.set((draft) => {
         draft.tool = tool;
         if (tool?.type !== 'lasso' && draft.picked.length) draft.picked = [];
@@ -340,45 +140,221 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
       const next = viewStore.get();
 
       setInkDrawOverlayActive(editor, next.tool !== null && !next.hidden);
+    };
 
-      return true;
-    },
-    /**
-     * Toggle between the current ink tool and the previously active tool (or
-     * between pen and eraser when no previous tool was recorded). Designed for
-     * stylus double-tap, barrel-button switches, and host shortcuts.
-     */
-    toggleLastTool: (): boolean => {
-      const current = viewStore.get('tool');
+    return {
+      /**
+       * Add an ink mark authored in layout-relative `(u, v)` coordinates against
+       * a live block, `[data-ink-box]` void, text span, `TextQuoteSelector`, or
+       * `RelativeAnchorOffset` measured via `#22` `LineBoxAnchors` and
+       * `RangeAnchorGeometry`. Returns the new mark id, or `null` when refused.
+       */
+      addAnchoredMark: (input: InkAnchoredMarkInput): string | null =>
+        addAnchoredInkMark(editor, input),
+      /**
+       * Draw two PNG pictures (`inkAlone` and `inkOnText`) for each passage in
+       * Canvas 2D from the live view, reading every input synchronously before
+       * returning. Returns `null` for a passage whose block is not live or whose
+       * cropped long side passes `maxSide`.
+       */
+      images: (
+        passages: readonly InkPassage[],
+        options: InkImagesOptions
+      ): Promise<ReadonlyArray<InkPassageImages | null>> =>
+        renderInkPassageImages(editor, passages, options),
+      /**
+       * Measure container-relative layout geometry for a block, `[data-ink-box]`
+       * void, text span, `TextQuoteSelector`, or `RelativeAnchorOffset` on top of
+       * `#22` `LineBoxAnchors` and `RangeAnchorGeometry`.
+       */
+      measureAnchor: (
+        target: InkAnchorTarget,
+        options?: InkAnchorMeasureOptions
+      ): InkAnchorLayout | null => measureInkAnchor(editor, target, options),
+      /** Synchronously register a decoded stroke-playback payload under its `blob:` URI. */
+      registerStrokePayload: (
+        blobUri: string,
+        payload: InkStrokePlaybackPayload
+      ): void => registerInkStrokePayload(editor, blobUri, payload),
+      /** Resolve the active nib tip for a bound text block from its live DOM anchor geometry. */
+      resolveStrokeTipAnchor: (
+        blockId: string,
+        timeMs?: number,
+        container?: HTMLElement | null
+      ): InkStrokeTipAnchor | null =>
+        resolveInkStrokeTipAnchor(editor, blockId, timeMs, container),
+      /** Attach a `BlobStore` (`platejs/workspace/blobs`) for resolving stroke payloads by URI. */
+      setStrokeBlobStore: (blobStore: InkStrokeBlobStore | null): void =>
+        setInkStrokeBlobStore(editor, blobStore),
+      /** Set a static stroke-playback timestamp in ms, or `null` for settled strokes. */
+      setStrokePlaybackTime: (timeMs: number | null): void =>
+        setInkStrokePlaybackTime(editor, timeMs),
+      /** Bind a deterministic `platejs/timeline` clock and optional custom painter. */
+      setStrokePlaybackTimeline: (
+        timeline: InkStrokeTimeline | null,
+        options?: InkStrokePlaybackOptions
+      ): void => setInkStrokePlaybackTimeline(editor, timeline, options),
+      /** Store `payload` in `blobStore` and warm `editor`'s synchronous playback cache. */
+      storeStrokePayload: (
+        blobStore: InkStrokeBlobStore,
+        payload: InkStrokePlaybackPayload
+      ): Promise<string> => storeInkStrokePayload(editor, blobStore, payload),
+      /** Pick the marks `ids` names, which the layer paints distinctly. */
+      setPicked: (ids: readonly string[]) => {
+        viewStore.set((draft) => {
+          draft.picked = [...ids];
+        });
+      },
+      /** Hide or show this view's ink. Hiding clears the pick. */
+      setHidden: (hidden: boolean) => {
+        viewStore.set((draft) => {
+          draft.hidden = hidden;
+          if (hidden && draft.picked.length > 0) draft.picked = [];
+        });
+        const next = viewStore.get();
 
-      if (
-        current === null ||
-        editor.read.view.isReadOnly() ||
-        readShownPreview(editor) !== undefined
-      ) {
-        return false;
-      }
+        setInkDrawOverlayActive(editor, next.tool !== null && !next.hidden);
+      },
+      /** Hide ink drawn by the named authors in this view. */
+      setHiddenAuthors: applyHiddenAuthors,
+      /** Toggle visibility for one ink author in this view. */
+      toggleAuthor: (author: string) => {
+        const current = viewStore.get('hiddenAuthors');
 
-      const saved = previousTools.get(editor);
-      const target =
-        saved && saved.type !== current.type
-          ? saved
-          : current.type === 'erase'
-            ? DEFAULT_TOGGLE_PEN
-            : DEFAULT_TOGGLE_ERASER;
+        applyHiddenAuthors(
+          current.includes(author)
+            ? current.filter((item) => item !== author)
+            : [...current, author]
+        );
+      },
+      /**
+       * Control how digitized marks render: `'hide'` omits them, `'dim'` draws
+       * them at 30% opacity, and `'show'` draws them at full opacity. Both
+       * `'dim'` and `'show'` let the lasso pick them; switching to `'hide'`
+       * drops digitized marks from the pick.
+       */
+      setDigitizedMode: (digitizedMode: InkDigitizedMode) => {
+        viewStore.set((draft) => {
+          draft.digitizedMode = digitizedMode;
+          if (digitizedMode === 'hide' && draft.picked.length > 0) {
+            const shown = new Set(
+              editor
+                .plugin(BaseInkPlugin)
+                .read.shownMarks()
+                .map((mark) => mark.id)
+            );
+            const kept = draft.picked.filter((id) => shown.has(id));
 
-      previousTools.set(editor, current);
-      viewStore.set((draft) => {
-        draft.tool = target;
-        if (target.type !== 'lasso' && draft.picked.length) draft.picked = [];
-      });
-      const next = viewStore.get();
+            if (kept.length !== draft.picked.length) draft.picked = kept;
+          }
+        });
+      },
+      /**
+       * Allow finger touches to draw, erase, and lasso instead of panning the
+       * page while an ink tool is active.
+       */
+      setFingerDraws: (fingerDraws: boolean) => {
+        viewStore.set((draft) => {
+          draft.fingerDraws = fingerDraws;
+        });
+      },
+      /** Control whether ink marks appear when printing this view. */
+      setPrintInk: (printInk: boolean) => {
+        viewStore.set((draft) => {
+          draft.printInk = printInk;
+        });
+      },
+      /** Play back placed freehand ink marks chronologically in this view. */
+      replayMarks: (options?: InkReplayOptions): boolean =>
+        startInkReplay(editor, options),
+      /** Stop any active ink replay in this view and restore all marks immediately. */
+      stopReplay: (): void => {
+        stopInkReplay(editor);
+      },
+      /** Show, hide, move, or rotate the on-screen straightedge ruler for this view. */
+      setRuler: (patch: Partial<InkRulerState>) => {
+        viewStore.set((draft) => {
+          const next = draft.ruler;
 
-      setInkDrawOverlayActive(editor, next.tool !== null && !next.hidden);
+          draft.ruler = {
+            angle:
+              patch.angle !== undefined
+                ? normalizeRulerAngle(patch.angle)
+                : next.angle,
+            visible: patch.visible ?? next.visible,
+            x:
+              typeof patch.x === 'number' && Number.isFinite(patch.x)
+                ? patch.x
+                : next.x,
+            y:
+              typeof patch.y === 'number' && Number.isFinite(patch.y)
+                ? patch.y
+                : next.y,
+          };
+        });
+      },
+      /**
+       * Turn the Draw tool on with `tool`, or off with `null`. Returns false and
+       * changes nothing when it would turn the tool on in a read-only view, or
+       * with an eraser or brush `size` that is not a finite number above 0, a
+       * brush `opacity` that is not a number above 0 and at most 1, or a brush
+       * `color` that is not a non-empty string.
+       * Any tool but the lasso clears the pick.
+       */
+      setTool: (tool: InkTool | null) => {
+        if (
+          tool !== null &&
+          (editor.read.view.isReadOnly() ||
+            readShownPreview(editor) !== undefined ||
+            (tool.type === 'draw' && !isValidInkBrush(tool.brush, true)) ||
+            (tool.type === 'erase' &&
+              (!Number.isFinite(tool.size) || tool.size <= 0)) ||
+            (tool.type === 'laser' &&
+              tool.color !== undefined &&
+              (typeof tool.color !== 'string' || tool.color.length === 0)))
+        ) {
+          return false;
+        }
+        const prior = viewStore.get('tool');
 
-      return true;
-    },
-  }),
+        if (prior !== null && tool !== null && prior.type !== tool.type) {
+          previousTools.set(editor, prior);
+        }
+        applyTool(tool);
+
+        return true;
+      },
+      /**
+       * Toggle between the current ink tool and the previously active tool (or
+       * between pen and eraser when no previous tool was recorded). Designed for
+       * stylus double-tap, barrel-button switches, and host shortcuts.
+       */
+      toggleLastTool: (): boolean => {
+        const current = viewStore.get('tool');
+
+        if (
+          current === null ||
+          editor.read.view.isReadOnly() ||
+          readShownPreview(editor) !== undefined
+        ) {
+          return false;
+        }
+
+        const saved = previousTools.get(editor);
+        const target =
+          saved && saved.type !== current.type
+            ? saved
+            : current.type === 'erase'
+              ? DEFAULT_TOGGLE_PEN
+              : DEFAULT_TOGGLE_ERASER;
+
+        previousTools.set(editor, current);
+        applyTool(target);
+
+        return true;
+      },
+    };
+  },
 }).extend(({ viewStoreOf }) => ({
   on: {
     keyDown: ({ api, editor, event, read }) => {

@@ -11,6 +11,10 @@ import { inkWorkMetrics } from './inkDiff.internal';
 import {
   avgLineHeightOf as linesAvgHeight,
   boundsOfSamples,
+  LAYER_CLAMP_INSET,
+  lerp2d,
+  pathLengthOf,
+  projectPointToSegment,
 } from './inkGeometry.internal';
 import { placedPolylinesOf } from './inkMatch.internal';
 import { byMark } from './inkPlaces.internal';
@@ -30,8 +34,6 @@ const INLINE_BURST_Y_GAP = 0.65;
 /** Horizontal/vertical line-height multipliers bridging an inline leader to a margin note. */
 const MIXED_BURST_X_GAP = 1.75;
 const MIXED_BURST_Y_GAP = 0.9;
-/** Minimum left inset inside the ink layer (matches `inkMatch.internal.ts`). */
-const LAYER_CLAMP_INSET = 4;
 
 type Box = Readonly<{
   maxX: number;
@@ -476,15 +478,6 @@ const extremePointOf = (
   return best;
 };
 
-const lerp2d = (
-  a: readonly [number, number],
-  b: readonly [number, number],
-  u: number
-): readonly [number, number] => [
-  a[0] + (b[0] - a[0]) * u,
-  a[1] + (b[1] - a[1]) * u,
-];
-
 /**
  * For wrapped 1D flow leaders, map the follower's attachment point by
  * source-sample timestamp (or arc-length fallback) onto the split flow
@@ -523,28 +516,19 @@ const flowLeaderDelta = (
   let origTotal = 0;
 
   for (let i = 1; i < orig.length; i += 1) {
-    const ax = orig[i - 1][0] - leaderBlock.left;
-    const ay = orig[i - 1][1] - leaderBlock.top;
-    const vx = orig[i][0] - leaderBlock.left - ax;
-    const vy = orig[i][1] - leaderBlock.top - ay;
-    const lenSq = vx * vx + vy * vy;
-    const segLen = Math.sqrt(lenSq);
-    const u =
-      lenSq > 0
-        ? Math.min(1, Math.max(0, ((fCx - ax) * vx + (fCy - ay) * vy) / lenSq))
-        : 0;
-    const px = ax + vx * u;
-    const py = ay + vy * u;
-    const dSq = (px - fCx) ** 2 + (py - fCy) ** 2;
+    const proj = projectPointToSegment(
+      [fCx, fCy],
+      [orig[i - 1][0] - leaderBlock.left, orig[i - 1][1] - leaderBlock.top],
+      [orig[i][0] - leaderBlock.left, orig[i][1] - leaderBlock.top]
+    );
 
-    if (dSq < bestDistSq) {
-      bestDistSq = dSq;
-      origRefX = px;
-      origRefY = py;
-      targetT = orig[i - 1][3] + (orig[i][3] - orig[i - 1][3]) * u;
-      bestArc = origTotal + segLen * u;
+    if (proj.distSq < bestDistSq) {
+      bestDistSq = proj.distSq;
+      [origRefX, origRefY] = proj.point;
+      targetT = orig[i - 1][3] + (orig[i][3] - orig[i - 1][3]) * proj.t;
+      bestArc = origTotal + proj.segLen * proj.t;
     }
-    origTotal += segLen;
+    origTotal += proj.segLen;
   }
 
   const strokes = leader.strokes ?? [];
@@ -589,16 +573,10 @@ const flowLeaderDelta = (
   }
 
   if (!placedRef) {
-    let placedTotal = 0;
-
-    for (const poly of placedPolys) {
-      for (let i = 1; i < poly.length; i += 1) {
-        placedTotal += Math.hypot(
-          poly[i][0] - poly[i - 1][0],
-          poly[i][1] - poly[i - 1][1]
-        );
-      }
-    }
+    const placedTotal = placedPolys.reduce(
+      (sum, poly) => sum + pathLengthOf(poly),
+      0
+    );
 
     const targetArc = (origTotal > 0 ? bestArc / origTotal : 0) * placedTotal;
     let acc = 0;
@@ -757,6 +735,11 @@ const applyAligned = <T extends InkClusterPlacedItem>(
   }
 };
 
+const combineMarginDx = (
+  side: 'left' | 'right' | undefined,
+  dxs: readonly number[]
+): number => (side === 'right' ? Math.min(...dxs) : Math.max(...dxs));
+
 /**
  * Align placed stroke items in-place so every temporal+spatial cluster moves
  * coherently across live DOM placement, headless AI SVG, and offscreen VLM PNG
@@ -815,10 +798,10 @@ export const alignClusterPlacements = <T extends InkClusterPlacedItem>(
 
       if (aligned.length < 2) continue;
 
-      const clusterDx =
-        side === 'right'
-          ? Math.min(...aligned.map((e) => e.dxInLeader))
-          : Math.max(...aligned.map((e) => e.dxInLeader));
+      const clusterDx = combineMarginDx(
+        side,
+        aligned.map((e) => e.dxInLeader)
+      );
 
       for (const { idx, itemBlock, leaderBlock } of aligned) {
         const targetDx = boundMarginDx(
@@ -864,10 +847,7 @@ export const alignClusterPlacements = <T extends InkClusterPlacedItem>(
         }
 
         if (dxs.length >= 2) {
-          marginDxForSide.set(
-            side,
-            side === 'right' ? Math.min(...dxs) : Math.max(...dxs)
-          );
+          marginDxForSide.set(side, combineMarginDx(side, dxs));
         }
       }
     }

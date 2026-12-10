@@ -18,6 +18,15 @@ import type {
   InkRun,
   InkSample,
 } from './BaseInkPlugin';
+import {
+  encodeMark,
+  encodeSamples,
+  isVoidOrObjectBlock,
+  readSaved,
+  refuse,
+  validateInkBrush,
+} from './inkCodec.internal';
+import { INK_VOID } from './inkDiff.internal';
 import { inkText } from './inkMatch.internal';
 
 export const INK_CLIPBOARD_MIME = 'application/x-editor-ink';
@@ -69,29 +78,31 @@ export type InkClipboardPayload = Readonly<{
   version: 1;
 }>;
 
-const isLowestInkBlock = (schema: InkClipboardSchema, node: Node): boolean => {
-  if (!ElementApi.isElement(node) || typeof node.id !== 'string') return false;
-  if (schema.isInline(node)) return false;
-  if (schema.isVoid(node) || schema.isObject?.(node)) return true;
+const isLeafInkBlock = (schema: InkClipboardSchema, node: Node): boolean =>
+  ElementApi.isElement(node) &&
+  !schema.isInline(node) &&
+  (isVoidOrObjectBlock(schema, node) ||
+    node.children.every(
+      (child) => TextApi.isText(child) || schema.isInline(child)
+    ));
 
-  return node.children.every(
-    (child) => TextApi.isText(child) || schema.isInline(child)
-  );
-};
-
-export const collectLowestInkBlocks = (
+const collectLeafInkNodes = (
   nodes: readonly Node[],
-  schema: InkClipboardSchema
-): InkClipboardBlockRef[] => {
-  const out: InkClipboardBlockRef[] = [];
+  schema: InkClipboardSchema,
+  requireId: boolean
+): Array<Readonly<{ id?: string; text: string; voids?: string }>> => {
+  const out: Array<Readonly<{ id?: string; text: string; voids?: string }>> =
+    [];
   const walk = (list: readonly Node[]) => {
     for (const node of list) {
       if (!ElementApi.isElement(node)) continue;
-      if (isLowestInkBlock(schema, node)) {
+      if (isLeafInkBlock(schema, node)) {
+        if (requireId && typeof node.id !== 'string') continue;
+
         const read = inkText(schema, node);
 
         out.push({
-          id: node.id as string,
+          ...(typeof node.id === 'string' ? { id: node.id } : {}),
           text: read.text,
           ...(read.voids !== undefined ? { voids: read.voids } : {}),
         });
@@ -105,6 +116,12 @@ export const collectLowestInkBlocks = (
 
   return out;
 };
+
+export const collectLowestInkBlocks = (
+  nodes: readonly Node[],
+  schema: InkClipboardSchema
+): InkClipboardBlockRef[] =>
+  collectLeafInkNodes(nodes, schema, true) as InkClipboardBlockRef[];
 
 const adaptBlockForCopiedSlice = (
   copy: InkCopy,
@@ -171,6 +188,9 @@ const adaptBlockForCopiedSlice = (
   const firstLine = copy.lines[0];
   const minLeft = Math.min(...shiftedRuns.map((run) => run.left));
   const maxRight = Math.max(...shiftedRuns.map((run) => run.left + run.width));
+  const voids = copied.text.includes(INK_VOID)
+    ? (copied.voids ?? copy.voids)
+    : undefined;
 
   return {
     blockIndex,
@@ -188,36 +208,9 @@ const adaptBlockForCopiedSlice = (
     runs: shiftedRuns,
     text: copied.text,
     top: block.top,
+    ...(voids !== undefined ? { voids } : {}),
     width: Math.max(copy.width, maxRight),
   };
-};
-
-const collectSliceFragments = (
-  nodes: readonly Node[],
-  schema: InkClipboardSchema
-): Array<Readonly<{ text: string; voids?: string }>> => {
-  const out: Array<Readonly<{ text: string; voids?: string }>> = [];
-  const walk = (list: readonly Node[]) => {
-    for (const node of list) {
-      if (!ElementApi.isElement(node)) continue;
-      if (
-        !schema.isInline(node) &&
-        (schema.isVoid(node) ||
-          schema.isObject?.(node) ||
-          node.children.every(
-            (child) => TextApi.isText(child) || schema.isInline(child)
-          ))
-      ) {
-        out.push(inkText(schema, node));
-      } else {
-        walk(node.children);
-      }
-    }
-  };
-
-  walk(nodes);
-
-  return out;
 };
 
 type InkClipboardStateLike = Readonly<{
@@ -262,7 +255,7 @@ export const collectSelectedInkBlocks = (
 
   if (sourceBlocks.length === 0) return [];
 
-  const sliceFragments = collectSliceFragments(sliceContent, state.schema);
+  const sliceFragments = collectLeafInkNodes(sliceContent, state.schema, false);
 
   if (sliceFragments.length === sourceBlocks.length) {
     return sourceBlocks.map((block, index) => ({
@@ -366,9 +359,6 @@ export const serializeInkClipboardPayload = (
   return text.length <= MAX_CLIPBOARD_BYTES ? text : null;
 };
 
-const isFiniteNum = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value);
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -377,182 +367,147 @@ export const parseInkClipboardPayload = (
 ): InkClipboardPayload | null => {
   if (!raw || raw.length > MAX_CLIPBOARD_BYTES) return null;
 
+  let parsed: unknown;
+
   try {
-    const parsed: unknown = JSON.parse(raw);
-
-    if (
-      !isRecord(parsed) ||
-      parsed.version !== 1 ||
-      !Array.isArray(parsed.blocks) ||
-      !Array.isArray(parsed.marks) ||
-      parsed.blocks.length === 0 ||
-      parsed.blocks.length > MAX_CLIPBOARD_BLOCKS ||
-      parsed.marks.length === 0 ||
-      parsed.marks.length > MAX_CLIPBOARD_MARKS
-    ) {
-      return null;
-    }
-
-    const blocks: InkClipboardBlockRef[] = [];
-
-    for (const item of parsed.blocks) {
-      if (
-        !isRecord(item) ||
-        typeof item.id !== 'string' ||
-        typeof item.text !== 'string' ||
-        (item.voids !== undefined && typeof item.voids !== 'string')
-      ) {
-        return null;
-      }
-      blocks.push({
-        id: item.id,
-        text: item.text,
-        ...(item.voids !== undefined ? { voids: item.voids } : {}),
-      });
-    }
-
-    const marks: InkClipboardMark[] = [];
-
-    for (const item of parsed.marks) {
-      if (
-        !isRecord(item) ||
-        !isFiniteNum(item.at) ||
-        !isRecord(item.brush) ||
-        typeof item.brush.color !== 'string' ||
-        !isFiniteNum(item.brush.opacity) ||
-        !isFiniteNum(item.brush.size) ||
-        (item.direction !== 'ltr' && item.direction !== 'rtl') ||
-        !Array.isArray(item.blocks) ||
-        item.blocks.length === 0 ||
-        !Array.isArray(item.samples) ||
-        item.samples.length === 0
-      ) {
-        return null;
-      }
-
-      let margin: InkMargin | undefined;
-
-      if (item.margin !== undefined) {
-        if (
-          !isRecord(item.margin) ||
-          (item.margin.side !== 'left' && item.margin.side !== 'right') ||
-          !isFiniteNum(item.margin.reach)
-        ) {
-          return null;
-        }
-        margin = { reach: item.margin.reach, side: item.margin.side };
-      }
-
-      const samples: InkSample[] = [];
-
-      for (const sample of item.samples) {
-        if (
-          !Array.isArray(sample) ||
-          sample.length !== 4 ||
-          !isFiniteNum(sample[0]) ||
-          !isFiniteNum(sample[1]) ||
-          !isFiniteNum(sample[2]) ||
-          !isFiniteNum(sample[3])
-        ) {
-          return null;
-        }
-        samples.push([sample[0], sample[1], sample[2], sample[3]]);
-      }
-
-      const markBlocks: InkClipboardMarkBlock[] = [];
-
-      for (const block of item.blocks) {
-        if (
-          !isRecord(block) ||
-          !isFiniteNum(block.blockIndex) ||
-          !Number.isInteger(block.blockIndex) ||
-          block.blockIndex < 0 ||
-          block.blockIndex >= blocks.length ||
-          !isFiniteNum(block.height) ||
-          !isFiniteNum(block.left) ||
-          !isFiniteNum(block.top) ||
-          !isFiniteNum(block.width) ||
-          typeof block.text !== 'string' ||
-          !Array.isArray(block.lines) ||
-          !Array.isArray(block.runs) ||
-          (block.voids !== undefined && typeof block.voids !== 'string')
-        ) {
-          return null;
-        }
-
-        const lines: InkLine[] = [];
-
-        for (const line of block.lines) {
-          if (
-            !isRecord(line) ||
-            !isFiniteNum(line.end) ||
-            !isFiniteNum(line.height) ||
-            !isFiniteNum(line.left) ||
-            !isFiniteNum(line.top) ||
-            !isFiniteNum(line.width)
-          ) {
-            return null;
-          }
-          lines.push({
-            end: line.end,
-            height: line.height,
-            left: line.left,
-            top: line.top,
-            width: line.width,
-          });
-        }
-
-        const runs: InkRun[] = [];
-
-        for (const run of block.runs) {
-          if (
-            !isRecord(run) ||
-            !isFiniteNum(run.end) ||
-            !isFiniteNum(run.left) ||
-            !isFiniteNum(run.start) ||
-            !isFiniteNum(run.width)
-          ) {
-            return null;
-          }
-          runs.push({
-            end: run.end,
-            left: run.left,
-            start: run.start,
-            width: run.width,
-          });
-        }
-
-        markBlocks.push({
-          blockIndex: block.blockIndex,
-          height: block.height,
-          left: block.left,
-          lines,
-          runs,
-          text: block.text,
-          top: block.top,
-          ...(block.voids !== undefined ? { voids: block.voids } : {}),
-          width: block.width,
-        });
-      }
-
-      marks.push({
-        at: item.at,
-        blocks: markBlocks,
-        brush: {
-          color: item.brush.color,
-          opacity: item.brush.opacity,
-          size: item.brush.size,
-        },
-        direction: item.direction,
-        ...(margin ? { margin } : {}),
-        samples,
-      });
-    }
-
-    return { blocks, marks, version: 1 };
+    parsed = JSON.parse(raw);
   } catch {
     return null;
   }
+
+  if (
+    !isRecord(parsed) ||
+    parsed.version !== 1 ||
+    !Array.isArray(parsed.blocks) ||
+    !Array.isArray(parsed.marks) ||
+    parsed.blocks.length === 0 ||
+    parsed.blocks.length > MAX_CLIPBOARD_BLOCKS ||
+    parsed.marks.length === 0 ||
+    parsed.marks.length > MAX_CLIPBOARD_MARKS
+  ) {
+    return null;
+  }
+
+  const blocks: InkClipboardBlockRef[] = [];
+
+  for (const item of parsed.blocks) {
+    if (
+      !isRecord(item) ||
+      typeof item.id !== 'string' ||
+      typeof item.text !== 'string' ||
+      (item.voids !== undefined && typeof item.voids !== 'string')
+    ) {
+      return null;
+    }
+    blocks.push({
+      id: item.id,
+      text: item.text,
+      ...(item.voids !== undefined ? { voids: item.voids } : {}),
+    });
+  }
+
+  const validated = readSaved(() =>
+    (parsed.marks as unknown[]).map((rawMark): InkClipboardMark => {
+      if (!isRecord(rawMark) || !Array.isArray(rawMark.blocks)) {
+        return refuse('clipboard mark must be an object with blocks');
+      }
+
+      const markBlocks: InkClipboardMarkBlock[] = rawMark.blocks.map(
+        (rawBlock: unknown) => {
+          if (
+            !isRecord(rawBlock) ||
+            typeof rawBlock.blockIndex !== 'number' ||
+            !Number.isInteger(rawBlock.blockIndex) ||
+            rawBlock.blockIndex < 0 ||
+            rawBlock.blockIndex >= blocks.length
+          ) {
+            return refuse('clipboard block reference is invalid');
+          }
+
+          return {
+            blockIndex: rawBlock.blockIndex,
+            height: rawBlock.height as number,
+            left: rawBlock.left as number,
+            lines: Array.isArray(rawBlock.lines)
+              ? rawBlock.lines.map((line: unknown) => {
+                  if (!isRecord(line)) {
+                    return refuse('clipboard line must be an object');
+                  }
+
+                  return {
+                    end: line.end as number,
+                    height: line.height as number,
+                    left: line.left as number,
+                    top: line.top as number,
+                    width: line.width as number,
+                  };
+                })
+              : (rawBlock.lines as InkLine[]),
+            runs: Array.isArray(rawBlock.runs)
+              ? rawBlock.runs.map((run: unknown) => {
+                  if (!isRecord(run)) {
+                    return refuse('clipboard run must be an object');
+                  }
+
+                  return {
+                    end: run.end as number,
+                    left: run.left as number,
+                    start: run.start as number,
+                    width: run.width as number,
+                  };
+                })
+              : (rawBlock.runs as InkRun[]),
+            text: rawBlock.text as string,
+            top: rawBlock.top as number,
+            ...(rawBlock.voids !== undefined
+              ? { voids: rawBlock.voids as string }
+              : {}),
+            width: rawBlock.width as number,
+          };
+        }
+      );
+
+      const brush = validateInkBrush(rawMark.brush);
+      const margin =
+        rawMark.margin === undefined
+          ? undefined
+          : isRecord(rawMark.margin)
+            ? {
+                reach: rawMark.margin.reach as number,
+                side: rawMark.margin.side as InkMargin['side'],
+              }
+            : refuse('clipboard margin must be an object');
+      const samples = rawMark.samples as InkSample[];
+
+      encodeMark(
+        {
+          at: rawMark.at as number,
+          blocks: markBlocks.map(({ blockIndex, ...rest }) => ({
+            ...rest,
+            block: String(blockIndex),
+          })),
+          brush,
+          direction: rawMark.direction as InkDirection,
+          ...(margin ? { margin } : {}),
+          samples,
+        },
+        '',
+        () => undefined
+      );
+      encodeSamples(samples);
+
+      return {
+        at: rawMark.at as number,
+        blocks: markBlocks,
+        brush,
+        direction: rawMark.direction as InkDirection,
+        ...(margin ? { margin } : {}),
+        samples: samples.map(([x, y, p, t]): InkSample => [x, y, p, t]),
+      };
+    })
+  );
+
+  return validated ? { blocks, marks: validated, version: 1 } : null;
 };
 
 const shareClipboardWords = (srcText: string, candText: string): boolean => {
@@ -595,38 +550,18 @@ export const resolveClipboardTargetBlocks = (
       );
   const afterById = new Map(afterBlocks.map((block) => [block.id, block]));
   const used = new Set<string>();
-  const resolved: Array<string | undefined> = [];
+  const findCandidate = (predicate: (cand: InkClipboardBlockRef) => boolean) =>
+    candidates.find((cand) => !used.has(cand.id) && predicate(cand));
 
-  for (const src of payload.blocks) {
-    let matched: InkClipboardBlockRef | undefined;
-
-    for (const cand of candidates) {
-      if (used.has(cand.id)) continue;
-      if (cand.text === src.text && cand.voids === src.voids) {
-        matched = cand;
-        break;
-      }
-    }
-
-    if (!matched && src.text.length > 0) {
-      for (const cand of candidates) {
-        if (used.has(cand.id)) continue;
-        if (cand.text.includes(src.text)) {
-          matched = cand;
-          break;
-        }
-      }
-    }
-
-    if (!matched && src.text.length > 0) {
-      for (const cand of candidates) {
-        if (used.has(cand.id)) continue;
-        if (shareClipboardWords(src.text, cand.text)) {
-          matched = cand;
-          break;
-        }
-      }
-    }
+  return payload.blocks.map((src) => {
+    let matched =
+      findCandidate(
+        (cand) => cand.text === src.text && cand.voids === src.voids
+      ) ??
+      (src.text.length > 0
+        ? (findCandidate((cand) => cand.text.includes(src.text)) ??
+          findCandidate((cand) => shareClipboardWords(src.text, cand.text)))
+        : undefined);
 
     if (!matched && payload.blocks.length === 1 && fallbackTargetBlockId) {
       const target = afterById.get(fallbackTargetBlockId);
@@ -641,15 +576,10 @@ export const resolveClipboardTargetBlocks = (
       }
     }
 
-    if (matched) {
-      used.add(matched.id);
-      resolved.push(matched.id);
-    } else {
-      resolved.push(undefined);
-    }
-  }
+    if (matched) used.add(matched.id);
 
-  return resolved;
+    return matched?.id;
+  });
 };
 
 export const rebindInkClipboardMarks = (
@@ -660,7 +590,7 @@ export const rebindInkClipboardMarks = (
   const added: string[] = [];
 
   for (const mark of payload.marks) {
-    const remappedBlocks = [];
+    const remappedBlocks: Array<InkMarkInput['blocks'][number]> = [];
     const seen = new Set<string>();
     let ok = true;
 
@@ -687,7 +617,7 @@ export const rebindInkClipboardMarks = (
 
     if (!ok || remappedBlocks.length === 0) continue;
 
-    added.push(
+    const id = readSaved(() =>
       addMark({
         at: mark.at,
         blocks: remappedBlocks,
@@ -697,6 +627,8 @@ export const rebindInkClipboardMarks = (
         samples: mark.samples,
       })
     );
+
+    if (id !== undefined) added.push(id);
   }
 
   return added;

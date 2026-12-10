@@ -21,12 +21,15 @@ import {
 } from '../../../facade';
 import type { InkCopy, InkCopyPlace, InkMark } from './BaseInkPlugin';
 import { matchMarkBlock } from './inkAnchor.internal';
+import {
+  COPIES,
+  copiesOf,
+  DIGITIZED,
+  isLiveVoidBlock,
+  MARKS,
+  recordSetIds,
+} from './inkCodec.internal';
 import { type InkText, inkHolds, inkText } from './inkMatch.internal';
-
-export const COPIES = 'ink-copies';
-export const DIGITIZED = 'ink-digitized';
-export const MARKS = 'ink-marks';
-export const ROUNDS = 'ink-rounds';
 
 export const isInkMarkShown = (
   digitized: RecordSetVersion | undefined,
@@ -290,14 +293,11 @@ export const advanceInkPlaces = (
       const referenced = new Set<string>();
       const liveMarkSet = sets[MARKS];
 
-      for (const markId of recordSetChanges(null, liveMarkSet)) {
+      for (const markId of recordSetIds(liveMarkSet)) {
         const rec = readRecord(liveMarkSet, markId);
-        const raw = rec?.copies;
 
-        if (typeof raw !== 'string' || raw.length === 0) continue;
-        for (const cid of raw.split(' ')) {
-          if (cid) referenced.add(cid);
-        }
+        if (!rec) continue;
+        for (const cid of copiesOf(rec) ?? []) referenced.add(cid);
       }
       for (const cid of [...places.copies.keys()]) {
         if (!referenced.has(cid)) untrackCopy(places, cid);
@@ -420,13 +420,10 @@ export const readInkIndexedMark = (
       continue;
     }
     if (copy.lines.length === 0) {
-      const node = entry?.holder?.node;
-
       if (
-        !node ||
-        (!places.schema.isVoid(node) && !places.schema.isObject(node)) ||
-        (copy.voids !== undefined &&
-          holderText(places, entry)?.voids !== copy.voids)
+        !isLiveVoidBlock(places.schema, entry?.holder?.node, copy.voids, () =>
+          entry ? holderText(places, entry)?.voids : undefined
+        )
       ) {
         aligned = false;
       }

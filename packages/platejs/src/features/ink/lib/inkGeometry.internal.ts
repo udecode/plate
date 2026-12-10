@@ -1,13 +1,20 @@
 import type {
   InkBox,
   InkCopy,
+  InkDirection,
   InkLine,
+  InkMark,
   InkMarkBlock,
   InkSample,
 } from './BaseInkPlugin';
 import { type InkMatchedRun, lineOf } from './inkAnchor.internal';
 
 export type { InkBox };
+
+export type Point2D = readonly [x: number, y: number];
+
+/** Minimum horizontal inset inside the ink layer used when clamping strokes. */
+export const LAYER_CLAMP_INSET = 4;
 
 export type InkLiveBlock = Readonly<{
   box: InkBox;
@@ -40,6 +47,25 @@ export type SampleBounds = Readonly<{
   width: number;
 }>;
 
+export const clamp = (value: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, value));
+
+export const lerp2d = (a: Point2D, b: Point2D, t: number): Point2D => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+];
+
+export const lerpSample = (
+  a: InkSample,
+  b: InkSample,
+  t: number
+): InkSample => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+  a[2] + (b[2] - a[2]) * t,
+  a[3] + (b[3] - a[3]) * t,
+];
+
 export const boundsOfSamples = (
   samples: ReadonlyArray<readonly [number, number, ...unknown[]]>
 ): SampleBounds => {
@@ -69,6 +95,120 @@ export const boundsOfSamples = (
   };
 };
 
+export const boundsOfPolylines = (
+  polylines: ReadonlyArray<
+    ReadonlyArray<readonly [number, number, ...unknown[]]>
+  >,
+  radius = 0
+): SampleBounds | null => {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (const poly of polylines) {
+    for (const [x, y] of poly) {
+      if (x - radius < minX) minX = x - radius;
+      if (x + radius > maxX) maxX = x + radius;
+      if (y - radius < minY) minY = y - radius;
+      if (y + radius > maxY) maxY = y + radius;
+    }
+  }
+
+  return Number.isFinite(minX)
+    ? {
+        height: maxY - minY,
+        maxX,
+        maxY,
+        minX,
+        minY,
+        width: maxX - minX,
+      }
+    : null;
+};
+
+export const unionBoxes = (boxes: readonly InkBox[]): InkBox | null => {
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+
+  for (const { height, left: bx, top: by, width } of boxes) {
+    if (bx < left) left = bx;
+    if (by < top) top = by;
+    if (bx + width > right) right = bx + width;
+    if (by + height > bottom) bottom = by + height;
+  }
+
+  return Number.isFinite(left)
+    ? { height: bottom - top, left, top, width: right - left }
+    : null;
+};
+
+export const sqDistToBox = (x: number, y: number, box: InkBox): number => {
+  const dx = Math.max(box.left - x, 0, x - (box.left + box.width));
+  const dy = Math.max(box.top - y, 0, y - (box.top + box.height));
+
+  return dx * dx + dy * dy;
+};
+
+export const pointToBox = ([x, y]: Point2D, box: InkBox): number =>
+  Math.sqrt(sqDistToBox(x, y, box));
+
+export const projectPointToSegment = (
+  [x, y]: Point2D,
+  [ax, ay]: Point2D,
+  [bx, by]: Point2D
+) => {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const lenSq = vx * vx + vy * vy;
+  const t =
+    lenSq === 0 ? 0 : clamp(((x - ax) * vx + (y - ay) * vy) / lenSq, 0, 1);
+  const px = ax + vx * t;
+  const py = ay + vy * t;
+
+  return {
+    distSq: (x - px) ** 2 + (y - py) ** 2,
+    point: [px, py] as Point2D,
+    segLen: Math.sqrt(lenSq),
+    t,
+  };
+};
+
+export const pointToSegment = (pt: Point2D, a: Point2D, b: Point2D): number =>
+  Math.sqrt(projectPointToSegment(pt, a, b).distSq);
+
+/** Liang-Barsky clip test for whether segment `[a, b]` intersects `box`. */
+export const segmentCrossesBox = (
+  [ax, ay]: Point2D,
+  [bx, by]: Point2D,
+  box: InkBox
+): boolean => {
+  let low = 0;
+  let high = 1;
+
+  for (const [p, q] of [
+    [ax - bx, ax - box.left],
+    [bx - ax, box.left + box.width - ax],
+    [ay - by, ay - box.top],
+    [by - ay, box.top + box.height - ay],
+  ]) {
+    if (p === 0) {
+      if (q < 0) return false;
+      continue;
+    }
+
+    const t = q / p;
+
+    if (p < 0) low = Math.max(low, t);
+    else high = Math.min(high, t);
+    if (low > high) return false;
+  }
+
+  return true;
+};
+
 export const pathLengthOf = (
   samples: ReadonlyArray<readonly [number, number, ...unknown[]]>
 ) => {
@@ -84,10 +224,81 @@ export const pathLengthOf = (
   return total;
 };
 
+export const densifySamples = (
+  samples: readonly InkSample[],
+  maxStep: number
+): InkSample[] => {
+  if (samples.length <= 1 || maxStep <= 0) return [...samples];
+
+  const out: InkSample[] = [samples[0]];
+
+  for (let i = 1; i < samples.length; i += 1) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    const steps = Math.max(
+      1,
+      Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / maxStep)
+    );
+
+    for (let s = 1; s <= steps; s += 1) {
+      out.push(lerpSample(a, b, s / steps));
+    }
+  }
+
+  return out;
+};
+
+export const resampleByArc = <T extends readonly [number, number, ...number[]]>(
+  items: readonly T[],
+  countOrStep: { count: number } | { step: number },
+  closed: boolean,
+  lerp: (a: T, b: T, t: number) => T
+): T[] => {
+  if (items.length < 2) return [...items];
+
+  const src = closed ? [...items, items[0]] : items;
+  const cum: number[] = [0];
+
+  for (let i = 1; i < src.length; i += 1) {
+    cum.push(
+      cum[i - 1] +
+        Math.hypot(src[i][0] - src[i - 1][0], src[i][1] - src[i - 1][1])
+    );
+  }
+
+  const total = cum.at(-1) ?? 0;
+
+  if (total <= 1e-6) return [...items];
+
+  const count =
+    'count' in countOrStep
+      ? countOrStep.count
+      : Math.max(
+          closed ? 16 : 6,
+          Math.min(180, Math.round(total / countOrStep.step))
+        );
+  const denom = closed ? count : Math.max(1, count - 1);
+  const out: T[] = [];
+  let seg = 1;
+
+  for (let k = 0; k < count; k += 1) {
+    const target = (k / denom) * total;
+
+    while (seg < cum.length - 1 && cum[seg] < target) seg += 1;
+
+    const segLen = cum[seg] - cum[seg - 1];
+    const t = segLen > 1e-6 ? clamp((target - cum[seg - 1]) / segLen, 0, 1) : 0;
+
+    out.push(lerp(src[seg - 1], src[seg], t));
+  }
+
+  return out;
+};
+
 export const pointInPolygon2D = (
   px: number,
   py: number,
-  poly: ReadonlyArray<readonly [number, number]>
+  poly: readonly Point2D[]
 ) => {
   let inside = false;
 
@@ -103,9 +314,7 @@ export const pointInPolygon2D = (
   return inside;
 };
 
-export const signedPolygonArea = (
-  poly: ReadonlyArray<readonly [number, number]>
-) => {
+export const signedPolygonArea = (poly: readonly Point2D[]) => {
   let area = 0;
 
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
@@ -116,16 +325,13 @@ export const signedPolygonArea = (
 };
 
 export const segmentsCross2D = (
-  a: readonly [number, number],
-  b: readonly [number, number],
-  c: readonly [number, number],
-  d: readonly [number, number]
+  a: Point2D,
+  b: Point2D,
+  c: Point2D,
+  d: Point2D
 ) => {
-  const ccw = (
-    p: readonly [number, number],
-    q: readonly [number, number],
-    r: readonly [number, number]
-  ) => (r[1] - p[1]) * (q[0] - p[0]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const ccw = (p: Point2D, q: Point2D, r: Point2D) =>
+    (r[1] - p[1]) * (q[0] - p[0]) - (q[1] - p[1]) * (r[0] - p[0]);
   const d1 = ccw(a, b, c);
   const d2 = ccw(a, b, d);
   const d3 = ccw(c, d, a);
@@ -177,24 +383,131 @@ export const savedRunsBoxOf = (
   copy: InkCopy,
   block: InkMarkBlock
 ): InkBox | null => {
-  let left = Number.POSITIVE_INFINITY;
-  let top = Number.POSITIVE_INFINITY;
-  let right = Number.NEGATIVE_INFINITY;
-  let bottom = Number.NEGATIVE_INFINITY;
+  const boxes: InkBox[] = [];
 
   for (const run of block.runs) {
     const line = copy.lines[lineOf(copy.lines, run.start)];
 
-    if (!line) continue;
-    left = Math.min(left, run.left);
-    right = Math.max(right, run.left + run.width);
-    top = Math.min(top, line.top);
-    bottom = Math.max(bottom, line.top + line.height);
+    if (line) {
+      boxes.push({
+        height: line.height,
+        left: run.left,
+        top: line.top,
+        width: run.width,
+      });
+    }
   }
 
-  return Number.isFinite(left)
-    ? { height: bottom - top, left, top, width: right - left }
-    : null;
+  return unionBoxes(boxes);
+};
+
+export const isBoxShapedStroke = (
+  samples: readonly InkSample[],
+  targetBox: InkBox,
+  options: Readonly<{
+    minHeightRatio?: number;
+    minWidthRatio?: number;
+    partialInlineVoid?: boolean;
+  }> = {}
+): boolean => {
+  const first = samples[0];
+  const last = samples.at(-1);
+
+  if (samples.length < 2 || !first || !last) return false;
+
+  const bounds = boundsOfSamples(samples);
+  const diag = Math.hypot(bounds.width, bounds.height);
+  const endGap = Math.hypot(last[0] - first[0], last[1] - first[1]);
+  const centerX = targetBox.left + targetBox.width / 2;
+  const centerY = targetBox.top + targetBox.height / 2;
+
+  if (
+    diag <= 0 ||
+    endGap > 0.55 * diag ||
+    bounds.minY >= centerY ||
+    bounds.maxY <= centerY
+  ) {
+    return false;
+  }
+
+  if (options.partialInlineVoid) {
+    const overlapX =
+      Math.min(bounds.maxX, targetBox.left + targetBox.width) -
+      Math.max(bounds.minX, targetBox.left);
+
+    return (
+      bounds.height >= 0.65 * targetBox.height &&
+      bounds.width >= 0.45 * targetBox.width &&
+      overlapX >= 0.45 * Math.min(bounds.width, targetBox.width)
+    );
+  }
+
+  return (
+    bounds.height >= (options.minHeightRatio ?? 0.7) * targetBox.height &&
+    bounds.width >= (options.minWidthRatio ?? 0.8) * targetBox.width &&
+    bounds.minX < centerX &&
+    bounds.maxX > centerX
+  );
+};
+
+export const primaryRunAnchorDelta = (
+  runs: readonly InkMatchedRun[],
+  copy: InkCopy,
+  block: InkMarkBlock,
+  now: InkLiveBlock,
+  direction: InkDirection,
+  strictLine = true
+): Readonly<{ dx: number; dy: number }> | null => {
+  const primaryRun = runs.find((run) => run.end > run.start);
+
+  if (!primaryRun) return null;
+
+  const firstLiveLine = now.line(primaryRun.start);
+
+  if (strictLine && (!firstLiveLine || firstLiveLine.end <= primaryRun.start)) {
+    return null;
+  }
+
+  const segEnd = firstLiveLine
+    ? Math.min(primaryRun.end, firstLiveLine.end)
+    : primaryRun.end;
+  const liveRun =
+    segEnd > primaryRun.start ? now.measure(primaryRun.start, segEnd) : null;
+  const savedLine =
+    copy.lines[lineOf(copy.lines, primaryRun.copyStart)] ??
+    (strictLine ? undefined : copy.lines[0]);
+
+  if (!liveRun || !savedLine) return null;
+
+  const anchorDx =
+    direction === 'rtl'
+      ? liveRun.left + liveRun.width - (primaryRun.left + primaryRun.width)
+      : liveRun.left - primaryRun.left;
+
+  return {
+    dx: now.box.left - block.left + anchorDx,
+    dy: now.box.top - block.top + (liveRun.top - savedLine.top),
+  };
+};
+
+export const placedSamplesOf = (
+  mark: InkMark,
+  placement: Readonly<{
+    dx: number;
+    dy: number;
+    strokes?: ReadonlyArray<readonly InkSample[]>;
+  }>
+): ReadonlyArray<readonly InkSample[]> => {
+  const source = placement.strokes ?? [mark.samples];
+
+  return source.map((stroke) =>
+    stroke.map(([x, y, p, t]): InkSample => [
+      x + placement.dx,
+      y + placement.dy,
+      p,
+      t,
+    ])
+  );
 };
 
 export const isVerticalSpanStroke = (
@@ -304,23 +617,16 @@ export const measureLiveRunSegments = (
       seg.start >= prev.end &&
       /^\s*$/u.test(live.text.slice(prev.end, seg.start))
     ) {
-      const left = Math.min(prev.box.left, seg.box.left);
-      const right = Math.max(
-        prev.box.left + prev.box.width,
-        seg.box.left + seg.box.width
-      );
-      const top = Math.min(prev.box.top, seg.box.top);
-      const bottom = Math.max(
-        prev.box.top + prev.box.height,
-        seg.box.top + seg.box.height
-      );
+      const mergedBox = unionBoxes([prev.box, seg.box]);
 
-      merged[merged.length - 1] = {
-        box: { height: bottom - top, left, top, width: right - left },
-        end: seg.end,
-        line: prev.line,
-        start: prev.start,
-      };
+      if (mergedBox) {
+        merged[merged.length - 1] = {
+          box: mergedBox,
+          end: seg.end,
+          line: prev.line,
+          start: prev.start,
+        };
+      }
     } else {
       merged.push(seg);
     }

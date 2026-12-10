@@ -6,6 +6,7 @@ import {
   property,
 } from '../../../facade';
 import type { InkBrush } from './BaseInkPlugin';
+import { isValidInkBrush } from './inkCodec.internal';
 
 const INK_STROKE_TEXT_RECORD_SET = 'ink-stroke-text' as const;
 
@@ -212,23 +213,16 @@ export const encodeInkStrokePayload = (
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
 
-const isValidBrush = (value: unknown): value is InkBrush =>
-  typeof value === 'object' &&
-  value !== null &&
-  typeof (value as { color?: unknown }).color === 'string' &&
-  (value as { color: string }).color.length > 0 &&
-  isFiniteNumber((value as { opacity?: unknown }).opacity) &&
-  isFiniteNumber((value as { size?: unknown }).size);
-
 const isValidStroke = (value: unknown): value is InkPlaybackStroke => {
   if (typeof value !== 'object' || value === null) return false;
 
   const candidate = value as Record<string, unknown>;
 
   if (
-    !isValidBrush(candidate.brush) ||
+    !isValidInkBrush(candidate.brush, true) ||
     !isFiniteNumber(candidate.startMs) ||
     !isFiniteNumber(candidate.endMs) ||
+    candidate.endMs < candidate.startMs ||
     !Array.isArray(candidate.points)
   ) {
     return false;

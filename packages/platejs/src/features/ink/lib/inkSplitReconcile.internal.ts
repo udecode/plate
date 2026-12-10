@@ -9,10 +9,25 @@ import {
   type RecordSetVersion,
   type RuntimeAnyEditor,
   readRecord,
-  recordSetChanges,
 } from '../../../facade';
-import type { InkCopy, InkMark, InkMarkInput } from './BaseInkPlugin';
+import type { InkMark, InkMarkInput } from './BaseInkPlugin';
 import { matchMarkBlock } from './inkAnchor.internal';
+import {
+  canRemoveMarkAuthor,
+  COPIES,
+  copyIn,
+  DIGITIZED,
+  encodeMark,
+  type InkRecordTx,
+  isInkRefusal,
+  isTextBlock,
+  MARKS,
+  markIn,
+  pruneUnreferencedCopies,
+  readEffectiveDigitized,
+  recordSetIds,
+  writeEncodedMark,
+} from './inkCodec.internal';
 import { INK_VOID, type InkText } from './inkDiff.internal';
 import {
   applySplitToWorkingMark,
@@ -23,68 +38,20 @@ import {
   type WorkingMark,
 } from './inkLifecycleGeometry.internal';
 import { inkText } from './inkMatch.internal';
-import { COPIES, DIGITIZED, idOf, MARKS } from './inkPlaces.internal';
+import { idOf } from './inkPlaces.internal';
 
-type SavedRecord = Readonly<Record<string, unknown>>;
 type Schema = EditorCoreStateView['schema'];
 
-export type LifecycleTx = Readonly<{
-  nodes: Readonly<{
-    byId: (
-      id: string
-    ) => Readonly<{ node: Node; path: Path; root?: string }> | null;
+export type LifecycleTx = InkRecordTx &
+  Readonly<{
+    nodes: Readonly<{
+      byId: (
+        id: string
+      ) => Readonly<{ node: Node; path: Path; root?: string }> | null;
+    }>;
+    schema: Schema;
+    tags: Readonly<{ has: (tag: string) => boolean }>;
   }>;
-  records: Readonly<{
-    drop: (set: string, id: string) => void;
-    patch: (
-      set: string,
-      id: string,
-      delta: Readonly<{ set?: SavedRecord; unset?: readonly string[] }>
-    ) => void;
-    put: (set: string, id: string, record: SavedRecord) => void;
-  }>;
-  schema: Schema;
-  tags: Readonly<{ has: (tag: string) => boolean }>;
-  value: () => EditorDocumentValue;
-}>;
-
-type EncodedMark = Readonly<{
-  copies: ReadonlyArray<Readonly<{ id: string; record: SavedRecord }>>;
-  mark: SavedRecord;
-}>;
-
-export type InkLifecycleCodec = Readonly<{
-  canRemoveMarkAuthor: (editor: RuntimeAnyEditor, author: unknown) => boolean;
-  copiesOf: (record: SavedRecord) => readonly string[] | null;
-  decodeMark: (
-    id: string,
-    record: SavedRecord,
-    copies: RecordSetVersion
-  ) => InkMark | undefined;
-  encodeMark: (
-    input: InkMarkInput,
-    author: string,
-    voidsOf: (block: string, text: string) => string | undefined
-  ) => EncodedMark;
-  isDigitized: (
-    editor: RuntimeAnyEditor,
-    digitized: RecordSetVersion | undefined,
-    id: string
-  ) => boolean;
-  isInkRefusal: (error: unknown) => boolean;
-  readCopy: (copies: RecordSetVersion, id: string) => InkCopy | undefined;
-  writeEncodedMark: (
-    tx: LifecycleTx,
-    id: string,
-    encoded: EncodedMark,
-    points: string,
-    replaceExisting: boolean
-  ) => void;
-}>;
-
-const recordSetIds = (v: RecordSetVersion) => recordSetChanges(null, v);
-const isTextBlock = (s: Schema, n: Node): boolean =>
-  ElementApi.isElement(n) && !s.isInline(n) && !s.isVoid(n) && !s.isObject(n);
 
 const isSpanPurelyDeleted = (
   start: number,
@@ -168,13 +135,12 @@ export const toWorkingMark = (
   mark: InkMark,
   points: string,
   copies: RecordSetVersion,
-  codec: InkLifecycleCodec,
   isDigitized: boolean
 ): WorkingMark | null => {
   const blocks: WorkingBlock[] = [];
 
   for (const block of mark.blocks) {
-    const copy = codec.readCopy(copies, block.copy);
+    const copy = copyIn(copies, block.copy);
 
     if (!copy) return null;
     blocks.push({
@@ -210,8 +176,7 @@ export const toWorkingMark = (
 
 export const encodeAndWriteWorkingMark = (
   tx: LifecycleTx,
-  wm: WorkingMark,
-  codec: InkLifecycleCodec
+  wm: WorkingMark
 ): boolean => {
   const liveVoids = new Map<string, string | undefined>();
   const readVoids = (blockId: string) => {
@@ -247,7 +212,7 @@ export const encodeAndWriteWorkingMark = (
   });
 
   try {
-    const encoded = codec.encodeMark(
+    const encoded = encodeMark(
       {
         at: wm.at,
         blocks: blocksInput,
@@ -261,11 +226,11 @@ export const encodeAndWriteWorkingMark = (
         text.includes(INK_VOID) ? readVoids(blockId) : undefined
     );
 
-    codec.writeEncodedMark(tx, wm.id, encoded, wm.points, true);
+    writeEncodedMark(tx, wm.id, encoded, wm.points, true);
 
     return true;
   } catch (error) {
-    if (codec.isInkRefusal(error)) return false;
+    if (isInkRefusal(error)) return false;
     throw error;
   }
 };
@@ -295,8 +260,7 @@ const childrenAtParent = (
 const collectConvergedSplitOps = (
   tx: LifecycleTx,
   copies: RecordSetVersion,
-  decoded: InkMark,
-  readCopy: InkLifecycleCodec['readCopy']
+  decoded: InkMark
 ) => {
   const doc = tx.value();
   const ops: Array<{
@@ -307,7 +271,7 @@ const collectConvergedSplitOps = (
   }> = [];
 
   for (const block of decoded.blocks) {
-    const copy = readCopy(copies, block.copy);
+    const copy = copyIn(copies, block.copy);
     const holder =
       copy && copy.lines.length > 0 ? tx.nodes.byId(copy.block) : null;
 
@@ -383,11 +347,10 @@ const isStrictSubsequence = (needle: string, haystack: string): boolean => {
 const shouldPruneRemotelyDeletedMark = (
   tx: LifecycleTx,
   copies: RecordSetVersion,
-  decoded: InkMark,
-  readCopy: InkLifecycleCodec['readCopy']
+  decoded: InkMark
 ): boolean => {
   for (const block of decoded.blocks) {
-    const copy = readCopy(copies, block.copy);
+    const copy = copyIn(copies, block.copy);
 
     if (!copy || copy.lines.length === 0) continue;
     const holder = tx.nodes.byId(copy.block);
@@ -419,8 +382,7 @@ const shouldPruneRemotelyDeletedMark = (
 
 export const reconcileConvergedSplitMarks = (
   editor: RuntimeAnyEditor,
-  tx: LifecycleTx,
-  codec: InkLifecycleCodec
+  tx: LifecycleTx
 ): void => {
   const store = getValueRecords(tx.value());
   const marks = getRecordSetVersion(store, MARKS);
@@ -437,19 +399,19 @@ export const reconcileConvergedSplitMarks = (
     if (
       !rec ||
       typeof rec.points !== 'string' ||
-      !codec.canRemoveMarkAuthor(editor, rec.author)
+      !canRemoveMarkAuthor(editor, rec.author)
     ) {
       continue;
     }
 
-    const decoded = codec.decodeMark(id, rec, copies);
+    const decoded = markIn(id, rec, copies);
 
     if (!decoded) continue;
 
-    const ops = collectConvergedSplitOps(tx, copies, decoded, codec.readCopy);
+    const ops = collectConvergedSplitOps(tx, copies, decoded);
 
     if (ops.length === 0) {
-      if (shouldPruneRemotelyDeletedMark(tx, copies, decoded, codec.readCopy)) {
+      if (shouldPruneRemotelyDeletedMark(tx, copies, decoded)) {
         tx.records.drop(MARKS, id);
         if (readRecord(digitized, id) !== undefined) {
           tx.records.drop(DIGITIZED, id);
@@ -464,8 +426,7 @@ export const reconcileConvergedSplitMarks = (
       decoded,
       rec.points,
       copies,
-      codec,
-      codec.isDigitized(editor, digitized, id)
+      readEffectiveDigitized(editor, digitized, id) !== undefined
     );
 
     if (!wm) continue;
@@ -480,29 +441,11 @@ export const reconcileConvergedSplitMarks = (
       });
     }
     if (wm.changed && !wm.dropped && wm.blocks.length > 0) {
-      encodeAndWriteWorkingMark(tx, wm, codec);
+      encodeAndWriteWorkingMark(tx, wm);
     }
   }
 
   if (droppedIds.length > 0) {
-    const afterStore = getValueRecords(tx.value());
-    const afterMarks = getRecordSetVersion(afterStore, MARKS);
-    const afterCopies = getRecordSetVersion(afterStore, COPIES);
-
-    if (afterCopies) {
-      const referenced = new Set<string>();
-
-      for (const markId of recordSetIds(afterMarks)) {
-        const markRec = readRecord(afterMarks, markId);
-
-        if (!markRec) continue;
-        for (const copyId of codec.copiesOf(markRec) ?? []) {
-          referenced.add(copyId);
-        }
-      }
-      for (const copyId of recordSetIds(afterCopies)) {
-        if (!referenced.has(copyId)) tx.records.drop(COPIES, copyId);
-      }
-    }
+    pruneUnreferencedCopies(tx);
   }
 };

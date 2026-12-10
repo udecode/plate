@@ -8,21 +8,28 @@ import type {
 import { type InkMatchedRun, lineOf } from './inkAnchor.internal';
 import {
   type Pt,
-  clamp,
   collectMultiBlockGeometry,
   collectObstacles,
   extractBubbleContours,
   minDistToBoxes,
   partitionTargetComponents,
-  signedArea,
 } from './inkFieldContour.internal';
 import {
   type InkBox,
   type InkLiveBlock,
   type InkLiveSegment,
+  avgLineHeightOf,
   boundsOfSamples,
+  clamp,
+  isBoxShapedStroke,
   isVerticalSpanStroke,
+  lerp2d,
+  lerpSample,
+  pathLengthOf,
+  resampleByArc,
+  signedPolygonArea,
   stretchVerticalSpan,
+  unionBoxes,
 } from './inkGeometry.internal';
 
 export type InkFieldReflowResult = Readonly<{
@@ -52,65 +59,6 @@ type LoopInfo = Readonly<{
 }>;
 
 const SIG_SAMPLES = 64;
-
-const resampleByArc = <T extends readonly [number, number, ...number[]]>(
-  items: readonly T[],
-  countOrStep: { count: number } | { step: number },
-  closed: boolean,
-  lerp: (a: T, b: T, t: number) => T
-): T[] => {
-  if (items.length < 2) return [...items];
-
-  const src = closed ? [...items, items[0]] : items;
-  const cum: number[] = [0];
-
-  for (let i = 1; i < src.length; i += 1) {
-    cum.push(
-      cum[i - 1] +
-        Math.hypot(src[i][0] - src[i - 1][0], src[i][1] - src[i - 1][1])
-    );
-  }
-
-  const total = cum.at(-1) ?? 0;
-
-  if (total <= 1e-6) return [...items];
-
-  const count =
-    'count' in countOrStep
-      ? countOrStep.count
-      : Math.max(
-          closed ? 16 : 6,
-          Math.min(180, Math.round(total / countOrStep.step))
-        );
-  const denom = closed ? count : Math.max(1, count - 1);
-  const out: T[] = [];
-  let seg = 1;
-
-  for (let k = 0; k < count; k += 1) {
-    const target = (k / denom) * total;
-
-    while (seg < cum.length - 1 && cum[seg] < target) seg += 1;
-
-    const segLen = cum[seg] - cum[seg - 1];
-    const t = segLen > 1e-6 ? clamp((target - cum[seg - 1]) / segLen, 0, 1) : 0;
-
-    out.push(lerp(src[seg - 1], src[seg], t));
-  }
-
-  return out;
-};
-
-const lerpPt = (a: Pt, b: Pt, t: number): Pt => [
-  a[0] + (b[0] - a[0]) * t,
-  a[1] + (b[1] - a[1]) * t,
-];
-
-const lerpSample = (a: InkSample, b: InkSample, t: number): InkSample => [
-  a[0] + (b[0] - a[0]) * t,
-  a[1] + (b[1] - a[1]) * t,
-  a[2] + (b[2] - a[2]) * t,
-  a[3] + (b[3] - a[3]) * t,
-];
 
 const extractHandSignature = (
   samples: readonly InkSample[],
@@ -151,7 +99,7 @@ const extractHandSignature = (
   }
 
   const cw = closed
-    ? signedArea(spineX.map((x, i): Pt => [x, spineY[i]])) >= 0
+    ? signedPolygonArea(spineX.map((x, i): Pt => [x, spineY[i]])) >= 0
     : true;
   const cx = spineX.reduce((s, v) => s + v, 0) / Math.max(1, n);
   const cy = spineY.reduce((s, v) => s + v, 0) / Math.max(1, n);
@@ -268,14 +216,7 @@ const detectCompoundCallout = (
   if (bestSplit === -1) return null;
 
   const tailSamples = samples.slice(bestSplit);
-  let tailLen = 0;
-
-  for (let i = 1; i < tailSamples.length; i += 1) {
-    tailLen += Math.hypot(
-      tailSamples[i][0] - tailSamples[i - 1][0],
-      tailSamples[i][1] - tailSamples[i - 1][1]
-    );
-  }
+  const tailLen = pathLengthOf(tailSamples);
 
   const tailDx = last[0] - tailSamples[0][0];
 
@@ -513,8 +454,10 @@ const synthesizeStyledLoop = (
   t0: number
 ): InkSample[] => {
   const ordered =
-    signedArea(contour) >= 0 === sig.cw ? [...contour] : [...contour].reverse();
-  const uniform = resampleByArc(ordered, { step: 3.5 }, true, lerpPt);
+    signedPolygonArea(contour) >= 0 === sig.cw
+      ? [...contour]
+      : [...contour].reverse();
+  const uniform = resampleByArc(ordered, { step: 3.5 }, true, lerp2d);
   const n = uniform.length;
   const cx = uniform.reduce((s, [x]) => s + x, 0) / n;
   const cy = uniform.reduce((s, [, y]) => s + y, 0) / n;
@@ -594,7 +537,7 @@ const synthesizeStyledPolyline = (
   wobbleScale: number,
   t0: number
 ): InkSample[] => {
-  const uniform = resampleByArc(path, { step: 3.5 }, false, lerpPt);
+  const uniform = resampleByArc(path, { step: 3.5 }, false, lerp2d);
   const n = uniform.length;
   const out: InkSample[] = new Array(n);
 
@@ -663,11 +606,7 @@ export const projectTopologicalBox = ({
 
   if (segs.length > 24) return undefined;
 
-  const lh =
-    segs.reduce((sum, s) => sum + s.line.height, 0) /
-      Math.max(1, segs.length) ||
-    avgLh ||
-    24;
+  const lh = avgLineHeightOf(segs.map((s) => s.line)) || avgLh || 24;
   const targetBoxes = segs.map((s) => s.box);
   const obstacles =
     precomputedObstacles ??
@@ -684,12 +623,13 @@ export const projectTopologicalBox = ({
   for (const comp of components) {
     const compSet = new Set(comp);
     const compBoxes = comp.map((s) => s.box);
-    const cMinX = Math.min(...compBoxes.map((b) => b.left)) - filterPad;
-    const cMinY = Math.min(...compBoxes.map((b) => b.top)) - filterPad;
-    const cMaxX =
-      Math.max(...compBoxes.map((b) => b.left + b.width)) + filterPad;
-    const cMaxY =
-      Math.max(...compBoxes.map((b) => b.top + b.height)) + filterPad;
+    const compBounds = unionBoxes(compBoxes);
+
+    if (!compBounds) continue;
+    const cMinX = compBounds.left - filterPad;
+    const cMinY = compBounds.top - filterPad;
+    const cMaxX = compBounds.left + compBounds.width + filterPad;
+    const cMaxY = compBounds.top + compBounds.height + filterPad;
     const nearby = (b: InkBox) =>
       b.left + b.width >= cMinX &&
       b.left <= cMaxX &&
@@ -751,18 +691,7 @@ export const projectTopologicalBox = ({
 
   const loopInfos: LoopInfo[] = contours
     .map((pts) => {
-      let minX = Number.POSITIVE_INFINITY;
-      let minY = Number.POSITIVE_INFINITY;
-      let maxX = Number.NEGATIVE_INFINITY;
-      let maxY = Number.NEGATIVE_INFINITY;
-
-      for (const [x, y] of pts) {
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (x > maxX) maxX = x;
-        if (y > maxY) maxY = y;
-      }
-
+      const { maxX, maxY, minX, minY } = boundsOfSamples(pts);
       const cy = (minY + maxY) * 0.5;
 
       return {
@@ -915,42 +844,33 @@ export const reflowMultiBlockInlineMark = ({
     savedRight,
     savedTop,
   } = geom;
-  const { height, maxX, maxY, minX, minY, width } = boundsOfSamples(samples);
-  const firstS = samples[0];
-  const lastS = samples.at(-1);
-
-  if (!lastS) return undefined;
-  const savedH = Math.max(1, savedBottom - savedTop);
-
   if (isVerticalSpanStroke(samples, avgLh)) {
-    const liveMinY = Math.min(...allSegs.map((s) => s.box.top));
-    const liveMaxY = Math.max(...allSegs.map((s) => s.box.top + s.box.height));
+    const liveBounds = unionBoxes(allSegs.map((s) => s.box));
+
+    if (!liveBounds) return undefined;
 
     return stretchVerticalSpan(
       samples,
       savedTop,
       savedBottom,
-      originY + liveMinY,
-      originY + liveMaxY,
+      originY + liveBounds.top,
+      originY + liveBounds.top + liveBounds.height,
       avgLh,
       originX - first.block.left
     );
   }
 
-  const diag = Math.hypot(width, height);
-  const endGap = Math.hypot(lastS[0] - firstS[0], lastS[1] - firstS[1]);
-  const cx = (savedLeft + savedRight) * 0.5;
-  const cy = (savedTop + savedBottom) * 0.5;
-
   if (
-    diag <= 0 ||
-    endGap > 0.55 * diag ||
-    height < 0.65 * savedH ||
-    width < 0.65 * (savedRight - savedLeft) ||
-    minX >= cx ||
-    maxX <= cx ||
-    minY >= cy ||
-    maxY <= cy
+    !isBoxShapedStroke(
+      samples,
+      {
+        height: Math.max(1, savedBottom - savedTop),
+        left: savedLeft,
+        top: savedTop,
+        width: savedRight - savedLeft,
+      },
+      { minHeightRatio: 0.65, minWidthRatio: 0.65 }
+    )
   ) {
     return undefined;
   }

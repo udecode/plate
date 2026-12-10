@@ -27,14 +27,24 @@ import {
   matchMarkBlock,
   SEGMENTED_SCRIPT,
 } from './inkAnchor.internal';
-import { digest } from './inkCodec.internal';
+import { digest, isVoidOrObjectBlock } from './inkCodec.internal';
 import { reflowMultiBlockInlineMark } from './inkFieldReflow.internal';
-import type { InkLiveBlock } from './inkGeometry.internal';
+import {
+  boundsOfPolylines,
+  boundsOfSamples,
+  type InkLiveBlock,
+  LAYER_CLAMP_INSET,
+  placedSamplesOf,
+  type Point2D,
+  pointToBox,
+  pointToSegment,
+  primaryRunAnchorDelta,
+  segmentCrossesBox,
+} from './inkGeometry.internal';
 import {
   reflowInlineMark,
   reflowMarginMark,
   reflowMixedTextVoidMark,
-  reflowMultiBlockMarginMark,
 } from './inkReflow.internal';
 
 export {
@@ -60,9 +70,7 @@ export type InkPlacement = Readonly<{
   wrapSplit?: true;
 }> | null;
 
-type Point = readonly [x: number, y: number];
-
-const LAYER_CLAMP_INSET = 4;
+type Point = Point2D;
 
 const INK_RUNS = new RegExp(
   `[^\\s${INK_VOID}\\u2014\\u2013/]+|[\\u2014\\u2013/]|${INK_VOID}`,
@@ -108,34 +116,33 @@ const BLOCK_VOID_LAYOUT_KEYS = new Set([
   'wrapMargin',
 ]);
 
-const blockVoidDigest = (schema: InkSchema, block: Element) => {
-  const type = typeof block.type === 'string' ? block.type : undefined;
-  const content = Object.fromEntries(
-    Object.entries(block).filter(
-      ([key]) =>
-        !BLOCK_VOID_LAYOUT_KEYS.has(key) &&
-        schema.property({ key, placement: 'element', type })?.role !==
-          'metadata'
-    )
-  );
+const INLINE_VOID_SKIP_KEYS = new Set(['children', 'id']);
 
-  return digest(JSON.stringify(content, sortedKeys));
+const elementContentJson = (
+  schema: InkSchema,
+  element: Element,
+  skipKeys: ReadonlySet<string>
+) => {
+  const type = typeof element.type === 'string' ? element.type : undefined;
+
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(element).filter(
+        ([key]) =>
+          !skipKeys.has(key) &&
+          schema.property({ key, placement: 'element', type })?.role !==
+            'metadata'
+      )
+    ),
+    sortedKeys
+  );
 };
 
-const voidEntry = (schema: InkSchema, child: Element, at: number) => {
-  const type = typeof child.type === 'string' ? child.type : undefined;
-  const content = Object.fromEntries(
-    Object.entries(child).filter(
-      ([key]) =>
-        key !== 'children' &&
-        key !== 'id' &&
-        schema.property({ key, placement: 'element', type })?.role !==
-          'metadata'
-    )
-  );
+const blockVoidDigest = (schema: InkSchema, block: Element) =>
+  digest(elementContentJson(schema, block, BLOCK_VOID_LAYOUT_KEYS));
 
-  return `[${at},${JSON.stringify(content, sortedKeys)}]`;
-};
+const voidEntry = (schema: InkSchema, child: Element, at: number) =>
+  `[${at},${elementContentJson(schema, child, INLINE_VOID_SKIP_KEYS)}]`;
 
 export const inkText = (schema: InkSchema, block: Node): InkText => {
   const identity = schema.identity();
@@ -149,12 +156,8 @@ export const inkText = (schema: InkSchema, block: Node): InkText => {
   let read = texts.get(block);
 
   if (!read) {
-    if (
-      ElementApi.isElement(block) &&
-      !schema.isInline(block) &&
-      (schema.isVoid(block) || schema.isObject?.(block))
-    ) {
-      read = { text: '', voids: blockVoidDigest(schema, block) };
+    if (isVoidOrObjectBlock(schema, block)) {
+      read = { text: '', voids: blockVoidDigest(schema, block as Element) };
       texts.set(block, read);
 
       return read;
@@ -260,50 +263,6 @@ export const inkPassageWords = (
   return words;
 };
 
-const pointToBox = ([x, y]: Point, box: InkBox) =>
-  Math.hypot(
-    Math.max(box.left - x, 0, x - box.left - box.width),
-    Math.max(box.top - y, 0, y - box.top - box.height)
-  );
-
-const pointToSegment = ([x, y]: Point, [ax, ay]: Point, [bx, by]: Point) => {
-  const length = (bx - ax) ** 2 + (by - ay) ** 2;
-  const at =
-    length === 0
-      ? 0
-      : Math.min(
-          1,
-          Math.max(0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length)
-        );
-
-  return Math.hypot(x - ax - at * (bx - ax), y - ay - at * (by - ay));
-};
-
-const segmentCrossesBox = ([ax, ay]: Point, [bx, by]: Point, box: InkBox) => {
-  let low = 0;
-  let high = 1;
-
-  for (const [p, q] of [
-    [ax - bx, ax - box.left],
-    [bx - ax, box.left + box.width - ax],
-    [ay - by, ay - box.top],
-    [by - ay, box.top + box.height - ay],
-  ]) {
-    if (p === 0) {
-      if (q < 0) return false;
-      continue;
-    }
-
-    const t = q / p;
-
-    if (p < 0) low = Math.max(low, t);
-    else high = Math.min(high, t);
-    if (low > high) return false;
-  }
-
-  return true;
-};
-
 export const footprintEnters = (
   points: readonly Point[],
   radius: number,
@@ -330,13 +289,11 @@ export const inkTouchedWords = (
   points: readonly Point[],
   radius: number
 ) => {
-  let low = Number.POSITIVE_INFINITY;
-  let high = Number.NEGATIVE_INFINITY;
+  if (points.length === 0) return [];
 
-  for (const [, y] of points) {
-    low = Math.min(low, y - radius);
-    high = Math.max(high, y + radius);
-  }
+  const { maxY, minY } = boundsOfSamples(points);
+  const low = minY - radius;
+  const high = maxY + radius;
 
   const words = inkWords(live.text);
   const touched: Array<readonly [start: number, end: number]> = [];
@@ -469,32 +426,29 @@ const copyHolds = (
 export const placedPolylinesOf = (
   mark: InkMark,
   placement: NonNullable<InkPlacement>
-): ReadonlyArray<readonly Point[]> => {
-  const source = placement.strokes ?? [mark.samples];
-
-  return source.map((stroke) =>
-    stroke.map(([x, y]): Point => [x + placement.dx, y + placement.dy])
+): ReadonlyArray<readonly Point[]> =>
+  placedSamplesOf(mark, placement).map((stroke) =>
+    stroke.map(([x, y]): Point => [x, y])
   );
-};
+
+const hasVoidBox = (copy: InkCopy, now: InkLiveBlock) =>
+  copy.width > 0 && copy.height > 0 && now.box.width > 0 && now.box.height > 0;
+
+const voidDigestChanged = (copy: InkCopy, now: InkLiveBlock) =>
+  copy.voids !== undefined &&
+  now.voids !== undefined &&
+  copy.voids !== now.voids;
 
 const strokeBoundsX = (
   mark: InkMark,
   dx: number,
   strokes?: ReadonlyArray<readonly InkSample[]>
 ): readonly [number, number] => {
-  const radius = mark.brush.size / 2;
-  const source = strokes ?? [mark.samples];
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
+  const b = boundsOfPolylines(strokes ?? [mark.samples], mark.brush.size / 2);
 
-  for (const stroke of source) {
-    for (const [x] of stroke) {
-      if (x + dx - radius < minX) minX = x + dx - radius;
-      if (x + dx + radius > maxX) maxX = x + dx + radius;
-    }
-  }
-
-  return [minX, maxX];
+  return b
+    ? [b.minX + dx, b.maxX + dx]
+    : [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
 };
 
 const clampHorizontalDx = (
@@ -559,64 +513,50 @@ export const placeMark = ({
     Number.isFinite(maxBound) &&
     maxBound > minBound;
 
+  const toPlacement = (
+    res: Readonly<{
+      drifted?: true;
+      dx: number;
+      dy: number;
+      resynthesized?: true;
+      strokes?: ReadonlyArray<readonly InkSample[]>;
+    }>
+  ): NonNullable<InkPlacement> => ({
+    ...(res.drifted && { drifted: true as const }),
+    dx: res.dx,
+    dy: res.dy,
+    ...(res.resynthesized && { resynthesized: true as const }),
+    ...(res.strokes && { strokes: res.strokes }),
+    type: 'ink',
+  });
+
   if (mark.margin) {
-    const [{ block, copy, now }] = blocks;
-    const { side } = mark.margin;
     const marginDx =
-      side === 'left'
-        ? blocks.length > 1
-          ? Math.min(...blocks.map((b) => b.now.box.left)) -
-            Math.min(...blocks.map((b) => b.block.left))
-          : now.box.left - block.left
-        : blocks.length > 1
-          ? Math.max(...blocks.map((b) => b.now.box.left + b.now.box.width)) -
-            Math.max(...blocks.map((b) => b.block.left + b.copy.width))
-          : now.box.left + now.box.width - block.left - copy.width;
-    const placed =
-      blocks.length > 1
-        ? reflowMultiBlockMarginMark({
-            anchors: blocks.map((b) =>
-              matchMarginBlock(b.copy, b.block, mark, b.now)
-            ),
-            blocks,
-            marginDx,
-            mark,
-          })
-        : reflowMarginMark({
-            anchor: matchMarginBlock(copy, block, mark, now),
-            block,
-            copy,
-            marginDx,
-            mark,
-            now,
-          });
+      mark.margin.side === 'left'
+        ? Math.min(...blocks.map((b) => b.now.box.left)) -
+          Math.min(...blocks.map((b) => b.block.left))
+        : Math.max(...blocks.map((b) => b.now.box.left + b.now.box.width)) -
+          Math.max(...blocks.map((b) => b.block.left + b.copy.width));
+    const placed = reflowMarginMark({
+      anchors: blocks.map((b) =>
+        matchMarginBlock(b.copy, b.block, mark, b.now)
+      ),
+      blocks,
+      marginDx,
+      mark,
+    });
     const dx = hasLayerBounds
       ? clampHorizontalDx(mark, placed.dx, minBound, maxBound, placed.strokes)
       : placed.dx;
 
-    return {
-      dx,
-      dy: placed.dy,
-      ...(placed.strokes && { strokes: placed.strokes }),
-      type: 'ink',
-    };
+    return toPlacement({ ...placed, dx });
   }
 
   if (blocks.length === 1 && blocks[0].copy.lines.length === 0) {
     const [{ block, copy, now }] = blocks;
 
-    if (
-      copy.width <= 0 ||
-      copy.height <= 0 ||
-      now.box.width <= 0 ||
-      now.box.height <= 0
-    ) {
-      return null;
-    }
-    const voidChanged =
-      copy.voids !== undefined &&
-      now.voids !== undefined &&
-      copy.voids !== now.voids;
+    if (!hasVoidBox(copy, now)) return null;
+    const voidChanged = voidDigestChanged(copy, now);
 
     if (
       Math.abs(now.box.width - copy.width) <= 0.5 &&
@@ -687,13 +627,8 @@ export const placeMark = ({
   for (const { block, copy, now } of blocks) {
     const held =
       copy.lines.length === 0
-        ? copy.width > 0 &&
-          copy.height > 0 &&
-          now.box.width > 0 &&
-          now.box.height > 0 &&
-          (copy.voids === undefined ||
-            now.voids === undefined ||
-            copy.voids === now.voids) &&
+        ? hasVoidBox(copy, now) &&
+          !voidDigestChanged(copy, now) &&
           Math.abs(now.box.width - copy.width) <= 0.5 &&
           Math.abs(now.box.height - copy.height) <= 0.5
         : inkHolds(copy, now) &&
@@ -740,21 +675,8 @@ export const placeMark = ({
 
   for (const { block, copy, now } of blocks) {
     if (copy.lines.length === 0) {
-      if (
-        copy.width <= 0 ||
-        copy.height <= 0 ||
-        now.box.width <= 0 ||
-        now.box.height <= 0
-      ) {
-        return null;
-      }
-      if (
-        copy.voids !== undefined &&
-        now.voids !== undefined &&
-        copy.voids !== now.voids
-      ) {
-        return fallback(true);
-      }
+      if (!hasVoidBox(copy, now)) return null;
+      if (voidDigestChanged(copy, now)) return fallback(true);
       matchedBlocks.push({ block, copy, now, runs: [] });
       continue;
     }
@@ -789,36 +711,22 @@ export const placeMark = ({
 
   const pinToPrimaryRun = (): NonNullable<InkPlacement> => {
     const primary = matchedBlocks[0];
-    const primaryRun = primary?.runs.find((run) => run.end > run.start);
+    const delta =
+      primary &&
+      primaryRunAnchorDelta(
+        primary.runs,
+        primary.copy,
+        primary.block,
+        primary.now,
+        mark.direction
+      );
 
-    if (!primary || !primaryRun) return fallback(true);
-
-    const firstLiveLine = primary.now.line(primaryRun.start);
-
-    if (!firstLiveLine || firstLiveLine.end <= primaryRun.start) {
-      return fallback(true);
-    }
-
-    const segEnd = Math.min(primaryRun.end, firstLiveLine.end);
-    const liveRun = primary.now.measure(primaryRun.start, segEnd);
-    const savedLine =
-      primary.copy.lines[lineOf(primary.copy.lines, primaryRun.copyStart)];
-
-    if (!liveRun || !savedLine) return fallback(true);
-
-    const anchorDx =
-      mark.direction === 'rtl'
-        ? liveRun.left + liveRun.width - (primaryRun.left + primaryRun.width)
-        : liveRun.left - primaryRun.left;
-    const rawDx = primary.now.box.left - primary.block.left + anchorDx;
-    const dy =
-      primary.now.box.top - primary.block.top + (liveRun.top - savedLine.top);
-    const dx = clampInlineDx(rawDx, primary.now);
+    if (!primary || !delta) return fallback(true);
 
     return {
       drifted: true,
-      dx,
-      dy,
+      dx: clampInlineDx(delta.dx, primary.now),
+      dy: delta.dy,
       type: 'ink',
       ...(isRealLineWrapSplit() ? { wrapSplit: true as const } : {}),
     };
@@ -864,26 +772,13 @@ export const placeMark = ({
       words: inkWords(now.text),
     });
 
-    if (!reflowed) return pinToPrimaryRun();
-
-    return {
-      dx: reflowed.dx,
-      dy: reflowed.dy,
-      ...(reflowed.resynthesized && { resynthesized: true as const }),
-      ...(reflowed.strokes && { strokes: reflowed.strokes }),
-      type: 'ink',
-    };
+    return reflowed ? toPlacement(reflowed) : pinToPrimaryRun();
   }
 
   if (matchedBlocks.some((b) => b.copy.lines.length === 0)) {
-    const mixed = reflowMixedTextVoidMark({ blocks: matchedBlocks, mark });
-
-    return {
-      dx: mixed.dx,
-      dy: mixed.dy,
-      ...(mixed.strokes && { strokes: mixed.strokes }),
-      type: 'ink',
-    };
+    return toPlacement(
+      reflowMixedTextVoidMark({ blocks: matchedBlocks, mark })
+    );
   }
 
   const multiShiftsX: number[] = [];
@@ -910,7 +805,7 @@ export const placeMark = ({
   if (allRigid) {
     const shift = consistentShift(multiShiftsX, multiShiftsY);
 
-    if (shift) return { dx: shift.dx, dy: shift.dy, type: 'ink' };
+    if (shift) return toPlacement(shift);
   }
 
   const multiReflowed = reflowMultiBlockInlineMark({
@@ -919,17 +814,7 @@ export const placeMark = ({
     wordsOf: inkWords,
   });
 
-  if (multiReflowed) {
-    return {
-      dx: multiReflowed.dx,
-      dy: multiReflowed.dy,
-      ...(multiReflowed.resynthesized && { resynthesized: true as const }),
-      ...(multiReflowed.strokes && { strokes: multiReflowed.strokes }),
-      type: 'ink',
-    };
-  }
-
-  return pinToPrimaryRun();
+  return multiReflowed ? toPlacement(multiReflowed) : pinToPrimaryRun();
 };
 
 export const pointOffsetInBlock = (

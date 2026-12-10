@@ -5,6 +5,7 @@ import {
   type InkBox,
   type InkLiveBlock,
   type InkLiveSegment,
+  clamp,
   measureLiveRunSegments,
   pointInPolygon2D as pointInPolygon,
   signedPolygonArea as signedArea,
@@ -31,9 +32,6 @@ const MS_EDGES: Readonly<Record<number, readonly [number, number]>> = {
   14: [2, 3],
 };
 
-export const clamp = (v: number, lo: number, hi: number) =>
-  v < lo ? lo : v > hi ? hi : v;
-
 const sdRect = (px: number, py: number, box: InkBox) => {
   const hw = box.width * 0.5;
   const hh = box.height * 0.5;
@@ -44,8 +42,6 @@ const sdRect = (px: number, py: number, box: InkBox) => {
     Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0)
   );
 };
-
-export { signedArea };
 
 export const minDistToBoxes = (
   px: number,
