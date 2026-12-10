@@ -104,7 +104,7 @@ export function RichTextEditor({
           editor={editor}
           onValueChange={({ value }) => onValueChange?.(value.children)}
         >
-          <FixedToolbar className="rounded-none border-b bg-background/95 px-2 py-1.5 backdrop-blur-sm">
+          <FixedToolbar className="justify-start gap-1 rounded-none border-b bg-background/95 px-2 py-1.5 backdrop-blur-sm">
             <ToolbarGroup>
               <UndoToolbarButton />
               <RedoToolbarButton />

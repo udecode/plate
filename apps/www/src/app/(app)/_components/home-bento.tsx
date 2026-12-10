@@ -1,0 +1,662 @@
+'use client';
+
+/* oxlint-disable react-doctor/no-tiny-text -- The glimpse tiles are aria-hidden miniatures of the full editors. Each opens the readable, full-size view. */
+
+import {
+  ArrowUpIcon,
+  ArrowUpRightIcon,
+  BoldIcon,
+  FileSpreadsheetIcon,
+  FileTextIcon,
+  ItalicIcon,
+  LinkIcon,
+  ListIcon,
+  PaperclipIcon,
+  QuoteIcon,
+  Redo2Icon,
+  UnderlineIcon,
+  Undo2Icon,
+} from 'lucide-react';
+import dynamic from 'next/dynamic';
+import Image from 'next/image';
+import * as React from 'react';
+
+import { TEMPLATE_DEMOS, type TemplateAppId } from '@/lib/template-demos';
+import { cn } from '@/lib/utils';
+
+import {
+  HOME_BENTO_HEIGHT,
+  HOME_PRO_APPS,
+  HOME_STAGE_BODY_HEIGHT,
+  HOME_STARTERS,
+  type HomeApp,
+  type HomeAppId,
+  HomeAppMark,
+  type HomeLocale,
+  isHomeProApp,
+} from './home-apps';
+import {
+  HOME_BASIC_VALUE,
+  HOME_COMMENT_THREAD,
+  HOME_MSA,
+  HOME_PROMPT,
+  type HomeReaction,
+} from './home-content';
+import { HomeDocsPresenceStack } from './home-docs-editor';
+
+const LEGAL_SERIF =
+  'font-[Iowan_Old_Style,Palatino_Linotype,Palatino,Georgia,serif]';
+
+const COPY = {
+  cn: { editing: '2 人在线', live: '可直接编辑', open: '打开' },
+  en: { editing: '2 editing', live: 'Live. Click to type.', open: 'Open' },
+} as const;
+
+const LazyDocsEditor = dynamic(
+  () => import('./home-docs-editor').then((mod) => mod.HomeDocsEditor),
+  {
+    loading: () => (
+      <div
+        aria-hidden
+        className="size-full animate-pulse bg-muted/40 motion-reduce:animate-none"
+      />
+    ),
+    ssr: false,
+  }
+);
+
+const starter = (id: HomeAppId) =>
+  HOME_STARTERS.find((item) => item.id === id) ?? HOME_STARTERS[0];
+
+function TileHeader({
+  app,
+  children,
+  locale,
+}: {
+  app: HomeApp;
+  locale: HomeLocale;
+  children?: React.ReactNode;
+}) {
+  const pro = isHomeProApp(app.id);
+
+  return (
+    <div
+      className={cn(
+        'flex h-9 shrink-0 items-center gap-2 border-b px-3',
+        pro && 'bg-muted/25'
+      )}
+    >
+      <HomeAppMark
+        className={pro ? 'size-[18px]' : 'size-3.5 text-foreground'}
+        id={app.id}
+      />
+      <h3 className="shrink-0 text-[13px] font-semibold tracking-tight">
+        {app.label[locale]}
+      </h3>
+      <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+        {app.brief[locale]}
+      </p>
+      {children}
+      <ArrowUpRightIcon
+        aria-hidden
+        className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/tile:text-foreground motion-reduce:transition-none"
+      />
+    </div>
+  );
+}
+
+/** A static preview. The whole tile is one button that opens the live editor. */
+function GlimpseTile({
+  app,
+  children,
+  className,
+  locale,
+  onOpen,
+}: {
+  app: HomeApp;
+  children: React.ReactNode;
+  locale: HomeLocale;
+  onOpen: (id: HomeAppId) => void;
+  className?: string;
+}) {
+  return (
+    <article
+      className={cn(
+        'group/tile relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground transition-[border-color,box-shadow] duration-150 hover:border-foreground/25 hover:shadow-sm motion-reduce:transition-none',
+        className
+      )}
+      data-slot="home-bento-tile"
+      data-tile={app.id}
+    >
+      <TileHeader app={app} locale={locale} />
+      <div aria-hidden className="relative min-h-0 flex-1 overflow-hidden">
+        {children}
+      </div>
+      <button
+        aria-label={`${COPY[locale].open} ${app.label[locale]}`}
+        className="absolute inset-0 cursor-pointer rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+        type="button"
+        onClick={() => onOpen(app.id)}
+      />
+    </article>
+  );
+}
+
+const RULER_INCHES = [1, 2, 3, 4, 5, 6];
+
+function PageRulerGlimpse() {
+  return (
+    <div className="relative h-5 shrink-0 border-b bg-background">
+      <div className="absolute inset-y-0 right-5 left-5 bg-[repeating-linear-gradient(90deg,var(--border)_0_1px,transparent_1px_12.5%)] bg-[length:100%_5px] bg-bottom bg-no-repeat">
+        <div className="absolute inset-y-0 left-0 w-[10%] bg-muted" />
+        <div className="absolute inset-y-0 right-0 w-[10%] bg-muted" />
+        {RULER_INCHES.map((inch) => (
+          <span
+            key={inch}
+            className="absolute top-0.5 -translate-x-1/2 text-[8px] leading-none text-muted-foreground tabular-nums"
+            style={{ left: `${10 + inch * 12.3}%` }}
+          >
+            {inch}
+          </span>
+        ))}
+        <span className="absolute top-0 left-[10%] h-2 w-1.5 -translate-x-1/2 bg-sky-600 [clip-path:polygon(0_0,100%_0,50%_100%)]" />
+        <span className="absolute top-0 right-[10%] h-2 w-1.5 translate-x-1/2 bg-sky-600 [clip-path:polygon(0_0,100%_0,50%_100%)]" />
+      </div>
+    </div>
+  );
+}
+
+function PagedGlimpse() {
+  return (
+    <div className="flex h-full flex-col bg-muted/60 dark:bg-muted/20">
+      <PageRulerGlimpse />
+      <div className="relative min-h-0 flex-1 overflow-hidden px-5 pt-3">
+        <div
+          className={cn(
+            'relative h-full overflow-hidden rounded-t-[3px] border border-b-0 bg-background px-[10%] pt-4 shadow-sm ring-1 ring-border/70 [mask-image:linear-gradient(to_bottom,black_82%,transparent_100%)]',
+            LEGAL_SERIF
+          )}
+        >
+          <p className="mb-3 border-b pb-1.5 text-[7.5px] font-semibold tracking-[0.14em] text-muted-foreground">
+            MSA-2027-0142 · CONFIDENTIAL
+          </p>
+          <h4 className="text-center text-[15px] leading-5 font-semibold tracking-tight text-balance xl:text-[17px] xl:leading-6">
+            {HOME_MSA.title}
+          </h4>
+          <p className="mt-1 text-center text-[10px] leading-4 text-muted-foreground italic">
+            {HOME_MSA.parties}
+          </p>
+          <p className="mt-4 text-[10px] font-semibold tracking-[0.12em] uppercase">
+            8. Limitation of Liability
+          </p>
+          <p className="relative mt-1.5 text-[11.5px] leading-[1.6] text-pretty">
+            <span className="absolute top-1 bottom-1 -left-3 w-0.5 rounded-full bg-red-600/70" />
+            <strong className="font-semibold">8.2 Liability cap.</strong> Each
+            party&apos;s aggregate liability will not exceed{' '}
+            <span className="text-red-700 line-through decoration-red-600/70 dark:text-red-400">
+              {HOME_MSA.cap.before}
+            </span>{' '}
+            <span className="text-emerald-700 underline decoration-emerald-600/60 underline-offset-2 dark:text-emerald-400">
+              the Fees paid in the twelve (12) months preceding the claim
+            </span>
+            .
+          </p>
+          <p className="mt-2 text-[11.5px] leading-[1.6] text-pretty">
+            <strong className="font-semibold">8.3 Excluded claims.</strong> The
+            cap does not apply to breach of Section 9, which is subject to a
+            super-cap of two times (2x) that amount.
+          </p>
+          <p className="mt-4 text-[10px] font-semibold tracking-[0.12em] uppercase">
+            9. Data Protection
+          </p>
+          <p className="mt-1.5 text-[11.5px] leading-[1.6] text-pretty">
+            <strong className="font-semibold">9.4 Breach notice.</strong>{' '}
+            Provider will notify Customer within seventy-two (72) hours.
+          </p>
+        </div>
+      </div>
+      <div className="flex h-6 shrink-0 items-center justify-between gap-2 border-t bg-background px-3 text-[10.5px] text-muted-foreground tabular-nums">
+        <span className="truncate">Page 1 of 2 · Letter</span>
+        <span className="font-mono text-foreground">DOCX ⇄</span>
+      </div>
+    </div>
+  );
+}
+
+function Chip({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        'inline-flex h-[18px] items-center rounded-[5px] border bg-muted/60 px-1 align-baseline text-[11px] leading-none font-medium',
+        className
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+function PromptGlimpse() {
+  return (
+    <div className="flex h-full flex-col justify-end gap-1.5 bg-muted/40 p-2.5 dark:bg-muted/15">
+      <div className="hidden min-h-0 flex-1 flex-col justify-end overflow-hidden [@media(min-height:980px)]:flex">
+        <div className="rounded-lg border bg-background/85 px-2.5 py-2 text-[11px] leading-[1.5] text-muted-foreground">
+          <span className="font-medium text-foreground">
+            3 deviations found.
+          </span>{' '}
+          Section 8.2 caps liability at $250,000; playbook requires 12 months of
+          fees. Section 9.4 omits the 72-hour breach notice.
+        </div>
+      </div>
+      <div className="flex shrink-0 gap-1 overflow-hidden">
+        {HOME_PROMPT.suggestions.slice(0, 3).map((item) => (
+          <span
+            key={item.label}
+            className="inline-flex h-5 shrink-0 items-center rounded-full border bg-background px-2 text-[10.5px] font-medium"
+          >
+            {item.label}
+          </span>
+        ))}
+      </div>
+      <div className="flex min-h-0 flex-col gap-1.5 rounded-xl border bg-background p-2 shadow-xs">
+        <span className="inline-flex h-5 w-fit max-w-full items-center gap-1 rounded-md border bg-muted/40 px-1.5 text-[10.5px] text-muted-foreground">
+          <FileTextIcon className="size-3 shrink-0" />
+          <span className="truncate">{HOME_PROMPT.attachment}</span>
+        </span>
+        <p className="text-xs leading-[1.65] text-pretty">
+          <span className="mr-1 inline-flex h-[18px] max-w-full items-center gap-1 rounded-[5px] border bg-muted px-1.5 align-baseline text-[11px] leading-none text-muted-foreground">
+            <QuoteIcon className="size-2.5 shrink-0" />
+            <span className="truncate">{HOME_PROMPT.citeText}</span>
+          </span>
+          Draft the notice clause for <Chip>@{HOME_PROMPT.file.label}</Chip>,
+          run <Chip>${HOME_PROMPT.skill}</Chip>
+          {HOME_PROMPT.tail}
+          <span className="ml-px inline-block h-3 w-px animate-pulse bg-foreground align-middle motion-reduce:animate-none" />
+        </p>
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+            <PaperclipIcon className="size-3 shrink-0" />
+            <span className="truncate">@ context · / commands · $ skills</span>
+          </span>
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
+            <ArrowUpIcon className="size-3" />
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const MD_SOURCE: ReadonlyArray<readonly [string, string, string]> = [
+  ['h2', 'text-sky-700 dark:text-sky-400', '## Standard positions'],
+  ['blank', '', ''],
+  ['head', '', '| Clause | Standard |'],
+  ['sep', 'text-muted-foreground', '| --- | --- |'],
+  ['row', '', '| 8.2 Cap | **12 months** |'],
+  ['todo', '', '- [x] Cap tied to fees'],
+];
+
+function MarkdownGlimpse() {
+  return (
+    <div className="grid h-full grid-cols-2 divide-x">
+      <div className="min-w-0 bg-muted/40 px-2.5 py-2 font-mono text-[10px] leading-[1.7] dark:bg-muted/15">
+        {MD_SOURCE.map(([id, tone, line], index) => (
+          <div key={id} className={cn('truncate whitespace-pre', tone)}>
+            <span className="mr-2 text-muted-foreground/50 select-none">
+              {index + 1}
+            </span>
+            {line || ' '}
+          </div>
+        ))}
+      </div>
+      <div className="min-w-0 px-2.5 py-2">
+        <p className="text-xs leading-4 font-semibold tracking-tight">
+          Standard positions
+        </p>
+        <div className="mt-1.5 overflow-hidden rounded-md border text-[10px] leading-none">
+          <div className="grid grid-cols-[1fr_auto] gap-2 border-b bg-muted/50 px-1.5 py-1 font-medium text-muted-foreground">
+            <span>Clause</span>
+            <span>Standard</span>
+          </div>
+          <div className="grid grid-cols-[1fr_auto] gap-2 px-1.5 py-1">
+            <span className="truncate">8.2 Cap</span>
+            <strong className="font-semibold">12 months</strong>
+          </div>
+        </div>
+        <p className="mt-1.5 flex items-center gap-1.5 text-[10.5px] leading-none">
+          <span className="flex size-3 items-center justify-center rounded-[3px] bg-foreground text-[8px] text-background">
+            ✓
+          </span>
+          <span className="truncate text-muted-foreground line-through">
+            Cap tied to fees
+          </span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function GlimpseReactions({
+  reactions,
+}: {
+  reactions: readonly HomeReaction[];
+}) {
+  return (
+    <span className="flex shrink-0 gap-1">
+      {reactions.map((reaction) => (
+        <span
+          key={reaction.emoji}
+          className={cn(
+            'inline-flex h-4 items-center gap-0.5 rounded-full border px-1.5 text-[10px] leading-none',
+            reaction.mine
+              ? 'border-sky-500/50 bg-sky-500/10 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200'
+              : 'border-transparent bg-muted text-muted-foreground'
+          )}
+        >
+          <span className="text-[9px]">{reaction.emoji}</span>
+          <span className="font-medium tabular-nums">{reaction.count}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function CommentGlimpse() {
+  const [, first, second] = HOME_COMMENT_THREAD;
+
+  return (
+    <div className="flex h-full flex-col gap-1.5 bg-muted/40 p-2.5 dark:bg-muted/15">
+      <div className="flex items-start gap-2 rounded-lg border bg-background p-2">
+        <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-violet-600 text-[9px] font-semibold text-white">
+          {first.initials}
+        </span>
+        <div className="min-w-0 flex-1 text-[11px] leading-[1.45]">
+          <p className="flex items-baseline gap-1.5">
+            <span className="shrink-0 font-semibold">{first.author}</span>
+            <span className="truncate text-[10px] text-muted-foreground">
+              {first.role} · {first.timestamp}
+            </span>
+          </p>
+          <p className="truncate">
+            <span className="rounded-sm bg-sky-500/15 px-0.5 font-medium text-sky-700 dark:text-sky-300">
+              @Devon
+            </span>{' '}
+            the 2x super-cap needs CFO sign-off before we send the redline.
+          </p>
+          <span className="mt-1 flex">
+            <GlimpseReactions reactions={first.reactions} />
+          </span>
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 items-start gap-2 overflow-hidden rounded-lg border bg-background p-2">
+        <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-sky-600 text-[9px] font-semibold text-white">
+          {second.initials}
+        </span>
+        <div className="min-w-0 flex-1 text-[11px] leading-[1.45]">
+          <p className="flex items-baseline gap-1.5">
+            <span className="shrink-0 font-semibold">{second.author}</span>
+            <span className="truncate text-[10px] text-muted-foreground">
+              {second.role} · {second.timestamp}
+            </span>
+          </p>
+          <p className="truncate">{second.text}</p>
+          <span className="mt-1 flex items-center gap-1">
+            <span className="inline-flex h-4 min-w-0 items-center gap-1 rounded-md border bg-muted/40 px-1.5 text-[10px] text-muted-foreground">
+              <FileSpreadsheetIcon className="size-2.5 shrink-0 text-emerald-600" />
+              <span className="truncate">exposure-model.xlsx</span>
+            </span>
+            <GlimpseReactions reactions={second.reactions} />
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const BASIC_TOOLS = [
+  { Icon: Undo2Icon, id: 'undo' },
+  { Icon: Redo2Icon, id: 'redo' },
+  { Icon: null, id: 'sep-1' },
+  { Icon: BoldIcon, id: 'bold' },
+  { Icon: ItalicIcon, id: 'italic' },
+  { Icon: UnderlineIcon, id: 'underline' },
+  { Icon: null, id: 'sep-2' },
+  { Icon: ListIcon, id: 'list' },
+  { Icon: LinkIcon, id: 'link' },
+  { Icon: QuoteIcon, id: 'quote' },
+] as const;
+
+const BASIC_BULLETS = [
+  'Liability cap moves to 12 months of fees',
+  'Breach notice shortens to 72 hours',
+];
+
+function BasicGlimpse() {
+  const [heading] = HOME_BASIC_VALUE;
+  const title = (heading.children[0] as { text: string }).text;
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex h-7 shrink-0 items-center gap-0.5 border-b bg-muted/40 px-2 text-muted-foreground dark:bg-muted/15">
+        {BASIC_TOOLS.map(({ Icon, id }) =>
+          Icon ? (
+            <span
+              key={id}
+              className={cn(
+                'flex size-5 items-center justify-center rounded',
+                Icon === BoldIcon && 'bg-background text-foreground shadow-xs'
+              )}
+            >
+              <Icon className="size-3" />
+            </span>
+          ) : (
+            <span key={id} className="mx-1 h-3.5 w-px bg-border" />
+          )
+        )}
+      </div>
+      <div className="min-h-0 flex-1 overflow-hidden px-3 py-2">
+        <p className="text-[13px] leading-5 font-semibold tracking-tight">
+          {title}
+        </p>
+        <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-[1.5] text-muted-foreground">
+          <strong className="font-semibold text-foreground">36-month</strong>{' '}
+          renewal with new <em>data protection</em> terms and a{' '}
+          <span className="text-foreground underline underline-offset-2">
+            liability cap
+          </span>{' '}
+          redline.
+        </p>
+        <ul className="mt-1 space-y-px text-[11.5px] leading-[1.5]">
+          {BASIC_BULLETS.map((item) => (
+            <li key={item} className="flex items-center gap-2 ps-1">
+              <span className="size-1 shrink-0 rounded-full bg-foreground/70" />
+              <span className="truncate">{item}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Where each template shot zooms in, as a focal point in percent. The shot
+ * always covers its tile, so no tile size leaves a blank edge.
+ */
+const PRO_FOCUS: Record<TemplateAppId, { x: number; y: number; zoom: number }> =
+  {
+    agent: { x: 38, y: 82, zoom: 1.35 },
+    paper: { x: 32, y: 14, zoom: 1.25 },
+    space: { x: 22, y: 34, zoom: 1.35 },
+  };
+
+function ProShot({ id }: { id: TemplateAppId }) {
+  const template = TEMPLATE_DEMOS[id];
+  const focus = PRO_FOCUS[id];
+  const origin = `${focus.x}% ${focus.y}%`;
+  const style = {
+    objectPosition: origin,
+    transform: `scale(${focus.zoom})`,
+    transformOrigin: origin,
+  };
+
+  return (
+    <>
+      {[
+        { className: 'dark:hidden', src: template.lightImage },
+        { className: 'hidden dark:block', src: template.darkImage },
+      ].map((image) => (
+        <Image
+          key={image.src}
+          alt=""
+          className={cn(
+            'absolute inset-0 size-full object-cover',
+            image.className
+          )}
+          height={760}
+          loading="eager"
+          sizes="(min-width: 1024px) 640px, 100vw"
+          src={image.src}
+          style={style}
+          width={1200}
+        />
+      ))}
+    </>
+  );
+}
+
+export function HomeBento({
+  expanded,
+  locale,
+  onOpen,
+}: {
+  /** Docs fills the stage and every other tile leaves. */
+  expanded: boolean;
+  locale: HomeLocale;
+  onOpen: (id: HomeAppId) => void;
+}) {
+  const copy = COPY[locale];
+  const docs = starter('docs');
+
+  const docsTile = (
+    <article
+      className={cn(
+        'group/tile flex min-h-0 min-w-0 flex-col overflow-hidden bg-card text-card-foreground',
+        expanded
+          ? HOME_STAGE_BODY_HEIGHT
+          : 'h-[26rem] rounded-xl border md:col-span-2 lg:col-span-1 lg:h-auto lg:min-h-0'
+      )}
+      data-slot="home-bento-tile"
+      data-tile="docs"
+    >
+      {!expanded && (
+        <button
+          aria-label={`${copy.open} ${docs.label[locale]}`}
+          className="cursor-pointer text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+          type="button"
+          onClick={() => onOpen('docs')}
+        >
+          <TileHeader app={docs} locale={locale}>
+            <HomeDocsPresenceStack label={copy.editing} />
+          </TileHeader>
+        </button>
+      )}
+      <div
+        // The document runs past the frame; fade it out instead of cutting a
+        // table row in half.
+        className="min-h-0 flex-1 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]"
+        data-slot={expanded ? 'home-starter-canvas' : 'home-docs-live'}
+      >
+        <LazyDocsEditor compact={!expanded} />
+      </div>
+    </article>
+  );
+
+  // One tree shape in both modes, so the live editor keeps its state when
+  // Docs grows into the stage and shrinks back.
+  return (
+    <div
+      className={cn(
+        !expanded && ['flex flex-col gap-3 p-3', HOME_BENTO_HEIGHT]
+      )}
+      data-slot="home-bento"
+    >
+      <div
+        className={cn(
+          !expanded &&
+            'grid min-h-0 gap-3 md:grid-cols-2 lg:flex-[2.05] lg:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)_minmax(0,1.1fr)]'
+        )}
+      >
+        {docsTile}
+        {!expanded && (
+          <GlimpseTile
+            app={starter('paged')}
+            className="h-[23rem] lg:h-auto"
+            locale={locale}
+            onOpen={onOpen}
+          >
+            <PagedGlimpse />
+          </GlimpseTile>
+        )}
+        {!expanded && (
+          <div className="grid min-h-0 min-w-0 gap-3 sm:grid-cols-2 md:grid-cols-1 lg:flex lg:flex-col">
+            <GlimpseTile
+              app={starter('prompt')}
+              className="h-52 lg:h-auto lg:flex-[1.35]"
+              locale={locale}
+              onOpen={onOpen}
+            >
+              <PromptGlimpse />
+            </GlimpseTile>
+            <GlimpseTile
+              app={starter('markdown')}
+              className="h-40 sm:h-52 md:h-auto md:flex-1 lg:flex-1"
+              locale={locale}
+              onOpen={onOpen}
+            >
+              <MarkdownGlimpse />
+            </GlimpseTile>
+          </div>
+        )}
+      </div>
+
+      {!expanded && (
+        <div className="grid min-h-0 gap-3 sm:grid-cols-6 lg:flex-1 lg:grid-cols-5">
+          {HOME_PRO_APPS.map((app) => (
+            <GlimpseTile
+              key={app.id}
+              app={app}
+              className="h-44 sm:col-span-2 lg:col-span-1 lg:h-auto"
+              locale={locale}
+              onOpen={onOpen}
+            >
+              <ProShot id={app.id} />
+            </GlimpseTile>
+          ))}
+          <GlimpseTile
+            app={starter('comment')}
+            className="h-44 sm:col-span-3 lg:col-span-1 lg:h-auto"
+            locale={locale}
+            onOpen={onOpen}
+          >
+            <CommentGlimpse />
+          </GlimpseTile>
+          <GlimpseTile
+            app={starter('basic')}
+            className="h-44 sm:col-span-3 lg:col-span-1 lg:h-auto"
+            locale={locale}
+            onOpen={onOpen}
+          >
+            <BasicGlimpse />
+          </GlimpseTile>
+        </div>
+      )}
+    </div>
+  );
+}

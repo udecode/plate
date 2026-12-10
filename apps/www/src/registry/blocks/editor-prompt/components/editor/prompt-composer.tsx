@@ -157,18 +157,28 @@ function renderUserText(text: string) {
   });
 }
 
+/** A one-click starter prompt shown above the composer. */
+export type PromptSuggestion = Readonly<{ label: string; prompt: string }>;
+
 export function PromptComposer({
   className,
   commands = DEFAULT_COMMANDS,
+  initialFiles,
   initialMessages = INITIAL_MESSAGES,
+  initialValue = '',
   onSubmitPrompt,
   placeholder = 'Ask anything... Type @ for context, / for commands, Shift+Enter for newline',
   skills = DEFAULT_SKILLS,
   sources = DEFAULT_SOURCES,
+  suggestions,
 }: {
   className?: string;
   commands?: readonly PromptCommand[];
+  /** Files attached to the first draft. */
+  initialFiles?: readonly File[];
   initialMessages?: readonly PromptChatMessage[];
+  /** First draft, in the `<mention>` and `<cite>` message format. */
+  initialValue?: string;
   onSubmitPrompt?: (payload: {
     files: readonly File[];
     text: string;
@@ -176,9 +186,12 @@ export function PromptComposer({
   placeholder?: string;
   skills?: readonly PromptSkill[];
   sources?: readonly PromptContextSource[];
+  suggestions?: readonly PromptSuggestion[];
 }) {
-  const [text, setText] = React.useState('');
-  const [files, setFiles] = React.useState<File[]>([]);
+  const [text, setText] = React.useState(initialValue);
+  const [files, setFiles] = React.useState<File[]>(() => [
+    ...(initialFiles ?? []),
+  ]);
   const [messages, setMessages] =
     React.useState<readonly PromptChatMessage[]>(initialMessages);
   const [status, setStatus] = React.useState<'ready' | 'streaming'>('ready');
@@ -369,6 +382,26 @@ export function PromptComposer({
             event.target.value = '';
           }}
         />
+        {suggestions && suggestions.length > 0 ? (
+          <div
+            className="mb-2 flex flex-wrap gap-1.5"
+            data-slot="prompt-suggestions"
+          >
+            {suggestions.map((suggestion) => (
+              <button
+                key={suggestion.label}
+                className="inline-flex h-7 cursor-pointer items-center rounded-full border bg-background px-2.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted motion-reduce:transition-none pointer-coarse:h-9 pointer-coarse:px-3"
+                type="button"
+                onClick={() => {
+                  setText(suggestion.prompt);
+                  focus();
+                }}
+              >
+                {suggestion.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <InputGroup className="rounded-xl bg-background shadow-xs">
           {files.length > 0 ? (
             <InputGroupAddon align="block-start" className="flex-wrap gap-1.5">

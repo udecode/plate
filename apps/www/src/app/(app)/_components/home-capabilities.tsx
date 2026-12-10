@@ -30,6 +30,11 @@ const COPY = {
       openBuilder: '打开构建器',
       title: '注册表与基座',
     },
+    closing: {
+      compare: '对比 Tiptap、Lexical 等',
+      lead: '免费 MIT 起步。Pro 与 Business 均可自托管，零 Plate 托管、零客户 PII。',
+      pricing: '定价',
+    },
     demo: '在线演示',
     description: '六项生产级能力，可直接打开、查看并复制到你的代码库。',
     docs: '文档',
@@ -44,6 +49,11 @@ const COPY = {
       openBuilder: 'Open builder',
       title: 'Registry & bases',
     },
+    closing: {
+      compare: 'Compare vs. Tiptap, Lexical & more',
+      lead: 'Start free and MIT. Pro and Business are self-hosted: zero Plate hosting, zero customer PII.',
+      pricing: 'Pricing',
+    },
     demo: 'Live demo',
     description:
       'Six production capabilities you can open, inspect, and copy directly into your codebase.',
@@ -52,6 +62,16 @@ const COPY = {
     heading: 'Built for real document apps',
   },
 } as const;
+
+/** Column spans on the six-column bento, in reading order. */
+const SPANS: Record<CapabilityId, string> = {
+  ai: 'lg:col-span-3',
+  canvas: 'lg:col-span-2',
+  collaboration: 'lg:col-span-3',
+  export: 'lg:col-span-2',
+  guardrails: 'lg:col-span-2',
+  tables: 'lg:col-span-3',
+};
 
 const CAPABILITIES: ReadonlyArray<{
   demo: string;
@@ -74,35 +94,6 @@ const CAPABILITIES: ReadonlyArray<{
     title: {
       cn: 'AI 智能体、Live Blocks 与 MCP Apps',
       en: 'AI Agents, Live Blocks & MCP Apps',
-    },
-  },
-  {
-    demo: '/blocks/board-demo',
-    description: {
-      cn: '嵌入文档的无限白板，以及始终锚定文本的手写批注。',
-      en: 'An infinite whiteboard inside the document, plus pen markup that stays anchored to text.',
-    },
-    docs: [
-      { label: 'Board', path: '/docs/board' },
-      { label: 'Ink', path: '/docs/ink' },
-    ],
-    id: 'canvas',
-    title: { cn: 'Board 白板与 Ink 手写', en: 'Board & Ink Canvas' },
-  },
-  {
-    demo: '/blocks/vault-bridge-workbench-demo',
-    description: {
-      cn: '本地优先的多文档工作区，含类型化表格、同步区块，以及与真实 .md 文件双向同步的 Markdown 库。',
-      en: 'Local-first multi-doc workspaces with typed tables, synced blocks, and a vault that two-way syncs real .md files.',
-    },
-    docs: [
-      { label: 'Workspace', path: '/docs/workspace' },
-      { label: 'Markdown', path: '/docs/markdown' },
-    ],
-    id: 'tables',
-    title: {
-      cn: '工作区、表格与 Markdown 库',
-      en: 'Workspace, Tables & Markdown Vault',
     },
   },
   {
@@ -141,6 +132,35 @@ const CAPABILITIES: ReadonlyArray<{
       en: 'EmailPress & Multi-Format Export',
     },
   },
+  {
+    demo: '/blocks/board-demo',
+    description: {
+      cn: '嵌入文档的无限白板，以及始终锚定文本的手写批注。',
+      en: 'An infinite whiteboard inside the document, plus pen markup that stays anchored to text.',
+    },
+    docs: [
+      { label: 'Board', path: '/docs/board' },
+      { label: 'Ink', path: '/docs/ink' },
+    ],
+    id: 'canvas',
+    title: { cn: 'Board 白板与 Ink 手写', en: 'Board & Ink Canvas' },
+  },
+  {
+    demo: '/blocks/vault-bridge-workbench-demo',
+    description: {
+      cn: '本地优先的多文档工作区，含类型化表格、同步区块，以及与真实 .md 文件双向同步的 Markdown 库。',
+      en: 'Local-first multi-doc workspaces with typed tables, synced blocks, and a vault that two-way syncs real .md files.',
+    },
+    docs: [
+      { label: 'Workspace', path: '/docs/workspace' },
+      { label: 'Markdown', path: '/docs/markdown' },
+    ],
+    id: 'tables',
+    title: {
+      cn: '工作区、表格与 Markdown 库',
+      en: 'Workspace, Tables & Markdown Vault',
+    },
+  },
 ];
 
 export function HomeCapabilities({ locale }: { locale: Locale }) {
@@ -151,7 +171,7 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
       className="container-wrapper border-t border-border/60 bg-background"
       data-slot="home-capabilities"
     >
-      <div className="container max-w-screen-xl px-4 py-14 md:px-6 md:py-20">
+      <div className="mx-auto w-full max-w-[1400px] px-2 pt-10 pb-14 md:px-4 md:pt-14 md:pb-20">
         <div className="mb-8 flex max-w-2xl flex-col gap-2 md:mb-10">
           <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
             {copy.eyebrow}
@@ -164,11 +184,14 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-6">
           {CAPABILITIES.map((item) => (
             <article
               key={item.id}
-              className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground"
+              className={cn(
+                'flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground',
+                SPANS[item.id]
+              )}
               data-slot="capability-card"
             >
               <div
@@ -204,37 +227,76 @@ export function HomeCapabilities({ locale }: { locale: Locale }) {
               </div>
             </article>
           ))}
+
+          <article
+            className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground md:col-span-2 lg:col-span-3"
+            data-slot="home-capabilities-bases"
+          >
+            <div
+              aria-hidden
+              className="relative flex h-40 flex-col justify-center gap-2 overflow-hidden border-b bg-muted/60 px-5 font-mono text-xs dark:bg-muted/30"
+            >
+              <p className="truncate">
+                <span className="text-muted-foreground select-none">$ </span>
+                npx shadcn@latest add @plate/editor-kit
+              </p>
+              {['ui-sdk', 'Base UI', 'Radix'].map((base, index) => (
+                <p
+                  key={base}
+                  className="flex items-center gap-2 text-muted-foreground"
+                >
+                  <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
+                  {base}
+                  {index === 0 && (
+                    <span className="rounded border px-1 font-sans text-[10px]">
+                      default
+                    </span>
+                  )}
+                </p>
+              ))}
+            </div>
+            <div className="flex flex-1 flex-col gap-1.5 p-5">
+              <h3 className="font-semibold tracking-tight">
+                {copy.bases.title}
+              </h3>
+              <p className="text-sm text-pretty text-muted-foreground">
+                {copy.bases.description}
+              </p>
+              <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 text-sm">
+                <CardLink
+                  href={hrefWithLocale('/create', locale)}
+                  label={copy.bases.openBuilder}
+                />
+                <CardLink
+                  href={hrefWithLocale('/blocks', locale)}
+                  label={copy.bases.browseBlocks}
+                />
+              </div>
+            </div>
+          </article>
         </div>
 
         <div
-          className="mt-4 flex flex-col gap-3 rounded-xl border bg-card px-5 py-4 text-xs text-muted-foreground md:flex-row md:items-center md:justify-between"
-          data-slot="home-capabilities-bases"
+          className="mt-3 flex flex-col gap-3 rounded-xl border bg-card px-5 py-4 text-sm md:flex-row md:items-center md:justify-between"
+          data-slot="home-closing"
         >
-          <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center lg:gap-3">
-            <p className="text-pretty">
-              <span className="font-medium text-foreground">
-                {copy.bases.title}
-              </span>{' '}
-              · {copy.bases.description}
-            </p>
-            <code className="w-fit max-w-full truncate rounded-md border bg-muted/60 px-2 py-1 font-mono text-foreground">
-              npx shadcn@latest add @plate/editor-kit
-            </code>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 font-medium">
+          <p className="text-pretty text-muted-foreground">
+            {copy.closing.lead}
+          </p>
+          <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 font-medium">
             <Link
               className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline"
-              href={hrefWithLocale('/create', locale)}
+              href={hrefWithLocale('/docs/comparison', locale)}
             >
-              {copy.bases.openBuilder}
-              <ArrowRightIcon className="size-3" />
+              {copy.closing.compare}
+              <ArrowRightIcon className="size-3.5" />
             </Link>
             <Link
-              className="inline-flex items-center gap-1 text-foreground underline-offset-4 hover:underline"
-              href={hrefWithLocale('/blocks', locale)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs text-primary-foreground transition-colors hover:bg-primary/90 pointer-coarse:h-10"
+              href={hrefWithLocale('/pricing', locale)}
             >
-              {copy.bases.browseBlocks}
-              <ArrowRightIcon className="size-3" />
+              {copy.closing.pricing}
+              <ArrowRightIcon className="size-3.5" />
             </Link>
           </div>
         </div>
@@ -408,15 +470,14 @@ function Specimen({ id }: { id: CapabilityId }) {
             </span>
           </div>
           <div className="text-xs">
-            <div className="grid grid-cols-[1fr_4rem_1.25rem] gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
+            <div className="grid grid-cols-[1fr_4.5rem] gap-2 border-b bg-muted/50 px-2.5 py-1 font-medium text-muted-foreground">
               <span>Task</span>
               <span>Status</span>
-              <span />
             </div>
             {TABLE_ROWS.map((row) => (
               <div
                 key={row.task}
-                className="grid grid-cols-[1fr_4rem_1.25rem] items-center gap-2 border-b px-2.5 py-1 last:border-b-0"
+                className="grid grid-cols-[1fr_4.5rem] items-center gap-2 border-b px-2.5 py-1 last:border-b-0"
               >
                 <span className="truncate">{row.task}</span>
                 <span
@@ -427,7 +488,6 @@ function Specimen({ id }: { id: CapabilityId }) {
                 >
                   {row.status}
                 </span>
-                <span className={cn('size-4 rounded-full', row.owner)} />
               </div>
             ))}
           </div>

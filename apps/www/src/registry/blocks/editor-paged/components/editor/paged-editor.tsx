@@ -526,9 +526,15 @@ function PagedEditorSurface({
 
 export function PagedEditor({
   className,
+  footer,
+  header,
   initialValue = pagedEditorValue,
 }: {
   className?: string;
+  /** Rendered under the canvas, inside the editor root. */
+  footer?: React.ReactNode;
+  /** Rendered above the toolbar, inside the editor root. */
+  header?: React.ReactNode;
   initialValue?: EditorDocumentValue;
 }) {
   const [pageColor, setPageColor] = React.useState<string | null>(null);
@@ -549,10 +555,12 @@ export function PagedEditor({
         >
           <EditorRoot editor={editor}>
             <PageChromeWorkspace>
+              {header}
               <PagedEditorSurface
                 pageColor={pageColor}
                 onPageColorChange={setPageColor}
               />
+              {footer}
             </PageChromeWorkspace>
           </EditorRoot>
         </div>

@@ -1,0 +1,22 @@
+---
+id: 2026-12-09-home-starter-props
+date: 2026-12-09
+status: draft
+kind: behavior
+summary: 'Open the Prompt and Paged starters with your own draft, menubar, and status bar'
+change: { 'type': 'source', 'date': '2026-12-09', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-09-editor-prompt-open-paged-starters-your-43b286f6","kind":"behavior","migrationNotes":[]} -->
+
+- **`editor-prompt`**: Add optional `initialValue`, `initialFiles`, and `suggestions` props to `PromptComposer` so it can open with a draft, attached files, and quick-action chips above the input
+
+<!-- entry: {"id":"2026-12-09-editor-paged-header-footer-slots","kind":"behavior","migrationNotes":[]} -->
+
+- **`editor-paged`**: Add optional `header` and `footer` props to `PagedEditor` so you can place a menubar above the toolbar and a status bar below the pages
+
+<!-- entry: {"id":"2026-12-09-editor-basic-toolbar-left-aligned","kind":"fix","migrationNotes":[]} -->
+
+- **`editor-basic`**: Fix the toolbar groups spreading across the full editor width; they now sit together at the left

@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-home-starter-props",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-home-starter-props.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Open the Prompt and Paged starters with your own draft, menubar, and status bar",
+  "targets": [
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-paged",
+      "files": [
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx",
+        "apps/www/src/registry/blocks/editor-paged/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-basic",
+      "files": [
+        "apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-basic/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-editor-prompt-open-paged-starters-your-43b286f6",
+      "kind": "behavior",
+      "summary": "Add optional `initialValue`, `initialFiles`, and `suggestions` props to `PromptComposer` so it can open with a draft, attached files, and quick-action chips above the input",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-prompt"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-home-starter-props",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-09-editor-paged-header-footer-slots",
+      "kind": "behavior",
+      "summary": "Add optional `header` and `footer` props to `PagedEditor` so you can place a menubar above the toolbar and a status bar below the pages",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-paged"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-home-starter-props",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-09-editor-basic-toolbar-left-aligned",
+      "kind": "fix",
+      "summary": "Fix the toolbar groups spreading across the full editor width; they now sit together at the left",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-basic"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-home-starter-props",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

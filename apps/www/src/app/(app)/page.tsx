@@ -6,8 +6,7 @@ import { getPlaygroundPreviewData } from '@/lib/playground-preview-data';
 
 import { HomeCapabilities } from './_components/home-capabilities';
 import { HOME_HERO_COPY, HomeHero } from './_components/home-hero';
-import { HomeShowcase } from './_components/home-showcase';
-import { HomeTiers } from './_components/home-tiers';
+import { HomeStage } from './_components/home-stage';
 
 const { description, title } = HOME_HERO_COPY.en;
 const ogImage = createOgImageUrl(title, description);
@@ -25,12 +24,11 @@ export default async function IndexPage() {
   return (
     <div className="flex flex-1 flex-col" data-home-page>
       <HomeHero locale="en" />
-      <HomeShowcase
+      <HomeStage
         locale="en"
         playgroundPreviewData={playgroundPreviewData ?? null}
       />
       <HomeCapabilities locale="en" />
-      <HomeTiers locale="en" />
     </div>
   );
 }

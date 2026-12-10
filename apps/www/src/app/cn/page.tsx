@@ -6,8 +6,7 @@ import { getPlaygroundPreviewData } from '@/lib/playground-preview-data';
 
 import { HomeCapabilities } from '../(app)/_components/home-capabilities';
 import { HOME_HERO_COPY, HomeHero } from '../(app)/_components/home-hero';
-import { HomeShowcase } from '../(app)/_components/home-showcase';
-import { HomeTiers } from '../(app)/_components/home-tiers';
+import { HomeStage } from '../(app)/_components/home-stage';
 
 const { description, title } = HOME_HERO_COPY.cn;
 const ogImage = createOgImageUrl(title, description);
@@ -25,12 +24,11 @@ export default async function CNIndexPage() {
   return (
     <div className="flex flex-1 flex-col" data-home-page>
       <HomeHero locale="cn" />
-      <HomeShowcase
+      <HomeStage
         locale="cn"
         playgroundPreviewData={playgroundPreviewData ?? null}
       />
       <HomeCapabilities locale="cn" />
-      <HomeTiers locale="cn" />
     </div>
   );
 }
