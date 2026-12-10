@@ -80,26 +80,6 @@ const task = (id: string, label: string, checked: boolean) => ({
 /** The live Docs tile: an AI launch review with one open redline and thread. */
 export const HOME_DOCS_TITLE = 'Copilot GA launch review';
 
-/**
- * Seeded Plate AI compliance-lint findings replayed as an inline tail-of-line
- * annotation in Docs. Ordered by preference so the overlay picks a phrase whose
- * trailing whitespace on that line fits the pill without covering body text.
- */
-export const HOME_DOCS_LINT_CANDIDATES = [
-  {
-    fix: 'immutable ledger',
-    phrase: 'audit ledger',
-    rule: 'SOC 2',
-    tail: 'audit ledger.',
-  },
-  {
-    fix: 'encrypted stores',
-    phrase: 'backup stores',
-    rule: 'DPA §4.2',
-    tail: 'backup stores.',
-  },
-] as const;
-
 export const homeDocsValue: EditorDocumentValue = {
   children: [
     {

@@ -1,9 +1,9 @@
 'use client';
 
-import { ArrowRightIcon } from 'lucide-react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseCommentsPlugin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
+import { BaseLintPlugin, type LintRule } from 'platejs/lint';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -20,15 +20,19 @@ import {
   FloatingDiscussionSlots,
 } from '@/registry/components/editor/floating-discussion';
 import { readFloatingDiscussionItems } from '@/registry/components/editor/floating-discussion-layout';
+import {
+  commaSpacing,
+  fillerWords,
+  isProse,
+  LintKit,
+} from '@/registry/components/editor/lint';
 import { LockKit } from '@/registry/components/editor/lock';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import { HOME_MAYA_COLOR } from './home-apps';
 import {
-  HOME_DOCS_LINT_CANDIDATES,
   HOME_DOCS_PRESENCE,
   HOME_DOCS_THREAD,
   HOME_USERS,
@@ -41,20 +45,6 @@ const MAYA_DWELL_MS = 3600;
 // The margin column for discussion cards appears from this container width.
 const MARGIN_COLUMN_MIN = 560;
 const MAYA_LABEL_WIDTH = 44;
-// Minimum empty space to the right of a sentence end for the inline lint pill.
-const LINT_INLINE_MIN_ROOM = 152;
-
-// One lint pass: hidden, caret lands, caret selects the finding, the fix card
-// holds long enough to read, then everything fades out.
-const LINT_STEPS = [
-  ['rest', 2600],
-  ['land', 700],
-  ['scan', 900],
-  ['flag', 4200],
-  ['fade', 500],
-] as const;
-
-type LintPhase = (typeof LINT_STEPS)[number][0];
 
 type Box = Readonly<{
   height: number;
@@ -277,181 +267,67 @@ function MayaPresence({
   );
 }
 
-const readLintTarget = (root: HTMLElement) => {
-  const editable = root.querySelector<HTMLElement>('[data-editor="true"]');
+const HOME_DOCS_LINT_RULES: readonly LintRule[] = [
+  {
+    check: (text, { block, editor }) =>
+      isProse(editor, block)
+        ? Array.from(text.matchAll(/\baudit ledger\b/gi), (match) => ({
+            end: match.index + match[0].length,
+            fixes: [{ label: 'immutable ledger', text: 'immutable ledger' }],
+            message:
+              'SOC 2 CC7.2 requires an immutable ledger for approval logs.',
+            start: match.index,
+          }))
+        : [],
+    id: 'compliance/immutable-ledger',
+    severity: 'error',
+  },
+  {
+    check: (text, { block, editor }) => {
+      if (!isProse(editor, block)) return [];
 
-  if (!editable) return null;
+      const findings = [];
 
-  const style = getComputedStyle(editable);
-  const frame = root.getBoundingClientRect();
-  const contentRight =
-    editable.getBoundingClientRect().right -
-    Number.parseFloat(style.paddingRight) -
-    frame.left +
-    root.scrollLeft;
+      for (const match of text.matchAll(/\b(encrypted\s+)?backup stores\b/gi)) {
+        if (match[1]) continue;
 
-  for (const candidate of HOME_DOCS_LINT_CANDIDATES) {
-    const phraseRange = findText(root, candidate.phrase);
-    const tailRange = findText(root, candidate.tail);
+        findings.push({
+          end: match.index + match[0].length,
+          fixes: [
+            {
+              label: 'encrypted backup stores',
+              text: 'encrypted backup stores',
+            },
+          ],
+          message: 'DPA §4.2 requires specifying encrypted backup stores.',
+          start: match.index,
+        });
+      }
 
-    if (!phraseRange || !tailRange) continue;
-    // Skip wrapped phrases so the inline sweep stays on one crisp line.
-    if (phraseRange.getClientRects().length !== 1) continue;
-
-    const box = boxOf(root, phraseRange);
-    const tailBox = boxOf(root, tailRange);
-
-    if (!box || !tailBox) continue;
-
-    const tailRight = tailBox.left + tailBox.width;
-    const room = contentRight - tailRight;
-
-    if (room < LINT_INLINE_MIN_ROOM) continue;
-
-    return {
-      fix: candidate.fix,
-      height: box.height,
-      left: box.left,
-      pillLeft: tailRight - box.left + 8,
-      rule: candidate.rule,
-      top: box.top,
-      width: box.width,
-    };
-  }
-
-  return null;
-};
-
-/**
- * Replays one seeded Plate AI lint finding over the text while the tile is on
- * screen. It runs on timers only: no model call, no document edit. The first
- * pointer, key or focus in the editor ends it for good, so it never competes
- * with the reader.
- */
-function PlateAiLint({
-  container,
-  frame,
-}: {
-  container: HTMLElement | null;
-  frame: HTMLElement | null;
-}) {
-  const [step, setStep] = React.useState(0);
-  const [visible, setVisible] = React.useState(false);
-  const [stopped, setStopped] = React.useState(false);
-  const [reduced, setReduced] = React.useState(true);
-  const target = useLiveMeasure(container, readLintTarget);
-  const running = visible && !stopped && !reduced;
-
-  React.useEffect(() => {
-    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReduced(query.matches);
-
-    update();
-    query.addEventListener('change', update);
-
-    return () => query.removeEventListener('change', update);
-  }, []);
-
-  React.useEffect(() => {
-    if (!container) return undefined;
-
-    const observer = new IntersectionObserver(([entry]) => {
-      setVisible(entry.isIntersecting);
-      if (!entry.isIntersecting) setStep(0);
-    });
-
-    observer.observe(container);
-
-    return () => observer.disconnect();
-  }, [container]);
-
-  React.useEffect(() => {
-    if (!frame || stopped) return undefined;
-
-    const stop = () => setStopped(true);
-    const listening = new AbortController();
-    const options = { capture: true, signal: listening.signal };
-
-    frame.addEventListener('focusin', stop, options);
-    frame.addEventListener('keydown', stop, options);
-    frame.addEventListener('pointerdown', stop, options);
-
-    return () => listening.abort();
-  }, [frame, stopped]);
-
-  React.useEffect(() => {
-    if (!running) return undefined;
-
-    const timer = window.setTimeout(
-      () => setStep((current) => (current + 1) % LINT_STEPS.length),
-      LINT_STEPS[step][1]
-    );
-
-    return () => window.clearTimeout(timer);
-  }, [running, step]);
-
-  if (!container || !target || !running) return null;
-
-  const phase: LintPhase = LINT_STEPS[step][0];
-  const shown = phase === 'land' || phase === 'scan' || phase === 'flag';
-  const selected = phase === 'scan' || phase === 'flag';
-
-  return createPortal(
-    <div
-      aria-hidden
-      className="pointer-events-none absolute top-0 left-0 z-10"
-      contentEditable={false}
-      data-phase={phase}
-      data-slot="home-ai-lint"
-      style={{
-        height: target.height,
-        transform: `translate(${target.left}px, ${target.top}px)`,
-        width: target.width,
-      }}
-    >
-      <span
-        className={cn(
-          'absolute inset-0 origin-left rounded-[3px] bg-editor-suggestion-7/12 shadow-[inset_0_-2px_0_var(--editor-suggestion-7)] transition-[opacity,transform] duration-700 ease-out',
-          shown ? 'opacity-100' : 'opacity-0',
-          selected ? 'scale-x-100' : 'scale-x-0'
-        )}
-      />
-      <span
-        className={cn(
-          'absolute top-0 left-0 h-full w-0.5 rounded-full bg-foreground transition-[opacity,transform] duration-700 ease-in-out',
-          shown ? 'opacity-100' : 'opacity-0'
-        )}
-        style={{
-          transform: `translateX(${selected ? target.width : 0}px)`,
-        }}
-      />
-      <span
-        className={cn(
-          'absolute top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded-md border bg-popover/95 px-1.5 py-0.5 text-xs leading-4 whitespace-nowrap text-popover-foreground shadow-xs transition-[opacity,transform] duration-200 ease-out',
-          shown ? 'opacity-100' : '-translate-x-1 opacity-0'
-        )}
-        style={{ left: target.pillLeft }}
-      >
-        <span className="inline-flex items-center gap-0.5 font-semibold text-foreground">
-          <PlateAiIcon
-            className="size-3"
-            state={phase === 'flag' ? 'serious' : 'thinking'}
-          />
-          {phase === 'flag' ? null : 'Agent'}
-        </span>
-        {phase === 'flag' && (
-          <>
-            <ArrowRightIcon className="size-2.5 text-muted-foreground" />
-            <span className="font-medium text-editor-suggestion-7 underline underline-offset-2">
-              {target.fix}
-            </span>
-          </>
-        )}
-      </span>
-    </div>,
-    container
-  );
-}
+      return findings;
+    },
+    id: 'compliance/backup-encryption',
+    severity: 'warning',
+  },
+  {
+    check: (text, { block, editor }) =>
+      isProse(editor, block)
+        ? Array.from(
+            text.matchAll(/\bSection\s+(\d+(?:\.\d+)*)\b/g),
+            (match) => ({
+              end: match.index + match[0].length,
+              fixes: [{ label: `§${match[1]}`, text: `§${match[1]}` }],
+              message: `Use § for clause references (§${match[1]}).`,
+              start: match.index,
+            })
+          )
+        : [],
+    id: 'style/section-symbol',
+    severity: 'info',
+  },
+  fillerWords,
+  commaSpacing,
+];
 
 /**
  * Opens the seeded thread with its reply box, without taking page focus. A
@@ -528,6 +404,7 @@ const DOCS_PLUGINS = [
   ...EditorKit,
   ...CopilotKit,
   ...FloatingDiscussionKit,
+  ...LintKit,
   ...LockKit,
   CommentsPlugin.configure({
     initialState: { initialComments: homeDocsComments },
@@ -541,7 +418,6 @@ const DOCS_PLUGINS = [
  */
 export function HomeDocsEditor({ compact }: { compact: boolean }) {
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
-  const [frame, setFrame] = React.useState<HTMLDivElement | null>(null);
   const editor = useCreateEditor({
     initialValue: homeDocsValue,
     plugins: DOCS_PLUGINS,
@@ -549,12 +425,15 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
   });
   const cards = useHasMarginCards(editor);
 
+  React.useEffect(() => {
+    editor.plugin(BaseLintPlugin).api.run(HOME_DOCS_LINT_RULES);
+  }, [editor]);
+
   return (
     <TooltipProvider>
       <UserDirectoryProvider initialUsers={HOME_USERS}>
         <EditorRoot editor={editor} authored={{ intent: 'edit' }}>
           <EditorFrame
-            ref={setFrame}
             className={cn(
               // Accept, Reject and Resolve stay on screen instead of on hover.
               '@container [&_.editor-comment-actions]:pointer-events-auto [&_.editor-comment-actions]:opacity-100',
@@ -601,7 +480,6 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
               />
             </EditorContainer>
             <MayaPresence compact={compact} container={container} />
-            <PlateAiLint container={container} frame={frame} />
             <OpenThread compact={compact} container={container} />
           </EditorFrame>
         </EditorRoot>
