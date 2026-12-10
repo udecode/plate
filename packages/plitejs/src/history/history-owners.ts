@@ -336,25 +336,14 @@ export const flushHistorySessionOwners = (
 
   if (!table || table.flushing) return;
 
-  const runtimeOwner = getEditorRuntimeOwner(editor);
-  const scopeKey = resolveScopeKey(editor);
-  const primaryScope = table.scopes.get(scopeKey);
-  const rootScope =
-    scopeKey !== runtimeOwner && isPassthroughLens(editor)
-      ? table.scopes.get(runtimeOwner)
-      : undefined;
+  const primaryScope = table.scopes.get(resolveScopeKey(editor));
+
+  if (!primaryScope) return;
 
   const tokens: HistoryOwnerToken[] = [];
 
-  if (primaryScope) {
-    for (const token of primaryScope.tokens) {
-      if (!token.disposed && token.flush) tokens.push(token);
-    }
-  }
-  if (rootScope) {
-    for (const token of rootScope.tokens) {
-      if (!token.disposed && token.flush) tokens.push(token);
-    }
+  for (const token of primaryScope.tokens) {
+    if (!token.disposed && token.flush) tokens.push(token);
   }
 
   if (tokens.length === 0) return;

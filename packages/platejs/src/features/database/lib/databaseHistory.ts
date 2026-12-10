@@ -4,6 +4,10 @@ import type {
   EditorEffectHistoryReplayResult,
 } from '../../../core';
 import {
+  getInternalEditorRuntimeOwner,
+  isEditorLensView,
+} from '../../../facade';
+import {
   type DatabaseWriteStep,
   databaseWriteEffect,
 } from './BaseDatabasePlugin';
@@ -208,7 +212,10 @@ export function createDatabaseHistory({
 
     if (result.status === 'recorded') {
       rememberWrite(step);
-      prune(editor.read.history());
+      const historySource = isEditorLensView(editor)
+        ? getInternalEditorRuntimeOwner(editor)
+        : editor;
+      prune(historySource.read.history());
     }
   };
 

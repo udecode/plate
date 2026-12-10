@@ -1495,6 +1495,12 @@ const recordHistoryStep = (
     );
   }
 
+  const lensSession = getViewLensSession(editor);
+
+  if (lensSession && lensSession.getStateFieldsPolicy() !== 'passthrough') {
+    return Object.freeze({ reason: 'read-only', status: 'blocked' });
+  }
+
   const token: HistoryRecordToken = {
     fallbackToRoot: recordScope.fallbackToRoot,
     published: false,
