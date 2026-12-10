@@ -323,6 +323,15 @@ const assertV4StepsClosed = (
       }
       case 'set_props':
       case 'split_node': {
+        const beforeTarget = beforeById.get(step.id);
+
+        if (beforeTarget && !schema.elements.byType.has(beforeTarget.type)) {
+          deny(
+            'unknown-element',
+            `Local ${step.op === 'split_node' ? 'split' : 'property write'} on undeclared element "${beforeTarget.type}"`,
+            beforeTarget.root
+          );
+        }
         const target =
           step.op === 'split_node'
             ? (resolve(step.newId) ?? resolve(step.id))
@@ -362,8 +371,18 @@ const assertV4StepsClosed = (
           checkProp(schema, 'element', k, v, ctx, target.root, accepts);
         }
         if (step.op === 'set_props') {
+          const targetRec = target.element as Record<string, unknown>;
+
           for (const k of Object.keys(step.add ?? {})) {
-            checkProp(schema, 'element', k, undefined, ctx, target.root, null);
+            checkProp(
+              schema,
+              'element',
+              k,
+              Object.hasOwn(targetRec, k) ? targetRec[k] : undefined,
+              ctx,
+              target.root,
+              accepts
+            );
           }
         }
         break;
@@ -404,8 +423,8 @@ const assertV4StepsClosed = (
         for (const [k, v] of Object.entries(step.set ?? {})) {
           checkProp(schema, 'text', k, v, ctx, target.root, accepts);
         }
-        for (const k of Object.keys(step.add ?? {})) {
-          checkProp(schema, 'text', k, undefined, ctx, target.root, null);
+        for (const [k, v] of Object.entries(step.add ?? {})) {
+          checkProp(schema, 'text', k, v, ctx, target.root, accepts);
         }
         break;
       }
@@ -566,7 +585,12 @@ export const assertLocalPreserveUnknownChange = (
       ? input.tags.includes(tag)
       : (input.tags as ReadonlySet<string>).has(tag);
 
-  if (hasTag('collaboration') || hasTag('history-restore')) return;
+  if (
+    (hasTag('collaboration') && !hasTag('sync-admit')) ||
+    hasTag('history-restore')
+  ) {
+    return;
+  }
 
   // Law 5: No local writes to undeclared record sets; strict plain-set validation.
   for (const setName of [
