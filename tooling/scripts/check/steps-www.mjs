@@ -260,8 +260,7 @@ export const steps = [
     cores: 4,
     holds: ['apps/www/.registry-build', 'apps/www/.source', 'apps/www/.next'],
     run: 'pnpm --filter www typecheck:tsc',
-    invariant:
-      'www Next route types and public TypeScript targets compile cleanly.',
+    invariant: 'www Next route types and TypeScript targets compile cleanly.',
     affected: (files) =>
       touches(
         '.agents/pstack/proof.mjs',
@@ -293,17 +292,8 @@ export const steps = [
           return true;
         }
         if (!file.startsWith('apps/www/')) return false;
-        if (file === 'apps/www/tsconfig.dev.json') return false;
         if (file.startsWith('apps/www/src/registry/changelog/')) return false;
         if (file.startsWith('apps/www/public/')) {
-          return false;
-        }
-        if (
-          file.startsWith('apps/www/src/app/dev/') &&
-          !file.startsWith('apps/www/src/app/dev/editor-perf/') &&
-          file !== 'apps/www/src/app/dev/table-perf/contract.ts' &&
-          file !== 'apps/www/src/app/dev/suggestion-performance/contract.ts'
-        ) {
           return false;
         }
         return true;
@@ -317,28 +307,6 @@ export const steps = [
     ],
     write:
       'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:generate && pnpm --filter www api-reference && pnpm --filter www build:registry',
-  },
-  {
-    name: 'www-dev',
-    private: true,
-    cores: 2,
-    holds: ['apps/www/.next'],
-    run: 'pnpm --filter www typecheck:dev',
-    fix: 'Fix TypeScript errors in private apps/www/src/app/dev/ proof routes and rerun pnpm --filter www typecheck:dev',
-    invariant: 'Private apps/www/src/app/dev proof routes compile cleanly.',
-    affected: touches(
-      'apps/www/package.json',
-      'apps/www/scripts/sync-next-types.mjs',
-      'apps/www/src/__tests__/package-integration/kit-lifetime-probe/',
-      'apps/www/src/__tests__/package-integration/multi-editor-browser-probe.tsx',
-      'apps/www/src/app/dev/',
-      'apps/www/src/components/ui/button.tsx',
-      'apps/www/src/components/ui/tooltip.tsx',
-      'apps/www/tsconfig.dev.json',
-      'apps/www/tsconfig.json'
-    ),
-    key: [],
-    ignoredReads: ['apps/www/.next/'],
   },
   {
     name: 'www-build',
