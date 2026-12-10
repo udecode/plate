@@ -3399,7 +3399,9 @@ export const getStateView = <
           const {
             at: _at,
             coverage,
+            match: _match,
             reverse: _reverse,
+            type: _type,
             ...queryOptions
           } = inputOptions;
           const full = coverage === 'full';

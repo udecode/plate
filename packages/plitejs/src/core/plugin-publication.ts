@@ -973,7 +973,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
         configuredBase: stripDescriptors(candidate),
         declarativeSchemaChanged,
         firstSlotRefs: orderedRecords.map((record) =>
-          getSlotBlueprintKey(record.definition) === EMPTY_SLOT_BLUEPRINT_KEY
+          getSlotBlueprintKey(record.definition) !== record.definition
             ? null
             : Object.freeze({
                 descriptor: new WeakRef(record.descriptor),

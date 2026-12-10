@@ -164,6 +164,7 @@ import {
   getTransactionSnapshot,
   getTransactionSpecContext,
   isInTransaction,
+  lowerEditorElementType,
   markTransactionChanged,
   type NodeTargetOptions,
   type NormalizedNodeMatchOptions,
@@ -1684,11 +1685,47 @@ export const getUpdateView = <
     runNodeTargetMutation(options, (resolvedOptions) => {
       setNodes(editor, props, resolvedOptions);
     });
+  const lowerCommandNodeOptions = <
+    TOptions extends
+      | {
+          split?: boolean | { type?: NodeTypeSelector };
+          type?: NodeTypeSelector;
+        }
+      | undefined,
+  >(
+    options: TOptions
+  ): TOptions => {
+    if (!options) return options;
+
+    const { split, type } = options;
+    const loweredType =
+      type === undefined || typeof type === 'string'
+        ? type
+        : (lowerEditorElementType(editor, type) as NodeTypeSelector);
+    const splitObject =
+      typeof split === 'object' && split !== null ? split : undefined;
+    const splitType = splitObject?.type;
+    const loweredSplitType =
+      splitType === undefined || typeof splitType === 'string'
+        ? splitType
+        : (lowerEditorElementType(editor, splitType) as NodeTypeSelector);
+
+    if (loweredType === type && loweredSplitType === splitType) {
+      return options;
+    }
+
+    return {
+      ...options,
+      ...(loweredType !== type && { type: loweredType }),
+      ...(loweredSplitType !== splitType &&
+        splitObject && { split: { ...splitObject, type: loweredSplitType } }),
+    };
+  };
   const setTransactionNodes = defineSemanticUpdateMethod<
     EditorTransactionNodesApi<V>['set']
   >(applyTransactionNodeSet, (command, [props, options]) =>
     command(editorCommands.setNodes, {
-      options: options as SetNodesCommand['options'],
+      options: lowerCommandNodeOptions(options) as SetNodesCommand['options'],
       props,
     })
   );
@@ -2135,7 +2172,7 @@ export const getUpdateView = <
         (command, [nodes, options]) => {
           command(editorCommands.insertNodes, {
             nodes,
-            options: options as
+            options: lowerCommandNodeOptions(options) as
               | NodeInsertNodesOptions<PliteNode, NodeTypeSelector | undefined>
               | undefined,
           });
@@ -2162,7 +2199,9 @@ export const getUpdateView = <
           }),
         (command, [options]) => {
           command(editorCommands.removeNodes, {
-            options: options as RemoveNodesCommand['options'],
+            options: lowerCommandNodeOptions(
+              options
+            ) as RemoveNodesCommand['options'],
           });
         }
       ),

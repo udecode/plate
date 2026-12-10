@@ -911,16 +911,25 @@ export const createPlateModelPublication = (
     return cached;
   };
   let editorInputRules: PlateModelPublication['inputRules'] | undefined;
+  const staticPublishedByName = blueprint?.publishedSnapshot?.publishedByName;
   const canShareInputRules =
+    Boolean(staticPublishedByName) &&
     resolvedCore.sourcePlugins.length === pluginList.length &&
     pluginList.every((plugin, index) => {
       const prior = resolvedCore.sourcePlugins[index];
 
       if (prior === null) {
-        return resolvedCore.dynamicPluginNames[index] === plugin.name;
+        return (
+          !plugin.inputRules?.length &&
+          resolvedCore.dynamicPluginNames[index] === plugin.name
+        );
       }
+      if (!plugin.inputRules?.length) return true;
 
-      return !plugin.inputRules?.length || plugin === prior;
+      return (
+        plugin === prior &&
+        publishedPluginList[index] === staticPublishedByName?.get(plugin.name)
+      );
     });
   const getInputRules = (): PlateModelPublication['inputRules'] => {
     if (editorInputRules) return editorInputRules;

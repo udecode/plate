@@ -32,9 +32,6 @@ const FROZEN_SET_CLASSES = new Map<string, FrozenSetCtor>();
 const EMPTY_FROZEN_MAPS = new Map<string, ReadonlyMap<never, never>>();
 const EMPTY_FROZEN_SETS = new Map<string, ReadonlySet<never>>();
 
-const EMPTY_PROD_MAP: ReadonlyMap<never, never> = new Map<never, never>();
-const EMPTY_PROD_SET: ReadonlySet<never> = new Set<never>();
-
 const getFrozenMapClass = (message: string): FrozenMapCtor => {
   let FrozenMapClass = FROZEN_MAP_CLASSES.get(message);
 
@@ -107,10 +104,6 @@ export const freezeMap = <TKey, TValue>(
   source: ReadonlyMap<TKey, TValue>,
   message = DEFAULT_IMMUTABLE_MESSAGE
 ): ReadonlyMap<TKey, TValue> => {
-  if (IS_PRODUCTION) {
-    return source.size === 0 ? EMPTY_PROD_MAP : source;
-  }
-
   const FrozenMapClass = getFrozenMapClass(message);
 
   if (source instanceof FrozenMapClass && Object.isFrozen(source)) {
@@ -134,17 +127,6 @@ export const freezeSet = <TValue>(
   source: Iterable<TValue>,
   message = DEFAULT_IMMUTABLE_MESSAGE
 ): ReadonlySet<TValue> => {
-  if (IS_PRODUCTION) {
-    if (source instanceof Set) {
-      return source.size === 0 ? EMPTY_PROD_SET : source;
-    }
-    if (Array.isArray(source) && source.length === 0) {
-      return EMPTY_PROD_SET;
-    }
-
-    return new Set(source);
-  }
-
   const FrozenSetClass = getFrozenSetClass(message);
 
   if (source instanceof FrozenSetClass && Object.isFrozen(source)) {
@@ -172,7 +154,10 @@ export const freezeSetMap = (
   message = DEFAULT_IMMUTABLE_MESSAGE
 ): ReadonlyMap<string, ReadonlySet<string>> => {
   if (source.size === 0) {
-    return freezeMap<string, ReadonlySet<string>>(EMPTY_PROD_MAP, message);
+    return freezeMap<string, ReadonlySet<string>>(
+      source as ReadonlyMap<string, ReadonlySet<string>>,
+      message
+    );
   }
 
   const next = new Map<string, ReadonlySet<string>>();
