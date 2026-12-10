@@ -324,13 +324,9 @@
       "reader: Parameters<typeof boardShapesRootOf>[0],"
     ],
     "packages/platejs/src/features/ink/lib/BaseInkPlugin.ts": [
-      "const cleanupFor = (editor: Parameters<typeof getActiveEditorUpdateId>[0]) => {",
-      "editor: Parameters<typeof getActiveEditorUpdateId>[0]",
-      "editor: Parameters<typeof getActiveEditorUpdateId>[0],",
       "editor: Parameters<typeof readAuthoredChangeBridge>[0],",
       "editor: Parameters<typeof readEditorAuthor>[0]",
       "editor: Parameters<typeof readEditorAuthor>[0],",
-      "schema: Parameters<typeof inkText>[0] &",
       "value: () => Parameters<typeof getValueRecords>[0];"
     ],
     "packages/platejs/src/internal/plugin/blockInsertion.ts": [
@@ -341,8 +337,7 @@
     ],
     "packages/platejs/src/lib/editor/withPlite.ts": [
       "descriptor as Parameters<typeof rawSchema.create>[0],",
-      "return (node: Parameters<typeof rawSchema.isBlock>[0]) =>",
-      "sources: Parameters<typeof collectPlatePluginSourceCandidates>[0],"
+      "return (node: Parameters<typeof rawSchema.isBlock>[0]) =>"
     ],
     "packages/platejs/src/lib/plugin/createPluginContext.internal.ts": [
       "editor as Parameters<typeof resolveInstalledPlugin>[0],"
