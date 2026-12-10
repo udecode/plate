@@ -42,9 +42,10 @@ import {
   ElementContext,
   ElementNodeKeyContext,
   PliteContentRootContext,
+  PliteEditableRootContext,
+  PliteEditingAreaContext,
   PliteUnknownElementRendererContext,
   type RenderUnknownElementRenderer,
-  usePliteContentRootContext,
 } from '../context';
 import {
   useDecorationManager,
@@ -148,7 +149,6 @@ import {
   buildContentRootInstanceKey,
   createContentRootSlotKey,
 } from '../slot-arrival';
-import { useOptionalPliteViewContext } from '../view-context';
 import {
   isPliteViewSelectionCollapsed,
   readPliteViewSelection,
@@ -231,7 +231,9 @@ const indexContainerBlockDecorations = (
   };
 };
 
-const EMPTY_OWNER_HANDLERS: Partial<EditorContentProps> = Object.freeze({});
+const OwnerHandlersContext = React.createContext<Partial<EditorContentProps>>(
+  {}
+);
 
 const useStableOwnerHandlers = (props: object) => {
   const handlers: Partial<EditorContentProps> = Object.fromEntries(
@@ -561,7 +563,7 @@ function EditableContentRootSlot({
   const root = useDeclaredContentRoot(element, slot);
   const ownerSources = useOwnerDecorationSources();
   const { instance: rawParentInstance, owner: rawParentOwner } =
-    usePliteContentRootContext();
+    React.useContext(PliteContentRootContext);
   const parentInstance =
     rawParentInstance &&
     rawParentInstance.runtimeOwner === runtimeOwner &&
@@ -689,10 +691,7 @@ function EditableContentRootView({
     renderVoid,
   } = renderers;
   const editor = useEditorContext();
-  const renderedBy = useEditableDOMRuntime();
-  const ownerHandlers =
-    (renderedBy?.ownerHandlers as Partial<EditorContentProps> | null) ??
-    EMPTY_OWNER_HANDLERS;
+  const ownerHandlers = React.useContext(OwnerHandlersContext);
   const viewReadOnly = useOptionalEditorViewState(
     editor,
     'readOnly',
@@ -711,6 +710,7 @@ function EditableContentRootView({
     registerHistoryStepSlot,
   } = useRequiredPliteRuntimeContext();
   const passesNodeSelectionFocus = nodeSelectionFocus !== undefined;
+  const renderedBy = useEditableDOMRuntime();
   const stepSlot = React.useMemo(
     () => ({
       nodeSelectionFocus: passesNodeSelectionFocus,
@@ -726,7 +726,7 @@ function EditableContentRootView({
   React.useInsertionEffect(() => {
     registerHistoryStepSlot(editor, stepSlot);
   }, [editor, registerHistoryStepSlot, stepSlot]);
-  const { owner: contentRootOwner } = usePliteContentRootContext();
+  const { owner: contentRootOwner } = React.useContext(PliteContentRootContext);
   const registeredOwner = React.useMemo(
     () =>
       contentRootOwner && contentRootOwner.childRoot === root
@@ -2254,13 +2254,9 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
     [bindNodeRef, measureElement]
   );
 
-  const fallbackRenderUnknownElement = React.useContext(
+  const contextRenderUnknownElement = React.useContext(
     PliteUnknownElementRendererContext
-  );
-  const contextRenderUnknownElement = (editableRuntime?.renderUnknownElement ??
-    fallbackRenderUnknownElement) as
-    | RenderUnknownElementRenderer<TElement>
-    | undefined;
+  ) as RenderUnknownElementRenderer<TElement> | undefined;
 
   return renderEditableDescendantNodeBody({
     ...props,
@@ -2912,6 +2908,7 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
   } = contentProps;
   const {
     activeRootLease,
+    editableRoot,
     effectiveFoldedIntervals,
     hasActiveCompositionLease,
     inactiveSelectionEditableRef,
@@ -3373,21 +3370,19 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
   };
   const renderReactBlock = React.useCallback(
     (nodeKey: NodeKey) => (
-      <EditableBlockEnvProvider key={nodeKey} domSpecElement={domSpec?.element}>
-        <EditableDescendantNodeInEnv
-          nodeKey={nodeKey}
-          placeholder={placeholderValue}
-          placeholderRef={placeholderRef}
-          renderElement={renderElement}
-          renderLeaf={effectiveRenderLeaf}
-          renderPlaceholder={renderPlaceholder}
-          renderText={renderText}
-          renderVoid={renderVoid}
-        />
-      </EditableBlockEnvProvider>
+      <EditableDescendantNodeInEnv
+        key={nodeKey}
+        nodeKey={nodeKey}
+        placeholder={placeholderValue}
+        placeholderRef={placeholderRef}
+        renderElement={renderElement}
+        renderLeaf={effectiveRenderLeaf}
+        renderPlaceholder={renderPlaceholder}
+        renderText={renderText}
+        renderVoid={renderVoid}
+      />
     ),
     [
-      domSpec?.element,
       effectiveRenderLeaf,
       placeholderRef,
       placeholderValue,
@@ -3556,86 +3551,78 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
   );
   const effectiveRenderUnknownElement =
     renderUnknownElement ?? inheritedRenderUnknownElement;
-  const hasPaginationBridge =
-    React.useContext(PaginationViewportBridgeContext) !== null;
-  const hasViewSelection =
-    useOptionalPliteViewContext()?.hasViewSelection ?? false;
-
-  const flowContent = useNativeBlockFlow ? (
-    renderedNodes
-  ) : (
-    <EditableBlockEnvProvider domSpecElement={domSpec?.element}>
-      {renderedNodes}
-    </EditableBlockEnvProvider>
-  );
 
   return (
-    <>
-      <EditableDOMRoot
-        autoFocus={autoFocus}
-        {...attributes}
-        className={className}
-        deferNativeTextInputRepair={viewportPlan != null}
-        disableDefaultStyles={disableDefaultStyles}
-        effectiveRole={effectiveRole}
-        isFlowVirtualized={viewportPlan?.coordinateSpace === 'flow'}
-        viewportRuntime={viewportRuntime}
-        id={id}
-        ignoreBlankEditableRootClicks={ignoreBlankEditableRootClicks}
-        nodeSelectionFocus={nodeSelectionFocus}
-        onBeforeInput={onBeforeInput}
-        onBlurCapture={handleBlurCapture}
-        onComposingChange={
-          effectiveOnComposingTopLevelKeyChange
-            ? handleComposingChange
-            : undefined
-        }
-        onCompositionStartCapture={handleCompositionStartCapture}
-        onDOMBeforeInput={onDOMBeforeInput}
-        onFocusCapture={handleFocusCapture}
-        onHistoryReplay={onHistoryReplay}
-        onKeyDown={onKeyDown}
-        onPaste={onPaste}
-        onDropResult={onDropResult}
-        onPasteResult={onPasteResult}
-        onPointerSelectionEnd={onPointerSelectionEnd}
-        ownerHandlers={ownerHandlers}
-        readOnly={effectiveReadOnly}
-        ref={editableRootRef}
-        renderUnknownElement={effectiveRenderUnknownElement}
-        scrollSelectionIntoView={scrollSelectionIntoView}
-        spellCheck={spellCheck}
-        style={editableRootStyle}
-        usesNativeBlockFlow={useNativeBlockFlow}
-      >
-        {hasPaginationBridge ? (
-          <PaginationViewportBridgeContext value={null}>
-            {flowContent}
-          </PaginationViewportBridgeContext>
-        ) : (
-          flowContent
-        )}
-        <InactiveSelectionCaret
-          editableRef={inactiveSelectionEditableRef}
-          editor={editor}
-          sourceId={inactiveSelectionSourceId}
-          store={inactiveSelectionStore}
-        />
-        {!effectiveReadOnly && hasViewSelection && (
-          <ViewSelectionCaret editableRef={inactiveSelectionEditableRef} />
-        )}
-      </EditableDOMRoot>
-      {/* Mount after EditableDOMRoot so rendered nodes and rootRef register before viewport reveal and scroll effects run. */}
-      {viewportPlan && (
-        <EditableViewportEffects
-          editor={editor}
-          keys={topLevelNodeKeys}
-          plan={viewportPlan}
-          rootRef={inactiveSelectionEditableRef}
-          scroll={scrollViewportPathIntoView}
-        />
-      )}
-    </>
+    <PliteUnknownElementRendererContext value={effectiveRenderUnknownElement}>
+      <OwnerHandlersContext value={ownerHandlers}>
+        <PliteEditingAreaContext value={true}>
+          <PliteEditableRootContext value={editableRoot}>
+            <EditableDOMRoot
+              autoFocus={autoFocus}
+              {...attributes}
+              className={className}
+              deferNativeTextInputRepair={viewportPlan != null}
+              disableDefaultStyles={disableDefaultStyles}
+              effectiveRole={effectiveRole}
+              isFlowVirtualized={viewportPlan?.coordinateSpace === 'flow'}
+              viewportRuntime={viewportRuntime}
+              id={id}
+              ignoreBlankEditableRootClicks={ignoreBlankEditableRootClicks}
+              nodeSelectionFocus={nodeSelectionFocus}
+              onBeforeInput={onBeforeInput}
+              onBlurCapture={handleBlurCapture}
+              onComposingChange={
+                effectiveOnComposingTopLevelKeyChange
+                  ? handleComposingChange
+                  : undefined
+              }
+              onCompositionStartCapture={handleCompositionStartCapture}
+              onDOMBeforeInput={onDOMBeforeInput}
+              onFocusCapture={handleFocusCapture}
+              onHistoryReplay={onHistoryReplay}
+              onKeyDown={onKeyDown}
+              onPaste={onPaste}
+              onDropResult={onDropResult}
+              onPasteResult={onPasteResult}
+              onPointerSelectionEnd={onPointerSelectionEnd}
+              readOnly={effectiveReadOnly}
+              ref={editableRootRef}
+              scrollSelectionIntoView={scrollSelectionIntoView}
+              spellCheck={spellCheck}
+              style={editableRootStyle}
+              usesNativeBlockFlow={useNativeBlockFlow}
+            >
+              <PaginationViewportBridgeContext value={null}>
+                <EditableBlockEnvProvider domSpecElement={domSpec?.element}>
+                  {renderedNodes}
+                </EditableBlockEnvProvider>
+              </PaginationViewportBridgeContext>
+              <InactiveSelectionCaret
+                editableRef={inactiveSelectionEditableRef}
+                editor={editor}
+                sourceId={inactiveSelectionSourceId}
+                store={inactiveSelectionStore}
+              />
+              {!effectiveReadOnly && (
+                <ViewSelectionCaret
+                  editableRef={inactiveSelectionEditableRef}
+                />
+              )}
+            </EditableDOMRoot>
+            {/* Mount after EditableDOMRoot so rendered nodes and rootRef register before viewport reveal and scroll effects run. */}
+            {viewportPlan && (
+              <EditableViewportEffects
+                editor={editor}
+                keys={topLevelNodeKeys}
+                plan={viewportPlan}
+                rootRef={inactiveSelectionEditableRef}
+                scroll={scrollViewportPathIntoView}
+              />
+            )}
+          </PliteEditableRootContext>
+        </PliteEditingAreaContext>
+      </OwnerHandlersContext>
+    </PliteUnknownElementRendererContext>
   );
 };
 

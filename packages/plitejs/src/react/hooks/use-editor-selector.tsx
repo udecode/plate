@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useMemo,
   useRef,
   useState,
@@ -24,7 +25,7 @@ import {
 } from '../../core/selector-dependencies';
 import { createEditorSelectorStore } from '../../core/selector-store';
 import type { AnyEditor, BaseEditor } from '../../interfaces/editor';
-import { useIsInsideEditingArea } from '../context';
+import { PliteEditingAreaContext } from '../context';
 import type { EditorContextValue } from '../plugin/with-react';
 import { recordPliteReactRender } from '../render-profiler';
 import { useOptionalPliteViewContext } from '../view-context';
@@ -232,7 +233,7 @@ export function useEditorSelector<T>(
   const viewContext = useOptionalPliteViewContext();
   const selectorContext = viewContext?.selectorContext ?? null;
   const contextEditor = viewContext?.editor ?? null;
-  const insideEditingArea = useIsInsideEditingArea();
+  const insideEditingArea = useContext(PliteEditingAreaContext);
   const runtimeContext = useOptionalPliteRuntimeContext();
 
   if (!hasExplicitEditor && (!selectorContext || !contextEditor)) {
@@ -717,4 +718,9 @@ export function useEditorSelectorContext() {
   );
 
   return { selectorContext, onChange };
+}
+
+export function useFlushDeferredSelectorsOnRender() {
+  const { flushDeferred } = useRequiredEditorSelectorContext();
+  useIsomorphicLayoutEffect(flushDeferred);
 }

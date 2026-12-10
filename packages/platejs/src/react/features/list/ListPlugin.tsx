@@ -7,11 +7,9 @@ import {
   type RootKey,
 } from '../../../core';
 import {
-  type EditorCommit,
   isDocumentView,
   readShownPreview,
   reportEditorLifecycleError,
-  subscribeSharedEditorViewState,
 } from '../../../facade';
 import { BaseListPlugin } from '../../../features/list/lib';
 import {
@@ -23,13 +21,17 @@ import {
   readListRevisions,
   syncListRootIndex,
 } from '../../../features/list/lib/listIndex.internal';
-import { getPlateRuntime } from '../../../internal/plugin/compilePlateModel';
-import {
-  getPlateRuntimeOwner,
-  PLATE_SHELL_CAPABILITY,
-  withBuiltInShellAttacher,
-} from '../../../internal/plugin/plateRuntime';
+import { getPlateRuntimeOwner } from '../../../internal/plugin/plateRuntime';
 import { toReactPlugin } from '../../core';
+import { useEditorContext } from '../../internal/plite-components';
+import { useEditorSelector } from '../../stores/plate/useEditorSelector';
+
+const LIST_RENUMBER_DEPENDENCIES = [
+  'structure',
+  'properties',
+  'replace',
+  'authored',
+] as const;
 
 // Resolving a key that is not mounted queries the DOM, so a large renumber,
 // as in a virtualized view, walks the mounted lists instead.
@@ -82,6 +84,21 @@ const findOwnListMarkerTarget = (
   return null;
 };
 
+const useDefaultLevelStyles = (editor: Editor): ListStyleScheme | undefined => {
+  const list = editor.plugin(BaseListPlugin);
+  const subscribe = React.useCallback(
+    (listener: () => void) =>
+      list.installed ? list.store.subscribe(listener) : () => {},
+    [list]
+  );
+
+  return React.useSyncExternalStore(
+    subscribe,
+    () => (list.installed ? list.store.get().defaultLevelStyles : undefined),
+    () => (list.installed ? list.store.get().defaultLevelStyles : undefined)
+  );
+};
+
 const writeHost = (
   editor: Editor,
   host: HTMLElement,
@@ -123,58 +140,57 @@ const rewriteMountedLists = (
   }
 };
 
-const attachListNumberWriter = (
-  view: Editor,
-  requestPostCommitFlush: (flush: () => void) => void
-): (() => void) => {
-  if (isDocumentView(view)) return () => {};
-  const list = view.plugin(BaseListPlugin);
-
-  if (!list.installed) return () => {};
-
-  const editor = getPlateRuntimeOwner(view);
+// After each React commit that can move a number, set the changed numbers on
+// the lists mounted in this view, content roots it renders included. Wrappers
+// render their first marker with `read.marker`; a renumber then writes
+// `start`, `listStyleType`, and `data-list-marker` instead of re-rendering items.
+function ListNumberWriter() {
+  const view = useEditorContext();
+  const editor = getPlateRuntimeOwner(view) as Editor;
   const root = view.read.view.root() ?? 'main';
-  const hasAuthored =
-    (getPlateRuntime(view).pluginCache.shellCapabilityMask &
-      PLATE_SHELL_CAPABILITY.AUTHORED) !==
-    0;
-  let written: Map<RootKey, number> | undefined;
-  let writtenPreview = hasAuthored ? readShownPreview(view) : undefined;
-  let writtenScheme = list.store.get().defaultLevelStyles;
-  let pendingCommit: EditorCommit | undefined;
+  const { commit: lastCommit, preview } = useEditorSelector(
+    view,
+    (current) => ({
+      commit: current.read.lastCommit(),
+      preview: readShownPreview(current),
+    }),
+    {
+      dependsOn: LIST_RENUMBER_DEPENDENCIES,
+      equalityFn: (a, b) => a.commit === b.commit && a.preview === b.preview,
+    }
+  );
+  const scheme = useDefaultLevelStyles(view);
+  const written = React.useRef<Map<RootKey, number> | undefined>(undefined);
+  const writtenPreview = React.useRef(preview);
+  const writtenScheme = React.useRef(scheme);
+  const writtenView = React.useRef(view);
 
-  if (writtenPreview !== undefined) {
-    const { isContent, snapshot } = view.read((state) => ({
-      isContent: state.nodes.isContent,
-      snapshot: state.runtime.snapshot(),
-    }));
+  React.useLayoutEffect(() => {
+    if (writtenView.current !== view) {
+      written.current = undefined;
+      writtenPreview.current = preview;
+      writtenScheme.current = scheme;
+      writtenView.current = view;
+    }
+    if (isDocumentView(view)) return;
 
-    syncListRootIndex(view, root, snapshot, isContent);
-  }
-  written = readListRevisions(view);
+    const previewChanged = writtenPreview.current !== preview;
+    const schemeChanged = writtenScheme.current !== scheme;
 
-  const flush = () => {
-    const commit = pendingCommit;
-    pendingCommit = undefined;
+    writtenPreview.current = preview;
+    writtenScheme.current = scheme;
 
-    const preview = hasAuthored ? readShownPreview(view) : undefined;
-    const scheme = list.store.get().defaultLevelStyles;
-    const previewChanged = writtenPreview !== preview;
-    const schemeChanged = writtenScheme !== scheme;
-
-    writtenPreview = preview;
-    writtenScheme = scheme;
-
-    if (previewChanged) {
+    if (previewChanged || (!written.current && preview !== undefined)) {
       const { isContent, snapshot } = view.read((state) => ({
         isContent: state.nodes.isContent,
         snapshot: state.runtime.snapshot(),
       }));
 
       syncListRootIndex(view, root, snapshot, isContent);
-    } else if (commit) {
+    } else if (lastCommit) {
+      // The view's commit can reach React before the plugin's commit handler.
       try {
-        applyListCommit(view, commit);
+        applyListCommit(view, lastCommit);
       } catch (error) {
         reportEditorLifecycleError(
           Object.freeze({
@@ -189,17 +205,18 @@ const attachListNumberWriter = (
 
     const { dom } = view.api;
     const content = dom.root();
-    const previous = written;
+    const previous = written.current;
     const revisions = readListRevisions(view);
 
     if (!content) return;
 
-    written = revisions;
+    written.current = revisions;
     if (previewChanged || schemeChanged) {
       rewriteMountedLists(view, content, scheme);
 
       return;
     }
+    // The first render seeded every mounted number.
     if (!previous) return;
 
     const own: NodeKey[] = [];
@@ -244,43 +261,10 @@ const attachListNumberWriter = (
     )) {
       writeHost(view, host, scheme);
     }
-  };
+  }, [editor, lastCommit, preview, root, scheme, view]);
 
-  const stops: Array<() => void> = [
-    editor.subscribeCommit((commit) => {
-      if (
-        commit.changed.hasAny('structure') ||
-        commit.changed.hasAny('properties') ||
-        commit.changed.has('replace') ||
-        (hasAuthored &&
-          (commit.changed.has('records') ||
-            readShownPreview(view) !== undefined))
-      ) {
-        pendingCommit = view.read.lastCommit() ?? commit;
-        requestPostCommitFlush(flush);
-      }
-    }),
-    list.store.subscribe(() => {
-      if (list.store.get().defaultLevelStyles !== writtenScheme) {
-        requestPostCommitFlush(flush);
-      }
-    }),
-  ];
-
-  if (hasAuthored) {
-    stops.push(
-      subscribeSharedEditorViewState(view, 'authored', () => {
-        if (readShownPreview(view) !== writtenPreview) {
-          requestPostCommitFlush(flush);
-        }
-      })
-    );
-  }
-
-  return () => {
-    for (const stop of stops) stop();
-  };
-};
+  return null;
+}
 
 const wrapListNodeChildren: import('../../plugin/PlatePlugin').RenderNodeWrapper<
   typeof BaseListPlugin
@@ -344,15 +328,9 @@ wrapListNodeChildren.domSpec = ({ editor, element }) => {
 };
 
 /** Enables support for indented lists with React-specific features. */
-export const ListPlugin =
-  /* @__PURE__ */
-  withBuiltInShellAttacher(
-    toReactPlugin(BaseListPlugin, {
-      slots: {
-        wrapNodeChildren: wrapListNodeChildren,
-      },
-    }),
-    PLATE_SHELL_CAPABILITY.LIST,
-    ({ editor, requestPostCommitFlush }) =>
-      attachListNumberWriter(editor, requestPostCommitFlush)
-  );
+export const ListPlugin = toReactPlugin(BaseListPlugin, {
+  slots: {
+    afterEditable: ListNumberWriter,
+    wrapNodeChildren: wrapListNodeChildren,
+  },
+});

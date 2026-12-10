@@ -8,7 +8,9 @@ import {
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import { getPlateRuntimeOwner } from '../../internal/plugin/plateRuntime';
 import {
+  NO_PLATE_MODEL_REVISION,
   PlateModelContext,
+  PlateModelRevisionContext,
   PlateScopeContext,
   type PlateTarget,
   useAreaScope,
@@ -140,9 +142,11 @@ export const EditorContainer = ({
     editorRef.current = editor;
   }, [editor]);
 
+  const contextRevision = React.use(PlateModelRevisionContext);
   const needsOwnModelRevision =
     !model ||
-    getPlateRuntimeOwner(model.editor) !== getPlateRuntimeOwner(editor);
+    getPlateRuntimeOwner(model.editor) !== getPlateRuntimeOwner(editor) ||
+    contextRevision === NO_PLATE_MODEL_REVISION;
 
   const scrollElementRef = useEditorScrollElementRef(editor, {
     fallback: true,

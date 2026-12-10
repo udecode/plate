@@ -105,7 +105,6 @@ import {
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from '@/registry/components/editor/tooltip';
 
@@ -723,81 +722,79 @@ export function BoardToolbar() {
   });
 
   return (
-    <TooltipProvider>
-      <Toolbar
-        {...surfaceProps}
-        ref={attachSurface}
-        className="absolute inset-x-0 bottom-2 z-10 mx-auto w-max max-w-[calc(100%-1rem)] flex-nowrap items-center justify-center rounded-xl border bg-background/95 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.08)] backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.35),0_8px_20px_rgba(0,0,0,0.28)]"
-      >
-        <BoardToolbarGroup>
-          {TOOLS.map(({ icon, key, label, tool: itemTool }) =>
-            itemTool === 'geo' ? (
-              <BoardShapeMenu key={itemTool} pressed={tool === 'geo'} />
-            ) : (
-              <ToolbarButton
-                key={itemTool}
-                className={cn(
-                  'min-w-6 px-1 @max-[32rem]:size-10 @max-[32rem]:shrink-0',
-                  !MOBILE_TOOLS.has(itemTool) && '@max-[32rem]:hidden'
-                )}
-                pressed={tool === itemTool}
-                tooltip={`${label} (${key})`}
-                onClick={() => setTool(itemTool)}
-              >
-                {icon}
-              </ToolbarButton>
-            )
-          )}
-          <div className="contents @max-[32rem]:hidden">
-            <BoardToolLock />
-            <BoardPictureButton />
-            <BoardExportMenu />
-          </div>
-        </BoardToolbarGroup>
-        <BoardToolbarGroup>
-          <ToolbarButton
-            className="min-w-6 px-1 @max-[32rem]:hidden"
-            tooltip="Zoom out (-)"
-            onClick={zoomOut}
-          >
-            <ZoomOutIcon />
-          </ToolbarButton>
-          <div className="contents @max-[32rem]:hidden">
-            <BoardZoomLevel />
-          </div>
-          <ToolbarButton
-            className="min-w-6 px-1 @max-[32rem]:hidden"
-            tooltip="Zoom in (+)"
-            onClick={zoomIn}
-          >
-            <ZoomInIcon />
-          </ToolbarButton>
+    <Toolbar
+      {...surfaceProps}
+      ref={attachSurface}
+      className="absolute inset-x-0 bottom-2 z-10 mx-auto w-max max-w-[calc(100%-1rem)] flex-nowrap items-center justify-center rounded-xl border bg-background/95 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.08)] backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.35),0_8px_20px_rgba(0,0,0,0.28)]"
+    >
+      <BoardToolbarGroup>
+        {TOOLS.map(({ icon, key, label, tool: itemTool }) =>
+          itemTool === 'geo' ? (
+            <BoardShapeMenu key={itemTool} pressed={tool === 'geo'} />
+          ) : (
+            <ToolbarButton
+              key={itemTool}
+              className={cn(
+                'min-w-6 px-1 @max-[32rem]:size-10 @max-[32rem]:shrink-0',
+                !MOBILE_TOOLS.has(itemTool) && '@max-[32rem]:hidden'
+              )}
+              pressed={tool === itemTool}
+              tooltip={`${label} (${key})`}
+              onClick={() => setTool(itemTool)}
+            >
+              {icon}
+            </ToolbarButton>
+          )
+        )}
+        <div className="contents @max-[32rem]:hidden">
+          <BoardToolLock />
+          <BoardPictureButton />
+          <BoardExportMenu />
+        </div>
+      </BoardToolbarGroup>
+      <BoardToolbarGroup>
+        <ToolbarButton
+          className="min-w-6 px-1 @max-[32rem]:hidden"
+          tooltip="Zoom out (-)"
+          onClick={zoomOut}
+        >
+          <ZoomOutIcon />
+        </ToolbarButton>
+        <div className="contents @max-[32rem]:hidden">
+          <BoardZoomLevel />
+        </div>
+        <ToolbarButton
+          className="min-w-6 px-1 @max-[32rem]:hidden"
+          tooltip="Zoom in (+)"
+          onClick={zoomIn}
+        >
+          <ZoomInIcon />
+        </ToolbarButton>
+        <ToolbarButton
+          className="min-w-6 px-1 @max-[32rem]:size-10 @max-[32rem]:shrink-0"
+          tooltip="Fit every shape in view (Shift+1)"
+          onClick={fit}
+        >
+          <ScanIcon />
+        </ToolbarButton>
+        <BoardMoreMenu
+          tool={tool}
+          onFit={fit}
+          onSelectTool={setTool}
+          onZoomIn={zoomIn}
+          onZoomOut={zoomOut}
+        />
+        {frame && (
           <ToolbarButton
             className="min-w-6 px-1 @max-[32rem]:size-10 @max-[32rem]:shrink-0"
-            tooltip="Fit every shape in view (Shift+1)"
-            onClick={fit}
+            tooltip="Remove the frame and keep its shapes"
+            onClick={() => removeFrame(frame)}
           >
-            <ScanIcon />
+            <UngroupIcon />
           </ToolbarButton>
-          <BoardMoreMenu
-            tool={tool}
-            onFit={fit}
-            onSelectTool={setTool}
-            onZoomIn={zoomIn}
-            onZoomOut={zoomOut}
-          />
-          {frame && (
-            <ToolbarButton
-              className="min-w-6 px-1 @max-[32rem]:size-10 @max-[32rem]:shrink-0"
-              tooltip="Remove the frame and keep its shapes"
-              onClick={() => removeFrame(frame)}
-            >
-              <UngroupIcon />
-            </ToolbarButton>
-          )}
-        </BoardToolbarGroup>
-      </Toolbar>
-    </TooltipProvider>
+        )}
+      </BoardToolbarGroup>
+    </Toolbar>
   );
 }
 

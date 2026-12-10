@@ -22,18 +22,16 @@ import {
   subscribeInkDrawOverlayActive,
 } from '../../internal/plugin/domFreeze.internal';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
-import {
-  getBuiltInShellAttacher,
-  PLATE_SHELL_CAPABILITY,
-} from '../../internal/plugin/plateRuntime';
 import { PLUGINS } from '../../utils/plate-keys';
 import type { Editor } from '../editor/Editor';
 import {
   PlateCaretSlots,
   PlateDOMEditabilityFreezeContext,
+  PlateEditorPlaceholderContext,
+  PlateModelRevisionContext,
+  PlateMountedViewContext,
+  PlateReadOnlyContext,
   usePlateModel,
-  usePlateModelReadOnly,
-  usePlateScope,
 } from '../internal/plate-context';
 import {
   type EditableHandlerResult,
@@ -56,7 +54,6 @@ import {
   isPointDrag,
   tryFocusOrAppendTrailingBlockBelow,
 } from '../internal/trailingBlockClick.internal';
-import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 import { EditorReadOnlyProvider } from '../plite-react';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import { useEditor } from '../stores';
@@ -73,7 +70,7 @@ import { pipeHandler } from '../utils/pipeHandler.internal';
 import { pipeRenderElement } from '../utils/pipeRenderElement.internal';
 import { pipeRenderLeaf } from '../utils/pipeRenderLeaf.internal';
 import { pipeRenderText } from '../utils/pipeRenderText.internal';
-import { attachTapOrderRecorder } from '../utils/tapOrder.internal';
+import { TapOrderEffect } from '../utils/tapOrder.internal';
 import { EditorRefEffect } from './EditorRefEffect';
 import { PlateRoot } from './PlateRoot.internal';
 
@@ -170,38 +167,27 @@ export function useEditorContentView<TExtra extends object>({
   editable: EditorContentEditable<TExtra>;
   editableExtra: TExtra;
 }) {
-  const plateReadOnly = usePlateModelReadOnly(usePlateModel());
-  const mountedView = usePlateScope().mountedView ?? null;
+  const { editor } = usePlateModel();
+  const plateReadOnly = React.use(PlateReadOnlyContext);
+  const mountedView = React.use(PlateMountedViewContext);
   const enclosingView = useOptionalEditorContext();
   const editableRef = useRef<HTMLDivElement | null>(null);
   const generationRef = useRef(0);
-  const retiringRef = useRef(false);
   const previousElementRef = useRef<{
     element: HTMLDivElement;
     generation: number;
   } | null>(null);
-  const tapOrderCleanupRef = useRef<(() => void) | undefined>(undefined);
-  const tapOrderWindowRef = useRef<Window | null>(null);
   const [viewGeneration, setViewGeneration] = React.useState(0);
   React.useInsertionEffect(() => {
     generationRef.current = viewGeneration;
   }, [viewGeneration]);
   const bindEditable = React.useCallback((element: HTMLDivElement | null) => {
     editableRef.current = element;
-    const nextView = element?.ownerDocument.defaultView ?? null;
-    if (nextView !== tapOrderWindowRef.current) {
-      tapOrderCleanupRef.current?.();
-      tapOrderCleanupRef.current = element
-        ? attachTapOrderRecorder(element)
-        : undefined;
-      tapOrderWindowRef.current = tapOrderCleanupRef.current ? nextView : null;
-    }
     if (!element) return;
     const generation = generationRef.current;
     const previous = previousElementRef.current;
     previousElementRef.current = { element, generation };
     if (previous?.generation === generation && previous.element !== element) {
-      retiringRef.current = true;
       setViewGeneration((current) => current + 1);
     }
   }, []);
@@ -213,6 +199,12 @@ export function useEditorContentView<TExtra extends object>({
     readOnly: readOnlyProp,
   });
 
+  if (!editor) {
+    throw new Error(
+      'Editor not found. Render EditorContent inside EditorRoot.'
+    );
+  }
+
   const followsRootLock =
     readOnlyProp === undefined &&
     (enclosingView === null || mountedView !== enclosingView);
@@ -222,11 +214,7 @@ export function useEditorContentView<TExtra extends object>({
       <PlateRoot
         key={viewGeneration}
         editableRef={editableRef}
-        followsRootLock={
-          followsRootLock && !props.disabled && viewGeneration === 0
-        }
         readOnly={readOnly}
-        retiringRef={retiringRef}
         root={props.root}
       >
         <EditorContentBranch
@@ -328,49 +316,64 @@ const useStableRecord = <T extends Record<string, unknown>>(
 };
 
 const GET_FALSE = () => false;
-const BUILT_IN_SHELL_BITS = [
-  PLATE_SHELL_CAPABILITY.NAVIGATION_FEEDBACK,
-  PLATE_SHELL_CAPABILITY.BLOCK_PLACEHOLDER,
-  PLATE_SHELL_CAPABILITY.LIST,
-] as const;
 
-const readCompiledSlots = <
-  K extends 'afterEditable' | 'beforeEditable' | 'caret' | 'wrapContent',
->(
-  editor: Editor,
-  plateReadOnly: boolean,
-  slot: K
-) =>
-  getPlateRuntime(editor).pluginCache.slots[slot].flatMap((name) => {
-    const plugin = getCompiledPlatePlugin(editor, name);
-    const component = plugin?.slots[slot];
-
-    return plugin && component && !isEditOnly(plateReadOnly, plugin, 'slots')
-      ? [{ component, name }]
-      : [];
-  });
-
-function InkDrawFreezeBridge({
-  editor,
-  onChange,
+function PlateEditable<TExtra extends object>({
+  editable: Editable,
+  editableExtra,
+  editableProps,
+  editableRef,
+  ref,
+  virtualized,
 }: {
-  editor: Editor;
-  onChange: (active: boolean) => void;
+  editable: EditorContentEditable<TExtra>;
+  editableExtra: TExtra;
+  editableProps: Omit<RuntimeEditableProps, 'root'>;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  ref?: React.Ref<HTMLDivElement>;
+  virtualized?: EditorContentProps['virtualized'];
 }) {
-  const active = React.useSyncExternalStore(
-    React.useCallback(
-      (listener: () => void) => subscribeInkDrawOverlayActive(editor, listener),
-      [editor]
-    ),
+  const editor = useEditor();
+  const domFrozen = React.use(PlateDOMEditabilityFreezeContext);
+  const subscribeInkDraw = React.useCallback(
+    (listener: () => void) => subscribeInkDrawOverlayActive(editor, listener),
+    [editor]
+  );
+  const getInkDrawSnapshot = React.useCallback(
     () => isInkDrawOverlayActive(editor),
+    [editor]
+  );
+  const inkDrawActive = React.useSyncExternalStore(
+    subscribeInkDraw,
+    getInkDrawSnapshot,
     GET_FALSE
   );
+  const freezeActive = domFrozen || inkDrawActive;
+  const prevFreezeActiveRef = useRef(freezeActive);
 
   useIsomorphicLayoutEffect(() => {
-    onChange(active);
-  }, [active, onChange]);
+    if (prevFreezeActiveRef.current === freezeActive) return;
+    prevFreezeActiveRef.current = freezeActive;
 
-  return null;
+    const editable = editableRef.current;
+
+    if (!editable) return;
+
+    const EventCtor = editable.ownerDocument?.defaultView?.Event ?? Event;
+
+    editable.dispatchEvent(new EventCtor('editor-dom-freeze-change'));
+  }, [editableRef, freezeActive]);
+
+  return (
+    <Editable
+      {...editableExtra}
+      {...editableProps}
+      contentEditable={domFrozen ? false : editableProps.contentEditable}
+      data-editor-draw-active={freezeActive ? 'true' : undefined}
+      data-ink-frozen={domFrozen ? 'true' : undefined}
+      ref={ref}
+      virtualized={virtualized}
+    />
+  );
 }
 
 function EditorContentBranch<TExtra extends object>({
@@ -419,17 +422,8 @@ function EditorContentBranch<TExtra extends object>({
     rawAttributeProps,
     shallowEqualAttributes
   );
-  const modelRevision = usePlateModelRevision(editor);
+  const modelRevision = React.use(PlateModelRevisionContext);
   const { pluginCache, shortcutTable } = getPlateRuntime(editor);
-  const { shellCapabilityMask } = pluginCache;
-  const hasInk = (shellCapabilityMask & PLATE_SHELL_CAPABILITY.INK) !== 0;
-  const builtInShellMask =
-    shellCapabilityMask &
-    (PLATE_SHELL_CAPABILITY.NAVIGATION_FEEDBACK |
-      PLATE_SHELL_CAPABILITY.BLOCK_PLACEHOLDER |
-      PLATE_SHELL_CAPABILITY.LIST);
-  const hasCustomViewElementAttributes =
-    (shellCapabilityMask & PLATE_SHELL_CAPABILITY.CUSTOM_VIEW_ATTRIBUTES) !== 0;
   const hasTrailingBlockPlugin = Boolean(
     getCompiledPlatePlugin(editor, PLUGINS.trailingBlock)
   );
@@ -663,128 +657,102 @@ function EditorContentBranch<TExtra extends object>({
     };
   }, [attributeInput, contentAttributes, disabled, pipedProps, plateReadOnly]);
 
-  const hasEditorPlaceholder = Boolean(editableProps.placeholder);
-  const hasEditorPlaceholderRef = useRef(hasEditorPlaceholder);
-  const blockPlaceholderSyncRef = useRef<(() => void) | null>(null);
-  const [listFlush, setListFlush] = React.useState<{
-    flush: () => void;
-    tick: number;
-  } | null>(null);
-
-  useIsomorphicLayoutEffect(() => {
-    hasEditorPlaceholderRef.current = hasEditorPlaceholder;
-    blockPlaceholderSyncRef.current?.();
-  }, [hasEditorPlaceholder]);
-
-  useIsomorphicLayoutEffect(() => {
-    if (builtInShellMask === 0) return undefined;
-
-    const cleanups: Array<() => void> = [];
-    const attachContext = {
-      editor,
-      getHasEditorPlaceholder: () => hasEditorPlaceholderRef.current,
-      requestPostCommitFlush: (flush: () => void) =>
-        setListFlush((prev) => ({ flush, tick: (prev?.tick ?? 0) + 1 })),
-      setBlockPlaceholderSync: (sync: (() => void) | null) => {
-        blockPlaceholderSyncRef.current = sync;
-      },
-      store: renderedAttributeStore,
-    };
-
-    for (const bit of BUILT_IN_SHELL_BITS) {
-      if ((builtInShellMask & bit) === 0) continue;
-      const stop = getBuiltInShellAttacher(bit)?.(attachContext);
-
-      if (stop) cleanups.push(stop);
-    }
-
-    return () => {
-      for (let i = cleanups.length - 1; i >= 0; i -= 1) cleanups[i]?.();
-    };
-  }, [builtInShellMask, editor, renderedAttributeStore]);
-
-  const domFrozen = React.use(PlateDOMEditabilityFreezeContext);
-  const [inkDrawActive, setInkDrawActive] = React.useState(false);
-  const freezeActive = domFrozen || (hasInk && inkDrawActive);
-  const prevFreezeActiveRef = useRef(freezeActive);
-
-  useIsomorphicLayoutEffect(() => {
-    if (prevFreezeActiveRef.current === freezeActive) return;
-    prevFreezeActiveRef.current = freezeActive;
-    const editable = editableRef.current;
-
-    if (!editable) return;
-    const EventCtor = editable.ownerDocument?.defaultView?.Event ?? Event;
-
-    editable.dispatchEvent(new EventCtor('editor-dom-freeze-change'));
-  }, [editableRef, freezeActive]);
-
   // Don't render if editor is not ready (e.g., async value still loading)
   if (!editor.read.nodes.get(FIRST_BLOCK_PATH)) {
     return null;
   }
 
+  let afterEditable: React.ReactNode = null;
   let beforeEditable: React.ReactNode = null;
-  for (const { component: BeforeEditable } of readCompiledSlots(
-    editor,
-    plateReadOnly,
-    'beforeEditable'
-  )) {
+
+  getPlateRuntime(editor).pluginCache.slots.beforeEditable.forEach((name) => {
+    const plugin =
+      getCompiledPlatePlugin(editor, name) ??
+      failInvariant('Expected value to be defined');
+    if (isEditOnly(plateReadOnly, plugin, 'slots')) return;
+
+    const BeforeEditable =
+      plugin.slots.beforeEditable ??
+      failInvariant('Expected value to be defined');
+
     beforeEditable = (
       <>
         {beforeEditable}
         <BeforeEditable editableRef={editableRef} />
       </>
     );
-  }
+  });
 
-  let afterEditable: React.ReactNode = null;
-  for (const { component: AfterEditable } of readCompiledSlots(
-    editor,
-    plateReadOnly,
-    'afterEditable'
-  )) {
+  getPlateRuntime(editor).pluginCache.slots.afterEditable.forEach((name) => {
+    const plugin =
+      getCompiledPlatePlugin(editor, name) ??
+      failInvariant('Expected value to be defined');
+    if (isEditOnly(plateReadOnly, plugin, 'slots')) return;
+
+    const AfterEditable =
+      plugin.slots.afterEditable ??
+      failInvariant('Expected value to be defined');
+
     afterEditable = (
       <>
         {afterEditable}
         <AfterEditable editableRef={editableRef} />
       </>
     );
-  }
+  });
 
-  const caretSlots = readCompiledSlots(editor, plateReadOnly, 'caret').map(
-    ({ component: Caret, name }) => ({
-      Caret,
-      name,
-    })
+  const caretSlots = getPlateRuntime(editor).pluginCache.slots.caret.flatMap(
+    (name) => {
+      const plugin =
+        getCompiledPlatePlugin(editor, name) ??
+        failInvariant('Expected value to be defined');
+      if (isEditOnly(plateReadOnly, plugin, 'slots')) return [];
+
+      return [
+        {
+          Caret:
+            plugin.slots.caret ?? failInvariant('Expected value to be defined'),
+          name,
+        },
+      ];
+    }
   );
 
+  const hasViewElementAttributes =
+    pluginCache.useViewElementAttributes.length > 0;
   let content: React.ReactNode = (
     <PlateRenderedAttributeContext value={renderedAttributeStore}>
-      {hasInk ? (
-        <InkDrawFreezeBridge editor={editor} onChange={setInkDrawActive} />
-      ) : null}
-      <Editable
-        {...editableExtra}
-        {...editableProps}
-        contentEditable={domFrozen ? false : editableProps.contentEditable}
-        data-editor-draw-active={freezeActive ? 'true' : undefined}
-        data-ink-frozen={domFrozen ? 'true' : undefined}
+      <PlateEditable
+        editable={Editable}
+        editableExtra={editableExtra}
+        editableProps={editableProps}
+        editableRef={editableRef}
         ref={ref}
         virtualized={virtualized}
       />
 
-      {hasCustomViewElementAttributes ? <EditorRefEffect /> : null}
+      {hasViewElementAttributes ? (
+        <PlateEditorPlaceholderContext
+          value={Boolean(editableProps.placeholder)}
+        >
+          <EditorRefEffect />
+        </PlateEditorPlaceholderContext>
+      ) : null}
+      <TapOrderEffect editableRef={editableRef} />
     </PlateRenderedAttributeContext>
   );
 
-  for (const { component: WrapContent } of readCompiledSlots(
-    editor,
-    plateReadOnly,
-    'wrapContent'
-  )) {
+  getPlateRuntime(editor).pluginCache.slots.wrapContent.forEach((name) => {
+    const plugin =
+      getCompiledPlatePlugin(editor, name) ??
+      failInvariant('Expected value to be defined');
+    if (isEditOnly(plateReadOnly, plugin, 'slots')) return;
+
+    const WrapContent =
+      plugin.slots.wrapContent ?? failInvariant('Expected value to be defined');
+
     content = <WrapContent>{content}</WrapContent>;
-  }
+  });
 
   return (
     <>
@@ -799,21 +767,9 @@ function EditorContentBranch<TExtra extends object>({
       {beforeEditable}
       {content}
       {afterEditable}
-      {listFlush ? (
-        <ListNumberFlush flush={listFlush.flush} tick={listFlush.tick} />
-      ) : null}
       {caretSlots.length > 0 && <PlateCaretSlots slots={caretSlots} />}
     </>
   );
-}
-
-function ListNumberFlush({ flush, tick }: { flush: () => void; tick: number }) {
-  useIsomorphicLayoutEffect(() => {
-    void tick;
-    flush();
-  }, [flush, tick]);
-
-  return null;
 }
 
 function EditorContentStateEffect({

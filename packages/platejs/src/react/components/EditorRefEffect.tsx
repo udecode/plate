@@ -4,7 +4,10 @@ import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
-import { PlateModelContext } from '../internal/plate-context';
+import {
+  NO_PLATE_MODEL_REVISION,
+  PlateModelRevisionContext,
+} from '../internal/plate-context';
 import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
 import { useEditor } from '../stores';
@@ -43,9 +46,9 @@ function StandaloneEditorRefEffect() {
 }
 
 export function EditorRefEffect() {
-  const model = React.use(PlateModelContext);
+  const modelRevision = React.use(PlateModelRevisionContext);
 
-  if (!model) {
+  if (modelRevision === NO_PLATE_MODEL_REVISION) {
     return <StandaloneEditorRefEffect />;
   }
 

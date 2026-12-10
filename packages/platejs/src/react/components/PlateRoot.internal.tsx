@@ -1,11 +1,6 @@
 import React from 'react';
 
-import {
-  getInternalEditorRuntimeOwner,
-  type RootKey,
-  setEditorReadOnly,
-  withMountedPresentation,
-} from '../../facade';
+import { type RootKey, withMountedPresentation } from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import {
   getCompiledPlatePlugin,
@@ -14,12 +9,12 @@ import {
 import { getPlateDecorationSources } from '../../internal/plugin/getPlateDecorationSources';
 import { getPlateEditorInstanceKey } from '../internal/getPlateEditorInstanceKey';
 import {
+  PlateModelRevisionContext,
   PlateMountedView,
+  PlateReadOnlyContext,
   usePlateModel,
-  usePlateModelReadOnly,
 } from '../internal/plate-context';
 import { EditorRoot, useEditorContext } from '../internal/plite-components';
-import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 
 /**
  * Plite runtime with Plate plugins.
@@ -27,64 +22,33 @@ import { usePlateModelRevision } from '../internal/usePlateModelRevision';
  * - Change callbacks
  * - `slots.wrapRoot`
  */
-const CLAIMED_OUTER_ROOT = new WeakMap<object, object>();
-
 export function PlateRoot({
   children,
   editableRef: providedEditableRef,
-  followsRootLock = true,
   readOnly,
-  retiringRef,
   root,
 }: {
   children: React.ReactNode;
   editableRef?: React.RefObject<HTMLDivElement | null>;
-  followsRootLock?: boolean;
   readOnly?: boolean;
-  retiringRef?: React.RefObject<boolean>;
   root?: RootKey;
 }) {
   const emptyEditableRef = React.useRef<HTMLDivElement | null>(null);
-  const [claimToken] = React.useState(() => ({}));
   const editableRef = providedEditableRef ?? emptyEditableRef;
-  const model = usePlateModel();
-  const { editor } = model;
-  const modelReadOnly = usePlateModelReadOnly(model);
-  const modelRevision = usePlateModelRevision(editor);
+  const { editor } = usePlateModel();
+  const modelReadOnly = React.use(PlateReadOnlyContext);
   const rootView = useEditorContext();
-  const currentClaim = CLAIMED_OUTER_ROOT.get(rootView);
   const canReuseOuterRoot =
-    followsRootLock &&
     root === undefined &&
     rootView.read.view.root() === undefined &&
     (readOnly === undefined || readOnly === modelReadOnly) &&
-    getInternalEditorRuntimeOwner(rootView) ===
-      getInternalEditorRuntimeOwner(editor) &&
-    (currentClaim === undefined || currentClaim === claimToken);
-
-  if (canReuseOuterRoot && currentClaim === undefined) {
-    CLAIMED_OUTER_ROOT.set(rootView, claimToken);
-  }
-
-  React.useInsertionEffect(() => {
-    if (!canReuseOuterRoot) return undefined;
-    CLAIMED_OUTER_ROOT.set(rootView, claimToken);
-
-    return () => {
-      if (CLAIMED_OUTER_ROOT.get(rootView) === claimToken) {
-        CLAIMED_OUTER_ROOT.delete(rootView);
-      }
-      if (retiringRef?.current) {
-        retiringRef.current = false;
-        setEditorReadOnly(rootView, true);
-      }
-    };
-  }, [canReuseOuterRoot, claimToken, retiringRef, rootView]);
+    getPlateEditorInstanceKey(rootView) === getPlateEditorInstanceKey(editor);
   const surfaceEditor = React.useMemo(
     () =>
       canReuseOuterRoot ? rootView : withMountedPresentation(editor, rootView),
     [canReuseOuterRoot, editor, rootView]
   );
+  const modelRevision = React.use(PlateModelRevisionContext);
   const decorations = React.useMemo(() => {
     void modelRevision;
 

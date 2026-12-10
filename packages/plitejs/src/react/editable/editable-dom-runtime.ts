@@ -782,25 +782,6 @@ const teardownInteractiveRegistrations = (
 export class EditableDOMRuntime {
   readonly externalText = new ExternalTextRuntime(this);
   readonly historyStepPage = Symbol('history step page');
-  editingAreaRuntime: unknown = null;
-  editorRoot: RootKey = 'main';
-  ownerHandlers: Record<string, unknown> | null = null;
-  renderUnknownElement: unknown = undefined;
-  surfaceComposing = false;
-  surfaceReadOnly = false;
-  private readonly surfaceListeners = new Set<() => void>();
-  setSurfaceComposing(next: boolean) {
-    if (this.surfaceComposing === next) return;
-    this.surfaceComposing = next;
-    this.notifySurfaceListeners();
-  }
-  subscribeSurfaceState = (listener: () => void) => {
-    this.surfaceListeners.add(listener);
-    return () => this.surfaceListeners.delete(listener);
-  };
-  notifySurfaceListeners() {
-    for (const listener of this.surfaceListeners) listener();
-  }
   private renderContractValue: RenderContractMonitor | null = null;
   readonly androidInputManagerRef: MutableCell<
     AndroidInputManager | null | undefined

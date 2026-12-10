@@ -8,48 +8,6 @@ import type { ResolvedInputRulesMeta } from '../../lib/plugins/input-rules/input
 import type { CompiledPlateShortcut } from './compilePlateShortcuts';
 import type { DOMHandlerProp } from './domHandlers';
 
-export const PLATE_SHELL_CAPABILITY = {
-  AUTHORED: 1 << 0,
-  BLOCK_PLACEHOLDER: 1 << 1,
-  CUSTOM_VIEW_ATTRIBUTES: 1 << 2,
-  INK: 1 << 3,
-  LIST: 1 << 4,
-  NAVIGATION_FEEDBACK: 1 << 5,
-} as const;
-
-export const SHELL_CAPABILITY_BY_PLUGIN: Readonly<Record<string, number>> = {
-  authored: PLATE_SHELL_CAPABILITY.AUTHORED,
-  blockPlaceholder: PLATE_SHELL_CAPABILITY.BLOCK_PLACEHOLDER,
-  ink: PLATE_SHELL_CAPABILITY.INK,
-  list: PLATE_SHELL_CAPABILITY.LIST,
-  navigation: PLATE_SHELL_CAPABILITY.NAVIGATION_FEEDBACK,
-};
-
-type BuiltInShellAttachContext = Readonly<{
-  editor: any;
-  getHasEditorPlaceholder: () => boolean;
-  requestPostCommitFlush: (flush: () => void) => void;
-  setBlockPlaceholderSync: (sync: (() => void) | null) => void;
-  store: any;
-}>;
-
-type BuiltInShellAttacher = (context: BuiltInShellAttachContext) => () => void;
-
-const BUILT_IN_SHELL_ATTACHERS = new Map<number, BuiltInShellAttacher>();
-
-export const withBuiltInShellAttacher = <TPlugin>(
-  plugin: TPlugin,
-  capabilityBit: number,
-  attacher: BuiltInShellAttacher
-): TPlugin => {
-  BUILT_IN_SHELL_ATTACHERS.set(capabilityBit, attacher);
-
-  return plugin;
-};
-
-export const getBuiltInShellAttacher = (capabilityBit: number) =>
-  BUILT_IN_SHELL_ATTACHERS.get(capabilityBit);
-
 export const STRUCTURAL_RULE_KEYS = [
   'break.default',
   'break.empty',
@@ -99,7 +57,6 @@ export type PlatePluginCache = Readonly<{
     wrapRoot: readonly string[];
   }>;
   rules: Readonly<Record<StructuralRuleKey, readonly string[]>>;
-  shellCapabilityMask: number;
   useViewElementAttributes: readonly string[];
 }>;
 

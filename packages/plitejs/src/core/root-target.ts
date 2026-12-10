@@ -84,23 +84,6 @@ const ENTRIES = new WeakMap<
 const MOUNTED_VIEWS_BY_OWNER = new WeakMap<Editor, Map<Editor, number>>();
 // Keyed by view runtime, which a mounted React view editor shares with its view.
 const VIEW_ENTRIES = new WeakMap<object, Entry>();
-const STAGED_HANDOFF = new WeakMap<Editor, Editor>();
-const PENDING_HANDOFF = new WeakMap<Editor, Editor>();
-
-export const stageRootViewHandoff = (from: Editor, to: Editor) =>
-  STAGED_HANDOFF.set(from, to);
-
-export const activateStagedRootViewHandoff = (from: Editor) => {
-  const to = STAGED_HANDOFF.get(from);
-  if (!to) return;
-  STAGED_HANDOFF.delete(from);
-  PENDING_HANDOFF.set(from, to);
-};
-
-export const clearRootViewHandoff = (from: Editor, expected: Editor) => {
-  if (STAGED_HANDOFF.get(from) === expected) STAGED_HANDOFF.delete(from);
-  if (PENDING_HANDOFF.get(from) === expected) PENDING_HANDOFF.delete(from);
-};
 // Kept while the view is unmounted: a use can arrive before its view mounts,
 // and StrictMode unmounts a view between its first use and its second mount.
 // INTERACTION_USED_AT counts any press or focus in a view and orders the copy a
@@ -640,10 +623,8 @@ export const readRootTarget = (
   root: RootKey
 ): RootTarget | null => {
   const entry = findEntry([owner, presentation, root]);
-  const target = entry ? readEntry(entry) : null;
-  const handoff = target ? PENDING_HANDOFF.get(target.view) : undefined;
 
-  return handoff ? { shown: true, view: handoff } : target;
+  return entry ? readEntry(entry) : null;
 };
 
 export const readRootContentTarget = (

@@ -1,10 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
-import { PliteViewContext } from '../view-context';
-
 const subscribeToNothing = () => () => {};
-const returnTrue = () => true;
-const returnFalse = () => false;
 
 /** @internal */
 export type PliteHydrationState = Readonly<{
@@ -18,8 +14,8 @@ const DEFAULT_HYDRATION_STATE: PliteHydrationState = {
 };
 
 /** @internal */
-export const PliteHydrationContext = createContext<PliteHydrationState | null>(
-  null
+export const PliteHydrationContext = createContext<PliteHydrationState>(
+  DEFAULT_HYDRATION_STATE
 );
 
 /**
@@ -29,18 +25,15 @@ export const PliteHydrationContext = createContext<PliteHydrationState | null>(
  * @internal
  */
 export const useHydrated = () =>
-  useSyncExternalStore(subscribeToNothing, returnTrue, returnFalse);
-
-const usePliteHydrationState = (): PliteHydrationState => {
-  const direct = useContext(PliteHydrationContext);
-  const view = useContext(PliteViewContext);
-
-  return direct ?? view?.hydration ?? DEFAULT_HYDRATION_STATE;
-};
+  useSyncExternalStore(
+    subscribeToNothing,
+    () => true,
+    () => false
+  );
 
 /** @internal */
-export const useRootHydrated = () => usePliteHydrationState().hydrated;
+export const useRootHydrated = () => useContext(PliteHydrationContext).hydrated;
 
 /** @internal */
 export const useImperativeTextFlow = () =>
-  usePliteHydrationState().imperativeTextFlow;
+  useContext(PliteHydrationContext).imperativeTextFlow;

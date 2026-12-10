@@ -1,30 +1,24 @@
+import React from 'react';
+
 import {
   createEditorView,
   type Descendant,
   type Element,
   ElementApi,
   hasNonWritableAt,
-  isAuthoredPreview,
   NodeApi,
   type NodeKey,
   type Path,
-  subscribeSharedEditorViewState,
 } from '../../facade';
-import {
-  getCompiledPlatePlugin,
-  getPlateRuntime,
-} from '../../internal/plugin/compilePlateModel';
-import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
-import {
-  PLATE_SHELL_CAPABILITY,
-  withBuiltInShellAttacher,
-} from '../../internal/plugin/plateRuntime';
 import type { DefinitionOf } from '../../lib/plugin/PluginDefinition';
 import { PLUGINS } from '../../utils';
 import type { Editor } from '../editor/Editor';
+import { PlateEditorPlaceholderContext } from '../internal/plate-context';
 import type { PliteReactEditor } from '../internal/plite-types';
-import type { PlateRenderedAttributeStore } from '../internal/rendered-attributes';
+import { useEditorFocused } from '../plite-react';
 import { definePlugin } from '../plugin/definePlugin';
+import { usePluginStore } from '../stores';
+import { useEditorSelector } from '../stores/plate/useEditorSelector';
 
 /** Context passed to {@link BlockPlaceholderResolver} for the active empty block. */
 export type BlockPlaceholderContext = {
@@ -47,8 +41,8 @@ export type BlockPlaceholderResolver = (
 export type BlockPlaceholderPluginState = {
   /** CSS class applied to the active empty block only while its placeholder shows. */
   className: string | null;
-  /** Static text or resolver for the active empty block, or null to disable. */
-  placeholder: BlockPlaceholderResolver | string | null;
+  /** Static placeholder string for any active empty block, or a per-block resolver callback. */
+  placeholder: string | BlockPlaceholderResolver | null;
 };
 
 type BlockPlaceholderTarget = Readonly<{
@@ -74,19 +68,15 @@ const getBlockPlaceholderTarget = (
   queryEditor: Editor,
   viewEditor: PliteReactEditor,
   state: Readonly<BlockPlaceholderPluginState>,
-  {
-    composing,
-    focused,
-    hasEditorPlaceholder,
-  }: {
+  view: Readonly<{
     composing: boolean;
     focused: boolean;
     hasEditorPlaceholder: boolean;
-  }
+  }>
 ): BlockPlaceholderTarget | null => {
   if (
-    composing ||
-    !focused ||
+    view.composing ||
+    !view.focused ||
     !state.placeholder ||
     !viewEditor.read.selection() ||
     viewEditor.read.selection.isExpanded()
@@ -107,7 +97,7 @@ const getBlockPlaceholderTarget = (
     return null;
   }
 
-  if (hasEditorPlaceholder) {
+  if (view.hasEditorPlaceholder) {
     const children = viewEditor.read.children();
     const firstNode = children[0];
 
@@ -138,160 +128,58 @@ const getBlockPlaceholderTarget = (
     : null;
 };
 
-const attachBlockPlaceholderPublisher = (
-  viewEditor: Editor,
-  store: PlateRenderedAttributeStore,
-  getHasEditorPlaceholder: () => boolean
-): Readonly<{ sync: () => void; stop: () => void }> => {
-  const pluginRef = viewEditor.plugin(BlockPlaceholderPlugin);
-  const compiledPlugin = getCompiledPlatePlugin(
-    viewEditor,
-    PLUGINS.blockPlaceholder
-  );
-
-  if (!pluginRef.installed || !compiledPlugin) {
-    return { stop: () => {}, sync: () => {} };
-  }
-
-  const hasAuthored =
-    (getPlateRuntime(viewEditor).pluginCache.shellCapabilityMask &
-      PLATE_SHELL_CAPABILITY.AUTHORED) !==
-    0;
-  let queryEditor: Editor | null = null;
-  let activeCleanups: Array<() => void> | null = null;
-
-  const resolveQueryEditor = () => {
-    if (!queryEditor) {
-      const viewRoot = viewEditor.read.view.root();
-
-      queryEditor =
-        viewRoot === undefined
-          ? viewEditor
-          : createEditorView(viewEditor, { root: viewRoot });
-    }
-
-    return queryEditor;
-  };
-
-  const stopActiveSubscriptions = () => {
-    if (!activeCleanups) return;
-    for (const stop of activeCleanups) stop();
-    activeCleanups = null;
-  };
-
-  const publishCurrent = () => {
-    const pluginState = pluginRef.store.get();
-    const disabled =
-      !pluginState.placeholder ||
-      isEditOnly(
-        viewEditor.read.view.isReadOnly() ||
-          (hasAuthored && isAuthoredPreview(viewEditor)),
-        compiledPlugin,
-        'render'
-      );
-
-    if (disabled || !viewEditor.read.view.isFocused()) {
-      stopActiveSubscriptions();
-      store.clearSource(PLUGINS.blockPlaceholder);
-
-      return;
-    }
-
-    if (!activeCleanups) {
-      activeCleanups = [
-        viewEditor.subscribeCommit((commit) => {
-          if (
-            commit.selectionChanged ||
-            commit.changed.has('document') ||
-            commit.changed.has('selection') ||
-            commit.changed.has('state')
-          ) {
-            publishCurrent();
-          }
-        }),
-        subscribeSharedEditorViewState(viewEditor, 'composing', publishCurrent),
-      ];
-    }
-
-    const target = getBlockPlaceholderTarget(
-      resolveQueryEditor(),
-      viewEditor,
-      pluginState,
-      {
-        composing: viewEditor.api.dom.isComposing(),
-        focused: true,
-        hasEditorPlaceholder: getHasEditorPlaceholder(),
-      }
-    );
-
-    if (!target) {
-      store.clearSource(PLUGINS.blockPlaceholder);
-
-      return;
-    }
-
-    store.replaceSource(PLUGINS.blockPlaceholder, 0, [
-      {
-        attributes: {
-          className: target.className,
-          placeholder: target.placeholder,
-        },
-        key: target.nodeKey,
-      },
-    ]);
-  };
-
-  const stops: Array<() => void> = [
-    pluginRef.store.subscribe(publishCurrent),
-    subscribeSharedEditorViewState(viewEditor, 'focused', publishCurrent),
-    subscribeSharedEditorViewState(viewEditor, 'readOnly', publishCurrent),
-  ];
-
-  if (hasAuthored) {
-    stops.push(
-      subscribeSharedEditorViewState(viewEditor, 'authored', publishCurrent)
-    );
-  }
-
-  publishCurrent();
-
-  return {
-    stop: () => {
-      stopActiveSubscriptions();
-      for (const stop of stops) stop();
-      store.clearSource(PLUGINS.blockPlaceholder);
-    },
-    sync: publishCurrent,
-  };
-};
-
 /** Publishes transient `placeholder` and `className` attributes on the active empty block. */
-export const BlockPlaceholderPlugin =
-  /* @__PURE__ */
-  withBuiltInShellAttacher(
-    definePlugin(PLUGINS.blockPlaceholder, {
-      initialState: (): BlockPlaceholderPluginState => ({
-        className: null,
-        placeholder: null,
-      }),
-      editOnly: true,
-    }),
-    PLATE_SHELL_CAPABILITY.BLOCK_PLACEHOLDER,
-    ({ editor, getHasEditorPlaceholder, setBlockPlaceholderSync, store }) => {
-      const handle = attachBlockPlaceholderPublisher(
-        editor,
-        store,
-        getHasEditorPlaceholder
+export const BlockPlaceholderPlugin = definePlugin(PLUGINS.blockPlaceholder, {
+  initialState: (): BlockPlaceholderPluginState => ({
+    className: null,
+    placeholder: null,
+  }),
+  editOnly: true,
+  render: {
+    useViewElementAttributes({ editor, plugin, view: viewEditor }) {
+      const pluginState = usePluginStore(editor, plugin, (state) => state);
+      const viewRoot = viewEditor.read.view.root();
+      const queryEditor = React.useMemo(
+        () =>
+          viewRoot === editor.read.view.root()
+            ? editor
+            : createEditorView(editor, { root: viewRoot }),
+        [editor, viewRoot]
+      );
+      const view = {
+        composing: useEditorSelector(
+          viewEditor,
+          () => viewEditor.api.dom.isComposing(),
+          { dependsOn: 'composing' }
+        ),
+        focused: useEditorFocused(),
+        hasEditorPlaceholder: React.use(PlateEditorPlaceholderContext),
+      };
+      const target = useEditorSelector(
+        viewEditor,
+        () =>
+          getBlockPlaceholderTarget(queryEditor, viewEditor, pluginState, view),
+        { dependsOn: ['document', 'selection', 'state'] }
       );
 
-      setBlockPlaceholderSync(handle.sync);
-
-      return () => {
-        setBlockPlaceholderSync(null);
-        handle.stop();
-      };
-    }
-  );
+      return React.useMemo(
+        () =>
+          target
+            ? [
+                {
+                  attributes: {
+                    className: target.className,
+                    placeholder: target.placeholder,
+                  },
+                  key: target.nodeKey,
+                },
+              ]
+            : [],
+        [target]
+      );
+    },
+  },
+});
 
 /** Resolved plugin definition for {@link BlockPlaceholderPlugin}. */
 export type BlockPlaceholderDefinition = DefinitionOf<
