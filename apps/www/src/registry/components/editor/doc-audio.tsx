@@ -479,6 +479,7 @@ export function DocAudioPlayer({
 
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const utteranceRef = React.useRef<SpeechSynthesisUtterance | null>(null);
   const listenerAbortRef = React.useRef<AbortController | null>(null);
   const blobUrlsRef = React.useRef<string[]>([]);
   const lastRequestTokenRef = React.useRef<number>(requestToken);
@@ -488,6 +489,7 @@ export function DocAudioPlayer({
     runIdRef.current += 1;
     listenerAbortRef.current?.abort();
     listenerAbortRef.current = null;
+    utteranceRef.current = null;
     if (timerRef.current !== null) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
@@ -639,19 +641,114 @@ export function DocAudioPlayer({
 
         if (chosenVoice) {
           try {
+            const synth = window.speechSynthesis;
+            const effectiveSpeed = clampDocAudioSpeed(nextSpeed);
             const utterance = new SpeechSynthesisUtterance(cue.text);
-            utterance.rate = clampDocAudioSpeed(nextSpeed);
+            utterance.rate = effectiveSpeed;
             utterance.pitch = cue.speaker === 'analyst' ? 1.08 : 0.96;
             utterance.voice = chosenVoice;
             let settled = false;
-            const advance = () => {
-              if (settled || runId !== runIdRef.current) return;
-              settled = true;
+            let started = false;
+            let hasBoundary = false;
+            let observedSpeaking = false;
+            let idleSince: number | null = null;
+            const spokenAt = Date.now();
+            let startedAt = spokenAt;
+            let lastProgressAt = spokenAt;
+            let lastCheckAt = spokenAt;
+            const noBoundaryCeilingMs = Math.max(
+              20_000,
+              Math.round((cue.endMs - cue.startMs) * 4) + 10_000,
+              Math.round((cue.text.length * 300) / effectiveSpeed) + 10_000
+            );
+            const clearWatchdog = () => {
               if (timerRef.current !== null) {
                 clearTimeout(timerRef.current);
                 timerRef.current = null;
               }
+            };
+            const onBoundary = () => {
+              if (settled || runId !== runIdRef.current) return;
+              const now = Date.now();
+              if (!started) {
+                started = true;
+                startedAt = now;
+              }
+              hasBoundary = true;
+              lastProgressAt = now;
+              lastCheckAt = now;
+              observedSpeaking ||= synth.speaking;
+              idleSince = null;
+            };
+            const advance = () => {
+              if (settled || runId !== runIdRef.current) return;
+              settled = true;
+              clearWatchdog();
+              utterance.removeEventListener('boundary', onBoundary);
+              if (utteranceRef.current === utterance) {
+                utteranceRef.current = null;
+              }
               playCueStep(list, index + 1, nextSpeed, runId);
+            };
+            const scheduleWatchdog = (delayMs: number) => {
+              clearWatchdog();
+              timerRef.current = setTimeout(checkWatchdog, delayMs);
+            };
+            const checkWatchdog = () => {
+              if (settled || runId !== runIdRef.current) return;
+              const now = Date.now();
+              const delta = Math.max(0, now - lastCheckAt);
+              lastCheckAt = now;
+              if (synth.speaking) {
+                observedSpeaking = true;
+              }
+              if (!started) {
+                if (
+                  (synth.speaking || synth.pending) &&
+                  now - spokenAt < 12_000
+                ) {
+                  scheduleWatchdog(1000);
+                  return;
+                }
+                advance();
+                return;
+              }
+              if (synth.paused) {
+                startedAt += delta;
+                lastProgressAt += delta;
+                idleSince = null;
+                scheduleWatchdog(2000);
+                return;
+              }
+              if (observedSpeaking && !synth.speaking && !synth.pending) {
+                if (idleSince === null) {
+                  idleSince = now;
+                  scheduleWatchdog(1500);
+                  return;
+                }
+                if (now - idleSince >= 1500) {
+                  advance();
+                  return;
+                }
+                scheduleWatchdog(1500 - (now - idleSince));
+                return;
+              }
+              idleSince = null;
+              if (hasBoundary) {
+                const sinceBoundary = now - lastProgressAt;
+                if (sinceBoundary >= 15_000) {
+                  advance();
+                  return;
+                }
+                scheduleWatchdog(Math.min(2000, 15_000 - sinceBoundary));
+                return;
+              }
+              const elapsed = now - startedAt;
+              if (elapsed >= noBoundaryCeilingMs) {
+                advance();
+                return;
+              }
+              scheduleWatchdog(Math.min(2000, noBoundaryCeilingMs - elapsed));
             };
             const fallbackDurationMs = Math.min(
               4500,
@@ -659,14 +756,32 @@ export function DocAudioPlayer({
             );
             const fallbackOnError = () => {
               if (settled || runId !== runIdRef.current) return;
-              if (timerRef.current !== null) {
-                clearTimeout(timerRef.current);
-              }
+              clearWatchdog();
               timerRef.current = setTimeout(advance, fallbackDurationMs);
             };
             listenerAbortRef.current?.abort();
             const controller = new AbortController();
             listenerAbortRef.current = controller;
+            // Retain active utterance so Chromium does not GC it before `end`.
+            utteranceRef.current = utterance;
+            utterance.addEventListener(
+              'start',
+              () => {
+                if (settled || runId !== runIdRef.current) return;
+                const now = Date.now();
+                started = true;
+                startedAt = now;
+                lastProgressAt = now;
+                lastCheckAt = now;
+                observedSpeaking ||= synth.speaking;
+                idleSince = null;
+                scheduleWatchdog(2000);
+              },
+              { once: true, signal: controller.signal }
+            );
+            utterance.addEventListener('boundary', onBoundary, {
+              signal: controller.signal,
+            });
             utterance.addEventListener('end', advance, {
               once: true,
               signal: controller.signal,
@@ -675,13 +790,11 @@ export function DocAudioPlayer({
               once: true,
               signal: controller.signal,
             });
-            window.speechSynthesis.cancel();
-            window.speechSynthesis.speak(utterance);
-            const maxWait = Math.min(
-              15_000,
-              Math.max(1800, Math.round((cue.endMs - cue.startMs) * 1.4))
-            );
-            timerRef.current = setTimeout(advance, maxWait);
+            if (synth.speaking || synth.pending) {
+              synth.cancel();
+            }
+            synth.speak(utterance);
+            scheduleWatchdog(4000);
             return;
           } catch {
             // Fall through to deterministic timer when speechSynthesis throws

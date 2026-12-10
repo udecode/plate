@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-fix-doc-audio-read-aloud-cutoff",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-fix-doc-audio-read-aloud-cutoff.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Wait for active Web Speech utterances to finish before advancing cues",
+  "targets": [
+    {
+      "name": "doc-audio",
+      "files": ["apps/www/src/registry/components/editor/doc-audio.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-doc-audio-wait-active-web-speech-3c34d2ab",
+      "kind": "fix",
+      "summary": "Wait for active Web Speech utterances to finish before advancing cues",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["doc-audio"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-fix-doc-audio-read-aloud-cutoff",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
