@@ -33,7 +33,6 @@ export type MergeOp = Readonly<{
   beforeSecondText: InkText;
   firstId: string;
   kind: 'merge';
-  mergeInsLen: number;
   mergeLeftOffset: number;
   mergeRightTrim: number;
   secondId: string;
@@ -49,6 +48,7 @@ export type WorkingBlock = {
   lines: readonly InkLine[];
   liveVoids: boolean;
   runs: readonly InkRun[];
+  sourceCopy?: InkCopy;
   text: string;
   top: number;
   voids?: string;
@@ -102,17 +102,25 @@ const shiftRuns = (
     start: r.start + dOffset,
   }));
 
-const asCopy = (b: WorkingBlock): InkCopy => ({
-  block: b.block,
-  height: b.height,
-  id: '',
-  lines: b.lines,
-  text: b.text,
-  ...(b.voids === undefined ? {} : { voids: b.voids }),
-  width: b.width,
-});
+export const asCopy = (b: WorkingBlock): InkCopy => {
+  if (b.sourceCopy) return b.sourceCopy;
 
-const asMarkBlock = (b: WorkingBlock) => ({
+  const built: InkCopy = {
+    block: b.block,
+    height: b.height,
+    id: '',
+    lines: b.lines,
+    text: b.text,
+    ...(b.voids === undefined ? {} : { voids: b.voids }),
+    width: b.width,
+  };
+
+  b.sourceCopy = built;
+
+  return built;
+};
+
+export const asMarkBlock = (b: WorkingBlock) => ({
   copy: '',
   left: b.left,
   runs: b.runs,
@@ -156,49 +164,6 @@ const clipRun = (
     start: copyStart,
     width: w,
   };
-};
-
-const isSpanPurelyDeleted = (
-  start: number,
-  end: number,
-  edits: readonly StepEdit[]
-): boolean => {
-  const isPoint = start === end;
-  let s = start;
-  let e = end;
-  let collapsed = false;
-
-  for (const { delEnd, delStart, insLen } of edits) {
-    const hit =
-      collapsed || isPoint
-        ? delStart <= s && delEnd >= s
-        : delStart <= e && delEnd >= s;
-
-    if (insLen > 0 && hit) return false;
-
-    const delta = insLen - (delEnd - delStart);
-
-    if (
-      (isPoint && delStart < s && s < delEnd) ||
-      (!isPoint && delStart <= s && e <= delEnd && delEnd > delStart)
-    ) {
-      s = delStart;
-      e = delStart;
-      collapsed = true;
-    } else if (delEnd <= s) {
-      s += delta;
-      e += delta;
-    } else if (!isPoint && delStart < e) {
-      s = delStart <= s ? delStart + insLen : s;
-      e = delEnd >= e && delStart > s ? delStart : e + delta;
-      if (e <= s) {
-        e = s;
-        collapsed = true;
-      }
-    }
-  }
-
-  return collapsed;
 };
 
 const copyOffsetFor = (
@@ -416,6 +381,34 @@ const sliceWorkingBlock = (
     Math.max(source.width, 1),
     Math.max(1, prefix.length * avgCharW)
   );
+  const firstBase = baseLines[0];
+
+  if (
+    direction !== 'rtl' &&
+    baseLines.length === 1 &&
+    firstBase &&
+    !prefix.includes('\n') &&
+    prefixW + firstBase.width <= source.width
+  ) {
+    return {
+      block: destId,
+      height: baseH,
+      left: source.left + (shiftOriginX ? leftTrim : 0) - prefixW,
+      lines: [
+        {
+          ...firstBase,
+          end: fullText.length,
+          width: prefixW + firstBase.width,
+        },
+      ],
+      liveVoids,
+      runs: shiftRuns(shiftedRuns, prefix.length, prefixW),
+      text: fullText,
+      top: source.top + topShift,
+      ...(nextVoids === undefined ? {} : { voids: nextVoids }),
+      width: source.width,
+    };
+  }
 
   return {
     block: destId,
@@ -935,38 +928,4 @@ export const applyMergeToWorkingMark = (
   mark.changed = true;
 
   return true;
-};
-
-export const isWorkingMarkPurelyDeleted = (
-  mark: WorkingMark,
-  tracks: ReadonlyMap<
-    string,
-    Readonly<{ beforeText: InkText; edits: readonly StepEdit[] }>
-  >
-): boolean => {
-  if (mark.dropped || mark.margin || mark.isDigitized) return false;
-
-  let sawAny = false;
-
-  for (const block of mark.blocks) {
-    const track =
-      block.lines.length > 0 && block.runs.length > 0
-        ? tracks.get(block.block)
-        : undefined;
-
-    if (!track) return false;
-    const matched = matchMarkBlock(
-      asCopy(block),
-      asMarkBlock(block),
-      track.beforeText
-    );
-
-    if (matched.kind === 'changed' || matched.runs.length === 0) return false;
-    for (const run of matched.runs) {
-      sawAny = true;
-      if (!isSpanPurelyDeleted(run.start, run.end, track.edits)) return false;
-    }
-  }
-
-  return sawAny;
 };

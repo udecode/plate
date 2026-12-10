@@ -266,10 +266,22 @@ export const advanceInkPlaces = (
 
   for (const id of copiesChanged) untrackCopy(places, id);
   if (marksChanged.length > 0) {
-    const droppedIds = new Set(marksChanged);
+    const changedIds = new Set(marksChanged);
+    const candidateCopies = new Set<string>();
 
-    for (const mark of [...places.indexed.keys()]) {
-      if (droppedIds.has(mark.id)) places.indexed.delete(mark);
+    for (const [mark, indexed] of [...places.indexed.entries()]) {
+      if (!changedIds.has(mark.id)) continue;
+      places.indexed.delete(mark);
+      for (const copy of indexed.copies) {
+        places.blocks.get(copy.block)?.marks.delete(mark);
+        candidateCopies.add(copy.id);
+      }
+    }
+    if (candidateCopies.size > 0) {
+      for (const indexed of places.indexed.values()) {
+        for (const copy of indexed.copies) candidateCopies.delete(copy.id);
+      }
+      for (const cid of candidateCopies) untrackCopy(places, cid);
     }
   }
   if (
@@ -379,7 +391,6 @@ export const readInkIndexedMark = (
 
     const entry = places.blocks.get(copy.block);
 
-    entry?.marks.add(mark);
     if (!aligned) continue;
 
     const place = places.held.get(copy.id);
@@ -408,6 +419,10 @@ export const readInkIndexedMark = (
     if (!now || matchMarkBlock(copy, block, now).kind === 'changed') {
       aligned = false;
     }
+  }
+
+  for (const copy of copies) {
+    places.blocks.get(copy.block)?.marks.add(mark);
   }
 
   const indexed: InkIndexedMark = { aligned, copies };

@@ -475,11 +475,35 @@ export const invertRecordOps = (
 
 export const filterRecordOps = (
   ops: RecordOps,
-  keep: (set: string) => boolean
+  keep: (set: string) => boolean,
+  keepEntry?: (set: string, id: string, value: string | null) => boolean
 ): RecordOps => {
-  if ([...ops.keys()].every(keep)) return ops;
+  if (!keepEntry) {
+    if ([...ops.keys()].every(keep)) return ops;
 
-  return new Map([...ops].filter(([set]) => keep(set)));
+    return new Map([...ops].filter(([set]) => keep(set)));
+  }
+
+  let changed = false;
+  const next = new Map<string, ReadonlyMap<string, string | null>>();
+
+  for (const [set, entries] of ops) {
+    if (keep(set)) {
+      next.set(set, entries);
+      continue;
+    }
+
+    const kept = new Map<string, string | null>();
+
+    for (const [id, value] of entries) {
+      if (keepEntry(set, id, value)) kept.set(id, value);
+      else changed = true;
+    }
+    if (kept.size > 0) next.set(set, kept);
+    else changed = true;
+  }
+
+  return changed ? next : ops;
 };
 
 /** The writes that turn `before` into `after`, walking only changed sets. */

@@ -9,8 +9,14 @@ import { type InkLayoutChange, keepsLayouts } from './inkWatch.internal';
 
 const near = (a: number, b: number) => Math.abs(a - b) <= INK_MOVE_TOLERANCE;
 
+type KeptLayout = Readonly<{
+  layout: InkMeasuredBlock;
+  scrollLeft: number;
+  scrollTop: number;
+}>;
+
 export const createInkLayouts = () => {
-  let kept = new WeakMap<Element, InkMeasuredBlock>();
+  let kept = new WeakMap<Element, KeptLayout>();
 
   return {
     changed: (change: InkLayoutChange, within?: Element) => {
@@ -27,7 +33,7 @@ export const createInkLayouts = () => {
         for (const inner of within.querySelectorAll('*')) kept.delete(inner);
       }
     },
-    lines: (element: Element) => kept.get(element)?.lines,
+    lines: (element: Element) => kept.get(element)?.layout.lines,
     measure: (
       element: Element,
       text: string,
@@ -35,20 +41,35 @@ export const createInkLayouts = () => {
       origin: InkLayerOrigin,
       fresh = false
     ): InkMeasuredBlock | undefined => {
-      const layout = fresh ? undefined : kept.get(element);
+      const entry = fresh ? undefined : kept.get(element);
 
       if (
-        layout &&
-        near(layout.box.width, box.width) &&
-        near(layout.box.height, box.height)
+        entry &&
+        near(entry.layout.box.width, box.width) &&
+        near(entry.layout.box.height, box.height)
       ) {
-        return layout.movedTo(box, origin);
+        const dScrollX = element.scrollLeft - entry.scrollLeft;
+        const dScrollY = element.scrollTop - entry.scrollTop;
+
+        return entry.layout.movedTo(
+          dScrollX !== 0 || dScrollY !== 0
+            ? { ...box, left: box.left - dScrollX, top: box.top - dScrollY }
+            : box,
+          origin
+        );
       }
 
       const measured = measureInkBlock(element, text, origin);
 
-      if (measured) kept.set(element, measured);
-      else if (fresh) kept.delete(element);
+      if (measured) {
+        kept.set(element, {
+          layout: measured,
+          scrollLeft: element.scrollLeft,
+          scrollTop: element.scrollTop,
+        });
+      } else if (fresh) {
+        kept.delete(element);
+      }
 
       return measured;
     },

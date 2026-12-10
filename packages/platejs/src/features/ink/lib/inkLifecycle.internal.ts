@@ -17,70 +17,25 @@ import {
   TextApi,
   visitDocumentChangeSections,
 } from '../../../facade';
-import type { InkCopy, InkMark, InkMarkInput } from './BaseInkPlugin';
-import { INK_VOID, type InkText } from './inkDiff.internal';
+import type { InkText } from './inkDiff.internal';
 import {
   applyMergeToWorkingMark,
   applySplitToWorkingMark,
-  isWorkingMarkPurelyDeleted,
   type LifecycleOp,
   type StepEdit,
-  type WorkingBlock,
   type WorkingMark,
 } from './inkLifecycleGeometry.internal';
 import { inkText } from './inkMatch.internal';
 import { COPIES, DIGITIZED, idOf, MARKS } from './inkPlaces.internal';
+import {
+  encodeAndWriteWorkingMark,
+  type InkLifecycleCodec,
+  isWorkingMarkPurelyDeleted,
+  type LifecycleTx,
+  toWorkingMark,
+} from './inkSplitReconcile.internal';
 
-type SavedRecord = Readonly<Record<string, unknown>>;
 type Schema = EditorCoreStateView['schema'];
-type LifecycleTx = Readonly<{
-  nodes: Readonly<{ byId: (id: string) => Readonly<{ node: Node }> | null }>;
-  records: Readonly<{
-    drop: (set: string, id: string) => void;
-    patch: (
-      set: string,
-      id: string,
-      delta: Readonly<{ set?: SavedRecord }>
-    ) => void;
-    put: (set: string, id: string, record: SavedRecord) => void;
-  }>;
-  schema: Schema;
-  tags: Readonly<{ has: (tag: string) => boolean }>;
-  value: () => EditorDocumentValue;
-}>;
-type EncodedMark = Readonly<{
-  copies: ReadonlyArray<Readonly<{ id: string; record: SavedRecord }>>;
-  mark: SavedRecord;
-}>;
-
-export type InkLifecycleCodec = Readonly<{
-  canRemoveMarkAuthor: (editor: RuntimeAnyEditor, author: unknown) => boolean;
-  copiesOf: (record: SavedRecord) => readonly string[] | null;
-  decodeMark: (
-    id: string,
-    record: SavedRecord,
-    copies: RecordSetVersion
-  ) => InkMark | undefined;
-  encodeMark: (
-    input: InkMarkInput,
-    author: string,
-    voidsOf: (block: string, text: string) => string | undefined
-  ) => EncodedMark;
-  isDigitized: (
-    editor: RuntimeAnyEditor,
-    digitized: RecordSetVersion | undefined,
-    id: string
-  ) => boolean;
-  isInkRefusal: (error: unknown) => boolean;
-  readCopy: (copies: RecordSetVersion, id: string) => InkCopy | undefined;
-  writeEncodedMark: (
-    tx: LifecycleTx,
-    id: string,
-    encoded: EncodedMark,
-    points: string,
-    replaceExisting: boolean
-  ) => void;
-}>;
 
 type PendingLifecycle = {
   ops: LifecycleOp[];
@@ -468,7 +423,6 @@ export const recordInkTransactionChange = ({
         beforeSecondText,
         firstId: b0.id,
         kind: 'merge',
-        mergeInsLen: insLen,
         mergeLeftOffset: leftOff,
         mergeRightTrim: rightTrim,
         secondId: merged.id,
@@ -538,50 +492,6 @@ const collectTouchedBlocks = (ops: readonly LifecycleOp[]): Set<string> => {
   }
 
   return touched;
-};
-
-const toWorkingMark = (
-  id: string,
-  mark: InkMark,
-  points: string,
-  copies: RecordSetVersion,
-  codec: InkLifecycleCodec,
-  isDigitized: boolean
-): WorkingMark | null => {
-  const blocks: WorkingBlock[] = [];
-
-  for (const block of mark.blocks) {
-    const copy = codec.readCopy(copies, block.copy);
-
-    if (!copy) return null;
-    blocks.push({
-      block: copy.block,
-      height: copy.height,
-      left: block.left,
-      lines: copy.lines,
-      liveVoids: false,
-      runs: block.runs,
-      text: copy.text,
-      top: block.top,
-      ...(copy.voids === undefined ? {} : { voids: copy.voids }),
-      width: copy.width,
-    });
-  }
-
-  return {
-    at: mark.at,
-    author: mark.author,
-    blocks,
-    brush: mark.brush,
-    changed: false,
-    direction: mark.direction,
-    dropped: false,
-    id,
-    isDigitized,
-    ...(mark.margin ? { margin: mark.margin } : {}),
-    points,
-    samples: mark.samples,
-  };
 };
 
 export const reconcileInkLifecycle = (
@@ -765,7 +675,10 @@ export const reconcileInkLifecycle = (
       const missingOrEmptied = wm.blocks.some(
         (b) =>
           !tx.nodes.byId(b.block) ||
-          (!wm.margin && b.lines.length > 0 && finalEmptied.has(b.block))
+          (!wm.margin &&
+            !wm.isDigitized &&
+            b.lines.length > 0 &&
+            finalEmptied.has(b.block))
       );
 
       if (missingOrEmptied) {
@@ -779,66 +692,7 @@ export const reconcileInkLifecycle = (
       continue;
     }
     if (!wm.changed || wm.blocks.length === 0) continue;
-
-    const liveVoidsByBlock = new Map<string, string | undefined>();
-    const blocksInput: InkMarkInput['blocks'] = wm.blocks.map((b) => {
-      let resolvedVoids: string | undefined;
-
-      if (b.text.includes(INK_VOID)) {
-        if (b.liveVoids) {
-          if (!liveVoidsByBlock.has(b.block)) {
-            const holder = tx.nodes.byId(b.block);
-
-            liveVoidsByBlock.set(
-              b.block,
-              holder ? inkText(tx.schema, holder.node).voids : undefined
-            );
-          }
-          resolvedVoids = liveVoidsByBlock.get(b.block) ?? b.voids;
-        } else {
-          resolvedVoids = b.voids;
-        }
-      }
-
-      return {
-        block: b.block,
-        height: b.height,
-        left: b.left,
-        lines: b.lines,
-        runs: b.runs,
-        text: b.text,
-        top: b.top,
-        ...(resolvedVoids === undefined ? {} : { voids: resolvedVoids }),
-        width: b.width,
-      };
-    });
-
-    let encoded: EncodedMark;
-
-    try {
-      encoded = codec.encodeMark(
-        {
-          at: wm.at,
-          blocks: blocksInput,
-          brush: wm.brush,
-          direction: wm.direction,
-          ...(wm.margin ? { margin: wm.margin } : {}),
-          samples: wm.samples,
-        },
-        wm.author,
-        (blockId, text) => {
-          if (!text.includes(INK_VOID)) return undefined;
-          const holder = tx.nodes.byId(blockId);
-
-          return holder ? inkText(tx.schema, holder.node).voids : undefined;
-        }
-      );
-    } catch (error) {
-      if (codec.isInkRefusal(error)) continue;
-      throw error;
-    }
-
-    codec.writeEncodedMark(tx, wm.id, encoded, wm.points, true);
+    if (!encodeAndWriteWorkingMark(tx, wm, codec)) continue;
     for (const cid of originalCopyIds.get(wm.id) ?? []) {
       supersededCopies.add(cid);
     }
@@ -853,10 +707,12 @@ export const reconcileInkLifecycle = (
       finalCopies,
       codec.copiesOf
     );
+    const historyCopies = codec.historyCopyIds(editor);
 
     for (const cid of supersededCopies) {
       if (
         !finalIndex.copyRefCounts.has(cid) &&
+        !historyCopies.has(cid) &&
         readRecord(finalCopies, cid) !== undefined
       ) {
         tx.records.drop(COPIES, cid);

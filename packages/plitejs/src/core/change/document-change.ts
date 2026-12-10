@@ -1969,7 +1969,9 @@ export const withDocumentChangeRecords = (
 /** @internal */
 export const filterDocumentChangeRecordSets = (
   change: DocumentChange,
-  keep: (set: string) => boolean
+  keep: (set: string) => boolean,
+  keepStep: (step: V4RecordStep) => boolean = (step) => keep(step.recordSet),
+  keepEntry?: (set: string, id: string, value: string | null) => boolean
 ): DocumentChange => {
   const currentRecords = getInternalDocumentChangeRecords(change);
   const filteredRaw =
@@ -1977,15 +1979,13 @@ export const filterDocumentChangeRecordSets = (
       ? change
       : withDocumentChangeRecords(
           change,
-          filterRecordOps(currentRecords, keep)
+          filterRecordOps(currentRecords, keep, keepEntry)
         );
   const existingRecordSteps = getV4RecordSteps(filteredRaw);
 
   if (existingRecordSteps.length === 0) return filteredRaw;
 
-  const keptRecordSteps = existingRecordSteps.filter((step) =>
-    keep(step.recordSet)
-  );
+  const keptRecordSteps = existingRecordSteps.filter(keepStep);
 
   if (keptRecordSteps.length === existingRecordSteps.length) return filteredRaw;
 
@@ -1993,7 +1993,7 @@ export const filterDocumentChangeRecordSets = (
   const existingSteps = state.steps;
   const filteredSteps = existingSteps
     ? existingSteps.filter(
-        (step) => step.op !== 'patch_record' || keep(step.recordSet)
+        (step) => step.op !== 'patch_record' || keepStep(step)
       )
     : null;
 
@@ -2034,12 +2034,45 @@ export const filterDocumentChangeRecordSets = (
 /** @internal */
 export const withoutRetainedRecordSets = (
   change: DocumentChange,
-  recordSets: ReadonlyMap<string, Readonly<{ history?: 'retain' | 'undo' }>>
-) =>
-  filterDocumentChangeRecordSets(
+  recordSets: ReadonlyMap<
+    string,
+    Readonly<{
+      history?: 'retain' | 'undo';
+      namedBy?: Readonly<{ set: string }>;
+    }>
+  >
+): DocumentChange => {
+  const patchedSets = new Set<string>();
+
+  for (const step of getV4RecordSteps(change)) {
+    if (step.action === 'patch') patchedSets.add(step.recordSet);
+  }
+
+  return filterDocumentChangeRecordSets(
     change,
-    (set) => recordSets.get(set)?.history !== 'retain'
+    (set) => recordSets.get(set)?.history !== 'retain',
+    (step) => {
+      const spec = recordSets.get(step.recordSet);
+
+      if (spec?.history !== 'retain') return true;
+
+      return (
+        step.action === 'put' &&
+        spec.namedBy !== undefined &&
+        patchedSets.has(spec.namedBy.set)
+      );
+    },
+    (set, _id, value) => {
+      const spec = recordSets.get(set);
+
+      return (
+        value !== null &&
+        spec?.namedBy !== undefined &&
+        patchedSets.has(spec.namedBy.set)
+      );
+    }
   );
+};
 
 /** @internal */
 export const withInternalDocumentRootChange = (

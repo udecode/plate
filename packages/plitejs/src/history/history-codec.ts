@@ -43,6 +43,7 @@ import {
   readRecordMeta,
   readRecordWriteId,
 } from '../core/change/v4/record-steps';
+import type { V4Step } from '../core/change/v4/types';
 import {
   getCompiledEditorSchema,
   getPluginRegistry as getInternalPluginRegistry,
@@ -168,11 +169,89 @@ const decodeRecord = (input: Readonly<Record<string, unknown>>) => {
     : factsFromJSON({ kind: 'recorded', roots: input.record });
 };
 
+const collectRetainedNamedPuts = (
+  editor: AnyEditor,
+  change: DocumentChange,
+  base: EditorDocumentValue
+): Readonly<{
+  immutable: Record<string, Record<string, string>>;
+  mutableSteps: readonly V4Step[];
+}> => {
+  const { recordSets } = getCompiledEditorSchema(editor);
+  const retainedNamed = [...recordSets].filter(
+    ([, spec]) => spec.history === 'retain' && spec.namedBy !== undefined
+  );
+
+  if (retainedNamed.length === 0) return { immutable: {}, mutableSteps: [] };
+
+  const ops = getInternalDocumentChangeRecords(change);
+  const existingPuts = new Set<string>();
+
+  for (const [set, entries] of ops) {
+    for (const [id, value] of entries) {
+      if (value !== null) existingPuts.add(`${set}\0${id}`);
+    }
+  }
+  for (const step of getV4RecordSteps(change)) {
+    if (step.action === 'put') {
+      existingPuts.add(`${step.recordSet}\0${step.id}`);
+    }
+  }
+
+  const beforeStore = getValueRecords(base);
+  const afterStore = getValueRecords(change.apply(base));
+  const immutable: Record<string, Record<string, string>> = {};
+  const mutableSteps: V4Step[] = [];
+
+  for (const [named, spec] of retainedNamed) {
+    const { namedBy } = spec;
+
+    if (!namedBy) continue;
+    for (const id of changedIdsForSet(change, ops, namedBy.set)) {
+      const beforeText = getRecordText(beforeStore, namedBy.set, id);
+      const afterText = getRecordText(afterStore, namedBy.set, id);
+
+      // Only carry retained targets for mutable patches on an existing record;
+      // recreating a dropped record keeps `addsMissingName` fail-closed.
+      if (beforeText === undefined || afterText === undefined) continue;
+      const had = namesOf(namedBy.names, beforeText);
+
+      for (const name of namesOf(namedBy.names, afterText)) {
+        if (typeof name !== 'string' || had.includes(name)) continue;
+        const key = `${named}\0${name}`;
+
+        if (existingPuts.has(key)) continue;
+
+        const targetText = getRecordText(beforeStore, named, name);
+
+        if (targetText === undefined) continue;
+        existingPuts.add(key);
+
+        if (spec.mutable) {
+          mutableSteps.push({
+            action: 'put',
+            id: name,
+            op: 'patch_record',
+            record: JSON.parse(targetText) as Record<string, unknown>,
+            recordSet: named,
+            writeId: `hist-named:${named}:${name}`,
+          });
+        } else {
+          immutable[named] ??= {};
+          immutable[named][name] = targetText;
+        }
+      }
+    }
+  }
+
+  return { immutable, mutableSteps };
+};
+
 const ensureV4ChangeJson = (
   editor: AnyEditor,
   change: DocumentChange,
   base?: EditorDocumentValue
-) => {
+): ReturnType<DocumentChange['toJSON']> => {
   if (!change.empty && getV4Steps(change) === null && base !== undefined) {
     const compiled = getCompiledEditorSchema(editor);
     const isSetValued = compiled
@@ -194,7 +273,43 @@ const ensureV4ChangeJson = (
     );
   }
 
-  return change.toJSON();
+  const json = change.toJSON();
+
+  if (base !== undefined && !change.empty && Array.isArray(json.steps)) {
+    const { immutable, mutableSteps } = collectRetainedNamedPuts(
+      editor,
+      change,
+      base
+    );
+    const immutableSets = Object.keys(immutable);
+
+    if (immutableSets.length > 0 || mutableSteps.length > 0) {
+      const nextRecords: Record<string, Record<string, string | null>> = {};
+
+      if (json.records) {
+        for (const [set, entries] of Object.entries(json.records)) {
+          nextRecords[set] = { ...entries };
+        }
+      }
+
+      for (const set of immutableSets) {
+        nextRecords[set] = {
+          ...nextRecords[set],
+          ...immutable[set],
+        };
+      }
+
+      return {
+        ...json,
+        ...(immutableSets.length > 0 ? { records: nextRecords } : {}),
+        ...(mutableSteps.length > 0
+          ? { steps: [...mutableSteps, ...json.steps] }
+          : {}),
+      };
+    }
+  }
+
+  return json;
 };
 
 const encodeBatch = (

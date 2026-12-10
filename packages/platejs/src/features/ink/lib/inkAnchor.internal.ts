@@ -469,13 +469,24 @@ export const matchMarkBlock = (
     if (!elastic) return { kind: 'changed' };
 
     const firstRun = block.runs[group.indices[0]];
+    let minLeft = firstRun.left;
+    let maxRight = firstRun.left + firstRun.width;
+
+    for (let i = 1; i < group.indices.length; i += 1) {
+      const r = block.runs[group.indices[i]];
+
+      minLeft = Math.min(minLeft, r.left);
+      maxRight = Math.max(maxRight, r.left + r.width);
+    }
 
     mapped.push({
       ...firstRun,
       copyEnd: group.end,
       copyStart: group.start,
       end: elastic.end,
+      left: minLeft,
       start: elastic.start,
+      width: maxRight - minLeft,
     });
   }
 

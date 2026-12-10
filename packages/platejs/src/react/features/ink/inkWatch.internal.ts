@@ -5,6 +5,10 @@ import {
   inkLayerOriginOf,
   sameInkBox,
 } from './inkMeasure.internal';
+import {
+  isVirtualizedEditable,
+  isVirtualizedSpacer,
+} from './inkScrollClip.internal';
 
 /**
  * What may have changed for the words in the layer.
@@ -18,11 +22,11 @@ import {
  * - `styles`: the named element's class, `dir`, `lang` or `style` changed. No
  *   layout holds of a block that holds it or that it holds.
  */
-export type InkLayoutChange = 'boxes' | 'scroll' | 'styles' | 'words';
+export type InkLayoutChange = 'boxes' | 'mount' | 'scroll' | 'styles' | 'words';
 
 /** Whether every line layout measured before the change still holds. */
 export const keepsLayouts = (change: InkLayoutChange) =>
-  change === 'boxes' || change === 'scroll';
+  change === 'boxes' || change === 'mount' || change === 'scroll';
 
 const INK_LAYOUT_ATTRIBUTES = ['class', 'dir', 'lang', 'style'];
 
@@ -163,7 +167,11 @@ const isStyleSheet = (target: EventTarget | null) =>
 export const observeInkLayout = (
   editable: HTMLElement,
   layer: HTMLElement,
-  report: (change: InkLayoutChange, within?: Element) => void
+  report: (
+    change: InkLayoutChange,
+    within?: Element,
+    touched?: readonly Element[]
+  ) => void
 ): (() => void) => {
   const document = editable.ownerDocument;
   let stopped = false;
@@ -177,8 +185,12 @@ export const observeInkLayout = (
   let rootFrame = 0;
   let looks = 0;
 
-  const emit = (change: InkLayoutChange, within?: Element) => {
-    if (!stopped) report(change, within);
+  const emit = (
+    change: InkLayoutChange,
+    within?: Element,
+    touched?: readonly Element[]
+  ) => {
+    if (!stopped) report(change, within, touched);
   };
 
   const look = (sure: boolean, change: InkLayoutChange = 'boxes') => {
@@ -317,18 +329,34 @@ export const observeInkLayout = (
   });
   const mutated = new MutationObserver((records) => {
     const named = new Map<Element, InkLayoutChange>();
+    const mounted: Element[] = [];
+    const virtualized = isVirtualizedEditable(editable);
 
-    for (const { target, type } of records) {
+    for (const { addedNodes, removedNodes, target, type } of records) {
+      if (virtualized && type === 'childList' && target === editable) {
+        for (const node of addedNodes) {
+          if (node instanceof Element) mounted.push(node);
+        }
+        for (const node of removedNodes) {
+          if (node instanceof Element) mounted.push(node);
+        }
+        continue;
+      }
+
       const element = target instanceof Element ? target : target.parentElement;
 
       if (!element) continue;
       if (type !== 'attributes') {
         if (!named.has(element)) named.set(element, 'words');
-      } else if (element !== editable) {
+      } else if (
+        element !== editable &&
+        !isVirtualizedSpacer(element, editable)
+      ) {
         // `restyle` reports the Editable's own attributes.
         named.set(element, 'styles');
       }
     }
+    if (mounted.length > 0) emit('mount', editable, mounted);
     for (const [element, change] of named) emit(change, element);
   });
 

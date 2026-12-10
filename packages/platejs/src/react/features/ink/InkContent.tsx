@@ -660,6 +660,8 @@ function InkLayer({
       }, SETTLE_MS);
     };
     const schedule = () => {
+      cancelMove?.();
+      cancelMove = undefined;
       cancelPaint ??= requestMeasure(view, {
         key: paintKey,
         read: () => (printing ? placer.placeEvery() : placer.place()),
@@ -673,11 +675,16 @@ function InkLayer({
       }
     };
     const onScroll = ({ target }: Event) => {
-      if (
+      const inner =
         target instanceof Element &&
         target !== editable &&
-        editable.contains(target)
-      ) {
+        editable.contains(target);
+
+      if (inner) {
+        picker.layoutChanged();
+        if (!placer.scrollAffectsInk(target)) return;
+        schedule();
+
         return;
       }
       picker.layoutChanged();
@@ -687,16 +694,18 @@ function InkLayer({
         stopArrival?.();
         stopArrival = whenIdle(arrive, ARRIVE_MS);
       }
-      cancelMove ??= requestMeasure(view, {
-        key: moveKey,
-        read: () => placer.follow(painted),
-        write: (ink) => {
-          cancelMove = undefined;
-          if (ink !== painted.ink) {
-            surface.paint(ink);
-          }
-        },
-      });
+      if (!cancelPaint) {
+        cancelMove ??= requestMeasure(view, {
+          key: moveKey,
+          read: () => placer.follow(painted),
+          write: (ink) => {
+            cancelMove = undefined;
+            if (ink !== painted.ink) {
+              surface.paint(ink);
+            }
+          },
+        });
+      }
       settleLater();
     };
     const onPrint = () => {
@@ -718,13 +727,17 @@ function InkLayer({
       if (!placer.commitAffectsInk(commit)) return;
       schedule();
     });
-    const stopLayout = observeInkLayout(editable, layer, (change, within) => {
-      const needsPlace = placer.layoutChanged(change, within);
+    const stopLayout = observeInkLayout(
+      editable,
+      layer,
+      (change, within, touched) => {
+        const needsPlace = placer.layoutChanged(change, within, touched);
 
-      attached.layoutChanged(change);
-      picker.layoutChanged();
-      if (needsPlace) schedule();
-    });
+        attached.layoutChanged(change);
+        picker.layoutChanged();
+        if (needsPlace) schedule();
+      }
+    );
     const onResize = () => {
       picker.layoutChanged();
       schedule();
@@ -778,6 +791,7 @@ function InkLayer({
       win?.removeEventListener('afterprint', onAfterPrint);
       attached.detach();
       picker.detach();
+      surface.destroy();
     };
   }, [editableRef, editor, layer, surface, view]);
 

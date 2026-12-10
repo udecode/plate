@@ -492,10 +492,12 @@ export const placeMark = ({
     return now ? [{ block, copy: copies[index], now }] : [];
   });
 
-  if (blocks.length < mark.blocks.length) return null;
+  if (blocks.length === 0 || blocks.length < mark.blocks.length) return null;
 
-  const firstLive = blocks[0].now;
-  const layerWidth = firstLive.box.left + firstLive.box.width + margins.right;
+  const maxBlockRight = Math.max(
+    ...blocks.map((b) => b.now.box.left + b.now.box.width)
+  );
+  const layerWidth = maxBlockRight + margins.right;
   const hasLayerWidth =
     Number.isFinite(layerWidth) && layerWidth > LAYER_CLAMP_INSET * 2;
 

@@ -11,14 +11,52 @@ import {
   type InkMatchedRun,
   lineOf,
 } from './inkAnchor.internal';
+import { measureLiveRunSegments } from './inkFieldContour.internal';
 import { projectTopologicalBox } from './inkFieldReflow.internal';
 import type { InkBox, InkLiveBlock } from './inkMatch.internal';
 
 const RTL_CHAR = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
-const LTR_CHAR = /[A-Za-z]/;
+const LTR_CHAR =
+  /[A-Za-z0-9\u00C0-\u02B8\u0370-\u058F\u0900-\u1FFF\u2C00-\uD7FF\uF900-\uFAFF]/;
 
-const isRtlText = (text: string, fallbackRtl: boolean) =>
-  RTL_CHAR.test(text) ? true : LTR_CHAR.test(text) ? false : fallbackRtl;
+const isRtlText = (text: string, fallbackRtl: boolean) => {
+  const hasRtl = RTL_CHAR.test(text);
+  const hasLtr = LTR_CHAR.test(text);
+
+  if (hasRtl && !hasLtr) return true;
+  if (hasLtr && !hasRtl) return false;
+
+  return fallbackRtl;
+};
+
+const isSavedRunsRtl = (
+  copy: InkCopy,
+  block: InkMarkBlock,
+  blockIsRtl: boolean
+): boolean => {
+  const ordered = block.runs
+    .filter((r) => r.end > r.start)
+    .sort((a, b) => a.start - b.start);
+
+  if (ordered.length >= 2) {
+    const first = ordered[0];
+    const last = ordered.at(-1);
+
+    if (last) {
+      const firstMid = first.left + first.width / 2;
+      const lastMid = last.left + last.width / 2;
+
+      if (Math.abs(lastMid - firstMid) > 1) {
+        return lastMid < firstMid;
+      }
+    }
+  }
+
+  return isRtlText(
+    ordered.map((r) => copy.text.slice(r.start, r.end)).join(''),
+    blockIsRtl
+  );
+};
 
 type InkLiveSegment = Readonly<{
   box: InkBox;
@@ -293,73 +331,6 @@ export const classifyInkMark = (
   return 'rigid';
 };
 
-const measureLiveRunSegments = (
-  live: InkLiveBlock,
-  runs: readonly InkMatchedRun[]
-): InkLiveSegment[] | undefined => {
-  const raw: InkLiveSegment[] = [];
-
-  for (const run of runs) {
-    if (run.end <= run.start) continue;
-
-    let cursor = run.start;
-
-    while (cursor < run.end) {
-      const line = live.line(cursor);
-
-      if (!line || line.end <= cursor) return undefined;
-
-      const segEnd = Math.min(run.end, line.end);
-      const box = live.measure(cursor, segEnd);
-
-      if (!box) return undefined;
-
-      raw.push({ box, end: segEnd, line, start: cursor });
-      cursor = segEnd;
-    }
-  }
-
-  if (raw.length === 0) return undefined;
-
-  raw.sort((a, b) => a.start - b.start || a.end - b.end);
-
-  const merged: InkLiveSegment[] = [];
-
-  for (const seg of raw) {
-    const prev = merged.at(-1);
-
-    if (
-      prev &&
-      prev.line.end === seg.line.end &&
-      Math.abs(prev.line.top - seg.line.top) <= 0.5 &&
-      seg.start >= prev.end &&
-      /^\s*$/u.test(live.text.slice(prev.end, seg.start))
-    ) {
-      const left = Math.min(prev.box.left, seg.box.left);
-      const right = Math.max(
-        prev.box.left + prev.box.width,
-        seg.box.left + seg.box.width
-      );
-      const top = Math.min(prev.box.top, seg.box.top);
-      const bottom = Math.max(
-        prev.box.top + prev.box.height,
-        seg.box.top + seg.box.height
-      );
-
-      merged[merged.length - 1] = {
-        box: { height: bottom - top, left, top, width: right - left },
-        end: seg.end,
-        line: prev.line,
-        start: prev.start,
-      };
-    } else {
-      merged.push(seg);
-    }
-  }
-
-  return merged;
-};
-
 const unionBoxes = (boxes: readonly InkBox[]): InkBox => {
   let left = Number.POSITIVE_INFINITY;
   let top = Number.POSITIVE_INFINITY;
@@ -465,10 +436,7 @@ const projectFlow = (
 
   const dense = densifySamples(mark.samples, Math.max(2, lh / 2));
   const blockIsRtl = mark.direction === 'rtl';
-  const savedIsRtl = isRtlText(
-    block.runs.map((r) => copy.text.slice(r.start, r.end)).join(''),
-    blockIsRtl
-  );
+  const savedIsRtl = isSavedRunsRtl(copy, block, blockIsRtl);
   const anchorToBottom = isBelowBaseline(dense, block.top, savedLine);
   const savedBottom = savedLine.top + lh;
   const maxOverhang = 0.5 * lh;

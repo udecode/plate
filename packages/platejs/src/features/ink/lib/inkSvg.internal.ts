@@ -743,25 +743,19 @@ const savedCopyGeometryHolds = (
 
   if (lines.length === 0) return false;
 
-  const isRtl = marks.some((mark) => mark.direction === 'rtl');
-
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
 
-    if (!isRtl && line.left > 0.5) return false;
+    if (line.height <= 0 || line.end < 0 || line.end > savedCopy.text.length) {
+      return false;
+    }
     if (i > 0) {
       const prev = lines[i - 1];
-      const prevText = savedCopy.text.slice(lineStart(lines, i - 1), prev.end);
 
-      if (
-        !prevText.includes('\n') &&
-        savedCopy.width > 0 &&
-        prev.width + line.width <= savedCopy.width * 0.85
-      ) {
-        return false;
-      }
+      if (line.top < prev.top || line.end < prev.end) return false;
     }
   }
+  if (lines.at(-1)?.end !== savedCopy.text.length) return false;
 
   for (const mark of marks) {
     for (const block of mark.blocks) {
@@ -804,6 +798,46 @@ const savedCopyGeometryHolds = (
   }
 
   return true;
+};
+
+const MAX_MEDIA_BASENAME = 48;
+const UNSAFE_MEDIA_SCHEME = /^(?:data|blob|javascript|vbscript):/i;
+
+export const safeMediaBasename = (rawUrl: unknown): string => {
+  if (typeof rawUrl !== 'string') return '';
+
+  const trimmed = rawUrl.trim();
+
+  if (!trimmed || UNSAFE_MEDIA_SCHEME.test(trimmed)) return '';
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(trimmed, 'http://localhost');
+  } catch {
+    return '';
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+
+  const segment = parsed.pathname.split('/').pop() ?? '';
+
+  if (!segment) return '';
+
+  let name = segment;
+
+  try {
+    name = decodeURIComponent(segment);
+  } catch {
+    name = segment;
+  }
+
+  name = name.replace(/\p{Cc}/gu, '').trim();
+  if (!name) return '';
+
+  return name.length > MAX_MEDIA_BASENAME
+    ? `${name.slice(0, MAX_MEDIA_BASENAME - 3)}...`
+    : name;
 };
 
 export function renderInkPassageSvgFor(
@@ -1159,16 +1193,15 @@ export function renderInkPassageSvgFor(
       : '') +
     (freshPens.length > 0 ? `<g>${renderStrokePaths(freshPens)}</g>` : '');
 
-  const voidMeta = (() => {
-    const rec = holder.node as Record<string, unknown>;
-    const url = typeof rec.url === 'string' ? rec.url : '';
-    const file = url ? url.split('/').pop()?.split('?')[0] : '';
-    const dims = savedCopy
+  const rec = holder.node as Record<string, unknown>;
+  const voidMeta = [
+    safeMediaBasename(rec.url),
+    savedCopy
       ? `${Math.round(savedCopy.width)}×${Math.round(savedCopy.height)}`
-      : '';
-
-    return [file, dims].filter(Boolean).join(' · ');
-  })();
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const textLayer =
     isVoidBlock && savedCopy
       ? `<rect x="0" y="0" width="${round2(savedCopy.width)}" height="${round2(savedCopy.height)}" rx="6" fill="${VOID_PILL_COLOR}" stroke="#d1d5db" stroke-width="1" />` +

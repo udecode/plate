@@ -20,7 +20,7 @@ import {
   type CapturedVoidMedia,
   type DrawableMark,
   type PlacedImageMark,
-  buildDrawableMarks,
+  buildPassageFrameBounds,
   captureVoidPassage,
   paintInkMarks,
   paintVoidMedia,
@@ -563,40 +563,15 @@ const capturePassage = (
       });
     }
 
-    const { driftedActiveCount, marks: drawableMarks } = buildDrawableMarks(
-      placedMarks,
+    return buildPassageFrameBounds({
       blockId,
-      priorMarkIds
-    );
-
-    for (const { bounds } of drawableMarks) {
-      includeBox(
-        bounds[0],
-        bounds[1],
-        bounds[2] - bounds[0],
-        bounds[3] - bounds[1]
-      );
-    }
-
-    if (
-      !Number.isFinite(minX) ||
-      !Number.isFinite(minY) ||
-      !Number.isFinite(maxX) ||
-      !Number.isFinite(maxY)
-    ) {
-      return null;
-    }
-
-    return {
-      cropLeft: minX - CROP_PADDING,
-      cropTop: minY - CROP_PADDING,
-      cssHeight: Math.max(1, Math.ceil(maxY - minY + CROP_PADDING * 2)),
-      cssWidth: Math.max(1, Math.ceil(maxX - minX + CROP_PADDING * 2)),
-      driftedActiveCount,
-      marks: drawableMarks,
+      cropPadding: CROP_PADDING,
+      initialBounds: [minX, minY, maxX, maxY],
+      placedMarks,
+      priorMarkIds,
       runs,
       voids,
-    };
+    });
   };
 
   const fitsMaxSide = (frame: CapturedFrame) =>
@@ -828,126 +803,151 @@ const drawCapturedPassage = (
   const alone = makeCanvas();
   const onText = makeCanvas();
 
-  if (!alone || !onText) return null;
-
-  const onTextSpacing = onText.ctx as CanvasSpacingContext;
-  const cssWidth = captured.width / captured.scale;
-  const boxes: Record<
-    string,
-    readonly [left: number, top: number, right: number, bottom: number]
-  > = {};
-  const voids: Record<number, string> = {};
-  let yOffset = 0;
-
-  onText.ctx.textBaseline = 'middle';
-
-  for (const [frameIndex, frame] of captured.frames.entries()) {
-    if (frameIndex > 0) {
-      alone.ctx.fillStyle = SUBFRAME_DIVIDER_COLOR;
-      alone.ctx.fillRect(0, yOffset, cssWidth, SUBFRAME_DIVIDER_PX);
-      onText.ctx.fillStyle = SUBFRAME_DIVIDER_COLOR;
-      onText.ctx.fillRect(0, yOffset, cssWidth, SUBFRAME_DIVIDER_PX);
-      yOffset += SUBFRAME_DIVIDER_PX;
+  const releaseCanvases = () => {
+    if (alone) {
+      alone.canvas.width = 0;
+      alone.canvas.height = 0;
     }
-
-    paintInkMarks(
-      alone.ctx,
-      frame.cropLeft,
-      frame.cropTop,
-      frame.marks,
-      captured.priorMarkIds,
-      PRIOR_INK_OPACITY,
-      yOffset
-    );
-
-    if (frame.voidMedia) {
-      paintVoidMedia(
-        onText.ctx,
-        frame.voidMedia,
-        frame.voidMedia.left - frame.cropLeft,
-        frame.voidMedia.top - frame.cropTop + yOffset,
-        VOID_PILL_COLOR,
-        INK_TEXT_COLOR
-      );
+    if (onText) {
+      onText.canvas.width = 0;
+      onText.canvas.height = 0;
     }
-
-    for (const run of frame.runs) {
-      const x = run.left - frame.cropLeft;
-      const y = run.top - frame.cropTop + yOffset;
-      const textColor = run.authoredKind
-        ? AUTHORED_TEXT_COLOR[run.authoredKind]
-        : INK_TEXT_COLOR;
-
-      if (run.isVoid) {
-        onText.ctx.fillStyle = run.authoredKind
-          ? AUTHORED_PILL_COLOR[run.authoredKind]
-          : VOID_PILL_COLOR;
-        onText.ctx.fillRect(x, y, run.width, run.height);
-      }
-      onText.ctx.font = run.font;
-      if ('letterSpacing' in onText.ctx) {
-        onTextSpacing.letterSpacing = run.letterSpacing;
-      }
-      if ('wordSpacing' in onText.ctx) {
-        onTextSpacing.wordSpacing = run.wordSpacing;
-      }
-      onText.ctx.fillStyle = textColor;
-      onText.ctx.fillText(run.text, x, y + run.height / 2);
-
-      if (run.authoredKind) {
-        const lineY =
-          run.authoredKind === 'delete'
-            ? y + run.height / 2
-            : y + Math.max(1, run.height - 2);
-
-        onText.ctx.save();
-        onText.ctx.strokeStyle = textColor;
-        onText.ctx.lineWidth = 1.5;
-        onText.ctx.beginPath();
-        onText.ctx.moveTo(x, lineY);
-        onText.ctx.lineTo(x + run.width, lineY);
-        onText.ctx.stroke();
-        onText.ctx.restore();
+    for (const frame of captured.frames) {
+      if (frame.voidMedia?.image) {
+        frame.voidMedia.image.width = 0;
+        frame.voidMedia.image.height = 0;
       }
     }
+  };
 
-    paintInkMarks(
-      onText.ctx,
-      frame.cropLeft,
-      frame.cropTop,
-      frame.marks,
-      captured.priorMarkIds,
-      PRIOR_INK_OPACITY,
-      yOffset
-    );
-    Object.assign(voids, frame.voids);
+  if (!alone || !onText) {
+    releaseCanvases();
 
-    const { height: canvasH, scale, width: canvasW } = captured;
-    const clamp = (v: number, max: number) => Math.min(max, Math.max(0, v));
-
-    for (const {
-      bounds: [x0, y0, x1, y1],
-      mark,
-    } of frame.marks) {
-      if (captured.priorMarkIds.has(mark.id) && boxes[mark.id]) continue;
-
-      boxes[mark.id] = [
-        clamp(Math.floor((x0 - frame.cropLeft) * scale), canvasW),
-        clamp(Math.floor((y0 - frame.cropTop + yOffset) * scale), canvasH),
-        clamp(Math.ceil((x1 - frame.cropLeft) * scale), canvasW),
-        clamp(Math.ceil((y1 - frame.cropTop + yOffset) * scale), canvasH),
-      ];
-    }
-
-    yOffset += frame.cssHeight;
+    return null;
   }
 
-  return {
-    boxes,
-    inkAlone: alone.canvas.toDataURL('image/png'),
-    inkOnText: onText.canvas.toDataURL('image/png'),
-    voids,
-  };
+  try {
+    const onTextSpacing = onText.ctx as CanvasSpacingContext;
+    const cssWidth = captured.width / captured.scale;
+    const boxes: Record<
+      string,
+      readonly [left: number, top: number, right: number, bottom: number]
+    > = {};
+    const voids: Record<number, string> = {};
+    let yOffset = 0;
+
+    onText.ctx.textBaseline = 'middle';
+
+    for (const [frameIndex, frame] of captured.frames.entries()) {
+      if (frameIndex > 0) {
+        alone.ctx.fillStyle = SUBFRAME_DIVIDER_COLOR;
+        alone.ctx.fillRect(0, yOffset, cssWidth, SUBFRAME_DIVIDER_PX);
+        onText.ctx.fillStyle = SUBFRAME_DIVIDER_COLOR;
+        onText.ctx.fillRect(0, yOffset, cssWidth, SUBFRAME_DIVIDER_PX);
+        yOffset += SUBFRAME_DIVIDER_PX;
+      }
+
+      paintInkMarks(
+        alone.ctx,
+        frame.cropLeft,
+        frame.cropTop,
+        frame.marks,
+        captured.priorMarkIds,
+        PRIOR_INK_OPACITY,
+        yOffset
+      );
+
+      if (frame.voidMedia) {
+        paintVoidMedia(
+          onText.ctx,
+          frame.voidMedia,
+          frame.voidMedia.left - frame.cropLeft,
+          frame.voidMedia.top - frame.cropTop + yOffset,
+          VOID_PILL_COLOR,
+          INK_TEXT_COLOR
+        );
+      }
+
+      for (const run of frame.runs) {
+        const x = run.left - frame.cropLeft;
+        const y = run.top - frame.cropTop + yOffset;
+        const textColor = run.authoredKind
+          ? AUTHORED_TEXT_COLOR[run.authoredKind]
+          : INK_TEXT_COLOR;
+
+        if (run.isVoid) {
+          onText.ctx.fillStyle = run.authoredKind
+            ? AUTHORED_PILL_COLOR[run.authoredKind]
+            : VOID_PILL_COLOR;
+          onText.ctx.fillRect(x, y, run.width, run.height);
+        }
+        onText.ctx.font = run.font;
+        if ('letterSpacing' in onText.ctx) {
+          onTextSpacing.letterSpacing = run.letterSpacing;
+        }
+        if ('wordSpacing' in onText.ctx) {
+          onTextSpacing.wordSpacing = run.wordSpacing;
+        }
+        onText.ctx.fillStyle = textColor;
+        onText.ctx.fillText(run.text, x, y + run.height / 2);
+
+        if (run.authoredKind) {
+          const lineY =
+            run.authoredKind === 'delete'
+              ? y + run.height / 2
+              : y + Math.max(1, run.height - 2);
+
+          onText.ctx.save();
+          onText.ctx.strokeStyle = textColor;
+          onText.ctx.lineWidth = 1.5;
+          onText.ctx.beginPath();
+          onText.ctx.moveTo(x, lineY);
+          onText.ctx.lineTo(x + run.width, lineY);
+          onText.ctx.stroke();
+          onText.ctx.restore();
+        }
+      }
+
+      paintInkMarks(
+        onText.ctx,
+        frame.cropLeft,
+        frame.cropTop,
+        frame.marks,
+        captured.priorMarkIds,
+        PRIOR_INK_OPACITY,
+        yOffset
+      );
+      Object.assign(voids, frame.voids);
+
+      const { height: canvasH, scale, width: canvasW } = captured;
+      const clamp = (v: number, max: number) => Math.min(max, Math.max(0, v));
+
+      for (const {
+        bounds: [x0, y0, x1, y1],
+        mark,
+      } of frame.marks) {
+        if (captured.priorMarkIds.has(mark.id) && boxes[mark.id]) continue;
+
+        boxes[mark.id] = [
+          clamp(Math.floor((x0 - frame.cropLeft) * scale), canvasW),
+          clamp(Math.floor((y0 - frame.cropTop + yOffset) * scale), canvasH),
+          clamp(Math.ceil((x1 - frame.cropLeft) * scale), canvasW),
+          clamp(Math.ceil((y1 - frame.cropTop + yOffset) * scale), canvasH),
+        ];
+      }
+
+      yOffset += frame.cssHeight;
+    }
+
+    return {
+      boxes,
+      inkAlone: alone.canvas.toDataURL('image/png'),
+      inkOnText: onText.canvas.toDataURL('image/png'),
+      voids,
+    };
+  } finally {
+    releaseCanvases();
+  }
 };
 
 export const renderInkPassageImages = (

@@ -15,6 +15,7 @@ import {
   PathApi,
   property,
   type RecordSetVersion,
+  type RuntimeAnyEditor,
   readAuthoredChangeBridge,
   readEditorSyncAccess,
   readRecord,
@@ -41,7 +42,6 @@ import {
   roundSample,
 } from './inkCodec.internal';
 import {
-  type InkLifecycleCodec,
   hasPendingInkLifecycle,
   reconcileInkLifecycle,
   recordInkTransactionChange,
@@ -66,6 +66,10 @@ import {
   readInkPlace,
 } from './inkPlaces.internal';
 import { classifyInkMark } from './inkReflow.internal';
+import {
+  type InkLifecycleCodec,
+  reconcileConvergedSplitMarks,
+} from './inkSplitReconcile.internal';
 import {
   encodeInkStrokePayload,
   type InkPlaybackStroke,
@@ -369,6 +373,95 @@ const copiesOf = ({ copies }: Readonly<Record<string, unknown>>) => {
   const ids = typeof copies === 'string' ? copies.split(' ') : [];
 
   return ids.length > 0 && ids.every((id) => id !== '') ? ids : null;
+};
+
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const pendingSplitReconcile = new WeakSet<object>();
+
+const historyReferencedCopyIds = (
+  editor: RuntimeAnyEditor
+): ReadonlySet<string> => {
+  const readHistory = (
+    editor.read as {
+      history?: () => Readonly<{
+        redos: ReadonlyArray<{ change: { toJSON(): unknown } }>;
+        undos: ReadonlyArray<{ change: { toJSON(): unknown } }>;
+      }>;
+    }
+  ).history;
+
+  if (typeof readHistory !== 'function') return EMPTY_STRING_SET;
+
+  let history: ReturnType<typeof readHistory>;
+
+  try {
+    history = readHistory();
+  } catch {
+    return EMPTY_STRING_SET;
+  }
+
+  const ids = new Set<string>();
+  const collectRecord = (rec: unknown) => {
+    if (!rec || typeof rec !== 'object') return;
+    for (const cid of copiesOf(rec as Readonly<Record<string, unknown>>) ??
+      []) {
+      ids.add(cid);
+    }
+  };
+
+  for (const batch of [...history.undos, ...history.redos]) {
+    const json = batch.change.toJSON() as {
+      records?: Record<string, Record<string, unknown>>;
+      steps?: ReadonlyArray<Record<string, unknown>>;
+    };
+
+    if (Array.isArray(json.steps)) {
+      for (const step of json.steps) {
+        if (step.op !== 'patch_record' || step.recordSet !== MARKS) continue;
+        if (step.action === 'put') collectRecord(step.record);
+        else if (step.action === 'patch') {
+          const delta = step.delta as
+            | { set?: Record<string, unknown> }
+            | undefined;
+
+          collectRecord(delta?.set);
+        }
+      }
+    }
+
+    const markOps = json.records?.[MARKS];
+
+    if (markOps && typeof markOps === 'object') {
+      for (const val of Object.values(markOps)) collectRecord(val);
+    }
+  }
+
+  return ids;
+};
+
+const scheduleConvergedSplitReconcile = (editor: Editor) => {
+  const owner = getInternalEditorRuntimeOwner(editor);
+
+  if (pendingSplitReconcile.has(owner)) return;
+  pendingSplitReconcile.add(owner);
+  queueMicrotask(() => {
+    pendingSplitReconcile.delete(owner);
+    if (
+      isEditorDraftView(editor) ||
+      isProposeOnlyView(editor) ||
+      readEditorSyncAccess(editor) === 'read'
+    ) {
+      return;
+    }
+    try {
+      editor.update.result((tx) => {
+        tx.tags.add('history-skip');
+        reconcileConvergedSplitMarks(editor, tx, inkLifecycleCodec);
+      });
+    } catch {
+      // Editor may have been destroyed before the microtask ran.
+    }
+  });
 };
 
 const inkRecords = defineRuntimePlugin('inkRecords', {
@@ -1134,6 +1227,7 @@ const inkLifecycleCodec: InkLifecycleCodec = {
   copiesOf,
   decodeMark: markIn,
   encodeMark,
+  historyCopyIds: historyReferencedCopyIds,
   isDigitized: (editor, digitized, id) =>
     readEffectiveDigitized(editor, digitized, id) !== undefined,
   isInkRefusal,
@@ -1183,6 +1277,13 @@ export const BaseInkPlugin = definePlugin('ink', {
   on: {
     commit: ({ commit, editor }) => {
       advanceInkPlaces(editor, commit);
+      if (
+        (commit.tags.includes('collaboration') ||
+          commit.tags.includes('history-isolate')) &&
+        getRecordSetVersion(readShownRecords(editor), MARKS) !== undefined
+      ) {
+        scheduleConvergedSplitReconcile(editor);
+      }
     },
     transactionChange: ({ after, before, change, changed, editor, tx }) => {
       recordInkTransactionChange({
@@ -1193,6 +1294,9 @@ export const BaseInkPlugin = definePlugin('ink', {
         editor,
         tx,
       });
+      if (change.deleteRoots.size > 0 && hasPendingInkLifecycle(editor)) {
+        tx.inkRecords.cleanup();
+      }
     },
   },
   read: ({ editor, state }) => {
@@ -1916,7 +2020,7 @@ export const BaseInkPlugin = definePlugin('ink', {
       tx.history.skip();
 
       const dropSet = new Set(toDrop);
-      const usedCopies = new Set<string>();
+      const usedCopies = new Set<string>(historyReferencedCopyIds(editor));
 
       for (const id of recordSetIds(marks)) {
         if (dropSet.has(id)) continue;

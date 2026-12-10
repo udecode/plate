@@ -5,7 +5,10 @@ import {
   type InkLiveBlock,
   placeMark,
 } from '../../../features/ink/lib/inkMatch.internal';
-import { paperColor } from '../../../features/ink/lib/inkSvg.internal';
+import {
+  paperColor,
+  safeMediaBasename,
+} from '../../../features/ink/lib/inkSvg.internal';
 import type { Editor } from '../../core';
 import {
   type InkLayerOrigin,
@@ -42,7 +45,7 @@ export type PlacedImageMark = {
   strokes?: ReadonlyArray<readonly InkSample[]>;
 };
 
-export const buildDrawableMarks = (
+const buildDrawableMarks = (
   placed: PlacedImageMark[],
   blockId: string,
   priorMarkIds?: ReadonlySet<string>
@@ -129,22 +132,112 @@ export const voidLiveOf = (
   );
 };
 
-const extractReadableImageCanvas = (
+export const buildPassageFrameBounds = <TRun>({
+  blockId,
+  cropPadding,
+  initialBounds,
+  placedMarks,
+  priorMarkIds,
+  runs,
+  voidMedia,
+  voids,
+}: Readonly<{
+  blockId: string;
+  cropPadding: number;
+  initialBounds: readonly [
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+  ];
+  placedMarks: PlacedImageMark[];
+  priorMarkIds?: ReadonlySet<string>;
+  runs: readonly TRun[];
+  voidMedia?: CapturedVoidMedia;
+  voids: Record<number, string>;
+}>) => {
+  const { driftedActiveCount, marks } = buildDrawableMarks(
+    placedMarks,
+    blockId,
+    priorMarkIds
+  );
+  let [minX, minY, maxX, maxY] = initialBounds;
+
+  for (const { bounds } of marks) {
+    minX = Math.min(minX, bounds[0]);
+    minY = Math.min(minY, bounds[1]);
+    maxX = Math.max(maxX, bounds[2]);
+    maxY = Math.max(maxY, bounds[3]);
+  }
+  if (
+    !Number.isFinite(minX) ||
+    !Number.isFinite(minY) ||
+    !Number.isFinite(maxX) ||
+    !Number.isFinite(maxY)
+  ) {
+    return null;
+  }
+
+  return {
+    cropLeft: minX - cropPadding,
+    cropTop: minY - cropPadding,
+    cssHeight: Math.max(1, Math.ceil(maxY - minY + cropPadding * 2)),
+    cssWidth: Math.max(1, Math.ceil(maxX - minX + cropPadding * 2)),
+    driftedActiveCount,
+    marks,
+    runs,
+    ...(voidMedia ? { voidMedia } : {}),
+    voids,
+  };
+};
+
+const findVisibleMediaImage = (
   element: Element,
+  doc: Document
+): HTMLImageElement | undefined => {
+  const win = doc.defaultView;
+  let best: HTMLImageElement | undefined;
+  let bestArea = -1;
+
+  for (const img of element.querySelectorAll('img')) {
+    if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+      continue;
+    }
+    if (img.hidden || img.getAttribute('aria-hidden') === 'true') continue;
+
+    const style = win?.getComputedStyle(img);
+
+    if (
+      style &&
+      (style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number.parseFloat(style.opacity) === 0)
+    ) {
+      continue;
+    }
+
+    const rect = img.getBoundingClientRect();
+    const area =
+      rect.width > 0 && rect.height > 0
+        ? rect.width * rect.height
+        : img.naturalWidth * img.naturalHeight;
+
+    if (area > bestArea) {
+      best = img;
+      bestArea = area;
+    }
+  }
+
+  return best;
+};
+
+const extractReadableImageCanvas = (
+  img: HTMLImageElement | undefined,
   doc: Document,
   width: number,
   height: number
 ): HTMLCanvasElement | undefined => {
-  const img = element.querySelector('img');
-
-  if (
-    !img ||
-    !img.complete ||
-    img.naturalWidth <= 0 ||
-    img.naturalHeight <= 0
-  ) {
-    return undefined;
-  }
+  if (!img) return undefined;
 
   const scratch = doc.createElement('canvas');
 
@@ -153,16 +246,23 @@ const extractReadableImageCanvas = (
 
   const ctx = scratch.getContext('2d');
 
-  if (!ctx) return undefined;
+  if (!ctx) {
+    scratch.width = 0;
+    scratch.height = 0;
+
+    return undefined;
+  }
 
   try {
     ctx.drawImage(img, 0, 0, scratch.width, scratch.height);
-    // Probe canvas readability before compositing so cross-origin tainted images
-    // never taint the final passage PNG canvas.
-    scratch.toDataURL('image/png');
+    // 1x1 pixel readback probes CORS taint without encoding a full PNG.
+    ctx.getImageData(0, 0, 1, 1);
 
     return scratch;
   } catch {
+    scratch.width = 0;
+    scratch.height = 0;
+
     return undefined;
   }
 };
@@ -171,10 +271,12 @@ const captureVoidMedia = (
   element: Element,
   node: Node,
   doc: Document,
-  box: InkLiveBlock['box']
+  box: InkLiveBlock['box'],
+  capturePixels: boolean
 ): CapturedVoidMedia => {
   const record = node as Readonly<Record<string, unknown>>;
-  const imgAlt = element.querySelector('img')?.getAttribute('alt')?.trim();
+  const visibleImg = findVisibleMediaImage(element, doc);
+  const imgAlt = visibleImg?.getAttribute('alt')?.trim();
   const label =
     imgAlt ||
     (typeof record.alt === 'string' && record.alt.trim()) ||
@@ -182,11 +284,12 @@ const captureVoidMedia = (
     (typeof record.title === 'string' && record.title.trim()) ||
     (typeof record.type === 'string' && record.type.trim()) ||
     'media';
-  const url = typeof record.url === 'string' ? record.url : '';
-  const basename = url ? (url.split('/').pop()?.split('?')[0] ?? '') : '';
+  const basename = safeMediaBasename(record.url);
   const dims = `${Math.round(box.width)}x${Math.round(box.height)}`;
   const metadata = [basename, dims].filter(Boolean).join(' · ');
-  const image = extractReadableImageCanvas(element, doc, box.width, box.height);
+  const image = capturePixels
+    ? extractReadableImageCanvas(visibleImg, doc, box.width, box.height)
+    : undefined;
 
   return {
     height: box.height,
@@ -204,6 +307,7 @@ const buildVoidPassageFrame = ({
   cropPadding,
   doc,
   element,
+  maxSide,
   node,
   resolvedMarks,
   voidLive,
@@ -212,17 +316,13 @@ const buildVoidPassageFrame = ({
   cropPadding: number;
   doc: Document;
   element: Element;
+  maxSide: number;
   node: Node;
   resolvedMarks: ReadonlyArray<
     Readonly<{ copies: readonly InkCopy[]; mark: InkMark }>
   >;
   voidLive: InkLiveBlock;
 }>) => {
-  const voidMedia = captureVoidMedia(element, node, doc, voidLive.box);
-  let minX = voidMedia.left;
-  let minY = voidMedia.top;
-  let maxX = voidMedia.left + voidMedia.width;
-  let maxY = voidMedia.top + voidMedia.height;
   const placed: PlacedImageMark[] = [];
 
   for (const { copies, mark } of resolvedMarks) {
@@ -250,25 +350,28 @@ const buildVoidPassageFrame = ({
     });
   }
 
-  const { marks } = buildDrawableMarks(placed, blockId);
+  const baseFrame = buildPassageFrameBounds({
+    blockId,
+    cropPadding,
+    initialBounds: [
+      voidLive.box.left,
+      voidLive.box.top,
+      voidLive.box.left + voidLive.box.width,
+      voidLive.box.top + voidLive.box.height,
+    ],
+    placedMarks: placed,
+    runs: [],
+    voids: {},
+  });
 
-  for (const { bounds } of marks) {
-    minX = Math.min(minX, bounds[0]);
-    minY = Math.min(minY, bounds[1]);
-    maxX = Math.max(maxX, bounds[2]);
-    maxY = Math.max(maxY, bounds[3]);
-  }
+  if (!baseFrame || baseFrame.marks.length === 0) return null;
+  if (Math.max(baseFrame.cssWidth, baseFrame.cssHeight) > maxSide) return null;
 
-  if (marks.length === 0) return null;
+  const voidMedia = captureVoidMedia(element, node, doc, voidLive.box, true);
 
   return {
-    cropLeft: minX - cropPadding,
-    cropTop: minY - cropPadding,
-    cssHeight: Math.max(1, Math.ceil(maxY - minY + cropPadding * 2)),
-    cssWidth: Math.max(1, Math.ceil(maxX - minX + cropPadding * 2)),
+    ...baseFrame,
     driftedActiveCount: 0,
-    marks,
-    runs: [],
     voidMedia,
     voids: { 0: voidMedia.label },
   };
@@ -324,6 +427,7 @@ export const captureVoidPassage = ({
     cropPadding,
     doc,
     element,
+    maxSide,
     node,
     resolvedMarks,
     voidLive,

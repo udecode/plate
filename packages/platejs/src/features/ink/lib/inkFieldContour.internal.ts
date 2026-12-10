@@ -89,6 +89,73 @@ const MAX_MULTI_BLOCKS = 8;
 const MAX_MULTI_SEGS = 24;
 const MAX_GRID_CELLS = 6400;
 
+export const measureLiveRunSegments = (
+  live: InkLiveBlock,
+  runs: readonly InkMatchedRun[]
+): InkLiveSegment[] | undefined => {
+  const raw: InkLiveSegment[] = [];
+
+  for (const run of runs) {
+    if (run.end <= run.start) continue;
+
+    let cursor = run.start;
+
+    while (cursor < run.end) {
+      const line = live.line(cursor);
+
+      if (!line || line.end <= cursor) return undefined;
+
+      const segEnd = Math.min(run.end, line.end);
+      const box = live.measure(cursor, segEnd);
+
+      if (!box) return undefined;
+
+      raw.push({ box, end: segEnd, line, start: cursor });
+      cursor = segEnd;
+    }
+  }
+
+  if (raw.length === 0) return undefined;
+
+  raw.sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const merged: InkLiveSegment[] = [];
+
+  for (const seg of raw) {
+    const prev = merged.at(-1);
+
+    if (
+      prev &&
+      prev.line.end === seg.line.end &&
+      Math.abs(prev.line.top - seg.line.top) <= 0.5 &&
+      seg.start >= prev.end &&
+      /^\s*$/u.test(live.text.slice(prev.end, seg.start))
+    ) {
+      const left = Math.min(prev.box.left, seg.box.left);
+      const right = Math.max(
+        prev.box.left + prev.box.width,
+        seg.box.left + seg.box.width
+      );
+      const top = Math.min(prev.box.top, seg.box.top);
+      const bottom = Math.max(
+        prev.box.top + prev.box.height,
+        seg.box.top + seg.box.height
+      );
+
+      merged[merged.length - 1] = {
+        box: { height: bottom - top, left, top, width: right - left },
+        end: seg.end,
+        line: prev.line,
+        start: prev.start,
+      };
+    } else {
+      merged.push(seg);
+    }
+  }
+
+  return merged;
+};
+
 export const collectMultiBlockGeometry = (
   matchedBlocks: ReadonlyArray<
     Readonly<{
@@ -135,22 +202,13 @@ export const collectMultiBlockGeometry = (
       lhCount += 1;
     }
 
-    const segs: InkLiveSegment[] = [];
+    const segs = measureLiveRunSegments(item.now, item.runs);
 
-    for (const run of item.runs) {
-      for (let c = run.start; c < run.end;) {
-        const line = item.now.line(c);
-
-        if (!line || line.end <= c) return undefined;
-        const segEnd = Math.min(run.end, line.end);
-        const box = item.now.measure(c, segEnd);
-
-        if (!box) return undefined;
-        segs.push({ box, end: segEnd, line, start: c });
-        c = segEnd;
-      }
-    }
-    if (segs.length === 0 || allSegs.length + segs.length > MAX_MULTI_SEGS) {
+    if (
+      !segs ||
+      segs.length === 0 ||
+      allSegs.length + segs.length > MAX_MULTI_SEGS
+    ) {
       return undefined;
     }
 

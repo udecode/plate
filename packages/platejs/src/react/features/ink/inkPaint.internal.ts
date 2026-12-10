@@ -9,6 +9,7 @@ import {
   strokePolygonPoints,
 } from '../../../internal/penStroke.internal';
 import type { InkPlaced } from './inkPlacement.internal';
+import type { InkClipRect } from './inkScrollClip.internal';
 
 // perfect-freehand draws a point's radius as size * (0.5 - thinning * (0.5 -
 // pressure)), so a full-pressure point reaches size * (1 + thinning) / 2.
@@ -60,6 +61,7 @@ const inkStrokesOutline = (
 ) => strokes.map((samples) => inkOutline(samples, brush)).join(' ');
 
 type InkPath = Readonly<{
+  clipId: string | null;
   digitized: boolean;
   dimmed: boolean;
   drifted: boolean;
@@ -70,25 +72,126 @@ type InkPath = Readonly<{
   halo: boolean;
   mark: InkMark;
   path: SVGPathElement;
+  wrapper: SVGGElement | null;
 }>;
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const CLIP_FALLBACK_SPAN = 100_000;
 const DIGITIZED_OPACITY = 0.3;
 const DRIFTED_OPACITY = 0.35;
 const ERASING_PREVIEW_OPACITY = 0.25;
 const HALO = ['data-picked', 'stroke', 'stroke-opacity', 'stroke-width'];
 const EMPTY_ERASING: ReadonlySet<string> = new Set();
+let nextSurfaceClipPrefix = 0;
+
+const clipKeyOf = (clip: InkClipRect): string => {
+  const q = (v: number) => (Number.isFinite(v) ? Math.round(v * 10) : 'inf');
+
+  return `${q(clip.left)}_${q(clip.top)}_${q(clip.right)}_${q(clip.bottom)}`;
+};
+
+const clipBoxOf = (clip: InkClipRect) => {
+  const x = Number.isFinite(clip.left) ? clip.left : -CLIP_FALLBACK_SPAN;
+  const y = Number.isFinite(clip.top) ? clip.top : -CLIP_FALLBACK_SPAN;
+  const right = Number.isFinite(clip.right) ? clip.right : CLIP_FALLBACK_SPAN;
+  const bottom = Number.isFinite(clip.bottom)
+    ? clip.bottom
+    : CLIP_FALLBACK_SPAN;
+
+  return {
+    height: Math.max(0, bottom - y),
+    width: Math.max(0, right - x),
+    x,
+    y,
+  };
+};
 
 export const createInkSurface = (
   highlightsInto: SVGGElement,
   strokesInto: SVGGElement = highlightsInto
 ) => {
+  nextSurfaceClipPrefix += 1;
+  const surfaceId = nextSurfaceClipPrefix;
   const outlines = new WeakMap<object, string>();
   const paths = new Map<string, InkPath>();
+  const defsBySvg = new Map<
+    SVGSVGElement,
+    {
+      clips: Map<string, SVGClipPathElement>;
+      defs: SVGDefsElement;
+    }
+  >();
   let digitizedMode: InkDigitizedMode = 'hide';
   let erasingIds: ReadonlySet<string> = EMPTY_ERASING;
   let hidden = false;
   let ink: InkPlaced['ink'] = [];
   let picked: readonly string[] = [];
+
+  const ensureClipId = (
+    group: SVGGElement,
+    clip: InkClipRect,
+    usedBySvg: Map<SVGSVGElement, Set<string>>
+  ): string | null => {
+    const svg = group.ownerSVGElement;
+
+    if (!svg) return null;
+
+    const key = clipKeyOf(clip);
+    const id = `ink-clip-${surfaceId}-${key}`;
+    let used = usedBySvg.get(svg);
+
+    if (!used) {
+      used = new Set();
+      usedBySvg.set(svg, used);
+    }
+    used.add(id);
+
+    let slot = defsBySvg.get(svg);
+
+    if (!slot) {
+      const defs = group.ownerDocument.createElementNS(SVG_NS, 'defs');
+
+      defs.setAttribute('data-ink-clip-defs', '');
+      svg.prepend(defs);
+      slot = { clips: new Map(), defs };
+      defsBySvg.set(svg, slot);
+    }
+
+    if (!slot.clips.has(id)) {
+      const clipPath = group.ownerDocument.createElementNS(SVG_NS, 'clipPath');
+      const rect = group.ownerDocument.createElementNS(SVG_NS, 'rect');
+      const { height, width, x, y } = clipBoxOf(clip);
+
+      clipPath.setAttribute('id', id);
+      clipPath.setAttribute('clipPathUnits', 'userSpaceOnUse');
+      rect.setAttribute('x', String(x));
+      rect.setAttribute('y', String(y));
+      rect.setAttribute('width', String(width));
+      rect.setAttribute('height', String(height));
+      clipPath.append(rect);
+      slot.defs.append(clipPath);
+      slot.clips.set(id, clipPath);
+    }
+
+    return id;
+  };
+
+  const pruneClips = (usedBySvg: Map<SVGSVGElement, Set<string>>) => {
+    for (const [svg, slot] of [...defsBySvg]) {
+      const used = usedBySvg.get(svg);
+
+      for (const [id, el] of [...slot.clips]) {
+        if (!used?.has(id)) {
+          el.remove();
+          slot.clips.delete(id);
+        }
+      }
+      if (slot.clips.size === 0) {
+        slot.defs.remove();
+        defsBySvg.delete(svg);
+      }
+    }
+  };
 
   const outlineOf = (
     mark: InkMark,
@@ -108,11 +211,13 @@ export const createInkSurface = (
   };
 
   const draw = () => {
-    const shownHighlights: SVGPathElement[] = [];
-    const shownStrokes: SVGPathElement[] = [];
+    const shownHighlights: SVGElement[] = [];
+    const shownStrokes: SVGElement[] = [];
+    const usedClips = new Map<SVGSVGElement, Set<string>>();
     const left = new Set(paths.keys());
 
     for (const {
+      clip,
       digitized = false,
       drifted = false,
       dx,
@@ -134,12 +239,10 @@ export const createInkSurface = (
       const opacityChanged =
         kept?.dimmed !== dimmed || driftedChanged || kept?.erasing !== erasing;
       const moved = kept?.dx !== dx || kept?.dy !== dy;
+      const clipId = clip ? ensureClipId(targetGroup, clip, usedClips) : null;
+      const clipChanged = (kept?.clipId ?? null) !== clipId;
       const path =
-        kept?.path ??
-        targetGroup.ownerDocument.createElementNS(
-          'http://www.w3.org/2000/svg',
-          'path'
-        );
+        kept?.path ?? targetGroup.ownerDocument.createElementNS(SVG_NS, 'path');
 
       if (!kept) path.setAttribute('data-ink-mark', mark.id);
       if (inked) {
@@ -179,14 +282,33 @@ export const createInkSurface = (
         for (const name of HALO) path.removeAttribute(name);
       }
       if (moved) path.setAttribute('transform', `translate(${dx} ${dy})`);
+
+      let wrapper = kept?.wrapper ?? null;
+
+      if (clipId !== null) {
+        if (!wrapper) {
+          wrapper = targetGroup.ownerDocument.createElementNS(SVG_NS, 'g');
+          wrapper.setAttribute('data-ink-clip', '');
+        }
+        if (clipChanged || !kept?.wrapper) {
+          wrapper.setAttribute('clip-path', `url(#${clipId})`);
+        }
+        if (path.parentNode !== wrapper) wrapper.append(path);
+      } else if (wrapper) {
+        wrapper.remove();
+        wrapper = null;
+      }
+
       if (
         inked ||
         digitizedChanged ||
         opacityChanged ||
         moved ||
+        clipChanged ||
         kept?.halo !== halo
       ) {
         paths.set(mark.id, {
+          clipId,
           digitized,
           dimmed,
           drifted,
@@ -197,29 +319,34 @@ export const createInkSurface = (
           halo,
           mark,
           path,
+          wrapper,
         });
       }
       left.delete(mark.id);
-      if (isHighlight) shownHighlights.push(path);
-      else shownStrokes.push(path);
+
+      const node: SVGElement = wrapper ?? path;
+
+      if (isHighlight) shownHighlights.push(node);
+      else shownStrokes.push(node);
     }
     for (const id of left) {
-      paths.get(id)?.path.remove();
+      const gone = paths.get(id);
+
+      gone?.wrapper?.remove();
+      gone?.path.remove();
       paths.delete(id);
     }
+    pruneClips(usedClips);
 
-    const orderGroup = (
-      group: SVGGElement,
-      items: readonly SVGPathElement[]
-    ) => {
-      let previous: SVGPathElement | null = null;
+    const orderGroup = (group: SVGGElement, items: readonly SVGElement[]) => {
+      let previous: SVGElement | null = null;
 
-      for (const path of items) {
-        if (path.parentNode !== group || path.previousSibling !== previous) {
-          if (previous) previous.after(path);
-          else group.prepend(path);
+      for (const node of items) {
+        if (node.parentNode !== group || node.previousSibling !== previous) {
+          if (previous) previous.after(node);
+          else group.prepend(node);
         }
-        previous = path;
+        previous = node;
       }
     };
 
@@ -232,6 +359,14 @@ export const createInkSurface = (
   };
 
   return {
+    destroy: () => {
+      for (const entry of paths.values()) {
+        entry.wrapper?.remove();
+        entry.path.remove();
+      }
+      paths.clear();
+      pruneClips(new Map());
+    },
     painted: () => ink,
     paint: (placed: InkPlaced['ink']) => {
       ink = placed;

@@ -22,6 +22,11 @@ import {
 import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import { InkPlugin } from './InkPlugin';
+import {
+  clipSegmentToRect,
+  type InkClipRect,
+  pointInClipRect,
+} from './inkScrollClip.internal';
 
 type Point = Readonly<{ x: number; y: number }>;
 
@@ -108,7 +113,8 @@ const strokesMostlyInside = (
   loop: readonly Point[],
   strokes: ReadonlyArray<readonly InkSample[]>,
   dx: number,
-  dy: number
+  dy: number,
+  clip?: InkClipRect
 ) => {
   let totalLen = 0;
   let insideLen = 0;
@@ -117,16 +123,16 @@ const strokesMostlyInside = (
     for (let i = 1; i < stroke.length; i += 1) {
       const a = stroke[i - 1];
       const b = stroke[i];
+      const mx = (a[0] + b[0]) / 2 + dx;
+      const my = (a[1] + b[1]) / 2 + dy;
+
+      if (clip && !pointInClipRect(mx, my, clip)) continue;
+
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
 
       totalLen += len;
       metrics.sampleTests += 1;
-      if (
-        windsAround(loop, {
-          x: (a[0] + b[0]) / 2 + dx,
-          y: (a[1] + b[1]) / 2 + dy,
-        })
-      ) {
+      if (windsAround(loop, { x: mx, y: my })) {
         insideLen += len;
       }
     }
@@ -134,7 +140,12 @@ const strokesMostlyInside = (
 
   if (totalLen > 0) return insideLen > totalLen / 2;
 
-  const points = strokes.flat();
+  const points = strokes
+    .flat()
+    .filter(([x, y]) => !clip || pointInClipRect(x + dx, y + dy, clip));
+
+  if (points.length === 0) return false;
+
   const inside = points.filter(([x, y]) => {
     metrics.sampleTests += 1;
 
@@ -246,7 +257,7 @@ export const attachInkPick = ({
     const { last: from, pendingIds, radius } = erasing;
     let added = false;
 
-    for (const { digitized, dx, dy, mark, strokes } of painted()) {
+    for (const { clip, digitized, dx, dy, mark, strokes } of painted()) {
       metrics.boxChecks += 1;
       if (
         digitized ||
@@ -257,10 +268,15 @@ export const attachInkPick = ({
         continue;
       }
 
+      const clippedSeg = clip ? clipSegmentToRect(from, to, clip) : [from, to];
+
+      if (!clippedSeg) continue;
+
+      const [segFrom, segTo] = clippedSeg;
       const outline = outlineOf(mark, strokes);
       const { box } = outline;
-      const a = { x: from.x - dx, y: from.y - dy };
-      const b = { x: to.x - dx, y: to.y - dy };
+      const a = { x: segFrom.x - dx, y: segFrom.y - dy };
+      const b = { x: segTo.x - dx, y: segTo.y - dy };
 
       if (
         Math.min(a.x, b.x) <= box.right + radius &&
@@ -289,9 +305,18 @@ export const attachInkPick = ({
 
   const pick = (loop: readonly Point[]) => {
     const { bottom, left, right, top } = boxOf(loop);
-    const picks = painted().filter(({ dx, dy, mark, strokes }) => {
+    const picks = painted().filter(({ clip, dx, dy, mark, strokes }) => {
       metrics.boxChecks += 1;
       if (!(mark.brush.size > 0 && mark.brush.opacity > 0)) return false;
+      if (
+        clip &&
+        (clip.left > right ||
+          clip.right < left ||
+          clip.top > bottom ||
+          clip.bottom < top)
+      ) {
+        return false;
+      }
 
       const { box } = outlineOf(mark, strokes);
 
@@ -305,16 +330,22 @@ export const attachInkPick = ({
       }
 
       if (strokes) {
-        return strokesMostlyInside(loop, strokes, dx, dy) && holds(mark);
+        return strokesMostlyInside(loop, strokes, dx, dy, clip) && holds(mark);
       }
 
-      const inside = mark.samples.filter(([x, y]) => {
+      const visibleSamples = clip
+        ? mark.samples.filter(([x, y]) => pointInClipRect(x + dx, y + dy, clip))
+        : mark.samples;
+
+      if (visibleSamples.length === 0) return false;
+
+      const inside = visibleSamples.filter(([x, y]) => {
         metrics.sampleTests += 1;
 
         return windsAround(loop, { x: x + dx, y: y + dy });
       });
 
-      return inside.length > mark.samples.length / 2 && holds(mark);
+      return inside.length > visibleSamples.length / 2 && holds(mark);
     });
 
     view.plugin(InkPlugin).api.setPicked(picks.map(({ mark }) => mark.id));
