@@ -19,6 +19,100 @@ const PLAIN_SCRIPT_VALUES = new Set(['sub', 'sup']);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isSafeRecordKey = (key: string): boolean =>
+  key.length > 0 &&
+  key !== '__proto__' &&
+  key !== 'constructor' &&
+  key !== 'prototype';
+
+const isSelfReactionOnlyDiff = (
+  previousData: CommentMessage['data'],
+  nextData: CommentMessage['data'],
+  actorId: string
+): boolean => {
+  if (nextData !== undefined && !isRecord(nextData)) return false;
+
+  const prevObj = isRecord(previousData) ? previousData : {};
+  const nextObj = isRecord(nextData) ? nextData : {};
+  const allKeys = new Set([...Object.keys(prevObj), ...Object.keys(nextObj)]);
+
+  for (const key of allKeys) {
+    if (key === 'reactions') continue;
+    const prevVal = Object.hasOwn(prevObj, key) ? prevObj[key] : undefined;
+    const nextVal = Object.hasOwn(nextObj, key) ? nextObj[key] : undefined;
+    if (!isEqual(prevVal, nextVal)) return false;
+  }
+
+  const rawNextReactionsObj = Object.hasOwn(nextObj, 'reactions')
+    ? nextObj.reactions
+    : undefined;
+  if (rawNextReactionsObj !== undefined && !isRecord(rawNextReactionsObj)) {
+    return false;
+  }
+
+  const rawPrevReactionsObj = Object.hasOwn(prevObj, 'reactions')
+    ? prevObj.reactions
+    : undefined;
+  const prevReactions = isRecord(rawPrevReactionsObj)
+    ? rawPrevReactionsObj
+    : {};
+  const nextReactions = isRecord(rawNextReactionsObj)
+    ? rawNextReactionsObj
+    : {};
+  const emojis = new Set([
+    ...Object.keys(prevReactions),
+    ...Object.keys(nextReactions),
+  ]);
+
+  for (const emoji of emojis) {
+    if (!isSafeRecordKey(emoji)) return false;
+    const rawPrev = Object.hasOwn(prevReactions, emoji)
+      ? prevReactions[emoji]
+      : undefined;
+    const rawNext = Object.hasOwn(nextReactions, emoji)
+      ? nextReactions[emoji]
+      : undefined;
+
+    if (rawNext !== undefined) {
+      if (!Array.isArray(rawNext) || rawNext.length === 0) return false;
+      const seen = new Set<string>();
+      for (const item of rawNext) {
+        if (typeof item !== 'string' || item.length === 0 || seen.has(item)) {
+          return false;
+        }
+        seen.add(item);
+      }
+    }
+
+    const prevUsers = Array.isArray(rawPrev)
+      ? rawPrev.filter((user): user is string => typeof user === 'string')
+      : [];
+    const nextUsers = Array.isArray(rawNext) ? (rawNext as string[]) : [];
+    const prevWithoutActor = prevUsers
+      .filter((user) => user !== actorId)
+      .sort();
+    const nextWithoutActor = nextUsers
+      .filter((user) => user !== actorId)
+      .sort();
+
+    if (!isEqual(prevWithoutActor, nextWithoutActor)) return false;
+  }
+
+  return true;
+};
+
+const hasSameImmutableThreadHeader = (
+  previous: CommentThread,
+  proposed: CommentThread
+): boolean =>
+  previous.id === proposed.id &&
+  previous.userId === proposed.userId &&
+  previous.createdAt === proposed.createdAt &&
+  previous.excerpt === proposed.excerpt &&
+  (previous.version ?? null) === (proposed.version ?? null) &&
+  isEqual(previous.resolution, proposed.resolution) &&
+  isEqual(previous.target, proposed.target);
+
 const isPlainCommentText = (node: unknown) =>
   isRecord(node) &&
   typeof node.text === 'string' &&
@@ -76,7 +170,17 @@ export type CommentCommand =
   | { kind: 'removeMessage'; previous: CommentMessage }
   | { kind: 'removeThread'; previous: CommentThread }
   | { kind: 'reopen' | 'resolve'; previous: CommentThread }
-  | { kind: 'reply'; message: CommentMessage };
+  | { kind: 'reply'; message: CommentMessage }
+  | {
+      data: CommentMessage['data'];
+      kind: 'setMessageData';
+      previous: CommentMessage;
+    }
+  | {
+      data: CommentThread['data'];
+      kind: 'setThreadData';
+      previous: CommentThread;
+    };
 
 const changedMessages = (previous: CommentThread, proposed: CommentThread) => {
   const before = new Map(
@@ -148,6 +252,57 @@ export const parseCommentCommand = (
       return previous && !proposed ? { kind: 'removeThread', previous } : null;
     }
     case 'setData': {
+      if (!previous || !proposed) return null;
+      if (
+        !hasSameImmutableThreadHeader(previous, proposed) ||
+        previous.messages.length !== proposed.messages.length ||
+        (proposed.data !== undefined && !isRecord(proposed.data))
+      ) {
+        return null;
+      }
+
+      const changedDataMessages: Array<[CommentMessage, CommentMessage]> = [];
+
+      for (let i = 0; i < previous.messages.length; i++) {
+        const prevMessage = previous.messages[i];
+        const nextMessage = proposed.messages[i];
+
+        if (
+          !isSameCommentMessage(prevMessage, nextMessage) ||
+          prevMessage.createdAt !== nextMessage.createdAt ||
+          (nextMessage.data !== undefined && !isRecord(nextMessage.data))
+        ) {
+          return null;
+        }
+
+        if (!isEqual(prevMessage.data ?? null, nextMessage.data ?? null)) {
+          changedDataMessages.push([prevMessage, nextMessage]);
+        }
+      }
+
+      const threadDataChanged = !isEqual(
+        previous.data ?? null,
+        proposed.data ?? null
+      );
+
+      if (threadDataChanged && changedDataMessages.length === 0) {
+        return {
+          data: proposed.data,
+          kind: 'setThreadData',
+          previous,
+        };
+      }
+
+      if (!threadDataChanged && changedDataMessages.length === 1) {
+        const [prevMessage, nextMessage] = changedDataMessages[0];
+
+        return {
+          data: nextMessage.data,
+          kind: 'setMessageData',
+          previous: prevMessage,
+        };
+      }
+
       return null;
     }
     default: {
@@ -327,6 +482,50 @@ export const decideCommentCommand = (
         return reject('forbidden');
       }
       if (!isSameCommentThread(current, command.previous)) {
+        return reject('stale');
+      }
+
+      return { ok: true };
+    }
+    case 'setMessageData': {
+      const stored = current?.messages.find(
+        (message) => message.id === command.previous.id
+      );
+
+      if (!(current && stored)) return reject('message-missing');
+      if (command.data !== undefined && !isRecord(command.data)) {
+        return reject('invalid');
+      }
+      if (
+        !speaksFor(current, stored) &&
+        !isSelfReactionOnlyDiff(command.previous.data, command.data, actorId)
+      ) {
+        return reject('forbidden');
+      }
+      if (
+        !isSameCommentMessage(stored, command.previous) ||
+        !isEqual(stored.data ?? null, command.previous.data ?? null)
+      ) {
+        return reject('stale');
+      }
+
+      return { ok: true };
+    }
+    case 'setThreadData': {
+      if (!current) return reject('thread-missing');
+      if (command.data !== undefined && !isRecord(command.data)) {
+        return reject('invalid');
+      }
+
+      const first = current.messages[0];
+
+      if (
+        current.userId !== actorId &&
+        !(first && canSpeakFor?.(current, first, actorId))
+      ) {
+        return reject('forbidden');
+      }
+      if (!isEqual(current.data ?? null, command.previous.data ?? null)) {
         return reject('stale');
       }
 
