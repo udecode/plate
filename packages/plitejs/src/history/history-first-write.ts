@@ -119,6 +119,8 @@ const MALFORMED_FIRST_WRITE =
 const parseFirstWrite = (result: unknown): EditorEffectHistoryReplayResult =>
   parseSessionReplayResult(result, MALFORMED_FIRST_WRITE);
 
+const noop = () => {};
+
 /**
  * Observe a first write before anything can throw, so its rejection is never
  * unhandled, and hand each answer to `answer` once, in the answer's own
@@ -130,8 +132,23 @@ export const observeFirstWrite = (
   promise: Promise<EditorEffectHistoryReplayResult>,
   answer: (write: FirstWrite, outcome: FirstWriteOutcome) => void
 ): FirstWrite => {
+  // Release `pending` and `onAnswer` as soon as the write settles so JSC's
+  // cached `.then` reaction closure cannot retain `write`, `parsed`, or
+  // `editor` past step eviction.
+  let pending: FirstWrite | null = null;
+  let onAnswer:
+    | ((write: FirstWrite, outcome: FirstWriteOutcome) => void)
+    | null = answer;
+  const finish = (outcome: FirstWriteOutcome) => {
+    const target = pending;
+    const notify = onAnswer;
+
+    pending = null;
+    onAnswer = null;
+    if (target && notify) notify(target, outcome);
+  };
   const fail = (cause: unknown): never => {
-    answer(write, { cause, kind: 'failed' });
+    finish({ cause, kind: 'failed' });
     throw cause;
   };
   const parsed = Promise.resolve(promise).then((result) => {
@@ -142,8 +159,7 @@ export const observeFirstWrite = (
     } catch (error) {
       return fail(error);
     }
-    answer(
-      write,
+    finish(
       value.status === 'blocked'
         ? { kind: 'blocked', reason: value.reason }
         : value.status === 'skipped'
@@ -164,7 +180,8 @@ export const observeFirstWrite = (
     state: 'recording',
   };
 
-  parsed.catch(() => {});
+  pending = write;
+  parsed.catch(noop);
 
   return write;
 };
