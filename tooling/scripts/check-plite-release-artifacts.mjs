@@ -1584,6 +1584,7 @@ export const PLATE_FACADE_DIFFS = {
       'useEditorReadOnly',
       'useEditorSelector',
       'useElement',
+      'useGlobalHistoryShortcuts',
       'useLineBoxAnchors',
       'useLineBoxAnchorsFrame',
       'useModelEditor',
