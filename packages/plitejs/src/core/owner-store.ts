@@ -401,6 +401,7 @@ export type TransactionSnapshot = {
   reservedRoots: ReadonlySet<string>;
   rootDirectory: StateRootDirectory;
   rootIndexes: Map<string, SnapshotIndex>;
+  specRootIndexBases?: Map<string, SnapshotIndex>;
   roots: Record<string, readonly Descendant[]>;
   /** By what it moved, what puts each index or record back when the transaction fails. */
   runtimeIndexRollbacks: Map<object, () => void>;
@@ -1584,6 +1585,13 @@ export const getActiveDocumentChangeBuilder = (editor: Editor) => {
   return snapshot.builder;
 };
 
+export type PreparedSpecRootIndex = Readonly<{
+  after: DocumentIndex;
+  before: SnapshotIndex;
+  index: SnapshotIndex;
+  lane: ProjectionLane;
+}>;
+
 export type ApplyDocumentChangeOptions = Readonly<{
   /** Bookmarks a spec carries, which it installs after its step. */
   carried?: CarriedCarets;
@@ -1591,6 +1599,7 @@ export type ApplyDocumentChangeOptions = Readonly<{
   checkedProposeOnlyRoot?: boolean;
   notifyTransactionListeners?: boolean;
   beforeListeners?: () => void;
+  preparedRootIndexes?: ReadonlyMap<string, PreparedSpecRootIndex>;
   reconcilingSharedFields?: boolean;
   selection?: Readonly<{ root: RootKey; value: Selection }>;
   selectionAssociation?: 'backward' | 'forward' | 'inward' | 'outward';

@@ -418,6 +418,7 @@ import {
   indexSurelyHoldsNodeKey,
   mapSnapshotIndexThroughChange,
   type NodeKeyBinding,
+  promoteInheritedSnapshotIndex,
   publishSnapshotIndex,
   snapshotIndexOf,
 } from './snapshot-index';
@@ -4588,7 +4589,10 @@ const inheritDocumentChangeStepNodeKeys = (
   editor: Editor,
   snapshot: TransactionSnapshot,
   step: DocumentChangeStep,
-  options: Readonly<{ defer?: TransactionSpecContext['id'] }> = {}
+  options: Readonly<{
+    defer?: TransactionSpecContext['id'];
+    preparedRootIndexes?: ApplyDocumentChangeOptions['preparedRootIndexes'];
+  }> = {}
 ) => {
   const owner = getEditorRuntimeOwner(editor);
   const publishNodeKeys = getTransactionSpecContext(editor)?.kind !== 'spec';
@@ -4634,6 +4638,25 @@ const inheritDocumentChangeStepNodeKeys = (
       inProgressRoots.add(root);
       try {
         const source = getSourceIndex();
+        const preparedRoot = options.preparedRootIndexes?.get(root);
+
+        if (
+          preparedRoot &&
+          preparedRoot.lane === lane &&
+          preparedRoot.after === after &&
+          preparedRoot.before === source
+        ) {
+          const adopted = publishNodeKeys
+            ? promoteInheritedSnapshotIndex(
+                owner,
+                preparedRoot.index,
+                after,
+                lane
+              )
+            : preparedRoot.index;
+
+          if (adopted) return adopted;
+        }
         const classification = getInternalDocumentChangeClassification(
           step.change,
           root
@@ -4646,7 +4669,6 @@ const inheritDocumentChangeStepNodeKeys = (
         );
         const hasMultipleChangedRoots = changedEntries.length > 1;
         const pathStable =
-          publishNodeKeys &&
           !hasMultipleChangedRoots &&
           classification &&
           !classification.structure &&
@@ -4664,7 +4686,7 @@ const inheritDocumentChangeStepNodeKeys = (
                 source,
                 owner,
                 stepCandidates,
-                'publish',
+                publishNodeKeys ? 'publish' : 'inherited',
                 property === 'reroot',
                 lane,
                 (stepCandidates?.length ?? 0) > 0
@@ -4706,6 +4728,12 @@ const inheritDocumentChangeStepNodeKeys = (
 
     if (!currentIndex && !baseIndex) {
       snapshot.baseRuntimeIndexes.set(root, () => resolvedSourceIndex);
+    }
+    if (!publishNodeKeys) {
+      snapshot.specRootIndexBases ??= new Map();
+      if (!snapshot.specRootIndexBases.has(root)) {
+        snapshot.specRootIndexBases.set(root, resolvedSourceIndex);
+      }
     }
 
     snapshot.rootIndexes.set(
@@ -4790,9 +4818,24 @@ const inheritDocumentChangeStepNodeKeys = (
 
   if (options.defer) {
     for (const [root, rootChange] of changedEntries) {
-      const { mapIndex } = buildRootMapper(root, rootChange);
+      const { getSourceIndex, mapIndex } = buildRootMapper(root, rootChange);
       let mappedIndex: SnapshotIndex | undefined;
-      const settle = () => (mappedIndex ??= mapIndex());
+      const settle = () => {
+        if (!mappedIndex) {
+          mappedIndex = mapIndex();
+          if (!publishNodeKeys) {
+            snapshot.specRootIndexBases ??= new Map();
+            if (!snapshot.specRootIndexBases.has(root)) {
+              snapshot.specRootIndexBases.set(root, getSourceIndex());
+            }
+          }
+          if (snapshot.baseRuntimeIndexes.get(root) === settle) {
+            snapshot.rootIndexes.set(root, mappedIndex);
+          }
+        }
+
+        return mappedIndex;
+      };
 
       deferredSettles.set(root, settle);
       snapshot.rootIndexes.delete(root);
@@ -5265,6 +5308,9 @@ export const applyTransactionSpecDocumentChangeStep = (
           !changedRoots.some(([root]) => hasBookmarksIn(carets.book, root))
             ? specContext.id
             : undefined,
+        ...(options.preparedRootIndexes
+          ? { preparedRootIndexes: options.preparedRootIndexes }
+          : {}),
       })
   );
   const selectionRuntimeIndexes = runtimeIndexes.get(selectionRoot);

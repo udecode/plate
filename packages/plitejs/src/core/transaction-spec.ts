@@ -83,6 +83,7 @@ import {
   markTransactionChanged,
   NO_RESERVED_ROOTS,
   peekOwnerStore,
+  type PreparedSpecRootIndex,
   rootsOfValue,
   stateFieldValuesEqual,
   syncActiveSpecKeyOverlay,
@@ -105,6 +106,7 @@ import {
 import { changedRootsOf } from './root-ownership';
 import { landAfterRemovedHolder } from './selection-protocol';
 import type { SettledCaret, SettledSelection } from './set-root';
+import { canPromoteInheritedSnapshotIndex } from './snapshot-index';
 import {
   emitAnyEditorEffect,
   getOwnStateValue,
@@ -544,6 +546,7 @@ const PREPARED_TRANSACTION_SPECS = new WeakMap<
     deferValidation: boolean;
     discardedNodeKeys: ReadonlySet<NodeKey>;
     document: object;
+    rootIndexes?: ReadonlyMap<string, PreparedSpecRootIndex>;
     selectionAssociation?: ApplyDocumentChangeOptions['selectionAssociation'];
   }>
 >();
@@ -1169,12 +1172,42 @@ const finalizeTransactionSpecContext = (
   if (stagedSharedKeys) {
     TRANSACTION_SPEC_STAGED_SHARED_KEYS.set(spec, stagedSharedKeys);
   }
+  let preparedRootIndexes: Map<string, PreparedSpecRootIndex> | undefined;
+
+  if (snapshot.rootIndexes.size > 0 && snapshot.specRootIndexBases) {
+    const owner = getEditorRuntimeOwner(editor);
+    const lane: ProjectionLane = isInCommandFrame(owner)
+      ? 'proposed'
+      : 'stored';
+
+    for (const [root, index] of snapshot.rootIndexes) {
+      const before = snapshot.specRootIndexBases.get(root);
+      const after = !changes.deleteRoots.has(root)
+        ? snapshot.builder.getIndex(root)
+        : undefined;
+
+      if (
+        !before ||
+        !after ||
+        !canPromoteInheritedSnapshotIndex(index, after, lane)
+      ) {
+        continue;
+      }
+      preparedRootIndexes ??= new Map();
+      preparedRootIndexes.set(
+        root,
+        Object.freeze({ after, before, index, lane })
+      );
+    }
+  }
+
   PREPARED_TRANSACTION_SPECS.set(
     spec,
     Object.freeze({
       deferValidation: context.deferValidation,
       discardedNodeKeys: new Set(snapshot.discardedNodeKeys),
       document: snapshot.builder.prepare(changes, { classify: false }),
+      ...(preparedRootIndexes ? { rootIndexes: preparedRootIndexes } : {}),
       ...(context.deferredSpecAssociation
         ? { selectionAssociation: context.deferredSpecAssociation }
         : {}),
@@ -1262,6 +1295,8 @@ const applyPreparedTransactionSpecChange = (
 
   if (prepared.deferValidation) snapshot.builder.requireValidation();
 
+  const hadOuterDiscarded = snapshot.discardedNodeKeys.size > 0;
+
   for (const nodeKey of prepared.discardedNodeKeys) {
     snapshot.discardedNodeKeys.add(nodeKey);
   }
@@ -1269,7 +1304,9 @@ const applyPreparedTransactionSpecChange = (
   getTransactionSpecHost().applyTransactionSpecDocumentChangeStep(
     editor,
     step,
-    options
+    !hadOuterDiscarded && prepared.rootIndexes
+      ? { ...options, preparedRootIndexes: prepared.rootIndexes }
+      : options
   );
 
   return true;

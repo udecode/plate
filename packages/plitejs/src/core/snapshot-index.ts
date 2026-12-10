@@ -1752,7 +1752,9 @@ const mapChangedNodeKeys = (
   available: KeyAvailability,
   runtimeCandidates?: readonly DocumentChangeRuntimeCandidate[],
   lane: ProjectionLane = 'stored',
-  isKeyLiveInOtherRoot?: (key: NodeKey, changedRootsOnly?: boolean) => boolean
+  isKeyLiveInOtherRoot?: (key: NodeKey, changedRootsOnly?: boolean) => boolean,
+  onPublishRemapNeeded?: () => void,
+  onBoundNode?: (node: object, key: NodeKey) => void
 ) => {
   const publishNodeKeys = binding !== 'inherited';
   const sourcePaths = new Map<string, Path>();
@@ -1900,16 +1902,12 @@ const mapChangedNodeKeys = (
       return false;
     }
 
-    if (
-      !bindNodeKeyOnce(
-        getTargetNode(targetPath, targetKey),
-        editor,
-        nodeKey,
-        lane
-      )
-    ) {
+    const targetNode = getTargetNode(targetPath, targetKey);
+
+    if (!bindNodeKeyOnce(targetNode, editor, nodeKey, lane)) {
       return false;
     }
+    onBoundNode?.(targetNode, nodeKey);
     usedNodeKeys.add(nodeKey);
     usedTargetPaths.add(targetKey);
     assignments.set(targetKey, nodeKey);
@@ -1979,6 +1977,8 @@ const mapChangedNodeKeys = (
               } else {
                 claim(assignFreshNodeKey(targetNode, editor, lane), targetPath);
               }
+            } else {
+              onPublishRemapNeeded?.();
             }
           } else {
             claim(nodeKey, targetPath);
@@ -2112,13 +2112,18 @@ const mapChangedNodeKeys = (
       continue;
     }
 
-    claim(
-      publishNodeKeys
-        ? assignFreshNodeKey(targetNode, editor, lane)
-        : allocateDraftNodeKey(),
-      targetPath,
-      targetKey
-    );
+    if (publishNodeKeys) {
+      claim(
+        assignFreshNodeKey(targetNode, editor, lane),
+        targetPath,
+        targetKey
+      );
+    } else {
+      if (getOwnNodeKeyForLane(targetNode, editor, lane) !== null) {
+        onPublishRemapNeeded?.();
+      }
+      claim(allocateDraftNodeKey(), targetPath, targetKey);
+    }
   }
 
   return { assignments, usedNodeKeys };
@@ -2441,6 +2446,55 @@ const changedWindowsOf = (
   };
 };
 
+type InheritedIndexMeta = Readonly<{
+  boundNodes: ReadonlyMap<object, NodeKey>;
+  lane: ProjectionLane;
+  needsPublishRemap: boolean;
+}>;
+
+const INHERITED_INDEX_META = new WeakMap<SnapshotIndex, InheritedIndexMeta>();
+
+export const canPromoteInheritedSnapshotIndex = (
+  index: SnapshotIndex,
+  after: DocumentIndex,
+  lane: ProjectionLane = 'stored'
+): boolean => {
+  const meta = INHERITED_INDEX_META.get(index);
+
+  return (
+    !!meta &&
+    meta.lane === lane &&
+    !meta.needsPublishRemap &&
+    VERSION_DOCUMENTS.get(index)?.document.deref() === after
+  );
+};
+
+export const promoteInheritedSnapshotIndex = (
+  editor: Editor,
+  index: SnapshotIndex,
+  after: DocumentIndex,
+  lane: ProjectionLane = 'stored'
+): SnapshotIndex | null => {
+  const meta = INHERITED_INDEX_META.get(index);
+
+  if (
+    !meta ||
+    meta.lane !== lane ||
+    meta.needsPublishRemap ||
+    VERSION_DOCUMENTS.get(index)?.document.deref() !== after
+  ) {
+    return null;
+  }
+
+  for (const [node, nodeKey] of meta.boundNodes) {
+    if (getOwnNodeKeyForLane(node, editor, lane) !== nodeKey) {
+      setNodeKey(node, editor, nodeKey, lane, true);
+    }
+  }
+
+  return index;
+};
+
 const MAPPED = new WeakMap<
   SnapshotIndex,
   WeakMap<
@@ -2500,10 +2554,24 @@ export const mapSnapshotIndexThroughChange = (
   sequenceOf(index, before);
   countCoreWork('identityTransitions');
   const publishNodeKeys = binding !== 'inherited';
-  const bindNodeKey = (node: object, owner: Editor, nodeKey: NodeKey) =>
-    publishNodeKeys
-      ? setNodeKey(node, owner, nodeKey, lane)
-      : bindNodeKeyOnce(node, owner, nodeKey, lane);
+  const prevInheritedMeta = publishNodeKeys
+    ? undefined
+    : INHERITED_INDEX_META.get(index);
+  const boundNodes = publishNodeKeys
+    ? null
+    : new Map<object, NodeKey>(prevInheritedMeta?.boundNodes);
+  let needsPublishRemap = Boolean(prevInheritedMeta?.needsPublishRemap);
+  const bindNodeKey = (node: object, owner: Editor, nodeKey: NodeKey) => {
+    if (publishNodeKeys) {
+      setNodeKey(node, owner, nodeKey, lane);
+      return;
+    }
+    if (!bindNodeKeyOnce(node, owner, nodeKey, lane)) {
+      needsPublishRemap = true;
+      return;
+    }
+    boundNodes?.set(node, nodeKey);
+  };
   const sourceTopology = topologyOf(index, before, editor);
   const source =
     TOPOLOGIES.get(index) === sourceTopology
@@ -2620,7 +2688,17 @@ export const mapSnapshotIndexThroughChange = (
           available,
           runtimeCandidates,
           lane,
-          checkOtherRoot
+          checkOtherRoot,
+          publishNodeKeys
+            ? undefined
+            : () => {
+                needsPublishRemap = true;
+              },
+          boundNodes
+            ? (node, key) => {
+                boundNodes.set(node, key);
+              }
+            : undefined
         )
     );
     const { usedNodeKeys } = claimed;
@@ -2870,6 +2948,17 @@ export const mapSnapshotIndexThroughChange = (
 
   const mapped = versionOf(builder.finish(), editor, after);
 
+  if (boundNodes) {
+    INHERITED_INDEX_META.set(
+      mapped,
+      Object.freeze({
+        boundNodes,
+        lane,
+        needsPublishRemap: needsPublishRemap || crossRootCollided,
+      })
+    );
+  }
+
   if (repeatable && !crossRootCollided) {
     let byChange = MAPPED.get(index);
 
@@ -2957,10 +3046,24 @@ export const advancePathStableSnapshotIndex = (
       lane
     );
   }
-  const bindNodeKey = (node: object, owner: Editor, nodeKey: NodeKey) =>
+  const prevInheritedMeta =
+    binding === 'inherited' ? INHERITED_INDEX_META.get(index) : undefined;
+  const boundNodes =
     binding === 'inherited'
-      ? bindNodeKeyOnce(node, owner, nodeKey, lane)
-      : setNodeKey(node, owner, nodeKey, lane);
+      ? new Map<object, NodeKey>(prevInheritedMeta?.boundNodes)
+      : null;
+  let needsPublishRemap = Boolean(prevInheritedMeta?.needsPublishRemap);
+  const bindNodeKey = (node: object, owner: Editor, nodeKey: NodeKey) => {
+    if (binding !== 'inherited') {
+      setNodeKey(node, owner, nodeKey, lane);
+      return;
+    }
+    if (!bindNodeKeyOnce(node, owner, nodeKey, lane)) {
+      needsPublishRemap = true;
+      return;
+    }
+    boundNodes?.set(node, nodeKey);
+  };
 
   for (const { node, nodeKey } of keyed) {
     if (candidatesComplete) countCoreWork('identityClaimsExamined');
@@ -3004,5 +3107,15 @@ export const advancePathStableSnapshotIndex = (
     length: after.length,
     movedFrom,
   });
+  if (boundNodes) {
+    INHERITED_INDEX_META.set(
+      advanced,
+      Object.freeze({
+        boundNodes,
+        lane,
+        needsPublishRemap,
+      })
+    );
+  }
   return advanced;
 };
