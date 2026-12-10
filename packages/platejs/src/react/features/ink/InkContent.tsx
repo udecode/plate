@@ -675,16 +675,11 @@ function InkLayer({
       }
     };
     const onScroll = ({ target }: Event) => {
-      const inner =
+      if (
         target instanceof Element &&
         target !== editable &&
-        editable.contains(target);
-
-      if (inner) {
-        picker.layoutChanged();
-        if (!placer.scrollAffectsInk(target)) return;
-        schedule();
-
+        editable.contains(target)
+      ) {
         return;
       }
       picker.layoutChanged();
@@ -733,7 +728,9 @@ function InkLayer({
       (change, within, touched) => {
         const needsPlace = placer.layoutChanged(change, within, touched);
 
-        attached.layoutChanged(change);
+        attached.layoutChanged(
+          change === 'scroll' && within ? 'words' : change
+        );
         picker.layoutChanged();
         if (needsPlace) schedule();
       }

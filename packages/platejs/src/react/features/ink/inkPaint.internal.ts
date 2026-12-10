@@ -76,7 +76,7 @@ type InkPath = Readonly<{
 }>;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const CLIP_FALLBACK_SPAN = 100_000;
+const CLIP_FALLBACK_SPAN = 1e7;
 const DIGITIZED_OPACITY = 0.3;
 const DRIFTED_OPACITY = 0.35;
 const ERASING_PREVIEW_OPACITY = 0.25;
@@ -91,12 +91,17 @@ const clipKeyOf = (clip: InkClipRect): string => {
 };
 
 const clipBoxOf = (clip: InkClipRect) => {
-  const x = Number.isFinite(clip.left) ? clip.left : -CLIP_FALLBACK_SPAN;
-  const y = Number.isFinite(clip.top) ? clip.top : -CLIP_FALLBACK_SPAN;
-  const right = Number.isFinite(clip.right) ? clip.right : CLIP_FALLBACK_SPAN;
-  const bottom = Number.isFinite(clip.bottom)
-    ? clip.bottom
-    : CLIP_FALLBACK_SPAN;
+  const finiteMax = Math.max(
+    CLIP_FALLBACK_SPAN,
+    Number.isFinite(clip.left) ? Math.abs(clip.left) * 2 : 0,
+    Number.isFinite(clip.right) ? Math.abs(clip.right) * 2 : 0,
+    Number.isFinite(clip.top) ? Math.abs(clip.top) * 2 : 0,
+    Number.isFinite(clip.bottom) ? Math.abs(clip.bottom) * 2 : 0
+  );
+  const x = Number.isFinite(clip.left) ? clip.left : -finiteMax;
+  const y = Number.isFinite(clip.top) ? clip.top : -finiteMax;
+  const right = Number.isFinite(clip.right) ? clip.right : finiteMax;
+  const bottom = Number.isFinite(clip.bottom) ? clip.bottom : finiteMax;
 
   return {
     height: Math.max(0, bottom - y),
@@ -112,6 +117,7 @@ export const createInkSurface = (
 ) => {
   nextSurfaceClipPrefix += 1;
   const surfaceId = nextSurfaceClipPrefix;
+  let nextSvgIndex = 0;
   const outlines = new WeakMap<object, string>();
   const paths = new Map<string, InkPath>();
   const defsBySvg = new Map<
@@ -119,6 +125,7 @@ export const createInkSurface = (
     {
       clips: Map<string, SVGClipPathElement>;
       defs: SVGDefsElement;
+      svgIndex: number;
     }
   >();
   let digitizedMode: InkDigitizedMode = 'hide';
@@ -136,8 +143,20 @@ export const createInkSurface = (
 
     if (!svg) return null;
 
+    let slot = defsBySvg.get(svg);
+
+    if (!slot) {
+      nextSvgIndex += 1;
+      const defs = group.ownerDocument.createElementNS(SVG_NS, 'defs');
+
+      defs.setAttribute('data-ink-clip-defs', '');
+      svg.prepend(defs);
+      slot = { clips: new Map(), defs, svgIndex: nextSvgIndex };
+      defsBySvg.set(svg, slot);
+    }
+
     const key = clipKeyOf(clip);
-    const id = `ink-clip-${surfaceId}-${key}`;
+    const id = `ink-clip-${surfaceId}-${slot.svgIndex}-${key}`;
     let used = usedBySvg.get(svg);
 
     if (!used) {
@@ -145,17 +164,6 @@ export const createInkSurface = (
       usedBySvg.set(svg, used);
     }
     used.add(id);
-
-    let slot = defsBySvg.get(svg);
-
-    if (!slot) {
-      const defs = group.ownerDocument.createElementNS(SVG_NS, 'defs');
-
-      defs.setAttribute('data-ink-clip-defs', '');
-      svg.prepend(defs);
-      slot = { clips: new Map(), defs };
-      defsBySvg.set(svg, slot);
-    }
 
     if (!slot.clips.has(id)) {
       const clipPath = group.ownerDocument.createElementNS(SVG_NS, 'clipPath');
@@ -365,6 +373,7 @@ export const createInkSurface = (
         entry.path.remove();
       }
       paths.clear();
+      ink = [];
       pruneClips(new Map());
     },
     painted: () => ink,

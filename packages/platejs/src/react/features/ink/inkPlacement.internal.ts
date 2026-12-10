@@ -43,7 +43,10 @@ import {
   followPlacedInk,
   type InkClipAncestor,
   type InkClipRect,
+  type InkElementBoxes,
+  type InkPinChain,
   type InkScrollPin,
+  intersectPinChains,
   lowestBlockElements,
   resolvePinChain,
   stacksEditableChildren,
@@ -61,6 +64,7 @@ export type InkPlaced = Readonly<{
       drifted?: true;
       dx: number;
       dy: number;
+      localBounds?: InkClipRect;
       mark: InkMark;
       pin?: InkScrollPin;
       strokes?: ReadonlyArray<readonly InkSample[]>;
@@ -90,6 +94,7 @@ type Witness = Readonly<{
 type Decided = Readonly<{
   clip: InkClipRect | undefined;
   clipAncestors: readonly InkClipAncestor[];
+  localBounds: InkClipRect | undefined;
   pin: HTMLElement | undefined;
   placement: InkPlacement;
 }>;
@@ -221,11 +226,11 @@ const placeInkMarks = (
   marks: readonly InkMark[],
   entryOf: (mark: InkMark) => InkIndexedMark | undefined,
   decide: (...of: Parameters<Decide>) => Decided | undefined,
-  isDigitized: (mark: InkMark) => boolean
+  isDigitized: (mark: InkMark) => boolean,
+  boxCache: Map<Element, InkElementBoxes>
 ): InkPlaced => {
   const editableBox = inkBoxOf(editable, origin);
   const pins = new Map<HTMLElement, InkScrollPin>();
-  const pinBoxes = new Map<Element, InkBox>();
   const pinAt = (
     element: HTMLElement,
     clipAncestors: readonly InkClipAncestor[]
@@ -233,7 +238,7 @@ const placeInkMarks = (
     let pin = pins.get(element);
 
     if (!pin) {
-      pin = createScrollPin(element, clipAncestors, origin, pinBoxes);
+      pin = createScrollPin(element, clipAncestors, origin, boxCache);
       pins.set(element, pin);
     }
 
@@ -250,7 +255,7 @@ const placeInkMarks = (
 
     if (!decided?.placement) continue;
 
-    const { clip, clipAncestors, pin, placement } = decided;
+    const { clip, clipAncestors, localBounds, pin, placement } = decided;
     const digitized = isDigitized(mark);
 
     ink.push({
@@ -259,6 +264,7 @@ const placeInkMarks = (
       ...(placement.drifted && { drifted: true as const }),
       dx: placement.dx,
       dy: placement.dy,
+      ...(localBounds && { localBounds }),
       mark,
       ...(pin && { pin: pinAt(pin, clipAncestors) }),
       ...(placement.strokes && { strokes: placement.strokes }),
@@ -571,14 +577,8 @@ export const createInkPlacer = ({
 
       return band;
     };
-    const pinChains = new Map<
-      Element,
-      Readonly<{
-        clipAncestors: readonly InkClipAncestor[];
-        host: HTMLElement | undefined;
-      }>
-    >();
-    const clipBoxCache = new Map<Element, InkBox>();
+    const pinChains = new Map<Element, InkPinChain>();
+    const clipBoxCache = new Map<Element, InkElementBoxes>();
     const pinChainOf = (element: Element) => {
       let chain = pinChains.get(element);
 
@@ -677,6 +677,7 @@ export const createInkPlacer = ({
       return {
         clip: clipped.clip,
         clipAncestors,
+        localBounds: clipped.localBounds,
         pin,
         placement: clipped.placement,
       };
@@ -692,11 +693,14 @@ export const createInkPlacer = ({
       for (const place of places) {
         if (place) markedKeys.add(place.key);
       }
-      const [start] = places.flatMap((at) => (at ? [at.key] : []));
-      const anchor = start === undefined ? undefined : blockAt(start)?.element;
-      const chain = anchor ? pinChainOf(anchor) : undefined;
-      const pin = chain?.host;
-      const clipAncestors = chain?.clipAncestors ?? [];
+      const mountedAnchors = places.flatMap((at) => {
+        const el = at ? blockAt(at.key)?.element : undefined;
+
+        return el ? [el] : [];
+      });
+      const chain = intersectPinChains(mountedAnchors.map(pinChainOf));
+      const pin = chain.host;
+      const { clipAncestors } = chain;
       const boxOnly = (key: NodeKey): InkLiveBlock | undefined => {
         const block = blockAt(key);
 
@@ -738,7 +742,7 @@ export const createInkPlacer = ({
         candidate,
         candidatesMovingWith(pin)
       );
-      const { clip, placement } = clipPlacedCandidate(
+      const { clip, localBounds, placement } = clipPlacedCandidate(
         mark,
         candidate,
         clipAncestors,
@@ -784,6 +788,7 @@ export const createInkPlacer = ({
           firstScrollLeft: scrollHost?.scrollLeft ?? 0,
           firstScrollTop: scrollHost?.scrollTop ?? 0,
           firstTop,
+          localBounds: placement ? localBounds : undefined,
           pin,
           placement: candidate,
           width: layerWidth,
@@ -796,6 +801,7 @@ export const createInkPlacer = ({
       return {
         clip: placement ? clip : undefined,
         clipAncestors,
+        localBounds: placement ? localBounds : undefined,
         pin,
         placement,
       };
@@ -807,6 +813,7 @@ export const createInkPlacer = ({
 
     return {
       blocks,
+      boxCache: clipBoxCache,
       decide,
       isDigitized,
       marks,
@@ -854,7 +861,8 @@ export const createInkPlacer = ({
       pass.shown,
       entryOf,
       pass.decide,
-      pass.isDigitized
+      pass.isDigitized,
+      pass.boxCache
     );
 
     recordPlaced(
@@ -931,7 +939,8 @@ export const createInkPlacer = ({
         pass.shown,
         entryOf,
         (mark) => decided.get(mark),
-        pass.isDigitized
+        pass.isDigitized,
+        pass.boxCache
       );
 
       recordPlaced(
@@ -1030,19 +1039,6 @@ export const createInkPlacer = ({
       );
     },
     hasMarks: () => activeMarks().marks.length > 0,
-    scrollAffectsInk: (target: Element): boolean => {
-      const { marks } = activeMarks();
-
-      return (
-        (marks.length > 0 || placedCount > 0) &&
-        containerOwnsMarkedBlock(
-          target,
-          markedKeys,
-          indexed(marks).byBlock,
-          view
-        )
-      );
-    },
     layoutChanged: (
       change: InkLayoutChange,
       within?: Element,

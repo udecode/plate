@@ -7,7 +7,7 @@ import {
 } from '../../../features/ink/lib/inkMatch.internal';
 import { idOf } from '../../../features/ink/lib/inkPlaces.internal';
 import type { Editor } from '../../core';
-import { type InkLayerOrigin, inkBoxOf } from './inkMeasure.internal';
+import { type InkLayerOrigin, inkBoxIn } from './inkMeasure.internal';
 
 export type InkClipRect = Readonly<{
   bottom: number;
@@ -22,6 +22,16 @@ export type InkClipAncestor = Readonly<{
   element: HTMLElement;
 }>;
 
+export type InkPinChain = Readonly<{
+  clipAncestors: readonly InkClipAncestor[];
+  host: HTMLElement | undefined;
+}>;
+
+export type InkElementBoxes = Readonly<{
+  border: InkBox;
+  client: InkBox;
+}>;
+
 export type InkScrollPin = Readonly<{
   at: InkLayerOrigin;
   clipAncestors: readonly InkClipAncestor[];
@@ -29,6 +39,8 @@ export type InkScrollPin = Readonly<{
   scrollLeft: number;
   scrollTop: number;
 }>;
+
+type Point2D = Readonly<{ x: number; y: number }>;
 
 const OVERFLOW_CLIPS = /auto|clip|hidden|scroll/;
 const STICKY_OR_FIXED = /sticky|fixed/;
@@ -123,10 +135,41 @@ const collectElementKeys = (
   return keys;
 };
 
+const readElementBoxes = (
+  element: HTMLElement,
+  origin: InkLayerOrigin,
+  boxCache?: Map<Element, InkElementBoxes>
+): InkElementBoxes => {
+  const cached = boxCache?.get(element);
+
+  if (cached) return cached;
+
+  const rect = element.getBoundingClientRect();
+  const border = inkBoxIn(rect, origin);
+  const useClientBox =
+    element.clientWidth > 0 ||
+    element.clientHeight > 0 ||
+    element.offsetWidth > 0 ||
+    element.offsetHeight > 0;
+  const client: InkBox = useClientBox
+    ? {
+        height: element.clientHeight,
+        left: border.left + element.clientLeft,
+        top: border.top + element.clientTop,
+        width: element.clientWidth,
+      }
+    : border;
+  const boxes: InkElementBoxes = { border, client };
+
+  boxCache?.set(element, boxes);
+
+  return boxes;
+};
+
 const intersectClipAncestors = (
   ancestors: readonly InkClipAncestor[],
   origin: InkLayerOrigin,
-  boxCache?: Map<Element, InkBox>
+  boxCache?: Map<Element, InkElementBoxes>
 ): InkClipRect | undefined => {
   if (ancestors.length === 0) return undefined;
 
@@ -136,19 +179,15 @@ const intersectClipAncestors = (
   let bottom = Number.POSITIVE_INFINITY;
 
   for (const { clipsX, clipsY, element } of ancestors) {
-    let box = boxCache?.get(element);
+    const { client } = readElementBoxes(element, origin, boxCache);
 
-    if (!box) {
-      box = inkBoxOf(element, origin);
-      boxCache?.set(element, box);
-    }
     if (clipsX) {
-      left = Math.max(left, box.left);
-      right = Math.min(right, box.left + box.width);
+      left = Math.max(left, client.left);
+      right = Math.min(right, client.left + client.width);
     }
     if (clipsY) {
-      top = Math.max(top, box.top);
-      bottom = Math.min(bottom, box.top + box.height);
+      top = Math.max(top, client.top);
+      bottom = Math.min(bottom, client.top + client.height);
     }
   }
 
@@ -164,6 +203,8 @@ const intersectClipAncestors = (
   return { bottom, left, right, top };
 };
 
+const sameEdge = (a: number, b: number) => a === b || Math.abs(a - b) <= 0.01;
+
 const sameClipRect = (
   a: InkClipRect | undefined,
   b: InkClipRect | undefined
@@ -171,18 +212,15 @@ const sameClipRect = (
   a === b ||
   (a !== undefined &&
     b !== undefined &&
-    Math.abs(a.left - b.left) <= 0.01 &&
-    Math.abs(a.right - b.right) <= 0.01 &&
-    Math.abs(a.top - b.top) <= 0.01 &&
-    Math.abs(a.bottom - b.bottom) <= 0.01);
+    sameEdge(a.left, b.left) &&
+    sameEdge(a.right, b.right) &&
+    sameEdge(a.top, b.top) &&
+    sameEdge(a.bottom, b.bottom));
 
 export const resolvePinChain = (
   element: Element,
   editable: HTMLElement
-): Readonly<{
-  clipAncestors: readonly InkClipAncestor[];
-  host: HTMLElement | undefined;
-}> => {
+): InkPinChain => {
   let host: HTMLElement | undefined;
   const clipAncestors: InkClipAncestor[] = [];
   const innerText = element.querySelector('[data-editor-node="text"]');
@@ -199,6 +237,20 @@ export const resolvePinChain = (
     node = node.parentElement
   ) {
     const style = getComputedStyle(node);
+
+    // Skip inline leaves/spans inside a block so inline `overflow: hidden` badges
+    // never clip the whole paragraph, while preserving block-level scroll wrappers
+    // like `<pre>` inside a code block.
+    if (
+      node !== element &&
+      element.contains(node) &&
+      (node.hasAttribute('data-editor-inline') ||
+        node.getAttribute('data-editor-node') === 'text' ||
+        style.display.startsWith('inline'))
+    ) {
+      continue;
+    }
+
     const clipsX = OVERFLOW_CLIPS.test(style.overflowX);
     const clipsY = OVERFLOW_CLIPS.test(style.overflowY);
     const stickyOrFixed = STICKY_OR_FIXED.test(style.position);
@@ -214,21 +266,58 @@ export const resolvePinChain = (
   return { clipAncestors, host };
 };
 
+export const intersectPinChains = (
+  chains: readonly InkPinChain[]
+): InkPinChain => {
+  if (chains.length === 0) return { clipAncestors: [], host: undefined };
+  if (chains.length === 1) return chains[0];
+
+  const [first, ...rest] = chains;
+  const restMaps = rest.map(
+    (chain) => new Map(chain.clipAncestors.map((item) => [item.element, item]))
+  );
+  const commonClips: InkClipAncestor[] = [];
+
+  for (const item of first.clipAncestors) {
+    let { clipsX } = item;
+    let { clipsY } = item;
+    let shared = true;
+
+    for (const map of restMaps) {
+      const other = map.get(item.element);
+
+      if (!other) {
+        shared = false;
+        break;
+      }
+      clipsX &&= other.clipsX;
+      clipsY &&= other.clipsY;
+    }
+    if (shared && (clipsX || clipsY)) {
+      commonClips.push({ clipsX, clipsY, element: item.element });
+    }
+  }
+
+  const sameHost =
+    first.host !== undefined &&
+    rest.every((chain) => chain.host === first.host);
+
+  return {
+    clipAncestors: commonClips,
+    host: sameHost ? first.host : commonClips[0]?.element,
+  };
+};
+
 export const createScrollPin = (
   host: HTMLElement,
   clipAncestors: readonly InkClipAncestor[],
   origin: InkLayerOrigin,
-  boxCache?: Map<Element, InkBox>
+  boxCache?: Map<Element, InkElementBoxes>
 ): InkScrollPin => {
-  let box = boxCache?.get(host);
-
-  if (!box) {
-    box = inkBoxOf(host, origin);
-    boxCache?.set(host, box);
-  }
+  const { border } = readElementBoxes(host, origin, boxCache);
 
   return {
-    at: { left: box.left, top: box.top },
+    at: { left: border.left, top: border.top },
     clipAncestors,
     element: host,
     scrollLeft: host.scrollLeft,
@@ -239,23 +328,18 @@ export const createScrollPin = (
 const followScrollPin = (
   pin: InkScrollPin,
   origin: InkLayerOrigin,
-  boxCache: Map<Element, InkBox>
+  boxCache: Map<Element, InkElementBoxes>
 ): Readonly<{
   clip: InkClipRect | undefined;
   dx: number;
   dy: number;
 }> => {
-  let now = boxCache.get(pin.element);
-
-  if (!now) {
-    now = inkBoxOf(pin.element, origin);
-    boxCache.set(pin.element, now);
-  }
+  const { border } = readElementBoxes(pin.element, origin, boxCache);
 
   return {
     clip: intersectClipAncestors(pin.clipAncestors, origin, boxCache),
-    dx: now.left - pin.at.left - (pin.element.scrollLeft - pin.scrollLeft),
-    dy: now.top - pin.at.top - (pin.element.scrollTop - pin.scrollTop),
+    dx: border.left - pin.at.left - (pin.element.scrollLeft - pin.scrollLeft),
+    dy: border.top - pin.at.top - (pin.element.scrollTop - pin.scrollTop),
   };
 };
 
@@ -297,15 +381,10 @@ export const pointInClipRect = (
 
 /** Liang-Barsky clip of segment `(a, b)` against an axis-aligned clip rect. */
 export const clipSegmentToRect = (
-  a: Readonly<{ x: number; y: number }>,
-  b: Readonly<{ x: number; y: number }>,
+  a: Point2D,
+  b: Point2D,
   clip: InkClipRect
-):
-  | readonly [
-      Readonly<{ x: number; y: number }>,
-      Readonly<{ x: number; y: number }>,
-    ]
-  | null => {
+): readonly [Point2D, Point2D] | null => {
   if (clip.right <= clip.left || clip.bottom <= clip.top) return null;
 
   const dx = b.x - a.x;
@@ -342,29 +421,150 @@ export const clipSegmentToRect = (
   ];
 };
 
+const clipPolyHalfPlane = (
+  poly: readonly Point2D[],
+  inside: (p: Point2D) => boolean,
+  intersect: (a: Point2D, b: Point2D) => Point2D
+): Point2D[] => {
+  let prev = poly.at(-1);
+
+  if (!prev) return [];
+
+  const out: Point2D[] = [];
+  let prevInside = inside(prev);
+
+  for (const curr of poly) {
+    const currInside = inside(curr);
+
+    if (currInside) {
+      if (!prevInside) out.push(intersect(prev, curr));
+      out.push(curr);
+    } else if (prevInside) {
+      out.push(intersect(prev, curr));
+    }
+    prev = curr;
+    prevInside = currInside;
+  }
+
+  return out;
+};
+
+/** Sutherland-Hodgman clip of a polygon against an axis-aligned clip rect. */
+export const clipPolygonToRect = (
+  polygon: readonly Point2D[],
+  clip: InkClipRect
+): readonly Point2D[] => {
+  if (
+    polygon.length === 0 ||
+    clip.right <= clip.left ||
+    clip.bottom <= clip.top
+  ) {
+    return [];
+  }
+
+  let out: readonly Point2D[] = polygon;
+
+  if (Number.isFinite(clip.left)) {
+    const edge = clip.left;
+
+    out = clipPolyHalfPlane(
+      out,
+      (p) => p.x >= edge,
+      (a, b) => {
+        const dx = b.x - a.x;
+        const t = dx === 0 ? 0 : (edge - a.x) / dx;
+
+        return { x: edge, y: a.y + (b.y - a.y) * t };
+      }
+    );
+  }
+  if (out.length > 0 && Number.isFinite(clip.right)) {
+    const edge = clip.right;
+
+    out = clipPolyHalfPlane(
+      out,
+      (p) => p.x <= edge,
+      (a, b) => {
+        const dx = b.x - a.x;
+        const t = dx === 0 ? 0 : (edge - a.x) / dx;
+
+        return { x: edge, y: a.y + (b.y - a.y) * t };
+      }
+    );
+  }
+  if (out.length > 0 && Number.isFinite(clip.top)) {
+    const edge = clip.top;
+
+    out = clipPolyHalfPlane(
+      out,
+      (p) => p.y >= edge,
+      (a, b) => {
+        const dy = b.y - a.y;
+        const t = dy === 0 ? 0 : (edge - a.y) / dy;
+
+        return { x: a.x + (b.x - a.x) * t, y: edge };
+      }
+    );
+  }
+  if (out.length > 0 && Number.isFinite(clip.bottom)) {
+    const edge = clip.bottom;
+
+    out = clipPolyHalfPlane(
+      out,
+      (p) => p.y <= edge,
+      (a, b) => {
+        const dy = b.y - a.y;
+        const t = dy === 0 ? 0 : (edge - a.y) / dy;
+
+        return { x: a.x + (b.x - a.x) * t, y: edge };
+      }
+    );
+  }
+
+  return out;
+};
+
 export const clipPlacedCandidate = (
   mark: InkMark,
   candidate: InkPlacement,
   clipAncestors: readonly InkClipAncestor[],
   origin: InkLayerOrigin,
-  boxCache: Map<Element, InkBox>
-): Readonly<{ clip: InkClipRect | undefined; placement: InkPlacement }> => {
+  boxCache: Map<Element, InkElementBoxes>
+): Readonly<{
+  clip: InkClipRect | undefined;
+  localBounds: InkClipRect | undefined;
+  placement: InkPlacement;
+}> => {
   if (!candidate || mark.margin || clipAncestors.length === 0) {
-    return { clip: undefined, placement: candidate };
+    return { clip: undefined, localBounds: undefined, placement: candidate };
   }
 
   const clip = intersectClipAncestors(clipAncestors, origin, boxCache);
 
-  if (!clip) return { clip: undefined, placement: candidate };
+  if (!clip) {
+    return { clip: undefined, localBounds: undefined, placement: candidate };
+  }
 
-  const bounds = polylinesBounds(
-    placedPolylinesOf(mark, candidate),
-    mark.brush.size / 2
-  );
+  const localBounds =
+    polylinesBounds(
+      placedPolylinesOf(mark, { ...candidate, dx: 0, dy: 0 }),
+      mark.brush.size / 2
+    ) ?? undefined;
 
-  return bounds && isFullyOutsideClip(bounds, clip)
-    ? { clip: undefined, placement: null }
-    : { clip, placement: candidate };
+  if (!localBounds) {
+    return { clip, localBounds: undefined, placement: candidate };
+  }
+
+  const placedBounds: InkClipRect = {
+    bottom: localBounds.bottom + candidate.dy,
+    left: localBounds.left + candidate.dx,
+    right: localBounds.right + candidate.dx,
+    top: localBounds.top + candidate.dy,
+  };
+
+  return isFullyOutsideClip(placedBounds, clip)
+    ? { clip: undefined, localBounds: undefined, placement: null }
+    : { clip, localBounds, placement: candidate };
 };
 
 export type InkFollowItem = Readonly<{
@@ -373,6 +573,7 @@ export type InkFollowItem = Readonly<{
   drifted?: true;
   dx: number;
   dy: number;
+  localBounds?: InkClipRect;
   mark: InkMark;
   pin?: InkScrollPin;
   strokes?: ReadonlyArray<readonly InkSample[]>;
@@ -390,7 +591,7 @@ export const followPlacedInk = <T extends InkFollowItem>(
     left: editableLeft - editable.scrollLeft - contentOrigin.left,
     top: editableTop - contentOrigin.top,
   };
-  const pinBoxes = new Map<Element, InkBox>();
+  const pinBoxes = new Map<Element, InkElementBoxes>();
   const movedPins = new Map<InkScrollPin, ReturnType<typeof followScrollPin>>();
   let changed = false;
   const next: T[] = [];
@@ -426,17 +627,30 @@ export const followPlacedInk = <T extends InkFollowItem>(
     const nextClip = each.mark.margin ? undefined : moved.clip;
 
     if (nextClip) {
-      const bounds = polylinesBounds(
-        placedPolylinesOf(each.mark, {
-          dx: nextDx,
-          dy: nextDy,
-          strokes: each.strokes,
-          type: 'ink',
-        }),
-        each.mark.brush.size / 2
-      );
+      const localBounds =
+        each.localBounds ??
+        polylinesBounds(
+          placedPolylinesOf(each.mark, {
+            dx: 0,
+            dy: 0,
+            strokes: each.strokes,
+            type: 'ink',
+          }),
+          each.mark.brush.size / 2
+        );
 
-      if (bounds && isFullyOutsideClip(bounds, nextClip)) {
+      if (
+        localBounds &&
+        isFullyOutsideClip(
+          {
+            bottom: localBounds.bottom + nextDy,
+            left: localBounds.left + nextDx,
+            right: localBounds.right + nextDx,
+            top: localBounds.top + nextDy,
+          },
+          nextClip
+        )
+      ) {
         changed = true;
         continue;
       }

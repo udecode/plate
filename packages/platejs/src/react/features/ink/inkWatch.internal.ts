@@ -310,7 +310,7 @@ export const observeInkLayout = (
   const onScroll = ({ target }: Event) => {
     if (target === editable) emit('scroll');
     else if (target instanceof Element && editable.contains(target)) {
-      emit('words', target);
+      emit('scroll', target);
     } else if (target instanceof Node && root?.contains(target)) {
       look(false, 'scroll');
     }
