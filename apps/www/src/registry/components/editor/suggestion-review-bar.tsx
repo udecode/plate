@@ -156,7 +156,7 @@ const watchSuggestionThreads = (editor: Editor) => {
 
       if (attachment?.type === 'change' && attachment.status !== 'pending') {
         void Promise.resolve()
-          .then(() => comments.api.resolve(id))
+          .then(() => comments.api.resolve(id, { history: 'skip' }))
           .catch(() => undefined);
       }
     }

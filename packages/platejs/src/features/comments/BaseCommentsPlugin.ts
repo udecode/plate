@@ -335,7 +335,7 @@ export type CreateCommentThreadTarget =
       type: 'change';
     }>;
 
-/** History policy for comment creation: `'record'` (default) or `'skip'`. */
+/** History policy for comment creation, resolve, and reopen: `'record'` (default) or `'skip'`. */
 export type CommentHistoryMode = 'record' | 'skip';
 
 export type CreateCommentThreadInput = Readonly<{
@@ -4857,7 +4857,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     propose: (
       thread: CommentThread
     ) => CommentThread | null | Readonly<{ invalid: CommentInvalidReason }>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    historyModeOption?: CommentHistoryMode
   ): Promise<CommentMutationResult> =>
     isDocumentView(commandEditor)
       ? Promise.resolve({ reason: 'document-view', status: 'invalid' })
@@ -4883,10 +4884,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               }
               if (signal?.aborted) return null;
               if (commandEditor.read.view.isReadOnly()) return null;
-              if (
-                store.get('history') === 'skip' ||
-                isProposeOnlyView(commandEditor)
-              ) {
+              const historyMode = historyModeOption ?? store.get('history');
+              if (historyMode === 'skip' || isProposeOnlyView(commandEditor)) {
                 return null;
               }
               if (!commandEditor.plugin(HistoryPlugin).installed) return null;
@@ -5762,10 +5761,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             () => null,
             options.signal
           ),
-        /** Reopen a resolved discussion and record the toggle in session undo. */
+        /** Reopen a resolved discussion and record the toggle in session undo unless skipped. */
         reopen: (
           id: string,
-          options: CommentMutationOptions = {}
+          options: CommentMutationOptions &
+            Readonly<{ history?: CommentHistoryMode }> = {}
         ): Promise<CommentMutationResult> =>
           mutateThread(
             commandEditor,
@@ -5776,7 +5776,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               thread.resolution
                 ? { ...thread, resolution: null }
                 : { invalid: 'not-resolved' },
-            options.signal
+            options.signal,
+            options.history
           ),
         /**
          * Add the current user's reply to an unresolved thread, with optional
@@ -5819,10 +5820,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             options.signal
           );
         },
-        /** Close a discussion and record the toggle in session undo. */
+        /** Close a discussion and record the toggle in session undo unless skipped. */
         resolve: (
           id: string,
-          options: CommentMutationOptions = {}
+          options: CommentMutationOptions &
+            Readonly<{ history?: CommentHistoryMode }> = {}
         ): Promise<CommentMutationResult> => {
           const actorId = readEditorAuthor(commandEditor);
           return mutateThread(
@@ -5840,7 +5842,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                       userId: actorId,
                     },
                   },
-            options.signal
+            options.signal,
+            options.history
           );
         },
         /** Set the active comment IDs for this view's presentation. */
