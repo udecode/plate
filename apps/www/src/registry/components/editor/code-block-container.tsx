@@ -257,7 +257,7 @@ function CodeBlockContainerBody({
 
   return (
     <EditorElement
-      className={cn('py-1', codeSyntaxClassName)}
+      className={cn('max-w-full min-w-0 py-1', codeSyntaxClassName)}
       attributes={{ ...attributes, dir: 'ltr' }}
       element={element}
       plugin={plugin}
@@ -265,15 +265,15 @@ function CodeBlockContainerBody({
       slots={slots}
     >
       <div
-        className="group/code-block relative rounded-md bg-muted/50"
+        className="group/code-block @container/code-block relative max-w-full min-w-0 overflow-hidden rounded-md bg-muted/50 @max-[260px]/code-block:[&_.cm-content]:p-2.5! @max-[260px]/code-block:[&_pre]:p-2.5!"
         data-code-block-header={showHeader ? '' : undefined}
       >
         <div
           className={cn(
             'select-none',
             showHeader
-              ? 'flex items-center justify-between gap-2 border-b border-border/60 px-4 py-1.5'
-              : 'absolute end-2 top-1.5 z-10 flex items-center gap-0.5 print:hidden'
+              ? 'flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/60 px-1.5 py-1.5 @[160px]/code-block:px-2 @[260px]/code-block:flex-nowrap @[260px]/code-block:px-4'
+              : 'flex max-w-full min-w-0 flex-wrap items-center justify-end border-b border-border/60 p-1 print:hidden @[260px]/code-block:absolute @[260px]/code-block:end-2 @[260px]/code-block:top-1.5 @[260px]/code-block:z-10 @[260px]/code-block:flex-nowrap @[260px]/code-block:border-b-0 @[260px]/code-block:p-0'
           )}
           contentEditable={false}
           data-slot={showHeader ? 'code-block-header' : undefined}
@@ -282,7 +282,7 @@ function CodeBlockContainerBody({
             <input
               ref={titleInputRef}
               aria-label="Code block filename"
-              className="h-6 min-w-0 flex-1 rounded-sm bg-background/80 px-1.5 font-mono text-xs text-foreground ring-1 ring-ring/60 outline-none placeholder:text-muted-foreground/70"
+              className="h-6 min-w-0 flex-1 basis-full rounded-sm bg-background/80 px-1.5 font-mono text-xs text-foreground ring-1 ring-ring/60 outline-none placeholder:text-muted-foreground/70 @[260px]/code-block:basis-0"
               data-slot="code-block-title-input"
               placeholder="filename.ts"
               type="text"
@@ -315,7 +315,7 @@ function CodeBlockContainerBody({
               <button
                 ref={titleTriggerRef}
                 aria-label={`Edit filename ${title}`}
-                className="-ms-1 flex min-w-0 cursor-text items-center rounded-sm px-1 text-left font-mono text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="flex max-w-full min-w-0 basis-full cursor-text items-center rounded-sm px-0.5 text-left font-mono text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring @[160px]/code-block:-ms-1 @[160px]/code-block:px-1 @[260px]/code-block:basis-auto"
                 data-slot="code-block-title"
                 title="Edit filename"
                 type="button"
@@ -324,12 +324,12 @@ function CodeBlockContainerBody({
                 <MiddleTruncate>{title}</MiddleTruncate>
               </button>
             ) : (
-              <MiddleTruncate className="font-mono text-xs text-muted-foreground">
+              <MiddleTruncate className="basis-full font-mono text-xs text-muted-foreground @[260px]/code-block:basis-auto">
                 {title}
               </MiddleTruncate>
             )
           ) : null}
-          <div className="flex shrink-0 items-center gap-0.5 print:hidden">
+          <div className="ms-auto flex max-w-full min-w-0 flex-wrap items-center justify-end @[160px]/code-block:gap-0.5 @[260px]/code-block:shrink-0 @[260px]/code-block:flex-nowrap print:hidden">
             {controls}
           </div>
         </div>
@@ -482,6 +482,10 @@ function CodeBlockCopyButton({
   );
 }
 
+// Below 160px the language takes its own row so the icon buttons stay on one row instead of staircasing.
+const LANGUAGE_TRIGGER_CLASS =
+  'h-6 max-w-full min-w-0 shrink justify-between gap-1 px-1.5 text-xs text-muted-foreground select-none @[260px]/code-block:px-2 @max-[160px]/code-block:order-first @max-[160px]/code-block:basis-full';
+
 function CodeBlockCombobox({
   canEdit,
   editor,
@@ -523,13 +527,13 @@ function CodeBlockCombobox({
       <Button
         size="sm"
         variant="ghost"
-        className="h-6 justify-between gap-1 px-2 text-xs text-muted-foreground select-none"
+        className={LANGUAGE_TRIGGER_CLASS}
         aria-controls={listId}
         aria-expanded={false}
         onClick={() => setOpen(true)}
         role="combobox"
       >
-        {label}
+        <span className="truncate">{label}</span>
       </Button>
     );
   }
@@ -551,12 +555,12 @@ function CodeBlockCombobox({
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 justify-between gap-1 px-2 text-xs text-muted-foreground select-none"
+          className={LANGUAGE_TRIGGER_CLASS}
           aria-controls={listId}
           aria-expanded={open}
           role="combobox"
         >
-          {label}
+          <span className="truncate">{label}</span>
         </Button>
       </FloatingPopoverTrigger>
       <FloatingPopoverContent className="w-[200px] p-0" id={listId}>
@@ -626,8 +630,8 @@ function CodeBlockLanguageLabel({
   if (!label) return null;
 
   return (
-    <span className="flex h-6 items-center px-2 text-xs text-muted-foreground select-none">
-      {label}
+    <span className="flex h-6 max-w-full min-w-0 items-center px-1.5 text-xs text-muted-foreground select-none @max-[160px]/code-block:order-first @max-[160px]/code-block:basis-full @[260px]/code-block:px-2">
+      <span className="truncate">{label}</span>
     </span>
   );
 }
