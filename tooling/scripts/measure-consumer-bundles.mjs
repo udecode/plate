@@ -236,12 +236,12 @@ function buildSourceTsconfig(resolvedRoot) {
 
 const STATIC_RELATIVE_IMPORT_RE =
   /import\s*(?:[^;"']*?\s*from\s*)?["']\.\/([^"']+\.js)["']/gu;
-const UI_SDK_CHUNK_RE = /^(?:ui-sdk|ui-vendor)\b/u;
+const CRITICAL_VENDOR_CHUNK_RE = /^(?:ui-sdk|ui-vendor|tanstack-vendor)\b/u;
 
 /**
  * Detect static circular ESM import cycles between built client chunks.
- * Circular chunks inside @ui-sdk cause var-hoisted popup presets to capture
- * undefined placement/resetStyles at evaluation time, pinning popups to (0, 0).
+ * Circular chunks inside @ui-sdk or @tanstack cause var-hoisted bindings and
+ * constructors to evaluate before sibling chunk initialization completes.
  */
 export function findClientChunkCycles(
   clientAssetsDir,
@@ -586,12 +586,12 @@ export async function collectConsumerBundleMetrics(
         path.join(resolvedRoot, 'private-apps/space')
       );
 
-  const uiSdkChunkCycles = packagesOnly
+  const vendorChunkCycles = packagesOnly
     ? []
     : ['private-apps/space', 'private-apps/paper'].flatMap((appRel) =>
         findClientChunkCycles(
           path.join(resolvedRoot, appRel, 'dist/client/assets'),
-          { filter: (chunk) => UI_SDK_CHUNK_RE.test(chunk) }
+          { filter: (chunk) => CRITICAL_VENDOR_CHUNK_RE.test(chunk) }
         ).map((cycle) => ({ app: appRel, cycle }))
       );
 
@@ -640,7 +640,7 @@ export async function collectConsumerBundleMetrics(
       },
       spaceDoc,
       staleArtifacts,
-      uiSdkChunkCycles,
+      vendorChunkCycles,
     },
     distFingerprint,
     measuredAt,
@@ -687,7 +687,7 @@ export function evaluateShrinkOnlyBudget(
     staleArtifacts = [],
     toleranceCount = DEFAULT_PRELOAD_COUNT_TOLERANCE,
     toleranceKb = DEFAULT_TOLERANCE_KB,
-    uiSdkChunkCycles = [],
+    vendorChunkCycles = [],
   } = {}
 ) {
   const regressions = [];
@@ -755,11 +755,11 @@ export function evaluateShrinkOnlyBudget(
       missing.length === 0 &&
       staleArtifacts.length === 0 &&
       forbiddenImports.length === 0 &&
-      uiSdkChunkCycles.length === 0,
+      vendorChunkCycles.length === 0,
     regressions,
     skipped,
     staleArtifacts,
-    uiSdkChunkCycles,
+    vendorChunkCycles,
   };
 }
 
@@ -871,7 +871,7 @@ async function main() {
       spaceToleranceKb,
       staleArtifacts: result.details.staleArtifacts,
       toleranceKb,
-      uiSdkChunkCycles: result.details.uiSdkChunkCycles,
+      vendorChunkCycles: result.details.vendorChunkCycles,
     });
   }
 
@@ -918,9 +918,9 @@ async function main() {
             `  FORBIDDEN LENS LEAK ${item.entry}: ${item.modules.join(', ')}`
           );
         }
-        for (const item of budget.uiSdkChunkCycles ?? []) {
+        for (const item of budget.vendorChunkCycles ?? []) {
           console.error(
-            `  CIRCULAR UI-SDK CHUNK ${item.app}: ${item.cycle.join(' -> ')}`
+            `  CIRCULAR VENDOR CHUNK ${item.app}: ${item.cycle.join(' -> ')}`
           );
         }
         for (const r of budget.regressions) {
