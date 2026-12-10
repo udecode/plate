@@ -118,7 +118,7 @@ export function CodeBlockCommand({
         data-copied={hasCopied}
         size="icon"
         variant="ghost"
-        className="absolute top-2 right-2 z-10 size-7 bg-code opacity-70 hover:opacity-100 focus-visible:opacity-100"
+        className="absolute top-2 right-2 z-10 size-7 bg-code text-code-foreground/70 hover:bg-muted hover:text-code-foreground focus-visible:text-code-foreground [&_svg]:!size-3.5"
         onClick={copyCommand}
       >
         <span className="sr-only">Copy</span>

@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckIcon, ClipboardIcon } from '@radix-ui/react-icons';
+import { CheckIcon, ClipboardIcon } from 'lucide-react';
 import type { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui';
 import type { ComponentProps } from 'react';
 import * as React from 'react';
@@ -20,7 +20,7 @@ import type { NpmCommands } from '@/types/unist';
 import { Icons } from './icons';
 
 const codeCopyButtonClassName =
-  'relative z-10 size-6 bg-code text-code-foreground opacity-70 hover:bg-muted-foreground/15 hover:text-code-foreground hover:opacity-100 focus-visible:opacity-100 [&_svg]:!size-3';
+  'relative z-10 size-7 bg-code text-code-foreground/70 hover:bg-muted hover:text-code-foreground focus-visible:text-code-foreground [&_svg]:!size-3.5';
 
 function legacyCopyToClipboard(value: string) {
   if (!document.body) {
@@ -178,9 +178,9 @@ export function CopyWithClassNames({
           className={cn(codeCopyButtonClassName, className)}
         >
           {hasCopied ? (
-            <Icons.check className="size-3" />
+            <Icons.check className="size-3.5" />
           ) : (
-            <ClipboardIcon className="size-3" />
+            <ClipboardIcon className="size-3.5" />
           )}
           <span className="sr-only">Copy</span>
         </Button>
@@ -247,9 +247,9 @@ export function CopyNpmCommandButton({
           className={cn(codeCopyButtonClassName, className)}
         >
           {hasCopied ? (
-            <Icons.check className="size-3" />
+            <Icons.check className="size-3.5" />
           ) : (
-            (icon ?? <ClipboardIcon className="size-3" />)
+            (icon ?? <ClipboardIcon className="size-3.5" />)
           )}
           <span className="sr-only">Copy</span>
         </Button>

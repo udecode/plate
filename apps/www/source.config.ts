@@ -134,7 +134,7 @@ export default defineConfig({
               const showLineNumbers =
                 metaTokens.includes('showLineNumbers') ||
                 (!isPrompt &&
-                  rawString.includes('\n') &&
+                  rawString.trimEnd().includes('\n') &&
                   !COMMAND_CODE_REGEX.test(rawString.trimStart()));
 
               if (showLineNumbers) {

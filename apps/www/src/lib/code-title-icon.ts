@@ -39,6 +39,10 @@ export function getCodeTitleIconLabel(language: unknown) {
     case 'typescript': {
       return 'TS';
     }
+    case 'yaml':
+    case 'yml': {
+      return 'YML';
+    }
     default: {
       return language.slice(0, 3).toUpperCase();
     }

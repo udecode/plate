@@ -111,16 +111,25 @@ function ToneLegend({ locale }: { locale: EditorComparisonLocale }) {
   return (
     <ul className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
       {EDITOR_COMPARISON_TONES.map((item) => {
-        const Icon = item.tone === 'no' ? MinusIcon : TONE_ICON[item.tone];
+        if (item.tone === 'no') {
+          return (
+            <li key={item.tone} className="inline-flex items-center gap-1.5">
+              <span className="inline-flex size-4 items-center justify-center text-muted-foreground/60">
+                <MinusIcon aria-hidden className="size-3.5" />
+              </span>
+              {item.label[locale]}
+            </li>
+          );
+        }
+
+        const Icon = TONE_ICON[item.tone];
 
         return (
           <li key={item.tone} className="inline-flex items-center gap-1.5">
             <span
               className={cn(
                 'inline-flex size-4 items-center justify-center rounded-full border',
-                item.tone === 'no'
-                  ? 'border-border text-muted-foreground/60'
-                  : TONE_PILL[item.tone]
+                TONE_PILL[item.tone]
               )}
             >
               <Icon aria-hidden className="size-2.5" strokeWidth={3} />

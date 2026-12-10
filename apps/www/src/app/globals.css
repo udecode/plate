@@ -556,8 +556,9 @@
   [data-rehype-pretty-code-title][data-file-icon-label]::before {
     content: attr(data-file-icon-label);
     display: inline-flex;
-    width: calc(var(--spacing) * 4);
+    min-width: calc(var(--spacing) * 4);
     height: calc(var(--spacing) * 4);
+    padding-inline: 2px;
     flex-shrink: 0;
     align-items: center;
     justify-content: center;

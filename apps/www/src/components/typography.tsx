@@ -284,7 +284,7 @@ export const Pre = ({
   }
 
   const showLineNumbers =
-    __showLineNumbers__ ?? Boolean(__rawString__?.includes('\n'));
+    __showLineNumbers__ ?? Boolean(__rawString__?.trimEnd().includes('\n'));
   const children = showLineNumbers
     ? React.Children.map(props.children, (child) => {
         if (!React.isValidElement(child) || child.type !== 'code') {
@@ -305,6 +305,9 @@ export const Pre = ({
     <Comp
       className={cn(
         'max-h-[650px] w-full min-w-0 max-w-full overflow-x-auto bg-code py-4 leading-5 text-code-foreground *:[code]:border-0 *:[code]:bg-inherit *:[code]:p-0',
+        !showLineNumbers && (__rawString__ ? 'pr-12 pl-4' : 'px-4'),
+        'has-[[data-highlighted-line]]:px-0 has-[[data-line-numbers]]:px-0',
+        'data-prompt' in props && 'pr-10 pl-3',
         __withMeta__ ? 'mb-0 rounded-none' : 'relative mt-6 mb-4 rounded-lg',
         className
       )}
@@ -317,7 +320,7 @@ export const Pre = ({
           data-slot="copy-button"
           variant="ghost"
           className={cn(
-            'absolute top-3 right-2 size-7 bg-code text-code-foreground opacity-70 hover:bg-muted-foreground/15 hover:text-code-foreground hover:opacity-100 focus-visible:opacity-100'
+            'absolute top-3 right-2 size-7 bg-code text-code-foreground/70 shadow-[-10px_0_8px_2px_var(--color-code),10px_0_0_2px_var(--color-code)] hover:bg-muted hover:text-code-foreground focus-visible:text-code-foreground'
           )}
           value={__rawString__}
           event={__event__}

@@ -20,6 +20,7 @@ export function Code({
     <code
       className={cn(
         'relative rounded-sm border border-border/60 bg-muted/80 px-[0.22rem] py-[0.1rem] font-mono text-[max(87.5%,.875rem)] break-words',
+        isShortCode && 'whitespace-nowrap',
         className
       )}
       data-short-code={isShortCode ? '' : undefined}
