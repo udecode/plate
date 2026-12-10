@@ -14,7 +14,12 @@ import {
   TextApi,
 } from '../../..';
 import { getEditorCommitValue } from '../../../core/commit';
+import { isEditorLensView } from '../../../core/lens-host';
 import { hasNonWritableAt } from '../../../core/non-writable';
+import {
+  hasEditorHistoryRuntime,
+  withUpdateTagContext,
+} from '../../../core/public-state';
 import { subscribeEditorRefusals } from '../../../core/refusal';
 import { setShownSelectionAsView } from '../../../core/view-carets';
 import { getSelection, isDOMElement } from '../../../dom';
@@ -42,6 +47,7 @@ import {
   verifyDiffState,
 } from '../../../dom/internal';
 import type { OpenedInput } from '../../../dom/utils/weak-maps';
+import { isProposeOnlyView } from '../../../editor-runtime-view';
 import { hasEdgeInReadOnlyInline } from '../../../editor/element-read-only';
 import {
   captureAndroidCrossBlockDOMSnapshot,
@@ -192,6 +198,26 @@ const typedTextNeedsInsertTextCommand = (
   );
 };
 
+type AndroidHistorySnapshot = Readonly<{
+  undos: readonly unknown[];
+}>;
+
+type AndroidHistoryAccessor = {
+  api: {
+    history?: {
+      undo: () => unknown;
+    };
+  };
+  read: {
+    history?: () => AndroidHistorySnapshot;
+  };
+  update: (
+    fn: (tx: {
+      history?: { restore: (value: AndroidHistorySnapshot) => void };
+    }) => void
+  ) => void;
+};
+
 type Action = {
   at?: Point | Range;
   deletes?: boolean;
@@ -201,6 +227,7 @@ type Action = {
 };
 
 export type CreateAndroidInputManagerOptions = {
+  dispatchUndo?: () => void;
   editor: ReactRuntimeEditor;
   forceRender?: () => void;
   inputController: EditableInputController;
@@ -233,6 +260,7 @@ export type AndroidInputManager = {
   hasPendingChanges: () => boolean;
   isFlushing: () => boolean | 'action';
 
+  handleBlur: () => void;
   handleCommit: (commit: EditorCommit) => void;
   handleUserSelect: (range: Range | null) => void;
   handleDOMBeforeInput: (
@@ -240,12 +268,15 @@ export type AndroidInputManager = {
     context?: AndroidBeforeInputContext
   ) => EditableRepairRequest | null;
   handleKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
+  handleKeyDownCapture: (event: React.KeyboardEvent<HTMLDivElement>) => void;
+  handleKeyUpCapture: (event: React.KeyboardEvent<HTMLDivElement>) => void;
 
   handleDomMutations: (mutations: MutationRecord[]) => void;
   handleInput: (target?: DOMInputRepairTarget | null) => boolean;
 };
 
 export function createAndroidInputManager({
+  dispatchUndo,
   editor,
   forceRender,
   inputController,
@@ -270,6 +301,50 @@ export function createAndroidInputManager({
   let pendingSelection: Range | null = null;
   const diffTargets = new Map<number, OpenedInput>();
   let insertPositionHint: StringDiff | null | false = false;
+
+  // On Android Chrome with Gboard and a hardware keyboard, Ctrl+Z while
+  // Gboard's IME undo stack is non-empty arrives as Unidentified(229) +
+  // beforeinput(deleteContentBackward/insertText) before keyup('z').
+  // Isolate those IME mutations so keyup('z') reverts them, restores the
+  // pre-chord history, and replays one real model undo instead of pushing a
+  // forward edit onto history that a later native Ctrl+Z would replay.
+  const ctrlZChord: {
+    ctrlHeld: boolean;
+    hadNativeCtrlKey: boolean;
+    historyBefore: AndroidHistorySnapshot | null;
+    imeEdits: number;
+    sawImeKey: boolean;
+  } = {
+    ctrlHeld: false,
+    hadNativeCtrlKey: false,
+    historyBefore: null,
+    imeEdits: 0,
+    sawImeKey: false,
+  };
+
+  const historyAccessor = editor as unknown as AndroidHistoryAccessor;
+
+  const canGuardCtrlZHistory = () =>
+    hasEditorHistoryRuntime(editor) &&
+    !isEditorLensView(editor) &&
+    !editor.read.view.isReadOnly() &&
+    !isProposeOnlyView(editor) &&
+    typeof historyAccessor.read.history === 'function' &&
+    typeof historyAccessor.api.history?.undo === 'function';
+
+  const snapshotCtrlZHistory = (): AndroidHistorySnapshot | null => {
+    if (!canGuardCtrlZHistory()) return null;
+    if (hasPendingChanges()) flush();
+
+    return historyAccessor.read.history?.() ?? null;
+  };
+
+  const resetCtrlZChord = (keepHistory = false) => {
+    ctrlZChord.hadNativeCtrlKey = false;
+    ctrlZChord.historyBefore = keepHistory ? snapshotCtrlZHistory() : null;
+    ctrlZChord.imeEdits = 0;
+    ctrlZChord.sawImeKey = false;
+  };
 
   const applyAndroidTextInput = (text: string, inputType: string) =>
     applyModelOwnedTextInput({
@@ -627,6 +702,8 @@ export function createAndroidInputManager({
   };
 
   const prepareDOMTeardown = () => {
+    ctrlZChord.ctrlHeld = false;
+    resetCtrlZChord(false);
     cancelFlushingReset?.();
     cancelFlushingReset = null;
     flushing = false;
@@ -906,6 +983,17 @@ export function createAndroidInputManager({
       getInputEventData(event) ?? undefined;
     const data = normalizeAndroidBeforeInputData(editor, type, rawData);
     const compositionTarget = context.compositionTarget ?? null;
+    const isCtrlZChordInput =
+      ctrlZChord.ctrlHeld &&
+      ctrlZChord.sawImeKey &&
+      !ctrlZChord.hadNativeCtrlKey &&
+      event.cancelable &&
+      canGuardCtrlZHistory() &&
+      (type === 'deleteContentBackward' ||
+        type === 'deleteWordBackward' ||
+        ((type === 'insertText' || type === 'insertReplacementText') &&
+          typeof data === 'string' &&
+          data.length > 0));
     const hasPendingChangesBeforeInput = hasPendingChanges();
 
     if (
@@ -936,10 +1024,32 @@ export function createAndroidInputManager({
       root: domRoot,
     });
 
-    if (plan.action === 'cancel-model' && plan.target) {
-      let refreshedTarget = plan.target;
+    const cancelModelTarget =
+      plan.action === 'cancel-model'
+        ? plan.target
+        : isCtrlZChordInput
+          ? (plan.target ??
+            compositionTarget ??
+            resolveAndroidBeforeInputTarget({
+              editor,
+              editorElement,
+              event,
+              inputController,
+              root: domRoot,
+            })?.target ??
+            readRuntimeSelectionRange(editor))
+          : null;
 
-      if (plan.needsPendingFlush) {
+    if (
+      (plan.action === 'cancel-model' || isCtrlZChordInput) &&
+      cancelModelTarget
+    ) {
+      let refreshedTarget = cancelModelTarget;
+
+      if (
+        plan.needsPendingFlush ||
+        (isCtrlZChordInput && hasPendingChanges())
+      ) {
         flush();
         refreshedTarget =
           compositionTarget ??
@@ -951,7 +1061,11 @@ export function createAndroidInputManager({
             root: domRoot,
           })?.target ??
           readRuntimeSelectionRange(editor) ??
-          plan.target;
+          cancelModelTarget;
+      }
+
+      if (isCtrlZChordInput) {
+        ctrlZChord.historyBefore ??= snapshotCtrlZHistory();
       }
 
       cancelPendingSelectionFlush();
@@ -962,7 +1076,7 @@ export function createAndroidInputManager({
       scheduleOnDOMSelectionChange.cancel();
       endSelectionImport(inputController);
 
-      // native-override: cancel cross-leaf, leaf-emptying, proposing, from-model, unsynced-delete, expanded-replace, or pending-flush Android structural edits so Chrome does not remove React-owned elements or diverge from the model
+      // native-override: cancel cross-leaf, leaf-emptying, proposing, from-model, unsynced-delete, expanded-replace, pending-flush, or Android Gboard Ctrl+Z chord edits so Chrome does not remove React-owned elements or diverge from the model
       event.preventDefault();
 
       const pendingMarks = EDITOR_TO_PENDING_INSERTION_MARKS.get(editor);
@@ -973,7 +1087,7 @@ export function createAndroidInputManager({
 
       let request: EditableRepairRequest | null = null;
 
-      replayAsAndroidCommand(inputController, () => {
+      const runCancelModelMutation = () => {
         const currentModelSelection = readRuntimeSelectionRange(editor);
 
         if (
@@ -1007,7 +1121,23 @@ export function createAndroidInputManager({
           selection: refreshedTarget,
           setComposing: context.setComposing ?? (() => {}),
         });
+      };
+
+      replayAsAndroidCommand(inputController, () => {
+        if (isCtrlZChordInput) {
+          withUpdateTagContext(
+            editor,
+            ['history-isolate'],
+            runCancelModelMutation
+          );
+        } else {
+          runCancelModelMutation();
+        }
       });
+
+      if (isCtrlZChordInput) {
+        ctrlZChord.imeEdits += 1;
+      }
 
       setEditableModelSelectionPreference({
         inputController,
@@ -1646,6 +1776,81 @@ export function createAndroidInputManager({
     return true;
   };
 
+  const handleBlur = () => {
+    ctrlZChord.ctrlHeld = false;
+    resetCtrlZChord(false);
+  };
+
+  const handleKeyDownCapture = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Control') {
+      if (!ctrlZChord.ctrlHeld) {
+        ctrlZChord.ctrlHeld = true;
+        resetCtrlZChord(true);
+      }
+      return;
+    }
+    if (!ctrlZChord.ctrlHeld) {
+      resetCtrlZChord(false);
+      return;
+    }
+    if (event.key === 'Unidentified') {
+      ctrlZChord.sawImeKey = true;
+    } else {
+      ctrlZChord.hadNativeCtrlKey = true;
+      ctrlZChord.historyBefore = null;
+      ctrlZChord.imeEdits = 0;
+    }
+  };
+
+  const handleKeyUpCapture = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Control') {
+      ctrlZChord.ctrlHeld = false;
+      return;
+    }
+    if (event.key === 'Unidentified') {
+      return;
+    }
+
+    const isZKey = event.key.toLowerCase() === 'z' || event.code === 'KeyZ';
+
+    if (
+      isZKey &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !ctrlZChord.hadNativeCtrlKey &&
+      ctrlZChord.imeEdits > 0 &&
+      ctrlZChord.historyBefore !== null &&
+      canGuardCtrlZHistory()
+    ) {
+      const { historyBefore } = ctrlZChord;
+      const expectedUndos = historyBefore.undos.length;
+      let reverted = 0;
+
+      while (
+        reverted < ctrlZChord.imeEdits &&
+        (historyAccessor.read.history?.().undos.length ?? 0) > expectedUndos
+      ) {
+        historyAccessor.api.history?.undo();
+        reverted += 1;
+      }
+
+      historyAccessor.update((tx) => {
+        tx.history?.restore(historyBefore);
+      });
+
+      if (historyBefore.undos.length > 0) {
+        if (dispatchUndo) {
+          dispatchUndo();
+        } else {
+          historyAccessor.api.history?.undo();
+        }
+      }
+    }
+
+    resetCtrlZChord(ctrlZChord.ctrlHeld);
+  };
+
   const handleKeyDown = (_: React.KeyboardEvent) => {
     // COMPAT: Swiftkey closes the keyboard when typing inside a empty node
     // directly next to a non-contenteditable element (= the placeholder).
@@ -1717,10 +1922,13 @@ export function createAndroidInputManager({
 
     isFlushing,
 
+    handleBlur,
     handleCommit,
     handleUserSelect,
     handleDOMBeforeInput,
     handleKeyDown,
+    handleKeyDownCapture,
+    handleKeyUpCapture,
 
     handleDomMutations,
     handleInput,

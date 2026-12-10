@@ -20,6 +20,7 @@ export const getPliteElementShellAttributes = ({
   isInline?: boolean;
   isVoid?: boolean;
 }) => ({
+  ...(isInline && isVoid ? { contentEditable: false as const } : {}),
   'data-editor-inline': isInline ? true : undefined,
   'data-editor-node': 'element' as const,
   'data-editor-void': isVoid ? true : undefined,

@@ -768,6 +768,7 @@ const SURFACE_OUTER_CAPTURED_EVENTS = new Set([
   'onDrop',
   'onInput',
   'onKeyDownCapture',
+  'onKeyUpCapture',
   'onPaste',
 ]);
 

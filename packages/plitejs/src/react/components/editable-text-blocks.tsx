@@ -906,6 +906,7 @@ export type RenderElementProps<TElement extends ElementNode = ElementNode> =
   TElement extends ElementNode
     ? {
         attributes: {
+          contentEditable?: false;
           'data-editor-inline'?: true;
           'data-editor-node': 'element';
           'data-editor-node-key': string;
@@ -1592,6 +1593,7 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
   recordDrawnBlockDirection(editor, nodeKey, direction);
 
   const attributes = {
+    ...(voidNode && inline ? { contentEditable: false as const } : {}),
     'data-editor-inline': inline ? (true as const) : undefined,
     'data-editor-node': 'element' as const,
     'data-editor-node-key': nodeKeyDOMValue,

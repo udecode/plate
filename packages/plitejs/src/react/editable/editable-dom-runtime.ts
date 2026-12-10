@@ -163,6 +163,7 @@ import {
 } from './interaction-owner';
 import type { DeferredMutation } from './model-input-strategy';
 import {
+  dispatchEditableCoordinatedHistory,
   getHistoryRuntime,
   type HistoryGateScope,
   readHistoryGate,
@@ -1739,6 +1740,20 @@ export class EditableDOMRuntime {
 
     const bridge = this.androidBridge;
     const manager = createAndroidInputManager({
+      dispatchUndo: () => {
+        const coordinated = dispatchEditableCoordinatedHistory({
+          direction: 'undo',
+          editor: this.editorValue,
+          readOnly: this.readOnly,
+          runtime: this,
+        });
+
+        if (coordinated !== 'unmanaged') {
+          return;
+        }
+
+        this.dispatchHistory('undo');
+      },
       editor: this.editorValue,
       forceRender: () => this.androidBridge?.forceRender?.(),
       inputController: this.inputController,

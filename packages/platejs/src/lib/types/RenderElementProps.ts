@@ -22,6 +22,7 @@ export type RenderElementSlots<N extends Element = Element> = {
 export type RenderElementProps<N extends Element = Element> = {
   attributes: {
     [key: string]: unknown;
+    contentEditable?: false;
     'data-editor-node': 'element';
     ref?: (element: HTMLElement | null) => void;
     className?: string;

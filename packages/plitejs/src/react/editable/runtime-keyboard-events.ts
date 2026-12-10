@@ -649,6 +649,9 @@ export const createRuntimeKeyboardEvents = (
         inputController,
         isPasteWithoutFormatting(event.nativeEvent)
       );
+      if (!isInteractiveEditableTarget(editor, target, event.currentTarget)) {
+        runtime.android.managerRef.current?.handleKeyDownCapture(event);
+      }
     }
 
     const nestedReadOnlyView =
@@ -748,8 +751,28 @@ export const createRuntimeKeyboardEvents = (
     );
   };
 
+  const handleKeyUpCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+    const manager = runtime.android.managerRef.current;
+
+    if (!manager) return;
+
+    const target =
+      getEventTargetInRoot(event.currentTarget, event.nativeEvent) ??
+      event.target;
+
+    if (
+      findNestedEditable(event.currentTarget, target) ||
+      isInteractiveEditableTarget(editor, target, event.currentTarget)
+    ) {
+      return;
+    }
+
+    manager.handleKeyUpCapture(event);
+  };
+
   return {
     onKeyDownCapture: handleKeyDownCapture,
     onKeyDown: handleKeyDown,
+    onKeyUpCapture: handleKeyUpCapture,
   };
 };

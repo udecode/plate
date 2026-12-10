@@ -182,6 +182,7 @@ export const createRuntimeFocusMouseEvents = (
     if (suppressingControlFallbackBlur) {
       return;
     }
+    runtime.androidInputManagerRef.current?.handleBlur();
     clearControlFallbackBlur();
     nativePointerFocus = false;
     interactiveControlMouseDown = null;

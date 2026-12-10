@@ -150,6 +150,7 @@ type EditableRootCallbackProps = Pick<
   | 'onInput'
   | 'onInputCapture'
   | 'onKeyDownCapture'
+  | 'onKeyUpCapture'
   | 'onMouseDown'
   | 'onMouseDownCapture'
   | 'onMouseMoveCapture'
@@ -650,6 +651,10 @@ export const createEditableSurfaceController = ({
       }
       ev().keyboard.onKeyDownCapture(e);
       props.callbacks.onKeyDownCapture?.(e);
+    },
+    onKeyUpCapture: (e: KeyboardEvent<HTMLDivElement>) => {
+      ev().keyboard.onKeyUpCapture(e);
+      props.callbacks.onKeyUpCapture?.(e);
     },
     onMouseDown: (e: MouseEvent<HTMLDivElement>) =>
       ev().focusMouse.onMouseDown(e),

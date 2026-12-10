@@ -54,7 +54,7 @@
     {
       "id": "2026-12-05-editable-voids-demo-fix-android-undo-c2d9a1e4",
       "kind": "fix",
-      "summary": "Prevent Android Gboard-intercepted `Control+Z` presses from recording forward deletions that restore undone text on subsequent undos.",
+      "summary": "Rely on Plite's built-in Android Gboard `Control+Z` undo guard instead of a local demo workaround.",
       "details": [],
       "migrationNotes": [],
       "targets": ["editable-voids-demo"],
