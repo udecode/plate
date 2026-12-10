@@ -21,7 +21,7 @@ import type {
   EditorFrameRecording,
 } from '../../core/command-document';
 import {
-  commitHasKeyRebinds,
+  getCommitReboundNodeKeys,
   createEditorCommit,
   getEditorCommitSchemas,
   getEditorCommitValue,
@@ -1682,7 +1682,8 @@ export class ReviewLedger {
         dirtyStateKeys: commit.dirtyStateKeys,
         editor: this.owner,
         effects: commit.effects,
-        hasKeyRebinds: commitHasKeyRebinds(commit) || rekeyedRoots.size > 0,
+        reboundNodeKeys:
+          rekeyedRoots.size > 0 ? 'all' : getCommitReboundNodeKeys(commit),
         ...(rekeyedRoots.size > 0 ? { rekeyedRoots } : {}),
         replace: commit.changed.hasAny('replace'),
         schemas,

@@ -140,7 +140,7 @@ type CommitInput<V extends Value> = Omit<
   editor: Editor<V>;
   facts?: ChangeFacts;
   groupingIntent?: HistoryGroupingIntent | null;
-  hasKeyRebinds?: boolean;
+  reboundNodeKeys?: ReadonlySet<NodeKey> | 'all' | null;
   recreatedRoots?: ReadonlySet<RootKey>;
   rekeyedRoots?: ReadonlySet<RootKey>;
   replace?: boolean;
@@ -160,7 +160,7 @@ type EditorCommitSnapshotSource = Readonly<{
   beforeIndexAt?: (root: RootKey) => SnapshotIndex | undefined;
   beforeValue: EditorDocumentValue;
   editor: Editor;
-  hasKeyRebinds: boolean;
+  reboundNodeKeys: ReadonlySet<NodeKey> | 'all' | null;
   recreatedRoots: ReadonlySet<RootKey>;
   rekeyedRoots: ReadonlySet<RootKey>;
   replace: boolean;
@@ -222,18 +222,23 @@ const EDITOR_COMMIT_ROOT_SNAPSHOTS = new WeakMap<
 >();
 
 /** @internal */
-export const commitHasKeyRebinds = (commit: EditorCommit): boolean => {
+export const getCommitReboundNodeKeys = (
+  commit: EditorCommit
+): ReadonlySet<NodeKey> | 'all' | null => {
   const s = EDITOR_COMMIT_SNAPSHOT_SOURCES.get(commit);
 
-  return (
+  if (
     !s ||
     s.replace ||
-    s.hasKeyRebinds ||
     s.recreatedRoots.size > 0 ||
     s.rekeyedRoots.size > 0 ||
     commit.changes.createRoots.size > 0 ||
     commit.changes.deleteRoots.size > 0
-  );
+  ) {
+    return 'all';
+  }
+
+  return s.reboundNodeKeys;
 };
 
 /** @internal */
@@ -1777,7 +1782,7 @@ export const createEditorCommit = <V extends Value>(
     facts = UNKNOWN_FACTS,
     configurationChanged = false,
     groupingIntent,
-    hasKeyRebinds = false,
+    reboundNodeKeys = null,
     recreatedRoots = NO_RECREATED_ROOTS,
     rekeyedRoots = NO_RECREATED_ROOTS,
     replace = false,
@@ -1933,7 +1938,7 @@ export const createEditorCommit = <V extends Value>(
     beforeIndexAt,
     beforeValue,
     editor,
-    hasKeyRebinds,
+    reboundNodeKeys,
     recreatedRoots,
     rekeyedRoots,
     replace,

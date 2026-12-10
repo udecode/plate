@@ -507,6 +507,50 @@ const MAX_IMPORTED_TABLE_CONSTRAINT_WORK = 10_000;
 const TABLE_WIDTH_CONSTRAINT_EPSILON = 0.001;
 
 const CLEAN_TABLE_BY_ROW = new WeakMap<Element, Element>();
+const PROVEN_CLEAN_TABLES = new WeakSet<Element>();
+
+const isSpanFreeCleanNode = (node: unknown): boolean => {
+  if (!ElementApi.isElement(node)) return true;
+  if ('authored' in node) return false;
+  const cell = node as TableCellElement;
+
+  if (
+    (cell.colSpan !== undefined && cell.colSpan !== 1) ||
+    (cell.rowSpan !== undefined && cell.rowSpan !== 1)
+  ) {
+    return false;
+  }
+
+  for (const child of node.children) {
+    if (ElementApi.isElement(child) && !isSpanFreeCleanNode(child)) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const isSpanFreeCleanPlanOperations = (
+  operations: readonly TableOperation[]
+): boolean => {
+  for (const op of operations) {
+    if (op.kind === 'insert-node') {
+      if (!isSpanFreeCleanNode(op.node)) return false;
+    } else if (op.kind === 'set-node') {
+      const props = op.properties as Record<string, unknown>;
+
+      if (
+        'authored' in props ||
+        (props.colSpan !== undefined && props.colSpan !== 1) ||
+        (props.rowSpan !== undefined && props.rowSpan !== 1)
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+};
 
 const getPreviousCleanTable = (table: Element): Element | undefined => {
   const r0 = table.children[0];
@@ -2552,10 +2596,34 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
         }
         if (result.operations.length === 0) return false;
 
+        const canStampCleanOutput =
+          intent.kind !== 'remove-table' &&
+          !isAuthoredProposeActive(activeEditor) &&
+          tableContext.grid.problems.length === 0 &&
+          !tableContext.grid.hasSpans &&
+          (PROVEN_CLEAN_TABLES.has(tableContext.table) ||
+            !hasAuthoredTableStructure(tableContext.table)) &&
+          isSpanFreeCleanPlanOperations(result.operations);
+
         applyTableMutationPlan(tx, result, {
           batchCellOps: !isAuthoredProposeActive(activeEditor),
           tablePath: tableContext.tablePath,
         });
+
+        if (canStampCleanOutput) {
+          const nextEntry = tx.nodes.get(tableContext.tablePath);
+          const nextTable = nextEntry?.[0];
+
+          if (
+            nextTable &&
+            ElementApi.isElement(nextTable) &&
+            nextTable.type === tableContext.table.type &&
+            !('authored' in nextTable)
+          ) {
+            PROVEN_CLEAN_TABLES.add(nextTable);
+            recordCleanRectangularTable(nextTable);
+          }
+        }
 
         return true;
       };
@@ -4737,6 +4805,11 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
 
           if (node.type === tableType) {
             const table = node;
+
+            if (PROVEN_CLEAN_TABLES.has(table)) {
+              return;
+            }
+
             const previousClean = getPreviousCleanTable(table);
 
             if (
@@ -4747,12 +4820,14 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
                 tx.nodes.isContent
               )
             ) {
+              PROVEN_CLEAN_TABLES.add(table);
               recordCleanRectangularTable(table);
               return;
             }
 
             if (isCleanRectangularTable(table, tx.nodes.isContent)) {
               if (!hasAuthoredTableStructure(table)) {
+                PROVEN_CLEAN_TABLES.add(table);
                 recordCleanRectangularTable(table);
               }
               return;

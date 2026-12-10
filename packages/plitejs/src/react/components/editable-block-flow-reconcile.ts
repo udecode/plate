@@ -15,12 +15,11 @@ import {
 import { applyNodeDecorationsToElement } from '../node-decoration-host';
 import {
   canRunRootDeltaReconcile,
+  reconcileBlockFlowChildMiddle,
   reconcileBlockFlowRootDelta,
-  removeBlockFlowRecordRange,
   type RootDeltaReconcileResult,
 } from './editable-block-flow-delta';
 import {
-  alignBlockFlowChildNodes,
   applyElementSpec,
   applyStyleObject,
   type BlockFlowRenderers,
@@ -52,6 +51,7 @@ import {
 import {
   createBlockFlowSpecResolver,
   isTextDescendant,
+  sameElementOwnProps,
 } from './editable-block-flow-spec';
 
 export type BlockFlowReconcilerContext = Readonly<{
@@ -97,7 +97,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     disposeFlowRecord(textFlowByNodeKey, tf);
   const unbindSubtree = (rec: NativeChildRecord) =>
     unbindBlockFlowSubtree(ctx, rec);
-  let trustIdenticalChildKeys = false;
 
   let inBatchedInitialMount = false;
   const mountTextFlowOnElement = (
@@ -599,7 +598,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         !forceCheckSchema &&
         !isForced &&
         !revisionChanged &&
-        (trustIdenticalChildKeys || prevRec.kind !== 'element') &&
         prevRec.node === child &&
         prevRec.isLast === isLast &&
         prevRec.isSingleChild === isSingleChild
@@ -632,11 +630,19 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       }
 
       if (prevRec.kind === 'element' && !isTextDescendant(child)) {
-        const resolved = resolveElementSpec(child, childPath);
+        const canReuseElementSpec =
+          !forceCheckSchema &&
+          !isForced &&
+          !revisionChanged &&
+          sameElementOwnProps(prevRec.node, child);
+        const resolved = canReuseElementSpec
+          ? null
+          : resolveElementSpec(child, childPath);
         const sameElement =
-          resolved !== null &&
-          prevRec.isInline === resolved.isInline &&
-          specsEqual(prevRec.spec, resolved.spec);
+          canReuseElementSpec ||
+          (resolved !== null &&
+            prevRec.isInline === resolved.isInline &&
+            specsEqual(prevRec.spec, resolved.spec));
         const canPatchInPlace =
           !sameElement &&
           resolved !== null &&
@@ -775,15 +781,11 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         ctx,
         explicitKeys,
         forceKeys,
-        isRootLevel,
         lease,
         nextChildren,
         nextRecords,
-        parentPath,
         prevRecords,
         revisionMap,
-        snapshotIndex,
-        trustIdenticalChildKeys,
       }));
     }
 
@@ -794,106 +796,50 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       return nextRecords;
     }
 
-    const middleNextCount = nextMiddleEnd - prefixLen;
-    const middleNextKeys = new Array<NodeKey>(middleNextCount);
-
-    if (explicitKeys) {
-      for (let i = 0; i < middleNextCount; i += 1) {
-        middleNextKeys[i] = explicitKeys[prefixLen + i];
-      }
-    } else {
-      for (let i = 0; i < middleNextCount; i += 1) {
-        const idx = prefixLen + i;
-        const childPath = isRootLevel
-          ? ([idx] as Path)
-          : ([...parentPath, idx] as Path);
-        const key = snapshotIndex.keyAt(childPath);
-
-        if (!key) return null;
-        middleNextKeys[i] = key;
-      }
-    }
-
-    const prevByKey = new Map<NodeKey, NativeChildRecord>();
-
-    for (let i = prefixLen; i < prevMiddleEnd; i += 1) {
-      const rec = prevRecords[i];
-
-      prevByKey.set(rec.nodeKey, rec);
-    }
-    const nextKeySet = new Set<NodeKey>(middleNextKeys);
-
-    removeBlockFlowRecordRange({
+    return reconcileBlockFlowChildMiddle({
       contentHost,
       doc,
-      end: prevMiddleEnd,
+      explicitKeys,
+      isRootLevel,
       lease,
       markNeedsSelectionExport: () => {
         needsSelectionExport = true;
       },
-      nextKeySet,
+      nextMiddleEnd,
+      nextRecords,
+      parentPath,
+      prefixLen,
+      prevMiddleEnd,
       prevRecords,
+      reconcileChildAt: (i, childKey, prevRec) =>
+        reconcileSingleRecord({
+          child: nextChildren[i],
+          childKey,
+          childPath: isRootLevel ? ([i] as Path) : ([...parentPath, i] as Path),
+          contentHost,
+          curRenderRevision: revisionMap ? (revisionMap.get(childKey) ?? 0) : 0,
+          forceCheckSchema,
+          forceIsland: isRootLevel && forceFirstBlockIsland && i === 0,
+          forceKeys,
+          isForced: Boolean(forceKeys?.has(childKey)),
+          isHeldDetached:
+            checkHeldDetached && readPathByNodeKey(editor, childKey) === null,
+          isLast: i === nextCount - 1,
+          isRootLevel,
+          isSingleChild: nextCount === 1,
+          lease,
+          parentElement,
+          prevRec,
+          snapshotIndex,
+        }),
       runUnobserved: editableRuntime
         ? (fn) => editableRuntime.runUnobservedDOMMutation(fn)
         : undefined,
-      start: prefixLen,
+      snapshotIndex,
+      suffixLen,
+      tailAnchor,
       unbindSubtree,
     });
-
-    for (let i = prefixLen; i < nextMiddleEnd; i += 1) {
-      const child = nextChildren[i];
-      const childKey = middleNextKeys[i - prefixLen];
-      const childPath = isRootLevel
-        ? ([i] as Path)
-        : ([...parentPath, i] as Path);
-      const isLast = i === nextCount - 1;
-      const isSingleChild = nextCount === 1;
-      const isHeldDetached =
-        checkHeldDetached && readPathByNodeKey(editor, childKey) === null;
-
-      const prevRec = prevByKey.get(childKey);
-      const curRenderRevision = revisionMap
-        ? (revisionMap.get(childKey) ?? 0)
-        : 0;
-      const isForced = Boolean(forceKeys?.has(childKey));
-
-      const nextRec = reconcileSingleRecord({
-        child,
-        childKey,
-        childPath,
-        contentHost,
-        curRenderRevision,
-        forceCheckSchema,
-        forceIsland: isRootLevel && forceFirstBlockIsland && i === 0,
-        forceKeys,
-        isForced,
-        isHeldDetached,
-        isLast,
-        isRootLevel,
-        isSingleChild,
-        lease,
-        parentElement,
-        prevRec,
-        snapshotIndex,
-      });
-
-      if (!nextRec) return null;
-      nextRecords[i] = nextRec;
-    }
-
-    if (
-      alignBlockFlowChildNodes(
-        contentHost,
-        nextRecords,
-        prefixLen,
-        suffixLen,
-        tailAnchor
-      )
-    ) {
-      needsSelectionExport = true;
-    }
-
-    return nextRecords;
   };
 
   const tryReconcileRootByDelta = (
@@ -925,7 +871,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         nextDocIndex: opts.nextDocIndex,
         prevDocIndex: opts.prevDocIndex,
         prevRecordsLength: opts.prevRecords.length,
-        trustIdenticalChildKeys,
       })
     ) {
       return null;
@@ -987,13 +932,5 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     },
     tryReconcileRootByDelta,
     unbindSubtree,
-    withTrustKeys: <T>(trust: boolean, fn: () => T): T => {
-      trustIdenticalChildKeys = trust;
-      try {
-        return fn();
-      } finally {
-        trustIdenticalChildKeys = false;
-      }
-    },
   };
 };

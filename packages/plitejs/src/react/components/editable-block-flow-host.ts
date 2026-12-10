@@ -2,7 +2,7 @@ import type React from 'react';
 
 import type { Descendant, EditorSnapshot, NodeKey } from '../..';
 import { lazyRootOf } from '../../core/change/lazy-root';
-import { commitHasKeyRebinds } from '../../core/commit';
+import { getCommitReboundNodeKeys } from '../../core/commit';
 import { getEditorRuntime } from '../../core/editor-runtime';
 import { DOMEditor, IS_NODE_MAP_DIRTY } from '../../dom/internal';
 import { getNativeRendererTemplateResolver } from '../../internal/dom-text-sync';
@@ -71,20 +71,33 @@ const attachBlockFlowCommitListener = (
 
 export const expandBlockFlowForceKeys = (
   snapshotIndex: EditorSnapshot['index'],
-  forceKeys: ReadonlySet<NodeKey> | null
+  forceKeys: ReadonlySet<NodeKey> | null,
+  getParentElement?: (key: NodeKey) => NativeElementRecord | null
 ): Set<NodeKey> | null => {
   if (!forceKeys || forceKeys.size === 0) return null;
 
   const expanded = new Set<NodeKey>(forceKeys);
 
   for (const key of forceKeys) {
+    if (getParentElement) {
+      let anc = getParentElement(key);
+
+      while (anc) {
+        if (expanded.has(anc.nodeKey)) break;
+        expanded.add(anc.nodeKey);
+        anc = anc.parentElement;
+      }
+    }
+
     const p = snapshotIndex.pathOf(key);
 
     if (!p) continue;
-    for (let len = 1; len < p.length; len += 1) {
+    for (let len = p.length - 1; len >= 1; len -= 1) {
       const ancKey = snapshotIndex.keyAt(p.slice(0, len));
 
-      if (ancKey) expanded.add(ancKey);
+      if (!ancKey) continue;
+      if (expanded.has(ancKey)) break;
+      expanded.add(ancKey);
     }
   }
 
@@ -133,7 +146,6 @@ export type PendingBlockFlowReconcile = Readonly<{
   forceKeys: Set<NodeKey> | null;
   hadDocCommit: boolean;
   schemaChanged: boolean;
-  trustIdenticalChildKeys: boolean;
 }>;
 
 type BlockFlowHostControllerOptions = Readonly<{
@@ -204,7 +216,6 @@ export const createBlockFlowHostController = ({
   let fellBack = false;
   let pendingSchemaChanged = false;
   let pendingDocCommit = false;
-  let pendingTrustIdenticalChildKeys = true;
   let pendingForceKeys: Set<NodeKey> | null = null;
   let activeTextPortals: NativeTextPortalEntry[] = [];
   let activeNestedIslands: NestedIslandPortalEntry[] = [];
@@ -301,22 +312,19 @@ export const createBlockFlowHostController = ({
     docCommit = false,
     forceKeys,
     schemaChanged = false,
-    trustIdenticalChildKeys = false,
   }: Readonly<{
     docCommit?: boolean;
-    forceKeys?: readonly NodeKey[];
+    forceKeys?: Iterable<NodeKey>;
     schemaChanged?: boolean;
-    trustIdenticalChildKeys?: boolean;
   }>) => {
     if (!isActive()) return;
     if (schemaChanged) pendingSchemaChanged = true;
-    if (docCommit) {
-      pendingDocCommit = true;
-      if (!trustIdenticalChildKeys) pendingTrustIdenticalChildKeys = false;
-    }
-    if (forceKeys && forceKeys.length > 0) {
-      pendingForceKeys ??= new Set<NodeKey>();
-      for (const key of forceKeys) pendingForceKeys.add(key);
+    if (docCommit) pendingDocCommit = true;
+    if (forceKeys) {
+      for (const key of forceKeys) {
+        pendingForceKeys ??= new Set<NodeKey>();
+        pendingForceKeys.add(key);
+      }
     }
     onScheduleReactReconcile();
   };
@@ -326,15 +334,10 @@ export const createBlockFlowHostController = ({
       forceKeys: pendingForceKeys,
       hadDocCommit: pendingDocCommit,
       schemaChanged: pendingSchemaChanged,
-      trustIdenticalChildKeys:
-        pendingDocCommit &&
-        !pendingSchemaChanged &&
-        pendingTrustIdenticalChildKeys,
     };
 
     pendingSchemaChanged = false;
     pendingDocCommit = false;
-    pendingTrustIdenticalChildKeys = true;
     pendingForceKeys = null;
     if (!editableRuntime?.compositionLease?.held) {
       deferredBlockingFallback = false;
@@ -540,16 +543,22 @@ export const createBlockFlowHostController = ({
           return;
         }
 
-        if (!hasPendingReconcile() && tryPureTextCommit(commit, snapshot)) {
+        const reboundKeys = getCommitReboundNodeKeys(commit);
+
+        if (
+          !reboundKeys &&
+          !hasPendingReconcile() &&
+          tryPureTextCommit(commit, snapshot)
+        ) {
           return;
         }
 
         onBeforeDocCommit?.(snapshot);
         requestReconcile({
           docCommit: true,
-          schemaChanged,
-          trustIdenticalChildKeys:
-            !schemaChanged && !rootOrderChanged && !commitHasKeyRebinds(commit),
+          forceKeys:
+            reboundKeys && reboundKeys !== 'all' ? reboundKeys : undefined,
+          schemaChanged: schemaChanged || reboundKeys === 'all',
         });
       }
     );
@@ -802,6 +811,13 @@ export const createBlockFlowHostController = ({
     });
   };
 
+  const getParentElement = (key: NodeKey): NativeElementRecord | null =>
+    elementRecordsByKey.get(key)?.parentElement ??
+    textLeafRecordsByKey.get(key)?.parentElement ??
+    islandRecordsByKey.get(key)?.parentElement ??
+    textFlowByNodeKey.get(key)?.parentElement ??
+    null;
+
   return {
     alignRefreshedIslands,
     attachSubscriptions,
@@ -810,6 +826,7 @@ export const createBlockFlowHostController = ({
     deferFallbackAfterComposition,
     elementRecordsByKey,
     finishCommit,
+    getParentElement,
     hasActiveNestedIslands: () => activeNestedIslands.length > 0,
     hasActiveTextPortals: () => activeTextPortals.length > 0,
     hasBlockingStructuralDecorations,

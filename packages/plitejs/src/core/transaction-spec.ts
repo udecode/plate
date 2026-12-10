@@ -546,11 +546,32 @@ const PREPARED_TRANSACTION_SPECS = new WeakMap<
     deferValidation: boolean;
     discardedNodeKeys: ReadonlySet<NodeKey>;
     document: object;
-    hadKeyRebinds: boolean;
+    reboundNodeKeys: ReadonlySet<NodeKey> | 'all' | null;
     rootIndexes?: ReadonlyMap<string, PreparedSpecRootIndex>;
     selectionAssociation?: ApplyDocumentChangeOptions['selectionAssociation'];
   }>
 >();
+
+const mergeReboundNodeKeys = (
+  snapshot: TransactionSnapshot,
+  incoming: ReadonlySet<NodeKey> | 'all' | null | undefined
+) => {
+  if (!incoming) return;
+  if (incoming === 'all' || snapshot.reboundNodeKeys === 'all') {
+    snapshot.reboundNodeKeys = 'all';
+
+    return;
+  }
+  if (incoming.size === 0) return;
+  let target = snapshot.reboundNodeKeys;
+
+  if (!target) {
+    target = new Set<NodeKey>();
+    snapshot.reboundNodeKeys = target;
+  }
+
+  for (const key of incoming) target.add(key);
+};
 
 /**
  * Whether writes currently target an immutable detached spec.
@@ -1210,7 +1231,12 @@ const finalizeTransactionSpecContext = (
       deferValidation: context.deferValidation,
       discardedNodeKeys: new Set(snapshot.discardedNodeKeys),
       document: snapshot.builder.prepare(changes, { classify: false }),
-      hadKeyRebinds: Boolean(snapshot.hadKeyRebinds),
+      reboundNodeKeys:
+        snapshot.reboundNodeKeys === 'all'
+          ? 'all'
+          : snapshot.reboundNodeKeys && snapshot.reboundNodeKeys.size > 0
+            ? new Set(snapshot.reboundNodeKeys)
+            : null,
       ...(preparedRootIndexes ? { rootIndexes: preparedRootIndexes } : {}),
       ...(context.deferredSpecAssociation
         ? { selectionAssociation: context.deferredSpecAssociation }
@@ -1298,7 +1324,7 @@ const applyPreparedTransactionSpecChange = (
   if (!step) return false;
 
   if (prepared.deferValidation) snapshot.builder.requireValidation();
-  if (prepared.hadKeyRebinds) snapshot.hadKeyRebinds = true;
+  mergeReboundNodeKeys(snapshot, prepared.reboundNodeKeys);
 
   const hadOuterDiscarded = snapshot.discardedNodeKeys.size > 0;
 
@@ -1432,7 +1458,7 @@ const applyTransactionSpecContents = <V extends Value>(
 
         if (prepared && snapshot) {
           if (prepared.deferValidation) snapshot.builder.requireValidation();
-          if (prepared.hadKeyRebinds) snapshot.hadKeyRebinds = true;
+          mergeReboundNodeKeys(snapshot, prepared.reboundNodeKeys);
           for (const nodeKey of prepared.discardedNodeKeys) {
             snapshot.discardedNodeKeys.add(nodeKey);
           }

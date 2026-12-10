@@ -1,7 +1,6 @@
 import * as React from 'react';
 
 import {
-  type Descendant,
   type EditorCoreUpdateTransaction,
   ElementApi,
   type NodeKey,
@@ -551,31 +550,16 @@ type AppliedTableSelectionAttrs = Readonly<{
   rowSelected?: boolean;
 }>;
 
-const escapeAttrValue = (value: string) =>
-  typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-    ? CSS.escape(value)
-    : value.replace(/["\\]/g, '\\$&');
-
 const resolveTableDomNode = (
   editor: Editor,
   editable: HTMLElement | null,
-  node: Descendant,
   nodeKey: NodeKey
 ): HTMLElement | null => {
-  const resolved =
-    editor.api.dom.resolveDOMNode(nodeKey) ??
-    editor.api.dom.resolveDOMNode(node);
+  const resolved = editor.api.dom.resolveDOMNode(nodeKey);
 
-  if (resolved && (!editable || editable.contains(resolved))) {
-    return resolved;
-  }
-  if (editable) {
-    return editable.querySelector<HTMLElement>(
-      `[data-editor-node-key="${escapeAttrValue(nodeKey)}"]`
-    );
-  }
+  if (!resolved) return null;
 
-  return resolved;
+  return !editable || editable.contains(resolved) ? resolved : null;
 };
 
 const syncBooleanDataAttr = (
@@ -644,7 +628,7 @@ function TableSelectionAttributesSync({
   editableRef,
 }: Readonly<{ editableRef: React.RefObject<HTMLDivElement | null> }>) {
   const view = useEditorContext();
-  const [, setSyncTick] = React.useState(0);
+  const [syncTick, setSyncTick] = React.useState(0);
   const appliedRef = React.useRef<Map<HTMLElement, AppliedTableSelectionAttrs>>(
     new Map()
   );
@@ -743,9 +727,9 @@ function TableSelectionAttributesSync({
     let missingDom = false;
 
     for (let index = 0; index < tableView.cellEntries.length; index++) {
-      const [cellNode, cellPath] = tableView.cellEntries[index];
+      const [, cellPath] = tableView.cellEntries[index];
       const cellKey = tableView.cellKeys[index];
-      const cellEl = resolveTableDomNode(view, editable, cellNode, cellKey);
+      const cellEl = resolveTableDomNode(view, editable, cellKey);
 
       if (!cellEl) {
         missingDom = true;
@@ -785,12 +769,7 @@ function TableSelectionAttributesSync({
       hasExpandedCellSelection ||
       hasMultiRowSelection
     ) {
-      const tableEl = resolveTableDomNode(
-        view,
-        editable,
-        tableView.table,
-        tableView.tableKey
-      );
+      const tableEl = resolveTableDomNode(view, editable, tableView.tableKey);
 
       if (tableEl) {
         nextApplied.set(tableEl, {
@@ -814,7 +793,7 @@ function TableSelectionAttributesSync({
       const rowKey = rowNode ? view.key(rowNode) : null;
 
       if (rowNode && rowKey) {
-        const rowEl = resolveTableDomNode(view, editable, rowNode, rowKey);
+        const rowEl = resolveTableDomNode(view, editable, rowKey);
 
         if (rowEl) {
           nextApplied.set(rowEl, { rowSelected: true });
@@ -892,7 +871,7 @@ function TableSelectionAttributesSync({
 
       if (
         missingDom ||
-        (appliedRef.current.size > 0 && commit.changed.hasAny('document'))
+        (appliedRef.current.size > 0 && commit.changed.has('structure'))
       ) {
         setSyncTick((tick) => tick + 1);
       }
@@ -912,8 +891,10 @@ function TableSelectionAttributesSync({
   }, [clearApplied, editableRef, syncSelectionAttributes, view]);
 
   useIsomorphicLayoutEffect(() => {
-    syncSelectionAttributes();
-  });
+    if (syncTick > 0) {
+      syncSelectionAttributes();
+    }
+  }, [syncSelectionAttributes, syncTick]);
 
   return null;
 }

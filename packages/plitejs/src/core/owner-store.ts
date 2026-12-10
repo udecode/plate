@@ -384,7 +384,7 @@ export type TransactionSnapshot = {
   effects: EditorEffect[];
   frameSelection: ((selection: Selection) => Selection) | null;
   groupingIntent?: HistoryGroupingIntent | null;
-  hadKeyRebinds?: boolean;
+  reboundNodeKeys?: Set<NodeKey> | 'all';
   implicitTarget: Selection;
   implicitTargetFrame: Readonly<{
     context: TransactionSpecContext;

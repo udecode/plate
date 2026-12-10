@@ -12,9 +12,28 @@ import {
   isTextNode,
   type JsonNode,
   nodeProps,
-  pathKey,
   PROPERTY_SECTION_LENGTH,
 } from './tokens';
+
+const joinPathKey = (path: readonly number[]): string => {
+  switch (path.length) {
+    case 0: {
+      return '';
+    }
+    case 1: {
+      return `${path[0]}`;
+    }
+    case 2: {
+      return `${path[0]},${path[1]}`;
+    }
+    case 3: {
+      return `${path[0]},${path[1]},${path[2]}`;
+    }
+    default: {
+      return path.join(',');
+    }
+  }
+};
 
 const TRUSTED_ROOT_CLASSIFICATIONS =
   new WeakSet<DocumentChangeRootClassification>();
@@ -40,17 +59,35 @@ export type DocumentChangeRuntimeCandidate = Readonly<{
   path: readonly number[];
 }>;
 
+const hasStructuralBoundaryInRange = (
+  entries: readonly IndexedNodeRange[],
+  from: number,
+  to: number
+): boolean => {
+  for (const entry of entries) {
+    if (
+      (from <= entry.from && entry.from < to) ||
+      (from <= entry.to - 1 && entry.to - 1 < to)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 const classifyDocumentRange = (
   document: DocumentIndex,
   from: number,
-  to: number
+  to: number,
+  touchingEntries?: readonly IndexedNodeRange[]
 ) => {
   const entries =
     from === to
       ? []
-      : document
-          .nodeRangesTouching(from, to)
-          .filter((entry) => entry.from < to && from < entry.to);
+      : (touchingEntries ?? document.nodeRangesTouching(from, to)).filter(
+          (entry) => entry.from < to && from < entry.to
+        );
   const structure = entries
     .flatMap((entry) => [
       ...(from <= entry.from && entry.from < to
@@ -118,13 +155,13 @@ export const classifyRootChangeWithRuntimeCandidates = (
   let text = false;
 
   if (movedNode) {
-    paths.set(pathKey(movedNode.path), Object.freeze([...movedNode.path]));
+    paths.set(joinPathKey(movedNode.path), Object.freeze([...movedNode.path]));
     paths.set(
-      pathKey(movedNode.targetPath),
+      joinPathKey(movedNode.targetPath),
       Object.freeze([...movedNode.targetPath])
     );
     runtimeCandidates.set(
-      pathKey(movedNode.targetPath),
+      joinPathKey(movedNode.targetPath),
       freezeInternal({
         node: after.node(movedNode.targetPath),
         path: Object.freeze([...movedNode.targetPath]),
@@ -153,18 +190,24 @@ export const classifyRootChangeWithRuntimeCandidates = (
     if (inserted === -1) continue;
 
     const isPropertySection = inserted === PROPERTY_SECTION_LENGTH;
+    const beforeTouching =
+      !isPropertySection && fromBefore !== toBefore
+        ? before.nodeRangesTouching(fromBefore, toBefore)
+        : undefined;
 
-    if (!isPropertySection && fromBefore !== toBefore) {
-      for (const entry of before.nodeRangesTouching(fromBefore, toBefore)) {
+    if (beforeTouching) {
+      for (const entry of beforeTouching) {
         if (entry.from >= toBefore || fromBefore >= entry.to) continue;
-        const key = pathKey(entry.path);
+        const key = joinPathKey(entry.path);
 
         if (!paths.has(key)) paths.set(key, Object.freeze([...entry.path]));
       }
     }
 
-    for (const entry of after.nodeRangesTouching(fromAfter, toAfter)) {
-      const key = pathKey(entry.path);
+    const afterTouching = after.nodeRangesTouching(fromAfter, toAfter);
+
+    for (const entry of afterTouching) {
+      const key = joinPathKey(entry.path);
       const frozenPath = paths.get(key) ?? Object.freeze([...entry.path]);
 
       if (
@@ -197,8 +240,29 @@ export const classifyRootChangeWithRuntimeCandidates = (
       continue;
     }
 
-    const beforeRange = classifyDocumentRange(before, fromBefore, toBefore);
-    const afterRange = classifyDocumentRange(after, fromAfter, toAfter);
+    if (
+      (fromBefore === toBefore &&
+        hasStructuralBoundaryInRange(afterTouching, fromAfter, toAfter)) ||
+      (fromAfter === toAfter &&
+        beforeTouching !== undefined &&
+        hasStructuralBoundaryInRange(beforeTouching, fromBefore, toBefore))
+    ) {
+      structure = true;
+      continue;
+    }
+
+    const beforeRange = classifyDocumentRange(
+      before,
+      fromBefore,
+      toBefore,
+      beforeTouching
+    );
+    const afterRange = classifyDocumentRange(
+      after,
+      fromAfter,
+      toAfter,
+      afterTouching
+    );
     const beforeStructure = beforeRange.structure;
     const afterStructure = afterRange.structure;
     const rangeStructureChanged =
@@ -277,30 +341,16 @@ export const classifyDocumentChangeRoot = (
 ): DocumentChangeRootClassification =>
   classifyRootChange(change, before, after);
 
-const getDocumentRangePaths = (
+const getTopLevelRangeForSpan = (
   document: DocumentIndex,
   from: number,
   to: number
-) => {
-  const paths = new Map<string, readonly number[]>();
-
-  for (const entry of document.nodeRangesTouching(from, to)) {
-    const key = pathKey(entry.path);
-
-    if (!paths.has(key)) paths.set(key, freezeInternal([...entry.path]));
-  }
-
-  return freezeInternal([...paths.values()]);
-};
-
-const getTopLevelRange = (
-  paths: ReadonlyArray<readonly number[]>
 ): TopLevelRuntimeRange | null => {
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
 
-  for (const path of paths) {
-    const first = path[0];
+  for (const entry of document.nodeRangesTouching(from, to)) {
+    const first = entry.path[0];
 
     if (first === undefined) continue;
     if (first < min) min = first;
@@ -323,8 +373,10 @@ export const getDocumentChangeAfterPaths = (
   const paths = new Map<string, readonly number[]>();
 
   change.iterChangedRanges((_fromBefore, _toBefore, fromAfter, toAfter) => {
-    for (const path of getDocumentRangePaths(after, fromAfter, toAfter)) {
-      paths.set(pathKey(path), path);
+    for (const entry of after.nodeRangesTouching(fromAfter, toAfter)) {
+      const key = joinPathKey(entry.path);
+
+      if (!paths.has(key)) paths.set(key, freezeInternal([...entry.path]));
     }
   });
 
@@ -346,12 +398,8 @@ export const getDocumentChangeTopLevelRanges = (
   change.iterChangedRanges((fromBefore, toBefore, fromAfter, toAfter) => {
     ranges.push(
       Object.freeze({
-        after: getTopLevelRange(
-          getDocumentRangePaths(after, fromAfter, toAfter)
-        ),
-        before: getTopLevelRange(
-          getDocumentRangePaths(before, fromBefore, toBefore)
-        ),
+        after: getTopLevelRangeForSpan(after, fromAfter, toAfter),
+        before: getTopLevelRangeForSpan(before, fromBefore, toBefore),
       })
     );
   });
@@ -417,7 +465,7 @@ const removedGap = (
     slots
   );
 
-  slots.set(pathKey(entry.path), slot);
+  slots.set(joinPathKey(entry.path), slot);
 
   return Object.freeze(
     slot ?? [
@@ -448,7 +496,7 @@ const slotAfterKeptPrevious = (
           : null;
       }
 
-      const slot = slots.get(pathKey(sibling));
+      const slot = slots.get(joinPathKey(sibling));
 
       if (slot !== undefined) return slot;
     }

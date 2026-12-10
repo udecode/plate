@@ -1814,8 +1814,12 @@ const buildCommonCommitFields = (
     dirtyStateKeys: [...snapshot.dirtyStateKeys],
     editor,
     effects: [...snapshot.effects],
-    hasKeyRebinds:
-      Boolean(snapshot.hadKeyRebinds) || snapshot.discardedNodeKeys.size > 0,
+    reboundNodeKeys:
+      snapshot.reboundNodeKeys === 'all'
+        ? ('all' as const)
+        : snapshot.reboundNodeKeys && snapshot.reboundNodeKeys.size > 0
+          ? new Set(snapshot.reboundNodeKeys)
+          : undefined,
     ...(snapshot.origin !== undefined ? { origin: snapshot.origin } : {}),
     recreatedRoots:
       recreatedRoots && recreatedRoots.size > 0 ? recreatedRoots : undefined,
@@ -4522,13 +4526,10 @@ export const applyBuiltDocumentChange = (
   if (hasKeyRebinds) {
     const activeSnapshot = getTransactionSnapshot(editor);
 
-    if (activeSnapshot) activeSnapshot.hadKeyRebinds = true;
+    if (activeSnapshot) activeSnapshot.reboundNodeKeys = 'all';
   }
 
   if (storedCopies?.length) {
-    const activeSnapshot = getTransactionSnapshot(editor);
-
-    if (activeSnapshot) activeSnapshot.hadKeyRebinds = true;
     const beforeIndex =
       step.indexedBefore.get(root) ?? valueRootIndex(step.before, root);
     const afterIndex =
@@ -4555,19 +4556,47 @@ export const applyBuiltDocumentChange = (
 
   if (nodeKeyTransfers) {
     const activeSnapshot = getTransactionSnapshot(editor);
-
-    if (activeSnapshot) activeSnapshot.hadKeyRebinds = true;
     const after = valueRootIndex(step.after, root);
     const owner = getEditorRuntimeOwner(editor);
     const lane = getReadProjectionLane(owner);
+    const recordTransferredKeyDiffs = (
+      target: Descendant,
+      source: Descendant
+    ) => {
+      if (!activeSnapshot || activeSnapshot.reboundNodeKeys === 'all') return;
+      const sourceKey = getNodeKeyForNode(source, owner, lane);
+
+      if (sourceKey !== null) {
+        const targetKey = getNodeKeyForNode(target, owner, lane);
+
+        if (targetKey !== null && targetKey !== sourceKey) {
+          let bucket = activeSnapshot.reboundNodeKeys;
+
+          if (!bucket) {
+            bucket = new Set<NodeKey>();
+            activeSnapshot.reboundNodeKeys = bucket;
+          }
+
+          bucket.add(targetKey);
+          bucket.add(sourceKey);
+        }
+      }
+      if (
+        NodeApi.isElement(target) &&
+        NodeApi.isElement(source) &&
+        target.children.length === source.children.length
+      ) {
+        for (let i = 0; i < target.children.length; i += 1) {
+          recordTransferredKeyDiffs(target.children[i], source.children[i]);
+        }
+      }
+    };
 
     for (const transfer of nodeKeyTransfers) {
-      inheritNodeKeys(
-        after.node(transfer.path) as Descendant,
-        transfer.source,
-        owner,
-        lane
-      );
+      const targetNode = after.node(transfer.path) as Descendant;
+
+      recordTransferredKeyDiffs(targetNode, transfer.source);
+      inheritNodeKeys(targetNode, transfer.source, owner, lane);
     }
   }
 
@@ -4861,8 +4890,20 @@ const inheritDocumentChangeStepNodeKeys = (
 
         const stepCandidates = step.runtimeCandidates.get(root);
 
-        const markKeyRebind = () => {
-          snapshot.hadKeyRebinds = true;
+        const markKeyRebind = (
+          previousKey: NodeKey | null,
+          nextKey: NodeKey
+        ) => {
+          if (snapshot.reboundNodeKeys === 'all') return;
+          let target = snapshot.reboundNodeKeys;
+
+          if (!target) {
+            target = new Set<NodeKey>();
+            snapshot.reboundNodeKeys = target;
+          }
+
+          if (previousKey !== null) target.add(previousKey);
+          target.add(nextKey);
         };
 
         return profileCoreDuration('transaction-runtime-map-index', () =>

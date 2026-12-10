@@ -3,7 +3,6 @@ import {
   type Element as ElementNode,
   NodeApi,
   type NodeKey,
-  type Path,
   type Text as TextNode,
 } from '../..';
 import { segmentText } from '../../core/text-display-segments';
@@ -841,15 +840,11 @@ export const scanUnchangedBlockFlowEdges = ({
   ctx,
   explicitKeys,
   forceKeys,
-  isRootLevel,
   lease,
   nextChildren,
   nextRecords,
-  parentPath,
   prevRecords,
   revisionMap,
-  snapshotIndex,
-  trustIdenticalChildKeys = false,
 }: Readonly<{
   checkHeldDetached: boolean;
   ctx: Readonly<{
@@ -860,22 +855,16 @@ export const scanUnchangedBlockFlowEdges = ({
   }>;
   explicitKeys: readonly NodeKey[] | null;
   forceKeys: ReadonlySet<NodeKey> | null;
-  isRootLevel: boolean;
   lease: EditableDOMRuntime['compositionLease'] | undefined;
   nextChildren: readonly Descendant[];
   nextRecords: NativeChildRecord[];
-  parentPath: Path;
   prevRecords: readonly NativeChildRecord[];
   revisionMap: ReadonlyMap<NodeKey, number> | undefined;
-  snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
-  trustIdenticalChildKeys?: boolean;
 }>): Readonly<{ prefixLen: number; suffixLen: number }> => {
   const prevCount = prevRecords.length;
   const nextCount = nextChildren.length;
   const minCount = Math.min(prevCount, nextCount);
   const nextIsSingleChild = nextCount === 1;
-  const probeDepth = parentPath.length;
-  const probePath: number[] = isRootLevel ? [0] : [...parentPath, 0];
   const canReuse = (
     prevRec: NativeChildRecord,
     child: Descendant,
@@ -883,17 +872,12 @@ export const scanUnchangedBlockFlowEdges = ({
   ) => {
     if (
       prevRec.node !== child ||
-      (!trustIdenticalChildKeys && prevRec.kind === 'element') ||
       prevRec.isLast !== (idx === nextCount - 1) ||
       prevRec.isSingleChild !== nextIsSingleChild
     ) {
       return false;
     }
-    const childKey = explicitKeys
-      ? explicitKeys[idx]
-      : trustIdenticalChildKeys
-        ? prevRec.nodeKey
-        : ((probePath[probeDepth] = idx), snapshotIndex.keyAt(probePath));
+    const childKey = explicitKeys ? explicitKeys[idx] : prevRec.nodeKey;
 
     return (
       childKey !== null &&

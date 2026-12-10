@@ -2,9 +2,9 @@ import React, { useContext } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { Descendant, EditorCommit, NodeKey, Path } from '../..';
-import type { DocumentIndex } from '../../core/change/document-index';
+import { DocumentIndex } from '../../core/change/document-index';
 import { lazyRootOf } from '../../core/change/lazy-root';
-import { commitHasKeyRebinds } from '../../core/commit';
+import { getCommitReboundNodeKeys } from '../../core/commit';
 import { getReadProjection } from '../../core/owner-store';
 import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
 import {
@@ -237,6 +237,7 @@ export const EditableBlockFlow = ({
       let isWindowedOrWrapped =
         viewportPlanRef.current !== null || itemRoleRef.current !== null;
       let lastDocIndex: DocumentIndex | null = null;
+      let lastChildren: readonly Descendant[] | null = null;
       let activeRootIslands: readonly RootIslandEntry[] = [];
       let pendingInitialMount = false;
       let lastImperativeOutcome: Readonly<{
@@ -311,6 +312,7 @@ export const EditableBlockFlow = ({
         );
         topRecords = [];
         lastDocIndex = null;
+        lastChildren = null;
         isWindowedOrWrapped = true;
       };
 
@@ -321,6 +323,7 @@ export const EditableBlockFlow = ({
         mountedEntries.clear();
         orderedEntries = [];
         lastDocIndex = null;
+        lastChildren = null;
         isWindowedOrWrapped = false;
       };
 
@@ -328,6 +331,7 @@ export const EditableBlockFlow = ({
         unregisterImperativeCommit?.();
         unregisterImperativeCommit = null;
         lastDocIndex = null;
+        lastChildren = null;
         lastImperativeOutcome = null;
         host.runOwned(() => {
           pendingInitialMount = false;
@@ -365,8 +369,7 @@ export const EditableBlockFlow = ({
       const runWindowedReconcile = (
         forceCheckSchema = false,
         forceKeys: ReadonlySet<NodeKey> | null = null,
-        forceSelectionExport = false,
-        trustIdenticalChildKeys = false
+        forceSelectionExport = false
       ): Readonly<{ handledWithoutReact: boolean }> => {
         const plan = viewportPlanRef.current;
         const refreshedIslands = host.refreshDetachedIslands(mountedEntries);
@@ -380,6 +383,7 @@ export const EditableBlockFlow = ({
           forceCheckSchema,
           forceKeys,
           forcePlaceholderZero: placeholderActiveRef.current,
+          getParentElement: host.getParentElement,
           islandRecordsByKey,
           mountedEntries,
           plan,
@@ -387,7 +391,6 @@ export const EditableBlockFlow = ({
           rootEl,
           runOwned: host.runOwned,
           spacerPool,
-          trustIdenticalChildKeys,
         });
 
         if (!result.ok) {
@@ -437,8 +440,7 @@ export const EditableBlockFlow = ({
       const reconcileFromCurrentSnapshot = (
         forceSchema = false,
         forceSelectionExport = false,
-        extraForceKeys: ReadonlySet<NodeKey> | null = null,
-        imperativeTrustKeys?: boolean
+        extraForceKeys: ReadonlySet<NodeKey> | null = null
       ): Readonly<{ handledWithoutReact: boolean }> => {
         if (!host.isActive()) return { handledWithoutReact: false };
         if (host.hasBlockingStructuralDecorations()) {
@@ -465,19 +467,10 @@ export const EditableBlockFlow = ({
             host.runOwned(convertFlatToWindowed);
           }
 
-          const isProjectedWindowed = editor.read(() =>
-            Boolean(getReadProjection(editor))
-          );
-          const windowedTrustKeys =
-            !schemaChanged &&
-            !isProjectedWindowed &&
-            (imperativeTrustKeys ?? pending.trustIdenticalChildKeys);
-
           return runWindowedReconcile(
             schemaChanged,
             mergedForceKeys,
-            forceSelectionExport,
-            windowedTrustKeys
+            forceSelectionExport
           );
         }
 
@@ -490,20 +483,25 @@ export const EditableBlockFlow = ({
           snapshot: state.runtime.snapshot(),
         }));
         const nextDocIndex = lazyRootOf(snapshot, 'children') ?? null;
+
+        if (
+          lastDocIndex === null &&
+          lastChildren !== null &&
+          lastChildren.length === topRecords.length
+        ) {
+          lastDocIndex = DocumentIndex.fromLazyValue(lastChildren);
+          lastChildren = null;
+        }
         const expandedForceKeys = expandBlockFlowForceKeys(
           snapshot.index,
-          mergedForceKeys
+          mergedForceKeys,
+          host.getParentElement
         );
         const forcePlaceholderZero = placeholderActiveRef.current;
 
         const refreshedIslands = host.refreshDetachedIslands();
 
         reconciler.resetNeedsSelectionExport();
-        const trustKeys =
-          !schemaChanged &&
-          !isProjected &&
-          lastDocIndex !== null &&
-          (imperativeTrustKeys ?? pending.trustIdenticalChildKeys);
         const tailAnchor = getTailAnchor(rootEl);
         let updated: NativeChildRecord[] | null = null;
         let usedDelta = false;
@@ -511,20 +509,18 @@ export const EditableBlockFlow = ({
         let deltaSawIsland = false;
         const deltaResult = forcePlaceholderZero
           ? null
-          : reconciler.withTrustKeys(trustKeys, () =>
-              host.runOwned(() =>
-                reconciler.tryReconcileRootByDelta({
-                  forceCheckSchema: schemaChanged,
-                  forceKeys: expandedForceKeys,
-                  isProjected,
-                  nextDocIndex,
-                  prevDocIndex: lastDocIndex,
-                  prevRecords: topRecords,
-                  rootEl,
-                  snapshotIndex: snapshot.index,
-                  tailAnchor,
-                })
-              )
+          : host.runOwned(() =>
+              reconciler.tryReconcileRootByDelta({
+                forceCheckSchema: schemaChanged,
+                forceKeys: expandedForceKeys,
+                isProjected,
+                nextDocIndex,
+                prevDocIndex: lastDocIndex,
+                prevRecords: topRecords,
+                rootEl,
+                snapshotIndex: snapshot.index,
+                tailAnchor,
+              })
             );
 
         if (deltaResult) {
@@ -539,21 +535,19 @@ export const EditableBlockFlow = ({
         } else {
           const nextRootKeys = readSnapshotRootNodeKeys(snapshot.index);
 
-          updated = reconciler.withTrustKeys(trustKeys, () =>
-            host.runOwned(() =>
-              reconciler.reconcileChildren(
-                rootEl,
-                topRecords,
-                snapshot.children,
-                [],
-                null,
-                snapshot.index,
-                nextRootKeys,
-                tailAnchor,
-                schemaChanged,
-                expandedForceKeys,
-                forcePlaceholderZero
-              )
+          updated = host.runOwned(() =>
+            reconciler.reconcileChildren(
+              rootEl,
+              topRecords,
+              snapshot.children,
+              [],
+              null,
+              snapshot.index,
+              nextRootKeys,
+              tailAnchor,
+              schemaChanged,
+              expandedForceKeys,
+              forcePlaceholderZero
             )
           );
         }
@@ -565,6 +559,7 @@ export const EditableBlockFlow = ({
         }
         topRecords = updated;
         lastDocIndex = nextDocIndex;
+        lastChildren = nextDocIndex ? null : snapshot.children;
 
         host.alignRefreshedIslands(refreshedIslands, topRecords);
 
@@ -785,6 +780,7 @@ export const EditableBlockFlow = ({
 
         topRecords = initialBuilt;
         lastDocIndex = initialDocIndex;
+        lastChildren = initialDocIndex ? null : initialChildren;
         const initialNestedChanged = host.syncNestedIslands();
 
         if (initialIslandKeys.length > 0) {
@@ -882,8 +878,15 @@ export const EditableBlockFlow = ({
             host.hasActiveNestedIslands() ||
             host.hasActiveTextPortals();
 
-          if (!rootOrderChanged && host.tryPureTextCommit(commit, snapshot)) {
+          const reboundKeys = getCommitReboundNodeKeys(commit);
+
+          if (
+            !reboundKeys &&
+            !rootOrderChanged &&
+            host.tryPureTextCommit(commit, snapshot)
+          ) {
             lastDocIndex = lazyRootOf(snapshot, 'children') ?? null;
+            lastChildren = lastDocIndex ? null : snapshot.children;
             lastImperativeOutcome = {
               handledWithoutReact: !hasAnyIslandsOrPortals,
               version: commit.version,
@@ -902,10 +905,9 @@ export const EditableBlockFlow = ({
 
             try {
               ({ handledWithoutReact } = reconcileFromCurrentSnapshot(
-                false,
+                reboundKeys === 'all',
                 commit.selectionChanged,
-                null,
-                !rootOrderChanged && !commitHasKeyRebinds(commit)
+                reboundKeys && reboundKeys !== 'all' ? reboundKeys : null
               ));
             } finally {
               editableRuntime.completeImperativeRootCommit(handledWithoutReact);

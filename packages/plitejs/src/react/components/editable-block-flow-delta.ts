@@ -2,7 +2,10 @@ import type { Descendant, NodeKey, Path } from '../..';
 import type { DocumentIndex } from '../../core/change/document-index';
 import { markDOMSyncMutationTarget } from '../../dom/internal';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
-import type { NativeChildRecord } from './editable-block-flow-dom';
+import {
+  alignBlockFlowChildNodes,
+  type NativeChildRecord,
+} from './editable-block-flow-dom';
 
 const BULK_DELETE_MIN_RUN = 8;
 
@@ -57,7 +60,7 @@ const flushNativeRemovalRun = (
   run.length = 0;
 };
 
-export const removeBlockFlowRecordRange = ({
+const removeBlockFlowRecordRange = ({
   contentHost,
   doc,
   end,
@@ -74,12 +77,28 @@ export const removeBlockFlowRecordRange = ({
   end: number;
   lease: EditableDOMRuntime['compositionLease'] | undefined;
   markNeedsSelectionExport: () => void;
-  nextKeySet: ReadonlySet<NodeKey>;
+  nextKeySet?: ReadonlySet<NodeKey>;
   prevRecords: readonly NativeChildRecord[];
   runUnobserved?: <T>(fn: () => T) => T;
   start: number;
   unbindSubtree: (rec: NativeChildRecord) => void;
 }>): Readonly<{ removedAny: boolean; removedIsland: boolean }> => {
+  if (!nextKeySet && end - start === 1) {
+    const rec = prevRecords[start];
+
+    unbindSubtree(rec);
+    if (rec.kind !== 'react-island' && rec.dom.parentNode === contentHost) {
+      markDOMSyncMutationTarget(contentHost, 'childList');
+      rec.dom.remove();
+    }
+    markNeedsSelectionExport();
+
+    return {
+      removedAny: true,
+      removedIsland: rec.kind === 'react-island',
+    };
+  }
+
   const nativeRun: NativeChildRecord[] = [];
   let removedAny = false;
   let removedIsland = false;
@@ -87,7 +106,7 @@ export const removeBlockFlowRecordRange = ({
   for (let i = start; i < end; i += 1) {
     const rec = prevRecords[i];
 
-    if (nextKeySet.has(rec.nodeKey)) {
+    if (nextKeySet?.has(rec.nodeKey)) {
       flushNativeRemovalRun(
         doc,
         contentHost,
@@ -487,7 +506,6 @@ export const canRunRootDeltaReconcile = ({
   nextDocIndex,
   prevDocIndex,
   prevRecordsLength,
-  trustIdenticalChildKeys,
 }: Readonly<{
   forceCheckSchema: boolean;
   forceKeys: ReadonlySet<NodeKey> | null;
@@ -498,10 +516,8 @@ export const canRunRootDeltaReconcile = ({
   nextDocIndex: DocumentIndex | null;
   prevDocIndex: DocumentIndex | null;
   prevRecordsLength: number;
-  trustIdenticalChildKeys: boolean;
 }>): boolean => {
   if (
-    !trustIdenticalChildKeys ||
     forceCheckSchema ||
     isProjected ||
     leaseHeld ||
@@ -521,4 +537,182 @@ export const canRunRootDeltaReconcile = ({
   }
 
   return true;
+};
+
+export const reconcileBlockFlowChildMiddle = ({
+  contentHost,
+  doc,
+  explicitKeys,
+  isRootLevel,
+  lease,
+  markNeedsSelectionExport,
+  nextMiddleEnd,
+  nextRecords,
+  parentPath,
+  prefixLen,
+  prevMiddleEnd,
+  prevRecords,
+  reconcileChildAt,
+  runUnobserved,
+  snapshotIndex,
+  suffixLen,
+  tailAnchor,
+  unbindSubtree,
+}: Readonly<{
+  contentHost: HTMLElement;
+  doc: Document;
+  explicitKeys: readonly NodeKey[] | null;
+  isRootLevel: boolean;
+  lease: EditableDOMRuntime['compositionLease'] | undefined;
+  markNeedsSelectionExport: () => void;
+  nextMiddleEnd: number;
+  nextRecords: NativeChildRecord[];
+  parentPath: Path;
+  prefixLen: number;
+  prevMiddleEnd: number;
+  prevRecords: readonly NativeChildRecord[];
+  reconcileChildAt: (
+    i: number,
+    childKey: NodeKey,
+    prevRec: NativeChildRecord | undefined
+  ) => NativeChildRecord | null;
+  runUnobserved?: <T>(fn: () => T) => T;
+  snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
+  suffixLen: number;
+  tailAnchor: ChildNode | null;
+  unbindSubtree: (rec: NativeChildRecord) => void;
+}>): NativeChildRecord[] | null => {
+  if (nextMiddleEnd === prefixLen) {
+    removeBlockFlowRecordRange({
+      contentHost,
+      doc,
+      end: prevMiddleEnd,
+      lease,
+      markNeedsSelectionExport,
+      prevRecords,
+      runUnobserved,
+      start: prefixLen,
+      unbindSubtree,
+    });
+
+    return nextRecords;
+  }
+
+  if (prevMiddleEnd === prefixLen) {
+    for (let i = prefixLen; i < nextMiddleEnd; i += 1) {
+      const childPath = isRootLevel
+        ? ([i] as Path)
+        : ([...parentPath, i] as Path);
+      const childKey = explicitKeys
+        ? explicitKeys[i]
+        : snapshotIndex.keyAt(childPath);
+
+      if (!childKey) return null;
+      const nextRec = reconcileChildAt(i, childKey, undefined);
+
+      if (!nextRec) return null;
+      nextRecords[i] = nextRec;
+    }
+
+    const suffixHead = suffixLen > 0 ? nextRecords[nextMiddleEnd].dom : null;
+    const canDirectInsert =
+      suffixLen === 0 ||
+      (suffixHead !== null && suffixHead.parentNode === contentHost);
+
+    if (canDirectInsert) {
+      const insertAnchor: ChildNode | null =
+        suffixLen > 0 ? suffixHead : tailAnchor;
+
+      for (let i = prefixLen; i < nextMiddleEnd; i += 1) {
+        const rec = nextRecords[i];
+
+        if (rec.kind === 'react-island' || !rec.dom) continue;
+        if (
+          rec.dom.parentNode !== contentHost ||
+          rec.dom.nextSibling !== insertAnchor
+        ) {
+          markDOMSyncMutationTarget(contentHost, 'childList');
+          if (insertAnchor) insertAnchor.before(rec.dom);
+          else contentHost.append(rec.dom);
+        }
+      }
+      markNeedsSelectionExport();
+    } else if (
+      alignBlockFlowChildNodes(
+        contentHost,
+        nextRecords,
+        prefixLen,
+        suffixLen,
+        tailAnchor
+      )
+    ) {
+      markNeedsSelectionExport();
+    }
+
+    return nextRecords;
+  }
+
+  const middleNextCount = nextMiddleEnd - prefixLen;
+  const middleNextKeys = new Array<NodeKey>(middleNextCount);
+
+  if (explicitKeys) {
+    for (let i = 0; i < middleNextCount; i += 1) {
+      middleNextKeys[i] = explicitKeys[prefixLen + i];
+    }
+  } else {
+    for (let i = 0; i < middleNextCount; i += 1) {
+      const idx = prefixLen + i;
+      const childPath = isRootLevel
+        ? ([idx] as Path)
+        : ([...parentPath, idx] as Path);
+      const key = snapshotIndex.keyAt(childPath);
+
+      if (!key) return null;
+      middleNextKeys[i] = key;
+    }
+  }
+
+  const prevByKey = new Map<NodeKey, NativeChildRecord>();
+
+  for (let i = prefixLen; i < prevMiddleEnd; i += 1) {
+    const rec = prevRecords[i];
+
+    prevByKey.set(rec.nodeKey, rec);
+  }
+  const nextKeySet = new Set<NodeKey>(middleNextKeys);
+
+  removeBlockFlowRecordRange({
+    contentHost,
+    doc,
+    end: prevMiddleEnd,
+    lease,
+    markNeedsSelectionExport,
+    nextKeySet,
+    prevRecords,
+    runUnobserved,
+    start: prefixLen,
+    unbindSubtree,
+  });
+
+  for (let i = prefixLen; i < nextMiddleEnd; i += 1) {
+    const childKey = middleNextKeys[i - prefixLen];
+    const nextRec = reconcileChildAt(i, childKey, prevByKey.get(childKey));
+
+    if (!nextRec) return null;
+    nextRecords[i] = nextRec;
+  }
+
+  if (
+    alignBlockFlowChildNodes(
+      contentHost,
+      nextRecords,
+      prefixLen,
+      suffixLen,
+      tailAnchor
+    )
+  ) {
+    markNeedsSelectionExport();
+  }
+
+  return nextRecords;
 };
