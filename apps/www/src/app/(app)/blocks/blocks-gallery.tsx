@@ -30,8 +30,6 @@ import {
   isBlockTab,
 } from './blocks-catalog';
 
-const INITIAL_VISIBLE = 5;
-
 const COPY = {
   cn: {
     builder: '打开编辑器构建器',
@@ -46,7 +44,6 @@ const COPY = {
     matches: () => '个结果匹配',
     noMatches: (query: string) => `没有区块或演示匹配 "${query}"。`,
     pricing: 'Pro 与 Business 定价',
-    showMore: (count: number) => `再显示 ${count} 个`,
     startersDescription:
       '六个免费 MIT 编辑器起步模板，一条命令安装或在构建器中自定义样式与基座。',
     subtitle:
@@ -70,7 +67,6 @@ const COPY = {
     matches: (count: number) => (count === 1 ? 'match for' : 'matches for'),
     noMatches: (query: string) => `No blocks or demos match "${query}".`,
     pricing: 'Pro & Business pricing',
-    showMore: (count: number) => `Show ${count} more`,
     startersDescription:
       'Six free MIT editor starters you can install with one command or customize in the builder.',
     subtitle:
@@ -507,7 +503,6 @@ function BlocksGalleryContent({
                 iframeHeights={iframeHeights}
                 locale={locale}
                 tab={tab}
-                targetSlug={hashTarget?.slug}
               />
             </div>
           )}
@@ -595,26 +590,16 @@ function BlockList({
   iframeHeights,
   locale,
   tab,
-  targetSlug,
 }: {
   iframeHeights?: Readonly<Record<string, number>>;
   locale: BlocksLocale;
   tab: BlockTab;
-  targetSlug?: string;
 }) {
   const blocks = getBlocksForTab(tab);
-  const [expanded, setExpanded] = React.useState(
-    blocks.length <= INITIAL_VISIBLE + 1
-  );
-  const targetIndex = blocks.findIndex((block) => block.slug === targetSlug);
-  const visible = expanded
-    ? blocks.length
-    : Math.max(INITIAL_VISIBLE, targetIndex + 1);
-  const hidden = blocks.length - visible;
 
   return (
     <div className="flex flex-col gap-14 md:gap-16">
-      {blocks.slice(0, visible).map((block) => (
+      {blocks.map((block) => (
         <BlockPreviewFrame
           key={block.slug}
           block={block}
@@ -623,16 +608,6 @@ function BlockList({
           showInstallCommand={block.category !== 'demos'}
         />
       ))}
-      {hidden > 0 && (
-        <Button
-          className="self-center"
-          type="button"
-          variant="outline"
-          onClick={() => setExpanded(true)}
-        >
-          {COPY[locale].showMore(hidden)}
-        </Button>
-      )}
     </div>
   );
 }

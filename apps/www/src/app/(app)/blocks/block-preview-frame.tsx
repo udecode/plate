@@ -153,23 +153,46 @@ export function BlockPreviewFrame({
   );
   const canvasHeight = BLOCK_FRAME_HEIGHT_CLASSES[heightTier];
 
-  // Mount the iframe once it nears the viewport and keep it mounted, so tab
-  // switches only pay for the frames a reader scrolls to.
+  // Mount the iframe once it nears the viewport (300px) and unmount only after
+  // it scrolls well past (2400px) so 20-item tabs stay light on mobile RAM
+  // without losing state while comparing neighboring demos.
   React.useEffect(() => {
     const node = canvasRef.current;
-    const observer = new IntersectionObserver(
+
+    if (!node) return undefined;
+
+    const mountObserver = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
           setNearViewport(true);
-          observer.disconnect();
         }
       },
-      { rootMargin: '300px' }
+      { rootMargin: '300px 0px' }
+    );
+    const keepAliveObserver = new IntersectionObserver(
+      (entries) => {
+        if (
+          entries.every(
+            (entry) =>
+              !entry.isIntersecting && entry.boundingClientRect.height > 0
+          )
+        ) {
+          setNearViewport(false);
+          setIframeLoaded(false);
+          setIframeFailed(false);
+          setIframeTimedOut(false);
+        }
+      },
+      { rootMargin: '2400px 0px' }
     );
 
-    if (node) observer.observe(node);
+    mountObserver.observe(node);
+    keepAliveObserver.observe(node);
 
-    return () => observer.disconnect();
+    return () => {
+      mountObserver.disconnect();
+      keepAliveObserver.disconnect();
+    };
   }, []);
 
   React.useEffect(() => {
