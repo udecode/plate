@@ -590,7 +590,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/deep-research-demo',
     description:
-      'Self-hosted Cloudflare Worker + D1/Cron Deep Research engine with editable plans, Effort/Persistent budget caps, BYO Tavily/Exa/Brave/Firecrawl/MCP adapters, per-hop SSRF fetch, verified Plate citations, and Business ResearchEgressFirewall hooks.',
+      'Self-hosted Cloudflare Worker + D1/Cron Deep Research engine with editable plans, Effort/Persistent budget caps, BYO Tavily, Exa, Brave, Firecrawl, and MCP search adapters, SSRF-checked fetches, verified Plate citations, and fail-closed Business egress hooks.',
     docHref: '/docs/pro/slices/deep-research',
     files: [
       '@lib/deep-research/deep-research-store.ts',
@@ -960,7 +960,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'workspace',
     demoHref: '/blocks/smart-chip-demo',
     description:
-      'Smart-chip URL and field engine, GitHub, Linear, and HubSpot OAuth connectors with verified webhooks, and per-viewer Worker handlers.',
+      'Smart-chip URL and field engine, GitHub, Linear, HubSpot, and Salesforce OAuth connectors with guarded write-back, verified webhooks, and per-viewer Worker handlers.',
     docHref: '/docs/pro/slices/smart-chips',
     files: [
       '@lib/smart-chips/smart-chip-connectors.ts',
@@ -1124,7 +1124,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
 export const PRO_SKILLS: readonly SkillCatalogItem[] = [
   {
     description:
-      '1-command Cloudflare Workers, Durable Objects, D1, R2, Cron Triggers, and Browser Run deploy (v1.44.0) with live deep-research, agent-automations, agent-memory, doc-audio, format-blocks, print-chrome, and workspace smoke verification.',
+      '1-command Cloudflare Workers, Durable Objects, D1, R2, Cron Triggers, and Browser Rendering deploy with live smoke verification across workspace, AI, audio, research, and print routes.',
     name: 'plate-deploy-cloudflare',
     tier: 'pro',
     title: 'Deploy Plate on Cloudflare Workers',
@@ -1182,7 +1182,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and PlateSecurityProfile CI verifier for plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio,agent-memory,agent-automations,deep-research.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and the PlateSecurityProfile verifier wired into all 26 plate verify CI suites.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',

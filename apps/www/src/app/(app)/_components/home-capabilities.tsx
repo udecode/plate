@@ -51,7 +51,7 @@ const COPY = {
     },
     closing: {
       compare: 'Compare vs. Tiptap, Lexical & more',
-      lead: 'Start free and MIT. Pro and Business are self-hosted: zero Plate hosting, zero customer PII.',
+      lead: 'Start free on MIT. Pro and Business run on your own servers with zero Plate hosting and zero customer PII.',
       pricing: 'Pricing',
     },
     demo: 'Live demo',
@@ -123,7 +123,7 @@ const CAPABILITIES: ReadonlyArray<{
     demo: '/blocks/emailpress-demo',
     description: {
       cn: '一次编写，输出 Outlook/Gmail 邮件 HTML、DOCX、Markdown 与可验证的合规 PDF。',
-      en: 'Single-source authoring to Outlook/Gmail email HTML, DOCX, Markdown, and attested compliance PDFs.',
+      en: 'Write once and export to Outlook/Gmail HTML, DOCX, Markdown, and signed compliance PDFs.',
     },
     docs: [{ path: '/docs/examples/export' }],
     id: 'export',

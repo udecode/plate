@@ -15,7 +15,7 @@ import {
   isHomeProApp,
 } from './home-apps';
 
-const TABLIST_LABEL = { cn: '首页演示', en: 'Homepage showcase' } as const;
+const TABLIST_LABEL = { cn: '首页演示', en: 'Homepage demos' } as const;
 
 const FREE_APPS: readonly HomeApp[] = [HOME_OVERVIEW, ...HOME_STARTERS];
 

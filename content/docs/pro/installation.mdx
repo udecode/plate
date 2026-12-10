@@ -13,8 +13,8 @@ Install `@plate-pro/*` modules and Pro skills directly into your repository usin
 ## 1. Mint an org API key
 
 1. Sign in at [/account](/account) with GitHub or Google.
-2. Under **Org API keys**, enter a label (for example `local-dev` or `ci`) and click **Create API key** (Business orgs can scope keys to `skills:read`, `verify:run`, or both).
-3. Copy the token immediately and add it to `.env.local` (keys are SHA-256 hashed at rest and shown once):
+2. Under **Org API keys**, enter a label such as `local-dev` or `ci` and click **Create API key**. Business orgs can scope keys to `skills:read`, `verify:run`, or both.
+3. Copy the token immediately and add it to `.env.local`. Keys are SHA-256 hashed at rest and shown once:
 
 ```bash
 PLATE_API_KEY=pk_plate_...
@@ -104,7 +104,7 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro 
 Full template repositories (`Plate Space`, `Paper`, `Plate Agent`) and the `plate-plus/pro-skills` mirror live inside the private `plate-plus` GitHub organization.
 
 1. Open [/account](/account) and scroll to **Org GitHub seats (`plate-plus`)**.
-2. Enter each developer's GitHub username and click **Send invite**. Pro, Business, and Founding Plus Team plans include unlimited organization developers (Founding Plus Personal covers 1 developer seat and unlocks a `$299` Year-1 credit to upgrade to a Pro organization).
+2. Enter each developer's GitHub username and click **Send invite**. Pro, Business, and Founding Plus Team plans include unlimited organization developers. Founding Plus Personal covers 1 developer seat and includes a `$299` Year-1 credit toward a Pro organization.
 3. Buyers and finance leads who do not have a personal GitHub account can sign in with Google and invite developers by GitHub username directly.
 4. Once invited, developers accept the GitHub organization invitation email and can clone repositories or run:
 

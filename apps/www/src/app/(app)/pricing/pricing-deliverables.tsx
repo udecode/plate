@@ -305,7 +305,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
 
 const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
   'plate-deploy-cloudflare':
-    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2、Cron 触发器与 Browser Rendering（v1.44.0），并执行 deep-research、agent-automations、agent-memory、doc-audio、format-blocks、/press/page-chrome/* 与工作区在线冒烟验证。',
+    '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2、Cron 触发器与 Browser Rendering，并执行工作区、AI、音频、深度研究与排版路由的在线冒烟验证。',
   'plate-deploy-expo':
     '通过 Expo EAS 构建、校验并提交自托管的 Expo + react-native-webview Space Mobile 伴侣应用。',
   'plate-deploy-vercel':
@@ -318,13 +318,13 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'agent-artifact-workspace-security':
     '智能体产物章节锁、托管策略上限、零存在性泄露分享与签名回执',
   'agent-automations-firewall':
-    '无人值守智能体自动化防火墙：强制 Always Ask 暂停与一次性 pat1. 恢复令牌、不可降级组织托管策略、触发时 ACL 与连接器范围重检、技能指令漂移锁、参数凭据拦截、仅建议 onAdmit 门禁与链式 WORM 审计',
+    '无人值守自动化防火墙：Always Ask 暂停与一次性审批恢复、组织策略锁、触发时 ACL 重检与签名审计',
   'deep-research-egress-firewall':
-    '深度研究出站防火墙：双通道域名白名单与逐跳 SSRF/DNS 重绑定拦截、CaMeL 机密污点与 POST 凭据 DLP、CSPRNG 隔离标记、片段校验引用门禁、仅建议 onAdmit 与每任务哈希链 pdr1. WORM 回执',
+    '深度研究出站防火墙：域名白名单、逐跳 SSRF/DNS 防护、机密污点 DLP、引用核验与签名审计',
   'agent-composer-security': '智能体输入器技能、DLP 与操控回执',
   'agent-confinement': '仅建议模式智能体写入隔离',
   'agent-memory-firewall-taint-isolation-incognito-gdpr':
-    '智能体记忆污点追踪防投毒、项目与租户隔离、无痕模式零读写证明、CloudSafe/PII 脱敏与 GDPR 遗忘 pam1. 回执',
+    '智能体记忆防投毒、项目与租户隔离、无痕模式零持久化与 GDPR 遗忘签名回执',
   'agent-starter-trust-boundary': '智能体入门套件租户、人工确认与交接边界',
   'agent-workspace-trust-kernel': '智能体工作区信任内核与托管策略',
   'artifact-ux-share-remix-security':
@@ -338,11 +338,11 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'deck-redaction': '幻灯片演示文稿脱敏',
   'document-tabs-acl': '文档标签页 ACL 隔离',
   'doc-audio-redaction-cache-cloudsafe-and-receipt':
-    '文档音频 TTS 前脱敏与标签页 ACL 投影、实时重投影防缓存投毒、CloudSafe 隐私拦截、onAdmit 音频按钮锁定与不可篡改 pda1. 回执',
+    '文档音频 TTS 前脱敏、标签页 ACL 投影、缓存实时重投影与签名回执',
   'doc-share-commenter-fence-link-expiry-and-export-gate':
     '角色权限分享链接、批注者仅建议围栏、链接撤销踢出、服务端禁止导出与零泄露版本/对比 ACL',
   'e2ee-recovery-escrow-revocation-and-opacity':
-    '主权 E2EE M-of-N 受托人托管、职责分离设备吊销、WORM per1. 回执与 .platevault.enc 零明文不透明性',
+    '主权 E2EE 受托人托管、职责分离设备吊销、加密归档零明文与签名回执',
   'emailpress-paywall-and-broadcast-isolation': 'EmailPress 付费墙与群发隔离',
   'formal-approvals-governance': '正式审批与签名回执',
   'format-transfer-canary-bleed-and-org-block-lock':
@@ -361,7 +361,7 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
   'playbook-ethical-wall-and-clause-lock': '条款手册锁定与伦理隔离墙',
   'press-redaction': '发布文档与 /llms.txt 脱敏',
   'print-chrome-classification-watermark-and-line-seal':
-    'Print Chrome 密级防剥离、首页/奇偶页/根重定向锁定、锁定法律行号、服务端查看者水印、双世界题注/交叉引用无干扰与 WORM ppc1. 回执',
+    '打印排版密级防剥离、锁定法律行号、服务端查看者水印与签名回执',
   'procedure-enforcement': '流程步骤强制执行',
   'raster-image-region-redaction': '字节级光栅图像区域脱敏',
   'records-aggregate-oracle': '聚合查询小分桶防推断抑制',
@@ -383,15 +383,15 @@ const BUSINESS_CANARY_TITLES_CN: Readonly<Record<string, string>> = {
     '语音合规双端同意门禁、出站前 PII/发言人脱敏、零音频留存销毁与 WORM 溯源回执',
   'wire-redaction': '同步帧线上级读取脱敏',
   'scoped-writer-lens-sync-redaction':
-    '单房间实时 suggest/edit EditorLens 线上级部分树与子块脱敏、光标坐标屏蔽与 WORM psl1. 回执',
+    '单房间实时建议/编辑线上级部分树与子块脱敏、光标屏蔽与签名回执',
   'workspace-ai-agent-access-grant-and-scheduled-non-escalation':
-    '工作区 AI 共享弹窗智能体访问授权、定时任务防提权、零泄露上下文/技能防火墙与 WORM pwa1. 回执',
+    '工作区 AI 按页授权、定时任务防提权、零泄露上下文防火墙与签名回执',
   'ai-block-prompt-injection-and-cloudsafe-egress':
-    'AI Block 提示词注入漂移防护、CloudSafe 出站拦截、受众越权外泄防火墙、直接写入绕过拦截与 WORM pab1. 回执',
+    'AI Block 提示词注入防护、隐私出站拦截、受众隔离与签名回执',
   'workspace-branch-inbox-and-refactor-locks':
     '工作区分支审阅收件箱、重构锁与零存在性泄露跨文档评论',
   'workspace-migration-quarantine-dlp-and-cloudsafe':
-    '工作区迁移 ZIP/XXE/SSRF/XSS/CSV 隔离、DLP 自动 CloudSafe 标记与 WORM pwm1. 回执',
+    '工作区迁移 ZIP/XXE/SSRF/CSV 隔离、DLP 自动隐私标记与签名回执',
   'workspace-query-fts-acl-and-cursor-isolation':
     '工作区查询 FTS5/JSON1 权限控制、签名游标隔离与零泄露聚合',
   'workspace-schemas-lock-redaction-and-formula-sandbox':
@@ -569,7 +569,7 @@ const COPY = {
       slicesDescription:
         '每个模块都会把 TypeScript 源码与私有 README 复制到你的仓库，可直接修改。',
       slicesTitle: '自有源码生产模块',
-      subtitle: `4 个旗舰模板、${PRO_SLICE_COUNT} 个附带私有 README 的自有源码模块，以及 ${PRO_SKILLS.length} 个编程智能体技能。`,
+      subtitle: `${PRO_TEMPLATES.length} 个旗舰 Web 模板、${PRO_SLICE_COUNT} 个附带私有 README 的自有源码模块，以及 ${PRO_SKILLS.length} 个编程智能体技能。`,
     },
   },
   en: {

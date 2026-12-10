@@ -81,7 +81,7 @@ const COPY = {
     active: '已启用',
     apiKeysHeading: '组织 API 密钥',
     apiKeysHint:
-      '用于认证私有 Pro / Business 技能注册表与 plate verify CI。密钥以 SHA-256 哈希存储，仅显示一次。',
+      '用于认证私有 Pro / Business 模块与技能注册表以及 plate verify CI。密钥以 SHA-256 哈希存储，仅显示一次。',
     apiKeysRequired:
       '需要 Pro、Business 或 Founding Plus 权限以签发 API 密钥。',
     badge: 'Plate 账户',
@@ -169,7 +169,7 @@ const COPY = {
     active: 'Active',
     apiKeysHeading: 'Org API keys',
     apiKeysHint:
-      'Used to authenticate private Pro and Business skill registries and plate verify CI runners. Keys are SHA-256 hashed at rest and shown once.',
+      'Authenticates private Pro and Business module and skill registries plus plate verify CI runners. Keys are SHA-256 hashed at rest and shown once.',
     apiKeysRequired:
       'Pro, Business, or Founding Plus access is required to issue org API keys.',
     badge: 'Plate Account',
