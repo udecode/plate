@@ -92,6 +92,7 @@ export const steps = [
         'apps/www/src/registry/registry',
         'content/',
         'docs/plite/reference/',
+        'packages/cli/src/codemod/',
         'skills/plate/',
         'tooling/scripts/build-package-docs.mjs',
         'tooling/scripts/docs-sources.mjs',

@@ -958,6 +958,11 @@ async function checkPlateDocsHouseStyle(
 }
 
 const SKILLS_PLATE_DIR = path.join(process.cwd(), '../../skills/plate');
+const CLI_CODEMOD_DIR = path.join(
+  process.cwd(),
+  '../../packages/cli/src/codemod'
+);
+const PLATE_REGISTRY_ITEM_REGEX = /@plate\/([a-z0-9][a-z0-9-]*)/gu;
 const FENCE_OPEN_REGEX = /^\s*(`{3,}|~{3,})([^\n]*)$/;
 const CODE_LANG_REGEX = /^(?:tsx?|jsx?|typescript|javascript)(?:\s|$)/;
 const REMOVED_REGISTRY_KIT_PREFIX = '@/components/editor/plugins/';
@@ -1128,6 +1133,57 @@ async function checkPlateDocCodeImports() {
   );
 }
 
+async function collectSourceFiles(
+  dir: string,
+  extensions: readonly string[],
+  out: string[] = []
+) {
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectSourceFiles(fullPath, extensions, out);
+    } else if (extensions.some((ext) => entry.name.endsWith(ext))) {
+      out.push(fullPath);
+    }
+  }
+  return out;
+}
+
+async function checkPlateRegistryRefs() {
+  const knownItems = new Set(registry.items.map((item) => item.name));
+  const allDocFiles = await collectMarkdownFiles(CONTENT_DIR);
+  const enDocFiles = allDocFiles.filter((fullPath) => {
+    const rel = path.relative(CONTENT_DIR, fullPath).replaceAll('\\', '/');
+    return !rel.endsWith('.cn.mdx') && !ARCHIVE_DOC_PREFIX_REGEX.test(rel);
+  });
+  const skillFiles = await collectMarkdownFiles(SKILLS_PLATE_DIR);
+  const cliCodemodFiles = await collectSourceFiles(CLI_CODEMOD_DIR, ['.ts']);
+  const findings: string[] = [];
+
+  for (const fullPath of [...enDocFiles, ...skillFiles, ...cliCodemodFiles]) {
+    const rel = path.relative(REPO_ROOT, fullPath).replaceAll('\\', '/');
+    const source = await fs.readFile(fullPath, 'utf-8');
+
+    for (const [lineIndex, line] of source.split('\n').entries()) {
+      for (const match of line.matchAll(PLATE_REGISTRY_ITEM_REGEX)) {
+        const itemName = match[1];
+        if (!knownItems.has(itemName)) {
+          findings.push(
+            `${rel}:${lineIndex + 1}: references unknown Plate registry item "@plate/${itemName}"`
+          );
+        }
+      }
+    }
+  }
+
+  assert(
+    findings.length === 0,
+    `Plate registry item reference check found ${findings.length} violation(s):\n${findings
+      .map((line) => `- ${line}`)
+      .join('\n')}`
+  );
+}
+
 try {
   const sourcePaths = [...new Set(await getGeneratedSourcePaths())];
   const sourceRoutes = getSourceRoutes(sourcePaths);
@@ -1143,6 +1199,7 @@ try {
   await checkDocsAnchors(sourcePaths);
   await checkPlateDocsHouseStyle(docsMeta, sourceRoutes.en);
   await checkPlateDocCodeImports();
+  await checkPlateRegistryRefs();
   console.info('Docs source parity check passed.');
 } catch (error) {
   console.error(

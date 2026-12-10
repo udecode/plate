@@ -101,7 +101,7 @@ export const V53_TO_V54_MANUAL_MODULES: Readonly<Record<string, string>> = {
   '@platejs/code-drawing/react':
     'Replaced by `platejs/code-block/codemirror` or copied `@plate/code-block` UI.',
   '@platejs/combobox':
-    'Import `useCombobox` from `platejs/combobox/react` and install `@plate/combobox` for combobox UI.',
+    'Import `useCombobox` from `platejs/combobox/react` and install `@plate/inline-combobox` for combobox UI.',
   '@platejs/csv':
     'CSV parsing is no longer a standalone package; import tabular content via `platejs/table` or your app parser.',
   '@platejs/cursor':
@@ -127,9 +127,9 @@ export const V53_TO_V54_MANUAL_MODULES: Readonly<Record<string, string>> = {
   '@platejs/selection/react':
     'Block selection moved to built-in `NodeSelection` in `platejs/react` and `@plate/block-menu`.',
   '@platejs/slash-command':
-    'Slash command moved to copied UI; run `npx shadcn@latest add @plate/slash-command` (`SlashKit`).',
+    'Slash command moved to copied UI; run `npx shadcn@latest add @plate/slash` (`SlashKit`).',
   '@platejs/slash-command/react':
-    'Slash command moved to copied UI; run `npx shadcn@latest add @plate/slash-command` (`SlashKit`).',
+    'Slash command moved to copied UI; run `npx shadcn@latest add @plate/slash` (`SlashKit`).',
   '@platejs/tag':
     'Tag chips moved to copied UI; run `npx shadcn@latest add @plate/select-editor`.',
   '@platejs/tag/react':
