@@ -50,6 +50,7 @@ const REGISTRY_SCRIPT_INPUTS = [
   'scripts/registry-package-version.mts',
   'scripts/registry-style-materializer.mts',
   'scripts/registry-style-transform.mts',
+  'scripts/registry-transform-cache.mts',
   'scripts/vendored-shadcn.mts',
 ];
 

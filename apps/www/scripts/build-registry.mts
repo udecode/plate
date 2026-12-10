@@ -55,6 +55,7 @@ import {
 } from './registry-package-dependencies.mts';
 import { materializeRegistryStyles } from './registry-style-materializer.mts';
 import { loadRegistryStyleMaps } from './registry-style-transform.mts';
+import { openRegistryTransformCache } from './registry-transform-cache.mts';
 import {
   SHADCN_STYLE_SOURCE_COMMIT,
   verifyVendoredShadcn,
@@ -388,6 +389,7 @@ const inputSha256 = await computeRegistryInputSha256({
   sourceRegistries,
 });
 const build = await acquireRegistryBuildLock({ buildRoot, sourceIdentity });
+const transformCache = openRegistryTransformCache(root);
 
 try {
   const previewOutDir = path.join(root, CREATE_PREVIEW_DIR);
@@ -411,27 +413,31 @@ try {
       outDir: previewOutDir,
       registries: sourceRegistries,
       sourceRoot,
+      transformCache,
     });
     await writeFile(previewStampPath, `${previewInputSha256}\n`);
   }
 
   if (previewOnly) {
+    transformCache.flush();
     console.info('Registry /create preview trees are fresh.');
   } else {
     const buildTargets = getRegistryBuildTargets(build.stageDir);
     const stage = getRegistryStageTargets(build.stageDir);
 
-    for (const target of buildTargets) {
-      const rawRegistry = createRawRegistry(
-        servedRegistries[target.base],
-        target.kind
-      );
+    await Promise.all(
+      buildTargets.map(async (target) => {
+        const rawRegistry = createRawRegistry(
+          servedRegistries[target.base],
+          target.kind
+        );
 
-      console.info(`Building neutral ${target.base} registry source...`);
-      await writeJson(target.registryFile, rawRegistry);
-      await buildShadcn(target.registryFile, target.outputDir);
-      await serveIconPlaceholders(target.outputDir);
-    }
+        console.info(`Building neutral ${target.base} registry source...`);
+        await writeJson(target.registryFile, rawRegistry);
+        await buildShadcn(target.registryFile, target.outputDir);
+        await serveIconPlaceholders(target.outputDir);
+      })
+    );
 
     console.info('Materializing neutral provider and style overlays...');
     const canonicalTarget = buildTargets.find(
@@ -452,7 +458,9 @@ try {
       overlayDir: stage.overlayDir,
       providerRawDirs,
       styleMaps: await loadRegistryStyleMaps(),
+      transformCache,
     });
+    transformCache.flush();
 
     await serializeCanonicalDirectory({
       sourceDir: stage.canonicalDir,

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
@@ -10,11 +11,13 @@ import {
 } from '@/lib/plate-registry-styles';
 
 import {
+  findRegistryStyleMarkers,
   getCommonRegistryStyleMarkers,
   type RegistryStyleMaps,
   transformAsChildForUiSdk,
   transformRegistryStyleSource,
 } from './registry-style-transform.mts';
+import type { RegistryTransformCache } from './registry-transform-cache.mts';
 
 type RegistryFilePayload = {
   content?: string;
@@ -61,62 +64,200 @@ async function writePayload(
 }
 
 function payloadsEqual(left: RegistryPayload, right: RegistryPayload) {
+  if (left === right) return true;
+
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+type MaterializerMemo = {
+  asChildMemo: Map<string, string>;
+  styleHashes: Map<string, string>;
+  styleMemo: Map<string, string>;
+  transformCache?: RegistryTransformCache;
+};
+
+function createMaterializerMemo(
+  styleMaps: RegistryStyleMaps,
+  transformCache?: RegistryTransformCache
+): MaterializerMemo {
+  const styleHashes = new Map<string, string>();
+  for (const [style, map] of Object.entries(styleMaps)) {
+    styleHashes.set(
+      style,
+      createHash('sha256')
+        .update(JSON.stringify(map))
+        .digest('hex')
+        .slice(0, 16)
+    );
+  }
+
+  return {
+    asChildMemo: new Map(),
+    styleHashes,
+    styleMemo: new Map(),
+    transformCache,
+  };
+}
+
+async function runStyleTransform({
+  commonMarkers,
+  memo,
+  source,
+  styleKey,
+  styleMap,
+}: {
+  commonMarkers: ReadonlySet<string>;
+  memo?: MaterializerMemo;
+  source: string;
+  styleKey?: string;
+  styleMap: Record<string, string>;
+}) {
+  if (!memo) {
+    return transformRegistryStyleSource({ commonMarkers, source, styleMap });
+  }
+
+  const hasMarkers = findRegistryStyleMarkers(source).length > 0;
+  const memKey = hasMarkers ? `${styleKey ?? ''}\0${source}` : `\0${source}`;
+  const memHit = memo.styleMemo.get(memKey);
+  if (memHit !== undefined) return memHit;
+
+  const cache = memo.transformCache;
+  let diskKey: string | null = null;
+  if (cache && (hasMarkers || source.includes('cn-'))) {
+    const namespace = hasMarkers
+      ? `style:${styleKey ?? ''}:${memo.styleHashes.get(styleKey ?? '') ?? ''}`
+      : 'style:install-only';
+    diskKey = cache.hashKey(namespace, source);
+    const diskHit = cache.get(diskKey);
+    if (diskHit !== undefined) {
+      memo.styleMemo.set(memKey, diskHit);
+      return diskHit;
+    }
+  }
+
+  const result = await transformRegistryStyleSource({
+    commonMarkers,
+    source,
+    styleMap,
+  });
+  memo.styleMemo.set(memKey, result);
+  if (cache && diskKey) cache.set(diskKey, result);
+  return result;
+}
+
+async function runUiSdkAsChildTransform({
+  content,
+  filePath,
+  memo,
+}: {
+  content: string;
+  filePath: string;
+  memo?: MaterializerMemo;
+}) {
+  if (!content.includes('asChild')) return content;
+  if (!memo) return transformAsChildForUiSdk(content, filePath);
+
+  const memHit = memo.asChildMemo.get(content);
+  if (memHit !== undefined) return memHit;
+
+  const cache = memo.transformCache;
+  const diskKey = cache ? cache.hashKey('ui-sdk-aschild', content) : null;
+  if (cache && diskKey) {
+    const diskHit = cache.get(diskKey);
+    if (diskHit !== undefined) {
+      memo.asChildMemo.set(content, diskHit);
+      return diskHit;
+    }
+  }
+
+  const result = await transformAsChildForUiSdk(content, filePath);
+  memo.asChildMemo.set(content, result);
+  if (cache && diskKey) cache.set(diskKey, result);
+  return result;
 }
 
 export async function transformRegistryPayload({
   commonMarkers,
+  memo,
   payload,
+  styleKey,
   styleMap,
   uiSdkAsChild = false,
 }: {
   commonMarkers: ReadonlySet<string>;
+  memo?: MaterializerMemo;
   payload: RegistryPayload;
+  styleKey?: string;
   styleMap: Record<string, string>;
   uiSdkAsChild?: boolean;
 }): Promise<RegistryPayload> {
+  let filesChanged = false;
+  let nextFiles = payload.files;
+
+  if (payload.files) {
+    const mappedFiles: RegistryFilePayload[] = [];
+    for (const file of payload.files) {
+      if (
+        typeof file.content !== 'string' ||
+        typeof file.path !== 'string' ||
+        !SOURCE_FILE_REGEX.test(file.path)
+      ) {
+        mappedFiles.push(file);
+        continue;
+      }
+
+      let content = await runStyleTransform({
+        commonMarkers,
+        memo,
+        source: file.content,
+        styleKey,
+        styleMap,
+      });
+
+      if (uiSdkAsChild && file.path.endsWith('.tsx')) {
+        content = await runUiSdkAsChildTransform({
+          content,
+          filePath: file.path,
+          memo,
+        });
+      }
+
+      if (content === file.content) {
+        mappedFiles.push(file);
+      } else {
+        filesChanged = true;
+        mappedFiles.push({ ...file, content });
+      }
+    }
+    if (filesChanged) nextFiles = mappedFiles;
+  }
+
+  let itemsChanged = false;
+  let nextItems = payload.items;
+
+  if (payload.items) {
+    const mappedItems: RegistryPayload[] = [];
+    for (const item of payload.items) {
+      const transformedItem = await transformRegistryPayload({
+        commonMarkers,
+        memo,
+        payload: item,
+        styleKey,
+        styleMap,
+        uiSdkAsChild,
+      });
+      if (transformedItem !== item) itemsChanged = true;
+      mappedItems.push(transformedItem);
+    }
+    if (itemsChanged) nextItems = mappedItems;
+  }
+
+  if (!filesChanged && !itemsChanged) return payload;
+
   return {
     ...payload,
-    files: payload.files
-      ? await Promise.all(
-          payload.files.map(async (file) => {
-            if (
-              typeof file.content !== 'string' ||
-              typeof file.path !== 'string' ||
-              !SOURCE_FILE_REGEX.test(file.path)
-            ) {
-              return file;
-            }
-
-            let content = await transformRegistryStyleSource({
-              commonMarkers,
-              source: file.content,
-              styleMap,
-            });
-
-            if (uiSdkAsChild && file.path.endsWith('.tsx')) {
-              content = await transformAsChildForUiSdk(content, file.path);
-            }
-
-            return {
-              ...file,
-              content,
-            };
-          })
-        )
-      : payload.files,
-    items: payload.items
-      ? await Promise.all(
-          payload.items.map((item) =>
-            transformRegistryPayload({
-              commonMarkers,
-              payload: item,
-              styleMap,
-              uiSdkAsChild,
-            })
-          )
-        )
-      : payload.items,
+    files: nextFiles,
+    items: nextItems,
   };
 }
 
@@ -159,6 +300,7 @@ async function createRegistryView({
   canonicalBase,
   canonicalPayloads,
   commonMarkers,
+  memo,
   providerPayloads,
   style,
   styleMaps,
@@ -167,30 +309,35 @@ async function createRegistryView({
   canonicalBase: PlateRegistryBase;
   canonicalPayloads: Map<string, RegistryPayload>;
   commonMarkers: ReadonlySet<string>;
+  memo: MaterializerMemo;
   providerPayloads?: Map<string, RegistryPayload>;
   style: PlateRegistryStyleName;
   styleMaps: RegistryStyleMaps;
 }) {
   const uiSdkAsChild = base === 'ui-sdk';
-  const entries = await Promise.all(
-    [...canonicalPayloads].map(async ([fileName, payload]) => [
+  const view = new Map<string, RegistryPayload>();
+  for (const [fileName, payload] of canonicalPayloads) {
+    view.set(
       fileName,
       await transformRegistryPayload({
         commonMarkers,
+        memo,
         payload,
+        styleKey: style,
         styleMap: styleMaps[style],
         uiSdkAsChild,
-      }),
-    ])
-  );
-  const view = new Map(entries as Array<[string, RegistryPayload]>);
+      })
+    );
+  }
 
   if (base === canonicalBase || !providerPayloads) return view;
 
   for (const [fileName, payload] of providerPayloads) {
     const transformed = await transformRegistryPayload({
       commonMarkers,
+      memo,
       payload,
+      styleKey: style,
       styleMap: styleMaps[style],
       uiSdkAsChild,
     });
@@ -214,6 +361,7 @@ export async function materializeRegistryStyles({
   overlayDir,
   providerRawDirs,
   styleMaps,
+  transformCache,
 }: {
   canonicalBase?: PlateRegistryBase;
   canonicalDir: string;
@@ -221,6 +369,7 @@ export async function materializeRegistryStyles({
   overlayDir: string;
   providerRawDirs: Partial<Record<PlateRegistryBase, string>>;
   styleMaps: RegistryStyleMaps;
+  transformCache?: RegistryTransformCache;
 }) {
   const canonicalPayloads = await readPayloads(canonicalRawDir);
   const providerPayloadsByBase = new Map<
@@ -235,11 +384,13 @@ export async function materializeRegistryStyles({
   }
 
   const commonMarkers = getCommonRegistryStyleMarkers(styleMaps);
+  const memo = createMaterializerMemo(styleMaps, transformCache);
   const canonical = await createRegistryView({
     base: canonicalBase,
     canonicalBase,
     canonicalPayloads,
     commonMarkers,
+    memo,
     style: 'nova',
     styleMaps,
   });
@@ -247,9 +398,11 @@ export async function materializeRegistryStyles({
   await fs.rm(canonicalDir, { force: true, recursive: true });
   await fs.rm(overlayDir, { force: true, recursive: true });
 
-  for (const [fileName, payload] of canonical) {
-    await writePayload(canonicalDir, fileName, payload);
-  }
+  await Promise.all(
+    [...canonical].map(([fileName, payload]) =>
+      writePayload(canonicalDir, fileName, payload)
+    )
+  );
 
   const combinations: Array<{
     files: string[];
@@ -266,11 +419,13 @@ export async function materializeRegistryStyles({
         canonicalBase,
         canonicalPayloads,
         commonMarkers,
+        memo,
         providerPayloads: providerPayloadsByBase.get(base),
         style,
         styleMaps,
       });
       const changedFiles: string[] = [];
+      const writes: Array<Promise<void>> = [];
 
       for (const [fileName, payload] of view) {
         const canonicalPayload = canonical.get(fileName);
@@ -288,12 +443,11 @@ export async function materializeRegistryStyles({
         if (!overlayPayload) continue;
 
         changedFiles.push(fileName);
-        await writePayload(
-          path.join(overlayDir, key),
-          fileName,
-          overlayPayload
+        writes.push(
+          writePayload(path.join(overlayDir, key), fileName, overlayPayload)
         );
       }
+      await Promise.all(writes);
 
       combinations.push({ files: changedFiles.sort(), style: key });
     }

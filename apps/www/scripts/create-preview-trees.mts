@@ -16,6 +16,7 @@ import {
 import { readIconPlaceholders, toServedIcons } from './icon-placeholders.mts';
 import { parseModuleImports } from './registry-imports.mts';
 import { transformAsChildForUiSdk } from './registry-style-transform.mts';
+import type { RegistryTransformCache } from './registry-transform-cache.mts';
 
 type RegistryItem = Registry['items'][number];
 type RegistryFile = NonNullable<RegistryItem['files']>[number];
@@ -145,18 +146,66 @@ function getEditorFiles(registry: Registry, roots: readonly string[]) {
   return { files, ui };
 }
 
+async function transformPreviewAsChild({
+  base,
+  content,
+  filename,
+  memo,
+  transformCache,
+}: {
+  base: PlateRegistryBase;
+  content: string;
+  filename: string;
+  memo: Map<string, string>;
+  transformCache?: RegistryTransformCache;
+}) {
+  if (base === 'radix' || !content.includes('asChild')) return content;
+
+  const ext = posix.extname(filename);
+  const memKey = `${base}\0${ext}\0${content}`;
+  const memHit = memo.get(memKey);
+  if (memHit !== undefined) return memHit;
+
+  const diskKey = transformCache
+    ? transformCache.hashKey(`preview-aschild:${base}:${ext}`, content)
+    : null;
+  if (transformCache && diskKey) {
+    const diskHit = transformCache.get(diskKey);
+    if (diskHit !== undefined) {
+      memo.set(memKey, diskHit);
+      return diskHit;
+    }
+  }
+
+  const transformed =
+    base === 'ui-sdk'
+      ? await transformAsChildForUiSdk(content, filename)
+      : await transformAsChild(content, {
+          config: { style: `${base}-nova` },
+          filename,
+          raw: content,
+        });
+  memo.set(memKey, transformed);
+  if (transformCache && diskKey) transformCache.set(diskKey, transformed);
+  return transformed;
+}
+
 async function createPreviewTree({
+  asChildMemo,
   base,
   editor,
   items = [editor],
   registry,
   sourceRoot,
+  transformCache,
 }: {
+  asChildMemo: Map<string, string>;
   base: PlateRegistryBase;
   editor: string;
   items?: readonly string[];
   registry: Registry;
   sourceRoot: string;
+  transformCache?: RegistryTransformCache;
 }) {
   const { files, ui } = getEditorFiles(registry, items);
   const bySource = new Map<string, string>();
@@ -272,14 +321,13 @@ async function createPreviewTree({
       );
     }
 
-    const transformedContent =
-      base === 'ui-sdk'
-        ? await transformAsChildForUiSdk(content, file.treePath)
-        : await transformAsChild(content, {
-            config: { style: `${base}-nova` },
-            filename: file.treePath,
-            raw: content,
-          });
+    const transformedContent = await transformPreviewAsChild({
+      base,
+      content,
+      filename: file.treePath,
+      memo: asChildMemo,
+      transformCache,
+    });
 
     output.push({
       content: transformedContent,
@@ -531,16 +579,19 @@ export async function writeCreatePreviewTrees({
   outDir,
   registries,
   sourceRoot,
+  transformCache,
 }: {
   editors: readonly string[];
   outDir: string;
   registries: Record<PlateRegistryBase, Registry>;
   sourceRoot: string;
+  transformCache?: RegistryTransformCache;
 }) {
   const files = new Map<string, string>();
   const keys: string[] = [];
   const bases: PlateRegistryBase[] = [];
   const placeholders: Array<Record<IconLibrary, string>> = [];
+  const asChildMemo = new Map<string, string>();
 
   for (const [base, registry] of Object.entries(registries) as Array<
     [PlateRegistryBase, Registry]
@@ -548,10 +599,12 @@ export async function writeCreatePreviewTrees({
     bases.push(base);
     for (const editor of editors) {
       const tree = await createPreviewTree({
+        asChildMemo,
         base,
         editor,
         registry,
         sourceRoot,
+        transformCache,
       });
 
       for (const { content, source, treePath } of tree) {
@@ -569,11 +622,13 @@ export async function writeCreatePreviewTrees({
       )
     ) {
       const sinkTree = await createPreviewTree({
+        asChildMemo,
         base,
         editor: 'sink',
         items: SINK_EXTRA_ITEMS,
         registry,
         sourceRoot,
+        transformCache,
       });
 
       for (const { content, source, treePath } of sinkTree) {

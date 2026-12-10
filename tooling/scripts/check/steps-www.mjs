@@ -145,23 +145,61 @@ export const steps = [
     run: 'pnpm --filter www typecheck:registry',
     invariant:
       'www registry metadata, public payloads, changelog aggregates, and source color/dependency rules are fresh and valid.',
-    affected: touches(
-      'apps/www/components.json',
-      'apps/www/package.json',
-      'apps/www/registry-shadcn.json',
-      'apps/www/scripts/',
-      'apps/www/src/app/(app)/account/account-catalog.ts',
-      'apps/www/src/app/(app)/examples/plite/plite-example-styles.css',
-      'apps/www/src/app/globals.css',
-      'apps/www/src/lib/',
-      'apps/www/src/registry/',
-      'packages/platejs/package.json',
-      'packages/plitejs/package.json',
-      'tooling/entrypoints/',
-      'tooling/scripts/docs-sources.mjs',
-      'tooling/scripts/generate-ui-changelog-entries.mjs',
-      'tooling/scripts/private-files.mjs'
-    ),
+    affected: (files) =>
+      touches(
+        'apps/www/components.json',
+        'apps/www/package.json',
+        'apps/www/registry-shadcn.json',
+        'apps/www/scripts/build-registry.mts',
+        'apps/www/scripts/check-registry-source.mts',
+        'apps/www/scripts/create-preview-trees.mts',
+        'apps/www/scripts/css-reads.mts',
+        'apps/www/scripts/ensure-registry.mjs',
+        'apps/www/scripts/icon-names.mts',
+        'apps/www/scripts/icon-placeholders.mts',
+        'apps/www/scripts/lucide-icons.mts',
+        'apps/www/scripts/registry-build-publication.mts',
+        'apps/www/scripts/registry-build-targets.mts',
+        'apps/www/scripts/registry-cache.mjs',
+        'apps/www/scripts/registry-dependencies.mts',
+        'apps/www/scripts/registry-imports.mts',
+        'apps/www/scripts/registry-index.mts',
+        'apps/www/scripts/registry-installed-targets.mts',
+        'apps/www/scripts/registry-package-dependencies.mts',
+        'apps/www/scripts/registry-package-version.mts',
+        'apps/www/scripts/registry-style-materializer.mts',
+        'apps/www/scripts/registry-style-transform.mts',
+        'apps/www/scripts/registry-transform-cache.mts',
+        'apps/www/scripts/tsconfig.scripts.json',
+        'apps/www/scripts/vendored-shadcn.mts',
+        'apps/www/src/app/(app)/account/account-catalog.ts',
+        'apps/www/src/app/(app)/examples/plite/plite-example-styles.css',
+        'apps/www/src/app/globals.css',
+        'apps/www/src/lib/docs-markdown.ts',
+        'apps/www/src/lib/docs-routes.ts',
+        'apps/www/src/lib/editor-comparison.ts',
+        'apps/www/src/lib/plate-create-theme.ts',
+        'apps/www/src/lib/plate-create.ts',
+        'apps/www/src/lib/plate-registry-config.ts',
+        'apps/www/src/lib/plate-registry-styles.ts',
+        'apps/www/src/lib/registry-icon-placeholder.ts',
+        'apps/www/src/lib/registry-metadata.ts',
+        'apps/www/src/lib/registry-payload.ts',
+        'apps/www/src/lib/registry-response.ts',
+        'apps/www/src/lib/template-demos.ts',
+        'packages/platejs/package.json',
+        'packages/plitejs/package.json',
+        'tooling/entrypoints/entrypoint-dag.mjs',
+        'tooling/scripts/docs-sources.mjs',
+        'tooling/scripts/generate-ui-changelog-entries.mjs',
+        'tooling/scripts/private-files.mjs'
+      )(files) ||
+      files.some(
+        (file) =>
+          file.startsWith('apps/www/src/registry/') &&
+          !TEST.test(file) &&
+          !/\/__(?:fixtures|snapshots|tests)__\//u.test(file)
+      ),
     key: [],
     // Its own commands materialize these generated outputs from tracked sources
     // (or the source-hashed shared cache) before reading them, so they never
