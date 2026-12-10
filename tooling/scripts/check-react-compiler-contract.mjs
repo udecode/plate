@@ -445,7 +445,7 @@ export function auditRegistryReactSource(source, file = 'fixture.tsx') {
   return issues;
 }
 
-export function auditReactCompilerTextContract({
+function auditReactCompilerTextContract({
   appConfigs,
   compilerConfig,
   lintConfig,
@@ -636,7 +636,7 @@ const collectFiles = (...args) => {
     .sort();
 };
 
-export function auditReactCompilerContract() {
+function auditReactCompilerContract() {
   const registryFiles = collectFiles(
     'apps/www/src/registry',
     '-g',

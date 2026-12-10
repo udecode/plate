@@ -10,7 +10,7 @@ import {
 } from '../../../packages/plitejs/scripts/oracle-assertions';
 import { EDITOR_EXPORT_PADDING } from '../src/registry/components/editor/editor-static';
 
-export type MobileLayoutLawId =
+type MobileLayoutLawId =
   | 'CALLOUT-COMMAND-NARROW-CLAMP'
   | 'DEMO-TOOLBAR-NARROW-FIT'
   | 'DESKTOP-HTML-EXPORT-CENTERING'
@@ -26,7 +26,7 @@ export type MobileLayoutLawId =
   | 'PAPER-STATUS-BAR-EFFECTIVE-ZOOM'
   | 'PRINT-UNSCALED';
 
-export type MobileLayoutViolation = Readonly<{
+type MobileLayoutViolation = Readonly<{
   caseId: string;
   detail: string;
   file?: string;
@@ -135,7 +135,7 @@ const splitTopLevelTerms = (
   return result;
 };
 
-export const evaluateCssLength = (
+const evaluateCssLength = (
   rawExpr: string,
   containerWidthPx: number
 ): number => {
@@ -188,7 +188,7 @@ export const evaluateCssLength = (
   throw new Error(`Unsupported CSS length expression: ${expr}`);
 };
 
-export const extractHorizontalExportPaddingExpr = (
+const extractHorizontalExportPaddingExpr = (
   paddingShorthand: string
 ): string => {
   const trimmed = paddingShorthand.trim();
@@ -201,7 +201,7 @@ export const extractHorizontalExportPaddingExpr = (
   return match[1].trim();
 };
 
-export const checkHtmlExportPaddingFormula = (
+const checkHtmlExportPaddingFormula = (
   paddingShorthand: string,
   file = 'apps/www/src/registry/components/editor/editor-static.tsx'
 ): MobileLayoutViolation[] => {
@@ -235,7 +235,7 @@ export const checkHtmlExportPaddingFormula = (
   return violations;
 };
 
-export const checkPagedZoomObservation = (
+const checkPagedZoomObservation = (
   input: ZoomLayoutInput,
   result: ZoomLayoutResult,
   caseId: string,
@@ -313,7 +313,7 @@ export const checkPagedZoomObservation = (
   return violations;
 };
 
-export const checkZoomMonotonicity = (
+const checkZoomMonotonicity = (
   canvasWidth: number,
   pageWidth: number,
   levels: ReadonlyArray<{ rawZoom: number; result: ZoomLayoutResult }>,
@@ -344,7 +344,7 @@ export const checkZoomMonotonicity = (
   return violations;
 };
 
-export const checkEffectiveDomZoomOracle = (
+const checkEffectiveDomZoomOracle = (
   fn: (rawDomZoom: string | null | undefined, fallbackZoom: number) => number,
   file: string
 ): MobileLayoutViolation[] => {
@@ -429,7 +429,7 @@ const hasJsxAttr = (attrs: ts.JsxAttributes, attrName: string): boolean =>
 const hasClassToken = (text: string, token: string): boolean =>
   text.split(/\s+/u).includes(token);
 
-export const checkMobileSourceInvariants = (
+const checkMobileSourceInvariants = (
   filePath: string,
   sourceText: string
 ): MobileLayoutViolation[] => {
@@ -719,7 +719,7 @@ const walkTsxFiles = (rootDir: string, relDir: string, out: string[]): void => {
   }
 };
 
-export const collectGuardedMobileFiles = (rootDir: string): string[] => {
+const collectGuardedMobileFiles = (rootDir: string): string[] => {
   const files = new Set<string>([
     'apps/www/src/components/ui/alert.tsx',
     'apps/www/src/components/code-block-command.tsx',
@@ -1023,7 +1023,7 @@ const parseArgs = () => {
   return { caseFilter, light };
 };
 
-export const runMobileLayoutInvariants = async ({
+const runMobileLayoutInvariants = async ({
   caseFilter = null,
   light = false,
   rootDir,

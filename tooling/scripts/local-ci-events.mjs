@@ -764,7 +764,7 @@ export const shouldRunAttribution = ({
   return { reason: null, run: true };
 };
 
-export const sameFailureSignature = (a = [], b = []) => {
+const sameFailureSignature = (a = [], b = []) => {
   const listA = Array.isArray(a) ? a : [];
   const listB = Array.isArray(b) ? b : [];
   if (listB.length === 0) return listA.length === 0;

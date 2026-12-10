@@ -325,7 +325,7 @@ function parseArgs(argv) {
   return args;
 }
 
-export function validateArgs(args) {
+function validateArgs(args) {
   if (
     args.aggregates &&
     (args.check || args.write || args.limit || args.newEntryId)
