@@ -28,7 +28,7 @@ const { getAppPreviewMetadata } =
 export const DOCS_DIR = 'dist/docs';
 export const PLATE_SKILL_DIR = 'dist/skills/plate';
 export const PLATE_SKILL_PATH = `${PLATE_SKILL_DIR}/SKILL.md`;
-export const PLATE_SKILL_SOURCE_DIR = 'skills/plate';
+const PLATE_SKILL_SOURCE_DIR = 'skills/plate';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 

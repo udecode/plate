@@ -18,13 +18,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
-export const METRICS_REL_PATH =
-  'tooling/scripts/ceo/consumer-bundle-metrics.json';
+const METRICS_REL_PATH = 'tooling/scripts/ceo/consumer-bundle-metrics.json';
 const DOC_ROUTE_IDS = ['__root__', '/_main', '/_main/$documentId'];
 const TEST_FILE_RE = /(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u;
 const SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/u;
 
-export const FORBIDDEN_NON_LENS_MODULES = [
+const FORBIDDEN_NON_LENS_MODULES = [
   'lens-bootstrap',
   'lens-runtime',
   'lens-transaction',

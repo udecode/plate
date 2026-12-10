@@ -853,7 +853,7 @@ function toLegacyReleaseMetadata(release) {
   };
 }
 
-export function buildRegistryChangelogIndexes(outputs) {
+function buildRegistryChangelogIndexes(outputs) {
   const sortedOutputs = [...outputs].sort((a, b) =>
     b.entry.change.date.localeCompare(a.entry.change.date)
   );
@@ -905,7 +905,7 @@ function getRegistryChangelogAggregateOutputs(outputs, outDir) {
   ];
 }
 
-export function writeRegistryChangelogAggregates(outputs, outDir) {
+function writeRegistryChangelogAggregates(outputs, outDir) {
   const aggregateOutputs = getRegistryChangelogAggregateOutputs(
     outputs,
     outDir
@@ -1016,7 +1016,7 @@ function getChangeUnitKind(entries) {
   return kinds.length === 1 ? kinds[0] : 'mixed';
 }
 
-export function extractRegistryItemNames(value) {
+function extractRegistryItemNames(value) {
   const backtickIds = [...value.matchAll(BACKTICK_ID_PATTERN)]
     .map((match) => match[1].trim())
     .filter(isLikelyRegistryId);
@@ -1192,7 +1192,7 @@ export function listFiles(root) {
   });
 }
 
-export function pruneStaleRegistryChangelogEvents(
+function pruneStaleRegistryChangelogEvents(
   outputs,
   outDir,
   { ignoreNames = new Set() } = {}

@@ -758,7 +758,7 @@ export function checkUiOverlaySource(
   return violations;
 }
 
-export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
+function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   const files: string[] = [];
 
   for (const relDir of [

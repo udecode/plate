@@ -15,24 +15,21 @@ import {
 } from './finding-baseline.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
-export const EXAMPLES_DIR = 'apps/www/src/registry/examples';
-export const PREVIEWS_DIR = 'apps/www/src/previews';
+const EXAMPLES_DIR = 'apps/www/src/registry/examples';
+const PREVIEWS_DIR = 'apps/www/src/previews';
 export const BLOCKS_CATALOG_FILE =
   'apps/www/src/app/(app)/blocks/blocks-catalog.ts';
-export const BLOCK_PREVIEW_FRAME_FILE =
+const BLOCK_PREVIEW_FRAME_FILE =
   'apps/www/src/app/(app)/blocks/block-preview-frame.tsx';
-export const BLOCK_FRAME_HEIGHT_FILE = 'apps/www/src/lib/block-frame-height.ts';
-export const BLOCK_VIEWER_FILE = 'apps/www/src/components/block-viewer.tsx';
-export const COMPONENT_PREVIEW_FILE =
-  'apps/www/src/components/component-preview.tsx';
-export const EXAMPLE_RUNTIME_FILE =
-  'apps/www/src/components/example-runtime.tsx';
-export const REGISTRY_EXAMPLES_FILE =
-  'apps/www/src/registry/registry-examples.ts';
+const BLOCK_FRAME_HEIGHT_FILE = 'apps/www/src/lib/block-frame-height.ts';
+const BLOCK_VIEWER_FILE = 'apps/www/src/components/block-viewer.tsx';
+const COMPONENT_PREVIEW_FILE = 'apps/www/src/components/component-preview.tsx';
+const EXAMPLE_RUNTIME_FILE = 'apps/www/src/components/example-runtime.tsx';
+const REGISTRY_EXAMPLES_FILE = 'apps/www/src/registry/registry-examples.ts';
 export const BASELINE = 'tooling/scripts/check-demo-craft-baseline.json';
-export const DEMO_MAX_LINES = 300;
+const DEMO_MAX_LINES = 300;
 
-export const DEMO_CRAFT_RULES = [
+const DEMO_CRAFT_RULES = [
   'demo-frame-overflow',
   'demo-harness-control',
   'demo-ignored-iframe-height',

@@ -145,7 +145,7 @@ function getEditorFiles(registry: Registry, roots: readonly string[]) {
   return { files, ui };
 }
 
-export async function createPreviewTree({
+async function createPreviewTree({
   base,
   editor,
   items = [editor],
