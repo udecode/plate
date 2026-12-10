@@ -242,7 +242,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       'Sandboxed AI agent writes',
       'Append-only audit & approvals',
       'plate verify CI & Action',
-      `${BUSINESS_CANARY_COUNT} must-fail security canaries`,
+      `${BUSINESS_CANARY_COUNT} must-fail security checks`,
     ],
     cardHighlightsIntro: 'Everything in Pro, plus:',
     checkoutMode: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
@@ -576,8 +576,8 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         },
         id: 'verify',
         label: {
-          cn: `plate verify CI 与 ${BUSINESS_CANARY_COUNT} 项安全金丝雀`,
-          en: `plate verify CI & ${BUSINESS_CANARY_COUNT} security canaries`,
+          cn: `plate verify CI 与 ${BUSINESS_CANARY_COUNT} 项安全测试`,
+          en: `plate verify CI & ${BUSINESS_CANARY_COUNT} security checks`,
         },
       },
       {
@@ -624,7 +624,7 @@ export const AGENT_RISK_MODES = [
 export const PRICING_FAQ: readonly PricingFaqItem[] = [
   {
     answer:
-      'Yes. Every platejs package, plugin, codec, sync engine, and copied shadcn UI component stays MIT open source. Paid tiers build only on public MIT APIs and never gate a core hook or bug fix.',
+      'No. Every platejs package, plugin, codec, sync engine, and copied shadcn UI component stays MIT open source. Paid tiers build only on public MIT APIs and never gate a core hook or bug fix.',
     question: 'Does Plate hold back core editor features from MIT?',
   },
   {

@@ -425,21 +425,21 @@ const COPY = {
           title: '安全内核',
         },
         'security-proof': {
-          description: `${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试，以及由 plate verify 在 CI 中运行的 PlateSecurityProfile 校验器。`,
+          description: `${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试，以及由 \`plate verify\` 在 CI 中运行的 PlateSecurityProfile 校验器。`,
           infra: '本地运行器或 GitHub Actions / CI',
           title: '安全验证包',
         },
         verify: {
           description:
-            '在你自己的 CI 中运行 editor、sync-security 与 ai-sandbox 检查套件，把 SARIF 上传到 GitHub Code Scanning，并附带 plate-security-hardening 智能体技能。',
+            '在你自己的 CI 中运行 editor、sync-security 与 ai-sandbox 检查套件，把 SARIF 上传到 GitHub Code Scanning，并附带 `plate-security-hardening` 智能体技能。',
           title: 'plate verify CI 与安全加固技能',
         },
       },
       artifactsDescription:
-        '安装到 src/server/plate-security/，运行在你自己的服务器与 CI 中。',
+        '安装到 `src/server/plate-security/`，运行在你自己的服务器与 CI 中。',
       artifactsTitle: '服务端模块与 CI',
       catalogTrigger: `查看全部 ${BUSINESS_CANARY_COUNT} 项安全测试`,
-      checksDescription: `每项测试都会攻击一条信任边界，且必须被拦截。全部 ${BUSINESS_CANARY_COUNT} 项随 @plate-business/security-proof 交付，由 plate verify 运行。`,
+      checksDescription: `每项测试都会攻击一条信任边界，且必须被拦截。全部 ${BUSINESS_CANARY_COUNT} 项随 \`@plate-business/security-proof\` 交付，由 \`plate verify\` 运行。`,
       checksLink: '阅读 Security Proof 文档',
       checksTitle: '自动化安全防泄漏测试',
       docsLink: '浏览 Business 文档',
@@ -586,20 +586,20 @@ const COPY = {
           title: 'Security Kernel',
         },
         'security-proof': {
-          description: `All ${BUSINESS_CANARY_COUNT} automated breach checks, plus the PlateSecurityProfile verifier that plate verify runs in CI.`,
+          description: `All ${BUSINESS_CANARY_COUNT} automated breach checks, plus the PlateSecurityProfile verifier that \`plate verify\` runs in CI.`,
           title: 'Security Proof Pack',
         },
         verify: {
           description:
-            'Runs the editor, sync-security, and ai-sandbox suites in your own CI, uploads SARIF to GitHub Code Scanning, and ships the plate-security-hardening agent skill.',
+            'Runs the editor, sync-security, and ai-sandbox suites in your own CI, uploads SARIF to GitHub Code Scanning, and ships the `plate-security-hardening` agent skill.',
           title: 'plate verify CI & hardening skill',
         },
       },
       artifactsDescription:
-        'Installed into src/server/plate-security/ and run on your own servers and CI.',
+        'Installed into `src/server/plate-security/` and run on your own servers and CI.',
       artifactsTitle: 'Server modules & CI',
       catalogTrigger: `Inspect all ${BUSINESS_CANARY_COUNT} security checks`,
-      checksDescription: `Each check attacks one trust boundary and must be blocked. All ${BUSINESS_CANARY_COUNT} ship in @plate-business/security-proof and run through plate verify.`,
+      checksDescription: `Each check attacks one trust boundary and must be blocked. All ${BUSINESS_CANARY_COUNT} ship in \`@plate-business/security-proof\` and run through \`plate verify\`.`,
       checksLink: 'Read the Security Proof docs',
       checksTitle: 'Automated breach checks',
       docsLink: 'Explore Business docs',
@@ -768,7 +768,10 @@ function InlineCode({ text }: { text: string }) {
     index % 2 === 1 ? (
       <code
         key={part}
-        className="rounded bg-muted px-1 py-0.5 font-mono text-xs break-words text-foreground"
+        className={cn(
+          'rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground',
+          part.length <= 32 ? 'whitespace-nowrap' : 'break-words'
+        )}
       >
         {part}
       </code>
@@ -898,7 +901,7 @@ function SubsectionHeader({
           {title}
         </h3>
         <p className="mt-1 max-w-2xl text-sm text-pretty text-muted-foreground">
-          {description}
+          <InlineCode text={description} />
         </p>
       </div>
       {link && (
@@ -1167,7 +1170,7 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
             return (
               <li
                 key={slice.name}
-                className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/20"
+                className="row-span-4 grid min-w-0 grid-rows-subgrid gap-0 overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/20"
                 data-pro-slice={slice.name}
               >
                 <ProSliceVisual
@@ -1175,7 +1178,7 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
                   locale={locale}
                   name={slice.name}
                 />
-                <div className="flex flex-1 flex-col p-4">
+                <div className="min-w-0 px-4 pt-4">
                   <h4 className="text-sm font-medium text-foreground">
                     {title}
                   </h4>
@@ -1185,31 +1188,36 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
                   <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                     {description}
                   </p>
+                </div>
+                <div className="flex min-w-0 items-start px-4 pt-3">
                   <p
-                    className="mt-3 inline-flex h-5 max-w-full min-w-0 items-center gap-1.5 self-start rounded-full border bg-muted/40 px-2 text-xs text-muted-foreground"
-                    title={infra}
+                    className="inline-flex max-w-full min-w-0 items-start gap-1.5 rounded-lg border bg-muted/40 px-2 py-0.5 text-left text-xs leading-4 text-muted-foreground"
+                    data-slot="pro-slice-infra"
                   >
-                    <ServerIcon aria-hidden className="size-3 shrink-0" />
-                    <span className="truncate">{infra}</span>
+                    <ServerIcon
+                      aria-hidden
+                      className="mt-0.5 size-3 shrink-0"
+                    />
+                    <span className="min-w-0 break-words">{infra}</span>
                   </p>
-                  <div className="mt-auto flex items-center gap-4 pt-3 text-xs">
-                    {slice.demoHref && (
-                      <Link
-                        className={QUIET_LINK}
-                        href={hrefWithLocale(slice.demoHref, locale)}
-                      >
-                        {labels.liveDemo}
-                        <ArrowUpRightIcon aria-hidden className="size-3" />
-                      </Link>
-                    )}
+                </div>
+                <div className="flex items-center gap-4 px-4 pt-3 pb-4 text-xs">
+                  {slice.demoHref && (
                     <Link
                       className={QUIET_LINK}
-                      href={hrefWithLocale(slice.docHref, locale)}
+                      href={hrefWithLocale(slice.demoHref, locale)}
                     >
-                      {labels.docs}
-                      <ArrowRightIcon aria-hidden className="size-3" />
+                      {labels.liveDemo}
+                      <ArrowUpRightIcon aria-hidden className="size-3" />
                     </Link>
-                  </div>
+                  )}
+                  <Link
+                    className={QUIET_LINK}
+                    href={hrefWithLocale(slice.docHref, locale)}
+                  >
+                    {labels.docs}
+                    <ArrowRightIcon aria-hidden className="size-3" />
+                  </Link>
                 </div>
               </li>
             );
@@ -1397,7 +1405,7 @@ export function BusinessDeliverables({
                 {artifact.title}
               </h4>
               <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-muted-foreground">
-                {artifact.description}
+                <InlineCode text={artifact.description} />
               </p>
               <dl className="mt-4 grid gap-1.5 text-xs">
                 <div className="flex min-w-0 gap-3">
@@ -1514,7 +1522,7 @@ export function BusinessDeliverables({
                               canary.title)
                             : canary.title}
                         </p>
-                        <code className="mt-0.5 block font-mono text-[11px] break-all text-muted-foreground">
+                        <code className="mt-0.5 block font-mono text-[11px] break-words text-muted-foreground">
                           {canary.id}
                         </code>
                       </li>

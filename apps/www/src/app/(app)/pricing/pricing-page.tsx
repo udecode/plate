@@ -79,7 +79,7 @@ const COPY = {
     faq: [
       {
         answer:
-          '是的。每个 platejs 包、插件、编解码器、同步引擎和复制式 shadcn UI 组件都保持 MIT 开源。付费方案只构建在公开 MIT API 之上，从不把核心钩子或缺陷修复锁进付费墙。',
+          '不会。每个 platejs 包、插件、编解码器、同步引擎和复制式 shadcn UI 组件都保持 MIT 开源。付费方案只构建在公开 MIT API 之上，从不把核心钩子或缺陷修复锁进付费墙。',
         question: 'Plate 会把核心编辑器功能从 MIT 开源版中拆走吗？',
       },
       {
@@ -169,7 +169,7 @@ const COPY = {
           '沙箱化 AI 智能体写入',
           'WORM 审计链与审批',
           'plate verify CI 与 Action',
-          `${BUSINESS_CANARY_COUNT} 项必拦安全金丝雀`,
+          `${BUSINESS_CANARY_COUNT} 项必拦安全测试`,
         ],
         cardHighlightsIntro: '包含 Pro 全部内容，外加：',
         ctaEarlyAccess: '申请早期访问',
@@ -871,7 +871,13 @@ export function PricingPageClient({
             </p>
           </div>
           <div className="relative mt-3 overflow-x-auto rounded-xl border bg-card [--cap-w:136px] md:[--cap-w:240px]">
-            <table className="w-full border-separate border-spacing-0 text-left text-sm">
+            <table className="w-full border-separate border-spacing-0 text-left text-sm md:min-w-[880px] md:table-fixed">
+              <colgroup>
+                <col className="w-(--cap-w)" />
+                {PRICING_TIERS.map((tier) => (
+                  <col key={tier.id} />
+                ))}
+              </colgroup>
               <thead>
                 <tr>
                   <th
