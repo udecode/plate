@@ -2127,42 +2127,67 @@ export const createDOMGeometryKernel = ({
     collapsed.setStart(textNode, safeOffset);
     collapsed.collapse(true);
 
-    const collapsedRect = getUsableRangeRect(collapsed);
+    const collapsedRects = getUsableRangeRects(collapsed);
+    const collapsedRect =
+      association === 'forward'
+        ? (collapsedRects.at(-1) ?? null)
+        : (collapsedRects[0] ?? null);
+    const readSegmentRect = (
+      seg: NonNullable<ReturnType<typeof getAdjacentGrapheme>>
+    ) => {
+      collapsed.setStart(textNode, seg.start);
+      collapsed.setEnd(textNode, seg.end);
+      const rects = getUsableRangeRects(collapsed);
 
-    if (collapsedRect) {
+      return association === 'backward'
+        ? (rects.at(-1) ?? null)
+        : (rects[0] ?? null);
+    };
+    const segment =
+      !collapsedRect ||
+      (collapsedRects.length === 1 &&
+        safeOffset > 0 &&
+        safeOffset < text.length)
+        ? getAdjacentGrapheme(text, safeOffset, association)
+        : null;
+    // Firefox returns only the previous line's end rect and WebKit only the
+    // next line's start rect for a collapsed range at a soft wrap.
+    const probeRect =
+      collapsedRect &&
+      segment &&
+      (association === 'forward'
+        ? segment.start === safeOffset
+        : segment.end === safeOffset) &&
+      !/[\r\n]/.test(text.slice(segment.start, segment.end))
+        ? readSegmentRect(segment)
+        : null;
+    const axes = readWritingAxes(textNode.parentElement);
+
+    if (
+      collapsedRect &&
+      (!probeRect || isRectOnSameVisualLine(collapsedRect, probeRect, axes))
+    ) {
       if (mode === 'probe') return collapsedRect;
-      const axes = readWritingAxes(textNode.parentElement);
-
       if (axes.isVertical) {
-        if (collapsedRect.height === 0) return collapsedRect;
-
-        return createCollapsedVerticalRect(
-          document,
-          collapsedRect,
-          collapsedRect.top
-        );
+        return collapsedRect.height === 0
+          ? collapsedRect
+          : createCollapsedVerticalRect(
+              document,
+              collapsedRect,
+              collapsedRect.top
+            );
       }
-      if (collapsedRect.width === 0) return collapsedRect;
 
-      return createCollapsedRect(document, collapsedRect, collapsedRect.left);
+      return collapsedRect.width === 0
+        ? collapsedRect
+        : createCollapsedRect(document, collapsedRect, collapsedRect.left);
     }
-
-    const segment = getAdjacentGrapheme(text, safeOffset, association);
 
     if (!segment) return null;
 
-    const range = document.createRange();
-
-    range.setStart(textNode, segment.start);
-    range.setEnd(textNode, segment.end);
-
-    const rects = getUsableRangeRects(range);
-    const rect =
-      association === 'backward' ? (rects.at(-1) ?? null) : (rects[0] ?? null);
+    const rect = probeRect ?? readSegmentRect(segment);
 
     if (!rect || mode === 'probe') return rect;
-
-    const axes = readWritingAxes(textNode.parentElement);
 
     if (axes.isVertical) {
       const y =

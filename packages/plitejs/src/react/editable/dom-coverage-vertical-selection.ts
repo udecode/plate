@@ -15,7 +15,6 @@ import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { profilePliteReactDuration } from '../render-profiler';
 import {
   above as editorAbove,
-  failInvariant,
   isBlock as editorIsBlock,
   before as editorBefore,
   getSelection as getEditorSelection,
@@ -87,26 +86,47 @@ const getRenderedLineHostFromDOMPoint = (
   domPoint: ResolvedDOMPoint
 ) => getEditorGeometry(editor)?.visualLineHost(domPoint) ?? null;
 
-const getPointProbeRect = (
+// A caret at a soft-wrap offset sits visually at the start of the wrapped line,
+// so vertical line queries read the forward-associated rect.
+const getPointRect = (
   editor: ReactRuntimeEditor,
-  domPoint: ResolvedDOMPoint
-) => getEditorGeometry(editor)?.pointRect(domPoint, { mode: 'probe' }) ?? null;
+  domPoint: ResolvedDOMPoint,
+  mode?: 'caret' | 'probe'
+) =>
+  getEditorGeometry(editor)?.pointRect(domPoint, {
+    association: 'forward',
+    mode,
+  }) ?? null;
 
-const getPointCaretRect = (
+const resolvePointRect = (
   editor: ReactRuntimeEditor,
-  domPoint: ResolvedDOMPoint
-) => getEditorGeometry(editor)?.pointRect(domPoint) ?? null;
-
-const resolvePointProbeRect = (editor: ReactRuntimeEditor, point: Point) => {
+  point: Point,
+  mode?: 'caret' | 'probe'
+) => {
   const domPoint = resolveDOMPointInRoot(editor, point);
 
-  return domPoint ? getPointProbeRect(editor, domPoint) : null;
+  return domPoint ? getPointRect(editor, domPoint, mode) : null;
 };
 
-const resolvePointCaretRect = (editor: ReactRuntimeEditor, point: Point) => {
-  const domPoint = resolveDOMPointInRoot(editor, point);
+const resolvePreferredHorizontalX = (
+  editor: ReactRuntimeEditor,
+  sourcePoint: Point,
+  preferredX?: number,
+  preferredXPoint?: Point | null
+): number | null => {
+  if (preferredX != null) return preferredX;
 
-  return domPoint ? getPointCaretRect(editor, domPoint) : null;
+  const preferredXRect =
+    preferredXPoint && !PointApi.equals(preferredXPoint, sourcePoint)
+      ? resolvePointRect(editor, preferredXPoint)
+      : null;
+
+  return (
+    preferredXRect?.left ??
+    resolvePointRect(editor, sourcePoint)?.left ??
+    resolvePointRect(editor, sourcePoint, 'probe')?.left ??
+    null
+  );
 };
 
 const isLeavingRenderedLine = ({
@@ -139,7 +159,7 @@ const isLeavingRenderedLine = ({
       return true;
     }
 
-    const pointRect = getPointProbeRect(editor, domPoint);
+    const pointRect = getPointRect(editor, domPoint, 'probe');
 
     if (!pointRect) {
       return true;
@@ -211,23 +231,6 @@ const resolveDOMPointInVisualLineByX = ({
     host: lineHost,
     line: targetLine,
     x: targetX,
-  }) ?? null;
-
-const resolveDOMPointAtVisualLineEdge = ({
-  editor,
-  lineHost,
-  reverse,
-  targetLine,
-}: {
-  editor: ReactRuntimeEditor;
-  lineHost: HTMLElement;
-  reverse: boolean;
-  targetLine: RectLike;
-}): ResolvedDOMPoint | null =>
-  getEditorGeometry(editor, lineHost)?.pointAtVisualLineEdge({
-    edge: reverse ? 'start' : 'end',
-    host: lineHost,
-    line: targetLine,
   }) ?? null;
 
 const clamp = (value: number, min: number, max: number) =>
@@ -338,7 +341,7 @@ const resolveVisualLineTargetPoint = ({
       return null;
     }
 
-    const pointRect = getPointProbeRect(editor, domPoint);
+    const pointRect = getPointRect(editor, domPoint, 'probe');
 
     if (!pointRect) {
       return null;
@@ -364,19 +367,12 @@ const resolveVisualLineTargetPoint = ({
       return null;
     }
 
-    const preferredXRect =
-      preferredXPoint && !PointApi.equals(preferredXPoint, point)
-        ? resolvePointCaretRect(editor, preferredXPoint)
-        : null;
     const targetLine = lineRects[
       reverse ? currentLineIndex - 1 : currentLineIndex + 1
     ] as RectLike | undefined;
-
     const targetRect = targetLine ?? currentLine;
     const targetX = clamp(
-      preferredX ??
-        preferredXRect?.left ??
-        resolvePointCaretRect(editor, point)?.left ??
+      resolvePreferredHorizontalX(editor, point, preferredX, preferredXPoint) ??
         pointRect.left,
       targetRect.left + 1,
       Math.max(targetRect.left + 1, targetRect.right - 1)
@@ -388,12 +384,11 @@ const resolveVisualLineTargetPoint = ({
           targetLine,
           targetX,
         })
-      : resolveDOMPointAtVisualLineEdge({
-          editor,
-          lineHost,
-          reverse,
-          targetLine: currentLine,
-        });
+      : (getEditorGeometry(editor, lineHost)?.pointAtVisualLineEdge({
+          edge: reverse ? 'start' : 'end',
+          host: lineHost,
+          line: currentLine,
+        }) ?? null);
 
     if (!targetDOMPoint) {
       return null;
@@ -530,28 +525,13 @@ const getSingleTextPointInTopLevelBlock = ({
   blockIndex: number;
   editor: ReactRuntimeEditor;
   offset: number;
-}): Point | null =>
-  editor.read((state) => {
-    const children = state.nodes.children();
+}): Point | null => {
+  const entry = getSingleTextInTopLevelBlock({ blockIndex, editor });
 
-    if (blockIndex < 0 || blockIndex >= children.length) {
-      return null;
-    }
-
-    const block = children[blockIndex];
-    const textEntries = Array.from(NodeApi.texts(block));
-
-    if (textEntries.length !== 1) {
-      return null;
-    }
-
-    const [textNode, relativePath] = textEntries[0];
-
-    return {
-      path: [blockIndex, ...relativePath],
-      offset: Math.min(offset, textNode.text.length),
-    };
-  });
+  return entry
+    ? { offset: Math.min(offset, entry.text.length), path: entry.path }
+    : null;
+};
 
 const getSingleTextInTopLevelBlock = ({
   blockIndex,
@@ -605,19 +585,14 @@ const resolveMeasuredAdjacentBlockVisualLineTargetPoint = ({
     return null;
   }
 
-  const preferredXRect =
-    preferredXPoint && !PointApi.equals(preferredXPoint, sourcePoint)
-      ? resolvePointCaretRect(editor, preferredXPoint)
-      : null;
-  const sourceRect = resolvePointProbeRect(editor, sourcePoint);
-  const sourceCaretRect = resolvePointCaretRect(editor, sourcePoint);
+  const x = resolvePreferredHorizontalX(
+    editor,
+    sourcePoint,
+    preferredX,
+    preferredXPoint
+  );
 
-  if (
-    preferredX == null &&
-    !preferredXRect &&
-    !sourceCaretRect &&
-    !sourceRect
-  ) {
+  if (x === null) {
     return null;
   }
 
@@ -628,11 +603,7 @@ const resolveMeasuredAdjacentBlockVisualLineTargetPoint = ({
     edge: reverse ? 'end' : 'start',
     sourceHost: sourceLineHost,
     text: adjacentText.text,
-    x:
-      preferredX ??
-      preferredXRect?.left ??
-      sourceCaretRect?.left ??
-      (sourceRect ?? failInvariant('Expected value to be defined')).left,
+    x,
   });
 
   return typeof offset === 'number'
@@ -670,10 +641,8 @@ const resolveAdjacentBlockVisualLineTargetPoint = ({
     const sourceLineHost = sourceDOMPoint
       ? getRenderedLineHostFromDOMPoint(editor, sourceDOMPoint)
       : null;
-    const adjacentDOMPoint = resolveDOMPointInRoot(editor, adjacentPoint);
-
-    if (!adjacentDOMPoint) {
-      return sourceLineHost
+    const measureFallback = () =>
+      sourceLineHost
         ? resolveMeasuredAdjacentBlockVisualLineTargetPoint({
             blockIndex,
             editor,
@@ -684,6 +653,10 @@ const resolveAdjacentBlockVisualLineTargetPoint = ({
             sourcePoint,
           })
         : null;
+    const adjacentDOMPoint = resolveDOMPointInRoot(editor, adjacentPoint);
+
+    if (!adjacentDOMPoint) {
+      return measureFallback();
     }
 
     const lineHost = getRenderedLineHostFromDOMPoint(editor, adjacentDOMPoint);
@@ -701,27 +674,19 @@ const resolveAdjacentBlockVisualLineTargetPoint = ({
       return null;
     }
 
-    const preferredXRect =
-      preferredXPoint && !PointApi.equals(preferredXPoint, sourcePoint)
-        ? resolvePointCaretRect(editor, preferredXPoint)
-        : null;
-    const sourceRect = resolvePointProbeRect(editor, sourcePoint);
-    const sourceCaretRect = resolvePointCaretRect(editor, sourcePoint);
+    const preferredHorizontalX = resolvePreferredHorizontalX(
+      editor,
+      sourcePoint,
+      preferredX,
+      preferredXPoint
+    );
 
-    if (
-      preferredX == null &&
-      !preferredXRect &&
-      !sourceCaretRect &&
-      !sourceRect
-    ) {
+    if (preferredHorizontalX === null) {
       return null;
     }
 
     const targetX = clamp(
-      preferredX ??
-        preferredXRect?.left ??
-        sourceCaretRect?.left ??
-        (sourceRect ?? failInvariant('Expected value to be defined')).left,
+      preferredHorizontalX,
       targetLine.left + 1,
       Math.max(targetLine.left + 1, targetLine.right - 1)
     );
@@ -733,17 +698,7 @@ const resolveAdjacentBlockVisualLineTargetPoint = ({
     });
 
     if (!targetDOMPoint) {
-      return sourceLineHost
-        ? resolveMeasuredAdjacentBlockVisualLineTargetPoint({
-            blockIndex,
-            editor,
-            preferredX,
-            preferredXPoint,
-            reverse,
-            sourceLineHost,
-            sourcePoint,
-          })
-        : null;
+      return measureFallback();
     }
 
     return editor.api.dom.resolvePoint([targetDOMPoint[0], targetDOMPoint[1]], {
