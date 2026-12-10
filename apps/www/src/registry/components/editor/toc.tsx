@@ -40,34 +40,74 @@ const tocIndentVariants = cva('group/toc-item flex items-center gap-0.5', {
   },
 });
 
-const sameHeadingList = <
-  T extends { key: string; level: number; title: string },
->(
-  previous: readonly T[],
-  next: readonly T[]
+type HeadingOutlineEntry = Readonly<{
+  id: string | null;
+  item: Heading;
+  topLevelIndex: number;
+}>;
+
+const sameHeadingOutlineEntries = (
+  previous: readonly HeadingOutlineEntry[],
+  next: readonly HeadingOutlineEntry[]
 ) =>
   previous === next ||
   (previous.length === next.length &&
     previous.every(
-      (item, index) =>
-        item.key === next[index]?.key &&
-        item.level === next[index]?.level &&
-        item.title === next[index]?.title
+      (entry, index) =>
+        entry.id === next[index]?.id &&
+        entry.topLevelIndex === next[index]?.topLevelIndex &&
+        entry.item.key === next[index]?.item.key &&
+        entry.item.level === next[index]?.item.level &&
+        entry.item.title === next[index]?.item.title
     ));
 
 const indentLevels = [1, 2, 3, 4, 5, 6] as const;
 
-const readHeadingId = (
-  editor: ReturnType<typeof useEditor>,
-  key: Heading['key']
-): string | null => {
-  const entry = editor.read.nodes.get(key);
+const readHeadingOutlineEntries = (
+  editor: ReturnType<typeof useEditor>
+): readonly HeadingOutlineEntry[] =>
+  editor
+    .plugin(TocPlugin)
+    .read.headings()
+    .map((item) => {
+      const entry = editor.read.nodes.get(item.key);
+      const raw =
+        entry && ElementApi.isElement(entry[0])
+          ? (entry[0] as Readonly<{ id?: unknown }>).id
+          : undefined;
 
-  if (!entry || !ElementApi.isElement(entry[0])) return null;
-  const raw = (entry[0] as Readonly<{ id?: unknown }>).id;
+      return {
+        id: typeof raw === 'string' && raw.length > 0 ? raw : null,
+        item,
+        topLevelIndex: entry && entry[1].length === 1 ? entry[1][0] : -1,
+      };
+    });
 
-  return typeof raw === 'string' && raw.length > 0 ? raw : null;
-};
+const buildItemsWithOutline = (
+  headingEntries: readonly HeadingOutlineEntry[],
+  foldSnapshot: ReturnType<typeof useTocFoldSnapshot>,
+  hoistState: ReturnType<typeof useTocHoistState>
+) =>
+  headingEntries.map(({ id, item, topLevelIndex }) => {
+    const regionIndex =
+      foldSnapshot && topLevelIndex >= 0
+        ? foldSnapshot.regions.findRegionAtStart(topLevelIndex)
+        : -1;
+    const isHoisted = Boolean(
+      hoistState?.status === 'active' &&
+      id !== null &&
+      hoistState.targetId === id
+    );
+
+    return {
+      collapsed:
+        regionIndex !== -1 &&
+        Boolean(foldSnapshot?.regions.isCollapsed(regionIndex)),
+      foldable: regionIndex !== -1,
+      isHoisted,
+      item,
+    };
+  });
 
 /** Opens collapsed toggles and folded sections around a heading, then scrolls to it and flashes it. */
 const navigateToHeading = (
@@ -354,35 +394,22 @@ export function TocElement({
   isScroll?: boolean;
   topOffset?: number;
 }) {
-  const editor = useEditor();
   const foldSnapshot = useTocFoldSnapshot();
   const hoistState = useTocHoistState();
-  const headingList = useEditorSelector(
-    (innerEditor) => innerEditor.plugin(TocPlugin).read.headings(),
-    { dependsOn: 'document', equalityFn: sameHeadingList }
-  );
+  const headingEntries = useEditorSelector(readHeadingOutlineEntries, {
+    dependsOn: 'document',
+    equalityFn: sameHeadingOutlineEntries,
+  });
 
   const minLevel =
-    headingList.length > 0
-      ? Math.min(...headingList.map((item) => item.level))
+    headingEntries.length > 0
+      ? Math.min(...headingEntries.map(({ item }) => item.level))
       : 1;
-  const toc = editor.plugin(TocPlugin);
-  const itemsWithOutline = headingList.map((item) => {
-    const region = foldSnapshot ? toc.api.foldRegion(item.key) : null;
-    const itemId = readHeadingId(editor, item.key);
-    const isHoisted = Boolean(
-      hoistState?.status === 'active' &&
-      itemId !== null &&
-      hoistState.targetId === itemId
-    );
-
-    return {
-      collapsed: region?.collapsed ?? false,
-      foldable: region !== null,
-      isHoisted,
-      item,
-    };
-  });
+  const itemsWithOutline = buildItemsWithOutline(
+    headingEntries,
+    foldSnapshot,
+    hoistState
+  );
   const hasFoldable = itemsWithOutline.some((entry) => entry.foldable);
 
   return (
@@ -571,10 +598,10 @@ export function TocSidebar({
   const editable = useEditorEditableElement(editor);
   const foldSnapshot = useTocFoldSnapshot();
   const hoistState = useTocHoistState();
-  const headingList = useEditorSelector(
-    (innerEditor) => innerEditor.plugin(TocPlugin).read.headings(),
-    { dependsOn: 'document', equalityFn: sameHeadingList }
-  );
+  const headingEntries = useEditorSelector(readHeadingOutlineEntries, {
+    dependsOn: 'document',
+    equalityFn: sameHeadingOutlineEntries,
+  });
   const [activeKey, setActiveKey] = React.useState<Heading['key'] | null>(null);
   const [hasGutter, setHasGutter] = React.useState(false);
 
@@ -605,9 +632,9 @@ export function TocSidebar({
         scrollElement.scrollHeight > scrollElement.clientHeight;
       const top =
         (scrolls ? scrollElement.getBoundingClientRect().top : 0) + topOffset;
-      let nextKey = headingList[0]?.key ?? null;
+      let nextKey = headingEntries[0]?.item.key ?? null;
 
-      for (const heading of headingList) {
+      for (const { item: heading } of headingEntries) {
         const entry = editor.read.nodes.get(heading.key);
         const element = entry && editor.api.dom.resolveDOMNode(entry[0]);
 
@@ -633,29 +660,17 @@ export function TocSidebar({
       window.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
     };
-  }, [editor, headingList, scrollElement, topOffset]);
+  }, [editor, headingEntries, scrollElement, topOffset]);
 
-  if (headingList.length === 0) return null;
+  if (headingEntries.length === 0) return null;
 
-  const minLevel = Math.min(...headingList.map((item) => item.level));
+  const minLevel = Math.min(...headingEntries.map(({ item }) => item.level));
   const depthOf = (item: Heading) => sidebarDepths[item.level - minLevel] ?? 2;
-  const toc = editor.plugin(TocPlugin);
-  const itemsWithOutline = headingList.map((item) => {
-    const region = foldSnapshot ? toc.api.foldRegion(item.key) : null;
-    const itemId = readHeadingId(editor, item.key);
-    const isHoisted = Boolean(
-      hoistState?.status === 'active' &&
-      itemId !== null &&
-      hoistState.targetId === itemId
-    );
-
-    return {
-      collapsed: region?.collapsed ?? false,
-      foldable: region !== null,
-      isHoisted,
-      item,
-    };
-  });
+  const itemsWithOutline = buildItemsWithOutline(
+    headingEntries,
+    foldSnapshot,
+    hoistState
+  );
   const hasFoldable = itemsWithOutline.some((entry) => entry.foldable);
 
   return (
@@ -670,7 +685,7 @@ export function TocSidebar({
       <div className="group pointer-events-auto absolute top-0 left-0 max-h-[400px]">
         <div className="relative z-10 ml-2 flex flex-col justify-center py-2 pr-4 pl-1.5">
           <div className="flex flex-col gap-3">
-            {headingList.slice(0, maxShowCount).map((item) => (
+            {headingEntries.slice(0, maxShowCount).map(({ item }) => (
               <div
                 className={cn(
                   'h-0.5 rounded-full',

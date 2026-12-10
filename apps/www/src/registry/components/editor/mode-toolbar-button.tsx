@@ -4,8 +4,8 @@ import {
   CheckCheckIcon,
   CheckIcon,
   EyeIcon,
-  PencilLineIcon,
   PenIcon,
+  SquarePenIcon,
   UsersIcon,
   XIcon,
 } from 'lucide-react';
@@ -50,8 +50,8 @@ const MODE_ITEMS = {
     label: 'Preview',
   },
   suggestion: {
-    icon: <PencilLineIcon />,
-    label: 'Suggestion',
+    icon: <SquarePenIcon />,
+    label: 'Suggesting',
   },
   viewing: {
     icon: <EyeIcon />,

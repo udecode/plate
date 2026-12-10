@@ -121,12 +121,12 @@ export const PAGE_COLOR_SWATCHES: ReadonlyArray<
 > = [
   { label: 'Default', value: null },
   { label: 'White', value: '#FFFFFF' },
-  { label: 'Warm cream', value: '#FFFBEB' },
-  { label: 'Soft ivory', value: '#FEFCE8' },
-  { label: 'Ice blue', value: '#F0F9FF' },
-  { label: 'Mint tint', value: '#F0FDF4' },
-  { label: 'Lavender mist', value: '#FAF5FF' },
-  { label: 'Cool slate', value: '#F8FAFC' },
+  { label: 'Warm cream', value: '#FEF3C7' },
+  { label: 'Soft rose', value: '#FFE4E6' },
+  { label: 'Ice blue', value: '#E0F2FE' },
+  { label: 'Mint tint', value: '#DCFCE7' },
+  { label: 'Lavender mist', value: '#F3E8FF' },
+  { label: 'Cool slate', value: '#E2E8F0' },
 ];
 
 const PAPER_SIZE_LABELS: Record<PageSetupPreset, string> = {
@@ -309,10 +309,22 @@ export function PageSetupDialogContent({
     onFieldsRefreshed?.();
   };
 
+  const activePageColorLabel =
+    PAGE_COLOR_SWATCHES.find(
+      (swatch) =>
+        swatch.value?.toLowerCase() === form.pageColor?.toLowerCase() ||
+        (swatch.value === null && form.pageColor === null)
+    )?.label ?? 'Custom';
+
   const pageColorPicker = (
     <div className="space-y-2">
       <div className="flex h-6 items-center justify-between">
-        <Label>Page color</Label>
+        <div className="flex items-center gap-2">
+          <Label>Page color</Label>
+          <span className="text-xs text-muted-foreground">
+            {activePageColorLabel}
+          </span>
+        </div>
         {form.pageColor !== null && (
           <Button
             className="h-6 px-2 text-xs text-muted-foreground"
@@ -339,8 +351,8 @@ export function PageSetupDialogContent({
               aria-label={swatch.label}
               aria-pressed={selected}
               className={cn(
-                'flex size-7 items-center justify-center rounded-full border outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50',
-                swatch.value === null && 'bg-background',
+                'relative flex size-7 items-center justify-center overflow-hidden rounded-full border border-border/80 outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50',
+                swatch.value === null && 'bg-muted/30',
                 selected &&
                   'ring-2 ring-primary ring-offset-2 ring-offset-background'
               )}
@@ -352,13 +364,14 @@ export function PageSetupDialogContent({
               type="button"
               onClick={() => update({ pageColor: swatch.value })}
             >
-              {selected && (
-                <CheckIcon
-                  className={cn(
-                    'size-3.5',
-                    swatch.value ? 'text-neutral-800' : 'text-foreground'
-                  )}
+              {swatch.value === null && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0.5 h-[1.5px] -rotate-45 bg-destructive/70"
                 />
+              )}
+              {selected && swatch.value !== null && (
+                <CheckIcon className="relative z-10 size-3.5 text-neutral-800" />
               )}
             </button>
           );
@@ -519,7 +532,7 @@ export function PageSetupDialogContent({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Orientation</Label>
-                <div className="grid h-9 grid-cols-2 gap-1 rounded-md border p-0.5">
+                <div className="grid h-8 grid-cols-2 gap-1 rounded-md border p-0.5">
                   {ORIENTATION_OPTIONS.map((option) => {
                     const active = form.orientation === option.value;
 
@@ -555,10 +568,7 @@ export function PageSetupDialogContent({
                     }
                   }}
                 >
-                  <SelectTrigger
-                    className="h-9 w-full"
-                    id="page-setup-paper-size"
-                  >
+                  <SelectTrigger className="w-full" id="page-setup-paper-size">
                     <SelectValue>{PAPER_SIZE_LABELS[form.preset]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -584,7 +594,7 @@ export function PageSetupDialogContent({
                     </Label>
                     <Input
                       aria-invalid={marginError ? true : undefined}
-                      className="h-9 text-base tabular-nums sm:text-sm"
+                      className="h-8 text-base tabular-nums sm:text-sm"
                       disabled={disabled}
                       id={`page-setup-margin-${key}`}
                       inputMode="decimal"
@@ -755,7 +765,7 @@ export function PageSetupDialogContent({
                 }}
               >
                 <SelectTrigger
-                  className="h-9 w-full"
+                  className="w-full"
                   id="page-setup-pageless-width"
                 >
                   <SelectValue>

@@ -1560,7 +1560,7 @@ function DiscussionBlockContent({
     <div className="flex w-full justify-between">
       <div className="w-full min-w-0">{children}</div>
       <div
-        className="relative start-0 size-0 select-none"
+        className="shrink-0 select-none md:relative md:start-0 md:size-0"
         contentEditable={false}
       >
         <DiscussionBlockTriggerButton

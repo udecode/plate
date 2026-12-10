@@ -382,7 +382,10 @@ function ShareMembersSection({
     <section className="flex flex-col gap-3" data-slot="document-share-members">
       <SectionTitle>People with access</SectionTitle>
       {canManage ? (
-        <form className="flex gap-2" onSubmit={(event) => void invite(event)}>
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(event) => void invite(event)}
+        >
           <Input
             aria-label="Email address"
             className="h-8 min-w-0 flex-1"
@@ -402,7 +405,6 @@ function ShareMembersSection({
             <SelectTrigger
               aria-label="Role for new person"
               className="w-32 shrink-0"
-              size="sm"
             >
               <SelectValue>{DOC_SHARE_ROLE_LABELS[role]}</SelectValue>
             </SelectTrigger>
@@ -414,7 +416,7 @@ function ShareMembersSection({
               ))}
             </SelectContent>
           </Select>
-          <Button disabled={pending} size="sm" type="submit">
+          <Button disabled={pending} type="submit">
             Invite
           </Button>
         </form>
@@ -427,81 +429,91 @@ function ShareMembersSection({
         <RefusalText>{submitError.message}</RefusalText>
       )}
       <ul className="flex flex-col gap-1">
-        {active.map((member) => (
-          <li className="flex flex-col gap-1" key={member.actorId}>
-            <div className="flex items-center gap-2">
-              <span
-                aria-hidden
-                className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium"
-              >
-                {(member.name ?? member.email ?? member.actorId)
-                  .charAt(0)
-                  .toUpperCase()}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm">
-                  {member.name ?? member.email ?? member.actorId}
-                  {member.actorId === actor.actorId && (
-                    <span className="text-muted-foreground"> (you)</span>
+        {active.map((member) => {
+          const isSoleOwner = member.role === 'owner' && ownerCount <= 1;
+
+          return (
+            <li className="flex flex-col gap-1" key={member.actorId}>
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium"
+                >
+                  {(member.name ?? member.email ?? member.actorId)
+                    .charAt(0)
+                    .toUpperCase()}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm">
+                    {member.name ?? member.email ?? member.actorId}
+                    {member.actorId === actor.actorId && (
+                      <span className="text-muted-foreground"> (you)</span>
+                    )}
+                  </div>
+                  {member.name && member.email && (
+                    <div className="truncate text-xs text-muted-foreground">
+                      {member.email}
+                    </div>
                   )}
                 </div>
-                {member.name && member.email && (
-                  <div className="truncate text-xs text-muted-foreground">
-                    {member.email}
-                  </div>
+                {isSoleOwner ? (
+                  <span className="shrink-0 px-2 text-xs font-medium text-muted-foreground">
+                    {DOC_SHARE_ROLE_LABELS[member.role]}
+                  </span>
+                ) : (
+                  <Select
+                    disabled={!canManage || pending}
+                    onValueChange={(next) => {
+                      if (!next) return;
+                      void mutate({
+                        action: 'update',
+                        targetActorId: member.actorId,
+                        targetRole: next as DocShareStoredRole,
+                      });
+                    }}
+                    value={member.role}
+                  >
+                    <SelectTrigger
+                      aria-label={`Role for ${member.name ?? member.actorId}`}
+                      size="sm"
+                    >
+                      <SelectValue>
+                        {DOC_SHARE_ROLE_LABELS[member.role]}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {MEMBER_ROLES.map((r) => (
+                        <SelectItem key={r} value={r}>
+                          {DOC_SHARE_ROLE_LABELS[r]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {canManage && !isSoleOwner && (
+                  <Button
+                    aria-label={`Remove ${member.name ?? member.actorId}`}
+                    className="size-8"
+                    disabled={pending}
+                    onClick={() => {
+                      void mutate({
+                        action: 'remove',
+                        targetActorId: member.actorId,
+                      });
+                    }}
+                    size="icon"
+                    variant="ghost"
+                  >
+                    <XIcon />
+                  </Button>
                 )}
               </div>
-              <Select
-                disabled={!canManage || pending}
-                onValueChange={(next) => {
-                  if (!next) return;
-                  void mutate({
-                    action: 'update',
-                    targetActorId: member.actorId,
-                    targetRole: next as DocShareStoredRole,
-                  });
-                }}
-                value={member.role}
-              >
-                <SelectTrigger
-                  aria-label={`Role for ${member.name ?? member.actorId}`}
-                  size="sm"
-                >
-                  <SelectValue>
-                    {DOC_SHARE_ROLE_LABELS[member.role]}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {MEMBER_ROLES.map((r) => (
-                    <SelectItem key={r} value={r}>
-                      {DOC_SHARE_ROLE_LABELS[r]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {canManage && (
-                <Button
-                  aria-label={`Remove ${member.name ?? member.actorId}`}
-                  className="size-8"
-                  disabled={pending}
-                  onClick={() => {
-                    void mutate({
-                      action: 'remove',
-                      targetActorId: member.actorId,
-                    });
-                  }}
-                  size="icon"
-                  variant="ghost"
-                >
-                  <XIcon />
-                </Button>
+              {submitError?.actorId === member.actorId && (
+                <RefusalText>{submitError.message}</RefusalText>
               )}
-            </div>
-            {submitError?.actorId === member.actorId && (
-              <RefusalText>{submitError.message}</RefusalText>
-            )}
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -691,14 +703,14 @@ function ShareLinksSection({
         </p>
       ) : canManage ? (
         <div className="flex flex-col gap-2 rounded-lg border p-3">
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Select
               onValueChange={(next) => {
                 if (next) setRole(next as DocShareGrantRole);
               }}
               value={role}
             >
-              <SelectTrigger aria-label="Guest role" size="sm">
+              <SelectTrigger aria-label="Guest role">
                 <SelectValue>{DOC_SHARE_ROLE_LABELS[role]}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -719,7 +731,7 @@ function ShareLinksSection({
               }}
               value={String(ttlMs)}
             >
-              <SelectTrigger aria-label="Link expires after" size="sm">
+              <SelectTrigger aria-label="Link expires after">
                 <SelectValue>
                   Expires in{' '}
                   {TTL_PRESETS.find((preset) => preset.ms === ttlMs)?.label ??
