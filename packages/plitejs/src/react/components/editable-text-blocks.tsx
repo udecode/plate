@@ -2421,69 +2421,99 @@ type EditableInnerVirtualizationBridgeProps<
   virtualized: EditorContentProps['virtualized'];
 };
 
+type EditableInnerResolved = {
+  onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
+  onVirtualizedRootChange?: (node: HTMLDivElement | null) => void;
+  topLevelNodeKeys?: readonly NodeKey[];
+  viewportPlan: EditableViewportPlan | null;
+};
+
 const EditableInnerVirtualizedBridge = <
   TElement extends ElementNode = ElementNode,
 >({
   contentProps,
   editor,
   onComposingTopLevelKeyChangeProp,
+  onResolved,
   shared,
+  viewportPlanProp,
   virtualized,
-}: EditableInnerVirtualizationBridgeProps<TElement>) => {
-  const topLevelNodeKeys = useRootNodeKeys(true);
-  const [virtualizedRootElement, setVirtualizedRootElement] =
-    React.useState<HTMLDivElement | null>(null);
+}: Partial<
+  Pick<EditableInnerVirtualizationBridgeProps<TElement>, 'contentProps'>
+> &
+  Omit<EditableInnerVirtualizationBridgeProps<TElement>, 'contentProps'> & {
+    onResolved?: React.Dispatch<
+      React.SetStateAction<EditableInnerResolved | null>
+    >;
+    viewportPlanProp?: EditableViewportPlan | null;
+  }) => {
+  const active = viewportPlanProp === undefined && Boolean(virtualized);
+  const topLevelNodeKeys = useRootNodeKeys(active);
+  const [rootElement, setRootElement] = React.useState<HTMLDivElement | null>(
+    null
+  );
   const {
-    isConfigured: virtualizationConfigured,
-    onComposingTopLevelKeyChange: virtualizationOnComposingTopLevelKeyChange,
-    viewportPlan: virtualizationViewportPlan,
+    isConfigured,
+    onComposingTopLevelKeyChange: virtOnComposing,
+    viewportPlan: virtPlan,
   } = useEditorVirtualization({
     editableRoot: shared.editableRoot,
     editor,
     foldedIntervals: shared.effectiveFoldedIntervals,
     hasActiveCompositionLease: shared.hasActiveCompositionLease,
-    rootElement: virtualizedRootElement,
+    rootElement,
     topLevelNodeKeys,
-    virtualized,
+    virtualized: active ? virtualized : false,
   });
-  const virtualizationConfiguredRef = React.useRef(virtualizationConfigured);
+  const configuredRef = React.useRef(isConfigured);
 
   React.useInsertionEffect(() => {
-    virtualizationConfiguredRef.current = virtualizationConfigured;
-  }, [virtualizationConfigured]);
+    configuredRef.current = isConfigured;
+  }, [isConfigured]);
 
   useIsomorphicLayoutEffect(() => {
-    if (!virtualizationConfigured) return;
+    const cur = isConfigured
+      ? shared.inactiveSelectionEditableRef.current
+      : null;
 
-    const currentRoot = shared.inactiveSelectionEditableRef.current;
-
-    if (currentRoot) {
-      setVirtualizedRootElement((prev) =>
-        prev === currentRoot ? prev : currentRoot
-      );
-    }
-  }, [shared.inactiveSelectionEditableRef, virtualizationConfigured]);
+    if (cur) setRootElement((prev) => (prev === cur ? prev : cur));
+  }, [shared.inactiveSelectionEditableRef, isConfigured]);
 
   const onVirtualizedRootChange = React.useCallback(
     (node: HTMLDivElement | null) => {
-      if (virtualizationConfiguredRef.current) {
-        setVirtualizedRootElement((prev) => (prev === node ? prev : node));
+      if (configuredRef.current) {
+        setRootElement((prev) => (prev === node ? prev : node));
       }
     },
     []
   );
+  const onComposing =
+    onComposingTopLevelKeyChangeProp ?? (active ? virtOnComposing : undefined);
+  const viewportPlan = viewportPlanProp ?? virtPlan;
+  const resolved = React.useMemo<EditableInnerResolved>(
+    () => ({
+      onComposingTopLevelKeyChange: onComposing,
+      onVirtualizedRootChange: active ? onVirtualizedRootChange : undefined,
+      topLevelNodeKeys: active ? topLevelNodeKeys : undefined,
+      viewportPlan,
+    }),
+    [
+      active,
+      onComposing,
+      onVirtualizedRootChange,
+      topLevelNodeKeys,
+      viewportPlan,
+    ]
+  );
 
-  return (
+  useIsomorphicLayoutEffect(() => {
+    onResolved?.(resolved);
+  }, [onResolved, resolved]);
+
+  return onResolved || !contentProps ? null : (
     <EditableInnerBody
       contentProps={contentProps}
-      resolved={{
-        onComposingTopLevelKeyChange:
-          onComposingTopLevelKeyChangeProp ??
-          virtualizationOnComposingTopLevelKeyChange,
-        onVirtualizedRootChange,
-        topLevelNodeKeys,
-        viewportPlan: virtualizationViewportPlan,
-      }}
+      resolved={resolved}
       shared={shared}
     />
   );
@@ -2743,27 +2773,49 @@ const EditableInner = <TElement extends ElementNode = ElementNode>(
     rootBlockIndex,
   };
 
-  if (viewportPlanProp === undefined && Boolean(virtualized)) {
+  const needsVirtualization =
+    viewportPlanProp === undefined && Boolean(virtualized);
+  const [mountedVirtualized] = React.useState(needsVirtualization);
+  const [siblingVirtualization, setSiblingVirtualization] =
+    React.useState<EditableInnerResolved | null>(null);
+
+  if (mountedVirtualized) {
     return (
       <EditableInnerVirtualizedBridge
         contentProps={props}
         editor={editor}
         onComposingTopLevelKeyChangeProp={onComposingTopLevelKeyChangeProp}
         shared={shared}
+        viewportPlanProp={viewportPlanProp}
         virtualized={virtualized}
       />
     );
   }
 
   return (
-    <EditableInnerBody
-      contentProps={props}
-      resolved={{
-        onComposingTopLevelKeyChange: onComposingTopLevelKeyChangeProp,
-        viewportPlan: viewportPlanProp ?? null,
-      }}
-      shared={shared}
-    />
+    <>
+      {needsVirtualization ? (
+        <EditableInnerVirtualizedBridge
+          editor={editor}
+          onComposingTopLevelKeyChangeProp={onComposingTopLevelKeyChangeProp}
+          onResolved={setSiblingVirtualization}
+          shared={shared}
+          virtualized={virtualized}
+        />
+      ) : null}
+      <EditableInnerBody
+        contentProps={props}
+        resolved={
+          needsVirtualization && siblingVirtualization
+            ? siblingVirtualization
+            : {
+                onComposingTopLevelKeyChange: onComposingTopLevelKeyChangeProp,
+                viewportPlan: viewportPlanProp ?? null,
+              }
+        }
+        shared={shared}
+      />
+    </>
   );
 };
 

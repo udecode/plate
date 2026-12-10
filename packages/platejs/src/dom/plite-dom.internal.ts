@@ -14,6 +14,7 @@ export {
   isHotkey,
   isNestedEditableOrInput,
   readDOMSelectionRange,
+  subscribeEditorDOMScope,
   usesAppleDOMHotkeys,
   writeEditableDOMSelection,
 } from 'plitejs/dom';

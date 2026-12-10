@@ -10,11 +10,12 @@ import {
   clearEditableDOMSelection,
   type DOMPhaseScheduler,
   focusedElementOnPage,
-  isEventInsideRoot,
   observeRootBoundaryEvent,
   readEditableDOMSelectionPoints,
 } from '../../dom/internal';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
+import { clearDragSession } from '../../dom/utils/drag-session';
+import { publishDropIndicator } from '../../dom/utils/drop-indicator';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import {
   type EditableDOMRuntime,
@@ -26,7 +27,6 @@ import {
 } from './input-controller';
 import { attachEditableGlobalDragLifecycleListeners } from './input-router';
 import { setEditorFocused } from './runtime-editor-api';
-import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 import { attachEditableVisualViewportResizeListener } from './visual-viewport-scroll';
 
 export const attachEditableOutsideFocusBoundaryListener = ({
@@ -36,7 +36,6 @@ export const attachEditableOutsideFocusBoundaryListener = ({
   rootRef,
   state,
   subscribeRootChange,
-  targetDocument,
 }: {
   domPhaseScheduler: DOMPhaseScheduler;
   editor: ReactRuntimeEditor;
@@ -46,7 +45,7 @@ export const attachEditableOutsideFocusBoundaryListener = ({
   subscribeRootChange?: (
     listener: (node: HTMLElement | null) => void
   ) => () => void;
-  targetDocument: Document;
+  targetDocument?: Document;
 }) => {
   let outsideFocusBoundaryRevision = 0;
   const releaseRootOwnedNativeState = () => {
@@ -163,59 +162,21 @@ export const attachEditableOutsideFocusBoundaryListener = ({
   const bindForRoot = (mountedRoot: HTMLElement | null) => {
     detachCurrent?.();
     detachCurrent = null;
+    if (!mountedRoot) return;
 
-    if (mountedRoot) {
-      const detachMouseDown = observeRootBoundaryEvent(
-        mountedRoot,
-        'mousedown',
-        (event, { inRoot }) => handleOutsideMouseDown(event, inRoot),
-        { capture: false, scope: 'document' }
-      );
-      // Capture, so a refocus ends the window before the editor's own focus
-      // handler, which React runs at its root, reads it.
-      const detachFocusIn = observeRootBoundaryEvent(
-        mountedRoot,
-        'focusin',
-        (_event, { inRoot }) => handleFocusIn(inRoot),
-        { capture: true, filter: 'inside', scope: 'document' }
-      );
-
-      detachCurrent = () => {
-        detachMouseDown();
-        detachFocusIn();
-      };
-      return;
-    }
-
-    if (subscribeRootChange) {
-      return;
-    }
-
-    const fallbackMouseDown = (event: MouseEvent) => {
-      const rootElement = rootRef.current;
-
-      if (!rootElement) return;
-      handleOutsideMouseDown(event, isEventInsideRoot(rootElement, event));
-    };
-    const fallbackFocusIn = (event: FocusEvent) => {
-      const rootElement = rootRef.current;
-
-      if (!rootElement) return;
-      handleFocusIn(isEventInsideRoot(rootElement, event));
-    };
-
-    const detachMouseDown = subscribeSharedTargetEvent(
-      targetDocument,
+    const detachMouseDown = observeRootBoundaryEvent(
+      mountedRoot,
       'mousedown',
-      (event) => fallbackMouseDown(event as MouseEvent),
-      false
+      (event, { inRoot }) => handleOutsideMouseDown(event, inRoot),
+      { capture: false, scope: 'document' }
     );
-    const detachFocusIn = subscribeSharedTargetEvent(
-      targetDocument,
+    const detachFocusIn = observeRootBoundaryEvent(
+      mountedRoot,
       'focusin',
-      (event) => fallbackFocusIn(event as FocusEvent),
-      true
+      (_event, { inRoot }) => handleFocusIn(inRoot),
+      { capture: true, filter: 'inside', scope: 'document' }
     );
+
     detachCurrent = () => {
       detachMouseDown();
       detachFocusIn();
@@ -223,9 +184,7 @@ export const attachEditableOutsideFocusBoundaryListener = ({
   };
 
   bindForRoot(rootRef.current);
-  const unsubscribeRootChange = subscribeRootChange?.((nextRoot) => {
-    bindForRoot(nextRoot);
-  });
+  const unsubscribeRootChange = subscribeRootChange?.(bindForRoot);
 
   return () => {
     outsideFocusBoundaryRevision += 1;
@@ -240,17 +199,13 @@ const attachRebindingGlobalDragLifecycleListeners = ({
   rootRef,
   state,
   subscribeRootChange,
-  targetDocument,
 }: {
   editor: ReactRuntimeEditor;
   rootRef: RefObject<HTMLElement | null>;
   state: EditableInputControllerState;
-  subscribeRootChange?: (listener: () => void) => () => void;
-  targetDocument: Document;
+  subscribeRootChange: (listener: () => void) => () => void;
 }) => {
-  let boundDoc: Document | null =
-    rootRef.current?.ownerDocument ??
-    (subscribeRootChange ? null : targetDocument);
+  let boundDoc: Document | null = rootRef.current?.ownerDocument ?? null;
   let detachCurrent: (() => void) | null = boundDoc
     ? attachEditableGlobalDragLifecycleListeners({
         editor,
@@ -259,23 +214,24 @@ const attachRebindingGlobalDragLifecycleListeners = ({
       })
     : null;
 
-  const unsubscribeRootChange = subscribeRootChange?.(() => {
+  const unsubscribeRootChange = subscribeRootChange(() => {
     const nextDoc = rootRef.current?.ownerDocument ?? null;
 
     if (nextDoc === boundDoc) return;
     detachCurrent?.();
     detachCurrent = null;
     boundDoc = nextDoc;
-    if (!boundDoc) return;
-    detachCurrent = attachEditableGlobalDragLifecycleListeners({
-      editor,
-      state,
-      targetDocument: boundDoc,
-    });
+    if (boundDoc) {
+      detachCurrent = attachEditableGlobalDragLifecycleListeners({
+        editor,
+        state,
+        targetDocument: boundDoc,
+      });
+    }
   });
 
   return () => {
-    unsubscribeRootChange?.();
+    unsubscribeRootChange();
     detachCurrent?.();
     detachCurrent = null;
   };
@@ -294,20 +250,33 @@ export const connectEditableRootGlobalLifecycle = ({
   ) => void;
 }) => {
   const { domPhaseScheduler, editor, rootRef, state } = runtime;
+  let lastDocument: Document | null = rootRef.current?.ownerDocument ?? null;
+  const stopTrackDocument = runtime.subscribeRootChange((nextRoot) => {
+    const nextDoc = nextRoot?.ownerDocument ?? null;
 
-  return runtime.onInteractive(() => {
+    if (nextDoc) {
+      if (lastDocument && lastDocument !== nextDoc) {
+        clearDragSession(lastDocument, editor);
+        publishDropIndicator(editor, null);
+      }
+      lastDocument = nextDoc;
+    }
+  });
+
+  const stopInteractive = runtime.onInteractive(() => {
     const targetDocument =
       rootRef.current?.ownerDocument ??
       (typeof document === 'undefined' ? null : document);
     if (!targetDocument) return undefined;
+    const subscribeRootChange = (
+      listener: (node: HTMLElement | null) => void
+    ) => runtime.subscribeRootChange(listener);
     const detachGlobalDragLifecycleListeners =
       attachRebindingGlobalDragLifecycleListeners({
         editor,
         rootRef,
         state,
-        subscribeRootChange: (listener) =>
-          runtime.subscribeRootChange(listener),
-        targetDocument,
+        subscribeRootChange,
       });
     let detachOutsideFocusBoundaryListener: (() => void) | undefined;
     let detachVisualViewportResizeListener: () => void;
@@ -319,9 +288,7 @@ export const connectEditableRootGlobalLifecycle = ({
           readOnly: getReadOnly,
           rootRef,
           state,
-          subscribeRootChange: (listener) =>
-            runtime.subscribeRootChange(listener),
-          targetDocument,
+          subscribeRootChange,
         });
       detachVisualViewportResizeListener =
         attachEditableVisualViewportResizeListener({
@@ -330,8 +297,7 @@ export const connectEditableRootGlobalLifecycle = ({
           rootRef,
           scrollSelectionIntoView,
           state,
-          subscribeRootChange: (listener) =>
-            runtime.subscribeRootChange(listener),
+          subscribeRootChange,
           subscribeSelectionChange: (listener) =>
             runtime.subscribeDOMSelectionChange(listener),
           targetDocument,
@@ -355,4 +321,16 @@ export const connectEditableRootGlobalLifecycle = ({
       );
     });
   });
+
+  return () => {
+    stopTrackDocument();
+    stopInteractive();
+    const targetDocument =
+      rootRef.current?.ownerDocument ??
+      lastDocument ??
+      (typeof document === 'undefined' ? null : document);
+
+    if (targetDocument) clearDragSession(targetDocument, editor);
+    publishDropIndicator(editor, null);
+  };
 };

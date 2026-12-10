@@ -185,35 +185,39 @@ export const attachEditableVisualViewportResizeListener = ({
     let measureGeneration = 0;
     let pendingCancel: (() => void) | null = null;
 
+    const isRevealBlocked = (reason: 'resize' | 'scroll' | 'selectionchange') =>
+      (typeof readOnly === 'function' ? readOnly() : readOnly) ||
+      shouldSkipSelectionScroll(editor) ||
+      (reason !== 'resize' &&
+        Boolean(state?.isComposing || state?.isNativeSelectionDragActive));
+
+    const resolveRevealRoot = (
+      reason: 'resize' | 'scroll' | 'selectionchange',
+      expectedRoot?: HTMLElement
+    ) => {
+      if (isRevealBlocked(reason)) return null;
+      const root = rootRef.current;
+
+      if (
+        !root?.isConnected ||
+        (expectedRoot && root !== expectedRoot) ||
+        !ReactEditor.isFocused(editor) ||
+        !isElementFocused(root) ||
+        isSelectionProbeActive(root) ||
+        (reason === 'selectionchange' && !isVisualViewportShrunk(root))
+      ) {
+        return null;
+      }
+
+      return root;
+    };
+
     const scheduleRevealCheck = (
       reason: 'resize' | 'scroll' | 'selectionchange'
     ) => {
-      const currentReadOnly =
-        typeof readOnly === 'function' ? readOnly() : readOnly;
-      if (currentReadOnly || shouldSkipSelectionScroll(editor)) return;
-      if (
-        reason !== 'resize' &&
-        (state?.isComposing || state?.isNativeSelectionDragActive)
-      ) {
-        return;
-      }
+      const rootElement = resolveRevealRoot(reason);
 
-      const rootElement = rootRef.current;
-
-      if (
-        !rootElement?.isConnected ||
-        !ReactEditor.isFocused(editor) ||
-        !isElementFocused(rootElement) ||
-        isSelectionProbeActive(rootElement)
-      ) {
-        return;
-      }
-      if (
-        reason === 'selectionchange' &&
-        !isVisualViewportShrunk(rootElement)
-      ) {
-        return;
-      }
+      if (!rootElement) return;
 
       measureGeneration += 1;
       const generation = measureGeneration;
@@ -223,51 +227,25 @@ export const attachEditableVisualViewportResizeListener = ({
         key: 'mobile-visual-viewport-reveal',
         read: () => {
           if (generation !== measureGeneration) return null;
-          const isReadOnly =
-            typeof readOnly === 'function' ? readOnly() : readOnly;
-          if (isReadOnly || shouldSkipSelectionScroll(editor)) return null;
-          if (
-            reason !== 'resize' &&
-            (state?.isComposing || state?.isNativeSelectionDragActive)
-          ) {
-            return null;
-          }
-          const liveRoot = rootRef.current;
+          const liveRoot = resolveRevealRoot(reason, rootElement);
 
-          if (
-            !liveRoot?.isConnected ||
-            liveRoot !== rootElement ||
-            !ReactEditor.isFocused(editor) ||
-            !isElementFocused(liveRoot) ||
-            isSelectionProbeActive(liveRoot)
-          ) {
-            return null;
-          }
-          if (
-            reason === 'selectionchange' &&
-            !isVisualViewportShrunk(liveRoot)
-          ) {
-            return null;
-          }
-
-          return readObscuredEditableDOMSelectionRange(liveRoot, editor);
+          return liveRoot
+            ? readObscuredEditableDOMSelectionRange(liveRoot, editor)
+            : null;
         },
         write: (domRange) => {
           pendingCancel = null;
           if (reason === 'scroll' || reason === 'resize') {
             shrinkRevealArmed = false;
           }
-          if (!domRange || generation !== measureGeneration) return;
-          const isReadOnly =
-            typeof readOnly === 'function' ? readOnly() : readOnly;
-          if (isReadOnly || shouldSkipSelectionScroll(editor)) return;
           if (
-            reason !== 'resize' &&
-            (state?.isComposing || state?.isNativeSelectionDragActive)
+            !domRange ||
+            generation !== measureGeneration ||
+            isRevealBlocked(reason) ||
+            !rootRef.current?.isConnected
           ) {
             return;
           }
-          if (!rootRef.current?.isConnected) return;
           shrinkRevealArmed = false;
           suppressSelfScrollUntil = getEditableInputTimestamp() + 120;
           scrollSelectionIntoView(editor, domRange);

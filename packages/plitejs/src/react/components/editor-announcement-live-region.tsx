@@ -1,7 +1,10 @@
+import React, { useRef } from 'react';
+
 import type { Editor, Value } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getLastDeliveredCommitVersion } from '../../core/public-state';
 import { getScreenReaderAnnouncements } from '../../core/screen-reader-announcement';
+import { subscribeEditorDOMScope } from '../../dom/plugin/dom-editor';
 import {
   closestShadowAware,
   containsShadowAware,
@@ -16,30 +19,60 @@ const VISUALLY_HIDDEN_CSS =
 
 type SharedDocumentLiveRegion = {
   count: number;
+  currentOwner: Editor | null;
   element: HTMLSpanElement;
 };
 
+type AnchorReg = { doc: Document; release: () => void };
+
 type AnnouncerRecord = {
-  addDocument: (doc: Document) => () => void;
-  documents: Map<Document, number>;
+  registerAnchor: (anchor: HTMLElement) => () => void;
   speak: (message: string, sourceElement?: HTMLElement | null) => boolean;
 };
 
 const DOCUMENT_LIVE_REGIONS = new WeakMap<Document, SharedDocumentLiveRegion>();
 const ANNOUNCERS = new WeakMap<Editor, AnnouncerRecord>();
 
-const getDefaultDocument = (): Document | null =>
-  typeof document === 'undefined' ? null : document;
-
-const ensureDocumentLiveRegionElement = (
-  doc: Document,
-  entry: SharedDocumentLiveRegion
-): HTMLSpanElement => {
-  if (!entry.element.isConnected && doc.body) {
-    doc.body.append(entry.element);
+const isElementAudible = (region: HTMLElement) => {
+  if (
+    !region.isConnected ||
+    (typeof region.checkVisibility === 'function' &&
+      !region.checkVisibility({ visibilityProperty: true }))
+  ) {
+    return false;
   }
 
-  return entry.element;
+  for (let el: Element | null = region; el; el = getFlatTreeParentElement(el)) {
+    if (
+      el.hasAttribute('hidden') ||
+      el.hasAttribute('inert') ||
+      el.getAttribute('aria-hidden')?.trim().toLowerCase() === 'true'
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const isAnchorAudible = (anchor: HTMLElement) =>
+  anchor.isConnected &&
+  !!anchor.parentElement &&
+  isElementAudible(anchor.parentElement);
+
+const clearHidingAttrs = (el: HTMLElement) => {
+  el.removeAttribute('aria-hidden');
+  el.removeAttribute('inert');
+  el.removeAttribute('hidden');
+};
+
+const clearIfOwned = (doc: Document, owner: Editor) => {
+  const entry = DOCUMENT_LIVE_REGIONS.get(doc);
+
+  if (entry?.currentOwner === owner) {
+    entry.element.replaceChildren();
+    entry.currentOwner = null;
+  }
 };
 
 const acquireDocumentLiveRegion = (doc: Document): (() => void) => {
@@ -54,7 +87,7 @@ const acquireDocumentLiveRegion = (doc: Document): (() => void) => {
     element.setAttribute('role', 'status');
     element.setAttribute('style', VISUALLY_HIDDEN_CSS);
     doc.body?.append(element);
-    entry = { count: 0, element };
+    entry = { count: 0, currentOwner: null, element };
     DOCUMENT_LIVE_REGIONS.set(doc, entry);
   }
   entry.count += 1;
@@ -64,43 +97,16 @@ const acquireDocumentLiveRegion = (doc: Document): (() => void) => {
   return () => {
     if (released) return;
     released = true;
-
     const current = DOCUMENT_LIVE_REGIONS.get(doc);
 
     if (!current) return;
     current.count -= 1;
-    if (current.count <= 0) {
-      current.element.replaceChildren();
-      current.element.remove();
-      DOCUMENT_LIVE_REGIONS.delete(doc);
-    }
+    if (current.count > 0) return;
+    current.currentOwner = null;
+    current.element.replaceChildren();
+    current.element.remove();
+    DOCUMENT_LIVE_REGIONS.delete(doc);
   };
-};
-
-const isElementAudible = (region: HTMLElement) => {
-  if (!region.isConnected) return false;
-  if (
-    typeof region.checkVisibility === 'function' &&
-    !region.checkVisibility({ visibilityProperty: true })
-  ) {
-    return false;
-  }
-
-  for (
-    let element: Element | null = region;
-    element;
-    element = getFlatTreeParentElement(element)
-  ) {
-    if (
-      element.hasAttribute('hidden') ||
-      element.hasAttribute('inert') ||
-      element.getAttribute('aria-hidden')?.trim().toLowerCase() === 'true'
-    ) {
-      return false;
-    }
-  }
-
-  return true;
 };
 
 const focusedDocumentOf = (page: Document): Document => {
@@ -118,57 +124,159 @@ const focusedDocumentOf = (page: Document): Document => {
   }
 };
 
-const chooseDocumentSpeaker = (
-  documents: ReadonlyMap<Document, number>,
+const ancestorDepths = (origin: Element | null) => {
+  const path: Element[] = [];
+
+  for (let el = origin; el; el = getFlatTreeParentElement(el)) path.push(el);
+  return new Map(path.reverse().map((el, i) => [el, i]));
+};
+
+const sharedDepth = (
+  start: Element | null,
+  depths: ReadonlyMap<Element, number>
+) => {
+  for (let el = start; el; el = getFlatTreeParentElement(el)) {
+    const depth = depths.get(el);
+
+    if (depth !== undefined) return depth;
+  }
+  return -1;
+};
+
+const chooseSpeakerAnchor = (
+  anchors: ReadonlyMap<HTMLElement, AnchorReg>,
   sourceElement?: HTMLElement | null
-): HTMLSpanElement | null => {
-  if (sourceElement) {
-    const entry = DOCUMENT_LIVE_REGIONS.get(sourceElement.ownerDocument);
+) => {
+  const focusDepths = new Map<Document, Map<Element, number>>();
+  const focusedDocs = new Map<Document, Document>();
+  const sourceDepths = sourceElement ? ancestorDepths(sourceElement) : null;
 
-    if (!entry) return null;
+  let best: HTMLElement | null = null;
+  let bestAudible = false;
+  let bestFocused = false;
+  let bestDepth = -1;
 
-    return ensureDocumentLiveRegionElement(sourceElement.ownerDocument, entry);
+  for (const anchor of anchors.keys()) {
+    if (!anchor.isConnected) continue;
+    const doc = anchor.ownerDocument;
+    const audible = isAnchorAudible(anchor);
+
+    if (sourceElement && sourceDepths) {
+      if (doc !== sourceElement.ownerDocument || !audible) continue;
+      const depth = sharedDepth(anchor.parentElement, sourceDepths);
+
+      if (!best || depth > bestDepth) {
+        best = anchor;
+        bestDepth = depth;
+      }
+      continue;
+    }
+
+    const page = pageOf(doc);
+    let focusedDoc = focusedDocs.get(page);
+
+    if (!focusedDoc) {
+      focusedDocs.set(page, (focusedDoc = focusedDocumentOf(page)));
+    }
+    let depths = focusDepths.get(doc);
+
+    if (!depths) {
+      focusDepths.set(doc, (depths = ancestorDepths(getActiveElement(doc))));
+    }
+    const inFocusedDoc = doc === focusedDoc;
+    const depth = sharedDepth(anchor.parentElement, depths);
+
+    if (
+      !best ||
+      (audible && !bestAudible) ||
+      (audible === bestAudible &&
+        ((inFocusedDoc && !bestFocused) ||
+          (inFocusedDoc === bestFocused && depth > bestDepth)))
+    ) {
+      best = anchor;
+      bestAudible = audible;
+      bestFocused = inFocusedDoc;
+      bestDepth = depth;
+    }
   }
 
-  let fallback: HTMLSpanElement | null = null;
-
-  for (const doc of documents.keys()) {
-    const entry = DOCUMENT_LIVE_REGIONS.get(doc);
-
-    if (!entry) continue;
-
-    const element = ensureDocumentLiveRegionElement(doc, entry);
-
-    if (!element.isConnected) continue;
-    if (doc === focusedDocumentOf(pageOf(doc))) return element;
-    fallback ??= element;
-  }
-
-  return fallback;
+  return best;
 };
 
 const createAnnouncer = (owner: Editor): AnnouncerRecord => {
-  const documents = new Map<Document, number>();
-  let totalRefs = 0;
+  const anchors = new Map<HTMLElement, AnchorReg>();
   let lastVersion = getLastDeliveredCommitVersion(owner);
-  let lastSpeaker: HTMLSpanElement | null = null;
+  let lastSpeakerDoc: Document | null = null;
+
+  const hasAnchorInDoc = (doc: Document) => {
+    for (const reg of anchors.values()) {
+      if (reg.doc === doc) return true;
+    }
+    return false;
+  };
+
+  const syncAnchorDocs = () => {
+    for (const [anchor, reg] of anchors) {
+      const currentDoc = anchor.ownerDocument;
+
+      if (currentDoc === reg.doc) continue;
+      const prevDoc = reg.doc;
+
+      reg.doc = currentDoc;
+      reg.release();
+      reg.release = acquireDocumentLiveRegion(currentDoc);
+      if (!hasAnchorInDoc(prevDoc)) {
+        clearIfOwned(prevDoc, owner);
+        if (lastSpeakerDoc === prevDoc) lastSpeakerDoc = null;
+      }
+    }
+  };
 
   const speak = (text: string, sourceElement?: HTMLElement | null): boolean => {
     const trimmed = text.trim();
 
-    if (!trimmed) return false;
-    if (sourceElement && !isElementAudible(sourceElement)) return false;
+    if (!trimmed || (sourceElement && !isElementAudible(sourceElement))) {
+      return false;
+    }
 
-    const next = chooseDocumentSpeaker(documents, sourceElement);
+    syncAnchorDocs();
+    const winning = chooseSpeakerAnchor(anchors, sourceElement);
+    const targetDoc =
+      winning?.ownerDocument ?? sourceElement?.ownerDocument ?? null;
+    const entry = targetDoc ? DOCUMENT_LIVE_REGIONS.get(targetDoc) : undefined;
 
-    if (!next) return false;
-    if (lastSpeaker && lastSpeaker !== next) lastSpeaker.replaceChildren();
+    if (!targetDoc || !entry) return false;
 
-    const message = next.ownerDocument.createElement('span');
+    const { element } = entry;
+
+    if (!isElementAudible(element)) {
+      clearHidingAttrs(element);
+      const host =
+        (winning &&
+        winning.ownerDocument === targetDoc &&
+        isAnchorAudible(winning)
+          ? winning.parentElement
+          : null) ??
+        (sourceElement &&
+        sourceElement.ownerDocument === targetDoc &&
+        isElementAudible(sourceElement)
+          ? sourceElement.parentElement
+          : null) ??
+        targetDoc.body;
+
+      if (host && element.parentElement !== host) host.append(element);
+    }
+
+    if (lastSpeakerDoc && lastSpeakerDoc !== targetDoc) {
+      clearIfOwned(lastSpeakerDoc, owner);
+    }
+
+    const message = element.ownerDocument.createElement('span');
 
     message.textContent = trimmed;
-    next.replaceChildren(message);
-    lastSpeaker = next;
+    element.replaceChildren(message);
+    entry.currentOwner = owner;
+    lastSpeakerDoc = targetDoc;
 
     return true;
   };
@@ -176,19 +284,17 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
   const unsubscribe = owner.subscribeCommit((commit) => {
     if (commit.version <= lastVersion) return;
     lastVersion = commit.version;
-
     const messages = getScreenReaderAnnouncements(commit.effects);
 
-    if (messages.length === 0) return;
-
-    speak(messages.join(' '));
+    if (messages.length > 0) speak(messages.join(' '));
   });
+  const stopDomScope = subscribeEditorDOMScope(owner, syncAnchorDocs);
 
-  const addDocument = (doc: Document) => {
-    const releaseRegion = acquireDocumentLiveRegion(doc);
+  const registerAnchor = (anchor: HTMLElement) => {
+    const doc = anchor.ownerDocument;
+    const reg: AnchorReg = { doc, release: acquireDocumentLiveRegion(doc) };
 
-    documents.set(doc, (documents.get(doc) ?? 0) + 1);
-    totalRefs += 1;
+    anchors.set(anchor, reg);
 
     let released = false;
 
@@ -196,48 +302,46 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
       if (released) return;
       released = true;
 
-      const nextDocCount = (documents.get(doc) ?? 1) - 1;
+      const currentDoc = reg.doc;
+      const entry = DOCUMENT_LIVE_REGIONS.get(currentDoc);
 
-      if (nextDocCount <= 0) {
-        documents.delete(doc);
-        if (lastSpeaker?.ownerDocument === doc) {
-          lastSpeaker.replaceChildren();
-          lastSpeaker = null;
-        }
-      } else {
-        documents.set(doc, nextDocCount);
+      if (
+        entry &&
+        entry.count > 1 &&
+        currentDoc.body &&
+        (entry.element.parentElement === anchor.parentElement ||
+          !entry.element.isConnected)
+      ) {
+        clearHidingAttrs(entry.element);
+        currentDoc.body.append(entry.element);
       }
 
-      totalRefs -= 1;
-      releaseRegion();
+      anchors.delete(anchor);
+      if (!hasAnchorInDoc(currentDoc)) {
+        clearIfOwned(currentDoc, owner);
+        if (lastSpeakerDoc === currentDoc) lastSpeakerDoc = null;
+      }
+      reg.release();
 
-      if (totalRefs <= 0) {
-        if (lastSpeaker) {
-          lastSpeaker.replaceChildren();
-          lastSpeaker = null;
+      if (anchors.size === 0) {
+        if (lastSpeakerDoc) {
+          clearIfOwned(lastSpeakerDoc, owner);
+          lastSpeakerDoc = null;
         }
+        stopDomScope();
         unsubscribe();
         ANNOUNCERS.delete(owner);
       }
     };
   };
 
-  return { addDocument, documents, speak };
+  return { registerAnchor, speak };
 };
 
 const isWithinAny = (
   target: Node | null,
   containers: ReadonlyArray<HTMLElement | null | undefined>
-): boolean => {
-  if (!target) return false;
-  for (const container of containers) {
-    if (container && containsShadowAware(container, target)) {
-      return true;
-    }
-  }
-
-  return false;
-};
+) => !!target && containers.some((c) => !!c && containsShadowAware(c, target));
 
 export const canDeliverViewportJump = ({
   reason,
@@ -256,13 +360,12 @@ export const canDeliverViewportJump = ({
     if (reason === 'scroll') {
       return isWithinAny(active, [sourceElement, ...scrollElements]);
     }
-    if (!active) return true;
-    if (isWithinAny(active, [sourceElement, ...scrollElements])) return true;
+    if (!active || isWithinAny(active, [sourceElement, ...scrollElements])) {
+      return true;
+    }
 
     const activeEditorHost = closestShadowAware(active, '[data-editor="true"]');
 
-    // Explicit jump from external chrome (outline/TOC/Find) is allowed, but
-    // never hijack speech while focus lives inside a different editor view.
     return (
       activeEditorHost === null ||
       containsShadowAware(sourceElement, activeEditorHost) ||
@@ -270,26 +373,22 @@ export const canDeliverViewportJump = ({
     );
   }
 
-  // Standalone grid without `tableRef`: allow explicit jumps and focused scroll containers.
   if (reason === 'jump') return true;
 
   const connectedScrollers = scrollElements.filter(
     (el): el is HTMLElement => el != null && el.isConnected
   );
 
-  if (connectedScrollers.length === 0) return true;
+  return (
+    connectedScrollers.length === 0 ||
+    connectedScrollers.some((scroller) => {
+      const active = getActiveElement(scroller.ownerDocument);
 
-  return connectedScrollers.some((scroller) => {
-    const active = getActiveElement(scroller.ownerDocument);
-
-    return active !== null && containsShadowAware(scroller, active);
-  });
+      return active !== null && containsShadowAware(scroller, active);
+    })
+  );
 };
 
-/**
- * Speak a view-local message through the document's shared polite live region
- * without mutating document state or bumping commit versions.
- */
 export const announceToEditorLiveRegion = <
   V extends Value,
   TPlugins extends readonly unknown[],
@@ -297,46 +396,36 @@ export const announceToEditorLiveRegion = <
   editor: Editor<V, TPlugins>,
   message: string,
   sourceElement?: HTMLElement | null
-): boolean => {
-  const announcer = ANNOUNCERS.get(getEditorRuntimeOwner(editor));
+): boolean =>
+  ANNOUNCERS.get(getEditorRuntimeOwner(editor))?.speak(
+    message,
+    sourceElement
+  ) ?? false;
 
-  if (!announcer) return false;
-
-  return announcer.speak(message, sourceElement);
-};
-
-const registerEditorAnnouncementDocument = <
+export const EditorAnnouncementLiveRegion = <
   V extends Value,
   TPlugins extends readonly unknown[],
->(
-  editor: Editor<V, TPlugins>,
-  doc: Document | null
-): (() => void) => {
-  if (!doc) return () => {};
+>({
+  editor,
+}: {
+  editor: Editor<V, TPlugins>;
+}) => {
+  const anchorRef = useRef<HTMLSpanElement>(null);
 
-  const owner = getEditorRuntimeOwner(editor);
-  let announcer = ANNOUNCERS.get(owner);
-
-  if (!announcer) {
-    announcer = createAnnouncer(owner);
-    ANNOUNCERS.set(owner, announcer);
-  }
-
-  return announcer.addDocument(doc);
-};
-
-export const useEditorAnnouncementLiveRegion = <
-  V extends Value,
-  TPlugins extends readonly unknown[],
->(
-  editor: Editor<V, TPlugins>
-) => {
   useIsomorphicLayoutEffect(() => {
-    const rootDoc =
-      (
-        editor as { api?: { dom?: { root?: () => HTMLElement | null } } }
-      ).api?.dom?.root?.()?.ownerDocument ?? getDefaultDocument();
+    const anchor = anchorRef.current;
 
-    return registerEditorAnnouncementDocument(editor, rootDoc);
+    if (!anchor) return undefined;
+    const owner = getEditorRuntimeOwner(editor);
+    let announcer = ANNOUNCERS.get(owner);
+
+    if (!announcer) {
+      announcer = createAnnouncer(owner);
+      ANNOUNCERS.set(owner, announcer);
+    }
+
+    return announcer.registerAnchor(anchor);
   }, [editor]);
+
+  return <span data-editor-live-region-anchor="" hidden ref={anchorRef} />;
 };

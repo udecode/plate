@@ -134,6 +134,7 @@ export const steps = [
       'packages/plitejs/src/dom/utils/drag-session.ts',
       'packages/plitejs/src/react/editable/clipboard-input-strategy.ts',
       'packages/plitejs/src/react/editable/editable-surface-controller.ts',
+      'packages/plitejs/src/react/editable/editable-surface-drag.ts',
       'packages/plitejs/src/react/components/editable.tsx',
       'packages/platejs/src/features/dnd/',
       'packages/platejs/src/react/features/dnd/',

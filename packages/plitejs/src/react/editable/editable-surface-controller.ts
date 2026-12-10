@@ -704,7 +704,6 @@ export const createEditableSurfaceController = ({
     },
     onPaste: (e: React.ClipboardEvent<HTMLDivElement>) =>
       ev().clipboard.onPaste(e),
-    ref: holder.callback,
   };
 
   const ownedEventBindings = guardForeignSurfaceEvents(
@@ -815,6 +814,19 @@ export const createEditableSurfaceController = ({
 
   syncRuntimeConfig();
 
+  const syncForwardedRef = () => {
+    if (lastForwardedRef === boundForwardedRef) return;
+    const currentRoot = runtime.rootRef.current;
+
+    if (boundForwardedRef !== undefined) {
+      assignForwardedRef(boundForwardedRef, null);
+    }
+    boundForwardedRef = currentRoot ? lastForwardedRef : undefined;
+    if (currentRoot) {
+      assignForwardedRef(boundForwardedRef, currentRoot);
+    }
+  };
+
   const syncProps = (nextProps: EditableSurfaceLiveProps) => {
     props = nextProps;
     lastForwardedRef = nextProps.forwardedRef;
@@ -822,6 +834,7 @@ export const createEditableSurfaceController = ({
   };
 
   const syncLayout = () => {
+    syncForwardedRef();
     runtime.importUnreadPressCaret();
     syncRuntimeConfig();
     if (connected) syncDynamicSlots();

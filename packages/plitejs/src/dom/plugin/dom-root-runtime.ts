@@ -133,12 +133,6 @@ export type DOMRootRuntimeOptions<TRoot extends HTMLElement> = Omit<
     isOwnedInputTarget?: (target: Node) => boolean;
     nodeSelectionFocus?: () => HTMLElement | null;
     onRegisterBoundary?: (boundary: DOMCoverageBoundary) => void;
-    /**
-     * When true, defer creating and connecting DOMIntegrityObserver and
-     * DOMSyncMutationOwnership until `activateInteractive()` or `wake()` is
-     * called, and instantiate DOMPhaseScheduler lazily on first schedule or wake.
-     */
-    deferObserver?: boolean;
     onWake?: () => void;
     testRootFacts?: DOMRootFactOverrides;
   };
@@ -147,6 +141,15 @@ type MountedViews = {
   readonly topDocuments: Map<Document, Set<DOMRootRuntime>>;
   readonly views: Set<AnyEditor>;
 };
+
+const NOOP_CANCEL = () => {};
+const EMPTY_SCHEDULER_DIAGNOSTICS = Object.freeze({
+  flushes: 0,
+  lastFlushPhases: Object.freeze([]),
+  loopLimitHits: 0,
+  loopRestarts: 0,
+  maxObservedPasses: 0,
+});
 
 const DOM_ROOT_RUNTIME_BY_ROOT = new WeakMap<HTMLElement, DOMRootRuntime>();
 const DOM_ROOT_RUNTIMES_BY_EDITOR = new WeakMap<object, Set<DOMRootRuntime>>();
@@ -1164,7 +1167,7 @@ export type ObserveRootBoundaryEventOptions = Readonly<{
   scope?: 'document' | 'window';
 }>;
 
-export const isEventInsideRoot = (
+const isEventInsideRoot = (
   root: Element,
   event: Event,
   seen?: WeakSet<Event>
@@ -2081,18 +2084,20 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       getRoot: () =>
         this.rootRef.current?.getAttribute('data-editor-root') ?? 'main',
     });
-    if (!options.deferObserver) {
-      this.ensureScheduler();
-      this.ensureObserverInstances();
-    }
+    this.ensureObserverInstances();
     this.domPhaseScheduler = {
       destroy: () => {
         this.destroyScheduler();
       },
-      diagnostics: () => this.ensureScheduler().diagnostics(),
+      diagnostics: () =>
+        this.schedulerImplementation?.diagnostics() ??
+        (this.destroyed
+          ? EMPTY_SCHEDULER_DIAGNOSTICS
+          : this.ensureScheduler().diagnostics()),
       flush: () => this.schedulerImplementation?.flush(),
       pending: () => this.schedulerImplementation?.pending() ?? 0,
       schedule: (phase, label, callback, scheduleOptions) => {
+        if (this.destroyed) return NOOP_CANCEL;
         const scheduler = this.ensureScheduler();
         const { generation } = this;
         const scheduledCallback = (frameTime?: number) => {
@@ -2162,12 +2167,14 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
         onRepair: o.onRepair,
         resolvePath: o.resolvePath,
         schedule: (callback, scheduleOptions) =>
-          this.ensureScheduler().schedule(
-            'dom-write',
-            'dom-integrity-repair',
-            callback,
-            scheduleOptions
-          ),
+          this.destroyed
+            ? NOOP_CANCEL
+            : this.ensureScheduler().schedule(
+                'dom-write',
+                'dom-integrity-repair',
+                callback,
+                scheduleOptions
+              ),
       });
     }
 
@@ -2185,7 +2192,14 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
   get domSyncMutationOwnership(): DOMSyncMutationOwnership {
     return (this._own ??= new DOMSyncMutationOwnership(
       (phase, label, callback, scheduleOptions) =>
-        this.ensureScheduler().schedule(phase, label, callback, scheduleOptions)
+        this.destroyed
+          ? NOOP_CANCEL
+          : this.ensureScheduler().schedule(
+              phase,
+              label,
+              callback,
+              scheduleOptions
+            )
     ));
   }
 
@@ -2221,7 +2235,10 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       () => this.installDOMPhaseScheduler(),
       () => this.registerRootOwner(),
       () => {
-        if (!this._opts.deferObserver) this.activateInteractive();
+        const observer = this.ensureObserverInstances();
+
+        this._own?.connect(this.rootRef.current);
+        observer.connect(this.rootRef.current);
       },
       () => this._opts.afterRootMount?.(this.rootRef.current),
     ]);
@@ -2274,20 +2291,12 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     return this.ensureObserverInstances().diagnostics();
   }
 
-  get hostLanguage() {
-    return this.facts?.language ?? '';
-  }
-
   get isAndroidHost() {
     return this.facts?.platform === 'android';
   }
 
   get isAppleHost() {
     return this.facts?.platform === 'apple';
-  }
-
-  get isBlinkHost() {
-    return this.facts?.engine === 'blink';
   }
 
   get isGeckoHost() {
@@ -2359,15 +2368,6 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
   prepareHostCommit(activeOnly = false): boolean {
     if (activeOnly && !this._obs && !this._own) return false;
-    if (
-      !activeOnly &&
-      this._opts.deferObserver &&
-      !this._active &&
-      this.connected &&
-      this.rootRef.current
-    ) {
-      this.activateInteractive();
-    }
     this._obs?.pauseForHostCommit();
     this._own?.pauseForHostCommit();
 
@@ -2413,7 +2413,6 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
   }
 
   private syncObservers(root: TRoot | null) {
-    if (root && this._opts.deferObserver) return;
     this._own?.setRoot(root);
     this._obs?.setRoot(root);
   }
@@ -2425,7 +2424,6 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     const previousFacts = this.facts;
 
     this.generation += 1;
-    if (this._opts.deferObserver) this._active = false;
     const teardownError = captureDOMRootRuntimeSteps([
       () => this._opts.beforeRootTeardown?.(this.rootRef.current),
       () => this.domInputRuntime.reset(),
@@ -2451,7 +2449,6 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     ]);
 
     if (activationError) {
-      if (this._opts.deferObserver) this._active = false;
       captureDOMRootRuntimeSteps([
         () => this._opts.beforeRootTeardown?.(root),
         () => this.unregisterRootOwner(),

@@ -129,7 +129,7 @@ export const runTopLevelCommandUpdate = <TEditor extends BaseEditor<any, any>>(
 ): boolean | undefined => {
   try {
     return editor.update((tx) => {
-      if (!fn(tx)) {
+      if (fn(tx) === false) {
         throw LIVE_COMMAND_CANCELLED;
       }
 

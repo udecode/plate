@@ -128,7 +128,7 @@ import {
   createPliteViewSelectionDecorationSource,
   usePliteViewSelectionPresence,
 } from '../view-selection-decoration';
-import { useEditorAnnouncementLiveRegion } from './editor-announcement-live-region';
+import { EditorAnnouncementLiveRegion } from './editor-announcement-live-region';
 
 const EMPTY_DECORATIONS: ReadonlyArray<DecorationSource<any, React.ReactNode>> =
   Object.freeze([]);
@@ -445,10 +445,9 @@ const OwnedEditorRootContent = <
     true
   );
 
-  useEditorAnnouncementLiveRegion(owner);
-
   return (
     <>
+      <EditorAnnouncementLiveRegion editor={owner} />
       <RuntimeModelCommitSubscriber
         editor={owner}
         onChange={handleSelectorChange}

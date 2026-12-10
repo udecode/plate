@@ -9,6 +9,7 @@ import {
   containsShadowAware,
   isElementFocused,
   isNestedEditableOrInput,
+  subscribeEditorDOMScope,
 } from '../../dom/plite-dom.internal';
 import {
   ElementApi,
@@ -22,7 +23,6 @@ import {
   type NodeKey,
 } from '../../facade';
 import type { Editor } from '../editor/Editor';
-import { subscribePlateEditableScope } from '../internal/plate-context';
 import {
   isPointDrag,
   tryFocusOrAppendTrailingBlockBelow,
@@ -1501,7 +1501,7 @@ export function NodeSelectionDrag({
     };
 
     sync();
-    const stopScope = subscribePlateEditableScope(editor, sync);
+    const stopScope = subscribeEditorDOMScope(editor, sync);
 
     return () => {
       stopScope();

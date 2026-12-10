@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { subscribeEditorDOMScope } from '../../dom/plite-dom.internal';
 import {
   getCarriedCaretEditor,
   getInternalEditorRuntimeOwner,
@@ -477,37 +478,6 @@ export function usePlateRenderContext(fallbackEditor: Editor) {
   };
 }
 
-const editableScopeListeners = new WeakMap<object, Set<() => void>>();
-
-export function notifyPlateEditableScope(editor: object) {
-  const listeners = editableScopeListeners.get(editor);
-
-  if (!listeners) return;
-  for (const listener of [...listeners]) {
-    listener();
-  }
-}
-
-export function subscribePlateEditableScope(
-  editor: object,
-  listener: () => void
-): () => void {
-  let listeners = editableScopeListeners.get(editor);
-
-  if (!listeners) {
-    listeners = new Set();
-    editableScopeListeners.set(editor, listeners);
-  }
-  listeners.add(listener);
-
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      editableScopeListeners.delete(editor);
-    }
-  };
-}
-
 export function PlateMountedView({
   children,
   editableRef,
@@ -560,7 +530,7 @@ export function PlateMountedView({
     };
 
     sync();
-    const stopScope = subscribePlateEditableScope(editor, sync);
+    const stopScope = subscribeEditorDOMScope(editor, sync);
 
     return () => {
       stopScope();

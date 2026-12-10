@@ -34,6 +34,7 @@ export type {
   ScrollIntoViewTarget,
   ScrollMargin,
 } from './plugin/dom-editor';
+export { subscribeEditorDOMScope } from './plugin/dom-editor';
 export type { DOMPlugin, DOMPluginTypes } from './plugin/with-dom';
 export type { DOMEditorOptions } from './plugin/with-dom';
 export { dom } from './plugin/with-dom';

@@ -111,6 +111,10 @@ const { setEditorLifecycleErrorSink } =
 const { getOwnerStore } = await import('../src/core/owner-store');
 const { getLiveSelection } = await import('../src/core/state-view');
 const { DOMEditor } = await import('../src/dom/internal');
+const { beginDragSession, readDragSession } =
+  await import('../src/dom/utils/drag-session');
+const { publishDropIndicator, readDropIndicator } =
+  await import('../src/dom/utils/drop-indicator');
 const { EditableDOMRuntime, getMountedEditableDOMRuntime } =
   await import('../src/react/editable/editable-dom-runtime');
 const { attachEditableVisualViewportResizeListener, isVisualViewportShrunk } =
@@ -429,6 +433,122 @@ await runCase('root-swap-global-drag-rebind', async () => {
     } else {
       delete (domWindow as unknown as Record<string, unknown>).visualViewport;
     }
+  }
+});
+
+// 2b. Cold root drag teardown & cold dragenter wake
+await runCase('cold-drag-teardown-and-dragenter-wake', async () => {
+  const doc = domWindow.document;
+  const editor = createEditor({
+    initialValue: [{ children: [{ text: 'cold drag' }], type: 'p' }],
+  });
+  const runtime = new EditableDOMRuntime({ editor: editor as never });
+  const disconnect = runtime.connect();
+  const rootEl = doc.createElement('div');
+  const host = doc.createElement('div');
+
+  doc.body.append(rootEl, host);
+  const reactRoot = createRoot(host);
+
+  const Harness = () => {
+    React.useEffect(
+      () =>
+        connectEditableRootGlobalLifecycle({
+          getReadOnly: () => true,
+          runtime,
+          scrollSelectionIntoView: () => {},
+        }),
+      []
+    );
+    return null;
+  };
+
+  try {
+    runtime.setRoot(rootEl);
+    flushSync(() => {
+      reactRoot.render(React.createElement(Harness));
+    });
+    await flushTimers(15);
+
+    const store = new Map<string, string>();
+    const fakeTransfer = {
+      clearData: () => store.clear(),
+      getData: (type: string) => store.get(type) ?? '',
+      setData: (type: string, value: string) => {
+        store.set(type, value);
+      },
+      get types() {
+        return [...store.keys()];
+      },
+    };
+
+    const started = beginDragSession({
+      copyOnly: true,
+      dataTransfer: fakeTransfer as never,
+      document: doc,
+      draggedBlock: true,
+      source: { keys: ['k0' as never], kind: 'nodes' },
+      sourceEditor: editor as never,
+    });
+
+    assert.ok(started, 'cold root drag session must start');
+    assert.ok(
+      readDragSession(doc, fakeTransfer),
+      'cold root drag session must be readable before teardown'
+    );
+    publishDropIndicator(editor, {
+      axis: 'y',
+      edge: 'before',
+      key: 'k0' as never,
+      line: { height: 0, width: 100, x: 0, y: 10 },
+    });
+    assert.ok(readDropIndicator(editor));
+
+    // Unmount while still cold -> must clear source-owned drag session and drop indicator.
+    reactRoot.unmount();
+    await flushTimers(15);
+    assert.equal(
+      readDragSession(doc, fakeTransfer),
+      null,
+      'cold root teardown must clear source-owned drag session'
+    );
+    assert.equal(
+      readDropIndicator(editor),
+      null,
+      'cold root teardown must clear drop indicator'
+    );
+    assertReached('cold-drag-teardown-cleared', true);
+
+    // Cold dragenter wakes the root and attaches global dragend listener.
+    const host2 = doc.createElement('div');
+
+    doc.body.append(host2);
+    const reactRoot2 = createRoot(host2);
+
+    try {
+      flushSync(() => {
+        reactRoot2.render(React.createElement(Harness));
+      });
+      await flushTimers(15);
+
+      rootEl.dispatchEvent(new domWindow.Event('dragenter', { bubbles: true }));
+      runtime.state.isDraggingInternally = true;
+      doc.dispatchEvent(new domWindow.Event('dragend'));
+      assert.equal(
+        runtime.state.isDraggingInternally,
+        false,
+        'cold dragenter must wake interactive global drag lifecycle listeners'
+      );
+      assertReached('cold-dragenter-woke-lifecycle', true);
+    } finally {
+      reactRoot2.unmount();
+      host2.remove();
+    }
+  } finally {
+    disconnect();
+    rootEl.remove();
+    host.remove();
+    editor.destroy();
   }
 });
 

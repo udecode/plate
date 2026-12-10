@@ -324,14 +324,6 @@ export const EditableDOMRoot = (
     []
   );
 
-  const rootRefCallback = useMemo(() => {
-    const base = controller.rootRefCallback;
-
-    return forwardedRef === undefined
-      ? base
-      : (node: HTMLDivElement | null) => base(node);
-  }, [controller, forwardedRef]);
-
   const supportsBeforeInput = useSyncExternalStore(
     runtime.subscribeHostFacts,
     () => runtime.supportsBeforeInput,
@@ -409,7 +401,7 @@ export const EditableDOMRoot = (
       data-editor-root={editorRoot}
       data-editor-virtualized={isFlowVirtualized ? 'true' : undefined}
       {...controller.ownedEventBindings}
-      ref={rootRefCallback}
+      ref={controller.rootRefCallback}
       // Keep server markup and the first client render identical. Once
       // hydration completes, mounted-root facts can disable replacement
       // features in browsers without `beforeinput`.

@@ -90,7 +90,6 @@ export {
   focusedElementOnPage,
   hasMountedDOMRoot,
   isElementFocused,
-  isEventInsideRoot,
   isSelectionOwnedByEditable,
   isSelectionProbeActive,
   observeRootBoundaryEvent,

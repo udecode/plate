@@ -1031,7 +1031,9 @@ const sameEditableTextProps = (
   }) &&
   sameZeroWidth(left.zeroWidth, right.zeroWidth);
 
-export const EditableText = React.memo(
-  EditableTextInner,
-  sameEditableTextProps
-) as typeof EditableTextInner;
+export const EditableText =
+  /* @__PURE__ */
+  React.memo(
+    EditableTextInner,
+    sameEditableTextProps
+  ) as typeof EditableTextInner;

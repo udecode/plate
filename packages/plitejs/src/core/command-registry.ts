@@ -653,22 +653,21 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
       !isEditorLensView(editor) &&
       !isBuildingTransactionSpec(owner);
 
-    return (
-      located !== null &&
-      applyCommandEvaluationResult(
-        editor,
-        command,
-        evaluateCommandChain(
+    return located === null
+      ? false
+      : applyCommandEvaluationResult(
           editor,
           command,
-          located,
-          resolveTargetFor,
-          false,
-          canRunLive
-        ),
-        activeTx
-      )
-    );
+          evaluateCommandChain(
+            editor,
+            command,
+            located,
+            resolveTargetFor,
+            false,
+            canRunLive
+          ),
+          activeTx
+        );
   };
   const run = (activeTx?: LiveCommandTransaction) => {
     const resolution = resolveTargetFor(input);

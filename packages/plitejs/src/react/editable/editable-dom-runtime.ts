@@ -950,7 +950,6 @@ export class EditableDOMRuntime {
     this.readOnlyValue = readOnly;
     this.rootRuntime = new DOMRootRuntime({
       adapter: this,
-      deferObserver: true,
       onWake: () => {
         this.ensureInteractive();
       },
@@ -1360,20 +1359,12 @@ export class EditableDOMRuntime {
     return this.inputController.state;
   }
 
-  get hostLanguage() {
-    return this.rootRuntime.hostLanguage;
-  }
-
   get isAndroidHost() {
     return this.rootRuntime.isAndroidHost;
   }
 
   get isAppleHost() {
     return this.rootRuntime.isAppleHost;
-  }
-
-  get isBlinkHost() {
-    return this.rootRuntime.isBlinkHost;
   }
 
   get isGeckoHost() {

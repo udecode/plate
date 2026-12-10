@@ -224,6 +224,8 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'isElementFocused is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#isNestedEditableOrInput':
     'isNestedEditableOrInput is a Plite DOM helper not re-exported by platejs/dom.',
+  'plitejs/dom#subscribeEditorDOMScope':
+    'subscribeEditorDOMScope is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#writeEditableDOMSelection':
     'writeEditableDOMSelection is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#DOMSelectionSnapshot':
