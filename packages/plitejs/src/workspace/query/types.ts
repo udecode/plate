@@ -1,4 +1,3 @@
-import type { CriticalPathResult } from '../../calc/types';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import type {
   SensitivityLabel,
@@ -6,15 +5,6 @@ import type {
 } from '../../core/sensitivity';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
-import type {
-  MessagePortEventLike,
-  MessagePortLike,
-} from '../../sync/wire/multi-tab-types';
-import type {
-  DocumentBlockBatch,
-  DocumentBlockQuery,
-  DocumentSkeleton,
-} from '../../sync/wire/skeleton';
 import type { DocId, DocSummary, ShapeFilter, Workspace } from '../types';
 
 /** Scalar value bound into or returned from `SqliteQueryDriver`. */
@@ -36,12 +26,10 @@ export type SqliteStatement = Readonly<{
  */
 export type SqliteQueryDriver = Readonly<{
   /**
-   * Optional atomic batch executor.
-   * Implement this for runtimes that forbid SQL `BEGIN`/`COMMIT` (Cloudflare D1, DO SQLite)
-   * or expose native transaction helpers (`better-sqlite3`, `bun:sqlite`, `expo-sqlite`).
-   * When omitted, the store serializes batches behind an internal write queue with `BEGIN IMMEDIATE`.
+   * Required atomic batch executor.
+   * Executes all statements in a single SQLite transaction (native transaction helper or D1/DO batch).
    */
-  batch?: (statements: readonly SqliteStatement[]) => Promise<void> | void;
+  batch: (statements: readonly SqliteStatement[]) => Promise<void> | void;
   /** Optional driver teardown called when `WorkspaceQueryStore.close()` finishes. */
   close?: () => Promise<void> | void;
   /** Executes a single parameterized DDL or write statement. */
@@ -103,14 +91,10 @@ export type CreateWorkspaceQueryStoreOptions = Readonly<{
   labelProperty?: string;
   /** Sensitivity lattice governing clearance checks (default `DEFAULT_SENSITIVITY_LATTICE`). */
   sensitivityLattice?: SensitivityLattice;
-  /** Opt-in per-block SQLite cache (`doc_blocks` / `doc_skeletons` / `doc_block_heights`) for O(K) lazy hydration (default `false`). */
-  storeBlocks?: boolean;
   /** Safe SQLite table prefix (`[A-Za-z_][A-Za-z0-9_]{0,31}`, default `'wq_'`). */
   tablePrefix?: string;
   /** Allowlisted FTS5 tokenizer preset (default `'unicode61'`). */
   tokenizer?: FtsTokenizerSpec;
-  /** Optional pluggable vector index adapter for `hybridSearchDocs()` RRF search. */
-  vectorIndex?: VectorIndexAdapter;
 }>;
 
 /** Structured predicate AST for querying `#1` CRDT records and joined IVM rows. */
@@ -210,109 +194,6 @@ export type DocSearchPage = Readonly<{
   items: readonly DocSearchHit[];
   nextCursor: string | null;
   totalCount?: number;
-}>;
-
-/** Candidate hit returned by a pluggable `VectorIndexAdapter`. */
-export type VectorSearchHit = Readonly<{
-  /** Optional content hash bound to the embedding for strict stale-vector filtering. */
-  contentHash?: string;
-  docId: DocId;
-  metadata?: Readonly<Record<string, EditorJsonValue>>;
-  score: number;
-}>;
-
-/** Request payload passed to `VectorIndexAdapter.search`. */
-export type VectorSearchRequest = Readonly<{
-  limit: number;
-  signal?: AbortSignal;
-  vector: readonly number[] | Float32Array;
-  where?: ShapeFilter;
-}>;
-
-/** Embedding entry accepted by `VectorIndexAdapter.upsert`. */
-export type VectorUpsertEntry = Readonly<{
-  contentHash?: string;
-  docId: DocId;
-  metadata?: Readonly<Record<string, EditorJsonValue>>;
-  vector: readonly number[] | Float32Array;
-}>;
-
-/**
- * Neutral bring-your-own-embeddings port for `#9`/`#20` `WorkspaceQueryStore`.
- * Mutable adapters that expose `upsert` must also implement `remove` and `clear`
- * so deletions, revocations, and content invalidations purge embeddings fail-closed.
- */
-export type VectorIndexAdapter =
-  | Readonly<{
-      clear: () => Promise<void> | void;
-      dimensions?: number;
-      remove: (docIds: readonly DocId[]) => Promise<void> | void;
-      search: (
-        request: VectorSearchRequest
-      ) => Promise<readonly VectorSearchHit[]> | readonly VectorSearchHit[];
-      upsert: (entries: readonly VectorUpsertEntry[]) => Promise<void> | void;
-    }>
-  | Readonly<{
-      clear?: () => Promise<void> | void;
-      dimensions?: number;
-      remove?: (docIds: readonly DocId[]) => Promise<void> | void;
-      search: (
-        request: VectorSearchRequest
-      ) => Promise<readonly VectorSearchHit[]> | readonly VectorSearchHit[];
-      upsert?: undefined;
-    }>;
-
-/** Ranked input list passed to `fuseReciprocalRank`. */
-export type ReciprocalRankList<TKey extends string = string> = Readonly<{
-  items: readonly TKey[];
-  weight?: number;
-}>;
-
-/** Single fused entry returned by `fuseReciprocalRank`. */
-export type ReciprocalRankEntry<TKey extends string = string> = Readonly<{
-  key: TKey;
-  ranks: ReadonlyArray<number | null>;
-  score: number;
-}>;
-
-/** Hybrid FTS5 + Vector Reciprocal Rank Fusion specification for `WorkspaceQueryStore.hybridSearchDocs`. */
-export type HybridDocSearchSpec = Readonly<{
-  candidateLimit?: number;
-  clearance?: SensitivityLabel;
-  fields?: readonly DocSearchField[];
-  lexicalWeight?: number;
-  limit?: number;
-  offset?: number;
-  prefix?: boolean;
-  query?: string;
-  rrfK?: number;
-  sensitivityLattice?: SensitivityLattice;
-  signal?: AbortSignal;
-  snippet?: DocSearchSnippetOptions;
-  vector?: readonly number[] | Float32Array;
-  vectorWeight?: number;
-  weights?: DocSearchWeights;
-  where?: ShapeFilter;
-}>;
-
-/** Single fused hit returned by `WorkspaceQueryStore.hybridSearchDocs`. */
-export type HybridDocSearchHit = Readonly<{
-  docId: DocId;
-  lexicalRank: number | null;
-  lexicalScore: number | null;
-  rrfScore: number;
-  snippet: string;
-  snippetSegments: readonly DocSearchSnippetSegment[];
-  summary: DocSummary;
-  vectorRank: number | null;
-  vectorScore: number | null;
-}>;
-
-/** Hybrid FTS5 + Vector RRF page returned by `WorkspaceQueryStore.hybridSearchDocs`. */
-export type HybridDocSearchPage = Readonly<{
-  indexGeneration: number;
-  items: readonly HybridDocSearchHit[];
-  totalCandidates: number;
 }>;
 
 /** Direction for recursive CTE hierarchy traversal. */
@@ -422,9 +303,7 @@ export type RecordAggregateSpec = Readonly<{
   /** Grouping set algebra (`'flat'` default, `'rollup'`, `'cube'` max 6 dims, or explicit grouping sets max 64). */
   grouping?: GroupingSpec;
   limit?: number;
-  orderBy?: ReadonlyArray<
-    Readonly<{ direction?: 'asc' | 'desc'; field: string }>
-  >;
+  orderBy?: readonly QuerySortSpec[];
   recordSet?: string;
   sensitivityLattice?: SensitivityLattice;
   signal?: AbortSignal;
@@ -482,129 +361,8 @@ export type LiveQueryAggregateSpec = Readonly<{
   groupBy?: readonly string[];
   /** Grouping set algebra (`'flat'` default, `'rollup'`, `'cube'` max 6 dims, or explicit grouping sets max 64). */
   grouping?: GroupingSpec;
-}>;
-
-/** Declarative 2D hierarchical pivot cross-tab stage inside `LiveQuerySpec`. */
-export type LiveQueryPivotSpec = Readonly<{
-  aggregates: readonly RecordAggregateMetricSpec[];
-  /** Maximum visible column axis nodes returned (default `50`, max `500`). */
-  columnLimit?: number;
-  /** Offset into visible column axis nodes (default `0`). */
-  columnOffset?: number;
-  /** Per-parent sibling ordering for column axis nodes (`'key'`, `'count'`, or metric `as`). */
-  columnOrderBy?: readonly QuerySortSpec[];
-  /** Column dimension field paths (`0..4`, no duplicates). */
-  columns: readonly string[];
-  /** Include column parent subtotals and column grand total (default `true`). */
-  columnSubtotals?: boolean;
-  /** Maximum active `(rowNode, colNode)` cells maintained before failing closed (default `100_000`). */
-  maxCells?: number;
-  /** Maximum visible row axis nodes returned (default `200`, max `5_000`). */
-  rowLimit?: number;
-  /** Offset into visible row axis nodes (default `0`). */
-  rowOffset?: number;
-  /** Per-parent sibling ordering for row axis nodes (`'key'`, `'count'`, or metric `as`). */
-  rowOrderBy?: readonly QuerySortSpec[];
-  /** Row dimension field paths (`0..4`, no duplicates). */
-  rows: readonly string[];
-  /** Include row parent subtotals and row grand total (default `true`). */
-  rowSubtotals?: boolean;
-}>;
-
-/** Single hierarchical axis node (row or column) returned by a `pivot` live query. */
-export type PivotAxisNode = Readonly<{
-  depth: number;
-  isGrandTotal: boolean;
-  isSubtotal: boolean;
-  /** Stable key always prefixed `'p:'` (never `__proto__`). */
-  key: string;
-  /** Bitmask: bit `i === 1` means dimension `i` in `path` was absent (`undefined`) rather than JSON `null`. */
-  missingMask: number;
-  parentKey: string | null;
-  /** Ordered JSON-safe dimension values from depth 1 down to this node (`[]` for grand total). */
-  path: ReadonlyArray<EditorJsonValue | null>;
-}>;
-
-/** Single sparse cell in `PivotQueryResult.cells[rowKey][colKey]`. */
-export type PivotCell = Readonly<{
-  count: number;
-  metrics: Readonly<Record<string, EditorJsonValue | null>>;
-}>;
-
-/** Materialized 2D cross-tab result returned by a `pivot` live query. */
-export type PivotQueryResult = Readonly<{
-  cells: Readonly<Record<string, Readonly<Record<string, PivotCell>>>>;
-  columns: readonly PivotAxisNode[];
-  rows: readonly PivotAxisNode[];
-  totalColumns: number;
-  totalRows: number;
-}>;
-
-/** Declarative Kanban per-group top-K stage inside `LiveQuerySpec`. */
-export type LiveQueryGroupedTopKSpec = Readonly<{
-  /** Field path defining the lane/group key. */
-  groupBy: string;
-  /** Ordering for lanes (`'groupKey'` or `'count'`; default `'groupKey'` ASC). */
-  groupOrderBy?: readonly QuerySortSpec[];
-  /** Maximum number of lanes emitted (default `100`, max `1_000`). */
+  /** Maximum active groups maintained before failing closed (default `100_000`, max `1_000_000`). */
   maxGroups?: number;
-  /** Per-lane row ordering. */
-  orderBy?: readonly QuerySortSpec[];
-  /** Maximum rows per lane (`0..1_000`). */
-  perGroupLimit: number;
-  /** Per-lane row offset (default `0`). */
-  perGroupOffset?: number;
-}>;
-
-/** Single lane returned by a `groupedTopK` live query. */
-export type GroupedTopKGroup<TRow> = Readonly<{
-  groupKey: EditorJsonValue | null;
-  items: readonly TRow[];
-  /** Stable injective lane key (prefixed `'k:'`, never `__proto__`). */
-  key: string;
-  /** `true` when `groupBy` was absent (`undefined`) rather than JSON `null`. */
-  missing: boolean;
-  totalCount: number;
-}>;
-
-/** Overlap semantics for `LiveQueryIntervalSpec`. */
-export type IntervalQueryMode = 'half-open' | 'inclusive';
-
-/** Declarative Calendar/Timeline interval overlap filter stage inside `LiveQuerySpec`. */
-export type LiveQueryIntervalSpec = Readonly<{
-  /** Optional end-point field path; when omitted, rows are treated as point intervals `[start, start]`. */
-  endField?: string;
-  /** Overlap semantics (default `'half-open'`). */
-  mode?: IntervalQueryMode;
-  /** Query viewport window (`start` and `end` must both be finite numbers or both strings, with `end >= start`). */
-  range: Readonly<{
-    end: number | string;
-    start: number | string;
-  }>;
-  /** Start-point field path. */
-  startField: string;
-}>;
-
-/** Declarative Gantt Critical Path Method (CPM) stage inside `LiveQuerySpec`. */
-export type LiveQueryScheduleSpec = Readonly<{
-  /** Field path storing predecessor list (`string[]` or `ScheduleDependency[]`). */
-  dependenciesField?: string;
-  /** Field path storing non-negative finite task duration (required unless both `startField` and `endField` are provided). */
-  durationField?: string;
-  /** Optional end field path used with `startField` when `durationField` is omitted (`duration = end - start`). */
-  endField?: string;
-  /** Float threshold for `isCritical` (`totalFloat <= epsilon`, finite `>= 0`, default `1e-9`). */
-  epsilon?: number;
-  /** Optional field path for task ID (defaults to `recordId` for single-doc records, `docId:recordId` for multi-doc records, or `id` for docs). */
-  idField?: string;
-  /** Optional field path storing upper bound on late finish (`maxFinish`). */
-  maxFinishField?: string;
-  /** Optional field path storing lower bound on early start (`minStart`). */
-  minStartField?: string;
-  /** Optional global project deadline passed to `computeCriticalPath`. */
-  projectDeadline?: number;
-  /** Optional start field path used with `endField` when `durationField` is omitted. */
-  startField?: string;
 }>;
 
 /** Joined output row with an injective stable `key` for React lists. */
@@ -632,18 +390,14 @@ export type LiveQuerySpec = Readonly<{
   /** Optional sensitivity clearance ceiling (`clearance ⊒ row.sensitivity`), pre-filtering all source legs before join/aggregate/sort. */
   clearance?: SensitivityLabel;
   from: LiveQuerySourceSpec;
-  groupedTopK?: LiveQueryGroupedTopKSpec;
-  interval?: LiveQueryIntervalSpec;
   joins?: readonly LiveQueryJoinSpec[];
   /** Window size (default `200`, max `10_000`; `0` allowed for count-only views). */
   limit?: number;
   /** Window offset (default `0`). */
   offset?: number;
   orderBy?: readonly QuerySortSpec[];
-  pivot?: LiveQueryPivotSpec;
   /** Post-sort field projection (`outputKey -> fieldPath`), allowing sorting on unprojected fields. */
   project?: Readonly<Record<string, string>>;
-  schedule?: LiveQueryScheduleSpec;
   sensitivityLattice?: SensitivityLattice;
   /** Optional post-join filter (`base.*` / `<alias>.*` when `joins` is present; source paths otherwise). */
   where?: RecordFilter;
@@ -682,14 +436,9 @@ export type InferLiveQueryRow<TSpec extends LiveQuerySpec> =
               : QueryRecordRow;
 
 /** Inferred materialized data payload for a `LiveQuerySpec`. */
-export type InferLiveQueryData<TSpec extends LiveQuerySpec> =
-  TSpec extends Readonly<{ pivot: LiveQueryPivotSpec }>
-    ? PivotQueryResult
-    : TSpec extends Readonly<{ schedule: LiveQueryScheduleSpec }>
-      ? CriticalPathResult
-      : TSpec extends Readonly<{ groupedTopK: LiveQueryGroupedTopKSpec }>
-        ? ReadonlyArray<GroupedTopKGroup<InferLiveQueryRow<TSpec>>>
-        : ReadonlyArray<InferLiveQueryRow<TSpec>>;
+export type InferLiveQueryData<TSpec extends LiveQuerySpec> = ReadonlyArray<
+  InferLiveQueryRow<TSpec>
+>;
 
 /** Lifecycle status of a `WorkspaceLiveQuery` or `useWorkspaceQuery` result. */
 export type WorkspaceLiveQueryStatus =
@@ -741,7 +490,7 @@ export type WorkspaceQueryIngestRecordSync =
 export type WorkspaceQueryIngestDoc = Readonly<{
   /** Optional plain body text (omitted when `bodyChanged === false` on summary/record-only updates). */
   bodyText?: string;
-  /** Optional authorized document snapshot used to incrementally update per-block cache when `storeBlocks: true`. */
+  /** Optional authorized document snapshot used to derive document-body sensitivity labels. */
   document?: EditorDocumentValue;
   /** Optional workspace grant generation associated with this document snapshot. */
   grantGeneration?: number;
@@ -782,7 +531,6 @@ export type WorkspaceQueryCacheState = 'ready' | 'rebuilding' | 'uninitialized';
 
 /** Runtime health and metadata snapshot returned by `WorkspaceQueryStore.status()`. */
 export type WorkspaceQueryStoreStatus = Readonly<{
-  blocksEnabled: boolean;
   docCount: number;
   ftsEnabled: boolean;
   indexGeneration: number;
@@ -791,7 +539,6 @@ export type WorkspaceQueryStoreStatus = Readonly<{
   schemaFingerprint: string;
   schemaVersion: number;
   state: WorkspaceQueryCacheState;
-  vectorReady: boolean;
 }>;
 
 /** Options for `WorkspaceQueryStore.attach`. */
@@ -819,25 +566,6 @@ export type WorkspaceQueryStore = Readonly<{
   close: () => Promise<void>;
   /** Awaits completion of all queued ingestion and rebuild writes. */
   flush: () => Promise<void>;
-  /** Reads a paged `DocumentSkeleton` from the opt-in SQLite block cache (returns `null` when absent or `storeBlocks: false`). */
-  getDocumentSkeleton: (
-    docId: DocId,
-    options?: Readonly<{
-      expectedRevision?: string;
-      layoutKey?: string;
-      limit?: number;
-      signal?: AbortSignal;
-      start?: number;
-    }>
-  ) => Promise<DocumentSkeleton | null>;
-  /** Runs lexical FTS5, vector-only, or Reciprocal Rank Fusion hybrid search with strict ACL confinement. */
-  hybridSearchDocs: (spec: HybridDocSearchSpec) => Promise<HybridDocSearchPage>;
-  /** Hydrates a requested range or set of block IDs O(K) from the opt-in SQLite block cache. */
-  hydrateBlocks: (
-    docId: DocId,
-    query: DocumentBlockQuery,
-    options?: Readonly<{ signal?: AbortSignal }>
-  ) => Promise<DocumentBlockBatch | null>;
   /** Applies an atomic batch of upserts, removals, and content invalidations directly. */
   ingest: (batch: WorkspaceQueryIngestBatch) => Promise<void>;
   queryDocs: (spec?: DocQuerySpec) => Promise<DocQueryPage>;
@@ -853,16 +581,10 @@ export type WorkspaceQueryStore = Readonly<{
   ) => Promise<void>;
   searchDocs: (spec: DocSearchSpec) => Promise<DocSearchPage>;
   status: () => Promise<WorkspaceQueryStoreStatus>;
-  /** Subscribes to committed mutations for reactive UI / Worker invalidation. */
+  /** Subscribes to committed mutations for reactive UI invalidation. */
   subscribe: (
     listener: (event: WorkspaceQueryChangeEvent) => void
   ) => () => void;
-  /** Persists layout-scoped measured height hints (`#17`) without bumping `indexGeneration` or notifying live queries. */
-  updateBlockHeightHints: (
-    docId: DocId,
-    layoutKey: string,
-    hints: Readonly<Record<string, number>>
-  ) => Promise<number>;
   /** Runs strict SQLite FTS5 `integrity-check` (`rank = 1`) and metadata validation. */
   verifyIntegrity: () => Promise<Readonly<{ ok: boolean; reason?: string }>>;
   /**
@@ -872,48 +594,4 @@ export type WorkspaceQueryStore = Readonly<{
   watch: <const TSpec extends LiveQuerySpec>(
     spec: TSpec
   ) => WorkspaceLiveQuery<InferLiveQueryData<TSpec>>;
-}>;
-
-/** Structural `MessagePort` / `Worker` interface (DOM-free for headless bundles). */
-export type QueryMessagePortLike = Readonly<{
-  addEventListener: (
-    type: 'error' | 'message' | 'messageerror',
-    listener: (
-      event: MessagePortEventLike &
-        Readonly<{ error?: unknown; message?: string }>
-    ) => void
-  ) => void;
-  close?: MessagePortLike['close'];
-  postMessage: MessagePortLike['postMessage'];
-  removeEventListener: (
-    type: 'error' | 'message' | 'messageerror',
-    listener: (
-      event: MessagePortEventLike &
-        Readonly<{ error?: unknown; message?: string }>
-    ) => void
-  ) => void;
-  start?: MessagePortLike['start'];
-}>;
-
-/** Options for `createWorkspaceQueryWorkerHost`. */
-export type WorkspaceQueryWorkerHostOptions = Readonly<{
-  /** Whether closing the host also closes the underlying `store` (default `false`). */
-  ownsStore?: boolean;
-  port: QueryMessagePortLike;
-  store: WorkspaceQueryStore;
-}>;
-
-/** Options for `createWorkspaceQueryWorkerClient`. */
-export type WorkspaceQueryWorkerClientOptions = Readonly<{
-  /** Main-thread plain-text extractor run before posting delta payloads to the Worker. */
-  bodyTextExtractor?: BodyTextExtractor;
-  port: QueryMessagePortLike;
-  /** Number of docs per streamed chunk during `client.rebuild()` (default `250`). */
-  rebuildChunkSize?: number;
-  /** Optional timeout in milliseconds for `rebuild-commit` RPC (default `0` = no timeout). */
-  rebuildTimeoutMs?: number;
-  /** Timeout in milliseconds for individual query/status RPC calls (default `30_000`). */
-  requestTimeoutMs?: number;
-  /** When `true`, forwards document snapshots for opt-in block caching across Worker RPC (default `false`). */
-  storeBlocks?: boolean;
 }>;

@@ -23,7 +23,7 @@ Use [Sync](/docs/sync) for single-room real-time collaboration, or [Local Sync](
 - **Atomic multi-document transactions:** Stage creates, edits, and deletes on a copy-on-write `WorkspaceBranch` via `workspace.transaction((branch) => ...)`, committing atomically or throwing `WorkspaceError('transaction-aborted')` with zero live mutations.
 - **Shape partial sync and React bindings:** Subscribe to filtered document cohorts with `platejs/workspace/server` and `platejs/workspace/react` (`WorkspaceProvider`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape`).
 - **Markdown vault bridge and CloudSafe gate:** Bridge plain `.md` folders with 3-way disk-vs-CRDT reconciliation (`openWorkspaceFilesystemBridge`), single-authority `.workspace/authority.lock` fencing (`acquireFolderAuthorityLock`), and fail-closed frontmatter privacy gating (`parseStrictFrontmatter`, `verifyCloudSafeFile`, `CloudSafeReceipt`).
-- **Disposable SQLite FTS5 query cache and hybrid RRF (`platejs/workspace/query`):** Index workspace documents and typed records in SQLite with BM25 full-text search, JSON1 generated columns, keyset pagination, typed aggregations, `workspace.subscribeDeltas()`, pluggable `VectorIndexAdapter` + Reciprocal Rank Fusion (`hybridSearchDocs`, `fuseReciprocalRank`), and zero-COOP/COEP Web Worker RPC.
+- **Disposable SQLite FTS5 query cache (`platejs/workspace/query`):** Index workspace documents and typed records in SQLite with BM25 full-text search, JSON1 generated columns, keyset pagination, typed aggregations, incremental Z-set `watch` views, and `workspace.subscribeDeltas()`.
 - **Workspace streaming search and atomic replace (`platejs/workspace`):** Stream lens-confined text and structural AST matches across open and cold documents (`searchWorkspace`, `createSkeletonSearchCursor`), project matching slices into coalesced `MultiBuffer` review sessions (`createWorkspaceSearchMultiBuffer`), and execute atomic multi-document text or structural replacements (`replaceInWorkspace`) with dry-run previews, `intent: 'propose'` suggestions, and single-step `WorkspaceUndoManager` undo.
 - **Content-addressed blob store (`platejs/workspace/blobs`):** Store large binary assets outside CRDT documents (`BLOB_INLINE_THRESHOLD_BYTES`, `65_536` bytes) under canonical `blob:<sha256>` URIs with chunked streaming writes, SHA-256 verification, optional zero-knowledge E2EE, ref-counted object URLs, workspace sync, and fail-closed garbage collection.
 - **Edge-safe workspace engines:** Import zero-Node, zero-external-dep workspace engines directly from `platejs/workspace/branch-inbox`, `platejs/workspace/document-tabs`, `platejs/workspace/gitsync`, `platejs/workspace/migrator`, `platejs/workspace/supertags`, and `platejs/workspace/synced-block` across browser, Worker, and server runtimes.
@@ -388,55 +388,13 @@ Call `detach()` and `await store.close()` during teardown.
 
 ### Query store contracts
 
-- **Disposable SQLite cache:** `createWorkspaceQueryStore` validates UTF-8 `PRAGMA encoding` and SQLite `>= 3.31.0` (`>= 3.34.0` when `tokenizer: 'trigram'`). It stores a SHA-256 `schema_fingerprint` and `index_generation` under `tablePrefix` (default `'wq_'`). On schema mismatch or interrupted rebuild, it drops and recreates only `tablePrefix`-owned tables and triggers; call `store.rebuild(workspace)` to repopulate and `store.verifyIntegrity()` to run the FTS5 integrity check.
+- **Disposable SQLite cache:** `createWorkspaceQueryStore` validates UTF-8 `PRAGMA encoding`, SQLite `>= 3.31.0` (`>= 3.34.0` when `tokenizer: 'trigram'`), and an atomic `driver.batch` method. It stores a SHA-256 `schema_fingerprint` and `index_generation` under `tablePrefix` (default `'wq_'`). On schema mismatch or interrupted rebuild, it drops and recreates only `tablePrefix`-owned tables and triggers; call `store.rebuild(workspace)` to repopulate and `store.verifyIntegrity()` to run the FTS5 integrity check.
 - **FTS5 BM25 search and safe snippets:** `searchDocs` queries an external-content FTS5 table using `compileFts5Query` (`prefix: true` by default; `tokenizer` accepts `'unicode61'` default, `'porter'`, or `'trigram'`). `compileFts5Query` supports `"quoted phrases"`, whitespace-preceded `-term` / `-"phrase"` exclusions, and automatic `Intl.Segmenter` CJK/Thai word segmentation on `'unicode61'` and `'porter'` indexes. Pass `ftsFilterFields` (`properties.<path>` entries, max 32, requires `fts: true` and non-`'trigram'` tokenizer) to hash scope/tenant filter values into FTS5 so `searchDocs({ where })` intersects supported `eq`, `in`, `contains`, `and`, and `or` predicates inside the FTS5 inverted index before joining docs while keeping exact SQL `WHERE` enforcement. Default BM25 weights are `{ title: 10, tags: 4, aliases: 4, body: 1 }`. Each hit returns both `snippet` (`maxTokens` default `16`, integer `1..64`) and XSS-safe `snippetSegments` (`{ highlight: boolean; text: string }[]`). Setting `fts: false` disables FTS5 triggers and makes `searchDocs` throw `WorkspaceQueryError('invalid-query')`.
 - **JSON1 generated columns:** Pass `generatedColumns` with `table: 'docs' | 'records'`, `path` (`properties.<key>` or `data.<key>`), `type: 'boolean' | 'number' | 'text'`, and `storage: 'virtual' | 'stored'` (default `'virtual'`). Each column gets a B-tree index, mismatched JSON types evaluate to `NULL`, and `compileShapeFilterToSql` / `compileRecordFilterToSql` rewrite matching predicates onto the indexed column automatically.
 - **Keyset pagination:** `searchDocs`, `queryDocs`, and `queryRecords` use keyset cursors (`limit` defaults to `50`, integer `1..1000`, `nextCursor: string | null`, and optional `totalCount` when `includeTotal: true`). Cursors carry a query-shape fingerprint, and `searchDocs` cursors bind `indexGeneration`, throwing `WorkspaceQueryError('invalid-cursor')` if the query shape or index generation changes.
-- **Typed record aggregations and live IVM projections:** `aggregateRecords` and `watch({ aggregate })` support `count`, `countDistinct`, `sum`, `avg`, `min`, and `max` over multi-key `groupBy` arrays (`readonly string[]`, up to 8 dimensions) with `grouping: 'flat' | 'rollup' | 'cube'` or explicit `GROUPING SETS`, returning JSON-safe `{ key, groupKeys, groupingMask, missingMask, count, metrics }`. Grouping keeps distinct JSON types separate, `sum` / `avg` use exact numeric accumulation over numeric JSON values, and metric aliases (`as`) cannot collide with `'count'`, `'groupKeys'`, `'groupingMask'`, `'missingMask'`, or `'key'`. `store.watch(spec)` also supports hierarchical 2D `pivot` tables, Kanban per-lane `groupedTopK`, dynamic AVL `interval` overlap queries, and `#29` critical-path `schedule` views over the same Worker RPC and multi-tab protocol.
+- **Typed record aggregations and live IVM projections:** `aggregateRecords` and `watch({ aggregate })` support `count`, `countDistinct`, `sum`, `avg`, `min`, and `max` over multi-key `groupBy` arrays (`readonly string[]`, up to 8 dimensions) with `grouping: 'flat' | 'rollup' | 'cube'` or explicit `GROUPING SETS`, returning JSON-safe `{ key, groupKeys, groupingMask, missingMask, count, metrics }`. Grouping keeps distinct JSON types separate, `sum` / `avg` use exact numeric accumulation over numeric JSON values, live aggregates bound group cardinality with `maxGroups` (default `100_000`), and metric aliases (`as`) cannot collide with `'count'`, `'groupKeys'`, `'groupingMask'`, `'missingMask'`, or `'key'`.
 - **Delta streaming (`workspace.subscribeDeltas()`):** `workspace.subscribeDeltas(listener)` emits monotonic `WorkspaceDelta` barriers (`{ deltaSeq, entries, grantGeneration }`) in FIFO order for `upsert`, `remove` (`'deleted' | 'revoked' | 'uncovered'`), `invalidate-content`, and `clear` events without an initial snapshot. `store.attach(workspace, { reconcile: true })` reconciles `workspace.list()` against cached hashes before streaming live deltas, and a store attaches to at most one workspace at a time (`WorkspaceQueryError('already-attached')`).
-- **Sensitivity clearance confinement:** Pass `clearance` and optional `sensitivityLattice` on `createWorkspaceQueryStore` (store-wide default) or per query (`searchDocs`, `queryDocs`, `queryRecords`, `aggregateRecords`, `hybridSearchDocs`, `queryHierarchy`, `watch`). Clearance pre-filters SQL, FTS5 snippets, and both legs of IVM joins, joins sensitivity labels across joined and aggregated outputs, and isolates shared live IVM caches by `(clearance, latticeFingerprint)`.
-
-### Zero-COOP/COEP Web Worker RPC
-
-Move SQLite work off the main thread over any `QueryMessagePortLike` (`Worker`, `MessagePort`, or `self`) without requiring `SharedArrayBuffer` or `COOP`/`COEP` headers:
-
-```ts title="query-worker.ts"
-import {
-  createWorkspaceQueryStore,
-  createWorkspaceQueryWorkerHost,
-  type SqliteQueryDriver,
-} from "platejs/workspace/query";
-
-export async function startQueryWorker(driver: SqliteQueryDriver) {
-  const store = await createWorkspaceQueryStore({ driver });
-  return createWorkspaceQueryWorkerHost({
-    ownsStore: true,
-    port: self,
-    store,
-  });
-}
-```
-
-```ts title="query-client.ts"
-import type { Workspace } from "platejs/workspace";
-import { createWorkspaceQueryWorkerClient } from "platejs/workspace/query";
-
-export async function connectQueryWorker(workspace: Workspace, worker: Worker) {
-  const client = createWorkspaceQueryWorkerClient({
-    port: worker,
-    rebuildChunkSize: 250,
-    requestTimeoutMs: 30_000,
-  });
-
-  const detach = client.attach(workspace);
-  await client.flush();
-
-  const hits = await client.searchDocs({ query: "roadmap" });
-  return { client, detach, hits };
-}
-```
-
-`createWorkspaceQueryWorkerClient` runs `extractDocumentBodyText` and chunked `rebuild` streaming on the main thread, preserves read-after-write ordering with a local post barrier, forwards `AbortSignal` cancellations, and returns the same `WorkspaceQueryStore` interface as an in-thread store.
+- **Sensitivity clearance confinement:** Pass `clearance` and optional `sensitivityLattice` on `createWorkspaceQueryStore` (store-wide default) or per query (`searchDocs`, `queryDocs`, `queryRecords`, `aggregateRecords`, `queryHierarchy`, `watch`). Clearance pre-filters SQL, FTS5 snippets, and both legs of IVM joins, floors record visibility by each parent document's sensitivity label, joins sensitivity labels across joined and aggregated outputs, and isolates shared live IVM caches by `(clearance, latticeFingerprint)`.
 
 ## Content-addressed blob store (`platejs/workspace/blobs`)
 
@@ -663,7 +621,7 @@ export function WorkspaceSearch({
 }
 ```
 
-## Workspace search, atomic replace, and hybrid RRF
+## Workspace search and atomic replace
 
 Stream lens-confined text or structural AST matches across open and cold documents with `searchWorkspace`, scan demand-hydrated skeletons in bounded batches with `createSkeletonSearchCursor`, coalesce hits into a disjoint `MultiBuffer` review view with `createWorkspaceSearchMultiBuffer`, and apply atomic multi-document text or structural edits with `replaceInWorkspace`:
 
@@ -674,10 +632,6 @@ import {
   replaceInWorkspace,
   searchWorkspace,
 } from "platejs/workspace";
-import {
-  createWorkspaceQueryStore,
-  type VectorIndexAdapter,
-} from "platejs/workspace/query";
 
 const hits = [];
 for await (const hit of searchWorkspace(workspace, "v1_api", {
@@ -707,24 +661,13 @@ const report = await replaceInWorkspace(
 );
 if (report.committed) await undo.undo();
 undo.destroy();
-
-const store = await createWorkspaceQueryStore({
-  driver,
-  vectorIndex: myVectorAdapter satisfies VectorIndexAdapter,
-});
-const hybrid = await store.hybridSearchDocs({
-  limit: 10,
-  query: "release checklist",
-  vector: queryEmbedding,
-  where: { field: "properties.tenant", op: "eq", value: "acme" },
-});
 ```
 
-Search and replacement enforce active `DocHandle` and explicit `options.lens` projections on both hydrated and cold documents. FTS5 prefiltering narrows candidates only for provably sound queries (non-regex whole-word literals on the default extractor) and always includes open handles so unflushed local edits are never skipped. `hybridSearchDocs` runs `vectorIndex.search` outside the SQLite read guard, validates vector hits against `where` and content invalidations inside SQLite, re-ranks lexical BM25 scores over authorized rows only so excluded rows never shift authorized ranks or counts, and propagates `removes`, `invalidateContent`, and `clear` to the adapter.
+Search and replacement enforce active `DocHandle` and explicit `options.lens` projections on both hydrated and cold documents. FTS5 prefiltering narrows candidates only for provably sound queries (non-regex whole-word literals on the default extractor) and always includes open handles so unflushed local edits are never skipped.
 
 ## Multi-tab coordination
 
-Share one physical WebSocket, one offline persistence writer, and one SQLite query store across browser tabs using a `MultiTabCoordinator` from `platejs/sync`:
+Share one physical WebSocket and one offline persistence writer across browser tabs using a `MultiTabCoordinator` from `platejs/sync`:
 
 ```ts title="multi-tab-workspace.ts"
 import { createEditor } from "platejs";
@@ -743,15 +686,8 @@ import {
   createPlateDocProjection,
   openWorkspace,
 } from "platejs/workspace";
-import {
-  coordinatedWorkspaceQueryStore,
-  createWorkspaceQueryStore,
-  mountMultiTabQueryStore,
-  type SqliteQueryDriver,
-} from "platejs/workspace/query";
 
 export async function openCoordinatedWorkspace(
-  openDriver: () => Promise<SqliteQueryDriver>,
   openStorage: () => Promise<StorageAdapter>
 ) {
   const coordinator = createMultiTabCoordinator({
@@ -769,12 +705,6 @@ export async function openCoordinatedWorkspace(
     openStorage,
   });
 
-  mountMultiTabQueryStore({
-    host: coordinator,
-    openStore: async () =>
-      createWorkspaceQueryStore({ driver: await openDriver() }),
-  });
-
   const workspace = await openWorkspace({
     coordinator,
     createEditor: ({ docId, initialValue }) =>
@@ -787,14 +717,12 @@ export async function openCoordinatedWorkspace(
     }),
   });
 
-  const queryStore = coordinatedWorkspaceQueryStore({ coordinator });
-  return { coordinator, queryStore, workspace };
+  return { coordinator, workspace };
 }
 ```
 
 - **Multiplexed workspace server:** Pair `webSocketMuxDial` with `multiplexWorkspaceSocket(workspaceServer)` from `platejs/workspace/server` so one physical WebSocket carries independent virtual channels per tab without collapsing per-peer grants, Shape filters, or presence.
 - **Leader-ordered offline cohort sync:** Passing `coordinator` to `openWorkspace` without a remote `transport` routes offline tab edits through the elected leader, rebases concurrent same-document commits with canonical document rebase, persists through the leader only, and broadcasts committed cohorts across tabs.
-- **Failover-resilient query store:** `coordinatedWorkspaceQueryStore` proxies `WorkspaceQueryStore` reads, writes, chunked rebuilds, and live `watch(spec)` subscriptions over term-scoped RPC ports, preserving client-monotonic watch sequence numbers across leader transitions.
 
 ## Federated sync mounts
 
@@ -866,7 +794,7 @@ Key federated mount contracts:
 | `platejs/workspace/document-tabs` | `extractDocumentTabs`, `projectTabDocument`, `planSplitDocumentIntoTabs`, `canReparentTab`, `resolveTabAncestry`, `collectTabSubtreeIds`, `isDocumentTabRoot`, `toDocumentTabRootKey`, `parseDocumentTabIdFromRoot`, `formatTabUrl`, `parseTabIdFromUrl`, `rewriteCrossTabLinksInNodes`, `buildTabBundlePath`, `buildZipArchive` |
 | `platejs/workspace/gitsync` | `parseGitSourceDocument`, `patchGitSourceDocument`, `parseFrontmatterFields`, `patchFrontmatterRaw`, `computeUnifiedDiff`, `detectGitSyncConflicts`, `extractMarkdownLinksAndHeadings`, `extractMarkdownSections`, `validateRepoLinks`, `extractRfcChecklists`, `computeRfcReadiness`, `patchChecklistItem`, `inspectFrontmatterVisibility`, `detectSourceRedactionViolations`, `scanGitContentSecrets`, `sha256HexSync` |
 | `platejs/workspace/migrator` | `migrateWorkspace`, `migrateNormalizedWorkspace`, `detectMigrationSource`, `readMigrationArchiveSafe`, `exportMigratedVaultZip`, `buildDeterministicZipArchive`, `parseStrictFrontmatterLocal`, `emitStrictFrontmatter`, `classifyFrontmatterCloudSafeStrict`, `applyCloudSafeFrontmatterTag`, `scanMigrationDlpMatches`, `redactDlpText`, `classifyUrlSafety`, `parseCsvTable`, `sanitizeCsvExportCell`, `WorkspaceMigrationError` |
-| `platejs/workspace/query` | `createWorkspaceQueryStore`, `createWorkspaceQueryWorkerHost`, `createWorkspaceQueryWorkerClient`, `mountMultiTabQueryStore`, `coordinatedWorkspaceQueryStore`, `compileFts5Query`, `compileShapeFilterToSql`, `compileRecordFilterToSql`, `extractDocumentBodyText`, `fuseReciprocalRank`, `WorkspaceQueryError` |
+| `platejs/workspace/query` | `createWorkspaceQueryStore`, `compileFts5Query`, `compileShapeFilterToSql`, `compileRecordFilterToSql`, `evaluateRecordFilter`, `extractDocumentBodyText`, `WorkspaceQueryError` |
 | `platejs/workspace/react` | `WorkspaceProvider`, `useWorkspace`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape` |
 | `platejs/workspace/server` | `createWorkspaceSyncServer`, `loopbackWorkspaceTransport`, `loopbackWorkspaceMuxDial`, `multiplexWorkspaceSocket`, `memoryWorkspaceStorage` |
 | `platejs/workspace/supertags` | `resolveSupertagRegistry`, `resolveEffectiveDocSchema`, `expandSupertagDescendants`, `extractSupertagDocumentState`, `extractInlinePropertiesFromNodes`, `evaluateDocumentAgainstSchemas`, `parseSupertagBaseYaml`, `compileSupertagBaseToShapeFilter`, `deriveSupertagGeneratedColumns`, `evaluateSupertagBaseView`, `planSupertagCellPatch`, `evaluateInlineFormula`, `evaluateWorkspaceButtonDisabled`, `planWorkspaceButtonExecution`, `redactSupertagDocumentForViewer`, `redactEditorDocumentForViewer` |

@@ -1,4 +1,3 @@
-import type { ScheduleTaskInput } from '../../../calc/types';
 import type {
   SensitivityLabel,
   SensitivityLattice,
@@ -23,11 +22,6 @@ import {
 } from './aggregate';
 import type { IvmWorkCounter } from './btree';
 import {
-  createIvmGroupedTopK,
-  type IvmGroupedTopKOperator,
-} from './grouped-topk';
-import { matchesIntervalRange } from './interval-tree';
-import {
   createIvmFilter,
   createIvmHashJoin,
   createIvmSortTopK,
@@ -35,20 +29,12 @@ import {
   type IvmOperator,
   type IvmSortTopKOperator,
 } from './operators';
-import { createIvmPivot, type IvmPivotOperator } from './pivot';
 import {
   encodeSourceKey,
   type LiveSourceKey,
   type NormalizedLiveQueryPlan,
   normalizeSourceKeyRef,
-  SCHEDULE_INTERVAL_FIELDS,
 } from './plan-normalize';
-import {
-  createIvmSchedule,
-  type IvmScheduleOperator,
-  parseScheduleDependenciesField,
-  type ScheduleIntervalFilter,
-} from './schedule';
 import {
   createSortComparator,
   encodeCompoundKey,
@@ -291,30 +277,6 @@ export const compileLiveQueryPipeline = (
         )
       : null;
 
-  // Interval stage runs BEFORE aggregate/pivot/groupedTopK/sortTopK, and AFTER schedule.
-  const preTerminalInterval =
-    plan.interval !== undefined && plan.schedule === undefined
-      ? plan.interval
-      : null;
-  const intervalFilter =
-    preTerminalInterval !== null
-      ? createIvmFilter<unknown>((row) => {
-          const startLookup = readRowField(row, preTerminalInterval.startField);
-          const endLookup =
-            preTerminalInterval.endField !== undefined
-              ? readRowField(row, preTerminalInterval.endField)
-              : undefined;
-
-          return matchesIntervalRange(
-            startLookup,
-            endLookup,
-            preTerminalInterval.range.start,
-            preTerminalInterval.range.end,
-            preTerminalInterval.mode
-          );
-        })
-      : null;
-
   const projectVisibleItems = (
     rawItems: readonly unknown[]
   ): readonly ProjectedQueryRow[] => {
@@ -425,9 +387,6 @@ export const compileLiveQueryPipeline = (
     if (postWhereFilter !== null) {
       stream = postWhereFilter.step(stream);
     }
-    if (intervalFilter !== null) {
-      stream = intervalFilter.step(stream);
-    }
 
     return stream;
   };
@@ -439,257 +398,9 @@ export const compileLiveQueryPipeline = (
       stage.joinOp.reset();
     }
     postWhereFilter?.reset();
-    intervalFilter?.reset();
   };
 
-  // --- Terminal 1: 2D Pivot ---
-  if (plan.pivot !== undefined) {
-    const pv = plan.pivot;
-    const pivotOp: IvmPivotOperator<unknown> = createIvmPivot<unknown>({
-      aggregates: buildMetricReaders(pv.aggregates, readRowField),
-      columnLimit: pv.columnLimit,
-      columnOffset: pv.columnOffset,
-      columnOrderBy: pv.columnOrderBy,
-      columns: pv.columns.map((field) => (row) => {
-        const found = readRowField(row, field);
-
-        return found.present ? found.value : undefined;
-      }),
-      columnSubtotals: pv.columnSubtotals,
-      counter,
-      maxCells: pv.maxCells,
-      rowLimit: pv.rowLimit,
-      rowOffset: pv.rowOffset,
-      rowOrderBy: pv.rowOrderBy,
-      rows: pv.rows.map((field) => (row) => {
-        const found = readRowField(row, field);
-
-        return found.present ? found.value : undefined;
-      }),
-      rowSubtotals: pv.rowSubtotals,
-    });
-
-    return {
-      plan,
-      reset: () => {
-        resetUpstream();
-
-        return pivotOp.reset();
-      },
-      snapshot: () => pivotOp.snapshot(),
-      step: (deltasBySource) => pivotOp.step(runUpstream(deltasBySource)),
-    };
-  }
-
-  // --- Terminal 2: Gantt CPM Schedule ---
-  if (plan.schedule !== undefined) {
-    const sc = plan.schedule;
-    let postScheduleInterval: ScheduleIntervalFilter | undefined;
-
-    if (plan.interval !== undefined) {
-      const iv = plan.interval;
-      const startField = SCHEDULE_INTERVAL_FIELDS.has(
-        iv.startField as
-          | 'earlyFinish'
-          | 'earlyStart'
-          | 'lateFinish'
-          | 'lateStart'
-      )
-        ? (iv.startField as
-            | 'earlyFinish'
-            | 'earlyStart'
-            | 'lateFinish'
-            | 'lateStart')
-        : 'earlyStart';
-      const endField =
-        iv.endField !== undefined &&
-        SCHEDULE_INTERVAL_FIELDS.has(
-          iv.endField as
-            | 'earlyFinish'
-            | 'earlyStart'
-            | 'lateFinish'
-            | 'lateStart'
-        )
-          ? (iv.endField as
-              | 'earlyFinish'
-              | 'earlyStart'
-              | 'lateFinish'
-              | 'lateStart')
-          : startField === 'lateStart'
-            ? 'lateFinish'
-            : 'earlyFinish';
-
-      postScheduleInterval = {
-        endField,
-        mode: iv.mode,
-        rangeEnd: iv.range.end as number,
-        rangeStart: iv.range.start as number,
-        startField,
-      };
-    }
-
-    const scheduleOp: IvmScheduleOperator<unknown> = createIvmSchedule<unknown>(
-      {
-        epsilon: sc.epsilon,
-        extractTask: (row, rowKey): ScheduleTaskInput | null => {
-          let id: string;
-
-          if (sc.idField !== undefined) {
-            const idLookup = readRowField(row, sc.idField);
-
-            if (
-              !idLookup.present ||
-              typeof idLookup.value !== 'string' ||
-              idLookup.value.length === 0
-            ) {
-              return null;
-            }
-            id = idLookup.value;
-          } else if (!hasJoins && plan.from.kind === 'docs') {
-            ({ id } = row as DocSummary);
-          } else if (!hasJoins && plan.from.kind === 'records') {
-            const rec = row as QueryRecordRow;
-
-            id =
-              plan.from.docId !== undefined
-                ? rec.recordId
-                : `${rec.docId}:${rec.recordId}`;
-          } else {
-            id = rowKey;
-          }
-
-          let duration: number;
-          let fallbackMinStart: number | undefined;
-
-          if (sc.durationField !== undefined) {
-            const durLookup = readRowField(row, sc.durationField);
-
-            if (
-              !durLookup.present ||
-              typeof durLookup.value !== 'number' ||
-              !Number.isFinite(durLookup.value) ||
-              durLookup.value < 0
-            ) {
-              return null;
-            }
-            duration = durLookup.value;
-          } else {
-            if (sc.startField === undefined || sc.endField === undefined) {
-              return null;
-            }
-            const startLookup = readRowField(row, sc.startField);
-            const endLookup = readRowField(row, sc.endField);
-
-            if (
-              !startLookup.present ||
-              !endLookup.present ||
-              typeof startLookup.value !== 'number' ||
-              typeof endLookup.value !== 'number' ||
-              !Number.isFinite(startLookup.value) ||
-              !Number.isFinite(endLookup.value) ||
-              endLookup.value < startLookup.value
-            ) {
-              return null;
-            }
-            duration = endLookup.value - startLookup.value;
-            fallbackMinStart = startLookup.value;
-          }
-
-          let minStart = fallbackMinStart;
-
-          if (sc.minStartField !== undefined) {
-            const msLookup = readRowField(row, sc.minStartField);
-
-            if (
-              msLookup.present &&
-              typeof msLookup.value === 'number' &&
-              Number.isFinite(msLookup.value)
-            ) {
-              minStart = msLookup.value;
-            }
-          }
-
-          let maxFinish: number | undefined;
-
-          if (sc.maxFinishField !== undefined) {
-            const mfLookup = readRowField(row, sc.maxFinishField);
-
-            if (
-              mfLookup.present &&
-              typeof mfLookup.value === 'number' &&
-              Number.isFinite(mfLookup.value)
-            ) {
-              maxFinish = mfLookup.value;
-            }
-          }
-
-          const dependencies =
-            sc.dependenciesField !== undefined
-              ? parseScheduleDependenciesField(
-                  readRowField(row, sc.dependenciesField)
-                )
-              : undefined;
-
-          return {
-            ...(dependencies !== undefined ? { dependencies } : {}),
-            duration,
-            id,
-            ...(maxFinish !== undefined ? { maxFinish } : {}),
-            ...(minStart !== undefined ? { minStart } : {}),
-          };
-        },
-        intervalFilter: postScheduleInterval,
-        projectDeadline: sc.projectDeadline,
-      }
-    );
-
-    return {
-      plan,
-      reset: () => {
-        resetUpstream();
-
-        return scheduleOp.reset();
-      },
-      snapshot: () => scheduleOp.snapshot(),
-      step: (deltasBySource) => scheduleOp.step(runUpstream(deltasBySource)),
-    };
-  }
-
-  // --- Terminal 3: Kanban GroupedTopK ---
-  if (plan.groupedTopK !== undefined) {
-    const gk = plan.groupedTopK;
-    const { compare, tieDirection } = makeRowComparator(gk.orderBy);
-    const groupedOp: IvmGroupedTopKOperator<unknown, unknown> =
-      createIvmGroupedTopK<unknown, unknown>({
-        compareRows: compare,
-        counter,
-        groupOrderBy: gk.groupOrderBy,
-        maxGroups: gk.maxGroups,
-        perGroupLimit: gk.perGroupLimit,
-        perGroupOffset: gk.perGroupOffset,
-        projectItems:
-          plan.project !== undefined ? projectVisibleItems : undefined,
-        readGroupKey: (row) => {
-          const found = readRowField(row, gk.groupBy);
-
-          return found.present ? found.value : undefined;
-        },
-        tieDirection,
-      });
-
-    return {
-      plan,
-      reset: () => {
-        resetUpstream();
-
-        return groupedOp.reset();
-      },
-      snapshot: () => groupedOp.snapshot(),
-      step: (deltasBySource) => groupedOp.step(runUpstream(deltasBySource)),
-    };
-  }
-
-  // --- Terminal 4: Multi-key Aggregate or Flat SortTopK ---
+  // --- Terminal: Multi-key Aggregate or Flat SortTopK ---
   let aggOp: IvmAggregateOperator<unknown> | null = null;
   let sortOp: IvmSortTopKOperator<unknown>;
 
@@ -705,6 +416,7 @@ export const compileLiveQueryPipeline = (
         return found.present ? found.value : undefined;
       }),
       groupingMasks: aggSpec.groupingMasks,
+      maxGroups: aggSpec.maxGroups,
       sensitivity: {
         lattice: sensitivityLattice,
         readLabel: (row) =>

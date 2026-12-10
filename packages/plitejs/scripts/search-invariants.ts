@@ -17,12 +17,7 @@
  *    single-step `#14` `WorkspaceUndoManager.undo()`, `intent: 'propose'`, `dryRun`, and `kind: 'pattern'`.
  * 6. `#5`/`#17` `createSearchDecorationSource` reactive viewport narrowing (zero wasted unmounted reads
  *    + lazy scroll-into-view refresh) and `revealSearchMatch` (`scrollToIndex(0)` truthy).
- * 7. `#9`/`#20` `hybridSearchDocs` & `fuseReciprocalRank`: strict two-world ACL non-interference
- *    (byte-identical authorized scores/ranks/counts), `invalidateContent` stale-vector blocking,
- *    `rebuild()` surviving-vector preservation, and Worker RPC `Float32Array` round-trip.
  */
-import { Database } from 'bun:sqlite';
-
 import { authored } from '../src/authored';
 import { createEditor } from '../src/create-editor';
 import {
@@ -53,18 +48,6 @@ import {
   SearchRevisionMismatchError,
   searchWorkspace,
 } from '../src/workspace';
-import {
-  createWorkspaceQueryStore,
-  createWorkspaceQueryWorkerClient,
-  createWorkspaceQueryWorkerHost,
-  fuseReciprocalRank,
-  type QueryMessagePortLike,
-  type SqliteQueryDriver,
-  type SqliteRow,
-  type SqliteValue,
-  type VectorIndexAdapter,
-  type VectorSearchHit,
-} from '../src/workspace/query';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = new Set(process.argv.slice(2));
@@ -84,45 +67,6 @@ const createRng = (seed: number) => {
 
 const assert = (cond: unknown, msg: string): void => {
   if (!cond) throw new Error(`[search-invariants] ${msg}`);
-};
-
-const createMemorySqliteDriver = (): SqliteQueryDriver => {
-  const db = new Database(':memory:');
-
-  return Object.freeze({
-    exec: (sql: string, params: readonly SqliteValue[] = []) => {
-      if (params.length > 90) {
-        throw new Error(
-          `D1-strict driver forbids >90 params (got ${params.length}).`
-        );
-      }
-      db.query(sql).run(...(params as never[]));
-    },
-    query: <TRow extends SqliteRow = SqliteRow>(
-      sql: string,
-      params: readonly SqliteValue[] = []
-    ): readonly TRow[] => {
-      if (params.length > 90) {
-        throw new Error(
-          `D1-strict driver forbids >90 params (got ${params.length}).`
-        );
-      }
-
-      return db.query(sql).all(...(params as never[])) as TRow[];
-    },
-    transaction: async <T>(fn: () => Promise<T> | T): Promise<T> => {
-      db.run('BEGIN IMMEDIATE');
-      try {
-        const res = await fn();
-        db.run('COMMIT');
-
-        return res;
-      } catch (error) {
-        db.run('ROLLBACK');
-        throw error;
-      }
-    },
-  });
 };
 
 const RichPlugin = definePlugin('search-inv-schema', {
@@ -334,22 +278,6 @@ assertCalibration(
     assert(
       fetchedBatches <= budget,
       `Skeleton batch count exceeded budget: ${fetchedBatches} > ${budget}`
-    );
-  }
-);
-
-assertCalibration(
-  'ACL two-world non-interference violation must fail',
-  'Two-world ACL divergence',
-  () => {
-    const worldA = fuseReciprocalRank([{ items: ['a-1' as DocId] }]);
-    const worldB = fuseReciprocalRank([
-      { items: ['b-unauthorized' as DocId, 'a-1' as DocId] },
-    ]).filter((item) => item.key === ('a-1' as DocId));
-
-    assert(
-      JSON.stringify(worldA) === JSON.stringify(worldB),
-      'Two-world ACL divergence detected'
     );
   }
 );
@@ -1002,192 +930,14 @@ await (async () => {
   reached.add('virtualized-decorations-and-reveal');
 }
 
-// 7. #9/#20 Hybrid search RRF two-world ACL non-interference + invalidation + Worker RPC
-await (async () => {
-  const runWorld = async (includeExcludedTenant: boolean) => {
-    const vectors = new Map<DocId, readonly number[]>();
-    const removed: DocId[] = [];
-    const adapter: VectorIndexAdapter = {
-      clear: () => {
-        vectors.clear();
-      },
-      remove: (ids) => {
-        for (const id of ids) {
-          vectors.delete(id);
-          removed.push(id);
-        }
-      },
-      search: ({ limit, vector }) => {
-        const hits: VectorSearchHit[] = [];
-
-        for (const [docId, v] of vectors) {
-          let dot = 0;
-
-          for (let i = 0; i < Math.min(vector.length, v.length); i += 1) {
-            dot += vector[i] * v[i];
-          }
-          hits.push({ docId, score: dot });
-        }
-        hits.sort((a, b) => b.score - a.score || (a.docId < b.docId ? -1 : 1));
-
-        return hits.slice(0, limit);
-      },
-      upsert: (entries) => {
-        for (const e of entries) vectors.set(e.docId, [...e.vector]);
-      },
-    };
-
-    const store = await createWorkspaceQueryStore({
-      driver: createMemorySqliteDriver(),
-      vectorIndex: adapter,
-    });
-
-    const docs = [
-      {
-        bodyText: 'release checklist roadmap alpha',
-        summary: {
-          aliases: [],
-          id: 'a-1' as DocId,
-          links: [],
-          properties: { tenant: 't-a' },
-          summaryRevision: 1,
-          tags: [],
-          title: 'A1',
-        },
-        vec: [0.95, 0.05],
-      },
-      {
-        bodyText: 'release notes beta',
-        summary: {
-          aliases: [],
-          id: 'a-2' as DocId,
-          links: [],
-          properties: { tenant: 't-a' },
-          summaryRevision: 1,
-          tags: [],
-          title: 'A2',
-        },
-        vec: [0.5, 0.85],
-      },
-      ...(includeExcludedTenant
-        ? Array.from({ length: 16 }, (_, i) => ({
-            bodyText: 'release checklist roadmap alpha beta',
-            summary: {
-              aliases: [],
-              id: `b-${i}` as DocId,
-              links: [],
-              properties: { tenant: 't-b' },
-              summaryRevision: 1,
-              tags: [],
-              title: `B${i}`,
-            },
-            vec: [1, 0],
-          }))
-        : []),
-    ];
-
-    await store.ingest({
-      upserts: docs.map((d) => ({ bodyText: d.bodyText, summary: d.summary })),
-    });
-    await adapter.upsert(
-      docs.map((d) => ({ docId: d.summary.id, vector: d.vec }))
-    );
-
-    const page = await store.hybridSearchDocs({
-      candidateLimit: 4,
-      limit: 4,
-      query: 'release checklist',
-      vector: new Float32Array([1, 0]),
-      where: { field: 'properties.tenant', op: 'eq', value: 't-a' },
-    });
-
-    // Invalidate a-1, then re-inject stale vector -> SQLite guard must still reject a-1
-    await store.ingest({ invalidateContent: [docs[0].summary] });
-    assert(
-      removed.includes('a-1' as DocId),
-      'invalidateContent did not purge vector adapter'
-    );
-    await adapter.upsert([{ docId: 'a-1' as DocId, vector: [1, 0] }]);
-
-    const afterInv = await store.hybridSearchDocs({
-      vector: new Float32Array([1, 0]),
-      where: { field: 'properties.tenant', op: 'eq', value: 't-a' },
-    });
-
-    assert(
-      afterInv.items.map((i) => i.docId).join(',') === 'a-2',
-      `Stale invalidated doc resurrected: ${JSON.stringify(afterInv.items)}`
-    );
-
-    // Worker RPC round-trip with Float32Array + status().vectorReady
-    type Listener = (event: { data?: unknown }) => void;
-    const listenersA = new Set<Listener>();
-    const listenersB = new Set<Listener>();
-    const makePort = (
-      own: Set<Listener>,
-      peer: Set<Listener>
-    ): QueryMessagePortLike => ({
-      addEventListener: (type, fn) => {
-        if (type === 'message') own.add(fn);
-      },
-      postMessage: (data) => {
-        const cloned = structuredClone(data);
-        queueMicrotask(() => {
-          for (const fn of peer) fn({ data: cloned });
-        });
-      },
-      removeEventListener: (type, fn) => {
-        if (type === 'message') own.delete(fn);
-      },
-    });
-    const host = createWorkspaceQueryWorkerHost({
-      ownsStore: true,
-      port: makePort(listenersA, listenersB),
-      store,
-    });
-    const client = createWorkspaceQueryWorkerClient({
-      port: makePort(listenersB, listenersA),
-    });
-
-    const st = await client.status();
-
-    assert(st.vectorReady, 'Worker status().vectorReady must be true');
-    const rpcRes = await client.hybridSearchDocs({
-      vector: new Float32Array([0.5, 0.85]),
-      where: { field: 'properties.tenant', op: 'eq', value: 't-a' },
-    });
-
-    assert(
-      rpcRes.items.length === 1 && rpcRes.items[0].docId === 'a-2',
-      `Worker RPC hybridSearchDocs mismatch: ${JSON.stringify(rpcRes.items)}`
-    );
-
-    await client.close();
-    await host.close();
-
-    return page;
-  };
-
-  const worldA = await runWorld(false);
-  const worldB = await runWorld(true);
-
-  assert(
-    worldA.totalCandidates === worldB.totalCandidates &&
-      JSON.stringify(worldA.items) === JSON.stringify(worldB.items),
-    `Two-world ACL divergence: A=${JSON.stringify(worldA)} B=${JSON.stringify(worldB)}`
-  );
-  reached.add('hybrid-rrf-two-world-acl-and-rpc');
-})();
-
 assertReached('search-invariants', reached, [
   'differential-streaming-cursor',
   'skeleton-bounded-batch-and-drift',
   'structural-matchNodes-invariants',
   'workspace-lens-multibuffer-atomic-replace',
   'virtualized-decorations-and-reveal',
-  'hybrid-rrf-two-world-acl-and-rpc',
 ]);
 
 console.info(
-  `[search-invariants] PASS (${isLight ? 'light' : 'full'}, seed=${BASE_SEED}, 6/6 invariant families verified)`
+  `[search-invariants] PASS (${isLight ? 'light' : 'full'}, seed=${BASE_SEED}, 5/5 invariant families verified)`
 );

@@ -1,12 +1,5 @@
-export {
-  coordinatedWorkspaceQueryStore,
-  type CoordinatedWorkspaceQueryStoreOptions,
-  mountMultiTabQueryStore,
-  type MountMultiTabQueryStoreOptions,
-} from './coordinated-store';
 export { type QueryErrorCode, WorkspaceQueryError } from './errors';
 export { extractDocumentBodyText } from './extract';
-export { fuseReciprocalRank } from './hybrid';
 export { evaluateRecordFilter } from './ivm/values';
 export {
   type CompiledSqlPredicate,
@@ -34,32 +27,17 @@ export type {
   DocSearchWeights,
   FtsTokenizerSpec,
   GeneratedColumnSpec,
-  GroupedTopKGroup,
   GroupingSpec,
-  HybridDocSearchHit,
-  HybridDocSearchPage,
-  HybridDocSearchSpec,
   InferLiveQueryData,
   InferLiveQueryRow,
-  IntervalQueryMode,
   JoinedQueryRow,
   LiveQueryAggregateSpec,
-  LiveQueryGroupedTopKSpec,
-  LiveQueryIntervalSpec,
   LiveQueryJoinSpec,
-  LiveQueryPivotSpec,
-  LiveQueryScheduleSpec,
   LiveQuerySourceSpec,
   LiveQuerySpec,
-  PivotAxisNode,
-  PivotCell,
-  PivotQueryResult,
   ProjectedQueryRow,
-  QueryMessagePortLike,
   QueryRecordRow,
   QuerySortSpec,
-  ReciprocalRankEntry,
-  ReciprocalRankList,
   RecordAggregateFn,
   RecordAggregateGroup,
   RecordAggregateMetricSpec,
@@ -72,10 +50,6 @@ export type {
   SqliteRow,
   SqliteStatement,
   SqliteValue,
-  VectorIndexAdapter,
-  VectorSearchHit,
-  VectorSearchRequest,
-  VectorUpsertEntry,
   WorkspaceLiveQuery,
   WorkspaceLiveQuerySnapshot,
   WorkspaceLiveQueryStatus,
@@ -87,10 +61,4 @@ export type {
   WorkspaceQueryIngestRecordSync,
   WorkspaceQueryStore,
   WorkspaceQueryStoreStatus,
-  WorkspaceQueryWorkerClientOptions,
-  WorkspaceQueryWorkerHostOptions,
 } from './types';
-export {
-  createWorkspaceQueryWorkerClient,
-  createWorkspaceQueryWorkerHost,
-} from './worker';

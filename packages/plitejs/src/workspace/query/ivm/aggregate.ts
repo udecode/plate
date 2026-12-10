@@ -122,6 +122,81 @@ const scaledBigIntToNumber = (scaled: bigint): number | null => {
   return Number.isFinite(out) ? (out === 0 ? 0 : out) : null;
 };
 
+/**
+ * Rounds an exact `(scaled / count) * 2^-1074` quotient to the nearest IEEE-754 double
+ * (round-to-nearest-even), returning `null` only if the quotient itself overflows `Number.MAX_VALUE`.
+ */
+const scaledBigIntDivToNumber = (
+  scaled: bigint,
+  count: bigint
+): number | null => {
+  if (scaled === 0n) return 0;
+  const neg = scaled < 0n;
+  const num = neg ? -scaled : scaled;
+  const den = count;
+  let q = num / den;
+  const r = num % den;
+
+  if (q === 0n) {
+    if (r << 1n > den) {
+      return neg ? -Number.MIN_VALUE : Number.MIN_VALUE;
+    }
+
+    return 0;
+  }
+
+  const qBitLen = q.toString(2).length;
+  let expBits: number;
+  let frac: bigint;
+
+  if (qBitLen <= 52) {
+    const twiceR = r << 1n;
+
+    if (twiceR > den || (twiceR === den && (q & 1n) === 1n)) {
+      q += 1n;
+    }
+    if (q >= 1n << 52n) {
+      expBits = 1;
+      frac = 0n;
+    } else {
+      expBits = 0;
+      frac = q;
+    }
+  } else {
+    const shift = BigInt(qBitLen - 53);
+    const scaledDen = den << shift;
+    let mantissa = num / scaledDen;
+    const rem = num % scaledDen;
+    const twiceRem = rem << 1n;
+
+    if (
+      twiceRem > scaledDen ||
+      (twiceRem === scaledDen && (mantissa & 1n) === 1n)
+    ) {
+      mantissa += 1n;
+    }
+    let unbExp = qBitLen - 1075;
+
+    if (mantissa >= 1n << 53n) {
+      mantissa >>= 1n;
+      unbExp += 1;
+    }
+    expBits = unbExp + 1023;
+    if (expBits >= 2047) {
+      return null;
+    }
+    frac = mantissa & FRAC_MASK;
+  }
+
+  const signBit = neg ? 1n << 63n : 0n;
+  const bits = signBit | (BigInt(expBits) << 52n) | frac;
+
+  FLOAT_VIEW.setBigUint64(0, bits, false);
+  const out = FLOAT_VIEW.getFloat64(0, false);
+
+  return Number.isFinite(out) ? (out === 0 ? 0 : out) : null;
+};
+
 class ExactNumericAccumulator {
   count = 0;
   private bigSum: bigint | null = null;
@@ -207,12 +282,23 @@ class ExactNumericAccumulator {
     if (this.count <= 0) return null;
     const total = this.sum();
 
-    if (total === null) return null;
-    const result = total / this.count;
+    if (total !== null) {
+      const result = total / this.count;
 
-    if (!Number.isFinite(result)) return null;
+      if (!Number.isFinite(result)) return null;
 
-    return result === 0 ? 0 : result;
+      return result === 0 ? 0 : result;
+    }
+    if (this.bigSum !== null) {
+      return scaledBigIntDivToNumber(this.bigSum, BigInt(this.count));
+    }
+    let exact = 0n;
+
+    for (const term of this.expansion) {
+      exact += floatToScaledBigInt(term);
+    }
+
+    return scaledBigIntDivToNumber(exact, BigInt(this.count));
   }
 }
 
@@ -231,13 +317,13 @@ interface MetricState {
   numeric: ExactNumericAccumulator | null;
 }
 
-export interface MetricAccumulatorBucket<TRow> {
+interface MetricAccumulatorBucket<TRow> {
   apply: (row: TRow, weight: number) => void;
   count: number;
   materialize: () => Readonly<Record<string, EditorJsonValue | null>>;
 }
 
-export const createMetricAccumulatorBucket = <TRow>(
+const createMetricAccumulatorBucket = <TRow>(
   aggregates: ReadonlyArray<IvmAggregateMetricSpec<TRow>>,
   counter?: IvmWorkCounter
 ): MetricAccumulatorBucket<TRow> => {
@@ -613,6 +699,7 @@ type IvmAggregateOptions<TRow> = Readonly<{
   counter?: IvmWorkCounter;
   groupBy?: ReadonlyArray<(row: TRow) => EditorJsonValue | undefined>;
   groupingMasks?: readonly number[];
+  maxGroups?: number;
   sensitivity?: Readonly<{
     lattice: SensitivityLattice;
     readLabel: (row: TRow) => SensitivityLabel | undefined;
@@ -649,7 +736,7 @@ const UNGROUPED_KEY = 'g:0:[]';
 export const createIvmAggregate = <TRow>(
   options: IvmAggregateOptions<TRow>
 ): IvmAggregateOperator<TRow> => {
-  const { aggregates, counter, sensitivity } = options;
+  const { aggregates, counter, maxGroups, sensitivity } = options;
   const groupReaders = options.groupBy ?? [];
   const dimCount = groupReaders.length;
   const isPureUngrouped = dimCount === 0;
@@ -774,13 +861,13 @@ export const createIvmAggregate = <TRow>(
     step: (delta) => {
       if (delta.length === 0) return [];
       const touchedKeys = new Set<string>();
+      const evictedEmitted = new Map<string, RecordAggregateGroup>();
 
-      for (const change of delta) {
-        if (change.weight === 0) continue;
+      if (isPureUngrouped) {
+        let state = groups.get(UNGROUPED_KEY);
 
-        if (isPureUngrouped) {
-          let state = groups.get(UNGROUPED_KEY);
-
+        for (const change of delta) {
+          if (change.weight === 0) continue;
           if (state === undefined) {
             state = createGroupState(UNGROUPED_KEY, 0, []);
             groups.set(UNGROUPED_KEY, state);
@@ -788,30 +875,76 @@ export const createIvmAggregate = <TRow>(
           touchedKeys.add(UNGROUPED_KEY);
           state.bucket.apply(change.row, change.weight);
           applySensitivity(state, change.row, change.weight);
-          continue;
         }
+      } else {
+        // Apply retractions before insertions so re-keying at maxGroups never trips on emptied groups.
+        for (const change of delta) {
+          if (change.weight >= 0) continue;
 
-        const rawValues: Array<EditorJsonValue | undefined> = [];
+          const rawValues: Array<EditorJsonValue | undefined> = [];
 
-        for (let i = 0; i < dimCount; i += 1) {
-          rawValues.push(groupReaders[i](change.row));
-        }
-
-        for (const mask of groupingMasks) {
-          const gKey = encodeAggregateGroupKey(mask, rawValues);
-          let state = groups.get(gKey);
-
-          if (state === undefined) {
-            state = createGroupState(gKey, mask, rawValues);
-            groups.set(gKey, state);
+          for (let i = 0; i < dimCount; i += 1) {
+            rawValues.push(groupReaders[i](change.row));
           }
-          touchedKeys.add(gKey);
-          state.bucket.apply(change.row, change.weight);
-          applySensitivity(state, change.row, change.weight);
+
+          for (const mask of groupingMasks) {
+            const gKey = encodeAggregateGroupKey(mask, rawValues);
+            const state = groups.get(gKey);
+
+            if (state === undefined) continue;
+            touchedKeys.add(gKey);
+            state.bucket.apply(change.row, change.weight);
+            applySensitivity(state, change.row, change.weight);
+            if (state.bucket.count <= 0) {
+              if (state.lastEmitted !== null && !evictedEmitted.has(gKey)) {
+                evictedEmitted.set(gKey, state.lastEmitted);
+              }
+              groups.delete(gKey);
+            }
+          }
+        }
+
+        for (const change of delta) {
+          if (change.weight <= 0) continue;
+
+          const rawValues: Array<EditorJsonValue | undefined> = [];
+
+          for (let i = 0; i < dimCount; i += 1) {
+            rawValues.push(groupReaders[i](change.row));
+          }
+
+          for (const mask of groupingMasks) {
+            const gKey = encodeAggregateGroupKey(mask, rawValues);
+            let state = groups.get(gKey);
+
+            if (state === undefined) {
+              if (maxGroups !== undefined && groups.size >= maxGroups) {
+                throw new WorkspaceQueryError(
+                  'invalid-query',
+                  `Live aggregate exceeded maxGroups limit (${maxGroups}).`
+                );
+              }
+              state = createGroupState(gKey, mask, rawValues);
+              const priorEmitted = evictedEmitted.get(gKey);
+
+              if (priorEmitted !== undefined) {
+                state.lastEmitted = priorEmitted;
+                evictedEmitted.delete(gKey);
+              }
+              groups.set(gKey, state);
+            }
+            touchedKeys.add(gKey);
+            state.bucket.apply(change.row, change.weight);
+            applySensitivity(state, change.row, change.weight);
+          }
         }
       }
 
       const out: Array<ZSetChange<RecordAggregateGroup>> = [];
+
+      for (const [gKey, prev] of evictedEmitted) {
+        out.push({ key: gKey, row: prev, weight: -1 });
+      }
 
       for (const gKey of touchedKeys) {
         const state = groups.get(gKey);
@@ -839,6 +972,13 @@ export const createIvmAggregate = <TRow>(
         }
         state.lastEmitted = next;
         out.push({ key: gKey, row: next, weight: 1 });
+      }
+
+      if (maxGroups !== undefined && groups.size > maxGroups) {
+        throw new WorkspaceQueryError(
+          'invalid-query',
+          `Live aggregate exceeded maxGroups limit (${maxGroups}).`
+        );
       }
 
       return out;

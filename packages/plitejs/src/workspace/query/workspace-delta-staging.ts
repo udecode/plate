@@ -1,4 +1,9 @@
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
+import type {
+  SensitivityLabel,
+  SensitivityLattice,
+} from '../../core/sensitivity';
+import { readDocumentSensitivity } from '../../core/sensitivity-document';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import { WorkspaceError } from '../errors';
 import type {
@@ -10,6 +15,7 @@ import type {
 } from '../types';
 import { WorkspaceQueryError } from './errors';
 import {
+  canonicalizeJsonText,
   computeDocContentHash,
   computeRecordsFingerprint,
   extractPublicDocumentRecords,
@@ -19,8 +25,95 @@ import type {
   BodyTextExtractor,
   WorkspaceQueryIngestBatch,
   WorkspaceQueryIngestDoc,
-  WorkspaceQueryStore,
 } from './types';
+
+export type InternalIngestDoc = WorkspaceQueryIngestDoc &
+  Readonly<{
+    docSensitivity?: SensitivityLabel;
+    docSensitivityKnown?: boolean;
+  }>;
+
+export type InternalIngestBatch = Omit<WorkspaceQueryIngestBatch, 'upserts'> &
+  Readonly<{
+    upserts?: readonly InternalIngestDoc[];
+  }>;
+
+/**
+ * Computes monotonic sensitivity over document metadata, primary `.children`, and `.roots`
+ * without folding `.records`, so a restricted record does not taint sibling records or doc metadata.
+ */
+export const readDocBodySensitivity = (
+  document: EditorDocumentValue,
+  lattice: SensitivityLattice,
+  labelProperty: string
+): SensitivityLabel | undefined => {
+  const raw = document as EditorDocumentValue &
+    Readonly<{ meta?: Readonly<Record<string, unknown>> }>;
+  const summary = readDocumentSensitivity(
+    {
+      children: raw.children,
+      ...(raw.meta !== undefined ? { meta: raw.meta } : {}),
+      ...(raw.roots !== undefined ? { roots: raw.roots } : {}),
+    },
+    { labelProperty, lattice }
+  );
+
+  return lattice.equals(summary.maxLabel, lattice.bottom)
+    ? undefined
+    : summary.maxLabel;
+};
+
+export const joinOptionalSensitivity = (
+  a: SensitivityLabel | undefined,
+  b: SensitivityLabel | undefined,
+  lattice: SensitivityLattice
+): SensitivityLabel | undefined => {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+
+  return lattice.join(a, b);
+};
+
+export const parseStoredSensitivityJson = (
+  raw: string | null | undefined,
+  lattice: SensitivityLattice
+): SensitivityLabel | undefined => {
+  if (typeof raw !== 'string' || raw.length === 0) return undefined;
+  try {
+    return lattice.normalize(JSON.parse(raw));
+  } catch {
+    return lattice.top;
+  }
+};
+
+export const resolveEffectiveSummary = (
+  summary: DocSummary,
+  docBodySensitivity: SensitivityLabel | undefined,
+  lattice: SensitivityLattice
+): Readonly<{
+  effectiveSensitivity: SensitivityLabel | undefined;
+  effectiveSummary: DocSummary;
+  summaryJson: string;
+}> => {
+  const summarySens = summary.sensitivity
+    ? lattice.normalize(summary.sensitivity)
+    : undefined;
+  const effectiveSensitivity = joinOptionalSensitivity(
+    summarySens,
+    docBodySensitivity,
+    lattice
+  );
+  const effectiveSummary =
+    effectiveSensitivity !== undefined
+      ? Object.freeze({ ...summary, sensitivity: effectiveSensitivity })
+      : summary;
+
+  return {
+    effectiveSensitivity,
+    effectiveSummary,
+    summaryJson: serializeSummaryJson(effectiveSummary),
+  };
+};
 
 export const isBenignColdReadError = (error: unknown): boolean =>
   error instanceof WorkspaceError &&
@@ -60,7 +153,7 @@ export const awaitWithAbort = <T>(
 
 export type SyncWorkspaceDocSnapshot = Readonly<{
   bodyText: string;
-  document?: EditorDocumentValue;
+  docSensitivity: SensitivityLabel | undefined;
   records: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }>;
 
@@ -68,7 +161,8 @@ export const readSyncWorkspaceDoc = <TEditor extends EditorRuntimeCarrier>(
   workspace: Workspace<TEditor>,
   docId: DocId,
   bodyTextExtractor: BodyTextExtractor,
-  includeDocument = false
+  lattice: SensitivityLattice,
+  labelProperty: string
 ): SyncWorkspaceDocSnapshot | null => {
   const handle = workspace.doc(docId);
   const editor = handle.editor();
@@ -78,7 +172,7 @@ export const readSyncWorkspaceDoc = <TEditor extends EditorRuntimeCarrier>(
 
   return {
     bodyText: bodyTextExtractor(value, docId),
-    ...(includeDocument ? { document: value } : {}),
+    docSensitivity: readDocBodySensitivity(value, lattice, labelProperty),
     records: extractPublicDocumentRecords(value),
   };
 };
@@ -91,7 +185,8 @@ type StagedDeltaEntry =
       bodyChanged: boolean;
       bodyText?: string;
       docId: DocId;
-      document?: EditorDocumentValue;
+      docSensitivity?: SensitivityLabel;
+      docSensitivityKnown: boolean;
       kind: 'upsert';
       needsColdRead: boolean;
       recordDelta: Extract<
@@ -113,7 +208,8 @@ export const stageWorkspaceDelta = (
   workspace: Workspace<EditorRuntimeCarrier>,
   delta: WorkspaceDelta,
   bodyTextExtractor: BodyTextExtractor,
-  storeBlocks = false
+  lattice: SensitivityLattice,
+  labelProperty: string
 ): StagedDeltaPacket => {
   const entries: StagedDeltaEntry[] = [];
 
@@ -136,6 +232,11 @@ export const stageWorkspaceDelta = (
 
       if (editor !== null) {
         const value = (editor as unknown as Editor).read.value();
+        const docSensitivity = readDocBodySensitivity(
+          value,
+          lattice,
+          labelProperty
+        );
 
         entries.push({
           bodyChanged: entry.bodyChanged,
@@ -143,7 +244,8 @@ export const stageWorkspaceDelta = (
             ? bodyTextExtractor(value, entry.docId)
             : undefined,
           docId: entry.docId,
-          ...(storeBlocks && entry.bodyChanged ? { document: value } : {}),
+          ...(docSensitivity !== undefined ? { docSensitivity } : {}),
+          docSensitivityKnown: true,
           kind: 'upsert',
           needsColdRead: false,
           recordDelta: entry.recordDelta,
@@ -157,6 +259,7 @@ export const stageWorkspaceDelta = (
         entries.push({
           bodyChanged: entry.bodyChanged,
           docId: entry.docId,
+          docSensitivityKnown: false,
           kind: 'upsert',
           needsColdRead:
             entry.bodyChanged || entry.recordDelta.kind === 'replace',
@@ -183,37 +286,10 @@ export const stageWorkspaceDelta = (
 
 export type ExistingReconcileEntry = Readonly<{
   contentHash?: string | null;
+  docSensitivityJson?: string | null;
   hasContent?: boolean;
   summaryJson: string;
 }>;
-
-type StoreReconcileMetaReader = () => Promise<
-  ReadonlyArray<
-    Readonly<{
-      contentHash: string | null;
-      docId: DocId;
-      hasContent: boolean;
-      summaryJson: string;
-    }>
-  >
->;
-
-const STORE_RECONCILE_META_READERS = new WeakMap<
-  WorkspaceQueryStore,
-  StoreReconcileMetaReader
->();
-
-export const registerStoreReconcileMetaReader = (
-  store: WorkspaceQueryStore,
-  reader: StoreReconcileMetaReader
-): void => {
-  STORE_RECONCILE_META_READERS.set(store, reader);
-};
-
-export const getStoreReconcileMetaReader = (
-  store: WorkspaceQueryStore
-): StoreReconcileMetaReader | undefined =>
-  STORE_RECONCILE_META_READERS.get(store);
 
 export const buildWorkspaceReconcileBatch = async (
   options: Readonly<{
@@ -221,29 +297,39 @@ export const buildWorkspaceReconcileBatch = async (
     existingById: ReadonlyMap<DocId, ExistingReconcileEntry>;
     initialHydrated: ReadonlyMap<DocId, SyncWorkspaceDocSnapshot>;
     initialSummaries: readonly DocSummary[];
-    storeBlocks: boolean;
+    labelProperty: string;
+    lattice: SensitivityLattice;
     workspace: Workspace<EditorRuntimeCarrier>;
   }>
-): Promise<WorkspaceQueryIngestBatch> => {
+): Promise<InternalIngestBatch> => {
   const {
     bodyTextExtractor,
     existingById,
     initialHydrated,
     initialSummaries,
-    storeBlocks,
+    labelProperty,
+    lattice,
     workspace,
   } = options;
   const currentIds = new Set<DocId>();
-  const upserts: WorkspaceQueryIngestDoc[] = [];
+  const upserts: InternalIngestDoc[] = [];
   const invalidateContent: DocSummary[] = [];
 
   for (const summary of initialSummaries) {
     currentIds.add(summary.id);
-    const summaryJson = serializeSummaryJson(summary);
     const existing = existingById.get(summary.id);
     const hydrated = initialHydrated.get(summary.id);
 
     if (hydrated !== undefined) {
+      const docSensJson =
+        hydrated.docSensitivity !== undefined
+          ? canonicalizeJsonText(hydrated.docSensitivity)
+          : null;
+      const { summaryJson } = resolveEffectiveSummary(
+        summary,
+        hydrated.docSensitivity,
+        lattice
+      );
       const nextHash = computeDocContentHash(
         summaryJson,
         hydrated.bodyText,
@@ -254,13 +340,15 @@ export const buildWorkspaceReconcileBatch = async (
         existing === undefined ||
         existing.contentHash === undefined ||
         existing.summaryJson !== summaryJson ||
+        (existing.docSensitivityJson ?? null) !== docSensJson ||
         existing.contentHash !== nextHash
       ) {
         upserts.push({
           bodyText: hydrated.bodyText,
-          ...(storeBlocks && hydrated.document !== undefined
-            ? { document: hydrated.document }
+          ...(hydrated.docSensitivity !== undefined
+            ? { docSensitivity: hydrated.docSensitivity }
             : {}),
+          docSensitivityKnown: true,
           recordSync: { kind: 'replace', records: hydrated.records },
           summary,
         });
@@ -281,6 +369,20 @@ export const buildWorkspaceReconcileBatch = async (
     if (coldDoc !== null) {
       const bodyText = bodyTextExtractor(coldDoc, summary.id);
       const records = extractPublicDocumentRecords(coldDoc);
+      const docSensitivity = readDocBodySensitivity(
+        coldDoc,
+        lattice,
+        labelProperty
+      );
+      const docSensJson =
+        docSensitivity !== undefined
+          ? canonicalizeJsonText(docSensitivity)
+          : null;
+      const { summaryJson } = resolveEffectiveSummary(
+        summary,
+        docSensitivity,
+        lattice
+      );
       const nextHash = computeDocContentHash(
         summaryJson,
         bodyText,
@@ -291,11 +393,13 @@ export const buildWorkspaceReconcileBatch = async (
         existing === undefined ||
         existing.contentHash === undefined ||
         existing.summaryJson !== summaryJson ||
+        (existing.docSensitivityJson ?? null) !== docSensJson ||
         existing.contentHash !== nextHash
       ) {
         upserts.push({
           bodyText,
-          ...(storeBlocks ? { document: coldDoc } : {}),
+          ...(docSensitivity !== undefined ? { docSensitivity } : {}),
+          docSensitivityKnown: true,
           recordSync: { kind: 'replace', records },
           summary,
         });
@@ -305,8 +409,20 @@ export const buildWorkspaceReconcileBatch = async (
       (existing.hasContent === undefined || existing.hasContent)
     ) {
       invalidateContent.push(summary);
-    } else if (existing === undefined || existing.summaryJson !== summaryJson) {
-      upserts.push({ summary });
+    } else {
+      const existingDocSens = parseStoredSensitivityJson(
+        existing?.docSensitivityJson,
+        lattice
+      );
+      const { summaryJson } = resolveEffectiveSummary(
+        summary,
+        existingDocSens,
+        lattice
+      );
+
+      if (existing === undefined || existing.summaryJson !== summaryJson) {
+        upserts.push({ docSensitivityKnown: false, summary });
+      }
     }
   }
 

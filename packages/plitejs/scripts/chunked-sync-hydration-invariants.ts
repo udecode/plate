@@ -1,5 +1,3 @@
-import { Database } from 'bun:sqlite';
-
 import fc from 'fast-check';
 
 import {
@@ -59,17 +57,8 @@ import {
   coordinatedWorkspaceTransport,
   createWorkspace,
   parseDocId,
+  type SkeletonBlockSource,
 } from '../src/workspace/index';
-import {
-  createWorkspaceQueryStore,
-  createWorkspaceQueryWorkerClient,
-  createWorkspaceQueryWorkerHost,
-  type QueryMessagePortLike,
-  type SqliteQueryDriver,
-  type SqliteRow,
-  type SqliteStatement,
-  type SqliteValue,
-} from '../src/workspace/query/index';
 import {
   createWorkspaceSocketCodec,
   createWorkspaceSyncServer,
@@ -116,45 +105,6 @@ const mustDocId = (raw: string) => {
   if (!parsed) throw new Error(`Invalid docId: ${raw}`);
 
   return parsed;
-};
-
-const createBunSqliteDriver = (
-  db: Database,
-  counters?: { blockWrites: number; totalWrites: number }
-): SqliteQueryDriver => {
-  const countSql = (sql: string): void => {
-    if (!counters) return;
-    if (/^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql)) {
-      counters.totalWrites += 1;
-    }
-    if (/\b(?:INSERT|UPDATE|DELETE)\b[^;]*doc_blocks\b/i.test(sql)) {
-      counters.blockWrites += 1;
-    }
-  };
-
-  return Object.freeze({
-    batch: (statements: readonly SqliteStatement[]) => {
-      const tx = db.transaction(() => {
-        for (const stmt of statements) {
-          countSql(stmt.sql);
-          db.query(stmt.sql).run(...((stmt.params ?? []) as never[]));
-        }
-      });
-
-      tx();
-    },
-    close: () => {
-      db.close();
-    },
-    exec: (sql: string, params: readonly SqliteValue[] = []) => {
-      countSql(sql);
-      db.query(sql).run(...(params as never[]));
-    },
-    query: <TRow extends SqliteRow = SqliteRow>(
-      sql: string,
-      params: readonly SqliteValue[] = []
-    ) => db.query(sql).all(...(params as never[])) as readonly TRow[],
-  });
 };
 
 const makeLargeDoc = (
@@ -919,194 +869,6 @@ const runWorkspaceSkeletonAndLensInvariants = async (): Promise<void> => {
   reached.add('workspace-skeleton-lens');
 };
 
-// 5. Opt-in #9 SQLite block cache, incremental 1-block write count, layout-keyed height hints, purge.
-const runSqliteBlockCacheInvariants = async (): Promise<void> => {
-  // Default storeBlocks: false -> zero block tables, blocksEnabled: false.
-  const dbOff = new Database(':memory:');
-  const storeOff = await createWorkspaceQueryStore({
-    driver: createBunSqliteDriver(dbOff),
-  });
-
-  const statusOff = await storeOff.status();
-
-  assert(!statusOff.blocksEnabled, 'storeBlocks must default to false');
-  const tablesOff = dbOff
-    .query("SELECT name FROM sqlite_master WHERE type = 'table'")
-    .all() as Array<{ name: string }>;
-
-  assert(
-    !tablesOff.some(
-      (t) => t.name.includes('doc_blocks') || t.name.includes('doc_skeletons')
-    ),
-    'storeBlocks: false must not create block tables'
-  );
-  await storeOff.close();
-
-  // Opt-in storeBlocks: true
-  const dbOn = new Database(':memory:');
-  const counters = { blockWrites: 0, totalWrites: 0 };
-  const store = await createWorkspaceQueryStore({
-    driver: createBunSqliteDriver(dbOn, counters),
-    storeBlocks: true,
-  });
-
-  const statusOn = await store.status();
-
-  assert(statusOn.blocksEnabled, 'blocksEnabled must be true');
-
-  const docId = mustDocId('sqlite-doc');
-  const blockCount = isLight ? 400 : 1000;
-  const doc = makeLargeDoc(blockCount, 'body text for block');
-  const summary = {
-    aliases: [],
-    id: docId,
-    links: [],
-    properties: {},
-    summaryRevision: 1,
-    tags: [],
-    title: 'Big Note',
-  };
-
-  await store.ingest({
-    upserts: [{ bodyText: 'body', document: doc, summary }],
-  });
-
-  const integrity = await store.verifyIntegrity();
-
-  assert(
-    integrity.ok,
-    `verifyIntegrity failed: ${JSON.stringify(integrity.issues)}`
-  );
-
-  // Incremental 1-block edit write amplification: editing 1 of N blocks writes <= 2 rows in doc_blocks!
-  const mutatedChildren = [...doc.children];
-
-  mutatedChildren[10] = {
-    children: [{ text: 'Edited ONLY block 10!' }],
-    id: 'blk-10',
-    type: 'p',
-  };
-  counters.blockWrites = 0;
-  await store.ingest({
-    upserts: [
-      {
-        bodyText: 'body edited',
-        document: { children: mutatedChildren },
-        summary: { ...summary, summaryRevision: 2 },
-      },
-    ],
-  });
-  assert(
-    counters.blockWrites <= 2,
-    `1-block edit wrote ${counters.blockWrites} rows in doc_blocks (expected O(1) <= 2)`
-  );
-
-  // Layout-keyed height hints MUST NOT bump indexGeneration or fire live IVM subscribers!
-  const beforeStatus = await store.status();
-  const genBefore = beforeStatus.indexGeneration;
-  let changeEvents = 0;
-  const unsub = store.subscribe(() => {
-    changeEvents += 1;
-  });
-
-  await store.updateBlockHeightHints(docId, 'mobile-375', {
-    'blk-0': 96,
-    'blk-1': 64,
-  });
-  await store.updateBlockHeightHints(docId, 'desktop-1200', { 'blk-0': 42 });
-  const afterStatus = await store.status();
-
-  assert(
-    afterStatus.indexGeneration === genBefore && changeEvents === 0,
-    'updateBlockHeightHints must never bump indexGeneration or notify query subscribers'
-  );
-  unsub();
-
-  const skMobile = await store.getDocumentSkeleton(docId, {
-    layoutKey: 'mobile-375',
-    limit: 5,
-    start: 0,
-  });
-  const skDesktop = await store.getDocumentSkeleton(docId, {
-    layoutKey: 'desktop-1200',
-    limit: 5,
-    start: 0,
-  });
-
-  assert(
-    skMobile?.blocks[0].heightHint === 96 &&
-      skDesktop?.blocks[0].heightHint === 42,
-    'height hints must remain isolated per layoutKey'
-  );
-
-  // Workspace.openSkeleton backed by localSource hydrates viewport blocks and persists heights.
-  const ws = createWorkspace({
-    createEditor: ({ initialValue }) =>
-      createEditor({ initialValue: initialValue as Value | undefined }),
-  });
-  const skView = await ws.openSkeleton(docId, {
-    layoutKey: 'mobile-375',
-    limit: 50,
-    localSource: store,
-  });
-
-  assert(skView !== null, 'localSource openSkeleton must succeed');
-  const vpBatch = await skView.hydrateViewport(0, 300);
-
-  assert(
-    vpBatch !== null && vpBatch.blocks.length > 0 && vpBatch.blocks.length < 30,
-    `viewport hydration should fetch bounded blocks, got ${vpBatch?.blocks.length}`
-  );
-  await skView.recordMeasuredHeights({ 'blk-2': 118 });
-  const skAfterMeasure = await store.getDocumentSkeleton(docId, {
-    layoutKey: 'mobile-375',
-    limit: 5,
-    start: 0,
-  });
-
-  assert(
-    skAfterMeasure?.blocks[2].heightHint === 118,
-    'recordMeasuredHeights must persist into layout-scoped SQLite hints'
-  );
-  skView.close();
-  ws.destroy();
-
-  // Revocation via invalidateContent atomically purges skeleton, blocks, and height hints.
-  await store.ingest({
-    invalidateContent: [{ ...summary, summaryRevision: 3 }],
-  });
-  assert(
-    (await store.getDocumentSkeleton(docId)) === null &&
-      (await store.hydrateBlocks(docId, { range: { end: 5, start: 0 } })) ===
-        null,
-    'invalidateContent must purge cached skeleton and blocks'
-  );
-
-  // Re-ingest and reopen on same DB with storeBlocks: false -> drops block tables unconditionally!
-  await store.ingest({
-    upserts: [{ bodyText: 'body', document: doc, summary }],
-  });
-  const reopenOff = await createWorkspaceQueryStore({
-    driver: createBunSqliteDriver(dbOn),
-    storeBlocks: false,
-  });
-  const tablesAfterToggleOff = dbOn
-    .query("SELECT name FROM sqlite_master WHERE type = 'table'")
-    .all() as Array<{ name: string }>;
-
-  assert(
-    !tablesAfterToggleOff.some(
-      (t) =>
-        t.name.includes('doc_blocks') ||
-        t.name.includes('doc_skeletons') ||
-        t.name.includes('doc_block_heights')
-    ),
-    'toggling storeBlocks off must unconditionally drop all block tables'
-  );
-  await reopenOff.close();
-  reached.add('sqlite-block-cache');
-};
-
 // 6. BlindRelay E2EE verify-before-write >4 MiB chunked envelopes + zero-pollution witness.
 const runBlindRelayChunkedInvariants = async (): Promise<void> => {
   const storage = memoryStorageAdapter();
@@ -1758,30 +1520,28 @@ const runClosePanelRegressions = async (): Promise<void> => {
 
     wsServer.createDoc({ id: docId, initialValue: baseDoc });
 
-    // Local #9 SQLite cache seeded with identical content (different viewRevision namespace!)
-    const db = new Database(':memory:');
-    const localCache = await createWorkspaceQueryStore({
-      driver: createBunSqliteDriver(db),
-      storeBlocks: true,
+    // Local SkeletonBlockSource seeded with identical content (different viewRevision namespace!)
+    const indexedLocal = buildIndexedDocumentBlocks(baseDoc, {
+      revisionContext: 'local-cache',
     });
-
-    await localCache.ingest({
-      upserts: [
-        {
-          bodyText: 'Block Zero Block One',
-          document: baseDoc,
-          summary: {
-            aliases: [],
-            id: docId,
-            links: [],
-            properties: {},
-            summaryRevision: 1,
-            tags: [],
-            title: 'Refresh Doc',
-          },
-        },
-      ],
-    });
+    const localCache: SkeletonBlockSource = {
+      getDocumentSkeleton: (id) =>
+        Promise.resolve(
+          id === docId
+            ? {
+                blockCount: indexedLocal.blockCount,
+                blocks: indexedLocal.blocks,
+                docId,
+                start: 0,
+                viewRevision: indexedLocal.viewRevision,
+              }
+            : null
+        ),
+      hydrateBlocks: (id, query) =>
+        Promise.resolve(
+          id === docId ? sliceIndexedDocumentBlocks(indexedLocal, query) : null
+        ),
+    };
 
     let remoteBlockRpcs = 0;
     const rawTransport = loopbackWorkspaceTransport(wsServer, {
@@ -1853,98 +1613,7 @@ const runClosePanelRegressions = async (): Promise<void> => {
 
     view.close();
     ws.destroy();
-    await localCache.close();
     wsServer.destroy();
-  }
-
-  // 8.10 Worker client with storeBlocks: true forwards live edits to SQLite doc_blocks & fences revocations.
-  {
-    const db = new Database(':memory:');
-    const hostStore = await createWorkspaceQueryStore({
-      driver: createBunSqliteDriver(db),
-      storeBlocks: true,
-    });
-    const listenersA = new Set<(event: Readonly<{ data?: unknown }>) => void>();
-    const listenersB = new Set<(event: Readonly<{ data?: unknown }>) => void>();
-    const portA: QueryMessagePortLike = {
-      addEventListener: (t, l) => {
-        if (t === 'message') listenersA.add(l);
-      },
-      postMessage: (data) => {
-        queueMicrotask(() => {
-          for (const l of [...listenersB]) l({ data });
-        });
-      },
-      removeEventListener: (t, l) => {
-        if (t === 'message') listenersA.delete(l);
-      },
-    };
-    const portB: QueryMessagePortLike = {
-      addEventListener: (t, l) => {
-        if (t === 'message') listenersB.add(l);
-      },
-      postMessage: (data) => {
-        queueMicrotask(() => {
-          for (const l of [...listenersA]) l({ data });
-        });
-      },
-      removeEventListener: (t, l) => {
-        if (t === 'message') listenersB.delete(l);
-      },
-    };
-    const workerHost = createWorkspaceQueryWorkerHost({
-      ownsStore: true,
-      port: portB,
-      store: hostStore,
-    });
-    const workerClient = createWorkspaceQueryWorkerClient({
-      port: portA,
-      storeBlocks: true,
-    });
-    const ws = createWorkspace({
-      createEditor: ({ initialValue }) =>
-        createEditor({ initialValue: initialValue as Value | undefined }),
-    });
-    const docId = mustDocId('worker-live-doc');
-
-    ws.create({
-      id: docId,
-      initialValue: {
-        children: [
-          { children: [{ text: 'Initial Worker Text' }], id: 'w-0', type: 'p' },
-        ],
-      },
-    });
-    await workerClient.rebuild(ws);
-    const detach = workerClient.attach(ws, { reconcile: false });
-
-    const ed = ws.doc(docId).editor();
-
-    assert(ed !== null, 'created doc editor should be open');
-    ed.update((tx) => {
-      tx.text.insert('EDITED ', { at: { offset: 0, path: [0, 0] } });
-    });
-    await workerClient.flush();
-    const batchAfterEdit = await workerClient.hydrateBlocks(docId, {
-      blockIds: ['w-0'],
-    });
-    const textAfterEdit =
-      batchAfterEdit?.blocks[0] &&
-      'children' in batchAfterEdit.blocks[0].node &&
-      Array.isArray(batchAfterEdit.blocks[0].node.children) &&
-      'text' in batchAfterEdit.blocks[0].node.children[0]
-        ? batchAfterEdit.blocks[0].node.children[0].text
-        : '';
-
-    assert(
-      textAfterEdit === 'EDITED Initial Worker Text',
-      `worker storeBlocks: true must forward live edits into doc_blocks, got "${String(textAfterEdit)}"`
-    );
-
-    detach();
-    await workerClient.close();
-    await workerHost.close();
-    ws.destroy();
   }
 
   reached.add('close-panel-regressions');
@@ -1954,7 +1623,6 @@ await runCalibration();
 runChunkingProperties();
 await runLargeSyncAndBarrierInvariants();
 await runWorkspaceSkeletonAndLensInvariants();
-await runSqliteBlockCacheInvariants();
 await runBlindRelayChunkedInvariants();
 await runScaleGate();
 await runClosePanelRegressions();
@@ -1964,7 +1632,6 @@ for (const target of [
   'chunking-properties',
   'large-sync-and-barrier',
   'workspace-skeleton-lens',
-  'sqlite-block-cache',
   'blind-relay-chunked',
   'scale-gate',
   'close-panel-regressions',

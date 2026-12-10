@@ -8,6 +8,7 @@ import type { EditorDocumentValue } from '../../interfaces/editor';
 import { ElementApi } from '../../interfaces/element';
 import type { Descendant } from '../../interfaces/node';
 import { TextApi } from '../../interfaces/text';
+import { compareCodePoints } from '../shape-filter';
 import type { DocSummary } from '../types';
 import { WorkspaceQueryError } from './errors';
 
@@ -128,7 +129,7 @@ export const canonicalizeJsonText = (value: unknown): string => {
       try {
         const parts: string[] = [];
 
-        for (const key of Object.keys(val).sort()) {
+        for (const key of Object.keys(val).sort(compareCodePoints)) {
           const entry = val[key];
 
           if (entry !== undefined) {

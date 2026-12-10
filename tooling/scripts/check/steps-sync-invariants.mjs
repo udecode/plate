@@ -382,7 +382,7 @@ export const steps = [
     name: 'workspace-ivm-invariants',
     cores: 2,
     invariant:
-      'Pure-TS Z-set IVM (filter, project, inner/left/leftMulti hashJoin, overflow-safe Shewchuk aggregate, O(log N) sortTopK) matches an independent batch oracle across random mutations, native FTS5 fields/orderBy/offset and recursive CTE queryHierarchy hold with/without generated columns, exec-only failures and revocations fail closed, and 100k-record delta updates execute in O(log N) comparisons with early cutoff.',
+      'Pure-TS Z-set IVM (filter, project, inner/left/leftMulti hashJoin, overflow-safe Shewchuk aggregate, O(log N) sortTopK) matches an independent batch oracle across random mutations, native FTS5 fields/orderBy/offset and recursive CTE queryHierarchy hold with/without generated columns, revocations fail closed, and 100k-record delta updates execute in O(log N) comparisons with early cutoff.',
     fix: 'Fix packages/plitejs/src/workspace/query/ (or ivm/*) and rerun pnpm check:workspace-ivm-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/workspace-ivm-invariants.ts',
@@ -425,7 +425,7 @@ export const steps = [
     name: 'relational-pivot-invariants',
     cores: 2,
     invariant:
-      'CRDT-safe relational constraints (unique, foreignKey with cascade/restrict/set-null, check) enforce atomically on local commits with O(degree) reverse indexes, converge bit-identically under concurrent LocalOplog merges with #31 record diagnostics and non-bricking delta admission, preserve partial-lens non-interference, and multi-key ROLLUP/CUBE/2D pivot, Kanban groupedTopK, dynamic AVL interval-overlap, and iterative Tarjan CPM schedule IVM match independent batch oracles with sub-linear work counts and SQLite overflow parity.',
+      'CRDT-safe relational constraints (unique, foreignKey with cascade/restrict/set-null, check) enforce atomically on local commits with O(degree) reverse indexes, converge bit-identically under concurrent LocalOplog merges with #31 record diagnostics and non-bricking delta admission, preserve partial-lens non-interference, and multi-key ROLLUP/CUBE/GROUPING SETS IVM plus iterative Tarjan CPM schedule in plitejs/calc match independent batch oracles with sub-linear work counts and SQLite overflow parity.',
     fix: 'Fix packages/plitejs/src/core/record-constraints.ts, packages/plitejs/src/diagnostics/record-constraints.ts, packages/plitejs/src/calc/schedule.ts, or packages/plitejs/src/workspace/query/ivm/* and rerun pnpm check:relational-pivot-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/relational-pivot-invariants.ts',
@@ -440,8 +440,8 @@ export const steps = [
     name: 'search-invariants',
     cores: 2,
     invariant:
-      'Streaming createSearchCursor matches an independent flat text-run oracle across randomized Unicode/void/regex/concurrent runs; #27 createSkeletonSearchCursor obeys bounded-batch work counts with zero full-doc hydration and fails closed on drift; matchNodes isolates branch captures and blocks prototype traversal; searchWorkspace and replaceInWorkspace enforce #4/#13 EditorLens confinement on open and cold docs, coalesce disjoint MultiBuffer excerpts, roll back atomically on partial refusal, and undo in one #14 step; #5/#17 virtualized search decorations narrow to mounted blocks with lazy scroll refresh; and #9/#20 hybridSearchDocs preserves byte-identical two-world ACL non-interference, invalidation purging, and Worker RPC Float32Array round-trips.',
-    fix: 'Fix packages/plitejs/src/search/, packages/plitejs/src/workspace/search.ts, or packages/plitejs/src/workspace/query/{hybrid,store,worker}.ts; debug with pnpm check:search-invariants --seed=<n>',
+      'Streaming createSearchCursor matches an independent flat text-run oracle across randomized Unicode/void/regex/concurrent runs; #27 createSkeletonSearchCursor obeys bounded-batch work counts with zero full-doc hydration and fails closed on drift; matchNodes isolates branch captures and blocks prototype traversal; searchWorkspace and replaceInWorkspace enforce #4/#13 EditorLens confinement on open and cold docs, coalesce disjoint MultiBuffer excerpts, roll back atomically on partial refusal, and undo in one #14 step; and #5/#17 virtualized search decorations narrow to mounted blocks with lazy scroll refresh.',
+    fix: 'Fix packages/plitejs/src/search/, packages/plitejs/src/workspace/search.ts, or packages/plitejs/src/workspace/query/store-search.ts; debug with pnpm check:search-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/search-invariants.ts',
       'packages/plitejs/src/search/',
@@ -511,8 +511,8 @@ export const steps = [
     name: 'multi-tab-sync-invariants',
     cores: 2,
     invariant:
-      'MultiTabCoordinator enforces <=1 active exclusive leader with drain-before-release, strict monotonic epoch fencing with epoch-nack recovery, single physical WebSocket multiplexing across SyncServer and WorkspaceSyncServer preserving per-tab grants/#13 lenses/presence, opt-in SQLite/OPFS StorageAdapter exclusivity without double-writing localSync imports, leader-ordered offline Workspace V4 rebase convergence, failover-surviving #20 WorkspaceQueryStore IVM watches, and SharedWorker host parity with broadcast-locks fallback.',
-    fix: 'Fix packages/plitejs/src/sync/wire/multi-tab*.ts, packages/plitejs/src/sync/{client/coordinated-transport,server/multiplex,local/coordinated-storage}.ts, or packages/plitejs/src/workspace/{coordinated-transport,coordinated-cohort,server/multiplex,query/coordinated-store}.ts and rerun pnpm check:multi-tab-sync-invariants --seed=<n>',
+      'MultiTabCoordinator enforces <=1 active exclusive leader with drain-before-release, strict monotonic epoch fencing with epoch-nack recovery, single physical WebSocket multiplexing across SyncServer and WorkspaceSyncServer preserving per-tab grants/#13 lenses/presence, opt-in SQLite/OPFS StorageAdapter exclusivity without double-writing localSync imports, leader-ordered offline Workspace V4 rebase convergence, and SharedWorker host parity with broadcast-locks fallback.',
+    fix: 'Fix packages/plitejs/src/sync/wire/multi-tab*.ts, packages/plitejs/src/sync/{client/coordinated-transport,server/multiplex,local/coordinated-storage}.ts, or packages/plitejs/src/workspace/{coordinated-transport,coordinated-cohort,server/multiplex}.ts and rerun pnpm check:multi-tab-sync-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/multi-tab-sync-invariants.ts',
       'packages/plitejs/src/sync/wire/locks.ts',
@@ -526,16 +526,15 @@ export const steps = [
       'packages/plitejs/src/sync/local/coordinated-storage.ts',
       'packages/plitejs/src/workspace/server/multiplex.ts',
       'packages/plitejs/src/workspace/coordinated-transport.ts',
-      'packages/plitejs/src/workspace/coordinated-cohort.ts',
-      'packages/plitejs/src/workspace/query/coordinated-store.ts'
+      'packages/plitejs/src/workspace/coordinated-cohort.ts'
     ),
   },
   {
     name: 'chunked-sync-hydration-invariants',
     cores: 2,
     invariant:
-      'Bidirectional zero-escaping c: chunk framing lifts the 4 MiB wire/storage limit with surrogate-safe SHA-256 verification, bounded aggregate memory and per-socket credit pools, non-starving snapshot ordering barriers, hibernation wake teardown, project-before-slice skeleton and block hydration via workspace.openSkeleton and WorkspaceQueryStore opt-in storeBlocks with O(1) 1-block updates and layout-keyed height hints, verify-before-write >4 MiB BlindRelay chunking, and >=90% wire byte savings at scale.',
-    fix: 'Fix packages/plitejs/src/sync/wire/{chunking,skeleton,protocol,transport}.ts, packages/plitejs/src/sync/{server/server,client/writer,cloudflare/*,local/relay}.ts, or packages/plitejs/src/workspace/{skeleton-view,workspace,types,server/*,query/*,react/index}.ts and rerun pnpm check:chunked-sync-hydration-invariants --seed=<n>',
+      'Bidirectional zero-escaping c: chunk framing lifts the 4 MiB wire/storage limit with surrogate-safe SHA-256 verification, bounded aggregate memory and per-socket credit pools, non-starving snapshot ordering barriers, hibernation wake teardown, project-before-slice skeleton and block hydration via workspace.openSkeleton, verify-before-write >4 MiB BlindRelay chunking, and >=90% wire byte savings at scale.',
+    fix: 'Fix packages/plitejs/src/sync/wire/{chunking,skeleton,protocol,transport}.ts, packages/plitejs/src/sync/{server/server,client/writer,cloudflare/*,local/relay}.ts, or packages/plitejs/src/workspace/{skeleton-view,workspace,types,server/*,react/index}.ts and rerun pnpm check:chunked-sync-hydration-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/chunked-sync-hydration-invariants.ts',
       'packages/plitejs/src/sync/wire/chunking.ts',
@@ -556,7 +555,6 @@ export const steps = [
       'packages/plitejs/src/workspace/socket-codec.ts',
       'packages/plitejs/src/workspace/server/',
       'packages/plitejs/src/workspace/coordinated-transport.ts',
-      'packages/plitejs/src/workspace/query/',
       'packages/plitejs/src/workspace/react/index.ts'
     ),
   },

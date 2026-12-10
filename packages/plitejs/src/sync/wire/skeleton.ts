@@ -11,10 +11,10 @@ import { utf8ByteLength } from './chunking';
 export const DEFAULT_SKELETON_PAGE_LIMIT = 2000;
 
 /** Hard upper bound on blocks returned in a single skeleton page. */
-export const MAX_SKELETON_PAGE_LIMIT = 5000;
+const MAX_SKELETON_PAGE_LIMIT = 5000;
 
 /** Default maximum byte budget for one hydrated block batch (256 KiB). */
-export const DEFAULT_BLOCK_BATCH_MAX_BYTES = 256 * 1024;
+const DEFAULT_BLOCK_BATCH_MAX_BYTES = 256 * 1024;
 
 /** Default estimated block height in px when no layout hint is persisted. */
 export const DEFAULT_SKELETON_BLOCK_HEIGHT = 32;

@@ -332,7 +332,7 @@ export function useWorkspaceQuery<const TSpec extends UseWorkspaceQuerySpec>(
   });
 
   // Open-before-close when switching specs on the same store so shared source
-  // tables and warm AVL interval indexes stay hydrated across viewport changes.
+  // tables stay hydrated across view transitions.
   useEffect(() => {
     const prevCleanup = activeCleanupRef.current;
     const sameStore = store != null && activeStoreRef.current === store;

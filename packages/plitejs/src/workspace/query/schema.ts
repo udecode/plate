@@ -7,7 +7,7 @@ import type {
   SqliteStatement,
 } from './types';
 
-export const WORKSPACE_QUERY_SCHEMA_VERSION = 3;
+export const WORKSPACE_QUERY_SCHEMA_VERSION = 4;
 const DEFAULT_TABLE_PREFIX = 'wq_';
 const MIN_SQLITE_VERSION = Object.freeze({
   major: 3,
@@ -46,7 +46,6 @@ export type NormalizedSchemaConfig = Readonly<{
   ftsFilterFields: readonly string[];
   generatedColumns: readonly NormalizedGeneratedColumn[];
   schemaFingerprint: string;
-  storeBlocks: boolean;
   tablePrefix: string;
   tokenizer: FtsTokenizerSpec;
 }>;
@@ -186,7 +185,6 @@ export const normalizeSchemaConfig = (
     fts?: boolean;
     ftsFilterFields?: readonly string[];
     generatedColumns?: readonly GeneratedColumnSpec[];
-    storeBlocks?: boolean;
     tablePrefix?: string;
     tokenizer?: FtsTokenizerSpec;
   }>
@@ -355,7 +353,6 @@ export const normalizeSchemaConfig = (
     normalizedCols.push(normalizedCol);
   }
 
-  const storeBlocks = options.storeBlocks === true;
   const fingerprintPayload = JSON.stringify({
     bodyTextExtractorVersion,
     cjkSegmenter: fts ? cjkSegmenterFingerprint(tokenizer) : 'none',
@@ -369,7 +366,6 @@ export const normalizeSchemaConfig = (
       type: c.type,
     })),
     schemaVersion: WORKSPACE_QUERY_SCHEMA_VERSION,
-    storeBlocks,
     tablePrefix,
     tokenizer,
   });
@@ -380,7 +376,6 @@ export const normalizeSchemaConfig = (
     ftsFilterFields: Object.freeze(normalizedFtsFilterFields),
     generatedColumns: Object.freeze(normalizedCols),
     schemaFingerprint: sha256HexSync(fingerprintPayload),
-    storeBlocks,
     tablePrefix,
     tokenizer,
   });
@@ -496,6 +491,7 @@ export const buildCreateSchemaStatements = (
     'grant_generation INTEGER NOT NULL DEFAULT 0',
     "content_hash TEXT NOT NULL DEFAULT ''",
     'sensitivity_json TEXT',
+    'doc_sensitivity_json TEXT',
     ...docGcs.map((c) => generatedColumnDdl(c, 'properties_json')),
   ];
 
@@ -519,6 +515,9 @@ export const buildCreateSchemaStatements = (
     },
     {
       sql: `CREATE INDEX "${p}idx_docs_title" ON "${p}docs" (title COLLATE BINARY, doc_id COLLATE BINARY)`,
+    },
+    {
+      sql: `CREATE INDEX "${p}idx_docs_sensitivity" ON "${p}docs" (sensitivity_json) WHERE sensitivity_json IS NOT NULL`,
     },
     ...docGcs.map((col) => ({
       sql:
@@ -548,6 +547,9 @@ export const buildCreateSchemaStatements = (
     {
       sql: `CREATE INDEX "${p}idx_records_set" ON "${p}records" (record_set COLLATE BINARY, doc_id COLLATE BINARY, record_id COLLATE BINARY)`,
     },
+    {
+      sql: `CREATE INDEX "${p}idx_records_sensitivity" ON "${p}records" (sensitivity_json) WHERE sensitivity_json IS NOT NULL`,
+    },
     ...recGcs.map((col) => ({
       sql:
         col.type === 'text'
@@ -555,23 +557,6 @@ export const buildCreateSchemaStatements = (
           : `CREATE INDEX "${col.indexName}" ON "${p}records" (record_set COLLATE BINARY, "${col.columnName}", doc_id COLLATE BINARY, record_id COLLATE BINARY)`,
     })),
   ];
-
-  if (config.storeBlocks) {
-    stmts.push(
-      {
-        sql: `CREATE TABLE "${p}doc_skeletons" (doc_id TEXT PRIMARY KEY COLLATE BINARY, view_revision TEXT NOT NULL, block_count INTEGER NOT NULL, schema TEXT, updated_at INTEGER NOT NULL)`,
-      },
-      {
-        sql: `CREATE TABLE "${p}doc_blocks" (doc_id TEXT NOT NULL COLLATE BINARY, block_index INTEGER NOT NULL, block_id TEXT NOT NULL COLLATE BINARY, block_type TEXT NOT NULL, block_hash TEXT NOT NULL, byte_length INTEGER NOT NULL, block_json TEXT NOT NULL, PRIMARY KEY (doc_id, block_index))`,
-      },
-      {
-        sql: `CREATE INDEX "${p}idx_doc_blocks_id" ON "${p}doc_blocks" (doc_id COLLATE BINARY, block_id COLLATE BINARY)`,
-      },
-      {
-        sql: `CREATE TABLE "${p}doc_block_heights" (doc_id TEXT NOT NULL COLLATE BINARY, layout_key TEXT NOT NULL COLLATE BINARY, block_id TEXT NOT NULL COLLATE BINARY, block_hash TEXT NOT NULL, height_hint REAL NOT NULL, PRIMARY KEY (doc_id, layout_key, block_id))`,
-      }
-    );
-  }
 
   if (config.fts) {
     const ftsCols = hasScopeTokens

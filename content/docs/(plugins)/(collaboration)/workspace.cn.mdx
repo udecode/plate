@@ -363,48 +363,6 @@ export async function openQueryStore(
 - **类型化记录聚合：** `aggregateRecords` 支持 `count`、`sum`、`avg`、`min` 与 `max`，可组合 `groupBy`（`'docId' | 'recordSet' | 'recordId' | 'data.<path>'`）、`where`、`orderBy` 与 `limit`（`1..1000`）。分组严格区分不同 JSON 类型，`sum` 与 `avg` 仅统计数值型 JSON 字段，指标别名（`as`）不可与 `'count'` 或 `'groupkey'` 冲突。
 - **增量事件流（`workspace.subscribeDeltas()`）：** `workspace.subscribeDeltas(listener)` 按单调递增的 `deltaSeq` 顺序以 FIFO 交付 `WorkspaceDelta` 批次（`{ deltaSeq, entries, grantGeneration }`），覆盖 `upsert`、`remove`（`'deleted' | 'revoked' | 'uncovered'`）、`invalidate-content` 与 `clear`，订阅时不发送初始快照。`store.attach(workspace, { reconcile: true })` 会先将 `workspace.list()` 与缓存哈希对账，再订阅实时增量；单个查询存储同一时刻只能绑定一个工作区（重复绑定抛出 `WorkspaceQueryError('already-attached')`）。
 
-### 零 COOP/COEP Web Worker RPC
-
-通过任意 `QueryMessagePortLike`（`Worker`、`MessagePort` 或 `self`）将 SQLite 查询移至后台线程执行，无需 `SharedArrayBuffer` 或 `COOP`/`COEP` 响应头：
-
-```ts title="query-worker.ts"
-import {
-  createWorkspaceQueryStore,
-  createWorkspaceQueryWorkerHost,
-  type SqliteQueryDriver,
-} from "platejs/workspace/query";
-
-export async function startQueryWorker(driver: SqliteQueryDriver) {
-  const store = await createWorkspaceQueryStore({ driver });
-  return createWorkspaceQueryWorkerHost({
-    ownsStore: true,
-    port: self,
-    store,
-  });
-}
-```
-
-```ts title="query-client.ts"
-import type { Workspace } from "platejs/workspace";
-import { createWorkspaceQueryWorkerClient } from "platejs/workspace/query";
-
-export async function connectQueryWorker(workspace: Workspace, worker: Worker) {
-  const client = createWorkspaceQueryWorkerClient({
-    port: worker,
-    rebuildChunkSize: 250,
-    requestTimeoutMs: 30_000,
-  });
-
-  const detach = client.attach(workspace);
-  await client.flush();
-
-  const hits = await client.searchDocs({ query: "roadmap" });
-  return { client, detach, hits };
-}
-```
-
-`createWorkspaceQueryWorkerClient` 在主线程执行 `extractDocumentBodyText` 与分块 `rebuild` 流式发送，通过本地发送屏障保证写后可读顺序，透传 `AbortSignal` 取消信号，并暴露与同线程存储一致的 `WorkspaceQueryStore` 接口。
-
 ## 内容寻址 Blob 存储（`platejs/workspace/blobs`）
 
 使用 `platejs/workspace/blobs` 将超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节 / 64 KiB）的二进制资源保持在 CRDT 文档之外，并在文档中保存不可变的内容寻址 `blob:<sha256>` URI。
@@ -631,7 +589,7 @@ export function WorkspaceSearch({
 | --- | --- |
 | `platejs/workspace` | `createWorkspace`、`openWorkspace`、`createPlateDocProjection`、`extractPlateDocProjection`、`defaultDocProjection`、`defineWorkspaceIndex`、`evaluateShapeFilter`、`parseDocId`、`isValidDocId`、`parseDocUrl`、`isDocUrl`、`formatDocUrl`、`openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`directoryHandleFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`parseStrictFrontmatter`、`inspectFrontmatterCloudSafe`、`inspectDocumentMetaCloudSafe`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`DEFAULT_CLOUD_SAFE_POLICY`、`rebindDocumentIds`、`mintRandomElementId`、`WorkspaceError` |
 | `platejs/workspace/blobs` | `createBlobStore`、`createBlobUploadHandler`、`createBlobUrlCache`、`fileSystemBlobStorageAdapter`、`createMemoryBlobRemote`、`scanDocumentBlobRefs`、`collectWorkspaceBlobGarbage`、`syncWorkspaceBlobs`、`isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`、`isBlobHash`、`parseBlobHash`、`sniffSafeBlobMimeType`、`deriveBlobSlotId`、`createSha256Hasher`、`BLOB_INLINE_THRESHOLD_BYTES`、`DEFAULT_BLOB_CHUNK_BYTES`、`MIN_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_BYTES`、`MAX_BLOB_CHUNK_INDEX`、`BlobStoreError` |
-| `platejs/workspace/query` | `createWorkspaceQueryStore`、`createWorkspaceQueryWorkerHost`、`createWorkspaceQueryWorkerClient`、`compileFts5Query`、`compileShapeFilterToSql`、`compileRecordFilterToSql`、`extractDocumentBodyText`、`WorkspaceQueryError` |
+| `platejs/workspace/query` | `createWorkspaceQueryStore`、`compileFts5Query`、`compileShapeFilterToSql`、`compileRecordFilterToSql`、`extractDocumentBodyText`、`WorkspaceQueryError` |
 | `platejs/workspace/react` | `WorkspaceProvider`、`useWorkspace`、`useDocHandle`、`useWorkspaceGraph`、`useWorkspaceIndex`、`useWorkspaceShape` |
 | `platejs/workspace/server` | `createWorkspaceSyncServer`、`loopbackWorkspaceTransport`、`memoryWorkspaceStorage` |
 

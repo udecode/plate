@@ -29,17 +29,12 @@ import {
   parseDocId,
 } from '../src/workspace';
 import {
-  type GroupedTopKGroup,
   type RecordAggregateGroup,
   type SqliteQueryDriver,
   type SqliteRow,
   type SqliteValue,
   createWorkspaceQueryStore,
 } from '../src/workspace/query';
-import type { IvmWorkCounter } from '../src/workspace/query/ivm/btree';
-import { createIntervalIndex } from '../src/workspace/query/ivm/interval-tree';
-import { compileLiveQueryPipeline } from '../src/workspace/query/ivm/plan';
-import { normalizeLiveQuerySpec } from '../src/workspace/query/ivm/plan-normalize';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = new Set(process.argv.slice(2));
@@ -655,20 +650,7 @@ const verifyMultiKeyPivotAndSqlParity = async () => {
     limit: 500,
   });
 
-  const pivotWatch = store.watch({
-    from: { kind: 'records', recordSet: 'sales' },
-    pivot: {
-      aggregates: [{ as: 'total', field: 'data.amount', fn: 'sum' }],
-      columnLimit: 50,
-      columnSubtotals: true,
-      columns: ['data.quarter'],
-      rowLimit: 50,
-      rowSubtotals: true,
-      rows: ['data.region', 'data.owner'],
-    },
-  });
-
-  await Promise.all([rollupWatch.ready(), pivotWatch.ready()]);
+  await rollupWatch.ready();
 
   const model = new Map<string, SaleRow>();
   const steps = light ? 30 : 90;
@@ -796,26 +778,6 @@ const verifyMultiKeyPivotAndSqlParity = async () => {
         `CUBE SQLite mismatch at step ${i}: sql=${JSON.stringify(normSql)} expected=${JSON.stringify(expectedCube)}`
       );
     }
-
-    // Verify 2D Pivot grand total cell matches total model sum & count
-    const pivot = pivotWatch.snapshot().data;
-    if (pivot === undefined) throw new Error('pivot snapshot missing');
-    if (model.size === 0) {
-      assert(pivot.rows.length === 0, 'empty pivot must emit 0 rows');
-    } else {
-      const grandRow = pivot.rows.find((r) => r.isGrandTotal);
-      const grandCol = pivot.columns.find((c) => c.isGrandTotal);
-      if (!grandRow || !grandCol) {
-        throw new Error('non-empty pivot must have grand total row & col');
-      }
-      const grandCell = pivot.cells[grandRow.key]?.[grandCol.key];
-      const expectedSum = [...model.values()].reduce((s, r) => s + r.amount, 0);
-      assert(
-        grandCell?.count === model.size &&
-          grandCell.metrics.total === expectedSum,
-        `Pivot grand total mismatch: got=${JSON.stringify(grandCell)} expected count=${model.size} sum=${expectedSum}`
-      );
-    }
   }
 
   assertReached(
@@ -853,196 +815,14 @@ const verifyMultiKeyPivotAndSqlParity = async () => {
   assertReached('sqlite-1e308-overflow-parity', true);
 
   rollupWatch.close();
-  pivotWatch.close();
   await store.close();
   void docId;
 };
 
-// LAW 3: Kanban groupedTopK, Calendar AVL Interval Tree, and Gantt CPM + Scale
+// LAW 3: Gantt CPM 4-type (FS/SS/FF/SF) + global projectFinish shift + 10k/50k chain stack safety
 
-const verifyKanbanIntervalAndGanttInvariants = () => {
-  // 3A. Kanban groupedTopK early cutoff & O(log N_lane) scale proof
+const verifyGanttCpmInvariants = () => {
   const scaleN = light ? 10_000 : 50_000;
-  const counter: IvmWorkCounter = {
-    comparisons: 0,
-    intervalProbes: 0,
-    joinProbes: 0,
-  };
-  const kanbanPipeline = compileLiveQueryPipeline(
-    normalizeLiveQuerySpec({
-      from: { kind: 'records', recordSet: 'cards' },
-      groupedTopK: {
-        groupBy: 'data.lane',
-        orderBy: [{ direction: 'asc', field: 'data.rank' }],
-        perGroupLimit: 5,
-        perGroupOffset: 0,
-      },
-    }),
-    counter
-  );
-
-  const initialDelta = [];
-  const lanes = ['todo', 'doing', 'done', 'backlog'];
-  for (let i = 0; i < scaleN; i++) {
-    const lane = lanes[i % lanes.length];
-    initialDelta.push({
-      key: JSON.stringify(['d1', 'cards', `c${i}`]),
-      row: {
-        data: { lane, rank: i },
-        docId: parseDocId('d1'),
-        recordId: `c${i}`,
-        recordSet: 'cards',
-      },
-      weight: 1 as const,
-    });
-  }
-  const seeded = kanbanPipeline.step(
-    new Map([['records:cards', initialDelta]])
-  );
-  const seededGroups = seeded.data as ReadonlyArray<GroupedTopKGroup<unknown>>;
-  assert(seededGroups.length === 4, 'expected 4 Kanban lanes');
-
-  // Out-of-window edit in lane 'todo' (rank scaleN - 4 -> scaleN + 100)
-  counter.comparisons = 0;
-  const targetIdx = scaleN - 4;
-  const outOfWindowStep = kanbanPipeline.step(
-    new Map([
-      [
-        'records:cards',
-        [
-          {
-            key: JSON.stringify(['d1', 'cards', `c${targetIdx}`]),
-            row: {
-              data: { lane: 'todo', rank: targetIdx },
-              docId: parseDocId('d1'),
-              recordId: `c${targetIdx}`,
-              recordSet: 'cards',
-            },
-            weight: -1 as const,
-          },
-          {
-            key: JSON.stringify(['d1', 'cards', `c${targetIdx}`]),
-            row: {
-              data: { lane: 'todo', rank: scaleN + 100 },
-              docId: parseDocId('d1'),
-              recordId: `c${targetIdx}`,
-              recordSet: 'cards',
-            },
-            weight: 1 as const,
-          },
-        ],
-      ],
-    ])
-  );
-  assert(
-    !outOfWindowStep.changed && counter.comparisons <= 250,
-    `Kanban out-of-window edit failed early cutoff or O(log N): changed=${String(outOfWindowStep.changed)} comparisons=${counter.comparisons}`
-  );
-  assertReached('kanban-out-of-window-early-cutoff', true);
-
-  // 3B. Calendar AVL Interval Tree differential oracle & O(log N + K) warm probe proof
-  type IntervalRow = { end: number; id: string; start: number };
-  const idx = createIntervalIndex<IntervalRow>(
-    (r) => ({ present: true, value: r.start }),
-    (r) => ({ present: true, value: r.end })
-  );
-  const rows = new Map<string, { end: number; start: number }>();
-
-  const intervalOps = fc.sample(
-    fc.oneof(
-      fc.record({
-        end: fc.integer({ max: 120, min: 0 }),
-        id: fc.integer({ max: 40, min: 1 }).map((n) => `e${n}`),
-        kind: fc.constant('set' as const),
-        start: fc.integer({ max: 120, min: 0 }),
-      }),
-      fc.record({
-        id: fc.integer({ max: 40, min: 1 }).map((n) => `e${n}`),
-        kind: fc.constant('del' as const),
-      })
-    ),
-    { numRuns: light ? 80 : 200, seed: SEED + 1 }
-  );
-
-  for (const op of intervalOps) {
-    if (op.kind === 'set') {
-      idx.upsert(op.id, { end: op.end, id: op.id, start: op.start });
-      if (op.end >= op.start) rows.set(op.id, { end: op.end, start: op.start });
-      else rows.delete(op.id);
-    } else {
-      idx.delete(op.id);
-      rows.delete(op.id);
-    }
-  }
-
-  // Test half-open point at start boundary + empty [t, t) + inclusive mode
-  idx.upsert('pt_boundary', { end: 50, id: 'pt_boundary', start: 50 });
-  rows.set('pt_boundary', { end: 50, start: 50 });
-
-  for (const [rStart, rEnd] of [
-    [50, 50],
-    [50, 60],
-    [10, 40],
-    [0, 120],
-  ] as const) {
-    for (const mode of ['half-open', 'inclusive'] as const) {
-      const got = idx
-        .queryOverlap(rStart, rEnd, mode)
-        .map((m) => m.key)
-        .sort();
-      const expected: string[] = [];
-      for (const [id, { end, start }] of rows) {
-        if (mode === 'half-open') {
-          if (rStart === rEnd) continue;
-          const hit =
-            start === end
-              ? start >= rStart && start < rEnd
-              : start < rEnd && end > rStart;
-          if (hit) expected.push(id);
-        } else if (start <= rEnd && end >= rStart) {
-          expected.push(id);
-        }
-      }
-      expected.sort();
-      assert(
-        JSON.stringify(got) === JSON.stringify(expected),
-        `Interval tree mismatch for [${rStart},${rEnd}] (${mode}): got=${JSON.stringify(got)} expected=${JSON.stringify(expected)}`
-      );
-    }
-  }
-  assertReached('interval-half-open-boundary-point-and-empty-window', true);
-
-  // Scale O(log N + K) probe proof on 10k / 50k intervals
-  const scaleCounter: IvmWorkCounter = {
-    comparisons: 0,
-    intervalProbes: 0,
-    joinProbes: 0,
-  };
-  const bigTree = createIntervalIndex<IntervalRow>(
-    (r) => ({ present: true, value: r.start }),
-    (r) => ({ present: true, value: r.end })
-  );
-  for (let i = 0; i < scaleN; i++) {
-    bigTree.upsert(`ev_${i}`, {
-      end: i * 10 + 5,
-      id: `ev_${i}`,
-      start: i * 10,
-    });
-  }
-  scaleCounter.intervalProbes = 0;
-  const sliceHits = bigTree.queryOverlap(
-    50_000,
-    50_200,
-    'half-open',
-    scaleCounter
-  );
-  assert(
-    sliceHits.length === 20 && scaleCounter.intervalProbes <= 200,
-    `Interval tree scale bound failed: hits=${sliceHits.length} probes=${scaleCounter.intervalProbes}`
-  );
-  assertReached('interval-tree-sublinear-probes', true);
-
-  // 3C. Gantt CPM 4-type (FS/SS/FF/SF) + global projectFinish shift + 10k/50k chain stack safety
   const cpmTasks: ScheduleTaskInput[] = [
     { duration: 10, id: 'A' },
     {
@@ -1094,7 +874,7 @@ const main = async () => {
   const started = performance.now();
   await verifyRelationalConstraintsInvariants();
   await verifyMultiKeyPivotAndSqlParity();
-  verifyKanbanIntervalAndGanttInvariants();
+  verifyGanttCpmInvariants();
   const ms = Math.round(performance.now() - started);
   console.log(
     `[relational-pivot-invariants] PASS (${light ? 'light' : 'full'}, seed=${SEED}, ${ms}ms)`

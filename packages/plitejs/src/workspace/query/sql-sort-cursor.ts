@@ -128,6 +128,173 @@ const filterGuaranteesFieldType = (
   }
 };
 
+type RawSortTerm = Omit<SortKeyTerm, 'alias' | 'params'>;
+
+const validateSortSpecItem = (item: QuerySortSpec): Required<QuerySortSpec> => {
+  const direction = item.direction ?? 'asc';
+  const nulls = item.nulls ?? 'last';
+
+  if (direction !== 'asc' && direction !== 'desc') {
+    throw new WorkspaceQueryError(
+      'invalid-query',
+      `Invalid orderBy direction "${String(direction)}".`
+    );
+  }
+  if (nulls !== 'first' && nulls !== 'last') {
+    throw new WorkspaceQueryError(
+      'invalid-query',
+      `Invalid orderBy nulls "${String(nulls)}".`
+    );
+  }
+
+  return { direction, field: item.field, nulls };
+};
+
+const compileFieldSortTerms = (
+  args: Readonly<{
+    alias: string;
+    generatedColumns: readonly NormalizedGeneratedColumn[];
+    spec: Required<QuerySortSpec>;
+    table: 'docs' | 'records';
+    where?: RecordFilter | ShapeFilter;
+  }>
+): readonly RawSortTerm[] => {
+  const { alias, generatedColumns, spec, table, where } = args;
+  const { direction, field, nulls } = spec;
+
+  if (table === 'docs') {
+    if (field === 'id') {
+      return [
+        {
+          collation: 'BINARY',
+          direction,
+          exprSql: `${alias}.doc_id`,
+          nullable: false,
+          nulls,
+        },
+      ];
+    }
+    if (field === 'title') {
+      return [
+        {
+          collation: 'BINARY',
+          direction,
+          exprSql: `${alias}.title`,
+          nullable: false,
+          nulls,
+        },
+      ];
+    }
+    if (field === 'summaryRevision') {
+      return [
+        {
+          collation: 'NONE',
+          direction,
+          exprSql: `${alias}.summary_revision`,
+          nullable: false,
+          nulls,
+        },
+      ];
+    }
+    if (field === 'collection') {
+      return [
+        {
+          collation: 'BINARY',
+          direction,
+          exprSql: `${alias}.collection`,
+          nullable: true,
+          nulls,
+        },
+      ];
+    }
+  } else {
+    if (field === 'docId') {
+      return [
+        {
+          collation: 'BINARY',
+          direction,
+          exprSql: `${alias}.doc_id`,
+          nullable: false,
+          nulls,
+        },
+      ];
+    }
+    if (field === 'recordSet') {
+      return [
+        {
+          collation: 'BINARY',
+          direction,
+          exprSql: `${alias}.record_set`,
+          nullable: false,
+          nulls,
+        },
+      ];
+    }
+    if (field === 'recordId') {
+      return [
+        {
+          collation: 'BINARY',
+          direction,
+          exprSql: `${alias}.record_id`,
+          nullable: false,
+          nulls,
+        },
+      ];
+    }
+  }
+
+  const jsonPrefix = table === 'docs' ? 'properties.' : 'data.';
+  const jsonCol =
+    table === 'docs' ? `${alias}.properties_json` : `${alias}.data_json`;
+  const segments = parseJsonFieldPath(field, jsonPrefix);
+  const matchingGcs = generatedColumns.filter(
+    (col) => col.table === table && col.path === field
+  );
+  const [gc] = matchingGcs;
+
+  if (
+    matchingGcs.length === 1 &&
+    gc !== undefined &&
+    filterGuaranteesFieldType(where, field, gc.type)
+  ) {
+    return [
+      {
+        collation: gc.type === 'text' ? 'BINARY' : 'NONE',
+        direction,
+        exprSql: `${alias}."${gc.columnName}"`,
+        nullable: false,
+        nulls,
+      },
+    ];
+  }
+
+  const pathLit = quoteSqlStringLiteral(encodeJson1Path(segments));
+
+  return [
+    {
+      collation: 'NONE',
+      direction,
+      exprSql: `CASE json_type(${jsonCol}, ${pathLit}) WHEN 'false' THEN 1 WHEN 'true' THEN 2 WHEN 'integer' THEN 3 WHEN 'real' THEN 3 WHEN 'text' THEN 4 WHEN 'array' THEN 5 WHEN 'object' THEN 6 ELSE NULL END`,
+      nullable: true,
+      nulls,
+    },
+    {
+      collation: 'NONE',
+      direction,
+      exprSql: `CASE WHEN json_type(${jsonCol}, ${pathLit}) IN ('integer', 'real') THEN CAST(json_extract(${jsonCol}, ${pathLit}) AS REAL) ELSE NULL END`,
+      nullable: true,
+      nulls,
+    },
+    {
+      collation: 'BINARY',
+      direction,
+      exprSql: `CASE WHEN json_type(${jsonCol}, ${pathLit}) IN ('text', 'array', 'object') THEN json_extract(${jsonCol}, ${pathLit}) ELSE NULL END`,
+      nullable: true,
+      nulls,
+    },
+  ];
+};
+
 export const buildSortTerms = (
   args: Readonly<{
     alias: string;
@@ -140,184 +307,38 @@ export const buildSortTerms = (
   const { alias, generatedColumns, orderBy, table, where } = args;
   const specs = normalizeSortSpecs(table, orderBy);
   const terms: SortKeyTerm[] = [];
-  const jsonCol =
-    table === 'docs' ? `${alias}.properties_json` : `${alias}.data_json`;
-  const jsonPrefix = table === 'docs' ? 'properties.' : 'data.';
   let termIdx = 0;
 
-  const pushTerm = (term: Omit<SortKeyTerm, 'alias'>) => {
-    terms.push(Object.freeze({ ...term, alias: `__sk${termIdx}` }));
+  const pushTerm = (term: RawSortTerm) => {
+    terms.push(Object.freeze({ ...term, alias: `__sk${termIdx}`, params: [] }));
     termIdx += 1;
   };
 
   for (const spec of specs) {
-    if (table === 'docs') {
-      if (spec.field === 'id') {
-        pushTerm({
-          collation: 'BINARY',
-          direction: spec.direction,
-          exprSql: `${alias}.doc_id`,
-          nullable: false,
-          nulls: spec.nulls,
-          params: [],
-        });
-        continue;
-      }
-      if (spec.field === 'title') {
-        pushTerm({
-          collation: 'BINARY',
-          direction: spec.direction,
-          exprSql: `${alias}.title`,
-          nullable: false,
-          nulls: spec.nulls,
-          params: [],
-        });
-        continue;
-      }
-      if (spec.field === 'summaryRevision') {
-        pushTerm({
-          collation: 'NONE',
-          direction: spec.direction,
-          exprSql: `${alias}.summary_revision`,
-          nullable: false,
-          nulls: spec.nulls,
-          params: [],
-        });
-        continue;
-      }
-      if (spec.field === 'collection') {
-        pushTerm({
-          collation: 'BINARY',
-          direction: spec.direction,
-          exprSql: `${alias}.collection`,
-          nullable: true,
-          nulls: spec.nulls,
-          params: [],
-        });
-        continue;
-      }
-    } else {
-      if (spec.field === 'docId') {
-        pushTerm({
-          collation: 'BINARY',
-          direction: spec.direction,
-          exprSql: `${alias}.doc_id`,
-          nullable: false,
-          nulls: spec.nulls,
-          params: [],
-        });
-        continue;
-      }
-      if (spec.field === 'recordSet') {
-        pushTerm({
-          collation: 'BINARY',
-          direction: spec.direction,
-          exprSql: `${alias}.record_set`,
-          nullable: false,
-          nulls: spec.nulls,
-          params: [],
-        });
-        continue;
-      }
-      if (spec.field === 'recordId') {
-        pushTerm({
-          collation: 'BINARY',
-          direction: spec.direction,
-          exprSql: `${alias}.record_id`,
-          nullable: false,
-          nulls: spec.nulls,
-          params: [],
-        });
-        continue;
-      }
+    for (const term of compileFieldSortTerms({
+      alias,
+      generatedColumns,
+      spec,
+      table,
+      where,
+    })) {
+      pushTerm(term);
     }
-
-    const matchingGcs = generatedColumns.filter(
-      (col) => col.table === table && col.path === spec.field
-    );
-
-    const [gc] = matchingGcs;
-
-    if (
-      matchingGcs.length === 1 &&
-      gc !== undefined &&
-      filterGuaranteesFieldType(where, spec.field, gc.type)
-    ) {
-      pushTerm({
-        collation: gc.type === 'text' ? 'BINARY' : 'NONE',
-        direction: spec.direction,
-        exprSql: `${alias}."${gc.columnName}"`,
-        nullable: false,
-        nulls: spec.nulls,
-        params: [],
-      });
-      continue;
-    }
-
-    const segments = parseJsonFieldPath(spec.field, jsonPrefix);
-    const pathLit = quoteSqlStringLiteral(encodeJson1Path(segments));
-
-    pushTerm({
-      collation: 'NONE',
-      direction: spec.direction,
-      exprSql: `CASE json_type(${jsonCol}, ${pathLit}) WHEN 'false' THEN 1 WHEN 'true' THEN 2 WHEN 'integer' THEN 3 WHEN 'real' THEN 3 WHEN 'text' THEN 4 WHEN 'array' THEN 5 WHEN 'object' THEN 6 ELSE NULL END`,
-      nullable: true,
-      nulls: spec.nulls,
-      params: [],
-    });
-    pushTerm({
-      collation: 'NONE',
-      direction: spec.direction,
-      exprSql: `CASE WHEN json_type(${jsonCol}, ${pathLit}) IN ('integer', 'real') THEN CAST(json_extract(${jsonCol}, ${pathLit}) AS REAL) ELSE NULL END`,
-      nullable: true,
-      nulls: spec.nulls,
-      params: [],
-    });
-    pushTerm({
-      collation: 'BINARY',
-      direction: spec.direction,
-      exprSql: `CASE WHEN json_type(${jsonCol}, ${pathLit}) IN ('text', 'array', 'object') THEN json_extract(${jsonCol}, ${pathLit}) ELSE NULL END`,
-      nullable: true,
-      nulls: spec.nulls,
-      params: [],
-    });
   }
 
   const tieDir: 'asc' | 'desc' = specs[0]?.direction ?? 'asc';
+  const tieFields =
+    table === 'docs'
+      ? [`${alias}.doc_id`]
+      : [`${alias}.doc_id`, `${alias}.record_set`, `${alias}.record_id`];
 
-  if (table === 'docs') {
+  for (const exprSql of tieFields) {
     pushTerm({
       collation: 'BINARY',
       direction: tieDir,
-      exprSql: `${alias}.doc_id`,
+      exprSql,
       nullable: false,
       nulls: 'last',
-      params: [],
-    });
-  } else {
-    pushTerm({
-      collation: 'BINARY',
-      direction: tieDir,
-      exprSql: `${alias}.doc_id`,
-      nullable: false,
-      nulls: 'last',
-      params: [],
-    });
-    pushTerm({
-      collation: 'BINARY',
-      direction: tieDir,
-      exprSql: `${alias}.record_set`,
-      nullable: false,
-      nulls: 'last',
-      params: [],
-    });
-    pushTerm({
-      collation: 'BINARY',
-      direction: tieDir,
-      exprSql: `${alias}.record_id`,
-      nullable: false,
-      nulls: 'last',
-      params: [],
     });
   }
 
@@ -362,138 +383,61 @@ export const buildSearchSortPlan = (
   const outerTerms: SortKeyTerm[] = [];
   let termIdx = 0;
 
-  const pushProjectedTerm = (
-    cteExpr: string,
-    meta: Omit<SortKeyTerm, 'alias' | 'exprSql' | 'params'>
-  ) => {
-    const colAlias = `__sk${termIdx}`;
-
-    termIdx += 1;
-    cteSelectCols.push(`${cteExpr} AS "${colAlias}"`);
-    outerTerms.push(
-      Object.freeze({
-        ...meta,
-        alias: colAlias,
-        exprSql: `"${colAlias}"`,
-        params: [],
-      })
-    );
-  };
-
   for (const item of rawOrderBy) {
-    const direction = item.direction ?? 'asc';
-    const nulls = item.nulls ?? 'last';
+    const spec = validateSortSpecItem(item);
 
-    if (direction !== 'asc' && direction !== 'desc') {
-      throw new WorkspaceQueryError(
-        'invalid-query',
-        `Invalid orderBy direction "${String(direction)}".`
-      );
-    }
-    if (nulls !== 'first' && nulls !== 'last') {
-      throw new WorkspaceQueryError(
-        'invalid-query',
-        `Invalid orderBy nulls "${String(nulls)}".`
-      );
-    }
+    normalizedOrderBy.push(spec);
 
-    normalizedOrderBy.push({ direction, field: item.field, nulls });
-
-    if (item.field === 'score') {
+    if (spec.field === 'score') {
       outerTerms.push(
         Object.freeze({
           alias: 'score',
           collation: 'NONE',
-          direction,
+          direction: spec.direction,
           exprSql: 'score',
           nullable: false,
-          nulls,
+          nulls: spec.nulls,
           params: [],
         })
       );
       continue;
     }
 
-    if (item.field === 'id') {
+    if (spec.field === 'id') {
       outerTerms.push(
         Object.freeze({
           alias: 'doc_id',
           collation: 'BINARY',
-          direction,
+          direction: spec.direction,
           exprSql: 'doc_id',
           nullable: false,
-          nulls,
+          nulls: spec.nulls,
           params: [],
         })
       );
       continue;
     }
 
-    if (item.field === 'title') {
-      pushProjectedTerm(`${args.alias}.title`, {
-        collation: 'BINARY',
-        direction,
-        nullable: false,
-        nulls,
-      });
-      continue;
+    for (const term of compileFieldSortTerms({
+      alias: args.alias,
+      generatedColumns: args.generatedColumns,
+      spec,
+      table: 'docs',
+      where: args.where,
+    })) {
+      const colAlias = `__sk${termIdx}`;
+
+      termIdx += 1;
+      cteSelectCols.push(`${term.exprSql} AS "${colAlias}"`);
+      outerTerms.push(
+        Object.freeze({
+          ...term,
+          alias: colAlias,
+          exprSql: `"${colAlias}"`,
+          params: [],
+        })
+      );
     }
-
-    if (item.field === 'summaryRevision') {
-      pushProjectedTerm(`${args.alias}.summary_revision`, {
-        collation: 'NONE',
-        direction,
-        nullable: false,
-        nulls,
-      });
-      continue;
-    }
-
-    if (item.field === 'collection') {
-      pushProjectedTerm(`${args.alias}.collection`, {
-        collation: 'BINARY',
-        direction,
-        nullable: true,
-        nulls,
-      });
-      continue;
-    }
-
-    const segments = parseJsonFieldPath(item.field, 'properties.');
-    const matchingGcs = args.generatedColumns.filter(
-      (col) => col.table === 'docs' && col.path === item.field
-    );
-    const [gc] = matchingGcs;
-
-    if (
-      matchingGcs.length === 1 &&
-      gc !== undefined &&
-      filterGuaranteesFieldType(args.where, item.field, gc.type)
-    ) {
-      pushProjectedTerm(`${args.alias}."${gc.columnName}"`, {
-        collation: gc.type === 'text' ? 'BINARY' : 'NONE',
-        direction,
-        nullable: false,
-        nulls,
-      });
-      continue;
-    }
-
-    const pathLit = quoteSqlStringLiteral(encodeJson1Path(segments));
-    const jsonCol = `${args.alias}.properties_json`;
-
-    pushProjectedTerm(
-      `CASE json_type(${jsonCol}, ${pathLit}) WHEN 'false' THEN 1 WHEN 'true' THEN 2 WHEN 'integer' THEN 3 WHEN 'real' THEN 3 WHEN 'text' THEN 4 WHEN 'array' THEN 5 WHEN 'object' THEN 6 ELSE NULL END`,
-      { collation: 'NONE', direction, nullable: true, nulls }
-    );
-    pushProjectedTerm(
-      `CASE WHEN json_type(${jsonCol}, ${pathLit}) IN ('integer', 'real') THEN CAST(json_extract(${jsonCol}, ${pathLit}) AS REAL) ELSE NULL END`,
-      { collation: 'NONE', direction, nullable: true, nulls }
-    );
-    pushProjectedTerm(
-      `CASE WHEN json_type(${jsonCol}, ${pathLit}) IN ('text', 'array', 'object') THEN json_extract(${jsonCol}, ${pathLit}) ELSE NULL END`,
-      { collation: 'BINARY', direction, nullable: true, nulls }
-    );
   }
 
   const tieDir: 'asc' | 'desc' = normalizedOrderBy[0]?.direction ?? 'asc';

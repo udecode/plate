@@ -24,6 +24,7 @@ import {
   coordinatedStorageAdapter,
   localSync,
   memoryStorageAdapter,
+  mountMultiTabStorage,
   sqliteStorageAdapter,
 } from '../src/sync/local/index';
 import {
@@ -37,15 +38,6 @@ import {
   openWorkspace,
   parseDocId,
 } from '../src/workspace/index';
-import {
-  coordinatedWorkspaceQueryStore,
-  createWorkspaceQueryStore,
-  mountMultiTabQueryStore,
-  type SqliteQueryDriver,
-  type SqliteRow,
-  type SqliteStatement,
-  type SqliteValue,
-} from '../src/workspace/query/index';
 import {
   createWorkspaceSyncServer,
   loopbackWorkspaceMuxDial,
@@ -108,33 +100,6 @@ const readFirstText = (doc: Readonly<{ children: Value }>): string => {
 
   return first?.children?.map((c) => c.text ?? '').join('') ?? '';
 };
-
-const createBunQueryDriver = (
-  db: Database,
-  onClose?: () => void
-): SqliteQueryDriver =>
-  Object.freeze({
-    batch: (statements: readonly SqliteStatement[]) => {
-      const tx = db.transaction(() => {
-        for (const stmt of statements) {
-          db.query(stmt.sql).run(...((stmt.params ?? []) as never[]));
-        }
-      });
-
-      tx();
-    },
-    close: () => {
-      db.close();
-      onClose?.();
-    },
-    exec: (sql: string, params: readonly SqliteValue[] = []) => {
-      db.query(sql).run(...(params as never[]));
-    },
-    query: <TRow extends SqliteRow = SqliteRow>(
-      sql: string,
-      params: readonly SqliteValue[] = []
-    ) => db.query(sql).all(...(params as never[])) as readonly TRow[],
-  });
 
 const createBunStorageDriver = (db: Database, onClose?: () => void) =>
   Object.freeze({
@@ -1142,188 +1107,10 @@ const checkWorkspaceMuxAndOfflineCohort = async (): Promise<void> => {
 };
 
 /**
- * Invariant 5: Exclusive #9/#20 WorkspaceQueryStore + IVM watch(spec) continuity
- * across leader failovers + SharedWorker host parity + Safari/WebView fallback.
+ * Invariant 5: SharedWorker host parity + Safari/WebView broadcast-locks fallback
+ * + non-secure context single-tab guard.
  */
-const checkQueryStoreFailoverAndSharedWorker = async (): Promise<void> => {
-  const hub = createMemoryMultiTabHub();
-  const scope = 'inv-query-failover';
-
-  let openQueryStores = 0;
-  let maxConcurrentQueryStores = 0;
-  const sharedRows = new Map<string, { bodyText: string; title: string }>();
-
-  const makeLeaderStore = async () => {
-    openQueryStores += 1;
-    maxConcurrentQueryStores = Math.max(
-      maxConcurrentQueryStores,
-      openQueryStores
-    );
-    assert(
-      openQueryStores <= 1,
-      `Detected overlapping SQLite query stores: ${openQueryStores}`
-    );
-    const db = new Database(':memory:');
-    const store = await createWorkspaceQueryStore({
-      driver: createBunQueryDriver(db, () => {
-        openQueryStores -= 1;
-      }),
-    });
-
-    // Hydrate from simulated durable OPFS SQLite file across reopen.
-    if (sharedRows.size > 0) {
-      const docs = [...sharedRows.entries()].map(([id, item]) => ({
-        bodyText: item.bodyText,
-        summary: {
-          aliases: [],
-          id: mustDocId(id),
-          links: [],
-          properties: {},
-          summaryRevision: 1,
-          tags: [],
-          title: item.title,
-        },
-      }));
-
-      await store.rebuild(docs);
-    }
-
-    return store;
-  };
-
-  const qc1 = createMultiTabCoordinator({
-    channel: hub.createChannel(scope),
-    epochCounter: hub.epochCounter,
-    locks: hub.locks,
-    scope,
-    tabId: 'q-1',
-  });
-  const qc2 = createMultiTabCoordinator({
-    channel: hub.createChannel(scope),
-    epochCounter: hub.epochCounter,
-    locks: hub.locks,
-    scope,
-    tabId: 'q-2',
-  });
-  const qc3 = createMultiTabCoordinator({
-    channel: hub.createChannel(scope),
-    epochCounter: hub.epochCounter,
-    locks: hub.locks,
-    scope,
-    tabId: 'q-3',
-  });
-
-  const qs1 = coordinatedWorkspaceQueryStore({
-    coordinator: qc1,
-    openStore: makeLeaderStore,
-  });
-  const qs2 = coordinatedWorkspaceQueryStore({
-    coordinator: qc2,
-    openStore: makeLeaderStore,
-  });
-  const qs3 = coordinatedWorkspaceQueryStore({
-    coordinator: qc3,
-    openStore: makeLeaderStore,
-  });
-
-  await waitUntil(
-    () =>
-      qc1.status().role === 'leader' &&
-      qc2.status().role === 'follower' &&
-      qc3.status().role === 'follower',
-    'query store 3-tab election'
-  );
-
-  // Follower Tab 3 opens a live #20 IVM watch.
-  const watch3 = qs3.watch({
-    from: { kind: 'docs' },
-    orderBy: [{ direction: 'asc', field: 'title' }],
-  });
-
-  await watch3.ready();
-
-  // Follower Tab 2 ingests doc-1.
-  sharedRows.set('d1', { bodyText: 'alpha', title: 'Alpha' });
-  await qs2.ingest({
-    upserts: [
-      {
-        bodyText: 'alpha',
-        summary: {
-          aliases: [],
-          id: mustDocId('d1'),
-          links: [],
-          properties: {},
-          summaryRevision: 1,
-          tags: [],
-          title: 'Alpha',
-        },
-      },
-    ],
-  });
-
-  await waitUntil(
-    () =>
-      watch3.snapshot().status === 'ready' &&
-      (watch3.snapshot().data?.length ?? 0) === 1,
-    'follower watch receives live IVM delta before failover'
-  );
-
-  // Failover: close Leader Tab 1. Follower watch3 MUST stay alive (NEVER 'closed')!
-  let sawClosedOnFailover = false;
-  const unsubWatch = watch3.subscribe(() => {
-    if (watch3.snapshot().status === 'closed') {
-      sawClosedOnFailover = true;
-    }
-  });
-
-  await qs1.close();
-  await qc1.close();
-
-  await waitUntil(
-    () => qc2.status().role === 'leader' && qc3.status().leaderId === 'q-2',
-    'qc2 promoted as new SQLite query leader'
-  );
-
-  // Ingest doc-2 on new leader; watch3 MUST receive it transparently!
-  sharedRows.set('d2', { bodyText: 'beta', title: 'Beta' });
-  await qs2.ingest({
-    upserts: [
-      {
-        bodyText: 'beta',
-        summary: {
-          aliases: [],
-          id: mustDocId('d2'),
-          links: [],
-          properties: {},
-          summaryRevision: 1,
-          tags: [],
-          title: 'Beta',
-        },
-      },
-    ],
-  });
-
-  await waitUntil(
-    () =>
-      watch3.snapshot().status === 'ready' &&
-      (watch3.snapshot().data?.length ?? 0) === 2,
-    'follower watch3 continues receiving IVM deltas after failover'
-  );
-  assert(
-    !sawClosedOnFailover,
-    'follower watch must NEVER transition to closed on leader failover'
-  );
-  assert(
-    maxConcurrentQueryStores === 1,
-    `Expected max 1 concurrent SQLite query store, got ${maxConcurrentQueryStores}`
-  );
-
-  unsubWatch();
-  watch3.close();
-  await qs2.close();
-  await qs3.close();
-  await Promise.all([qc2.close(), qc3.close()]);
-
+const checkSharedWorkerAndFallback = async (): Promise<void> => {
   // SharedWorker host parity + zero-disconnect on Tab 1 close + fallback on throwing worker factory.
   const swHub = createMemoryMultiTabHub();
   const swScope = 'inv-shared-worker';
@@ -1334,16 +1121,14 @@ const checkQueryStoreFailoverAndSharedWorker = async (): Promise<void> => {
   });
 
   let swStoreOpens = 0;
-  const swDb = new Database(':memory:');
+  const swStorage = memoryStorageAdapter();
 
-  mountMultiTabQueryStore({
+  mountMultiTabStorage({
     host: workerHost,
-    openStore: () => {
+    openStorage: () => {
       swStoreOpens += 1;
 
-      return createWorkspaceQueryStore({
-        driver: createBunQueryDriver(swDb),
-      });
+      return swStorage;
     },
   });
 
@@ -1374,46 +1159,29 @@ const checkQueryStoreFailoverAndSharedWorker = async (): Promise<void> => {
     'both tabs connected to SharedWorker host'
   );
 
-  const swQuery1 = coordinatedWorkspaceQueryStore({ coordinator: swTab1 });
-  const swQuery2 = coordinatedWorkspaceQueryStore({ coordinator: swTab2 });
+  const swStore1 = coordinatedStorageAdapter({ coordinator: swTab1 });
+  const swStore2 = coordinatedStorageAdapter({ coordinator: swTab2 });
 
-  await swQuery1.ingest({
-    upserts: [
-      {
-        bodyText: 'worker-body',
-        summary: {
-          aliases: [],
-          id: mustDocId('w1'),
-          links: [],
-          properties: {},
-          summaryRevision: 1,
-          tags: [],
-          title: 'Worker Doc',
-        },
-      },
-    ],
-  });
+  await swStore1.save(['doc', 'w1'], new Uint8Array([1, 2, 3]));
 
-  // Close Tab 1: SharedWorker keeps the single SQLite store open with ZERO reopen!
-  await swQuery1.close();
+  // Close Tab 1: SharedWorker keeps the single storage adapter open with ZERO reopen!
   await swTab1.close();
   await waitUntil(
     () => workerHost.portCount() === 1,
     'worker evicted tab1 port'
   );
 
-  const page = await swQuery2.queryDocs({});
+  const loaded = await swStore2.load(['doc', 'w1']);
 
   assert(
-    page.items.length === 1 && page.items[0]?.title === 'Worker Doc',
-    'tab2 queries SharedWorker SQLite store cleanly after tab1 closes'
+    loaded !== null && loaded.length === 3 && loaded[0] === 1,
+    'tab2 reads SharedWorker storage cleanly after tab1 closes'
   );
   assert(
     swStoreOpens === 1,
-    `SharedWorker must open SQLite once across tab close, got ${swStoreOpens}`
+    `SharedWorker must open storage once across tab close, got ${swStoreOpens}`
   );
 
-  await swQuery2.close();
   await swTab2.close();
   await workerHost.close();
 
@@ -1448,7 +1216,6 @@ const checkQueryStoreFailoverAndSharedWorker = async (): Promise<void> => {
   );
   await singleTab.close();
 
-  assertReached('query-watch-survives-failover', !sawClosedOnFailover);
   assertReached('shared-worker-zero-reopen-on-tab-close', swStoreOpens === 1);
   assertReached('shared-worker-fallback-broadcast-locks', true);
   assertReached('single-tab-guard-no-web-locks', true);
@@ -1459,7 +1226,7 @@ const runAll = async (): Promise<void> => {
   await checkSingleSocketSyncServerMultiplexing();
   await checkStorageAndLocalSync();
   await checkWorkspaceMuxAndOfflineCohort();
-  await checkQueryStoreFailoverAndSharedWorker();
+  await checkSharedWorkerAndFallback();
   console.log(
     `[multi-tab-sync-invariants] PASS (${isLight ? 'light' : 'full'}, seed=${seed})`
   );

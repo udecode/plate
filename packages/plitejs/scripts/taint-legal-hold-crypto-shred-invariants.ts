@@ -938,14 +938,13 @@ const verifyPropagationSubstrates = async () => {
   await store.close();
   mark('workspace-query-ivm-clearance');
 
-  // Block-level skeleton & hydration reads must enforce store default clearance with zero existence oracle.
-  const blockStore = await createWorkspaceQueryStore({
+  // Monotonic block-derived sensitivity + parent-doc record floor must survive summary-only updates fail-closed.
+  const floorStore = await createWorkspaceQueryStore({
     clearance: { level: 'internal' },
     driver: createBunBatchDriver(new Database(':memory:')),
-    storeBlocks: true,
   });
 
-  await blockStore.ingest({
+  await floorStore.ingest({
     upserts: [
       {
         bodyText: 'Public block text',
@@ -970,22 +969,25 @@ const verifyPropagationSubstrates = async () => {
         },
       },
       {
-        bodyText: 'Restricted block secret',
+        bodyText: 'Restricted block secret launch',
         document: {
           children: [
             {
-              children: [{ text: 'Restricted block secret' }],
+              children: [{ text: 'Restricted block secret launch' }],
               id: 'b-sec-1',
+              sensitivity: { level: 'restricted' },
               type: 'p',
             },
           ],
+        },
+        records: {
+          salaries: { s1: { amount: 250_000 } },
         },
         summary: {
           aliases: [],
           id: docSecId,
           links: [],
           properties: {},
-          sensitivity: { level: 'restricted' },
           summaryRevision: 1,
           tags: [],
           title: 'Secret Doc',
@@ -994,40 +996,9 @@ const verifyPropagationSubstrates = async () => {
     ],
   });
 
-  assert.equal(
-    await blockStore.getDocumentSkeleton(docSecId),
-    null,
-    'getDocumentSkeleton must fail closed to null for docs exceeding store clearance'
-  );
-  assert.equal(
-    await blockStore.hydrateBlocks(docSecId, { range: { end: 10, start: 0 } }),
-    null,
-    'hydrateBlocks(range) must fail closed to null for docs exceeding store clearance'
-  );
-  assert.equal(
-    await blockStore.hydrateBlocks(docSecId, { blockIds: ['b-sec-1'] }),
-    null,
-    'hydrateBlocks(blockIds) must fail closed to null for docs exceeding store clearance'
-  );
-  assert.equal(
-    await blockStore.updateBlockHeightHints(docSecId, 'desktop', {
-      'b-sec-1': 42,
-    }),
-    0,
-    'updateBlockHeightHints must refuse hidden docs without existence oracle'
-  );
-  const pubSkeleton = await blockStore.getDocumentSkeleton(docPubId);
-  const pubBatch = await blockStore.hydrateBlocks(docPubId, {
-    range: { end: 10, start: 0 },
-  });
-
-  assert.equal(pubSkeleton?.blockCount, 1);
-  assert.equal(pubBatch?.blocks.length, 1);
-  assert.equal(pubBatch?.blocks[0]?.id, 'b-pub-1');
-
-  // Summary-only upsert omitting sensitivity must preserve existing restricted sensitivity
-  // rather than clobbering sensitivity_json to NULL and exposing cached restricted blocks.
-  await blockStore.ingest({
+  // Summary-only upsert omitting sensitivity must preserve document-derived restricted label
+  // and parent-doc sensitivity floor on records.
+  await floorStore.ingest({
     upserts: [
       {
         summary: {
@@ -1042,18 +1013,22 @@ const verifyPropagationSubstrates = async () => {
       },
     ],
   });
-  assert.equal(
-    await blockStore.getDocumentSkeleton(docSecId),
-    null,
-    'Summary-only upsert omitting sensitivity must not reopen restricted cached skeleton'
-  );
-  assert.equal(
-    await blockStore.hydrateBlocks(docSecId, { range: { end: 10, start: 0 } }),
-    null,
-    'Summary-only upsert omitting sensitivity must not reopen restricted cached blocks'
-  );
+  const docsAfterRename = await floorStore.queryDocs({});
+  const hitsAfterRename = await floorStore.searchDocs({ query: 'launch' });
+  const recsAfterRename = await floorStore.queryRecords({
+    includeTotal: true,
+    recordSet: 'salaries',
+  });
 
-  await blockStore.close();
+  assert.deepEqual(
+    docsAfterRename.items.map((d) => d.id),
+    [docPubId]
+  );
+  assert.equal(hitsAfterRename.items.length, 0);
+  assert.equal(recsAfterRename.items.length, 0);
+  assert.equal(recsAfterRename.totalCount, 0);
+
+  await floorStore.close();
   mark('workspace-query-block-clearance');
 };
 

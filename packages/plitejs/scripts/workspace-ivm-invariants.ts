@@ -11,12 +11,9 @@ import {
 import {
   compileFts5Query,
   createWorkspaceQueryStore,
-  createWorkspaceQueryWorkerClient,
-  createWorkspaceQueryWorkerHost,
   evaluateRecordFilter,
   type JoinedQueryRow,
   type LiveQuerySpec,
-  type QueryMessagePortLike,
   type QueryRecordRow,
   type RecordAggregateGroup,
   type SqliteQueryDriver,
@@ -26,7 +23,6 @@ import {
 } from '../src/workspace/query/index';
 import { encodeAggregateGroupKey } from '../src/workspace/query/ivm/aggregate';
 import type { IvmWorkCounter } from '../src/workspace/query/ivm/btree';
-import { createLiveViewHost } from '../src/workspace/query/ivm/host';
 import { compileLiveQueryPipeline } from '../src/workspace/query/ivm/plan';
 import {
   encodeSourceKey,
@@ -97,36 +93,6 @@ const makeDocSummary = (
     tags: extras.tags ?? Object.freeze([]),
     title,
   });
-
-const createInMemoryPortPair = (): readonly [
-  QueryMessagePortLike,
-  QueryMessagePortLike,
-] => {
-  type Listener = (event: Readonly<{ data?: unknown }>) => void;
-  const listenersA = new Set<Listener>();
-  const listenersB = new Set<Listener>();
-
-  const makePort = (
-    own: Set<Listener>,
-    peer: Set<Listener>
-  ): QueryMessagePortLike => ({
-    addEventListener: (type, listener) => {
-      if (type === 'message') own.add(listener);
-    },
-    postMessage: (message) => {
-      const cloned = structuredClone(message);
-
-      queueMicrotask(() => {
-        for (const l of [...peer]) l({ data: cloned });
-      });
-    },
-    removeEventListener: (type, listener) => {
-      if (type === 'message') own.delete(listener);
-    },
-  });
-
-  return [makePort(listenersA, listenersB), makePort(listenersB, listenersA)];
-};
 
 // --- Independent Batch Reference Oracle (never calls ivm/* operators) ---
 
@@ -1248,24 +1214,27 @@ async function verifyNativeFtsAndHierarchy(): Promise<void> {
   );
 }
 
-// --- Invariant 4: Revocation, Exec-Only Failure Fencing, and Worker Watch Parity ---
+// --- Invariant 4: Revocation & Rebuild Failure Fencing ---
 
-async function verifyRevocationExecFailureAndWorker(): Promise<void> {
-  // Exec-only failure transitions live views to 'error' (clearing stale rows) and recovers on rebuild.
+async function verifyRevocationAndRebuildFencing(): Promise<void> {
+  // Rebuild failure transitions live views to 'error' (clearing stale rows) and recovers on clean rebuild.
   const db = new Database(':memory:');
-  let failNextExec = false;
+  const baseDriver = createBunBatchDriver(db);
+  let failNextBatch = false;
   const flakyDriver: SqliteQueryDriver = {
-    exec: (sql, params = []) => {
-      if (failNextExec && sql.includes('DELETE FROM "wq_docs"')) {
-        failNextExec = false;
-        throw new Error('simulated mid-batch disk error');
+    batch: (statements) => {
+      if (
+        failNextBatch &&
+        statements.some((stmt) => stmt.sql.includes('INSERT INTO "wq_docs"'))
+      ) {
+        failNextBatch = false;
+        throw new Error('simulated mid-rebuild disk error');
       }
-      db.query(sql).run(...(params as never[]));
+
+      return baseDriver.batch(statements);
     },
-    query: <TRow extends SqliteRow = SqliteRow>(
-      sql: string,
-      params: readonly SqliteValue[] = []
-    ) => db.query(sql).all(...(params as never[])) as readonly TRow[],
+    exec: baseDriver.exec,
+    query: baseDriver.query,
   };
   const store = await createWorkspaceQueryStore({
     driver: flakyDriver,
@@ -1279,74 +1248,60 @@ async function verifyRevocationExecFailureAndWorker(): Promise<void> {
   await view.ready();
   assert(view.snapshot().data?.length === 1, 'view hydrated confidential doc');
 
-  failNextExec = true;
+  failNextBatch = true;
   let threw = false;
 
   try {
-    await store.ingest({ removes: [d1] });
+    await store.rebuild([{ summary: makeDocSummary(d1, 'Replacement') }]);
   } catch {
     threw = true;
   }
-  assert(threw, 'simulated exec failure must throw');
+  assert(threw, 'simulated rebuild failure must throw');
   assert(
     view.snapshot().status === 'error' && view.snapshot().data === undefined,
-    `exec failure must fence stale rows: got status=${view.snapshot().status}`
+    `rebuild failure must fence stale rows: got status=${view.snapshot().status}`
   );
 
-  // Rebuild with empty list recovers live view cleanly with 0 rows!
+  // Rebuild with empty list recovers live view cleanly with 0 rows.
   await store.rebuild([]);
   assert(
     view.snapshot().status === 'ready' && view.snapshot().data?.length === 0,
     'view must auto-recover after rebuild()'
   );
-  assertReached('exec-only-error-fenced-and-recovered', true);
+  assertReached('rebuild-error-fenced-and-recovered', true);
 
-  // Worker watch RPC parity + revocation + close teardown.
-  const [portHost, portClient] = createInMemoryPortPair();
-  const host = createWorkspaceQueryWorkerHost({
-    ownsStore: false,
-    port: portHost,
-    store,
-  });
-  const client = createWorkspaceQueryWorkerClient({ port: portClient });
-
-  const workerView = client.watch({
+  const projectedView = store.watch({
     from: { kind: 'docs' },
     project: { docTitle: 'title' },
   });
 
-  await workerView.ready();
-  assert(workerView.snapshot().data?.length === 0, 'worker view initial empty');
-
-  await client.ingest({
-    upserts: [{ summary: makeDocSummary(d1, 'Visible Over Worker') }],
-  });
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, 15);
-  });
+  await projectedView.ready();
   assert(
-    workerView.snapshot().data?.[0]?.values.docTitle === 'Visible Over Worker',
-    `worker view did not receive live upsert: ${JSON.stringify(workerView.snapshot())}`
+    projectedView.snapshot().data?.length === 0,
+    'projected view initial empty'
   );
 
-  await client.ingest({ clear: true });
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, 15);
+  await store.ingest({
+    upserts: [{ summary: makeDocSummary(d1, 'Visible Live') }],
   });
   assert(
-    workerView.snapshot().data?.length === 0,
-    'worker view must retract rows on clear revocation'
+    projectedView.snapshot().data?.[0]?.values.docTitle === 'Visible Live',
+    `projected view did not receive live upsert: ${JSON.stringify(projectedView.snapshot())}`
+  );
+
+  await store.ingest({ clear: true });
+  assert(
+    projectedView.snapshot().data?.length === 0,
+    'live view must retract rows on clear revocation'
   );
   assertReached('acl-revocation-zero-ghosts', true);
 
-  workerView.close();
-  await client.close();
-  await host.close();
+  projectedView.close();
   view.close();
   await store.close();
   db.close();
   console.log(
-    '[ok] exec-only failure fencing + rebuild recovery + Worker workspace-query-v2 watch RPC parity'
+    '[ok] rebuild failure fencing + recovery + live projection revocation parity'
   );
 }
 
@@ -1506,96 +1461,12 @@ function verifyScaleAndDeterministicWorkCounts(): void {
   );
 }
 
-async function verifyWarmIntervalViewportSwitch(): Promise<void> {
-  const eventCount = isLight ? 10_000 : 50_000;
-  const docId = mustDocId('cal-doc');
-  const events: QueryRecordRow[] = [];
-
-  for (let i = 0; i < eventCount; i += 1) {
-    events.push({
-      data: { end: i * 10 + 5, start: i * 10 },
-      docId,
-      recordId: `ev-${i}`,
-      recordSet: 'events',
-    });
-  }
-
-  const counter: IvmWorkCounter = {
-    comparisons: 0,
-    intervalProbes: 0,
-    joinProbes: 0,
-  };
-  let loadCalls = 0;
-  const host = createLiveViewHost({
-    assertOpen: () => {},
-    counter,
-    getCacheState: () => 'ready',
-    getIndexGeneration: () => 1,
-    hasPendingWrites: () => false,
-    loadDocsSnapshot: () => Promise.resolve([]),
-    loadRecordSetSnapshot: () => {
-      loadCalls += 1;
-
-      return Promise.resolve(events);
-    },
-    withReadGuard: async (_sig, fn) => fn(1),
-  });
-
-  // First viewport hydrates the shared IntervalIndex once.
-  const v1 = host.watch({
-    from: { kind: 'records', recordSet: 'events' },
-    interval: {
-      endField: 'data.end',
-      mode: 'half-open',
-      range: { end: 200, start: 0 },
-      startField: 'data.start',
-    },
-  });
-  const s1 = await v1.ready();
-
-  assert(
-    s1.totalCount === 20 && loadCalls === 1,
-    `expected 20 initial overlapping events and 1 load, got total=${s1.totalCount} loads=${loadCalls}`
-  );
-
-  // Close v1 BEFORE opening v2: warm-linger cache retains the hydrated IntervalIndex and seeds v2 in O(log N + K)!
-  v1.close();
-  counter.intervalProbes = 0;
-  const v2 = host.watch({
-    from: { kind: 'records', recordSet: 'events' },
-    interval: {
-      endField: 'data.end',
-      mode: 'half-open',
-      range: { end: 50_200, start: 50_000 },
-      startField: 'data.start',
-    },
-  });
-  const s2 = await v2.ready();
-
-  assert(
-    s2.totalCount === 20 && loadCalls === 1,
-    `warm-linger viewport switch expected 20 matches & 0 reloads, got total=${s2.totalCount} loads=${loadCalls}`
-  );
-  assert(
-    counter.intervalProbes > 0 && counter.intervalProbes <= 250,
-    `expected O(log N + K) intervalProbes <= 250 over ${eventCount} events, got ${counter.intervalProbes}`
-  );
-  assertReached('warm-interval-viewport-switch', true);
-
-  v2.close();
-  host.onClose();
-  console.log(
-    `[ok] warm-linger AVL interval viewport switch (${eventCount.toLocaleString()} events -> 20 hits in ${counter.intervalProbes} probes, 0 reloads)`
-  );
-}
-
 async function main(): Promise<void> {
   await verifyDifferentialIvmEquivalence();
   await verifyExactArithmeticAndDuplicateBatchNetDiff();
   await verifyNativeFtsAndHierarchy();
-  await verifyRevocationExecFailureAndWorker();
+  await verifyRevocationAndRebuildFencing();
   verifyScaleAndDeterministicWorkCounts();
-  await verifyWarmIntervalViewportSwitch();
   console.log('workspace-ivm-invariants: ALL PASS');
 }
 

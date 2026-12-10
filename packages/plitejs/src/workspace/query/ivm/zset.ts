@@ -65,6 +65,7 @@ export type ZSetTable<TRow> = Readonly<{
   delete: (key: string) => ZSetDelta<TRow>;
   deleteByDocId: (docId: string) => ZSetDelta<TRow>;
   entries: () => IterableIterator<readonly [string, TRow]>;
+  entriesByDocId: (docId: string) => ReadonlyArray<readonly [string, TRow]>;
   get: (key: string) => TRow | undefined;
   replaceDocRows: (
     docId: string,
@@ -178,6 +179,23 @@ export const createZSetTable = <TRow>(
     },
 
     entries: () => rows.entries(),
+
+    entriesByDocId: (docId) => {
+      const keys = keysByDocId.get(docId);
+
+      if (keys === undefined || keys.size === 0) return [];
+      const out: Array<readonly [string, TRow]> = [];
+
+      for (const key of keys) {
+        const row = rows.get(key);
+
+        if (row !== undefined) {
+          out.push([key, row]);
+        }
+      }
+
+      return out;
+    },
 
     get: (key) => rows.get(key),
 

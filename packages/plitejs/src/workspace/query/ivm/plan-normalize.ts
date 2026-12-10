@@ -12,7 +12,6 @@ import { isValidDocId } from '../../url';
 import { WorkspaceQueryError } from '../errors';
 import type {
   GroupingSpec,
-  IntervalQueryMode,
   LiveQueryJoinSpec,
   LiveQuerySourceSpec,
   LiveQuerySpec,
@@ -47,34 +46,19 @@ const ALLOWED_SPEC_KEYS = new Set([
   'aggregate',
   'clearance',
   'from',
-  'groupedTopK',
-  'interval',
   'joins',
   'limit',
   'offset',
   'orderBy',
-  'pivot',
   'project',
-  'schedule',
   'sensitivityLattice',
   'where',
 ]);
-export const SCHEDULE_INTERVAL_FIELDS = new Set<
-  'earlyFinish' | 'earlyStart' | 'lateFinish' | 'lateStart'
->(['earlyFinish', 'earlyStart', 'lateFinish', 'lateStart']);
 const MAX_JOINS = 4;
 const DEFAULT_LIVE_LIMIT = 200;
 const MAX_LIVE_LIMIT = 10_000;
-const MAX_PIVOT_DIMS = 4;
-const DEFAULT_PIVOT_ROW_LIMIT = 200;
-const MAX_PIVOT_ROW_LIMIT = 5000;
-const DEFAULT_PIVOT_COL_LIMIT = 50;
-const MAX_PIVOT_COL_LIMIT = 500;
-const DEFAULT_PIVOT_MAX_CELLS = 100_000;
-const MAX_PIVOT_MAX_CELLS = 1_000_000;
-const DEFAULT_MAX_GROUPS = 100;
-const MAX_GROUPED_TOPK_GROUPS = 1000;
-const MAX_PER_GROUP_LIMIT = 1000;
+const DEFAULT_AGGREGATE_MAX_GROUPS = 100_000;
+const MAX_AGGREGATE_MAX_GROUPS = 1_000_000;
 const VALID_AGGREGATE_FNS = new Set([
   'avg',
   'count',
@@ -290,49 +274,7 @@ interface NormalizedAggregatePlan {
   readonly groupBy: readonly string[];
   readonly grouping: GroupingSpec | undefined;
   readonly groupingMasks: readonly number[];
-}
-
-interface NormalizedPivotPlan {
-  readonly aggregates: readonly RecordAggregateMetricSpec[];
-  readonly columnLimit: number;
-  readonly columnOffset: number;
-  readonly columnOrderBy: ReadonlyArray<Required<QuerySortSpec>>;
-  readonly columns: readonly string[];
-  readonly columnSubtotals: boolean;
-  readonly maxCells: number;
-  readonly rowLimit: number;
-  readonly rowOffset: number;
-  readonly rowOrderBy: ReadonlyArray<Required<QuerySortSpec>>;
-  readonly rows: readonly string[];
-  readonly rowSubtotals: boolean;
-}
-
-interface NormalizedGroupedTopKPlan {
-  readonly groupBy: string;
-  readonly groupOrderBy: ReadonlyArray<Required<QuerySortSpec>>;
   readonly maxGroups: number;
-  readonly orderBy: ReadonlyArray<Required<QuerySortSpec>>;
-  readonly perGroupLimit: number;
-  readonly perGroupOffset: number;
-}
-
-interface NormalizedIntervalPlan {
-  readonly endField: string | undefined;
-  readonly mode: IntervalQueryMode;
-  readonly range: Readonly<{ end: number | string; start: number | string }>;
-  readonly startField: string;
-}
-
-interface NormalizedSchedulePlan {
-  readonly dependenciesField: string | undefined;
-  readonly durationField: string | undefined;
-  readonly endField: string | undefined;
-  readonly epsilon: number | undefined;
-  readonly idField: string | undefined;
-  readonly maxFinishField: string | undefined;
-  readonly minStartField: string | undefined;
-  readonly projectDeadline: number | undefined;
-  readonly startField: string | undefined;
 }
 
 export interface NormalizedLiveQueryPlan {
@@ -340,16 +282,12 @@ export interface NormalizedLiveQueryPlan {
   readonly canonicalKey: string;
   readonly clearances: readonly SensitivityLabel[];
   readonly from: LiveQuerySourceSpec;
-  readonly groupedTopK: NormalizedGroupedTopKPlan | undefined;
-  readonly interval: NormalizedIntervalPlan | undefined;
   readonly joins: readonly LiveQueryJoinSpec[];
   readonly limit: number;
   readonly offset: number;
   readonly orderBy: ReadonlyArray<Required<QuerySortSpec>>;
-  readonly pivot: NormalizedPivotPlan | undefined;
   readonly project: Readonly<Record<string, string>> | undefined;
   readonly requiredSources: readonly NormalizedSourceRef[];
-  readonly schedule: NormalizedSchedulePlan | undefined;
   readonly sensitivityLattice: SensitivityLattice;
   readonly where: RecordFilter | undefined;
 }
@@ -426,117 +364,8 @@ export const normalizeLiveQuerySpec = (
     assertValidPathFilter(spec.where, validateRowField);
   }
 
-  // Enforce terminal stage mutual exclusivity.
-  const terminalStages: string[] = [];
-
-  if (spec.aggregate !== undefined) terminalStages.push('aggregate');
-  if (spec.pivot !== undefined) terminalStages.push('pivot');
-  if (spec.groupedTopK !== undefined) terminalStages.push('groupedTopK');
-  if (spec.schedule !== undefined) terminalStages.push('schedule');
-
-  if (terminalStages.length > 1) {
-    invalidQuery(
-      `LiveQuerySpec cannot combine mutually exclusive stages: ${terminalStages.join(', ')}.`
-    );
-  }
-
-  if (
-    spec.project !== undefined &&
-    (spec.aggregate !== undefined ||
-      spec.pivot !== undefined ||
-      spec.schedule !== undefined)
-  ) {
-    invalidQuery(
-      'LiveQuerySpec cannot combine "project" with "aggregate", "pivot", or "schedule".'
-    );
-  }
-
-  if (
-    (spec.pivot !== undefined ||
-      spec.groupedTopK !== undefined ||
-      spec.schedule !== undefined) &&
-    (spec.orderBy !== undefined ||
-      spec.limit !== undefined ||
-      spec.offset !== undefined)
-  ) {
-    invalidQuery(
-      'LiveQuerySpec cannot combine top-level "orderBy", "limit", or "offset" with "pivot", "groupedTopK", or "schedule".'
-    );
-  }
-
-  // --- Interval stage ---
-  let normalizedInterval: NormalizedIntervalPlan | undefined;
-
-  if (spec.interval !== undefined) {
-    const iv = spec.interval;
-
-    assertPlainObject(iv, 'LiveQuerySpec interval must be an object.');
-    const mode = iv.mode ?? 'half-open';
-
-    if (mode !== 'half-open' && mode !== 'inclusive') {
-      invalidQuery(`Invalid interval mode "${String(mode)}".`);
-    }
-    assertPlainObject(
-      iv.range,
-      'LiveQuerySpec interval requires a range object.'
-    );
-    const { end, start } = iv.range;
-
-    if (typeof start === 'number' && typeof end === 'number') {
-      if (!Number.isFinite(start) || !Number.isFinite(end)) {
-        invalidQuery(
-          'LiveQuerySpec interval numeric range bounds must be finite.'
-        );
-      }
-      if (end < start) {
-        invalidQuery(
-          'LiveQuerySpec interval range.end cannot be less than range.start.'
-        );
-      }
-    } else if (typeof start === 'string' && typeof end === 'string') {
-      if (spec.schedule !== undefined) {
-        invalidQuery(
-          'LiveQuerySpec interval with schedule requires numeric range bounds.'
-        );
-      }
-      if (compareCodePoints(end, start) < 0) {
-        invalidQuery(
-          'LiveQuerySpec interval range.end cannot be less than range.start.'
-        );
-      }
-    } else {
-      invalidQuery(
-        'LiveQuerySpec interval range start and end must both be finite numbers or both strings.'
-      );
-    }
-
-    const validateIntervalField = (field: unknown): void => {
-      if (
-        spec.schedule !== undefined &&
-        typeof field === 'string' &&
-        SCHEDULE_INTERVAL_FIELDS.has(
-          field as 'earlyFinish' | 'earlyStart' | 'lateFinish' | 'lateStart'
-        )
-      ) {
-        return;
-      }
-      validateRowField(field);
-    };
-
-    validateIntervalField(iv.startField);
-    if (iv.endField !== undefined) {
-      validateIntervalField(iv.endField);
-    }
-
-    normalizedInterval = Object.freeze({
-      endField: iv.endField,
-      mode,
-      range: Object.freeze({
-        end: typeof end === 'number' && end === 0 ? 0 : end,
-        start: typeof start === 'number' && start === 0 ? 0 : start,
-      }),
-      startField: iv.startField,
-    });
+  if (spec.project !== undefined && spec.aggregate !== undefined) {
+    invalidQuery('LiveQuerySpec cannot combine "project" with "aggregate".');
   }
 
   // --- Aggregate stage ---
@@ -569,250 +398,21 @@ export const normalizeLiveQuerySpec = (
     }
     aggGroupBySet = new Set(groupBy);
     const groupingMasks = resolveGroupingMasks(groupBy, agg.grouping);
+    const maxGroups = agg.maxGroups ?? DEFAULT_AGGREGATE_MAX_GROUPS;
+
+    assertIntRange(
+      maxGroups,
+      1,
+      MAX_AGGREGATE_MAX_GROUPS,
+      `LiveQuerySpec aggregate.maxGroups must be an integer between 1 and ${MAX_AGGREGATE_MAX_GROUPS}.`
+    );
 
     normalizedAggregate = Object.freeze({
       aggregates: agg.aggregates,
       groupBy,
       grouping: agg.grouping,
       groupingMasks,
-    });
-  }
-
-  // --- Pivot stage ---
-  let normalizedPivot: NormalizedPivotPlan | undefined;
-
-  if (spec.pivot !== undefined) {
-    const pv = spec.pivot;
-
-    assertPlainObject(pv, 'LiveQuerySpec pivot must be an object.');
-    if (!Array.isArray(pv.rows) || pv.rows.length > MAX_PIVOT_DIMS) {
-      invalidQuery(
-        `LiveQuerySpec pivot.rows must be an array of 0..${MAX_PIVOT_DIMS} field paths.`
-      );
-    }
-    if (!Array.isArray(pv.columns) || pv.columns.length > MAX_PIVOT_DIMS) {
-      invalidQuery(
-        `LiveQuerySpec pivot.columns must be an array of 0..${MAX_PIVOT_DIMS} field paths.`
-      );
-    }
-
-    const rowSet = new Set<string>();
-
-    for (const f of pv.rows) {
-      validateRowField(f);
-      if (rowSet.has(f)) {
-        invalidQuery(`Duplicate pivot row field "${f}".`);
-      }
-      rowSet.add(f);
-    }
-
-    const colSet = new Set<string>();
-
-    for (const f of pv.columns) {
-      validateRowField(f);
-      if (colSet.has(f)) {
-        invalidQuery(`Duplicate pivot column field "${f}".`);
-      }
-      colSet.add(f);
-    }
-
-    const pivotMetricNames = validateMetricList(
-      pv.aggregates,
-      'pivot',
-      validateRowField
-    );
-
-    const validateAxisOrderField = (field: string): void => {
-      if (
-        field !== 'key' &&
-        field !== 'count' &&
-        !pivotMetricNames.has(field)
-      ) {
-        invalidQuery(`Unknown pivot axis orderBy field "${field}".`);
-      }
-    };
-
-    const rowOrderBy = normalizeSortList(
-      pv.rowOrderBy,
-      'pivot.rowOrderBy',
-      validateAxisOrderField
-    );
-    const columnOrderBy = normalizeSortList(
-      pv.columnOrderBy,
-      'pivot.columnOrderBy',
-      validateAxisOrderField
-    );
-
-    const rowLimit = pv.rowLimit ?? DEFAULT_PIVOT_ROW_LIMIT;
-    const rowOffset = pv.rowOffset ?? 0;
-    const columnLimit = pv.columnLimit ?? DEFAULT_PIVOT_COL_LIMIT;
-    const columnOffset = pv.columnOffset ?? 0;
-    const maxCells = pv.maxCells ?? DEFAULT_PIVOT_MAX_CELLS;
-
-    assertIntRange(
-      rowLimit,
-      0,
-      MAX_PIVOT_ROW_LIMIT,
-      `LiveQuerySpec pivot.rowLimit must be an integer between 0 and ${MAX_PIVOT_ROW_LIMIT}.`
-    );
-    assertNonNegInt(
-      rowOffset,
-      'LiveQuerySpec pivot.rowOffset must be a non-negative integer.'
-    );
-    assertIntRange(
-      columnLimit,
-      0,
-      MAX_PIVOT_COL_LIMIT,
-      `LiveQuerySpec pivot.columnLimit must be an integer between 0 and ${MAX_PIVOT_COL_LIMIT}.`
-    );
-    assertNonNegInt(
-      columnOffset,
-      'LiveQuerySpec pivot.columnOffset must be a non-negative integer.'
-    );
-    assertIntRange(
-      maxCells,
-      1,
-      MAX_PIVOT_MAX_CELLS,
-      `LiveQuerySpec pivot.maxCells must be an integer between 1 and ${MAX_PIVOT_MAX_CELLS}.`
-    );
-    if (pv.rowSubtotals !== undefined && typeof pv.rowSubtotals !== 'boolean') {
-      invalidQuery('LiveQuerySpec pivot.rowSubtotals must be a boolean.');
-    }
-    if (
-      pv.columnSubtotals !== undefined &&
-      typeof pv.columnSubtotals !== 'boolean'
-    ) {
-      invalidQuery('LiveQuerySpec pivot.columnSubtotals must be a boolean.');
-    }
-
-    normalizedPivot = Object.freeze({
-      aggregates: pv.aggregates,
-      columnLimit,
-      columnOffset,
-      columnOrderBy,
-      columns: Object.freeze([...pv.columns]),
-      columnSubtotals: pv.columnSubtotals ?? true,
-      maxCells,
-      rowLimit,
-      rowOffset,
-      rowOrderBy,
-      rows: Object.freeze([...pv.rows]),
-      rowSubtotals: pv.rowSubtotals ?? true,
-    });
-  }
-
-  // --- GroupedTopK (Kanban) stage ---
-  let normalizedGroupedTopK: NormalizedGroupedTopKPlan | undefined;
-
-  if (spec.groupedTopK !== undefined) {
-    const gk = spec.groupedTopK;
-
-    assertPlainObject(gk, 'LiveQuerySpec groupedTopK must be an object.');
-    validateRowField(gk.groupBy);
-
-    const groupOrderBy = normalizeSortList(
-      gk.groupOrderBy,
-      'groupedTopK.groupOrderBy',
-      (field) => {
-        if (field !== 'groupKey' && field !== 'count') {
-          invalidQuery(
-            `Invalid groupedTopK.groupOrderBy field "${field}". Expected "groupKey" or "count".`
-          );
-        }
-      }
-    );
-    const laneOrderBy = normalizeSortList(
-      gk.orderBy,
-      'groupedTopK.orderBy',
-      validateRowField
-    );
-
-    const maxGroups = gk.maxGroups ?? DEFAULT_MAX_GROUPS;
-    const { perGroupLimit } = gk;
-    const perGroupOffset = gk.perGroupOffset ?? 0;
-
-    assertIntRange(
       maxGroups,
-      1,
-      MAX_GROUPED_TOPK_GROUPS,
-      `LiveQuerySpec groupedTopK.maxGroups must be an integer between 1 and ${MAX_GROUPED_TOPK_GROUPS}.`
-    );
-    assertIntRange(
-      perGroupLimit,
-      0,
-      MAX_PER_GROUP_LIMIT,
-      `LiveQuerySpec groupedTopK.perGroupLimit must be an integer between 0 and ${MAX_PER_GROUP_LIMIT}.`
-    );
-    assertNonNegInt(
-      perGroupOffset,
-      'LiveQuerySpec groupedTopK.perGroupOffset must be a non-negative integer.'
-    );
-
-    normalizedGroupedTopK = Object.freeze({
-      groupBy: gk.groupBy,
-      groupOrderBy,
-      maxGroups,
-      orderBy: laneOrderBy,
-      perGroupLimit,
-      perGroupOffset,
-    });
-  }
-
-  // --- Schedule (Gantt CPM) stage ---
-  let normalizedSchedule: NormalizedSchedulePlan | undefined;
-
-  if (spec.schedule !== undefined) {
-    const sc = spec.schedule;
-
-    assertPlainObject(sc, 'LiveQuerySpec schedule must be an object.');
-    const hasDuration = sc.durationField !== undefined;
-    const hasStartEnd =
-      sc.startField !== undefined && sc.endField !== undefined;
-
-    if (!hasDuration && !hasStartEnd) {
-      invalidQuery(
-        'LiveQuerySpec schedule requires durationField or both startField and endField.'
-      );
-    }
-    if (sc.idField !== undefined) validateRowField(sc.idField);
-    if (sc.durationField !== undefined) validateRowField(sc.durationField);
-    if (sc.startField !== undefined) validateRowField(sc.startField);
-    if (sc.endField !== undefined) validateRowField(sc.endField);
-    if (sc.minStartField !== undefined) validateRowField(sc.minStartField);
-    if (sc.maxFinishField !== undefined) validateRowField(sc.maxFinishField);
-    if (sc.dependenciesField !== undefined) {
-      validateRowField(sc.dependenciesField);
-    }
-    if (
-      sc.projectDeadline !== undefined &&
-      (typeof sc.projectDeadline !== 'number' ||
-        !Number.isFinite(sc.projectDeadline))
-    ) {
-      invalidQuery(
-        'LiveQuerySpec schedule.projectDeadline must be a finite number.'
-      );
-    }
-    if (
-      sc.epsilon !== undefined &&
-      (typeof sc.epsilon !== 'number' ||
-        !Number.isFinite(sc.epsilon) ||
-        sc.epsilon < 0)
-    ) {
-      invalidQuery(
-        'LiveQuerySpec schedule.epsilon must be a finite non-negative number.'
-      );
-    }
-
-    normalizedSchedule = Object.freeze({
-      dependenciesField: sc.dependenciesField,
-      durationField: sc.durationField,
-      endField: sc.endField,
-      epsilon: sc.epsilon,
-      idField: sc.idField,
-      maxFinishField: sc.maxFinishField,
-      minStartField: sc.minStartField,
-      projectDeadline: sc.projectDeadline,
-      startField: sc.startField,
     });
   }
 
@@ -913,6 +513,7 @@ export const normalizeLiveQuerySpec = (
             aggregates: normalizedAggregate.aggregates,
             groupBy: normalizedAggregate.groupBy,
             groupingMasks: normalizedAggregate.groupingMasks,
+            maxGroups: normalizedAggregate.maxGroups,
           }
         : null,
     clearances,
@@ -925,8 +526,6 @@ export const normalizeLiveQuerySpec = (
             recordSet: spec.from.recordSet,
             where: spec.from.where ?? null,
           },
-    groupedTopK: normalizedGroupedTopK ?? null,
-    interval: normalizedInterval ?? null,
     joins: joins.map((j) => ({
       as: j.as,
       kind: j.kind ?? 'inner',
@@ -946,9 +545,7 @@ export const normalizeLiveQuerySpec = (
     limit,
     offset,
     orderBy,
-    pivot: normalizedPivot ?? null,
     project: normalizedProject ?? null,
-    schedule: normalizedSchedule ?? null,
     sensitivityLattice: sensitivityLattice.fingerprint,
     where: spec.where ?? null,
   });
@@ -958,16 +555,12 @@ export const normalizeLiveQuerySpec = (
     canonicalKey,
     clearances: Object.freeze(clearances),
     from: spec.from,
-    groupedTopK: normalizedGroupedTopK,
-    interval: normalizedInterval,
     joins,
     limit,
     offset,
     orderBy,
-    pivot: normalizedPivot,
     project: normalizedProject,
     requiredSources: [...sourceMap.values()],
-    schedule: normalizedSchedule,
     sensitivityLattice,
     where: spec.where,
   };

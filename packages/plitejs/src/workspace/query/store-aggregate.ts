@@ -110,7 +110,9 @@ export const compileAggregateRecordsQuery = (
   spec: RecordAggregateSpec,
   options: Readonly<{
     clampLimit: (limit: number | undefined) => number;
-    extraWhere?: Readonly<{ params: readonly SqliteValue[]; sql: string }>;
+    extraWheres?: ReadonlyArray<
+      Readonly<{ params: readonly SqliteValue[]; sql: string }>
+    >;
     generatedColumns: readonly NormalizedGeneratedColumn[];
     sensitivityLattice?: SensitivityLattice;
     tablePrefix: string;
@@ -130,9 +132,9 @@ export const compileAggregateRecordsQuery = (
   const whereParts: string[] = [];
   const whereParams: SqliteValue[] = [];
 
-  if (options.extraWhere) {
-    whereParts.push(options.extraWhere.sql);
-    whereParams.push(...options.extraWhere.params);
+  for (const extra of options.extraWheres ?? []) {
+    whereParts.push(extra.sql);
+    whereParams.push(...extra.params);
   }
 
   if (spec.recordSet !== undefined) {
@@ -156,7 +158,7 @@ export const compileAggregateRecordsQuery = (
 
   const whereSql =
     whereParts.length > 0 ? ` WHERE ${whereParts.join(' AND ')}` : '';
-  const filteredCteBody = `SELECT r.doc_id, r.record_set, r.record_id, r.data_json, r.sensitivity_json FROM "${p}records" r${whereSql}`;
+  const filteredCteBody = `SELECT r.doc_id, r.record_set, r.record_id, r.data_json, r.sensitivity_json, d.sensitivity_json AS doc_sensitivity_json FROM "${p}records" r LEFT JOIN "${p}docs" d ON d.doc_id = r.doc_id${whereSql}`;
 
   type MetricDecoder = Readonly<{
     as: string;
@@ -304,6 +306,7 @@ export const compileAggregateRecordsQuery = (
       `${mask} AS __gmask`,
       'COUNT(*) AS __count',
       'json_group_array(DISTINCT r.sensitivity_json) AS __sens',
+      'json_group_array(DISTINCT r.doc_sensitivity_json) AS __doc_sens',
     ];
     const branchGroupBy: string[] = [];
 
@@ -372,6 +375,7 @@ export const compileAggregateRecordsQuery = (
 
   for (const order of spec.orderBy ?? []) {
     const dir = (order.direction ?? 'asc').toUpperCase();
+    const nulls = order.nulls ?? 'last';
 
     if (dir !== 'ASC' && dir !== 'DESC') {
       throw new WorkspaceQueryError(
@@ -379,6 +383,13 @@ export const compileAggregateRecordsQuery = (
         `Invalid aggregate orderBy direction "${String(order.direction)}".`
       );
     }
+    if (nulls !== 'first' && nulls !== 'last') {
+      throw new WorkspaceQueryError(
+        'invalid-query',
+        `Invalid aggregate orderBy nulls "${String(order.nulls)}".`
+      );
+    }
+    const nullDir = nulls === 'first' ? 'DESC' : 'ASC';
     const dimIdx = groupByIndex.get(order.field);
 
     if (order.field === 'count') {
@@ -419,13 +430,16 @@ export const compileAggregateRecordsQuery = (
             : `(CASE WHEN ${numCol} IS NOT NULL THEN NULL ELSE ${txtCol} END)`;
 
         orderParts.push(
-          `(CASE WHEN ${numCol} IS NULL AND ${txtCol} IS NULL THEN 1 ELSE 0 END) ASC`,
+          `(CASE WHEN ${numCol} IS NULL AND ${txtCol} IS NULL THEN 1 ELSE 0 END) ${nullDir}`,
           `${rankExpr} ${dir}`,
           `${numOrderExpr} ${dir}`,
           `${txtOrderExpr} COLLATE BINARY ${dir}`
         );
       } else {
-        orderParts.push(`("__m${idx}" IS NULL) ASC`, `"__m${idx}" ${dir}`);
+        orderParts.push(
+          `("__m${idx}" IS NULL) ${nullDir}`,
+          `"__m${idx}" ${dir}`
+        );
       }
     }
   }
@@ -522,12 +536,12 @@ export const compileAggregateRecordsQuery = (
           : {};
       let rowSens: SensitivityLabel | undefined;
 
-      if (
-        typeof row.sensitivity_json === 'string' &&
-        row.sensitivity_json.length > 0
-      ) {
+      for (const rawSens of [row.sensitivity_json, row.doc_sensitivity_json]) {
+        if (typeof rawSens !== 'string' || rawSens.length === 0) continue;
         try {
-          rowSens = lattice.normalize(JSON.parse(row.sensitivity_json));
+          const parsedLabel = lattice.normalize(JSON.parse(rawSens));
+
+          rowSens = rowSens ? lattice.join(rowSens, parsedLabel) : parsedLabel;
         } catch {
           rowSens = lattice.top;
         }
@@ -637,9 +651,10 @@ export const compileAggregateRecordsQuery = (
 
         let groupSensitivity: SensitivityLabel | undefined;
 
-        if (typeof row.__sens === 'string') {
+        for (const rawArr of [row.__sens, row.__doc_sens]) {
+          if (typeof rawArr !== 'string') continue;
           try {
-            const arr = JSON.parse(row.__sens) as unknown[];
+            const arr = JSON.parse(rawArr) as unknown[];
 
             for (const entry of arr) {
               if (typeof entry !== 'string' || entry.length === 0) continue;

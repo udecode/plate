@@ -1,11 +1,9 @@
 import {
   DEFAULT_SENSITIVITY_LATTICE,
   DEFAULT_SENSITIVITY_PROPERTY,
+  type SensitivityLabel,
 } from '../../../core/sensitivity';
-import {
-  readDocumentSensitivity,
-  readExplicitSensitivityLabelFailClosed,
-} from '../../../core/sensitivity-document';
+import { readExplicitSensitivityLabelFailClosed } from '../../../core/sensitivity-document';
 import type { EditorJsonValue } from '../../../interfaces/json';
 import type { DocId, DocSummary } from '../../types';
 import { WorkspaceQueryError } from '../errors';
@@ -16,13 +14,8 @@ import type {
   QueryRecordRow,
   WorkspaceLiveQuery,
   WorkspaceLiveQuerySnapshot,
-  WorkspaceQueryIngestDoc,
 } from '../types';
 import type { IvmWorkCounter } from './btree';
-import {
-  createSharedIntervalIndexRegistry,
-  getSharedIntervalIndexKey,
-} from './host-intervals';
 import {
   type CompiledLiveQueryPipeline,
   compileLiveQueryPipeline,
@@ -46,11 +39,31 @@ import {
 
 type SourceRow = DocSummary | QueryRecordRow;
 
-type LiveCommitPlan = Readonly<{
+export type LiveCommitUpsert = Readonly<{
+  docId: DocId;
+  effectiveSummary: DocSummary;
+  recordSync:
+    | Readonly<{ kind: 'unchanged' }>
+    | Readonly<{
+        kind: 'ops';
+        ops: Readonly<Record<string, Readonly<Record<string, string | null>>>>;
+      }>
+    | Readonly<{
+        kind: 'replace';
+        records: Readonly<Record<string, Readonly<Record<string, string>>>>;
+      }>;
+}>;
+
+export type LiveCommitPlan = Readonly<{
   clearAll: boolean;
   effectiveInvalidations: readonly DocSummary[];
-  effectiveUpserts: readonly WorkspaceQueryIngestDoc[];
+  effectiveUpserts: readonly LiveCommitUpsert[];
   removes: readonly DocId[];
+}>;
+
+export type RecordSetSnapshotResult = Readonly<{
+  docSensitivities: ReadonlyMap<DocId, SensitivityLabel>;
+  rows: readonly QueryRecordRow[];
 }>;
 
 interface SourceTableEntry {
@@ -70,7 +83,6 @@ interface SharedViewEntry {
   closed: boolean;
   handleCount: number;
   hydratedGen: number | null;
-  intervalIndexKey: string | null;
   listeners: Set<() => void>;
   pipeline: CompiledLiveQueryPipeline;
   plan: NormalizedLiveQueryPlan;
@@ -82,16 +94,10 @@ interface SharedViewEntry {
 const toError = (error: unknown): Error =>
   error instanceof Error ? error : new Error(String(error));
 
-const cloneJsonValue = <T>(value: T): T =>
-  JSON.parse(JSON.stringify(value)) as T;
-
-const parseRecordDataObject = (
-  raw: EditorJsonValue | string
+const parseRecordDataJson = (
+  raw: string
 ): Readonly<Record<string, EditorJsonValue>> => {
-  const parsed =
-    typeof raw === 'string'
-      ? (JSON.parse(raw) as unknown)
-      : cloneJsonValue(raw);
+  const parsed = JSON.parse(raw) as unknown;
 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return Object.freeze({});
@@ -118,7 +124,7 @@ interface LiveViewHostOptions {
   loadDocsSnapshot: () => Promise<readonly DocSummary[]>;
   loadRecordSetSnapshot: (
     recordSet: string
-  ) => Promise<readonly QueryRecordRow[]>;
+  ) => Promise<RecordSetSnapshotResult>;
   sensitivityDefaults?: LiveQuerySensitivityDefaults;
   withReadGuard: <T>(
     signal: AbortSignal | undefined,
@@ -143,15 +149,72 @@ export interface LiveViewHost {
 
 /**
  * Store-resident IVM host managing refcounted shared source tables,
- * shared warm-linger AVL interval indexes, canonical-spec view deduplication,
- * atomic single-guard hydration, post-commit net-effect deltas, and fail-closed rebuild fencing.
+ * canonical-spec view deduplication, atomic single-guard hydration,
+ * post-commit net-effect deltas, and fail-closed rebuild fencing.
  */
 export const createLiveViewHost = (
   options: LiveViewHostOptions
 ): LiveViewHost => {
   const sourceTables = new Map<LiveSourceKey, SourceTableEntry>();
   const viewsByKey = new Map<string, SharedViewEntry>();
+  const docSensitivityById = new Map<DocId, SensitivityLabel>();
   let hostClosed = false;
+
+  const labelProperty =
+    options.sensitivityDefaults?.labelProperty ?? DEFAULT_SENSITIVITY_PROPERTY;
+  const hostLattice =
+    options.sensitivityDefaults?.lattice ?? DEFAULT_SENSITIVITY_LATTICE;
+
+  const optionalLabelEquals = (
+    a: SensitivityLabel | undefined,
+    b: SensitivityLabel | undefined
+  ): boolean => {
+    if (a === undefined && b === undefined) return true;
+    if (a === undefined || b === undefined) return false;
+
+    return hostLattice.equals(a, b);
+  };
+
+  const joinOptionalLabels = (
+    a: SensitivityLabel | undefined,
+    b: SensitivityLabel | undefined
+  ): SensitivityLabel | undefined => {
+    if (a === undefined) return b;
+    if (b === undefined) return a;
+
+    return hostLattice.join(a, b);
+  };
+
+  const hasRecordSourceTables = (): boolean => {
+    for (const entry of sourceTables.values()) {
+      if (entry.ref.kind === 'records') return true;
+    }
+
+    return false;
+  };
+
+  const buildRecordRow = (
+    docId: DocId,
+    recordSet: string,
+    recordId: string,
+    data: Readonly<Record<string, EditorJsonValue>>,
+    docSens: SensitivityLabel | undefined
+  ): QueryRecordRow => {
+    const recSens = readExplicitSensitivityLabelFailClosed(
+      data,
+      hostLattice,
+      labelProperty
+    );
+    const effectiveSens = joinOptionalLabels(recSens, docSens);
+
+    return Object.freeze({
+      data,
+      docId,
+      recordId,
+      recordSet,
+      ...(effectiveSens ? { sensitivity: effectiveSens } : {}),
+    });
+  };
 
   const notifyView = (entry: SharedViewEntry): void => {
     for (const listener of [...entry.listeners]) {
@@ -229,40 +292,16 @@ export const createLiveViewHost = (
     if (existing.refCount <= 0) {
       existing.table.clear();
       sourceTables.delete(key);
+      if (existing.ref.kind === 'records' && !hasRecordSourceTables()) {
+        docSensitivityById.clear();
+      }
     }
   };
 
-  const intervalRegistry = createSharedIntervalIndexRegistry({
-    acquireSource,
-    getSourceSnapshotDelta: (sourceKey) =>
-      sourceTables.get(sourceKey)?.table.snapshotDelta(),
-    isHostClosed: () => hostClosed,
-    releaseSource,
-  });
-
   const buildInitialDeltasForView = (
-    entry: SharedViewEntry,
-    snapshotGen: number
+    entry: SharedViewEntry
   ): Map<LiveSourceKey, ZSetDelta<SourceRow>> => {
     const initialDeltas = new Map<LiveSourceKey, ZSetDelta<SourceRow>>();
-
-    if (entry.intervalIndexKey !== null && entry.plan.interval !== undefined) {
-      const { mode, range } = entry.plan.interval;
-      const overlap = intervalRegistry.queryInitialOverlapDelta(
-        entry.intervalIndexKey,
-        snapshotGen,
-        range.start,
-        range.end,
-        mode,
-        options.counter
-      );
-
-      if (overlap !== null) {
-        initialDeltas.set(overlap.sourceKey, overlap.delta);
-
-        return initialDeltas;
-      }
-    }
 
     for (const srcKey of entry.sourceKeys) {
       const tableEntry = sourceTables.get(srcKey);
@@ -281,7 +320,7 @@ export const createLiveViewHost = (
   ): void => {
     try {
       entry.pipeline.reset();
-      const initialDeltas = buildInitialDeltasForView(entry, snapshotGen);
+      const initialDeltas = buildInitialDeltasForView(entry);
       const result = entry.pipeline.step(initialDeltas);
 
       entry.hydratedGen = snapshotGen;
@@ -301,6 +340,70 @@ export const createLiveViewHost = (
     }
   };
 
+  const loadSourcesIntoTables = async (
+    entries: readonly SourceTableEntry[],
+    snapshotGen: number,
+    optionsLoad: Readonly<{
+      clearDocSensFirst: boolean;
+      onlyUnhydrated: boolean;
+    }>
+  ): Promise<void> => {
+    if (hostClosed || entries.length === 0) return;
+
+    const loaded = await Promise.all(
+      entries.map(async (tableEntry) => {
+        if (tableEntry.ref.kind === 'docs') {
+          const docs = await options.loadDocsSnapshot();
+
+          return { docs, tableEntry };
+        }
+        const snapshot = await options.loadRecordSetSnapshot(
+          tableEntry.ref.recordSet
+        );
+
+        return { snapshot, tableEntry };
+      })
+    );
+
+    if (!hostClosed) {
+      if (optionsLoad.clearDocSensFirst) {
+        docSensitivityById.clear();
+      }
+
+      for (const item of loaded) {
+        if (
+          optionsLoad.onlyUnhydrated &&
+          item.tableEntry.hydratedGen !== null
+        ) {
+          continue;
+        }
+        if ('docs' in item && item.docs !== undefined) {
+          item.tableEntry.table.reset(
+            item.docs.map((doc) => [doc.id, doc] as const)
+          );
+        } else if ('snapshot' in item && item.snapshot !== undefined) {
+          for (const [docId, sens] of item.snapshot.docSensitivities) {
+            docSensitivityById.set(docId, sens);
+          }
+          item.tableEntry.table.reset(
+            item.snapshot.rows.map(
+              (rec) =>
+                [
+                  encodeRecordPrimaryKey(
+                    rec.docId,
+                    rec.recordSet,
+                    rec.recordId
+                  ),
+                  rec,
+                ] as const
+            )
+          );
+        }
+        item.tableEntry.hydratedGen = snapshotGen;
+      }
+    }
+  };
+
   const hydrateViewAsync = (entry: SharedViewEntry): void => {
     void options
       .withReadGuard(undefined, async (snapshotGen) => {
@@ -316,48 +419,10 @@ export const createLiveViewHost = (
           }
         }
 
-        if (toLoad.length > 0) {
-          const loaded = await Promise.all(
-            toLoad.map(async (tableEntry) => {
-              if (tableEntry.ref.kind === 'docs') {
-                const docs = await options.loadDocsSnapshot();
-
-                return { docs, tableEntry };
-              }
-              const records = await options.loadRecordSetSnapshot(
-                tableEntry.ref.recordSet
-              );
-
-              return { records, tableEntry };
-            })
-          );
-
-          if (!hostClosed && !entry.closed) {
-            for (const item of loaded) {
-              if (item.tableEntry.hydratedGen !== null) continue;
-              if ('docs' in item && item.docs !== undefined) {
-                item.tableEntry.table.reset(
-                  item.docs.map((doc) => [doc.id, doc] as const)
-                );
-              } else if ('records' in item && item.records !== undefined) {
-                item.tableEntry.table.reset(
-                  item.records.map(
-                    (rec) =>
-                      [
-                        encodeRecordPrimaryKey(
-                          rec.docId,
-                          rec.recordSet,
-                          rec.recordId
-                        ),
-                        rec,
-                      ] as const
-                  )
-                );
-              }
-              item.tableEntry.hydratedGen = snapshotGen;
-            }
-          }
-        }
+        await loadSourcesIntoTables(toLoad, snapshotGen, {
+          clearDocSensFirst: false,
+          onlyUnhydrated: true,
+        });
 
         if (
           !hostClosed &&
@@ -376,38 +441,10 @@ export const createLiveViewHost = (
       });
   };
 
-  const labelProperty =
-    options.sensitivityDefaults?.labelProperty ?? DEFAULT_SENSITIVITY_PROPERTY;
-  const hostLattice =
-    options.sensitivityDefaults?.lattice ?? DEFAULT_SENSITIVITY_LATTICE;
-
-  const enrichLiveDocSummary = (doc: WorkspaceQueryIngestDoc): DocSummary => {
-    const cloned = cloneJsonValue(doc.summary);
-    let docSens = cloned.sensitivity
-      ? hostLattice.normalize(cloned.sensitivity)
-      : undefined;
-
-    if (doc.document !== undefined) {
-      const summarySens = readDocumentSensitivity(doc.document, {
-        labelProperty,
-        lattice: hostLattice,
-      });
-
-      if (!hostLattice.equals(summarySens.maxLabel, hostLattice.bottom)) {
-        docSens = docSens
-          ? hostLattice.join(docSens, summarySens.maxLabel)
-          : summarySens.maxLabel;
-      }
-    }
-
-    return docSens
-      ? Object.freeze({ ...cloned, sensitivity: docSens })
-      : cloned;
-  };
-
   const applyBatchToSourceTable = (
     tableEntry: SourceTableEntry,
-    plan: LiveCommitPlan
+    plan: LiveCommitPlan,
+    initialDocSens: ReadonlyMap<DocId, SensitivityLabel>
   ): ZSetDelta<SourceRow> => {
     const raw: Array<ZSetChange<SourceRow>> = [];
     const { table } = tableEntry;
@@ -421,93 +458,109 @@ export const createLiveViewHost = (
         appendChanges(raw, table.delete(docId));
       }
       for (const summary of plan.effectiveInvalidations) {
-        appendChanges(raw, table.set(summary.id, cloneJsonValue(summary)));
+        appendChanges(raw, table.set(summary.id, summary));
       }
       for (const doc of plan.effectiveUpserts) {
-        appendChanges(
-          raw,
-          table.set(doc.summary.id, enrichLiveDocSummary(doc))
-        );
-      }
-    } else {
-      const targetSet = tableEntry.ref.recordSet;
-
-      if (!isPublicQueryRecordSet(targetSet)) {
-        return coalesceZSetDelta(raw);
+        appendChanges(raw, table.set(doc.docId, doc.effectiveSummary));
       }
 
-      for (const docId of plan.removes) {
-        appendChanges(raw, table.deleteByDocId(docId));
-      }
-      for (const summary of plan.effectiveInvalidations) {
-        appendChanges(raw, table.deleteByDocId(summary.id));
-      }
-      for (const doc of plan.effectiveUpserts) {
-        const recordSync =
-          doc.recordSync ??
-          (doc.records !== undefined
-            ? { kind: 'replace' as const, records: doc.records }
-            : { kind: 'unchanged' as const });
+      return coalesceZSetDelta(raw);
+    }
 
-        if (recordSync.kind === 'unchanged') continue;
-        if (recordSync.kind === 'replace') {
-          const setRecords = recordSync.records[targetSet];
-          const nextEntries: Array<readonly [string, QueryRecordRow]> = [];
+    const targetSet = tableEntry.ref.recordSet;
 
-          if (setRecords !== undefined) {
-            for (const [recordId, rawVal] of Object.entries(setRecords)) {
-              const data = parseRecordDataObject(rawVal);
-              const sens = readExplicitSensitivityLabelFailClosed(
-                data,
-                hostLattice,
-                labelProperty
-              );
-              const row: QueryRecordRow = Object.freeze({
-                data,
-                docId: doc.summary.id,
-                recordId,
-                recordSet: targetSet,
-                ...(sens ? { sensitivity: sens } : {}),
-              });
+    if (!isPublicQueryRecordSet(targetSet)) {
+      return coalesceZSetDelta(raw);
+    }
 
-              nextEntries.push([
-                encodeRecordPrimaryKey(doc.summary.id, targetSet, recordId),
-                row,
-              ]);
-            }
-          }
-          appendChanges(raw, table.replaceDocRows(doc.summary.id, nextEntries));
-        } else {
-          const ops = recordSync.ops[targetSet];
+    const sensOverrides = new Map<DocId, SensitivityLabel | undefined>();
+    const readDocSens = (docId: DocId): SensitivityLabel | undefined => {
+      if (sensOverrides.has(docId)) return sensOverrides.get(docId);
 
-          if (ops === undefined) continue;
-          for (const [recordId, rawVal] of Object.entries(ops)) {
-            const pk = encodeRecordPrimaryKey(
-              doc.summary.id,
+      return plan.clearAll ? undefined : initialDocSens.get(docId);
+    };
+
+    for (const docId of plan.removes) {
+      sensOverrides.set(docId, undefined);
+      appendChanges(raw, table.deleteByDocId(docId));
+    }
+    for (const summary of plan.effectiveInvalidations) {
+      sensOverrides.set(summary.id, summary.sensitivity);
+      appendChanges(raw, table.deleteByDocId(summary.id));
+    }
+    for (const doc of plan.effectiveUpserts) {
+      const prevDocSens = readDocSens(doc.docId);
+      const nextDocSens = doc.effectiveSummary.sensitivity;
+      const docSensChanged = !optionalLabelEquals(prevDocSens, nextDocSens);
+
+      sensOverrides.set(doc.docId, nextDocSens);
+
+      if (doc.recordSync.kind === 'replace') {
+        const setRecords = doc.recordSync.records[targetSet];
+        const nextEntries: Array<readonly [string, QueryRecordRow]> = [];
+
+        if (setRecords !== undefined) {
+          for (const [recordId, rawJson] of Object.entries(setRecords)) {
+            const data = parseRecordDataJson(rawJson);
+            const row = buildRecordRow(
+              doc.docId,
               targetSet,
-              recordId
+              recordId,
+              data,
+              nextDocSens
             );
 
-            if (rawVal === null) {
+            nextEntries.push([
+              encodeRecordPrimaryKey(doc.docId, targetSet, recordId),
+              row,
+            ]);
+          }
+        }
+        appendChanges(raw, table.replaceDocRows(doc.docId, nextEntries));
+        continue;
+      }
+
+      const touchedKeys = new Set<string>();
+
+      if (doc.recordSync.kind === 'ops') {
+        const ops = doc.recordSync.ops[targetSet];
+
+        if (ops !== undefined) {
+          for (const [recordId, rawJson] of Object.entries(ops)) {
+            const pk = encodeRecordPrimaryKey(doc.docId, targetSet, recordId);
+
+            touchedKeys.add(pk);
+            if (rawJson === null) {
               appendChanges(raw, table.delete(pk));
             } else {
-              const data = parseRecordDataObject(rawVal);
-              const sens = readExplicitSensitivityLabelFailClosed(
-                data,
-                hostLattice,
-                labelProperty
-              );
-              const row: QueryRecordRow = Object.freeze({
-                data,
-                docId: doc.summary.id,
+              const data = parseRecordDataJson(rawJson);
+              const row = buildRecordRow(
+                doc.docId,
+                targetSet,
                 recordId,
-                recordSet: targetSet,
-                ...(sens ? { sensitivity: sens } : {}),
-              });
+                data,
+                nextDocSens
+              );
 
               appendChanges(raw, table.set(pk, row));
             }
           }
+        }
+      }
+
+      if (docSensChanged) {
+        for (const [pk, existing] of table.entriesByDocId(doc.docId)) {
+          if (touchedKeys.has(pk)) continue;
+          const rec = existing as QueryRecordRow;
+          const updated = buildRecordRow(
+            rec.docId,
+            rec.recordSet,
+            rec.recordId,
+            rec.data,
+            nextDocSens
+          );
+
+          appendChanges(raw, table.set(pk, updated));
         }
       }
     }
@@ -515,52 +568,69 @@ export const createLiveViewHost = (
     return coalesceZSetDelta(raw);
   };
 
+  const applyCommitToSources = (
+    plan: LiveCommitPlan,
+    nextGen: number
+  ): Map<LiveSourceKey, ZSetDelta<SourceRow>> => {
+    const deltasBySource = new Map<LiveSourceKey, ZSetDelta<SourceRow>>();
+
+    for (const [srcKey, tableEntry] of sourceTables) {
+      if (
+        tableEntry.hydratedGen === null ||
+        nextGen <= tableEntry.hydratedGen
+      ) {
+        continue;
+      }
+      const delta = applyBatchToSourceTable(
+        tableEntry,
+        plan,
+        docSensitivityById
+      );
+
+      tableEntry.hydratedGen = nextGen;
+      if (delta.length > 0) {
+        deltasBySource.set(srcKey, delta);
+      }
+    }
+
+    if (hasRecordSourceTables()) {
+      if (plan.clearAll) {
+        docSensitivityById.clear();
+      }
+      for (const docId of plan.removes) {
+        docSensitivityById.delete(docId);
+      }
+      for (const summary of plan.effectiveInvalidations) {
+        if (summary.sensitivity) {
+          docSensitivityById.set(summary.id, summary.sensitivity);
+        } else {
+          docSensitivityById.delete(summary.id);
+        }
+      }
+      for (const doc of plan.effectiveUpserts) {
+        if (doc.effectiveSummary.sensitivity) {
+          docSensitivityById.set(doc.docId, doc.effectiveSummary.sensitivity);
+        } else {
+          docSensitivityById.delete(doc.docId);
+        }
+      }
+    }
+
+    return deltasBySource;
+  };
+
   const hydrateRebuildSources = async (nextGen: number): Promise<void> => {
     if (hostClosed) return;
-    intervalRegistry.evictWarmLinger();
-    if (sourceTables.size === 0) return;
+    if (sourceTables.size === 0) {
+      docSensitivityById.clear();
 
-    const entries = [...sourceTables.values()];
-    const loaded = await Promise.all(
-      entries.map(async (tableEntry) => {
-        if (tableEntry.ref.kind === 'docs') {
-          const docs = await options.loadDocsSnapshot();
-
-          return { docs, tableEntry };
-        }
-        const records = await options.loadRecordSetSnapshot(
-          tableEntry.ref.recordSet
-        );
-
-        return { records, tableEntry };
-      })
-    );
-
-    if (!hostClosed) {
-      for (const item of loaded) {
-        if ('docs' in item && item.docs !== undefined) {
-          item.tableEntry.table.reset(
-            item.docs.map((doc) => [doc.id, doc] as const)
-          );
-        } else if ('records' in item && item.records !== undefined) {
-          item.tableEntry.table.reset(
-            item.records.map(
-              (rec) =>
-                [
-                  encodeRecordPrimaryKey(
-                    rec.docId,
-                    rec.recordSet,
-                    rec.recordId
-                  ),
-                  rec,
-                ] as const
-            )
-          );
-        }
-        item.tableEntry.hydratedGen = nextGen;
-      }
-      intervalRegistry.resetAll();
+      return;
     }
+
+    await loadSourcesIntoTables([...sourceTables.values()], nextGen, {
+      clearDocSensFirst: true,
+      onlyUnhydrated: false,
+    });
   };
 
   const publishRebuildViews = (nextGen: number): void => {
@@ -585,7 +655,7 @@ export const createLiveViewHost = (
 
       try {
         entry.pipeline.reset();
-        const initialDeltas = buildInitialDeltasForView(entry, nextGen);
+        const initialDeltas = buildInitialDeltasForView(entry);
         const stepResult = entry.pipeline.step(initialDeltas);
 
         entry.hydratedGen = nextGen;
@@ -615,32 +685,11 @@ export const createLiveViewHost = (
 
   return {
     applySilentCommit: (plan, nextGen) => {
-      if (hostClosed) return;
-      if (plan.clearAll) {
-        intervalRegistry.evictWarmLinger();
-      }
-      if (sourceTables.size === 0) return;
-
-      const deltasBySource = new Map<LiveSourceKey, ZSetDelta<SourceRow>>();
-
-      for (const [srcKey, tableEntry] of sourceTables) {
-        if (
-          tableEntry.hydratedGen === null ||
-          nextGen <= tableEntry.hydratedGen
-        ) {
-          continue;
-        }
-        const delta = applyBatchToSourceTable(tableEntry, plan);
-
-        tableEntry.hydratedGen = nextGen;
-        if (delta.length > 0) {
-          deltasBySource.set(srcKey, delta);
-        }
-      }
-      intervalRegistry.syncWithDeltas(deltasBySource, nextGen);
+      if (hostClosed || sourceTables.size === 0) return;
+      applyCommitToSources(plan, nextGen);
     },
 
-    hasActiveViews: () => viewsByKey.size > 0,
+    hasActiveViews: () => viewsByKey.size > 0 || sourceTables.size > 0,
 
     hydrateRebuildSources,
 
@@ -665,7 +714,7 @@ export const createLiveViewHost = (
         entry.listeners.clear();
       }
       viewsByKey.clear();
-      intervalRegistry.clearAll();
+      docSensitivityById.clear();
       for (const tableEntry of sourceTables.values()) {
         tableEntry.table.clear();
       }
@@ -673,30 +722,8 @@ export const createLiveViewHost = (
     },
 
     onCommit: (plan, nextGen) => {
-      if (hostClosed) return;
-      if (plan.clearAll) {
-        intervalRegistry.evictWarmLinger();
-      }
-      if (sourceTables.size === 0) return;
-
-      const deltasBySource = new Map<LiveSourceKey, ZSetDelta<SourceRow>>();
-
-      for (const [srcKey, tableEntry] of sourceTables) {
-        if (
-          tableEntry.hydratedGen === null ||
-          nextGen <= tableEntry.hydratedGen
-        ) {
-          continue;
-        }
-        const delta = applyBatchToSourceTable(tableEntry, plan);
-
-        tableEntry.hydratedGen = nextGen;
-        if (delta.length > 0) {
-          deltasBySource.set(srcKey, delta);
-        }
-      }
-
-      intervalRegistry.syncWithDeltas(deltasBySource, nextGen);
+      if (hostClosed || sourceTables.size === 0) return;
+      const deltasBySource = applyCommitToSources(plan, nextGen);
 
       if (deltasBySource.size === 0) return;
 
@@ -742,10 +769,9 @@ export const createLiveViewHost = (
 
     onNeedsRebuild: (error) => {
       if (hostClosed) return;
-      intervalRegistry.evictWarmLinger();
+      docSensitivityById.clear();
       if (viewsByKey.size === 0) return;
 
-      intervalRegistry.resetAll();
       for (const tableEntry of sourceTables.values()) {
         tableEntry.table.clear();
         tableEntry.hydratedGen = null;
@@ -802,17 +828,6 @@ export const createLiveViewHost = (
           }
         }
 
-        const intervalIndexKey = getSharedIntervalIndexKey(plan);
-
-        if (intervalIndexKey !== null && plan.interval !== undefined) {
-          intervalRegistry.acquire(
-            intervalIndexKey,
-            plan.requiredSources[0],
-            plan.interval.startField,
-            plan.interval.endField
-          );
-        }
-
         const pipeline = compileLiveQueryPipeline(plan, options.counter);
 
         entry = {
@@ -820,7 +835,6 @@ export const createLiveViewHost = (
           closed: false,
           handleCount: 1,
           hydratedGen: null,
-          intervalIndexKey,
           listeners: new Set(),
           pipeline,
           plan,
@@ -886,9 +900,6 @@ export const createLiveViewHost = (
             viewsByKey.delete(shared.canonicalKey);
             settleReadyWaiters(shared, 'reject', closeErr);
             shared.listeners.clear();
-            if (shared.intervalIndexKey !== null) {
-              intervalRegistry.release(shared.intervalIndexKey);
-            }
             for (const srcKey of shared.sourceKeys) {
               releaseSource(srcKey);
             }
