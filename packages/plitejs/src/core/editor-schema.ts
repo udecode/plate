@@ -513,6 +513,11 @@ export type InternalEditorSchemaApi<V extends Value = Value> =
       ancestors: readonly Element[]
     ) => void;
     copyNodeAt: (node: Descendant, path: Path, root?: RootKey) => Descendant;
+    acceptsPropertyValue: (
+      descriptor: PropertyValueDescriptor,
+      value: unknown
+    ) => boolean;
+    isOpaqueUnknownElement: (element: Element) => boolean;
     carryNodeAt: InternalEditorSchemaApi['copyNodeAt'];
     placeElementAt: (
       source: Element,
@@ -1545,11 +1550,17 @@ export const createEditorSchema = <V extends Value = Value>(
       const spec = schema.recordSets.get(set);
 
       if (!spec) {
-        throw createEditorSchemaValidationError(
-          'invalid-document',
-          `Undeclared record set "${set}" in editor schema.`,
-          toSchemaValidationLocation('main', [])
-        );
+        if (
+          schema.unknown !== 'preserve-remote' ||
+          set.startsWith('authored-')
+        ) {
+          throw createEditorSchemaValidationError(
+            'invalid-document',
+            `Undeclared record set "${set}" in editor schema.`,
+            toSchemaValidationLocation('main', [])
+          );
+        }
+        continue;
       }
       if (spec.scope === 'session') {
         throw createEditorSchemaValidationError(
@@ -1589,7 +1600,9 @@ export const createEditorSchema = <V extends Value = Value>(
 
         if (rec) {
           try {
-            validateRecordAgainstSet(spec, setName, id, rec);
+            validateRecordAgainstSet(spec, setName, id, rec, {
+              preserveRemotePlain: schema.unknown === 'preserve-remote',
+            });
           } catch (error) {
             throw createEditorSchemaValidationError(
               'invalid-document',
@@ -2200,6 +2213,26 @@ export const createEditorSchema = <V extends Value = Value>(
     void: false,
   });
 
+  const OPAQUE_UNKNOWN_ELEMENT_BEHAVIOR: EditorElementBehavior = Object.freeze({
+    ...DEFAULT_ELEMENT_BEHAVIOR,
+    atom: true,
+    isolating: true,
+    object: true,
+    selectable: true,
+  });
+
+  const isOpaqueUnknownElement = (element: Element): boolean => {
+    if (!hasDeclaredSchema()) return false;
+    const schema = getDeclarativeSchema();
+
+    if (!schema || schema.unknown !== 'preserve-remote') {
+      return false;
+    }
+    const type = getElementType(element);
+
+    return type !== null && !schema.elements.byType.has(type);
+  };
+
   const getCompiledElement = (element: { type?: unknown }) => {
     const type = getElementType(element);
 
@@ -2231,8 +2264,15 @@ export const createEditorSchema = <V extends Value = Value>(
       }
     };
 
-  const getElementBehavior = (element: Element): EditorElementBehavior =>
-    getCompiledElement(element)?.behavior ?? DEFAULT_ELEMENT_BEHAVIOR;
+  const getElementBehavior = (element: Element): EditorElementBehavior => {
+    const compiled = getCompiledElement(element);
+
+    if (compiled) return compiled.behavior;
+
+    return getDeclarativeSchema()?.unknown === 'preserve-remote'
+      ? OPAQUE_UNKNOWN_ELEMENT_BEHAVIOR
+      : DEFAULT_ELEMENT_BEHAVIOR;
+  };
 
   const getElementContentRoots = (
     element: Element
@@ -2463,7 +2503,7 @@ export const createEditorSchema = <V extends Value = Value>(
     return (
       content.allowedElementTypes.has(resolvedChild) ||
       (content.allowsUnknownElements &&
-        schema.unknown === 'preserve' &&
+        schema.unknown !== 'reject' &&
         !schema.elements.byType.has(resolvedChild))
     );
   };
@@ -2624,7 +2664,7 @@ export const createEditorSchema = <V extends Value = Value>(
       ? content.allowsText
       : content.allowedElementTypes.has(getElementType(child) ?? '') ||
         (content.allowsUnknownElements &&
-          schema.unknown === 'preserve' &&
+          schema.unknown !== 'reject' &&
           !getCompiledElement(child));
 
   const validationContentAllows = (
@@ -3806,6 +3846,48 @@ export const createEditorSchema = <V extends Value = Value>(
   ]);
   const EMPTY_ANCESTORS: readonly Element[] = Object.freeze([]);
 
+  const isOptionalPreserveRemoteProperty = (
+    schema: CompiledEditorSchema,
+    key: string,
+    property: CompiledSchemaProperty
+  ): boolean => {
+    if (schema.unknown !== 'preserve-remote') return false;
+    if (key === 'id' || key === 'childRoots') return false;
+    if (key === 'authored' || key.startsWith('authored-')) return false;
+    if (property.merge === 'set') return false;
+    const { descriptor, lifecycle } = property;
+
+    if (
+      lifecycle.unique === true ||
+      descriptor.required ||
+      descriptor.generate !== undefined ||
+      (Object.hasOwn(descriptor, 'default') && !descriptor.omitDefault) ||
+      lifecycle.split === 'drop' ||
+      lifecycle.copy === 'drop'
+    ) {
+      return false;
+    }
+    if (property.placement === 'text' && property.role === 'metadata') {
+      return false;
+    }
+    if (property.placement === 'element') {
+      for (const el of schema.elements.byType.values()) {
+        if (el.structure?.kind !== 'grid') continue;
+        if (
+          (el.structure.role === 'grid' &&
+            el.structure.columnSizes?.key === key) ||
+          (el.structure.role === 'cell' &&
+            (el.structure.columnSpan?.key === key ||
+              el.structure.rowSpan?.key === key))
+        ) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  };
+
   const canonicalizeDeclarativePropertyRecord = (
     source: Readonly<Record<string, unknown>>,
     schema: CompiledEditorSchema,
@@ -3903,6 +3985,29 @@ export const createEditorSchema = <V extends Value = Value>(
               continue;
             }
             if (dropMisplaced || carried?.(key, forbidsContentMarks)) continue;
+            const isAuthoredKey =
+              key === 'authored' || key.startsWith('authored-');
+            const isUnknownContext =
+              context !== null &&
+              (!schema.elements.byType.has(context.type) ||
+                (context.ancestors ?? []).some(
+                  (ancestor) => !schema.elements.byType.has(ancestor)
+                ));
+
+            if (
+              schema.unknown !== 'reject' &&
+              !isAuthoredKey &&
+              !forbidsContentMarks &&
+              (isUnknownContext || schema.unknown === 'preserve-remote')
+            ) {
+              if (placement === 'element') {
+                snapshotEditorJsonValue(
+                  value,
+                  `Editor ${placement} property "${key}"`
+                );
+              }
+              continue;
+            }
             const message =
               placement === 'text'
                 ? `Editor text property "${key}" cannot target editor element "${
@@ -3917,6 +4022,23 @@ export const createEditorSchema = <V extends Value = Value>(
               message,
               resolveValidationLocation(),
               { property: { candidates, key, placement } }
+            );
+          }
+          const forbidsUnknownContentMarks =
+            schema.unknown === 'preserve-remote' &&
+            placement === 'text' &&
+            context !== null &&
+            schema.elements.byType.get(context.type)?.behavior.contentMarks ===
+              false;
+
+          if (forbidsUnknownContentMarks) {
+            if (dropMisplaced || carried?.(key, true)) continue;
+            throw createEditorSchemaValidationError(
+              'property-target-mismatch',
+              `Editor text property "${key}" cannot target editor element "${
+                context?.type || 'root'
+              }".`,
+              resolveValidationLocation()
             );
           }
           if (schema.unknown === 'reject') {
@@ -3939,6 +4061,16 @@ export const createEditorSchema = <V extends Value = Value>(
           canonicalizeProperty(key, property, value);
         } catch (error) {
           if (error instanceof EditorSchemaValidationError && carried?.(key)) {
+            continue;
+          }
+          if (
+            error instanceof EditorSchemaValidationError &&
+            isOptionalPreserveRemoteProperty(schema, key, property)
+          ) {
+            snapshotEditorJsonValue(
+              value,
+              `Editor ${placement} property "${key}"`
+            );
             continue;
           }
           throw error;
@@ -4118,6 +4250,31 @@ export const createEditorSchema = <V extends Value = Value>(
             ensureOutput(key);
             continue;
           }
+          const isAuthoredKey =
+            key === 'authored' || key.startsWith('authored-');
+          const isUnknownContext =
+            context !== null &&
+            (!schema.elements.byType.has(context.type) ||
+              (context.ancestors ?? []).some(
+                (ancestor) => !schema.elements.byType.has(ancestor)
+              ));
+
+          if (
+            schema.unknown !== 'reject' &&
+            !isAuthoredKey &&
+            !forbidsContentMarks &&
+            (isUnknownContext || schema.unknown === 'preserve-remote')
+          ) {
+            const snapped = snapshotEditorJsonValue(
+              value,
+              `Editor ${placement} property "${key}"`
+            );
+
+            if (output || !Object.is(snapped, value)) {
+              ensureOutput(key)[key] = snapped;
+            }
+            continue;
+          }
           const message = `Schema ${placement} property "${key}" cannot target ${
             placement === 'text'
               ? `text under "${context?.type ?? ''}"`
@@ -4125,6 +4282,22 @@ export const createEditorSchema = <V extends Value = Value>(
           }.`;
 
           throw new EditorSchemaValidationError(message);
+        }
+        const forbidsUnknownContentMarks =
+          schema.unknown === 'preserve-remote' &&
+          placement === 'text' &&
+          context !== null &&
+          schema.elements.byType.get(context.type)?.behavior.contentMarks ===
+            false;
+
+        if (forbidsUnknownContentMarks) {
+          if (dropMisplaced || carried?.(key, true)) {
+            ensureOutput(key);
+            continue;
+          }
+          throw new EditorSchemaValidationError(
+            `Schema text property "${key}" cannot target text under "${context?.type ?? ''}".`
+          );
         }
         if (schema.unknown === 'reject') {
           throw new EditorSchemaValidationError(
@@ -4154,6 +4327,20 @@ export const createEditorSchema = <V extends Value = Value>(
         // A place whose declaration rejects the value cannot hold it either.
         if (error instanceof EditorSchemaValidationError && carried?.(key)) {
           ensureOutput(key);
+          continue;
+        }
+        if (
+          error instanceof EditorSchemaValidationError &&
+          isOptionalPreserveRemoteProperty(schema, key, property)
+        ) {
+          const snapped = snapshotEditorJsonValue(
+            value,
+            `Editor ${placement} property "${key}"`
+          );
+
+          if (output || !Object.is(snapped, value)) {
+            ensureOutput(key)[key] = snapped;
+          }
           continue;
         }
         throw error;
@@ -4726,7 +4913,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
     return property
       ? property.lifecycle.split === 'preserve'
-      : schema.unknown === 'preserve' &&
+      : schema.unknown !== 'reject' &&
           getCompiledPropertyCandidates(schema, 'element', key).length === 0;
   };
 
@@ -4984,7 +5171,13 @@ export const createEditorSchema = <V extends Value = Value>(
     if (!schema) return true;
     const candidates = getCompiledPropertyCandidates(schema, 'text', key);
 
-    if (candidates.length === 0) return schema.unknown === 'preserve';
+    if (candidates.length === 0) {
+      return (
+        schema.unknown !== 'reject' &&
+        schema.elements.byType.get(getElementType(parent) ?? '')?.behavior
+          .contentMarks !== false
+      );
+    }
 
     return Boolean(
       resolveCompiledSchemaProperty(
@@ -5094,7 +5287,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
           return property
             ? property.lifecycle.split === 'preserve'
-            : schema.unknown === 'preserve';
+            : schema.unknown !== 'reject';
         })
       )
     );
@@ -5118,7 +5311,7 @@ export const createEditorSchema = <V extends Value = Value>(
     const source = resolveCompiledSchemaProperty(schema, 'element', key, from);
 
     if (!source) {
-      return schema.unknown === 'preserve' &&
+      return schema.unknown !== 'reject' &&
         getCompiledPropertyCandidates(schema, 'element', key).length === 0
         ? (value) => ({ value })
         : null;
@@ -5192,7 +5385,12 @@ export const createEditorSchema = <V extends Value = Value>(
         }
         const [source, destination] = rule;
 
-        if (!source) return schema.unknown === 'preserve';
+        if (!source) {
+          return (
+            schema.unknown !== 'reject' &&
+            schema.elements.byType.get(toType)?.behavior.contentMarks !== false
+          );
+        }
         return (
           source.lifecycle.typeChange === 'preserve-if-allowed' &&
           destination !== null &&
@@ -5767,8 +5965,19 @@ export const createEditorSchema = <V extends Value = Value>(
       if (!child) continue;
       if (isInlineChild(schema, child)) {
         if (inlineIndex < 0) inlineIndex = index;
-      } else if (blockIndex < 0) {
-        blockIndex = index;
+      } else {
+        const childType = NodeApi.isElement(child)
+          ? getElementType(child)
+          : null;
+        const isDeclaredElement =
+          childType !== null && schema.elements.byType.has(childType);
+
+        if (
+          (isDeclaredElement || schema.unknown !== 'preserve-remote') &&
+          blockIndex < 0
+        ) {
+          blockIndex = index;
+        }
       }
       if (inlineIndex >= 0 && blockIndex >= 0) {
         const offendingIndex = Math.max(inlineIndex, blockIndex);
@@ -5973,7 +6182,10 @@ export const createEditorSchema = <V extends Value = Value>(
     const declarative = getDeclarativeSchema();
 
     if (declarative) {
-      const visitDeclarative = (node: Descendant): void => {
+      const visitDeclarative = (
+        node: Descendant,
+        insideUnknown = false
+      ): void => {
         if (NodeApi.isText(node)) {
           for (const [key, value] of Object.entries(getTextProperties(node))) {
             const candidates = getCompiledPropertyCandidates(
@@ -5990,6 +6202,9 @@ export const createEditorSchema = <V extends Value = Value>(
               }
               continue;
             }
+            const isAuthoredKey =
+              key === 'authored' || key.startsWith('authored-');
+
             if (
               !candidates.some((property) => {
                 try {
@@ -6008,6 +6223,17 @@ export const createEditorSchema = <V extends Value = Value>(
                 }
               })
             ) {
+              if (
+                (insideUnknown &&
+                  declarative.unknown !== 'reject' &&
+                  !isAuthoredKey) ||
+                candidates.some((property) =>
+                  isOptionalPreserveRemoteProperty(declarative, key, property)
+                )
+              ) {
+                snapshotEditorJsonValue(value, `Editor text property "${key}"`);
+                continue;
+              }
               throw new EditorSchemaValidationError(
                 `Editor text property "${key}" is invalid.`
               );
@@ -6026,11 +6252,14 @@ export const createEditorSchema = <V extends Value = Value>(
             formatUnknownElementTypeMessage(type, declarative.elements.byType)
           );
         }
+        const unknownNode = !element && declarative.unknown !== 'reject';
+
         for (const [key, value] of Object.entries(node)) {
           if (
             key === 'children' ||
             key === 'type' ||
-            (key === 'childRoots' && (element?.contentRoots.size ?? 0) > 0)
+            (key === 'childRoots' &&
+              ((element?.contentRoots.size ?? 0) > 0 || unknownNode))
           ) {
             continue;
           }
@@ -6057,6 +6286,9 @@ export const createEditorSchema = <V extends Value = Value>(
             }
             continue;
           }
+          const isAuthoredKey =
+            key === 'authored' || key.startsWith('authored-');
+
           if (
             !candidates.some((property) => {
               try {
@@ -6073,15 +6305,29 @@ export const createEditorSchema = <V extends Value = Value>(
               }
             })
           ) {
+            if (
+              (unknownNode && !isAuthoredKey) ||
+              candidates.some((property) =>
+                isOptionalPreserveRemoteProperty(declarative, key, property)
+              )
+            ) {
+              snapshotEditorJsonValue(
+                value,
+                `Editor element property "${key}"`
+              );
+              continue;
+            }
             throw new EditorSchemaValidationError(
               `Editor element property "${key}" is invalid.`
             );
           }
         }
-        node.children.forEach(visitDeclarative);
+        node.children.forEach((child) =>
+          visitDeclarative(child, insideUnknown || unknownNode)
+        );
       };
 
-      children.forEach(visitDeclarative);
+      children.forEach((child) => visitDeclarative(child, false));
     }
   };
 
@@ -6144,6 +6390,50 @@ export const createEditorSchema = <V extends Value = Value>(
                 ? references[slot]
                 : undefined;
 
+              if (
+                typeof childRoot !== 'string' ||
+                childRoot.length === 0 ||
+                childRoot === 'main'
+              ) {
+                throw new EditorSchemaValidationError(
+                  `Detached content slice element "${type}" at ${current.root}:[${path}] has an invalid content-root reference for "${slot}".`
+                );
+              }
+              const children = readNamedRootChildren(detachedRoots, childRoot);
+
+              if (!children) {
+                if (!isDocumentRootKey(childRoot)) {
+                  throw new EditorSchemaValidationError(
+                    `Detached content slice element "${type}" at ${current.root}:[${path}] has an invalid content-root reference for "${slot}".`
+                  );
+                }
+                throw new EditorSchemaValidationError(
+                  `Detached content slice is missing referenced root "${childRoot}".`
+                );
+              }
+              pending.push({ children, root: childRoot });
+            }
+          } else if (
+            !element &&
+            declarative.unknown !== 'reject' &&
+            'childRoots' in node &&
+            node.childRoots !== undefined &&
+            node.childRoots !== null
+          ) {
+            const { childRoots } = node as { childRoots?: unknown };
+
+            if (
+              typeof childRoots !== 'object' ||
+              childRoots === null ||
+              Array.isArray(childRoots)
+            ) {
+              throw new EditorSchemaValidationError(
+                `Detached content slice element "${type}" at ${current.root}:[${path}] has invalid content-root references.`
+              );
+            }
+            for (const [slot, childRoot] of Object.entries(
+              childRoots as Readonly<Record<string, unknown>>
+            )) {
               if (
                 typeof childRoot !== 'string' ||
                 childRoot.length === 0 ||
@@ -6369,6 +6659,17 @@ export const createEditorSchema = <V extends Value = Value>(
         toSchemaValidationLocation(root, [])
       );
     }
+    if (schema.unknown === 'preserve-remote') {
+      assertUndeclaredContentUnmixed(
+        children,
+        schema,
+        `Editor ${editorRootLabel(root)}`,
+        root,
+        []
+      );
+
+      return;
+    }
     assertUndeclaredRootBlocksOnly(
       children,
       schema,
@@ -6455,12 +6756,22 @@ export const createEditorSchema = <V extends Value = Value>(
     if (content) {
       validateDeclarativeRootContent(root, children, content, schema);
     } else if (phase !== 'draft') {
-      assertUndeclaredRootBlocksOnly(
-        children,
-        schema,
-        `Editor ${editorRootLabel(root)}`,
-        root
-      );
+      if (schema.unknown === 'preserve-remote') {
+        assertUndeclaredContentUnmixed(
+          children,
+          schema,
+          `Editor ${editorRootLabel(root)}`,
+          root,
+          []
+        );
+      } else {
+        assertUndeclaredRootBlocksOnly(
+          children,
+          schema,
+          `Editor ${editorRootLabel(root)}`,
+          root
+        );
+      }
     }
   };
 
@@ -6647,7 +6958,9 @@ export const createEditorSchema = <V extends Value = Value>(
 
             if (!rec) continue;
             try {
-              validateRecordAgainstSet(spec, setName, id, rec);
+              validateRecordAgainstSet(spec, setName, id, rec, {
+                preserveRemotePlain: declarative.unknown === 'preserve-remote',
+              });
             } catch (error) {
               throw createEditorSchemaValidationError(
                 'invalid-document',
@@ -7496,6 +7809,8 @@ export const createEditorSchema = <V extends Value = Value>(
     isBlock: (element: Node) =>
       ElementApi.isElement(element) && !getElementBehavior(element).inline,
     isElementTypeInGroup,
+    acceptsPropertyValue,
+    isOpaqueUnknownElement,
     isSetValuedProperty,
     isTextPropertyAllowedAt,
     isInline: (element: Node) =>

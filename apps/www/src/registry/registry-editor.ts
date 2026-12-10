@@ -934,6 +934,22 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Locked block card and inline pill fallback for opaque unknown elements preserved under unknown: preserve-remote.',
+    files: [
+      {
+        path: 'components/editor/unknown-element.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/collaboration' }],
+    },
+    name: 'unknown-element',
+    title: 'Unknown Element',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Live status bar for LocalSyncPlugin showing hydration, saved and offline state, E2EE key epoch, flush and compact controls, and cold-merge conflict resolution.',
     files: [
       {

@@ -525,8 +525,10 @@ const SYNCED_PLACEHOLDER_SHEET_DOC: Value = [
 
 const SHEET_STOP_MESSAGES: Readonly<Record<string, string>> = {
   auth: 'Your session expired before this sheet could sync. Recover to reconnect.',
+  protocol: 'A newer version is available. Refresh to keep syncing this sheet.',
   room: 'This sheet room is temporarily unavailable. Recover to retry.',
-  schema: 'This sheet needs a schema refresh to reconnect.',
+  unservable:
+    'This sheet cannot sync with the server right now. Copy or export your content.',
 };
 
 function SheetsCanvasViewport({
@@ -587,19 +589,36 @@ function SheetsCanvasViewport({
                   'Live sync stopped unexpectedly. Recover to reconnect.'}
               </p>
             </div>
-            <Button
-              className="extend-touch-target gap-1.5"
-              data-sync-action="canvas-recover"
-              disabled={recovering}
-              onClick={() => {
-                void handleRecover();
-              }}
-              size="sm"
-              type="button"
-            >
-              <RefreshCwIcon className="size-3.5" />
-              {recovering ? 'Recovering…' : 'Recover'}
-            </Button>
+            {status.stoppedReason === 'protocol' ? (
+              <Button
+                className="extend-touch-target gap-1.5"
+                data-sync-action="canvas-refresh"
+                onClick={() => {
+                  if (typeof window !== 'undefined') {
+                    window.location.reload();
+                  }
+                }}
+                size="sm"
+                type="button"
+              >
+                <RefreshCwIcon className="size-3.5" />
+                Refresh
+              </Button>
+            ) : status.stoppedReason === 'unservable' ? null : (
+              <Button
+                className="extend-touch-target gap-1.5"
+                data-sync-action="canvas-recover"
+                disabled={recovering}
+                onClick={() => {
+                  void handleRecover();
+                }}
+                size="sm"
+                type="button"
+              >
+                <RefreshCwIcon className="size-3.5" />
+                {recovering ? 'Recovering…' : 'Recover'}
+              </Button>
+            )}
           </div>
         </div>
       ) : isWaitingForSheet ? (

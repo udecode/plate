@@ -17,11 +17,8 @@ import {
   type Element,
   ElementApi,
   type Range,
-  SchemaLensError,
   TextApi,
   captureTextQuoteAnchorInNodes,
-  translateContentSliceWithSchemaLens,
-  translateDocumentWithSchemaLens,
 } from '../index';
 import {
   INTERCHANGE_AUTHORED_KEY,
@@ -523,68 +520,6 @@ export const runInterchangeDowncast = (
           ...(req.meta !== undefined ? { meta: req.meta } : {}),
         })
       );
-    }
-  }
-
-  const activeLens = input.schemaLens ?? options.schemaLens;
-
-  if (activeLens) {
-    try {
-      if (input.kind === 'slice') {
-        const translatedSlice = translateContentSliceWithSchemaLens(
-          ContentSlice.fromJSON({
-            content: sourceContent,
-            openEnd,
-            openStart,
-            ...(sourceRoots ? { roots: sourceRoots } : {}),
-          }),
-          activeLens
-        );
-
-        sourceContent = translatedSlice.content;
-        sourceRoots = translatedSlice.roots;
-        ({ openEnd, openStart } = translatedSlice);
-      } else {
-        const translatedDoc = translateDocumentWithSchemaLens(
-          {
-            children: sourceContent,
-            ...(sourceRoots ? { roots: sourceRoots } : {}),
-            ...(exportRecords ? { records: exportRecords } : {}),
-          },
-          activeLens
-        );
-
-        sourceContent =
-          translatedDoc.children as unknown as readonly Descendant[];
-        sourceRoots = translatedDoc.roots as unknown as
-          | Readonly<Record<string, readonly Descendant[]>>
-          | undefined;
-        if (translatedDoc.records && exportRecords) {
-          exportRecords = translatedDoc.records;
-        }
-      }
-    } catch (error) {
-      const message =
-        error instanceof SchemaLensError || error instanceof Error
-          ? error.message
-          : 'Schema lens translation failed.';
-
-      return Object.freeze({
-        diagnostics: Object.freeze<
-          readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
-        >([
-          Object.freeze({
-            action: 'rejected',
-            code: 'interchange-schema-lens-error',
-            impact: 'lossy',
-            kind: 'schema',
-            message,
-            severity: 'error',
-          }),
-          ...diagnostics,
-        ]),
-        ok: false,
-      });
     }
   }
 

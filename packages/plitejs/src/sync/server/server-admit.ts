@@ -15,7 +15,6 @@ import type {
   EditorCommitChanged,
 } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
-import type { SchemaLens, SchemaLensGraph } from '../../interfaces/schema-lens';
 import {
   getAttachedTelemetrySink,
   TELEMETRY_WORK_COUNTER_INDEX,
@@ -63,7 +62,6 @@ import type {
   SyncServerHostHooks,
   SyncSettledEvent,
   SyncTriggerContext,
-  TranslateDocResult,
 } from './server-types';
 import type {
   Checkpoint,
@@ -71,7 +69,6 @@ import type {
   OutboxIntent,
   StoredReceipt,
   StoredRoom,
-  SyncSchemaBoundary,
   SyncStorage,
 } from './storage';
 import {
@@ -156,29 +153,17 @@ export type ServerSettleDeps<TEditor extends AnyEditor = Editor> = Readonly<{
   replay: (
     name: string,
     checkpoint: Checkpoint,
-    base: number,
-    boundaries?: readonly SyncSchemaBoundary[],
-    currentSchema?: string
+    base: number
   ) => Promise<RoomHistoryResult>;
   reportError: (error: unknown) => void;
-  resolveLensBetween: (
-    fromSchema: string,
-    toSchema: string
-  ) => SchemaLens | null;
   resolvedMaxDocumentBytes: number;
   retentionMs: number | null;
   rollbackRoomEditor: (room: LoadedRoom, changes: DocumentChange) => void;
-  schemaLenses?: SchemaLensGraph;
   serverClock: SyncClock;
   serverHookToken: object;
   servesSchema: (room: LoadedRoom, peerSchema: string) => boolean;
   slots: Map<string, Slot>;
   storage: SyncStorage;
-  translateDocForPeer: (
-    room: LoadedRoom,
-    canonicalDoc: JsonEditorValue,
-    peerSchema: string
-  ) => TranslateDocResult;
   triggers: ReadonlyArray<
     TriggerDefinition<unknown, SyncTriggerContext<TEditor>>
   >;

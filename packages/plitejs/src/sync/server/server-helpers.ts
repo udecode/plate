@@ -8,7 +8,6 @@ import type { MapV4PointOptions } from '../../core/change/v4/map-point';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { parseScopedElementId } from '../../core/reserved-element-id';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
-import { isSchemaLensWrapperId } from '../../core/schema-lens';
 import type { AnyEditor } from '../../interfaces/editor';
 import {
   type SyncEntry,
@@ -26,7 +25,7 @@ import type {
   SyncHead,
   SyncStep,
 } from './grant';
-import type { ScopeRecord, StoredEntry, SyncSchemaBoundary } from './storage';
+import type { ScopeRecord, StoredEntry } from './storage';
 import { EVENT_SCOPE_PREFIX } from './v4-admission';
 
 export const IDLE_MS = 60_000;
@@ -74,7 +73,7 @@ export const seedScopesOf = (
   const visit = (nodes: readonly JsonNode[]) => {
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
-      if (typeof node.id === 'string' && !isSchemaLensWrapperId(node.id)) {
+      if (typeof node.id === 'string') {
         const parsed = parseScopedElementId(node.id);
 
         if (parsed) {
@@ -288,51 +287,3 @@ export const entryOf = ({
 
 export const valueOf = (editor: AnyEditor): JsonEditorValue =>
   documentOf(editor.read.value());
-
-export const entrySchemaAt = (
-  boundaries: readonly SyncSchemaBoundary[],
-  currentSchema: string,
-  entryVersion: number
-): string => {
-  for (const boundary of boundaries) {
-    if (entryVersion <= boundary.version) return boundary.fromSchema;
-  }
-
-  return currentSchema;
-};
-
-export const checkpointSchemaAt = (
-  boundaries: readonly SyncSchemaBoundary[],
-  currentSchema: string,
-  checkpointVersion: number
-): string => {
-  for (const boundary of boundaries) {
-    if (checkpointVersion < boundary.version) return boundary.fromSchema;
-  }
-
-  return currentSchema;
-};
-
-export const hasElementIdInDocument = (
-  doc: JsonEditorValue,
-  targetId: string
-): boolean => {
-  const walk = (nodes: readonly JsonNode[]): boolean => {
-    for (const node of nodes) {
-      if (!isElementNode(node)) continue;
-      if (node.id === targetId) return true;
-      if (walk(node.children)) return true;
-    }
-
-    return false;
-  };
-
-  if (walk(doc.children)) return true;
-  if (doc.roots) {
-    for (const list of Object.values(doc.roots)) {
-      if (walk(list)) return true;
-    }
-  }
-
-  return false;
-};

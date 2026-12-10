@@ -31,7 +31,6 @@ const FORBIDDEN_NON_LENS_MODULES = [
   'lens-change-project',
   'lens-text-mask',
   'lens-elements',
-  'schema-lens',
 ];
 
 const round1 = (value) => Math.round(value * 10) / 10;

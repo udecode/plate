@@ -22,14 +22,7 @@ import {
 import { authored } from '../src/authored/index';
 import type { JsonEditorValue } from '../src/core/change/tokens';
 import { createAuthoredEditorView } from '../src/editor-runtime-view';
-import {
-  createEditor,
-  defineEditorSchema,
-  defineLens,
-  defineSchemaLensGraph,
-  renameField,
-  schema,
-} from '../src/index';
+import { createEditor, defineLens } from '../src/index';
 import { createMemoryOutboxStore } from '../src/sync/client/browser';
 import { openSyncClient } from '../src/sync/client/client';
 import { createPresenceTracker } from '../src/sync/client/presence';
@@ -1022,177 +1015,11 @@ const checkConfinementAndHibernation = async () => {
   coldViewerConn.close();
   coldLensConn.close();
 
-  // #18 Pure schema-translated peer preserves pointer when selection element is absent, on BOTH join and live broadcast.
-  const v1Schema = defineEditorSchema('schema-ptr-v', {
-    elements: {
-      paragraph: schema.element.textBlock(),
-    },
-    id: 'schema-ptr-v',
-    root: schema.content.type('paragraph', { min: 1 }),
-    unknown: 'preserve',
-    version: 1,
-  });
-  const v2Schema = defineEditorSchema('schema-ptr-v', {
-    elements: {
-      paragraph: schema.element.textBlock(),
-    },
-    id: 'schema-ptr-v',
-    root: schema.content.type('paragraph', { min: 1 }),
-    unknown: 'preserve',
-    version: 2,
-  });
-  const v1Hash = await schemaFingerprintOf(
-    createEditor({
-      initialValue: {
-        children: [{ children: [{ text: 'v1' }], id: 'p1', type: 'paragraph' }],
-      },
-      plugins: [v1Schema],
-    })
-  );
-  const v2Hash = await schemaFingerprintOf(
-    createEditor({
-      initialValue: {
-        children: [{ children: [{ text: 'v2' }], id: 'p1', type: 'paragraph' }],
-      },
-      plugins: [v2Schema],
-    })
-  );
-  const lensGraph = defineSchemaLensGraph({
-    edges: [
-      {
-        from: 'v1',
-        lens: renameField({
-          element: 'paragraph',
-          from: 'legacyLabel',
-          to: 'label',
-        }),
-        to: 'v2',
-      },
-    ],
-    versions: [
-      { id: 'v1', schema: v1Hash },
-      { id: 'v2', schema: v2Hash },
-    ],
-  });
-  const v2Server = createSyncServer({
-    authorize: ({ token }) => ({ access: 'edit', actor: token, decide: true }),
-    editor: () =>
-      createEditor({
-        initialValue: {
-          children: [
-            { children: [{ text: 'v2' }], id: 'p1', type: 'paragraph' },
-          ],
-        },
-        plugins: [v2Schema],
-      }),
-    schemaLenses: lensGraph,
-    storage: memoryStorage(),
-  });
-
-  const v2Inbox: string[] = [];
-  const v2Peer = v2Server.connect(
-    { close: () => {}, send: (d) => v2Inbox.push(d) },
-    { room: 'r-schema', token: 'v2-user' }
-  );
-
-  await v2Peer.receive(
-    JSON.stringify({
-      epoch: null,
-      protocol: SYNC_PROTOCOL,
-      room: 'r-schema',
-      schema: v2Hash,
-      type: 'hello',
-      version: 0,
-    })
-  );
-  const v1Inbox: string[] = [];
-  const v1Peer = v2Server.connect(
-    { close: () => {}, send: (d) => v1Inbox.push(d) },
-    { room: 'r-schema', token: 'v1-user' }
-  );
-
-  await v1Peer.receive(
-    JSON.stringify({
-      epoch: null,
-      protocol: SYNC_PROTOCOL,
-      room: 'r-schema',
-      schema: v1Hash,
-      type: 'hello',
-      version: 0,
-    })
-  );
-  v1Inbox.length = 0;
-
-  // v2-user points on 'board' while holding a selection referencing a missing block id ('ghost-id').
-  const v2PresenceRaw = encodePresenceClientFrame({
-    meta: { note: 'hi' },
-    pointer: { surface: 'board', x: 33, y: 44 },
-    selection: {
-      anchor: { id: 'ghost-id', offset: 0 },
-      focus: { id: 'ghost-id', offset: 0 },
-    },
-    version: 0,
-  });
-
-  assert.ok(v2PresenceRaw !== null);
-  await v2Peer.receive(v2PresenceRaw);
-
-  const v1Live = v1Inbox
-    .filter((f) => f.startsWith(SYNC_PRESENCE_PREFIX))
-    .map((f) => parsePresenceServerFrame(f));
-
-  assert.equal(v1Live.length, 1);
-  assert.ok(v1Live[0]?.type === 'presence');
-  assert.equal(
-    v1Live[0].selection,
-    null,
-    'missing-id selection nulled on #18 peer'
-  );
-  assert.deepEqual(
-    v1Live[0].pointer,
-    { surface: 'board', x: 33, y: 44 },
-    'schema-independent pointer preserved on live broadcast'
-  );
-  assert.deepEqual(v1Live[0].meta, { note: 'hi' });
-
-  // Late v1 joiner must observe identical presence in presence_state.
-  const v1LateInbox: string[] = [];
-  const v1Late = v2Server.connect(
-    { close: () => {}, send: (d) => v1LateInbox.push(d) },
-    { room: 'r-schema', token: 'v1-late' }
-  );
-
-  await v1Late.receive(
-    JSON.stringify({
-      epoch: null,
-      protocol: SYNC_PROTOCOL,
-      room: 'r-schema',
-      schema: v1Hash,
-      type: 'hello',
-      version: 0,
-    })
-  );
-  const v1State = v1LateInbox
-    .filter((f) => f.startsWith(SYNC_PRESENCE_PREFIX))
-    .map((f) => parsePresenceServerFrame(f))
-    .find((f) => f?.type === 'presence_state');
-
-  assert.ok(v1State?.type === 'presence_state');
-  const seenV2 = v1State.peers.find((p) => p.actor === 'v2-user');
-
-  assert.ok(seenV2 !== undefined);
-  assert.equal(seenV2.selection, null);
-  assert.deepEqual(seenV2.pointer, { surface: 'board', x: 33, y: 44 });
-  assert.deepEqual(seenV2.meta, { note: 'hi' });
-
   alice.conn.close();
   bob.conn.close();
   viewer.conn.close();
   charlie.conn.close();
   dana.conn.close();
-  v2Peer.close();
-  v1Peer.close();
-  v1Late.close();
 };
 
 const createBunSqliteRoomStorage = (db: Database): RoomStorage => ({

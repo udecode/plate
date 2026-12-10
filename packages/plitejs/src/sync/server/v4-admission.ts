@@ -58,7 +58,7 @@ const putEventScopesOf = (change?: DocumentChange): readonly string[] => {
 const sha256Hex = (text: string): Promise<string> =>
   Promise.resolve(sha256HexSync(text));
 
-export const canonicalElementHash = (node: JsonElementNode): Promise<string> =>
+const canonicalElementHash = (node: JsonElementNode): Promise<string> =>
   sha256Hex(canonicalRecordJson(node));
 
 const collectElements = (
@@ -154,13 +154,11 @@ export type V4AdmissionOutcome =
 export const checkV4Admission = async ({
   after,
   allowedRepairIds,
-  allowedWrapperIds,
   before,
   change,
   grant,
   isRoomDecisionReplay = false,
   isTakeBack,
-  matchDeletedNodeHash,
   replayedIds,
   roomName,
   source,
@@ -171,16 +169,11 @@ export const checkV4Admission = async ({
 }: Readonly<{
   after: JsonEditorValue;
   allowedRepairIds?: ReadonlySet<string>;
-  allowedWrapperIds?: ReadonlySet<string>;
   before: JsonEditorValue;
   change?: DocumentChange;
   grant: SyncGrant;
   isRoomDecisionReplay?: boolean;
   isTakeBack: boolean;
-  matchDeletedNodeHash?: (
-    node: JsonElementNode,
-    deleted: DeletedIdRecord
-  ) => Promise<boolean> | boolean;
   replayedIds?: ReadonlySet<string>;
   roomName: string;
   source: 'peer' | 'server';
@@ -291,10 +284,6 @@ export const checkV4Admission = async ({
   for (const id of introducedIds) {
     if (reserveIds.has(id) || deletedById.has(id)) continue;
 
-    if (allowedWrapperIds?.has(id)) {
-      continue;
-    }
-
     const parsed = parseScopedElementId(id);
 
     if (parsed) freshScopes.add(parsed.scope);
@@ -327,11 +316,7 @@ export const checkV4Admission = async ({
 
         const matchesDeletedHash =
           node && priorDeleted.nodeHash !== null
-            ? (await canonicalElementHash(node)) === priorDeleted.nodeHash ||
-              Boolean(
-                matchDeletedNodeHash &&
-                (await matchDeletedNodeHash(node, priorDeleted))
-              )
+            ? (await canonicalElementHash(node)) === priorDeleted.nodeHash
             : false;
 
         if (!canRestore || !matchesDeletedHash) {
@@ -359,10 +344,6 @@ export const checkV4Admission = async ({
     }
 
     if (isRoomDecisionReplay || replayedIds?.has(id)) {
-      continue;
-    }
-
-    if (allowedWrapperIds?.has(id)) {
       continue;
     }
 

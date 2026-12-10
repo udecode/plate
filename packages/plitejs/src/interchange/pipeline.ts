@@ -30,7 +30,7 @@ import type {
 
 /**
  * Compile a prioritized, deterministic bidirectional Upcast/Downcast
- * interchange pipeline over `InterchangeTree`, `ContentSlice`, `SchemaLens`,
+ * interchange pipeline over `InterchangeTree`, `ContentSlice`,
  * `TextQuoteAnchor`, and authored review marks.
  */
 export const createInterchangePipeline = (

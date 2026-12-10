@@ -38,7 +38,6 @@ import {
   type SyncProjectionCursor,
   type SyncProjectionCursorCommitResult,
   type SyncRoomUpdateResult,
-  type SyncSchemaBoundary,
   type SyncSettleResult,
   type SyncStorage,
   type SyncStorageExpected,
@@ -639,16 +638,6 @@ export const sqliteStorage = (
     if (floor === current) return;
 
     sql.exec('UPDATE room SET floor = ?', floor);
-    const [bRow] = rows('SELECT schema_boundaries FROM room');
-    if (bRow && typeof bRow.schema_boundaries === 'string') {
-      const parsed = JSON.parse(bRow.schema_boundaries) as SyncSchemaBoundary[];
-      const retained = parsed.filter((b) => b.version >= floor);
-
-      sql.exec(
-        'UPDATE room SET schema_boundaries = ?',
-        retained.length > 0 ? JSON.stringify(retained) : null
-      );
-    }
     sql.exec('DELETE FROM entries WHERE version <= ?', floor);
     sql.exec('DELETE FROM entry_parts WHERE version <= ?', floor);
     sql.exec('DELETE FROM checkpoints WHERE version < ?', floor);
@@ -686,21 +675,30 @@ export const sqliteStorage = (
     if (!row) return null;
 
     const [{ head }] = rows('SELECT MAX(version) AS head FROM entries');
-    const parsedBoundaries =
-      row.schema_boundaries === null || row.schema_boundaries === undefined
-        ? undefined
-        : (JSON.parse(row.schema_boundaries as string) as SyncSchemaBoundary[]);
+    const hasLegacySchemaBoundaries = (() => {
+      if (
+        row.schema_boundaries === null ||
+        row.schema_boundaries === undefined
+      ) {
+        return false;
+      }
+      try {
+        const parsed = JSON.parse(row.schema_boundaries as string);
+
+        return Array.isArray(parsed) && parsed.length > 0;
+      } catch {
+        return true;
+      }
+    })();
 
     return {
       epoch: row.epoch as string,
       floor: row.floor as number,
+      ...(hasLegacySchemaBoundaries ? { hasLegacySchemaBoundaries: true } : {}),
       head: (head as number | null) ?? (row.floor as number),
       revision: (row.revision as number | null) ?? 0,
       rules: (row.rules as number | null) ?? 0,
       schema: row.schema as string,
-      ...(parsedBoundaries && parsedBoundaries.length > 0
-        ? { schemaBoundaries: parsedBoundaries }
-        : {}),
       schemaIdentity:
         row.schema_identity === null || row.schema_identity === undefined
           ? null
@@ -1554,8 +1552,7 @@ export const sqliteStorage = (
           const cursor = cursorRow ? cursorOf(room, cursorRow) : null;
           const crossedSchemaBoundary = hasCrossedSchemaBoundary(
             cursor,
-            current.schema,
-            current.schemaBoundaries ?? []
+            current.schema
           );
 
           if (
@@ -2310,7 +2307,6 @@ export const sqliteStorage = (
     updateSchema: (
       name,
       {
-        boundary,
         expected,
         expectedSchema,
         rules,
@@ -2332,39 +2328,13 @@ export const sqliteStorage = (
             return { actual: current, ok: false };
           }
 
-          const nextBoundaries = current.schemaBoundaries
-            ? [...current.schemaBoundaries]
-            : [];
-
-          if (boundary) {
-            if (
-              boundary.version !== current.head ||
-              boundary.checkpoint.version !== current.head ||
-              (rules === current.rules &&
-                boundary.fromSchema !== expectedSchema)
-            ) {
-              return { actual: current, ok: false };
-            }
-            writeCheckpoint(boundary.checkpoint);
-            if (boundary.owners) bindOwners(boundary.owners);
-            if (boundary.scopes) bindScopes(boundary.scopes);
-            if (boundary.version >= current.floor) {
-              nextBoundaries.push({
-                fromSchema: boundary.fromSchema,
-                toSchema: schema,
-                version: boundary.version,
-              });
-            }
-          }
-
           const nextUpgrade = Math.max(current.upgradeVersion, upgradeVersion);
           const nextRevision = current.revision + 1;
 
           sql.exec(
-            'UPDATE room SET schema = ?, schema_identity = ?, schema_boundaries = ?, rules = ?, upgrade_version = ?, revision = ?',
+            'UPDATE room SET schema = ?, schema_identity = ?, rules = ?, upgrade_version = ?, revision = ?',
             schema,
             JSON.stringify(schemaIdentity),
-            nextBoundaries.length > 0 ? JSON.stringify(nextBoundaries) : null,
             rules,
             nextUpgrade,
             nextRevision

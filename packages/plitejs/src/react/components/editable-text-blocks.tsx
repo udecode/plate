@@ -44,6 +44,8 @@ import {
   PliteContentRootContext,
   PliteEditableRootContext,
   PliteEditingAreaContext,
+  PliteUnknownElementRendererContext,
+  type RenderUnknownElementRenderer,
 } from '../context';
 import {
   useDecorationManager,
@@ -342,6 +344,7 @@ type EditableContentRootSlotRenderers<
   renderLeaf?: (props: RenderLeafProps) => ReactNode;
   renderPlaceholder?: (props: RenderPlaceholderProps) => ReactNode;
   renderText?: (props: RenderTextProps) => ReactNode;
+  renderUnknownElement?: RenderUnknownElementRenderer<TElement>;
   renderVoid?: RenderVoidRenderer<TElement>;
 };
 
@@ -684,6 +687,7 @@ function EditableContentRootView({
     renderLeaf,
     renderPlaceholder,
     renderText,
+    renderUnknownElement,
     renderVoid,
   } = renderers;
   const editor = useEditorContext();
@@ -815,6 +819,7 @@ function EditableContentRootView({
     renderLeaf,
     renderPlaceholder,
     renderText,
+    renderUnknownElement,
     renderVoid,
     spellCheck,
     style,
@@ -1078,6 +1083,7 @@ export type EditorContentProps<
   renderLeaf?: (props: RenderLeafProps) => ReactNode;
   renderPlaceholder?: (props: RenderPlaceholderProps) => ReactNode;
   renderText?: (props: RenderTextProps) => ReactNode;
+  renderUnknownElement?: RenderUnknownElementRenderer<TElement>;
   renderVoid?: RenderVoidRenderer<TElement>;
   root?: NamedRootKey<TRoot>;
   scrollSelectionIntoView?: (
@@ -1448,6 +1454,7 @@ type EditableDescendantNodeProps<TElement extends ElementNode> = {
   renderLeaf?: (props: RenderLeafProps) => ReactNode;
   renderPlaceholder?: (props: RenderPlaceholderProps) => ReactNode;
   renderText?: (props: RenderTextProps) => ReactNode;
+  renderUnknownElement?: RenderUnknownElementRenderer<TElement>;
   renderVoid?: RenderVoidRenderer<TElement>;
   nodeKey: NodeKey;
   renderChildrenOverride?: (from?: number, to?: number) => ReactNode;
@@ -1511,6 +1518,7 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
   renderLeaf,
   renderPlaceholder,
   renderText,
+  renderUnknownElement,
   renderVoid,
   topLevelIndex,
   usesElementFactory,
@@ -1527,6 +1535,7 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     | NonNullable<EditableBlockEnv['editableRuntime']>['compositionLease']
     | undefined;
   nodeKeyDOMValue: string | undefined;
+  renderUnknownElement: RenderUnknownElementRenderer<TElement> | undefined;
   usesElementFactory: boolean;
 }) => {
   const {
@@ -1535,6 +1544,7 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     drawnChildren,
     directTextChildNodes,
     isInline: inline,
+    isUnknownElement,
     isVoid: voidNode,
     node,
     ownRenderRevision,
@@ -1836,6 +1846,34 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     </ElementNodeKeyContext>
   );
 
+  if (isUnknownElement) {
+    const unknownAttributes = {
+      ...attributes,
+      contentEditable: false as const,
+      'data-unknown-element': node.type,
+    };
+
+    if (renderUnknownElement) {
+      return wrapElementContext(
+        renderUnknownElement({
+          attributes: unknownAttributes,
+          element: node as TElement,
+          inline,
+        })
+      );
+    }
+
+    return wrapElementContext(
+      inline ? (
+        <span {...unknownAttributes}>{node.type}</span>
+      ) : (
+        <div {...unknownAttributes} style={{ position: 'relative' }}>
+          {node.type}
+        </div>
+      )
+    );
+  }
+
   if (voidNode && renderVoid) {
     const slots = getSlots();
 
@@ -2091,6 +2129,7 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
     renderLeaf,
     renderPlaceholder,
     renderText,
+    renderUnknownElement,
     renderVoid,
   } = props;
   const {
@@ -2114,6 +2153,7 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
     renderLeaf,
     renderPlaceholder,
     renderText,
+    renderUnknownElement,
     renderVoid,
   ]);
 
@@ -2211,6 +2251,10 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
     [bindNodeRef, measureElement]
   );
 
+  const contextRenderUnknownElement = React.useContext(
+    PliteUnknownElementRendererContext
+  ) as RenderUnknownElementRenderer<TElement> | undefined;
+
   return renderEditableDescendantNodeBody({
     ...props,
     bindNodeRef: measureElement ? combinedNodeRef : bindNodeRef,
@@ -2223,6 +2267,7 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
     hasChildTextStructural: structural.hasChildTextStructural,
     lease,
     nodeKeyDOMValue,
+    renderUnknownElement: renderUnknownElement ?? contextRenderUnknownElement,
     usesElementFactory,
   });
 };
@@ -2849,6 +2894,7 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
     renderLeaf,
     renderPlaceholder,
     renderText,
+    renderUnknownElement,
     renderVoid,
     scrollSelectionIntoView,
     spellCheck,
@@ -3497,73 +3543,83 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
     [style, viewportPlan]
   );
 
+  const inheritedRenderUnknownElement = React.useContext(
+    PliteUnknownElementRendererContext
+  );
+  const effectiveRenderUnknownElement =
+    renderUnknownElement ?? inheritedRenderUnknownElement;
+
   return (
-    <OwnerHandlersContext value={ownerHandlers}>
-      <PliteEditingAreaContext value={true}>
-        <PliteEditableRootContext value={editableRoot}>
-          <EditableDOMRoot
-            autoFocus={autoFocus}
-            {...attributes}
-            className={className}
-            deferNativeTextInputRepair={viewportPlan != null}
-            disableDefaultStyles={disableDefaultStyles}
-            effectiveRole={effectiveRole}
-            isFlowVirtualized={viewportPlan?.coordinateSpace === 'flow'}
-            viewportRuntime={viewportRuntime}
-            id={id}
-            ignoreBlankEditableRootClicks={ignoreBlankEditableRootClicks}
-            nodeSelectionFocus={nodeSelectionFocus}
-            onBeforeInput={onBeforeInput}
-            onBlurCapture={handleBlurCapture}
-            onComposingChange={
-              effectiveOnComposingTopLevelKeyChange
-                ? handleComposingChange
-                : undefined
-            }
-            onCompositionStartCapture={handleCompositionStartCapture}
-            onDOMBeforeInput={onDOMBeforeInput}
-            onFocusCapture={handleFocusCapture}
-            onHistoryReplay={onHistoryReplay}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-            onDropResult={onDropResult}
-            onPasteResult={onPasteResult}
-            onPointerSelectionEnd={onPointerSelectionEnd}
-            readOnly={effectiveReadOnly}
-            ref={editableRootRef}
-            scrollSelectionIntoView={scrollSelectionIntoView}
-            spellCheck={spellCheck}
-            style={editableRootStyle}
-            usesNativeBlockFlow={useNativeBlockFlow}
-          >
-            <PaginationViewportBridgeContext value={null}>
-              <EditableBlockEnvProvider domSpecElement={domSpec?.element}>
-                {renderedNodes}
-              </EditableBlockEnvProvider>
-            </PaginationViewportBridgeContext>
-            <InactiveSelectionCaret
-              editableRef={inactiveSelectionEditableRef}
-              editor={editor}
-              sourceId={inactiveSelectionSourceId}
-              store={inactiveSelectionStore}
-            />
-            {!effectiveReadOnly && (
-              <ViewSelectionCaret editableRef={inactiveSelectionEditableRef} />
+    <PliteUnknownElementRendererContext value={effectiveRenderUnknownElement}>
+      <OwnerHandlersContext value={ownerHandlers}>
+        <PliteEditingAreaContext value={true}>
+          <PliteEditableRootContext value={editableRoot}>
+            <EditableDOMRoot
+              autoFocus={autoFocus}
+              {...attributes}
+              className={className}
+              deferNativeTextInputRepair={viewportPlan != null}
+              disableDefaultStyles={disableDefaultStyles}
+              effectiveRole={effectiveRole}
+              isFlowVirtualized={viewportPlan?.coordinateSpace === 'flow'}
+              viewportRuntime={viewportRuntime}
+              id={id}
+              ignoreBlankEditableRootClicks={ignoreBlankEditableRootClicks}
+              nodeSelectionFocus={nodeSelectionFocus}
+              onBeforeInput={onBeforeInput}
+              onBlurCapture={handleBlurCapture}
+              onComposingChange={
+                effectiveOnComposingTopLevelKeyChange
+                  ? handleComposingChange
+                  : undefined
+              }
+              onCompositionStartCapture={handleCompositionStartCapture}
+              onDOMBeforeInput={onDOMBeforeInput}
+              onFocusCapture={handleFocusCapture}
+              onHistoryReplay={onHistoryReplay}
+              onKeyDown={onKeyDown}
+              onPaste={onPaste}
+              onDropResult={onDropResult}
+              onPasteResult={onPasteResult}
+              onPointerSelectionEnd={onPointerSelectionEnd}
+              readOnly={effectiveReadOnly}
+              ref={editableRootRef}
+              scrollSelectionIntoView={scrollSelectionIntoView}
+              spellCheck={spellCheck}
+              style={editableRootStyle}
+              usesNativeBlockFlow={useNativeBlockFlow}
+            >
+              <PaginationViewportBridgeContext value={null}>
+                <EditableBlockEnvProvider domSpecElement={domSpec?.element}>
+                  {renderedNodes}
+                </EditableBlockEnvProvider>
+              </PaginationViewportBridgeContext>
+              <InactiveSelectionCaret
+                editableRef={inactiveSelectionEditableRef}
+                editor={editor}
+                sourceId={inactiveSelectionSourceId}
+                store={inactiveSelectionStore}
+              />
+              {!effectiveReadOnly && (
+                <ViewSelectionCaret
+                  editableRef={inactiveSelectionEditableRef}
+                />
+              )}
+            </EditableDOMRoot>
+            {/* Mount after EditableDOMRoot so rendered nodes and rootRef register before viewport reveal and scroll effects run. */}
+            {viewportPlan && (
+              <EditableViewportEffects
+                editor={editor}
+                keys={topLevelNodeKeys}
+                plan={viewportPlan}
+                rootRef={inactiveSelectionEditableRef}
+                scroll={scrollViewportPathIntoView}
+              />
             )}
-          </EditableDOMRoot>
-          {/* Mount after EditableDOMRoot so rendered nodes and rootRef register before viewport reveal and scroll effects run. */}
-          {viewportPlan && (
-            <EditableViewportEffects
-              editor={editor}
-              keys={topLevelNodeKeys}
-              plan={viewportPlan}
-              rootRef={inactiveSelectionEditableRef}
-              scroll={scrollViewportPathIntoView}
-            />
-          )}
-        </PliteEditableRootContext>
-      </PliteEditingAreaContext>
-    </OwnerHandlersContext>
+          </PliteEditableRootContext>
+        </PliteEditingAreaContext>
+      </OwnerHandlersContext>
+    </PliteUnknownElementRendererContext>
   );
 };
 

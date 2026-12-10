@@ -201,7 +201,7 @@ const compileContentRule = (
     case 'open-blocks': {
       return {
         allowsText: false,
-        allowsUnknownElements: unknownPolicy === 'preserve',
+        allowsUnknownElements: unknownPolicy !== 'reject',
         types: new Set(
           [...elementTypes].filter((type) => !inlineTypes.has(type))
         ),
@@ -261,7 +261,7 @@ const compileContentRule = (
 
       return {
         allowsText: textGroups.has(rule.group),
-        allowsUnknownElements: false,
+        allowsUnknownElements: unknownPolicy !== 'reject' && rule.open === true,
         types: new Set(members),
       };
     }
@@ -279,7 +279,7 @@ const compileContentRule = (
       return {
         allowsText: !excluded.allowsText,
         allowsUnknownElements:
-          unknownPolicy === 'preserve' && !excluded.allowsUnknownElements,
+          unknownPolicy !== 'reject' && !excluded.allowsUnknownElements,
         types: new Set(
           [...elementTypes].filter((type) => !excluded.types.has(type))
         ),
@@ -312,7 +312,7 @@ const compileContentRule = (
     }
     case 'all': {
       let allowsText = true;
-      let allowsUnknownElements = unknownPolicy === 'preserve';
+      let allowsUnknownElements = unknownPolicy !== 'reject';
       let types = new Set(elementTypes);
 
       for (const child of rule.rules) {
@@ -341,6 +341,39 @@ const compileContentRule = (
     [source],
     source.path
   );
+};
+
+export const ruleAllowsUnknownBlocks = (
+  rule: SchemaContentRule,
+  textGroups: ReadonlySet<string>,
+  unknownPolicy: EditorSchemaUnknownPolicy
+): boolean => {
+  if (unknownPolicy === 'reject') return false;
+
+  switch (rule.kind) {
+    case 'open-blocks': {
+      return true;
+    }
+    case 'group': {
+      return rule.open === true && !textGroups.has(rule.group);
+    }
+    case 'not': {
+      return !ruleAllowsUnknownBlocks(rule.rule, textGroups, unknownPolicy);
+    }
+    case 'any': {
+      return rule.rules.some((child) =>
+        ruleAllowsUnknownBlocks(child, textGroups, unknownPolicy)
+      );
+    }
+    case 'all': {
+      return rule.rules.every((child) =>
+        ruleAllowsUnknownBlocks(child, textGroups, unknownPolicy)
+      );
+    }
+    default: {
+      return false;
+    }
+  }
 };
 
 export const compileContent = (

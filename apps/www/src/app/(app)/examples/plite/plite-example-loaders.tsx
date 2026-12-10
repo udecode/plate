@@ -110,6 +110,9 @@ export const pliteExampleComponents = {
   'schema-reconfiguration': createPliteExampleLoader(
     () => import('./_examples/schema-reconfiguration')
   ),
+  'unknown-preserve': createPliteExampleLoader(
+    () => import('./_examples/unknown-preserve')
+  ),
   'search-highlighting': createPliteExampleLoader(
     () => import('./_examples/search-highlighting')
   ),

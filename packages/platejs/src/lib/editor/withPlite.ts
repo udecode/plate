@@ -776,6 +776,9 @@ const createPlateSchemaPlugins = (
                 default: { type: 'paragraph' },
                 min: 1,
               }),
+            ...(publicationSchema?.unknown
+              ? { unknown: publicationSchema.unknown }
+              : {}),
           };
 
           return identityOptions
@@ -1022,6 +1025,7 @@ const createPlateConfiguration = (
                     default: { type: 'paragraph' },
                     min: 1,
                   }),
+                ...(schema?.unknown ? { unknown: schema.unknown } : {}),
               };
 
               return identity

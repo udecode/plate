@@ -337,7 +337,7 @@ export const collectSchemaKeyDiagnostics = (
       rule.kind === 'all' || rule.kind === 'any'
         ? ['kind', 'rules']
         : rule.kind === 'group'
-          ? ['group', 'kind']
+          ? ['group', 'kind', 'open']
           : rule.kind === 'not'
             ? ['kind', 'rule']
             : rule.kind === 'type'

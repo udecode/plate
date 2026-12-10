@@ -328,6 +328,7 @@ import {
   getPluginRegistry,
   hasChangeListeners as hasPluginChangeListeners,
 } from './plugin-registry';
+import { runPreserveRemoteGuard } from './preserve-remote-hook';
 import { profileCoreDuration } from './profiling';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import {
@@ -7183,8 +7184,28 @@ const runEditorTransactionBody = <R>(
             const branchSchemaChanged =
               Boolean(pluginPublication) &&
               !jsonEqual(getEditorSchema(editor).identity(), schemaIdentity);
-            const runGuards = () =>
-              runEditorCommitChecks(
+            const runGuards = () => {
+              runPreserveRemoteGuard(
+                pluginPublication?.schemas.after ??
+                  getCompiledEditorSchema(editor),
+                {
+                  acceptsPropertyValue:
+                    getEditorSchema(editor).acceptsPropertyValue,
+                  after: afterValue,
+                  before: beforeValue,
+                  change: canonicalChanges,
+                  internalSync:
+                    snapshot.annotations.get(branchInternalSync.key)?.value ===
+                      true ||
+                    snapshot.annotations.get(syncInternalConverge.key)
+                      ?.value === true,
+                  origin: snapshot.origin,
+                  replace: snapshot.reason === 'replace',
+                  tags: snapshot.tags,
+                }
+              );
+
+              return runEditorCommitChecks(
                 admissionChecks,
                 transactionGuards,
                 {
@@ -7198,6 +7219,7 @@ const runEditorTransactionBody = <R>(
                 },
                 options.ignoreGuardRefusals === true
               );
+            };
             const publications = pluginPublication
               ? pluginPublication.withCandidateRegistry(runGuards)
               : runGuards();
@@ -8151,7 +8173,12 @@ export const runEditorCan = <
                           ...(store.admissionChecks ?? []),
                         ];
 
-                        if (admissionChecks.length > 0) {
+                        const compiledSchema = getCompiledEditorSchema(owner);
+
+                        if (
+                          admissionChecks.length > 0 ||
+                          compiledSchema?.unknown === 'preserve-remote'
+                        ) {
                           store.draft.preparingCommit = true;
                           try {
                             const {
@@ -8164,20 +8191,38 @@ export const runEditorCan = <
                               snapshot,
                               draftContext
                             );
-                            runEditorCommitChecks(
-                              admissionChecks,
-                              [],
-                              {
-                                after: afterValue,
-                                before: beforeValue,
-                                change: canonicalChanges,
-                                commit,
-                                effects: snapshot.effects,
-                                replace: snapshot.reason === 'replace',
-                                schema: getEditorSchema(owner).identity(),
-                              },
-                              false
-                            );
+                            runPreserveRemoteGuard(compiledSchema, {
+                              acceptsPropertyValue:
+                                getEditorSchema(owner).acceptsPropertyValue,
+                              after: afterValue,
+                              before: beforeValue,
+                              change: canonicalChanges,
+                              internalSync:
+                                snapshot.annotations.get(branchInternalSync.key)
+                                  ?.value === true ||
+                                snapshot.annotations.get(
+                                  syncInternalConverge.key
+                                )?.value === true,
+                              origin: snapshot.origin,
+                              replace: snapshot.reason === 'replace',
+                              tags: snapshot.tags,
+                            });
+                            if (admissionChecks.length > 0) {
+                              runEditorCommitChecks(
+                                admissionChecks,
+                                [],
+                                {
+                                  after: afterValue,
+                                  before: beforeValue,
+                                  change: canonicalChanges,
+                                  commit,
+                                  effects: snapshot.effects,
+                                  replace: snapshot.reason === 'replace',
+                                  schema: getEditorSchema(owner).identity(),
+                                },
+                                false
+                              );
+                            }
                           } finally {
                             store.draft.preparingCommit = false;
                           }

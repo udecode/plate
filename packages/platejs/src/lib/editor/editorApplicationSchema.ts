@@ -1,5 +1,6 @@
 import type {
   EditorSchemaOverrideInput,
+  EditorSchemaUnknownPolicy,
   SchemaContent,
   SchemaContentPrefixSlot,
   SchemaProperty,
@@ -34,6 +35,8 @@ export type EditorApplicationSchema = Readonly<{
       | Readonly<{ min: number }>
       | Readonly<{ prefix: readonly SchemaContentPrefixSlot[] }>
     );
+  /** Unknown element/property/record policy. Defaults to `'reject'`. */
+  unknown?: EditorSchemaUnknownPolicy;
 }> &
   EditorSchemaLineage;
 

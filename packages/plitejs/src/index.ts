@@ -559,24 +559,6 @@ export {
   type OutboxIntentDraft,
   type TriggerDefinition,
 } from './core/trigger';
-export {
-  composeSchemaLenses,
-  convertValue,
-  defaultField,
-  defineSchemaLensGraph,
-  invertSchemaLens,
-  isSchemaLens,
-  isSchemaLensGraph,
-  renameElement,
-  renameField,
-  renameRecordSet,
-  SchemaLensError,
-  translateContentSliceWithSchemaLens,
-  translateDocumentChangeWithSchemaLens,
-  translateDocumentWithSchemaLens,
-  wrapNode,
-} from './core/schema-lens';
-export type * from './interfaces/schema-lens';
 export type * from './interfaces/decoration';
 export type * from './interfaces/speculative';
 export * from './interfaces/element';

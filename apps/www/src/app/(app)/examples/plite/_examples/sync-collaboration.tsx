@@ -686,8 +686,9 @@ const attemptIncompatibleJoin = async (
     return {
       error:
         finalStatus.connection === 'stopped' &&
-        finalStatus.stoppedReason === 'schema'
-          ? 'schema mismatch'
+        (finalStatus.stoppedReason === 'protocol' ||
+          finalStatus.stoppedReason === 'unservable')
+          ? 'protocol mismatch'
           : 'accepted',
       localText: candidate.read.children().map(NodeApi.string).join('\n'),
     };

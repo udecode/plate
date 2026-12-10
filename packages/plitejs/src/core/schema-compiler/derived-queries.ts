@@ -102,6 +102,9 @@ export const retypeDropOf = (
 
   const holds = (type: string) =>
     matchesCompiledSchemaTarget(schema, property.target, { root: null, type });
+  // Under 'preserve-remote', unknown elements are opaque and local writes cannot
+  // create or retype into undeclared types, so only loose 'preserve' admits them
+  // as local retype targets.
   const preserves = schema.unknown === 'preserve';
   const places = [...schema.elements.contentPrograms].map(
     ([programId, program]) =>

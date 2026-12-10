@@ -23,9 +23,9 @@ import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { getValueRecords, recordStoreToJson } from '../../core/record-store';
 import { getCompiledPropertyMergeStrategy } from '../../core/schema-compiler';
 import {
-  computeEditorWireSchemaFingerprint,
+  computeSyncWireFingerprint,
   SYNC_RULES,
-} from '../../core/schema-wire-fingerprint';
+} from '../../core/sync-wire-schema';
 import type { AnyEditor } from '../../interfaces/editor';
 import { isDeterministicClock, type SyncClock } from './clock';
 import { sha256HexSync } from './sha256';
@@ -36,7 +36,7 @@ import type {
 } from './skeleton';
 
 export { SYNC_RULES };
-export const SYNC_PROTOCOL = 3;
+export const SYNC_PROTOCOL = 4;
 
 /** Maximum length in UTF-16 units accepted for an auth token in `hello` or `reauth`. */
 export const SYNC_MAX_TOKEN_LENGTH = 12_288;
@@ -224,9 +224,9 @@ export type SyncClientMessage =
 export type SyncJoinRefusal =
   | 'protocol'
   | 'room'
-  | 'schema'
   | 'size'
-  | 'unauthorized';
+  | 'unauthorized'
+  | 'unservable';
 
 /** Reason code returned when a sync server refuses a submitted batch. */
 export type SyncSubmitRefusal =
@@ -240,12 +240,13 @@ export type SyncSubmitRefusal =
   | 'lost'
   | 'normalized'
   | 'policy'
+  | 'protocol'
   | 'record'
   | 'reused'
   | 'room-head'
   | 'root-lifecycle'
-  | 'schema'
   | 'size'
+  | 'unservable'
   | 'writer';
 
 type SyncSettled = 'accepted' | 'duplicate' | 'satisfied';
@@ -390,9 +391,7 @@ export const digestOf = (
   );
 
 export const schemaFingerprintOf = (editor: AnyEditor): Promise<string> =>
-  Promise.resolve().then(() =>
-    computeEditorWireSchemaFingerprint(editor, SYNC_RULES)
-  );
+  Promise.resolve().then(() => computeSyncWireFingerprint(editor, SYNC_RULES));
 
 export const documentOf = (value: JsonEditorValue): JsonEditorValue => {
   const records = recordStoreToJson(getValueRecords(value));

@@ -9,7 +9,6 @@ import type {
   Element,
   JsonEditorValue,
   Range,
-  SchemaLens,
   SchemaSensitivitySource,
   SensitivityLabel,
   SensitivityLattice,
@@ -152,7 +151,6 @@ export type InterchangeDiagnosticCode =
   | 'interchange-sanitized-style'
   | 'interchange-sanitized-url'
   | 'interchange-schema-invalid'
-  | 'interchange-schema-lens-error'
   | 'interchange-sensitivity-denied'
   | 'interchange-sensitivity-redacted'
   | 'interchange-unknown-attribute-preserved'
@@ -518,7 +516,6 @@ export type InterchangePipelineOptions = Readonly<{
   projectAuthored?: InterchangeAuthoredProjector;
   sanitize?: InterchangeSanitizePolicy | false;
   schema?: InterchangeSchemaView;
-  schemaLens?: SchemaLens;
   sensitivity?: InterchangeSensitivityPolicy;
   unknownAttributes?: InterchangeUnknownAttributePolicy;
 }>;
@@ -541,7 +538,6 @@ export type InterchangeUpcastOptions = Readonly<{
   authored?: InterchangeAuthoredMode;
   lossPolicy?: InterchangeLossPolicy;
   maxAnchorErrorRatio?: number;
-  schemaLens?: SchemaLens;
   trustReviewSidecars?: boolean;
 }>;
 
@@ -579,7 +575,6 @@ type InterchangeDowncastCommonOptions = Readonly<{
   lossPolicy?: InterchangeLossPolicy;
   preservedByNodeId?: Readonly<Record<string, InterchangePreservedBag>>;
   projectAuthored?: InterchangeAuthoredProjector;
-  schemaLens?: SchemaLens;
   sensitivity?: InterchangeSensitivityPolicy;
 }>;
 

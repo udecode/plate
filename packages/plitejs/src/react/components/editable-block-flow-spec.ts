@@ -12,6 +12,7 @@ import type {
   DOMLeafSpec,
   DOMSpecAttributeValue,
 } from '../../core/dom-spec';
+import { getEditorSchema } from '../../core/editor-runtime';
 import {
   isInline as editorIsInline,
   isVoid as editorIsVoid,
@@ -752,7 +753,9 @@ export const createBlockFlowSpecResolver = ({
 
     const isVoid = editorIsVoid(editor, element);
 
-    if (isVoid) return null;
+    if (isVoid || getEditorSchema(editor).isOpaqueUnknownElement(element)) {
+      return null;
+    }
 
     const isInline = editorIsInline(editor, element);
     const { domSpec, renderElement: curRenderElement } = getRenderers();

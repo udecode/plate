@@ -37,7 +37,10 @@ import {
 import { EditorRoot as RuntimeEditorRoot } from '../internal/plite-components';
 import { usePlateInstancesWarn } from '../internal/usePlateInstancesWarn';
 import { usePlateModelRevision } from '../internal/usePlateModelRevision';
-import type { NestedEditorOptions } from '../plite-react';
+import type {
+  NestedEditorOptions,
+  RenderUnknownElementRenderer,
+} from '../plite-react';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
 
 export type SelectionChangeContext<E = Editor> = CommitContext<E> & {
@@ -101,6 +104,9 @@ export interface EditorRootProps<E extends EditorReference = Editor> {
   primary?: boolean;
 
   readOnly?: boolean;
+
+  /** Custom renderer for opaque unknown elements preserved under preserve schema policies. */
+  renderUnknownElement?: RenderUnknownElementRenderer;
 
   suppressInstanceWarning?: boolean;
 }
@@ -315,6 +321,7 @@ function PlateInner({
   nested,
   primary,
   readOnly,
+  renderUnknownElement,
   onCommit,
   onNodeChange,
   onSelectionChange,
@@ -378,6 +385,7 @@ function PlateInner({
         editor={currentEditor}
         nested={nested}
         readOnly={plateReadOnly}
+        renderUnknownElement={renderUnknownElement}
       >
         <PlateReadOnlyContext value={plateReadOnly}>
           <PlateModelContext value={model}>

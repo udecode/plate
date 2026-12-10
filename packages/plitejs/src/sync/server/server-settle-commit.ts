@@ -20,7 +20,6 @@ import {
 } from '../../core/mutation-budget';
 import { applyDocumentChange } from '../../core/public-state';
 import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
-import { translateDocumentChangeWithSchemaLens } from '../../core/schema-lens';
 import {
   evaluateTriggers,
   isValidIdempotencyKey,
@@ -32,7 +31,6 @@ import {
 } from '../../core/trigger';
 import type { AnyEditor } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
-import type { SchemaLens } from '../../interfaces/schema-lens';
 import { isPlainObject } from '../wire/json';
 import {
   documentOf,
@@ -49,7 +47,7 @@ import type {
   SettleOutcome,
   SettleTurnMeta,
 } from './server-admit';
-import { attempt, refusal, REMOTE, valueOf } from './server-helpers';
+import { refusal, REMOTE, valueOf } from './server-helpers';
 import type {
   Admission,
   CoveredStep,
@@ -85,7 +83,6 @@ export type CommitAdmittedSettleInput<TEditor extends AnyEditor> = Readonly<{
   finalSteps: NonNullable<ReturnType<typeof getV4Steps>>;
   hasGrantChanged: () => boolean;
   headValue: JsonEditorValue;
-  isSchemaPeer: boolean;
   key: Readonly<{ epoch: string; seq: number; writer: string }>;
   lensPeer?: Peer;
   mark: Readonly<{ actor: string; writer: string }>;
@@ -113,7 +110,6 @@ export type CommitAdmittedSettleInput<TEditor extends AnyEditor> = Readonly<{
   ) => ReturnType<SyncStorage['settle']>;
   source: 'peer' | 'server';
   submit: SyncSubmit;
-  toPeerLens: SchemaLens | null;
   turnMeta?: SettleTurnMeta;
   txId?: string;
   v4Check: Extract<Awaited<ReturnType<typeof checkV4Admission>>, { ok: true }>;
@@ -139,7 +135,6 @@ export const commitAdmittedSettle = async <TEditor extends AnyEditor>(
     effectiveGrant,
     hasGrantChanged,
     headValue,
-    isSchemaPeer,
     key,
     lensPeer,
     mark,
@@ -152,7 +147,6 @@ export const commitAdmittedSettle = async <TEditor extends AnyEditor>(
     settleStorage,
     source,
     submit,
-    toPeerLens,
     turnMeta,
     txId,
     v4Check,
@@ -178,7 +172,6 @@ export const commitAdmittedSettle = async <TEditor extends AnyEditor>(
     rollbackRoomEditor,
     slots,
     storage,
-    translateDocForPeer,
     triggers,
   } = deps;
 
@@ -750,11 +743,6 @@ export const commitAdmittedSettle = async <TEditor extends AnyEditor>(
     settled = settleResult;
     beforeValue = room.value;
 
-    if (settled.floor > room.floor && room.schemaBoundaries.length > 0) {
-      room.schemaBoundaries = room.schemaBoundaries.filter(
-        (boundary) => boundary.version >= settled.floor
-      );
-    }
     room.floor = settled.floor;
     room.revision = settled.revision;
     room.head = version;
@@ -839,57 +827,15 @@ export const commitAdmittedSettle = async <TEditor extends AnyEditor>(
     const originBeforeCanonical =
       lensPeer.lastCanonicalProjected ??
       projectDocumentWithLens(room.editor, beforeValue, activeLens).document;
-    const originDeltaV2 = projectDocumentChangeFromSnapshots(
+    const originDelta = projectDocumentChangeFromSnapshots(
       room.editor,
       originBeforeCanonical,
       originAfter.document
     );
-    let originDelta = originDeltaV2;
-    let nextPeerProjected = originAfter.document;
-
-    if (isSchemaPeer && toPeerLens) {
-      const peerDocRes = translateDocForPeer(
-        room,
-        originAfter.document,
-        member.schema
-      );
-
-      if (!peerDocRes.ok) {
-        lensPeer.deliver({ reason: 'schema', type: 'refused' });
-        lensPeer.teardown(
-          SYNC_CLOSE.refused,
-          'Translated lens view is incompatible with peer schema.'
-        );
-
-        return done(null);
-      }
-      nextPeerProjected = peerDocRes.document;
-      const translatedOrigin = attempt(() =>
-        translateDocumentChangeWithSchemaLens({
-          base: originBeforeCanonical,
-          change: originDeltaV2,
-          lens: toPeerLens,
-          ...(lensPeer.lastProjected
-            ? { targetBase: lensPeer.lastProjected }
-            : {}),
-        })
-      );
-
-      if (!translatedOrigin) {
-        lensPeer.deliver({ reason: 'schema', type: 'refused' });
-        lensPeer.teardown(
-          SYNC_CLOSE.refused,
-          'Translated lens delta is incompatible with peer schema.'
-        );
-
-        return done(null);
-      }
-      originDelta = translatedOrigin;
-    }
 
     lensPeer.sentThrough = version;
     lensPeer.lastCanonicalProjected = originAfter.document;
-    lensPeer.lastProjected = nextPeerProjected;
+    lensPeer.lastProjected = originAfter.document;
 
     if (originDelta.empty) {
       recordPeerLensMapping(lensPeer, lensPeer.lensVersion, version);
@@ -925,54 +871,6 @@ export const commitAdmittedSettle = async <TEditor extends AnyEditor>(
       version: nextProjectedVersion,
       writer,
     });
-  }
-
-  if (isSchemaPeer && toPeerLens) {
-    const peerDocAfter = translateDocForPeer(
-      room,
-      documentOf(room.value),
-      member.schema
-    );
-    const peerEchoDelta = peerDocAfter.ok
-      ? attempt(() =>
-          translateDocumentChangeWithSchemaLens({
-            base: beforeValue,
-            change: admittedCommit,
-            lens: toPeerLens,
-          })
-        )
-      : null;
-
-    if (!peerDocAfter.ok || !peerEchoDelta) {
-      if (lensPeer) {
-        lensPeer.deliver({ reason: 'schema', type: 'refused' });
-        lensPeer.teardown(
-          SYNC_CLOSE.refused,
-          'Post-commit state is incompatible with peer schema.'
-        );
-      }
-
-      return done(null);
-    }
-
-    const peerEchoJson = peerEchoDelta.toJSON();
-    const schemaRewritten = jsonEqual(peerEchoJson, submit.change)
-      ? {}
-      : { published: peerEchoJson };
-
-    return {
-      kind: 'receipt',
-      ...(settled.outbox.length > 0 ? { outbox: settled.outbox } : {}),
-      receipt: {
-        ...schemaRewritten,
-        seq,
-        status: 'accepted',
-        ...(txId === undefined ? {} : { txId }),
-        type: 'receipt',
-        version,
-        writer,
-      },
-    };
   }
 
   return {

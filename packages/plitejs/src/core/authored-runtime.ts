@@ -38,8 +38,8 @@ const SYNC_STOPPED_REASON_VALUES = [
   'open-failed',
   'protocol',
   'room',
-  'schema',
   'size',
+  'unservable',
 ] as const;
 
 /** Terminal stop reason reported when `SyncStatus.connection === 'stopped'`. */

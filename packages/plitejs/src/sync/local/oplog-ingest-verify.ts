@@ -36,6 +36,7 @@ export const createOplogIngestVerifier = (
     docId,
     drainPendingSignatures,
     getSchemaFingerprint,
+    isAcceptedSchemaFingerprint,
     isEntryRevokedUnder,
     resolveOfflineLens,
     sensitivityLattice,
@@ -104,9 +105,14 @@ export const createOplogIngestVerifier = (
               status: 'invalid',
             });
           }
+          const attSchemaMatches =
+            att.schema === payload.schema ||
+            (isAcceptedSchemaFingerprint(att.schema) &&
+              isAcceptedSchemaFingerprint(payload.schema));
+
           if (
             att.baseHash !== computeBaseDocumentHash(payload.baseDocument) ||
-            att.schema !== payload.schema
+            !attSchemaMatches
           ) {
             return Object.freeze({
               message:

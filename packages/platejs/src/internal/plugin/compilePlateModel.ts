@@ -171,7 +171,10 @@ export const createPlateBlockContent = (
     throw new Error('plugins.blockContent() cannot default to text.');
   }
 
-  return schema.content.group(PLATE_BLOCK_CONTENT_SCHEMA_GROUP, options);
+  return schema.content.group(PLATE_BLOCK_CONTENT_SCHEMA_GROUP, {
+    ...options,
+    open: true,
+  });
 };
 
 /** @internal */

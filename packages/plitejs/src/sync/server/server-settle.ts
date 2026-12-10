@@ -16,23 +16,14 @@ import {
 } from '../../core/lens-change-project';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { EditorReadOnlyError } from '../../core/refusal';
-import {
-  getSchemaLensGraphValidator,
-  translateDocumentChangeWithSchemaLens,
-  translateDocumentChangeWithSchemaLensDetailed,
-  translateDocumentWithSchemaLens,
-  translateElementNodeWithSchemaLens,
-} from '../../core/schema-lens';
 import type { AnyEditor } from '../../interfaces/editor';
 import { type EditorLens, EditorLensError } from '../../interfaces/lens';
 import {
   digestOf,
   dispositionOf,
-  documentOf,
   judgeV4DecisionSpan,
   rebaseOver,
   sameDocument,
-  SYNC_CLOSE,
   type SyncReceipt,
   type SyncSubmit,
   type SyncSubmitRefusal,
@@ -44,16 +35,11 @@ import {
   type SettleOutcome,
   type SettleTurnMeta,
 } from './server-admit';
-import {
-  attempt,
-  entrySchemaAt,
-  refusal,
-  SERVER_WRITER,
-} from './server-helpers';
+import { attempt, refusal, SERVER_WRITER } from './server-helpers';
 import { commitAdmittedSettle } from './server-settle-commit';
 import type { LoadedRoom, Member, Peer } from './server-types';
 import type { SyncStorage } from './storage';
-import { canonicalElementHash, checkV4Admission } from './v4-admission';
+import { checkV4Admission } from './v4-admission';
 
 export type { ServerSettleDeps, SettleOutcome, SettleTurnMeta };
 
@@ -65,8 +51,6 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
     historyOf,
     nowMs,
     renewEditor,
-    resolveLensBetween,
-    schemaLenses,
     serverClock,
     servesSchema,
     storage,
@@ -119,7 +103,8 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
       receipt: refusal(submit, reason, receiptHeadVersion(), options?.code),
     });
 
-    if (!servesSchema(room, member.schema)) return refuse('schema');
+    if (!room.serving) return refuse('unservable');
+    if (!servesSchema(room, member.schema)) return refuse('protocol');
     if (member.epoch !== room.epoch) {
       return done({
         epoch: room.epoch,
@@ -184,18 +169,6 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
       return refuse('writer');
     }
 
-    const isSchemaPeer = member.schema !== room.schema;
-    const toPeerLens = isSchemaPeer
-      ? resolveLensBetween(room.schema, member.schema)
-      : null;
-    const toCanonicalLens = isSchemaPeer
-      ? resolveLensBetween(member.schema, room.schema)
-      : null;
-
-    if (isSchemaPeer && (!toPeerLens || !toCanonicalLens)) {
-      return refuse('schema');
-    }
-
     const key = { epoch: room.epoch, seq, writer };
     const prior = await storage.receipt(room.name, key);
 
@@ -236,23 +209,13 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
             );
 
             if (pBefore && pAfter) {
-              const dupDeltaV2 = projectDocumentChangeFromSnapshots(
+              const dupDelta = projectDocumentChangeFromSnapshots(
                 room.editor,
                 pBefore.document,
                 pAfter.document
               );
-              const dupDelta =
-                toPeerLens !== null
-                  ? attempt(() =>
-                      translateDocumentChangeWithSchemaLens({
-                        base: pBefore.document,
-                        change: dupDeltaV2,
-                        lens: toPeerLens,
-                      })
-                    )
-                  : dupDeltaV2;
 
-              if (dupDelta && !dupDelta.empty) {
+              if (!dupDelta.empty) {
                 const dupJson = dupDelta.toJSON();
 
                 if (!jsonEqual(dupJson, submit.change)) {
@@ -270,108 +233,6 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
           ...(txId === undefined ? {} : { txId }),
           type: 'receipt',
           version: mappedVersion,
-          writer,
-        });
-      }
-
-      const priorEntrySchema =
-        prior.status === 'accepted' &&
-        prior.version > room.floor &&
-        prior.version <= room.head
-          ? entrySchemaAt(room.schemaBoundaries, room.schema, prior.version)
-          : member.schema;
-
-      if (
-        isSchemaPeer &&
-        toPeerLens !== null &&
-        prior.status === 'accepted' &&
-        prior.version > room.floor &&
-        prior.version <= room.head &&
-        priorEntrySchema !== member.schema
-      ) {
-        let translatedPublished: Readonly<{ published?: DocumentChangeJson }> =
-          {};
-        const histBefore = await historyOf(room, prior.version - 1);
-        const [storedEntry] = await storage.entries(
-          room.name,
-          prior.version - 1,
-          prior.version
-        );
-        const entryToPeerLens = resolveLensBetween(
-          priorEntrySchema,
-          member.schema
-        );
-
-        if (histBefore && storedEntry && entryToPeerLens) {
-          const entryChange = attempt(() =>
-            DocumentChange.fromJSON(storedEntry.change)
-          );
-          const roomToEntryLens =
-            priorEntrySchema === room.schema
-              ? null
-              : resolveLensBetween(room.schema, priorEntrySchema);
-          const entryBaseDoc =
-            histBefore.nativeBaseSchema === priorEntrySchema
-              ? histBefore.nativeBaseValue
-              : priorEntrySchema === room.schema
-                ? histBefore.baseValue
-                : roomToEntryLens
-                  ? attempt(() =>
-                      documentOf(
-                        translateDocumentWithSchemaLens(
-                          histBefore.baseValue,
-                          roomToEntryLens
-                        )
-                      )
-                    )
-                  : null;
-          const peerDelta =
-            entryChange &&
-            entryBaseDoc &&
-            attempt(() =>
-              translateDocumentChangeWithSchemaLens({
-                base: entryBaseDoc,
-                change: entryChange,
-                lens: entryToPeerLens,
-              })
-            );
-
-          if (!peerDelta) {
-            if (lensPeer) {
-              lensPeer.deliver({ reason: 'schema', type: 'refused' });
-              lensPeer.teardown(
-                SYNC_CLOSE.refused,
-                'Duplicate receipt could not be translated to peer schema.'
-              );
-            }
-
-            return done(null);
-          }
-
-          const peerJson = peerDelta.toJSON();
-
-          if (!jsonEqual(peerJson, submit.change)) {
-            translatedPublished = { published: peerJson };
-          }
-        } else if (storedEntry) {
-          if (lensPeer) {
-            lensPeer.deliver({ reason: 'schema', type: 'refused' });
-            lensPeer.teardown(
-              SYNC_CLOSE.refused,
-              'Duplicate receipt could not be translated to peer schema.'
-            );
-          }
-
-          return done(null);
-        }
-
-        return done({
-          ...translatedPublished,
-          seq,
-          status: 'duplicate',
-          ...(txId === undefined ? {} : { txId }),
-          type: 'receipt',
-          version: prior.version,
           writer,
         });
       }
@@ -445,7 +306,6 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
 
     const { baseValue, gap } = history;
     let change: DocumentChange = submittedChange;
-    let synthesizedWrapperIds: ReadonlySet<string> = new Set();
 
     if (isLensSubmit) {
       const projectedBase = attempt(() =>
@@ -453,41 +313,8 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
       );
 
       if (!projectedBase) return refuse('grant', { countAbuse: false });
-      let changeInCanonicalLens = submittedChange;
-
-      if (isSchemaPeer && toPeerLens && toCanonicalLens) {
-        const peerBase = attempt(() =>
-          documentOf(
-            translateDocumentWithSchemaLens(projectedBase.document, toPeerLens)
-          )
-        );
-
-        if (!peerBase) return refuse('schema', { countAbuse: false });
-        const peerApplied = attempt(() => submittedChange.apply(peerBase));
-
-        if (!peerApplied) return refuse('invalid');
-        const peerValidator = schemaLenses
-          ? getSchemaLensGraphValidator(schemaLenses, member.schema)
-          : null;
-
-        if (peerValidator && !peerValidator.validateDocument(peerApplied)) {
-          return refuse('schema', { countAbuse: false });
-        }
-        const translated = attempt(() =>
-          translateDocumentChangeWithSchemaLensDetailed({
-            base: peerBase,
-            change: submittedChange,
-            lens: toCanonicalLens,
-            targetBase: projectedBase.document,
-          })
-        );
-
-        if (!translated) return refuse('schema', { countAbuse: false });
-        ({ change: changeInCanonicalLens, synthesizedWrapperIds } = translated);
-      }
-
       const projectedApplied = attempt(() =>
-        changeInCanonicalLens.apply(projectedBase.document)
+        submittedChange.apply(projectedBase.document)
       );
 
       if (!projectedApplied) return refuse('invalid');
@@ -508,7 +335,7 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
                 }
               : {}),
             base: baseValue,
-            change: changeInCanonicalLens,
+            change: submittedChange,
             editor: room.editor,
             lens: activeLens,
           },
@@ -523,33 +350,6 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
         }
         return refuse('invalid');
       }
-    } else if (isSchemaPeer && toPeerLens && toCanonicalLens) {
-      const peerBase = attempt(() =>
-        documentOf(translateDocumentWithSchemaLens(baseValue, toPeerLens))
-      );
-
-      if (!peerBase) return refuse('schema', { countAbuse: false });
-      const peerApplied = attempt(() => submittedChange.apply(peerBase));
-
-      if (!peerApplied) return refuse('invalid');
-      const peerValidator = schemaLenses
-        ? getSchemaLensGraphValidator(schemaLenses, member.schema)
-        : null;
-
-      if (peerValidator && !peerValidator.validateDocument(peerApplied)) {
-        return refuse('schema', { countAbuse: false });
-      }
-      const translated = attempt(() =>
-        translateDocumentChangeWithSchemaLensDetailed({
-          base: peerBase,
-          change: submittedChange,
-          lens: toCanonicalLens,
-          targetBase: baseValue,
-        })
-      );
-
-      if (!translated) return refuse('schema', { countAbuse: false });
-      ({ change, synthesizedWrapperIds } = translated);
     }
 
     const own = attempt(() => ({
@@ -770,11 +570,6 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
 
         return { actual: settled.actual, kind: 'conflict' };
       }
-      if (settled.floor > room.floor && room.schemaBoundaries.length > 0) {
-        room.schemaBoundaries = room.schemaBoundaries.filter(
-          (boundary) => boundary.version >= settled.floor
-        );
-      }
       room.floor = settled.floor;
       room.revision = settled.revision;
       emitSettled({
@@ -871,43 +666,11 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
       after: headValue,
       allowedRepairIds:
         allowedRepairIds.size > 0 ? allowedRepairIds : undefined,
-      allowedWrapperIds:
-        synthesizedWrapperIds.size > 0 ? synthesizedWrapperIds : undefined,
       before: room.value,
       change: admittedCommit,
       grant: effectiveGrant,
       isRoomDecisionReplay: covered.judge !== undefined,
       isTakeBack,
-      ...(room.schemaBoundaries.length > 0 && schemaLenses
-        ? {
-            matchDeletedNodeHash: async (node, deleted) => {
-              if (deleted.nodeHash === null) return false;
-              const delSchema = entrySchemaAt(
-                room.schemaBoundaries,
-                room.schema,
-                deleted.version
-              );
-
-              if (delSchema === room.schema) return false;
-              const toDeletedSchema = resolveLensBetween(
-                room.schema,
-                delSchema
-              );
-
-              if (!toDeletedSchema) return false;
-              const translatedNode = attempt(() =>
-                translateElementNodeWithSchemaLens(node, toDeletedSchema)
-              );
-
-              if (!translatedNode) return false;
-
-              return (
-                (await canonicalElementHash(translatedNode)) ===
-                deleted.nodeHash
-              );
-            },
-          }
-        : {}),
       ...(covered.replayedIds ? { replayedIds: covered.replayedIds } : {}),
       roomName: room.name,
       source,
@@ -946,7 +709,6 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
       finalSteps,
       hasGrantChanged,
       headValue,
-      isSchemaPeer,
       key,
       lensPeer,
       mark,
@@ -960,7 +722,6 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
       settleStorage,
       source,
       submit,
-      toPeerLens,
       turnMeta,
       txId,
       v4Check,

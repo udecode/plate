@@ -17,7 +17,6 @@ import type {
 } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
-import type { SchemaLensGraph } from '../../interfaces/schema-lens';
 import type { CapabilityRevocation, CapabilityToken } from '../wire/capability';
 import type { ErasureBasis, ErasureCertificate } from '../wire/crypto-shred';
 import type { DidKey, SigningInput } from '../wire/did-key';
@@ -292,7 +291,6 @@ export type CreateLocalOplogOptions = Readonly<{
   resource?: string;
   /** Optional convergent G-Set capability revocations checked on import and provenance verification. */
   revocations?: readonly CapabilityRevocation[];
-  schemaLenses?: SchemaLensGraph;
   /** Sensitivity lattice used for capability clearance attenuation and lens compilation. */
   sensitivityLattice?: SensitivityLattice;
   /** Signature verification policy on `importBatch` (defaults to `'verify-if-present'`). */
@@ -561,11 +559,8 @@ export type OplogIngestState = {
   currentVv: VersionVector;
   flushedEntryKeys: Set<string>;
   flushedPendingKeys: Set<string>;
-  foreignProvenanceDirty: boolean;
   hasAuthoritativeBase: boolean;
   knownCapabilities: Map<string, CapabilityToken>;
-  knownForeignBaseHashes: Map<string, Set<string>>;
-  knownForeignWrapperIdsBySchema: Map<string, Map<string, string>>;
   lastBaseAttestation: OplogBaseAttestation | undefined;
   localCounter: number;
   maxLamport: number;
@@ -590,11 +585,8 @@ export type OplogIngestSnapshot = Readonly<{
   currentVv: VersionVector;
   flushedEntryKeys: Set<string>;
   flushedPendingKeys: Set<string>;
-  foreignProvenanceDirty: boolean;
   hasAuthoritativeBase: boolean;
   knownCapabilities: Map<string, CapabilityToken>;
-  knownForeignBaseHashes: Map<string, Set<string>>;
-  knownForeignWrapperIdsBySchema: Map<string, Map<string, string>>;
   lastBaseAttestation: OplogBaseAttestation | undefined;
   localCounter: number;
   maxLamport: number;
@@ -621,21 +613,8 @@ export const snapshotOplogIngestState = (
   currentVv: state.currentVv,
   flushedEntryKeys: new Set(state.flushedEntryKeys),
   flushedPendingKeys: new Set(state.flushedPendingKeys),
-  foreignProvenanceDirty: state.foreignProvenanceDirty,
   hasAuthoritativeBase: state.hasAuthoritativeBase,
   knownCapabilities: new Map(state.knownCapabilities),
-  knownForeignBaseHashes: new Map(
-    [...state.knownForeignBaseHashes.entries()].map(([k, set]) => [
-      k,
-      new Set(set),
-    ])
-  ),
-  knownForeignWrapperIdsBySchema: new Map(
-    [...state.knownForeignWrapperIdsBySchema.entries()].map(([k, map]) => [
-      k,
-      new Map(map),
-    ])
-  ),
   lastBaseAttestation: state.lastBaseAttestation,
   localCounter: state.localCounter,
   maxLamport: state.maxLamport,
@@ -678,15 +657,6 @@ export const restoreOplogIngestState = (
   for (const k of snap.flushedEntryKeys) state.flushedEntryKeys.add(k);
   state.flushedPendingKeys.clear();
   for (const k of snap.flushedPendingKeys) state.flushedPendingKeys.add(k);
-  state.knownForeignBaseHashes.clear();
-  for (const [k, set] of snap.knownForeignBaseHashes) {
-    state.knownForeignBaseHashes.set(k, set);
-  }
-  state.knownForeignWrapperIdsBySchema.clear();
-  for (const [k, map] of snap.knownForeignWrapperIdsBySchema) {
-    state.knownForeignWrapperIdsBySchema.set(k, map);
-  }
-  state.foreignProvenanceDirty = snap.foreignProvenanceDirty;
   state.currentFrontiers = snap.currentFrontiers;
   state.currentVv = snap.currentVv;
   state.maxLamport = snap.maxLamport;

@@ -271,7 +271,7 @@ export const resolveCompiledSchemaWrapperPlan = (
 
   const preservedUnknown =
     childType !== null &&
-    schema.unknown === 'preserve' &&
+    schema.unknown !== 'reject' &&
     !schema.elements.byType.has(childType);
 
   const directAllowed =

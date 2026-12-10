@@ -21,7 +21,6 @@ import {
   type SyncProjectionCursor,
   type SyncProjectionCursorCommit,
   type SyncProjectionCursorCommitResult,
-  type SyncSchemaBoundary,
 } from './storage';
 import { utf8ByteLength } from './storage-helpers';
 
@@ -586,11 +585,8 @@ export const decideOutboxReplayRow = (
 /** Returns true when a projection cursor must fall back to a snapshot due to a schema transition. */
 export const hasCrossedSchemaBoundary = (
   cursor: SyncProjectionCursor | null,
-  headerSchema: string,
-  schemaBoundaries: readonly SyncSchemaBoundary[]
+  headerSchema: string
 ): boolean =>
   cursor !== null &&
-  (cursor.schema === undefined
-    ? schemaBoundaries.some((boundary) => boundary.version >= cursor.version)
-    : cursor.schema !== headerSchema ||
-      schemaBoundaries.some((boundary) => boundary.version > cursor.version));
+  cursor.schema !== undefined &&
+  cursor.schema !== headerSchema;

@@ -643,7 +643,7 @@ export const tracksPlaces = (
 
   const types = [
     ...schema.elements.byType.keys(),
-    ...(schema.unknown === 'preserve' ? [UNKNOWN_TYPE] : []),
+    ...(schema.unknown !== 'reject' ? [UNKNOWN_TYPE] : []),
   ];
   const atomsOf = (target: SchemaTarget, atoms: Set<string>) => {
     if (target.kind === 'and' || target.kind === 'or') {
@@ -714,7 +714,7 @@ export const tracksPlaces = (
     (element) => !element.behavior.contentMarks
   );
   const hasAllowedContentMarks =
-    schema.unknown === 'preserve' ||
+    schema.unknown !== 'reject' ||
     [...schema.elements.byType.values()].some(
       (element) =>
         (element.content?.allowsText ?? false) && element.behavior.contentMarks

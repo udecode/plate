@@ -27,7 +27,6 @@ import type {
   EditorSchemaIdentity,
   NamedEditorSchemaIdentity,
 } from '../../interfaces/schema';
-import type { SchemaLensGraph } from '../../interfaces/schema-lens';
 import type { WireCreditPool } from '../wire/chunking';
 import type { ErasureBasis, ErasureCertificate } from '../wire/crypto-shred';
 import type { DidKey, SigningInput } from '../wire/did-key';
@@ -86,7 +85,6 @@ import type {
   SyncProjectionCursorCommit,
   SyncProjectionCursorCommitResult,
   SyncProjectionDelta,
-  SyncSchemaBoundary,
   SyncStorage,
 } from './storage';
 
@@ -296,19 +294,16 @@ export type SyncGetDocumentOptions =
   | Readonly<{
       grant?: undefined;
       raw?: false;
-      schema?: string | EditorSchemaIdentity;
       version?: number;
     }>
   | Readonly<{
       grant: SyncGrant;
       raw?: false;
-      schema?: string | EditorSchemaIdentity;
       version?: number;
     }>
   | Readonly<{
       grant?: undefined;
       raw: true;
-      schema?: string | EditorSchemaIdentity;
       version?: number;
     }>;
 
@@ -785,11 +780,6 @@ export type SyncServerOptions<
    * compile sensitivity clearance lenses.
    */
   sensitivityLattice?: SensitivityLattice;
-  /**
-   * Optional Cambria-style schema-lens graph enabling zero-reset room upgrades
-   * and live multi-version delta translation across peer `EditorSchemaIdentity` versions.
-   */
-  schemaLenses?: SchemaLensGraph;
   storage: SyncStorage;
   /**
    * `idle` unloads a room 60 s after its last message. `host` never unloads,
@@ -855,7 +845,6 @@ export type LoadedRoom = {
   revision: number;
   rules: number;
   schema: string;
-  schemaBoundaries: readonly SyncSchemaBoundary[];
   schemaIdentity: EditorSchemaIdentity | null;
   serving: boolean;
   upgradeVersion: number;
@@ -935,13 +924,7 @@ export type Admission =
 export type RoomHistoryResult = Readonly<{
   baseValue: JsonEditorValue;
   gap: ReadonlyArray<Readonly<{ change: DocumentChange; writer: string }>>;
-  nativeBaseSchema?: string;
-  nativeBaseValue?: JsonEditorValue;
 }>;
-
-export type TranslateDocResult =
-  | Readonly<{ document: JsonEditorValue; ok: true }>
-  | Readonly<{ ok: false }>;
 
 export type ResolveGrantLensResult =
   | Readonly<{ lens: EditorLens | null; ok: true; usedUserLens: boolean }>

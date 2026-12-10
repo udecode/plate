@@ -201,14 +201,78 @@ const isRequiredFieldOmitted = (
   return entry.isOmitted(setName, fieldKey);
 };
 
+const isCrdtRecordField = (field: CompiledSchemaRecordField): boolean => {
+  const { kind } = field.descriptor as { kind?: unknown };
+
+  return kind === 'counter' || kind === 'set';
+};
+
+/**
+ * Returns true when a record set has wire-visible semantics (CRDT fields,
+ * mutability, required fields, ACLs, constraints, ordering, or authored
+ * attribution) that must stay in the live-sync contract. Plain immutable sets
+ * with only optional scalar fields stay decoupled under `preserve-remote`.
+ *
+ * @internal
+ */
+export const isNonPlainRecordSet = (
+  name: string,
+  spec: CompiledSchemaRecordSet
+): boolean => {
+  if (name.startsWith('authored-')) return true;
+  if (spec.mutable) return true;
+  if (spec.history === 'retain') return true;
+  if (spec.namedBy !== undefined && spec.namedBy !== null) return true;
+  if (spec.suggestWritable === true) return true;
+  if (spec.constraints !== undefined && spec.constraints !== null) return true;
+  if (spec.scopeTags !== undefined && spec.scopeTags.length > 0) return true;
+  if (
+    spec.ownerField !== undefined ||
+    spec.orderField !== undefined ||
+    spec.tagField !== undefined
+  ) {
+    return true;
+  }
+  if (spec.fields) {
+    for (const field of spec.fields.values()) {
+      if (
+        field.acl !== undefined ||
+        field.descriptor.required ||
+        isCrdtRecordField(field)
+      ) {
+        return true;
+      }
+    }
+  }
+  if (spec.mixins) {
+    for (const mixin of spec.mixins.values()) {
+      for (const field of mixin.values()) {
+        if (
+          field.acl !== undefined ||
+          field.descriptor.required ||
+          isCrdtRecordField(field)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+};
+
 export const validateRecordAgainstSet = (
   spec: CompiledSchemaRecordSet,
   setName: string,
   id: string,
-  record: Readonly<Record<string, unknown>>
+  record: Readonly<Record<string, unknown>>,
+  options?: Readonly<{ preserveRemotePlain?: boolean }>
 ): void => {
   const allFields = collectAllDeclaredFields(spec);
   const hasSchema = spec.fields !== undefined || spec.mixins !== undefined;
+  const preservePlainRemote =
+    options?.preserveRemotePlain === true &&
+    !isNonPlainRecordSet(setName, spec);
 
   for (const [key, value] of Object.entries(record)) {
     if (!isSafeV4Key(key)) {
@@ -220,10 +284,24 @@ export const validateRecordAgainstSet = (
     const declared = allFields.get(key);
 
     if (!declared) {
-      if (hasSchema && spec.unknownFields === 'reject') {
+      if (
+        hasSchema &&
+        spec.unknownFields === 'reject' &&
+        !preservePlainRemote
+      ) {
         throw new Error(
           `Unknown field "${key}" on record "${id}" in "${setName}".`
         );
+      }
+    } else if (preservePlainRemote) {
+      try {
+        validateDescriptorValue(
+          declared.descriptor,
+          value,
+          `Field "${key}" on record "${id}" in "${setName}"`
+        );
+      } catch {
+        cloneJson(value);
       }
     } else {
       validateDescriptorValue(

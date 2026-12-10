@@ -489,7 +489,7 @@ export const createContentFitter = <V extends Value>(
     const element = type ? innerSchema6.elements.byType.get(type) : undefined;
 
     if (!element) {
-      return innerSchema6.unknown === 'preserve'
+      return innerSchema6.unknown !== 'reject'
         ? retainOrigin(node, true)
         : null;
     }

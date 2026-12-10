@@ -19,15 +19,8 @@ import {
   applyRecordCrdtOp,
   type RecordCrdtState,
 } from '../../core/record-crdt';
-import {
-  isSchemaLensWrapperId,
-  SchemaLensError,
-  translateDocumentChangeWithSchemaLens,
-  translateDocumentWithSchemaLens,
-} from '../../core/schema-lens';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
-import type { SchemaLensGraph } from '../../interfaces/schema-lens';
 import { verifyLensCanonicalTransition } from '../wire/capability-lens';
 import { rebaseOver, SYNC_REBASE } from '../wire/protocol';
 import {
@@ -64,20 +57,10 @@ export type OplogMaterializerDeps = Readonly<{
     workingDoc: JsonEditorValue
   ) => DocumentChange;
   getActiveMaterializeCapLenses: () => ReadonlyMap<string, EditorLens> | null;
-  getSchemaFingerprint: () => string;
   gridSpec: GridSchemaSpec | null;
   isSetValued: DocumentSetPropertyResolver;
   mutableRecordSets: ReadonlySet<string>;
   peerId: PeerId;
-  recordForeignWrapperPairs: (
-    nodes: readonly unknown[],
-    out: Map<string, string>
-  ) => void;
-  rewriteForeignWrapperIdsInDoc: (
-    docVal: JsonEditorValue,
-    wrapperMap: ReadonlyMap<string, string> | undefined
-  ) => JsonEditorValue;
-  schemaLenses?: SchemaLensGraph;
   setFieldsByRecordSet: ReadonlyMap<string, readonly string[]>;
   state: OplogIngestState;
   validateDocument: (doc: EditorDocumentValue) => void;
@@ -88,14 +71,10 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
     authorityOwner,
     filterConditionalRecordInverseSteps,
     getActiveMaterializeCapLenses,
-    getSchemaFingerprint,
     gridSpec,
     isSetValued,
     mutableRecordSets,
     peerId,
-    recordForeignWrapperPairs,
-    rewriteForeignWrapperIdsInDoc,
-    schemaLenses,
     setFieldsByRecordSet,
     state,
     validateDocument,
@@ -245,17 +224,6 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
     const appliedOrder = new Map<string, number>();
     let nextAppliedSeq = 0;
     const appliedLog: AppliedEntryRecord[] = [];
-    const depRefCount = new Map<string, number>();
-
-    if (schemaLenses !== undefined) {
-      for (const e of ordered) {
-        for (const dep of e.deps) {
-          const dk = formatOpId(dep);
-
-          depRefCount.set(dk, (depRefCount.get(dk) ?? 0) + 1);
-        }
-      }
-    }
 
     if (!stateCache.has('')) {
       stateCache.set('', cloneJson(doc));
@@ -285,11 +253,6 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
 
     // Track only the maximal frontier tips of already-applied entries (O(|frontiers|) memory).
     const appliedFrontiers = new Set<string>();
-    const replayWrapperIdsBySchema = new Map<string, Map<string, string>>();
-
-    for (const [schemaKey, map] of state.knownForeignWrapperIdsBySchema) {
-      replayWrapperIdsBySchema.set(schemaKey, new Map(map));
-    }
 
     for (const entry of ordered) {
       const entryKey = formatOpId(entry.id);
@@ -380,72 +343,6 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
             }
           }
         }
-      }
-
-      const localSchema = getSchemaFingerprint();
-
-      if (entry.schema !== undefined && entry.schema !== localSchema) {
-        const forwardLens =
-          schemaLenses?.resolve(entry.schema, localSchema) ?? null;
-        const reverseLens =
-          schemaLenses?.resolve(localSchema, entry.schema) ?? null;
-
-        if (!forwardLens || !reverseLens) {
-          throw new SchemaLensError(
-            'no-path',
-            `No schema lens path between "${entry.schema}" and "${localSchema}".`
-          );
-        }
-
-        // Reuse the running doc on linear causal chains (O(N) instead of O(N^2)).
-        const matchesRunningHead =
-          entryDepKeys.size === appliedFrontiers.size &&
-          [...entryDepKeys].every((k) => appliedFrontiers.has(k));
-        const depDocLocal = matchesRunningHead
-          ? cloneJson(doc)
-          : getStateAtDeps(entry.deps);
-        let wrapperMap = replayWrapperIdsBySchema.get(entry.schema);
-
-        if (!wrapperMap) {
-          wrapperMap = new Map<string, string>();
-          replayWrapperIdsBySchema.set(entry.schema, wrapperMap);
-        }
-        const depDocForeign = rewriteForeignWrapperIdsInDoc(
-          translateDocumentWithSchemaLens(depDocLocal, reverseLens),
-          wrapperMap
-        );
-        const rawForeignSteps = getV4Steps(rawChange);
-
-        if (rawForeignSteps) {
-          const emptyCustomWrappers = new Set<string>();
-
-          for (const st of rawForeignSteps) {
-            if (st.op === 'insert_node') {
-              recordForeignWrapperPairs([st.node], wrapperMap);
-              if (
-                typeof st.node.id === 'string' &&
-                st.node.id.length > 0 &&
-                !isSchemaLensWrapperId(st.node.id) &&
-                st.node.children.length === 0
-              ) {
-                emptyCustomWrappers.add(st.node.id);
-              }
-            } else if (
-              st.op === 'move_node' &&
-              'id' in st.to &&
-              emptyCustomWrappers.has(st.to.id)
-            ) {
-              wrapperMap.set(st.id, st.to.id);
-            }
-          }
-        }
-
-        rawChange = translateDocumentChangeWithSchemaLens({
-          base: depDocForeign,
-          change: rawChange,
-          lens: forwardLens,
-          targetBase: depDocLocal,
-        });
       }
 
       // Causal revert check: resolve transitive revert-chain status, skip
@@ -699,13 +596,6 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
             );
           }
         }
-      }
-      if (
-        schemaLenses !== undefined &&
-        appliedFrontiers.size === 1 &&
-        (depRefCount.get(entryKey) ?? 0) > 1
-      ) {
-        stateCache.set(entryKey, cloneJson(doc));
       }
       if (trackAppliedRecords) {
         const appliedRec: AppliedEntryRecord = {

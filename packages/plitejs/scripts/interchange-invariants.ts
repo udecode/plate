@@ -3,17 +3,11 @@ import assert from 'node:assert/strict';
 import { defaultTreeAdapter, parseFragment } from 'parse5';
 
 import {
-  ContentSlice,
   createEditor,
   createEditorView,
   defineEditorSchema,
-  invertSchemaLens,
   property,
-  renameElement,
-  renameField,
   schema,
-  translateContentSliceWithSchemaLens,
-  wrapNode,
 } from '../src';
 import { authored } from '../src/authored';
 import {
@@ -363,108 +357,6 @@ const runAdversarialHtmlSecurityLaw = () => {
   if (!tooBig.ok) {
     assert.equal(tooBig.diagnostics[0].code, 'interchange-limit-exceeded');
   }
-};
-
-// Law 4: ContentSlice openStart/openEnd + #18 SchemaLens (wrapNode / inverse)
-const runSliceAndSchemaLensLaw = () => {
-  const wrapLens = wrapNode({
-    element: 'p',
-    wrapper: 'callout',
-    wrapperProps: { tone: 'info' },
-  });
-  const unwrapLens = invertSchemaLens(wrapLens);
-
-  const openSlice = ContentSlice.fromJSON({
-    content: [
-      {
-        children: [{ text: 'Inside open paragraph' }],
-        id: 'p1',
-        type: 'p',
-      },
-    ],
-    openEnd: 1,
-    openStart: 1,
-    roots: {
-      note: [{ children: [{ text: 'Footnote text' }], id: 'n1', type: 'p' }],
-    },
-  });
-
-  // Forward wrap increases openStart/openEnd from (1, 1) to (2, 2).
-  const wrapped = translateContentSliceWithSchemaLens(openSlice, wrapLens);
-
-  assert.equal(wrapped.openStart, 2);
-  assert.equal(wrapped.openEnd, 2);
-  assert.equal((wrapped.content[0] as { type: string }).type, 'callout');
-  assert.ok(wrapped.roots?.note);
-
-  // Inverse unwrap restores (1, 1) cleanly without throwing ContentSlice depth error!
-  const unwrapped = translateContentSliceWithSchemaLens(wrapped, unwrapLens);
-
-  assert.equal(unwrapped.openStart, 1);
-  assert.equal(unwrapped.openEnd, 1);
-  assert.equal((unwrapped.content[0] as { type: string }).type, 'p');
-
-  // Pipeline catches SchemaLensError (unwrap-mismatch) as structured error diagnostic.
-  const pipeline = createInterchangePipeline({
-    converters: createStandardHtmlConverters(),
-  });
-  const badWrapperTree: InterchangeTree = {
-    nodes: [
-      {
-        attributes: { 'data-editor-type': 'callout' },
-        children: [],
-        kind: 'element',
-        tag: 'div',
-      },
-    ],
-    openEnd: 0,
-    openStart: 0,
-  };
-  const customPipeline = createInterchangePipeline({
-    converters: [
-      {
-        id: 'callout',
-        upcast: {
-          convert: (_node, ctx) => {
-            ctx.consume.element();
-
-            return {
-              action: 'replace',
-              nodes: [{ children: [{ text: '' }], type: 'callout' }],
-            };
-          },
-          match: 'div',
-          role: 'element',
-        },
-      },
-    ],
-  });
-  const mismatch = customPipeline.upcast(badWrapperTree, {
-    schemaLens: unwrapLens,
-  });
-
-  assert.equal(mismatch.ok, false);
-  if (!mismatch.ok) {
-    assert.equal(mismatch.diagnostics[0].code, 'interchange-schema-lens-error');
-  }
-
-  // Rename element + field lens across pipeline downcast/upcast.
-  const renameLens = renameElement({ from: 'p', to: 'paragraph' });
-  const fieldLens = renameField({
-    element: 'paragraph',
-    from: 'lang',
-    to: 'language',
-  });
-  const down = pipeline.downcast({
-    document: {
-      children: [{ children: [{ text: 'hello' }], id: 'b1', type: 'p' }],
-    },
-    kind: 'document',
-    schemaLens: renameLens,
-  });
-
-  assert.equal(down.ok, true);
-  assert.ok(fieldLens);
 };
 
 // Law 5: Headless #22 TextQuoteAnchor Sidecar Capture & Detached Relocation
@@ -820,7 +712,6 @@ const runPriorityRollbackAndBagLaw = () => {
 
 runSanitizerAndMxssLaws();
 runAdversarialHtmlSecurityLaw();
-runSliceAndSchemaLensLaw();
 runHeadlessAnchorLaw();
 runAuthoredReviewLaw();
 runPriorityRollbackAndBagLaw();

@@ -2,6 +2,24 @@ import { invariantStep, runsScript } from './affected.mjs';
 
 export const steps = [
   {
+    name: 'sync-wire-compat-invariants',
+    cores: 2,
+    invariant:
+      'Schema-decoupled SYNC_PROTOCOL=4 SyncWireContract stability and sensitivity (grid templates, scoped setValued, emptyTextKept, lifecycle, record ACL/retain/mutable/suggestWritable, AuthoredPlugin reserves around opaque unknowns), v3->v4 wake promotion, and 500-seed mixed-version vOld/vNew/server convergence hold.',
+    fix: 'Fix packages/plitejs/src/core/{sync-wire-schema,editor-schema,preserve-remote-guard,content-completion,representation}.ts or packages/plitejs/src/sync/; debug with pnpm check:sync-wire-compat-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/sync-wire-compat-invariants.ts',
+      'packages/plitejs/src/core/sync-wire-schema.ts',
+      'packages/plitejs/src/core/preserve-remote-guard.ts',
+      'packages/plitejs/src/core/editor-schema.ts',
+      'packages/plitejs/src/core/content-completion.ts',
+      'packages/plitejs/src/core/representation.ts',
+      'packages/plitejs/src/sync/wire/protocol.ts',
+      'packages/plitejs/src/sync/server/server.ts',
+      'packages/plitejs/src/sync/client/writer.ts'
+    ),
+  },
+  {
     name: 'workspace-transclusion-invariants',
     cores: 2,
     invariant:
@@ -32,24 +50,6 @@ export const steps = [
       'packages/plitejs/src/sync/client/writer-helpers.ts',
       'packages/plitejs/src/sync/wire/protocol.ts',
       'packages/plitejs/src/sync/cloudflare/connections.ts'
-    ),
-  },
-  {
-    name: 'schema-lenses-invariants',
-    cores: 1,
-    invariant:
-      'Composable reversible SchemaLens combinators, cycle-free SchemaLensGraph routing, V4 Cambria square, #1 RecordCrdtState parity, O(1) SyncServer schema boundaries with #13 grant lens security order and #15 cursor fencing, #7 LocalOplog causal replay, and O(touched) delta step scaling hold.',
-    fix: 'Fix packages/plitejs/src/core/schema-lens.ts, packages/plitejs/src/sync/{server,local,cloudflare,postgres}/, or packages/platejs/src/migrations/documentMigrations.ts and rerun pnpm check schema-lenses-invariants',
-    affected: runsScript(
-      'packages/plitejs/scripts/schema-lenses-invariants.ts',
-      'packages/plitejs/src/core/schema-lens.ts',
-      'packages/plitejs/src/core/schema-wire-fingerprint.ts',
-      'packages/plitejs/src/interfaces/schema-lens.ts',
-      'packages/plitejs/src/sync/server/',
-      'packages/plitejs/src/sync/cloudflare/storage.ts',
-      'packages/plitejs/src/sync/postgres/storage.ts',
-      'packages/plitejs/src/sync/local/',
-      'packages/platejs/src/migrations/documentMigrations.ts'
     ),
   },
   {
@@ -309,13 +309,12 @@ export const steps = [
     name: 'interchange-invariants',
     cores: 2,
     invariant:
-      'Pure-TS InterchangeTree allowlist sanitizer idempotence and round-trip mXSS safety against parse5 oracle, URL/CSS safety floor, open ContentSlice and #18 SchemaLens wrapNode bijection, headless #22 TextQuoteAnchor capture/relocation, fail-closed #24 authored review admission, transactional Consumable rollback, and post-bag re-sanitized unknown-attribute preservation hold.',
-    fix: 'Fix packages/plitejs/src/interchange/, packages/plitejs/src/core/{text-quote-anchor,schema-lens}.ts; debug with pnpm check:interchange-invariants --seed=<n>',
+      'Pure-TS InterchangeTree allowlist sanitizer idempotence and round-trip mXSS safety against parse5 oracle, URL/CSS safety floor, headless #22 TextQuoteAnchor capture/relocation, fail-closed #24 authored review admission, transactional Consumable rollback, and post-bag re-sanitized unknown-attribute preservation hold.',
+    fix: 'Fix packages/plitejs/src/interchange/, packages/plitejs/src/core/text-quote-anchor.ts; debug with pnpm check:interchange-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/interchange-invariants.ts',
       'packages/plitejs/src/interchange/',
       'packages/plitejs/src/core/text-quote-anchor.ts',
-      'packages/plitejs/src/core/schema-lens.ts',
       'packages/platejs/src/interchange/',
       'packages/platejs/src/internal/utils/urlPolicy.ts',
       'packages/platejs/src/lib/plugins/html/cssSafety.internal.ts',

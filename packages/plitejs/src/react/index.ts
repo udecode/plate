@@ -25,6 +25,10 @@ export type {
   RenderTextProps,
 } from './components/editable-text';
 export type {
+  RenderUnknownElementProps,
+  RenderUnknownElementRenderer,
+} from './context';
+export type {
   EditableDOMCoverageBoundaryMaterializePayload,
   EditableDOMCoverageBoundaryPlaceholderContext,
   EditableDOMCoverageBoundaryProps,

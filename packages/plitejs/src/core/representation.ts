@@ -184,6 +184,7 @@ const completionSchemaAt = (
   fitsPrefix: (child, slot) =>
     schema.canContainAt(site[0] ?? null, child, slot, root),
   isInline: schema.isInline,
+  isOpaqueUnknownElement: schema.isOpaqueUnknownElement,
 });
 
 const inlineContentWithoutProgram = (
@@ -417,11 +418,22 @@ const completeDirectChildren = (
     );
   }
 
+  const isUnknownParent = element && schema.isOpaqueUnknownElement(parent);
+
   if (inlineContentWithoutProgram(editor, parent, children, schema)) {
     return {
       built: [],
-      children: canonicalizeInlineChildren(children, runOptions),
+      children: canonicalizeInlineChildren(children, {
+        ...runOptions,
+        schema: isUnknownParent
+          ? { ...schema, allowsUnknownInline: true }
+          : schema,
+      }),
     };
+  }
+
+  if (isUnknownParent) {
+    return { built: [], children };
   }
 
   const blocks = children.filter((child) => {
@@ -619,7 +631,25 @@ export const getProtectedInlineSpacerEntries = (
     for (let depth = point.path.length - 1; depth > 0; depth--) {
       const node = getDescendant(children, point.path.slice(0, depth));
 
-      if (node && ElementApi.isElement(node) && schema.isInline(node)) {
+      if (!node || !ElementApi.isElement(node)) continue;
+      const isKnownInline = schema.isInline(node);
+      let isUnknownInline = false;
+
+      if (!isKnownInline && schema.isOpaqueUnknownElement(node)) {
+        const parentNode = getDescendant(
+          children,
+          point.path.slice(0, depth - 1)
+        );
+
+        if (parentNode && ElementApi.isElement(parentNode)) {
+          const parentContent = schema.getElementContent(parentNode.type);
+
+          isUnknownInline = parentContent
+            ? parentContent.allowsText && parentContent.allowsUnknownElements
+            : parentNode.children.some((sibling) => TextApi.isText(sibling));
+        }
+      }
+      if (isKnownInline || isUnknownInline) {
         entries.set(node, point.path.slice(0, depth));
         break;
       }
@@ -1781,6 +1811,13 @@ const replaceCanonicalChildWindow = (
     options.preserveInlineSpacersAdjacentTo
   );
   const windowRebuilt = new Map<Descendant, Descendant>();
+  const windowInlineSchema = (
+    contentSpec
+      ? contentSpec.allowsUnknownElements
+      : ElementApi.isElement(parent) && schema.isOpaqueUnknownElement(parent)
+  )
+    ? { ...schema, allowsUnknownInline: true }
+    : schema;
   const representationCanonical = ElementApi.isElement(parent)
     ? inlineContent
       ? canonicalizeInlineChildren(propertyCanonical, {
@@ -1790,7 +1827,7 @@ const replaceCanonicalChildWindow = (
           editor,
           fillsEmpty: !contentSpec || admitsEmptyText(contentSpec),
           preserveInlineSpacersAdjacentTo,
-          schema,
+          schema: windowInlineSchema,
         })
       : contentSpec
         ? propertyCanonical

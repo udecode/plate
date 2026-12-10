@@ -196,13 +196,37 @@ export const diffEditorSchemaContracts = (
       )
     );
   }
+  const contentBoundsChanged = (
+    before: EditorSchemaContract['primaryRoot']['content'],
+    after: EditorSchemaContract['primaryRoot']['content']
+  ): boolean =>
+    !before.allowsUnknownElements ||
+    before.allowsUnknownElements !== after.allowsUnknownElements ||
+    before.allowsText !== after.allowsText ||
+    before.min !== after.min ||
+    before.max !== after.max ||
+    stableStringify(before.prefix ?? null) !==
+      stableStringify(after.prefix ?? null) ||
+    Boolean(before.remainder) !== Boolean(after.remainder) ||
+    (before.remainder !== undefined &&
+      after.remainder !== undefined &&
+      contentBoundsChanged(before.remainder, after.remainder));
+
   for (const element of addedElements) {
     if (renamedElementTo.has(element)) continue;
+    const affectsWireContract =
+      previous.unknown === 'preserve-remote' &&
+      ((!element.behavior.void &&
+        element.content !== null &&
+        !element.content.allowsUnknownElements) ||
+        element.behavior.contentMarks === false ||
+        element.contentRoots.length > 0);
+
     changes.push(
       contractChange(
         'element-added',
         `elements.${element.type}`,
-        'compatible',
+        affectsWireContract ? 'migration-required' : 'compatible',
         {
           to: element.type,
         }
@@ -216,6 +240,7 @@ export const diffEditorSchemaContracts = (
     const {
       construction: _beforeConstruction,
       content: beforeContent,
+      contentRoots: beforeContentRoots,
       propertyIds: _beforePropertyIds,
       slice: beforeSlice,
       ...beforeRest
@@ -223,6 +248,7 @@ export const diffEditorSchemaContracts = (
     const {
       construction: _afterConstruction,
       content: afterContent,
+      contentRoots: afterContentRoots,
       propertyIds: _afterPropertyIds,
       slice: afterSlice,
       ...afterRest
@@ -252,17 +278,89 @@ export const diffEditorSchemaContracts = (
         contractChange('element-changed', `elements.${type}`, 'compatible')
       );
     }
+    if (
+      stableStringify(beforeContentRoots) !== stableStringify(afterContentRoots)
+    ) {
+      const beforeRootMap = new Map(beforeContentRoots);
+      const afterRootMap = new Map(afterContentRoots);
+      const rootNames = new Set([
+        ...beforeRootMap.keys(),
+        ...afterRootMap.keys(),
+      ]);
+
+      for (const slot of rootNames) {
+        const beforeSlot = beforeRootMap.get(slot);
+        const afterSlot = afterRootMap.get(slot);
+
+        if (!beforeSlot && afterSlot) {
+          changes.push(
+            contractChange(
+              'element-changed',
+              `elements.${type}.contentRoots.${slot}`,
+              'migration-required'
+            )
+          );
+          continue;
+        }
+        if (beforeSlot && !afterSlot) {
+          changes.push(
+            contractChange(
+              'element-changed',
+              `elements.${type}.contentRoots.${slot}`,
+              'migration-required'
+            )
+          );
+          continue;
+        }
+        if (beforeSlot && afterSlot) {
+          const { content: beforeSlotContent, ...beforeSlotRest } = beforeSlot;
+          const { content: afterSlotContent, ...afterSlotRest } = afterSlot;
+          const metaChanged =
+            stableStringify(beforeSlotRest) !== stableStringify(afterSlotRest);
+          const contentChanged =
+            stableStringify(beforeSlotContent) !==
+            stableStringify(afterSlotContent);
+          const expanded =
+            !metaChanged &&
+            (!contentChanged ||
+              contractContentIncludes(beforeSlotContent, afterSlotContent));
+          const wireIncompatible =
+            previous.unknown === 'preserve-remote' &&
+            contentChanged &&
+            contentBoundsChanged(beforeSlotContent, afterSlotContent);
+
+          if (metaChanged || contentChanged) {
+            changes.push(
+              contractChange(
+                expanded
+                  ? 'element-content-expanded'
+                  : 'element-content-restricted',
+                `elements.${type}.contentRoots.${slot}`,
+                expanded && !wireIncompatible
+                  ? 'compatible'
+                  : 'migration-required'
+              )
+            );
+          }
+        }
+      }
+    }
     if (stableStringify(beforeContent) !== stableStringify(afterContent)) {
       const expanded =
         beforeContent !== null &&
         afterContent !== null &&
         contractContentIncludes(beforeContent, afterContent);
+      const wireIncompatible =
+        previous.unknown === 'preserve-remote' &&
+        beforeContent !== null &&
+        afterContent !== null &&
+        contentBoundsChanged(beforeContent, afterContent);
 
       changes.push(
         contractChange(
           expanded ? 'element-content-expanded' : 'element-content-restricted',
           `elements.${type}.content`,
-          expanded ? 'compatible' : 'migration-required'
+          expanded && !wireIncompatible ? 'compatible' : 'migration-required'
         )
       );
     }
@@ -312,9 +410,19 @@ export const diffEditorSchemaContracts = (
   for (const property of addedProperties) {
     if (renamedPropertyTo.has(property)) continue;
     const required = contractPropertyRequired(property);
+    const affectsWireContract =
+      previous.unknown === 'preserve-remote' &&
+      (property.merge === 'set' ||
+        property.lifecycle.unique === true ||
+        property.lifecycle.split === 'drop' ||
+        property.lifecycle.copy === 'drop' ||
+        (property.placement === 'text' &&
+          (property.role === 'metadata' ||
+            Object.hasOwn(property.descriptor, 'default'))));
     const requiresMigration =
       previous.unknown === 'preserve' ||
-      contractPropertyRequiresMaterialization(property);
+      contractPropertyRequiresMaterialization(property) ||
+      affectsWireContract;
 
     changes.push(
       contractChange(
@@ -399,12 +507,15 @@ export const diffEditorSchemaContracts = (
       }
       if (stableStringify(before.content) !== stableStringify(after.content)) {
         const expanded = contractContentIncludes(before.content, after.content);
+        const wireIncompatible =
+          previous.unknown === 'preserve-remote' &&
+          contentBoundsChanged(before.content, after.content);
 
         changes.push(
           contractChange(
             expanded ? 'root-content-expanded' : 'root-content-restricted',
             `${path}.content`,
-            expanded ? 'compatible' : 'migration-required'
+            expanded && !wireIncompatible ? 'compatible' : 'migration-required'
           )
         );
       }
@@ -454,8 +565,9 @@ export const diffEditorSchemaContracts = (
   }
 
   if (previous.unknown !== next.unknown) {
-    const expanded =
-      previous.unknown === 'reject' && next.unknown === 'preserve';
+    const rank = (policy: EditorSchemaContract['unknown']) =>
+      policy === 'reject' ? 0 : policy === 'preserve-remote' ? 1 : 2;
+    const expanded = rank(next.unknown) > rank(previous.unknown);
 
     changes.push(
       contractChange(

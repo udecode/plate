@@ -494,25 +494,8 @@ export type SyncComplianceAppendResult =
   | Readonly<{ entry: ComplianceLedgerEntry; ok: true; sequence: number }>
   | Readonly<{ message: string; ok: false; reason: 'worm-violation' }>;
 
-/** Recorded in-place schema transition boundary kept while `version >= floor`. */
-export type SyncSchemaBoundary = Readonly<{
-  fromSchema: string;
-  toSchema: string;
-  version: number;
-}>;
-
-/** Atomic O(1) schema boundary written with `SyncStorage.updateSchema` (preserving history). */
-export type SyncSchemaBoundaryInput = Readonly<{
-  checkpoint: Checkpoint;
-  fromSchema: string;
-  owners?: readonly ChangeOwner[];
-  scopes?: readonly ScopeRecord[];
-  version: number;
-}>;
-
 /** In-place schema promotion payload committed under CAS. */
 export type SyncSchemaUpdate = Readonly<{
-  boundary?: SyncSchemaBoundaryInput;
   expected: SyncStorageExpected;
   expectedSchema: string;
   rules: number;
@@ -594,8 +577,8 @@ export type StoredRoom = Readonly<{
   revision: number;
   rules: number;
   schema: string;
-  /** Ordered in-place schema evolution boundaries retained at or above `floor`. */
-  schemaBoundaries?: readonly SyncSchemaBoundary[];
+  /** True when a legacy stored row still holds pre-cutover schema boundaries (fail closed). */
+  hasLegacySchemaBoundaries?: boolean;
   schemaIdentity: EditorSchemaIdentity | null;
   /** Version fence below which pre-upgrade bases are rejected as expired. */
   upgradeVersion: number;

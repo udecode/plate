@@ -71,6 +71,8 @@ import {
   ElementNodeKeyContext,
   PliteContentRootContext,
   PliteEditingAreaContext,
+  PliteUnknownElementRendererContext,
+  type RenderUnknownElementRenderer,
 } from '../context';
 import {
   createPliteDecorationManager,
@@ -189,6 +191,8 @@ export type EditorRootProps<
     onCommit?: (context: CommitContext<NoInfer<E>>) => void;
     onSelectionChange?: (context: SelectionChangeContext<NoInfer<E>>) => void;
     onValueChange?: (context: ValueChangeContext<NoInfer<E>>) => void;
+    /** Optional renderer for unknown elements preserved under skew policies. */
+    renderUnknownElement?: RenderUnknownElementRenderer<any>;
   };
 
 type EditorRuntimeViewProps<E extends ReactEditorType<any, any>> = {
@@ -250,7 +254,7 @@ export const EditorRoot = <
     runtimeContext !== null &&
     getEditorRuntimeOwner(runtimeContext.runtime) === owner;
 
-  return hasMatchingRuntime ? (
+  const content = hasMatchingRuntime ? (
     <NestedEditorRootContent
       key={key}
       {...props}
@@ -258,6 +262,14 @@ export const EditorRoot = <
     />
   ) : (
     <OwnedEditorRootContent key={key} {...props} />
+  );
+
+  return props.renderUnknownElement !== undefined ? (
+    <PliteUnknownElementRendererContext value={props.renderUnknownElement}>
+      {content}
+    </PliteUnknownElementRendererContext>
+  ) : (
+    content
   );
 };
 

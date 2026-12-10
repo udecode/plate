@@ -38,6 +38,8 @@ export function SyncStatusIndicator({
   const stopped = status.connection === 'stopped';
   const destructive =
     stopped || status.connection === 'offline' || (connected && status.stalled);
+  const isProtocolStop = stopped && status.stoppedReason === 'protocol';
+  const isUnservableStop = stopped && status.stoppedReason === 'unservable';
   const statusLabel =
     status.connection === 'connected'
       ? status.stalled
@@ -50,7 +52,11 @@ export function SyncStatusIndicator({
         : status.connection === 'opening'
           ? 'Opening'
           : status.connection === 'stopped'
-            ? `Stopped (${status.stoppedReason})`
+            ? isProtocolStop
+              ? 'Update available'
+              : isUnservableStop
+                ? 'Read-only'
+                : `Stopped (${status.stoppedReason})`
             : 'Connecting';
   const accessLabel =
     status.access === 'read'
@@ -86,7 +92,23 @@ export function SyncStatusIndicator({
           {accessLabel}
         </Badge>
       )}
-      {showRecover && stopped && (
+      {showRecover && stopped && isProtocolStop && (
+        <Button
+          data-sync-action="refresh"
+          onClick={() => {
+            if (typeof window !== 'undefined') {
+              window.location.reload();
+            }
+          }}
+          size="xs"
+          type="button"
+          variant="outline"
+        >
+          <RefreshCwIcon data-icon="inline-start" />
+          Refresh
+        </Button>
+      )}
+      {showRecover && stopped && !isProtocolStop && !isUnservableStop && (
         <Button
           data-sync-action="recover"
           disabled={recovering}

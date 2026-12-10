@@ -7,13 +7,10 @@ import { cloneJson } from '../../core/change/json';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import type { GridSchemaSpec } from '../../core/change/v4/grid';
 import type { getEditorRuntimeOwner } from '../../core/editor-runtime';
-import type { RecordCrdtState } from '../../core/record-crdt';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
-import { SchemaLensError } from '../../core/schema-lens';
 import type { SensitivityLattice } from '../../core/sensitivity';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
-import type { SchemaLensGraph } from '../../interfaces/schema-lens';
 import type { CapabilityRevocation, CapabilityToken } from '../wire/capability';
 import type { DidKey } from '../wire/did-key';
 import {
@@ -21,7 +18,6 @@ import {
   normalizeFrontiers,
   type OpId,
   parsePeerId,
-  type PeerId,
   versionVectorContains,
   versionVectorGet,
   versionVectorMerge,
@@ -31,7 +27,6 @@ import {
   type OplogEntry,
   type OplogWirePayload,
 } from './oplog-format';
-import { compareCanonicalEntries } from './oplog-helpers';
 import { createOplogIngestVerifier } from './oplog-ingest-verify';
 import type { createOplogMaterializer } from './oplog-materialize';
 import {
@@ -64,6 +59,7 @@ export type OplogIngestDeps = Readonly<{
   drainPendingSignatures: () => Promise<void>;
   getSchemaFingerprint: () => string;
   gridSpec: GridSchemaSpec | null;
+  isAcceptedSchemaFingerprint: (candidate: string) => boolean;
   isDepSatisfied: OplogMaterializer['isDepSatisfied'];
   isEntryIncompatibleWithShallowRoot: OplogMaterializer['isEntryIncompatibleWithShallowRoot'];
   isEntryRevokedUnder: (
@@ -73,29 +69,13 @@ export type OplogIngestDeps = Readonly<{
   ) => Promise<boolean>;
   isSetValued: DocumentSetPropertyResolver;
   materializeSubset: OplogMaterializer['materializeSubset'];
-  peerId: PeerId;
   rebuildMaterializedState: OplogMaterializer['rebuildMaterializedState'];
-  recordForeignWrapperPairsFromDoc: (
-    docVal: EditorDocumentValue,
-    schemaKey: string
-  ) => void;
   resolveOfflineLens?: (name: string) => EditorLens | null;
-  schemaLenses?: SchemaLensGraph;
   sensitivityLattice: SensitivityLattice;
   setActiveMaterializeCapLenses: (
     lenses: ReadonlyMap<string, EditorLens> | null
   ) => void;
   state: OplogIngestState;
-  translateForeignDoc: (
-    doc: EditorDocumentValue,
-    sourceSchema: string,
-    targetSchema: string
-  ) => EditorDocumentValue;
-  translateForeignRecordCrdt: (
-    crdt: RecordCrdtState,
-    sourceSchema: string,
-    targetSchema: string
-  ) => RecordCrdtState;
   validateDocument: (doc: EditorDocumentValue) => void;
 }>;
 
@@ -108,17 +88,13 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
     drainPending,
     getSchemaFingerprint,
     gridSpec,
+    isAcceptedSchemaFingerprint,
     isDepSatisfied,
     isEntryIncompatibleWithShallowRoot,
     isSetValued,
     materializeSubset,
-    peerId,
     rebuildMaterializedState,
-    recordForeignWrapperPairsFromDoc,
-    schemaLenses,
     state,
-    translateForeignDoc,
-    translateForeignRecordCrdt,
     validateDocument,
   } = deps;
 
@@ -130,7 +106,6 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
   ): OplogImportResult => {
     const expectedSchema = getSchemaFingerprint();
     const strategy = importOptions.strategy ?? 'auto';
-    let lastForeignSchema: string | null = null;
 
     for (const payload of decodedPayloads) {
       if (payload.docId !== docId) {
@@ -139,28 +114,22 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
           status: 'invalid',
         });
       }
-      if (payload.schema !== expectedSchema) {
-        if (!schemaLenses?.resolve(payload.schema, expectedSchema)) {
-          return Object.freeze({
-            actualSchema: payload.schema,
-            expectedSchema,
-            status: 'schema-mismatch',
-          });
-        }
-        lastForeignSchema = payload.schema;
+      if (!isAcceptedSchemaFingerprint(payload.schema)) {
+        return Object.freeze({
+          actualSchema: payload.schema,
+          expectedSchema,
+          status: 'schema-mismatch',
+        });
       }
       for (const entry of [...payload.entries, ...(payload.pending ?? [])]) {
         const entrySchema = entry.schema ?? payload.schema;
 
-        if (entrySchema !== expectedSchema) {
-          if (!schemaLenses?.resolve(entrySchema, expectedSchema)) {
-            return Object.freeze({
-              actualSchema: entrySchema,
-              expectedSchema,
-              status: 'schema-mismatch',
-            });
-          }
-          lastForeignSchema = entrySchema;
+        if (!isAcceptedSchemaFingerprint(entrySchema)) {
+          return Object.freeze({
+            actualSchema: entrySchema,
+            expectedSchema,
+            status: 'schema-mismatch',
+          });
         }
       }
     }
@@ -182,40 +151,10 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
     let appliedCount = 0;
     let snapshotAdopted = false;
 
-    // 0. Restore any persisted foreign provenance metadata and capabilities before validation and replay.
+    // 0. Restore capabilities before validation and replay.
     if (candidateCapabilities) {
       for (const [cid, cap] of candidateCapabilities) {
         state.knownCapabilities.set(cid, cap);
-      }
-    }
-    for (const payload of decodedPayloads) {
-      if (payload.foreignBaseHashes) {
-        for (const [schemaKey, hashes] of Object.entries(
-          payload.foreignBaseHashes
-        )) {
-          let set = state.knownForeignBaseHashes.get(schemaKey);
-
-          if (!set) {
-            set = new Set<string>();
-            state.knownForeignBaseHashes.set(schemaKey, set);
-          }
-          for (const h of hashes) set.add(h);
-        }
-      }
-      if (payload.foreignWrapperIds) {
-        for (const [schemaKey, mapping] of Object.entries(
-          payload.foreignWrapperIds
-        )) {
-          let map = state.knownForeignWrapperIdsBySchema.get(schemaKey);
-
-          if (!map) {
-            map = new Map<string, string>();
-            state.knownForeignWrapperIdsBySchema.set(schemaKey, map);
-          }
-          for (const [childId, wrapperId] of Object.entries(mapping)) {
-            map.set(childId, wrapperId);
-          }
-        }
       }
     }
 
@@ -223,66 +162,10 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
     for (const payload of decodedPayloads) {
       if (payload.baseDocument === undefined) continue;
 
-      let incomingBaseDoc: EditorDocumentValue;
-      let incomingRecordCrdt: RecordCrdtState | null;
-
-      try {
-        incomingBaseDoc = translateForeignDoc(
-          payload.baseDocument,
-          payload.schema,
-          expectedSchema
-        );
-        incomingRecordCrdt = payload.shallowRecordCrdt
-          ? translateForeignRecordCrdt(
-              payload.shallowRecordCrdt,
-              payload.schema,
-              expectedSchema
-            )
-          : null;
-      } catch (error) {
-        rollbackIngest();
-        if (error instanceof SchemaLensError) {
-          return Object.freeze({
-            actualSchema: payload.schema,
-            expectedSchema,
-            status: 'schema-mismatch',
-          });
-        }
-
-        return Object.freeze({
-          message:
-            error instanceof Error
-              ? error.message
-              : 'Failed to translate incoming payload base document.',
-          status: 'invalid',
-        });
-      }
-
-      const recordAdoptedForeignBase = (): void => {
-        if (payload.schema === expectedSchema || !payload.baseDocument) return;
-        let hashSet = state.knownForeignBaseHashes.get(payload.schema);
-
-        if (!hashSet) {
-          hashSet = new Set<string>();
-          state.knownForeignBaseHashes.set(payload.schema, hashSet);
-        }
-        const rawHash = computeBaseDocumentHash(payload.baseDocument);
-
-        if (!hashSet.has(rawHash)) {
-          hashSet.add(rawHash);
-          state.foreignProvenanceDirty = true;
-        }
-        const prevWrapperSize =
-          state.knownForeignWrapperIdsBySchema.get(payload.schema)?.size ?? 0;
-
-        recordForeignWrapperPairsFromDoc(payload.baseDocument, payload.schema);
-        if (
-          (state.knownForeignWrapperIdsBySchema.get(payload.schema)?.size ??
-            0) > prevWrapperSize
-        ) {
-          state.foreignProvenanceDirty = true;
-        }
-      };
+      const incomingBaseDoc = cloneJson(payload.baseDocument);
+      const incomingRecordCrdt = payload.shallowRecordCrdt
+        ? cloneJson(payload.shallowRecordCrdt)
+        : null;
 
       if (
         (payload.mode === 'snapshot' || payload.mode === 'shallow-snapshot') &&
@@ -292,7 +175,6 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
         !snapshotAdopted
       ) {
         state.baseDocument = incomingBaseDoc;
-        recordAdoptedForeignBase();
         if (payload.mode === 'shallow-snapshot') {
           state.shallowRootState = payload.shallowRoot ?? Object.freeze([]);
           state.shallowRootHashesState = payload.shallowRootHashes ?? null;
@@ -341,7 +223,6 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
 
         if (dominates && strictlyNewer && state.readyEntries.size === 0) {
           state.baseDocument = incomingBaseDoc;
-          recordAdoptedForeignBase();
           state.shallowRootState = payload.shallowRoot;
           state.shallowRootHashesState = payload.shallowRootHashes ?? null;
           state.shallowBaseVvState = payload.shallowBaseVv;
@@ -364,20 +245,13 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
         !snapshotAdopted
       ) {
         state.baseDocument = incomingBaseDoc;
-        recordAdoptedForeignBase();
         snapshotAdopted = true;
         state.hasAuthoritativeBase = true;
       } else if (
         (payload.mode === 'snapshot' || payload.mode === 'update') &&
         state.shallowRootState === null &&
         computeBaseDocumentHash(incomingBaseDoc) !==
-          computeBaseDocumentHash(state.baseDocument) &&
-        !(
-          payload.schema !== expectedSchema &&
-          state.knownForeignBaseHashes
-            .get(payload.schema)
-            ?.has(computeBaseDocumentHash(payload.baseDocument))
-        )
+          computeBaseDocumentHash(state.baseDocument)
       ) {
         rollbackIngest();
 
@@ -386,138 +260,50 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
             'Incoming payload base document does not match local base document.',
           status: 'invalid',
         });
-      } else if (
-        (payload.mode === 'snapshot' || payload.mode === 'update') &&
-        state.shallowRootState === null
-      ) {
-        recordAdoptedForeignBase();
       }
     }
 
     // 1b. Verify baseHash on update payloads against local baseDocument when full history is active.
     const activeBaseHash = computeBaseDocumentHash(state.baseDocument);
-    const foreignBaseHashCache = new Map<string, string>();
 
     for (const payload of decodedPayloads) {
       if (
         (payload.mode === 'update' || payload.mode === 'updates-in-range') &&
         payload.baseHash !== undefined &&
-        state.shallowRootState === null
+        state.shallowRootState === null &&
+        payload.baseHash !== activeBaseHash
       ) {
-        let expectedBaseHash = activeBaseHash;
+        rollbackIngest();
 
-        if (payload.schema !== expectedSchema) {
-          const cached = foreignBaseHashCache.get(payload.schema);
-
-          if (cached !== undefined) {
-            expectedBaseHash = cached;
-          } else {
-            try {
-              const projectedBase = translateForeignDoc(
-                state.baseDocument,
-                expectedSchema,
-                payload.schema
-              );
-
-              expectedBaseHash = computeBaseDocumentHash(projectedBase);
-              foreignBaseHashCache.set(payload.schema, expectedBaseHash);
-            } catch (error) {
-              rollbackIngest();
-              if (error instanceof SchemaLensError) {
-                return Object.freeze({
-                  actualSchema: payload.schema,
-                  expectedSchema,
-                  status: 'schema-mismatch',
-                });
-              }
-
-              return Object.freeze({
-                message:
-                  error instanceof Error
-                    ? error.message
-                    : 'Failed to project local base document for schema hash check.',
-                status: 'invalid',
-              });
-            }
-          }
-        }
-        if (
-          payload.baseHash !== expectedBaseHash &&
-          !(
-            payload.schema !== expectedSchema &&
-            state.knownForeignBaseHashes
-              .get(payload.schema)
-              ?.has(payload.baseHash)
-          )
-        ) {
-          rollbackIngest();
-
-          return Object.freeze({
-            message:
-              'Incoming update base document hash does not match local base document.',
-            status: 'invalid',
-          });
-        }
+        return Object.freeze({
+          message:
+            'Incoming update base document hash does not match local base document.',
+          status: 'invalid',
+        });
       }
     }
 
-    // 2. Stage all entries, preserving authored change bytes and contentHash while recording
-    // foreign provenance schema for causal materialization-time translation.
-    const normalizeStagedEntry = (
-      entry: OplogEntry,
-      payloadSchema: string
-    ): OplogEntry => {
-      const effectiveSchema = entry.schema ?? payloadSchema;
-
-      if (
-        effectiveSchema === expectedSchema ||
-        entry.schema === effectiveSchema
-      ) {
-        return entry;
-      }
-
-      return Object.freeze({
-        ...entry,
-        schema: effectiveSchema,
-      });
-    };
+    // 2. Stage all entries, preserving authored change bytes and contentHash.
     const newlyStaged: OplogEntry[] = [];
-    const readyIncomingKeys = new Set<string>();
-    const stagedFromPendingKeys = new Set<string>();
     const batchSeenHashes = new Map<string, string>();
     const missingPreRoot: OpId[] = [];
     const prospectivePool = new Map(state.readyEntries);
 
     for (const payload of decodedPayloads) {
-      for (const rawEntry of payload.entries) {
-        readyIncomingKeys.add(formatOpId(rawEntry.id));
-      }
-      for (const rawEntry of [...payload.entries, ...(payload.pending ?? [])]) {
+      for (const entry of [...payload.entries, ...(payload.pending ?? [])]) {
         if (
           state.shallowRootState !== null &&
-          versionVectorContains(state.shallowBaseVvState, rawEntry.id)
+          versionVectorContains(state.shallowBaseVvState, entry.id)
         ) {
           continue;
         }
-        const entry = normalizeStagedEntry(rawEntry, payload.schema);
 
         prospectivePool.set(formatOpId(entry.id), entry);
       }
     }
 
     for (const payload of decodedPayloads) {
-      const allIncoming: Array<
-        Readonly<{ entry: OplogEntry; fromPending: boolean }>
-      > = [
-        ...payload.entries.map((entry) => ({ entry, fromPending: false })),
-        ...(payload.pending ?? []).map((entry) => ({
-          entry,
-          fromPending: true,
-        })),
-      ];
-
-      for (const { entry: rawEntry, fromPending } of allIncoming) {
-        const entry = normalizeStagedEntry(rawEntry, payload.schema);
+      for (const entry of [...payload.entries, ...(payload.pending ?? [])]) {
         const key = formatOpId(entry.id);
         const batchHash = batchSeenHashes.get(key);
 
@@ -589,9 +375,6 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
           if (entry.deps.length === 0 && state.shallowRootState) {
             for (const tip of state.shallowRootState) missingPreRoot.push(tip);
           }
-        }
-        if (fromPending && !readyIncomingKeys.has(key)) {
-          stagedFromPendingKeys.add(key);
         }
         newlyStaged.push(entry);
       }
@@ -730,104 +513,13 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
         }
       }
 
-      const deferredPendingKeys = new Set<string>([
-        ...state.pendingEntries.keys(),
-        ...stagedFromPendingKeys,
-      ]);
-
       for (const entry of newlyStaged) {
         state.pendingEntries.set(formatOpId(entry.id), entry);
       }
 
-      if (deferredPendingKeys.size === 0 || schemaLenses === undefined) {
-        appliedCount = drainPending();
-        if (appliedCount > 0 || snapshotAdopted) {
-          rebuildMaterializedState();
-        }
-      } else {
-        // Drain newly incoming committed entries first so a previously parked or
-        // flushed untranslatable foreign pending entry cannot poison valid predecessors.
-        let progress = true;
-
-        while (progress) {
-          progress = false;
-          for (const [key, entry] of [...state.pendingEntries.entries()]) {
-            if (deferredPendingKeys.has(key)) continue;
-            if (entry.deps.every(isDepSatisfied)) {
-              state.pendingEntries.delete(key);
-              if (state.flushedPendingKeys.delete(key)) {
-                state.flushedEntryKeys.add(key);
-              }
-              state.readyEntries.set(key, entry);
-              if (entry.lamport > state.maxLamport) {
-                state.maxLamport = entry.lamport;
-              }
-              if (
-                entry.id.peer === peerId &&
-                entry.id.counter > state.localCounter
-              ) {
-                state.localCounter = entry.id.counter;
-              }
-              appliedCount += 1;
-              progress = true;
-            }
-          }
-        }
-        if (appliedCount > 0 || snapshotAdopted) {
-          rebuildMaterializedState();
-        }
-
-        // Now drain satisfiable deferred pending entries one by one; evict ONLY
-        // foreign-schema entries whose translation/validation fails without
-        // rolling back valid predecessors (native pending entries still throw).
-        let pendingProgress = true;
-
-        while (pendingProgress) {
-          pendingProgress = false;
-          const readyCandidates = [...state.pendingEntries.entries()]
-            .filter(([, entry]) => entry.deps.every(isDepSatisfied))
-            .sort(([, a], [, b]) => compareCanonicalEntries(a, b));
-
-          for (const [key, entry] of readyCandidates) {
-            if (!state.pendingEntries.has(key)) continue;
-            state.pendingEntries.delete(key);
-            const wasFlushedPending = state.flushedPendingKeys.delete(key);
-            state.readyEntries.set(key, entry);
-            const prevLamport = state.maxLamport;
-            const prevCounter = state.localCounter;
-
-            if (entry.lamport > state.maxLamport) {
-              state.maxLamport = entry.lamport;
-            }
-            if (
-              entry.id.peer === peerId &&
-              entry.id.counter > state.localCounter
-            ) {
-              state.localCounter = entry.id.counter;
-            }
-            try {
-              rebuildMaterializedState();
-              if (wasFlushedPending) {
-                state.flushedEntryKeys.add(key);
-              }
-              appliedCount += 1;
-              pendingProgress = true;
-            } catch (pendingError) {
-              state.readyEntries.delete(key);
-              state.maxLamport = prevLamport;
-              state.localCounter = prevCounter;
-              const isForeignDeferred =
-                deferredPendingKeys.has(key) &&
-                entry.schema !== undefined &&
-                entry.schema !== expectedSchema;
-
-              if (!isForeignDeferred) {
-                throw pendingError;
-              }
-              rebuildMaterializedState();
-            }
-          }
-        }
+      appliedCount = drainPending();
+      if (appliedCount > 0 || snapshotAdopted) {
+        rebuildMaterializedState();
       }
 
       if (importOptions.markFlushed === true) {
@@ -899,13 +591,6 @@ export const createOplogIngestController = (deps: OplogIngestDeps) => {
       });
     } catch (error) {
       rollbackIngest();
-      if (error instanceof SchemaLensError) {
-        return Object.freeze({
-          actualSchema: lastForeignSchema ?? expectedSchema,
-          expectedSchema,
-          status: 'schema-mismatch',
-        });
-      }
 
       return Object.freeze({
         message:

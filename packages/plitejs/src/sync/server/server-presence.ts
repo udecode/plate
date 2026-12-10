@@ -6,7 +6,6 @@ import type { JsonEditorValue } from '../../core/change/tokens';
 import { mapV4StreamPoints } from '../../core/change/v4/map-point';
 import { mapCanonicalPresenceToLens } from '../../core/lens-change-project';
 import type { EditorLens } from '../../interfaces/lens';
-import type { SchemaLensGraph } from '../../interfaces/schema-lens';
 import {
   encodePresenceServerFrame,
   readLeaseReservation,
@@ -15,12 +14,8 @@ import {
   type SyncLeaseReservation,
   type SyncPresencePeerState,
 } from '../wire/presence';
-import { documentOf } from '../wire/protocol';
 import type { SyncGrant } from './grant';
-import {
-  hasElementIdInDocument,
-  SERVER_PRESENCE_POINT_OPTIONS,
-} from './server-helpers';
+import { SERVER_PRESENCE_POINT_OPTIONS } from './server-helpers';
 import { createServerPresenceDelivery } from './server-presence-delivery';
 import type {
   LoadedRoom,
@@ -30,7 +25,6 @@ import type {
   ServerPresenceLease,
   Slot,
   SyncServerHostHooks,
-  TranslateDocResult,
 } from './server-types';
 import type { StoredRoom, SyncStorage } from './storage';
 
@@ -45,7 +39,6 @@ export type ServerPresenceDeps = Readonly<{
       touchIdle?: boolean;
     }>
   ) => Promise<T>;
-  getCachedServerSchema: () => string | null;
   grantReadOptions: Readonly<{
     sensitivityLattice: import('../../core/sensitivity').SensitivityLattice;
   }>;
@@ -75,7 +68,6 @@ export type ServerPresenceDeps = Readonly<{
     roomName: string,
     grant: SyncGrant | null
   ) => ResolveGrantLensResult;
-  schemaLenses?: SchemaLensGraph;
   slotOf: (name: string) => Slot;
   storage: SyncStorage;
   syncRoomOnPeek: (
@@ -83,11 +75,6 @@ export type ServerPresenceDeps = Readonly<{
     slot: Slot,
     peeked: StoredRoom | null
   ) => Promise<LoadedRoom | null>;
-  translateDocForPeer: (
-    room: LoadedRoom,
-    canonicalDoc: JsonEditorValue,
-    peerSchema: string
-  ) => TranslateDocResult;
   unloadAfter: 'host' | 'idle';
   waitUnref: (ms: number, fire: () => void) => () => void;
 }>;
@@ -95,15 +82,12 @@ export type ServerPresenceDeps = Readonly<{
 export const createServerPresenceController = (deps: ServerPresenceDeps) => {
   const {
     enqueueSlotTurn,
-    getCachedServerSchema,
     isProjectedGrant,
     live,
     nowMs,
     projectLensForRoom,
     reportError,
-    schemaLenses,
     storage,
-    translateDocForPeer,
     unloadAfter,
     waitUnref,
   } = deps;
@@ -188,8 +172,7 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
     recipient: Peer,
     room: LoadedRoom | null | undefined,
     roomName: string,
-    readProjected?: boolean,
-    expectedColdSchema?: string | null
+    readProjected?: boolean
   ): SyncPresencePeerState => {
     if (recipient.lens !== null && recipient.grant !== null) {
       const targetVersion = recipient.lensVersion;
@@ -213,24 +196,6 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
         return maskProjectedPresence(state, targetVersion);
       }
 
-      const recipientSchema = recipient.schema || room.schema;
-
-      if (recipientSchema !== room.schema) {
-        const peerDocRes = translateDocForPeer(
-          room,
-          proj.document,
-          recipientSchema
-        );
-
-        if (
-          !peerDocRes.ok ||
-          !hasElementIdInDocument(peerDocRes.document, remapped.anchor.id) ||
-          !hasElementIdInDocument(peerDocRes.document, remapped.focus.id)
-        ) {
-          return maskProjectedPresence(state, targetVersion);
-        }
-      }
-
       const allowMeta =
         recipient.grant.access !== 'read' && state.meta !== undefined;
 
@@ -245,72 +210,6 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
 
     if (readProjected ?? isProjectedGrant(recipient.grant, roomName)) {
       return maskProjectedPresence(state);
-    }
-
-    if (
-      (state.selection !== null || state.recordSelection !== undefined) &&
-      recipient.schema
-    ) {
-      if (room && recipient.schema !== room.schema) {
-        if (state.recordSelection !== undefined) {
-          if (state.selection === null) {
-            return dropSelectionKeepMetadata(state);
-          }
-          const withoutRecordSelection = (() => {
-            const { recordSelection: _dropped, ...rest } = state;
-
-            return rest;
-          })();
-          const peerDocRes = translateDocForPeer(
-            room,
-            documentOf(room.value),
-            recipient.schema
-          );
-
-          if (
-            !peerDocRes.ok ||
-            !hasElementIdInDocument(
-              peerDocRes.document,
-              state.selection.anchor.id
-            ) ||
-            !hasElementIdInDocument(
-              peerDocRes.document,
-              state.selection.focus.id
-            )
-          ) {
-            return dropSelectionKeepMetadata(withoutRecordSelection);
-          }
-
-          return withoutRecordSelection;
-        }
-
-        const peerDocRes = translateDocForPeer(
-          room,
-          documentOf(room.value),
-          recipient.schema
-        );
-
-        if (
-          !peerDocRes.ok ||
-          !state.selection ||
-          !hasElementIdInDocument(
-            peerDocRes.document,
-            state.selection.anchor.id
-          ) ||
-          !hasElementIdInDocument(peerDocRes.document, state.selection.focus.id)
-        ) {
-          return dropSelectionKeepMetadata(state);
-        }
-      } else if (
-        !room &&
-        schemaLenses !== undefined &&
-        (expectedColdSchema == null || recipient.schema !== expectedColdSchema)
-      ) {
-        // While the room is cold and recipient schema differs from the sender
-        // or last known room schema, drop selection fail-closed while keeping
-        // schema-independent pointer, viewport, followPeerId, reservation, and meta.
-        return dropSelectionKeepMetadata(state);
-      }
     }
 
     return state;
@@ -332,8 +231,7 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
     state: SyncPresencePeerState,
     room: LoadedRoom | null,
     roomName: string,
-    readProjected?: boolean,
-    expectedColdSchema?: string | null
+    readProjected?: boolean
   ) => {
     const isReadProjected =
       recipient.lens === null &&
@@ -343,8 +241,7 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
       recipient,
       room,
       roomName,
-      isReadProjected,
-      expectedColdSchema
+      isReadProjected
     );
     const encoded = encodePresenceServerFrame({
       ...projectedState,
@@ -422,28 +319,19 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
   const broadcastPresenceToAll = (slot: Slot, state: SyncPresencePeerState) => {
     const now = nowMs();
     let fullRaw: string | null = null;
-    const expectedColdSchema = slot.lastKnownSchema ?? getCachedServerSchema();
 
     for (const other of [...slot.peers]) {
       if (!live(other, now)) continue;
       const readProjected =
         other.lens === null && isProjectedGrant(other.grant, slot.name);
-      const needsSchemaFilter =
-        other.schema !== '' &&
-        (slot.room !== null
-          ? other.schema !== slot.room.schema
-          : schemaLenses !== undefined &&
-            (expectedColdSchema === null ||
-              other.schema !== expectedColdSchema));
 
-      if (other.lens !== null || readProjected || needsSchemaFilter) {
+      if (other.lens !== null || readProjected) {
         deliverPresenceFrameToPeer(
           other,
           state,
           slot.room,
           slot.name,
-          readProjected,
-          expectedColdSchema
+          readProjected
         );
       } else {
         fullRaw ??= encodePresenceServerFrame({

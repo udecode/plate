@@ -60,8 +60,7 @@ export type ServerPresenceDeliveryHelpers = Readonly<{
     state: SyncPresencePeerState,
     room: LoadedRoom | null,
     roomName: string,
-    readProjected?: boolean,
-    expectedColdSchema?: string | null
+    readProjected?: boolean
   ) => void;
   dropSelectionKeepMetadata: (
     state: SyncPresencePeerState
@@ -79,8 +78,7 @@ export type ServerPresenceDeliveryHelpers = Readonly<{
     recipient: Peer,
     room: LoadedRoom | null | undefined,
     roomName: string,
-    readProjected?: boolean,
-    expectedColdSchema?: string | null
+    readProjected?: boolean
   ) => SyncPresencePeerState;
   pruneRoomActorLeases: (
     name: string,
@@ -105,7 +103,6 @@ export const createServerPresenceDelivery = (
 ) => {
   const {
     enqueueSlotTurn,
-    getCachedServerSchema,
     grantReadOptions,
     hostHooks,
     isProjectedGrant,
@@ -115,7 +112,6 @@ export const createServerPresenceDelivery = (
     projectLensForRoom,
     projectRead,
     resolveGrantLens,
-    schemaLenses,
     slotOf,
     storage,
     syncRoomOnPeek,
@@ -250,31 +246,19 @@ export const createServerPresenceDelivery = (
   ) => {
     const now = nowMs();
     let fullRaw: string | null = null;
-    const expectedColdSchema =
-      (sender.schema !== '' ? sender.schema : null) ??
-      slot.lastKnownSchema ??
-      getCachedServerSchema();
 
     for (const other of [...slot.peers]) {
       if (other === sender || !live(other, now)) continue;
       const readProjected =
         other.lens === null && isProjectedGrant(other.grant, slot.name);
-      const needsSchemaFilter =
-        other.schema !== '' &&
-        (slot.room !== null
-          ? other.schema !== slot.room.schema
-          : schemaLenses !== undefined &&
-            (expectedColdSchema === null ||
-              other.schema !== expectedColdSchema));
 
-      if (other.lens !== null || readProjected || needsSchemaFilter) {
+      if (other.lens !== null || readProjected) {
         deliverPresenceFrameToPeer(
           other,
           state,
           slot.room,
           slot.name,
-          readProjected,
-          expectedColdSchema
+          readProjected
         );
       } else {
         fullRaw ??= encodePresenceServerFrame({

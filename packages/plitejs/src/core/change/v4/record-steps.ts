@@ -90,7 +90,7 @@ export const readRecordMeta = (
     : { baseWriteId: entry.baseWriteId };
 };
 
-export const recordSetMemberKey = (field: string, item: unknown): string =>
+const recordSetMemberKey = (field: string, item: unknown): string =>
   `${field}\u0001${canonicalRecordJson(item)}`;
 
 const recordCounterWriteKey = (field: string, writeId: string): string =>

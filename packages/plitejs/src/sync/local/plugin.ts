@@ -48,7 +48,6 @@ import type {
 } from '../../interfaces/branch';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
-import type { SchemaLensGraph } from '../../interfaces/schema-lens';
 import type { CapabilityRevocation, CapabilityToken } from '../wire/capability';
 import { doesChangeIntersectComposition } from '../wire/composing-scope';
 import type { DidKey, SigningInput } from '../wire/did-key';
@@ -209,7 +208,6 @@ export type LocalSyncPluginOptions = Readonly<{
   resource?: string;
   /** Optional convergent G-Set capability revocations. */
   revocations?: readonly CapabilityRevocation[];
-  schemaLenses?: SchemaLensGraph;
   /** Signature verification policy on `importBatch` (defaults to `'verify-if-present'`). */
   signaturePolicy?: OplogSignaturePolicy;
   /** Optional default Ed25519 signer signing local commits before flush/export. */
@@ -1635,9 +1633,6 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             : {}),
           ...(options.revocations !== undefined
             ? { revocations: options.revocations }
-            : {}),
-          ...(options.schemaLenses !== undefined
-            ? { schemaLenses: options.schemaLenses }
             : {}),
           ...(options.signaturePolicy !== undefined
             ? { signaturePolicy: options.signaturePolicy }

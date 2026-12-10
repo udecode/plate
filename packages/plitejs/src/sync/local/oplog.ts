@@ -10,7 +10,6 @@ import {
   getV4RecordSteps,
 } from '../../core/change/document-change';
 import { cloneJson, isRecord } from '../../core/change/json';
-import type { JsonEditorValue } from '../../core/change/tokens';
 import { gridSchemaSpecOf } from '../../core/change/v4/grid';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
@@ -21,21 +20,17 @@ import {
   type RecordCrdtState,
   type RecordStamp,
 } from '../../core/record-crdt';
-import { getValueRecords, showValueRecords } from '../../core/record-store';
 import {
   registerSetValuedResolver,
   schemaSetValuedResolver,
 } from '../../core/schema-compiler';
-import {
-  isSchemaLensGraph,
-  isSchemaLensWrapperId,
-  SchemaLensError,
-  translateDocumentWithSchemaLens,
-  translateRecordCrdtStateWithSchemaLens,
-} from '../../core/schema-lens';
-import { computeEditorWireSchemaFingerprint } from '../../core/schema-wire-fingerprint';
 import { DEFAULT_SENSITIVITY_LATTICE } from '../../core/sensitivity';
 import { readDocumentSensitivity } from '../../core/sensitivity-document';
+import {
+  computeFullSchemaWireFingerprint,
+  computeLocalOplogSchemaFingerprint,
+  SYNC_RULES,
+} from '../../core/sync-wire-schema';
 import { createEditor } from '../../create-editor';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
@@ -203,7 +198,7 @@ export const createLocalOplog = (
   const { docId } = options;
   const peerId = options.peerId ?? generatePeerId('p');
   const namespace = options.namespace ?? DEFAULT_NAMESPACE;
-  const { schemaLenses, storage } = options;
+  const { storage } = options;
   const { compactAfterOps } = options;
   const defaultSigner = options.signer;
   const defaultCapability = options.capability;
@@ -250,13 +245,6 @@ export const createLocalOplog = (
     throw new LocalSyncError(
       'invalid-payload',
       `Invalid e2ee.retentionBucket "${String(configuredRetentionBucket)}".`
-    );
-  }
-
-  if (schemaLenses !== undefined && !isSchemaLensGraph(schemaLenses)) {
-    throw new LocalSyncError(
-      'invalid-payload',
-      'createLocalOplog schemaLenses must be created with defineSchemaLensGraph().'
     );
   }
 
@@ -311,20 +299,43 @@ export const createLocalOplog = (
   }
 
   let cachedSchemaFingerprint: string | null = null;
+  let cachedLegacySchemaFingerprints: readonly string[] | null = null;
   const getSchemaFingerprint = (): string => {
     if (cachedSchemaFingerprint === null) {
       cachedSchemaFingerprint =
-        computeEditorWireSchemaFingerprint(authorityOwner);
+        computeLocalOplogSchemaFingerprint(authorityOwner);
     }
 
     return cachedSchemaFingerprint;
   };
+  const getLegacySchemaFingerprints = (): readonly string[] => {
+    if (cachedLegacySchemaFingerprints === null) {
+      if (compiledSchema.unknown === 'reject') {
+        cachedLegacySchemaFingerprints = [];
+      } else {
+        const candidates = new Set<string>([
+          computeFullSchemaWireFingerprint(authorityOwner),
+        ]);
+
+        if (compiledSchema.unknown === 'preserve-remote') {
+          candidates.add(
+            computeFullSchemaWireFingerprint(authorityOwner, SYNC_RULES, {
+              overrideUnknown: 'reject',
+            })
+          );
+        }
+        cachedLegacySchemaFingerprints = [...candidates];
+      }
+    }
+
+    return cachedLegacySchemaFingerprints;
+  };
+  const isAcceptedSchemaFingerprint = (candidate: string): boolean =>
+    candidate === getSchemaFingerprint() ||
+    getLegacySchemaFingerprints().includes(candidate);
   const resolveSchemaIdInput = (
     input: EditorSchemaIdentity | string
   ): string => {
-    const resolved = schemaLenses?.version(input);
-
-    if (resolved) return resolved.schema;
     if (typeof input === 'string') return input;
 
     const localIdentity = authorityOwner.read.schema.identity();
@@ -334,43 +345,6 @@ export const createLocalOplog = (
     }
 
     return input.fingerprint;
-  };
-  const translateForeignDoc = (
-    doc: EditorDocumentValue,
-    fromSchema: string,
-    toSchema: string
-  ): EditorDocumentValue => {
-    if (fromSchema === toSchema) return cloneJson(doc);
-    const lens = schemaLenses?.resolve(fromSchema, toSchema) ?? null;
-
-    if (!lens) {
-      throw new SchemaLensError(
-        'no-path',
-        `No schema lens path from "${fromSchema}" to "${toSchema}".`
-      );
-    }
-
-    return translateDocumentWithSchemaLens(
-      doc,
-      lens
-    ) as unknown as EditorDocumentValue;
-  };
-  const translateForeignRecordCrdt = (
-    state: RecordCrdtState,
-    fromSchema: string,
-    toSchema: string
-  ): RecordCrdtState => {
-    if (fromSchema === toSchema) return cloneJson(state);
-    const lens = schemaLenses?.resolve(fromSchema, toSchema) ?? null;
-
-    if (!lens) {
-      throw new SchemaLensError(
-        'no-path',
-        `No schema lens path from "${fromSchema}" to "${toSchema}".`
-      );
-    }
-
-    return translateRecordCrdtStateWithSchemaLens(state, lens);
   };
 
   let initialBaseDocument: EditorDocumentValue;
@@ -403,11 +377,8 @@ export const createLocalOplog = (
     currentVv: Object.freeze({}),
     flushedEntryKeys: new Set<string>(),
     flushedPendingKeys: new Set<string>(),
-    foreignProvenanceDirty: false,
     hasAuthoritativeBase: false,
     knownCapabilities: new Map<string, CapabilityToken>(),
-    knownForeignBaseHashes: new Map<string, Set<string>>(),
-    knownForeignWrapperIdsBySchema: new Map<string, Map<string, string>>(),
     lastBaseAttestation: undefined,
     localCounter: 0,
     maxLamport: 0,
@@ -585,140 +556,6 @@ export const createLocalOplog = (
         : {}),
       signer: signerDid,
     });
-  };
-  const serializeForeignProvenance = (): Readonly<{
-    foreignBaseHashes?: Readonly<Record<string, readonly string[]>>;
-    foreignWrapperIds?: Readonly<
-      Record<string, Readonly<Record<string, string>>>
-    >;
-  }> => {
-    const hashesOut: Record<string, readonly string[]> = {};
-
-    for (const [schemaKey, set] of state.knownForeignBaseHashes) {
-      if (set.size > 0) {
-        hashesOut[schemaKey] = [...set].sort();
-      }
-    }
-    const wrappersOut: Record<string, Readonly<Record<string, string>>> = {};
-
-    for (const [schemaKey, map] of state.knownForeignWrapperIdsBySchema) {
-      if (map.size > 0) {
-        wrappersOut[schemaKey] = Object.fromEntries(
-          [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
-        );
-      }
-    }
-
-    return {
-      ...(Object.keys(hashesOut).length > 0
-        ? { foreignBaseHashes: hashesOut }
-        : {}),
-      ...(Object.keys(wrappersOut).length > 0
-        ? { foreignWrapperIds: wrappersOut }
-        : {}),
-    };
-  };
-  const recordForeignWrapperPairs = (
-    nodes: readonly unknown[],
-    out: Map<string, string>
-  ): void => {
-    for (const item of nodes) {
-      if (!isRecord(item) || !Array.isArray(item.children)) continue;
-      const parentId = typeof item.id === 'string' ? item.id : '';
-
-      if (parentId.length > 0 && !isSchemaLensWrapperId(parentId)) {
-        for (const child of item.children) {
-          if (
-            isRecord(child) &&
-            typeof child.id === 'string' &&
-            child.id.length > 0
-          ) {
-            out.set(child.id, parentId);
-          }
-        }
-      }
-      recordForeignWrapperPairs(item.children, out);
-    }
-  };
-  const recordForeignWrapperPairsFromDoc = (
-    docVal: EditorDocumentValue,
-    schemaKey: string
-  ): void => {
-    let map = state.knownForeignWrapperIdsBySchema.get(schemaKey);
-
-    if (!map) {
-      map = new Map<string, string>();
-      state.knownForeignWrapperIdsBySchema.set(schemaKey, map);
-    }
-    recordForeignWrapperPairs(docVal.children, map);
-    if (docVal.roots) {
-      for (const rootName of Object.keys(docVal.roots)) {
-        if (!Object.hasOwn(docVal.roots, rootName)) continue;
-        const list = docVal.roots[rootName];
-
-        if (Array.isArray(list)) recordForeignWrapperPairs(list, map);
-      }
-    }
-  };
-  const rewriteWrapperIdsInNodes = (
-    nodes: readonly unknown[],
-    wrapperMap: ReadonlyMap<string, string>
-  ): unknown[] =>
-    nodes.map((item) => {
-      if (!isRecord(item) || !Array.isArray(item.children)) return item;
-      const nextChildren = rewriteWrapperIdsInNodes(item.children, wrapperMap);
-      let nextId = item.id;
-
-      if (typeof item.id === 'string' && isSchemaLensWrapperId(item.id)) {
-        for (const child of nextChildren) {
-          if (isRecord(child) && typeof child.id === 'string') {
-            const authoredWrapperId = wrapperMap.get(child.id);
-
-            if (authoredWrapperId !== undefined) {
-              nextId = authoredWrapperId;
-              break;
-            }
-          }
-        }
-      }
-
-      return {
-        ...item,
-        children: nextChildren,
-        ...(nextId !== undefined ? { id: nextId } : {}),
-      };
-    });
-  const rewriteForeignWrapperIdsInDoc = (
-    docVal: JsonEditorValue,
-    wrapperMap: ReadonlyMap<string, string> | undefined
-  ): JsonEditorValue => {
-    if (!wrapperMap || wrapperMap.size === 0) return docVal;
-    const nextRoots = docVal.roots
-      ? Object.fromEntries(
-          Object.entries(docVal.roots).map(([rootName, list]) => [
-            rootName,
-            Array.isArray(list)
-              ? rewriteWrapperIdsInNodes(list, wrapperMap)
-              : list,
-          ])
-        )
-      : undefined;
-
-    const recordStore = getValueRecords(docVal);
-
-    return showValueRecords(
-      {
-        ...docVal,
-        children: rewriteWrapperIdsInNodes(
-          docVal.children,
-          wrapperMap
-        ) as JsonEditorValue['children'],
-        ...(nextRoots !== undefined
-          ? { roots: nextRoots as JsonEditorValue['roots'] }
-          : {}),
-      },
-      recordStore
-    );
   };
   let opsSinceCompact = 0;
   let flushedBaseDocument = false;
@@ -1087,14 +924,10 @@ export const createLocalOplog = (
     ) =>
       filterConditionalRecordInverseSteps(invChange, entryAfterDoc, workingDoc),
     getActiveMaterializeCapLenses: () => activeMaterializeCapLenses,
-    getSchemaFingerprint,
     gridSpec,
     isSetValued,
     mutableRecordSets,
     peerId,
-    recordForeignWrapperPairs,
-    rewriteForeignWrapperIdsInDoc,
-    schemaLenses,
     setFieldsByRecordSet,
     state,
     validateDocument,
@@ -1512,7 +1345,6 @@ export const createLocalOplog = (
         ...(capabilities.length > 0 ? { capabilities } : {}),
         docId,
         entries: ordered,
-        ...serializeForeignProvenance(),
         mode: state.shallowRootState ? 'shallow-snapshot' : 'snapshot',
         ...(pendingList.length > 0 ? { pending: pendingList } : {}),
         schema,
@@ -1745,23 +1577,19 @@ export const createLocalOplog = (
     drainPendingSignatures,
     getSchemaFingerprint,
     gridSpec,
+    isAcceptedSchemaFingerprint,
     isDepSatisfied,
     isEntryIncompatibleWithShallowRoot,
     isEntryRevokedUnder,
     isSetValued,
     materializeSubset,
-    peerId,
     rebuildMaterializedState,
-    recordForeignWrapperPairsFromDoc,
     resolveOfflineLens,
-    schemaLenses,
     sensitivityLattice,
     setActiveMaterializeCapLenses: (lenses) => {
       activeMaterializeCapLenses = lenses;
     },
     state,
-    translateForeignDoc,
-    translateForeignRecordCrdt,
     validateDocument,
   });
 
@@ -3090,11 +2918,7 @@ export const createLocalOplog = (
           (key) => !state.flushedPendingKeys.has(key)
         );
 
-        if (
-          unflushed.length === 0 &&
-          !hasUnflushedPending &&
-          !state.foreignProvenanceDirty
-        ) {
+        if (unflushed.length === 0 && !hasUnflushedPending) {
           return null;
         }
 
@@ -3119,7 +2943,6 @@ export const createLocalOplog = (
           ...(capabilities.length > 0 ? { capabilities } : {}),
           docId,
           entries: unflushed,
-          ...serializeForeignProvenance(),
           mode: 'update',
           ...(flushedPendingList.length > 0
             ? { pending: flushedPendingList }
@@ -3129,7 +2952,6 @@ export const createLocalOplog = (
         const key = await writeChunkToStorage('inc', payload);
 
         if (includeBase) flushedBaseDocument = true;
-        state.foreignProvenanceDirty = false;
         for (const entry of unflushed) {
           state.flushedEntryKeys.add(formatOpId(entry.id));
         }
@@ -3459,52 +3281,30 @@ export const createLocalOplog = (
       }
 
       const expectedSchema = getSchemaFingerprint();
-      let normalizedBase = base;
-      let normalizedRemote = remote;
+      const normalizedBase = base;
+      const normalizedRemote = remote;
 
       if (baseSchema !== undefined) {
         const baseSchemaId = resolveSchemaIdInput(baseSchema);
 
-        if (baseSchemaId !== expectedSchema) {
-          try {
-            normalizedBase = translateForeignDoc(
-              base,
-              baseSchemaId,
-              expectedSchema
-            );
-          } catch (error) {
-            if (error instanceof SchemaLensError) {
-              return Object.freeze({
-                actualSchema: baseSchemaId,
-                expectedSchema,
-                status: 'schema-mismatch',
-              });
-            }
-            throw error;
-          }
+        if (!isAcceptedSchemaFingerprint(baseSchemaId)) {
+          return Object.freeze({
+            actualSchema: baseSchemaId,
+            expectedSchema,
+            status: 'schema-mismatch',
+          });
         }
       }
 
       if (remoteSchema !== undefined) {
         const remoteSchemaId = resolveSchemaIdInput(remoteSchema);
 
-        if (remoteSchemaId !== expectedSchema) {
-          try {
-            normalizedRemote = translateForeignDoc(
-              remote,
-              remoteSchemaId,
-              expectedSchema
-            );
-          } catch (error) {
-            if (error instanceof SchemaLensError) {
-              return Object.freeze({
-                actualSchema: remoteSchemaId,
-                expectedSchema,
-                status: 'schema-mismatch',
-              });
-            }
-            throw error;
-          }
+        if (!isAcceptedSchemaFingerprint(remoteSchemaId)) {
+          return Object.freeze({
+            actualSchema: remoteSchemaId,
+            expectedSchema,
+            status: 'schema-mismatch',
+          });
         }
       }
 

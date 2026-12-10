@@ -1,0 +1,18 @@
+---
+id: 2026-12-10-schema-decoupled-sync-ui
+date: 2026-12-10
+status: draft
+kind: new
+summary: 'Add UnknownElement fallback component and update sync status UI for protocol and unservable stop reasons'
+change: { 'type': 'source', 'date': '2026-12-10', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-10-unknown-element-6f2b9a11","kind":"new","migrationNotes":[]} -->
+
+- **`unknown-element`**: Add `UnknownElement` and `renderUnknownElement` for locked block cards and inline pills under `unknown: 'preserve-remote'`, showing `Refresh to edit` or `Refresh to delete` when `childRoots` are attached.
+
+<!-- entry: {"id":"2026-12-10-sync-stop-taxonomy-3c8e4d29","kind":"behavior","migrationNotes":[]} -->
+
+- **`sync-status-indicator`**, **`sync-review`**, **`artifact-whiteboard`**, **`artifact-sheets`**: Handle `'protocol'` stops with a calm refresh prompt and `'unservable'` stops as read-only without reconnect or reload loops.

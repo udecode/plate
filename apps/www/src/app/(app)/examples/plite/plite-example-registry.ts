@@ -68,6 +68,7 @@ export const EXAMPLE_NAMES_AND_PATHS = [
   ['Schema Reconfiguration', 'schema-reconfiguration'],
   ['Search Highlighting', 'search-highlighting'],
   ['Shadow DOM', 'shadow-dom'],
+  ['Unknown Preserve', 'unknown-preserve'],
   ['Styling', 'styling'],
   ['Sync Collaboration', 'sync-collaboration'],
   ['Synced Blocks', 'synced-blocks'],
@@ -89,6 +90,7 @@ export const HIDDEN_EXAMPLES = [
   'persistent-annotation-anchors',
   'render-contract',
   'schema-reconfiguration',
+  'unknown-preserve',
   'widget-replace-decorations',
 ] as const;
 

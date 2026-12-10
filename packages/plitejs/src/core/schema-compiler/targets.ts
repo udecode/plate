@@ -1,4 +1,5 @@
 import type {
+  EditorSchemaUnknownPolicy,
   SchemaElementTarget,
   SchemaPropertyKey,
   SchemaTarget,
@@ -207,7 +208,7 @@ export type TargetSchemaLookup = Readonly<{
     groups: ReadonlyMap<string, ReadonlySet<string>>;
   }>;
   roots: ReadonlyMap<string, unknown>;
-  unknown: 'preserve' | 'reject';
+  unknown: EditorSchemaUnknownPolicy;
 }>;
 
 export const matchesCompiledSchemaTarget = (
@@ -325,7 +326,7 @@ const representativeTypes = (
 
   const types = [
     ...schema.elements.byType.keys(),
-    ...(schema.unknown === 'preserve' ? [UNKNOWN_TYPE] : []),
+    ...(schema.unknown !== 'reject' ? [UNKNOWN_TYPE] : []),
   ];
 
   for (const type of types) {

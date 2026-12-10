@@ -21,12 +21,10 @@ import {
   createEditor,
   defineEditorSchema,
   defineLens,
-  defineSchemaLensGraph,
   DocumentChange,
   evaluateMutationBudget,
   measureMutationBudget,
   openSpeculativeLane,
-  renameField,
   schema,
   tightestMutationBudget,
   validateMutationBudget,
@@ -940,113 +938,6 @@ const checkConfinementAndBatching = async () => {
   host2Conn.close();
   scopedConn.close();
   viewerConn.close();
-
-  // Pure #18 schema-lens peer preserves viewport, followPeerId, and reservation when selection drops.
-  const v1Schema = defineEditorSchema('s18-doc', {
-    elements: {
-      p: schema.element.textBlock(),
-    },
-    id: 's18-doc',
-    root: schema.content.type('p', { min: 1 }),
-    unknown: 'preserve',
-    version: 1,
-  });
-  const v2Schema = defineEditorSchema('s18-doc', {
-    elements: {
-      p: schema.element.textBlock(),
-    },
-    id: 's18-doc',
-    root: schema.content.type('p', { min: 1 }),
-    unknown: 'preserve',
-    version: 2,
-  });
-  const v1Hash = await schemaFingerprintOf(
-    createEditor({
-      initialValue: {
-        children: [{ children: [{ text: 'hi' }], id: 'b1', type: 'p' }],
-      },
-      plugins: [v1Schema],
-    })
-  );
-  const v2Hash = await schemaFingerprintOf(
-    createEditor({
-      initialValue: {
-        children: [{ children: [{ text: 'hi' }], id: 'b1', type: 'p' }],
-      },
-      plugins: [v2Schema],
-    })
-  );
-  const lensGraph = defineSchemaLensGraph({
-    edges: [
-      {
-        from: 'v1',
-        lens: renameField({ element: 'p', from: 'legacyTone', to: 'tone' }),
-        to: 'v2',
-      },
-    ],
-    versions: [
-      { id: 'v1', schema: v1Hash },
-      { id: 'v2', schema: v2Hash },
-    ],
-  });
-  const v2Server = createSyncServer({
-    authorize: ({ token }) => ({ access: 'edit', actor: token, decide: true }),
-    editor: () =>
-      createEditor({
-        initialValue: {
-          children: [{ children: [{ text: 'hi' }], id: 'b1', type: 'p' }],
-        },
-        plugins: [v2Schema],
-      }),
-    schemaLenses: lensGraph,
-    storage: memoryStorage(),
-  });
-  const v1Inbox: string[] = [];
-  const v1Conn = connectRaw(
-    v2Server,
-    { room: 's18-room', token: 'old-peer' },
-    (data) => v1Inbox.push(data)
-  );
-
-  await v1Conn.receive(
-    JSON.stringify({
-      epoch: null,
-      protocol: SYNC_PROTOCOL,
-      room: 's18-room',
-      schema: v1Hash,
-      type: 'hello',
-      version: null,
-    })
-  );
-  v1Inbox.length = 0;
-  await v2Server.setPresence(
-    's18-room',
-    { access: 'edit', actor: 'agent-v2', decide: true },
-    {
-      followPeerId: 'other-1',
-      reservation: { blocks: ['b1'] },
-      selection: {
-        anchor: { id: 'missing-id', offset: 0 },
-        focus: { id: 'missing-id', offset: 0 },
-      },
-      version: 0,
-      viewport: { spotlight: true, x: 5, y: 15 },
-    },
-    { leaseId: 'a1' }
-  );
-  const v1Presence = v1Inbox
-    .map(parsePresenceServerFrame)
-    .find(
-      (f): f is Extract<NonNullable<typeof f>, { type: 'presence' }> =>
-        f?.type === 'presence'
-    );
-
-  assert.ok(v1Presence !== undefined);
-  assert.equal(v1Presence.selection, null);
-  assert.deepEqual(v1Presence.viewport, { spotlight: true, x: 5, y: 15 });
-  assert.equal(v1Presence.followPeerId, 'other-1');
-  assert.deepEqual(v1Presence.reservation?.blocks, ['b1']);
-  v1Conn.close();
 
   // Bounded `deliverPresenceState` batching across 120 leases with ~3 KiB reservations (~360 KiB > 256 KiB).
   const batchServer = createSyncServer({

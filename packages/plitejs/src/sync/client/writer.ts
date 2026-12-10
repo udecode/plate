@@ -1891,7 +1891,11 @@ export const createWriter = ({
           active.resolve({ kind: 'stale', reason: 'room-head' });
         } else if (receipt.reason === 'grant' || receipt.reason === 'policy') {
           active.resolve({ kind: 'blocked', reason: 'write-policy' });
-        } else if (receipt.reason === 'hello' || receipt.reason === 'schema') {
+        } else if (
+          receipt.reason === 'hello' ||
+          receipt.reason === 'protocol' ||
+          receipt.reason === 'unservable'
+        ) {
           active.resolve({ kind: 'blocked', reason: 'room-unavailable' });
         } else {
           active.resolve({ kind: 'blocked', reason: 'rewritten' });
@@ -1989,7 +1993,11 @@ export const createWriter = ({
         link?.rejoin();
       } else if (receipt.reason === 'epoch') {
         stop({ epoch: receipt.epoch, kind: 'epoch' });
-      } else if (receipt.reason === 'ahead' || receipt.reason === 'schema') {
+      } else if (
+        receipt.reason === 'ahead' ||
+        receipt.reason === 'protocol' ||
+        receipt.reason === 'unservable'
+      ) {
         stop({ kind: receipt.reason });
       } else if (receipt.reason === 'size') {
         keep(batch, { kind: 'size' });

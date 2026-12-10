@@ -15,7 +15,11 @@ import type { RepresentationRepairSink } from './slice-fit/fit-report';
 import { textPropertiesEqual } from './value-codec';
 
 type Text = Extract<Descendant, { text: string }>;
-type InlineSchema = Readonly<{ isInline: (node: Node) => boolean }>;
+type InlineSchema = Readonly<{
+  allowsUnknownInline?: boolean;
+  isInline: (node: Node) => boolean;
+  isOpaqueUnknownElement?: (node: Element) => boolean;
+}>;
 
 type ContentKind = 'blocks' | 'text';
 
@@ -90,7 +94,11 @@ const plainEmptyText = (
 };
 
 const isInlineNode = (schema: InlineSchema, node: Descendant | undefined) =>
-  node !== undefined && ElementApi.isElement(node) && schema.isInline(node);
+  node !== undefined &&
+  ElementApi.isElement(node) &&
+  (schema.isInline(node) ||
+    (schema.allowsUnknownInline === true &&
+      schema.isOpaqueUnknownElement?.(node) === true));
 
 const collectInlineContent = (
   schema: InlineSchema,
@@ -380,9 +388,14 @@ export const canonicalizeContentChildren = (
 ): readonly Descendant[] => {
   if (contentKindOf(content) === 'blocks') return children;
 
+  const schema = content.allowsUnknownElements
+    ? { ...options.schema, allowsUnknownInline: true }
+    : options.schema;
+
   return canonicalizeInlineChildren(children, {
     ...options,
     fillsEmpty: admitsEmptyText(content),
+    schema,
   });
 };
 

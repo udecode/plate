@@ -7,13 +7,13 @@ import { cloneValue } from '../core/clone';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { registerEditorTransactionGuard } from '../core/public-state';
 import {
-  computeEditorWireSchemaFingerprint,
-  SYNC_RULES,
-} from '../core/schema-wire-fingerprint';
-import {
   createSelectionBookmark,
   resolveSelectionBookmark,
 } from '../core/selection-bookmark';
+import {
+  computeFullSchemaWireFingerprint,
+  SYNC_RULES,
+} from '../core/sync-wire-schema';
 import type { DecorationSource } from '../interfaces/decoration';
 import type { Editor } from '../interfaces/editor';
 import type { EditorSelection } from '../interfaces/selection';
@@ -122,7 +122,7 @@ export const createRemoteEditorHost = <
     'maxMessageBytes'
   );
   const handlers = (options.handlers ?? {}) as RemoteEditorHandlerMap<TEditor>;
-  const schemaFingerprint = computeEditorWireSchemaFingerprint(
+  const schemaFingerprint = computeFullSchemaWireFingerprint(
     ownerEditor,
     SYNC_RULES
   );

@@ -1,67 +1,36 @@
-import { DocumentChange } from '../../core/change/document-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import { cloneValue } from '../../core/clone';
 import { isEditorLens } from '../../core/lens';
 import { projectDocumentWithLens } from '../../core/lens-change-project';
 import type { LensProjectionSnapshot } from '../../core/lens-runtime';
-import {
-  getSchemaLensGraphValidator,
-  translateDocumentChangeWithSchemaLens,
-  translateDocumentWithSchemaLens,
-} from '../../core/schema-lens';
 import type { SensitivityLattice } from '../../core/sensitivity';
 import { createSensitivityLens } from '../../core/sensitivity-lens';
 import type { AnyEditor } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
-import type { SchemaLens, SchemaLensGraph } from '../../interfaces/schema-lens';
 import { capabilityScopeToLens, composeLenses } from '../wire/capability-lens';
 import { utf8ByteLength } from '../wire/chunking';
-import {
-  documentOf,
-  type SyncEntry,
-  type SyncServerMessage,
-} from '../wire/protocol';
+import { documentOf, type SyncServerMessage } from '../wire/protocol';
 import { type SyncClock, uuidForClock } from '../wire/transport';
 import type { SyncGrant } from './grant';
-import { attempt, entryOf, entrySchemaAt } from './server-helpers';
-import type {
-  LoadedRoom,
-  Peer,
-  RoomHistoryResult,
-  SyncLensContext,
-  TranslateDocResult,
-} from './server-types';
+import { entryOf } from './server-helpers';
+import type { LoadedRoom, Peer, SyncLensContext } from './server-types';
 import type { SyncStorage } from './storage';
 
 export type ServerProjectionDeps = Readonly<{
   effectiveReadBytes: number;
-  historyOf: (
-    room: LoadedRoom,
-    base: number
-  ) => Promise<RoomHistoryResult | null> | RoomHistoryResult | null;
   projectRead?: (
     document: JsonEditorValue,
     grant: SyncGrant
   ) => JsonEditorValue;
   projectionKey?: (grant: SyncGrant, context: SyncLensContext) => string;
-  resolveLensBetween: (
-    fromSchema: string,
-    toSchema: string
-  ) => SchemaLens | null;
   resolveLensOption?: (
     grant: SyncGrant,
     context: SyncLensContext
   ) => EditorLens | null;
   resolvedMaxDocumentBytes: number;
-  schemaLenses?: SchemaLensGraph;
   sensitivityLattice: SensitivityLattice;
   serverClock: SyncClock;
   storage: SyncStorage;
-  translateDocForPeer: (
-    room: LoadedRoom,
-    canonicalDoc: JsonEditorValue,
-    peerSchema: string
-  ) => TranslateDocResult;
 }>;
 
 export const createServerProjectionController = (
@@ -69,27 +38,20 @@ export const createServerProjectionController = (
 ) => {
   const {
     effectiveReadBytes,
-    historyOf,
     projectRead,
     projectionKey,
-    resolveLensBetween,
     resolveLensOption,
     resolvedMaxDocumentBytes,
-    schemaLenses,
     sensitivityLattice,
     serverClock,
     storage,
-    translateDocForPeer,
   } = deps;
 
   const catchUpOf = async (
     room: LoadedRoom,
-    version: number | null,
-    peerSchema: string = room.schema
-  ): Promise<SyncServerMessage | 'schema-refused' | null> => {
+    version: number | null
+  ): Promise<SyncServerMessage | null> => {
     if (version === room.head) return null;
-    const isForeignPeer = peerSchema !== room.schema;
-    const hasBoundaries = room.schemaBoundaries.length > 0;
 
     if (
       version !== null &&
@@ -98,212 +60,21 @@ export const createServerProjectionController = (
       version >= (await storage.reach(room.name, effectiveReadBytes))
     ) {
       const entries = await storage.entries(room.name, version);
+      const mapped = entries.map(entryOf);
+      const candidate: SyncServerMessage = {
+        entries: mapped,
+        from: version,
+        type: 'entries',
+      };
+      const candidateBytes = utf8ByteLength(JSON.stringify(candidate));
 
-      if (!isForeignPeer && !hasBoundaries) {
-        const mapped = entries.map(entryOf);
-        const candidate: SyncServerMessage = {
-          entries: mapped,
-          from: version,
-          type: 'entries',
-        };
-        const candidateBytes = utf8ByteLength(JSON.stringify(candidate));
-
-        if (candidateBytes <= resolvedMaxDocumentBytes) {
-          return candidate;
-        }
-      } else {
-        const startHist = await historyOf(room, version);
-
-        if (startHist) {
-          let canonicalDoc = startHist.baseValue;
-          const initialPeer = translateDocForPeer(
-            room,
-            canonicalDoc,
-            peerSchema
-          );
-
-          if (!initialPeer.ok) return 'schema-refused';
-
-          let peerDoc = initialPeer.document;
-          const peerValidator =
-            isForeignPeer && schemaLenses
-              ? getSchemaLensGraphValidator(schemaLenses, peerSchema)
-              : null;
-          const translatedEntries: SyncEntry[] = [];
-          let ok = true;
-
-          for (const entry of entries) {
-            const eSchema = entrySchemaAt(
-              room.schemaBoundaries,
-              room.schema,
-              entry.version
-            );
-            const rawChange = attempt(() =>
-              DocumentChange.fromJSON(entry.change)
-            );
-
-            if (!rawChange) {
-              ok = false;
-              break;
-            }
-
-            if (eSchema === peerSchema) {
-              const nextPeer = attempt(() =>
-                documentOf(rawChange.apply(peerDoc))
-              );
-
-              if (!nextPeer) {
-                ok = false;
-                break;
-              }
-              if (eSchema !== room.schema) {
-                const toCanonical = resolveLensBetween(eSchema, room.schema);
-                const canonicalDelta =
-                  toCanonical &&
-                  attempt(() =>
-                    translateDocumentChangeWithSchemaLens({
-                      base: peerDoc,
-                      change: rawChange,
-                      lens: toCanonical,
-                      targetBase: canonicalDoc,
-                    })
-                  );
-
-                if (!canonicalDelta) {
-                  ok = false;
-                  break;
-                }
-                const nextCanonical = attempt(() =>
-                  documentOf(canonicalDelta.apply(canonicalDoc))
-                );
-
-                if (!nextCanonical) {
-                  ok = false;
-                  break;
-                }
-                canonicalDoc = nextCanonical;
-              } else {
-                canonicalDoc = nextPeer;
-              }
-              peerDoc = nextPeer;
-              translatedEntries.push(entryOf(entry));
-              continue;
-            }
-
-            const lensToPeer = resolveLensBetween(eSchema, peerSchema);
-
-            if (!lensToPeer) {
-              ok = false;
-              break;
-            }
-
-            let entryBaseDoc = canonicalDoc;
-
-            if (eSchema !== room.schema) {
-              const canonicalToEntry = resolveLensBetween(room.schema, eSchema);
-              const derived =
-                canonicalToEntry &&
-                attempt(() =>
-                  documentOf(
-                    translateDocumentWithSchemaLens(
-                      canonicalDoc,
-                      canonicalToEntry
-                    )
-                  )
-                );
-
-              if (!derived) {
-                ok = false;
-                break;
-              }
-              entryBaseDoc = derived;
-            }
-
-            const translatedChange = attempt(() =>
-              translateDocumentChangeWithSchemaLens({
-                base: entryBaseDoc,
-                change: rawChange,
-                lens: lensToPeer,
-                targetBase: peerDoc,
-              })
-            );
-
-            if (!translatedChange) {
-              ok = false;
-              break;
-            }
-            const nextPeer = attempt(() =>
-              documentOf(translatedChange.apply(peerDoc))
-            );
-
-            if (
-              !nextPeer ||
-              (peerValidator && !peerValidator.validateDocument(nextPeer))
-            ) {
-              ok = false;
-              break;
-            }
-
-            let canonicalStep: DocumentChange | null = rawChange;
-
-            if (eSchema !== room.schema) {
-              const entryToCanonical = resolveLensBetween(eSchema, room.schema);
-
-              canonicalStep =
-                entryToCanonical &&
-                attempt(() =>
-                  translateDocumentChangeWithSchemaLens({
-                    base: entryBaseDoc,
-                    change: rawChange,
-                    lens: entryToCanonical,
-                    targetBase: canonicalDoc,
-                  })
-                );
-            }
-
-            const nextCanonical =
-              canonicalStep &&
-              attempt(() => documentOf(canonicalStep.apply(canonicalDoc)));
-
-            if (!nextCanonical) {
-              ok = false;
-              break;
-            }
-            canonicalDoc = nextCanonical;
-            peerDoc = nextPeer;
-            translatedEntries.push({
-              change: translatedChange.toJSON(),
-              seq: entry.seq,
-              version: entry.version,
-              writer: entry.writer,
-            });
-          }
-
-          if (ok) {
-            const candidate: SyncServerMessage = {
-              entries: translatedEntries,
-              from: version,
-              type: 'entries',
-            };
-
-            if (
-              utf8ByteLength(JSON.stringify(candidate)) <=
-              resolvedMaxDocumentBytes
-            ) {
-              return candidate;
-            }
-          }
-          if (!ok && isForeignPeer) return 'schema-refused';
-        }
+      if (candidateBytes <= resolvedMaxDocumentBytes) {
+        return candidate;
       }
     }
 
-    const snap = translateDocForPeer(room, documentOf(room.value), peerSchema);
-
-    if (!snap.ok) return 'schema-refused';
-
     return {
-      document: snap.document,
+      document: documentOf(room.value),
       type: 'snapshot',
       version: room.head,
     };

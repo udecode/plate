@@ -16,6 +16,7 @@ import {
   freezeContentProgram,
   resolveGroupClosure,
   resolveMembership,
+  ruleAllowsUnknownBlocks,
 } from './content';
 import { compileSchemaRecordSets } from './runtime-bindings';
 import { cloneElementTarget, targetCombinationIsSatisfiable } from './targets';
@@ -151,12 +152,16 @@ export const compileSchemaElementsAndPrograms = (
   }
   const unknownPolicy = definition.unknown ?? 'reject';
 
-  if (unknownPolicy !== 'preserve' && unknownPolicy !== 'reject') {
+  if (
+    unknownPolicy !== 'preserve' &&
+    unknownPolicy !== 'preserve-remote' &&
+    unknownPolicy !== 'reject'
+  ) {
     compileFailure(
       'invalid-unknown-policy',
       `${
         derived ? 'Derived editor schema' : `Editor schema "${definition.id}"`
-      } unknown policy must be "preserve" or "reject".`,
+      } unknown policy must be "preserve", "preserve-remote", or "reject".`,
       [identitySource],
       'schema.unknown'
     );
@@ -690,7 +695,13 @@ export const compileSchemaElementsAndPrograms = (
         source.path
       );
     }
-    if (element.behavior.inline && program.allowsUnknownElements) {
+    const allowsUnknownBlocks = ruleAllowsUnknownBlocks(
+      element.content.allowed,
+      textGroups,
+      unknownPolicy
+    );
+
+    if (element.behavior.inline && allowsUnknownBlocks) {
       compileFailure(
         'inline-content-rejects-unknown-elements',
         `Schema inline element "${element.type}" allows unknown element children, but undeclared elements cannot be proven inline.`,
@@ -702,12 +713,12 @@ export const compileSchemaElementsAndPrograms = (
     if (
       (program.allowsText || inlineChildTypes.length > 0) &&
       (blockChildTypes.length > 0 ||
-        program.allowsUnknownElements ||
+        allowsUnknownBlocks ||
         (program.prefix?.length ?? 0) > 0)
     ) {
       const mixedWith = [
         ...(blockChildTypes.length > 0 ? ['blocks'] : []),
-        ...(program.allowsUnknownElements ? ['undeclared elements'] : []),
+        ...(allowsUnknownBlocks ? ['undeclared elements'] : []),
         ...((program.prefix?.length ?? 0) > 0 ? ['a required prefix'] : []),
       ].join(' and ');
       const prefixSources = (program.prefix ?? []).map(

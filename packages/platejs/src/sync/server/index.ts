@@ -262,8 +262,6 @@ export {
   type SyncRequest,
   type SyncRoomEvent,
   type SyncRoomUpdateResult,
-  type SyncSchemaBoundary,
-  type SyncSchemaBoundaryInput,
   type SyncSchemaUpdate,
   type SyncServer,
   type SyncServerApplyFederatedErasureOptions,

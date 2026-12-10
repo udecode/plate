@@ -37,7 +37,8 @@ export type SyncStop =
   | Readonly<{ kind: 'ahead' }>
   | Readonly<{ kind: 'invalid' }>
   | Readonly<{ kind: 'join'; reason: SyncJoinRefusal }>
-  | Readonly<{ kind: 'schema' }>;
+  | Readonly<{ kind: 'protocol' }>
+  | Readonly<{ kind: 'unservable' }>;
 
 export type SyncClientState = Readonly<{
   access?: SyncAccess;

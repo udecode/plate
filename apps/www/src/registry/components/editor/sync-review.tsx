@@ -536,27 +536,58 @@ export function SyncReview({
       data-sync-review=""
     >
       {isStopped && (
-        <Alert data-sync-stopped={status.stoppedReason} variant="destructive">
+        <Alert
+          data-sync-stopped={status.stoppedReason}
+          variant={
+            status.stoppedReason === 'protocol' ? 'default' : 'destructive'
+          }
+        >
           <TriangleAlertIcon className="size-4" />
-          <AlertTitle>Sync stopped ({status.stoppedReason})</AlertTitle>
+          <AlertTitle>
+            {status.stoppedReason === 'protocol'
+              ? 'Update available'
+              : status.stoppedReason === 'unservable'
+                ? 'Sync unavailable (read-only)'
+                : `Sync stopped (${status.stoppedReason})`}
+          </AlertTitle>
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>
-              This session cannot send edits until it reconnects to the current
-              room state.
+              {status.stoppedReason === 'protocol'
+                ? 'A newer version is available. Refresh to keep syncing.'
+                : status.stoppedReason === 'unservable'
+                  ? 'This page cannot sync with the server right now. Copy or export any unsynced edits below.'
+                  : 'This session cannot send edits until it reconnects to the current room state.'}
             </span>
-            <Button
-              data-sync-action="recover"
-              disabled={recovering}
-              onClick={() => {
-                void handleRecover();
-              }}
-              size="sm"
-              type="button"
-              variant="outline"
-            >
-              <RefreshCwIcon data-icon="inline-start" />
-              {recovering ? 'Recovering…' : 'Recover'}
-            </Button>
+            {status.stoppedReason === 'protocol' ? (
+              <Button
+                data-sync-action="refresh"
+                onClick={() => {
+                  if (typeof window !== 'undefined') {
+                    window.location.reload();
+                  }
+                }}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <RefreshCwIcon data-icon="inline-start" />
+                Refresh
+              </Button>
+            ) : status.stoppedReason === 'unservable' ? null : (
+              <Button
+                data-sync-action="recover"
+                disabled={recovering}
+                onClick={() => {
+                  void handleRecover();
+                }}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <RefreshCwIcon data-icon="inline-start" />
+                {recovering ? 'Recovering…' : 'Recover'}
+              </Button>
+            )}
           </AlertDescription>
         </Alert>
       )}

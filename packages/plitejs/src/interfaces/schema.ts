@@ -369,10 +369,18 @@ export type SchemaPropertyDefinition =
   | SchemaElementPropertyDefinition
   | SchemaTextPropertyDefinition;
 
+/** Content rule matching any declared element in a named group, optionally admitting unknown elements under preserve policies. */
+export type SchemaContentGroupRule = Readonly<{
+  group: string;
+  kind: 'group';
+  /** When true under preserve modes, admits unknown elements matching this parent's placement. */
+  open?: true;
+}>;
+
 export type SchemaContentRule =
   | Readonly<{ kind: 'all'; rules: readonly SchemaContentRule[] }>
   | Readonly<{ kind: 'any'; rules: readonly SchemaContentRule[] }>
-  | Readonly<{ group: string; kind: 'group' }>
+  | SchemaContentGroupRule
   | Readonly<{ kind: 'not'; rule: SchemaContentRule }>
   | Readonly<{ kind: 'open-blocks' }>
   | Readonly<{ kind: 'text' }>
@@ -1207,7 +1215,10 @@ export type EditorSchemaProperty = Readonly<{
   value: PropertyValueDescriptor;
 }>;
 
-export type EditorSchemaUnknownPolicy = 'preserve' | 'reject';
+export type EditorSchemaUnknownPolicy =
+  | 'preserve'
+  | 'preserve-remote'
+  | 'reject';
 
 /** Exact semantic identity for a schema without application-owned lineage. */
 export type DerivedEditorSchemaIdentity = Readonly<{
@@ -2349,7 +2360,9 @@ export type SchemaValue<TSchema extends EditorSchemaPlugin> = ReadonlyArray<
       ? Element
       :
           | SchemaElementFor<TSchema>
-          | (SchemaDefinitionOf<TSchema>['unknown'] extends 'preserve'
+          | (SchemaDefinitionOf<TSchema>['unknown'] extends
+              | 'preserve'
+              | 'preserve-remote'
               ? PreservedSchemaElement<TSchema>
               : never)
 > &

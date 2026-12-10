@@ -1305,7 +1305,7 @@ type TextBlockContent = SchemaContent<
     kind: 'any';
     rules: readonly [
       Readonly<{ kind: 'text' }>,
-      Readonly<{ group: 'inline'; kind: 'group' }>,
+      Readonly<{ group: 'inline'; kind: 'group'; open: true }>,
     ];
   }>,
   Readonly<{ default: 'text'; min: 1 }>
@@ -1358,7 +1358,9 @@ function textBlock(
         'any',
         [
           content(Object.freeze({ kind: 'text' })),
-          content(Object.freeze({ group: 'inline', kind: 'group' })),
+          content(
+            Object.freeze({ group: 'inline', kind: 'group', open: true })
+          ),
         ],
         { default: 'text', min: 1 }
       ),
@@ -1455,11 +1457,19 @@ type SchemaContentApi = Readonly<{
   ) => SchemaContent<CombinedContentRule<'any', TInputs>, TOptions>;
   group: <
     const TGroup extends string,
-    const TOptions extends SchemaContentOptions = {},
+    const TOptions extends SchemaContentOptions & Readonly<{ open?: true }> =
+      {},
   >(
     group: TGroup,
     options?: TOptions
-  ) => SchemaContent<Readonly<{ group: TGroup; kind: 'group' }>, TOptions>;
+  ) => SchemaContent<
+    Readonly<
+      { group: TGroup; kind: 'group' } & (TOptions extends { open: true }
+        ? { open: true }
+        : {})
+    >,
+    Omit<TOptions, 'open'>
+  >;
   prefix: <
     const TRequired extends readonly [PrefixInput, ...PrefixInput[]],
     const TRest extends SchemaContent,
@@ -1637,14 +1647,30 @@ const schemaContent: SchemaContentApi = {
   },
   group: <
     const TGroup extends string,
-    const TOptions extends SchemaContentOptions = {},
+    const TOptions extends SchemaContentOptions & Readonly<{ open?: true }> =
+      {},
   >(
     group: TGroup,
     options: TOptions = {} as TOptions
   ) => {
     assertNonEmpty(group, 'Schema content group');
+    const { open, ...contentOptions } = options;
 
-    return content(Object.freeze({ group, kind: 'group' }), options);
+    if (open !== undefined && !open) {
+      throw new Error('Schema content group open option must be true.');
+    }
+
+    const rule = Object.freeze(
+      open
+        ? { group, kind: 'group' as const, open: true as const }
+        : { group, kind: 'group' as const }
+    ) as Readonly<
+      { group: TGroup; kind: 'group' } & (TOptions extends { open: true }
+        ? { open: true }
+        : {})
+    >;
+
+    return content(rule, contentOptions);
   },
   prefix: <
     const TRequired extends readonly [PrefixInput, ...PrefixInput[]],
@@ -1875,8 +1901,14 @@ export const normalizeEditorSchemaDefinition = <
   }
   const unknown = input.unknown ?? 'reject';
 
-  if (!['preserve', 'reject'].includes(unknown)) {
-    throw new Error('Editor schema unknown must be "preserve" or "reject".');
+  if (
+    unknown !== 'preserve' &&
+    unknown !== 'preserve-remote' &&
+    unknown !== 'reject'
+  ) {
+    throw new Error(
+      'Editor schema unknown must be "preserve", "preserve-remote", or "reject".'
+    );
   }
   const definition = normalizeEditorSchemaDeclaration({
     ...input,

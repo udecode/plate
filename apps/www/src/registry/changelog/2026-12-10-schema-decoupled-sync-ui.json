@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-schema-decoupled-sync-ui",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-schema-decoupled-sync-ui.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add UnknownElement fallback component and update sync status UI for protocol and unservable stop reasons",
+  "targets": [
+    {
+      "name": "unknown-element",
+      "files": ["apps/www/src/registry/components/editor/unknown-element.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "sync-status-indicator",
+      "files": [
+        "apps/www/src/registry/components/editor/sync-status-indicator.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "sync-review",
+      "files": ["apps/www/src/registry/components/editor/sync-review.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-whiteboard",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-whiteboard.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-sheets",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sheets-plugin.ts",
+        "apps/www/src/registry/components/editor/artifact-sheets.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-unknown-element-6f2b9a11",
+      "kind": "new",
+      "summary": "Add `UnknownElement` and `renderUnknownElement` for locked block cards and inline pills under `unknown: 'preserve-remote'`, showing `Refresh to edit` or `Refresh to delete` when `childRoots` are attached.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["unknown-element"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-schema-decoupled-sync-ui",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-10-sync-stop-taxonomy-3c8e4d29",
+      "kind": "behavior",
+      "summary": "Handle `'protocol'` stops with a calm refresh prompt and `'unservable'` stops as read-only without reconnect or reload loops.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "sync-status-indicator",
+        "sync-review",
+        "artifact-whiteboard",
+        "artifact-sheets"
+      ],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-schema-decoupled-sync-ui",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

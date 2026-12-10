@@ -4,7 +4,7 @@ import {
   type Value,
   void as editorVoid,
 } from '../interfaces/editor';
-import { ElementApi } from '../interfaces/element';
+import { type Element, ElementApi } from '../interfaces/element';
 import { type Descendant, NodeApi } from '../interfaces/node';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
@@ -194,6 +194,39 @@ export const getContentSlice = <V extends Value>(
     openEnd = closeCovered(end, openEnd);
   }
 
+  const compiledSchema = getCompiledEditorSchemaFromApi(schema);
+  const hasNonEmptyChildRoots = (element: Element): boolean => {
+    const { childRoots } = element as { childRoots?: unknown };
+
+    return (
+      typeof childRoots === 'object' &&
+      childRoots !== null &&
+      !Array.isArray(childRoots) &&
+      Object.keys(childRoots).length > 0
+    );
+  };
+
+  if (compiledSchema?.unknown === 'preserve-remote' && lifecycle === 'copy') {
+    const assertCopyableUnknowns = (
+      children: readonly Descendant[],
+      insideUnknown = false
+    ) => {
+      for (const node of children) {
+        if (!ElementApi.isElement(node)) continue;
+        const isUnknownNode = !compiledSchema.elements.byType.has(node.type);
+
+        if ((insideUnknown || isUnknownNode) && hasNonEmptyChildRoots(node)) {
+          throw new Error(
+            `Cannot copy unknown element "${node.type}" with childRoots before refreshing.`
+          );
+        }
+        assertCopyableUnknowns(node.children, insideUnknown || isUnknownNode);
+      }
+    };
+
+    assertCopyableUnknowns(content);
+  }
+
   content = omitOpenBoundaryRoots(editor, content, openStart, 'start');
   content = omitOpenBoundaryRoots(editor, content, openEnd, 'end');
 
@@ -202,6 +235,35 @@ export const getContentSlice = <V extends Value>(
   const collect = (children: readonly Descendant[]) => {
     children.forEach((node) => {
       if (!ElementApi.isElement(node)) return;
+
+      if (
+        compiledSchema?.unknown === 'preserve-remote' &&
+        !compiledSchema.elements.byType.has(node.type) &&
+        hasNonEmptyChildRoots(node)
+      ) {
+        if (lifecycle === 'copy') {
+          throw new Error(
+            `Cannot copy unknown element "${node.type}" with childRoots before refreshing.`
+          );
+        }
+        const rawChildRoots = (
+          node as unknown as { childRoots: Record<string, unknown> }
+        ).childRoots;
+
+        for (const innerRoot of Object.values(rawChildRoots)) {
+          if (typeof innerRoot !== 'string' || visitedRoots.has(innerRoot)) {
+            continue;
+          }
+          const rootContent = readRoot
+            ? readRoot(innerRoot)
+            : getEditorDocumentRoots(editor)[innerRoot];
+
+          if (!rootContent) continue;
+          visitedRoots.add(innerRoot);
+          roots[innerRoot] = rootContent;
+          collect(rootContent);
+        }
+      }
 
       for (const innerRoot of Object.values(
         editor.read.schema.getElementContentRoots(node)
@@ -220,7 +282,10 @@ export const getContentSlice = <V extends Value>(
       collect(node.children);
     });
   };
-  if (editor.read.schema.hasContentRoots()) {
+  if (
+    editor.read.schema.hasContentRoots() ||
+    compiledSchema?.unknown === 'preserve-remote'
+  ) {
     collect(content);
     if (lifecycle === 'copy') {
       for (const [name, children] of Object.entries(roots)) {

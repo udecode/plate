@@ -6,10 +6,7 @@ import {
   type EditorJsonValue,
   type Element,
   ElementApi,
-  type SchemaLens,
-  SchemaLensError,
   relocateTextQuoteAnchorInNodes,
-  translateContentSliceWithSchemaLens,
 } from '../index';
 import {
   INTERCHANGE_AUTHORED_KEY,
@@ -516,43 +513,12 @@ export const runInterchangeUpcast = (
     );
   }
 
-  let slice: ContentSliceValue = ContentSlice.fromJSON({
+  const slice: ContentSliceValue = ContentSlice.fromJSON({
     content,
     openEnd: effectiveOpenEnd,
     openStart: effectiveOpenStart,
     ...(roots ? { roots } : {}),
   });
-
-  const activeLens: SchemaLens | undefined =
-    upcastOptions?.schemaLens ?? options.schemaLens;
-
-  if (activeLens) {
-    try {
-      slice = translateContentSliceWithSchemaLens(slice, activeLens);
-    } catch (error) {
-      const message =
-        error instanceof SchemaLensError || error instanceof Error
-          ? error.message
-          : 'Schema lens translation failed.';
-
-      return Object.freeze({
-        diagnostics: Object.freeze<
-          readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
-        >([
-          Object.freeze({
-            action: 'rejected',
-            code: 'interchange-schema-lens-error',
-            impact: 'lossy',
-            kind: 'schema',
-            message,
-            severity: 'error',
-          }),
-          ...diagnostics,
-        ]),
-        ok: false,
-      });
-    }
-  }
 
   const anchorRelocations: InterchangeAnchorRelocationReport[] = [];
 

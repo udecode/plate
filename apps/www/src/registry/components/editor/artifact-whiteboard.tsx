@@ -204,8 +204,10 @@ export const ArtifactWhiteboardKit = [
 
 const WHITEBOARD_STOP_MESSAGES: Readonly<Record<string, string>> = {
   auth: 'Your session expired before this board could sync. Recover to reconnect.',
+  protocol: 'A newer version is available. Refresh to keep syncing this board.',
   room: 'This whiteboard room is temporarily unavailable. Recover to retry.',
-  schema: 'This board needs a schema refresh to reconnect.',
+  unservable:
+    'This board cannot sync with the server right now. Copy or export your content.',
 };
 
 function WhiteboardCanvasViewport({
@@ -261,19 +263,36 @@ function WhiteboardCanvasViewport({
                   'Live sync stopped unexpectedly. Recover to reconnect.'}
               </p>
             </div>
-            <Button
-              className="extend-touch-target gap-1.5"
-              data-sync-action="canvas-recover"
-              disabled={recovering}
-              onClick={() => {
-                void handleRecover();
-              }}
-              size="sm"
-              type="button"
-            >
-              <RefreshCwIcon className="size-3.5" />
-              {recovering ? 'Recovering…' : 'Recover'}
-            </Button>
+            {status.stoppedReason === 'protocol' ? (
+              <Button
+                className="extend-touch-target gap-1.5"
+                data-sync-action="canvas-refresh"
+                onClick={() => {
+                  if (typeof window !== 'undefined') {
+                    window.location.reload();
+                  }
+                }}
+                size="sm"
+                type="button"
+              >
+                <RefreshCwIcon className="size-3.5" />
+                Refresh
+              </Button>
+            ) : status.stoppedReason === 'unservable' ? null : (
+              <Button
+                className="extend-touch-target gap-1.5"
+                data-sync-action="canvas-recover"
+                disabled={recovering}
+                onClick={() => {
+                  void handleRecover();
+                }}
+                size="sm"
+                type="button"
+              >
+                <RefreshCwIcon className="size-3.5" />
+                {recovering ? 'Recovering…' : 'Recover'}
+              </Button>
+            )}
           </div>
         </div>
       ) : isWaitingForBoard ? (

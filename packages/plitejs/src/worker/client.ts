@@ -7,11 +7,11 @@ import type { JsonEditorValue } from '../core/change/tokens';
 import { cloneValue } from '../core/clone';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { registerEditorTransactionGuard } from '../core/public-state';
-import {
-  computeEditorWireSchemaFingerprint,
-  SYNC_RULES,
-} from '../core/schema-wire-fingerprint';
 import { createSelectionBookmark } from '../core/selection-bookmark';
+import {
+  computeFullSchemaWireFingerprint,
+  SYNC_RULES,
+} from '../core/sync-wire-schema';
 import {
   isOwnerComposing,
   subscribeOwnerComposition,
@@ -102,7 +102,7 @@ export const createRemoteEditorClient = <
     ? digestOfDocument(initialDoc)
     : undefined;
   const schemaFingerprint: string | undefined = ownerEditor
-    ? computeEditorWireSchemaFingerprint(ownerEditor, SYNC_RULES)
+    ? computeFullSchemaWireFingerprint(ownerEditor, SYNC_RULES)
     : undefined;
 
   let resolveReady!: () => void;

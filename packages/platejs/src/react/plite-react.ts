@@ -26,6 +26,8 @@ export type {
   RenderElementProps,
   RenderLeafProps,
   RenderTextProps,
+  RenderUnknownElementProps,
+  RenderUnknownElementRenderer,
   RenderVoidProps,
   AtomicDecoration,
   BlockReplaceDecoration,

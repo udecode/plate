@@ -1,11 +1,13 @@
 import {
   type Descendant,
   type EditorSchemaElement,
+  ElementApi,
   type NodeKey,
   NodeApi,
   type Path,
   type Text as TextNode,
 } from '../..';
+import { getEditorSchema } from '../../core/editor-runtime';
 import { canSkipRendererForRetainedTextFlow } from '../dom-text-sync';
 import type { HeldChildren } from '../editable/composition-lease';
 import type { AnyEditor as EditorType } from '../editable/runtime-editor-api';
@@ -33,6 +35,7 @@ export type EditableDescendantBinding = {
   directTextChildNodes: ReadonlyArray<TextNode | null>;
   emptyTextParentRenderKey: string | null;
   isInline: boolean;
+  isUnknownElement: boolean;
   isVoid: boolean;
   node: Descendant | null;
   ownRenderRevision: number;
@@ -91,6 +94,7 @@ export const readEditableDescendantBinding = ({
       directTextChildNodes: EMPTY_DIRECT_TEXT_CHILD_NODES,
       emptyTextParentRenderKey: null,
       isInline: false,
+      isUnknownElement: false,
       isVoid: false,
       node: null,
       ownRenderRevision: 0,
@@ -139,6 +143,28 @@ export const readEditableDescendantBinding = ({
     ? getDOMTextRenderRevision(editor, [ownNodeKey])
     : 0;
 
+  const schemaElement = isEditableTextNode(descendant)
+    ? null
+    : editor.read((state) => state.schema.element(descendant.type));
+  const internalSchema = isElement ? getEditorSchema(editor) : null;
+  const isUnknownElement =
+    isElement &&
+    schemaElement === null &&
+    Boolean(internalSchema?.isOpaqueUnknownElement(descendant));
+  let isUnknownInline = false;
+
+  if (isUnknownElement && path.length > 1 && internalSchema) {
+    const parent = readRuntimeNode(editor, path.slice(0, -1));
+
+    if (parent && ElementApi.isElement(parent)) {
+      const parentContent = internalSchema.getElementContent(parent.type);
+
+      isUnknownInline = parentContent
+        ? parentContent.allowsText && parentContent.allowsUnknownElements
+        : parent.children.some((sibling) => isEditableTextNode(sibling));
+    }
+  }
+
   return {
     childNodeKeys,
     direction: isEditableTextNode(descendant)
@@ -153,15 +179,15 @@ export const readEditableDescendantBinding = ({
       descendant,
       path
     ),
-    isInline: isElement && editorIsInline(editor, descendant),
+    isInline:
+      isElement && (editorIsInline(editor, descendant) || isUnknownInline),
+    isUnknownElement,
     isVoid: isElement && editorIsVoid(editor, descendant),
     node: descendant,
     ownRenderRevision,
     path,
     renderRevision:
       ownRenderRevision + getDOMTextRenderRevision(editor, childNodeKeys),
-    schemaElement: isEditableTextNode(descendant)
-      ? null
-      : editor.read((state) => state.schema.element(descendant.type)),
+    schemaElement,
   };
 };

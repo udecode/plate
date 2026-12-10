@@ -393,6 +393,7 @@ function EditorContentBranch<TExtra extends object>({
   const editor = useEditor();
   const {
     disabled,
+    renderUnknownElement,
     root,
     scrollSelectionIntoView: scrollSelectionIntoViewProp,
     virtualized,
@@ -465,6 +466,7 @@ function EditorContentBranch<TExtra extends object>({
       renderElement,
       renderLeaf,
       renderText,
+      ...(renderUnknownElement ? { renderUnknownElement } : {}),
       scrollSelectionIntoView,
     };
 
@@ -635,6 +637,7 @@ function EditorContentBranch<TExtra extends object>({
     renderElement,
     renderLeaf,
     renderText,
+    renderUnknownElement,
     scrollSelectionIntoView,
     shortcutTable,
   ]);

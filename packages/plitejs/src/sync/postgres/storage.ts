@@ -41,7 +41,6 @@ import {
   type SyncProjectionCursor,
   type SyncProjectionCursorCommitResult,
   type SyncRoomUpdateResult,
-  type SyncSchemaBoundary,
   type SyncSchemaUpdate,
   type SyncSettleResult,
   type SyncStorage,
@@ -514,24 +513,30 @@ const leaseOf = (row: PostgresRow): SyncActorLease => {
 };
 
 const roomFromRow = (row: PostgresRow, head: number): StoredRoom => {
-  const boundaries =
-    row.schema_boundaries === null || row.schema_boundaries === undefined
-      ? undefined
-      : parseJson<SyncSchemaBoundary[]>(
-          row.schema_boundaries,
-          'schema_boundaries'
-        );
+  const hasLegacySchemaBoundaries = (() => {
+    if (row.schema_boundaries === null || row.schema_boundaries === undefined) {
+      return false;
+    }
+    try {
+      const parsed = parseJson<unknown>(
+        row.schema_boundaries,
+        'schema_boundaries'
+      );
+
+      return Array.isArray(parsed) && parsed.length > 0;
+    } catch {
+      return true;
+    }
+  })();
 
   return {
     epoch: toStr(row.epoch, 'epoch'),
     floor: toInt(row.floor, 'floor'),
+    ...(hasLegacySchemaBoundaries ? { hasLegacySchemaBoundaries: true } : {}),
     head,
     revision: toInt(row.revision, 'revision'),
     rules: toInt(row.rules, 'rules'),
     schema: toStr(row.schema, 'schema'),
-    ...(boundaries && boundaries.length > 0
-      ? { schemaBoundaries: boundaries }
-      : {}),
     schemaIdentity:
       row.schema_identity === null || row.schema_identity === undefined
         ? null
@@ -2080,8 +2085,7 @@ export const postgresStorage = ({
             : cursorOf(name, cursorRes.rows[0]);
         const crossedSchemaBoundary = hasCrossedSchemaBoundary(
           cursor,
-          current.schema,
-          current.schemaBoundaries ?? []
+          current.schema
         );
 
         if (
@@ -2782,21 +2786,6 @@ export const postgresStorage = ({
                    WHERE room = $1 AND epoch = $2 AND version <= $3 AND published IS NOT NULL`,
                   [name, current.epoch, nextFloor]
                 );
-                if (current.schemaBoundaries?.length) {
-                  const retained = current.schemaBoundaries.filter(
-                    (b) => b.version >= nextFloor
-                  );
-
-                  await tx.query(
-                    `UPDATE ${t('sync_rooms')}
-                     SET schema_boundaries = $2
-                     WHERE room = $1`,
-                    [
-                      name,
-                      retained.length > 0 ? JSON.stringify(retained) : null,
-                    ]
-                  );
-                }
               }
             }
           }
@@ -2952,54 +2941,12 @@ export const postgresStorage = ({
           return { actual: current, ok: false };
         }
 
-        const nextBoundaries = current.schemaBoundaries
-          ? [...current.schemaBoundaries]
-          : [];
-
-        if (update.boundary) {
-          if (
-            update.boundary.version !== current.head ||
-            update.boundary.checkpoint.version !== current.head ||
-            (update.rules === current.rules &&
-              update.boundary.fromSchema !== update.expectedSchema)
-          ) {
-            return { actual: current, ok: false };
-          }
-          await tx.query(
-            `INSERT INTO ${t('sync_checkpoints')} (room, version, at, document)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (room, version) DO UPDATE SET
-               at = EXCLUDED.at,
-               document = EXCLUDED.document`,
-            [
-              name,
-              update.boundary.checkpoint.version,
-              update.boundary.checkpoint.at,
-              JSON.stringify(update.boundary.checkpoint.document),
-            ]
-          );
-          if (update.boundary.owners) {
-            await bindOwners(tx, name, update.boundary.owners);
-          }
-          if (update.boundary.scopes) {
-            await bindScopes(tx, name, update.boundary.scopes);
-          }
-          if (update.boundary.version >= current.floor) {
-            nextBoundaries.push({
-              fromSchema: update.boundary.fromSchema,
-              toSchema: update.schema,
-              version: update.boundary.version,
-            });
-          }
-        }
-
         const res = await tx.query(
           `UPDATE ${t('sync_rooms')}
            SET schema = $2,
                schema_identity = $3,
-               schema_boundaries = $4,
-               rules = $5,
-               upgrade_version = GREATEST(upgrade_version, $6),
+               rules = $4,
+               upgrade_version = GREATEST(upgrade_version, $5),
                revision = revision + 1
            WHERE room = $1
            RETURNING epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, upgrade_version`,
@@ -3007,7 +2954,6 @@ export const postgresStorage = ({
             name,
             update.schema,
             JSON.stringify(update.schemaIdentity),
-            nextBoundaries.length > 0 ? JSON.stringify(nextBoundaries) : null,
             update.rules,
             update.upgradeVersion,
           ]

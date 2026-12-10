@@ -25,6 +25,8 @@ import {
   getPluginRegistry,
   resolvePluginByDescriptor,
 } from './plugin-registry';
+import { assertLocalPreserveUnknownChange } from './preserve-remote-guard';
+import { registerPreserveRemoteGuard } from './preserve-remote-hook';
 import {
   type EditorSchemaDefinitionInput,
   type NormalizedEditorSchemaInput,
@@ -679,10 +681,17 @@ export const defineEditorSchema = <
     Readonly<{ schema: NormalizedEditorSchemaInput<TInput> }>,
     N
   >
-> =>
-  definePlugin(name, {
-    schema: normalizeEditorSchemaDefinition(name, definition),
+> => {
+  const normalized = normalizeEditorSchemaDefinition(name, definition);
+
+  if (normalized.unknown === 'preserve-remote') {
+    registerPreserveRemoteGuard(assertLocalPreserveUnknownChange);
+  }
+
+  return definePlugin(name, {
+    schema: normalized,
   });
+};
 
 export const resolveInstalledPlugin = (
   editor: Editor,
