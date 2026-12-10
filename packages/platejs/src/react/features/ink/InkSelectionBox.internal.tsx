@@ -19,9 +19,88 @@ type Bounds = Readonly<{
   width: number;
 }>;
 
+type ResizeHandleId = 'e' | 'n' | 'ne' | 'nw' | 's' | 'se' | 'sw' | 'w';
+
+type HandleSpec = Readonly<{
+  ax: -1 | 0 | 1;
+  ay: -1 | 0 | 1;
+  cursor: string;
+  id: ResizeHandleId;
+  left: string;
+  top: string;
+}>;
+
 const HANDLE_SIZE = 10;
+const HALF = HANDLE_SIZE / 2;
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 4;
+
+const RESIZE_HANDLES: readonly HandleSpec[] = [
+  {
+    ax: -1,
+    ay: -1,
+    cursor: 'nwse-resize',
+    id: 'nw',
+    left: `${-HALF}px`,
+    top: `${-HALF}px`,
+  },
+  {
+    ax: 0,
+    ay: -1,
+    cursor: 'ns-resize',
+    id: 'n',
+    left: `calc(50% - ${HALF}px)`,
+    top: `${-HALF}px`,
+  },
+  {
+    ax: 1,
+    ay: -1,
+    cursor: 'nesw-resize',
+    id: 'ne',
+    left: `calc(100% - ${HALF}px)`,
+    top: `${-HALF}px`,
+  },
+  {
+    ax: 1,
+    ay: 0,
+    cursor: 'ew-resize',
+    id: 'e',
+    left: `calc(100% - ${HALF}px)`,
+    top: `calc(50% - ${HALF}px)`,
+  },
+  {
+    ax: 1,
+    ay: 1,
+    cursor: 'nwse-resize',
+    id: 'se',
+    left: `calc(100% - ${HALF}px)`,
+    top: `calc(100% - ${HALF}px)`,
+  },
+  {
+    ax: 0,
+    ay: 1,
+    cursor: 'ns-resize',
+    id: 's',
+    left: `calc(50% - ${HALF}px)`,
+    top: `calc(100% - ${HALF}px)`,
+  },
+  {
+    ax: -1,
+    ay: 1,
+    cursor: 'nesw-resize',
+    id: 'sw',
+    left: `${-HALF}px`,
+    top: `calc(100% - ${HALF}px)`,
+  },
+  {
+    ax: -1,
+    ay: 0,
+    cursor: 'ew-resize',
+    id: 'w',
+    left: `${-HALF}px`,
+    top: `calc(50% - ${HALF}px)`,
+  },
+];
 
 const boundsOfPicked = (
   items: InkPlaced['ink'],
@@ -82,18 +161,63 @@ const BOX_BASE_STYLE: React.CSSProperties = {
   zIndex: 55,
 };
 
-const HANDLE_STYLE: React.CSSProperties = {
+const HANDLE_BASE_STYLE: React.CSSProperties = {
   background: 'var(--background, #ffffff)',
   border: '1.5px solid var(--ring, #3b82f6)',
   borderRadius: 2,
-  bottom: -HANDLE_SIZE / 2,
-  cursor: 'nwse-resize',
   height: HANDLE_SIZE,
   pointerEvents: 'auto',
   position: 'absolute',
-  right: -HANDLE_SIZE / 2,
   width: HANDLE_SIZE,
 };
+
+const ROTATE_STEM_STYLE: React.CSSProperties = {
+  background: 'var(--ring, #3b82f6)',
+  height: 16,
+  left: '50%',
+  pointerEvents: 'none',
+  position: 'absolute',
+  top: -16,
+  transform: 'translateX(-50%)',
+  width: 1.5,
+};
+
+const ROTATE_HANDLE_STYLE: React.CSSProperties = {
+  background: 'var(--background, #ffffff)',
+  border: '1.5px solid var(--ring, #3b82f6)',
+  borderRadius: 999,
+  cursor: 'grab',
+  height: 12,
+  left: '50%',
+  pointerEvents: 'auto',
+  position: 'absolute',
+  top: -26,
+  transform: 'translateX(-50%)',
+  width: 12,
+};
+
+const ANGLE_PILL_STYLE: React.CSSProperties = {
+  background: 'rgba(15, 23, 42, 0.85)',
+  borderRadius: 999,
+  color: '#ffffff',
+  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+  fontSize: 12,
+  left: '50%',
+  padding: '1px 6px',
+  pointerEvents: 'none',
+  position: 'absolute',
+  top: -48,
+  transform: 'translateX(-50%)',
+  whiteSpace: 'nowrap',
+};
+
+type TransformPreview = Readonly<{
+  angleDeg: number;
+  height: number;
+  left: number;
+  top: number;
+  width: number;
+}>;
 
 export function InkSelectionBox({
   activeTool,
@@ -105,10 +229,7 @@ export function InkSelectionBox({
   readOnly,
   view,
 }: InkSelectionBoxProps) {
-  const [previewScale, setPreviewScale] = React.useState<Readonly<{
-    sx: number;
-    sy: number;
-  }> | null>(null);
+  const [preview, setPreview] = React.useState<TransformPreview | null>(null);
 
   if (!activeTool || readOnly || !layer || picked.length === 0) return null;
 
@@ -117,13 +238,167 @@ export function InkSelectionBox({
 
   if (!bounds) return null;
 
-  const shownWidth = bounds.width * (previewScale?.sx ?? 1);
-  const shownHeight = bounds.height * (previewScale?.sy ?? 1);
+  const commitSamples = (
+    items: InkPlaced['ink'],
+    transformPoint: (x: number, y: number) => readonly [number, number]
+  ) => {
+    const dropOrigin = inkLayerOriginOf(layer);
 
-  const onHandlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!dropOrigin) return;
+    const resolver = createDocumentAnchorResolver(view, dropOrigin);
+    const readInk = view.plugin(InkPlugin).read;
+    const anchored: Array<
+      Readonly<{
+        flashRects: readonly InkBox[];
+        id: string;
+        input: NonNullable<ReturnType<typeof resolver.anchor>>['input'];
+      }>
+    > = [];
+
+    for (const item of items) {
+      if (!readInk.canRemoveMark(item.mark.id)) continue;
+      const source: readonly InkSample[] =
+        item.strokes?.length === 1 ? item.strokes[0] : item.mark.samples;
+      const nextSamples = source.map(([x, y, p, t]) => {
+        const [tx, ty] = transformPoint(x + item.dx, y + item.dy);
+
+        return roundSample([tx, ty, p, t]);
+      });
+      const result = resolver.anchor({
+        at: item.mark.at,
+        brush: item.mark.brush,
+        samples: nextSamples,
+      });
+
+      if (result) {
+        anchored.push({
+          flashRects: result.flashRects,
+          id: item.mark.id,
+          input: result.input,
+        });
+      }
+    }
+
+    if (anchored.length === 0) return;
+
+    let reanchored: string[] = [];
+
+    editor.update((tx) => {
+      reanchored = tx
+        .plugin(BaseInkPlugin)
+        .reanchor(anchored.map(({ id, input }) => ({ id, input })));
+    });
+    if (reanchored.length > 0) {
+      const set = new Set(reanchored);
+      const rects = anchored
+        .filter((entry) => set.has(entry.id))
+        .flatMap((entry) => entry.flashRects);
+
+      if (rects.length > 0) onAnchorFlash?.(rects);
+    }
+  };
+
+  const onResizePointerDown =
+    (spec: HandleSpec) => (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.stopPropagation();
+      // native-override: keep resize handle drag from starting browser text selection inside editable
+      event.preventDefault();
+
+      const origin = inkLayerOriginOf(layer);
+
+      if (!origin) return;
+      const target = event.currentTarget;
+
+      target.setPointerCapture?.(event.pointerId);
+      const items = painted.filter((entry) => pickedSet.has(entry.mark.id));
+      const anchorX =
+        spec.ax < 0
+          ? bounds.left + bounds.width
+          : spec.ax > 0
+            ? bounds.left
+            : bounds.left + bounds.width / 2;
+      const anchorY =
+        spec.ay < 0
+          ? bounds.top + bounds.height
+          : spec.ay > 0
+            ? bounds.top
+            : bounds.top + bounds.height / 2;
+
+      let sx = 1;
+      let sy = 1;
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const [px, py] = inkPointIn(
+          moveEvent.clientX,
+          moveEvent.clientY,
+          origin
+        );
+
+        sx =
+          spec.ax === 0
+            ? 1
+            : Math.max(
+                MIN_SCALE,
+                Math.min(MAX_SCALE, ((px - anchorX) * spec.ax) / bounds.width)
+              );
+        sy =
+          spec.ay === 0
+            ? 1
+            : Math.max(
+                MIN_SCALE,
+                Math.min(MAX_SCALE, ((py - anchorY) * spec.ay) / bounds.height)
+              );
+        if (moveEvent.shiftKey && spec.ax !== 0 && spec.ay !== 0) {
+          const uniform = (sx + sy) / 2;
+
+          sx = uniform;
+          sy = uniform;
+        }
+        const nextW = bounds.width * sx;
+        const nextH = bounds.height * sy;
+        const nextLeft =
+          spec.ax < 0 ? anchorX - nextW : spec.ax > 0 ? anchorX : bounds.left;
+        const nextTop =
+          spec.ay < 0 ? anchorY - nextH : spec.ay > 0 ? anchorY : bounds.top;
+
+        setPreview({
+          angleDeg: 0,
+          height: nextH,
+          left: nextLeft,
+          top: nextTop,
+          width: nextW,
+        });
+      };
+
+      const finish = (commit: boolean) => {
+        target.removeEventListener('pointermove', onMove);
+        target.removeEventListener('pointerup', onUp);
+        target.removeEventListener('pointercancel', onCancel);
+        setPreview(null);
+
+        if (!commit || (Math.abs(sx - 1) < 0.02 && Math.abs(sy - 1) < 0.02)) {
+          return;
+        }
+
+        commitSamples(items, (x, y) => [
+          anchorX + (x - anchorX) * sx,
+          anchorY + (y - anchorY) * sy,
+        ]);
+      };
+
+      const onUp = () => finish(true);
+      const onCancel = () => finish(false);
+
+      target.addEventListener('pointermove', onMove);
+      target.addEventListener('pointerup', onUp);
+      target.addEventListener('pointercancel', onCancel);
+    };
+
+  const onRotatePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.stopPropagation();
-    // native-override: keep resize handle drag from starting browser text selection inside editable
+    // native-override: keep rotate handle drag from starting browser text selection inside editable
     event.preventDefault();
 
     const origin = inkLayerOriginOf(layer);
@@ -133,99 +408,47 @@ export function InkSelectionBox({
 
     target.setPointerCapture?.(event.pointerId);
     const items = painted.filter((entry) => pickedSet.has(entry.mark.id));
-    let currentSx = 1;
-    let currentSy = 1;
+    const cx = bounds.left + bounds.width / 2;
+    const cy = bounds.top + bounds.height / 2;
+    const [startX, startY] = inkPointIn(event.clientX, event.clientY, origin);
+    const baseAngle = Math.atan2(startY - cy, startX - cx);
+    let deltaDeg = 0;
 
     const onMove = (moveEvent: PointerEvent) => {
       const [px, py] = inkPointIn(moveEvent.clientX, moveEvent.clientY, origin);
+      const rawDeg =
+        ((Math.atan2(py - cy, px - cx) - baseAngle) * 180) / Math.PI;
 
-      currentSx = Math.max(
-        MIN_SCALE,
-        Math.min(MAX_SCALE, (px - bounds.left) / bounds.width)
-      );
-      currentSy = Math.max(
-        MIN_SCALE,
-        Math.min(MAX_SCALE, (py - bounds.top) / bounds.height)
-      );
-      if (moveEvent.shiftKey) {
-        const uniform = (currentSx + currentSy) / 2;
-
-        currentSx = uniform;
-        currentSy = uniform;
-      }
-      setPreviewScale({ sx: currentSx, sy: currentSy });
+      deltaDeg = moveEvent.shiftKey
+        ? Math.round(rawDeg / 15) * 15
+        : Math.round(rawDeg);
+      setPreview({
+        angleDeg: deltaDeg,
+        height: bounds.height,
+        left: bounds.left,
+        top: bounds.top,
+        width: bounds.width,
+      });
     };
 
     const finish = (commit: boolean) => {
       target.removeEventListener('pointermove', onMove);
       target.removeEventListener('pointerup', onUp);
       target.removeEventListener('pointercancel', onCancel);
-      setPreviewScale(null);
+      setPreview(null);
 
-      if (
-        !commit ||
-        (Math.abs(currentSx - 1) < 0.02 && Math.abs(currentSy - 1) < 0.02)
-      ) {
-        return;
-      }
+      if (!commit || Math.abs(deltaDeg) < 1) return;
 
-      const dropOrigin = inkLayerOriginOf(layer);
+      const rad = (deltaDeg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
 
-      if (!dropOrigin) return;
-      const resolver = createDocumentAnchorResolver(view, dropOrigin);
-      const readInk = view.plugin(InkPlugin).read;
-      const anchored: Array<
-        Readonly<{
-          flashRects: readonly InkBox[];
-          id: string;
-          input: NonNullable<ReturnType<typeof resolver.anchor>>['input'];
-        }>
-      > = [];
+      commitSamples(items, (x, y) => {
+        const dx = x - cx;
+        const dy = y - cy;
 
-      for (const item of items) {
-        if (!readInk.canRemoveMark(item.mark.id)) continue;
-        const source: readonly InkSample[] =
-          item.strokes?.length === 1 ? item.strokes[0] : item.mark.samples;
-        const scaled = source.map(([x, y, p, t]) =>
-          roundSample([
-            bounds.left + (x + item.dx - bounds.left) * currentSx,
-            bounds.top + (y + item.dy - bounds.top) * currentSy,
-            p,
-            t,
-          ])
-        );
-        const result = resolver.anchor({
-          at: item.mark.at,
-          brush: item.mark.brush,
-          samples: scaled,
-        });
-
-        if (result) {
-          anchored.push({
-            flashRects: result.flashRects,
-            id: item.mark.id,
-            input: result.input,
-          });
-        }
-      }
-
-      if (anchored.length === 0) return;
-
-      let reanchored: string[] = [];
-
-      editor.update((tx) => {
-        reanchored = tx
-          .plugin(BaseInkPlugin)
-          .reanchor(anchored.map(({ id, input }) => ({ id, input })));
+        return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
       });
-      if (reanchored.length > 0) {
-        const set = new Set(reanchored);
-        const rects = anchored
-          .filter((entry) => set.has(entry.id))
-          .flatMap((entry) => entry.flashRects);
-
-        if (rects.length > 0) onAnchorFlash?.(rects);
-      }
     };
 
     const onUp = () => finish(true);
@@ -236,29 +459,56 @@ export function InkSelectionBox({
     target.addEventListener('pointercancel', onCancel);
   };
 
+  const boxLeft = preview?.left ?? bounds.left;
+  const boxTop = preview?.top ?? bounds.top;
+  const boxWidth = preview?.width ?? bounds.width;
+  const boxHeight = preview?.height ?? bounds.height;
+  const boxAngle = preview?.angleDeg ?? 0;
+
   return (
     <div
       data-ink-selection-box=""
       style={{
         ...BOX_BASE_STYLE,
-        height: shownHeight + 8,
-        left: bounds.left - 4,
-        top: bounds.top - 4,
-        width: shownWidth + 8,
+        height: boxHeight + 8,
+        left: boxLeft - 4,
+        top: boxTop - 4,
+        transform: boxAngle === 0 ? undefined : `rotate(${boxAngle}deg)`,
+        transformOrigin: 'center center',
+        width: boxWidth + 8,
       }}
     >
+      <div style={ROTATE_STEM_STYLE} />
       <div
-        aria-label="Resize selected ink"
-        aria-valuemax={400}
-        aria-valuemin={25}
-        aria-valuenow={Math.round(
-          ((previewScale?.sx ?? 1) + (previewScale?.sy ?? 1)) * 50
-        )}
-        data-ink-resize-handle=""
-        onPointerDown={onHandlePointerDown}
+        aria-label="Rotate selected ink"
+        aria-valuemax={180}
+        aria-valuemin={-180}
+        aria-valuenow={boxAngle}
+        data-ink-rotate-handle=""
+        onPointerDown={onRotatePointerDown}
         role="slider"
-        style={HANDLE_STYLE}
+        style={ROTATE_HANDLE_STYLE}
+        title="Rotate selected ink (Shift for 15° snap)"
       />
+      {boxAngle !== 0 && <div style={ANGLE_PILL_STYLE}>{boxAngle}°</div>}
+      {RESIZE_HANDLES.map((spec) => (
+        <div
+          aria-label={`Resize selected ink (${spec.id})`}
+          aria-valuemax={400}
+          aria-valuemin={25}
+          aria-valuenow={Math.round((boxWidth / bounds.width) * 100)}
+          data-ink-resize-handle={spec.id}
+          key={spec.id}
+          onPointerDown={onResizePointerDown(spec)}
+          role="slider"
+          style={{
+            ...HANDLE_BASE_STYLE,
+            cursor: spec.cursor,
+            left: spec.left,
+            top: spec.top,
+          }}
+        />
+      ))}
     </div>
   );
 }

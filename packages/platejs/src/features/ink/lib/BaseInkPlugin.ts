@@ -294,6 +294,14 @@ export type InkTool =
 /** How a view renders digitized marks: hidden, dimmed at 30% opacity, or full opacity. */
 export type InkDigitizedMode = 'dim' | 'hide' | 'show';
 
+/** Position, orientation, and visibility of the on-screen ink straightedge ruler. */
+export type InkRulerState = Readonly<{
+  angle: number;
+  visible: boolean;
+  x: number;
+  y: number;
+}>;
+
 /**
  * What one view shows and does with ink: the tool a pen uses, or `null` when
  * drawing is off, whether ink is hidden, how digitized marks display, whether
@@ -307,6 +315,7 @@ export type InkViewState = {
   picked: readonly string[];
   printInk: boolean;
   replaying: boolean;
+  ruler: InkRulerState;
   tool: InkTool | null;
 };
 
@@ -1370,6 +1379,7 @@ export const BaseInkPlugin = definePlugin('ink', {
     picked: [],
     printInk: true,
     replaying: false,
+    ruler: { angle: 0, visible: false, x: 260, y: 180 },
     tool: null,
   }),
   on: {

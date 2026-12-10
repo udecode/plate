@@ -9,6 +9,7 @@ import {
   BaseInkPlugin,
   type InkBox,
   type InkBrush,
+  type InkRulerState,
   type InkSample,
   type InkTool,
 } from '../../../features/ink/lib';
@@ -51,6 +52,10 @@ import {
   type InkVoidBlock,
 } from './inkMeasure.internal';
 import { inkOutline } from './inkPaint.internal';
+import {
+  projectPointToInkRulerEdge,
+  snapPointToInkRuler,
+} from './InkRuler.internal';
 import {
   clipCandidateBox,
   type InkElementBoxes,
@@ -97,6 +102,7 @@ export const attachInkCapture = ({
   onStrokeEnd,
   onStrokePoint,
   preview,
+  ruler,
   tool,
   view,
 }: Readonly<{
@@ -110,15 +116,17 @@ export const attachInkCapture = ({
   onStrokeEnd?: () => void;
   onStrokePoint?: (x: number, y: number, brush: InkBrush) => void;
   preview: SVGPathElement;
+  ruler?: () => InkRulerState;
   tool: () => InkTool | null;
   view: Editor;
 }>) => {
-  let contact: Readonly<{
+  let contact: {
     brush: InkBrush;
     pointerId: number;
     pointerType: string;
+    rulerEdge?: -1 | 1 | null;
     tool: InkTool;
-  }> | null = null;
+  } | null = null;
   let epoch: Epoch | null = null;
   let blocks: Array<
     Readonly<{ block: InkTextBlock; box: ReturnType<typeof inkBoxOf> }>
@@ -568,7 +576,28 @@ export const attachInkCapture = ({
     if (!contact || event.timeStamp < dropBefore) return;
 
     const [rawX, rawY] = inkPointIn(event.clientX, event.clientY, origin);
-    const point: Point = [roundPixel(rawX), roundPixel(rawY)];
+    const rulerState = ruler?.();
+    let snappedX = rawX;
+    let snappedY = rawY;
+
+    if (rulerState?.visible) {
+      if (contact.rulerEdge === undefined && !epoch) {
+        const hit = snapPointToInkRuler(rawX, rawY, rulerState);
+
+        contact.rulerEdge = hit ? hit.edge : null;
+        if (hit) {
+          [snappedX, snappedY] = hit.point;
+        }
+      } else if (contact.rulerEdge === -1 || contact.rulerEdge === 1) {
+        [snappedX, snappedY] = projectPointToInkRulerEdge(
+          rawX,
+          rawY,
+          rulerState,
+          contact.rulerEdge
+        );
+      }
+    }
+    const point: Point = [roundPixel(snappedX), roundPixel(snappedY)];
     const [previous] = epoch?.samples.slice(-1) ?? [];
     const { brush } = contact;
     const radius = brush.size / 2;

@@ -484,6 +484,30 @@ function LassoNib() {
   );
 }
 
+function RulerGlyph() {
+  return (
+    <svg
+      aria-hidden
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={1.6}
+      viewBox="0 0 24 24"
+    >
+      <rect
+        height="8"
+        rx="1.5"
+        transform="rotate(-35 12 12)"
+        width="20"
+        x="2"
+        y="8"
+      />
+      <path d="M7.5 13.5 9 15.5M11.5 10.5 13 12.5M15.5 7.5 17 9.5" />
+    </svg>
+  );
+}
+
 const previewRadius = (kind: InkToolKind, size: number) => {
   if (kind === 'eraser') return Math.min(6.5, Math.max(3, size / 4));
   if (kind === 'highlighter') return Math.min(6.5, Math.max(3, size / 3.6));
@@ -894,6 +918,7 @@ export function InkDock() {
   const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
   const fingerDraws = useViewStore(InkPlugin, (state) => state.fingerDraws);
   const picked = useViewStore(InkPlugin, (state) => state.picked);
+  const rulerVisible = useViewStore(InkPlugin, (state) => state.ruler.visible);
   const canEdit = useEditorSelector(
     (current) => {
       if (current.read.view.isReadOnly()) return false;
@@ -1161,6 +1186,15 @@ export function InkDock() {
       if (shortcutKind) {
         event.preventDefault();
         ink.api.setTool(toolForInkKind(getInkBrushPrefs(editor), shortcutKind));
+
+        return;
+      }
+
+      if (event.key.toLowerCase() === 'r') {
+        event.preventDefault();
+        const current = ink.viewStore.get('ruler');
+
+        ink.api.setRuler({ visible: !current.visible });
 
         return;
       }
@@ -1671,6 +1705,20 @@ export function InkDock() {
                     {item.icon}
                   </ToolbarButton>
                 ))}
+                <ToolbarButton
+                  aria-label="Ruler"
+                  className="my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 [&_svg]:size-4.5!"
+                  data-slot="ink-ruler-toggle"
+                  onClick={() =>
+                    editor
+                      .plugin(InkPlugin)
+                      .api.setRuler({ visible: !rulerVisible })
+                  }
+                  pressed={rulerVisible}
+                  tooltip="Ruler (R)"
+                >
+                  <RulerGlyph />
+                </ToolbarButton>
               </div>
 
               <div

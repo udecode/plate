@@ -4,6 +4,7 @@ import {
   BaseInkPlugin,
   type InkDigitizedMode,
   type InkPassage,
+  type InkRulerState,
   type InkStrokePlaybackPayload,
   type InkTool,
 } from '../../../features/ink/lib';
@@ -33,6 +34,7 @@ import {
   startInkReplay,
   stopInkReplay,
 } from './inkReplay.internal';
+import { normalizeRulerAngle } from './InkRuler.internal';
 import {
   createInkStrokeTextDecoration,
   type InkStrokeBlobStore,
@@ -261,6 +263,28 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
     /** Stop any active ink replay in this view and restore all marks immediately. */
     stopReplay: (): void => {
       stopInkReplay(editor);
+    },
+    /** Show, hide, move, or rotate the on-screen straightedge ruler for this view. */
+    setRuler: (patch: Partial<InkRulerState>) => {
+      viewStore.set((draft) => {
+        const next = draft.ruler;
+
+        draft.ruler = {
+          angle:
+            patch.angle !== undefined
+              ? normalizeRulerAngle(patch.angle)
+              : next.angle,
+          visible: patch.visible ?? next.visible,
+          x:
+            typeof patch.x === 'number' && Number.isFinite(patch.x)
+              ? patch.x
+              : next.x,
+          y:
+            typeof patch.y === 'number' && Number.isFinite(patch.y)
+              ? patch.y
+              : next.y,
+        };
+      });
     },
     /**
      * Turn the Draw tool on with `tool`, or off with `null`. Returns false and

@@ -47,6 +47,7 @@ import {
   createInkReplayController,
   registerInkReplayController,
 } from './inkReplay.internal';
+import { InkRuler } from './InkRuler.internal';
 import { InkSelectionBox } from './InkSelectionBox.internal';
 import { observeInkLayout } from './inkWatch.internal';
 
@@ -578,6 +579,7 @@ function InkLayer({
       onStrokeEnd: presence.onStrokeEnd,
       onStrokePoint: presence.onStrokePoint,
       preview: path,
+      ruler: () => tools.get('ruler'),
       tool: live,
       view,
     });
@@ -946,6 +948,7 @@ function InkLayer({
         />
       </svg>
       <InkBrushCursor activeTool={activeTool} layer={layer} />
+      <InkRuler activeTool={activeTool} layer={layer} view={view} />
       <InkSelectionBox
         activeTool={activeTool?.type === 'lasso'}
         editor={editor}
