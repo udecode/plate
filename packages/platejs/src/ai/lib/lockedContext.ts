@@ -23,6 +23,7 @@ import {
   areAIBlockTargetsContiguous,
   isAIPathNonWritable,
   resolveAISelectedBlocks,
+  resolvePartialBlockSelection,
 } from './lockedContext.internal';
 
 /**
@@ -263,13 +264,23 @@ export const serializeAIEditContext = (
   }
 
   const root = view.read.view.root();
-  const entries = resolveVisibleSelectedEntries(editor, view);
   const providedByPath = new Map(
     (options.lockedBlocks ?? []).map((entry) => [
       entry.path.join(','),
       entry.ref,
     ])
   );
+  const partial = resolvePartialBlockSelection(view);
+
+  if (partial && !providedByPath.has(partial.blockPath.join(','))) {
+    return Object.freeze({
+      lockedContext: '',
+      markdown: serializeUnlockedRun(view, [partial.slicedBlock]),
+      refs: Object.freeze([]),
+    });
+  }
+
+  const entries = resolveVisibleSelectedEntries(editor, view);
   const usedRefs = new Set(providedByPath.values());
   let nextRefIndex = 1;
   const allocateRef = () => {

@@ -798,27 +798,42 @@ export function useInlineAIChat(): InlineAIChat {
     }
   }, [readOnly]);
 
+  const mountedEditorRef = React.useRef<Editor | null>(null);
+
   // Unmounting or replacing the editor root retires any in-flight request.
   React.useEffect(() => {
     const retiredEditor = editor;
 
+    mountedEditorRef.current = editor;
+
     return () => {
+      if (mountedEditorRef.current === retiredEditor) {
+        mountedEditorRef.current = null;
+      }
+
       const retiredRun = runRef.current;
 
       clearPreviewTimer(retiredRun);
       retiredRun?.comments.abort();
-      void chatRef.current.stop();
-
-      const ai = (retiredRun?.editor ?? retiredEditor).plugin(AIPlugin);
-
-      // A reviewing draft or an open menu also holds a speculative session,
-      // so switching pages resets those too.
-      if (
-        ai.installed &&
-        (ai.store.get('status') !== 'idle' || ai.store.get('open'))
-      ) {
-        ai.api.reset();
+      if (retiredRun) {
+        void chatRef.current.stop();
       }
+
+      // Defer resetting the AI store by one microtask so React StrictMode's
+      // synchronous mount-cleanup-remount on the same editor does not close
+      // a newly opened menu, while real unmounts or editor switches reset it.
+      queueMicrotask(() => {
+        if (mountedEditorRef.current === retiredEditor) return;
+
+        const ai = (retiredRun?.editor ?? retiredEditor).plugin(AIPlugin);
+
+        if (
+          ai.installed &&
+          (ai.store.get('status') !== 'idle' || ai.store.get('open'))
+        ) {
+          ai.api.reset();
+        }
+      });
     };
   }, [editor]);
 

@@ -1,11 +1,17 @@
 import {
+  BaseParagraphPlugin,
+  type Descendant,
   type Editor,
   type Element,
   ElementApi,
+  isLensPathPrunedContainer,
   type Path,
   PathApi,
+  PointApi,
+  type Range,
   RangeApi,
   SelectionApi,
+  TextApi,
 } from '../../core';
 import { hasNonWritableAt } from '../../facade';
 
@@ -249,4 +255,202 @@ export const areAIBlockTargetsContiguous = (
   }
 
   return true;
+};
+
+/**
+ * Active expanded text selection that covers only a sub-range of one writable
+ * text block, so inline AI edits serialize and replace only the selection.
+ *
+ * @internal
+ */
+export type AIPartialBlockSelection = Readonly<{
+  block: Element;
+  blockPath: Path;
+  range: Range;
+  slicedBlock: Element;
+  trimmedRange: Range;
+}>;
+
+const unwrapSingleInlineBlock = (
+  editor: Editor,
+  nodes: readonly Descendant[],
+  openStart: number,
+  openEnd: number
+): readonly Descendant[] | null => {
+  if (nodes.length !== 1) return null;
+
+  let current: Descendant = nodes[0];
+  let remainingStart = openStart;
+  let remainingEnd = openEnd;
+
+  while (
+    ElementApi.isElement(current) &&
+    !editor.read.schema.isVoid(current) &&
+    !editor.read.schema.isInline(current)
+  ) {
+    if (
+      current.children.every(
+        (child) => TextApi.isText(child) || editor.read.schema.isInline(child)
+      )
+    ) {
+      return current.children;
+    }
+
+    if (
+      (remainingStart === 0 && remainingEnd === 0) ||
+      current.children.length !== 1
+    ) {
+      return null;
+    }
+
+    current = current.children[0];
+    remainingStart = Math.max(0, remainingStart - 1);
+    remainingEnd = Math.max(0, remainingEnd - 1);
+  }
+
+  return null;
+};
+
+const trimRangeWhitespace = (editor: Editor, range: Range): Range => {
+  const [start, end] = RangeApi.edges(range);
+  const startEntry = editor.read.nodes.get(start.path, {
+    match: TextApi.isText,
+  });
+  const endEntry = PathApi.equals(start.path, end.path)
+    ? startEntry
+    : editor.read.nodes.get(end.path, { match: TextApi.isText });
+
+  if (!startEntry || !endEntry) return { anchor: start, focus: end };
+
+  if (PathApi.equals(start.path, end.path)) {
+    const from = Math.min(start.offset, startEntry[0].text.length);
+    const to = Math.min(end.offset, startEntry[0].text.length);
+    const slice = startEntry[0].text.slice(from, to);
+    const leading = /^\s*/.exec(slice)?.[0].length ?? 0;
+
+    if (leading === slice.length) return { anchor: start, focus: end };
+
+    const trailing = /\s*$/.exec(slice)?.[0].length ?? 0;
+
+    return {
+      anchor: { ...start, offset: from + leading },
+      focus: { ...end, offset: to - trailing },
+    };
+  }
+
+  const startFrom = Math.min(start.offset, startEntry[0].text.length);
+  const startLeading =
+    /^\s*/.exec(startEntry[0].text.slice(startFrom))?.[0].length ?? 0;
+  const endTo = Math.min(end.offset, endEntry[0].text.length);
+  const endTrailing =
+    /\s*$/.exec(endEntry[0].text.slice(0, endTo))?.[0].length ?? 0;
+
+  return {
+    anchor: { ...start, offset: startFrom + startLeading },
+    focus: { ...end, offset: endTo - endTrailing },
+  };
+};
+
+/**
+ * Return the partial intra-block selection when the active text range covers
+ * strictly less than a single writable text block, or `null` for whole-block,
+ * multi-block, node, collapsed, or non-writable selections.
+ *
+ * @internal
+ */
+export const resolvePartialBlockSelection = (
+  editor: Editor,
+  explicitSelection?: ReturnType<Editor['read']['selection']>
+): AIPartialBlockSelection | null => {
+  if (
+    explicitSelection === undefined &&
+    editor.read.selection.nodes().length > 0
+  ) {
+    return null;
+  }
+
+  const selection =
+    explicitSelection === undefined
+      ? editor.read.selection()
+      : explicitSelection;
+
+  if (!selection || !RangeApi.isExpanded(selection)) return null;
+
+  const resolved = resolveAISelectedBlocks(editor, explicitSelection);
+
+  if (resolved.partialLockedContainer || resolved.entries.length !== 1) {
+    return null;
+  }
+
+  const target = resolved.entries[0];
+
+  if (!target) return null;
+
+  const [block, blockPath] = target;
+  const root = editor.read.view.root();
+
+  if (
+    editor.read.schema.isVoid(block) ||
+    isLensPathPrunedContainer(editor, blockPath, root) ||
+    isAIPathNonWritable(editor, blockPath)
+  ) {
+    return null;
+  }
+
+  const isTextBearingBlock =
+    block.children.length > 0 &&
+    block.children.every(
+      (child) => TextApi.isText(child) || editor.read.schema.isInline(child)
+    );
+
+  if (!isTextBearingBlock) return null;
+
+  const [start, end] = RangeApi.edges(selection);
+
+  if (
+    !PathApi.isAncestor(blockPath, start.path) ||
+    !PathApi.isAncestor(blockPath, end.path)
+  ) {
+    return null;
+  }
+
+  const blockStart = editor.read.points.start(blockPath);
+  const blockEnd = editor.read.points.end(blockPath);
+
+  if (
+    blockStart &&
+    blockEnd &&
+    PointApi.equals(start, blockStart) &&
+    PointApi.equals(end, blockEnd)
+  ) {
+    return null;
+  }
+
+  const range: Range = { anchor: start, focus: end };
+  const trimmedRange = trimRangeWhitespace(editor, range);
+  const slice = editor.read.slice.get({ at: trimmedRange });
+  const inlineChildren = unwrapSingleInlineBlock(
+    editor,
+    slice.content,
+    slice.openStart,
+    slice.openEnd
+  );
+
+  if (!inlineChildren || inlineChildren.length === 0) return null;
+
+  const paragraph = editor.plugin(BaseParagraphPlugin);
+  const paragraphType = paragraph.installed
+    ? paragraph.schema.type
+    : 'paragraph';
+
+  return {
+    block,
+    blockPath,
+    range,
+    slicedBlock: {
+      children: [...inlineChildren],
+      type: paragraphType,
+    },
+    trimmedRange,
+  };
 };

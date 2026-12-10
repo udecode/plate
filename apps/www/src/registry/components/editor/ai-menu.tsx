@@ -616,36 +616,43 @@ export function AIMenu() {
   });
 
   // The floating popover closes on outside presses by itself; the in-flow
-  // card does it here. Presses inside the card never reach the document.
+  // card captures on window so dismissal runs before NodeSelectionDrag stops
+  // empty-area pointerdown on document.
   React.useEffect(() => {
     if (!inlineHost || !inlineOpen) return undefined;
 
     const { ownerDocument } = inlineHost;
+    const view = ownerDocument.defaultView;
+    const listenerTarget = view ?? ownerDocument;
+    const NodeCtor = view?.Node ?? Node;
+    const ElementCtor = view?.Element ?? Element;
     // The draft preview and the loading bar carry their own controls, such as
-    // the show changes toggle, so presses there keep the menu open.
-    const previewWrapper = inlineHost.closest(
-      '[data-editor-ai-preview-wrapper]'
-    );
-    const onPointerDown = (event: PointerEvent) => {
+    // the show changes toggle, so presses there keep the menu open, while
+    // presses on the anchored editable block itself close the menu.
+    const onPointerDown = (event: Event) => {
       const { target } = event;
 
-      if (
-        target instanceof Node &&
-        (inlineHost.contains(target) ||
-          previewWrapper?.contains(target) ||
-          (target instanceof Element &&
-            target.closest('[data-slot="ai-loading-bar"]')))
-      ) {
-        return;
+      if (target instanceof NodeCtor) {
+        const targetElement =
+          target instanceof ElementCtor ? target : target.parentElement;
+
+        if (
+          inlineHost.contains(target) ||
+          targetElement?.closest(
+            '[data-editor-ai-preview], [data-editor-ai-preview-label], [data-slot="ai-loading-bar"]'
+          )
+        ) {
+          return;
+        }
       }
 
       closeRef.current();
     };
 
-    ownerDocument.addEventListener('pointerdown', onPointerDown);
+    listenerTarget.addEventListener('pointerdown', onPointerDown, true);
 
     return () =>
-      ownerDocument.removeEventListener('pointerdown', onPointerDown);
+      listenerTarget.removeEventListener('pointerdown', onPointerDown, true);
   }, [inlineHost, inlineOpen]);
 
   const submit = (prompt: string, intent?: InlineAIIntent) => {

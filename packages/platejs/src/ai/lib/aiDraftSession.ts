@@ -18,6 +18,7 @@ import {
   type Range,
   RangeApi,
   type RootKey,
+  TextApi,
   type Value,
 } from '../../core';
 import {
@@ -40,9 +41,11 @@ import {
   landAIOutput,
   normalizeUnlockedListRun,
   suggestionBlocks,
+  textEdits,
 } from './aiOutputLanding.internal';
 import {
   type AIVisibilityLens,
+  buildSerializeDocument,
   findDisallowedRemoteMediaUrlsInMarkdown,
   sanitizeRemoteMediaNodes,
   tryResolveAILensView,
@@ -55,6 +58,7 @@ import {
   areAIBlockTargetsContiguous,
   isAIPathNonWritable,
   resolveAISelectedBlocks,
+  resolvePartialBlockSelection,
 } from './lockedContext.internal';
 
 /** Streaming draft landing mode for inline AI sessions. */
@@ -262,6 +266,57 @@ const projectBlocksForRoot = (
   ).filter((node): node is Element => ElementApi.isElement(node));
 };
 
+const projectSingleBlock = (editor: Editor, block: Element): Element => {
+  if (!editor.plugin(AuthoredPlugin).installed) return block;
+
+  const capability = getEditorAuthoredDocumentCapability(editor);
+
+  if (!capability) return block;
+
+  const projected = capability.projectBlocks(
+    buildSerializeDocument(editor, [block]),
+    'proposed',
+    getCompiledEditorSchema(editor),
+    'main',
+    [[0]]
+  );
+  const first = projected.ok ? projected.blocks[0] : undefined;
+
+  return first && ElementApi.isElement(first) ? first : block;
+};
+
+const isInlineBearingBlock = (view: Editor, node: Element): boolean =>
+  !view.read.schema.isVoid(node) &&
+  !view.read.schema.isInline(node) &&
+  node.children.length > 0 &&
+  node.children.every(
+    (child) => TextApi.isText(child) || view.read.schema.isInline(child)
+  );
+
+const buildPartialReplacementSlice = (
+  view: Editor,
+  nodes: readonly Element[]
+): ContentSlice => {
+  const first = nodes[0];
+  const last = nodes.at(-1);
+  const openStart = first && isInlineBearingBlock(view, first) ? 1 : 0;
+  const openEnd = last && isInlineBearingBlock(view, last) ? 1 : 0;
+
+  return ContentSlice.fromJSON({
+    content: cloneDeep(nodes),
+    openEnd,
+    openStart,
+  });
+};
+
+const extractTextMarks = (
+  node: Readonly<{ text: string }> & Record<string, unknown>
+): Record<string, unknown> => {
+  const { text: _text, ...marks } = node;
+
+  return marks;
+};
+
 const toElementValue = (nodes: readonly Descendant[]): Value =>
   nodes.filter((node): node is Element => ElementApi.isElement(node));
 
@@ -368,9 +423,49 @@ export const createAIDraftSession = (
     }
   }
 
+  const lockedBlockPathKeys = new Set(
+    (options.lockedBlocks ?? []).map((entry) => entry.path.join(','))
+  );
+  const candidatePartial =
+    confinedEditor && !selectionContainsHiddenBlocks
+      ? resolvePartialBlockSelection(editor)
+      : null;
+  const partialSelection =
+    candidatePartial &&
+    !lockedBlockPathKeys.has(candidatePartial.blockPath.join(','))
+      ? candidatePartial
+      : null;
+  const partialRangeAnchor = partialSelection
+    ? editor.anchor(partialSelection.trimmedRange, {
+        association: 'inward',
+        deletion: 'drop',
+      })
+    : null;
+  const projectedPartialBlock = partialSelection
+    ? projectSingleBlock(editor, partialSelection.slicedBlock)
+    : null;
+  const baselinePartialBlock = projectedPartialBlock
+    ? cloneDeep(projectedPartialBlock)
+    : null;
+  const baselinePartialRelRange = partialSelection
+    ? {
+        anchorOffset: partialSelection.trimmedRange.anchor.offset,
+        anchorRelPath: PathApi.relative(
+          partialSelection.trimmedRange.anchor.path,
+          partialSelection.blockPath
+        ),
+        focusOffset: partialSelection.trimmedRange.focus.offset,
+        focusRelPath: PathApi.relative(
+          partialSelection.trimmedRange.focus.path,
+          partialSelection.blockPath
+        ),
+      }
+    : null;
+
   const anchorKey: NodeKey | null = targetNodeKeys.at(-1) ?? null;
-  const sourceText =
-    visibleEntries.length > 0
+  const sourceText = projectedPartialBlock
+    ? extractAIPlainText([projectedPartialBlock])
+    : visibleEntries.length > 0
       ? extractAIPlainText(
           projectBlocksForRoot(editor, pinnedRoot, visibleEntries)
         )
@@ -952,6 +1047,106 @@ export const createAIDraftSession = (
     }
   };
 
+  const resolvePartialRangeInTx = (
+    view: Editor,
+    activeTx: SpeculativeTransaction,
+    blockPath: Path,
+    preferAnchor: boolean
+  ): Range | null => {
+    if (preferAnchor && partialRangeAnchor) {
+      const resolved = partialRangeAnchor.resolve(view);
+
+      if (resolved && !RangeApi.isCollapsed(resolved)) return resolved;
+    }
+    if (!baselinePartialRelRange) return null;
+
+    const anchorPath = [...blockPath, ...baselinePartialRelRange.anchorRelPath];
+    const focusPath = [...blockPath, ...baselinePartialRelRange.focusRelPath];
+    const anchorLeaf = activeTx.nodes.get(anchorPath, {
+      match: TextApi.isText,
+    });
+    const focusLeaf = activeTx.nodes.get(focusPath, {
+      match: TextApi.isText,
+    });
+
+    if (!anchorLeaf || !focusLeaf) return null;
+
+    const anchorOffset = Math.min(
+      baselinePartialRelRange.anchorOffset,
+      anchorLeaf[0].text.length
+    );
+    const focusOffset = Math.min(
+      baselinePartialRelRange.focusOffset,
+      focusLeaf[0].text.length
+    );
+
+    if (PathApi.equals(anchorPath, focusPath) && anchorOffset >= focusOffset) {
+      return null;
+    }
+
+    return {
+      anchor: { offset: anchorOffset, path: anchorPath },
+      focus: { offset: focusOffset, path: focusPath },
+    };
+  };
+
+  const replacePartialInTx = (
+    view: Editor,
+    activeTx: SpeculativeTransaction,
+    liveRange: Range,
+    sanitizedNodes: readonly Element[]
+  ): void => {
+    const [start, end] = RangeApi.edges(liveRange);
+    const singleBlock =
+      sanitizedNodes.length === 1 ? sanitizedNodes[0] : undefined;
+    const singleLeaf =
+      singleBlock &&
+      isInlineBearingBlock(view, singleBlock) &&
+      singleBlock.children.length === 1 &&
+      TextApi.isText(singleBlock.children[0])
+        ? singleBlock.children[0]
+        : null;
+
+    if (singleLeaf && PathApi.equals(start.path, end.path)) {
+      const leafEntry = activeTx.nodes.get(start.path, {
+        match: TextApi.isText,
+      });
+
+      if (
+        leafEntry &&
+        isEqual(extractTextMarks(leafEntry[0]), extractTextMarks(singleLeaf))
+      ) {
+        const beforeSlice = leafEntry[0].text.slice(start.offset, end.offset);
+        const edits = textEdits(beforeSlice, singleLeaf.text);
+
+        for (const { from, text, to } of edits.toReversed()) {
+          const absFrom = start.offset + from;
+          const absTo = start.offset + to;
+
+          if (absTo > absFrom) {
+            activeTx.text.delete({
+              at: {
+                anchor: { offset: absFrom, path: start.path },
+                focus: { offset: absTo, path: start.path },
+              },
+            });
+          }
+          if (text) {
+            activeTx.text.insert(text, {
+              at: { offset: absFrom, path: start.path },
+            });
+          }
+        }
+
+        return;
+      }
+    }
+
+    activeTx.slice.replace(buildPartialReplacementSlice(view, sanitizedNodes), {
+      at: liveRange,
+    });
+  };
+
   const insertAtAnchorInTx = (
     view: Editor,
     tx: SpeculativeTransaction,
@@ -1376,13 +1571,23 @@ export const createAIDraftSession = (
     const currentChangeId = landOptions.reuseChangeId
       ? snapshot.changeId
       : null;
-    const sourceNodes =
-      currentChangeId && baselineSourceNodes
+    const isPartialReplace =
+      partialRangeAnchor !== null && baselinePartialBlock !== null;
+    const sourceNodes = isPartialReplace
+      ? [baselinePartialBlock]
+      : currentChangeId && baselineSourceNodes
         ? baselineSourceNodes
         : projectBlocksForRoot(editor, pinnedRoot, ordered);
-    const fitted = fitSuggestionRun(proposeView, sourceNodes, sanitizedNodes);
+    const fitted = isPartialReplace
+      ? [...sanitizedNodes]
+      : fitSuggestionRun(proposeView, sourceNodes, sanitizedNodes);
+    const isUnchanged = isPartialReplace
+      ? fitted.length === 1 &&
+        isInlineBearingBlock(proposeView, fitted[0]) &&
+        isEqual(baselinePartialBlock.children, fitted[0].children)
+      : isEqual(sourceNodes, fitted);
 
-    if (isEqual(sourceNodes, fitted)) {
+    if (isUnchanged) {
       if (currentChangeId) {
         const withdrawn = withdrawOwnedChangeGuarded(
           proposeView,
@@ -1404,7 +1609,7 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'empty' });
     }
 
-    if (landOptions.reuseChangeId && !currentChangeId) {
+    if (!isPartialReplace && landOptions.reuseChangeId && !currentChangeId) {
       baselineSourceNodes = cloneDeep(sourceNodes);
     }
 
@@ -1444,16 +1649,38 @@ export const createAIDraftSession = (
         );
       }
 
+      const partialRange = isPartialReplace
+        ? resolvePartialRangeInTx(
+            proposeView,
+            tx,
+            targetEntries[0][1],
+            !previousChange
+          )
+        : null;
+
+      if (isPartialReplace && !partialRange) {
+        throw new EditorRefusalError(
+          { reason: AI_INTERNAL_REFUSAL_STALE },
+          'AI partial selection range missing during suggestion landing.'
+        );
+      }
+
       const changeId = tx
         .plugin(AuthoredPlugin)
         .propose(currentChangeId ? { changeId: currentChangeId } : undefined);
 
-      if (landOptions.promoteDetachedLane) {
-        runWithOptionalLanePromote(tx, proposeView, (activeTx) => {
+      const mutate = (activeTx: SpeculativeTransaction) => {
+        if (partialRange) {
+          replacePartialInTx(proposeView, activeTx, partialRange, fitted);
+        } else {
           replaceRunInTx(activeTx, targetEntries, fitted);
-        });
+        }
+      };
+
+      if (landOptions.promoteDetachedLane) {
+        runWithOptionalLanePromote(tx, proposeView, mutate);
       } else {
-        replaceRunInTx(tx, targetEntries, fitted);
+        mutate(tx);
       }
 
       return changeId;
@@ -1624,12 +1851,21 @@ export const createAIDraftSession = (
     }
 
     const applyMode = applyOptions?.mode ?? 'insert-below';
+    let livePartialRange: Range | null = null;
 
     if (applyMode === 'replace') {
       if (!isRevisionCurrent()) return Object.freeze({ status: 'stale' });
       const validated = validateEditableTargets(rootView);
 
       if (!validated.ok) return validated.result;
+
+      if (partialRangeAnchor) {
+        livePartialRange = partialRangeAnchor.resolve(rootView);
+
+        if (!livePartialRange || RangeApi.isCollapsed(livePartialRange)) {
+          return Object.freeze({ status: 'stale' });
+        }
+      }
     }
 
     const anchorEntry = anchorKey
@@ -1645,6 +1881,15 @@ export const createAIDraftSession = (
 
       runWithOptionalLanePromote(tx, rootView, (activeTx) => {
         if (applyMode === 'replace') {
+          if (livePartialRange) {
+            activeTx.slice.replace(
+              buildPartialReplacementSlice(rootView, sanitized.nodes),
+              { at: livePartialRange }
+            );
+
+            return;
+          }
+
           const targets = resolveOrderedTargets(rootView);
 
           if (targets && targets.length > 0) {
@@ -2237,6 +2482,7 @@ export const createAIDraftSession = (
       disposed = true;
       abortSpeculativeLane();
       selectionAnchor?.release();
+      partialRangeAnchor?.release();
       stream?.reset();
       stream = null;
       cachedProposeView = null;

@@ -2078,7 +2078,10 @@ const EditableTextFlowCore = ({
           )
         : null;
 
-    runTextFlowReconcile(host, host.state.records.length === 0);
+    // Always read each entry's live node: pure-text typing skips parent React
+    // re-renders, so remounting under a toggled wrapper (such as inline AI)
+    // can pass stale render entries on initial mount.
+    runTextFlowReconcile(host, false);
 
     return () => {
       active = false;
