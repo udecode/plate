@@ -1,6 +1,5 @@
 ---
-'platejs': minor
-'plitejs': patch
+'platejs': patch
 ---
 
 - Clip cross-page ink strokes cleanly across page headers, footers, footnotes, and top/bottom page margin bands in `PaginationSurface`.

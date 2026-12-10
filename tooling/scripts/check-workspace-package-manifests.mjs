@@ -358,28 +358,120 @@ export const validateWorkspacePackageManifests = (
   return offenders;
 };
 
-export const readChangesetPackageDeclarations = async (
-  directory = changesetDir
-) => {
-  const declarations = [];
+const CHANGESET_FILENAME_PATTERN = /^[a-z][a-z0-9-]*\.md$/u;
+const CHANGESET_FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---/u;
+const CHANGESET_QUOTED_ENTRY_PATTERN =
+  /^(?:"([^"]+)"|'([^']+)')\s*:\s*(major|minor|patch|none)$/u;
+const CHANGESET_ANY_PACKAGE_PATTERN =
+  /^\s*(?:['"]([^'"]+)['"]|([^\s:'"]+))\s*:/u;
+const CORE_NO_MINOR_PACKAGES = new Set(['platejs', 'plitejs']);
+
+export const readShippedChangesetIds = async (directory = changesetDir) => {
+  try {
+    const pre = JSON.parse(
+      await readFile(path.join(directory, 'pre.json'), 'utf-8')
+    );
+    return new Set(Array.isArray(pre?.changesets) ? pre.changesets : []);
+  } catch {
+    return new Set();
+  }
+};
+
+export const readChangesetFiles = async (directory = changesetDir) => {
+  const files = [];
   const entries = await readdir(directory, { withFileTypes: true });
 
-  for (const entry of entries) {
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
     if (entry.name === 'README.md') continue;
 
     const changesetPath = path.join(directory, entry.name);
-    const content = await readFile(changesetPath, 'utf-8');
-    const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1];
+    files.push({
+      changesetPath,
+      content: await readFile(changesetPath, 'utf-8'),
+      id: entry.name.slice(0, -'.md'.length),
+      name: entry.name,
+    });
+  }
+
+  return files;
+};
+
+export const readChangesetPackageDeclarations = async (
+  directory = changesetDir
+) => {
+  const files = await readChangesetFiles(directory);
+  const declarations = [];
+
+  for (const { changesetPath, content } of files) {
+    const frontmatter = content.match(CHANGESET_FRONTMATTER_PATTERN)?.[1];
 
     for (const line of frontmatter?.split(/\r?\n/) ?? []) {
-      const packageName = line.match(/^\s*['"]([^'"]+)['"]\s*:/)?.[1];
+      const match = line.match(CHANGESET_ANY_PACKAGE_PATTERN);
+      const packageName = match?.[1] ?? match?.[2];
 
       if (packageName) declarations.push({ changesetPath, packageName });
     }
   }
 
   return declarations;
+};
+
+export const validateUnreleasedChangesetContracts = (
+  changesetFiles,
+  shippedIds = new Set(),
+  root = repoRoot
+) => {
+  const offenders = [];
+
+  for (const { changesetPath, content, id, name } of changesetFiles) {
+    if (shippedIds.has(id)) continue;
+
+    const rel = path.relative(root, changesetPath);
+
+    if (!CHANGESET_FILENAME_PATTERN.test(name)) {
+      offenders.push(
+        `${rel}: invalid changeset filename; use lowercase letters, digits, and hyphens.`
+      );
+    }
+
+    const frontmatter = content.match(CHANGESET_FRONTMATTER_PATTERN)?.[1];
+    if (!frontmatter) {
+      offenders.push(`${rel}: missing YAML frontmatter.`);
+      continue;
+    }
+
+    const entries = frontmatter
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    if (entries.length !== 1) {
+      offenders.push(
+        `${rel}: changeset must declare exactly one package per file (found ${entries.length}); split into one .changeset/*.md file per package.`
+      );
+    }
+
+    for (const entry of entries) {
+      const match = entry.match(CHANGESET_QUOTED_ENTRY_PATTERN);
+      if (!match) {
+        offenders.push(
+          `${rel}: invalid changeset frontmatter "${entry}"; quote the package name and use major|minor|patch|none (for example "'platejs': patch").`
+        );
+        continue;
+      }
+
+      const packageName = match[1] ?? match[2];
+      const bump = match[3];
+      if (CORE_NO_MINOR_PACKAGES.has(packageName) && bump === 'minor') {
+        offenders.push(
+          `${rel}: core package ${packageName} must not use minor; use patch (or major for real breaking changes).`
+        );
+      }
+    }
+  }
+
+  return offenders;
 };
 
 export const validateChangesetPackageDeclarations = (
@@ -407,19 +499,37 @@ if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   const [
     workspacePackages,
     workspaceManifests,
-    changesetDeclarations,
+    changesetFiles,
+    shippedChangesetIds,
     lockfileContent,
   ] = await Promise.all([
     readWorkspacePackageManifests(),
     readAllWorkspaceManifests(),
-    readChangesetPackageDeclarations(),
+    readChangesetFiles(),
+    readShippedChangesetIds(),
     readFile(lockfilePath, 'utf-8'),
   ]);
+  const changesetDeclarations = changesetFiles.flatMap(
+    ({ changesetPath, content }) => {
+      const frontmatter = content.match(CHANGESET_FRONTMATTER_PATTERN)?.[1];
+      const declarations = [];
+      for (const line of frontmatter?.split(/\r?\n/) ?? []) {
+        const match = line.match(CHANGESET_ANY_PACKAGE_PATTERN);
+        const packageName = match?.[1] ?? match?.[2];
+        if (packageName) declarations.push({ changesetPath, packageName });
+      }
+      return declarations;
+    }
+  );
   const offenders = [
     ...validateWorkspacePackageManifests(workspacePackages),
     ...validateChangesetPackageDeclarations(
       changesetDeclarations,
       workspacePackages
+    ),
+    ...validateUnreleasedChangesetContracts(
+      changesetFiles,
+      shippedChangesetIds
     ),
     ...validatePnpmLockfileImporters(workspaceManifests, lockfileContent),
   ];
@@ -427,7 +537,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   if (offenders.length > 0) {
     console.error(offenders.join('\n'));
     console.error(
-      'Invariant: workspace package manifests must declare valid workspace:* dependencies, match pnpm-lock.yaml, and every changeset must target an existing workspace package.'
+      'Invariant: workspace package manifests must declare valid workspace:* dependencies, match pnpm-lock.yaml, and every unreleased changeset must declare one quoted workspace package (no minor on platejs/plitejs).'
     );
     console.error(
       'Fix: update the flagged package.json or .changeset/*.md file (or run pnpm install --no-frozen-lockfile to sync pnpm-lock.yaml) and rerun pnpm test:manifests.'
@@ -436,6 +546,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   }
 
   console.log(
-    'Verified Plate package dependency ownership, pnpm-lock.yaml sync, and every changeset package target'
+    'Verified Plate package dependency ownership, pnpm-lock.yaml sync, and changeset contracts'
   );
 }
