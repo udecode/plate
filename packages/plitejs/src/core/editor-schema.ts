@@ -1650,7 +1650,10 @@ export const createEditorSchema = <V extends Value = Value>(
     const schema = getDeclarativeSchema();
 
     return schema
-      ? { owner: schema.identityMeta, revision: schema.revision }
+      ? {
+          owner: schema.validationMeta ?? schema.identityMeta,
+          revision: schema.revision,
+        }
       : { owner: getRegistry(), revision: getRegistry().schemaRevision };
   };
 

@@ -111,6 +111,11 @@ const canonicalDeclaration = (
     if (exceptionalKeys.length > 0) {
       result['\u0000schemaOwnKeys'] = exceptionalKeys;
     }
+    const overriddenId = overriddenPropertyIds.get(record);
+
+    if (overriddenId !== undefined) {
+      result['\u0000overriddenPropertyId'] = overriddenId;
+    }
 
     if (result.kind === 'set' && Array.isArray(result.default)) {
       result.default = [

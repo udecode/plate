@@ -2826,6 +2826,54 @@ export const mapSnapshotIndexThroughChange = (
     const reusedCells = new Set<number>();
 
     if (survivors && survivors.size > 0) {
+      const canReuseDescendants = (
+        parentCell: number,
+        parentNode: Descendant
+      ): boolean => {
+        const children = childrenOfNode(parentNode);
+
+        if (!children) return true;
+
+        for (let i = 0; i < children.length; i += 1) {
+          const childCell = builder.childAt(parentCell, i);
+
+          if (childCell === undefined) return false;
+          const childNode = getDefined(children[i]);
+          const childKey = builder.cell(childCell).key;
+
+          if (
+            !childKey ||
+            discardedNodeKeys.has(childKey) ||
+            checkOtherRoot?.(childKey, true) === true ||
+            usedNodeKeys.has(childKey) ||
+            getNodeKeyForNode(childNode, editor, lane) !== childKey ||
+            !canReuseDescendants(childCell, childNode)
+          ) {
+            return false;
+          }
+        }
+
+        return true;
+      };
+      const markReusedDescendants = (
+        parentCell: number,
+        parentNode: Descendant
+      ) => {
+        const children = childrenOfNode(parentNode);
+
+        if (!children) return;
+
+        for (let i = 0; i < children.length; i += 1) {
+          const childCell = builder.childAt(parentCell, i);
+
+          if (childCell === undefined) continue;
+          const childKey = builder.cell(childCell).key;
+
+          if (childKey) usedNodeKeys.add(childKey);
+          markReusedDescendants(childCell, getDefined(children[i]));
+        }
+      };
+
       windows.forEach((window, at) => {
         const newSpan = window.hiAfter - window.loAfter + 1;
 
@@ -2846,10 +2894,13 @@ export const mapSnapshotIndexThroughChange = (
             (claim === undefined
               ? !usedNodeKeys.has(nodeKey)
               : claim === nodeKey) &&
-            !claimedInside.has(pathKey(path))
+            !claimedInside.has(pathKey(path)) &&
+            canReuseDescendants(cell, node)
           ) {
             getDefined(reused[at]).set(offset, cell);
             reusedCells.add(cell);
+            usedNodeKeys.add(nodeKey);
+            markReusedDescendants(cell, node);
             survivors.delete(node);
           }
         }
@@ -2982,7 +3033,8 @@ export const advancePathStableSnapshotIndex = (
   binding: NodeKeyBinding = 'publish',
   rerooted = false,
   lane: ProjectionLane = 'stored',
-  candidatesComplete = false
+  candidatesComplete = false,
+  isKeyLiveInOtherRoot?: (key: NodeKey, structural?: boolean) => boolean
 ): SnapshotIndex => {
   assertMappingLengths(before, after, change);
   const forks = sequenceOf(index, before) === 'fork';
@@ -3004,14 +3056,8 @@ export const advancePathStableSnapshotIndex = (
     return { node: candidate.node, nodeKey: readKey(path) };
   });
 
-  if (
-    keyed.some(({ node, nodeKey }) => {
-      const currentNodeKey = getNodeKeyForNode(node, editor, lane);
-
-      return currentNodeKey !== null && currentNodeKey !== nodeKey;
-    })
-  ) {
-    return mapSnapshotIndexThroughChange(
+  const fallback = () =>
+    mapSnapshotIndexThroughChange(
       before,
       after,
       change,
@@ -3020,8 +3066,19 @@ export const advancePathStableSnapshotIndex = (
       new Set(),
       runtimeCandidates,
       binding,
-      lane
+      lane,
+      isKeyLiveInOtherRoot
     );
+
+  if (
+    keyed.some(({ node, nodeKey }) => {
+      if (nodeKey && isKeyLiveInOtherRoot?.(nodeKey)) return true;
+      const currentNodeKey = getNodeKeyForNode(node, editor, lane);
+
+      return currentNodeKey !== null && currentNodeKey !== nodeKey;
+    })
+  ) {
+    return fallback();
   }
   const prevInheritedMeta =
     binding === 'inherited' ? INHERITED_INDEX_META.get(index) : undefined;
@@ -3042,14 +3099,13 @@ export const advancePathStableSnapshotIndex = (
     boundNodes?.set(node, nodeKey);
   };
 
-  for (const { node, nodeKey } of keyed) {
-    if (candidatesComplete) countCoreWork('identityClaimsExamined');
-    if (nodeKey) bindNodeKey(node, editor, nodeKey);
-  }
   if (!candidatesComplete) {
     const sealed = new Set<string>();
+    const pendingBinds: Array<readonly [Descendant, NodeKey]> = [];
+    let crossRootConflict = false;
 
     change.iterChangedRanges((_fromBefore, _toBefore, fromAfter, toAfter) => {
+      if (crossRootConflict) return;
       for (const { path } of after.nodeRangesTouching(fromAfter, toAfter)) {
         for (let length = 1; length <= path.length; length++) {
           const prefix = path.slice(0, length) as Path;
@@ -3061,12 +3117,24 @@ export const advancePathStableSnapshotIndex = (
           const node = after.node(prefix) as unknown as Descendant;
           const nodeKey = readKey(prefix);
 
+          if (nodeKey && isKeyLiveInOtherRoot?.(nodeKey)) {
+            crossRootConflict = true;
+            return;
+          }
           if (nodeKey && getNodeKeyForNode(node, editor, lane) !== nodeKey) {
-            bindNodeKey(node, editor, nodeKey);
+            pendingBinds.push([node, nodeKey]);
           }
         }
       }
     });
+    if (crossRootConflict) return fallback();
+    for (const [node, nodeKey] of pendingBinds) {
+      bindNodeKey(node, editor, nodeKey);
+    }
+  }
+  for (const { node, nodeKey } of keyed) {
+    if (candidatesComplete) countCoreWork('identityClaimsExamined');
+    if (nodeKey) bindNodeKey(node, editor, nodeKey);
   }
 
   const advanced = rerooted

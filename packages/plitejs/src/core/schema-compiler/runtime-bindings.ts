@@ -1518,6 +1518,45 @@ const haveEquivalentRecordSetBindings = (
   return true;
 };
 
+const descriptorHasCustomValidator = (
+  descriptor: PropertyValueDescriptor
+): boolean =>
+  descriptor.validate !== undefined ||
+  (descriptor.kind === 'set' &&
+    descriptorHasCustomValidator(
+      (
+        descriptor as PropertyValueDescriptor & {
+          item: PropertyValueDescriptor;
+        }
+      ).item
+    ));
+
+export const hasCustomRuntimeValidators = (
+  propertiesById: ReadonlyMap<string, CompiledSchemaProperty>,
+  recordSets: ReadonlyMap<string, CompiledSchemaRecordSet>
+): boolean => {
+  for (const property of propertiesById.values()) {
+    if (descriptorHasCustomValidator(property.descriptor)) return true;
+  }
+  for (const recordSet of recordSets.values()) {
+    if ((recordSet.constraints?.checks.length ?? 0) > 0) return true;
+    if (recordSet.fields) {
+      for (const field of recordSet.fields.values()) {
+        if (descriptorHasCustomValidator(field.descriptor)) return true;
+      }
+    }
+    if (recordSet.mixins) {
+      for (const mixin of recordSet.mixins.values()) {
+        for (const field of mixin.values()) {
+          if (descriptorHasCustomValidator(field.descriptor)) return true;
+        }
+      }
+    }
+  }
+
+  return false;
+};
+
 const replaceCompiledPropertyDescriptors = (
   schema: CompiledEditorSchema | StructuralCompiledEditorSchema,
   descriptors: ReadonlyMap<string, RuntimePropertyDescriptor>,
@@ -1548,16 +1587,21 @@ const replaceCompiledPropertyDescriptors = (
     elementIdMint ??
     ('elementIdMint' in schema ? schema.elementIdMint : createElementIdMint());
   const reservedElementId = createReservedElementIdProperty(mint);
+  const frozenById = freezeMap(byId);
+  const validationMeta = hasCustomRuntimeValidators(frozenById, recordSets)
+    ? Object.freeze({})
+    : schema.identityMeta;
   const compiled: CompiledEditorSchema = Object.freeze({
     ...schema,
     elementIdMint: mint,
     properties: Object.freeze({
       ...schema.properties,
-      byId: freezeMap(byId),
+      byId: frozenById,
     }),
     recordSets,
     reservedElementId,
     revision,
+    validationMeta,
   });
 
   return compiled;
@@ -1612,6 +1656,7 @@ export const stripCompiledEditorSchemaRuntimeValidations = (
     elementIdMint: _elementIdMint,
     recordSets,
     reservedElementId: _reservedElementId,
+    validationMeta: _validationMeta,
     ...rest
   } = schema;
   const byId = new Map<string, StructuralCompiledSchemaProperty>();
@@ -1675,6 +1720,7 @@ type RebindTrieNode = {
   value?: Readonly<{
     properties: CompiledEditorSchema['properties'];
     recordSets: CompiledEditorSchema['recordSets'];
+    validationMeta: object;
   }>;
 };
 
@@ -1737,6 +1783,7 @@ export const rebindCompiledEditorSchemaRuntimeValidations = (
       recordSets: trieNode.value.recordSets,
       reservedElementId,
       revision,
+      validationMeta: trieNode.value.validationMeta,
     });
   }
 
@@ -1744,10 +1791,13 @@ export const rebindCompiledEditorSchemaRuntimeValidations = (
   const recordSets = compileSchemaRecordSets(records);
 
   if (isBoundTo(schema, current, recordSets, revision, elementIdMint)) {
+    const validationMeta = schema.validationMeta ?? schema.identityMeta;
+
     if (trieNode) {
       trieNode.value = {
         properties: schema.properties,
         recordSets: schema.recordSets,
+        validationMeta,
       };
     }
     return schema;
@@ -1779,6 +1829,7 @@ export const rebindCompiledEditorSchemaRuntimeValidations = (
     trieNode.value = {
       properties: compiled.properties,
       recordSets: compiled.recordSets,
+      validationMeta: compiled.validationMeta ?? compiled.identityMeta,
     };
   }
 

@@ -25,6 +25,18 @@ const createSelectionTransport = (document: Document) => {
   const shadows = new Map<Element, { count: number; root: ShadowRoot }>();
   let previousOwners = new Set<HTMLElement>();
   let singleRegistration: SelectionChangeRegistration | undefined;
+  let handoffRoots: Set<HTMLElement> | null = null;
+
+  const notifyWithHandoff = (run: () => void) => {
+    const prev = handoffRoots;
+
+    handoffRoots = new Set();
+    try {
+      run();
+    } finally {
+      handoffRoots = prev;
+    }
+  };
 
   const handleNativeSelectionChange = ({ target }: Event) => {
     // Chrome can emit selectionchange for newly appended form fields.
@@ -36,8 +48,10 @@ const createSelectionTransport = (document: Document) => {
     }
 
     if (singleRegistration) {
-      previousOwners.add(singleRegistration.root);
-      singleRegistration.notify();
+      const reg = singleRegistration;
+
+      previousOwners.add(reg.root);
+      notifyWithHandoff(() => reg.notify());
       return;
     }
 
@@ -100,7 +114,9 @@ const createSelectionTransport = (document: Document) => {
 
     previousOwners = nextOwners;
     nextOwners.forEach((root) => owners.add(root));
-    owners.forEach((root) => registrations.get(root)?.notify());
+    notifyWithHandoff(() => {
+      owners.forEach((root) => registrations.get(root)?.notify());
+    });
   };
 
   // React onSelect omits native selection changes without keyboard or clicks.
@@ -109,6 +125,9 @@ const createSelectionTransport = (document: Document) => {
   return {
     register(registration: SelectionChangeRegistration) {
       registrations.set(registration.root, registration);
+      if (handoffRoots?.delete(registration.root)) {
+        previousOwners.add(registration.root);
+      }
       singleRegistration = registrations.size === 1 ? registration : undefined;
       const containingShadows: ShadowRoot[] = [];
       let tree = registration.root.getRootNode();
@@ -130,8 +149,12 @@ const createSelectionTransport = (document: Document) => {
         if (!attached) return;
 
         attached = false;
-        registrations.delete(registration.root);
-        previousOwners.delete(registration.root);
+        if (registrations.get(registration.root) === registration) {
+          registrations.delete(registration.root);
+          if (previousOwners.delete(registration.root) && handoffRoots) {
+            handoffRoots.add(registration.root);
+          }
+        }
         singleRegistration =
           registrations.size === 1
             ? registrations.values().next().value

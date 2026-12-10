@@ -119,20 +119,55 @@ const lifecycleKeys = ['commit', 'transactionChange'] as const;
 const flatChangeLifecycleKeys = ['nodeChange', 'textChange'] as const;
 
 export const isApiRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  typeof (value as { then?: unknown }).then !== 'function' &&
+  (Object.getPrototypeOf(value) === Object.prototype ||
+    Object.getPrototypeOf(value) === null);
 
 const NO_BINDING_KEY = Object.freeze({});
 
 const LAZY_PLUGIN_API = Symbol.for('editor.plugin.lazyApi');
 const LAZY_PLUGIN_READ = Symbol.for('editor.plugin.lazyRead');
 
+const assertSyncPluginApiObject = (
+  value: unknown,
+  pluginName: string
+): Record<PropertyKey, unknown> => {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === 'function'
+  ) {
+    throw new Error(
+      `Plate plugin "${pluginName}" API factories must be synchronous.`
+    );
+  }
+  if (!isApiRecord(value)) {
+    throw new Error(
+      `Plate plugin "${pluginName}" API factories must return an object.`
+    );
+  }
+
+  return value;
+};
+
 const createLazyPluginApi = (
+  pluginName: string,
   materialize: () => Record<PropertyKey, unknown>
 ): Record<PropertyKey, unknown> => {
   let resolved: Readonly<Record<PropertyKey, unknown>> | undefined;
 
   return Object.freeze({
-    [LAZY_PLUGIN_API]: () => (resolved ??= Object.freeze({ ...materialize() })),
+    [LAZY_PLUGIN_API]: () => {
+      if (resolved) return resolved;
+      const value = assertSyncPluginApiObject(materialize(), pluginName);
+
+      resolved = Object.freeze({ ...value });
+
+      return resolved;
+    },
   });
 };
 
@@ -317,11 +352,7 @@ const buildPlateRuntimePluginRecord = (
               ])
           : Reflect.apply(contribution.factory, undefined, [context]);
 
-      if (!isApiRecord(value)) {
-        throw new Error(
-          `Plate plugin "${compilationSource.name}" API factories must return an object.`
-        );
-      }
+      assertSyncPluginApiObject(value, compilationSource.name);
       if (apiContributions.length === 1) {
         return snapshotApiValue(value, callSnapshots);
       }
@@ -398,7 +429,10 @@ const buildPlateRuntimePluginRecord = (
     ...(exposesApi
       ? {
           api: canLazyBuildApi
-            ? (context) => createLazyPluginApi(() => computePluginApi(context))
+            ? (context) =>
+                createLazyPluginApi(compilationSource.name, () =>
+                  computePluginApi(context)
+                )
             : (context) => computePluginApi(context),
         }
       : {}),

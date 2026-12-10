@@ -7,6 +7,7 @@ const WAKE_EVENTS = [
   'beforeinput',
   'input',
   'compositionstart',
+  'dragstart',
   'dragenter',
 ] as const;
 

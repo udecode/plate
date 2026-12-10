@@ -2263,11 +2263,11 @@ const prepareAt = (
 };
 
 const isEmptiedWholeRoot = (editor: Editor) => {
-  const children = editorGetChildren(editor);
+  const children = getChildList(editor);
 
   if (children.length !== 1) return false;
 
-  const onlyBlock = children[0];
+  const onlyBlock = children.at(0);
 
   return (
     NodeApi.isElement(onlyBlock) &&
@@ -2283,8 +2283,8 @@ const clearEmptiedWholeRootMarks = (
   tx: TransactionWriter,
   writesSelection: boolean
 ) => {
-  const children = editorGetChildren(editor);
-  const onlyBlock = children[0];
+  const children = getChildList(editor);
+  const onlyBlock = children.at(0);
 
   if (children.length === 1 && NodeApi.isElement(onlyBlock)) {
     for (let index = 0; index < onlyBlock.children.length; index += 1) {
@@ -2303,7 +2303,7 @@ const clearEmptiedWholeRootMarks = (
   }
 
   if (writesSelection) {
-    tx.setMarks({});
+    tx.setMarks(null);
   }
 };
 

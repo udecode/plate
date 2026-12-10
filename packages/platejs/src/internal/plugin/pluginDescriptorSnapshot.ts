@@ -2,6 +2,8 @@ import { isRuntimePlugin } from '../../facade';
 import type { AnyBasePlugin, BasePluginInput } from '../../lib';
 import { failInvariant } from '../failInvariant';
 import {
+  isLazyApiSafePlugin,
+  markLazyApiSafePlugin,
   brandPluginDescriptor,
   freezePluginDataSnapshot,
   getPluginSchemaFamily,
@@ -216,9 +218,17 @@ const snapshotPluginDescriptorValue = (
     return freezePluginDataSnapshot(value, true);
   }
 
-  return isPluginDescriptor
-    ? brandPluginDescriptor(Object.freeze(snapshot), value)
-    : freezePluginDataSnapshot(snapshot, inert);
+  if (isPluginDescriptor) {
+    const branded = brandPluginDescriptor(Object.freeze(snapshot), value);
+
+    if (isLazyApiSafePlugin(value)) {
+      markLazyApiSafePlugin(branded);
+    }
+
+    return branded;
+  }
+
+  return freezePluginDataSnapshot(snapshot, inert);
 };
 
 /** Capture the immutable descriptor graph used by every Plate projection. */
@@ -342,10 +352,16 @@ export const snapshotPlatePluginSources = (
       }
     }
 
-    return brandPluginDescriptor(
+    const branded = brandPluginDescriptor(
       Object.freeze(built),
       plugin
     ) as unknown as AnyBasePlugin;
+
+    if (isLazyApiSafePlugin(plugin) || isLazyApiSafePlugin(baseDescriptor)) {
+      markLazyApiSafePlugin(branded);
+    }
+
+    return branded;
   };
   const snapshot = (plugin: AnyBasePlugin): AnyBasePlugin => {
     if (Object.isFrozen(plugin)) {

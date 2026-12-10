@@ -219,6 +219,7 @@ export const createEditableSurfaceDragHandlers = ({
   const { editor, inputController, state } = runtime;
 
   const prepareDragDecision = (event: DragEvent<HTMLDivElement>) => {
+    if (!runtime.isInteractive) runtime.ensureInteractive();
     const decision = prepareEditableClipboardKernel({
       editor,
       event,
@@ -255,6 +256,7 @@ export const createEditableSurfaceDragHandlers = ({
       clearEditableDropCursor(e.currentTarget);
     },
     onDragEnter: (e: DragEvent<HTMLDivElement>) => {
+      if (!runtime.isInteractive) runtime.ensureInteractive();
       const props = getProps();
       props.callbacks.onDragEnter?.(e);
       applyEditableDragEnter({ editor, event: e, readOnly: props.readOnly });

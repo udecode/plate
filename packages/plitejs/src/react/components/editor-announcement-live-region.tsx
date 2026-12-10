@@ -12,7 +12,9 @@ import {
   getFlatTreeParentElement,
   pageOf,
 } from '../../dom/utils/dom';
+import { getMountedEditableDOMRuntimes } from '../editable/editable-dom-runtime';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
+import type { ReactRuntimeEditor } from '../plugin/react-editor';
 
 const VISUALLY_HIDDEN_CSS =
   'border:0;clip-path:inset(50%);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;white-space:nowrap;width:1px;';
@@ -21,6 +23,7 @@ type SharedDocumentLiveRegion = {
   count: number;
   currentOwner: Editor | null;
   element: HTMLSpanElement;
+  hostOwner: Editor | null;
 };
 
 type AnchorReg = { doc: Document; release: () => void };
@@ -33,7 +36,7 @@ type AnnouncerRecord = {
 const DOCUMENT_LIVE_REGIONS = new WeakMap<Document, SharedDocumentLiveRegion>();
 const ANNOUNCERS = new WeakMap<Editor, AnnouncerRecord>();
 
-const isElementAudible = (region: HTMLElement) => {
+const isElementAudible = (region: Element) => {
   if (
     !region.isConnected ||
     (typeof region.checkVisibility === 'function' &&
@@ -55,15 +58,45 @@ const isElementAudible = (region: HTMLElement) => {
   return true;
 };
 
-const isAnchorAudible = (anchor: HTMLElement) =>
-  anchor.isConnected &&
-  !!anchor.parentElement &&
-  isElementAudible(anchor.parentElement);
+const hostElementOf = (node: HTMLElement): Element | null =>
+  node.parentElement ?? getFlatTreeParentElement(node);
+
+const mountContainerOf = (node: HTMLElement): ParentNode | null =>
+  node.parentElement ??
+  (node.parentNode && node.parentNode.nodeType === 11 ? node.parentNode : null);
+
+const isAnchorAudible = (anchor: HTMLElement) => {
+  if (!anchor.isConnected) return false;
+  const host = hostElementOf(anchor);
+
+  return !!host && isElementAudible(host);
+};
 
 const clearHidingAttrs = (el: HTMLElement) => {
   el.removeAttribute('aria-hidden');
   el.removeAttribute('inert');
   el.removeAttribute('hidden');
+};
+
+const rescueLiveRegion = (
+  doc: Document,
+  owner: Editor,
+  anchor?: HTMLElement
+) => {
+  const entry = DOCUMENT_LIVE_REGIONS.get(doc);
+
+  if (
+    entry &&
+    entry.count > 1 &&
+    doc.body &&
+    (entry.hostOwner === owner ||
+      (anchor && entry.element.parentNode === mountContainerOf(anchor)) ||
+      !entry.element.isConnected)
+  ) {
+    clearHidingAttrs(entry.element);
+    doc.body.append(entry.element);
+    entry.hostOwner = null;
+  }
 };
 
 const clearIfOwned = (doc: Document, owner: Editor) => {
@@ -84,10 +117,11 @@ const acquireDocumentLiveRegion = (doc: Document): (() => void) => {
     element.setAttribute('aria-atomic', 'true');
     element.setAttribute('aria-live', 'polite');
     element.setAttribute('data-editor-live-region', 'true');
+    element.setAttribute('data-editor-root-chrome-ignore', 'true');
     element.setAttribute('role', 'status');
     element.setAttribute('style', VISUALLY_HIDDEN_CSS);
     doc.body?.append(element);
-    entry = { count: 0, currentOwner: null, element };
+    entry = { count: 0, currentOwner: null, element, hostOwner: null };
     DOCUMENT_LIVE_REGIONS.set(doc, entry);
   }
   entry.count += 1;
@@ -103,6 +137,7 @@ const acquireDocumentLiveRegion = (doc: Document): (() => void) => {
     current.count -= 1;
     if (current.count > 0) return;
     current.currentOwner = null;
+    current.hostOwner = null;
     current.element.replaceChildren();
     current.element.remove();
     DOCUMENT_LIVE_REGIONS.delete(doc);
@@ -163,7 +198,7 @@ const chooseSpeakerAnchor = (
 
     if (sourceElement && sourceDepths) {
       if (doc !== sourceElement.ownerDocument || !audible) continue;
-      const depth = sharedDepth(anchor.parentElement, sourceDepths);
+      const depth = sharedDepth(hostElementOf(anchor), sourceDepths);
 
       if (!best || depth > bestDepth) {
         best = anchor;
@@ -184,7 +219,7 @@ const chooseSpeakerAnchor = (
       focusDepths.set(doc, (depths = ancestorDepths(getActiveElement(doc))));
     }
     const inFocusedDoc = doc === focusedDoc;
-    const depth = sharedDepth(anchor.parentElement, depths);
+    const depth = sharedDepth(hostElementOf(anchor), depths);
 
     if (
       !best ||
@@ -205,6 +240,7 @@ const chooseSpeakerAnchor = (
 
 const createAnnouncer = (owner: Editor): AnnouncerRecord => {
   const anchors = new Map<HTMLElement, AnchorReg>();
+  const extraDocs = new Map<Document, () => void>();
   let lastVersion = getLastDeliveredCommitVersion(owner);
   let lastSpeakerDoc: Document | null = null;
 
@@ -215,6 +251,23 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
     return false;
   };
 
+  const clearDocIfUnused = (doc: Document) => {
+    if (!hasAnchorInDoc(doc) && !extraDocs.has(doc)) {
+      clearIfOwned(doc, owner);
+      if (lastSpeakerDoc === doc) lastSpeakerDoc = null;
+    }
+  };
+
+  const releaseExtraDoc = (doc: Document) => {
+    const release = extraDocs.get(doc);
+
+    if (!release) return;
+    extraDocs.delete(doc);
+    if (!hasAnchorInDoc(doc)) rescueLiveRegion(doc, owner);
+    clearDocIfUnused(doc);
+    release();
+  };
+
   const syncAnchorDocs = () => {
     for (const [anchor, reg] of anchors) {
       const currentDoc = anchor.ownerDocument;
@@ -222,13 +275,29 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
       if (currentDoc === reg.doc) continue;
       const prevDoc = reg.doc;
 
+      rescueLiveRegion(prevDoc, owner, anchor);
       reg.doc = currentDoc;
       reg.release();
       reg.release = acquireDocumentLiveRegion(currentDoc);
-      if (!hasAnchorInDoc(prevDoc)) {
-        clearIfOwned(prevDoc, owner);
-        if (lastSpeakerDoc === prevDoc) lastSpeakerDoc = null;
+      clearDocIfUnused(prevDoc);
+    }
+
+    const liveMountedDocs = new Set<Document>();
+
+    for (const runtime of getMountedEditableDOMRuntimes(
+      owner as ReactRuntimeEditor
+    )) {
+      const rootEl = runtime.rootElement;
+
+      if (rootEl?.isConnected) liveMountedDocs.add(rootEl.ownerDocument);
+    }
+    for (const doc of liveMountedDocs) {
+      if (!hasAnchorInDoc(doc) && !extraDocs.has(doc)) {
+        extraDocs.set(doc, acquireDocumentLiveRegion(doc));
       }
+    }
+    for (const doc of [...extraDocs.keys()]) {
+      if (!liveMountedDocs.has(doc)) releaseExtraDoc(doc);
     }
   };
 
@@ -241,8 +310,24 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
 
     syncAnchorDocs();
     const winning = chooseSpeakerAnchor(anchors, sourceElement);
-    const targetDoc =
+    let targetDoc =
       winning?.ownerDocument ?? sourceElement?.ownerDocument ?? null;
+
+    if (!sourceElement && extraDocs.size > 0) {
+      for (const doc of extraDocs.keys()) {
+        if (doc === focusedDocumentOf(pageOf(doc))) {
+          targetDoc = doc;
+          break;
+        }
+      }
+    }
+    if (
+      targetDoc &&
+      !DOCUMENT_LIVE_REGIONS.has(targetDoc) &&
+      !extraDocs.has(targetDoc)
+    ) {
+      extraDocs.set(targetDoc, acquireDocumentLiveRegion(targetDoc));
+    }
     const entry = targetDoc ? DOCUMENT_LIVE_REGIONS.get(targetDoc) : undefined;
 
     if (!targetDoc || !entry) return false;
@@ -255,16 +340,19 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
         (winning &&
         winning.ownerDocument === targetDoc &&
         isAnchorAudible(winning)
-          ? winning.parentElement
+          ? mountContainerOf(winning)
           : null) ??
         (sourceElement &&
         sourceElement.ownerDocument === targetDoc &&
         isElementAudible(sourceElement)
-          ? sourceElement.parentElement
+          ? mountContainerOf(sourceElement)
           : null) ??
         targetDoc.body;
 
-      if (host && element.parentElement !== host) host.append(element);
+      if (host && element.parentNode !== host) {
+        host.append(element);
+        entry.hostOwner = host === targetDoc.body ? null : owner;
+      }
     }
 
     if (lastSpeakerDoc && lastSpeakerDoc !== targetDoc) {
@@ -303,27 +391,19 @@ const createAnnouncer = (owner: Editor): AnnouncerRecord => {
       released = true;
 
       const currentDoc = reg.doc;
-      const entry = DOCUMENT_LIVE_REGIONS.get(currentDoc);
 
-      if (
-        entry &&
-        entry.count > 1 &&
-        currentDoc.body &&
-        (entry.element.parentElement === anchor.parentElement ||
-          !entry.element.isConnected)
-      ) {
-        clearHidingAttrs(entry.element);
-        currentDoc.body.append(entry.element);
-      }
-
+      rescueLiveRegion(currentDoc, owner, anchor);
       anchors.delete(anchor);
-      if (!hasAnchorInDoc(currentDoc)) {
+      if (!hasAnchorInDoc(currentDoc) && !extraDocs.has(currentDoc)) {
         clearIfOwned(currentDoc, owner);
         if (lastSpeakerDoc === currentDoc) lastSpeakerDoc = null;
       }
       reg.release();
 
       if (anchors.size === 0) {
+        for (const extraDoc of [...extraDocs.keys()]) {
+          releaseExtraDoc(extraDoc);
+        }
         if (lastSpeakerDoc) {
           clearIfOwned(lastSpeakerDoc, owner);
           lastSpeakerDoc = null;
@@ -427,5 +507,12 @@ export const EditorAnnouncementLiveRegion = <
     return announcer.registerAnchor(anchor);
   }, [editor]);
 
-  return <span data-editor-live-region-anchor="" hidden ref={anchorRef} />;
+  return (
+    <span
+      data-editor-live-region-anchor=""
+      data-editor-root-chrome-ignore="true"
+      hidden
+      ref={anchorRef}
+    />
+  );
 };

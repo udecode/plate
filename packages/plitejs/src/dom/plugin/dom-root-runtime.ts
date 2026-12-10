@@ -77,6 +77,8 @@ import {
 } from './dom-integrity-observer';
 import {
   createDOMPhaseScheduler,
+  type DOMPhase,
+  type DOMPhaseScheduleOptions,
   type DOMPhaseScheduler,
   installEditorDOMPhaseScheduler,
 } from './dom-phase-scheduler';
@@ -2007,6 +2009,16 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
   readonly domInputRuntime: DOMInputRuntime;
 
+  private readonly pendingReconnectSchedules: Array<{
+    active: boolean;
+    callback: (frameTime?: number) => void;
+    label: string;
+    phase: DOMPhase;
+    scheduleOptions: DOMPhaseScheduleOptions | undefined;
+  }> = [];
+
+  private reconnectClearQueued = false;
+
   readonly domPhaseScheduler: DOMPhaseScheduler;
 
   readonly rootRef: MutableCell<TRoot | null> = { current: null };
@@ -2097,7 +2109,28 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       flush: () => this.schedulerImplementation?.flush(),
       pending: () => this.schedulerImplementation?.pending() ?? 0,
       schedule: (phase, label, callback, scheduleOptions) => {
-        if (this.destroyed) return NOOP_CANCEL;
+        if (this.destroyed) {
+          const entry = {
+            active: true,
+            callback,
+            label,
+            phase,
+            scheduleOptions,
+          };
+
+          this.pendingReconnectSchedules.push(entry);
+          if (!this.reconnectClearQueued) {
+            this.reconnectClearQueued = true;
+            queueMicrotask(() => {
+              this.reconnectClearQueued = false;
+              if (this.destroyed) this.pendingReconnectSchedules.length = 0;
+            });
+          }
+
+          return () => {
+            entry.active = false;
+          };
+        }
         const scheduler = this.ensureScheduler();
         const { generation } = this;
         const scheduledCallback = (frameTime?: number) => {
@@ -2243,7 +2276,23 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       () => this._opts.afterRootMount?.(this.rootRef.current),
     ]);
 
-    if (!activationError) return;
+    if (!activationError) {
+      if (this.pendingReconnectSchedules.length > 0) {
+        const queued = this.pendingReconnectSchedules.splice(0);
+
+        for (const entry of queued) {
+          if (entry.active) {
+            this.domPhaseScheduler.schedule(
+              entry.phase,
+              entry.label,
+              entry.callback,
+              entry.scheduleOptions
+            );
+          }
+        }
+      }
+      return;
+    }
 
     this.connected = false;
     this._active = false;
@@ -2269,6 +2318,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     this.connected = false;
     this._active = false;
     this.generation += 1;
+    this.pendingReconnectSchedules.length = 0;
     this.disposables.clear();
     runAllDOMRootRuntimeSteps([
       () => this._opts.beforeRootTeardown?.(this.rootRef.current),
@@ -2422,15 +2472,21 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
     const previousRoot = this.rootRef.current;
     const previousFacts = this.facts;
+    const previousDestroyed = this.destroyed;
 
-    this.generation += 1;
+    if (previousRoot !== null) {
+      this.generation += 1;
+    }
     const teardownError = captureDOMRootRuntimeSteps([
       () => this._opts.beforeRootTeardown?.(this.rootRef.current),
       () => this.domInputRuntime.reset(),
       () => this.unregisterRootOwner(),
       () => this.syncObservers(null),
-      () => this.destroyScheduler(),
       () => {
+        if (previousRoot !== null) this.destroyScheduler();
+      },
+      () => {
+        if (root !== null) this.destroyed = false;
         this.rootRef.current = root;
         this.facts = root
           ? resolveDOMRootFacts(
@@ -2444,7 +2500,9 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       () => this.installDOMPhaseScheduler(),
       () => this.registerRootOwner(),
       () => this.syncObservers(root),
-      () => this._opts.afterRootMount?.(root),
+      () => {
+        if (this.connected) this._opts.afterRootMount?.(root);
+      },
       () => this.publishHostFacts(),
     ]);
 
@@ -2455,13 +2513,16 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
         () => this.syncObservers(null),
         () => this.destroyScheduler(),
         () => {
+          this.destroyed = previousDestroyed;
           this.rootRef.current = previousRoot;
           this.facts = previousFacts;
         },
         () => this.installDOMPhaseScheduler(),
         () => this.registerRootOwner(),
         () => this.syncObservers(previousRoot),
-        () => this._opts.afterRootMount?.(previousRoot),
+        () => {
+          if (this.connected) this._opts.afterRootMount?.(previousRoot);
+        },
         () => this.publishHostFacts(),
       ]);
     }

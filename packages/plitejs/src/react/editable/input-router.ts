@@ -869,16 +869,29 @@ export const attachEditableGlobalDragLifecycleListeners = ({
 // `holder`, never the outer hook scope (`editor`, `runtime`, `forwardedRef`).
 export const createDetachedSafeRootRefHolder = () => {
   let handler: ((node: HTMLDivElement | null) => void) | null = null;
+  let pendingNode: HTMLDivElement | null = null;
 
   return {
     callback: (node: HTMLDivElement | null) => {
-      handler?.(node);
+      if (handler) {
+        pendingNode = null;
+        handler(node);
+      } else {
+        pendingNode = node;
+      }
     },
     clear: () => {
       handler = null;
+      pendingNode = null;
     },
     setHandler: (next: (node: HTMLDivElement | null) => void) => {
       handler = next;
+      if (pendingNode !== null) {
+        const node = pendingNode;
+
+        pendingNode = null;
+        handler(node);
+      }
     },
   };
 };

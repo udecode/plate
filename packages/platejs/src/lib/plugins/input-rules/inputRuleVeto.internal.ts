@@ -23,7 +23,14 @@ type InputRuleVetos = Readonly<{
   marks: readonly string[];
 }>;
 
-const vetosByRules = new WeakMap<object, InputRuleVetos>();
+type CachedInputRuleVetos = Readonly<{
+  modelRevision: object;
+  pluginVetos: readonly unknown[];
+  rawVetos: readonly unknown[];
+  vetos: InputRuleVetos;
+}>;
+
+const vetosByEditor = new WeakMap<Editor, CachedInputRuleVetos>();
 const readEditorOwners = new WeakMap<object, Editor>();
 
 export const registerInputRuleReadEditor = (
@@ -42,44 +49,56 @@ export const inputRulePluginVeto = definePluginPoint<
 >('input-rules.plugin-veto');
 
 export const getInputRuleVetos = (editor: Editor): InputRuleVetos => {
-  const { inputRules } = getPlateRuntime(editor);
-  let vetos = vetosByRules.get(inputRules);
+  const rawVetos = getPluginContributions(editor, inputRuleVeto);
+  const pluginVetos = getPluginContributions(editor, inputRulePluginVeto);
+  const model = getCompiledPlateModel(editor);
+  const cached = vetosByEditor.get(editor);
 
-  if (!vetos) {
-    const elements = new Set<string>();
-    const marks = new Set<string>();
-
-    for (const contribution of getPluginContributions(editor, inputRuleVeto)) {
-      if ('element' in contribution) {
-        elements.add(contribution.element);
-      } else {
-        marks.add(contribution.mark);
-      }
-    }
-    const pluginVetos = getPluginContributions(editor, inputRulePluginVeto);
-
-    if (pluginVetos.length > 0) {
-      const model = getCompiledPlateModel(editor);
-
-      for (const contribution of pluginVetos) {
-        if ('elementPlugin' in contribution) {
-          const type = model.byName[contribution.elementPlugin]?.elementType;
-
-          if (type) elements.add(type);
-        } else {
-          const key = model.byName[contribution.markPlugin]?.propertyKey;
-
-          if (key) marks.add(key);
-        }
-      }
-    }
-
-    vetos = {
-      elements: [...elements],
-      marks: [...marks],
-    };
-    vetosByRules.set(inputRules, vetos);
+  if (
+    cached &&
+    cached.rawVetos === rawVetos &&
+    cached.pluginVetos === pluginVetos &&
+    cached.modelRevision === model.revision
+  ) {
+    return cached.vetos;
   }
+
+  const elements = new Set<string>();
+  const marks = new Set<string>();
+
+  for (const contribution of rawVetos) {
+    if ('element' in contribution) {
+      elements.add(contribution.element);
+    } else {
+      marks.add(contribution.mark);
+    }
+  }
+
+  if (pluginVetos.length > 0) {
+    for (const contribution of pluginVetos) {
+      if ('elementPlugin' in contribution) {
+        const type = model.byName[contribution.elementPlugin]?.elementType;
+
+        if (type) elements.add(type);
+      } else {
+        const key = model.byName[contribution.markPlugin]?.propertyKey;
+
+        if (key) marks.add(key);
+      }
+    }
+  }
+
+  const vetos: InputRuleVetos = {
+    elements: [...elements],
+    marks: [...marks],
+  };
+
+  vetosByEditor.set(editor, {
+    modelRevision: model.revision,
+    pluginVetos,
+    rawVetos,
+    vetos,
+  });
 
   return vetos;
 };

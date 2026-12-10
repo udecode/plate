@@ -206,24 +206,43 @@ const runLiveWriterInTransaction = <
       ? getTransactionSnapshot(owner)?.stagedSharedFields
       : undefined;
     const beforeShared = shared ? new Map(shared) : undefined;
-    const applied = runWithCoalescedTransactionChange(owner, () => writer(tx));
 
-    if (applied === false) return false;
-    tx.tags.add('semantic-command');
-    if (selectionOnly) {
-      assertSelectionUnchanged(
-        command.id,
-        getActiveDocumentChangeBuilder(owner).value !== beforeDoc ||
-          Boolean(
+    return runWithCoalescedTransactionChange(
+      owner,
+      () => {
+        const applied = writer(tx);
+
+        if (applied === false) return false;
+        if (selectionOnly) {
+          const sharedChanged = Boolean(
             shared &&
             beforeShared &&
-            (beforeShared.size !== shared.size ||
-              [...shared].some(([k, v]) => beforeShared.get(k) !== v))
-          )
-      );
-    }
+            ([...beforeShared.keys()].some((k) => !shared.has(k)) ||
+              [...shared].some(([k, entry]) => {
+                const prev = beforeShared.get(k);
 
-    return true;
+                return prev
+                  ? !entry.compare(prev.value, entry.value) ||
+                      Boolean(prev.clearRegister) !==
+                        Boolean(entry.clearRegister)
+                  : !entry.compare(entry.baselineValue, entry.value) ||
+                      (entry.clearRegister === true &&
+                        entry.baselineValue !== undefined);
+              }))
+          );
+
+          assertSelectionUnchanged(
+            command.id,
+            getActiveDocumentChangeBuilder(owner).value !== beforeDoc ||
+              sharedChanged
+          );
+        }
+        tx.tags.add('semantic-command');
+
+        return true;
+      },
+      (applied) => applied
+    );
   };
 
   const currentTx =

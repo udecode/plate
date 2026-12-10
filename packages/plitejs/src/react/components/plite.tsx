@@ -420,11 +420,17 @@ const NestedEditorRootContent = <
   preserveReadOnlyOverride?: boolean;
   runtimeContext: PliteRuntimeContextValue;
 }) => {
-  const { viewInput } = usePreparedEditorRootViewProps<E, TRoot>(
+  const { owner, viewInput } = usePreparedEditorRootViewProps<E, TRoot>(
     props as EditorRootProps<E, TRoot> & { preserveReadOnlyOverride?: boolean }
   );
+  const viewTree = useEditorRuntimeViewRender(viewInput, runtimeContext);
 
-  return useEditorRuntimeViewRender(viewInput, runtimeContext);
+  return (
+    <>
+      <EditorAnnouncementLiveRegion editor={owner} />
+      {viewTree}
+    </>
+  );
 };
 
 const OwnedEditorRootContent = <

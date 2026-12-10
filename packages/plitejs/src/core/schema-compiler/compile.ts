@@ -12,6 +12,7 @@ import { retypeDropOf } from './derived-queries';
 import { readSchemaIdentity } from './fingerprint';
 import { prepareEditorSchemaRecords } from './overrides';
 import { compilePropertyLookup } from './properties';
+import { hasCustomRuntimeValidators } from './runtime-bindings';
 import {
   type CompiledEditorSchema,
   type CompiledSchemaRoot,
@@ -179,6 +180,9 @@ const compileEditorSchemaInternal = (
     revision,
     roots: frozenRoots,
     unknown: unknownPolicy,
+    validationMeta: hasCustomRuntimeValidators(byId, compiledRecordSets)
+      ? Object.freeze({})
+      : identityMeta,
     vocabulary,
   });
 

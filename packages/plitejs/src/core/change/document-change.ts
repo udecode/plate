@@ -1108,6 +1108,9 @@ export const copyV4StepsMetadata = (
   if (fromState.registerSteps !== null) {
     toState.registerSteps = fromState.registerSteps;
   }
+  if (fromState.registerOverride) {
+    toState.registerOverride = true;
+  }
 
   if (fromState.steps !== null) {
     toState.steps = fromState.steps;
@@ -2042,6 +2045,7 @@ export const filterDocumentChangeRecordSets = (
   } else {
     copyV4StepsMetadata(filteredRaw, next);
     nextState.registerSteps = Object.freeze(keptRecordSteps);
+    nextState.registerOverride = true;
   }
 
   return next;

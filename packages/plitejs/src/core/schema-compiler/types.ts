@@ -334,6 +334,7 @@ export type CompiledEditorSchema = Readonly<{
   revision: number;
   roots: ReadonlyMap<string, CompiledSchemaRoot>;
   unknown: EditorSchemaUnknownPolicy;
+  validationMeta?: object;
   vocabulary: CompiledSchemaVocabulary;
 }>;
 

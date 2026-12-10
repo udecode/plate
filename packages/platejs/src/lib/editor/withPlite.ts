@@ -120,6 +120,7 @@ import type { InferEnabled, PluginReference } from '../plugin/PluginDefinition';
 import type { InternalPluginDefinitionOf } from '../plugin/pluginDefinitionLookup.internal';
 import { setPlateClipboardFormatKey } from '../plugins/dom/clipboardFormatKey.internal';
 import { getCorePlugins } from '../plugins/getCorePlugins.internal';
+import { validateCompiledPlateHtmlFormat } from '../plugins/html/HtmlPlugin';
 import type { BasePluginInput, Editor } from './Editor';
 import {
   type EditorApplicationSchema,
@@ -1089,6 +1090,7 @@ const PLATE_CORE_MODEL_PLUGIN = defineRuntimePlugin('coreModel', {
 
     pending.publishedPluginList ??= publication.pluginList;
     attachPlateModelPublication(editor, compiledSchema, publication);
+    validateCompiledPlateHtmlFormat(editor, schemaApi);
   },
 });
 

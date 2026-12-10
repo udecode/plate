@@ -503,7 +503,7 @@ class V4BuilderRecorder {
       return null;
     }
 
-    return from < this.steps.length ? this.steps.slice(from) : null;
+    return from <= this.steps.length ? this.steps.slice(from) : null;
   }
 
   snapshot(): V4RecorderSnapshot {
@@ -873,6 +873,10 @@ class V4BuilderRecorder {
 
   appendRaw(steps: readonly V4Step[]) {
     if (this.steps === null) return;
+    if (this.hasPending && steps.some((step) => step.op !== 'patch_record')) {
+      this.invalidate();
+      return;
+    }
     for (const step of steps) {
       if (step.op === 'delete_root') this.deletedRoots.add(step.root);
       else if (step.op === 'create_root') this.deletedRoots.delete(step.root);
@@ -1216,12 +1220,51 @@ class V4BuilderRecorder {
     this.steps.push({ id: movedId, op: 'move_node', to });
   }
 
+  private recordTextLeafMarkDelta(
+    document: DocumentIndex,
+    root: string,
+    path: readonly number[],
+    node: JsonNode,
+    afterProps: JsonRecord,
+    offsetInLeaf: number,
+    length: number,
+    isSetValued: DocumentSetPropertyResolver
+  ) {
+    const context = getDocumentPropertyContext(
+      document,
+      path,
+      root === 'main' ? null : root
+    );
+    const delta = propDeltaBetween(nodeProps(node), afterProps, (key) =>
+      isSetValued(node, key, context)
+    );
+
+    if (isEmptyPropDelta(delta)) return;
+
+    const info = parentElementOf(document, path);
+
+    if (!info || !isTextBearingElement(info.parent) || length === 0) {
+      this.invalidate();
+      return;
+    }
+
+    this.steps?.push({
+      ...delta,
+      length,
+      offset:
+        textOffsetAtChildPath(info.parent, info.childIndex) + offsetInLeaf,
+      op: 'format_text',
+      target: info.parentId,
+    });
+  }
+
   recordSplitNode(
     document: DocumentIndex,
     root: string,
     path: readonly number[],
     position: number,
     properties: JsonRecord,
+    isSetValued: DocumentSetPropertyResolver,
     textSplit?: Readonly<{ leafIndex: number; offset: number }>
   ) {
     if (this.steps === null) return;
@@ -1235,8 +1278,18 @@ class V4BuilderRecorder {
         0,
         1
       );
-      // Splitting a text leaf into two identically marked text leaves is a
-      // no-op in the canonical 1D UTF-16 stream.
+      if (this.steps !== null) {
+        this.recordTextLeafMarkDelta(
+          document,
+          root,
+          path,
+          node,
+          nodeProps({ ...properties, text: '' }),
+          position,
+          node.text.length - position,
+          isSetValued
+        );
+      }
       return;
     }
 
@@ -1300,7 +1353,8 @@ class V4BuilderRecorder {
         position: number;
         properties: JsonRecord;
       }>
-    >
+    >,
+    isSetValued: DocumentSetPropertyResolver
   ) {
     let textSplit: Readonly<{ leafIndex: number; offset: number }> | undefined;
 
@@ -1317,6 +1371,7 @@ class V4BuilderRecorder {
         path,
         position,
         properties,
+        isSetValued,
         i === 1 ? textSplit : undefined
       );
     }
@@ -1325,12 +1380,27 @@ class V4BuilderRecorder {
   recordMergeNode(
     document: DocumentIndex,
     root: string,
-    path: readonly number[]
+    path: readonly number[],
+    isSetValued: DocumentSetPropertyResolver
   ) {
     if (this.steps === null) return;
     const node = document.node(path);
 
     if (isTextNode(node)) {
+      const prevIndex = getDefined(path.at(-1)) - 1;
+
+      if (prevIndex < 0) {
+        this.invalidate();
+        return;
+      }
+
+      const prevNode = document.node([...path.slice(0, -1), prevIndex]);
+
+      if (!isTextNode(prevNode)) {
+        this.invalidate();
+        return;
+      }
+
       this.shiftPendingForSplice(
         root,
         path.slice(0, -1),
@@ -1338,7 +1408,18 @@ class V4BuilderRecorder {
         1,
         0
       );
-      // Merging two text leaves is canonicalized in the 1D stream.
+      if (this.steps !== null) {
+        this.recordTextLeafMarkDelta(
+          document,
+          root,
+          path,
+          node,
+          nodeProps(prevNode),
+          0,
+          node.text.length,
+          isSetValued
+        );
+      }
       return;
     }
 
@@ -2249,6 +2330,7 @@ class V4BuilderRecorder {
   }
 }
 
+export type { V4BuilderRecorder };
 export type DeferredV4Op = (recorder: V4BuilderRecorder) => void;
 
 export const replayDeferredV4Ops = (

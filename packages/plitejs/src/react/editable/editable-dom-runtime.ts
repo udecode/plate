@@ -3065,6 +3065,10 @@ export class EditableDOMRuntime {
         target: getEventTargetInRoot(node, wakeEvent),
       });
     } else if (wakeEvent?.type === 'selectionchange') {
+      markPendingDOMSelectionImport(
+        this.inputController.state,
+        this.editorValue
+      );
       onSelectionChangeWake();
     }
 

@@ -230,8 +230,11 @@ export const createEditableSurfaceController = ({
   let lastHasPendingMarks = false;
 
   const holder = createDetachedSafeRootRefHolder();
+  let handlerAttached = false;
+  let lifecycleGen = 0;
 
   const attachRootHandler = () => {
+    handlerAttached = true;
     holder.setHandler((node: HTMLDivElement | null) => {
       const prevRoot = runtime.rootRef.current ?? lastRoot;
 
@@ -247,9 +250,9 @@ export const createEditableSurfaceController = ({
         runtime.setRoot(null);
         assignForwardedRef(boundForwardedRef, null);
         boundForwardedRef = undefined;
+        lastRoot = null;
         if (prevRoot && !prevRoot.isConnected) {
           prevRoot.replaceChildren();
-          lastRoot = null;
           if (mountedRootRef.current === prevRoot) {
             mountedRootRef.current = null;
           }
@@ -268,9 +271,9 @@ export const createEditableSurfaceController = ({
       ELEMENT_TO_NODE.set(node, editor);
       setEditorDOMRootElement(editor, node);
       setEditorDOMEditableElement(editor, node);
-      runtime.setRoot(node);
       boundForwardedRef = lastForwardedRef;
       assignForwardedRef(boundForwardedRef, node);
+      runtime.setRoot(node);
     });
   };
   attachRootHandler();
@@ -385,6 +388,7 @@ export const createEditableSurfaceController = ({
 
   const getProps = () => props;
   const ensureEventSuite = (): LazyEventSuite => {
+    if (!runtime.isInteractive) runtime.ensureInteractive();
     if (eventSuite) return eventSuite;
 
     const trace = createRuntimeKernelTraceEngine(
@@ -831,6 +835,8 @@ export const createEditableSurfaceController = ({
     props = nextProps;
     lastForwardedRef = nextProps.forwardedRef;
     runtime.historyScope = nextProps.runtimeContext?.historyScope ?? null;
+    lifecycleGen += 1;
+    if (!handlerAttached) attachRootHandler();
   };
 
   const syncLayout = () => {
@@ -846,7 +852,8 @@ export const createEditableSurfaceController = ({
   };
 
   const connect = () => {
-    attachRootHandler();
+    lifecycleGen += 1;
+    if (!handlerAttached) attachRootHandler();
     connected = true;
     syncRuntimeConfig();
     const disposeSelectionImport = runtime.installDisposable(
@@ -945,20 +952,24 @@ export const createEditableSurfaceController = ({
       runCleanupsLifo(toRun, 'EditableSurfaceController');
 
       // Detach DOM children / clear holder once React has removed the node.
+      lifecycleGen += 1;
+      const cleanupGen = lifecycleGen;
+
       queueMicrotask(() => {
-        if (connected) return;
+        if (connected || lifecycleGen !== cleanupGen) return;
         const detachedRoot = lastRoot;
 
-        if (!detachedRoot || !detachedRoot.isConnected) {
-          if (detachedRoot) {
+        if (detachedRoot) {
+          if (!detachedRoot.isConnected) {
             if (ELEMENT_TO_NODE.get(detachedRoot) === editor) {
               ELEMENT_TO_NODE.delete(detachedRoot);
             }
             detachedRoot.replaceChildren();
-            lastRoot = null;
           }
-          holder.clear();
+          lastRoot = null;
         }
+        handlerAttached = false;
+        holder.clear();
       });
     };
   };

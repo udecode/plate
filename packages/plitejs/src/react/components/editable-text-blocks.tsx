@@ -1823,26 +1823,29 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
       renderVoid,
     }));
 
+  const wrapElementContext = (content: ReactNode) => (
+    <ElementNodeKeyContext
+      key={`${nodeKey}:${ownRenderRevision}`}
+      value={nodeKey}
+    >
+      <ElementContext value={{ element: node, nodeKey, path }}>
+        {content}
+      </ElementContext>
+    </ElementNodeKeyContext>
+  );
+
   if (voidNode && renderVoid) {
     const slots = getSlots();
-    const children = renderChildren();
 
-    return (
-      <ElementNodeKeyContext
-        key={`${nodeKey}:${ownRenderRevision}`}
-        value={nodeKey}
+    return wrapElementContext(
+      <EditableRenderedVoid
+        element={node as TElement}
+        isInline={inline}
+        renderVoid={renderVoid}
+        slots={{ contentRoot: slots.contentRoot }}
       >
-        <ElementContext value={{ element: node, nodeKey, path }}>
-          <EditableRenderedVoid
-            element={node as TElement}
-            isInline={inline}
-            renderVoid={renderVoid}
-            slots={{ contentRoot: slots.contentRoot }}
-          >
-            {children}
-          </EditableRenderedVoid>
-        </ElementContext>
-      </ElementNodeKeyContext>
+        {renderChildren()}
+      </EditableRenderedVoid>
     );
   }
 
@@ -1863,19 +1866,12 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
       const normalizedSpec = normalizeDOMElementSpec(rawSpec);
 
       if (normalizedSpec) {
-        return (
-          <ElementNodeKeyContext
-            key={`${nodeKey}:${ownRenderRevision}`}
-            value={nodeKey}
-          >
-            <ElementContext value={{ element: node, nodeKey, path }}>
-              {renderDOMElementSpecToReact(
-                normalizedSpec,
-                attributes,
-                renderChildren()
-              )}
-            </ElementContext>
-          </ElementNodeKeyContext>
+        return wrapElementContext(
+          renderDOMElementSpecToReact(
+            normalizedSpec,
+            attributes,
+            renderChildren()
+          )
         );
       }
     }
@@ -1902,63 +1898,35 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
       },
     } as unknown as RenderElementProps<TElement>;
 
-    return (
-      <ElementNodeKeyContext
-        key={`${nodeKey}:${ownRenderRevision}`}
-        value={nodeKey}
-      >
-        <ElementContext value={{ element: node, nodeKey, path }}>
-          {usesElementFactory
-            ? nodeRenderElement(renderElementProps)
-            : React.createElement(
-                getEditableElementRenderer(nodeRenderElement),
-                {
-                  path,
-                  props: renderElementProps,
-                }
-              )}
-        </ElementContext>
-      </ElementNodeKeyContext>
+    return wrapElementContext(
+      usesElementFactory
+        ? nodeRenderElement(renderElementProps)
+        : React.createElement(getEditableElementRenderer(nodeRenderElement), {
+            path,
+            props: renderElementProps,
+          })
     );
   }
 
   if (voidNode) {
-    if (!path) {
-      return null;
-    }
+    if (!path) return null;
 
-    const children = renderChildren();
-
-    return (
-      <ElementNodeKeyContext
-        key={`${nodeKey}:${ownRenderRevision}`}
-        value={nodeKey}
-      >
-        <ElementContext value={{ element: node, nodeKey, path }}>
-          <EditableRenderedVoid element={node as TElement} isInline={inline}>
-            {children}
-          </EditableRenderedVoid>
-        </ElementContext>
-      </ElementNodeKeyContext>
+    return wrapElementContext(
+      <EditableRenderedVoid element={node as TElement} isInline={inline}>
+        {renderChildren()}
+      </EditableRenderedVoid>
     );
   }
 
-  return (
-    <ElementNodeKeyContext
-      key={`${nodeKey}:${ownRenderRevision}`}
-      value={nodeKey}
+  return wrapElementContext(
+    <EditorElement
+      style={inline ? undefined : { position: 'relative' }}
+      as={inline ? 'span' : 'div'}
+      dir={direction}
+      isInline={inline}
     >
-      <ElementContext value={{ element: node, nodeKey, path }}>
-        <EditorElement
-          style={inline ? undefined : { position: 'relative' }}
-          as={inline ? 'span' : 'div'}
-          dir={direction}
-          isInline={inline}
-        >
-          {renderChildren()}
-        </EditorElement>
-      </ElementContext>
-    </ElementNodeKeyContext>
+      {renderChildren()}
+    </EditorElement>
   );
 };
 
@@ -2509,6 +2477,13 @@ const EditableInnerVirtualizedBridge = <
   useIsomorphicLayoutEffect(() => {
     onResolved?.(resolved);
   }, [onResolved, resolved]);
+
+  useIsomorphicLayoutEffect(
+    () => () => {
+      onResolved?.(null);
+    },
+    [onResolved]
+  );
 
   return onResolved || !contentProps ? null : (
     <EditableInnerBody
@@ -3631,11 +3606,28 @@ const InactiveSelectionCaret = ({
           )
         );
       }
-      const doc = editableRef.current?.ownerDocument ?? globalThis.document;
+      let boundDoc: Document | null = null;
+      let stopFocus: (() => void) | null = null;
+      const bindFocusDoc = () => {
+        const doc =
+          (runtime?.rootElement ?? editableRef.current)?.ownerDocument ??
+          globalThis.document;
 
-      if (doc) {
-        cleanups.push(registerPliteInactiveSelectionFocus(doc, store));
+        if (!doc || doc === boundDoc) return;
+        stopFocus?.();
+        boundDoc = doc;
+        stopFocus = registerPliteInactiveSelectionFocus(doc, store);
+      };
+
+      bindFocusDoc();
+      if (runtime) {
+        cleanups.push(runtime.subscribeHostFacts(bindFocusDoc));
       }
+      cleanups.push(() => {
+        stopFocus?.();
+        stopFocus = null;
+        boundDoc = null;
+      });
 
       return () => {
         for (let i = cleanups.length - 1; i >= 0; i -= 1) {

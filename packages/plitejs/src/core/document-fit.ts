@@ -40,6 +40,7 @@ import { mintFreshReservedElementId } from './reserved-element-id';
 import {
   type CompiledEditorSchema,
   type CompiledSchemaContentProgram,
+  hasCustomRuntimeValidators,
   isWildcardSchemaRootName,
   resolveCompiledSchemaRoot,
 } from './schema-compiler';
@@ -222,14 +223,11 @@ export const schemaHasCustomValidator = (
   const cached = SCHEMA_HAS_CUSTOM_VALIDATOR.get(schema);
 
   if (cached !== undefined) return cached;
-  let hasCustom = false;
+  const hasCustom = hasCustomRuntimeValidators(
+    schema.properties.byId,
+    schema.recordSets
+  );
 
-  for (const property of schema.properties.byId.values()) {
-    if (property.descriptor.validate !== undefined) {
-      hasCustom = true;
-      break;
-    }
-  }
   SCHEMA_HAS_CUSTOM_VALIDATOR.set(schema, hasCustom);
 
   return hasCustom;

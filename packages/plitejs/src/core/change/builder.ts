@@ -95,7 +95,11 @@ import {
   type JsonPoint,
   PROPERTY_SECTION_LENGTH,
 } from './tokens';
-import { type DeferredV4Op, replayDeferredV4Ops } from './v4/builder-recorder';
+import {
+  type DeferredV4Op,
+  replayDeferredV4Ops,
+  type V4BuilderRecorder,
+} from './v4/builder-recorder';
 
 type SliceShape = 'letters' | 'nodes' | 'part';
 
@@ -278,17 +282,27 @@ const NO_RUNTIME_CANDIDATES: ReadonlyMap<
  *
  * @internal
  */
-const documentChangeFillsOnlyMissingElementIds = (
+type MissingElementIdFill = Readonly<{
+  path: readonly number[];
+  root: string;
+}>;
+
+const pathsEqual = (left: readonly number[], right: readonly number[]) =>
+  left.length === right.length && left.every((value, i) => value === right[i]);
+
+const collectMissingElementIdFills = (
   change: DocumentChange,
   indexedBefore: ReadonlyMap<string, DocumentIndex>
-): boolean => {
-  if (change.createRoots.size > 0 || change.deleteRoots.size > 0) return false;
-  if (getInternalDocumentChangeRecords(change).size > 0) return false;
+): readonly MissingElementIdFill[] | null => {
+  if (change.createRoots.size > 0 || change.deleteRoots.size > 0) return null;
+  if (getInternalDocumentChangeRecords(change).size > 0) return null;
+
+  const filled: MissingElementIdFill[] = [];
 
   for (const [root, rootChange] of getInternalDocumentChangeEntries(change)) {
     const beforeIndex = indexedBefore.get(root);
 
-    if (!beforeIndex) return false;
+    if (!beforeIndex) return null;
     let pos = 0;
 
     for (let i = 0; i < rootChange.sections.length; i += 2) {
@@ -299,13 +313,13 @@ const documentChangeFillsOnlyMissingElementIds = (
         pos += length;
         continue;
       }
-      if (inserted !== PROPERTY_SECTION_LENGTH) return false;
+      if (inserted !== PROPERTY_SECTION_LENGTH) return null;
 
       const mods = rootChange.data[i >> 1] as
         | ReadonlyArray<Readonly<{ key: string }>>
         | undefined;
 
-      if (!mods || !mods.every((mod) => mod.key === 'id')) return false;
+      if (!mods || !mods.every((mod) => mod.key === 'id')) return null;
 
       const token = beforeIndex.slice(pos, pos + 1).tokens[0];
 
@@ -314,13 +328,38 @@ const documentChangeFillsOnlyMissingElementIds = (
         token.kind !== 'open' ||
         (typeof token.props.id === 'string' && token.props.id.length > 0)
       ) {
-        return false;
+        return null;
       }
+      const entry = beforeIndex.openContextAt(pos + 1).at(-1);
+
+      if (!entry || entry.from !== pos) return null;
+      filled.push({ path: entry.path, root });
       pos += length;
     }
   }
 
-  return true;
+  return filled;
+};
+
+const resolveMissingElementIdFills = (
+  recorder: V4BuilderRecorder,
+  getIndex: (root: string) => DocumentIndex,
+  filledPaths: readonly MissingElementIdFill[]
+) => {
+  const resolved = recorder.resolvePendingIdsWithInfo(getIndex);
+
+  if (!resolved) return;
+  for (const filled of filledPaths) {
+    if (
+      !resolved.some(
+        (entry) =>
+          entry.root === filled.root && pathsEqual(entry.path, filled.path)
+      )
+    ) {
+      recorder.invalidate();
+      return;
+    }
+  }
 };
 
 const rootChangeWritesElementId = (change: RootChange) => {
@@ -787,14 +826,16 @@ export class ChangeDraft {
       return;
     }
 
-    if (documentChangeFillsOnlyMissingElementIds(change, indexedBefore)) {
+    const filledIdPaths = collectMissingElementIdFills(change, indexedBefore);
+
+    if (filledIdPaths) {
       const getIndexSnap = this.snapshotIndexGetter(
         new Map(this.indexes),
         this.current
       );
 
       this.v4Ops.push((r) => {
-        r.resolvePendingIds(getIndexSnap);
+        resolveMissingElementIdFills(r, getIndexSnap, filledIdPaths);
       });
       return;
     }
@@ -2248,18 +2289,17 @@ export class ChangeDraft {
         this.current
       );
 
-      if (
-        !step ||
-        (constructionChange &&
-          documentChangeFillsOnlyMissingElementIds(
-            constructionChange,
-            step.indexedBefore
-          ))
-      ) {
+      const filledIdPaths = !step
+        ? []
+        : constructionChange
+          ? collectMissingElementIdFills(constructionChange, step.indexedBefore)
+          : null;
+
+      if (filledIdPaths) {
         this.v4Ops?.push((r) => {
-          r.resolvePendingIds(getIndexSnap);
+          resolveMissingElementIdFills(r, getIndexSnap, filledIdPaths);
         });
-      } else {
+      } else if (step) {
         const getSourceIndexSnap = this.snapshotIndexGetter(
           new Map(this.sourceIndexes),
           this.source
@@ -2369,11 +2409,25 @@ export class ChangeDraft {
       options.classify !== false &&
       !accumulated.empty
     ) {
+      const wasCached = accumulated;
+      const hadAttached = getAttachedV4Steps(wasCached) !== null;
+
       accumulated = this.classify(accumulated);
       this.accumulated = accumulated;
-      this.lastAttachedAccumulated = accumulated;
-      this.lastAttachedRevision = this.changeRevisionCounter;
-      this.lastAttachedV4OpsLen = this.v4Ops ? this.v4Ops.length : -1;
+      const opsLen = this.v4Ops ? this.v4Ops.length : -1;
+
+      if (
+        (accumulated === wasCached || hadAttached) &&
+        (accumulated !== this.lastAttachedAccumulated ||
+          this.changeRevisionCounter !== this.lastAttachedRevision ||
+          opsLen !== this.lastAttachedV4OpsLen)
+      ) {
+        this.attachAccumulatedV4(accumulated);
+      } else {
+        this.lastAttachedAccumulated = accumulated;
+        this.lastAttachedRevision = this.changeRevisionCounter;
+        this.lastAttachedV4OpsLen = opsLen;
+      }
     }
 
     if (accumulated.empty) {
@@ -2659,7 +2713,13 @@ export class ChangeDraft {
 
     const pathCopy = [...path];
 
-    this.v4Ops?.push((r) => r.recordMergeNode(document, root, pathCopy));
+    if (this.v4Ops) {
+      const { isSetValued } = this;
+
+      this.v4Ops.push((r) =>
+        r.recordMergeNode(document, root, pathCopy, isSetValued)
+      );
+    }
     this.recordPrefixEvent(root, 'join', document, path);
 
     return this.applyRoot(
@@ -3160,13 +3220,16 @@ export class ChangeDraft {
     relocations?.reverse();
 
     if (this.v4Ops) {
+      const { isSetValued } = this;
       const splitsCopy = splits.map((s) => ({
         ...s,
         path: [...s.path],
         properties: cloneFrozen(s.properties),
       }));
 
-      this.v4Ops.push((r) => r.recordSplitChain(document, root, splitsCopy));
+      this.v4Ops.push((r) =>
+        r.recordSplitChain(document, root, splitsCopy, isSetValued)
+      );
     }
 
     return this.applyRoot(

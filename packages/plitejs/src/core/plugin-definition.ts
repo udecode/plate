@@ -520,7 +520,10 @@ export const cloneAuthoredPluginDescriptor = <T extends PluginReference>(
   const definition = PLUGIN_AUTHORED_DEFINITIONS.get(source);
 
   if (!definition) return source;
-  const descriptor = brandPluginDescriptor(Object.assign({}, source));
+  const descriptor = brandPluginDescriptor(
+    Object.freeze(Object.assign({}, source)),
+    source
+  );
 
   PLUGIN_AUTHORED_DEFINITIONS.set(descriptor, definition);
 

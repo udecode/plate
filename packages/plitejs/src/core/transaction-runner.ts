@@ -4668,7 +4668,8 @@ const inheritDocumentChangeStepNodeKeys = (
                 publishNodeKeys ? 'publish' : 'inherited',
                 property === 'reroot',
                 lane,
-                (stepCandidates?.length ?? 0) > 0
+                (stepCandidates?.length ?? 0) > 0,
+                makeIsKeyLiveInOtherRoot(root, lane)
               )
             : mapSnapshotIndexThroughChange(
                 before,
@@ -5462,15 +5463,30 @@ export const applyTransactionSpecDocumentChangeStep = (
   };
 
   if (!specOrDryRun && coalescedChangeOwner === snapshot) {
+    if (snapshot.transactionChangeObservers.size > 0) {
+      dispatchTransactionChange(editor, snapshot, batch, 'observers');
+    }
     if (!coalescedChangeBatch) {
-      batch.keys = new Map(runtimeIndexes);
-      coalescedChangeBatch = batch;
+      coalescedChangeBatch = {
+        ...batch,
+        indexedAfter: new Map(step.indexedAfter),
+        indexedBefore: new Map(step.indexedBefore),
+        keys: new Map(runtimeIndexes),
+      };
     } else {
       const b = coalescedChangeBatch;
 
       b.after = after;
-      b.change = b.change.compose(step.change);
-      b.indexedAfter = step.indexedAfter;
+      b.change = b.change.compose(step.change, b.before);
+      for (const [root, idx] of step.indexedBefore) {
+        if (!b.indexedBefore.has(root)) b.indexedBefore.set(root, idx);
+      }
+      for (const root of step.change.deleteRoots) {
+        b.indexedAfter.delete(root);
+      }
+      for (const [root, idx] of step.indexedAfter) {
+        b.indexedAfter.set(root, idx);
+      }
       for (const [root, pair] of runtimeIndexes) {
         const prev = b.keys.get(root);
 
@@ -5484,7 +5500,12 @@ export const applyTransactionSpecDocumentChangeStep = (
     return;
   }
 
-  dispatchTransactionChange(editor, snapshot, specOrDryRun, batch);
+  dispatchTransactionChange(
+    editor,
+    snapshot,
+    batch,
+    specOrDryRun ? 'observers' : 'all'
+  );
 };
 
 type TransactionChangeBatch = {
@@ -5498,22 +5519,33 @@ type TransactionChangeBatch = {
   selectionRoot: string;
 };
 
+type MutableTransactionChangeBatch = Omit<
+  TransactionChangeBatch,
+  'indexedAfter' | 'indexedBefore'
+> & {
+  indexedAfter: Map<string, DocumentIndex>;
+  indexedBefore: Map<string, DocumentIndex>;
+};
+
 let coalescedChangeOwner: TransactionSnapshot | null = null;
-let coalescedChangeBatch: TransactionChangeBatch | null = null;
+let coalescedChangeBatch: MutableTransactionChangeBatch | null = null;
 const readCoalescedChangeBatch = () => coalescedChangeBatch;
 
 const dispatchTransactionChange = (
   editor: Editor,
   snapshot: TransactionSnapshot,
-  specOrDryRun: boolean,
-  batch: TransactionChangeBatch
+  batch: TransactionChangeBatch,
+  target: 'all' | 'observers' | 'plugins'
 ) => {
-  const listeners = specOrDryRun
-    ? [...snapshot.transactionChangeObservers]
-    : [
-        ...getPluginRegistry(editor).transactionChangeListeners,
-        ...snapshot.transactionChangeObservers,
-      ];
+  const listeners =
+    target === 'observers'
+      ? [...snapshot.transactionChangeObservers]
+      : target === 'plugins'
+        ? [...getPluginRegistry(editor).transactionChangeListeners]
+        : [
+            ...getPluginRegistry(editor).transactionChangeListeners,
+            ...snapshot.transactionChangeObservers,
+          ];
 
   if (listeners.length === 0) return;
 
@@ -5548,7 +5580,8 @@ const dispatchTransactionChange = (
 
 export const runWithCoalescedTransactionChange = <T>(
   editor: Editor,
-  fn: () => T
+  fn: () => T,
+  shouldFlush?: (result: T) => boolean
 ): T => {
   const snapshot = getTransactionSnapshot(editor);
 
@@ -5557,8 +5590,7 @@ export const runWithCoalescedTransactionChange = <T>(
     isEditorDryRun(editor) ||
     coalescedChangeOwner === snapshot ||
     getTransactionSpecContext(editor)?.kind === 'spec' ||
-    (snapshot.transactionChangeObservers.size === 0 &&
-      getPluginRegistry(editor).transactionChangeListeners.size === 0)
+    getPluginRegistry(editor).transactionChangeListeners.size === 0
   ) {
     return fn();
   }
@@ -5571,7 +5603,7 @@ export const runWithCoalescedTransactionChange = <T>(
   coalescedChangeOwner = snapshot;
   coalescedChangeBatch = null;
   let result: T;
-  let batch: TransactionChangeBatch | null = null;
+  let batch: MutableTransactionChangeBatch | null = null;
 
   try {
     result = fn();
@@ -5581,10 +5613,10 @@ export const runWithCoalescedTransactionChange = <T>(
     coalescedChangeBatch = prevBatch;
   }
 
-  if (batch && !batch.change.empty) {
+  if (batch && !batch.change.empty && (!shouldFlush || shouldFlush(result))) {
     batch.selectionBefore = selectionBefore;
     batch.selectionRoot = selectionRoot;
-    dispatchTransactionChange(editor, snapshot, false, batch);
+    dispatchTransactionChange(editor, snapshot, batch, 'plugins');
   }
 
   return result;

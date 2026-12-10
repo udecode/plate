@@ -563,17 +563,17 @@ export const compilePlateHtmlFormat = (
 
   const owner = getPlateRuntimeOwner(editor);
 
-  resolveCompiledHtmlPlan(
-    owner,
-    model,
-    plugins,
-    resolveDefaultHtmlBlockType(editor),
-    blueprintPlans
-  );
   PENDING_PLATE_HTML.set(
     model.revision,
     Object.freeze({ blueprintPlans, editor: owner, plugins })
   );
+};
+
+export const validateCompiledPlateHtmlFormat = (
+  editor: Editor,
+  schemaApi?: EditorStateSchemaApi
+): void => {
+  ensureCompiledPlateHtml(editor, schemaApi);
 };
 
 export const SHARED_HTML_DATA_TRANSFER_FORMAT: DataTransferFormat =

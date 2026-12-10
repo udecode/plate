@@ -871,7 +871,7 @@ export class TopologyBuilder {
     if (cell === undefined) return undefined;
     if (this.inFlightKeys.get(cell) === nodeKey) return cell;
 
-    return readCell(this, cell).key === nodeKey ? cell : undefined;
+    return this.cell(cell).key === nodeKey ? cell : undefined;
   }
 
   private flushBulkKeys() {
@@ -911,12 +911,14 @@ export class TopologyBuilder {
     const held = rangeMapGet(map, ord);
 
     if (held !== undefined && held !== cell) {
-      const heldCell = this.bulk
-        ? this.bulkCells[held - this.bulkCellBase]
-        : rangeMapGet(this.cells, held);
+      const heldKey =
+        this.inFlightKeys.get(held) ??
+        (this.bulk
+          ? this.bulkCells[held - this.bulkCellBase]?.key
+          : rangeMapGet(this.cells, held)?.key);
 
       throw new Error(
-        `Identity owner already places ${heldCell?.key ?? nodeKey} where ${nodeKey} goes.`
+        `Identity owner already places ${heldKey ?? nodeKey} where ${nodeKey} goes.`
       );
     }
     const next = rangeMapSet(map, ord, cell, this.edit);
@@ -1757,44 +1759,47 @@ export class TopologyBuilder {
     let children = NO_TREE;
     let soleChild = false;
 
-    if (kind !== TEXT_KIND) {
-      const childNodes = childrenOfNode(node) ?? [];
+    try {
+      if (kind !== TEXT_KIND) {
+        const childNodes = childrenOfNode(node) ?? [];
 
-      if (childNodes.length > 0) {
-        const single = childNodes.length === 1;
-        const sub = single
-          ? this.admitNode(
-              childNodes[0],
-              keyOf.length >= 2 ? [...path, 0] : path,
-              keyOf,
-              SOLE_CHILD_PAGE,
-              cell
-            )
-          : this.admitListInternal(childNodes, cell, path, keyOf);
+        if (childNodes.length > 0) {
+          const single = childNodes.length === 1;
+          const sub = single
+            ? this.admitNode(
+                childNodes[0],
+                keyOf.length >= 2 ? [...path, 0] : path,
+                keyOf,
+                SOLE_CHILD_PAGE,
+                cell
+              )
+            : this.admitListInternal(childNodes, cell, path, keyOf);
 
-        children = sub.address;
-        soleChild = single;
-        childSummary = sub.summary;
+          children = sub.address;
+          soleChild = single;
+          childSummary = sub.summary;
+        }
       }
+
+      const summary = addChildSummary(kind, childSummary);
+      const held = this.heldOf(node, kind);
+
+      this.setCell(cell, {
+        children,
+        held,
+        key: nodeKey,
+        kind,
+        owner,
+        page,
+        sole: soleChild,
+        sum: summary,
+      });
+      if (!this.bulk) this.reorderOwnersOf(kind);
+      this.holdAll(cell, held);
+      return { address: cell, summary };
+    } finally {
+      if (nodeKey) this.inFlightKeys.delete(cell);
     }
-
-    const summary = addChildSummary(kind, childSummary);
-    const held = this.heldOf(node, kind);
-
-    this.setCell(cell, {
-      children,
-      held,
-      key: nodeKey,
-      kind,
-      owner,
-      page,
-      sole: soleChild,
-      sum: summary,
-    });
-    if (nodeKey) this.inFlightKeys.delete(cell);
-    if (!this.bulk) this.reorderOwnersOf(kind);
-    this.holdAll(cell, held);
-    return { address: cell, summary };
   }
 
   admit(
