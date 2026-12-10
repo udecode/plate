@@ -3120,7 +3120,7 @@ function ArtifactContent({
       aria-label={title}
       className={cn(
         'min-h-full px-5 py-5 ps-11 text-[15px] leading-7 outline-none sm:px-10 sm:py-8 sm:ps-14',
-        '[&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_p]:mb-2.5',
+        '[&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_p]:mb-2.5',
         TRACKED_COLORS,
         className
       )}

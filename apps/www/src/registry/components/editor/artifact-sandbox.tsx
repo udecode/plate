@@ -666,8 +666,10 @@ export function ArtifactSandboxPane({
         <div className="min-w-0 flex-1 basis-40">
           <h3 className="truncate text-sm font-medium">{title}</h3>
           {resourceUri ? (
-            <p className="flex min-w-0 font-mono text-xs text-muted-foreground">
-              <MiddleTruncate>{resourceUri}</MiddleTruncate>
+            <p className="flex min-w-0 font-mono text-xs whitespace-nowrap text-muted-foreground">
+              <MiddleTruncate className="whitespace-nowrap">
+                {resourceUri}
+              </MiddleTruncate>
             </p>
           ) : null}
         </div>

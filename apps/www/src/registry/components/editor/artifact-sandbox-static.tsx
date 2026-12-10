@@ -109,7 +109,7 @@ export function ArtifactSandboxPaneStatic({
         <h3 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h3>
         {resourceUri ? (
           <MiddleTruncate
-            className="rounded-md border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+            className="rounded-md border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] whitespace-nowrap text-muted-foreground"
             data-slot="artifact-sandbox-resource-uri"
           >
             {resourceUri}

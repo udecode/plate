@@ -2,6 +2,7 @@ import { cn } from 'cn';
 import * as React from 'react';
 
 const MIN_SPLIT_LENGTH = 10;
+const MIN_PATH_PREFIX = 4;
 const MAX_LEAF_LENGTH = 20;
 const DEFAULT_TAIL_LENGTH = 8;
 const EXTENSION_STEM_CHARS = 8;
@@ -32,14 +33,15 @@ export function splitMiddleTruncate(
 
   const maxSuffix = Math.floor(len / 2);
 
-  // Path or URI: keep the trailing `/leaf` segment when it fits the suffix budget.
+  // Path or URI: keep the trailing `/leaf` segment when it fits the leaf budget
+  // and leaves a readable prefix before the slash (e.g. `ui://design` + `/launch-card`).
   const trimmedLen = chars[len - 1] === '/' ? len - 1 : len;
   const slashIndex = chars.lastIndexOf('/', trimmedLen - 1);
 
-  if (slashIndex > 0) {
+  if (slashIndex >= MIN_PATH_PREFIX) {
     const leafLen = len - slashIndex;
 
-    if (leafLen > 1 && leafLen <= Math.min(MAX_LEAF_LENGTH, maxSuffix)) {
+    if (leafLen > 1 && leafLen <= MAX_LEAF_LENGTH) {
       return [
         chars.slice(0, slashIndex).join(''),
         chars.slice(slashIndex).join(''),
