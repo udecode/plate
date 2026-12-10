@@ -4783,13 +4783,13 @@ export const history = <const TEnabled extends boolean | undefined = undefined>(
   return createHistoryPlugin(options);
 };
 
-// Intra-package coordinator helpers (not re-exported from plitejs/history or plitejs/internal).
-export const breakHistoryAutomaticGroup = (editor: Editor): void => {
+const breakHistoryAutomaticGroup = (editor: Editor): void => {
   const runtime = peekHistoryRuntime(editor);
 
   if (runtime) runtime.lastAutomaticGroupTime = undefined;
 };
 
+// Intra-package helpers for history-coordinator.ts; omitted from history/index.ts.
 export const clearEditorHistoryForCoordinator = (
   editor: Editor,
   mode: HistoryCoordinatorControlAction
