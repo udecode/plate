@@ -58,6 +58,11 @@ export default defineDirectPackageConfig(
             priority: 30,
             test: /\/src\/(?:interfaces\/(?:element|location|node|path|point|range|selection|text)|core\/content|core\/editor-runtime|core\/clone|core\/change\/json|core\/text-display-segments|editor\/is-editor|internal\/(?:get-defined|root-location|text-run)|utils\/(?:is-object|format-debug-value))\.ts$/,
           },
+          {
+            name: 'leaf-dom',
+            priority: 30,
+            test: /\/src\/(?:internal\/(?:shadow-dom|hotkey-matcher|dom-host-engine|clipboard-format-key)|dom\/utils\/(?:constants|dom|environment|hotkey-match|hotkeys))\.ts$/,
+          },
         ],
       },
     },
