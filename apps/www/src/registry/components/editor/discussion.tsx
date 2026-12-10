@@ -1556,6 +1556,7 @@ const DiscussionBlockSlot: RenderNodeWrapperDescriptor<typeof CommentsPlugin> =
 
 const DISCUSSION_MARGIN_STYLE = `
 [data-document-surface]:not([data-editor-paged]):has([data-discussion-root][data-discussion-margin-reserve="true"]) > [data-node-selection-start],
+[data-document-surface]:not([data-editor-paged]):has([data-discussion-root][data-discussion-margin-reserve="true"]) [data-document-column-align],
 *:has(> [data-discussion-root][data-discussion-margin-reserve="true"]) [data-editor="true"][data-variant="default"]:not([data-discussion-popover] *):not([data-editor-paged] *),
 *:has(> [data-discussion-root][data-discussion-margin-reserve="true"]) [data-editor="true"][data-variant="demo"]:not([data-discussion-popover] *):not([data-editor-paged] *),
 *:has(> [data-discussion-root][data-discussion-margin-reserve="true"]) > [contenteditable="true"]:not([data-variant="comment"]):not([data-variant="fullWidth"]):not([data-variant="select"]):not([data-variant="ai"]):not([data-variant="aiChat"]):not([data-variant="none"]):not([data-editor-paged] *) {

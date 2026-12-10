@@ -27,18 +27,21 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 
-const tocIndentVariants = cva('group/toc-item flex items-center gap-0.5', {
-  variants: {
-    level: {
-      1: 'ps-0.5',
-      2: 'ps-[26px]',
-      3: 'ps-[50px]',
-      4: 'ps-[74px]',
-      5: 'ps-[98px]',
-      6: 'ps-[122px]',
+const tocIndentVariants = cva(
+  'group/toc-item relative flex items-center gap-0.5',
+  {
+    variants: {
+      level: {
+        1: 'ps-0.5',
+        2: 'ps-[26px]',
+        3: 'ps-[50px]',
+        4: 'ps-[74px]',
+        5: 'ps-[98px]',
+        6: 'ps-[122px]',
+      },
     },
-  },
-});
+  }
+);
 
 type HeadingOutlineEntry = Readonly<{
   id: string | null;
@@ -330,7 +333,13 @@ function TocHeadingButton({
         <span aria-hidden className="size-6 shrink-0" />
       ) : null}
       <Button
-        className="flex h-auto min-w-0 flex-1 cursor-pointer items-baseline justify-between gap-2 rounded-sm px-1 py-1.5 text-start font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+        className={cn(
+          'flex h-auto min-w-0 flex-1 cursor-pointer items-baseline justify-between gap-2 rounded-sm px-1 py-1.5 text-start font-medium text-muted-foreground hover:bg-accent hover:text-foreground',
+          foldable &&
+            (isHoisted
+              ? 'pe-7'
+              : 'group-focus-within/toc-item:pe-7 group-hover/toc-item:pe-7')
+        )}
         data-slot="toc-heading"
         onClick={(event) => {
           event.preventDefault();
@@ -361,7 +370,7 @@ function TocHeadingButton({
           }
           aria-pressed={isHoisted}
           className={cn(
-            'size-6 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground',
+            'absolute top-1/2 right-0.5 size-6 shrink-0 -translate-y-1/2 text-muted-foreground hover:bg-accent hover:text-foreground',
             isHoisted
               ? 'bg-accent text-foreground opacity-100'
               : 'opacity-0 focus-visible:opacity-100 group-focus-within/toc-item:opacity-100 group-hover/toc-item:opacity-100'
@@ -456,15 +465,18 @@ const sidebarItemVariants = cva(
   }
 );
 
-const sidebarRowVariants = cva('group/toc-item flex items-center gap-0.5', {
-  variants: {
-    depth: {
-      0: 'ps-0.5',
-      1: 'ps-3',
-      2: 'ps-5',
+const sidebarRowVariants = cva(
+  'group/toc-item relative flex items-center gap-0.5',
+  {
+    variants: {
+      depth: {
+        0: 'ps-0.5',
+        1: 'ps-3',
+        2: 'ps-5',
+      },
     },
-  },
-});
+  }
+);
 
 const sidebarDepths = [0, 1, 2] as const;
 const tickWidths = ['14px', '10px', '7px'] as const;
@@ -526,7 +538,13 @@ function TocSidebarItem({
       ) : null}
       <Button
         aria-current={active ? 'location' : undefined}
-        className={sidebarItemVariants({ active })}
+        className={cn(
+          sidebarItemVariants({ active }),
+          foldable &&
+            (isHoisted
+              ? 'pe-6'
+              : 'group-focus-within/toc-item:pe-6 group-hover/toc-item:pe-6')
+        )}
         data-slot="toc-heading"
         onClick={(event) => {
           event.preventDefault();
@@ -555,7 +573,7 @@ function TocSidebarItem({
           }
           aria-pressed={isHoisted}
           className={cn(
-            'size-5 shrink-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+            'absolute top-1/2 right-0.5 size-5 shrink-0 -translate-y-1/2 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
             isHoisted
               ? 'bg-accent text-foreground opacity-100'
               : 'opacity-0 focus-visible:opacity-100 group-focus-within/toc-item:opacity-100 group-hover/toc-item:opacity-100'
@@ -662,7 +680,7 @@ export function TocSidebar({
     };
   }, [editor, headingEntries, scrollElement, topOffset]);
 
-  if (headingEntries.length === 0) return null;
+  if (headingEntries.length < 2 && hoistState?.status !== 'active') return null;
 
   const minLevel = Math.min(...headingEntries.map(({ item }) => item.level));
   const depthOf = (item: Heading) => sidebarDepths[item.level - minLevel] ?? 2;
