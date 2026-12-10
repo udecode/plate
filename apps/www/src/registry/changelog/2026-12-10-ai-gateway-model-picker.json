@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-ai-gateway-model-picker",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-ai-gateway-model-picker.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Load cached AI Gateway models and allow custom provider/model slugs in AI settings",
+  "targets": [
+    {
+      "name": "settings-dialog",
+      "files": ["apps/www/src/registry/components/editor/settings-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-settings-dialog-load-cached-ai-gateway-0b9f3d80",
+      "kind": "behavior",
+      "summary": "Load cached AI Gateway models and allow custom provider/model slugs in AI settings",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["settings-dialog"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-ai-gateway-model-picker",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
