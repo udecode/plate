@@ -1186,6 +1186,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',
+      'src/server/plate-security/security-proof/*.ts',
       'src/server/plate-security/security-proof/README.md',
     ],
     infra: 'Local runner or GitHub Actions / CI',
