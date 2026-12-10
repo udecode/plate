@@ -31,7 +31,7 @@ const COPY = {
       title: '注册表与基座',
     },
     closing: {
-      compare: '对比 Tiptap、Lexical 等',
+      compare: '编辑器架构对比',
       lead: '免费 MIT 起步。Pro 与 Business 均可自托管，零 Plate 托管、零客户 PII。',
       pricing: '定价',
     },
@@ -50,7 +50,7 @@ const COPY = {
       title: 'Registry & bases',
     },
     closing: {
-      compare: 'Compare vs. Tiptap, Lexical & more',
+      compare: 'Compare editor architectures',
       lead: 'Start free on MIT. Pro and Business run on your own servers with zero Plate hosting and zero customer PII.',
       pricing: 'Pricing',
     },

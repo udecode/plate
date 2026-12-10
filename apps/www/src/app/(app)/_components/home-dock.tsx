@@ -76,9 +76,9 @@ function DockButton({
 }
 
 /**
- * One sticky row of icon-only tabs on mobile (46px tall, always reachable over
- * the stacked overview and seated cleanly below an open stage), and a sticky
- * floating pill with labels from md up.
+ * One row of icon-only tabs on mobile and a floating pill with labels from md
+ * up. On mobile it floats only over the overview; an open editor keeps it in
+ * flow so it never covers the editor's bottom chrome or composer.
  */
 export function HomeDock({
   active,
@@ -133,16 +133,20 @@ export function HomeDock({
 
   const maskClass =
     fade.start && fade.end
-      ? 'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)]'
+      ? '[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)]'
       : fade.start
-        ? 'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]'
+        ? '[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]'
         : fade.end
-          ? 'md:[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]'
+          ? '[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]'
           : undefined;
 
   return (
     <nav
-      className="pointer-events-none sticky bottom-3 z-40 mt-3 flex justify-center md:mt-4 md:px-2"
+      className={cn(
+        'pointer-events-none mt-3 flex justify-center md:sticky md:bottom-[max(0.75rem,env(safe-area-inset-bottom))] md:z-40 md:mt-4 md:px-2',
+        active === 'overview' &&
+          'sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40'
+      )}
       data-slot="home-dock"
     >
       <div className="pointer-events-auto w-full max-w-full overflow-hidden rounded-[18px] border bg-background shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] md:w-auto dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
@@ -150,7 +154,7 @@ export function HomeDock({
           ref={listRef}
           aria-label={TABLIST_LABEL[locale]}
           className={cn(
-            'no-scrollbar grid grid-cols-10 gap-0.5 p-1 md:flex md:p-1.5 md:flex-nowrap md:items-center md:gap-1 md:overflow-x-auto md:snap-x md:snap-mandatory',
+            'no-scrollbar grid grid-cols-10 gap-0.5 overflow-x-auto p-1 md:flex md:flex-nowrap md:snap-x md:snap-mandatory md:items-center md:gap-1 md:p-1.5',
             maskClass
           )}
           role="tablist"

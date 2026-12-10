@@ -175,7 +175,7 @@ export const isHomeProApp = (id: HomeAppId): id is TemplateAppId =>
 export const HOME_BENTO_HEIGHT =
   'lg:h-[clamp(33rem,calc(100dvh-var(--header-height)-14.125rem),58rem)]';
 export const HOME_STAGE_BODY_HEIGHT =
-  'h-[clamp(28rem,calc(100dvh-var(--header-height)-7.75rem),42rem)] md:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))]';
+  'h-[clamp(24rem,calc(100dvh-var(--header-height)-var(--home-stage-footer,0px)-18.25rem-env(safe-area-inset-bottom,0px)),38rem)] md:h-[max(27.75rem,calc(100dvh-var(--header-height)-var(--home-stage-footer,0px)-16.875rem))]';
 
 const ICONS: Record<HomeAppId, React.ReactNode> = {
   agent: (

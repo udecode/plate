@@ -5,6 +5,7 @@ import {
   ArrowUpRightIcon,
   CheckIcon,
   ChevronLeftIcon,
+  CircleAlertIcon,
   CopyIcon,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -17,7 +18,7 @@ import { PlaygroundPreview } from '@/components/playground-preview';
 import { TemplateEmbedFrame } from '@/components/template-embed-modal';
 import { Button } from '@/components/ui/button';
 import type { PlaygroundPreviewData } from '@/lib/playground-preview-data';
-import { TEMPLATE_DEMOS } from '@/lib/template-demos';
+import { TEMPLATE_DEMOS, type TemplateAppId } from '@/lib/template-demos';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -59,6 +60,62 @@ const COPY = {
     pricing: 'Pro pricing',
   },
 } as const;
+
+type ProBridge = Readonly<{
+  copy: Record<
+    HomeLocale,
+    Readonly<{ cta: string; prompt: string; shortPrompt: string }>
+  >;
+  target: TemplateAppId;
+}>;
+
+const PRO_BRIDGES: Partial<Record<HomeAppId, ProBridge>> = {
+  docs: {
+    copy: {
+      cn: {
+        cta: '体验 Space',
+        prompt: '需要嵌套页面、数据库与实时同步？',
+        shortPrompt: '嵌套页面、数据库与同步？',
+      },
+      en: {
+        cta: 'Try Space',
+        prompt: 'Need nested pages, databases, and live sync?',
+        shortPrompt: 'Nested pages, databases & sync?',
+      },
+    },
+    target: 'space',
+  },
+  paged: {
+    copy: {
+      cn: {
+        cta: '体验 Paper',
+        prompt: '需要多作者修订、卷宗与 DOCX 往返？',
+        shortPrompt: '多作者修订与 DOCX 往返？',
+      },
+      en: {
+        cta: 'Try Paper',
+        prompt: 'Need multi-author redlines, dossiers, and DOCX round-trip?',
+        shortPrompt: 'Redlines, dossiers & DOCX?',
+      },
+    },
+    target: 'paper',
+  },
+  prompt: {
+    copy: {
+      cn: {
+        cta: '体验 Agent',
+        prompt: '需要持久会话、Live Blocks 与 MCP Apps？',
+        shortPrompt: '持久会话、Live Blocks 与 MCP？',
+      },
+      en: {
+        cta: 'Try Agent',
+        prompt: 'Need persistent threads, Live Blocks, and MCP Apps?',
+        shortPrompt: 'Threads, Live Blocks & MCP?',
+      },
+    },
+    target: 'agent',
+  },
+};
 
 function ViewSkeleton() {
   return (
@@ -157,7 +214,7 @@ function InstallCommandButton({
     <button
       aria-label={copy.copyCommand}
       className={cn(
-        'group inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted motion-reduce:transition-none pointer-coarse:h-9',
+        'group extend-touch-target inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted motion-reduce:transition-none max-sm:size-8 max-sm:justify-center max-sm:px-0 pointer-coarse:h-9 max-sm:pointer-coarse:size-9',
         className
       )}
       data-slot="starter-install"
@@ -178,18 +235,19 @@ function InstallCommandButton({
         role="status"
       >
         {status === 'copied' ? (
-          <>
-            <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-            {copy.copied}
-          </>
+          <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
         ) : status === 'blocked' ? (
-          copy.blocked
+          <CircleAlertIcon className="size-3.5" />
         ) : (
-          <>
-            <CopyIcon className="size-3.5 text-muted-foreground group-hover:text-foreground" />
-            <span>{copy.install}</span>
-          </>
+          <CopyIcon className="size-3.5 text-muted-foreground group-hover:text-foreground" />
         )}
+        <span className="max-sm:sr-only">
+          {status === 'copied'
+            ? copy.copied
+            : status === 'blocked'
+              ? copy.blocked
+              : copy.install}
+        </span>
       </span>
     </button>
   );
@@ -237,7 +295,7 @@ function StageBar({
           className={isHomeProApp(app) ? 'size-[18px]' : 'text-foreground'}
           id={app}
         />
-        <h2 className="shrink-0 text-sm font-semibold tracking-tight">
+        <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight max-md:flex-1">
           {meta.label[locale]}
         </h2>
         <p className="hidden min-w-0 truncate text-sm text-muted-foreground md:block">
@@ -250,7 +308,7 @@ function StageBar({
         )}
       </div>
 
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5">
         {isHomeProApp(app) ? (
           <>
             <Button
@@ -277,7 +335,6 @@ function StageBar({
         ) : (
           <>
             <InstallCommandButton
-              className="max-sm:hidden"
               command={`npx shadcn@latest add @plate/${registry}`}
               locale={locale}
             />
@@ -296,6 +353,40 @@ function StageBar({
         )}
       </div>
     </header>
+  );
+}
+
+function ProBridgeBar({
+  bridge,
+  locale,
+  onOpen,
+}: {
+  bridge: ProBridge;
+  locale: HomeLocale;
+  onOpen: (id: TemplateAppId) => void;
+}) {
+  const copy = bridge.copy[locale];
+
+  return (
+    <div
+      className="flex h-9 items-center justify-between gap-2 border-t bg-muted/30 px-2.5 sm:px-3"
+      data-pro-target={bridge.target}
+      data-slot="home-pro-bridge"
+    >
+      <p className="min-w-0 truncate text-xs text-muted-foreground">
+        <span className="sm:hidden">{copy.shortPrompt}</span>
+        <span className="hidden sm:inline">{copy.prompt}</span>
+      </p>
+      <button
+        className="extend-touch-target inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
+        type="button"
+        onClick={() => onOpen(bridge.target)}
+      >
+        <HomeAppMark className="size-3.5" id={bridge.target} />
+        {copy.cta}
+        <ArrowRightIcon className="size-3 text-muted-foreground" />
+      </button>
+    </div>
   );
 }
 
@@ -384,6 +475,7 @@ export function HomeStage({
   const [app, selectApp] = useHomeApp();
   const frameRef = React.useRef<HTMLDivElement>(null);
   const bento = app === 'overview' || app === 'docs';
+  const bridge = PRO_BRIDGES[app];
 
   const open = (next: HomeAppId) => {
     if (next === app) return;
@@ -409,7 +501,7 @@ export function HomeStage({
 
   return (
     <section
-      className="container-wrapper flex-1 pb-3 md:pb-8"
+      className="container-wrapper flex-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-8"
       data-slot="home-stage"
     >
       <div className="mx-auto w-full max-w-[1400px] md:px-3">
@@ -418,6 +510,11 @@ export function HomeStage({
           className="scroll-mt-[calc(var(--header-height)+0.5rem)] overflow-clip rounded-2xl border bg-muted/50 shadow-xs dark:bg-muted/20"
           data-slot="home-starter-frame"
           data-starter={app}
+          style={
+            {
+              '--home-stage-footer': bridge ? '2.25rem' : '0px',
+            } as React.CSSProperties
+          }
         >
           {app !== 'overview' && (
             <StageBar
@@ -448,6 +545,9 @@ export function HomeStage({
               />
             )}
           </div>
+          {bridge && (
+            <ProBridgeBar bridge={bridge} locale={locale} onOpen={open} />
+          )}
         </div>
 
         <HomeDock active={app} locale={locale} onSelect={open} />

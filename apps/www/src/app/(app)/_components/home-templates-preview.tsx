@@ -62,7 +62,7 @@ const COPY = {
       ],
       status: '在线演示 · 现已可用',
       subtitle:
-        'Notion 风格的 AI 工作区，支持嵌套页面、关系型数据库与自托管 Cloudflare DO 同步',
+        '模块化的 AI 文档工作区，支持嵌套页面、关系型数据库与自托管 Cloudflare DO 同步',
     },
     tryLive: '实时体验',
   },
@@ -110,7 +110,7 @@ const COPY = {
       ],
       status: 'Live demo · Available now',
       subtitle:
-        'Notion-style AI workspace with nested pages, relational databases, and self-hosted Cloudflare DO sync',
+        'Block-based AI workspace with nested pages, relational databases, and self-hosted Cloudflare DO sync',
     },
     tryLive: 'Try live',
   },
