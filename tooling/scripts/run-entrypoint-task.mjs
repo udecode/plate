@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
@@ -12,7 +12,6 @@ import {
 } from '../config/test-suites.mjs';
 import { entrypointDags } from '../entrypoints/entrypoint-dag.mjs';
 import {
-  getPackageLintFiles,
   getPackageRuntimeTestFiles,
   repoRoot,
 } from '../entrypoints/entrypoint-turbo.mjs';
@@ -35,12 +34,12 @@ const definition = entrypointDags[packageName];
 const partitionNames = partitionList.split(',');
 
 if (
-  !['lint', 'test'].includes(command) ||
+  command !== 'test' ||
   !definition ||
   !partitionNames.every((name) => name in definition.taskPartitions)
 ) {
   console.error(
-    'Usage: run-entrypoint-task.mjs <lint|test> <package> <partition>[,<partition>...] [test files]'
+    'Usage: run-entrypoint-task.mjs test <package> <partition>[,<partition>...] [test files]'
   );
   process.exit(1);
 }
@@ -48,18 +47,6 @@ if (
 const packageRoot = path.join(repoRoot, definition.packageRoot);
 const relativePackageFiles = (files) =>
   files.map((filename) => path.relative(packageRoot, filename));
-
-const runProcess = (executable, args, cwd = packageRoot, env = process.env) => {
-  const result = spawnSync(executable, args, {
-    cwd,
-    env,
-    stdio: 'inherit',
-  });
-
-  if (result.error) throw result.error;
-
-  return result.status ?? 1;
-};
 
 const writeStream = (stream, chunks) =>
   chunks.length === 0
@@ -128,16 +115,6 @@ const runProcessAsync = (
       );
     });
   });
-
-const runLint = () => {
-  const files = relativePackageFiles(
-    partitionNames.flatMap((name) => getPackageLintFiles(packageName, name))
-  );
-
-  if (files.length === 0) return 0;
-
-  return runProcess('pnpm', ['exec', 'ultracite', 'check', ...files]);
-};
 
 const runTests = async (runtimeTestFiles, partitionOf, traceEnv) => {
   const files = relativePackageFiles(runtimeTestFiles);
@@ -444,4 +421,4 @@ const runTestTask = async () => {
     : await run(() => process.env);
 };
 
-process.exit(command === 'lint' ? runLint() : await runTestTask());
+process.exit(await runTestTask());

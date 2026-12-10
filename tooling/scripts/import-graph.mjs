@@ -552,7 +552,8 @@ export const storedGraph = (directory, root, options = {}) =>
 export const importClosure = (
   files,
   follows = () => true,
-  specifiersOf = moduleSpecifiers
+  specifiersOf = moduleSpecifiers,
+  resolve = resolveImport
 ) => {
   const seen = new Set();
   const pending = [...files];
@@ -566,7 +567,7 @@ export const importClosure = (
     if (!follows(filename)) continue;
 
     for (const specifier of specifiersOf(filename)) {
-      const resolved = resolveImport(filename, specifier);
+      const resolved = resolve(filename, specifier);
 
       if (resolved) pending.push(resolved);
     }

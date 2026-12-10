@@ -157,5 +157,12 @@ export const assertClientRuntimeProofGenerated = () => {
 };
 
 export const writeClientRuntimeProofGenerated = () => {
-  fs.writeFileSync(clientRuntimeProofPath, createClientRuntimeProofSource());
+  const expected = createClientRuntimeProofSource();
+  const actual = fs.existsSync(clientRuntimeProofPath)
+    ? fs.readFileSync(clientRuntimeProofPath, 'utf-8')
+    : null;
+
+  if (actual === expected) return false;
+  fs.writeFileSync(clientRuntimeProofPath, expected);
+  return true;
 };

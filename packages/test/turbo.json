@@ -21,114 +21,6 @@
       "outputLogs": "errors-only",
       "outputs": ["dist/**"]
     },
-    "lint": {
-      "cache": true,
-      "dependsOn": [
-        "lint:partition:device",
-        "lint:partition:playwright",
-        "lint:partition:react",
-        "lint:partition:root"
-      ],
-      "inputs": [
-        "$TURBO_ROOT$/config/workspace-source-entries.mjs",
-        "$TURBO_ROOT$/tooling/config/test-suites.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-turbo.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/test-module-effects.mjs",
-        "$TURBO_ROOT$/tooling/scripts/import-graph-store.mjs",
-        "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
-        "$TURBO_ROOT$/tooling/scripts/run-entrypoint-package-task.mjs"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "lint:partition:device": {
-      "cache": true,
-      "dependsOn": ["source-hash:lint-harness"],
-      "inputs": [
-        "src/device/**",
-        "test/device/**",
-        "test/device.*",
-        "test/device-*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "lint:partition:playwright": {
-      "cache": true,
-      "dependsOn": ["source-hash:lint-harness"],
-      "inputs": [
-        "src/playwright/**",
-        "test/playwright/**",
-        "test/playwright.*",
-        "test/playwright-*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "lint:partition:react": {
-      "cache": true,
-      "dependsOn": ["source-hash:lint-harness"],
-      "inputs": [
-        "src/react/**",
-        "test/react/**",
-        "test/react.*",
-        "test/react-*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "lint:partition:root": {
-      "cache": true,
-      "dependsOn": ["source-hash:lint-harness"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "!src/device/**",
-        "!src/playwright/**",
-        "!src/react/**",
-        "test/**",
-        "!test/device/**",
-        "!test/device.*",
-        "!test/device-*",
-        "!test/playwright/**",
-        "!test/playwright.*",
-        "!test/playwright-*",
-        "!test/react/**",
-        "!test/react.*",
-        "!test/react-*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:lint-harness": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "$TURBO_ROOT$/oxfmt.config.ts",
-        "$TURBO_ROOT$/oxlint.config.ts",
-        "$TURBO_ROOT$/tooling/config/test-suites.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
-        "$TURBO_ROOT$/tooling/oxlint/anti-slop-plugin.mjs",
-        "$TURBO_ROOT$/tooling/oxlint/entrypoint-dag-plugin.mjs",
-        "$TURBO_ROOT$/tooling/oxlint/plate-plugin.mjs",
-        "$TURBO_ROOT$/tooling/scripts/finalize-plate-declarations.mjs",
-        "$TURBO_ROOT$/tooling/scripts/finding-baseline.mjs",
-        "$TURBO_ROOT$/tooling/scripts/private-files.mjs",
-        "$TURBO_ROOT$/tooling/oxlint/plate-baseline.json",
-        "$TURBO_ROOT$/tooling/oxlint/plate-baseline.private.json",
-        "$TURBO_ROOT$/config/workspace-source-entries.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-turbo.mjs",
-        "$TURBO_ROOT$/tooling/entrypoints/test-module-effects.mjs",
-        "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
-        "$TURBO_ROOT$/tooling/scripts/import-graph-store.mjs",
-        "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
-        "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
-        "$TURBO_ROOT$/tooling/scripts/plitejs-test-shards.mjs",
-        "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:partition:device": {
       "cache": true,
       "dependsOn": ["source-hash:partition:playwright", "source-hash:tsconfig"],
@@ -249,6 +141,7 @@
         "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
         "$TURBO_ROOT$/tooling/entrypoints/entrypoint-turbo.mjs",
         "$TURBO_ROOT$/tooling/entrypoints/test-module-effects.mjs",
+        "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph-store.mjs",
         "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
         "$TURBO_ROOT$/tooling/scripts/run-entrypoint-package-task.mjs"

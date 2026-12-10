@@ -4,9 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
 import { vitestSuiteOf, vitestSuites } from '../config/test-suites.mjs';
+import { commonDir } from '../scripts/check-steps.mjs';
 import {
   importClosure,
   isTypecheckedSource,
+  moduleSpecifiers,
+  resolveImport,
+  storedGraph,
   tsconfigChain,
 } from '../scripts/import-graph.mjs';
 import {
@@ -78,27 +82,49 @@ const typecheckedExternalTestFiles = {
     'test/index.spec.ts',
   ],
 };
-// ultracite runs oxlint and oxfmt, which load their configs, oxlint's plugins
-// and the baseline by path, not by import.
-const sharedLintInputs = () => [
-  ...new Set([
-    ...runnerInputs(
-      'oxfmt.config.ts',
-      'oxlint.config.ts',
-      'tooling/oxlint/anti-slop-plugin.mjs',
-      'tooling/oxlint/entrypoint-dag-plugin.mjs',
-      'tooling/oxlint/plate-plugin.mjs'
-    ),
-    '$TURBO_ROOT$/tooling/oxlint/plate-baseline.json',
-    '$TURBO_ROOT$/tooling/oxlint/plate-baseline.private.json',
-    ...runnerInputs('tooling/scripts/run-entrypoint-task.mjs'),
-  ]),
-];
 const aggregateTaskInputs = () =>
   runnerInputs('tooling/scripts/run-entrypoint-package-task.mjs');
-const LINT_HARNESS_TASK = 'source-hash:lint-harness';
 const TEST_HARNESS_TASK = 'source-hash:test-harness';
 const TSCONFIG_HASH_TASK = 'source-hash:tsconfig';
+
+let graphStore;
+const getGraphStore = () => {
+  if (graphStore !== undefined) return graphStore;
+  const common = commonDir(repoRoot);
+  graphStore = common
+    ? storedGraph(
+        path.join(common, 'plate-imports'),
+        fs.realpathSync(repoRoot),
+        {
+          scope: 'entrypoint-turbo',
+        }
+      )
+    : null;
+  return graphStore;
+};
+
+export const saveEntrypointImportGraph = () => {
+  graphStore?.save();
+};
+
+const cachedImportClosure = (files, follows = () => true) => {
+  const store = getGraphStore();
+  return importClosure(
+    files,
+    follows,
+    store ? store.moduleSpecifiers : moduleSpecifiers,
+    store ? store.resolveImport : resolveImport
+  );
+};
+
+const tsconfigChainCache = new Map();
+const cachedTsconfigChain = (filename) => {
+  const directory = path.dirname(filename);
+  if (!tsconfigChainCache.has(directory)) {
+    tsconfigChainCache.set(directory, tsconfigChain(filename));
+  }
+  return tsconfigChainCache.get(directory);
+};
 
 const compareStrings = (left, right) => left.localeCompare(right, 'en');
 
@@ -106,7 +132,7 @@ const rootInput = (filename) =>
   `$TURBO_ROOT$/${normalizePath(path.relative(repoRoot, filename))}`;
 
 const runnerInputs = (...runners) =>
-  importClosure(runners.map((runner) => path.join(repoRoot, runner)))
+  cachedImportClosure(runners.map((runner) => path.join(repoRoot, runner)))
     .map(rootInput)
     .sort(compareStrings);
 
@@ -124,8 +150,14 @@ const effectInputs = (files) =>
     return [...reads, ...runs].map((glob) => `$TURBO_ROOT$/${glob}`);
   });
 
+const walkFilesCache = new Map();
+
 const walkFiles = (directory) => {
-  if (!fs.existsSync(directory)) return [];
+  if (walkFilesCache.has(directory)) return walkFilesCache.get(directory);
+  if (!fs.existsSync(directory)) {
+    walkFilesCache.set(directory, []);
+    return [];
+  }
 
   const files = [];
 
@@ -141,6 +173,7 @@ const walkFiles = (directory) => {
     }
   }
 
+  walkFilesCache.set(directory, files);
   return files;
 };
 
@@ -277,22 +310,6 @@ export const getTypecheckedExternalTestFiles = (packageName) =>
     path.join(packageRoot(packageName), filename)
   );
 
-export const getPackageLintFiles = (packageName, partitionName) =>
-  walkFiles(packageRoot(packageName))
-    .filter((filename) => {
-      const relativePath = packageRelativePath(packageName, filename);
-
-      return (
-        !relativePath.startsWith('.') &&
-        !relativePath.startsWith('dist/') &&
-        !relativePath.startsWith('node_modules/')
-      );
-    })
-    .filter((filename) =>
-      partitionOwnsFile(packageName, partitionName, filename)
-    )
-    .sort(compareStrings);
-
 const sourceOwnerGlobs = (definition, entrypointName, prefix = 'src') => {
   const entrypoint = definition.entrypoints[entrypointName];
   const globs = [];
@@ -397,7 +414,7 @@ const sourceTaskFor = (filename, currentPackageName) => {
 };
 
 const taskImportClosure = (packageName, initialFiles, currentPartitionName) =>
-  importClosure(
+  cachedImportClosure(
     initialFiles,
     (filename) =>
       !isTypecheckedSource(filename) ||
@@ -433,34 +450,20 @@ const managedScriptPattern = /^(?:lint|test)(?::partition:|$)|^typecheck$/u;
 const managedCommandPattern =
   /run-entrypoint-(?:package-)?task\.mjs|tooling\/scripts\/typecheck\.mjs/u;
 
-const aggregateScript = (packageName, taskName) =>
-  `node ../../tooling/scripts/run-entrypoint-package-task.mjs ${packageName} ${taskName}`;
-
-const partitionScript = (command, packageName, partitionName) =>
-  `node ../../tooling/scripts/run-entrypoint-task.mjs ${command} ${packageName} ${partitionName}`;
-
 export const createManagedPackageScripts = (packageName) => {
   const definition = entrypointDags[packageName];
   const scripts = {
-    lint: aggregateScript(packageName, 'lint'),
-    test: aggregateScript(packageName, 'test'),
+    lint: 'node ../../tooling/scripts/plate-pkg.cjs p:lint',
+    test: `node ../../tooling/scripts/run-entrypoint-package-task.mjs ${packageName} test`,
     typecheck: `node ../../tooling/scripts/typecheck.mjs ${packageName}`,
   };
 
   for (const partitionName of Object.keys(definition.taskPartitions).sort(
     compareStrings
   )) {
-    scripts[`lint:partition:${partitionName}`] = partitionScript(
-      'lint',
-      packageName,
-      partitionName
-    );
     if (getPackageRuntimeTestFiles(packageName, partitionName).length > 0) {
-      scripts[`test:partition:${partitionName}`] = partitionScript(
-        'test',
-        packageName,
-        partitionName
-      );
+      scripts[`test:partition:${partitionName}`] =
+        `node ../../tooling/scripts/run-entrypoint-task.mjs test ${packageName} ${partitionName}`;
     }
   }
 
@@ -786,7 +789,7 @@ const runtimeTestTaskGraph = (
             : [relativePath];
         }),
         ...effectInputs(testSideFiles),
-        ...loadedFiles.flatMap(tsconfigChain).map(rootInput),
+        ...loadedFiles.flatMap(cachedTsconfigChain).map(rootInput),
       ]),
     ]
       .filter((input) => !sharedInputsSet.has(input))
@@ -813,7 +816,7 @@ const sharedTestHarnessInputs = (packageName) => {
         return relativePath.startsWith('../') ? [rootInput(filename)] : [];
       }),
       ...effectInputs(preloadTestSide),
-      ...preloadLoaded.flatMap(tsconfigChain).map(rootInput),
+      ...preloadLoaded.flatMap(cachedTsconfigChain).map(rootInput),
     ]),
   ].sort(compareStrings);
 };
@@ -821,9 +824,9 @@ const sharedTestHarnessInputs = (packageName) => {
 const packageTsconfigInputs = (packageName) =>
   [
     ...new Set(
-      tsconfigChain(path.join(packageRoot(packageName), 'tsconfig.json')).map(
-        rootInput
-      )
+      cachedTsconfigChain(
+        path.join(packageRoot(packageName), 'tsconfig.json')
+      ).map(rootInput)
     ),
   ].sort(compareStrings);
 
@@ -927,7 +930,6 @@ export const createPackageTurboConfig = (packageName) => {
       outputs: ['dist/**'],
     },
   };
-  const lintTasks = [];
   const testTasks = [];
   const partitionTaskDependencies = new Map();
   const sharedTestInputs = sharedTestHarnessInputs(packageName);
@@ -935,13 +937,6 @@ export const createPackageTurboConfig = (packageName) => {
   const baseTsconfigInputs = packageTsconfigInputs(packageName);
   const baseTsconfigInputsSet = new Set(baseTsconfigInputs);
 
-  tasks[LINT_HARNESS_TASK] = {
-    cache: true,
-    dependsOn: [],
-    inputs: sharedLintInputs(),
-    outputLogs: 'errors-only',
-    outputs: [],
-  };
   tasks[TSCONFIG_HASH_TASK] = {
     cache: true,
     dependsOn: [],
@@ -959,23 +954,8 @@ export const createPackageTurboConfig = (packageName) => {
       packageName,
       partitionName
     );
-    const lintTask = `lint:partition:${partitionName}`;
     const testTask = `test:partition:${partitionName}`;
 
-    lintTasks.push(lintTask);
-
-    tasks[lintTask] = {
-      cache: true,
-      dependsOn: [LINT_HARNESS_TASK],
-      inputs: definition.taskPartitions[partitionName].includes('root')
-        ? [
-            '$TURBO_DEFAULT$',
-            ...packageTaskInputs(definition, partitionName).slice(1),
-          ]
-        : packageTaskInputs(definition, partitionName),
-      outputLogs: 'errors-only',
-      outputs: [],
-    };
     if (runtimeTestFiles.length > 0) {
       const testGraph = runtimeTestTaskGraph(
         packageName,
@@ -1022,7 +1002,7 @@ export const createPackageTurboConfig = (packageName) => {
         ...[
           ...new Set([
             ...effectInputs(sourceFiles),
-            ...sourceFiles.flatMap(tsconfigChain).map(rootInput),
+            ...sourceFiles.flatMap(cachedTsconfigChain).map(rootInput),
           ]),
         ]
           .filter((input) => !baseTsconfigInputsSet.has(input))
@@ -1043,13 +1023,6 @@ export const createPackageTurboConfig = (packageName) => {
     };
   }
 
-  tasks.lint = {
-    cache: true,
-    dependsOn: lintTasks,
-    inputs: aggregateTaskInputs(),
-    outputLogs: 'errors-only',
-    outputs: [],
-  };
   tasks.test = {
     cache: true,
     dependsOn: testTasks,
@@ -1143,11 +1116,24 @@ export const assertEntrypointTurboGenerated = (packageName) => {
   }
 };
 
+const writeJsonIfChanged = (filename, value) => {
+  if (fs.existsSync(filename) && isDeepStrictEqual(readJson(filename), value)) {
+    return false;
+  }
+  fs.writeFileSync(filename, stableJson(value));
+  return true;
+};
+
 export const writeEntrypointTurboGenerated = (packageName) => {
   const expected = expectedEntrypointTurboState(packageName);
+  const changed = [];
 
-  fs.writeFileSync(expected.manifestPath, stableJson(expected.manifest));
-  fs.writeFileSync(expected.turboPath, stableJson(expected.turboConfig));
+  if (writeJsonIfChanged(expected.manifestPath, expected.manifest)) {
+    changed.push(path.relative(repoRoot, expected.manifestPath));
+  }
+  if (writeJsonIfChanged(expected.turboPath, expected.turboConfig)) {
+    changed.push(path.relative(repoRoot, expected.turboPath));
+  }
 
   const tsconfigDirectory = path.join(
     packageRoot(packageName),
@@ -1157,7 +1143,9 @@ export const writeEntrypointTurboGenerated = (packageName) => {
   fs.mkdirSync(tsconfigDirectory, { recursive: true });
 
   for (const [configPath, config] of Object.entries(expected.tsconfigs)) {
-    fs.writeFileSync(configPath, stableJson(config));
+    if (writeJsonIfChanged(configPath, config)) {
+      changed.push(path.relative(repoRoot, configPath));
+    }
   }
 
   const expectedConfigPaths = new Set(Object.keys(expected.tsconfigs));
@@ -1169,6 +1157,8 @@ export const writeEntrypointTurboGenerated = (packageName) => {
       fs.rmSync(configPath);
     }
   }
+
+  return changed;
 };
 
 export const entrypointPackageNames = Object.freeze(

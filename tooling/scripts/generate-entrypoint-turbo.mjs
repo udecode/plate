@@ -3,7 +3,6 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
-import { entrypointDags } from '../entrypoints/entrypoint-dag.mjs';
 import {
   assertClientRuntimeProofGenerated,
   clientRuntimeProofPath,
@@ -13,11 +12,11 @@ import {
   assertEntrypointTurboGenerated,
   entrypointPackageNames,
   repoRoot,
+  saveEntrypointImportGraph,
   writeEntrypointTurboGenerated,
 } from '../entrypoints/entrypoint-turbo.mjs';
 import {
   assertWorkspaceSourcePathsGenerated,
-  workspaceSourcePathConfigFiles,
   writeWorkspaceSourcePathsGenerated,
 } from '../entrypoints/workspace-source-paths.mjs';
 
@@ -28,37 +27,34 @@ if (!['check', 'generate'].includes(mode)) {
   process.exit(1);
 }
 
-for (const packageName of entrypointPackageNames) {
-  if (mode === 'check') {
-    assertEntrypointTurboGenerated(packageName);
-  } else {
-    writeEntrypointTurboGenerated(packageName);
+const changedFiles = [];
+
+try {
+  for (const packageName of entrypointPackageNames) {
+    if (mode === 'check') {
+      assertEntrypointTurboGenerated(packageName);
+    } else {
+      changedFiles.push(...writeEntrypointTurboGenerated(packageName));
+    }
   }
+
+  if (mode === 'check') {
+    assertClientRuntimeProofGenerated();
+    assertWorkspaceSourcePathsGenerated(repoRoot);
+  } else {
+    if (writeClientRuntimeProofGenerated()) {
+      changedFiles.push(path.relative(repoRoot, clientRuntimeProofPath));
+    }
+    changedFiles.push(...writeWorkspaceSourcePathsGenerated(repoRoot));
+  }
+} finally {
+  saveEntrypointImportGraph();
 }
 
-if (mode === 'check') {
-  assertClientRuntimeProofGenerated();
-  assertWorkspaceSourcePathsGenerated(repoRoot);
-} else {
-  writeClientRuntimeProofGenerated();
-  writeWorkspaceSourcePathsGenerated(repoRoot);
-}
-
-if (mode === 'generate') {
-  const files = entrypointPackageNames.flatMap((packageName) => {
-    const { packageRoot } = entrypointDags[packageName];
-
-    return [
-      `${packageRoot}/package.json`,
-      `${packageRoot}/turbo.json`,
-      `${packageRoot}/tsconfig.entrypoints/*.json`,
-    ];
-  });
-  files.push(path.relative(repoRoot, clientRuntimeProofPath));
-  files.push(...workspaceSourcePathConfigFiles);
+if (mode === 'generate' && changedFiles.length > 0) {
   const result = spawnSync(
     path.join(repoRoot, 'node_modules/.bin/oxfmt'),
-    ['--write', ...files],
+    ['--write', ...changedFiles],
     { cwd: repoRoot, stdio: 'inherit' }
   );
 

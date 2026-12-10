@@ -84,10 +84,15 @@ export const assertWorkspaceSourcePathsGenerated = (repoRoot) => {
 };
 
 export const writeWorkspaceSourcePathsGenerated = (repoRoot) => {
+  const changed = [];
   for (const relativeConfigPath of workspaceSourcePathConfigFiles) {
     const configPath = path.join(repoRoot, relativeConfigPath);
+    const actual = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
     const expected = expectedConfig(repoRoot, relativeConfigPath);
 
+    if (JSON.stringify(actual) === JSON.stringify(expected)) continue;
     fs.writeFileSync(configPath, `${JSON.stringify(expected, null, 2)}\n`);
+    changed.push(relativeConfigPath);
   }
+  return changed;
 };

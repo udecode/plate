@@ -16,9 +16,9 @@ process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = '0';
 const [packageName, taskName, ...taskArguments] = process.argv.slice(2);
 const definition = entrypointDags[packageName];
 
-if (!definition || !['lint', 'test'].includes(taskName)) {
+if (!definition || taskName !== 'test') {
   console.error(
-    'Usage: run-entrypoint-package-task.mjs <platejs|plitejs> <lint|test> [...focused arguments]'
+    'Usage: run-entrypoint-package-task.mjs <platejs|plitejs|@platejs/test> test [...focused arguments]'
   );
   process.exit(1);
 }
@@ -40,9 +40,6 @@ const run = (executable, args, cwd = packageRoot) => {
 const TEST_FILE = /[._](?:spec|test)\.[cm]?[jt]sx?$/;
 
 const runFocused = () => {
-  if (taskName === 'lint') {
-    return run('pnpm', ['exec', 'ultracite', 'check', ...taskArguments]);
-  }
   if (packageName === 'platejs') {
     return run('bun', ['test', ...taskArguments]);
   }
