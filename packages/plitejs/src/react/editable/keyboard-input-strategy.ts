@@ -540,6 +540,7 @@ export const applyEditableKeyDown = ({
       direction,
       editor,
       readOnly,
+      repeat: event.repeat,
       runtime,
     });
 

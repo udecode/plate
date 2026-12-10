@@ -350,11 +350,13 @@ export const dispatchEditableCoordinatedHistory = ({
   direction,
   editor,
   readOnly = false,
+  repeat = false,
   runtime,
 }: {
   direction: 'redo' | 'undo';
   editor: ReactRuntimeEditor;
   readOnly?: boolean;
+  repeat?: boolean;
   runtime?: EditableDOMRuntime | null;
 }): 'blocked' | 'handled' | 'unmanaged' => {
   const coordinator = getEditorHistoryCoordinator(editor);
@@ -392,6 +394,7 @@ export const dispatchEditableCoordinatedHistory = ({
     ...(scopedEditorId ? { editorId: scopedEditorId } : {}),
     focusPolicy: 'restore-root',
     origin: 'view',
+    ...(repeat ? { repeat: true } : {}),
   })
     ? 'handled'
     : 'unmanaged';

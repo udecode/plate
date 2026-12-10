@@ -1183,6 +1183,7 @@ type EditorHistoryCoordinatorBinding = Readonly<{
       editorId?: string;
       focusPolicy: CoordinatorHistoryFocusPolicy;
       origin: CoordinatorHistoryReplayOrigin;
+      repeat?: boolean;
     }>
   ) => boolean;
   isBusy: () => boolean;
@@ -1196,6 +1197,7 @@ type CoordinatorShortcutBridge = Readonly<{
       editorId?: string;
       filter?: HistoryScopeFilter;
       focusPolicy: CoordinatorHistoryFocusPolicy;
+      repeat?: boolean;
     }>
   ) => boolean;
 }>;
