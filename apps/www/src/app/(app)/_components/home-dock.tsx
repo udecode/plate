@@ -76,9 +76,9 @@ function DockButton({
 }
 
 /**
- * One in-flow row of icon-only tabs below the stage on mobile, so all 10 apps
- * stay visible without covering the editor, and a sticky floating pill with
- * labels from md up.
+ * One sticky row of icon-only tabs on mobile (46px tall, always reachable over
+ * the stacked overview and seated cleanly below an open stage), and a sticky
+ * floating pill with labels from md up.
  */
 export function HomeDock({
   active,
@@ -142,10 +142,10 @@ export function HomeDock({
 
   return (
     <nav
-      className="mt-3 flex justify-center md:pointer-events-none md:sticky md:bottom-3 md:z-40 md:mt-4 md:px-2"
+      className="pointer-events-none sticky bottom-3 z-40 mt-3 flex justify-center md:mt-4 md:px-2"
       data-slot="home-dock"
     >
-      <div className="w-full max-w-full overflow-hidden rounded-[18px] border bg-background shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] md:pointer-events-auto md:w-auto dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
+      <div className="pointer-events-auto w-full max-w-full overflow-hidden rounded-[18px] border bg-background shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] md:w-auto dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
         <div
           ref={listRef}
           aria-label={TABLIST_LABEL[locale]}
