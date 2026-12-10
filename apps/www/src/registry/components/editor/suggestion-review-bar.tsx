@@ -948,7 +948,7 @@ function SuggestionReviewBarContent({
       ref={barRef}
       aria-label="Suggestion review queue"
       className={cn(
-        '@container/bar flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border/80 bg-background/95 px-3 py-1.5 text-xs backdrop-blur-xs supports-[backdrop-filter]:bg-background/85 print:hidden',
+        '@container/bar flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-background px-3 py-1.5 text-xs print:hidden',
         // Touch targets: 32px controls on coarse pointers, whatever the bar width.
         'pointer-coarse:py-2 pointer-coarse:[&_[data-slot=button]]:h-8 pointer-coarse:[&_[data-slot=select-trigger]]:h-8',
         className

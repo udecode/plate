@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-review-bar-opaque-bg-and-suggest-chip",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-review-bar-opaque-bg-and-suggest-chip.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Use an opaque background on SuggestionReviewBar and primary-tinted tokens on the Workspace AI Suggest capability badge",
+  "targets": [
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer-static",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-suggestion-review-bar-an-opaque-background-suggestionreviewbar-3d02706e",
+      "kind": "fix",
+      "summary": "Use an opaque background on SuggestionReviewBar and primary-tinted tokens on the Workspace AI Suggest capability badge",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["suggestion-review-bar", "workspace-ai-drawer-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-review-bar-opaque-bg-and-suggest-chip",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
