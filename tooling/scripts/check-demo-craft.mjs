@@ -21,7 +21,6 @@ const ACCOUNT_CATALOG_FILE =
   'apps/www/src/app/(app)/account/account-catalog.ts';
 export const BLOCKS_CATALOG_FILE =
   'apps/www/src/app/(app)/blocks/blocks-catalog.ts';
-const DEMOS_CATALOG_FILE = 'apps/www/src/app/(app)/demos/demos-catalog.ts';
 const CONTENT_DOCS_DIR = 'content/docs';
 const BLOCK_PREVIEW_FRAME_FILE =
   'apps/www/src/app/(app)/blocks/block-preview-frame.tsx';
@@ -30,6 +29,7 @@ const BLOCK_VIEWER_FILE = 'apps/www/src/components/block-viewer.tsx';
 const COMPONENT_PREVIEW_FILE = 'apps/www/src/components/component-preview.tsx';
 const EXAMPLE_RUNTIME_FILE = 'apps/www/src/components/example-runtime.tsx';
 const PREVIEWS_MANIFEST_FILE = 'apps/www/src/previews/manifest.ts';
+const REGISTRY_BLOCKS_FILE = 'apps/www/src/registry/registry-blocks.ts';
 const REGISTRY_EXAMPLES_FILE = 'apps/www/src/registry/registry-examples.ts';
 export const BASELINE = 'tooling/scripts/check-demo-craft-baseline.json';
 const DEMO_MAX_LINES = 300;
@@ -49,9 +49,9 @@ const DEMO_CRAFT_RULES = [
 
 const RULE_FIX_HELP = {
   'demo-blocks-not-installable':
-    'Promote this /blocks slug into `export const examples` in `registry-examples.ts` so `npx shadcn add @plate/<slug>` emits `public/r/<slug>.json`, or move non-installable concept demos to `/demos`.',
+    "Promote this /blocks slug into `registry-examples.ts` or `registry-blocks.ts` so `npx shadcn add @plate/<slug>` resolves, or mark concept previews in `APP_PREVIEW_MANIFEST` with `category: 'demos'`.",
   'demo-orphan':
-    'Delete orphan `*-demo.tsx` or embed it in a doc page, `/blocks`, or `/demos`.',
+    'Delete orphan `*-demo.tsx` or embed it in a doc page or `/blocks`.',
   'demo-slice-duplicate':
     "Keep at most 1 `/blocks` card per Pro slice; fold secondary views into the canonical demo's showcase host under `apps/www/src/components/demo-hosts/`.",
 };
@@ -611,6 +611,7 @@ const parseBlocksCatalogEntries = (source) => {
       const sliceMatch = chunk.text.match(/\bsliceName:\s*'([a-z0-9-]+)'/u);
       entries.push({
         fromSliceCopy: true,
+        isConceptDemo: false,
         line: lineNumberAtOffset(source, chunk.offset),
         sliceName: sliceMatch?.[1] ?? null,
         slug: keyMatch[1],
@@ -626,8 +627,10 @@ const parseBlocksCatalogEntries = (source) => {
     const slugMatch = chunk.text.match(/\bslug:\s*'([a-z0-9-]+)'/u);
     if (!slugMatch) continue;
     const sliceMatch = chunk.text.match(/\bsliceName:\s*'([a-z0-9-]+)'/u);
+    const isConceptDemo = /\bcategory:\s*'demos'(?=[,\s}])/u.test(chunk.text);
     entries.push({
       fromSliceCopy: false,
+      isConceptDemo,
       line: lineNumberAtOffset(source, chunk.offset),
       sliceName: sliceMatch?.[1] ?? null,
       slug: slugMatch[1],
@@ -637,26 +640,23 @@ const parseBlocksCatalogEntries = (source) => {
   return entries;
 };
 
-const parsePublishedRegistryExampleNames = (source) => {
-  const published = new Set();
-  const section = extractBracketedSection(
-    source,
-    /export\s+const\s+examples\b[^=]*=(?=\s*\[)/u,
-    '[',
-    ']'
-  );
-  if (!section) return published;
-
+const parseRegistryArrayNames = (
+  source,
+  exportPattern,
+  { skipUnpublished = false } = {}
+) => {
+  const names = new Set();
+  const section = extractBracketedSection(source, exportPattern, '[', ']');
+  if (!section) return names;
   for (const chunk of extractTopLevelObjectChunks(
     section.text.slice(1, -1),
     section.start + 1
   )) {
-    if (/\bregistry:\s*false\b/u.test(chunk.text)) continue;
+    if (skipUnpublished && /\bregistry:\s*false\b/u.test(chunk.text)) continue;
     const nameMatch = chunk.text.match(/\bname:\s*'([a-z0-9-]+)'/u);
-    if (nameMatch) published.add(nameMatch[1]);
+    if (nameMatch) names.add(nameMatch[1]);
   }
-
-  return published;
+  return names;
 };
 
 const parseRegisteredNamesByExampleStem = (source) => {
@@ -734,30 +734,47 @@ const collectEnDocFiles = (dir) => {
   return files;
 };
 
+const readOptional = (root, rel) => {
+  const full = path.join(root, rel);
+  return existsSync(full) ? readFileSync(full, 'utf-8') : '';
+};
+
 export const scanBlockInstallability = (root = REPO_ROOT) => {
   const findings = [];
-  const catalogPath = path.join(root, BLOCKS_CATALOG_FILE);
-  if (!existsSync(catalogPath)) return findings;
+  const catalogSource = readOptional(root, BLOCKS_CATALOG_FILE);
+  if (!catalogSource) return findings;
 
-  const catalogSource = readFileSync(catalogPath, 'utf-8');
-  const entries = parseBlocksCatalogEntries(catalogSource);
-
-  const registryPath = path.join(root, REGISTRY_EXAMPLES_FILE);
-  const publishedNames = existsSync(registryPath)
-    ? parsePublishedRegistryExampleNames(readFileSync(registryPath, 'utf-8'))
-    : new Set();
-
-  const manifestPath = path.join(root, PREVIEWS_MANIFEST_FILE);
-  const manifestNames = existsSync(manifestPath)
-    ? parseAppPreviewManifestNames(readFileSync(manifestPath, 'utf-8'))
+  const registrySource = readOptional(root, REGISTRY_EXAMPLES_FILE);
+  const publishedNames = new Set([
+    ...parseRegistryArrayNames(
+      registrySource,
+      /export\s+const\s+examples\b[^=]*=(?=\s*\[)/u,
+      { skipUnpublished: true }
+    ),
+    ...parseRegistryArrayNames(
+      readOptional(root, REGISTRY_BLOCKS_FILE),
+      /export\s+const\s+registryBlocks\b[^=]*=(?=\s*\[)/u
+    ),
+  ]);
+  const unpublishedExampleNames = parseRegistryArrayNames(
+    registrySource,
+    /export\s+const\s+demoExamples\b[^=]*=(?=\s*\(?\s*\[)/u
+  );
+  const manifestSource = readOptional(root, PREVIEWS_MANIFEST_FILE);
+  const manifestNames = manifestSource
+    ? parseAppPreviewManifestNames(manifestSource)
     : new Set();
 
   const seen = new Set();
-  for (const { line, slug } of entries) {
+  for (const { isConceptDemo, line, slug } of parseBlocksCatalogEntries(
+    catalogSource
+  )) {
     if (seen.has(slug)) continue;
     seen.add(slug);
-
-    if (manifestNames.has(slug) || !publishedNames.has(slug)) {
+    const invalid = isConceptDemo
+      ? !manifestNames.has(slug) && !unpublishedExampleNames.has(slug)
+      : manifestNames.has(slug) || !publishedNames.has(slug);
+    if (invalid) {
       findings.push({
         file: BLOCKS_CATALOG_FILE,
         identity: `block-not-installable:${slug}`,
@@ -772,10 +789,9 @@ export const scanBlockInstallability = (root = REPO_ROOT) => {
 
 export const scanSliceDuplicates = (root = REPO_ROOT) => {
   const findings = [];
-  const catalogPath = path.join(root, BLOCKS_CATALOG_FILE);
-  if (!existsSync(catalogPath)) return findings;
+  const catalogSource = readOptional(root, BLOCKS_CATALOG_FILE);
+  if (!catalogSource) return findings;
 
-  const catalogSource = readFileSync(catalogPath, 'utf-8');
   const lines = catalogSource.split(/\r?\n/u);
   for (let index = 0; index < lines.length; index += 1) {
     const trimmed = lines[index].trim();
@@ -790,9 +806,9 @@ export const scanSliceDuplicates = (root = REPO_ROOT) => {
     }
   }
 
-  const accountPath = path.join(root, ACCOUNT_CATALOG_FILE);
-  const proSlicesBySlug = existsSync(accountPath)
-    ? parseProSliceDemoSlugs(readFileSync(accountPath, 'utf-8'))
+  const accountSource = readOptional(root, ACCOUNT_CATALOG_FILE);
+  const proSlicesBySlug = accountSource
+    ? parseProSliceDemoSlugs(accountSource)
     : new Map();
 
   const entriesBySlice = new Map();
@@ -836,21 +852,9 @@ export const scanOrphanDemos = (root = REPO_ROOT) => {
 
   const referencedNames = new Set();
 
-  const blocksCatalogPath = path.join(root, BLOCKS_CATALOG_FILE);
-  if (existsSync(blocksCatalogPath)) {
-    for (const { slug } of parseBlocksCatalogEntries(
-      readFileSync(blocksCatalogPath, 'utf-8')
-    )) {
-      referencedNames.add(slug);
-    }
-  }
-
-  const demosCatalogPath = path.join(root, DEMOS_CATALOG_FILE);
-  if (existsSync(demosCatalogPath)) {
-    const demosSource = readFileSync(demosCatalogPath, 'utf-8');
-    for (const match of demosSource.matchAll(/\bslug:\s*'([a-z0-9-]+)'/gu)) {
-      referencedNames.add(match[1]);
-    }
+  const blocksCatalogSource = readOptional(root, BLOCKS_CATALOG_FILE);
+  for (const { slug } of parseBlocksCatalogEntries(blocksCatalogSource)) {
+    referencedNames.add(slug);
   }
 
   for (const docFile of collectEnDocFiles(path.join(root, CONTENT_DOCS_DIR))) {
@@ -862,9 +866,9 @@ export const scanOrphanDemos = (root = REPO_ROOT) => {
     }
   }
 
-  const registryPath = path.join(root, REGISTRY_EXAMPLES_FILE);
-  const registeredByStem = existsSync(registryPath)
-    ? parseRegisteredNamesByExampleStem(readFileSync(registryPath, 'utf-8'))
+  const registrySource = readOptional(root, REGISTRY_EXAMPLES_FILE);
+  const registeredByStem = registrySource
+    ? parseRegisteredNamesByExampleStem(registrySource)
     : new Map();
 
   for (const fileName of demoFiles) {

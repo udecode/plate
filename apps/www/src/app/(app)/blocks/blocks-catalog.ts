@@ -6,12 +6,15 @@ import {
 import type { BlockPreviewHeightTier } from '@/lib/block-frame-height';
 import { isAppPreview } from '@/previews';
 
-export type BlockTier = 'Business' | 'MIT' | 'Pro';
+export type BlockTier = 'Business' | 'Demo' | 'MIT' | 'Pro';
 
-export type BlockTab = 'featured' | 'templates' | ProSliceCategory;
+export type BlockCategory = 'demos' | 'starters' | ProSliceCategory;
+
+export type BlockTab = 'featured' | 'templates' | BlockCategory;
 
 export type Block = {
-  category: ProSliceCategory;
+  category: BlockCategory;
+  createHref?: string;
   description: string;
   docHref: string;
   /** `compact` fits short widgets; `tall` fits paged docs, phone shells, and dense workbenches. */
@@ -23,6 +26,8 @@ export type Block = {
 
 export const BLOCK_TABS: readonly BlockTab[] = [
   'featured',
+  'starters',
+  'demos',
   'workspace',
   'collaboration',
   'governance',
@@ -30,11 +35,19 @@ export const BLOCK_TABS: readonly BlockTab[] = [
   'templates',
 ];
 
+const BLOCK_TAB_SET: ReadonlySet<string> = new Set(BLOCK_TABS);
+
+export function isBlockTab(value: string | null): value is BlockTab {
+  return value !== null && BLOCK_TAB_SET.has(value);
+}
+
 export const BLOCK_TAB_LABELS: Record<BlockTab, { cn: string; en: string }> = {
   collaboration: { cn: '协作', en: 'Collaboration' },
+  demos: { cn: '演示', en: 'Demos' },
   featured: { cn: '精选', en: 'Featured' },
   governance: { cn: '治理', en: 'Governance' },
   publishing: { cn: '发布', en: 'Publishing' },
+  starters: { cn: '起步', en: 'Starters' },
   templates: { cn: '模板', en: 'Templates' },
   workspace: { cn: '工作区', en: 'Workspace' },
 };
@@ -61,6 +74,74 @@ const BUSINESS_SLICE_NAMES = new Set([
   'workspace-migrator',
   'workspace-types',
 ]);
+
+// Free MIT `registry:block` editor starters (also customizable in `/create`).
+const STARTER_BLOCKS: readonly Block[] = [
+  {
+    category: 'starters',
+    createHref: '/create?editor=editor-ai',
+    description:
+      'Full AI document editor with slash commands, floating and fixed toolbars, comments, and tracked suggestions.',
+    docHref: '/docs/ai',
+    slug: 'editor-ai',
+    tier: 'MIT',
+    title: 'AI editor',
+  },
+  {
+    category: 'starters',
+    createHref: '/create?editor=editor-paged',
+    description:
+      'Paginated Letter and A4 document editor with ruler, headers, footers, and export controls.',
+    docHref: '/docs/pagination',
+    previewHeight: 'tall',
+    slug: 'editor-paged',
+    tier: 'MIT',
+    title: 'Paged editor',
+  },
+  {
+    category: 'starters',
+    createHref: '/create?editor=editor-prompt',
+    description:
+      'AI chat and agent prompt composer with @ context mentions, slash commands, and keyboard submit.',
+    docHref: '/docs/prompt-editor',
+    previewHeight: 'compact',
+    slug: 'editor-prompt',
+    tier: 'MIT',
+    title: 'Prompt editor',
+  },
+  {
+    category: 'starters',
+    createHref: '/create?editor=editor-markdown',
+    description:
+      'Lossless CommonMark and GFM Markdown editor with live rich formatting and clean .md round-trip.',
+    docHref: '/docs/markdown',
+    slug: 'editor-markdown',
+    tier: 'MIT',
+    title: 'Markdown editor',
+  },
+  {
+    category: 'starters',
+    createHref: '/create?editor=editor-comment',
+    description:
+      'Compact comment composer with @mentions, emoji picker, and inline attachments.',
+    docHref: '/docs/comment',
+    previewHeight: 'compact',
+    slug: 'editor-comment',
+    tier: 'MIT',
+    title: 'Comment editor',
+  },
+  {
+    category: 'starters',
+    createHref: '/create?editor=editor-basic',
+    description:
+      'Lightweight rich-text editor field for forms, settings, and CMS content.',
+    docHref: '/docs/getting-started',
+    previewHeight: 'compact',
+    slug: 'editor-basic',
+    tier: 'MIT',
+    title: 'Basic editor',
+  },
+];
 
 // Gallery copy per live `/blocks/<slug>` route. Every slug must be an
 // installable registry example so `/blocks/<slug>`, `/api/registry-source/<slug>`,
@@ -249,7 +330,7 @@ const SLICE_BLOCKS = PRO_SLICES.flatMap((slice): Block[] => {
   ];
 });
 
-const MIT_BLOCKS: Block[] = [
+const MIT_BLOCKS: readonly Block[] = [
   {
     category: 'workspace',
     description:
@@ -290,6 +371,193 @@ const MIT_BLOCKS: Block[] = [
   },
 ];
 
+// Interactive concept demos (hosted under `src/previews/` or non-published
+// `demoExamples`: viewable preview + source code, no `npx shadcn add` install).
+const CONCEPT_DEMOS: readonly Block[] = [
+  {
+    category: 'demos',
+    description:
+      'Flip and edit all 61 chapters of Pride and Prejudice in one live 700-page Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
+    docHref: '/docs/pagination',
+    slug: 'book-demo',
+    tier: 'Demo',
+    title: 'Live Book Studio',
+  },
+  {
+    category: 'demos',
+    description:
+      'Play or scrub a 60-fps spotlight tour that stays locked to live text, a toolbar button and a block while you type or scroll.',
+    docHref: '/docs/timeline',
+    previewHeight: 'compact',
+    slug: 'timeline-demo',
+    tier: 'Demo',
+    title: 'Timeline spotlight tour',
+  },
+  {
+    category: 'demos',
+    description:
+      'Ask a field journal a question and watch the answer handwrite onto a ruled sheet.',
+    docHref: '/docs/ink',
+    slug: 'pengpt-demo',
+    tier: 'Demo',
+    title: 'Handwriting reply',
+  },
+  {
+    category: 'demos',
+    description:
+      'Scratch out or circle parts of an AI response with red ink, then tap Steer for scoped tracked diffs.',
+    docHref: '/docs/ink',
+    slug: 'ink-steer-chat-demo',
+    tier: 'Demo',
+    title: 'Ink steer chat',
+  },
+  {
+    category: 'demos',
+    description:
+      'Fold a 3D physical card with multiplayer ink signing, AI/voice letter diffs, 1-of-250 mail merge and 300 DPI print PDF.',
+    docHref: '/docs/suggestion',
+    slug: 'card-studio-demo',
+    tier: 'Demo',
+    title: 'Physical Card Studio',
+  },
+  {
+    category: 'demos',
+    description:
+      'Agent cursors cluster sticky notes into frames and draft a summary.',
+    docHref: '/docs/board',
+    slug: 'board-fairies-demo',
+    tier: 'Demo',
+    title: 'Board fairies',
+  },
+  {
+    category: 'demos',
+    description:
+      'Drag a marker to redact an offer letter, then verify the client copy.',
+    docHref: '/docs/pro/slices/disclosure',
+    slug: 'blackout-redaction-demo',
+    tier: 'Pro',
+    title: 'Blackout marker redaction',
+  },
+  {
+    category: 'demos',
+    description:
+      'Turn shorthand call notes into a tracked spec: bold anchors stay, and wikilinks and backlinks appear.',
+    docHref: '/docs/pro/slices/meeting-docs',
+    slug: 'meeting-to-spec-demo',
+    tier: 'Business',
+    title: 'Meeting to spec',
+  },
+  {
+    category: 'demos',
+    description:
+      'Review tracked suggestions on mobile: swipe right to accept, left to reject.',
+    docHref: '/docs/pro/slices/change-requests',
+    slug: 'mobile-diff-demo',
+    tier: 'Pro',
+    title: 'Swipe-to-accept diff',
+  },
+  {
+    category: 'demos',
+    description:
+      'Speech bubbles on live carets and emoji bursts from teammate cursors.',
+    docHref: '/docs/sync',
+    previewHeight: 'compact',
+    slug: 'cursor-chat-demo',
+    tier: 'Demo',
+    title: 'Cursor chat & emote burst',
+  },
+  {
+    category: 'demos',
+    description:
+      'Scratch out words, slice paragraphs and circle phrases with a pen.',
+    docHref: '/docs/ink',
+    slug: 'ink-gestures-demo',
+    tier: 'Demo',
+    title: 'Ink-to-action gestures',
+  },
+  {
+    category: 'demos',
+    description:
+      'Click any preview element to drop it into the prompt editor as a chip and apply validated AI patches.',
+    docHref: '/docs/prompt-editor',
+    slug: 'element-pick-composer-demo',
+    tier: 'Demo',
+    title: 'Element pick composer',
+  },
+  {
+    category: 'demos',
+    description:
+      'Stream a live calculated budget table into AI chat and morph it into a Timeline or Chart.',
+    docHref: '/docs/table',
+    previewHeight: 'tall',
+    slug: 'chat-table-morph-demo',
+    tier: 'Demo',
+    title: 'Chat table morph',
+  },
+  {
+    category: 'demos',
+    description:
+      'Scrub, bookmark and diff an AI artifact, share a redacted link, and remix any version in one click.',
+    docHref: '/docs/diff',
+    slug: 'artifact-fork-remix-demo',
+    tier: 'Demo',
+    title: 'Artifact Fork & Remix',
+  },
+  {
+    category: 'demos',
+    description: 'Turn spoken feedback into anchored tracked suggestions.',
+    docHref: '/docs/suggestion',
+    slug: 'voice-suggestions-demo',
+    tier: 'Demo',
+    title: 'Voice-to-suggestions',
+  },
+  {
+    category: 'demos',
+    description:
+      'Speak to fill a calculated ledger, with each row a tracked suggestion.',
+    docHref: '/docs/table',
+    slug: 'voice-ledger-demo',
+    tier: 'Demo',
+    title: 'Voice-to-ledger fill',
+  },
+  {
+    category: 'demos',
+    description:
+      'Slide from Short to Casual to Legal as tracked word diffs morph live.',
+    docHref: '/docs/suggestion',
+    slug: 'tone-morph-demo',
+    tier: 'Demo',
+    title: 'Tone & length morph',
+  },
+  {
+    category: 'demos',
+    description:
+      'Scrub a signed authorship timeline that separates typed, pasted and AI text.',
+    docHref: '/docs/suggestion',
+    slug: 'writing-replay-demo',
+    tier: 'Demo',
+    title: 'Writing replay',
+  },
+  {
+    category: 'demos',
+    description:
+      'Drop a receipt photo and stream a calculated ledger table row by row.',
+    docHref: '/docs/table',
+    slug: 'screenshot-to-table-demo',
+    tier: 'Demo',
+    title: 'Screenshot-to-table',
+  },
+  {
+    category: 'demos',
+    description:
+      'Circle a hand-drawn sketch on a board and it becomes a live block.',
+    docHref: '/docs/live-block',
+    slug: 'sketch-to-block-demo',
+    tier: 'Demo',
+    title: 'Sketch to block',
+  },
+];
+
 function dedupeBlocksBySlug(blocks: readonly Block[]): Block[] {
   const seen = new Set<string>();
   const unique: Block[] = [];
@@ -303,7 +571,12 @@ function dedupeBlocksBySlug(blocks: readonly Block[]): Block[] {
   return unique;
 }
 
-export const BLOCKS = dedupeBlocksBySlug([...SLICE_BLOCKS, ...MIT_BLOCKS]);
+export const BLOCKS = dedupeBlocksBySlug([
+  ...STARTER_BLOCKS,
+  ...SLICE_BLOCKS,
+  ...MIT_BLOCKS,
+  ...CONCEPT_DEMOS,
+]);
 
 // Explicit ordering per category so each tab opens on a distinct archetype
 // (never duplicating Featured #1 on Workspace).
@@ -353,8 +626,9 @@ const FEATURED_SLUGS = [
   'agent-starter-demo',
   'records-demo',
   'board-demo',
+  'book-demo',
+  'ink-steer-chat-demo',
   'live-explainer-demo',
-  'mcp-app-artifact-demo',
 ];
 
 export function getBlocksForTab(tab: BlockTab) {

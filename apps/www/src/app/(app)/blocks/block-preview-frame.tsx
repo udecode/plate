@@ -40,6 +40,7 @@ import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import type { BlockTier } from './blocks-catalog';
 
 export type BlockFrameItem = {
+  createHref?: string;
   description: string;
   docHref: string;
   previewHeight?: Exclude<BlockPreviewHeightTier, 'default'>;
@@ -50,6 +51,7 @@ export type BlockFrameItem = {
 
 const COPY = {
   cn: {
+    builder: '构建器',
     code: '代码',
     copyCode: '复制代码',
     copyInstall: '复制安装命令',
@@ -70,6 +72,7 @@ const COPY = {
     tablet: '平板',
   },
   en: {
+    builder: 'Builder',
     code: 'Code',
     copyCode: 'Copy code',
     copyInstall: 'Copy install command',
@@ -209,13 +212,24 @@ export function BlockPreviewFrame({
             </h3>
             {block.tier && <LabelPill label={block.tier} />}
           </div>
-          <Link
-            className="inline-flex shrink-0 items-center gap-0.5 pt-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
-            href={hrefWithLocale(block.docHref, locale)}
-          >
-            {copy.docs}
-            <ArrowUpRight className="size-3.5" />
-          </Link>
+          <div className="flex shrink-0 items-center gap-3 pt-0.5">
+            {block.createHref && (
+              <Link
+                className="inline-flex shrink-0 items-center gap-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+                href={hrefWithLocale(block.createHref, locale)}
+              >
+                {copy.builder}
+                <ArrowUpRight className="size-3.5" />
+              </Link>
+            )}
+            <Link
+              className="inline-flex shrink-0 items-center gap-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              href={hrefWithLocale(block.docHref, locale)}
+            >
+              {copy.docs}
+              <ArrowUpRight className="size-3.5" />
+            </Link>
+          </div>
         </div>
         <p className="max-w-3xl text-sm text-pretty text-muted-foreground">
           {block.description}

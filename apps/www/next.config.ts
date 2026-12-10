@@ -76,6 +76,7 @@ const withMDX = createMDX({ outDir: docsSourceDir });
 
 const REGISTRY_SOURCE_INCLUDES = [
   './src/__registry__/registry-metadata.json',
+  './src/previews/**/*',
   './src/registry/app/**/*',
   './src/registry/bases/**/*',
   './src/registry/blocks/**/*',
@@ -265,6 +266,16 @@ const nextConfig = (_phase: string) => {
 
     redirects() {
       return [
+        {
+          destination: '/blocks?tab=demos',
+          permanent: true,
+          source: '/demos',
+        },
+        {
+          destination: '/cn/blocks?tab=demos',
+          permanent: true,
+          source: '/cn/demos',
+        },
         {
           destination: '/create',
           permanent: true,

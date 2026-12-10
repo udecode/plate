@@ -2,6 +2,7 @@
 
 import { ArrowRightIcon, SearchIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
 import { HomeTemplatesPreview } from '@/app/(app)/_components/home-templates-preview';
@@ -26,25 +27,30 @@ import {
   getBlocksForTab,
   getBlockTemplate,
   getTabCount,
+  isBlockTab,
 } from './blocks-catalog';
 
 const INITIAL_VISIBLE = 5;
 
 const COPY = {
   cn: {
+    builder: '打开编辑器构建器',
     clear: '清除',
     clearFilter: '清除筛选',
-    demos: '交互演示',
+    demosDescription:
+      '基于 Plate 构建的交互式概念原型。可在线体验并查看源码，一键安装命令适用于区块与起步模板。',
     earlyAccess: '加入抢先体验',
     filter: '筛选区块',
-    filterPlaceholder: '筛选区块',
+    filterPlaceholder: '筛选区块与演示',
     heading: '区块',
-    matches: () => '个区块匹配',
-    noMatches: (query: string) => `没有区块匹配 "${query}"。`,
-    proDocs: 'Plate Pro 文档',
+    matches: () => '个结果匹配',
+    noMatches: (query: string) => `没有区块或演示匹配 "${query}"。`,
+    pricing: 'Pro 与 Business 定价',
     showMore: (count: number) => `再显示 ${count} 个`,
+    startersDescription:
+      '六个免费 MIT 编辑器起步模板，一条命令安装或在构建器中自定义样式与基座。',
     subtitle:
-      '开源交互式编辑器 UI 区块。任何区块均可一条命令安装到代码库；Pro 与 Business 额外提供生产级 Workers、鉴权与安全后端。',
+      '开源 Plate 编辑器起步模板、可安装 UI 区块、交互演示与完整应用模板。注册表区块一条命令安装，概念演示可随时查看源码。',
     tabs: '区块分类',
     templateDemo: '在线演示',
     templateDocs: '模板文档',
@@ -52,19 +58,23 @@ const COPY = {
       '三个可直接克隆上线的完整应用模板：Plate Space、Paper 与 Plate Agent。',
   },
   en: {
+    builder: 'Open editor builder',
     clear: 'Clear',
     clearFilter: 'Clear filter',
-    demos: 'Interactive demos',
+    demosDescription:
+      'Interactive concept prototypes built with Plate. Inspect live previews and source code; one-command installs apply to blocks and starters.',
     earlyAccess: 'Join early access',
     filter: 'Filter blocks',
-    filterPlaceholder: 'Filter blocks',
+    filterPlaceholder: 'Filter blocks & demos',
     heading: 'Blocks',
     matches: (count: number) => (count === 1 ? 'match for' : 'matches for'),
-    noMatches: (query: string) => `No blocks match "${query}".`,
-    proDocs: 'Plate Pro docs',
+    noMatches: (query: string) => `No blocks or demos match "${query}".`,
+    pricing: 'Pro & Business pricing',
     showMore: (count: number) => `Show ${count} more`,
+    startersDescription:
+      'Six free MIT editor starters you can install with one command or customize in the builder.',
     subtitle:
-      'Open-source interactive editor UI blocks. Install any block with one command; Pro and Business add production Workers, auth, and security backends.',
+      'Open-source Plate editor starters, installable UI blocks, interactive demos, and full app templates. Install registry blocks with one command, or inspect concept source.',
     tabs: 'Block categories',
     templateDemo: 'Live demo',
     templateDocs: 'Template docs',
@@ -139,6 +149,36 @@ function getRailOverflow(rail: HTMLElement): RailOverflow {
 const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? React.useEffect : React.useLayoutEffect;
 
+function updateTabUrl(
+  nextTab: BlockTab,
+  options: { hash?: string; mode?: 'push' | 'replace' } = {}
+) {
+  if (typeof window === 'undefined') return;
+
+  const url = new URL(window.location.href);
+
+  if (nextTab === 'featured') {
+    url.searchParams.delete('tab');
+  } else {
+    url.searchParams.set('tab', nextTab);
+  }
+
+  if (options.hash !== undefined) {
+    url.hash = options.hash;
+  }
+
+  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
+  if (nextUrl === currentUrl) return;
+
+  if (options.mode === 'replace') {
+    window.history.replaceState(null, '', nextUrl);
+  } else {
+    window.history.pushState(null, '', nextUrl);
+  }
+}
+
 export function BlocksGallery({
   iframeHeights,
   locale,
@@ -146,8 +186,45 @@ export function BlocksGallery({
   iframeHeights?: Readonly<Record<string, number>>;
   locale: BlocksLocale;
 }) {
+  const searchParams = useSearchParams();
+  const rawTab = searchParams?.get('tab') ?? null;
+  const tab: BlockTab = isBlockTab(rawTab) ? rawTab : 'featured';
+
+  return (
+    <BlocksGalleryContent
+      iframeHeights={iframeHeights}
+      locale={locale}
+      tab={tab}
+    />
+  );
+}
+
+export function BlocksGalleryFallback({
+  iframeHeights,
+  locale,
+}: {
+  iframeHeights?: Readonly<Record<string, number>>;
+  locale: BlocksLocale;
+}) {
+  return (
+    <BlocksGalleryContent
+      iframeHeights={iframeHeights}
+      locale={locale}
+      tab="featured"
+    />
+  );
+}
+
+function BlocksGalleryContent({
+  iframeHeights,
+  locale,
+  tab,
+}: {
+  iframeHeights?: Readonly<Record<string, number>>;
+  locale: BlocksLocale;
+  tab: BlockTab;
+}) {
   const copy = COPY[locale];
-  const [tab, setTab] = React.useState<BlockTab>('featured');
   const [hashTarget, setHashTarget] = React.useState<HashTarget | null>(null);
   const [railOverflow, setRailOverflow] = React.useState<RailOverflow>('none');
   const [query, setQuery] = React.useState('');
@@ -159,10 +236,16 @@ export function BlocksGallery({
   const navRef = React.useRef<HTMLElement>(null);
   const panelRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const tabRef = React.useRef(tab);
+
+  React.useEffect(() => {
+    tabRef.current = tab;
+  }, [tab]);
 
   const selectTab = (value: BlockTab) => {
     setQuery('');
-    setTab(value);
+    setHashTarget(null);
+    updateTabUrl(value, { hash: '', mode: 'push' });
   };
 
   const clearQuery = () => {
@@ -235,9 +318,10 @@ export function BlocksGallery({
       if (!block) return;
 
       setQuery('');
-      setTab((current) =>
-        getBlocksForTab(current).includes(block) ? current : block.category
-      );
+      const currentTab = tabRef.current;
+      if (!getBlocksForTab(currentTab).includes(block)) {
+        updateTabUrl(block.category, { hash: `#${slug}`, mode: 'replace' });
+      }
       setHashTarget({ behavior, slug });
     };
     const onHashChange = () => openHash('smooth');
@@ -273,8 +357,8 @@ export function BlocksGallery({
               size="sm"
               variant="ghost"
             >
-              <Link href={hrefWithLocale('/demos', locale)}>
-                {copy.demos}
+              <Link href={hrefWithLocale('/create', locale)}>
+                {copy.builder}
                 <ArrowRightIcon className="size-3.5" />
               </Link>
             </Button>
@@ -284,8 +368,8 @@ export function BlocksGallery({
               size="sm"
               variant="ghost"
             >
-              <Link href={hrefWithLocale('/docs/pro', locale)}>
-                {copy.proDocs}
+              <Link href={hrefWithLocale('/pricing', locale)}>
+                {copy.pricing}
                 <ArrowRightIcon className="size-3.5" />
               </Link>
             </Button>
@@ -407,13 +491,25 @@ export function BlocksGallery({
               />
             </section>
           ) : (
-            <BlockList
-              key={tab}
-              iframeHeights={iframeHeights}
-              locale={locale}
-              tab={tab}
-              targetSlug={hashTarget?.slug}
-            />
+            <div className="flex flex-col gap-6">
+              {tab === 'starters' && (
+                <p className="text-sm text-pretty text-muted-foreground">
+                  {copy.startersDescription}
+                </p>
+              )}
+              {tab === 'demos' && (
+                <p className="text-sm text-pretty text-muted-foreground">
+                  {copy.demosDescription}
+                </p>
+              )}
+              <BlockList
+                key={tab}
+                iframeHeights={iframeHeights}
+                locale={locale}
+                tab={tab}
+                targetSlug={hashTarget?.slug}
+              />
+            </div>
           )}
         </div>
       </div>
@@ -487,6 +583,7 @@ function FilteredBlocks({
             block={block}
             iframeHeight={iframeHeights?.[block.slug]}
             locale={locale}
+            showInstallCommand={block.category !== 'demos'}
           />
         ))}
       </div>
@@ -523,6 +620,7 @@ function BlockList({
           block={block}
           iframeHeight={iframeHeights?.[block.slug]}
           locale={locale}
+          showInstallCommand={block.category !== 'demos'}
         />
       ))}
       {hidden > 0 && (

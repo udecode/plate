@@ -1,15 +1,16 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
 import { siteConfig } from '@/config/site';
 import { getBlockIframeHeights } from '@/lib/blocks';
 import { createOgImageUrl } from '@/lib/og-signature';
 
 import { BLOCKS } from './blocks-catalog';
-import { BlocksGallery } from './blocks-gallery';
+import { BlocksGallery, BlocksGalleryFallback } from './blocks-gallery';
 
 const title = 'Blocks';
 const description =
-  'Live, interactive Plate editor blocks for collaboration, workspace, governance and publishing apps, plus the Plate Space, Paper, and Plate Agent templates. Install with one command and own the code.';
+  'Live, interactive Plate editor starters, UI blocks, concept demos, and the Plate Space, Paper, and Plate Agent templates. Install registry blocks with one command and own the code.';
 const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {
@@ -35,5 +36,13 @@ export default function BlocksPage() {
     BLOCKS.map((block) => block.slug)
   );
 
-  return <BlocksGallery iframeHeights={iframeHeights} locale="en" />;
+  return (
+    <Suspense
+      fallback={
+        <BlocksGalleryFallback iframeHeights={iframeHeights} locale="en" />
+      }
+    >
+      <BlocksGallery iframeHeights={iframeHeights} locale="en" />
+    </Suspense>
+  );
 }
