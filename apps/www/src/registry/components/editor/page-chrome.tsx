@@ -95,6 +95,7 @@ import {
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
+import { BookmarkOverlay } from '@/registry/components/editor/bookmark-toolbar-button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -144,6 +145,9 @@ export const BookmarkPlugin = PlateBookmarkPlugin.extend({
     },
   },
   render: { readsDocument: true },
+  slots: {
+    afterEditable: BookmarkOverlay,
+  },
   targetPlugins: [...PAGE_CHROME_BOOKMARK_TARGET_PLUGINS],
 });
 export const InlineCaptionPlugin = toReactPlugin(BaseInlineCaptionPlugin);

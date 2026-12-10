@@ -4,17 +4,23 @@ import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import {
+  BookmarkIcon,
   Check,
   Copy,
   ExternalLink,
   FileText,
+  Hash,
   Link,
   Pencil,
   Text,
   Unlink,
 } from 'lucide-react';
 import {
+  type Descendant,
+  type Element,
+  ElementApi,
   getLinkHref,
+  isValidBookmarkSlug,
   LinkRules,
   NodeApi,
   type NodeKey,
@@ -25,10 +31,14 @@ import { AuthoredPlugin } from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
+  BookmarkPlugin,
   type EditableSiblingProps,
-  LinkPlugin,
+  type Editor,
   type EditorElementProps,
   EditorElement,
+  HeadingPlugin,
+  LinkPlugin,
+  NavigationFeedbackPlugin,
   useComposedRef,
   useEditor,
   useEditorReadOnly,
@@ -49,6 +59,197 @@ import {
   useFloatingRect,
 } from '@/registry/hooks/use-floating-rect';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
+
+const isInternalAnchorHref = (href: string): boolean =>
+  href.startsWith('#') && href.length > 1;
+
+const findBlockByAnchorTarget = (
+  children: readonly Descendant[],
+  editor: Editor,
+  target: string,
+  parentPath: Path = []
+): readonly [Element, Path] | undefined => {
+  const targetLower = target.toLowerCase();
+
+  for (let index = 0; index < children.length; index += 1) {
+    const child = children[index];
+
+    if (!ElementApi.isElement(child)) continue;
+
+    const path = [...parentPath, index];
+    const key = editor.key(child);
+
+    if (
+      key === target ||
+      (typeof child.id === 'string' && child.id === target) ||
+      (isValidBookmarkSlug(child.bookmark) &&
+        child.bookmark.toLowerCase() === targetLower)
+    ) {
+      return [child, path];
+    }
+
+    const nested = findBlockByAnchorTarget(
+      child.children,
+      editor,
+      target,
+      path
+    );
+
+    if (nested) return nested;
+  }
+
+  return undefined;
+};
+
+/**
+ * Resolves an in-document `#bookmark` or `#heading` anchor href by moving
+ * selection (when editable), scrolling into view (Pageless and Paged modes),
+ * and flashing the target block.
+ */
+const jumpToInternalAnchor = (editor: Editor, href: string): boolean => {
+  if (!isInternalAnchorHref(href)) return false;
+
+  const rawTarget = decodeLinkUrl(href.slice(1)).trim();
+
+  if (!rawTarget) return false;
+
+  const bookmarks = editor.plugin(BookmarkPlugin);
+
+  if (bookmarks.installed && bookmarks.api.jump(rawTarget)) {
+    return true;
+  }
+
+  const byKey = editor.read.nodes.get(rawTarget as NodeKey);
+  const resolved =
+    byKey && ElementApi.isElement(byKey[0])
+      ? ([byKey[0], byKey[1]] as const)
+      : findBlockByAnchorTarget(editor.read.children(), editor, rawTarget);
+
+  if (resolved) {
+    const [, targetPath] = resolved;
+    const key = editor.key(targetPath);
+    const readOnly = editor.read.view.isReadOnly();
+    const scrollAndFlash = () => {
+      const liveEntry = key ? editor.read.nodes.get(key) : undefined;
+      const livePath = liveEntry ? liveEntry[1] : targetPath;
+      const startPoint = editor.read((state) => state.points.start(livePath));
+
+      if (!readOnly && startPoint) {
+        editor.update((tx) => {
+          tx.selection.set({ anchor: startPoint, focus: startPoint });
+        });
+        editor.api.dom.focus();
+      }
+
+      editor.api.dom.scrollIntoView(startPoint ?? livePath, {
+        block: 'start',
+        scrollMode: 'always',
+      });
+
+      const navigation = editor.plugin(NavigationFeedbackPlugin);
+
+      if (key && navigation.installed) {
+        navigation.api.flashTarget({ key });
+      }
+    };
+
+    if (key && editor.api.dom.reveal(key)) {
+      requestAnimationFrame(scrollAndFlash);
+    } else {
+      scrollAndFlash();
+    }
+
+    return true;
+  }
+
+  const domRoot = editor.api.dom.root();
+
+  if (domRoot) {
+    const lowerTarget = rawTarget.toLowerCase();
+    const domTarget = Array.from(
+      domRoot.querySelectorAll<HTMLElement>('[id],[data-bookmark]')
+    ).find(
+      (element) =>
+        element.id === rawTarget ||
+        element.getAttribute('data-bookmark')?.toLowerCase() === lowerTarget
+    );
+
+    if (domTarget) {
+      domTarget.scrollIntoView?.({ block: 'start' });
+
+      return true;
+    }
+  }
+
+  return false;
+};
+
+type DocumentAnchorSuggestion = Readonly<{
+  badge?: string;
+  id: string;
+  kind: 'bookmark' | 'heading';
+  subtitle?: string;
+  title: string;
+  url: string;
+}>;
+
+const collectDocumentAnchors = (
+  editor: Editor
+): readonly DocumentAnchorSuggestion[] => {
+  const out: DocumentAnchorSuggestion[] = [];
+  const bookmarkedKeys = new Set<string>();
+  const bookmarks = editor.plugin(BookmarkPlugin);
+
+  if (bookmarks.installed) {
+    for (const entry of bookmarks.read.list()) {
+      const nodeKey = editor.key(entry.node);
+
+      if (nodeKey) bookmarkedKeys.add(nodeKey);
+
+      out.push({
+        id: `bookmark:${entry.slug}`,
+        kind: 'bookmark',
+        subtitle: entry.href,
+        title: entry.text.trim() || entry.href,
+        url: entry.href,
+      });
+    }
+  }
+
+  const headingPortal = editor.plugin(HeadingPlugin);
+
+  if (headingPortal.installed) {
+    const headingType = headingPortal.schema.type;
+    const visit = (children: readonly Descendant[]) => {
+      for (const child of children) {
+        if (!ElementApi.isElement(child)) continue;
+
+        if (child.type === headingType) {
+          const title = NodeApi.string(child).trim();
+          const key = editor.key(child);
+
+          if (title && key && !bookmarkedKeys.has(key)) {
+            const level = headingPortal.read.level(child) ?? 1;
+
+            out.push({
+              badge: `H${level}`,
+              id: `heading:${key}`,
+              kind: 'heading',
+              title,
+              url: `#${key}`,
+            });
+          }
+        }
+
+        visit(child.children);
+      }
+    };
+
+    visit(editor.read.children());
+  }
+
+  return out;
+};
 
 export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
   const { api } = props.editor.plugin(LinkPlugin);
@@ -82,10 +283,18 @@ export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
                 event.ctrlKey ||
                 event.shiftKey ||
                 event.altKey
-              ) &&
-              onNavigate?.(attributes.href, event) === true
+              )
             ) {
-              event.preventDefault();
+              if (
+                isInternalAnchorHref(attributes.href) &&
+                jumpToInternalAnchor(props.editor, attributes.href)
+              ) {
+                event.preventDefault();
+                return;
+              }
+              if (onNavigate?.(attributes.href, event) === true) {
+                event.preventDefault();
+              }
             }
 
             return;
@@ -96,6 +305,10 @@ export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
           }
 
           event.preventDefault();
+          if (isInternalAnchorHref(attributes.href)) {
+            jumpToInternalAnchor(props.editor, attributes.href);
+            return;
+          }
           window.open(attributes.href, '_blank', 'noopener,noreferrer');
         },
         onMouseOver: (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -798,7 +1011,10 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
   return createPortal(
     <div
       ref={floatingRef}
-      className={cn(popoverVariants(), formOpen && 'p-0')}
+      className={cn(
+        popoverVariants(),
+        formOpen && 'w-[min(330px,calc(100vw-1rem))] p-0'
+      )}
       {...getFloatingProps({
         onBlur: (event: React.FocusEvent<HTMLDivElement>) => {
           const focusLeftForm =
@@ -834,12 +1050,51 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
 }
 
 function LinkActions({ editable, url }: { editable: boolean; url: string }) {
-  const { api } = useEditor().plugin(linkPlugin);
+  const editor = useEditor();
+  const { api } = editor.plugin(linkPlugin);
   const allowedSchemes = usePluginStore(linkPlugin, 'allowedSchemes');
   const onNavigate = useLinkNavigation();
   const [copied, setCopied] = React.useState(false);
   const href = getLinkHref(url, { allowedSchemes });
   const shownUrl = decodeLinkUrl(url);
+  const isAnchor = href !== undefined && isInternalAnchorHref(href);
+  const anchorInfo = useEditorSelector(
+    (innerEditor) => {
+      if (!isAnchor || !href) return null;
+
+      const target = decodeLinkUrl(href.slice(1)).trim();
+
+      if (!target) return null;
+
+      const bookmarks = innerEditor.plugin(BookmarkPlugin);
+      const bookmarkEntry = bookmarks.installed
+        ? bookmarks.read.find(target)
+        : undefined;
+
+      if (bookmarkEntry) {
+        return {
+          isBookmark: true,
+          label: bookmarkEntry.href,
+        };
+      }
+
+      const byKey = innerEditor.read.nodes.get(target as NodeKey);
+
+      if (byKey && ElementApi.isElement(byKey[0])) {
+        const headingText = NodeApi.string(byKey[0]).trim();
+
+        if (headingText) {
+          return {
+            isBookmark: false,
+            label: headingText,
+          };
+        }
+      }
+
+      return { isBookmark: false, label: shownUrl };
+    },
+    { dependsOn: ['document'] }
+  );
 
   React.useEffect(() => {
     if (!copied) return undefined;
@@ -872,8 +1127,8 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
             'min-w-0 max-w-[240px] justify-start rounded-md font-normal text-muted-foreground hover:text-foreground'
           )}
           href={href}
-          rel="noopener noreferrer"
-          target="_blank"
+          rel={isAnchor ? undefined : 'noopener noreferrer'}
+          target={isAnchor ? undefined : '_blank'}
           title={shownUrl}
           onClick={(event) => {
             if (
@@ -883,6 +1138,14 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
               event.shiftKey ||
               event.altKey
             ) {
+              return;
+            }
+
+            if (isAnchor) {
+              event.preventDefault();
+              jumpToInternalAnchor(editor, href);
+              api.hide();
+
               return;
             }
 
@@ -898,9 +1161,19 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
             event.stopPropagation();
           }}
         >
-          <ExternalLink />
-          <span className="sr-only">Open link in a new tab: </span>
-          <span className="truncate">{shownUrl}</span>
+          {isAnchor ? (
+            anchorInfo?.isBookmark ? (
+              <BookmarkIcon className="size-3.5 shrink-0 fill-current text-blue-600 dark:text-blue-400" />
+            ) : (
+              <Hash className="size-3.5 shrink-0" />
+            )
+          ) : (
+            <ExternalLink />
+          )}
+          <span className="sr-only">
+            {isAnchor ? 'Jump to anchor: ' : 'Open link in a new tab: '}
+          </span>
+          <span className="truncate">{anchorInfo?.label ?? shownUrl}</span>
         </a>
       )}
 
@@ -965,23 +1238,62 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
 }
 
 function LinkForm({ shown }: { shown: boolean }) {
-  const { api, store } = useEditor().plugin(linkPlugin);
+  const editor = useEditor();
+  const { api, store } = editor.plugin(linkPlugin);
   const ui = usePluginStore(linkPlugin, 'ui');
   const errorId = React.useId();
   const listId = React.useId();
   const urlInputRef = React.useRef<HTMLInputElement>(null);
   const search = useLinkSuggestions();
   const query = ui.kind === 'form' && ui.urlDirty ? ui.url.trim() : '';
-  const suggestions = React.useMemo(
+  const pageSuggestions = React.useMemo(
     () => search?.(query).slice(0, 8) ?? [],
     [query, search]
   );
+  const allAnchors = useEditorSelector(
+    (innerEditor) => collectDocumentAnchors(innerEditor),
+    { dependsOn: ['document'] }
+  );
+  const anchorSuggestions = React.useMemo(() => {
+    if (allAnchors.length === 0) return [];
+
+    const normalizedQuery = query.replace(/^#/, '').trim().toLowerCase();
+
+    if (!normalizedQuery) return allAnchors.slice(0, 8);
+
+    return allAnchors
+      .filter(
+        (item) =>
+          item.title.toLowerCase().includes(normalizedQuery) ||
+          item.url.toLowerCase().includes(normalizedQuery) ||
+          item.subtitle?.toLowerCase().includes(normalizedQuery)
+      )
+      .slice(0, 8);
+  }, [allAnchors, query]);
+  const combinedSuggestions = React.useMemo(
+    () => [
+      ...pageSuggestions.map((item) => ({
+        group: 'page' as const,
+        id: item.id,
+        item,
+      })),
+      ...anchorSuggestions.map((item) => ({
+        group: 'anchor' as const,
+        id: item.id,
+        item,
+      })),
+    ],
+    [anchorSuggestions, pageSuggestions]
+  );
+  const hasAnySuggestions = combinedSuggestions.length > 0;
+  const hasPicker = Boolean(search) || allAnchors.length > 0;
   const [activeOption, setActiveOption] = React.useState({
     index: -1,
     query,
   });
   const activeIndex = activeOption.query === query ? activeOption.index : -1;
-  const active = activeIndex >= 0 ? suggestions[activeIndex] : undefined;
+  const active =
+    activeIndex >= 0 ? combinedSuggestions[activeIndex] : undefined;
 
   React.useEffect(() => {
     if (shown) urlInputRef.current?.focus({ preventScroll: true });
@@ -989,7 +1301,11 @@ function LinkForm({ shown }: { shown: boolean }) {
 
   if (ui.kind !== 'form') return null;
 
-  const selectSuggestion = (suggestion: LinkSuggestion) => {
+  const selectSuggestion = (suggestion: {
+    isAnchor?: boolean;
+    title: string;
+    url: string;
+  }) => {
     const current = store.get('ui');
 
     if (current.kind !== 'form') return;
@@ -998,6 +1314,7 @@ function LinkForm({ shown }: { shown: boolean }) {
       ui: {
         ...current,
         error: null,
+        ...(suggestion.isAnchor ? { newTab: false, newTabDirty: true } : {}),
         text: current.text || suggestion.title,
         url: suggestion.url,
         urlDirty: true,
@@ -1017,10 +1334,10 @@ function LinkForm({ shown }: { shown: boolean }) {
   };
 
   const onUrlKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (suggestions.length > 0 && !isComposingKeyEvent(event)) {
+    if (hasAnySuggestions && !isComposingKeyEvent(event)) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
-        const count = suggestions.length;
+        const count = combinedSuggestions.length;
         const down = event.key === 'ArrowDown';
         const index =
           activeIndex === -1
@@ -1036,7 +1353,11 @@ function LinkForm({ shown }: { shown: boolean }) {
       if (event.key === 'Enter' && active) {
         event.preventDefault();
         event.stopPropagation();
-        selectSuggestion(active);
+        selectSuggestion({
+          isAnchor: active.group === 'anchor',
+          title: active.item.title,
+          url: active.item.url,
+        });
 
         return;
       }
@@ -1045,8 +1366,14 @@ function LinkForm({ shown }: { shown: boolean }) {
     onInputKeyDown(event);
   };
 
+  const placeholder = search
+    ? 'Paste link or search pages'
+    : allAnchors.length > 0
+      ? 'Paste link or pick heading/bookmark'
+      : 'Paste link';
+
   return (
-    <div className="flex max-h-[var(--floating-available-height,calc(100dvh-2rem))] w-[min(330px,100%)] max-w-full flex-col overflow-y-auto">
+    <div className="flex max-h-[var(--floating-available-height,calc(100dvh-2rem))] w-full max-w-full flex-col overflow-y-auto">
       <div className="flex items-center">
         <div
           className={cn(
@@ -1060,8 +1387,8 @@ function LinkForm({ shown }: { shown: boolean }) {
         <FloatingLinkInput
           ref={urlInputRef}
           aria-activedescendant={active ? `${listId}-${active.id}` : undefined}
-          aria-autocomplete={search ? 'list' : undefined}
-          aria-controls={suggestions.length > 0 ? listId : undefined}
+          aria-autocomplete={hasPicker ? 'list' : undefined}
+          aria-controls={hasAnySuggestions ? listId : undefined}
           aria-describedby={ui.error ? errorId : undefined}
           aria-invalid={Boolean(ui.error)}
           aria-label="Link"
@@ -1071,8 +1398,8 @@ function LinkForm({ shown }: { shown: boolean }) {
           enterKeyHint="go"
           field="url"
           inputMode="url"
-          placeholder={search ? 'Paste link or search pages' : 'Paste link'}
-          role={search ? 'combobox' : undefined}
+          placeholder={placeholder}
+          role={hasPicker ? 'combobox' : undefined}
           spellCheck={false}
           onKeyDown={onUrlKeyDown}
         />
@@ -1086,41 +1413,99 @@ function LinkForm({ shown }: { shown: boolean }) {
           {ui.error}
         </p>
       )}
-      {suggestions.length > 0 && (
-        <div className="border-t px-1 py-1" data-slot="link-suggestions">
-          <div className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground select-none">
-            {query ? 'Pages' : 'Recents'}
-          </div>
-          <div
-            aria-label={query ? 'Pages' : 'Recent pages'}
-            className="flex max-h-[220px] flex-col overflow-y-auto"
-            id={listId}
-            role="listbox"
-          >
-            {suggestions.map((suggestion, index) => (
-              // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the link input via aria-activedescendant.
-              <div
-                key={suggestion.id}
-                aria-selected={index === activeIndex}
-                className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-accent aria-selected:bg-accent"
-                data-editor-keep-selection-visible=""
-                id={`${listId}-${suggestion.id}`}
-                role="option"
-                tabIndex={-1}
-                onClick={() => selectSuggestion(suggestion)}
-                onMouseDown={preventFocusLoss}
-                onMouseMove={() => setActiveOption({ index, query })}
-              >
-                <span
-                  aria-hidden="true"
-                  className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
-                >
-                  {suggestion.icon ?? <FileText className="size-4" />}
-                </span>
-                <span className="truncate">{suggestion.title}</span>
+      {hasAnySuggestions && (
+        <div
+          className="flex max-h-[220px] flex-col overflow-y-auto border-t px-1 py-1"
+          data-slot="link-suggestions"
+          id={listId}
+          role="listbox"
+          aria-label="Link targets"
+        >
+          {pageSuggestions.length > 0 && (
+            <div>
+              <div className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground select-none">
+                {query ? 'Pages' : 'Recents'}
               </div>
-            ))}
-          </div>
+              {pageSuggestions.map((suggestion, index) => (
+                // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the link input via aria-activedescendant.
+                <div
+                  key={suggestion.id}
+                  aria-selected={index === activeIndex}
+                  className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-accent aria-selected:bg-accent"
+                  data-editor-keep-selection-visible=""
+                  id={`${listId}-${suggestion.id}`}
+                  role="option"
+                  tabIndex={-1}
+                  onClick={() => selectSuggestion(suggestion)}
+                  onMouseDown={preventFocusLoss}
+                  onMouseMove={() => setActiveOption({ index, query })}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
+                  >
+                    {suggestion.icon ?? <FileText className="size-4" />}
+                  </span>
+                  <span className="truncate">{suggestion.title}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {anchorSuggestions.length > 0 && (
+            <div data-slot="link-anchor-suggestions">
+              <div className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground select-none">
+                Headings and bookmarks
+              </div>
+              {anchorSuggestions.map((suggestion, offsetIndex) => {
+                const index = pageSuggestions.length + offsetIndex;
+
+                return (
+                  // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the link input via aria-activedescendant.
+                  <div
+                    key={suggestion.id}
+                    aria-selected={index === activeIndex}
+                    className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-accent aria-selected:bg-accent"
+                    data-anchor-kind={suggestion.kind}
+                    data-editor-keep-selection-visible=""
+                    id={`${listId}-${suggestion.id}`}
+                    role="option"
+                    tabIndex={-1}
+                    onClick={() =>
+                      selectSuggestion({
+                        isAnchor: true,
+                        title: suggestion.title,
+                        url: suggestion.url,
+                      })
+                    }
+                    onMouseDown={preventFocusLoss}
+                    onMouseMove={() => setActiveOption({ index, query })}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
+                    >
+                      {suggestion.kind === 'bookmark' ? (
+                        <BookmarkIcon className="size-3.5 fill-current text-blue-600 dark:text-blue-400" />
+                      ) : (
+                        <span className="font-mono text-[10px] font-semibold">
+                          {suggestion.badge}
+                        </span>
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {suggestion.title}
+                    </span>
+                    {suggestion.subtitle &&
+                      suggestion.subtitle !== suggestion.title && (
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                          {suggestion.subtitle}
+                        </span>
+                      )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
       <Separator className="my-1" />

@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-bookmark-indicators-and-link-anchors",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-bookmark-indicators-and-link-anchors.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add edit-view bookmark ribbon indicators, heading and bookmark link targets, and in-editor anchor navigation",
+  "targets": [
+    {
+      "name": "bookmark-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/bookmark-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link",
+      "files": ["apps/www/src/registry/components/editor/link.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link-demo",
+      "files": [
+        "apps/www/src/registry/examples/link-demo.tsx",
+        "apps/www/src/registry/examples/values/link-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-paged",
+      "files": [
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx",
+        "apps/www/src/registry/blocks/editor-paged/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-bookmark-toolbar-edit-view-ribbon-indicators-d00e3e38",
+      "kind": "behavior",
+      "summary": "Add edit-view bookmark ribbon indicators, heading and bookmark link targets, and in-editor anchor navigation",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "bookmark-toolbar-button",
+        "link",
+        "page-chrome",
+        "link-demo",
+        "editor-paged"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-bookmark-indicators-and-link-anchors",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

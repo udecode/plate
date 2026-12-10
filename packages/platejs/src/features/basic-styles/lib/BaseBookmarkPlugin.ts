@@ -112,6 +112,35 @@ const collectBookmarks = (
   return out;
 };
 
+const hasOtherBookmarkWithSlug = (
+  children: readonly Descendant[],
+  slugLower: string,
+  selfPath: Path,
+  parentPath: Path = []
+): boolean => {
+  for (let index = 0; index < children.length; index += 1) {
+    const child = children[index];
+
+    if (!NodeApi.isElement(child)) continue;
+
+    const path = [...parentPath, index];
+
+    if (
+      isValidBookmarkSlug(child.bookmark) &&
+      child.bookmark.toLowerCase() === slugLower &&
+      !PathApi.equals(path, selfPath)
+    ) {
+      return true;
+    }
+
+    if (hasOtherBookmarkWithSlug(child.children, slugLower, selfPath, path)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 const collectMatchingHashLinkPaths = (
   children: readonly Descendant[],
   targetLower: string,
@@ -139,6 +168,43 @@ const collectMatchingHashLinkPaths = (
   return out;
 };
 
+const isBookmarkedElement = (node: unknown) =>
+  ElementApi.isElement(node) && isValidBookmarkSlug(node.bookmark);
+
+const deduplicateBookmark = ({
+  editor,
+  entry: [node, path],
+  tx,
+}: {
+  editor: { read: { view: { root: () => RootKey | undefined } } };
+  entry: readonly [unknown, Path];
+  tx: {
+    nodes: { unset: (key: 'bookmark', options: { at: Path }) => void };
+    value: () => {
+      children: readonly Descendant[];
+      roots?: Readonly<Record<string, readonly Descendant[]>>;
+    };
+  };
+}) => {
+  if (!ElementApi.isElement(node) || !isValidBookmarkSlug(node.bookmark)) {
+    return;
+  }
+
+  const activeRoot = editor.read.view.root();
+  const doc = tx.value();
+  const children =
+    activeRoot &&
+    activeRoot !== MAIN_ROOT_KEY &&
+    doc.roots &&
+    Object.hasOwn(doc.roots, activeRoot)
+      ? doc.roots[activeRoot]
+      : doc.children;
+
+  if (hasOtherBookmarkWithSlug(children, node.bookmark.toLowerCase(), path)) {
+    tx.nodes.unset('bookmark', { at: path });
+  }
+};
+
 /**
  * User-authored document bookmarks stored on block elements' `bookmark` field.
  * Enforces Word `CT_Bookmark` slugs and case-insensitive uniqueness, supports
@@ -153,12 +219,25 @@ export const BaseBookmarkPlugin = definePlugin('bookmark', {
           validationVersion: 1,
         }),
         {
+          split: 'drop',
           target: target.types(targetElementTypes),
           typeChange: 'preserve-if-allowed',
         }
       ),
     },
   }),
+  corrections: [
+    {
+      correct: deduplicateBookmark,
+      event: 'properties',
+      query: { match: isBookmarkedElement },
+    },
+    {
+      correct: deduplicateBookmark,
+      event: 'children',
+      query: { match: isBookmarkedElement },
+    },
+  ],
   targetPlugins: [BaseParagraphPlugin, PLUGINS.heading],
   formats: ({ defineFormats }) =>
     defineFormats({

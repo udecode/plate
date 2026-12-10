@@ -127,19 +127,32 @@ export const BookmarkPlugin = toReactPlugin(BaseBookmarkPlugin).extend({
       if (!readOnly && !update.jump(entry.slug)) return false;
 
       if (domRoot) {
-        if (!readOnly) editor.api.dom.focus();
-
-        const startPoint = editor.read((state) =>
-          state.points.start(entry.path)
-        );
-
-        if (startPoint) editor.api.dom.scrollIntoView(startPoint);
-
         const key = editor.key(entry.path);
-        const navigation = editor.plugin(NavigationFeedbackPlugin);
+        const scrollAndFlash = () => {
+          if (!readOnly) editor.api.dom.focus();
 
-        if (key && navigation.installed) {
-          navigation.api.flashTarget({ key });
+          const liveEntry = key ? editor.read.nodes.get(key) : undefined;
+          const targetPath = liveEntry ? liveEntry[1] : entry.path;
+          const startPoint = editor.read((state) =>
+            state.points.start(targetPath)
+          );
+
+          editor.api.dom.scrollIntoView(startPoint ?? targetPath, {
+            block: 'start',
+            scrollMode: 'always',
+          });
+
+          const navigation = editor.plugin(NavigationFeedbackPlugin);
+
+          if (key && navigation.installed) {
+            navigation.api.flashTarget({ key });
+          }
+        };
+
+        if (key && editor.api.dom.reveal(key)) {
+          requestAnimationFrame(scrollAndFlash);
+        } else {
+          scrollAndFlash();
         }
       }
 

@@ -8,9 +8,16 @@ import {
   HashIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { isValidBookmarkSlug, NodeApi, normalizeBookmarkSlug } from 'platejs';
+import {
+  isValidBookmarkSlug,
+  NodeApi,
+  normalizeBookmarkSlug,
+  type Path,
+} from 'platejs';
 import {
   BookmarkPlugin,
+  type EditableSiblingProps,
+  type Editor,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
@@ -33,6 +40,441 @@ const stripLeadingHash = (value: string) => {
 
   return trimmed.startsWith('#') ? trimmed.slice(1).trim() : trimmed;
 };
+
+type BookmarkIndicatorListener = (slug: string | null) => void;
+
+const bookmarkIndicatorListeners = new Map<
+  string,
+  Set<BookmarkIndicatorListener>
+>();
+
+/** Open (or pass `null` to close) the edit-view bookmark ribbon popover for `slug`. */
+export const openBookmarkIndicator = (
+  editor: Pick<Editor, 'id'>,
+  slug: string | null
+): void => {
+  const listeners = bookmarkIndicatorListeners.get(editor.id);
+
+  if (!listeners) return;
+
+  for (const listener of listeners) {
+    listener(slug);
+  }
+};
+
+type BookmarkListItem = Readonly<{
+  href: string;
+  key: string;
+  path: Path;
+  slug: string;
+  text: string;
+}>;
+
+type MeasuredBookmarkIndicator = Readonly<{
+  href: string;
+  key: string;
+  left: number;
+  slug: string;
+  text: string;
+  top: number;
+}>;
+
+const sameBookmarkItems = (
+  previous: readonly BookmarkListItem[],
+  next: readonly BookmarkListItem[]
+) =>
+  previous === next ||
+  (previous.length === next.length &&
+    previous.every(
+      (item, index) =>
+        item.key === next[index]?.key &&
+        item.slug === next[index]?.slug &&
+        item.text === next[index]?.text
+    ));
+
+const sameMeasuredIndicators = (
+  previous: readonly MeasuredBookmarkIndicator[],
+  next: readonly MeasuredBookmarkIndicator[]
+) =>
+  previous === next ||
+  (previous.length === next.length &&
+    previous.every(
+      (item, index) =>
+        item.key === next[index]?.key &&
+        item.slug === next[index]?.slug &&
+        item.text === next[index]?.text &&
+        Math.abs(item.top - (next[index]?.top ?? 0)) < 0.5 &&
+        Math.abs(item.left - (next[index]?.left ?? 0)) < 0.5
+    ));
+
+const findBookmarkDomNode = (
+  editor: Editor,
+  editable: HTMLElement,
+  item: BookmarkListItem
+): HTMLElement | null => {
+  const entry = editor.read.nodes.get(item.path);
+  const direct = entry ? editor.api.dom.resolveDOMNode(entry[0]) : null;
+
+  if (direct instanceof HTMLElement && editable.contains(direct)) {
+    return direct;
+  }
+
+  for (const element of editable.querySelectorAll<HTMLElement>(
+    '[data-bookmark]'
+  )) {
+    if (
+      element.getAttribute('data-bookmark')?.toLowerCase() ===
+      item.slug.toLowerCase()
+    ) {
+      return element;
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Edit-view blue bookmark ribbon indicators anchored to each bookmarked block,
+ * with a compact Copy link / Remove bookmark popover. Hidden in `@media print`.
+ */
+export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const bookmarkPortal = editor.plugin(BookmarkPlugin);
+  const overlayRef = React.useRef<HTMLDivElement>(null);
+  const popoverRef = React.useRef<HTMLDivElement>(null);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [openSlug, setOpenSlug] = React.useState<string | null>(null);
+  const [copiedSlug, setCopiedSlug] = React.useState<string | null>(null);
+  const [copyError, setCopyError] = React.useState<string | null>(null);
+  const [measured, setMeasured] = React.useState<
+    readonly MeasuredBookmarkIndicator[]
+  >([]);
+
+  const bookmarks = useEditorSelector(
+    (current) => {
+      const portal = current.plugin(BookmarkPlugin);
+
+      if (!portal.installed) return [] as readonly BookmarkListItem[];
+
+      return portal.read.list().map((entry) => ({
+        href: entry.href,
+        key: `${current.key(entry.node) ?? entry.path.join('.')}:${entry.slug}`,
+        path: entry.path,
+        slug: entry.slug,
+        text: entry.text,
+      }));
+    },
+    { dependsOn: ['document'], equalityFn: sameBookmarkItems }
+  );
+
+  React.useEffect(() => {
+    let listeners = bookmarkIndicatorListeners.get(editor.id);
+
+    if (!listeners) {
+      listeners = new Set();
+      bookmarkIndicatorListeners.set(editor.id, listeners);
+    }
+
+    const handleExternalOpen: BookmarkIndicatorListener = (slug) => {
+      setCopyError(null);
+      setOpenSlug(slug);
+    };
+
+    listeners.add(handleExternalOpen);
+
+    return () => {
+      listeners.delete(handleExternalOpen);
+      if (listeners.size === 0) bookmarkIndicatorListeners.delete(editor.id);
+    };
+  }, [editor.id]);
+
+  React.useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    []
+  );
+
+  React.useLayoutEffect(() => {
+    if (bookmarks.length === 0) return undefined;
+
+    const editable = editableRef.current;
+    const overlay = overlayRef.current;
+
+    if (!editable || !overlay) return undefined;
+
+    let frameId = 0;
+
+    const measure = () => {
+      const editableRect = editable.getBoundingClientRect();
+      const overlayRect = overlay.getBoundingClientRect();
+      const scaleX =
+        editable.offsetWidth > 0 && editableRect.width > 0
+          ? editableRect.width / editable.offsetWidth
+          : 1;
+      const scaleY =
+        editable.offsetHeight > 0 && editableRect.height > 0
+          ? editableRect.height / editable.offsetHeight
+          : 1;
+      const next: MeasuredBookmarkIndicator[] = [];
+
+      for (const item of bookmarks) {
+        const domNode = findBookmarkDomNode(editor, editable, item);
+
+        if (!domNode) continue;
+
+        const blockRect = domNode.getBoundingClientRect();
+        const top = (blockRect.top - overlayRect.top) / scaleY;
+        const blockLeft = (blockRect.left - overlayRect.left) / scaleX;
+        const minLeft = (editableRect.left - overlayRect.left) / scaleX + 2;
+        const left = Math.max(minLeft, blockLeft - 22);
+
+        next.push({
+          href: item.href,
+          key: item.key,
+          left,
+          slug: item.slug,
+          text: item.text,
+          top,
+        });
+      }
+
+      setMeasured((previous) =>
+        sameMeasuredIndicators(previous, next) ? previous : next
+      );
+    };
+
+    const scheduleMeasure = () => {
+      if (frameId !== 0) cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(() => {
+        frameId = 0;
+        measure();
+      });
+    };
+
+    measure();
+
+    const resizeObserver =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(scheduleMeasure)
+        : null;
+
+    resizeObserver?.observe(editable);
+
+    const mutationObserver =
+      typeof MutationObserver === 'function'
+        ? new MutationObserver(scheduleMeasure)
+        : null;
+
+    mutationObserver?.observe(editable, {
+      attributes: true,
+      childList: true,
+      subtree: true,
+    });
+    window.addEventListener('resize', scheduleMeasure);
+
+    return () => {
+      if (frameId !== 0) cancelAnimationFrame(frameId);
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      window.removeEventListener('resize', scheduleMeasure);
+    };
+  }, [bookmarks, editableRef, editor]);
+
+  const visibleMeasured = bookmarks.length === 0 ? [] : measured;
+  const activeItem = openSlug
+    ? (visibleMeasured.find(
+        (item) => item.slug.toLowerCase() === openSlug.toLowerCase()
+      ) ?? null)
+    : null;
+
+  React.useEffect(() => {
+    if (!activeItem) return undefined;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+
+      if (
+        target &&
+        (popoverRef.current?.contains(target) ||
+          overlayRef.current?.contains(target))
+      ) {
+        return;
+      }
+
+      setOpenSlug(null);
+      setCopyError(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setOpenSlug(null);
+      setCopyError(null);
+      editor.api.dom.focus();
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [activeItem, editor]);
+
+  if (!bookmarkPortal.installed || bookmarks.length === 0) return null;
+
+  const handleCopy = async (slug: string) => {
+    const href = `#${slug}`;
+
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setCopyError('Clipboard access is unavailable in this browser.');
+
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(href);
+      setCopyError(null);
+      setCopiedSlug(slug);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedSlug(null);
+      }, 1600);
+    } catch {
+      setCopyError(`Could not copy ${href} to the clipboard.`);
+    }
+  };
+
+  const handleRemove = (slug: string) => {
+    if (editor.read.view.isReadOnly()) return;
+
+    editor.plugin(BookmarkPlugin).update.remove(slug);
+    setOpenSlug(null);
+    setCopyError(null);
+    editor.api.dom.focus();
+  };
+
+  return (
+    <div
+      ref={overlayRef}
+      className="pointer-events-none relative h-0 w-full overflow-visible print:hidden"
+      data-slot="bookmark-overlay"
+    >
+      {visibleMeasured.map((item) => {
+        const isOpen =
+          activeItem?.slug.toLowerCase() === item.slug.toLowerCase();
+
+        return (
+          <button
+            key={item.key}
+            aria-expanded={isOpen}
+            aria-label={`Bookmark #${item.slug}`}
+            className="pointer-events-auto absolute z-20 flex size-5 items-center justify-center rounded-sm text-blue-600 transition-colors hover:bg-blue-500/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden dark:text-blue-400"
+            data-bookmark-indicator={item.slug}
+            data-slot="bookmark-indicator"
+            data-state={isOpen ? 'open' : 'closed'}
+            style={{ left: item.left, top: item.top + 3 }}
+            title={`Bookmark #${item.slug}`}
+            type="button"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setCopyError(null);
+              setOpenSlug((current) =>
+                current?.toLowerCase() === item.slug.toLowerCase()
+                  ? null
+                  : item.slug
+              );
+            }}
+            onMouseDown={(event) => {
+              event.preventDefault();
+            }}
+          >
+            <BookmarkIcon className="size-3.5 fill-current" />
+          </button>
+        );
+      })}
+
+      {activeItem && (
+        <div
+          ref={popoverRef}
+          className="pointer-events-auto absolute z-50 flex flex-col gap-1 rounded-xl border border-border/80 bg-popover p-1.5 text-sm text-popover-foreground shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] print:hidden"
+          data-bookmark-popover={activeItem.slug}
+          data-editor-keep-selection-visible=""
+          data-slot="bookmark-popover"
+          role="toolbar"
+          aria-label={`Bookmark #${activeItem.slug} actions`}
+          style={{
+            left: Math.max(0, activeItem.left),
+            top: activeItem.top + 26,
+          }}
+        >
+          <div className="flex items-center gap-1">
+            <span className="flex items-center gap-1 px-1.5 font-mono text-xs font-medium text-foreground">
+              <BookmarkIcon className="size-3.5 shrink-0 fill-current text-blue-600 dark:text-blue-400" />
+              <span className="max-w-44 truncate">{activeItem.href}</span>
+            </span>
+            <Button
+              aria-label="Copy link"
+              size="xs"
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                void handleCopy(activeItem.slug);
+              }}
+              onMouseDown={(event) => {
+                event.preventDefault();
+              }}
+            >
+              {copiedSlug === activeItem.slug ? (
+                <Check className="size-3.5" />
+              ) : (
+                <Copy className="size-3.5" />
+              )}
+              <span>
+                {copiedSlug === activeItem.slug ? 'Copied' : 'Copy link'}
+              </span>
+            </Button>
+            {!readOnly && (
+              <Button
+                aria-label="Remove bookmark"
+                className="text-muted-foreground hover:text-destructive"
+                size="xs"
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  handleRemove(activeItem.slug);
+                }}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                }}
+              >
+                <Trash2Icon className="size-3.5" />
+                <span>Remove</span>
+              </Button>
+            )}
+          </div>
+          {copyError && (
+            <p className="px-1.5 text-xs text-destructive" role="alert">
+              {copyError}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Bookmark plugin configured with the edit-view blue ribbon indicator overlay. */
+export const BookmarkKit = [
+  BookmarkPlugin.configure({
+    slots: {
+      afterEditable: BookmarkOverlay,
+    },
+  }),
+] as const;
 
 export function BookmarkToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
@@ -71,6 +513,7 @@ function MountedBookmarkToolbarButton(
         return {
           bookmarks: [] as ReadonlyArray<{
             href: string;
+            key: string;
             slug: string;
             text: string;
           }>,
@@ -91,8 +534,9 @@ function MountedBookmarkToolbarButton(
           : '');
 
       return {
-        bookmarks: portal.read.list().map(({ href, slug, text }) => ({
+        bookmarks: portal.read.list().map(({ href, path, slug, text }) => ({
           href,
+          key: `${path.join('.')}:${slug}`,
           slug,
           text,
         })),
@@ -342,7 +786,7 @@ function MountedBookmarkToolbarButton(
 
                 return (
                   <div
-                    key={item.slug}
+                    key={item.key}
                     className="flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-accent"
                     data-current={isCurrent ? '' : undefined}
                   >

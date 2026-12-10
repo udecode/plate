@@ -43,6 +43,8 @@ import { AlignKit } from '@/registry/components/editor/align';
 import { AlignToolbarButton } from '@/registry/components/editor/align-toolbar-button';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { BookmarkToolbarButton } from '@/registry/components/editor/bookmark-toolbar-button';
+import { CapitalizationToolbarButton } from '@/registry/components/editor/capitalization-toolbar-button';
 import { ClearFormattingToolbarButton } from '@/registry/components/editor/clear-formatting-toolbar-button';
 import { DOCX_EXPORT_STYLES } from '@/registry/components/editor/docx-export';
 import {
@@ -62,6 +64,7 @@ import {
   FontColorToolbarButton,
 } from '@/registry/components/editor/font-color-toolbar-button';
 import { FontSizeToolbarButton } from '@/registry/components/editor/font-size-toolbar-button';
+import { FormattingKit } from '@/registry/components/editor/formatting';
 import {
   RedoToolbarButton,
   UndoToolbarButton,
@@ -115,6 +118,7 @@ const PagedEditorKit = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
   ...FontKit,
+  ...FormattingKit,
   ...AlignKit,
   ...LineHeightKit,
   ...ListKit,
@@ -364,14 +368,16 @@ function PagedEditorSurface({
           </ToolbarGroup>
           <ToolbarGroup>
             <LinkToolbarButton />
+            <BookmarkToolbarButton />
             <TableToolbarButton />
+            <CapitalizationToolbarButton />
             <ClearFormattingToolbarButton />
           </ToolbarGroup>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <output
-            className="hidden items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 text-xs font-medium text-muted-foreground tabular-nums lg:inline-flex"
+            className="hidden items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 text-xs font-medium text-muted-foreground tabular-nums 2xl:inline-flex"
             data-slot="page-count"
           >
             {paged ? (
@@ -408,7 +414,7 @@ function PagedEditorSurface({
             >
               <SelectTrigger
                 aria-label="Zoom"
-                className="hidden h-8 w-20 text-xs sm:inline-flex"
+                className="hidden h-8 w-20 text-xs 2xl:inline-flex"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -422,6 +428,7 @@ function PagedEditorSurface({
             </Select>
           ) : null}
           <Button
+            aria-label="Page setup"
             size="sm"
             type="button"
             variant="ghost"
@@ -429,13 +436,13 @@ function PagedEditorSurface({
             onMouseDown={(event) => event.preventDefault()}
           >
             <SlidersHorizontalIcon className="size-3.5" />
-            <span className="hidden md:inline">Page setup</span>
+            <span className="hidden xl:inline">Page setup</span>
           </Button>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger>
               <Button size="sm" type="button" variant="outline">
                 <PrinterIcon className="size-3.5" />
-                <span className="hidden sm:inline">Export</span>
+                <span className="hidden lg:inline">Export</span>
                 <ChevronDownIcon className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
