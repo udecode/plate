@@ -312,7 +312,12 @@ export const serializeAIVisibleMarkdown = (
       : {}),
   });
 
-  return result.ok ? result.data.trim() : '';
+  return result.ok
+    ? result.data
+        .replaceAll('&#x20;', ' ')
+        .replace(/[ \t]+$/gm, '')
+        .trim()
+    : '';
 };
 
 /**

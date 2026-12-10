@@ -51,9 +51,9 @@ const reasonLabel = (reason: KeptReason): string => {
       return 'Contested change';
     }
     case 'refused': {
-      return reason.code
-        ? `Rejected by room (${reason.code})`
-        : 'Rejected by room';
+      const detail = reason.code ?? reason.reason;
+
+      return detail ? `Rejected by room (${detail})` : 'Rejected by room';
     }
     case 'size': {
       return 'Edit too large';

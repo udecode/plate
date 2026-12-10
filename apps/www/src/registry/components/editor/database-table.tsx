@@ -444,7 +444,7 @@ export function SelectCell({
         <button
           aria-label={`${property.name}, ${row.title || 'Untitled'}`}
           className={cn(
-            'flex min-h-6 w-full flex-wrap items-center gap-1 text-left',
+            'flex min-h-6 w-full min-w-0 flex-wrap items-center gap-1 overflow-hidden text-left',
             stretch && 'after:absolute after:inset-0'
           )}
           onClick={(event) => {
@@ -2819,7 +2819,18 @@ export function DatabaseTable({
         <table
           {...gridWindow.getGridProps()}
           aria-readonly={edit ? undefined : true}
-          className="w-max min-w-full table-fixed border-separate border-spacing-0 text-sm"
+          className="min-w-full table-fixed border-separate border-spacing-0 text-sm"
+          style={{
+            width:
+              (edit ? 60 : 0) +
+              visProperties.reduce(
+                (sum, property) =>
+                  sum +
+                  (dragWidths[property.id] ?? columnWidth(property.id, view)),
+                0
+              ) +
+              (edit ? 36 : 0),
+          }}
           onBlur={(event) => {
             lastGridFocus.current =
               event.relatedTarget === null &&

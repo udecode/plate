@@ -278,6 +278,7 @@ export function AgentAccessSettingsPanel({
   actor,
   agentId,
   agentName = 'Workspace AI',
+  disabled = false,
   grantTtlMs = 14 * 24 * 60 * 60 * 1000,
   grants,
   nowMs,
@@ -288,6 +289,7 @@ export function AgentAccessSettingsPanel({
   actor: Readonly<{ id: string } & WorkspaceAiMember>;
   agentId: string;
   agentName?: string;
+  disabled?: boolean;
   grantTtlMs?: number;
   grants: readonly PageAgentGrant[];
   nowMs: number;
@@ -417,6 +419,7 @@ export function AgentAccessSettingsPanel({
           <div className="w-44 shrink-0">
             <MenuSelect
               data-workspace-ai-grantor-policy=""
+              disabled={disabled}
               id={grantorSelectId}
               labels={GRANTOR_POLICY_LABELS}
               onValueChange={(grantorPolicy) => update({ grantorPolicy })}
@@ -440,6 +443,7 @@ export function AgentAccessSettingsPanel({
           <div className="w-44 shrink-0">
             <MenuSelect
               data-workspace-ai-max-access=""
+              disabled={disabled}
               id={maxAccessSelectId}
               labels={ACCESS_LABELS}
               onValueChange={(maxAccess) => update({ maxAccess })}
@@ -459,6 +463,7 @@ export function AgentAccessSettingsPanel({
             aria-label="Allow scheduled AI runs"
             checked={settings.allowScheduledRuns}
             data-workspace-ai-allow-scheduled=""
+            disabled={disabled}
             onCheckedChange={(checked) =>
               update({ allowScheduledRuns: checked })
             }

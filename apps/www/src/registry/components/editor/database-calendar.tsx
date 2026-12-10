@@ -260,6 +260,7 @@ export function DatabaseCalendar({
     return new Date(today.getFullYear(), today.getMonth(), 1);
   });
   const [undatedOpen, setUndatedOpen] = useState(false);
+  const [openOverflowDay, setOpenOverflowDay] = useState<string | null>(null);
   const [editingId, setEditingId] = usePendingTitleEdit(pendingNewRowId, rows);
   const [revealedEditId, setRevealedEditId] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
@@ -525,7 +526,19 @@ export function DatabaseCalendar({
                   />
                 ))}
                 {events.length > MAX_CHIPS && (
-                  <Popover>
+                  <Popover
+                    onOpenChange={(open) => {
+                      if (open) {
+                        setOpenOverflowDay(key);
+                        return;
+                      }
+                      if (activeRowMenu) return;
+                      setOpenOverflowDay((current) =>
+                        current === key ? null : current
+                      );
+                    }}
+                    open={openOverflowDay === key}
+                  >
                     <PopoverTrigger asChild>
                       <button
                         className="rounded px-1 text-left text-xs text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
@@ -546,7 +559,10 @@ export function DatabaseCalendar({
                         <EventChip
                           accent={rowAccent(database.properties, row)}
                           key={row.id}
-                          onOpen={() => openPage(row.id)}
+                          onOpen={() => {
+                            setOpenOverflowDay(null);
+                            openPage(row.id);
+                          }}
                           row={row}
                           {...chipMenuProps(row)}
                         />

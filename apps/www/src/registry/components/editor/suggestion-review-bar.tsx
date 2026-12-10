@@ -363,10 +363,7 @@ function AuthorOption({
 
   return (
     <SelectItem className="text-xs" value={`${AUTHOR_VALUE_PREFIX}${authorId}`}>
-      {isAIAuthorId(authorId) && (
-        <PlateAiIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
-      )}
-      {user?.name ?? authorId} ({count})
+      {`${user?.name ?? authorId} (${count})`}
     </SelectItem>
   );
 }
@@ -518,12 +515,16 @@ function SuggestionReviewBarContent({
   const [selectedAuthor, setSelectedAuthor] = React.useState<string | null>(
     null
   );
+  const [previewEditBlocked, setPreviewEditBlocked] = React.useState(false);
 
   if (
     selectedAuthor !== null &&
     (authors.length <= 1 || !authors.includes(selectedAuthor))
   ) {
     setSelectedAuthor(null);
+  }
+  if (!isPreview && previewEditBlocked) {
+    setPreviewEditBlocked(false);
   }
 
   const authorFilter =
@@ -933,6 +934,48 @@ function SuggestionReviewBarContent({
     step,
   ]);
 
+  React.useEffect(() => {
+    if (!isPreview) return undefined;
+
+    const ownerDoc = barRef.current?.ownerDocument ?? document;
+
+    const onPreviewKeyDown = (event: KeyboardEvent) => {
+      if (
+        isComposingKey(event) ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
+
+      const isEditKey =
+        event.key.length === 1 ||
+        event.key === 'Backspace' ||
+        event.key === 'Delete' ||
+        event.key === 'Enter';
+
+      if (!isEditKey) return;
+
+      const rawTarget = event.composedPath?.()[0] ?? event.target;
+      const target = rawTarget instanceof Node ? rawTarget : null;
+
+      if (!target || isInsideDocumentDiff(target)) return;
+
+      const editorHost = matchingEditorHost(editor, areas, target);
+
+      if (!editorHost || isIgnoredKeyTarget(target, editorHost)) return;
+
+      setPreviewEditBlocked(true);
+    };
+
+    ownerDoc.addEventListener('keydown', onPreviewKeyDown, true);
+
+    return () => {
+      ownerDoc.removeEventListener('keydown', onPreviewKeyDown, true);
+    };
+  }, [areas, editor, isPreview]);
+
   if (allGroups.length === 0) return null;
 
   const relatedIds =
@@ -1014,9 +1057,12 @@ function SuggestionReviewBarContent({
         >
           <ActiveAuthorLabel authorId={activeGroup.authorId} />
           <span className="shrink-0 whitespace-nowrap">· {summary.label}</span>
-          {isPreview && !showViewToggle && (
-            <span className="shrink-0 whitespace-nowrap text-amber-600 dark:text-amber-400">
-              · Preview mode
+          {isPreview && (
+            <span
+              className="shrink-0 whitespace-nowrap text-amber-600 dark:text-amber-400"
+              data-slot="suggestion-review-preview-notice"
+            >
+              · Read-only preview
             </span>
           )}
           {summary.reason && (
@@ -1068,7 +1114,7 @@ function SuggestionReviewBarContent({
           </SelectTrigger>
           <SelectContent align="end">
             <SelectItem className="text-xs" value={ALL_AUTHORS_VALUE}>
-              All authors ({allGroups.length})
+              {`All authors (${allGroups.length})`}
             </SelectItem>
             {authors.map((authorId) => (
               <AuthorOption
@@ -1162,6 +1208,32 @@ function SuggestionReviewBarContent({
               <span className="max-w-24 truncate">by {filterName}</span>
             )}
           </Button>
+        </div>
+      )}
+
+      {isPreview && previewEditBlocked && (
+        <div
+          className="order-last flex w-full items-center gap-2 rounded-sm bg-amber-500/10 px-2 py-1 text-amber-700 dark:text-amber-300"
+          data-slot="suggestion-review-preview-blocked"
+          role="status"
+        >
+          <span>
+            {reviewView === 'original' ? 'Original' : 'Final'} preview is
+            read-only. Switch back to Show changes to edit.
+          </span>
+          {showViewToggle && (
+            <Button
+              onClick={() => {
+                setPreviewEditBlocked(false);
+                setReviewView('markup');
+              }}
+              size="xs"
+              type="button"
+              variant="outline"
+            >
+              Show changes
+            </Button>
+          )}
         </div>
       )}
 

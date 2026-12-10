@@ -355,6 +355,9 @@ export const isEnvelopeInput = (
 export const isAuthoredPreview = (view: Editor) =>
   readAuthoredView(view)?.preview !== undefined;
 
+export const isAuthoredProposing = (view: Editor) =>
+  readAuthoredView(view)?.intent === 'propose';
+
 export const readShownPreview = (view: Editor) =>
   (isDocumentView(view) ? undefined : readAuthoredView(view))?.preview;
 

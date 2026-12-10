@@ -2234,6 +2234,7 @@ function DndBlockGutterOverlay({
       }}
       onDragStart={(event) => {
         setTooltipOpen(false);
+        onMenuOpenChange(false);
         onGutterButtonActive(nodeKey, false);
         startBlockDrag(editor, event, element);
       }}

@@ -433,6 +433,24 @@ export function stripPromptTokens(message: string): string {
 }
 
 /**
+ * Formats a prompt into a readable plain-text thread title, stripping mention
+ * and cite markup, HTML space entities, blockquote prefixes, and inline
+ * Markdown emphasis markers.
+ */
+export function formatPromptTitle(message: string): string {
+  return stripPromptTokens(message)
+    .replaceAll('&#x20;', ' ')
+    .replace(/^\s*(?:>\s*)+/gm, '')
+    .replace(/(\*\*|__|~~)(.+?)\1/g, '$2')
+    .replace(
+      /(^|[^\w\\])([*_`])([^\s*_`][\s\S]*?[^\s*_`]|[^\s*_`])\2(?=$|[^\w])/g,
+      '$1$3'
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
  * Expands inline `<cite .../>` tokens into `[cite-N]` markers plus a fenced
  * `<citations>` JSON block separating quoted reference text from user comments.
  * Returns `message` unchanged when it holds no citations.

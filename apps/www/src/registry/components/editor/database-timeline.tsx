@@ -86,12 +86,25 @@ export function DatabaseTimeline({
   const width = total * dayWidth;
   const ticks: Array<{ day: number; label: string | null; month: boolean }> =
     [];
+  const months: Array<{ endDay: number; label: string; startDay: number }> = [];
 
   for (let day = start; day <= end; day += 1) {
     const date = dayFromNumber(day);
     const isMonthStart = date.getUTCDate() === 1;
     const showDay =
       scale === 'week' || (scale === 'month' && date.getUTCDay() === 1);
+
+    if (isMonthStart || months.length === 0) {
+      months.push({
+        endDay: day,
+        label: MONTH_LABEL.format(date),
+        startDay: day,
+      });
+    } else {
+      const currentMonth = months.at(-1);
+
+      if (currentMonth) currentMonth.endDay = day;
+    }
 
     if (isMonthStart || showDay) {
       ticks.push({
@@ -189,17 +202,32 @@ export function DatabaseTimeline({
           <div className="min-w-0 flex-1 overflow-x-auto" ref={scroller}>
             <div className="relative" style={{ width }}>
               <div className="sticky top-0 h-12 border-b border-border bg-muted/40">
+                <div className="relative h-6">
+                  {months.map((month, index) => (
+                    <div
+                      className={cn(
+                        'absolute inset-y-0 flex items-center',
+                        index > 0 && 'border-l border-border'
+                      )}
+                      data-timeline-month=""
+                      key={month.startDay}
+                      style={{
+                        left: (month.startDay - start) * dayWidth,
+                        width: (month.endDay - month.startDay + 1) * dayWidth,
+                      }}
+                    >
+                      <span className="sticky left-1 inline-block px-1 text-xs font-medium whitespace-nowrap text-foreground tabular-nums">
+                        {month.label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
                 {ticks.map((tick) => (
                   <div
-                    className="absolute top-0 h-full"
+                    className="pointer-events-none absolute top-0 h-full"
                     key={tick.day}
                     style={{ left: (tick.day - start) * dayWidth }}
                   >
-                    {tick.month && (
-                      <span className="absolute top-1 left-1 text-xs font-medium whitespace-nowrap text-foreground tabular-nums">
-                        {MONTH_LABEL.format(dayFromNumber(tick.day))}
-                      </span>
-                    )}
                     {tick.label && (
                       <span
                         className="absolute bottom-1 text-center text-xs whitespace-nowrap text-muted-foreground tabular-nums"
@@ -225,7 +253,7 @@ export function DatabaseTimeline({
                 className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-primary/70"
                 style={{ left: (today - start) * dayWidth + dayWidth / 2 }}
               >
-                <span className="absolute top-1 left-1 rounded bg-primary px-1.5 text-xs leading-4 font-medium whitespace-nowrap text-primary-foreground">
+                <span className="absolute top-6 left-1 rounded bg-primary px-1.5 text-xs leading-4 font-medium whitespace-nowrap text-primary-foreground">
                   Today
                 </span>
               </div>

@@ -3,6 +3,7 @@ import {
   getEditorUpdateRoot,
   hasNonWritableAt,
   isAuthoredPreview,
+  isAuthoredProposing,
   NodeApi,
   PathApi,
 } from '../../facade';
@@ -48,6 +49,19 @@ export const focusOrAppendTrailingBlock = (editor: Editor): boolean => {
       if (!start) return;
 
       tx.selection.set({ anchor: start, focus: start });
+      handled = true;
+
+      return;
+    }
+
+    if (isAuthoredProposing(editor)) {
+      if (!lastChild) return;
+
+      const end = tx.points.end(lastChild[1]);
+
+      if (!end) return;
+
+      tx.selection.set({ anchor: end, focus: end });
       handled = true;
 
       return;

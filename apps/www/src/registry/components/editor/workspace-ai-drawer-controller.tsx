@@ -53,6 +53,7 @@ import type {
 import {
   type PromptCite,
   createPromptCiteSelector,
+  formatPromptTitle,
   stripPromptTokens,
 } from '@/registry/components/editor/prompt-message';
 import { usePromptQueue } from '@/registry/components/editor/prompt-queue';
@@ -1037,7 +1038,7 @@ export function useWorkspaceAiDrawerController({
           },
         ],
       },
-      title: thread.title ?? stripPromptTokens(prompt),
+      title: thread.title ?? formatPromptTitle(prompt),
       updatedAtMs: Date.now(),
     }));
     setPendingThreadId(threadId);

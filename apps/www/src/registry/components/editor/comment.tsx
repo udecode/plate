@@ -24,6 +24,8 @@ import {
   createEditor,
   type DecorationAttributes,
   getEditorRuntimeOwner,
+  getLinkHref,
+  LinkRules,
   NodeApi,
   TextApi,
   type Value,
@@ -39,7 +41,10 @@ import {
 import { CommentsPlugin, useCommentThread } from 'platejs/comments/react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
+  EditorElement,
+  type EditorElementProps,
   EditorRoot,
+  LinkPlugin,
   useCreateEditor,
   useEditor,
   useEditorReadOnly,
@@ -58,6 +63,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { BaseLinkKit } from '@/registry/components/editor/link-static';
 
 import { Editor, EditorContainer, EditorView } from './editor';
 import { useUser, useUserDirectory } from './user-directory';
@@ -72,6 +78,41 @@ export const CommentKit = [
     decorate: { attributes: commentDecorationAttributes },
   }),
 ];
+
+function CommentLinkElement(props: EditorElementProps<typeof LinkPlugin>) {
+  const href = getLinkHref(props.element.url);
+
+  return (
+    <EditorElement
+      {...props}
+      as="a"
+      attributes={{
+        ...props.attributes,
+        ...(href
+          ? { href, rel: 'noopener noreferrer', target: '_blank' }
+          : undefined),
+      }}
+      className="font-medium text-primary underline decoration-primary/50 underline-offset-4 transition-colors hover:decoration-primary"
+    >
+      {props.children}
+    </EditorElement>
+  );
+}
+
+const CommentComposerPlugins = [
+  ...BasicMarksKit,
+  LinkPlugin.configure({
+    component: CommentLinkElement,
+    inputRules: [
+      LinkRules.markdown(),
+      LinkRules.autolink({ variant: 'paste' }),
+      LinkRules.autolink({ variant: 'space' }),
+      LinkRules.autolink({ variant: 'break' }),
+    ],
+  }),
+];
+
+const CommentBodyPlugins = [...BaseBasicMarksKit, ...BaseLinkKit];
 
 export const createCommentValue = (text = ''): Value => [
   { children: [{ text }], type: 'paragraph' },
@@ -507,7 +548,7 @@ function CommentInput({
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const commentEditor = useCreateEditor(
     {
-      plugins: BasicMarksKit,
+      plugins: CommentComposerPlugins,
       initialValue: ({ editor: target }) =>
         fitCommentBody(initialBody ?? createCommentValue(), {
           from: hostEditor,
@@ -924,7 +965,7 @@ function CommentInput({
 
 let sharedCommentBodyEditor: ReturnType<typeof createEditor> | null = null;
 const getCommentBodyEditor = () => {
-  sharedCommentBodyEditor ??= createEditor({ plugins: BaseBasicMarksKit });
+  sharedCommentBodyEditor ??= createEditor({ plugins: CommentBodyPlugins });
   return sharedCommentBodyEditor;
 };
 

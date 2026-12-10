@@ -8,6 +8,22 @@ const isEmojiLikeIcon = (text: string) => {
   return /\p{Extended_Pictographic}/u.test(trimmed);
 };
 
+const extractLeadingEmojiToken = (
+  text: string
+): Readonly<{ icon: string; rest: string }> | null => {
+  const match =
+    /^[\s\u00A0]*(\S+)(?:([ \t\u00A0]+)([\s\S]*)|(\r?\n)([\s\S]*))$/.exec(text);
+
+  if (!match) return null;
+
+  const icon = match[1];
+  const rest = match[3] ?? match[5] ?? '';
+
+  if (!icon || !isEmojiLikeIcon(icon) || !rest.trim()) return null;
+
+  return { icon, rest };
+};
+
 const findFirstSignificant = (parent: globalThis.Element) => {
   for (const child of Array.from(parent.childNodes)) {
     if (!isWhitespaceNode(child)) return child;
@@ -273,7 +289,8 @@ export const prepareCalloutHtmlDocument = ({
       const leading = findFirstSignificant(paragraph);
 
       if (leading && leading.nodeType === leading.TEXT_NODE) {
-        const iconText = (leading.textContent ?? '').trim();
+        const rawText = leading.textContent ?? '';
+        const iconText = rawText.trim();
         let sibling = leading.nextSibling;
 
         while (sibling && isWhitespaceNode(sibling)) {
@@ -288,7 +305,28 @@ export const prepareCalloutHtmlDocument = ({
           aside.setAttribute('data-editor-html-callout-icon', iconText);
           leading.remove();
           sibling.remove();
+        } else {
+          const inlineLeading = extractLeadingEmojiToken(rawText);
+
+          if (inlineLeading) {
+            aside.setAttribute(
+              'data-editor-html-callout-icon',
+              inlineLeading.icon
+            );
+            leading.textContent = inlineLeading.rest;
+          }
         }
+      }
+    } else if (first && first.nodeType === first.TEXT_NODE) {
+      const rawText = first.textContent ?? '';
+      const inlineLeading = extractLeadingEmojiToken(rawText);
+
+      if (inlineLeading) {
+        aside.setAttribute('data-editor-html-callout-icon', inlineLeading.icon);
+        first.textContent = inlineLeading.rest;
+      } else if (significant.length > 1 && isEmojiLikeIcon(rawText)) {
+        aside.setAttribute('data-editor-html-callout-icon', rawText.trim());
+        first.remove();
       }
     }
   }
