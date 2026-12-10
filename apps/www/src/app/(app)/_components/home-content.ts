@@ -18,12 +18,8 @@ const initialAvatar = (initial: string, fill: string) =>
     `<rect width="24" height="24" fill="${fill}"/><text x="12" y="16.2" fill="#fff" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif" font-size="11.5" font-weight="600" text-anchor="middle">${initial}</text>`
   );
 
-const PLATE_AI_AVATAR = svgAvatar(
-  '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#27272a"/><stop offset="1" stop-color="#09090b"/></linearGradient></defs><rect width="24" height="24" rx="5" fill="url(#g)"/><rect x=".5" y=".5" width="23" height="23" rx="4.5" fill="none" stroke="#fff" stroke-opacity=".14"/><path fill="#fff" d="M11 5.5c.55 3.7 2.3 5.45 6 6-3.7.55-5.45 2.3-6 6-.55-3.7-2.3-5.45-6-6 3.7-.55 5.45-2.3 6-6Z"/><path fill="#fff" fill-opacity=".8" d="M17.5 3.5c.2 1.3.7 1.8 2 2-1.3.2-1.8.7-2 2-.2-1.3-.7-1.8-2-2 1.3-.2 1.8-.7 2-2Z"/>'
-);
-
 export const HOME_USERS: Readonly<Record<string, UserProfile>> = {
-  ai: { avatarUrl: PLATE_AI_AVATAR, id: 'ai', name: 'Plate AI' },
+  ai: { id: 'ai', name: 'Agent' },
   devon: {
     avatarUrl: initialAvatar('D', '#0369A1'),
     id: 'devon',

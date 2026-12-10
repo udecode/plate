@@ -1088,11 +1088,16 @@ export function SuggestionDiscussionCard({
       data-suggestion-review={group.id}
     >
       <header className="relative flex items-center pe-14">
-        <Avatar className="size-5">
+        <Avatar
+          className={cn(
+            'size-5',
+            isAIAuthorId(group.authorId) && 'rounded-[5px]'
+          )}
+        >
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
           {isAIAuthorId(group.authorId) ? (
-            <AvatarFallback className="bg-amber-500/15 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300">
-              <PlateAiIcon className="size-3" />
+            <AvatarFallback className="rounded-[5px] bg-foreground text-background">
+              <PlateAiIcon blink className="size-3.5" state="idle" />
             </AvatarFallback>
           ) : (
             <AvatarFallback className="text-xs font-medium">

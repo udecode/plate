@@ -16,7 +16,6 @@ import dynamic from 'next/dynamic';
 import type { Value } from 'platejs';
 import * as React from 'react';
 
-import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import {
   Popover,
@@ -27,6 +26,7 @@ import { cn } from '@/lib/utils';
 import type { CommentSubmitPayload } from '@/registry/blocks/editor-comment/components/editor/comment-editor';
 import type { MentionContextSource } from '@/registry/components/editor/mention';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import type {
   PromptCommand,
   PromptContextSource,
@@ -44,7 +44,6 @@ import {
   HOME_PROMPT_DIFF,
   HOME_PROMPT_DRAFT,
   HOME_PROMPT_MESSAGES,
-  HOME_USERS,
   type HomeReaction,
   type HomeThreadMessage,
 } from './home-content';
@@ -365,7 +364,7 @@ const THREAD_MENTIONS: readonly MentionContextSource[] = [
     items: [
       { description: 'Deal Desk', label: 'Devon Brooks', ref: 'devon' },
       { description: 'CFO', label: 'Ana Ruiz', ref: 'ana' },
-      { description: 'Plate AI', label: 'Plate AI', ref: 'ai' },
+      { description: 'Agent', label: 'Agent', ref: 'ai' },
     ],
     label: 'People',
   },
@@ -781,14 +780,25 @@ function RedlineMessage({
       data-slot="home-comment-redline"
       data-status={status}
     >
-      <Avatar className="mt-0.5 size-8 rounded-md">
-        <AvatarImage alt="Plate AI" src={HOME_USERS.ai.avatarUrl} />
-      </Avatar>
+      <span
+        aria-hidden="true"
+        className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-foreground text-background"
+      >
+        <PlateAiIcon
+          blink
+          className="size-5"
+          state={
+            status === 'accepted'
+              ? 'done'
+              : status === 'dismissed'
+                ? 'idle'
+                : 'confirm'
+          }
+        />
+      </span>
       <div className="min-w-0 flex-1 text-sm">
         <div className="flex min-w-0 items-baseline gap-1.5">
-          <span className="shrink-0 font-semibold text-foreground">
-            Plate AI
-          </span>
+          <span className="shrink-0 font-semibold text-foreground">Agent</span>
           <span className="rounded-[4px] bg-muted px-1 py-px text-xs leading-4 font-medium text-muted-foreground">
             App
           </span>

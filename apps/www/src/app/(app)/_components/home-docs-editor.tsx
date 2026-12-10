@@ -437,7 +437,7 @@ function PlateAiLint({
             className="size-3"
             state={phase === 'flag' ? 'serious' : 'thinking'}
           />
-          {phase === 'flag' ? null : 'Plate AI'}
+          {phase === 'flag' ? null : 'Agent'}
         </span>
         {phase === 'flag' && (
           <>
@@ -558,8 +558,6 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
             className={cn(
               // Accept, Reject and Resolve stay on screen instead of on hover.
               '@container [&_.editor-comment-actions]:pointer-events-auto [&_.editor-comment-actions]:opacity-100',
-              // Plate AI signs with a square mark; people keep round avatars.
-              '[&_[data-slot=avatar]:has(>img[alt^=Plate])]:rounded-[5px]',
               // The `ai` author hashes to the rust slot, which reads as an
               // error beside a strikethrough; its edits take the indigo slot.
               '[&_[data-editor-authored-author=ai]]:[--editor-suggestion-5:var(--editor-suggestion-7)]',
