@@ -1,3 +1,4 @@
+import { markLazyApiSafePlugin } from '../../../internal/utils/mergePlugins';
 import { definePlugin } from '../../plugin/definePlugin';
 import type { DefinitionOf } from '../../plugin/PluginDefinition';
 
@@ -53,42 +54,44 @@ export class EditorError extends Error {
   }
 }
 
-export const DebugPlugin = definePlugin('debug', {
-  api: ({ store }) => {
-    const logLevels: LogLevel[] = ['error', 'warn', 'info', 'log'];
+export const DebugPlugin = markLazyApiSafePlugin(
+  definePlugin('debug', {
+    api: ({ store }) => {
+      const logLevels: LogLevel[] = ['error', 'warn', 'info', 'log'];
 
-    const log = (
-      level: LogLevel,
-      message: string,
-      type?: DebugErrorType,
-      details?: unknown
-    ) => {
-      const state = store.get();
+      const log = (
+        level: LogLevel,
+        message: string,
+        type?: DebugErrorType,
+        details?: unknown
+      ) => {
+        const state = store.get();
 
-      if (logLevels.indexOf(level) <= logLevels.indexOf(state.logLevel)) {
-        if (level === 'error' && state.throwErrors) {
-          throw new EditorError(message, type);
+        if (logLevels.indexOf(level) <= logLevels.indexOf(state.logLevel)) {
+          if (level === 'error' && state.throwErrors) {
+            throw new EditorError(message, type);
+          }
+          state.logger[level]?.(message, type, details);
         }
-        state.logger[level]?.(message, type, details);
-      }
-    };
+      };
 
-    return {
-      error: (message: unknown, type?: DebugErrorType, details?: unknown) => {
-        log('error', String(message), type, details);
-      },
-      info: (message: string, type?: DebugErrorType, details?: unknown) => {
-        log('info', message, type, details);
-      },
-      log: (message: string, type?: DebugErrorType, details?: unknown) => {
-        log('log', message, type, details);
-      },
-      warn: (message: string, type?: DebugErrorType, details?: unknown) => {
-        log('warn', message, type, details);
-      },
-    };
-  },
-  initialState,
-});
+      return {
+        error: (message: unknown, type?: DebugErrorType, details?: unknown) => {
+          log('error', String(message), type, details);
+        },
+        info: (message: string, type?: DebugErrorType, details?: unknown) => {
+          log('info', message, type, details);
+        },
+        log: (message: string, type?: DebugErrorType, details?: unknown) => {
+          log('log', message, type, details);
+        },
+        warn: (message: string, type?: DebugErrorType, details?: unknown) => {
+          log('warn', message, type, details);
+        },
+      };
+    },
+    initialState,
+  })
+);
 
 export type DebugDefinition = DefinitionOf<typeof DebugPlugin>;

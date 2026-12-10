@@ -34,7 +34,10 @@ import {
   isStaticResolvedPlugin,
 } from '../../../internal/plugin/pluginResolutionCache.internal';
 import { getPlateStateViewEditor } from '../../../internal/plugin/stateViewEditor.internal';
-import { getPluginDescriptorMetadata } from '../../../internal/utils/mergePlugins';
+import {
+  getPluginDescriptorMetadata,
+  markLazyApiSafePlugin,
+} from '../../../internal/utils/mergePlugins';
 import type { Editor } from '../../editor';
 import { withProjectedFormatEditor } from '../../editor/withPlite';
 import type { AnyBasePlugin } from '../../plugin';
@@ -933,11 +936,13 @@ const serializeHtmlWithEditor = <V extends Value = Value>(
   );
 };
 
-export const HtmlPlugin = definePlugin(HTML_PLUGIN_NAME, {
-  api: ({ editor }): HtmlApi => ({
-    parse: (source, options) => parseHtmlWithEditor(editor, source, options),
-    parseSlice: (source, options) =>
-      parseHtmlSliceWithEditor(editor, source, options),
-    serialize: (options) => serializeHtmlWithEditor(editor, options),
-  }),
-});
+export const HtmlPlugin = markLazyApiSafePlugin(
+  definePlugin(HTML_PLUGIN_NAME, {
+    api: ({ editor }): HtmlApi => ({
+      parse: (source, options) => parseHtmlWithEditor(editor, source, options),
+      parseSlice: (source, options) =>
+        parseHtmlSliceWithEditor(editor, source, options),
+      serialize: (options) => serializeHtmlWithEditor(editor, options),
+    }),
+  })
+);

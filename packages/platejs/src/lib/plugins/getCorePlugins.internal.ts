@@ -1,5 +1,4 @@
 import { OverridePlugin } from '../../internal/plugin/OverridePlugin';
-import { markLazyApiSafePlugin } from '../../internal/utils/mergePlugins';
 import type { DefinitionOf } from '../plugin';
 import { AffinityPlugin } from './affinity';
 import { DebugPlugin } from './debug';
@@ -9,10 +8,6 @@ import { HtmlPlugin } from './html';
 import { InputRulesPlugin } from './input-rules/InputRulesPlugin';
 import { BaseParagraphPlugin } from './paragraph';
 import { TransferPlugin } from './TransferPlugin';
-
-markLazyApiSafePlugin(DebugPlugin);
-markLazyApiSafePlugin(DOMPlugin);
-markLazyApiSafePlugin(HtmlPlugin);
 
 export type CorePlugins = readonly [
   typeof DebugPlugin,
