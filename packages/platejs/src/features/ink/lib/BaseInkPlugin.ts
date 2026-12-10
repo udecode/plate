@@ -3,7 +3,6 @@ import { nanoid } from 'nanoid';
 import { definePlugin, type Editor, txLocate } from '../../../core';
 import {
   defineRuntimePlugin,
-  type Descendant,
   getActiveEditorUpdateId,
   getInternalEditorRuntimeOwner,
   getRecordSetVersion,
@@ -11,7 +10,6 @@ import {
   getValueRecords,
   isEditorDraftView,
   isProposeOnlyView,
-  type Node,
   NodeApi,
   type NodeKey,
   PathApi,
@@ -42,6 +40,12 @@ import {
   roundSample,
 } from './inkCodec.internal';
 import {
+  type InkLifecycleCodec,
+  hasPendingInkLifecycle,
+  reconcileInkLifecycle,
+  recordInkTransactionChange,
+} from './inkLifecycle.internal';
+import {
   INK_VOID,
   inkHolds,
   inkPassageWords,
@@ -54,7 +58,6 @@ import {
   byMark,
   COPIES,
   DIGITIZED,
-  idOf,
   isInkMarkShown,
   MARKS,
   ROUNDS,
@@ -87,24 +90,6 @@ import {
 
 const recordSetIds = (version: RecordSetVersion) =>
   recordSetChanges(null, version);
-
-const getDocumentValueNode = (
-  value: Readonly<{ children: readonly Descendant[] }>,
-  path: readonly number[]
-): Descendant | null => {
-  if (path.length === 0) return null;
-
-  let nodes: readonly Descendant[] = value.children;
-  let current: Descendant | undefined;
-
-  for (const index of path) {
-    current = nodes[index];
-    if (!current) return null;
-    nodes = NodeApi.isElement(current) ? current.children : [];
-  }
-
-  return current ?? null;
-};
 
 export { encodeInkStrokePayload };
 
@@ -443,7 +428,7 @@ const inkRecords = defineRuntimePlugin('inkRecords', {
   },
   update: ({ editor, tx }) => ({
     cleanup: txLocate(false, () => {
-      flushPendingCleanup(editor, tx);
+      reconcileInkLifecycle(editor, tx, inkLifecycleCodec);
     }),
   }),
 });
@@ -877,36 +862,6 @@ const markIn = (id: string, record: SavedRecord, copies: RecordSetVersion) => {
   return mark;
 };
 
-type PendingCleanup = {
-  emptiedBlocks: Set<string>;
-  removedBlocks: Set<string>;
-};
-
-const pendingCleanups = new WeakMap<object, PendingCleanup>();
-
-const cleanupFor = (editor: Parameters<typeof getActiveEditorUpdateId>[0]) => {
-  const updateId = getActiveEditorUpdateId(editor);
-
-  if (!updateId) return undefined;
-
-  let pending = pendingCleanups.get(updateId);
-
-  if (!pending) {
-    pending = { emptiedBlocks: new Set(), removedBlocks: new Set() };
-    pendingCleanups.set(updateId, pending);
-  }
-
-  return pending;
-};
-
-const hasPendingCleanup = (
-  editor: Parameters<typeof getActiveEditorUpdateId>[0]
-) => {
-  const updateId = getActiveEditorUpdateId(editor);
-
-  return updateId !== null && pendingCleanups.has(updateId);
-};
-
 const CLUSTER_PAD = 10;
 
 const stringListOf = (value: unknown): readonly string[] | undefined => {
@@ -1224,104 +1179,70 @@ const clusterPassageMarks = (
   );
 };
 
-const flushPendingCleanup = (
-  editor: Parameters<typeof getActiveEditorUpdateId>[0],
-  tx: {
-    nodes: { byId: (id: string) => Readonly<{ node: Node }> | null };
-    records: { drop: (set: string, id: string) => void };
-    schema: Parameters<typeof inkText>[0] &
-      Readonly<{ isObject: (node: Node) => boolean }>;
-    tags: { has: (tag: string) => boolean };
+const writeEncodedMark = (
+  tx: Readonly<{
+    records: Readonly<{
+      drop: (set: string, id: string) => void;
+      put: (set: string, id: string, record: SavedRecord) => void;
+    }>;
     value: () => Parameters<typeof getValueRecords>[0];
-  }
+  }>,
+  id: string,
+  encoded: Readonly<{
+    copies: ReadonlyArray<Readonly<{ id: string; record: SavedRecord }>>;
+    mark: SavedRecord;
+  }>,
+  points: string,
+  replaceExisting: boolean
 ) => {
-  if (
-    tx.tags.has('collaboration') ||
-    tx.tags.has('historic') ||
-    isEditorDraftView(editor)
-  ) {
-    return;
-  }
+  const existingCopies = getRecordSetVersion(
+    getValueRecords(tx.value()),
+    COPIES
+  );
+  const copyIds: string[] = [];
 
-  const updateId = getActiveEditorUpdateId(editor);
+  for (const copy of encoded.copies) {
+    let copyId = copy.id;
+    let existing = readRecord(existingCopies, copyId);
 
-  if (!updateId) return;
-
-  const pending = pendingCleanups.get(updateId);
-
-  if (!pending) return;
-  pendingCleanups.delete(updateId);
-
-  const deadBlocks = new Set<string>();
-
-  for (const id of pending.removedBlocks) {
-    if (!tx.nodes.byId(id)) deadBlocks.add(id);
-  }
-
-  const emptiedBlocks = new Set<string>();
-
-  for (const id of pending.emptiedBlocks) {
-    const holder = tx.nodes.byId(id);
-
-    if (
-      holder &&
-      !tx.schema.isVoid(holder.node) &&
-      !tx.schema.isObject(holder.node) &&
-      inkText(tx.schema, holder.node).text.trim().length === 0
+    while (
+      existing !== undefined &&
+      (Object.keys(existing).length !== Object.keys(copy.record).length ||
+        !sameFields(copy.record, existing))
     ) {
-      emptiedBlocks.add(id);
+      copyId = `${copy.id}_${nanoid(6)}`;
+      existing = readRecord(existingCopies, copyId);
+    }
+    copyIds.push(copyId);
+    if (existing === undefined) {
+      tx.records.put(COPIES, copyId, copy.record);
     }
   }
-  if (deadBlocks.size === 0 && emptiedBlocks.size === 0) return;
-
-  const store = getValueRecords(tx.value());
-  const marks = getRecordSetVersion(store, MARKS);
-  const copies = getRecordSetVersion(store, COPIES);
-
-  if (!marks || !copies) return;
-
-  const toDrop: string[] = [];
-
-  for (const id of recordSetIds(marks)) {
-    const record = readRecord(marks, id);
-
-    if (!record || !canRemoveMarkAuthor(editor, record.author)) continue;
-
-    const isMargin = record.side !== undefined;
-
-    for (const copyId of copiesOf(record) ?? []) {
-      const copyRec = readRecord(copies, copyId);
-
-      if (!copyRec || typeof copyRec.block !== 'string') continue;
-      if (deadBlocks.has(copyRec.block)) {
-        toDrop.push(id);
-        break;
-      }
-      if (
-        !isMargin &&
-        typeof copyRec.lines === 'string' &&
-        copyRec.lines.length > 0 &&
-        emptiedBlocks.has(copyRec.block)
-      ) {
-        toDrop.push(id);
-        break;
-      }
-    }
-  }
-  if (toDrop.length === 0) return;
-
-  const digitized = getRecordSetVersion(store, DIGITIZED);
-
-  for (const id of toDrop) {
+  if (replaceExisting) {
     tx.records.drop(MARKS, id);
-    if (readRecord(digitized, id)) tx.records.drop(DIGITIZED, id);
   }
+  tx.records.put(MARKS, id, {
+    ...encoded.mark,
+    copies: copyIds.join(' '),
+    points,
+  });
+};
+
+const inkLifecycleCodec: InkLifecycleCodec = {
+  canRemoveMarkAuthor,
+  copiesOf,
+  decodeMark: markIn,
+  encodeMark,
+  readCopy: copyIn,
+  writeEncodedMark,
 };
 
 /**
  * Pen marks on a document's text or void blocks, saved as records of the
- * document value. Deleting a marked block or emptying a marked text block
- * removes its marks in the same transaction so undo restores both together.
+ * document value. Deleting a marked block, emptying a marked text block, or
+ * purely deleting a mark's anchored words removes its marks in the same
+ * transaction so undo restores both together. Splitting or merging paragraphs
+ * migrates surviving marks onto the surviving block while preserving mark ids.
  */
 export const BaseInkPlugin = definePlugin('ink', {
   corrections: [
@@ -1329,21 +1250,21 @@ export const BaseInkPlugin = definePlugin('ink', {
       event: 'children',
       query: 'root',
       correct: ({ editor, tx }) => {
-        if (hasPendingCleanup(editor)) tx.inkRecords.cleanup();
+        if (hasPendingInkLifecycle(editor)) tx.inkRecords.cleanup();
       },
     },
     {
       event: 'properties',
       query: 'root',
       correct: ({ editor, tx }) => {
-        if (hasPendingCleanup(editor)) tx.inkRecords.cleanup();
+        if (hasPendingInkLifecycle(editor)) tx.inkRecords.cleanup();
       },
     },
     {
       event: 'content',
       query: 'root',
       correct: ({ editor, tx }) => {
-        if (hasPendingCleanup(editor)) tx.inkRecords.cleanup();
+        if (hasPendingInkLifecycle(editor)) tx.inkRecords.cleanup();
       },
     },
   ],
@@ -1359,64 +1280,15 @@ export const BaseInkPlugin = definePlugin('ink', {
     commit: ({ commit, editor }) => {
       advanceInkPlaces(editor, commit);
     },
-    transactionChange: ({ after, before, changed, editor, tx }) => {
-      if (
-        tx.tags.has('collaboration') ||
-        tx.tags.has('historic') ||
-        isEditorDraftView(editor)
-      ) {
-        return;
-      }
-
-      const pending = cleanupFor(editor);
-
-      if (!pending) return;
-
-      if (changed.has('structure') || changed.has('properties')) {
-        for (const { node } of changed.removed()) {
-          const id = idOf(node);
-
-          if (id) pending.removedBlocks.add(id);
-        }
-        if (!changed.has('structure')) {
-          for (const path of changed.paths()) {
-            const id = idOf(getDocumentValueNode(before, path));
-
-            if (id && id !== idOf(getDocumentValueNode(after, path))) {
-              pending.removedBlocks.add(id);
-            }
-          }
-        }
-      }
-      if (changed.has('text') || changed.has('structure')) {
-        for (const path of changed.paths()) {
-          for (let len = path.length; len >= 1; len -= 1) {
-            const beforeNode = getDocumentValueNode(before, path.slice(0, len));
-            const id = idOf(beforeNode);
-
-            if (!id || !beforeNode) continue;
-            if (
-              tx.schema.isVoid(beforeNode) ||
-              tx.schema.isObject(beforeNode)
-            ) {
-              break;
-            }
-            if (inkText(tx.schema, beforeNode).text.trim().length > 0) {
-              const afterHolder = tx.nodes.byId(id);
-
-              if (
-                afterHolder &&
-                !tx.schema.isVoid(afterHolder.node) &&
-                !tx.schema.isObject(afterHolder.node) &&
-                inkText(tx.schema, afterHolder.node).text.trim().length === 0
-              ) {
-                pending.emptiedBlocks.add(id);
-              }
-            }
-            break;
-          }
-        }
-      }
+    transactionChange: ({ after, before, change, changed, editor, tx }) => {
+      recordInkTransactionChange({
+        after,
+        before,
+        change,
+        changed,
+        editor,
+        tx,
+      });
     },
   },
   read: ({ editor, state }) => {
@@ -2092,7 +1964,7 @@ export const BaseInkPlugin = definePlugin('ink', {
      * `InkMarkInput` says.
      */
     add: txStored((input: InkMarkInput) => {
-      const { copies, mark } = encodeMark(
+      const encoded = encodeMark(
         input,
         readEditorAuthor(editor),
         (block, text) => {
@@ -2107,34 +1979,7 @@ export const BaseInkPlugin = definePlugin('ink', {
       const points = encodeSamples(input.samples);
       const id = `m_${nanoid()}`;
 
-      const existingCopies = getRecordSetVersion(
-        getValueRecords(tx.value()),
-        COPIES
-      );
-      const copyIds: string[] = [];
-
-      for (const copy of copies) {
-        let copyId = copy.id;
-        let existing = readRecord(existingCopies, copyId);
-
-        while (
-          existing !== undefined &&
-          (Object.keys(existing).length !== Object.keys(copy.record).length ||
-            !sameFields(copy.record, existing))
-        ) {
-          copyId = `${copy.id}_${nanoid(6)}`;
-          existing = readRecord(existingCopies, copyId);
-        }
-        copyIds.push(copyId);
-        if (existing === undefined) {
-          tx.records.put(COPIES, copyId, copy.record);
-        }
-      }
-      tx.records.put(MARKS, id, {
-        ...mark,
-        copies: copyIds.join(' '),
-        points,
-      });
+      writeEncodedMark(tx, id, encoded, points, false);
 
       return id;
     }),
