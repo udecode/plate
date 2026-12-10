@@ -58,6 +58,7 @@ export const steps = [
       'packages/plitejs/dist',
       'packages/platejs/dist',
       'packages/cli/dist',
+      'apps/www/.registry-build',
     ],
     after: ['public-types'],
     private: true,
