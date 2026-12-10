@@ -1077,14 +1077,16 @@ const sameJson = (left: unknown, right: unknown): boolean => {
  * place. Its state record keeps the reader's own choices: a seat count or
  * tracker status the board changed is written through, a selected tier the
  * board removed falls back to the spec's, and billing and filter stay as they
- * are. The update joins the board edit's undo step unless `history` is `new`.
- * Returns whether anything changed.
+ * are. Derived board-to-block updates skip history by default so undoing or
+ * redoing a board edit stays a single step and re-derives the block; pass
+ * `history: 'new'` to record a standalone undo batch. Returns whether anything
+ * changed.
  */
 export const syncSketchBlockSpec = (
   editor: Editor,
   blockId: string,
   spec: LiveBlockSpec,
-  options?: Readonly<{ history?: 'merge' | 'new' }>
+  options?: Readonly<{ history?: 'new' | 'skip' }>
 ): boolean => {
   const next = sanitizeLiveBlockSpec(spec);
   const node = editor.read.nodes.byId(blockId)?.node;
@@ -1141,7 +1143,7 @@ export const syncSketchBlockSpec = (
       if (options?.history === 'new') {
         tx.history.newBatch();
       } else {
-        tx.history.merge();
+        tx.history.skip();
       }
     }
     if (specChanged) {
