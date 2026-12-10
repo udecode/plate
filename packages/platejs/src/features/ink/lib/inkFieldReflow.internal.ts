@@ -7,7 +7,6 @@ import type {
 } from './BaseInkPlugin';
 import { type InkMatchedRun, lineOf } from './inkAnchor.internal';
 import {
-  type InkLiveSegment,
   type Pt,
   clamp,
   collectMultiBlockGeometry,
@@ -17,9 +16,14 @@ import {
   partitionTargetComponents,
   signedArea,
 } from './inkFieldContour.internal';
-import type { InkBox, InkLiveBlock } from './inkMatch.internal';
-
-export type { InkLiveSegment } from './inkFieldContour.internal';
+import {
+  type InkBox,
+  type InkLiveBlock,
+  type InkLiveSegment,
+  boundsOfSamples,
+  isVerticalSpanStroke,
+  stretchVerticalSpan,
+} from './inkGeometry.internal';
 
 export type InkFieldReflowResult = Readonly<{
   dx: number;
@@ -911,58 +915,26 @@ export const reflowMultiBlockInlineMark = ({
     savedRight,
     savedTop,
   } = geom;
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  let pathLen = 0;
-
-  for (let i = 0; i < samples.length; i += 1) {
-    const [x, y] = samples[i];
-
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-    if (i > 0) {
-      pathLen += Math.hypot(x - samples[i - 1][0], y - samples[i - 1][1]);
-    }
-  }
-
-  const width = maxX - minX;
-  const height = maxY - minY;
+  const { height, maxX, maxY, minX, minY, width } = boundsOfSamples(samples);
   const firstS = samples[0];
   const lastS = samples.at(-1);
 
   if (!lastS) return undefined;
   const savedH = Math.max(1, savedBottom - savedTop);
 
-  if (
-    height >= 1.6 * avgLh &&
-    width <= 0.5 * height &&
-    pathLen > 0 &&
-    Math.abs(lastS[1] - firstS[1]) >= 0.7 * pathLen
-  ) {
+  if (isVerticalSpanStroke(samples, avgLh)) {
     const liveMinY = Math.min(...allSegs.map((s) => s.box.top));
     const liveMaxY = Math.max(...allSegs.map((s) => s.box.top + s.box.height));
-    const liveH = Math.max(1, liveMaxY - liveMinY);
-    const liveTop = originY + liveMinY;
-    const scale = liveH / savedH;
 
-    if (scale >= 0.35 && scale <= 4) {
-      const stretched: InkSample[] = samples.map(([x, y, p, t]) => [
-        x,
-        y < savedTop
-          ? liveTop + (y - savedTop)
-          : y > savedBottom
-            ? liveTop + liveH + (y - savedBottom)
-            : liveTop + ((y - savedTop) / savedH) * liveH,
-        p,
-        t,
-      ]);
-
-      return { dx: originX - first.block.left, dy: 0, strokes: [stretched] };
-    }
+    return stretchVerticalSpan(
+      samples,
+      savedTop,
+      savedBottom,
+      originY + liveMinY,
+      originY + liveMaxY,
+      avgLh,
+      originX - first.block.left
+    );
   }
 
   const diag = Math.hypot(width, height);

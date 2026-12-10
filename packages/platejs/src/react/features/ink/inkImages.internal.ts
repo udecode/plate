@@ -8,6 +8,12 @@ import {
 } from '../../../features/ink/lib/inkMatch.internal';
 import type { Editor } from '../../core';
 import {
+  type DrawableMark,
+  type PlacedImageMark,
+  buildPassageFrameBounds,
+  paintInkMarks,
+} from './inkCanvasPaint.internal';
+import {
   type InkLayerOrigin,
   type InkMeasuredBlock,
   inkBoxIn,
@@ -18,11 +24,7 @@ import {
 import type { InkImagesOptions, InkPassageImages } from './InkPlugin';
 import {
   type CapturedVoidMedia,
-  type DrawableMark,
-  type PlacedImageMark,
-  buildPassageFrameBounds,
   captureVoidPassage,
-  paintInkMarks,
   paintVoidMedia,
   voidLiveOf,
 } from './inkVoidImages.internal';
@@ -86,7 +88,7 @@ type CapturedPassage = Readonly<{
   frames: readonly CapturedFrame[];
   height: number;
   priorMarkIds: ReadonlySet<string>;
-  scale: 1 | 2;
+  scale: number;
   width: number;
 }>;
 

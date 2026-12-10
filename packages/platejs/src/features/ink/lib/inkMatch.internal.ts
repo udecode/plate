@@ -10,7 +10,6 @@ import {
 import type {
   InkBox,
   InkCopy,
-  InkLine,
   InkMark,
   InkMarkBlock,
   InkPassageWord,
@@ -30,6 +29,7 @@ import {
 } from './inkAnchor.internal';
 import { digest } from './inkCodec.internal';
 import { reflowMultiBlockInlineMark } from './inkFieldReflow.internal';
+import type { InkLiveBlock } from './inkGeometry.internal';
 import {
   reflowInlineMark,
   reflowMarginMark,
@@ -39,20 +39,13 @@ import {
 export {
   gapAround,
   type InkBox,
+  type InkLiveBlock,
   INK_VOID,
   type InkText,
   inkHolds,
   lineOf,
   lineStart,
 };
-
-export type InkLiveBlock = Readonly<{
-  box: InkBox;
-  line: (offset: number) => InkLine | undefined;
-  measure: (start: number, end: number) => InkBox | undefined;
-  text: string;
-  voids?: string;
-}>;
 
 export type InkMargins = Readonly<{ left: number; right: number }>;
 
@@ -506,7 +499,10 @@ export const placeMark = ({
     const { side } = mark.margin;
     const marginDx =
       side === 'left'
-        ? now.box.left - block.left
+        ? blocks.length > 1
+          ? Math.min(...blocks.map((b) => b.now.box.left)) -
+            Math.min(...blocks.map((b) => b.block.left))
+          : now.box.left - block.left
         : blocks.length > 1
           ? Math.max(...blocks.map((b) => b.now.box.left + b.now.box.width)) -
             Math.max(...blocks.map((b) => b.block.left + b.copy.width))

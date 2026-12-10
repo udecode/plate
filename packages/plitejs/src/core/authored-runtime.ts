@@ -26,6 +26,7 @@ import { definePluginPoint } from './plugin-point';
 import { toInternalRoot } from './public-root';
 import type { CompiledEditorSchema } from './schema-compiler';
 import type { SensitivityLabel } from './sensitivity';
+import { isBoundToSharedRoom } from './shared-room';
 
 /** Access level granted by a sync room for a connection or server turn. */
 export type SyncAccess = 'read' | 'suggest' | 'edit';
@@ -879,4 +880,5 @@ export const notifySyncPolicySubscribers = (editor: Editor): void => {
 /** @internal */
 export const readEditorSyncAccess = (editor: Editor): SyncAccess | undefined =>
   SYNC_ACCESS_READERS.get(getEditorRuntimeOwner(editor))?.() ??
-  SYNC_POLICY_READERS.get(getEditorRuntimeOwner(editor))?.()?.access;
+  SYNC_POLICY_READERS.get(getEditorRuntimeOwner(editor))?.()?.access ??
+  (isBoundToSharedRoom(editor) ? 'edit' : undefined);

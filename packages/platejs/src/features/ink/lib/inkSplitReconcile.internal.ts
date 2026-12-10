@@ -54,6 +54,7 @@ type EncodedMark = Readonly<{
 }>;
 
 export type InkLifecycleCodec = Readonly<{
+  canReclaimSupersededCopies: (editor: RuntimeAnyEditor) => boolean;
   canRemoveMarkAuthor: (editor: RuntimeAnyEditor, author: unknown) => boolean;
   copiesOf: (record: SavedRecord) => readonly string[] | null;
   decodeMark: (

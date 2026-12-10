@@ -698,7 +698,11 @@ export const reconcileInkLifecycle = (
     }
   }
 
-  if (tx.tags.has('history-skip') && supersededCopies.size > 0) {
+  if (
+    tx.tags.has('history-skip') &&
+    supersededCopies.size > 0 &&
+    codec.canReclaimSupersededCopies(editor)
+  ) {
     const finalStore = getValueRecords(tx.value());
     const finalMarks = getRecordSetVersion(finalStore, MARKS);
     const finalCopies = getRecordSetVersion(finalStore, COPIES);

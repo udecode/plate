@@ -429,8 +429,8 @@ export const isTypoEdit = (savedWord: string, liveWord: string): boolean => {
     liveWord.length > MAX_TYPO_WORD_LEN ||
     /\s/u.test(savedWord) ||
     /\s/u.test(liveWord) ||
-    /\d/.test(savedWord) ||
-    /\d/.test(liveWord) ||
+    /\p{Nd}/u.test(savedWord) ||
+    /\p{Nd}/u.test(liveWord) ||
     savedWord.includes(INK_VOID) ||
     liveWord.includes(INK_VOID)
   ) {

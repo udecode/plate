@@ -295,7 +295,10 @@ const sliceWorkingBlock = (
     ? estimateLeftTrim(firstLine, firstStart, sliceStart, runs, direction)
     : 0;
   const shiftOriginX =
-    keptIndices.length === 1 && leftTrim > 0 && prefix.length === 0;
+    runs.length > 0 &&
+    keptIndices.length === 1 &&
+    leftTrim > 0 &&
+    prefix.length === 0;
   const shiftedRuns = shiftRuns(
     runs,
     -sliceStart,
@@ -316,7 +319,7 @@ const sliceWorkingBlock = (
     let nextWidth = orig.width;
 
     if (pos === 0 && leftTrim > 0) {
-      if (!shiftOriginX) nextLeft = orig.left + leftTrim;
+      if (!shiftOriginX && runs.length > 0) nextLeft = orig.left + leftTrim;
       nextWidth = Math.max(0, orig.width - leftTrim);
     }
     if (idx === lastIdx && sliceEnd < orig.end) {
@@ -384,6 +387,7 @@ const sliceWorkingBlock = (
   const firstBase = baseLines[0];
 
   if (
+    runs.length > 0 &&
     direction !== 'rtl' &&
     baseLines.length === 1 &&
     firstBase &&
@@ -830,6 +834,13 @@ export const applyMergeToWorkingMark = (
         );
       }
     }
+  } else {
+    copyTrim = copyOffsetFor(
+      secondBlock,
+      merge.beforeSecondText,
+      merge.mergeRightTrim,
+      secondBlock.text.length
+    );
   }
 
   const migratedSecond = sliceWorkingBlock(

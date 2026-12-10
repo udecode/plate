@@ -528,13 +528,15 @@ const createSyntheticLiveBlock = (
   text: string,
   voids: string | undefined,
   lines: readonly InkLine[],
-  width: number
+  width: number,
+  originLeft = 0,
+  originTop = 0
 ): InkLiveBlock => {
   const lastLine = lines.at(-1);
   const height = lastLine
     ? lastLine.top + lastLine.height
     : DEFAULT_LINE_HEIGHT;
-  const box: InkBox = { height, left: 0, top: 0, width };
+  const box: InkBox = { height, left: originLeft, top: originTop, width };
 
   return {
     box,
@@ -773,26 +775,6 @@ const savedCopyGeometryHolds = (
         ) {
           return false;
         }
-
-        const start = lineStart(lines, idx);
-        const len = Math.max(1, line.end - start);
-
-        if (
-          mark.direction !== 'rtl' &&
-          run.start === start &&
-          Math.abs(run.left - line.left) > 4
-        ) {
-          return false;
-        }
-
-        const expectedX =
-          mark.direction === 'rtl'
-            ? line.left + line.width * (1 - (run.end - start) / len)
-            : line.left + line.width * ((run.start - start) / len);
-
-        if (Math.abs(run.left - expectedX) > Math.max(24, line.width * 0.25)) {
-          return false;
-        }
       }
     }
   }
@@ -979,12 +961,32 @@ export function renderInkPassageSvgFor(
     let strokes: ReadonlyArray<readonly InkSample[]> | undefined;
 
     if (!allExactSingleCopy) {
-      const liveForMark = resolvedCopies.map((c) => {
+      const primaryGeom = options?.lineBoxes?.[passage.block]?.blockGeometry;
+      const primaryRect =
+        primaryGeom?.relativeRect ?? primaryGeom?.viewportRect;
+      const liveForMark = resolvedCopies.map((c, copyIndex) => {
         if (c.block === passage.block) return syntheticLive;
 
         const siblingHolder = readShownElementById(editor, c.block);
 
         if (!siblingHolder) return undefined;
+
+        const sibEntry = mark.blocks[copyIndex];
+        const sibGeom = options?.lineBoxes?.[c.block]?.blockGeometry;
+        const sibRect = sibGeom?.relativeRect ?? sibGeom?.viewportRect;
+        const sibOriginLeft =
+          primaryRect && sibRect
+            ? sibRect.left - primaryRect.left
+            : sibEntry
+              ? sibEntry.left - blockEntry.left
+              : 0;
+        const sibOriginTop =
+          primaryRect && sibRect
+            ? sibRect.top - primaryRect.top
+            : sibEntry
+              ? sibEntry.top - blockEntry.top
+              : 0;
+
         if (
           c.lines.length === 0 &&
           (editor.read.schema.isVoid(siblingHolder.node) ||
@@ -993,8 +995,8 @@ export function renderInkPassageSvgFor(
           return {
             box: {
               height: Math.max(1, c.height),
-              left: 0,
-              top: 0,
+              left: sibOriginLeft,
+              top: sibOriginTop,
               width: Math.max(1, c.width),
             },
             line: () => undefined,
@@ -1023,7 +1025,9 @@ export function renderInkPassageSvgFor(
           siblingNow.text,
           siblingNow.voids,
           siblingLines,
-          siblingMeasured ? siblingMeasured.width : siblingMetrics.width
+          siblingMeasured ? siblingMeasured.width : siblingMetrics.width,
+          sibOriginLeft,
+          sibOriginTop
         );
       });
       const singleBlockCopy =

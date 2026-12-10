@@ -381,11 +381,17 @@ const pendingSplitReconcile = new WeakSet<object>();
 const historyReferencedCopyIds = (
   editor: RuntimeAnyEditor
 ): ReadonlySet<string> => {
+  type HistoryBatchLike = Readonly<{
+    change: { toJSON(): unknown };
+    fallback?: HistoryBatchLike;
+    rest?: { toJSON(): unknown };
+    unsettle?: { toJSON(): unknown };
+  }>;
   const readHistory = (
     editor.read as {
       history?: () => Readonly<{
-        redos: ReadonlyArray<{ change: { toJSON(): unknown } }>;
-        undos: ReadonlyArray<{ change: { toJSON(): unknown } }>;
+        redos: readonly HistoryBatchLike[];
+        undos: readonly HistoryBatchLike[];
       }>;
     }
   ).history;
@@ -402,15 +408,24 @@ const historyReferencedCopyIds = (
 
   const ids = new Set<string>();
   const collectRecord = (rec: unknown) => {
-    if (!rec || typeof rec !== 'object') return;
-    for (const cid of copiesOf(rec as Readonly<Record<string, unknown>>) ??
+    let parsed: unknown = rec;
+
+    if (typeof parsed === 'string') {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch {
+        return;
+      }
+    }
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const cid of copiesOf(parsed as Readonly<Record<string, unknown>>) ??
       []) {
       ids.add(cid);
     }
   };
-
-  for (const batch of [...history.undos, ...history.redos]) {
-    const json = batch.change.toJSON() as {
+  const collectChange = (change: { toJSON(): unknown } | undefined) => {
+    if (!change) return;
+    const json = change.toJSON() as {
       records?: Record<string, Record<string, unknown>>;
       steps?: ReadonlyArray<Record<string, unknown>>;
     };
@@ -434,6 +449,17 @@ const historyReferencedCopyIds = (
     if (markOps && typeof markOps === 'object') {
       for (const val of Object.values(markOps)) collectRecord(val);
     }
+  };
+  const collectBatch = (batch: HistoryBatchLike | undefined) => {
+    if (!batch) return;
+    collectChange(batch.change);
+    collectChange(batch.unsettle);
+    collectChange(batch.rest);
+    collectBatch(batch.fallback);
+  };
+
+  for (const batch of [...history.undos, ...history.redos]) {
+    collectBatch(batch);
   }
 
   return ids;
@@ -1223,6 +1249,8 @@ const writeEncodedMark = (
 };
 
 const inkLifecycleCodec: InkLifecycleCodec = {
+  canReclaimSupersededCopies: (editor) =>
+    readEditorSyncAccess(editor) === undefined,
   canRemoveMarkAuthor,
   copiesOf,
   decodeMark: markIn,

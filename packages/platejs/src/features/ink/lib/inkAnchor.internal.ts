@@ -340,11 +340,23 @@ const mapElasticSpan = (
   for (let i = 1; i < hits.length; i += 1) {
     const prev = hits[i - 1];
     const curr = hits[i];
-    const sg = copyText.slice(prev.aEnd, curr.aStart).trim();
+    const rawGap = copyText.slice(prev.aEnd, curr.aStart);
+    const sg = rawGap.trim();
     const lg = liveText.slice(prev.bEnd, curr.bStart).trim();
 
     if (sg.length === 0) {
       if (lg.includes(INK_VOID)) return undefined;
+      const atWhitespaceBoundary =
+        /\s/u.test(rawGap) ||
+        (prev.aEnd > prev.aStart && /\s/u.test(copyText[prev.aEnd - 1])) ||
+        (curr.aEnd > curr.aStart && /\s/u.test(copyText[curr.aStart]));
+
+      if (!atWhitespaceBoundary) {
+        const savedWord = copyText.slice(prev.aStart, curr.aEnd);
+        const liveWord = liveText.slice(prev.bStart, curr.bEnd);
+
+        if (!isTypoEdit(savedWord, liveWord)) return undefined;
+      }
       continue;
     }
     if (lg.length === 0 || !isTypoEdit(sg, lg)) return undefined;
