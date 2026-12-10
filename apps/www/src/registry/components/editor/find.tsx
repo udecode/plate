@@ -1384,7 +1384,6 @@ function FindBar({
           'pointer-events-auto ms-auto me-2 flex w-[min(30rem,calc(100%-1rem))] flex-col gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-lg',
           !isPortaled && 'mt-2 sm:mt-0'
         )}
-        data-editor-keep-selection-visible=""
         data-slot="find-bar"
         data-state={showReplace ? 'replace' : 'find'}
         onBlurCapture={(event) => {
