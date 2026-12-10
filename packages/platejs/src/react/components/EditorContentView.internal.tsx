@@ -180,12 +180,22 @@ export function useEditorContentView<TExtra extends object>({
     element: HTMLDivElement;
     generation: number;
   } | null>(null);
+  const tapOrderCleanupRef = useRef<(() => void) | undefined>(undefined);
+  const tapOrderWindowRef = useRef<Window | null>(null);
   const [viewGeneration, setViewGeneration] = React.useState(0);
   React.useInsertionEffect(() => {
     generationRef.current = viewGeneration;
   }, [viewGeneration]);
   const bindEditable = React.useCallback((element: HTMLDivElement | null) => {
     editableRef.current = element;
+    const nextView = element?.ownerDocument.defaultView ?? null;
+    if (nextView !== tapOrderWindowRef.current) {
+      tapOrderCleanupRef.current?.();
+      tapOrderCleanupRef.current = element
+        ? attachTapOrderRecorder(element)
+        : undefined;
+      tapOrderWindowRef.current = tapOrderCleanupRef.current ? nextView : null;
+    }
     if (!element) return;
     const generation = generationRef.current;
     const previous = previousElementRef.current;
@@ -667,35 +677,31 @@ function EditorContentBranch<TExtra extends object>({
   }, [hasEditorPlaceholder]);
 
   useIsomorphicLayoutEffect(() => {
+    if (builtInShellMask === 0) return undefined;
+
     const cleanups: Array<() => void> = [];
-    const stopTapOrder = attachTapOrderRecorder(editableRef.current);
+    const attachContext = {
+      editor,
+      getHasEditorPlaceholder: () => hasEditorPlaceholderRef.current,
+      requestPostCommitFlush: (flush: () => void) =>
+        setListFlush((prev) => ({ flush, tick: (prev?.tick ?? 0) + 1 })),
+      setBlockPlaceholderSync: (sync: (() => void) | null) => {
+        blockPlaceholderSyncRef.current = sync;
+      },
+      store: renderedAttributeStore,
+    };
 
-    if (stopTapOrder) cleanups.push(stopTapOrder);
+    for (const bit of BUILT_IN_SHELL_BITS) {
+      if ((builtInShellMask & bit) === 0) continue;
+      const stop = getBuiltInShellAttacher(bit)?.(attachContext);
 
-    if (builtInShellMask !== 0) {
-      const attachContext = {
-        editor,
-        getHasEditorPlaceholder: () => hasEditorPlaceholderRef.current,
-        requestPostCommitFlush: (flush: () => void) =>
-          setListFlush((prev) => ({ flush, tick: (prev?.tick ?? 0) + 1 })),
-        setBlockPlaceholderSync: (sync: (() => void) | null) => {
-          blockPlaceholderSyncRef.current = sync;
-        },
-        store: renderedAttributeStore,
-      };
-
-      for (const bit of BUILT_IN_SHELL_BITS) {
-        if ((builtInShellMask & bit) === 0) continue;
-        const stop = getBuiltInShellAttacher(bit)?.(attachContext);
-
-        if (stop) cleanups.push(stop);
-      }
+      if (stop) cleanups.push(stop);
     }
 
     return () => {
       for (let i = cleanups.length - 1; i >= 0; i -= 1) cleanups[i]?.();
     };
-  }, [builtInShellMask, editableRef, editor, renderedAttributeStore]);
+  }, [builtInShellMask, editor, renderedAttributeStore]);
 
   const domFrozen = React.use(PlateDOMEditabilityFreezeContext);
   const [inkDrawActive, setInkDrawActive] = React.useState(false);

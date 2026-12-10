@@ -5,7 +5,10 @@ import {
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
-import { getLastDeliveredCommitVersion } from '../../core/public-state';
+import {
+  flushEditorViewState,
+  getLastDeliveredCommitVersion,
+} from '../../core/public-state';
 import { getPlacementGeneration } from '../../core/view-carets';
 import { containsShadowAware } from '../../dom';
 import {
@@ -76,9 +79,12 @@ export const createEditableSurfaceSlots = ({
   const sync = () => {
     const props = getProps();
 
-    syncSlot('surface', [props.readOnlyProp], () =>
-      registerEditorSurface(editor, props.readOnlyProp)
-    );
+    const hadSurface = slots.has('surface');
+    syncSlot('surface', [props.readOnlyProp], () => {
+      const stop = registerEditorSurface(editor, props.readOnlyProp);
+      if (hadSurface) flushEditorViewState(editor);
+      return stop;
+    });
 
     const { decorationStore, usesNativeBlockFlow: notifyExternalText } = props;
     syncSlot('deco', [decorationStore, notifyExternalText], () => {
