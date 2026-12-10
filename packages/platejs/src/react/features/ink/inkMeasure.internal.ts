@@ -600,3 +600,13 @@ export const sameInkLayout = (
     before.every((box, index) => sameInkBox(box, after[index]))
   );
 };
+
+export const normalizeRulerAngle = (raw: number): number => {
+  if (!Number.isFinite(raw)) return 0;
+
+  let deg = ((((raw + 180) % 360) + 360) % 360) - 180;
+
+  if (deg === -180) deg = 180;
+
+  return Math.round(deg * 10) / 10;
+};

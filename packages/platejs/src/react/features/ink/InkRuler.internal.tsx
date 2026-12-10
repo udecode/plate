@@ -2,7 +2,11 @@ import * as React from 'react';
 
 import type { InkRulerState, InkTool } from '../../../features/ink/lib';
 import { type Editor, useViewStore } from '../../core';
-import { inkLayerOriginOf, inkPointIn } from './inkMeasure.internal';
+import {
+  inkLayerOriginOf,
+  inkPointIn,
+  normalizeRulerAngle,
+} from './inkMeasure.internal';
 import { InkPlugin } from './InkPlugin';
 
 const RULER_WIDTH = 440;
@@ -16,16 +20,6 @@ const SNAP_ANGLES = [
 const MAGNETIC_DEG = 3.5;
 
 const toRad = (deg: number) => (deg * Math.PI) / 180;
-
-export const normalizeRulerAngle = (raw: number): number => {
-  if (!Number.isFinite(raw)) return 0;
-
-  let deg = ((((raw + 180) % 360) + 360) % 360) - 180;
-
-  if (deg === -180) deg = 180;
-
-  return Math.round(deg * 10) / 10;
-};
 
 const snapAngle = (raw: number, shiftKey: boolean): number => {
   const deg = normalizeRulerAngle(raw);

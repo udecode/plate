@@ -29,12 +29,12 @@ import {
 } from './inkAnchor.internal';
 import { renderInkPassageImages } from './inkImages.internal';
 import { requestInkExitFocus } from './inkInput.internal';
+import { normalizeRulerAngle } from './inkMeasure.internal';
 import {
   type InkReplayOptions,
   startInkReplay,
   stopInkReplay,
 } from './inkReplay.internal';
-import { normalizeRulerAngle } from './InkRuler.internal';
 import {
   createInkStrokeTextDecoration,
   type InkStrokeBlobStore,
