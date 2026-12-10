@@ -81,7 +81,7 @@ export const AI_ACTIONS: ReadonlyArray<{
   {
     action: 'custom',
     description: 'Fill each cell from your own instructions',
-    icon: <PlateAiIcon />,
+    icon: <PlateAiIcon still />,
     label: 'Custom prompt',
     propertyName: 'AI prompt',
     propertyType: 'text',
@@ -331,7 +331,7 @@ export function AutofillRuleEditor({
   return (
     <div className="space-y-2 px-2 py-1.5" data-autofill-editor="">
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground [&_svg]:size-3.5">
-        <PlateAiIcon />
+        <PlateAiIcon still />
         AI autofill
       </p>
       <div
@@ -440,7 +440,7 @@ export function AutofillRuleEditor({
               {busy ? (
                 <Loader2Icon className="animate-spin" />
               ) : (
-                <PlateAiIcon />
+                <PlateAiIcon still />
               )}
               Fill all rows
             </button>
@@ -503,7 +503,7 @@ export function AutofillButton({
       title={label}
       type="button"
     >
-      {busy ? <Loader2Icon className="animate-spin" /> : <PlateAiIcon />}
+      {busy ? <Loader2Icon className="animate-spin" /> : <PlateAiIcon still />}
     </button>
   );
 }

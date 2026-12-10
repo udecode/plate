@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-plate-ai-icon-live-expressions",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-plate-ai-icon-live-expressions.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Animate PlateAiIcon and drive it from live AI state",
+  "targets": [
+    {
+      "name": "plate-ai-icon",
+      "files": ["apps/www/src/registry/components/editor/plate-ai-icon.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-caret",
+      "files": ["apps/www/src/registry/components/editor/ai-caret.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "remote-cursor-overlay",
+      "files": [
+        "apps/www/src/registry/components/editor/remote-cursor-overlay.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-block",
+      "files": ["apps/www/src/registry/components/editor/ai-block.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-composer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-controls.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-controller.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-model.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-header.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-panels.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-tools-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-chat",
+      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-canvas",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-canvas-static.tsx",
+        "apps/www/src/registry/components/editor/agent-canvas.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "database",
+      "files": [
+        "apps/www/src/registry/components/editor/database-autofill.tsx",
+        "apps/www/src/registry/components/editor/database-board.tsx",
+        "apps/www/src/registry/components/editor/database-calendar.tsx",
+        "apps/www/src/registry/components/editor/database-cell.tsx",
+        "apps/www/src/registry/components/editor/database-chart.tsx",
+        "apps/www/src/registry/components/editor/database-gallery.tsx",
+        "apps/www/src/registry/components/editor/database-list.tsx",
+        "apps/www/src/registry/components/editor/database-row-properties.tsx",
+        "apps/www/src/registry/components/editor/database-static.tsx",
+        "apps/www/src/registry/components/editor/database-table.tsx",
+        "apps/www/src/registry/components/editor/database-timeline.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar.tsx",
+        "apps/www/src/registry/components/editor/database-views.tsx",
+        "apps/www/src/registry/components/editor/database.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-plate-ai-icon-animate-expressions-94822edb",
+      "kind": "behavior",
+      "summary": "Animate `<PlateAiIcon />`. Expressions morph when `state` changes, `thinking` and `writing` loop, and the icon reacts to hover and press inside a button. Add `blink` and `still` props. The icon ships its own CSS in a hoisted `<style>` and falls back to an opacity fade under reduced motion.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["plate-ai-icon"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-plate-ai-icon-live-expressions",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-10-ai-toolbar-button-live-state-5c1e7a20",
+      "kind": "behavior",
+      "summary": "Show the live inline AI state on the Ask AI icon and scale the button on press.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-toolbar-button"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-plate-ai-icon-live-expressions",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-10-ai-surfaces-live-expressions-a83d06f1",
+      "kind": "behavior",
+      "summary": "Replace the pulsing icon with live `thinking`, `writing`, `confirm`, `done`, and `blocked` expressions.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "ai-menu",
+        "ai-caret",
+        "remote-cursor-overlay",
+        "ai-block",
+        "workspace-ai-drawer",
+        "agent-chat",
+        "agent-canvas",
+        "editor-prompt"
+      ],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-plate-ai-icon-live-expressions",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-10-ai-menu-rows-still-icon-e27b9c44",
+      "kind": "behavior",
+      "summary": "Hold the icon still in menu rows and message avatars.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash", "block-menu", "database", "agent-starter"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-plate-ai-icon-live-expressions",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

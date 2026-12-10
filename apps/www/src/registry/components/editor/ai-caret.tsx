@@ -116,6 +116,12 @@ export function AiCaret({
     rawLabel ??
     (rawTool ? AI_TOOL_LABELS[rawTool] : undefined) ??
     (presence ? AI_STATE_LABELS[presence.state] : undefined);
+  const iconState =
+    presence?.state === 'writing'
+      ? 'writing'
+      : presence?.state === 'thinking' || presence?.state === 'reading'
+        ? 'thinking'
+        : 'idle';
 
   const clipRect =
     presence?.selection && geometry?.visible?.focusRect
@@ -216,13 +222,7 @@ export function AiCaret({
           <PlateAiIcon
             aria-hidden
             className="size-3 shrink-0"
-            state={
-              presence.state === 'writing'
-                ? 'writing'
-                : presence.state === 'thinking' || presence.state === 'reading'
-                  ? 'thinking'
-                  : 'idle'
-            }
+            state={iconState}
           />
           <span className="truncate">{name}</span>
           {statusLabel && (
@@ -292,7 +292,11 @@ export function AiCaret({
             : caretTop + caretHeight,
         }}
       >
-        <PlateAiIcon aria-hidden className="size-3 shrink-0" />
+        <PlateAiIcon
+          aria-hidden
+          className="size-3 shrink-0"
+          state={iconState}
+        />
         <span className="truncate">{name}</span>
         {statusLabel && (
           <span className="shrink-0" data-ai-caret-status="">

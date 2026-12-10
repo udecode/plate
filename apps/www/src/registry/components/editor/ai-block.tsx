@@ -1068,10 +1068,13 @@ export function AiBlockElement(
             data-slot="ai-block-stream"
           >
             <div
-              className="flex items-center gap-1.5 text-xs text-muted-foreground motion-safe:animate-pulse"
+              className="flex items-center gap-1.5 text-xs text-muted-foreground"
               role="status"
             >
-              <PlateAiIcon className="size-3" />
+              <PlateAiIcon
+                className="size-3"
+                state={streamingMarkdown ? 'writing' : 'thinking'}
+              />
               Generating…
             </div>
             {streamingMarkdown ? (

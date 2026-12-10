@@ -1778,7 +1778,7 @@ export function AgentStarterWorkspace({
                     {thread.messages.length === 0 ? (
                       <Marker className="m-auto w-auto" variant="default">
                         <MarkerIcon>
-                          <PlateAiIcon />
+                          <PlateAiIcon blink />
                         </MarkerIcon>
                         <MarkerContent>
                           Ask for a draft, a board or a table to get started.
@@ -1815,7 +1815,7 @@ export function AgentStarterWorkspace({
                         ) : (
                           <div className="group/cite-source flex gap-2.5">
                             <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-                              <PlateAiIcon className="size-3.5" />
+                              <PlateAiIcon className="size-3.5" still />
                             </div>
                             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                               <Bubble

@@ -670,7 +670,7 @@ const groups: Group[] = [
     items: [
       {
         focusEditor: false,
-        icon: <PlateAiIcon />,
+        icon: <PlateAiIcon still />,
         isAvailable: (editor) => editor.plugin(AIPlugin).installed,
         keywords: ['ask', 'assistant'],
         label: 'AI',
@@ -989,7 +989,7 @@ const groups: Group[] = [
         {
           // The new block's prompt field takes focus.
           focusEditor: false,
-          icon: <PlateAiIcon />,
+          icon: <PlateAiIcon still />,
           isAvailable: (editor) =>
             editor.plugin(BaseAiBlockPlugin).installed &&
             !editor.read.nodes.above({ type: BaseAiBlockPlugin }),

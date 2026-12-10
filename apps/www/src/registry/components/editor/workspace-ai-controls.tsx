@@ -73,7 +73,7 @@ import {
 
 export const STARTER_PROMPTS: readonly StarterPrompt[] = [
   { icon: <FileTextIcon />, label: 'Summarize this page' },
-  { icon: <PlateAiIcon />, label: 'Improve writing' },
+  { icon: <PlateAiIcon still />, label: 'Improve writing' },
   { icon: <PenLineIcon />, label: 'Draft with page context' },
   { icon: <LanguagesIcon />, label: 'Translate this page' },
 ];
@@ -130,7 +130,7 @@ export const VIEWS: ReadonlyArray<{
   value: Exclude<WorkspaceAiView, 'chat'>;
 }> = [
   { icon: <LightbulbIcon />, label: 'Personalize', value: 'memory' },
-  { icon: <PlateAiIcon />, label: 'Skills', value: 'skills' },
+  { icon: <PlateAiIcon still />, label: 'Skills', value: 'skills' },
   { icon: <ClockIcon />, label: 'Tasks', value: 'tasks' },
   { icon: <LayoutGridIcon />, label: 'Connections', value: 'connections' },
 ];

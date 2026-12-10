@@ -438,8 +438,8 @@ function MessageActions({
     <div
       aria-label="Message actions"
       className={cn(
-        'absolute top-1 right-2 z-10 flex items-center gap-px rounded-lg border bg-background p-0.5 opacity-0 shadow-sm transition-opacity duration-100 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100',
-        pickerOpen && 'opacity-100'
+        'absolute top-1 right-2 z-10 flex items-center gap-px rounded-lg border bg-background p-0.5 opacity-0 shadow-sm transition-opacity duration-100 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-none [@media(hover:none)]:group-focus-within/msg:pointer-events-auto',
+        pickerOpen && 'pointer-events-auto opacity-100'
       )}
       data-slot="home-comment-actions"
       role="toolbar"
@@ -907,7 +907,7 @@ function MsaDocument({
           v4 · redline
         </span>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-5 pt-4 pb-8">
+      <div className="max-h-64 min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-5 pt-4 pb-8 lg:max-h-none">
         {HOME_MSA_EXCERPT.map((section, sectionIndex) => (
           <div key={section.heading} className="flex flex-col gap-2.5 pb-5">
             <p className="text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase">
@@ -933,21 +933,26 @@ function MsaDocument({
           </div>
         ))}
       </div>
-      <footer className="flex items-center gap-2 border-t bg-muted/30 px-5 py-2.5 text-xs text-muted-foreground">
-        <span
-          className={cn(
-            'size-1.5 rounded-full',
-            pending || !resolved ? 'bg-amber-500' : 'bg-emerald-500'
-          )}
-        />
-        <span className="font-medium text-foreground">
+      <footer className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
+        <span className="inline-flex shrink-0 items-center gap-1.5 font-medium whitespace-nowrap text-foreground">
+          <span
+            className={cn(
+              'size-1.5 rounded-full',
+              pending || !resolved ? 'bg-amber-500' : 'bg-emerald-500'
+            )}
+          />
           {pending || !resolved ? 'In review' : 'Ready to sign'}
         </span>
-        <span>
-          · {pending ? '1 tracked change' : 'No tracked changes'} ·{' '}
+        <span aria-hidden="true" className="shrink-0">
+          ·
+        </span>
+        <span className="min-w-0 truncate">
+          {pending ? '1 tracked change' : 'No tracked changes'} ·{' '}
           {resolved ? 'Thread resolved' : '1 open thread'}
         </span>
-        <span className="ml-auto tabular-nums">Effective Jan 15, 2027</span>
+        <span className="ms-auto hidden shrink-0 whitespace-nowrap tabular-nums sm:inline">
+          Effective Jan 15, 2027
+        </span>
       </footer>
     </section>
   );
@@ -1003,15 +1008,14 @@ export function HomeCommentView() {
   return (
     <div
       className={cn(
-        'grid gap-4 overflow-y-auto p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:p-8',
-        HOME_STAGE_BODY_HEIGHT,
+        'grid gap-4 p-3 sm:p-6 lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:overflow-hidden lg:p-8',
         CANVAS
       )}
     >
       <MsaDocument redline={redline} resolved={resolved} />
 
       <section
-        className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background"
+        className="flex min-h-[28rem] min-w-0 flex-col overflow-hidden rounded-xl border bg-background lg:min-h-0"
         data-slot="home-comment-thread"
       >
         <header className="flex items-center gap-2 border-b px-4 py-2.5">
@@ -1139,8 +1143,7 @@ export function HomeBasicView() {
   return (
     <div
       className={cn(
-        'grid gap-4 overflow-y-auto p-4 sm:p-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:p-8',
-        HOME_STAGE_BODY_HEIGHT,
+        'grid gap-4 p-3 sm:p-6 lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))] lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:overflow-hidden lg:p-8',
         CANVAS
       )}
     >

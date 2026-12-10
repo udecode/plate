@@ -652,7 +652,13 @@ export function BlackoutPiiButton({
               variant="outline"
             >
               <PlateAiIcon
-                className={cn(aiStatus === 'scanning' && 'animate-pulse')}
+                state={
+                  aiStatus === 'scanning'
+                    ? 'thinking'
+                    : aiStatus === 'error'
+                      ? 'blocked'
+                      : 'idle'
+                }
               />
               {aiStatus === 'scanning' ? 'Scanning…' : 'Run AI scan'}
             </Button>

@@ -1,0 +1,26 @@
+---
+id: 2026-12-10-plate-ai-icon-live-expressions
+date: 2026-12-10
+status: draft
+kind: behavior
+summary: 'Animate PlateAiIcon and drive it from live AI state'
+change: { 'type': 'source', 'date': '2026-12-10', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-10-plate-ai-icon-animate-expressions-94822edb","kind":"behavior","migrationNotes":[]} -->
+
+- **`plate-ai-icon`**: Animate `<PlateAiIcon />`. Expressions morph when `state` changes, `thinking` and `writing` loop, and the icon reacts to hover and press inside a button. Add `blink` and `still` props. The icon ships its own CSS in a hoisted `<style>` and falls back to an opacity fade under reduced motion.
+
+<!-- entry: {"id":"2026-12-10-ai-toolbar-button-live-state-5c1e7a20","kind":"behavior","migrationNotes":[]} -->
+
+- **`ai-toolbar-button`**: Show the live inline AI state on the Ask AI icon and scale the button on press.
+
+<!-- entry: {"id":"2026-12-10-ai-surfaces-live-expressions-a83d06f1","kind":"behavior","migrationNotes":[]} -->
+
+- **`ai-menu`**, **`ai-caret`**, **`remote-cursor-overlay`**, **`ai-block`**, **`workspace-ai-drawer`**, **`agent-chat`**, **`agent-canvas`**, **`editor-prompt`**: Replace the pulsing icon with live `thinking`, `writing`, `confirm`, `done`, and `blocked` expressions.
+
+<!-- entry: {"id":"2026-12-10-ai-menu-rows-still-icon-e27b9c44","kind":"behavior","migrationNotes":[]} -->
+
+- **`slash`**, **`block-menu`**, **`database`**, **`agent-starter`**: Hold the icon still in menu rows and message avatars.

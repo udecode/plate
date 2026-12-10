@@ -31,10 +31,9 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarGroup } from '@/registry/components/editor/toolbar';
 
-import { AIToolbarButton } from './ai-toolbar-button';
+import { AIToolbarButton, AIToolbarIcon } from './ai-toolbar-button';
 import { AlignToolbarButton } from './align-toolbar-button';
 import { ClearFormattingToolbarButton } from './clear-formatting-toolbar-button';
 import {
@@ -99,7 +98,7 @@ export function FixedToolbarButtons({
         <>
           <ToolbarGroup>
             <AIToolbarButton tooltip="AI commands">
-              <PlateAiIcon />
+              <AIToolbarIcon />
             </AIToolbarButton>
           </ToolbarGroup>
 

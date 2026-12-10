@@ -262,7 +262,10 @@ export function WorkspaceAiComposer({
               <PageChip
                 data-workspace-ai-active-skill={skill.id}
                 icon={
-                  <PlateAiIcon className="size-3 shrink-0 text-muted-foreground" />
+                  <PlateAiIcon
+                    className="size-3 shrink-0 text-muted-foreground"
+                    still
+                  />
                 }
                 key={skill.id}
                 onRemove={() =>
@@ -604,7 +607,10 @@ export function WorkspaceAiComposer({
                         className="flex min-w-0 items-center gap-2 rounded-sm px-2 py-1 hover:bg-muted"
                         key={skill.id}
                       >
-                        <PlateAiIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        <PlateAiIcon
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                          still
+                        />
                         <span className="min-w-0 flex-1 truncate">
                           {skill.label}
                         </span>

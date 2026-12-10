@@ -328,7 +328,11 @@ export function PromptComposer({
           message.role === 'assistant' ? (
             <li key={message.id} className="flex items-start gap-2.5">
               <div className="flex size-7 shrink-0 items-center justify-center rounded-lg border bg-muted text-foreground">
-                <PlateAiIcon className="size-3.5" />
+                <PlateAiIcon
+                  blink={message === messages.at(-1)}
+                  className="size-3.5"
+                  still={message !== messages.at(-1)}
+                />
               </div>
               <div className="min-w-0 flex-1 rounded-xl border bg-card px-3.5 py-2.5 leading-6 text-card-foreground shadow-2xs">
                 {message.text}

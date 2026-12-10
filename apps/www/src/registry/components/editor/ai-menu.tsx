@@ -804,7 +804,10 @@ export function AIMenu() {
           className="flex h-11 items-center gap-2 px-3 text-sm text-muted-foreground select-none"
           data-slot="ai-menu-status"
         >
-          <PlateAiIcon className="size-4 shrink-0 animate-pulse text-editor-primary" />
+          <PlateAiIcon
+            className="size-4 shrink-0 text-editor-primary"
+            state={chat.status === 'submitted' ? 'thinking' : 'writing'}
+          />
           <span className="grow">
             {chat.status === 'submitted'
               ? 'Thinking...'
@@ -832,7 +835,11 @@ export function AIMenu() {
           className="flex items-center gap-2 border-b px-3 py-1"
           data-slot="ai-menu-prompt"
         >
-          <PlateAiIcon className="size-4 shrink-0 text-editor-primary" />
+          <PlateAiIcon
+            blink
+            className="size-4 shrink-0 text-editor-primary"
+            state={error ? 'blocked' : reviewing ? 'confirm' : 'listening'}
+          />
           <CommandPlainInput
             ref={inputRef}
             className="h-9 min-w-0 flex-1 rounded-none bg-transparent px-0 py-1 text-base outline-none placeholder:text-muted-foreground md:text-sm"
@@ -1030,7 +1037,10 @@ function AIAskAnswer({
       data-state={ask.status}
     >
       <header className="flex items-center gap-1.5 px-3 pt-2 text-xs font-medium text-muted-foreground">
-        <PlateAiIcon className="size-3.5 text-editor-primary" />
+        <PlateAiIcon
+          className="size-3.5 text-editor-primary"
+          state={streaming ? (ask.answer ? 'writing' : 'thinking') : 'done'}
+        />
         <span className="text-foreground">Answer</span>
         <span
           className="truncate rounded-full border border-border/80 px-1.5 py-px font-normal"
@@ -1286,7 +1296,7 @@ const SELECTION_GROUPS: readonly AIMenuGroup[] = [
       editItem(
         'improveWriting',
         'Improve writing',
-        <PlateAiIcon />,
+        <PlateAiIcon still />,
         'Improve the writing for clarity and flow, without changing meaning or adding new information.'
       ),
       editItem(
@@ -1641,7 +1651,10 @@ export function AILoadingBar() {
       data-slot="ai-loading-bar"
       data-state={writing ? 'writing' : 'thinking'}
     >
-      <PlateAiIcon className="size-4 shrink-0 animate-pulse text-editor-primary" />
+      <PlateAiIcon
+        className="size-4 shrink-0 text-editor-primary"
+        state={writing ? 'writing' : 'thinking'}
+      />
       <span>{writing ? 'Writing...' : 'Thinking...'}</span>
       {chat?.demoMode && (
         <span className="rounded-full border border-editor-primary/30 bg-editor-primary/10 px-2 py-0.5 text-xs font-medium text-foreground dark:bg-editor-primary/15">

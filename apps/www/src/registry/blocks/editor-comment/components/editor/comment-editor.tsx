@@ -160,7 +160,7 @@ function CommentSubmitButton({
 
   return (
     <Button
-      className="h-7 gap-1.5 px-2.5 text-xs"
+      className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
       disabled={!hasText && !hasAttachments}
       size="sm"
       type="button"
@@ -311,7 +311,7 @@ export function CommentEditor({
             ) : null}
 
             <div className="flex items-center justify-between gap-2 border-t bg-muted/25 px-2 py-1.5">
-              <Toolbar className="flex min-w-0 items-center gap-0.5">
+              <Toolbar className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
                 <MarkToolbarButton
                   plugin={BoldPlugin}
                   size="sm"

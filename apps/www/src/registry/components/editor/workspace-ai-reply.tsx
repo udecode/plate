@@ -695,7 +695,7 @@ export function AssistantMessage({
             className="flex items-center gap-2 text-sm text-muted-foreground"
             data-slot="workspace-ai-thinking"
           >
-            <PlateAiIcon className="size-4 animate-pulse" />
+            <PlateAiIcon className="size-4" state="thinking" />
             Thinking…
           </div>
         )

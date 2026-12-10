@@ -1695,7 +1695,11 @@ export function AgentCanvasWorkspace({
                   data-message-role="assistant"
                 >
                   <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
-                    <PlateAiIcon className="size-3.5" />
+                    <PlateAiIcon
+                      className="size-3.5"
+                      state={streamingThis ? 'writing' : 'idle'}
+                      still={!streamingThis}
+                    />
                   </span>
                   <div className="min-w-0 flex-1 space-y-2 text-sm leading-relaxed">
                     <span className="text-[11px] text-muted-foreground">

@@ -677,7 +677,7 @@ function QuickActionItems({
 
             current.api.show();
           }}
-          icon={<PlateAiIcon />}
+          icon={<PlateAiIcon still />}
           keys={aiKeys}
           label="Ask AI"
           parts={parts}

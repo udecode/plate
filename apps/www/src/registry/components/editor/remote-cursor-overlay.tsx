@@ -257,7 +257,8 @@ function RemoteCursor({
         ) : isAI ? (
           <PlateAiIcon
             aria-hidden
-            className={cn('size-3 shrink-0', isStreaming && CURSOR_PULSE)}
+            className="size-3 shrink-0"
+            state={isStreaming ? 'writing' : isWorking ? 'thinking' : 'idle'}
           />
         ) : null}
         <span className="truncate">{name}</span>
@@ -307,7 +308,13 @@ function RemoteOnlinePill({
         color: labelColor,
       }}
     >
-      <PlateAiIcon aria-hidden className="size-3 shrink-0" />
+      <PlateAiIcon
+        aria-hidden
+        className="size-3 shrink-0"
+        state={
+          aiState === 'writing' ? 'writing' : isWorking ? 'thinking' : 'idle'
+        }
+      />
       <span className="truncate">{name}</span>
       {statusLabel && (
         <span

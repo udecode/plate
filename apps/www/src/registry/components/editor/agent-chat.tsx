@@ -1700,7 +1700,19 @@ function AgentChatSession({
       data-status={chat.status}
     >
       <header className="flex items-center gap-2 border-b px-3 py-2">
-        <PlateAiIcon className="size-4 text-muted-foreground" aria-hidden />
+        <PlateAiIcon
+          aria-hidden
+          className="size-4 text-muted-foreground"
+          state={
+            chat.status === 'submitted'
+              ? 'thinking'
+              : chat.status === 'streaming'
+                ? 'writing'
+                : chat.status === 'error'
+                  ? 'blocked'
+                  : 'idle'
+          }
+        />
         <h2 className="grow text-sm font-medium">Document agent</h2>
         {canClear && (
           <Button

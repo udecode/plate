@@ -974,7 +974,7 @@ function SketchLassoOverlay({
               top: Math.max(scanBox.y - 14, 8),
             }}
           >
-            <PlateAiIcon className="size-3 animate-pulse" />
+            <PlateAiIcon className="size-3" state="thinking" />
             {scan?.label}
           </div>
         )}

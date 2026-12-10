@@ -197,11 +197,11 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
         {search}
         {!embedded && (
           <Button
-            className="absolute end-4 bottom-4 z-20 rounded-full shadow-lg"
+            className="absolute end-4 bottom-4 z-20 rounded-full shadow-lg transition-[color,background-color,border-color,box-shadow,opacity,scale] duration-150 ease-out active:scale-[0.97] motion-reduce:transition-none"
             data-workspace-ai-launcher=""
             onClick={() => setOpen(true)}
           >
-            <PlateAiIcon />
+            <PlateAiIcon blink state={busy ? 'thinking' : 'idle'} />
             {agentName}
           </Button>
         )}
@@ -388,6 +388,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                   )}
                 >
                   <PlateAiIcon
+                    blink
                     className={cn(
                       'text-foreground',
                       hero ? 'size-6' : 'size-5'

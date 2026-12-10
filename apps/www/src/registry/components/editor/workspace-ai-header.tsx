@@ -119,7 +119,7 @@ export function WorkspaceAiHeader({
           }
           variant="ghost"
         >
-          <PlateAiIcon />
+          <PlateAiIcon state={busy ? 'thinking' : 'idle'} />
         </Button>
         {view !== 'chat' ? (
           <span className="min-w-0 truncate text-sm font-medium">

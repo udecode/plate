@@ -2,7 +2,12 @@
 
 import { cn } from 'cn';
 import { AIPlugin } from 'platejs/ai/react';
-import { type Editor, useEditor, useEditorReadOnly } from 'platejs/react';
+import {
+  type Editor,
+  useEditor,
+  useEditorReadOnly,
+  usePluginStore,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { useEditorActionGuard } from '@/registry/components/editor/editor';
@@ -71,6 +76,40 @@ export const InlineAIChatContext = React.createContext<InlineAIChat | null>(
   null
 );
 
+/** The Ask AI face. It follows the inline AI session of the editor around it. */
+export function AIToolbarIcon() {
+  const chat = React.use(InlineAIChatContext);
+  const session = usePluginStore(AIPlugin, (ai) =>
+    ai.status === 'streaming'
+      ? ai.draftNodes.length > 0
+        ? 'writing'
+        : 'thinking'
+      : ai.error
+        ? 'blocked'
+        : ai.draftNodes.length > 0 ||
+            (ai.mode === 'suggestion' && ai.changeId !== null)
+          ? 'confirm'
+          : ai.open
+            ? 'listening'
+            : 'idle'
+  );
+
+  return (
+    <PlateAiIcon
+      blink
+      state={
+        session === 'thinking' || session === 'writing'
+          ? session
+          : chat?.status === 'submitted'
+            ? 'thinking'
+            : chat?.status === 'streaming'
+              ? 'writing'
+              : session
+      }
+    />
+  );
+}
+
 /** Opens inline Ask AI; renders PlateAiIcon and "Ask AI" when given no children. */
 export function AIToolbarButton({
   children,
@@ -93,7 +132,7 @@ export function AIToolbarButton({
       {...props}
       {...shortcutProps}
       className={cn(
-        '[&_svg]:text-editor-primary',
+        'transition-[color,background-color,border-color,box-shadow,opacity,scale] duration-150 ease-out active:scale-[0.97] motion-reduce:transition-none [&_svg]:text-editor-primary',
         children === undefined && 'gap-1.5 px-2',
         className
       )}
@@ -107,7 +146,7 @@ export function AIToolbarButton({
     >
       {children ?? (
         <>
-          <PlateAiIcon />
+          <AIToolbarIcon />
           Ask AI
         </>
       )}
