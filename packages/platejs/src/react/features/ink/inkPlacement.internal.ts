@@ -729,12 +729,16 @@ export const createInkPlacer = ({
             }
           : undefined;
       };
-      const needsLines =
-        entry.aligned && copies.every((copy) => copy.lines.length > 0);
-      const measuredLive = places.map((place) => {
+      const keysWithLines = new Set<NodeKey>();
+      const measuredLive = places.map((place, blockIndex) => {
         if (!place) return undefined;
+        if (entry.aligned && copies[blockIndex].lines.length > 0) {
+          keysWithLines.add(place.key);
 
-        return needsLines ? measure(place.key) : boxOnly(place.key);
+          return measure(place.key);
+        }
+
+        return boxOnly(place.key);
       });
       const presentLive = measuredLive.filter(
         (block): block is InkLiveBlock => block !== undefined
@@ -788,9 +792,10 @@ export const createInkPlacer = ({
       const scrollHost = pin ?? firstElement;
       const witnesses = keys.flatMap((key): Witness[] => {
         const block = blockAt(key);
-        const lines = needsLines ? measure(key)?.lines : undefined;
+        const needsBlockLines = keysWithLines.has(key);
+        const lines = needsBlockLines ? measure(key)?.lines : undefined;
 
-        return block && (!needsLines || lines)
+        return block && (!needsBlockLines || lines)
           ? [
               {
                 boxFromFirst: {

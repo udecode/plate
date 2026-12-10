@@ -797,3 +797,105 @@ export const reflowMultiBlockMarginMark = ({
     now: first.now,
   });
 };
+
+const sqDistToBox = (
+  x: number,
+  y: number,
+  box: Readonly<{ height: number; left: number; top: number; width: number }>
+): number => {
+  const dx = Math.max(box.left - x, 0, x - (box.left + box.width));
+  const dy = Math.max(box.top - y, 0, y - (box.top + box.height));
+
+  return dx * dx + dy * dy;
+};
+
+export const reflowMixedTextVoidMark = ({
+  blocks,
+  mark,
+}: Readonly<{
+  blocks: ReadonlyArray<
+    Readonly<{
+      block: InkMarkBlock;
+      copy: InkCopy;
+      now: InkLiveBlock;
+      runs: readonly InkMatchedRun[];
+    }>
+  >;
+  mark: InkMark;
+}>): InkReflowResult => {
+  const mappers = blocks.map(({ block, copy, now, runs }) => {
+    const savedBox = {
+      height: Math.max(1, copy.height),
+      left: block.left,
+      top: block.top,
+      width: Math.max(1, copy.width),
+    };
+
+    if (copy.lines.length === 0) {
+      const sx = now.box.width / savedBox.width;
+      const sy = now.box.height / savedBox.height;
+
+      return {
+        map: (x: number, y: number): readonly [number, number] => [
+          now.box.left + (x - block.left) * sx,
+          now.box.top + (y - block.top) * sy,
+        ],
+        savedBox,
+      };
+    }
+
+    const primaryRun = runs.find((run) => run.end > run.start);
+    let dx = now.box.left - block.left;
+    let dy = now.box.top - block.top;
+
+    if (primaryRun) {
+      const firstLine = now.line(primaryRun.start);
+      const segEnd = firstLine
+        ? Math.min(primaryRun.end, firstLine.end)
+        : primaryRun.end;
+      const liveRun =
+        segEnd > primaryRun.start
+          ? now.measure(primaryRun.start, segEnd)
+          : null;
+      const savedLine =
+        copy.lines[lineOf(copy.lines, primaryRun.copyStart)] ?? copy.lines[0];
+
+      if (liveRun && savedLine) {
+        dx +=
+          mark.direction === 'rtl'
+            ? liveRun.left +
+              liveRun.width -
+              (primaryRun.left + primaryRun.width)
+            : liveRun.left - primaryRun.left;
+        dy += liveRun.top - savedLine.top;
+      }
+    }
+
+    return {
+      map: (x: number, y: number): readonly [number, number] => [
+        x + dx,
+        y + dy,
+      ],
+      savedBox,
+    };
+  });
+
+  const mapped: InkSample[] = mark.samples.map(([x, y, p, t]) => {
+    let sumX = 0;
+    let sumY = 0;
+    let sumW = 0;
+
+    for (const { map, savedBox } of mappers) {
+      const w = 1 / (sqDistToBox(x, y, savedBox) + 1);
+      const [nx, ny] = map(x, y);
+
+      sumX += w * nx;
+      sumY += w * ny;
+      sumW += w;
+    }
+
+    return [sumW > 0 ? sumX / sumW : x, sumW > 0 ? sumY / sumW : y, p, t];
+  });
+
+  return { dx: 0, dy: 0, strokes: [mapped] };
+};

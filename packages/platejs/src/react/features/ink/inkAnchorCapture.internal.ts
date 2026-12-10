@@ -512,6 +512,7 @@ export const buildAnchoredCapture = ({
   entered,
   samples,
   voidBlock,
+  voidBlocks,
 }: Readonly<{
   allowMargin: boolean;
   at: number;
@@ -521,8 +522,9 @@ export const buildAnchoredCapture = ({
   entered: readonly EnteredTextBlock[];
   samples: readonly InkSample[];
   voidBlock?: EnteredVoidBlock;
+  voidBlocks?: readonly EnteredVoidBlock[];
 }>): AnchoredCaptureResult | undefined => {
-  if (voidBlock) {
+  if (voidBlock && entered.length === 0) {
     const { block, box, direction } = voidBlock;
     const input: InkMarkInput = {
       at,
@@ -643,19 +645,33 @@ export const buildAnchoredCapture = ({
     margin && primary.entry !== first
       ? (marginOf(primary.entry.live, points, radius) ?? margin)
       : margin;
+  const extraVoids = (voidBlocks ?? []).map(({ block, box }) => ({
+    block: block.id,
+    height: box.height,
+    left: box.left,
+    lines: [] as const,
+    runs: [] as const,
+    text: '',
+    top: box.top,
+    ...(block.voids !== undefined ? { voids: block.voids } : {}),
+    width: box.width,
+  }));
   const input: InkMarkInput = {
     at,
-    blocks: captured.map(({ entry: { block, live }, runs }) => ({
-      block: block.id,
-      height: live.box.height,
-      left: live.box.left,
-      lines: live.lines,
-      runs,
-      text: live.text,
-      top: live.box.top,
-      voids: block.voids,
-      width: live.box.width,
-    })),
+    blocks: [
+      ...captured.map(({ entry: { block, live }, runs }) => ({
+        block: block.id,
+        height: live.box.height,
+        left: live.box.left,
+        lines: live.lines,
+        runs,
+        text: live.text,
+        top: live.box.top,
+        voids: block.voids,
+        width: live.box.width,
+      })),
+      ...extraVoids,
+    ],
     brush,
     direction: primary.entry.direction,
     ...(resolvedMargin ? { margin: resolvedMargin } : {}),
@@ -748,7 +764,8 @@ export const createDocumentAnchorResolver = (
 
     const captureText = (
       entries: readonly EnteredTextBlock[],
-      allowMargin: boolean
+      allowMargin: boolean,
+      extraVoidBlocks?: readonly EnteredVoidBlock[]
     ) =>
       buildAnchoredCapture({
         allowMargin,
@@ -758,6 +775,7 @@ export const createDocumentAnchorResolver = (
         enterBlock,
         entered: entries,
         samples,
+        voidBlocks: extraVoidBlocks,
       });
 
     const strokeBox: InkBox = {
@@ -767,7 +785,7 @@ export const createDocumentAnchorResolver = (
       width: Math.max(1, bounds.maxX - bounds.minX),
     };
 
-    const bestVoid = voidTargets
+    const hitVoids = voidTargets
       .filter((target) => footprintEnters(points, radius, target.hitBox))
       .map((target) => ({
         area: overlapArea(strokeBox, target.hitBox),
@@ -775,7 +793,8 @@ export const createDocumentAnchorResolver = (
           .length,
         target,
       }))
-      .sort((a, b) => b.pointsInside - a.pointsInside || b.area - a.area)[0];
+      .sort((a, b) => b.pointsInside - a.pointsInside || b.area - a.area);
+    const [bestVoid] = hitVoids;
 
     const entered: EnteredTextBlock[] = [];
 
@@ -787,6 +806,23 @@ export const createDocumentAnchorResolver = (
     }
 
     if (bestVoid) {
+      const textEntriesWithPoints = entered.filter((entry) =>
+        points.some((pt) => pointInBox(pt, entry.live.box))
+      );
+      const voidsWithPoints = hitVoids.filter((item) => item.pointsInside > 0);
+
+      if (textEntriesWithPoints.length > 0 && voidsWithPoints.length > 0) {
+        return captureText(
+          textEntriesWithPoints,
+          false,
+          voidsWithPoints.map(({ target }) => ({
+            block: target.block,
+            box: target.box,
+            direction: directionOf(target.block.element),
+          }))
+        );
+      }
+
       const textPoints =
         entered.length > 0
           ? points.filter((pt) =>

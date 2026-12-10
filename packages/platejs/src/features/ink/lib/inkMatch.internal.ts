@@ -33,6 +33,7 @@ import type { InkLiveBlock } from './inkGeometry.internal';
 import {
   reflowInlineMark,
   reflowMarginMark,
+  reflowMixedTextVoidMark,
   reflowMultiBlockMarginMark,
 } from './inkReflow.internal';
 
@@ -684,10 +685,21 @@ export const placeMark = ({
   const shiftsY: number[] = [];
 
   for (const { block, copy, now } of blocks) {
-    if (
-      !inkHolds(copy, now) ||
-      !copyHolds(copy, block, now, markedLines(copy, block, points, radius))
-    ) {
+    const held =
+      copy.lines.length === 0
+        ? copy.width > 0 &&
+          copy.height > 0 &&
+          now.box.width > 0 &&
+          now.box.height > 0 &&
+          (copy.voids === undefined ||
+            now.voids === undefined ||
+            copy.voids === now.voids) &&
+          Math.abs(now.box.width - copy.width) <= 0.5 &&
+          Math.abs(now.box.height - copy.height) <= 0.5
+        : inkHolds(copy, now) &&
+          copyHolds(copy, block, now, markedLines(copy, block, points, radius));
+
+    if (!held) {
       allExactAndHeld = false;
       break;
     }
@@ -727,6 +739,26 @@ export const placeMark = ({
   }> = [];
 
   for (const { block, copy, now } of blocks) {
+    if (copy.lines.length === 0) {
+      if (
+        copy.width <= 0 ||
+        copy.height <= 0 ||
+        now.box.width <= 0 ||
+        now.box.height <= 0
+      ) {
+        return null;
+      }
+      if (
+        copy.voids !== undefined &&
+        now.voids !== undefined &&
+        copy.voids !== now.voids
+      ) {
+        return fallback(true);
+      }
+      matchedBlocks.push({ block, copy, now, runs: [] });
+      continue;
+    }
+
     const matched = matchMarkBlock(copy, block, now);
 
     if (matched.kind === 'changed') return fallback(true);
@@ -839,6 +871,17 @@ export const placeMark = ({
       dy: reflowed.dy,
       ...(reflowed.resynthesized && { resynthesized: true as const }),
       ...(reflowed.strokes && { strokes: reflowed.strokes }),
+      type: 'ink',
+    };
+  }
+
+  if (matchedBlocks.some((b) => b.copy.lines.length === 0)) {
+    const mixed = reflowMixedTextVoidMark({ blocks: matchedBlocks, mark });
+
+    return {
+      dx: mixed.dx,
+      dy: mixed.dy,
+      ...(mixed.strokes && { strokes: mixed.strokes }),
       type: 'ink',
     };
   }

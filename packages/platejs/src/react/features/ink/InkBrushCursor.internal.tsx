@@ -53,6 +53,7 @@ export function InkBrushCursor({ activeTool, layer }: InkBrushCursorProps) {
       originRef.current = null;
     };
     const win = layer.ownerDocument.defaultView;
+    const visualViewport = win?.visualViewport;
 
     layer.addEventListener('pointerenter', resetOrigin);
     win?.addEventListener('scroll', resetOrigin, {
@@ -60,11 +61,17 @@ export function InkBrushCursor({ activeTool, layer }: InkBrushCursorProps) {
       passive: true,
     });
     win?.addEventListener('resize', resetOrigin, { passive: true });
+    win?.addEventListener('orientationchange', resetOrigin, { passive: true });
+    visualViewport?.addEventListener('resize', resetOrigin, { passive: true });
+    visualViewport?.addEventListener('scroll', resetOrigin, { passive: true });
 
     return () => {
       layer.removeEventListener('pointerenter', resetOrigin);
       win?.removeEventListener('scroll', resetOrigin, true);
       win?.removeEventListener('resize', resetOrigin);
+      win?.removeEventListener('orientationchange', resetOrigin);
+      visualViewport?.removeEventListener('resize', resetOrigin);
+      visualViewport?.removeEventListener('scroll', resetOrigin);
       originRef.current = null;
     };
   }, [layer]);

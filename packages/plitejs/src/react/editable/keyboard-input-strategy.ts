@@ -327,7 +327,8 @@ const isReadOnlyNativeEditingKey = (
     return true;
   }
 
-  const key = nativeEvent.key.toLowerCase();
+  const rawKey = typeof nativeEvent.key === 'string' ? nativeEvent.key : '';
+  const key = rawKey.toLowerCase();
 
   if (
     (nativeEvent.metaKey || nativeEvent.ctrlKey) &&
@@ -340,10 +341,7 @@ const isReadOnlyNativeEditingKey = (
     return false;
   }
 
-  return (
-    nativeEvent.key.length === 1 ||
-    (!nativeEvent.altKey && nativeEvent.key === 'Enter')
-  );
+  return rawKey.length === 1 || (!nativeEvent.altKey && rawKey === 'Enter');
 };
 
 const isPreviewEditingKey = (

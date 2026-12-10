@@ -381,6 +381,16 @@ export const observeInkLayout = (
   const targets: EventTarget[] =
     scope instanceof ShadowRoot ? [document, scope] : [document];
 
+  const win = document.defaultView;
+  const visualViewport = win?.visualViewport;
+  const onViewportChange = () => {
+    look(false);
+  };
+  const onOrientationChange = () => {
+    edge = NO_EDGE;
+    look(true);
+  };
+
   fit();
   contentSize.observe(editable, { box: 'content-box' });
   borderSize.observe(editable, { box: 'border-box' });
@@ -393,6 +403,15 @@ export const observeInkLayout = (
     target.addEventListener('load', onLoad, true);
     target.addEventListener('error', onLoad, true);
   }
+  visualViewport?.addEventListener('resize', onViewportChange, {
+    passive: true,
+  });
+  visualViewport?.addEventListener('scroll', onViewportChange, {
+    passive: true,
+  });
+  win?.addEventListener('orientationchange', onOrientationChange, {
+    passive: true,
+  });
   for (let node: Element | null = editable; node;) {
     restyle.observe(node, { attributeFilter: INK_LAYOUT_ATTRIBUTES });
 
@@ -428,6 +447,9 @@ export const observeInkLayout = (
       target.removeEventListener('load', onLoad, true);
       target.removeEventListener('error', onLoad, true);
     }
+    visualViewport?.removeEventListener('resize', onViewportChange);
+    visualViewport?.removeEventListener('scroll', onViewportChange);
+    win?.removeEventListener('orientationchange', onOrientationChange);
     fonts?.removeEventListener('loading', onLoading);
   };
 };

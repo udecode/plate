@@ -1233,6 +1233,7 @@ export const resolveEditableKeyDownClassification = ({
   }
 
   if (
+    typeof nativeEvent.key === 'string' &&
     nativeEvent.key.length === 1 &&
     (nativeEvent.altKey || nativeEvent.ctrlKey || nativeEvent.metaKey)
   ) {

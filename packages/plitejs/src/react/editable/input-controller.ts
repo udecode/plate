@@ -123,7 +123,11 @@ export const isNativeDraggableTarget = (
 };
 
 export const isPlainTextKeyboardIntent = (event: KeyboardEvent) =>
-  event.key.length === 1 && !event.altKey && !event.ctrlKey && !event.metaKey;
+  typeof event.key === 'string' &&
+  event.key.length === 1 &&
+  !event.altKey &&
+  !event.ctrlKey &&
+  !event.metaKey;
 
 const MODIFIER_ONLY_KEYS = new Set([
   'Alt',
@@ -141,7 +145,7 @@ const MODIFIER_ONLY_KEYS = new Set([
 ]);
 
 export const isModifierOnlyKeyboardIntent = (event: KeyboardEvent) =>
-  MODIFIER_ONLY_KEYS.has(event.key);
+  typeof event.key === 'string' && MODIFIER_ONLY_KEYS.has(event.key);
 
 export const isImeKeyDown = (nativeEvent: KeyboardEvent) =>
   nativeEvent.isComposing ||
@@ -157,12 +161,19 @@ export const isNamedInputMethodKey = (event: KeyboardEvent) =>
   event.key !== 'Unidentified' &&
   event.key !== 'Process';
 
-export const isClipboardKeyboardIntent = (event: KeyboardEvent) =>
-  !event.altKey &&
-  (event.ctrlKey || event.metaKey) &&
-  (event.key.toLowerCase() === 'c' ||
-    event.key.toLowerCase() === 'v' ||
-    event.key.toLowerCase() === 'x');
+export const isClipboardKeyboardIntent = (event: KeyboardEvent) => {
+  if (
+    event.altKey ||
+    !(event.ctrlKey || event.metaKey) ||
+    typeof event.key !== 'string'
+  ) {
+    return false;
+  }
+
+  const key = event.key.toLowerCase();
+
+  return key === 'c' || key === 'v' || key === 'x';
+};
 
 export const dispatchEditableSelectStart = (
   root: HTMLElement | null | undefined,
