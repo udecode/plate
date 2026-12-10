@@ -30,6 +30,7 @@ const compileEditorSchemaInternal = (
   const elementStage = compileSchemaElementsAndPrograms(inputRecords, revision);
   const propertyStage = compileSchemaPropertiesAndElements(elementStage);
   const {
+    closedLocalWrites,
     compiledRecordSets,
     defaultPlans,
     definition,
@@ -114,7 +115,7 @@ const compileEditorSchemaInternal = (
   for (const property of mutableProperties) {
     const refusal = property.lifecycle.unique
       ? retypeDropOf(
-          { elements, unknown: unknownPolicy },
+          { closedLocalWrites, elements, unknown: unknownPolicy },
           property,
           (type) => !compiledElements.get(type)?.behavior.void
         )
@@ -134,6 +135,7 @@ const compileEditorSchemaInternal = (
   const reservedElementId = createReservedElementIdProperty(mint);
 
   const compiled: CompiledEditorSchema = Object.freeze({
+    closedLocalWrites,
     diagnostics: Object.freeze([]),
     elementIdMint: mint,
     elements,

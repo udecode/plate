@@ -47,7 +47,7 @@ All eight compared editors focus on editing one document at a time, delegating o
 
 Tiptap, BlockNote, Lexical, and SuperDoc pair with Yjs for real-time collaboration. Yjs has years of peer-to-peer CRDT production history, cross-framework bindings, and managed hosting options such as Tiptap Cloud and Hocuspocus.
 
-Plate ships native `platejs/sync` with server-authoritative rooms, sticky room routing, durable outbox recovery, schema-decoupled mixed-version sync (`unknown: 'preserve-remote'`), and optional `platejs/sync/local` causal oplogs. Schema validation, per-connection grants, scoped `EditorLens` redaction, authored suggestions, and server AI agents share one commit log without CRDT-to-editor translation drift.
+Plate ships native `platejs/sync` with server-authoritative rooms, sticky room routing, durable outbox recovery, capability-subset mixed-version sync (`unknown: 'preserve'`), and optional `platejs/sync/local` causal oplogs. Schema validation, per-connection grants, scoped `EditorLens` redaction, authored suggestions, and server AI agents share one commit log without CRDT-to-editor translation drift.
 
 - **Stay on a Yjs stack** when you already operate Hocuspocus or Yjs infrastructure you do not want to replace, need managed cloud rooms without hosting sticky room servers, or ship across Vue, Svelte, or Vanilla JS.
 - **Pick Plate native sync** when you build a React editor that needs server-enforced schema validation, scoped `'read' | 'suggest' | 'edit'` grants, native tracked changes, server AI agents, local-first offline cold merge, or live mixed-version schema evolution under MIT.

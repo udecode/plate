@@ -3,13 +3,7 @@
 import { standardKeymap } from '@codemirror/commands';
 import { keymap } from '@codemirror/view';
 import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
-import {
-  defineEditorSchema,
-  definePlugin,
-  editorCommands,
-  property,
-  schema,
-} from 'plitejs';
+import { definePlugin, editorCommands, property, schema } from 'plitejs';
 import {
   type AuthoredChange,
   type AuthoredMark,
@@ -40,29 +34,29 @@ const historyPlugin = history();
 const codeMirrorAdapter = createCodeMirrorAdapter({
   extensions: keymap.of(standardKeymap),
 });
-const inlineSchema = defineEditorSchema('authoredExampleInlineSchema', {
-  id: 'authored-example-inline',
-  version: 1,
-  unknown: 'preserve',
-  elements: {
-    code: { content: schema.content.text({ min: 1, max: 1 }) },
-    mention: {
-      properties: { label: property.string() },
-      void: 'markable-inline',
+const inlineSchema = definePlugin('authoredExampleInlineSchema', {
+  schema: {
+    unknown: 'preserve',
+    elements: {
+      code: { content: schema.content.text({ min: 1, max: 1 }) },
+      mention: {
+        properties: { label: property.string() },
+        void: 'markable-inline',
+      },
+      media: {
+        properties: { label: property.string() },
+        void: 'block',
+      },
+      link: {
+        content: schema.content.text({ default: 'text', min: 1 }),
+        inline: true,
+      },
+      paragraph: schema.element.textBlock(),
     },
-    media: {
-      properties: { label: property.string() },
-      void: 'block',
-    },
-    link: {
-      content: schema.content.text({ default: 'text', min: 1 }),
-      inline: true,
-    },
-    paragraph: schema.element.textBlock(),
+    root: schema.content.openBlocks({
+      default: { type: 'paragraph' },
+    }),
   },
-  root: schema.content.openBlocks({
-    default: { type: 'paragraph' },
-  }),
 });
 const codeLines = definePlugin('authoredExampleCodeLines', {
   commands: ({ handle }) => [

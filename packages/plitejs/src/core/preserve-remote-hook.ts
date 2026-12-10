@@ -34,10 +34,10 @@ export const runPreserveRemoteGuard = (
   schema: CompiledEditorSchema | null | undefined,
   input: PreserveRemoteGuardInput
 ): void => {
-  if (!schema || schema.unknown !== 'preserve-remote') return;
+  if (!schema || !schema.closedLocalWrites) return;
   if (!registeredGuard) {
     throw new Error(
-      'Editor schema with unknown: "preserve-remote" requires defineEditorSchema to register its local-write guard.'
+      'Editor schema with unknown: "preserve" requires defineEditorSchema to register its local-write guard.'
     );
   }
   registeredGuard(schema, input);

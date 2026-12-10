@@ -839,11 +839,7 @@ export const readEditorSchemaContract = (
     if (!identity || identity.fingerprint !== value.fingerprint) {
       return undefined;
     }
-    if (
-      value.unknown !== 'preserve' &&
-      value.unknown !== 'preserve-remote' &&
-      value.unknown !== 'reject'
-    ) {
+    if (value.unknown !== 'preserve' && value.unknown !== 'reject') {
       return undefined;
     }
     if (

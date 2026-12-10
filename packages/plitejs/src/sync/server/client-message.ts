@@ -1,5 +1,9 @@
 import type { DocumentChangeJson } from '../../core/change/document-change';
+import type { SyncWireContract } from '../../core/sync-wire-schema';
+import { validateSyncWireContractShape } from '../../core/sync-wire-superset';
 import {
+  measureMessage,
+  SYNC_MAX_CAPABILITIES_BYTES,
   SYNC_MAX_TOKEN_LENGTH,
   type SyncClientMessage,
 } from '../wire/protocol';
@@ -127,7 +131,16 @@ export const readClientMessage = (
   const { type } = message;
 
   if (type === 'hello') {
-    const { digest, epoch, protocol, room, schema, token, version } = message;
+    const {
+      capabilities,
+      digest,
+      epoch,
+      protocol,
+      room,
+      schema,
+      token,
+      version,
+    } = message;
     const validToken =
       token === undefined ||
       (typeof token === 'string' &&
@@ -140,26 +153,62 @@ export const readClientMessage = (
         digest.length <= 128 &&
         /^[0-9a-f]+$/i.test(digest));
 
-    return typeof protocol === 'number' &&
-      typeof room === 'string' &&
-      !room.includes('\0') &&
-      !hasLoneSurrogate(room) &&
-      (epoch === null || typeof epoch === 'string') &&
-      typeof schema === 'string' &&
-      validDigest &&
-      validToken &&
-      (version === null || isCount(version))
-      ? {
-          ...(digest === undefined ? {} : { digest }),
-          epoch,
-          protocol,
-          room,
-          schema,
-          ...(token === undefined ? {} : { token }),
-          type,
-          version,
+    if (
+      typeof protocol !== 'number' ||
+      typeof room !== 'string' ||
+      room.includes('\0') ||
+      hasLoneSurrogate(room) ||
+      (epoch !== null && typeof epoch !== 'string') ||
+      typeof schema !== 'string' ||
+      !validDigest ||
+      !validToken ||
+      (version !== null && !isCount(version))
+    ) {
+      return null;
+    }
+
+    let validatedCapabilities: SyncWireContract | undefined;
+    let capabilitiesInvalid = false;
+
+    if (capabilities !== undefined) {
+      let serialized: string | null = null;
+
+      try {
+        serialized = JSON.stringify(capabilities);
+      } catch {
+        serialized = null;
+      }
+
+      if (
+        serialized === null ||
+        measureMessage(serialized, SYNC_MAX_CAPABILITIES_BYTES) === null
+      ) {
+        capabilitiesInvalid = true;
+      } else {
+        const parsed = validateSyncWireContractShape(capabilities);
+
+        if (parsed === null) {
+          capabilitiesInvalid = true;
+        } else {
+          validatedCapabilities = parsed;
         }
-      : null;
+      }
+    }
+
+    return {
+      ...(validatedCapabilities !== undefined
+        ? { capabilities: validatedCapabilities }
+        : {}),
+      ...(capabilitiesInvalid ? { capabilitiesInvalid: true as const } : {}),
+      ...(digest === undefined ? {} : { digest }),
+      epoch,
+      protocol,
+      room,
+      schema,
+      ...(token === undefined ? {} : { token }),
+      type,
+      version,
+    };
   }
   if (type === 'reauth') {
     const { token } = message;

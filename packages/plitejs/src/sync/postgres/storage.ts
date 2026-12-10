@@ -1,4 +1,6 @@
 import { cloneValue } from '../../core/clone';
+import type { SyncWireContract } from '../../core/sync-wire-schema';
+import { validateSyncWireContractShape } from '../../core/sync-wire-superset';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import { randomUuid } from '../../internal/random-uuid';
 import {
@@ -146,11 +148,13 @@ const schemaStatements = (schema: string): readonly string[] => {
   floor INTEGER NOT NULL,
   schema_identity TEXT,
   schema_boundaries TEXT,
+  wire_contract TEXT,
   rules INTEGER NOT NULL DEFAULT 0,
   upgrade_version INTEGER NOT NULL DEFAULT 0,
   revision BIGINT NOT NULL DEFAULT 0
 )`,
     `ALTER TABLE ${t('sync_rooms')} ADD COLUMN IF NOT EXISTS schema_boundaries TEXT`,
+    `ALTER TABLE ${t('sync_rooms')} ADD COLUMN IF NOT EXISTS wire_contract TEXT`,
     `CREATE TABLE IF NOT EXISTS ${t('sync_entries')} (
   room TEXT NOT NULL,
   version INTEGER NOT NULL,
@@ -529,6 +533,15 @@ const roomFromRow = (row: PostgresRow, head: number): StoredRoom => {
     }
   })();
 
+  const wireContract: SyncWireContract | null = (() => {
+    if (typeof row.wire_contract !== 'string') return null;
+    try {
+      return validateSyncWireContractShape(JSON.parse(row.wire_contract));
+    } catch {
+      return null;
+    }
+  })();
+
   return {
     epoch: toStr(row.epoch, 'epoch'),
     floor: toInt(row.floor, 'floor'),
@@ -545,6 +558,7 @@ const roomFromRow = (row: PostgresRow, head: number): StoredRoom => {
             'schema_identity'
           ),
     upgradeVersion: toInt(row.upgrade_version, 'upgrade_version'),
+    ...(wireContract !== null ? { wireContract } : {}),
   };
 };
 
@@ -825,7 +839,7 @@ export const postgresStorage = ({
     lock: 'share' | 'update' = 'share'
   ): Promise<StoredRoom | null> => {
     const { rows } = await tx.query(
-      `SELECT epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, upgrade_version
+      `SELECT epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, wire_contract, upgrade_version
        FROM ${t('sync_rooms')}
        WHERE room = $1${lock === 'update' ? ' FOR UPDATE' : ' FOR SHARE'}`,
       [name]
@@ -984,18 +998,22 @@ export const postgresStorage = ({
   ): Promise<StoredRoom | null> => {
     const epoch = randomUuid();
     const identityJson = JSON.stringify(create.schemaIdentity);
+    const wireContractJson = create.wireContract
+      ? JSON.stringify(create.wireContract)
+      : null;
     const inserted = await tx.query(
       `INSERT INTO ${t('sync_rooms')}
-         (room, epoch, schema, floor, schema_identity, schema_boundaries, rules, upgrade_version, revision)
-       VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, 0)
+         (room, epoch, schema, floor, schema_identity, schema_boundaries, wire_contract, rules, upgrade_version, revision)
+       VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, 0)
        ON CONFLICT (room) DO NOTHING
-       RETURNING epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, upgrade_version`,
+       RETURNING epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, wire_contract, upgrade_version`,
       [
         name,
         epoch,
         create.schema,
         create.checkpoint.version,
         identityJson,
+        wireContractJson,
         create.rules,
         create.checkpoint.version,
       ]
@@ -1030,6 +1048,9 @@ export const postgresStorage = ({
 
     const epoch = randomUuid();
     const identityJson = JSON.stringify(create.schemaIdentity);
+    const wireContractJson = create.wireContract
+      ? JSON.stringify(create.wireContract)
+      : null;
     const updated = await tx.query(
       `UPDATE ${t('sync_rooms')}
        SET epoch = $2,
@@ -1037,17 +1058,19 @@ export const postgresStorage = ({
            floor = $4,
            schema_identity = $5,
            schema_boundaries = NULL,
-           rules = $6,
-           upgrade_version = $7,
+           wire_contract = $6,
+           rules = $7,
+           upgrade_version = $8,
            revision = 0
        WHERE room = $1
-       RETURNING epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, upgrade_version`,
+       RETURNING epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, wire_contract, upgrade_version`,
       [
         name,
         epoch,
         create.schema,
         create.checkpoint.version,
         identityJson,
+        wireContractJson,
         create.rules,
         create.checkpoint.version,
       ]
@@ -2941,19 +2964,30 @@ export const postgresStorage = ({
           return { actual: current, ok: false };
         }
 
+        const nextWireContractJson =
+          update.wireContract === undefined
+            ? current.wireContract
+              ? JSON.stringify(current.wireContract)
+              : null
+            : update.wireContract
+              ? JSON.stringify(update.wireContract)
+              : null;
+
         const res = await tx.query(
           `UPDATE ${t('sync_rooms')}
            SET schema = $2,
                schema_identity = $3,
-               rules = $4,
-               upgrade_version = GREATEST(upgrade_version, $5),
+               wire_contract = $4,
+               rules = $5,
+               upgrade_version = GREATEST(upgrade_version, $6),
                revision = revision + 1
            WHERE room = $1
-           RETURNING epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, upgrade_version`,
+           RETURNING epoch, floor, revision, rules, schema, schema_identity, schema_boundaries, wire_contract, upgrade_version`,
           [
             name,
             update.schema,
             JSON.stringify(update.schemaIdentity),
+            nextWireContractJson,
             update.rules,
             update.upgradeVersion,
           ]

@@ -27,8 +27,14 @@ CREATE TABLE IF NOT EXISTS sync_meta (
 `;
 
 type CoreStateJson =
-  | Readonly<{ kind: 'pending'; peer: string; since: number }>
   | Readonly<{
+      capabilitiesRequested?: true;
+      kind: 'pending';
+      peer: string;
+      since: number;
+    }>
+  | Readonly<{
+      admittedForSchema?: string;
       epoch: string;
       grant: SyncGrant;
       installing?: true;
@@ -71,8 +77,18 @@ const coreStateOf = (
   snapshot: Exclude<SyncConnectionSnapshot, { kind: 'closed' }>
 ): CoreStateJson =>
   snapshot.kind === 'pending'
-    ? { kind: 'pending', peer: snapshot.peer, since: snapshot.since }
+    ? {
+        ...(snapshot.capabilitiesRequested
+          ? { capabilitiesRequested: true as const }
+          : {}),
+        kind: 'pending',
+        peer: snapshot.peer,
+        since: snapshot.since,
+      }
     : {
+        ...(snapshot.admittedForSchema !== undefined
+          ? { admittedForSchema: snapshot.admittedForSchema }
+          : {}),
         epoch: snapshot.epoch,
         grant: snapshot.grant,
         ...(snapshot.installing ? { installing: true as const } : {}),
@@ -111,7 +127,14 @@ const snapshotFromRow = (
   }
 
   if (core.kind === 'pending') {
-    return { kind: 'pending', peer: core.peer, since: core.since };
+    return {
+      ...(core.capabilitiesRequested
+        ? { capabilitiesRequested: true as const }
+        : {}),
+      kind: 'pending',
+      peer: core.peer,
+      since: core.since,
+    };
   }
 
   let presence: SyncPresencePeerState | null = null;
@@ -125,6 +148,9 @@ const snapshotFromRow = (
   }
 
   return {
+    ...(typeof core.admittedForSchema === 'string'
+      ? { admittedForSchema: core.admittedForSchema }
+      : {}),
     epoch: core.epoch,
     grant: core.grant,
     ...(core.installing ? { installing: true as const } : {}),

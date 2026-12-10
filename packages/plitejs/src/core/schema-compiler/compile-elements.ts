@@ -9,6 +9,7 @@ import type {
 } from '../../interfaces/schema';
 import { getDefined } from '../../internal/get-defined';
 import { isDocumentRootKey } from '../change/document-change';
+import { isExplicitEditorSchemaDefinition } from '../schema-definition';
 import {
   canonicalMinimumReach,
   compileContent,
@@ -47,6 +48,7 @@ import {
 } from './validation';
 
 export type CompiledElementsStage = Readonly<{
+  closedLocalWrites: boolean;
   compiledRecordSets: ReadonlyMap<string, CompiledSchemaRecordSet>;
   defaultPlans: Map<string, CompiledSchemaConstructionPlan>;
   definition: EditorSchemaDefinition;
@@ -152,20 +154,20 @@ export const compileSchemaElementsAndPrograms = (
   }
   const unknownPolicy = definition.unknown ?? 'reject';
 
-  if (
-    unknownPolicy !== 'preserve' &&
-    unknownPolicy !== 'preserve-remote' &&
-    unknownPolicy !== 'reject'
-  ) {
+  if (unknownPolicy !== 'preserve' && unknownPolicy !== 'reject') {
     compileFailure(
       'invalid-unknown-policy',
       `${
         derived ? 'Derived editor schema' : `Editor schema "${definition.id}"`
-      } unknown policy must be "preserve", "preserve-remote", or "reject".`,
+      } unknown policy must be "preserve" or "reject".`,
       [identitySource],
       'schema.unknown'
     );
   }
+  const closedLocalWrites =
+    complete.length > 0 &&
+    isExplicitEditorSchemaDefinition(definition) &&
+    unknownPolicy === 'preserve';
   const groupParents = new Map<string, readonly string[]>(
     BUILT_IN_GROUPS.map((group) => [group, Object.freeze([])] as const)
   );
@@ -949,6 +951,7 @@ export const compileSchemaElementsAndPrograms = (
   }
 
   return {
+    closedLocalWrites,
     compiledRecordSets,
     defaultPlans,
     definition,

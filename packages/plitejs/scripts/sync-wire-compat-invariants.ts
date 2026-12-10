@@ -1,6 +1,6 @@
 /**
- * Formal invariant suite for Schema-Decoupled Sync (`SYNC_PROTOCOL = 4`) and
- * `unknown: 'preserve-remote'` opaque unknowns:
+ * Formal invariant suite for Capability-Subset Sync (`SYNC_PROTOCOL = 5`) and
+ * `unknown: 'preserve'` opaque unknowns:
  *
  * 1. Deterministic panel counterexample gates:
  *    - Grid materialized row/cell default templates
@@ -20,9 +20,12 @@ import assert from 'node:assert/strict';
 import { createAuthoredPlugin } from '../src/authored/authored';
 import {
   computeFullSchemaWireFingerprint,
+  computeSyncWireContract,
   computeSyncWireFingerprint,
   SYNC_RULES,
 } from '../src/core/sync-wire-schema';
+import { isWireContractSuperset } from '../src/core/sync-wire-superset';
+import { history } from '../src/history';
 import {
   createEditor,
   createEditorView,
@@ -94,7 +97,7 @@ const makeVOldPlugins = (
     elements?: Record<string, unknown>;
     properties?: readonly unknown[];
     records?: Record<string, unknown>;
-    unknown?: 'preserve' | 'preserve-remote' | 'reject';
+    unknown?: 'preserve' | 'reject';
   } = {}
 ) => [
   defineEditorSchema('wire-compat-app', {
@@ -119,7 +122,7 @@ const makeVOldPlugins = (
       default: { type: 'paragraph' },
       min: 1,
     }),
-    unknown: extra.unknown ?? 'preserve-remote',
+    unknown: extra.unknown ?? 'preserve',
     version: 1,
   }),
   ...(extra.records && Object.keys(extra.records).length > 0
@@ -207,7 +210,7 @@ const runDeterministicGates = async () => {
             default: { type: 'paragraph' },
             min: 1,
           }),
-          unknown: 'preserve-remote',
+          unknown: 'preserve',
           version: 1,
         }),
       ],
@@ -349,9 +352,12 @@ const runDeterministicGates = async () => {
     });
 
   assert.equal(
-    computeSyncWireFingerprint(makeAuthoredVOld()),
-    computeSyncWireFingerprint(makeAuthoredVNew()),
-    'Authored vOld and additive vNew must share one v4 SyncWireContract'
+    isWireContractSuperset(
+      computeSyncWireContract(makeAuthoredVNew()),
+      computeSyncWireContract(makeAuthoredVOld())
+    ),
+    true,
+    'Authored vNew SyncWireContract must be a monotonic superset of vOld'
   );
 
   const authoredStorage = memoryStorage();
@@ -473,6 +479,10 @@ const runDeterministicGates = async () => {
     { room: 'wake-null' }
   );
 
+  const vNewWakeFp = computeSyncWireFingerprint(
+    createEditor({ plugins: [...makeVNewPlugins()] })
+  );
+
   await wakeConn.receive(
     JSON.stringify({
       epoch: null,
@@ -484,10 +494,25 @@ const runDeterministicGates = async () => {
       version: null,
     })
   );
-  assert.equal(wakeInbox[0]?.type, 'welcome');
+  assert.equal(wakeInbox[0]?.type, 'capabilities-required');
+  await wakeConn.receive(
+    JSON.stringify({
+      capabilities: computeSyncWireContract(
+        createEditor({ plugins: [...makeVOldPlugins()] })
+      ),
+      epoch: null,
+      protocol: SYNC_PROTOCOL,
+      room: 'wake-null',
+      schema: baseFp,
+      token: 'alice',
+      type: 'hello',
+      version: null,
+    })
+  );
+  assert.equal(wakeInbox[1]?.type, 'welcome');
   const promoted = await wakeStorage.peek('wake-null');
 
-  assert.equal(promoted?.schema, baseFp);
+  assert.equal(promoted?.schema, vNewWakeFp);
   assert.equal(promoted?.upgradeVersion, 0);
   wakeConn.close();
 };
@@ -681,10 +706,70 @@ const runMixedVersionFuzz = async () => {
     oldClient.destroy();
     newClient.destroy();
   }
+  // Gate 8 (Fable W4): forward delete AND history-undo on a container holding a remote childRoots element must fail closed.
+  const undoContainerEd = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'Before' }], type: 'paragraph' }],
+    } as any,
+    plugins: [...makeVOldPlugins(), history()],
+  });
+  undoContainerEd.update((tx) => {
+    tx.nodes.insert(
+      {
+        children: [{ children: [{ text: 'Local' }], type: 'paragraph' }],
+        type: 'quote',
+      },
+      { at: [1] }
+    );
+  });
+  undoContainerEd.update({ history: 'skip', tags: ['collaboration'] }, (tx) => {
+    tx.roots.create('items:b1', [
+      { children: [{ text: 'Item 1' }], type: 'paragraph' },
+    ]);
+    tx.nodes.insert(
+      {
+        childRoots: { items: 'items:b1' },
+        children: [{ children: [{ text: 'Card' }], type: 'paragraph' }],
+        type: 'board',
+      } as any,
+      { at: [1, 0] }
+    );
+  });
+  assert.throws(
+    () => {
+      undoContainerEd.update((tx) => {
+        tx.nodes.remove({ at: [1] });
+      });
+    },
+    /childRoots/i,
+    'Deleting container holding opaque unknown with childRoots must fail closed'
+  );
+  (undoContainerEd.api as any).history.undo();
+  assert.equal(
+    (undoContainerEd.read.children()[1] as any).type,
+    'board',
+    'Causal undo must preserve nested childRoots unknown element'
+  );
+  assert.ok(
+    undoContainerEd.read.value().roots?.['items:b1'],
+    'Causal undo must preserve remote childRoots root'
+  );
+  assert.throws(
+    () => {
+      undoContainerEd.update(
+        { origin: 'history-undo', tags: ['history-restore'] },
+        (tx) => {
+          tx.nodes.remove({ at: [1] });
+        }
+      );
+    },
+    /childRoots/i,
+    'history-restore / history-undo deletion of unknown carrying childRoots must fail closed'
+  );
 };
 
 await runDeterministicGates();
 await runMixedVersionFuzz();
 console.log(
-  `sync-wire-compat-invariants: PASS (7 deterministic gates + ${FUZZ_SEEDS} mixed-version fuzz seeds)`
+  `sync-wire-compat-invariants: PASS (8 deterministic gates + ${FUZZ_SEEDS} mixed-version fuzz seeds)`
 );

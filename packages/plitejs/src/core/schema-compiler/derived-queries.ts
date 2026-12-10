@@ -82,7 +82,10 @@ const contentPlaceOf = (programId: string) => {
  * admits every type.
  */
 export const retypeDropOf = (
-  schema: Pick<CompiledEditorSchema, 'elements' | 'unknown'>,
+  schema: Pick<
+    CompiledEditorSchema,
+    'closedLocalWrites' | 'elements' | 'unknown'
+  >,
   property: Pick<
     CompiledSchemaProperty,
     'key' | 'placement' | 'role' | 'target'
@@ -102,10 +105,10 @@ export const retypeDropOf = (
 
   const holds = (type: string) =>
     matchesCompiledSchemaTarget(schema, property.target, { root: null, type });
-  // Under 'preserve-remote', unknown elements are opaque and local writes cannot
-  // create or retype into undeclared types, so only loose 'preserve' admits them
-  // as local retype targets.
-  const preserves = schema.unknown === 'preserve';
+  // Under closed-local 'preserve', unknown elements are opaque and local writes
+  // cannot create or retype into undeclared types, so only open-local derived
+  // schemas admit them as local retype targets.
+  const preserves = schema.unknown === 'preserve' && !schema.closedLocalWrites;
   const places = [...schema.elements.contentPrograms].map(
     ([programId, program]) =>
       [

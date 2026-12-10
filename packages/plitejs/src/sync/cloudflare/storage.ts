@@ -1,4 +1,6 @@
 import { cloneValue } from '../../core/clone';
+import type { SyncWireContract } from '../../core/sync-wire-schema';
+import { validateSyncWireContractShape } from '../../core/sync-wire-superset';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import {
   type ChangeOwner,
@@ -82,7 +84,7 @@ import type { RoomStorage, SqlValue } from './platform';
 // An entry's `bytes` comes before its `change`, so reading `bytes` reads no
 // change's overflow pages.
 const TABLES = `
-CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK (id = 0), epoch TEXT NOT NULL, schema TEXT NOT NULL, floor INTEGER NOT NULL, schema_identity TEXT, schema_boundaries TEXT, rules INTEGER NOT NULL DEFAULT 0, upgrade_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY CHECK (id = 0), epoch TEXT NOT NULL, schema TEXT NOT NULL, floor INTEGER NOT NULL, schema_identity TEXT, schema_boundaries TEXT, wire_contract TEXT, rules INTEGER NOT NULL DEFAULT 0, upgrade_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS entries (version INTEGER PRIMARY KEY, at INTEGER NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, bytes INTEGER NOT NULL, change TEXT NOT NULL, principal TEXT, entry_meta TEXT, origin TEXT, hop_depth INTEGER);
 CREATE TABLE IF NOT EXISTS entry_parts (version INTEGER NOT NULL, part INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (version, part));
 CREATE TABLE IF NOT EXISTS checkpoints (version INTEGER PRIMARY KEY, at INTEGER NOT NULL);
@@ -612,13 +614,15 @@ export const sqliteStorage = (
     schema,
     schemaIdentity,
     scopes,
+    wireContract,
   }: SyncStorageInit) => {
     sql.exec(
-      'INSERT INTO room (id, epoch, schema, floor, schema_identity, rules, upgrade_version, revision) VALUES (0, ?, ?, ?, ?, ?, ?, 0)',
+      'INSERT INTO room (id, epoch, schema, floor, schema_identity, wire_contract, rules, upgrade_version, revision) VALUES (0, ?, ?, ?, ?, ?, ?, ?, 0)',
       crypto.randomUUID(),
       schema,
       checkpoint.version,
       JSON.stringify(schemaIdentity),
+      wireContract ? JSON.stringify(wireContract) : null,
       rules,
       checkpoint.version
     );
@@ -669,7 +673,7 @@ export const sqliteStorage = (
   });
   const stored = (): StoredRoom | null => {
     const [row] = rows(
-      'SELECT epoch, schema, floor, schema_identity, schema_boundaries, rules, upgrade_version, revision FROM room'
+      'SELECT epoch, schema, floor, schema_identity, schema_boundaries, wire_contract, rules, upgrade_version, revision FROM room'
     );
 
     if (!row) return null;
@@ -690,6 +694,14 @@ export const sqliteStorage = (
         return true;
       }
     })();
+    const wireContract: SyncWireContract | null = (() => {
+      if (typeof row.wire_contract !== 'string') return null;
+      try {
+        return validateSyncWireContractShape(JSON.parse(row.wire_contract));
+      } catch {
+        return null;
+      }
+    })();
 
     return {
       epoch: row.epoch as string,
@@ -704,12 +716,14 @@ export const sqliteStorage = (
           ? null
           : (JSON.parse(row.schema_identity as string) as EditorSchemaIdentity),
       upgradeVersion: (row.upgrade_version as number | null) ?? 0,
+      ...(wireContract !== null ? { wireContract } : {}),
     };
   };
 
   sql.exec(TABLES);
   ensureColumn('room', 'schema_identity', 'TEXT');
   ensureColumn('room', 'schema_boundaries', 'TEXT');
+  ensureColumn('room', 'wire_contract', 'TEXT');
   ensureColumn('room', 'rules', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('room', 'upgrade_version', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('room', 'revision', 'INTEGER NOT NULL DEFAULT 0');
@@ -2313,6 +2327,7 @@ export const sqliteStorage = (
         schema,
         schemaIdentity,
         upgradeVersion,
+        wireContract,
       }
     ) =>
       asStorageCall((): SyncRoomUpdateResult => {
@@ -2330,11 +2345,20 @@ export const sqliteStorage = (
 
           const nextUpgrade = Math.max(current.upgradeVersion, upgradeVersion);
           const nextRevision = current.revision + 1;
+          const nextWireContractJson =
+            wireContract === undefined
+              ? current.wireContract
+                ? JSON.stringify(current.wireContract)
+                : null
+              : wireContract
+                ? JSON.stringify(wireContract)
+                : null;
 
           sql.exec(
-            'UPDATE room SET schema = ?, schema_identity = ?, rules = ?, upgrade_version = ?, revision = ?',
+            'UPDATE room SET schema = ?, schema_identity = ?, wire_contract = ?, rules = ?, upgrade_version = ?, revision = ?',
             schema,
             JSON.stringify(schemaIdentity),
+            nextWireContractJson,
             rules,
             nextUpgrade,
             nextRevision

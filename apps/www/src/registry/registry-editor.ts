@@ -934,7 +934,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Locked block card and inline pill fallback for opaque unknown elements preserved under unknown: preserve-remote.',
+      'Locked block card and inline pill fallback for opaque unknown elements preserved under unknown: preserve.',
     files: [
       {
         path: 'components/editor/unknown-element.tsx',

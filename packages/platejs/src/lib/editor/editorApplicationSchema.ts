@@ -35,7 +35,11 @@ export type EditorApplicationSchema = Readonly<{
       | Readonly<{ min: number }>
       | Readonly<{ prefix: readonly SchemaContentPrefixSlot[] }>
     );
-  /** Unknown element/property/record policy. Defaults to `'reject'`. */
+  /**
+   * Unknown element/property/record policy. Named schemas (`id` + `version`)
+   * default to `'preserve'` (closed local writes, opaque remote preservation);
+   * unnamed derived schemas default to `'reject'`.
+   */
   unknown?: EditorSchemaUnknownPolicy;
 }> &
   EditorSchemaLineage;

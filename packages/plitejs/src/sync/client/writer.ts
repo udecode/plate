@@ -18,6 +18,7 @@ import type {
   SharedRoomConditionalCommitResult,
   SharedRoomHead,
 } from '../../core/shared-room';
+import type { SyncWireContract } from '../../core/sync-wire-schema';
 import {
   digestOf,
   dispositionOf,
@@ -109,6 +110,7 @@ export type { PreparedLand, SyncClientState, SyncStop } from './writer-helpers';
 
 export const createWriter = ({
   asOpened,
+  capabilities,
   changed,
   clock = systemClock,
   coalesceMs,
@@ -145,6 +147,7 @@ export const createWriter = ({
   writesAuthored,
 }: Readonly<{
   asOpened: (document: JsonEditorValue) => JsonEditorValue;
+  capabilities?: () => SyncWireContract;
   changed: () => void;
   clock?: SyncClock;
   coalesceMs?: number;
@@ -184,7 +187,7 @@ export const createWriter = ({
   show: (change: DocumentChange) => Shown;
   showDocument: (
     document: JsonEditorValue,
-    options?: Readonly<{ snapshot?: boolean }>
+    options?: Readonly<{ epochReset?: boolean; snapshot?: boolean }>
   ) => Shown;
   store: OutboxStore;
   subscribeComposing?: (listener: () => void) => () => void;
@@ -220,6 +223,9 @@ export const createWriter = ({
   let destroyed = false;
   let deferredShow = deferInitialShow;
   let awaitingProjectedSnapshot = false;
+  let rejoiningEpoch = false;
+  let lastRefusedEpoch = '';
+  let epochAutoRejoins = 0;
   const effectiveCoalesceMs =
     coalesceMs ?? (clock === systemClock ? LIVE_TYPING_COALESCE_MS : 0);
   let drifted = false;
@@ -727,6 +733,7 @@ export const createWriter = ({
     clearRetryAfter(true);
     stopped = reason;
     deferredShow = false;
+    rejoiningEpoch = false;
     awaitingProjectedSnapshot = false;
     joined = false;
     handedOnConnection = false;
@@ -1697,14 +1704,34 @@ export const createWriter = ({
   const installSnapshot = (document: JsonEditorValue, version: number) => {
     const wasDeferred = deferredShow;
     const wasAwaitingProjected = awaitingProjectedSnapshot;
+    const wasRejoiningEpoch = rejoiningEpoch;
 
     deferredShow = false;
     awaitingProjectedSnapshot = false;
+    rejoiningEpoch = false;
     if (wasAwaitingProjected || (target !== null && version < target)) {
       target = version;
     }
     if (pendingConditional && version !== pendingConditional.expectedVersion) {
       settleConditional({ kind: 'stale', reason: 'room-head' });
+    }
+    if (wasRejoiningEpoch) {
+      if (record.batches.length > 0) {
+        stop({ epoch: lastRefusedEpoch, kind: 'epoch' });
+
+        return;
+      }
+      drifted =
+        showDocument(document, { epochReset: true, snapshot: true }) ===
+        'rewritten';
+      save({
+        confirmed: { document, version },
+        ...forgetRebuilds(),
+      });
+      if (caughtUp()) epochAutoRejoins = 0;
+      onSnapshot?.(document, version);
+
+      return;
     }
     if (
       sameDocument(document, record.confirmed.document) ||
@@ -1745,6 +1772,7 @@ export const createWriter = ({
       }
       if (wasDeferred) drifted = true;
       showExactly();
+      if (caughtUp()) epochAutoRejoins = 0;
       onSnapshot?.(document, version);
 
       return;
@@ -2496,6 +2524,36 @@ export const createWriter = ({
             link?.rejoin();
             break;
           }
+          if (
+            event.reason === 'epoch' &&
+            record.batches.length === 0 &&
+            epochAutoRejoins < 2
+          ) {
+            epochAutoRejoins += 1;
+            lastRefusedEpoch = event.epoch;
+            rejoiningEpoch = true;
+            seedSource = null;
+            seedDigest = undefined;
+            confirmedDigest = undefined;
+            activeProjectionToken = undefined;
+            projected = false;
+            access = undefined;
+            joined = false;
+            target = null;
+            savedFrame = null;
+            handedFrame = null;
+            handedOnConnection = false;
+            save({
+              confirmed: {
+                document: record.confirmed.document,
+                version: null,
+              },
+              head: withProjectedHead({ ...record.head, epoch: null }, false),
+              ...forgetRebuilds(),
+            });
+            link?.rejoin();
+            break;
+          }
           stop(
             event.reason === 'epoch'
               ? { epoch: event.epoch, kind: 'epoch' }
@@ -2504,6 +2562,7 @@ export const createWriter = ({
           break;
         }
         case 'blocks-response':
+        case 'capabilities-required':
         case 'skeleton-response': {
           break;
         }
@@ -2590,7 +2649,7 @@ export const createWriter = ({
                   version: null,
                 },
                 head: withProjectedHead(
-                  { ...record.head, epoch: event.epoch, schema: event.schema },
+                  { ...record.head, epoch: event.epoch, schema },
                   false
                 ),
               });
@@ -2624,7 +2683,7 @@ export const createWriter = ({
                 version: null,
               },
               head: withProjectedHead(
-                { ...record.head, epoch: event.epoch, schema: event.schema },
+                { ...record.head, epoch: event.epoch, schema },
                 false
               ),
             });
@@ -2726,7 +2785,7 @@ export const createWriter = ({
           }
           if (
             record.head.epoch === null ||
-            record.head.schema !== event.schema ||
+            record.head.schema !== schema ||
             (record.head.projected === true) !== projected
           ) {
             save({
@@ -2734,7 +2793,7 @@ export const createWriter = ({
                 {
                   ...record.head,
                   epoch: event.epoch,
-                  schema: event.schema,
+                  schema,
                 },
                 projected
               ),
@@ -2766,7 +2825,8 @@ export const createWriter = ({
     }
     if (
       event.type === 'skeleton-response' ||
-      event.type === 'blocks-response'
+      event.type === 'blocks-response' ||
+      event.type === 'capabilities-required'
     ) {
       return;
     }
@@ -2899,6 +2959,7 @@ export const createWriter = ({
     clearHeldEvents();
     stalled = false;
     const created = transport.connect({
+      ...(capabilities ? { capabilities } : {}),
       hello: () => {
         const isLensStream = activeProjectionToken !== undefined;
         const omitProjectedVersion =
@@ -3198,6 +3259,8 @@ export const createWriter = ({
       link?.close();
       link = null;
       stopped = null;
+      rejoiningEpoch = false;
+      epochAutoRejoins = 0;
       access = undefined;
       decideGrant = false;
       delegatedActorsGrant = Object.freeze([]);
@@ -3245,6 +3308,7 @@ export const createWriter = ({
       connectionEpoch += 1;
       clearHeldEvents();
       stopped = null;
+      rejoiningEpoch = false;
       joined = false;
       stalled = false;
       handedOnConnection = false;
@@ -3374,7 +3438,7 @@ export const createWriter = ({
       ...(access === undefined ? {} : { access }),
       caughtUp: caughtUp(),
       decide: decideGrant,
-      deferredShow,
+      deferredShow: deferredShow || rejoiningEpoch,
       delegatedActors: delegatedActorsGrant,
       joined,
       kept: record.batches.flatMap((batch) =>

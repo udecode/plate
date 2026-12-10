@@ -214,19 +214,12 @@ export const diffEditorSchemaContracts = (
 
   for (const element of addedElements) {
     if (renamedElementTo.has(element)) continue;
-    const affectsWireContract =
-      previous.unknown === 'preserve-remote' &&
-      ((!element.behavior.void &&
-        element.content !== null &&
-        !element.content.allowsUnknownElements) ||
-        element.behavior.contentMarks === false ||
-        element.contentRoots.length > 0);
 
     changes.push(
       contractChange(
         'element-added',
         `elements.${element.type}`,
-        affectsWireContract ? 'migration-required' : 'compatible',
+        'compatible',
         {
           to: element.type,
         }
@@ -325,7 +318,7 @@ export const diffEditorSchemaContracts = (
             (!contentChanged ||
               contractContentIncludes(beforeSlotContent, afterSlotContent));
           const wireIncompatible =
-            previous.unknown === 'preserve-remote' &&
+            previous.unknown === 'preserve' &&
             contentChanged &&
             contentBoundsChanged(beforeSlotContent, afterSlotContent);
 
@@ -351,7 +344,7 @@ export const diffEditorSchemaContracts = (
         afterContent !== null &&
         contractContentIncludes(beforeContent, afterContent);
       const wireIncompatible =
-        previous.unknown === 'preserve-remote' &&
+        previous.unknown === 'preserve' &&
         beforeContent !== null &&
         afterContent !== null &&
         contentBoundsChanged(beforeContent, afterContent);
@@ -407,22 +400,97 @@ export const diffEditorSchemaContracts = (
       )
     );
   }
+  const previousDeclaredTypes = new Set(previousElements.keys());
+  const nextElementGroups = new Map<string, ReadonlySet<string>>(
+    [...nextElements.entries()].map(([type, element]) => [
+      type,
+      new Set(element.groups),
+    ])
+  );
+  const propertyTargetMayMatchPrevious = (targetAst: unknown): boolean => {
+    if (targetAst === null || targetAst === undefined) {
+      return previousDeclaredTypes.size > 0;
+    }
+    const evalType = (
+      node: unknown,
+      type: string,
+      groups: ReadonlySet<string>
+    ): { may: boolean; must: boolean } => {
+      if (node === null || node === undefined) return { may: true, must: true };
+      if (typeof node !== 'object') return { may: true, must: false };
+      const rec = node as Record<string, unknown>;
+
+      switch (rec.kind) {
+        case 'type': {
+          const hit = rec.type === type;
+          return { may: hit, must: hit };
+        }
+        case 'types': {
+          const hit = Array.isArray(rec.types) && rec.types.includes(type);
+          return { may: hit, must: hit };
+        }
+        case 'group': {
+          const hit = typeof rec.group === 'string' && groups.has(rec.group);
+          return { may: hit, must: hit };
+        }
+        case 'root':
+        case 'parent': {
+          return { may: true, must: false };
+        }
+        case 'not': {
+          const inner = evalType(rec.target, type, groups);
+          return { may: !inner.must, must: !inner.may };
+        }
+        case 'and': {
+          let may = true;
+          let must = true;
+          for (const child of (rec.targets as unknown[]) ?? []) {
+            const r = evalType(child, type, groups);
+            may &&= r.may;
+            must &&= r.must;
+          }
+          return { may, must };
+        }
+        case 'or': {
+          let may = false;
+          let must = false;
+          for (const child of (rec.targets as unknown[]) ?? []) {
+            const r = evalType(child, type, groups);
+            may ||= r.may;
+            must ||= r.must;
+          }
+          return { may, must };
+        }
+        default: {
+          return { may: true, must: false };
+        }
+      }
+    };
+
+    for (const type of previousDeclaredTypes) {
+      const groups = nextElementGroups.get(type) ?? new Set<string>();
+      if (evalType(targetAst, type, groups).may) return true;
+    }
+
+    return false;
+  };
+
   for (const property of addedProperties) {
     if (renamedPropertyTo.has(property)) continue;
     const required = contractPropertyRequired(property);
     const affectsWireContract =
-      previous.unknown === 'preserve-remote' &&
+      previous.unknown === 'preserve' &&
       (property.merge === 'set' ||
         property.lifecycle.unique === true ||
         property.lifecycle.split === 'drop' ||
         property.lifecycle.copy === 'drop' ||
+        property.exclusiveGroupIds.length > 0 ||
         (property.placement === 'text' &&
           (property.role === 'metadata' ||
-            Object.hasOwn(property.descriptor, 'default'))));
+            Object.hasOwn(property.descriptor, 'default')))) &&
+      propertyTargetMayMatchPrevious(property.target);
     const requiresMigration =
-      previous.unknown === 'preserve' ||
-      contractPropertyRequiresMaterialization(property) ||
-      affectsWireContract;
+      contractPropertyRequiresMaterialization(property) || affectsWireContract;
 
     changes.push(
       contractChange(
@@ -508,7 +576,7 @@ export const diffEditorSchemaContracts = (
       if (stableStringify(before.content) !== stableStringify(after.content)) {
         const expanded = contractContentIncludes(before.content, after.content);
         const wireIncompatible =
-          previous.unknown === 'preserve-remote' &&
+          previous.unknown === 'preserve' &&
           contentBoundsChanged(before.content, after.content);
 
         changes.push(
@@ -566,7 +634,7 @@ export const diffEditorSchemaContracts = (
 
   if (previous.unknown !== next.unknown) {
     const rank = (policy: EditorSchemaContract['unknown']) =>
-      policy === 'reject' ? 0 : policy === 'preserve-remote' ? 1 : 2;
+      policy === 'reject' ? 0 : 1;
     const expanded = rank(next.unknown) > rank(previous.unknown);
 
     changes.push(

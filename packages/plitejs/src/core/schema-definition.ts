@@ -1855,6 +1855,17 @@ export type EditorSchemaDefinitionInput<TInput extends EditorSchemaDefinition> =
     > &
     WithoutReservedPrimaryRoot<TInput>;
 
+const EXPLICIT_EDITOR_SCHEMAS = new WeakSet<object>();
+
+export const markExplicitEditorSchemaDefinition = (
+  definition: object
+): void => {
+  EXPLICIT_EDITOR_SCHEMAS.add(definition);
+};
+
+export const isExplicitEditorSchemaDefinition = (definition: object): boolean =>
+  EXPLICIT_EDITOR_SCHEMAS.has(definition);
+
 /**
  * Normalize complete schema grammar before plugin compilation.
  *
@@ -1901,20 +1912,16 @@ export const normalizeEditorSchemaDefinition = <
   }
   const unknown = input.unknown ?? 'reject';
 
-  if (
-    unknown !== 'preserve' &&
-    unknown !== 'preserve-remote' &&
-    unknown !== 'reject'
-  ) {
-    throw new Error(
-      'Editor schema unknown must be "preserve", "preserve-remote", or "reject".'
-    );
+  if (unknown !== 'preserve' && unknown !== 'reject') {
+    throw new Error('Editor schema unknown must be "preserve" or "reject".');
   }
   const definition = normalizeEditorSchemaDeclaration({
     ...input,
     elements: input.elements ?? {},
     unknown,
   }) as NormalizedEditorSchemaInput<TInput>;
+
+  EXPLICIT_EDITOR_SCHEMAS.add(definition);
 
   return definition;
 };

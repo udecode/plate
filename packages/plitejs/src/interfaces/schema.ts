@@ -1215,10 +1215,7 @@ export type EditorSchemaProperty = Readonly<{
   value: PropertyValueDescriptor;
 }>;
 
-export type EditorSchemaUnknownPolicy =
-  | 'preserve'
-  | 'preserve-remote'
-  | 'reject';
+export type EditorSchemaUnknownPolicy = 'preserve' | 'reject';
 
 /** Exact semantic identity for a schema without application-owned lineage. */
 export type DerivedEditorSchemaIdentity = Readonly<{
@@ -2360,9 +2357,7 @@ export type SchemaValue<TSchema extends EditorSchemaPlugin> = ReadonlyArray<
       ? Element
       :
           | SchemaElementFor<TSchema>
-          | (SchemaDefinitionOf<TSchema>['unknown'] extends
-              | 'preserve'
-              | 'preserve-remote'
+          | (SchemaDefinitionOf<TSchema>['unknown'] extends 'preserve'
               ? PreservedSchemaElement<TSchema>
               : never)
 > &

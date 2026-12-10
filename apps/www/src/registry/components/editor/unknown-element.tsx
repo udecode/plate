@@ -33,7 +33,7 @@ const reloadPage = () => {
 
 /**
  * Locked fallback component for unknown block or inline elements preserved
- * under `unknown: 'preserve-remote'`. Keeps unknown interiors read-only until
+ * under `unknown: 'preserve'`. Keeps unknown interiors read-only until
  * the client refreshes to a newer build that owns the element type.
  */
 export function UnknownElement({

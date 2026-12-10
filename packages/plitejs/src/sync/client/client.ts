@@ -36,6 +36,7 @@ import {
   applyDocumentChange,
   applyUnnamedDocumentChange,
   createEditorDocumentChangeBuilder,
+  documentReplacement,
   forgetEditorHistoryStep,
   isEditorHistoryRestore,
   isEditorPublishingCommit,
@@ -70,6 +71,10 @@ import {
   type SharedRoomConditionalCommitResult,
   type SharedRoomHead,
 } from '../../core/shared-room';
+import {
+  computeSyncWireContract,
+  SYNC_RULES,
+} from '../../core/sync-wire-schema';
 import { withoutUpdateTagContext } from '../../core/update-context';
 import {
   REMOTE_SNAPSHOT_UPDATE,
@@ -465,11 +470,12 @@ const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
   }> | null = null;
   const showDocument = (
     document: JsonEditorValue,
-    options?: Readonly<{ snapshot?: boolean }>
+    options?: Readonly<{ epochReset?: boolean; snapshot?: boolean }>
   ) => {
     const current = documentOf(editor.read.value());
 
     if (
+      !options?.epochReset &&
       rewrote &&
       sameDocument(rewrote.asked, document) &&
       sameDocument(rewrote.shown, current)
@@ -484,6 +490,34 @@ const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
     const change = documentChangeBetween(current, target, {
       isSetValued: setValuedIn(editor),
     });
+
+    if (options?.epochReset) {
+      const owner = getEditorRuntimeOwner(editor);
+      const run = () => {
+        withRecordConstraintReplayExempt(() => {
+          owner.update(REMOTE_SNAPSHOT_UPDATE, (tx) => {
+            if (!change.empty) {
+              applyDocumentChange(owner, change);
+            }
+            tx.annotations.set(documentReplacement, true);
+          });
+        });
+      };
+
+      if (runOwn) {
+        runOwn(run);
+      } else {
+        run();
+      }
+
+      const afterDoc = documentOf(editor.read.value());
+      const shown = sameDocument(afterDoc, document) ? 'exact' : 'rewritten';
+
+      rewrote =
+        shown === 'rewritten' ? { asked: document, shown: afterDoc } : null;
+
+      return shown;
+    }
 
     if (change.empty) return 'exact';
 
@@ -932,8 +966,11 @@ const startClient = (
   const delegatedWriters = new Map<string, string>();
   const delegatedMints = new Map<string, ElementIdMint>();
 
+  const capabilities = () => computeSyncWireContract(editor, SYNC_RULES);
+
   const writer = createWriter({
     asOpened,
+    capabilities,
     changed: writerChanged,
     clock,
     ...(coalesceMs === undefined ? {} : { coalesceMs }),
@@ -1045,6 +1082,7 @@ const startClient = (
         claimed.record.head.schema !== schema);
     const other: Writer = createWriter({
       asOpened,
+      capabilities,
       changed: () => {
         const { stopped, unsent } = other.state();
 

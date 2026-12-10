@@ -211,7 +211,7 @@ const isCrdtRecordField = (field: CompiledSchemaRecordField): boolean => {
  * Returns true when a record set has wire-visible semantics (CRDT fields,
  * mutability, required fields, ACLs, constraints, ordering, or authored
  * attribution) that must stay in the live-sync contract. Plain immutable sets
- * with only optional scalar fields stay decoupled under `preserve-remote`.
+ * with only optional scalar fields stay decoupled under `preserve`.
  *
  * @internal
  */

@@ -20,7 +20,7 @@ const UNKNOWN_PRESERVE_SCHEMA = defineEditorSchema('unknownPreserveExample', {
     default: { type: 'paragraph' },
     min: 1,
   }),
-  unknown: 'preserve-remote',
+  unknown: 'preserve',
   version: 1,
 });
 

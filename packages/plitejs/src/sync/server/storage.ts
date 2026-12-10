@@ -1,5 +1,6 @@
 import type { DocumentChangeJson } from '../../core/change/document-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
+import type { SyncWireContract } from '../../core/sync-wire-schema';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import type { ErasureCertificate } from '../wire/crypto-shred';
 import type { DidKey } from '../wire/did-key';
@@ -502,6 +503,7 @@ export type SyncSchemaUpdate = Readonly<{
   schema: string;
   schemaIdentity: EditorSchemaIdentity;
   upgradeVersion: number;
+  wireContract?: SyncWireContract | null;
 }>;
 
 /** Initial room payload written when creating a room that storage has not seen before. */
@@ -516,6 +518,7 @@ export type SyncStorageInit = Readonly<{
   schema: string;
   schemaIdentity: EditorSchemaIdentity;
   scopes?: () => readonly ScopeRecord[];
+  wireContract?: SyncWireContract | null;
 }>;
 
 /** Generation-fenced remapped soft reservation written atomically inside `settle`. */
@@ -582,6 +585,8 @@ export type StoredRoom = Readonly<{
   schemaIdentity: EditorSchemaIdentity | null;
   /** Version fence below which pre-upgrade bases are rejected as expired. */
   upgradeVersion: number;
+  /** Persisted live-sync wire contract for directional same-version wake promotion. */
+  wireContract?: SyncWireContract | null;
 }>;
 
 /** Consistent room header, checkpoint, bounded contiguous log, and logged bytes read in one transaction. */

@@ -59,7 +59,7 @@
     {
       "id": "2026-12-10-unknown-element-6f2b9a11",
       "kind": "new",
-      "summary": "Add `UnknownElement` and `renderUnknownElement` for locked block cards and inline pills under `unknown: 'preserve-remote'`, showing `Refresh to edit` or `Refresh to delete` when `childRoots` are attached.",
+      "summary": "Add `UnknownElement` and `renderUnknownElement` for locked block cards and inline pills under `unknown: 'preserve'`, showing `Refresh to edit` or `Refresh to delete` when `childRoots` are attached.",
       "details": [],
       "migrationNotes": [],
       "targets": ["unknown-element"],

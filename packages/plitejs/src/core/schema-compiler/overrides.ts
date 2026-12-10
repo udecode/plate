@@ -10,6 +10,10 @@ import type {
 } from '../../interfaces/schema';
 import { failInvariant } from '../../internal/fail-invariant';
 import { getDefined } from '../../internal/get-defined';
+import {
+  isExplicitEditorSchemaDefinition,
+  markExplicitEditorSchemaDefinition,
+} from '../schema-definition';
 import { hashSchemaIdentityString } from './canonical';
 import { getCompiledSchemaPropertyId } from './targets';
 import {
@@ -574,42 +578,48 @@ export const prepareEditorSchemaRecords = (
       ...promotedProperties,
     ];
 
+    const nextContribution = Object.freeze({
+      ...declaration,
+      ...(declaration.elements ? { elements: Object.freeze(elements) } : {}),
+      ...(properties.length > 0
+        ? { properties: Object.freeze(properties) }
+        : {}),
+      ...(declaration.contentRoots
+        ? {
+            contentRoots: Object.freeze(
+              declaration.contentRoots.map((root) =>
+                Object.freeze({
+                  ...root,
+                  content: remapSchemaContent(root.content, renames),
+                  target: remapSchemaTarget(root.target, renames),
+                })
+              )
+            ),
+          }
+        : {}),
+      ...(declaration.root
+        ? { root: remapSchemaContent(declaration.root, renames) }
+        : {}),
+      ...(declaration.roots
+        ? {
+            roots: Object.freeze(
+              Object.fromEntries(
+                Object.entries(declaration.roots).map(([name, root]) => [
+                  name,
+                  remapSchemaContent(root, renames),
+                ])
+              )
+            ),
+          }
+        : {}),
+    }) as EditorSchemaDeclaration;
+
+    if (isExplicitEditorSchemaDefinition(declaration)) {
+      markExplicitEditorSchemaDefinition(nextContribution);
+    }
+
     return Object.freeze({
-      contribution: Object.freeze({
-        ...declaration,
-        ...(declaration.elements ? { elements: Object.freeze(elements) } : {}),
-        ...(properties.length > 0
-          ? { properties: Object.freeze(properties) }
-          : {}),
-        ...(declaration.contentRoots
-          ? {
-              contentRoots: Object.freeze(
-                declaration.contentRoots.map((root) =>
-                  Object.freeze({
-                    ...root,
-                    content: remapSchemaContent(root.content, renames),
-                    target: remapSchemaTarget(root.target, renames),
-                  })
-                )
-              ),
-            }
-          : {}),
-        ...(declaration.root
-          ? { root: remapSchemaContent(declaration.root, renames) }
-          : {}),
-        ...(declaration.roots
-          ? {
-              roots: Object.freeze(
-                Object.fromEntries(
-                  Object.entries(declaration.roots).map(([name, root]) => [
-                    name,
-                    remapSchemaContent(root, renames),
-                  ])
-                )
-              ),
-            }
-          : {}),
-      }) as EditorSchemaDeclaration,
+      contribution: nextContribution,
       pluginName,
     });
   });

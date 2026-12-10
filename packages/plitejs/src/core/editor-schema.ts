@@ -187,6 +187,7 @@ import {
   schemaRepair,
 } from './slice-fit/fit-report';
 import type { FitInputPaths } from './slice-fit/provenance';
+import { getCurrentUpdateTags } from './update-context';
 import {
   areEditorJsonValuesEqual,
   assertEditorJsonValue,
@@ -745,13 +746,15 @@ export type InternalEditorSchemaApi<V extends Value = Value> =
     checkDocumentChange: (input: DocumentChangeValidationInput) => void;
     assertRecordChangeValid: (
       after: EditorDocumentValue,
-      change: DocumentChange
+      change: DocumentChange,
+      options?: Readonly<{ allowUnknownRecords?: boolean }>
     ) => void;
     assertRecordSetsDeclared: (sets: Iterable<string>) => void;
   };
 
 type DocumentChangeValidationInput = Readonly<{
   after: EditorDocumentValue;
+  allowUnknownRecords?: boolean;
   before: EditorDocumentValue;
   change: DocumentChange;
   indexedAfter: ReadonlyMap<string, DocumentIndex>;
@@ -963,7 +966,10 @@ const getCompiledEmptyTextDrops = (
   schema: CompiledEditorSchema | null,
   context: CompiledSchemaTargetContext
 ) => {
-  if (schema?.elements.byType.get(context.type)?.behavior.void) {
+  if (
+    schema?.elements.byType.get(context.type)?.behavior.void ||
+    (schema?.closedLocalWrites && !schema.elements.byType.has(context.type))
+  ) {
     return undefined;
   }
 
@@ -1550,10 +1556,7 @@ export const createEditorSchema = <V extends Value = Value>(
       const spec = schema.recordSets.get(set);
 
       if (!spec) {
-        if (
-          schema.unknown !== 'preserve-remote' ||
-          set.startsWith('authored-')
-        ) {
+        if (!schema.closedLocalWrites || set.startsWith('authored-')) {
           throw createEditorSchemaValidationError(
             'invalid-document',
             `Undeclared record set "${set}" in editor schema.`,
@@ -1574,7 +1577,8 @@ export const createEditorSchema = <V extends Value = Value>(
   const assertRecordChangeValid = (
     after: EditorDocumentValue,
     change: DocumentChange,
-    schema: CompiledEditorSchema
+    schema: CompiledEditorSchema,
+    options?: Readonly<{ allowUnknownRecords?: boolean }>
   ) => {
     const rawRecords = getInternalDocumentChangeRecords(change);
     const recordSteps = getV4RecordSteps(change);
@@ -1601,7 +1605,7 @@ export const createEditorSchema = <V extends Value = Value>(
         if (rec) {
           try {
             validateRecordAgainstSet(spec, setName, id, rec, {
-              preserveRemotePlain: schema.unknown === 'preserve-remote',
+              preserveRemotePlain: schema.closedLocalWrites,
             });
           } catch (error) {
             throw createEditorSchemaValidationError(
@@ -1619,6 +1623,13 @@ export const createEditorSchema = <V extends Value = Value>(
       const spec = schema.recordSets.get(step.recordSet);
 
       if (!spec) {
+        if (
+          options?.allowUnknownRecords === true &&
+          schema.closedLocalWrites &&
+          !step.recordSet.startsWith('authored-')
+        ) {
+          continue;
+        }
         throw createEditorSchemaValidationError(
           'invalid-document',
           `Undeclared record set "${step.recordSet}" in editor schema.`,
@@ -2225,7 +2236,7 @@ export const createEditorSchema = <V extends Value = Value>(
     if (!hasDeclaredSchema()) return false;
     const schema = getDeclarativeSchema();
 
-    if (!schema || schema.unknown !== 'preserve-remote') {
+    if (!schema || !schema.closedLocalWrites) {
       return false;
     }
     const type = getElementType(element);
@@ -2269,7 +2280,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
     if (compiled) return compiled.behavior;
 
-    return getDeclarativeSchema()?.unknown === 'preserve-remote'
+    return hasDeclaredSchema() && getDeclarativeSchema()?.closedLocalWrites
       ? OPAQUE_UNKNOWN_ELEMENT_BEHAVIOR
       : DEFAULT_ELEMENT_BEHAVIOR;
   };
@@ -3851,7 +3862,7 @@ export const createEditorSchema = <V extends Value = Value>(
     key: string,
     property: CompiledSchemaProperty
   ): boolean => {
-    if (schema.unknown !== 'preserve-remote') return false;
+    if (!schema.closedLocalWrites) return false;
     if (key === 'id' || key === 'childRoots') return false;
     if (key === 'authored' || key.startsWith('authored-')) return false;
     if (property.merge === 'set') return false;
@@ -3998,7 +4009,15 @@ export const createEditorSchema = <V extends Value = Value>(
               schema.unknown !== 'reject' &&
               !isAuthoredKey &&
               !forbidsContentMarks &&
-              (isUnknownContext || schema.unknown === 'preserve-remote')
+              (isUnknownContext ||
+                (schema.closedLocalWrites &&
+                  (!carried ||
+                    (getCurrentUpdateTags(getEditor()).includes(
+                      'collaboration'
+                    ) &&
+                      !getCurrentUpdateTags(getEditor()).includes(
+                        'sync-admit'
+                      )))))
             ) {
               if (placement === 'element') {
                 snapshotEditorJsonValue(
@@ -4025,7 +4044,7 @@ export const createEditorSchema = <V extends Value = Value>(
             );
           }
           const forbidsUnknownContentMarks =
-            schema.unknown === 'preserve-remote' &&
+            schema.closedLocalWrites &&
             placement === 'text' &&
             context !== null &&
             schema.elements.byType.get(context.type)?.behavior.contentMarks ===
@@ -4263,7 +4282,15 @@ export const createEditorSchema = <V extends Value = Value>(
             schema.unknown !== 'reject' &&
             !isAuthoredKey &&
             !forbidsContentMarks &&
-            (isUnknownContext || schema.unknown === 'preserve-remote')
+            (isUnknownContext ||
+              (schema.closedLocalWrites &&
+                (!carried ||
+                  (getCurrentUpdateTags(getEditor()).includes(
+                    'collaboration'
+                  ) &&
+                    !getCurrentUpdateTags(getEditor()).includes(
+                      'sync-admit'
+                    )))))
           ) {
             const snapped = snapshotEditorJsonValue(
               value,
@@ -4284,7 +4311,7 @@ export const createEditorSchema = <V extends Value = Value>(
           throw new EditorSchemaValidationError(message);
         }
         const forbidsUnknownContentMarks =
-          schema.unknown === 'preserve-remote' &&
+          schema.closedLocalWrites &&
           placement === 'text' &&
           context !== null &&
           schema.elements.byType.get(context.type)?.behavior.contentMarks ===
@@ -5308,6 +5335,11 @@ export const createEditorSchema = <V extends Value = Value>(
     if (key === 'id' && schema.reservedElementId !== null) {
       return (value) => (isValidElementId(value) ? { value } : null);
     }
+    if (key === 'childRoots') {
+      const toSlots = schema.elements.byType.get(to.type)?.contentRoots;
+
+      return toSlots && toSlots.size > 0 ? (value) => ({ value }) : null;
+    }
     const source = resolveCompiledSchemaProperty(schema, 'element', key, from);
 
     if (!source) {
@@ -5973,7 +6005,7 @@ export const createEditorSchema = <V extends Value = Value>(
           childType !== null && schema.elements.byType.has(childType);
 
         if (
-          (isDeclaredElement || schema.unknown !== 'preserve-remote') &&
+          (isDeclaredElement || !schema.closedLocalWrites) &&
           blockIndex < 0
         ) {
           blockIndex = index;
@@ -6659,7 +6691,7 @@ export const createEditorSchema = <V extends Value = Value>(
         toSchemaValidationLocation(root, [])
       );
     }
-    if (schema.unknown === 'preserve-remote') {
+    if (schema.closedLocalWrites) {
       assertUndeclaredContentUnmixed(
         children,
         schema,
@@ -6756,7 +6788,7 @@ export const createEditorSchema = <V extends Value = Value>(
     if (content) {
       validateDeclarativeRootContent(root, children, content, schema);
     } else if (phase !== 'draft') {
-      if (schema.unknown === 'preserve-remote') {
+      if (schema.closedLocalWrites) {
         assertUndeclaredContentUnmixed(
           children,
           schema,
@@ -6959,7 +6991,7 @@ export const createEditorSchema = <V extends Value = Value>(
             if (!rec) continue;
             try {
               validateRecordAgainstSet(spec, setName, id, rec, {
-                preserveRemotePlain: declarative.unknown === 'preserve-remote',
+                preserveRemotePlain: declarative.closedLocalWrites,
               });
             } catch (error) {
               throw createEditorSchemaValidationError(
@@ -7035,6 +7067,7 @@ export const createEditorSchema = <V extends Value = Value>(
   const checkDocumentChange = (
     {
       after,
+      allowUnknownRecords,
       before,
       change,
       indexedAfter,
@@ -7053,7 +7086,7 @@ export const createEditorSchema = <V extends Value = Value>(
     const schema = getDeclarativeSchema();
     profileCoreDuration('schema-validation-incremental-hit', () => undefined);
     if (schema) {
-      assertRecordChangeValid(after, change, schema);
+      assertRecordChangeValid(after, change, schema, { allowUnknownRecords });
     }
 
     const afterRoots = documentRoots(after);
@@ -7834,10 +7867,10 @@ export const createEditorSchema = <V extends Value = Value>(
     validateDocumentChange,
     checkDocumentChange: (input) =>
       checkDocumentChange(input, documentRoots(input.before)),
-    assertRecordChangeValid: (after, change) => {
+    assertRecordChangeValid: (after, change, options) => {
       const schema = getDeclarativeSchema();
 
-      if (schema) assertRecordChangeValid(after, change, schema);
+      if (schema) assertRecordChangeValid(after, change, schema, options);
     },
     assertRecordSetsDeclared: (sets) => {
       const schema = getDeclarativeSchema();

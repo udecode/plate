@@ -327,9 +327,12 @@ const ForwardCompatibleSchema = defineEditorSchema("forwardCompatibleSchema", {
 Preservation is still grammar-bound. An undeclared element is valid only when
 its parent content rule admits unknown elements; a closed `type`, `types`, or
 `group` rule still rejects it. Compiled content reports that decision through
-`allowsUnknownElements`. Declared elements and properties continue to use
-their compiled validation and lifecycle laws, while undeclared properties are
-kept as JSON values. The unknown policy contributes to schema identity.
+`allowsUnknownElements`. Complete schemas with `unknown: "preserve"` keep local
+writes closed against undeclared element types, undeclared properties, and
+interior edits on opaque unknown elements, while preserving remote commits and
+persisted loads as non-editable opaque nodes (`renderUnknownElement`). Unschemed
+or partial-plugin derived editors remain open for local prototyping. The unknown
+policy contributes to schema identity.
 
 ## External validation
 

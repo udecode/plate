@@ -684,7 +684,7 @@ export const defineEditorSchema = <
 > => {
   const normalized = normalizeEditorSchemaDefinition(name, definition);
 
-  if (normalized.unknown === 'preserve-remote') {
+  if (normalized.unknown === 'preserve') {
     registerPreserveRemoteGuard(assertLocalPreserveUnknownChange);
   }
 

@@ -41,7 +41,7 @@ type IndexedEl = Readonly<{
   type: string;
 }>;
 
-const SUFFIX = ' is not allowed under unknown: "preserve-remote".';
+const SUFFIX = ' is not allowed under unknown: "preserve".';
 
 function deny(
   code:
@@ -187,9 +187,16 @@ const checkProp = (
   const prop = resolveCompiledSchemaProperty(schema, placement, key, ctx);
 
   if (!prop) {
+    const lookup = schema.properties.lookup[placement];
+    const hasDeclaredKey =
+      lookup.exact.has(key) ||
+      lookup.prefixes.some((entry) => key.startsWith(entry.prefix));
+
     deny(
       'unknown-property',
-      `Local write to undeclared or disallowed ${placement} property "${key}" on "${ctx.type}"`,
+      hasDeclaredKey
+        ? `Local write to ${placement} property "${key}" cannot target "${ctx.type}"`
+        : `Local write to undeclared or disallowed ${placement} property "${key}" on "${ctx.type}"`,
       root
     );
   }
@@ -557,7 +564,8 @@ const assertStructuralLocalPropsClosed = (
 
 /**
  * Enforces closed local writes and opaque atomic unknown elements when a
- * schema runs under `unknown: 'preserve-remote'`.
+ * declared schema runs under `unknown: 'preserve'`, as well as authoritative
+ * closed-to-server-schema peer admission (`sync-admit`).
  *
  * @internal
  */
@@ -574,21 +582,38 @@ export const assertLocalPreserveUnknownChange = (
     tags: ReadonlySet<string> | readonly string[];
   }>
 ): void => {
-  if (!schema || schema.unknown !== 'preserve-remote') return;
+  if (!schema || !schema.closedLocalWrites) return;
   if (input.internalSync || (!input.replace && input.change.empty)) return;
-  if (input.origin === 'history-undo' || input.origin === 'history-redo') {
-    return;
-  }
 
   const hasTag = (tag: string) =>
     Array.isArray(input.tags)
       ? input.tags.includes(tag)
       : (input.tags as ReadonlySet<string>).has(tag);
 
+  const isSyncAdmit = hasTag('sync-admit');
+
+  if (hasTag('collaboration') && !hasTag('sync-admit')) {
+    return;
+  }
   if (
-    (hasTag('collaboration') && !hasTag('sync-admit')) ||
-    hasTag('history-restore')
+    !isSyncAdmit &&
+    (hasTag('history-restore') ||
+      input.origin === 'history-undo' ||
+      input.origin === 'history-redo')
   ) {
+    const beforeUndoScan = scanDoc(schema, input.before, false);
+    const afterUndoScan = scanDoc(schema, input.after, false);
+
+    for (const [sig, beforeCount] of beforeUndoScan.childRootCounts) {
+      if ((afterUndoScan.childRootCounts.get(sig) ?? 0) < beforeCount) {
+        throw createEditorSchemaValidationError(
+          'unknown-element',
+          'Cannot locally delete an unknown element carrying childRoots before refreshing.',
+          { path: [], root: 'main' }
+        );
+      }
+    }
+
     return;
   }
 

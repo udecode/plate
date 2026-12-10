@@ -206,7 +206,7 @@ export const getContentSlice = <V extends Value>(
     );
   };
 
-  if (compiledSchema?.unknown === 'preserve-remote' && lifecycle === 'copy') {
+  if (compiledSchema?.closedLocalWrites && lifecycle === 'copy') {
     const assertCopyableUnknowns = (
       children: readonly Descendant[],
       insideUnknown = false
@@ -237,7 +237,7 @@ export const getContentSlice = <V extends Value>(
       if (!ElementApi.isElement(node)) return;
 
       if (
-        compiledSchema?.unknown === 'preserve-remote' &&
+        compiledSchema?.closedLocalWrites &&
         !compiledSchema.elements.byType.has(node.type) &&
         hasNonEmptyChildRoots(node)
       ) {
@@ -284,7 +284,7 @@ export const getContentSlice = <V extends Value>(
   };
   if (
     editor.read.schema.hasContentRoots() ||
-    compiledSchema?.unknown === 'preserve-remote'
+    compiledSchema?.closedLocalWrites
   ) {
     collect(content);
     if (lifecycle === 'copy') {

@@ -768,6 +768,9 @@ const createPlateSchemaPlugins = (
     : hasCompletePluginSchema
       ? undefined
       : (() => {
+          const resolvedUnknown =
+            publicationSchema?.unknown ??
+            (identityOptions ? 'preserve' : undefined);
           const definition = {
             groups: model.contribution.groups ?? {},
             root:
@@ -776,9 +779,7 @@ const createPlateSchemaPlugins = (
                 default: { type: 'paragraph' },
                 min: 1,
               }),
-            ...(publicationSchema?.unknown
-              ? { unknown: publicationSchema.unknown }
-              : {}),
+            ...(resolvedUnknown ? { unknown: resolvedUnknown } : {}),
           };
 
           return identityOptions
@@ -1017,6 +1018,8 @@ const createPlateConfiguration = (
         const schemaFoundation = hasCompletePluginSchema
           ? undefined
           : (() => {
+              const resolvedUnknown =
+                schema?.unknown ?? (identity ? 'preserve' : undefined);
               const definition = {
                 groups: model.contribution.groups ?? {},
                 root:
@@ -1025,7 +1028,7 @@ const createPlateConfiguration = (
                     default: { type: 'paragraph' },
                     min: 1,
                   }),
-                ...(schema?.unknown ? { unknown: schema.unknown } : {}),
+                ...(resolvedUnknown ? { unknown: resolvedUnknown } : {}),
               };
 
               return identity

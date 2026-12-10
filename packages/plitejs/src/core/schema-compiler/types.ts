@@ -298,6 +298,8 @@ type CompiledSchemaVocabulary = Readonly<{
 }>;
 
 export type CompiledEditorSchema = Readonly<{
+  /** True only for an explicit complete `defineEditorSchema(..., { unknown: 'preserve' })`. */
+  closedLocalWrites: boolean;
   diagnostics: readonly EditorSchemaDiagnostic[];
   elementIdMint: ElementIdMint;
   elements: Readonly<{

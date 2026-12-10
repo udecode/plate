@@ -9,6 +9,7 @@ import type { LensProjectionSnapshot } from '../../core/lens-runtime';
 import type { MutationBudget } from '../../core/mutation-budget';
 import type { ElementIdMint } from '../../core/reserved-element-id';
 import type { SensitivityLattice } from '../../core/sensitivity';
+import type { SyncWireContract } from '../../core/sync-wire-schema';
 import type {
   EditorTriggerContext,
   OutboxIntentDraft,
@@ -208,8 +209,14 @@ export type SyncProjectedConnectionCursor = Readonly<{
  */
 export type SyncConnectionSnapshot =
   | Readonly<{ kind: 'closed' }>
-  | Readonly<{ kind: 'pending'; peer: string; since: number }>
   | Readonly<{
+      capabilitiesRequested?: true;
+      kind: 'pending';
+      peer: string;
+      since: number;
+    }>
+  | Readonly<{
+      admittedForSchema?: string;
       epoch: string;
       grant: SyncGrant;
       installing?: true;
@@ -795,6 +802,7 @@ type CachedProjectionEntry = Readonly<{
 
 export type Peer = {
   abortInFlight: (reason: string) => void;
+  admittedForSchema: string | null;
   canonicalToProjected: Map<number, number>;
   clearPending: (reason?: string) => void;
   deliver: (message: SyncServerMessage, preSerialized?: string) => void;
@@ -849,6 +857,7 @@ export type LoadedRoom = {
   serving: boolean;
   upgradeVersion: number;
   value: JsonEditorValue;
+  wireContract: SyncWireContract;
 };
 
 export type ServerPresenceLease = {
@@ -883,6 +892,7 @@ export type Slot = {
 };
 
 export type Member = Readonly<{
+  admittedForSchema?: string;
   epoch: string;
   grant: SyncGrant;
   schema: string;

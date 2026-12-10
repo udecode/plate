@@ -25,6 +25,7 @@ import { getCompiledPropertyMergeStrategy } from '../../core/schema-compiler';
 import {
   computeSyncWireFingerprint,
   SYNC_RULES,
+  type SyncWireContract,
 } from '../../core/sync-wire-schema';
 import type { AnyEditor } from '../../interfaces/editor';
 import { isDeterministicClock, type SyncClock } from './clock';
@@ -36,7 +37,10 @@ import type {
 } from './skeleton';
 
 export { SYNC_RULES };
-export const SYNC_PROTOCOL = 4;
+export const SYNC_PROTOCOL = 5;
+
+/** Maximum UTF-8 byte budget for an optional `capabilities` contract inside `hello`. */
+export const SYNC_MAX_CAPABILITIES_BYTES = 64 * 1024;
 
 /** Maximum length in UTF-16 units accepted for an auth token in `hello` or `reauth`. */
 export const SYNC_MAX_TOKEN_LENGTH = 12_288;
@@ -167,6 +171,10 @@ export type SyncEntry = Readonly<{
 }>;
 
 export type SyncHello = Readonly<{
+  /** Optional projected wire contract sent only when the server requests capability negotiation. */
+  capabilities?: SyncWireContract;
+  /** Internal parser marker for a malformed or oversized `capabilities` field on an inbound `hello`. */
+  capabilitiesInvalid?: true;
   /** Optional SHA-256 hex digest of the client's seeded document for drift verification. */
   digest?: string;
   /** Null for a tab that has never joined this room. */
@@ -303,6 +311,7 @@ export type SyncRoomEvent = Readonly<{
 }>;
 
 export type SyncServerMessage =
+  | Readonly<{ type: 'capabilities-required' }>
   | Readonly<{ entries: readonly SyncEntry[]; from: number; type: 'entries' }>
   | Readonly<{ name: string; payload?: unknown; type: 'event' }>
   | Readonly<{

@@ -422,10 +422,10 @@ const statusOfClient = (client: SyncClient): SyncStatus => {
     });
   }
 
-  const connection: Exclude<SyncConnectionState, 'stopped'> = s.offline
-    ? 'offline'
-    : s.deferredShow
-      ? 'opening'
+  const connection: Exclude<SyncConnectionState, 'stopped'> = s.deferredShow
+    ? 'opening'
+    : s.offline
+      ? 'offline'
       : s.joined
         ? 'connected'
         : 'connecting';

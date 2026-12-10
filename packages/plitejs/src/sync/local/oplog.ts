@@ -28,6 +28,7 @@ import { DEFAULT_SENSITIVITY_LATTICE } from '../../core/sensitivity';
 import { readDocumentSensitivity } from '../../core/sensitivity-document';
 import {
   computeFullSchemaWireFingerprint,
+  computeLegacyPreserveRemoteOplogSchemaFingerprint,
   computeLocalOplogSchemaFingerprint,
   SYNC_RULES,
 } from '../../core/sync-wire-schema';
@@ -317,12 +318,16 @@ export const createLocalOplog = (
           computeFullSchemaWireFingerprint(authorityOwner),
         ]);
 
-        if (compiledSchema.unknown === 'preserve-remote') {
+        if (compiledSchema.unknown === 'preserve') {
           candidates.add(
             computeFullSchemaWireFingerprint(authorityOwner, SYNC_RULES, {
               overrideUnknown: 'reject',
             })
           );
+          const legacyOplog =
+            computeLegacyPreserveRemoteOplogSchemaFingerprint(authorityOwner);
+
+          if (legacyOplog) candidates.add(legacyOplog);
         }
         cachedLegacySchemaFingerprints = [...candidates];
       }

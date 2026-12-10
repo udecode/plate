@@ -32,7 +32,16 @@ import {
   registerSyncActorElementMint,
   registerSyncWriterScope,
 } from '../../core/shared-room';
-import { SYNC_WIRE_PREFIX } from '../../core/sync-wire-schema';
+import {
+  computeLegacyV4WireFingerprints,
+  computeSyncWireContract,
+  computeSyncWireFingerprintFromContract,
+  SYNC_WIRE_PREFIX,
+} from '../../core/sync-wire-schema';
+import {
+  isPreserveSyncWireContract,
+  isWireContractSuperset,
+} from '../../core/sync-wire-superset';
 import {
   commitOrigin,
   isValidIdempotencyKey,
@@ -81,6 +90,7 @@ import {
   SYNC_CLOSE,
   SYNC_LENS_WRITER,
   SYNC_MAX_BEFORE_WELCOME_BYTES,
+  SYNC_MAX_CAPABILITIES_BYTES,
   SYNC_MAX_EVENT_BYTES,
   SYNC_MAX_MESSAGE_BYTES,
   SYNC_MAX_TOKEN_LENGTH,
@@ -94,7 +104,6 @@ import {
   measureMessage,
   sameDocument,
   setValuedIn,
-  schemaFingerprintOf,
 } from '../wire/protocol';
 import {
   buildIndexedDocumentBlocks,
@@ -267,6 +276,32 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
   const servesSchema = (room: LoadedRoom, peerSchema: string): boolean =>
     room.serving && peerSchema === room.schema;
+  const admitPeerSchema = (
+    room: LoadedRoom,
+    message: SyncHello
+  ): 'admit' | 'capabilities-required' | 'protocol' | 'unservable' => {
+    if (!room.serving) return 'unservable';
+    if (message.capabilitiesInvalid) return 'protocol';
+    if (message.schema === room.schema) return 'admit';
+    if (!isPreserveSyncWireContract(room.wireContract)) return 'protocol';
+    if (message.capabilities === undefined) return 'capabilities-required';
+    let capabilityFingerprint: string;
+
+    try {
+      capabilityFingerprint = computeSyncWireFingerprintFromContract(
+        message.capabilities
+      );
+    } catch {
+      return 'protocol';
+    }
+    if (capabilityFingerprint !== message.schema) {
+      return 'protocol';
+    }
+
+    return isWireContractSuperset(room.wireContract, message.capabilities)
+      ? 'admit'
+      : 'protocol';
+  };
   if (!Number.isSafeInteger(checkpointEvery) || checkpointEvery < 1) {
     throw new RangeError(
       'checkpointEvery must be a positive safe whole number.'
@@ -385,7 +420,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       editor,
       authored
     );
-    const schema = await schemaFingerprintOf(editor);
+    const wireContract = computeSyncWireContract(editor, SYNC_RULES);
+    const schema = computeSyncWireFingerprintFromContract(wireContract);
     const schemaIdentity = editor.read.schema.identity();
     const document = valueOf(editor);
     const isSetValued = setValuedIn(editor);
@@ -412,10 +448,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       revision: stored.revision,
       rules: stored.rules,
       schema,
-      schemaIdentity: stored.schemaIdentity,
+      schemaIdentity: stored.schemaIdentity ?? null,
       serving: false,
       upgradeVersion: stored.upgradeVersion,
       value: document,
+      wireContract,
     });
 
     for (let loadAttempt = 0; loadAttempt < 8; loadAttempt += 1) {
@@ -430,6 +467,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         schema,
         schemaIdentity,
         scopes: () => seedScopesOf(document),
+        wireContract,
       });
 
       const snapshot = await storage.readSnapshot(name);
@@ -480,9 +518,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return failUnservable('legacy-schema-boundaries');
       }
 
-      // Exact schema match: backfill legacy pre-Lane-2 rooms lacking schemaIdentity.
+      // Exact schema match: backfill legacy rooms lacking schemaIdentity or wireContract.
       if (stored.schema === schema) {
-        if (stored.schemaIdentity === null) {
+        if (stored.schemaIdentity == null || stored.wireContract == null) {
           const backfilled = await withUncertainStorageWrite(
             slots.get(name) ?? null,
             () =>
@@ -497,6 +535,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 schema,
                 schemaIdentity,
                 upgradeVersion: stored.upgradeVersion,
+                wireContract,
               })
           );
 
@@ -525,7 +564,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return room;
       }
 
-      const from = stored.schemaIdentity;
+      const from = stored.schemaIdentity ?? null;
       const expected = {
         epoch: stored.epoch,
         head: stored.head,
@@ -580,6 +619,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 stored.rules === SYNC_RULES
                   ? stored.upgradeVersion
                   : stored.head,
+              wireContract,
             })
         );
 
@@ -595,6 +635,70 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
 
         return promotedRoom;
+      }
+
+      // Directional same-version / derived v4+ wake promotion:
+      // 1) When stored.wireContract is persisted, promote iff live >= stored
+      //    (prevents rolling-deploy downgrade) and head validates with zero rewrite.
+      // 2) One-time pre-v5 rollout path when stored.wireContract is null and
+      //    stored.schema matches the exact legacy v4 contract of the live schema.
+      if (
+        !isLegacyV3 &&
+        !needsAscendingMigration &&
+        stored.rules <= SYNC_RULES
+      ) {
+        const canSupersetPromote =
+          stored.wireContract != null
+            ? isWireContractSuperset(wireContract, stored.wireContract)
+            : computeLegacyV4WireFingerprints(editor, stored.rules).includes(
+                stored.schema
+              );
+
+        if (canSupersetPromote) {
+          const replayed = tryReplayEntries();
+
+          if (!replayed) {
+            return failUnservable('v4-superset-replay-failed');
+          }
+          const { baseValue } = replayed;
+
+          if (!validateZeroRewrite(baseValue, isSetValued)) {
+            return failUnservable('v4-superset-zero-rewrite-failed');
+          }
+
+          const promoted = await withUncertainStorageWrite(
+            slots.get(name) ?? null,
+            () =>
+              storage.updateSchema(name, {
+                expected,
+                expectedSchema: stored.schema,
+                rules: SYNC_RULES,
+                schema,
+                schemaIdentity,
+                upgradeVersion:
+                  stored.rules === SYNC_RULES
+                    ? stored.upgradeVersion
+                    : stored.head,
+                wireContract,
+              })
+          );
+
+          if (!promoted.ok) continue;
+
+          const promotedRoom = makeRoom(promoted.room);
+
+          promotedRoom.value = baseValue;
+          promotedRoom.checkpointed = snapshot.checkpoint.version;
+          promotedRoom.logged = snapshot.logged;
+          if (!tryServeFromHead(promotedRoom)) {
+            return failUnservable(
+              'v4-superset-promoted-head-mismatch',
+              promotedRoom
+            );
+          }
+
+          return promotedRoom;
+        }
       }
 
       // Lineage-ordered ascending schema evolution: requires named identity,
@@ -655,6 +759,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                   schema,
                   schemaIdentity,
                   upgradeVersion: stored.head,
+                  wireContract,
                 })
             );
 
@@ -694,6 +799,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                   schema,
                   schemaIdentity,
                   scopes: () => seedScopesOf(nextDoc),
+                  wireContract,
                 },
                 expected
               )
@@ -738,6 +844,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               schema,
               schemaIdentity,
               upgradeVersion: stored.head,
+              wireContract,
             })
         );
 
@@ -774,6 +881,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               schema,
               schemaIdentity,
               upgradeVersion: stored.head,
+              wireContract,
             })
         );
 
@@ -1168,6 +1276,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     for (const peer of [...slot.peers]) {
       if (peer === excludePeer) continue;
+      if (
+        room.serving &&
+        peer.schema !== room.schema &&
+        peer.admittedForSchema !== room.schema
+      ) {
+        peer.teardown(
+          1012,
+          'Room schema changed; reconnect to renegotiate capabilities.'
+        );
+        continue;
+      }
       if (
         peer.grant !== null &&
         peer.lens === null &&
@@ -1791,7 +1910,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     slot: Slot,
     peer: Peer,
     version: number | null,
-    onJoined: (next: Readonly<{ epoch: string; schema: string }>) => void,
+    onJoined: (
+      next: Readonly<{
+        admittedForSchema: string;
+        epoch: string;
+        schema: string;
+      }>
+    ) => void,
     helloDigest?: string,
     peerSchema: string = room.schema
   ): Promise<boolean> => {
@@ -1831,6 +1956,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       peer.rejoining = false;
       peer.schema = peerSchema;
+      peer.admittedForSchema = room.schema;
       slot.peers.add(peer);
       peer.welcomedEpoch = room.epoch;
       peer.lens = activeLens;
@@ -1844,7 +1970,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       peer.sentThrough = room.head;
       peer.lastCanonicalProjected = projected.document;
       peer.lastProjected = projected.document;
-      onJoined({ epoch: room.epoch, schema: peerSchema });
+      onJoined({
+        admittedForSchema: room.schema,
+        epoch: room.epoch,
+        schema: peerSchema,
+      });
       peer.deliver({
         ...grantWireFields(peer.grant),
         chunkBytes: resolvedChunkBytes,
@@ -1894,12 +2024,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       peer.rejoining = false;
       peer.schema = peerSchema;
+      peer.admittedForSchema = room.schema;
       slot.peers.add(peer);
       peer.welcomedEpoch = room.epoch;
       peer.sentThrough = room.head;
       peer.lastProjected = projected.document;
       // Record joined state before delivering welcome so synchronous presence frames are accepted.
-      onJoined({ epoch: room.epoch, schema: peerSchema });
+      onJoined({
+        admittedForSchema: room.schema,
+        epoch: room.epoch,
+        schema: peerSchema,
+      });
       peer.deliver({
         ...grantWireFields(peer.grant),
         chunkBytes: resolvedChunkBytes,
@@ -1975,12 +2110,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     peer.rejoining = false;
     peer.schema = peerSchema;
+    peer.admittedForSchema = room.schema;
     slot.peers.add(peer);
     peer.welcomedEpoch = room.epoch;
     peer.sentThrough = room.head;
     peer.lastProjected = null;
     // Record joined state before delivering welcome so synchronous presence frames are accepted.
-    onJoined({ epoch: room.epoch, schema: peerSchema });
+    onJoined({
+      admittedForSchema: room.schema,
+      epoch: room.epoch,
+      schema: peerSchema,
+    });
     peer.deliver({
       ...grantWireFields(peer.grant),
       chunkBytes: resolvedChunkBytes,
@@ -2009,11 +2149,22 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const peerId =
       keptJoined?.peer ?? keptPending?.peer ?? uuidForClock(serverClock);
     const since = keptPending?.since ?? nowMs();
-    let joined: Readonly<{ epoch: string; schema: string }> | null =
+    let joined: Readonly<{
+      admittedForSchema?: string;
+      epoch: string;
+      schema: string;
+    }> | null =
       keptJoined && restoredGrant
-        ? { epoch: keptJoined.epoch, schema: keptJoined.schema }
+        ? {
+            ...(keptJoined.admittedForSchema !== undefined
+              ? { admittedForSchema: keptJoined.admittedForSchema }
+              : {}),
+            epoch: keptJoined.epoch,
+            schema: keptJoined.schema,
+          }
         : null;
     let refused = keptJoined?.refused ?? 0;
+    let capabilitiesRequested = keptPending?.capabilitiesRequested === true;
     const refusedSubmits = new Map<
       string,
       Readonly<{ code?: string; reason: SyncSubmitRefusal }>
@@ -2036,6 +2187,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             : undefined;
 
         return {
+          ...(joined.admittedForSchema !== undefined
+            ? { admittedForSchema: joined.admittedForSchema }
+            : {}),
           epoch: joined.epoch,
           grant: peer.grant,
           ...(peer.installing ? { installing: true as const } : {}),
@@ -2049,7 +2203,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         };
       }
 
-      return { kind: 'pending', peer: peer.id, since };
+      return {
+        ...(capabilitiesRequested
+          ? { capabilitiesRequested: true as const }
+          : {}),
+        kind: 'pending',
+        peer: peer.id,
+        since,
+      };
     };
 
     const emitSnapshot = () => {
@@ -2077,6 +2238,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       peer.open = false;
       peer.installing = false;
+      capabilitiesRequested = false;
       joined = null;
       chunkSender.clear();
       chunkReceiver.reset();
@@ -2187,6 +2349,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       abortInFlight: (reason) => {
         chunkSender.abortInFlight(reason);
       },
+      admittedForSchema: keptJoined?.admittedForSchema ?? null,
       canonicalToProjected: restoredCanonicalToProjected,
       clearPending: (reason) => {
         if (reason === 'grant') {
@@ -2238,7 +2401,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             return;
           }
 
-          if (message.type === 'welcome') {
+          if (
+            message.type === 'welcome' ||
+            message.type === 'capabilities-required'
+          ) {
             chunkSender.enqueue({ meta, payload, unchunked: true });
 
             return;
@@ -2424,9 +2590,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         try {
           await inRoom(request.room, async (room, slot) => {
             if (!live(peer, nowMs())) return;
-            if (!room.serving || !servesSchema(room, message.schema)) {
+            const admission = admitPeerSchema(room, message);
+
+            if (admission === 'capabilities-required') {
+              capabilitiesRequested = true;
+              peer.deliver({ type: 'capabilities-required' });
+            } else if (admission !== 'admit') {
+              capabilitiesRequested = false;
               const actor = peer.grant?.actor;
-              const reason = !room.serving ? 'unservable' : 'protocol';
+              const reason = admission;
 
               dropJoined();
               emitRefused({
@@ -2440,6 +2612,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             } else if (message.epoch !== null && message.epoch !== room.epoch) {
               const actor = peer.grant?.actor;
 
+              capabilitiesRequested = false;
               dropJoined();
               emitRefused({
                 ...(actor === undefined ? {} : { actor }),
@@ -2455,6 +2628,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 type: 'refused',
               });
             } else {
+              capabilitiesRequested = false;
               const welcomed = await welcome(
                 room,
                 slot,
@@ -2548,8 +2722,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
             return;
           }
-          if (!room.serving || !servesSchema(room, message.schema)) {
-            const reason = !room.serving ? 'unservable' : 'protocol';
+          const admission = admitPeerSchema(room, message);
+
+          if (admission === 'capabilities-required') {
+            capabilitiesRequested = true;
+            emitSnapshot();
+            peer.deliver({ type: 'capabilities-required' });
+          } else if (admission !== 'admit') {
+            capabilitiesRequested = false;
+            const reason = admission;
 
             emitRefused({
               actor: authorized.actor,
@@ -2560,6 +2741,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             });
             peer.deliver({ reason, type: 'refused' });
           } else if (message.epoch !== null && message.epoch !== room.epoch) {
+            capabilitiesRequested = false;
             emitRefused({
               actor: authorized.actor,
               epoch: room.epoch,
@@ -2574,6 +2756,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               type: 'refused',
             });
           } else {
+            capabilitiesRequested = false;
             peer.grant = authorized;
             const welcomed = await welcome(
               room,
@@ -3249,7 +3432,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return enqueueLogicalPayload(
           data,
           peer.welcomedEpoch === null
-            ? SYNC_MAX_BEFORE_WELCOME_BYTES
+            ? capabilitiesRequested
+              ? SYNC_MAX_BEFORE_WELCOME_BYTES + SYNC_MAX_CAPABILITIES_BYTES
+              : SYNC_MAX_BEFORE_WELCOME_BYTES
             : SYNC_MAX_MESSAGE_BYTES
         );
       },
@@ -4122,7 +4307,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         editor,
         authored
       );
-      const schema = await schemaFingerprintOf(editor);
+      const wireContract = computeSyncWireContract(editor, SYNC_RULES);
+      const schema = computeSyncWireFingerprintFromContract(wireContract);
       const schemaIdentity = editor.read.schema.identity();
       const document = valueOf(editor);
       const resetResult = await withUncertainStorageWrite(slot, () =>
@@ -4145,6 +4331,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             schema,
             schemaIdentity,
             scopes: () => seedScopesOf(document),
+            wireContract,
           },
           options?.expected
         )
@@ -4192,10 +4379,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         revision: stored.revision,
         rules: stored.rules,
         schema,
-        schemaIdentity: stored.schemaIdentity,
+        schemaIdentity: stored.schemaIdentity ?? null,
         serving: false,
         upgradeVersion: stored.upgradeVersion,
         value: document,
+        wireContract,
       };
 
       serveFromHead(room);

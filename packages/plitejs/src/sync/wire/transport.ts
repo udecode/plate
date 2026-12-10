@@ -1,3 +1,4 @@
+import type { SyncWireContract } from '../../core/sync-wire-schema';
 import {
   createWireChunkReceiver,
   createWireChunkSender,
@@ -59,6 +60,7 @@ export type SyncEvent =
   | Readonly<{ type: 'unanswered' }>;
 
 type SyncPeer = Readonly<{
+  capabilities?: () => SyncWireContract;
   hello: () => SyncHello;
   receive: (event: SyncEvent) => void;
   sending: (frame: string) => void;
@@ -184,6 +186,9 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
 
   const valid = (() => {
     switch (message.type) {
+      case 'capabilities-required': {
+        return Object.keys(message).length === 1;
+      }
       case 'entries': {
         return (
           isCount(message.from) &&
@@ -479,29 +484,39 @@ export const socketTransport = (
         armFrameDeadline();
       };
 
-      const sendHello = () => {
+      let capabilitiesRetried = false;
+
+      const sendHello = (includeCapabilities = false) => {
         cancelHello();
         cancelFrame();
         resetChunkers();
         if (!open) return;
         welcomed = false;
         const baseHello = peer.hello();
-        const helloMessage =
-          currentToken !== undefined && baseHello.token === undefined
-            ? { ...baseHello, token: currentToken }
+        const withCapabilities =
+          includeCapabilities && peer.capabilities
+            ? { ...baseHello, capabilities: peer.capabilities() }
             : baseHello;
+        const helloMessage =
+          currentToken !== undefined && withCapabilities.token === undefined
+            ? { ...withCapabilities, token: currentToken }
+            : withCapabilities;
 
         socket?.send(JSON.stringify(helloMessage));
         cancelHello = clock.wait(ANSWER_DEADLINES[helloTries], () => {
           helloTries += 1;
-          if (helloTries < ANSWER_DEADLINES.length) sendHello();
-          else closeAndRedial();
+          if (helloTries < ANSWER_DEADLINES.length) {
+            sendHello(includeCapabilities);
+          } else {
+            closeAndRedial();
+          }
         });
       };
 
       const rejoin = () => {
         helloTries = 0;
-        sendHello();
+        capabilitiesRetried = false;
+        sendHello(false);
       };
 
       const redial = () => {
@@ -519,6 +534,7 @@ export const socketTransport = (
         dialAttempt += 1;
         open = false;
         welcomed = false;
+        capabilitiesRetried = false;
         lastScheduledExpiresAt = null;
         cancelHello();
         cancelFrame();
@@ -622,6 +638,7 @@ export const socketTransport = (
         if (!forced && !open && socket === null) return;
         open = false;
         welcomed = false;
+        capabilitiesRetried = false;
         socket = null;
         lastScheduledExpiresAt = null;
         cancelHello();
@@ -661,7 +678,8 @@ export const socketTransport = (
               open = true;
               helloTries = 0;
               frameTries = 0;
-              sendHello();
+              capabilitiesRetried = false;
+              sendHello(false);
             },
             text: (data) => {
               if (ended || attempt !== dialAttempt) return;
@@ -681,8 +699,23 @@ export const socketTransport = (
                 const message = readServerMessage(payload);
 
                 if (!message) return;
+                if (message.type === 'capabilities-required') {
+                  cancelHello();
+                  if (!capabilitiesRetried && peer.capabilities) {
+                    capabilitiesRetried = true;
+                    helloTries = 0;
+                    sendHello(true);
+
+                    return;
+                  }
+                  welcomed = false;
+                  peer.receive({ reason: 'protocol', type: 'refused' });
+
+                  return;
+                }
                 if (message.type === 'welcome' || message.type === 'refused') {
                   cancelHello();
+                  capabilitiesRetried = false;
                   welcomed = message.type === 'welcome';
                   if (message.type === 'welcome') {
                     initChunkers(message.chunkBytes, message.maxDocumentBytes);

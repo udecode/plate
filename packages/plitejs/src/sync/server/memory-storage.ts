@@ -1,4 +1,5 @@
 import { cloneValue } from '../../core/clone';
+import type { SyncWireContract } from '../../core/sync-wire-schema';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import { readLeaseReservation } from '../wire/presence';
 import { type SyncClock, systemClock, uuidForClock } from '../wire/transport';
@@ -141,6 +142,7 @@ type MemoryRoom = {
   scopes: Map<string, ScopeRecord>;
   turnReceipts: Map<string, StoredTurnRow>;
   upgradeVersion: number;
+  wireContract: SyncWireContract | null;
 };
 
 const bindOwners = (room: MemoryRoom, owners: readonly ChangeOwner[]) => {
@@ -248,6 +250,7 @@ const createRoom = (
     schema,
     schemaIdentity,
     scopes,
+    wireContract,
   }: SyncStorageInit,
   clock: SyncClock = systemClock
 ): MemoryRoom => {
@@ -268,6 +271,7 @@ const createRoom = (
     scopes: new Map(),
     turnReceipts: new Map(),
     upgradeVersion: checkpoint.version,
+    wireContract: wireContract ? cloneValue(wireContract) : null,
   };
 
   bindOwners(room, owners());
@@ -596,6 +600,9 @@ export const createMemoryStorageWithClock = (
     schema: room.schema,
     schemaIdentity: room.schemaIdentity,
     upgradeVersion: room.upgradeVersion,
+    ...(room.wireContract !== null
+      ? { wireContract: cloneValue(room.wireContract) }
+      : {}),
   });
   const after = (name: string, version: number, throughVersion?: number) =>
     roomOf(name).entries.filter(
@@ -1855,6 +1862,7 @@ export const createMemoryStorageWithClock = (
         schema,
         schemaIdentity,
         upgradeVersion,
+        wireContract,
       }
     ) =>
       asStorageCall((): SyncRoomUpdateResult => {
@@ -1872,6 +1880,9 @@ export const createMemoryStorageWithClock = (
         room.schemaIdentity = schemaIdentity;
         room.rules = rules;
         room.upgradeVersion = Math.max(room.upgradeVersion, upgradeVersion);
+        if (wireContract !== undefined) {
+          room.wireContract = wireContract ? cloneValue(wireContract) : null;
+        }
         room.revision += 1;
 
         return { ok: true, room: stored(room) };

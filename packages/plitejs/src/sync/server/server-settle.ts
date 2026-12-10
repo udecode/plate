@@ -104,7 +104,14 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
     });
 
     if (!room.serving) return refuse('unservable');
-    if (!servesSchema(room, member.schema)) return refuse('protocol');
+    if (
+      !servesSchema(room, member.schema) &&
+      member.admittedForSchema !== room.schema
+    ) {
+      return refuse(
+        member.admittedForSchema !== undefined ? 'hello' : 'protocol'
+      );
+    }
     if (member.epoch !== room.epoch) {
       return done({
         epoch: room.epoch,

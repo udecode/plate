@@ -2197,7 +2197,13 @@ export const commitRecordedDraft = (
   snapshot.builder = createEditorDocumentChangeBuilder(
     editor,
     getChangeValue(snapshot.roots, snapshot.records),
-    snapshot.builderValidation ? { validation: snapshot.builderValidation } : {}
+    {
+      allowUnknownRecords: () =>
+        snapshot.tags.has('collaboration') && !snapshot.tags.has('sync-admit'),
+      ...(snapshot.builderValidation
+        ? { validation: snapshot.builderValidation }
+        : {}),
+    }
   );
   context.caret = {
     ...context.baseCaret,
@@ -4355,6 +4361,8 @@ export const createEditorDocumentChangeBuilder = (
   editor: Editor,
   value: JsonEditorValue,
   options: Readonly<{
+    /** Replica replay may apply remote patch_record steps for undeclared non-authored sets. */
+    allowUnknownRecords?: () => boolean;
     /** Configuration publication performs one explicit full-document validation. */
     validation?: 'configuration-publication' | 'incremental';
     /** A command frame's draft is a view under someone's pending change. */
@@ -4443,6 +4451,9 @@ export const createEditorDocumentChangeBuilder = (
             profileCoreDuration('schema-validation-incremental', () => {
               schema.validateDocumentChange({
                 after: after as EditorDocumentValue,
+                ...(options.allowUnknownRecords?.()
+                  ? { allowUnknownRecords: true }
+                  : {}),
                 before: before as EditorDocumentValue,
                 change,
                 indexedAfter,
@@ -4455,6 +4466,9 @@ export const createEditorDocumentChangeBuilder = (
             schema.checkDocumentChange({
               ...input,
               after: after as EditorDocumentValue,
+              ...(options.allowUnknownRecords?.()
+                ? { allowUnknownRecords: true }
+                : {}),
               before: before as EditorDocumentValue,
             });
           },
@@ -4462,7 +4476,10 @@ export const createEditorDocumentChangeBuilder = (
             assertRevision();
             schema.assertRecordChangeValid(
               after as EditorDocumentValue,
-              change
+              change,
+              options.allowUnknownRecords?.()
+                ? { allowUnknownRecords: true }
+                : undefined
             );
           },
         }
@@ -6334,9 +6351,14 @@ const createEditorUpdateDraftContext = (
   const ownerStore = getOwnerStore(editor);
   const { records } = ownerStore;
   const sessionRecords = getEditorSessionRecords(editor);
+  const tags = new Set(getCurrentUpdateTags(editor));
   const builder = createEditorDocumentChangeBuilder(
     editor,
-    getChangeValue(transactionRoots, records)
+    getChangeValue(transactionRoots, records),
+    {
+      allowUnknownRecords: () =>
+        tags.has('collaboration') && !tags.has('sync-admit'),
+    }
   );
   const documentState = copyDocumentState(ownerStore.documentState);
   const selectionRoot = getCurrentSelectionRoot(editor);
@@ -6401,7 +6423,7 @@ const createEditorUpdateDraftContext = (
     sessionRecordsChanged: false,
     skipCorrections: false,
     stagedSharedFields: new Map(),
-    tags: new Set(getCurrentUpdateTags(editor)),
+    tags,
     transactionChangeObservers: new Set(),
     token: { active: true },
   };
@@ -8175,7 +8197,7 @@ export const runEditorCan = <
 
                         if (
                           admissionChecks.length > 0 ||
-                          compiledSchema?.unknown === 'preserve-remote'
+                          Boolean(compiledSchema?.closedLocalWrites)
                         ) {
                           store.draft.preparingCommit = true;
                           try {
