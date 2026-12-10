@@ -1,5 +1,6 @@
 import { cloneValue } from '../core/clone';
 import { systemClock } from '../sync/wire/clock';
+import { DEFAULT_MAX_MESSAGE_BYTES } from './protocol';
 import {
   type CreateJsonMessagePortOptions,
   type CreateMemoryMessagePortPairOptions,
@@ -11,7 +12,30 @@ import {
   type RemoteEditorPort,
 } from './types';
 
-const DEFAULT_JSON_PORT_MAX_BYTES = 4 * 1024 * 1024;
+type PortListener = (event: MessagePortEventLike) => void;
+type PortListenerBucket = Readonly<{
+  close: Set<PortListener>;
+  message: Set<PortListener>;
+  messageerror: Set<PortListener>;
+}>;
+
+const createListenerBucket = (): PortListenerBucket => ({
+  close: new Set(),
+  message: new Set(),
+  messageerror: new Set(),
+});
+
+const getBucketSet = (
+  bucket: PortListenerBucket,
+  type: 'close' | 'error' | 'message' | 'messageerror'
+): Set<PortListener> | null =>
+  type === 'message'
+    ? bucket.message
+    : type === 'messageerror'
+      ? bucket.messageerror
+      : type === 'close'
+        ? bucket.close
+        : null;
 
 type ExtendedDomPort = MessagePortLike &
   Readonly<{
@@ -33,7 +57,8 @@ const isNodePort = (port: RemoteEditorPort): port is NodeMessagePortLike =>
   typeof (port as NodeMessagePortLike).on === 'function' &&
   typeof (port as NodeMessagePortLike).off === 'function';
 
-const utf8ByteLength = (text: string): number => {
+const utf8ByteLengthExceeds = (text: string, maxBytes: number): boolean => {
+  if (text.length > maxBytes) return true;
   let bytes = 0;
 
   for (let i = 0; i < text.length; i += 1) {
@@ -55,9 +80,10 @@ const utf8ByteLength = (text: string): number => {
     } else {
       bytes += 3;
     }
+    if (bytes > maxBytes) return true;
   }
 
-  return bytes;
+  return false;
 };
 
 /** @internal */
@@ -269,7 +295,7 @@ export const bindRemoteEditorPort = (
 export const createJsonMessagePort = (
   options: CreateJsonMessagePortOptions
 ): RemoteEditorPort => {
-  const maxBytes = options.maxBytes ?? DEFAULT_JSON_PORT_MAX_BYTES;
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_MESSAGE_BYTES;
 
   if (!Number.isFinite(maxBytes) || maxBytes <= 0) {
     throw new RemoteEditorError(
@@ -278,11 +304,7 @@ export const createJsonMessagePort = (
     );
   }
 
-  const messageListeners = new Set<(event: MessagePortEventLike) => void>();
-  const messageErrorListeners = new Set<
-    (event: MessagePortEventLike) => void
-  >();
-  const closeListeners = new Set<(event: MessagePortEventLike) => void>();
+  const listeners = createListenerBucket();
 
   let closed = false;
   let unsubscribePeerClose: (() => void) | null = null;
@@ -299,7 +321,7 @@ export const createJsonMessagePort = (
     if (closed) return;
     closed = true;
     releaseSubscriptions();
-    for (const listener of [...closeListeners]) {
+    for (const listener of [...listeners.close]) {
       listener({});
     }
   };
@@ -308,9 +330,9 @@ export const createJsonMessagePort = (
     if (closed) return;
     if (
       typeof serialized !== 'string' ||
-      utf8ByteLength(serialized) > maxBytes
+      utf8ByteLengthExceeds(serialized, maxBytes)
     ) {
-      for (const listener of [...messageErrorListeners]) {
+      for (const listener of [...listeners.messageerror]) {
         listener({});
       }
 
@@ -322,14 +344,14 @@ export const createJsonMessagePort = (
     try {
       parsed = JSON.parse(serialized);
     } catch {
-      for (const listener of [...messageErrorListeners]) {
+      for (const listener of [...listeners.messageerror]) {
         listener({});
       }
 
       return;
     }
 
-    for (const listener of [...messageListeners]) {
+    for (const listener of [...listeners.message]) {
       listener({ data: parsed });
     }
   };
@@ -348,9 +370,9 @@ export const createJsonMessagePort = (
 
   const releaseIfIdle = () => {
     if (
-      messageListeners.size === 0 &&
-      messageErrorListeners.size === 0 &&
-      closeListeners.size === 0
+      listeners.message.size === 0 &&
+      listeners.messageerror.size === 0 &&
+      listeners.close.size === 0
     ) {
       releaseSubscriptions();
     }
@@ -358,14 +380,10 @@ export const createJsonMessagePort = (
 
   const port: ExtendedDomPort = {
     addEventListener(type, listener) {
-      if (type === 'message') {
-        messageListeners.add(listener);
-        ensureSubscribed();
-      } else if (type === 'messageerror') {
-        messageErrorListeners.add(listener);
-        ensureSubscribed();
-      } else if (type === 'close') {
-        closeListeners.add(listener);
+      const set = getBucketSet(listeners, type);
+
+      if (set) {
+        set.add(listener);
         ensureSubscribed();
       }
     },
@@ -383,7 +401,7 @@ export const createJsonMessagePort = (
 
       if (
         typeof serialized !== 'string' ||
-        utf8ByteLength(serialized) > maxBytes
+        utf8ByteLengthExceeds(serialized, maxBytes)
       ) {
         throw new RemoteEditorError(
           'limit-exceeded',
@@ -393,13 +411,7 @@ export const createJsonMessagePort = (
       options.send(serialized);
     },
     removeEventListener(type, listener) {
-      if (type === 'message') {
-        messageListeners.delete(listener);
-      } else if (type === 'messageerror') {
-        messageErrorListeners.delete(listener);
-      } else if (type === 'close') {
-        closeListeners.delete(listener);
-      }
+      getBucketSet(listeners, type)?.delete(listener);
       releaseIfIdle();
     },
     start() {
@@ -430,9 +442,7 @@ export const createMemoryMessagePortPair = (
 
   type EndpointState = {
     closed: boolean;
-    closeListeners: Set<(event: MessagePortEventLike) => void>;
-    messageErrorListeners: Set<(event: MessagePortEventLike) => void>;
-    messageListeners: Set<(event: MessagePortEventLike) => void>;
+    listeners: PortListenerBucket;
     peer: EndpointState | null;
     queue: unknown[];
     started: boolean;
@@ -441,9 +451,7 @@ export const createMemoryMessagePortPair = (
 
   const createState = (): EndpointState => ({
     closed: false,
-    closeListeners: new Set(),
-    messageErrorListeners: new Set(),
-    messageListeners: new Set(),
+    listeners: createListenerBucket(),
     peer: null,
     queue: [],
     started: false,
@@ -458,24 +466,24 @@ export const createMemoryMessagePortPair = (
 
   const deliver = (target: EndpointState, payload: unknown) => {
     if (target.closed) return;
-    if (!target.started || target.messageListeners.size === 0) {
+    if (!target.started || target.listeners.message.size === 0) {
       target.queue.push(payload);
 
       return;
     }
-    for (const listener of [...target.messageListeners]) {
+    for (const listener of [...target.listeners.message]) {
       listener({ data: payload });
     }
   };
 
   const flushQueue = (state: EndpointState) => {
-    if (!state.started || state.closed || state.messageListeners.size === 0) {
+    if (!state.started || state.closed || state.listeners.message.size === 0) {
       return;
     }
     while (state.queue.length > 0 && !state.closed) {
       const next = state.queue.shift();
 
-      for (const listener of [...state.messageListeners]) {
+      for (const listener of [...state.listeners.message]) {
         listener({ data: next });
       }
     }
@@ -483,14 +491,8 @@ export const createMemoryMessagePortPair = (
 
   const buildPort = (state: EndpointState): ExtendedDomPort => ({
     addEventListener(type, listener) {
-      if (type === 'message') {
-        state.messageListeners.add(listener);
-        if (state.started) flushQueue(state);
-      } else if (type === 'messageerror') {
-        state.messageErrorListeners.add(listener);
-      } else if (type === 'close') {
-        state.closeListeners.add(listener);
-      }
+      getBucketSet(state.listeners, type)?.add(listener);
+      if (type === 'message' && state.started) flushQueue(state);
     },
     close() {
       if (state.closed) return;
@@ -506,7 +508,7 @@ export const createMemoryMessagePortPair = (
         for (const cancel of peer.timers) cancel();
         peer.timers.clear();
         peer.queue.length = 0;
-        for (const listener of [...peer.closeListeners]) {
+        for (const listener of [...peer.listeners.close]) {
           listener({});
         }
       }
@@ -531,13 +533,7 @@ export const createMemoryMessagePortPair = (
       }
     },
     removeEventListener(type, listener) {
-      if (type === 'message') {
-        state.messageListeners.delete(listener);
-      } else if (type === 'messageerror') {
-        state.messageErrorListeners.delete(listener);
-      } else if (type === 'close') {
-        state.closeListeners.delete(listener);
-      }
+      getBucketSet(state.listeners, type)?.delete(listener);
     },
     start() {
       if (state.started) return;

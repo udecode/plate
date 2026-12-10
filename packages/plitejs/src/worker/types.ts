@@ -532,6 +532,7 @@ export type WorkerHostFrame =
       channel: 'editor-worker-v1';
       connectionGen: number;
       hostId: string;
+      hostInstanceId?: string;
       type: 'host-ready';
       version: 1;
     }>
@@ -543,6 +544,7 @@ export type WorkerHostFrame =
       digest: string;
       document?: EditorDocumentValue;
       hostId: string;
+      hostInstanceId?: string;
       lastSettledTxSeq: number;
       revision: number;
       schemaFingerprint: string;

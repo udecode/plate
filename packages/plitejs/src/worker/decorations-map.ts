@@ -10,6 +10,7 @@ import {
   mapSelectionBookmark,
   resolveSelectionBookmark,
 } from '../core/selection-bookmark';
+import type { Decoration } from '../interfaces/decoration';
 import type { EditorDocumentValue } from '../interfaces/editor';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
@@ -40,19 +41,28 @@ export type DecorationStep = HistoryStep &
   }>;
 
 /** @internal */
-export type ClientDecorationItem = Readonly<{
-  dec: RemoteDecoration;
-  hostRevision: number;
-}>;
-
-/** @internal */
-export type ClientDecorationOwnerEntry = Map<string, ClientDecorationItem>;
-
-/** @internal */
-export type HostDecorationItem = Readonly<{
+export type RevisionedDecorationItem = Readonly<{
   dec: RemoteDecoration;
   revision: number;
 }>;
+
+/** @internal */
+export type DecorationOwnerMap = Map<string, RevisionedDecorationItem>;
+
+type DecorationGeometry =
+  | Readonly<{
+      kind: 'point';
+      path: Path;
+      root: string;
+      topIndex: number;
+    }>
+  | Readonly<{
+      from: Path;
+      kind: 'span';
+      root: string;
+      to: Path;
+      topIndex: number;
+    }>;
 
 /**
  * Compute an incremental `RemoteDecorationPatch` transitioning `previous`
@@ -505,8 +515,7 @@ export const mapRemoteDecorationThroughSteps = (
   }
 };
 
-/** @internal */
-export const getBlockIdAtPath = (
+const getBlockIdAtPath = (
   doc: JsonEditorValue,
   path: Path,
   root?: string
@@ -544,8 +553,7 @@ const subtreeHasBlockId = (
   return false;
 };
 
-/** @internal */
-export const spanIntersectsComposingScope = (
+const spanIntersectsComposingScope = (
   doc: JsonEditorValue,
   pathA: Path,
   pathB: Path,
@@ -584,36 +592,20 @@ export const spanIntersectsComposingScope = (
 };
 
 /** @internal */
-export const decorationIntersectsComposingScope = (
-  dec: RemoteDecoration,
-  doc: JsonEditorValue,
-  blockIds: ReadonlySet<string>,
-  root: string
-): boolean => {
+export const decorationGeometryOf = (
+  dec: Decoration<any> | RemoteDecoration
+): DecorationGeometry => {
   const kind = dec.kind ?? 'mark';
 
-  if (kind === 'mark' || kind === 'atomic') {
-    const r = (dec as { range: Range }).range;
-    const decRoot = r.anchor.root ?? 'main';
-
-    if (decRoot !== root) return false;
-
-    return spanIntersectsComposingScope(
-      doc,
-      r.anchor.path,
-      r.focus.path,
-      decRoot,
-      blockIds
-    );
-  }
   if (kind === 'node') {
     const d = dec as { at: Path; root?: string };
-    const decRoot = d.root ?? 'main';
 
-    if (decRoot !== root) return false;
-    const id = getBlockIdAtPath(doc, d.at, decRoot);
-
-    return id !== null && blockIds.has(id);
+    return {
+      kind: 'point',
+      path: d.at,
+      root: d.root ?? 'main',
+      topIndex: d.at[0] ?? 0,
+    };
   }
   if (kind === 'widget') {
     const widgetDec = dec as
@@ -621,20 +613,20 @@ export const decorationIntersectsComposingScope = (
       | RemoteInlineWidgetDecoration;
 
     if (widgetDec.block === true) {
-      const decRoot = widgetDec.root ?? 'main';
-
-      if (decRoot !== root) return false;
-      const id = getBlockIdAtPath(doc, widgetDec.at, decRoot);
-
-      return id !== null && blockIds.has(id);
+      return {
+        kind: 'point',
+        path: widgetDec.at,
+        root: widgetDec.root ?? 'main',
+        topIndex: widgetDec.at[0] ?? 0,
+      };
     }
 
-    const decRoot = widgetDec.at.root ?? 'main';
-
-    if (decRoot !== root) return false;
-    const id = getBlockIdAtPath(doc, widgetDec.at.path, decRoot);
-
-    return id !== null && blockIds.has(id);
+    return {
+      kind: 'point',
+      path: widgetDec.at.path,
+      root: widgetDec.at.root ?? 'main',
+      topIndex: widgetDec.at.path[0] ?? 0,
+    };
   }
   if (kind === 'replace') {
     const replaceDec = dec as
@@ -642,106 +634,156 @@ export const decorationIntersectsComposingScope = (
       | RemoteInlineReplaceDecoration;
 
     if (replaceDec.block === true) {
-      const decRoot = replaceDec.root ?? 'main';
-
-      if (decRoot !== root) return false;
-
-      return spanIntersectsComposingScope(
-        doc,
-        replaceDec.from,
-        replaceDec.to ?? replaceDec.from,
-        decRoot,
-        blockIds
-      );
+      return {
+        from: replaceDec.from,
+        kind: 'span',
+        root: replaceDec.root ?? 'main',
+        to: replaceDec.to ?? replaceDec.from,
+        topIndex: replaceDec.from[0] ?? 0,
+      };
     }
 
-    const decRoot = replaceDec.range.anchor.root ?? 'main';
-
-    if (decRoot !== root) return false;
-
-    return spanIntersectsComposingScope(
-      doc,
-      replaceDec.range.anchor.path,
-      replaceDec.range.focus.path,
-      decRoot,
-      blockIds
-    );
+    return {
+      from: replaceDec.range.anchor.path,
+      kind: 'span',
+      root: replaceDec.range.anchor.root ?? 'main',
+      to: replaceDec.range.focus.path,
+      topIndex: replaceDec.range.anchor.path[0] ?? 0,
+    };
   }
 
-  return false;
+  const { range } = dec as { range: Range };
+
+  return {
+    from: range.anchor.path,
+    kind: 'span',
+    root: range.anchor.root ?? 'main',
+    to: range.focus.path,
+    topIndex: range.anchor.path[0] ?? 0,
+  };
 };
 
 /** @internal */
-export const targetRootOf = (dec: RemoteDecoration): string => {
-  const kind = dec.kind ?? 'mark';
+export const decorationIntersectsComposingScope = (
+  dec: Decoration<any> | RemoteDecoration,
+  doc: JsonEditorValue,
+  blockIds: ReadonlySet<string>,
+  root: string
+): boolean => {
+  const geom = decorationGeometryOf(dec);
 
-  if (kind === 'mark' || kind === 'atomic') {
-    return (dec as { range: Range }).range.anchor.root ?? 'main';
-  }
-  if (kind === 'node') {
-    return (dec as { root?: string }).root ?? 'main';
-  }
-  if (kind === 'widget') {
-    const widgetDec = dec as
-      | RemoteBlockWidgetDecoration
-      | RemoteInlineWidgetDecoration;
+  if (geom.root !== root) return false;
+  if (geom.kind === 'point') {
+    const id = getBlockIdAtPath(doc, geom.path, geom.root);
 
-    return widgetDec.block === true
-      ? (widgetDec.root ?? 'main')
-      : (widgetDec.at.root ?? 'main');
-  }
-  if (kind === 'replace') {
-    const replaceDec = dec as
-      | RemoteBlockReplaceDecoration
-      | RemoteInlineReplaceDecoration;
-
-    return replaceDec.block === true
-      ? (replaceDec.root ?? 'main')
-      : (replaceDec.range.anchor.root ?? 'main');
+    return id !== null && blockIds.has(id);
   }
 
-  return 'main';
+  return spanIntersectsComposingScope(
+    doc,
+    geom.from,
+    geom.to,
+    geom.root,
+    blockIds
+  );
 };
 
-/** @internal */
-export const targetTopIndexOf = (dec: RemoteDecoration): number => {
-  const kind = dec.kind ?? 'mark';
-
-  if (kind === 'mark' || kind === 'atomic') {
-    const { range } = dec as { range: Range };
-
-    return range.anchor.path[0] ?? 0;
-  }
-  if (kind === 'node') {
-    const { at } = dec as { at: Path };
-
-    return at[0] ?? 0;
-  }
-  if (kind === 'widget') {
-    const widgetDec = dec as
-      | RemoteBlockWidgetDecoration
-      | RemoteInlineWidgetDecoration;
-
-    return widgetDec.block === true
-      ? (widgetDec.at[0] ?? 0)
-      : (widgetDec.at.path[0] ?? 0);
-  }
-  if (kind === 'replace') {
-    const replaceDec = dec as
-      | RemoteBlockReplaceDecoration
-      | RemoteInlineReplaceDecoration;
-
-    return replaceDec.block === true
-      ? (replaceDec.from[0] ?? 0)
-      : (replaceDec.range.anchor.path[0] ?? 0);
+/**
+ * Compact stored decoration items whose revision is about to fall outside a
+ * history ring, advancing each affected item directly to `currentRevision` so
+ * subsequent commits pay zero compaction cost until the next full ring wrap.
+ *
+ * @internal
+ */
+export const compactDecorationOwnersBeforeEviction = (
+  owners: Map<string, DecorationOwnerMap>,
+  historySteps: readonly DecorationStep[],
+  dropCount: number,
+  currentRevision: number
+): void => {
+  if (owners.size === 0 || dropCount <= 0 || historySteps.length === 0) {
+    return;
   }
 
-  return 0;
+  const firstOldRev = getDefined(historySteps[0]).revision;
+  const targetRev =
+    dropCount < historySteps.length
+      ? getDefined(historySteps[dropCount]).revision - 1
+      : currentRevision;
+
+  for (const [owner, ownerMap] of [...owners]) {
+    for (const [key, item] of [...ownerMap]) {
+      if (item.revision >= targetRev) continue;
+      if (item.revision + 1 < firstOldRev) {
+        ownerMap.delete(key);
+        continue;
+      }
+
+      const startIdx = item.revision + 1 - firstOldRev;
+      const mapped = mapRemoteDecorationThroughSteps(
+        item.dec,
+        historySteps.slice(startIdx)
+      );
+
+      if (mapped) {
+        ownerMap.set(key, { dec: mapped, revision: currentRevision });
+      } else {
+        ownerMap.delete(key);
+      }
+    }
+    if (ownerMap.size === 0) {
+      owners.delete(owner);
+    }
+  }
+};
+
+/**
+ * Map every stored item in `ownerMap` forward to `currentRevision` in place,
+ * pruning any items whose target was deleted and returning the flat map.
+ *
+ * @internal
+ */
+export const advanceOwnerDecorationsToRevision = (
+  ownerMap: DecorationOwnerMap,
+  currentRevision: number,
+  getForwardStepsSince: (
+    fromRevision: number
+  ) => readonly DecorationStep[] | null,
+  stepsCache = new Map<number, readonly DecorationStep[] | null>()
+): Map<string, RemoteDecoration> => {
+  const flatMap = new Map<string, RemoteDecoration>();
+
+  for (const [key, item] of [...ownerMap]) {
+    if (item.revision === currentRevision) {
+      flatMap.set(key, item.dec);
+      continue;
+    }
+    if (item.revision > currentRevision) continue;
+
+    let steps = stepsCache.get(item.revision);
+
+    if (steps === undefined && !stepsCache.has(item.revision)) {
+      steps = getForwardStepsSince(item.revision);
+      stepsCache.set(item.revision, steps);
+    }
+    const mapped = steps
+      ? mapRemoteDecorationThroughSteps(item.dec, steps)
+      : null;
+
+    if (mapped) {
+      ownerMap.set(key, { dec: mapped, revision: currentRevision });
+      flatMap.set(key, mapped);
+    } else {
+      ownerMap.delete(key);
+    }
+  }
+
+  return flatMap;
 };
 
 /** @internal */
 export const snapshotDecorations = (
-  owners: ReadonlyMap<string, Map<string, HostDecorationItem>>,
+  owners: ReadonlyMap<string, DecorationOwnerMap>,
   currentRevision: number,
   getForwardStepsSince: (
     hostRevision: number
@@ -752,33 +794,16 @@ export const snapshotDecorations = (
 
   for (const [owner, map] of owners) {
     if (map.size === 0) continue;
-    const decorations: RemoteDecoration[] = [];
+    const flat = advanceOwnerDecorationsToRevision(
+      map,
+      currentRevision,
+      getForwardStepsSince,
+      stepsCache
+    );
 
-    for (const item of map.values()) {
-      if (item.revision === currentRevision) {
-        decorations.push(item.dec);
-        continue;
-      }
-      if (item.revision > currentRevision) continue;
-
-      let steps = stepsCache.get(item.revision);
-
-      if (steps === undefined && !stepsCache.has(item.revision)) {
-        steps = getForwardStepsSince(item.revision);
-        stepsCache.set(item.revision, steps);
-      }
-      if (!steps) continue;
-
-      const mapped = mapRemoteDecorationThroughSteps(item.dec, steps);
-
-      if (mapped) {
-        decorations.push(mapped);
-      }
-    }
-
-    if (decorations.length > 0) {
+    if (flat.size > 0) {
       result.push({
-        decorations,
+        decorations: [...flat.values()],
         owner,
         revision: currentRevision,
       });

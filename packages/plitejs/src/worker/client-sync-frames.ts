@@ -8,6 +8,7 @@ import { documentOf, sameDocument, setValuedIn } from '../sync/wire/protocol';
 import {
   enqueueLocalChange,
   planDeltaRebase,
+  type PlannedDeltaRebase,
   promoteNextQueued,
   rebuildQueuedTailOnto,
   requestResync,
@@ -22,12 +23,10 @@ import {
   notifySnapshot,
   type PendingEntry,
   pushConfirmedHistory,
-  recordRejectedTx,
-  rejectPrefixWaitersAtOrAfter,
+  rejectPendingEntry,
   settlePrefixWaiters,
   settleRevisionWaiters,
   suppressCapture,
-  toRejectCode,
 } from './client-state';
 import {
   applyRemoteChangeToEditor,
@@ -36,7 +35,37 @@ import {
   digestOfDocument,
   replaceSessionRecordsOnEditor,
 } from './converge';
-import { RemoteEditorError, type WorkerHostFrame } from './types';
+import {
+  RemoteEditorError,
+  type RemoteSessionRecordOp,
+  type WorkerHostFrame,
+} from './types';
+
+const applySessionRecordsIfPresent = (
+  state: ClientRuntimeState<any, any>,
+  ops: readonly RemoteSessionRecordOp[] | undefined,
+  runSuppressed: <T>(fn: () => T) => T
+) => {
+  if (state.syncSessionRecords && state.ownerEditor && ops && ops.length > 0) {
+    applySessionRecordOpsToEditor(state.ownerEditor, ops, runSuppressed);
+  }
+};
+
+const finishSyncSettlement = (
+  state: ClientRuntimeState<any, any>,
+  options: Readonly<{ notifyDecs?: boolean; promote?: boolean }> = {}
+) => {
+  state.consecutiveApplyErrors = 0;
+  settlePrefixWaiters(state);
+  settleRevisionWaiters(state);
+  notifySnapshot(state);
+  if (options.notifyDecs && state.decorationOwners.size > 0) {
+    notifyDecorations(state);
+  }
+  if (options.promote) {
+    promoteNextQueued(state);
+  }
+};
 
 /** @internal */
 export const handleAckFrame = (
@@ -75,18 +104,7 @@ export const handleAckFrame = (
       convergeEditorToDocument(ownerEditor, targetLocal, runSuppressed);
     }
 
-    if (
-      state.syncSessionRecords &&
-      ownerEditor &&
-      frame.sessionRecords &&
-      frame.sessionRecords.length > 0
-    ) {
-      applySessionRecordOpsToEditor(
-        ownerEditor,
-        frame.sessionRecords,
-        runSuppressed
-      );
-    }
+    applySessionRecordsIfPresent(state, frame.sessionRecords, runSuppressed);
 
     settled.resolvePromise?.({
       ok: true,
@@ -94,10 +112,7 @@ export const handleAckFrame = (
       rewritten: frame.rewritten,
       txSeq: frame.txSeq,
     });
-    settlePrefixWaiters(state);
-    settleRevisionWaiters(state);
-    notifySnapshot(state);
-    promoteNextQueued(state);
+    finishSyncSettlement(state, { notifyDecs: true, promote: true });
 
     return;
   }
@@ -147,10 +162,7 @@ export const handleAckFrame = (
       rewritten: frame.rewritten,
       txSeq: frame.txSeq,
     });
-    settlePrefixWaiters(state);
-    settleRevisionWaiters(state);
-    notifySnapshot(state);
-    promoteNextQueued(state);
+    finishSyncSettlement(state, { notifyDecs: true, promote: true });
 
     return;
   }
@@ -178,17 +190,7 @@ export const handleAckFrame = (
     state.confirmedDoc = nextConfirmed;
     state.confirmedRevision = frame.revision;
 
-    if (
-      state.syncSessionRecords &&
-      frame.sessionRecords &&
-      frame.sessionRecords.length > 0
-    ) {
-      applySessionRecordOpsToEditor(
-        ownerEditor,
-        frame.sessionRecords,
-        runSuppressed
-      );
-    }
+    applySessionRecordsIfPresent(state, frame.sessionRecords, runSuppressed);
 
     settled.resolvePromise?.({
       ok: true,
@@ -206,10 +208,7 @@ export const handleAckFrame = (
       void requestResync(state, 'idle-digest-mismatch').catch(() => {});
     }
 
-    settlePrefixWaiters(state);
-    settleRevisionWaiters(state);
-    notifySnapshot(state);
-    promoteNextQueued(state);
+    finishSyncSettlement(state, { notifyDecs: true, promote: true });
 
     return;
   }
@@ -264,17 +263,7 @@ export const handleAckFrame = (
     convergeEditorToDocument(ownerEditor, targetLocal, runSuppressed);
   }
 
-  if (
-    state.syncSessionRecords &&
-    frame.sessionRecords &&
-    frame.sessionRecords.length > 0
-  ) {
-    applySessionRecordOpsToEditor(
-      ownerEditor,
-      frame.sessionRecords,
-      runSuppressed
-    );
-  }
+  applySessionRecordsIfPresent(state, frame.sessionRecords, runSuppressed);
 
   settled.resolvePromise?.({
     ok: true,
@@ -282,13 +271,7 @@ export const handleAckFrame = (
     rewritten: true,
     txSeq: frame.txSeq,
   });
-  settlePrefixWaiters(state);
-  settleRevisionWaiters(state);
-  notifySnapshot(state);
-  if (state.decorationOwners.size > 0) {
-    notifyDecorations(state);
-  }
-  promoteNextQueued(state);
+  finishSyncSettlement(state, { notifyDecs: true, promote: true });
 };
 
 /** @internal */
@@ -309,7 +292,6 @@ export const handleRejectFrame = (
   const rejectErr = new RemoteEditorError(frame.code, frame.message);
 
   state.inFlight = null;
-  recordRejectedTx(state, frame.txSeq, rejectErr);
   advanceContiguousSettledWatermark(state, frame.txSeq);
 
   try {
@@ -323,15 +305,7 @@ export const handleRejectFrame = (
     // Ignore observer error.
   }
 
-  rejected.resolvePromise?.({
-    code: frame.code,
-    message: frame.message,
-    ok: false,
-    revision: frame.revision,
-    txSeq: frame.txSeq,
-  });
-
-  rejectPrefixWaitersAtOrAfter(state, frame.txSeq, rejectErr);
+  rejectPendingEntry(state, rejected, frame.code, rejectErr, frame.revision);
 
   if (ownerEditor && state.confirmedDoc) {
     // Rebuild from exact confirmedDoc (never CRDT invert()!) so
@@ -351,38 +325,30 @@ export const handleRejectFrame = (
   if (frame.code === 'stale-base') {
     void requestResync(state, 'stale-base').catch(() => {});
   } else {
-    settlePrefixWaiters(state);
-    settleRevisionWaiters(state);
-    notifySnapshot(state);
-    if (state.decorationOwners.size > 0) {
-      notifyDecorations(state);
-    }
-    promoteNextQueued(state);
+    finishSyncSettlement(state, { notifyDecs: true, promote: true });
   }
 };
 
 /** @internal */
+export type PrePlannedDelta = Readonly<{
+  hostChange: DocumentChange;
+  nextConfirmed: JsonEditorValue;
+  planned: PlannedDeltaRebase;
+}>;
+
+/** @internal */
 export const handleDeltaFrame = (
   state: ClientRuntimeState<any, any>,
-  frame: Extract<WorkerHostFrame, { type: 'delta' }>
+  frame: Extract<WorkerHostFrame, { type: 'delta' }>,
+  prePlanned?: PrePlannedDelta
 ) => {
   const { ownerEditor } = state;
   const runSuppressed = <T>(fn: () => T): T => suppressCapture(state, fn);
 
   if (!frame.change) {
     // Session-record-only update at current revision.
-    if (
-      state.syncSessionRecords &&
-      ownerEditor &&
-      frame.sessionRecords &&
-      frame.sessionRecords.length > 0
-    ) {
-      applySessionRecordOpsToEditor(
-        ownerEditor,
-        frame.sessionRecords,
-        runSuppressed
-      );
-    }
+    applySessionRecordsIfPresent(state, frame.sessionRecords, runSuppressed);
+    state.consecutiveApplyErrors = 0;
     notifySnapshot(state);
 
     return;
@@ -397,13 +363,17 @@ export const handleDeltaFrame = (
   let hostChange: DocumentChange;
   let nextConfirmed: JsonEditorValue;
 
-  try {
-    hostChange = DocumentChange.fromJSON(frame.change);
-    nextConfirmed = hostChange.apply(state.confirmedDoc);
-  } catch {
-    void requestResync(state, 'delta-apply-failed').catch(() => {});
+  if (prePlanned) {
+    ({ hostChange, nextConfirmed } = prePlanned);
+  } else {
+    try {
+      hostChange = DocumentChange.fromJSON(frame.change);
+      nextConfirmed = hostChange.apply(state.confirmedDoc);
+    } catch {
+      void requestResync(state, 'delta-apply-failed').catch(() => {});
 
-    return;
+      return;
+    }
   }
 
   if (!ownerEditor) {
@@ -416,13 +386,18 @@ export const handleDeltaFrame = (
     );
     state.confirmedDoc = nextConfirmed;
     state.confirmedRevision = frame.revision;
+    state.consecutiveApplyErrors = 0;
     settleRevisionWaiters(state);
     notifySnapshot(state);
+    if (state.decorationOwners.size > 0) {
+      notifyDecorations(state);
+    }
 
     return;
   }
 
-  const planned = planDeltaRebase(state, hostChange, nextConfirmed);
+  const planned =
+    prePlanned?.planned ?? planDeltaRebase(state, hostChange, nextConfirmed);
 
   if (planned.ok) {
     pushConfirmedHistory(
@@ -451,6 +426,7 @@ export const handleDeltaFrame = (
       entry.change = nextEntry.change;
       entry.changeJson = nextEntry.change.toJSON();
       entry.after = nextEntry.after;
+      entry.selectionAfter = nextEntry.selectionAfter;
     }
 
     // Zero-flicker H' apply: never rolls back local typing!
@@ -521,15 +497,7 @@ export const handleDeltaFrame = (
           `Optimistic tail dropped on rebase conflict (${planned.reason}).`
         );
 
-        recordRejectedTx(state, entry.txSeq, dropErr);
-        entry.resolvePromise?.({
-          code: 'conflict',
-          message: dropErr.message,
-          ok: false,
-          revision: frame.revision,
-          txSeq: entry.txSeq,
-        });
-        rejectPrefixWaitersAtOrAfter(state, entry.txSeq, dropErr);
+        rejectPendingEntry(state, entry, 'conflict', dropErr, frame.revision);
       }
       state.inFlight.baseBefore = nextConfirmed;
       state.inFlight.baseRevision = frame.revision;
@@ -545,18 +513,9 @@ export const handleDeltaFrame = (
     }
   }
 
-  if (
-    state.syncSessionRecords &&
-    frame.sessionRecords &&
-    frame.sessionRecords.length > 0
-  ) {
-    applySessionRecordOpsToEditor(
-      ownerEditor,
-      frame.sessionRecords,
-      runSuppressed
-    );
-  }
+  applySessionRecordsIfPresent(state, frame.sessionRecords, runSuppressed);
 
+  state.consecutiveApplyErrors = 0;
   settleRevisionWaiters(state);
   notifySnapshot(state);
   if (state.decorationOwners.size > 0) {
@@ -577,8 +536,13 @@ export const handleSnapshotFrame = (
   }
   if (
     frame.resyncId !== undefined &&
-    state.activeResyncId > 0 &&
-    frame.resyncId < state.activeResyncId
+    (state.activeResyncId === 0 || frame.resyncId !== state.activeResyncId)
+  ) {
+    return;
+  }
+  if (
+    frame.connectionGen === state.acceptedConnectionGen &&
+    frame.revision < state.confirmedRevision
   ) {
     return;
   }
@@ -610,24 +574,12 @@ export const handleSnapshotFrame = (
     const settled = state.inFlight;
 
     state.inFlight = null;
-    const priorReject = state.rejectedTxErrors.get(settled.txSeq);
-
-    if (priorReject) {
-      settled.resolvePromise?.({
-        code: toRejectCode(priorReject.code),
-        message: priorReject.message,
-        ok: false,
-        revision: frame.revision,
-        txSeq: settled.txSeq,
-      });
-    } else {
-      settled.resolvePromise?.({
-        ok: true,
-        revision: frame.revision,
-        rewritten: true,
-        txSeq: settled.txSeq,
-      });
-    }
+    settled.resolvePromise?.({
+      ok: true,
+      revision: frame.revision,
+      rewritten: true,
+      txSeq: settled.txSeq,
+    });
   } else if (state.inFlight) {
     // Unsettled inFlight across snapshot reset: reject cleanly so no stale replay occurs.
     const dropped = state.inFlight;
@@ -637,7 +589,6 @@ export const handleSnapshotFrame = (
     );
 
     state.inFlight = null;
-    recordRejectedTx(state, dropped.txSeq, dropErr);
     try {
       state.options.onConflict?.({
         reason: 'snapshot-superseded-inflight',
@@ -647,14 +598,7 @@ export const handleSnapshotFrame = (
     } catch {
       // Ignore observer error.
     }
-    dropped.resolvePromise?.({
-      code: 'conflict',
-      message: dropErr.message,
-      ok: false,
-      revision: frame.revision,
-      txSeq: dropped.txSeq,
-    });
-    rejectPrefixWaitersAtOrAfter(state, dropped.txSeq, dropErr);
+    rejectPendingEntry(state, dropped, 'conflict', dropErr, frame.revision);
   }
 
   // Settle any tail entries already covered by host watermark, while
@@ -664,24 +608,12 @@ export const handleSnapshotFrame = (
 
   for (const entry of state.queuedTail.splice(0)) {
     if (entry.txSeq <= frame.lastSettledTxSeq) {
-      const priorReject = state.rejectedTxErrors.get(entry.txSeq);
-
-      if (priorReject) {
-        entry.resolvePromise?.({
-          code: toRejectCode(priorReject.code),
-          message: priorReject.message,
-          ok: false,
-          revision: frame.revision,
-          txSeq: entry.txSeq,
-        });
-      } else {
-        entry.resolvePromise?.({
-          ok: true,
-          revision: frame.revision,
-          rewritten: true,
-          txSeq: entry.txSeq,
-        });
-      }
+      entry.resolvePromise?.({
+        ok: true,
+        revision: frame.revision,
+        rewritten: true,
+        txSeq: entry.txSeq,
+      });
     } else {
       unsettledTail.push(entry);
     }
@@ -722,8 +654,5 @@ export const handleSnapshotFrame = (
     state.resyncWaiters.delete(waiter);
     waiter.resolve();
   }
-  settlePrefixWaiters(state);
-  settleRevisionWaiters(state);
-  notifySnapshot(state);
-  promoteNextQueued(state);
+  finishSyncSettlement(state, { promote: true });
 };

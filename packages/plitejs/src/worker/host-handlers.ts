@@ -2,7 +2,7 @@ import {
   DocumentChange,
   rebaseDocumentChange,
 } from '../core/change/document-change';
-import { jsonEqual } from '../core/change/json';
+import { isRecord, jsonEqual } from '../core/change/json';
 import type { JsonEditorValue } from '../core/change/tokens';
 import { cloneValue } from '../core/clone';
 import { applyDocumentChange } from '../core/public-state';
@@ -24,12 +24,14 @@ import {
   snapshotToEditorDocumentValue,
 } from './converge';
 import {
+  type DecorationOwnerMap,
   type DecorationStep,
-  type HostDecorationItem,
   snapshotDecorations,
-} from './decorations';
+} from './decorations-map';
 import type { BoundRemotePort } from './port';
 import {
+  inspectUntrustedPayload,
+  isPositiveInt,
   isWorkerChannelMessage,
   parseClientFrame,
   WORKER_PROTOCOL_CHANNEL,
@@ -66,7 +68,7 @@ export type ConnectedClient = {
   connectionGen: number;
   decInFlightSeq: number | null;
   decNextSeq: number;
-  decPending: RemoteDecorationPatch[];
+  decPending: Map<string, RemoteDecorationPatch | 'dirty'>;
   disconnected: boolean;
   lastSettledTxSeq: number;
   readOnly: boolean;
@@ -88,7 +90,7 @@ export type HostHandlerRuntime<TEditor extends Editor<any, any>> = Readonly<{
     fromRevision: number
   ) => void;
   clients: Map<string, ConnectedClient>;
-  decorationOwners: Map<string, Map<string, HostDecorationItem>>;
+  decorationOwners: Map<string, DecorationOwnerMap>;
   disconnectClient: (client: ConnectedClient) => void;
   editor: TEditor;
   emitError: (error: RemoteEditorError) => void;
@@ -102,6 +104,7 @@ export type HostHandlerRuntime<TEditor extends Editor<any, any>> = Readonly<{
   getRevision: () => number;
   handlers: RemoteEditorHandlerMap<TEditor>;
   hostId: string;
+  hostInstanceId: string;
   isClosed: () => boolean;
   maxMessageBytes: number;
   onClientConnect?: (clientId: string) => void;
@@ -118,57 +121,161 @@ export type HostHandlerRuntime<TEditor extends Editor<any, any>> = Readonly<{
   syncSessionRecords: boolean;
 }>;
 
+const createReadOnlyError = (clientId: string): RemoteEditorError =>
+  new RemoteEditorError(
+    'read-only',
+    `Read-only client "${clientId}" cannot mutate the host editor.`
+  );
+
 const createReadOnlyWriteBlocker = (clientId: string): unknown => {
-  const throwReadOnly = () => {
-    throw new RemoteEditorError(
-      'read-only',
-      `Read-only client "${clientId}" cannot mutate the host editor.`
-    );
-  };
+  function throwReadOnly(): never {
+    throw createReadOnlyError(clientId);
+  }
 
   const blocker: unknown = new Proxy(throwReadOnly, {
-    apply() {
-      throwReadOnly();
-    },
+    apply: throwReadOnly,
+    construct: throwReadOnly,
+    defineProperty: throwReadOnly,
+    deleteProperty: throwReadOnly,
     get(_target, prop) {
       if (prop === 'then') return undefined;
 
       return blocker;
     },
+    set: throwReadOnly,
+    setPrototypeOf: throwReadOnly,
   });
 
   return blocker;
 };
 
-const READ_ONLY_EDITOR_ALLOWLIST = new Set<PropertyKey>([
+const READ_ONLY_EDITOR_ALLOWLIST = new Set<string>([
+  'can',
   'id',
-  'plugins',
+  'key',
+  'plugin',
   'read',
-  'schema',
-  'subscribe',
   'subscribeCommit',
-  'subscribeSelection',
-  'subscribeViewState',
 ]);
+
+const READ_ONLY_PORTAL_ALLOWLIST = new Set<string>(['installed', 'read']);
+
+const createReadOnlyObjectFacade = <T extends object>(
+  source: T,
+  allowlist: ReadonlySet<string>,
+  clientId: string,
+  writeBlocker: unknown,
+  readMember: (prop: string) => unknown
+): T => {
+  const throwReadOnly = (): never => {
+    throw createReadOnlyError(clientId);
+  };
+
+  // Proxy an empty null-prototype shadow object instead of the live target so
+  // Reflect.getOwnPropertyDescriptor, Object.getOwnPropertySymbols, and direct
+  // property mutations can never reach non-allowlisted members or runtime slots.
+  return new Proxy(Object.create(null) as T, {
+    defineProperty: throwReadOnly,
+    deleteProperty: throwReadOnly,
+    get(_target, prop) {
+      if (prop === 'then') return undefined;
+      if (typeof prop === 'string' && allowlist.has(prop)) {
+        return readMember(prop);
+      }
+
+      return writeBlocker;
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      if (typeof prop === 'string' && allowlist.has(prop) && prop in source) {
+        return {
+          configurable: true,
+          enumerable: true,
+          value: readMember(prop),
+          writable: false,
+        };
+      }
+
+      return undefined;
+    },
+    getPrototypeOf() {
+      return null;
+    },
+    has(_target, prop) {
+      return typeof prop === 'string' && allowlist.has(prop) && prop in source;
+    },
+    ownKeys() {
+      return [...allowlist].filter((key) => key in source);
+    },
+    set: throwReadOnly,
+    setPrototypeOf: throwReadOnly,
+  });
+};
 
 const createReadOnlyEditorFacade = <TEditor extends Editor<any, any>>(
   editor: TEditor,
   clientId: string
 ): TEditor => {
   const writeBlocker = createReadOnlyWriteBlocker(clientId);
+  const readOnlyPlugin = (descriptor: unknown) => {
+    const portal = Reflect.apply(editor.plugin, editor, [descriptor]) as object;
 
-  return new Proxy(editor, {
-    get(target, prop) {
-      if (prop === 'then') return undefined;
-      if (READ_ONLY_EDITOR_ALLOWLIST.has(prop)) {
-        // Return callable namespaces (such as editor.read) directly without
-        // .bind() so nested properties like editor.read.value() stay intact.
-        return Reflect.get(target, prop, target);
-      }
+    return createReadOnlyObjectFacade(
+      portal,
+      READ_ONLY_PORTAL_ALLOWLIST,
+      clientId,
+      writeBlocker,
+      (prop) => Reflect.get(portal, prop, portal)
+    );
+  };
 
-      return writeBlocker;
-    },
+  return createReadOnlyObjectFacade(
+    editor,
+    READ_ONLY_EDITOR_ALLOWLIST,
+    clientId,
+    writeBlocker,
+    (prop) =>
+      prop === 'plugin' ? readOnlyPlugin : Reflect.get(editor, prop, editor)
+  );
+};
+
+const sendNoopAck = <TEditor extends Editor<any, any>>(
+  rt: HostHandlerRuntime<TEditor>,
+  client: ConnectedClient,
+  txSeq: number,
+  rewritten: boolean
+) => {
+  client.lastSettledTxSeq = Math.max(client.lastSettledTxSeq, txSeq);
+  rt.sendSerialized(client, {
+    channel: WORKER_PROTOCOL_CHANNEL,
+    digest: digestOfDocument(rt.ownerEditor.read.value()),
+    noop: true,
+    revision: rt.getRevision(),
+    rewritten,
+    txSeq,
+    type: 'ack',
+    version: WORKER_PROTOCOL_VERSION,
   });
+};
+
+const failClientWithError = <TEditor extends Editor<any, any>>(
+  rt: HostHandlerRuntime<TEditor>,
+  client: ConnectedClient,
+  code: RemoteEditorErrorCode,
+  message: string,
+  notifyHost: boolean
+) => {
+  rt.safeSend(client, {
+    channel: WORKER_PROTOCOL_CHANNEL,
+    code,
+    fatal: true,
+    message,
+    type: 'error',
+    version: WORKER_PROTOCOL_VERSION,
+  });
+  if (notifyHost) {
+    rt.emitError(new RemoteEditorError(code, message));
+  }
+  rt.disconnectClient(client);
 };
 
 const sendReject = <TEditor extends Editor<any, any>>(
@@ -206,7 +313,7 @@ const sendSnapshot = <TEditor extends Editor<any, any>>(
   );
 
   client.decInFlightSeq = null;
-  client.decPending.length = 0;
+  client.decPending.clear();
 
   rt.sendSerialized(client, {
     channel: WORKER_PROTOCOL_CHANNEL,
@@ -267,19 +374,7 @@ const handleSubmit = <TEditor extends Editor<any, any>>(
   }
 
   if (change.empty) {
-    client.lastSettledTxSeq = Math.max(client.lastSettledTxSeq, frame.txSeq);
-    const digest = digestOfDocument(ownerEditor.read.value());
-
-    rt.sendSerialized(client, {
-      channel: WORKER_PROTOCOL_CHANNEL,
-      digest,
-      noop: true,
-      revision: rt.getRevision(),
-      rewritten: false,
-      txSeq: frame.txSeq,
-      type: 'ack',
-      version: WORKER_PROTOCOL_VERSION,
-    });
+    sendNoopAck(rt, client, frame.txSeq, false);
 
     return;
   }
@@ -371,22 +466,7 @@ const handleSubmit = <TEditor extends Editor<any, any>>(
 
       if (changeToApply.empty) {
         // Satisfied no-op after rebase: do not bump revision.
-        client.lastSettledTxSeq = Math.max(
-          client.lastSettledTxSeq,
-          frame.txSeq
-        );
-        const digest = digestOfDocument(ownerEditor.read.value());
-
-        rt.sendSerialized(client, {
-          channel: WORKER_PROTOCOL_CHANNEL,
-          digest,
-          noop: true,
-          revision: rt.getRevision(),
-          rewritten: true,
-          txSeq: frame.txSeq,
-          type: 'ack',
-          version: WORKER_PROTOCOL_VERSION,
-        });
+        sendNoopAck(rt, client, frame.txSeq, true);
 
         return;
       }
@@ -507,19 +587,7 @@ const handleSubmit = <TEditor extends Editor<any, any>>(
     rt.emitSelectionEvent({ clientId: client.clientId, selection: snapshot });
   } else if (!submitCtx.published && client.lastSettledTxSeq < frame.txSeq) {
     // Transaction produced no document change after plugin/middleware handling.
-    client.lastSettledTxSeq = Math.max(client.lastSettledTxSeq, frame.txSeq);
-    const digest = digestOfDocument(ownerEditor.read.value());
-
-    rt.sendSerialized(client, {
-      channel: WORKER_PROTOCOL_CHANNEL,
-      digest,
-      noop: true,
-      revision: currentRev,
-      rewritten: true,
-      txSeq: frame.txSeq,
-      type: 'ack',
-      version: WORKER_PROTOCOL_VERSION,
-    });
+    sendNoopAck(rt, client, frame.txSeq, true);
   }
 };
 
@@ -572,6 +640,25 @@ const handleRpc = async <TEditor extends Editor<any, any>>(
     });
 
     if (!client.disconnected && !rt.isClosed()) {
+      if (result !== undefined) {
+        const checked = inspectUntrustedPayload(result, rt.maxMessageBytes);
+
+        if (!checked.ok) {
+          rt.sendSerialized(client, {
+            channel: WORKER_PROTOCOL_CHANNEL,
+            errorCode: 'handler-error',
+            errorMessage: `Remote handler "${frame.method}" returned non-wire-safe result: ${checked.reason}`,
+            id: frame.id,
+            ok: false,
+            revision: rt.getRevision(),
+            type: 'rpc-response',
+            version: WORKER_PROTOCOL_VERSION,
+          });
+
+          return;
+        }
+      }
+
       rt.sendSerialized(client, {
         channel: WORKER_PROTOCOL_CHANNEL,
         id: frame.id,
@@ -621,16 +708,18 @@ export const handleHostClientMessage = <TEditor extends Editor<any, any>>(
     const parsed = parseClientFrame(data, rt.maxMessageBytes);
 
     if (!parsed.ok) {
-      rt.safeSend(client, {
-        channel: WORKER_PROTOCOL_CHANNEL,
-        code: 'protocol-error',
-        fatal: true,
-        message: parsed.reason,
-        type: 'error',
-        version: WORKER_PROTOCOL_VERSION,
-      });
-      rt.emitError(new RemoteEditorError('protocol-error', parsed.reason));
-      rt.disconnectClient(client);
+      if (
+        parsed.limitExceeded &&
+        client.welcomed &&
+        isRecord(data) &&
+        data.type === 'submit' &&
+        isPositiveInt(data.txSeq)
+      ) {
+        sendReject(rt, client, data.txSeq, 'limit-exceeded', parsed.reason);
+
+        return;
+      }
+      failClientWithError(rt, client, 'protocol-error', parsed.reason, true);
 
       return;
     }
@@ -649,20 +738,19 @@ export const handleHostClientMessage = <TEditor extends Editor<any, any>>(
         frame.schemaFingerprint !== undefined &&
         frame.schemaFingerprint !== rt.schemaFingerprint
       ) {
-        rt.safeSend(client, {
-          channel: WORKER_PROTOCOL_CHANNEL,
-          code: 'schema-mismatch',
-          fatal: true,
-          message: `Client schema fingerprint "${frame.schemaFingerprint}" does not match host "${rt.schemaFingerprint}".`,
-          type: 'error',
-          version: WORKER_PROTOCOL_VERSION,
-        });
-        rt.disconnectClient(client);
+        failClientWithError(
+          rt,
+          client,
+          'schema-mismatch',
+          `Client schema fingerprint "${frame.schemaFingerprint}" does not match host "${rt.schemaFingerprint}".`,
+          false
+        );
 
         return;
       }
 
       if (
+        !client.welcomed &&
         !connectOptions.clientId &&
         frame.clientId !== client.clientId &&
         !rt.clients.has(frame.clientId)
@@ -676,6 +764,8 @@ export const handleHostClientMessage = <TEditor extends Editor<any, any>>(
       const revision = rt.getRevision();
 
       client.welcomed = true;
+      client.decInFlightSeq = null;
+      client.decPending.clear();
       const doc = snapshotToEditorDocumentValue(rt.ownerEditor.read.value());
       const digest = digestOfDocument(doc);
       const digestMatches =
@@ -702,6 +792,7 @@ export const handleHostClientMessage = <TEditor extends Editor<any, any>>(
         digest,
         ...(digestMatches ? {} : { document: doc }),
         hostId: rt.hostId,
+        hostInstanceId: rt.hostInstanceId,
         lastSettledTxSeq: client.lastSettledTxSeq,
         revision,
         schemaFingerprint: rt.schemaFingerprint,
@@ -781,15 +872,6 @@ export const handleHostClientMessage = <TEditor extends Editor<any, any>>(
         ? error.message
         : 'Malformed message handling failed on host.';
 
-    rt.safeSend(client, {
-      channel: WORKER_PROTOCOL_CHANNEL,
-      code: 'protocol-error',
-      fatal: true,
-      message,
-      type: 'error',
-      version: WORKER_PROTOCOL_VERSION,
-    });
-    rt.emitError(new RemoteEditorError('protocol-error', message));
-    rt.disconnectClient(client);
+    failClientWithError(rt, client, 'protocol-error', message, true);
   }
 };

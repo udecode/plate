@@ -10,12 +10,14 @@ import {
   resolveSelectionBookmark,
 } from '../core/selection-bookmark';
 import { REMOTE_UPDATE } from '../core/update-policy';
+import { isOwnerComposing } from '../core/view-state';
 import type { EditorSelection } from '../interfaces/selection';
 import { documentOf, sameDocument, setValuedIn } from '../sync/wire/protocol';
 import {
   advanceContiguousSettledWatermark,
   type ClientRuntimeState,
   emitError,
+  estimateJsonBytes,
   getForwardStepsSince,
   isCompositionHolding,
   notifyDecorations,
@@ -23,19 +25,22 @@ import {
   pendingBytesTotal,
   pendingCountTotal,
   type PendingEntry,
-  recordRejectedTx,
-  rejectPrefixWaitersAtOrAfter,
+  rejectPendingEntry,
+  rejectPendingRpcs,
+  rejectWaiterSet,
   safePost,
   settlePrefixWaiters,
   suppressCapture,
 } from './client-state';
 import {
+  changeIntroducesRepairId,
   convergeEditorToDocument,
   mapBookmarkForward,
   rebaseOptionsFor,
   remapChangeElementIds,
   remapDocumentElementIds,
   remapSelectionBookmarkIds,
+  remapSelectionPayload,
   remintRepairIds,
   setSelectionOnOwner,
 } from './converge';
@@ -111,6 +116,20 @@ export const promoteNextQueued = (state: ClientRuntimeState<any, any>) => {
     return;
   }
 
+  const head = state.queuedTail[0];
+
+  if (!head) return;
+
+  // Defer promoting edits that require repair.* ID reminting while actively
+  // composing so convergeEditorToDocument never rewrites DOM IDs mid-IME.
+  if (
+    state.ownerEditor &&
+    isOwnerComposing(state.ownerEditor) &&
+    changeIntroducesRepairId(head.change)
+  ) {
+    return;
+  }
+
   const next = state.queuedTail.shift();
 
   if (!next) return;
@@ -144,7 +163,7 @@ export const promoteNextQueued = (state: ClientRuntimeState<any, any>) => {
       tailEntry.change = remapChangeElementIds(tailEntry.change, idMap);
       tailEntry.changeJson = tailEntry.change.toJSON();
       tailEntry.after = remapDocumentElementIds(tailEntry.after, idMap);
-      tailEntry.bytes = JSON.stringify(tailEntry.changeJson).length * 2;
+      tailEntry.bytes = estimateJsonBytes(tailEntry.changeJson);
       if (tailEntry.selectionAfter?.bookmark) {
         tailEntry.selectionAfter = {
           bookmark: remapSelectionBookmarkIds(
@@ -201,6 +220,9 @@ export const requestResync = (
 
   return new Promise<void>((resolve, reject) => {
     state.resyncWaiters.add({ reject, resolve });
+    // Before welcome completes, host ignores non-hello frames; welcome itself
+    // delivers full authoritative state and resolves resyncWaiters.
+    if (state.status !== 'ready') return;
     if (forceNew || !state.resyncInFlight) {
       state.nextResyncId += 1;
       state.activeResyncId = state.nextResyncId;
@@ -281,7 +303,7 @@ export const enqueueLocalChange = (
   }>
 ): number => {
   const changeJson = change.toJSON();
-  const bytes = JSON.stringify(changeJson).length * 2;
+  const bytes = estimateJsonBytes(changeJson);
 
   if (
     pendingCountTotal(state) >= state.maxPendingChanges ||
@@ -321,7 +343,7 @@ export const enqueueLocalChange = (
         tailLast.change = composed;
         tailLast.changeJson = composedJson;
         tailLast.after = after;
-        tailLast.bytes = JSON.stringify(composedJson).length * 2;
+        tailLast.bytes = estimateJsonBytes(composedJson);
         tailLast.selectionAfter = meta.selectionAfter;
         notifySnapshot(state);
         if (state.decorationOwners.size > 0) {
@@ -403,15 +425,7 @@ export const rebuildQueuedTailOnto = (
           'Rebased optimistic edit could not apply cleanly.'
         );
 
-        recordRejectedTx(state, entry.txSeq, applyErr);
-        entry.resolvePromise?.({
-          code: 'conflict',
-          message: applyErr.message,
-          ok: false,
-          revision: rev,
-          txSeq: entry.txSeq,
-        });
-        rejectPrefixWaitersAtOrAfter(state, entry.txSeq, applyErr);
+        rejectPendingEntry(state, entry, 'conflict', applyErr, rev);
       }
     }
 
@@ -445,7 +459,6 @@ export const rebuildQueuedTailOnto = (
         `Dependent optimistic edit conflicted (${rebased.kind}).`
       );
 
-      recordRejectedTx(state, entry.txSeq, conflictErr);
       try {
         state.options.onConflict?.({
           reason: `tail-rebase-${rebased.kind}`,
@@ -455,14 +468,7 @@ export const rebuildQueuedTailOnto = (
       } catch {
         // Ignore conflict listener errors.
       }
-      entry.resolvePromise?.({
-        code: 'conflict',
-        message: conflictErr.message,
-        ok: false,
-        revision: rev,
-        txSeq: entry.txSeq,
-      });
-      rejectPrefixWaitersAtOrAfter(state, entry.txSeq, conflictErr);
+      rejectPendingEntry(state, entry, 'conflict', conflictErr, rev);
       // Any remaining entries after a dropped segment depend on an altered base;
       // update correction against the dropped entry's original after state.
       curOldBase = prevAfter;
@@ -494,7 +500,13 @@ export const rebuildQueuedTailOnto = (
       entry.change = nextChange;
       entry.changeJson = nextChange.toJSON();
       entry.after = nextAfter;
-      entry.bytes = JSON.stringify(entry.changeJson).length * 2;
+      entry.bytes = estimateJsonBytes(entry.changeJson);
+      entry.selectionAfter = remapSelectionPayload(
+        entry.selectionAfter,
+        rebased.a,
+        prevAfter,
+        nextAfter
+      );
       surviving.push(entry);
 
       curOldBase = prevAfter;
@@ -506,15 +518,7 @@ export const rebuildQueuedTailOnto = (
         'Rebased optimistic edit could not apply cleanly.'
       );
 
-      recordRejectedTx(state, entry.txSeq, applyErr);
-      entry.resolvePromise?.({
-        code: 'conflict',
-        message: applyErr.message,
-        ok: false,
-        revision: rev,
-        txSeq: entry.txSeq,
-      });
-      rejectPrefixWaitersAtOrAfter(state, entry.txSeq, applyErr);
+      rejectPendingEntry(state, entry, 'conflict', applyErr, rev);
       curOldBase = prevAfter;
       curCorrection = documentChangeBetween(curOldBase, curNewBase, {
         isSetValued: setValuedIn(ownerEditor),
@@ -529,18 +533,8 @@ export const rebuildQueuedTailOnto = (
   return curNewBase;
 };
 
-/**
- * Compute `(H', rebasedInFlight, rebasedTail)` for an incoming host `delta`
- * without mutating live client state (used both for `#26` rebased-write IME
- * intersection classification and clean zero-flicker `H'` application).
- *
- * @internal
- */
-export const planDeltaRebase = (
-  state: ClientRuntimeState<any, any>,
-  hostChange: DocumentChange,
-  nextConfirmedDoc: JsonEditorValue
-):
+/** @internal */
+export type PlannedDeltaRebase =
   | Readonly<{
       hPrime: DocumentChange;
       ok: true;
@@ -554,10 +548,24 @@ export const planDeltaRebase = (
           after: JsonEditorValue;
           baseBefore: JsonEditorValue;
           change: DocumentChange;
+          selectionAfter?: RemoteSelectionPayload | null;
         }>
       >;
     }>
-  | Readonly<{ ok: false; reason: string }> => {
+  | Readonly<{ ok: false; reason: string }>;
+
+/**
+ * Compute `(H', rebasedInFlight, rebasedTail)` for an incoming host `delta`
+ * without mutating live client state (used both for `#26` rebased-write IME
+ * intersection classification and clean zero-flicker `H'` application).
+ *
+ * @internal
+ */
+export const planDeltaRebase = (
+  state: ClientRuntimeState<any, any>,
+  hostChange: DocumentChange,
+  nextConfirmedDoc: JsonEditorValue
+): PlannedDeltaRebase => {
   if (!state.ownerEditor || !state.confirmedDoc) {
     return {
       hPrime: hostChange,
@@ -621,6 +629,7 @@ export const planDeltaRebase = (
       after: JsonEditorValue;
       baseBefore: JsonEditorValue;
       change: DocumentChange;
+      selectionAfter?: RemoteSelectionPayload | null;
     }>
   > = [];
 
@@ -643,6 +652,12 @@ export const planDeltaRebase = (
       after: nextAfter,
       baseBefore: curConfirmed,
       change: res.b,
+      selectionAfter: remapSelectionPayload(
+        entry.selectionAfter,
+        res.a,
+        entry.after,
+        nextAfter
+      ),
     });
     curH = res.a;
     curBase = entry.after;
@@ -678,7 +693,6 @@ const settleHeldFrameBookkeeping = (
     const err = new RemoteEditorError(frame.code, frame.message);
 
     state.inFlight = null;
-    recordRejectedTx(state, frame.txSeq, err);
     advanceContiguousSettledWatermark(state, frame.txSeq);
     try {
       state.options.onReject?.({
@@ -690,14 +704,7 @@ const settleHeldFrameBookkeeping = (
     } catch {
       // Ignore observer errors.
     }
-    settled.resolvePromise?.({
-      code: frame.code,
-      message: frame.message,
-      ok: false,
-      revision: frame.revision,
-      txSeq: frame.txSeq,
-    });
-    rejectPrefixWaitersAtOrAfter(state, frame.txSeq, err);
+    rejectPendingEntry(state, settled, frame.code, err, frame.revision);
   }
 };
 
@@ -734,7 +741,12 @@ export const holdCompositionFrame = (
 };
 
 /** @internal */
-export const resetForHostReconnect = (state: ClientRuntimeState<any, any>) => {
+export const resetForHostReconnect = (
+  state: ClientRuntimeState<any, any>,
+  targetHostId: string,
+  targetHostInstanceId: string | null,
+  targetConnectionGen: number
+) => {
   const reconnectErr = new RemoteEditorError(
     'conflict',
     'Remote editor host reconnected; pending operations were cancelled.'
@@ -744,27 +756,23 @@ export const resetForHostReconnect = (state: ClientRuntimeState<any, any>) => {
     const dropped = state.inFlight;
 
     state.inFlight = null;
-    recordRejectedTx(state, dropped.txSeq, reconnectErr);
-    dropped.resolvePromise?.({
-      code: 'conflict',
-      message: reconnectErr.message,
-      ok: false,
-      revision: state.confirmedRevision,
-      txSeq: dropped.txSeq,
-    });
-    rejectPrefixWaitersAtOrAfter(state, dropped.txSeq, reconnectErr);
+    rejectPendingEntry(
+      state,
+      dropped,
+      'conflict',
+      reconnectErr,
+      state.confirmedRevision
+    );
   }
 
   for (const entry of state.queuedTail.splice(0)) {
-    recordRejectedTx(state, entry.txSeq, reconnectErr);
-    entry.resolvePromise?.({
-      code: 'conflict',
-      message: reconnectErr.message,
-      ok: false,
-      revision: state.confirmedRevision,
-      txSeq: entry.txSeq,
-    });
-    rejectPrefixWaitersAtOrAfter(state, entry.txSeq, reconnectErr);
+    rejectPendingEntry(
+      state,
+      entry,
+      'conflict',
+      reconnectErr,
+      state.confirmedRevision
+    );
   }
 
   advanceContiguousSettledWatermark(state);
@@ -774,21 +782,20 @@ export const resetForHostReconnect = (state: ClientRuntimeState<any, any>) => {
   state.heldOverflow = false;
   state.resyncInFlight = false;
   state.activeResyncId = 0;
+  state.consecutiveApplyErrors = 0;
+  state.reconnectPreviousHost = {
+    hostId: state.acceptedHostId,
+    hostInstanceId: state.acceptedHostInstanceId,
+  };
+  state.reconnectFence = {
+    hostId: targetHostId,
+    hostInstanceId: targetHostInstanceId,
+    minConnectionGen: targetConnectionGen,
+  };
 
-  for (const waiter of [...state.revisionWaiters]) {
-    state.revisionWaiters.delete(waiter);
-    waiter.reject(reconnectErr);
-  }
-  for (const waiter of [...state.resyncWaiters]) {
-    state.resyncWaiters.delete(waiter);
-    waiter.reject(reconnectErr);
-  }
-  for (const [id, rpc] of [...state.pendingRpcs]) {
-    state.pendingRpcs.delete(id);
-    rpc.cancelTimer?.();
-    rpc.cleanupAbort?.();
-    rpc.reject(reconnectErr);
-  }
+  rejectWaiterSet(state.revisionWaiters, reconnectErr);
+  rejectWaiterSet(state.resyncWaiters, reconnectErr);
+  rejectPendingRpcs(state, reconnectErr);
 
   if (state.cancelHelloTimer) {
     state.cancelHelloTimer();

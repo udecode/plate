@@ -28,14 +28,16 @@ import {
   mapBookmarkForward,
   setSelectionOnOwner,
 } from './converge';
+import { createHostDecorationSourceDriver } from './decorations';
 import {
+  advanceOwnerDecorationsToRevision,
   applyOwnerPatchToMap,
-  createHostDecorationSourceDriver,
+  compactDecorationOwnersBeforeEviction,
+  type DecorationOwnerMap,
   type DecorationStep,
-  type HostDecorationItem,
   mapRemoteDecorationThroughSteps,
   mergeDecorationPatches,
-} from './decorations';
+} from './decorations-map';
 import {
   type ActiveSubmitContext,
   type ConnectedClient,
@@ -45,7 +47,9 @@ import {
 } from './host-handlers';
 import { bindRemoteEditorPort, type BoundRemotePort } from './port';
 import {
+  DEFAULT_MAX_DECORATIONS_PER_OWNER,
   DEFAULT_MAX_MESSAGE_BYTES,
+  resolveLimitInt,
   WORKER_PROTOCOL_CHANNEL,
   WORKER_PROTOCOL_VERSION,
 } from './protocol';
@@ -69,7 +73,6 @@ import {
 } from './types';
 
 const DEFAULT_MAX_CLIENTS = 64;
-const DEFAULT_MAX_DECORATIONS_PER_OWNER = 10_000;
 const DEFAULT_MAX_HISTORY_ENTRIES = 256;
 const ACK_DIGEST_INTERVAL = 16;
 
@@ -93,16 +96,31 @@ export const createRemoteEditorHost = <
   const { editor } = options;
   const ownerEditor = getEditorRuntimeOwner(editor);
   const hostId = options.hostId ?? `host:${uuidForClock(systemClock)}`;
+  const hostInstanceId = `inst:${uuidForClock(systemClock)}`;
   const strictSchema = options.strictSchema ?? true;
   const syncSelectionToHost = options.syncSelectionToHost ?? 'single-client';
   const syncSessionRecords = options.syncSessionRecords ?? false;
-  const maxClients = options.limits?.maxClients ?? DEFAULT_MAX_CLIENTS;
-  const maxDecorationsPerOwner =
-    options.limits?.maxDecorationsPerOwner ?? DEFAULT_MAX_DECORATIONS_PER_OWNER;
-  const maxHistoryEntries =
-    options.limits?.maxHistoryEntries ?? DEFAULT_MAX_HISTORY_ENTRIES;
-  const maxMessageBytes =
-    options.limits?.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES;
+  const maxClients = resolveLimitInt(
+    options.limits?.maxClients,
+    DEFAULT_MAX_CLIENTS,
+    'maxClients'
+  );
+  const maxDecorationsPerOwner = resolveLimitInt(
+    options.limits?.maxDecorationsPerOwner,
+    DEFAULT_MAX_DECORATIONS_PER_OWNER,
+    'maxDecorationsPerOwner'
+  );
+  const maxHistoryEntries = resolveLimitInt(
+    options.limits?.maxHistoryEntries,
+    DEFAULT_MAX_HISTORY_ENTRIES,
+    'maxHistoryEntries',
+    0
+  );
+  const maxMessageBytes = resolveLimitInt(
+    options.limits?.maxMessageBytes,
+    DEFAULT_MAX_MESSAGE_BYTES,
+    'maxMessageBytes'
+  );
   const handlers = (options.handlers ?? {}) as RemoteEditorHandlerMap<TEditor>;
   const schemaFingerprint = computeEditorWireSchemaFingerprint(
     ownerEditor,
@@ -121,7 +139,7 @@ export const createRemoteEditorHost = <
   const historyRing: HistoryStep[] = [];
   const clients = new Map<string, ConnectedClient>();
   const outboundQueue: OutboundEnvelope[] = [];
-  const decorationOwners = new Map<string, Map<string, HostDecorationItem>>();
+  const decorationOwners = new Map<string, DecorationOwnerMap>();
   const sourceDrivers = new Set<
     Readonly<{ dispose: () => void; refreshAll: () => void }>
   >();
@@ -198,15 +216,9 @@ export const createRemoteEditorHost = <
     flushOutboundQueue();
   };
 
-  const getDecorationForwardStepsSince = (
-    fromRev: number
-  ): readonly DecorationStep[] | null => {
-    if (fromRev === revision) return [];
-    if (fromRev > revision || historyRing.length === 0) return null;
-    const firstRev = getDefined(historyRing[0]).revision;
-
-    if (fromRev + 1 < firstRev) return null;
-    const startIndex = fromRev + 1 - firstRev;
+  const buildDecorationStepsFromIndex = (
+    startIndex: number
+  ): DecorationStep[] => {
     const currentDoc = documentOf(ownerEditor.read.value());
     const result: DecorationStep[] = [];
 
@@ -225,17 +237,113 @@ export const createRemoteEditorHost = <
     return result;
   };
 
+  const getDecorationForwardStepsSince = (
+    fromRev: number
+  ): readonly DecorationStep[] | null => {
+    if (fromRev === revision) return [];
+    if (fromRev > revision || historyRing.length === 0) return null;
+    const firstRev = getDefined(historyRing[0]).revision;
+
+    if (fromRev + 1 < firstRev) return null;
+
+    return buildDecorationStepsFromIndex(fromRev + 1 - firstRev);
+  };
+
+  const materializeOwnerReplacePatch = (
+    owner: string,
+    stepsCache: Map<number, readonly DecorationStep[] | null>
+  ): RemoteDecorationPatch => {
+    const ownerItems = decorationOwners.get(owner);
+    const decorations = ownerItems
+      ? [
+          ...advanceOwnerDecorationsToRevision(
+            ownerItems,
+            revision,
+            getDecorationForwardStepsSince,
+            stepsCache
+          ).values(),
+        ]
+      : [];
+
+    if (ownerItems && ownerItems.size === 0) {
+      decorationOwners.delete(owner);
+    }
+
+    return {
+      decorations,
+      mode: 'replace',
+      owner,
+      revision,
+    };
+  };
+
   const flushClientDecorations = (client: ConnectedClient) => {
     if (
       client.disconnected ||
       !client.welcomed ||
       client.decInFlightSeq !== null ||
-      client.decPending.length === 0
+      client.decPending.size === 0
     ) {
       return;
     }
 
-    const patches = client.decPending.splice(0);
+    const pendingEntries = [...client.decPending.entries()];
+
+    client.decPending.clear();
+
+    const patches: RemoteDecorationPatch[] = [];
+    const stepsCache = new Map<number, readonly DecorationStep[] | null>();
+
+    for (const [owner, entry] of pendingEntries) {
+      if (entry !== 'dirty' && entry.revision === revision) {
+        patches.push(entry);
+        continue;
+      }
+
+      if (
+        entry !== 'dirty' &&
+        entry.mode === 'patch' &&
+        entry.revision !== undefined
+      ) {
+        let steps = stepsCache.get(entry.revision);
+
+        if (steps === undefined && !stepsCache.has(entry.revision)) {
+          steps = getDecorationForwardStepsSince(entry.revision);
+          stepsCache.set(entry.revision, steps);
+        }
+
+        if (steps) {
+          const nextUpsert: RemoteDecoration[] = [];
+          const nextRemoveKeys = new Set<string>(entry.removeKeys);
+
+          for (const dec of entry.upsert) {
+            const mapped = mapRemoteDecorationThroughSteps(dec, steps);
+
+            if (mapped) {
+              nextUpsert.push(mapped);
+            } else {
+              nextRemoveKeys.add(dec.key);
+            }
+          }
+
+          if (nextUpsert.length > 0 || nextRemoveKeys.size > 0) {
+            patches.push({
+              mode: 'patch',
+              owner,
+              removeKeys: [...nextRemoveKeys],
+              revision,
+              upsert: nextUpsert,
+            });
+          }
+          continue;
+        }
+      }
+
+      patches.push(materializeOwnerReplacePatch(owner, stepsCache));
+    }
+
+    if (patches.length === 0) return;
+
     const seq = client.decNextSeq;
 
     client.decNextSeq += 1;
@@ -255,32 +363,14 @@ export const createRemoteEditorHost = <
   const queueDecorationPatchForAll = (patch: RemoteDecorationPatch) => {
     for (const client of clients.values()) {
       if (client.disconnected || !client.welcomed) continue;
-      if (patch.mode === 'replace') {
-        // Replace supersedes all earlier pending patches for this owner.
-        for (let i = client.decPending.length - 1; i >= 0; i -= 1) {
-          if (getDefined(client.decPending[i]).owner === patch.owner) {
-            client.decPending.splice(i, 1);
-          }
-        }
-        client.decPending.push(patch);
-      } else {
-        let merged = false;
+      const existing = client.decPending.get(patch.owner);
 
-        for (let i = client.decPending.length - 1; i >= 0; i -= 1) {
-          const prev = getDefined(client.decPending[i]);
+      if (!existing || patch.mode === 'replace') {
+        client.decPending.set(patch.owner, patch);
+      } else if (existing !== 'dirty') {
+        const combined = mergeDecorationPatches(existing, patch);
 
-          if (prev.owner !== patch.owner) continue;
-          const combined = mergeDecorationPatches(prev, patch);
-
-          if (combined) {
-            client.decPending[i] = combined;
-            merged = true;
-          }
-          break;
-        }
-        if (!merged) {
-          client.decPending.push(patch);
-        }
+        client.decPending.set(patch.owner, combined ?? 'dirty');
       }
       flushClientDecorations(client);
     }
@@ -305,28 +395,14 @@ export const createRemoteEditorHost = <
       decorationOwners.set(owner, ownerItems);
     }
 
-    const flatMap = new Map<string, RemoteDecoration>();
-    const stepsCache = new Map<number, readonly DecorationStep[] | null>();
-
-    for (const [key, item] of ownerItems) {
-      if (patchInput.mode === 'replace' && item.revision < revision) {
-        let steps = stepsCache.get(item.revision);
-
-        if (steps === undefined && !stepsCache.has(item.revision)) {
-          steps = getDecorationForwardStepsSince(item.revision);
-          stepsCache.set(item.revision, steps);
-        }
-        const mapped = steps
-          ? mapRemoteDecorationThroughSteps(item.dec, steps)
-          : null;
-
-        if (mapped) {
-          flatMap.set(key, mapped);
-        }
-      } else {
-        flatMap.set(key, item.dec);
-      }
-    }
+    // Advance stored items to current revision for BOTH replace and patch
+    // modes so jsonEqual compares coordinates in the same revision and dead
+    // items never inflate maxDecorationsPerOwner.
+    const flatMap = advanceOwnerDecorationsToRevision(
+      ownerItems,
+      revision,
+      getDecorationForwardStepsSince
+    );
 
     let wirePatch: RemoteDecorationPatch | null;
 
@@ -348,35 +424,10 @@ export const createRemoteEditorHost = <
       );
     }
 
-    if (patchInput.mode === 'replace') {
-      const nextItems = new Map<string, HostDecorationItem>();
-
-      for (const [key, dec] of flatMap) {
-        nextItems.set(key, { dec, revision });
-      }
+    if (wirePatch) {
       ownerItems.clear();
-      for (const [key, item] of nextItems) {
-        ownerItems.set(key, item);
-      }
-    } else if (wirePatch?.mode === 'patch') {
-      const nextItems = new Map<string, HostDecorationItem>();
-      const upsertedKeys = new Set<string>();
-
-      for (const dec of wirePatch.upsert) {
-        upsertedKeys.add(dec.key);
-      }
       for (const [key, dec] of flatMap) {
-        const existing = ownerItems.get(key);
-
-        nextItems.set(key, {
-          dec,
-          revision:
-            upsertedKeys.has(key) || !existing ? revision : existing.revision,
-        });
-      }
-      ownerItems.clear();
-      for (const [key, item] of nextItems) {
-        ownerItems.set(key, item);
+        ownerItems.set(key, { dec, revision });
       }
     }
 
@@ -432,50 +483,34 @@ export const createRemoteEditorHost = <
   };
 
   const compactHostDecorationsBeforeEviction = (dropCount: number) => {
-    if (decorationOwners.size === 0 || historyRing.length <= dropCount) {
+    if (decorationOwners.size === 0 || historyRing.length === 0) {
       return;
     }
 
-    const firstOldRev = getDefined(historyRing[0]).revision;
-    const firstKeptRev = getDefined(historyRing[dropCount]).revision;
-    const targetRev = firstKeptRev - 1;
-    const currentDoc = documentOf(ownerEditor.read.value());
+    const targetRev =
+      dropCount < historyRing.length
+        ? getDefined(historyRing[dropCount]).revision - 1
+        : revision;
+    let needsCompaction = false;
 
-    for (const [owner, ownerItems] of [...decorationOwners]) {
-      for (const [key, item] of [...ownerItems]) {
-        if (item.revision >= targetRev) continue;
-        if (item.revision + 1 < firstOldRev) {
-          ownerItems.delete(key);
-          continue;
-        }
-
-        const startIdx = item.revision + 1 - firstOldRev;
-        const steps: DecorationStep[] = [];
-
-        for (let i = startIdx; i < dropCount; i += 1) {
-          const step = getDefined(historyRing[i]);
-          const nextStep = historyRing[i + 1];
-
-          steps.push({
-            afterDoc: nextStep ? nextStep.baseDoc : currentDoc,
-            baseDoc: step.baseDoc,
-            change: step.change,
-            revision: step.revision,
-          });
-        }
-
-        const mapped = mapRemoteDecorationThroughSteps(item.dec, steps);
-
-        if (mapped) {
-          ownerItems.set(key, { dec: mapped, revision: targetRev });
-        } else {
-          ownerItems.delete(key);
+    for (const ownerItems of decorationOwners.values()) {
+      for (const item of ownerItems.values()) {
+        if (item.revision < targetRev) {
+          needsCompaction = true;
+          break;
         }
       }
-      if (ownerItems.size === 0) {
-        decorationOwners.delete(owner);
-      }
+      if (needsCompaction) break;
     }
+
+    if (!needsCompaction) return;
+
+    compactDecorationOwnersBeforeEviction(
+      decorationOwners,
+      buildDecorationStepsFromIndex(0),
+      dropCount,
+      revision
+    );
   };
 
   const appendHistory = (baseDoc: JsonEditorValue, change: DocumentChange) => {
@@ -507,7 +542,7 @@ export const createRemoteEditorHost = <
     payload: RemoteSelectionPayload,
     fromRevision: number
   ) => {
-    if (!shouldMirrorSelectionToHost()) return;
+    if (client.readOnly || !shouldMirrorSelectionToHost()) return;
 
     let resolved: EditorSelection | null = null;
 
@@ -657,8 +692,6 @@ export const createRemoteEditorHost = <
               channel: WORKER_PROTOCOL_CHANNEL,
               revision: publishedRev,
               ...(hasSessionChange ? { sessionRecords: sessionOps } : {}),
-              sourceClientId: submitCtx.clientId,
-              txSeq: submitCtx.txSeq,
               type: 'delta',
               version: WORKER_PROTOCOL_VERSION,
             });
@@ -704,10 +737,20 @@ export const createRemoteEditorHost = <
     }
   );
 
-  // Mount initial DecorationSources after guard registration.
+  // Mount initial DecorationSources after guard registration; unwind cleanly if any source throws.
   if (options.decorations) {
-    for (const source of options.decorations) {
-      registerDecorationSource(source);
+    try {
+      for (const source of options.decorations) {
+        registerDecorationSource(source);
+      }
+    } catch (error) {
+      closed = true;
+      releaseGuard();
+      for (const driver of [...sourceDrivers]) {
+        driver.dispose();
+      }
+      sourceDrivers.clear();
+      throw error;
     }
   }
 
@@ -744,6 +787,7 @@ export const createRemoteEditorHost = <
     getRevision: () => revision,
     handlers,
     hostId,
+    hostInstanceId,
     isClosed: () => closed,
     maxMessageBytes,
     onClientConnect: options.onClientConnect,
@@ -791,7 +835,7 @@ export const createRemoteEditorHost = <
       connectionGen,
       decInFlightSeq: null,
       decNextSeq: 1,
-      decPending: [],
+      decPending: new Map(),
       disconnected: false,
       lastSettledTxSeq: 0,
       readOnly: connectOptions.readOnly ?? false,
@@ -828,6 +872,7 @@ export const createRemoteEditorHost = <
       channel: WORKER_PROTOCOL_CHANNEL,
       connectionGen,
       hostId,
+      hostInstanceId,
       type: 'host-ready',
       version: WORKER_PROTOCOL_VERSION,
     });

@@ -31,15 +31,69 @@ import {
   handleDeltaFrame,
   handleRejectFrame,
   handleSnapshotFrame,
+  type PrePlannedDelta,
 } from './client-sync-frames';
 import {
   convergeEditorToDocument,
   digestOfDocument,
   replaceSessionRecordsOnEditor,
 } from './converge';
-import type { ClientDecorationItem } from './decorations';
+import type { RevisionedDecorationItem } from './decorations-map';
 import { WORKER_PROTOCOL_CHANNEL, WORKER_PROTOCOL_VERSION } from './protocol';
 import { RemoteEditorError, type WorkerHostFrame } from './types';
+
+const MAX_CONSECUTIVE_APPLY_ERRORS = 3;
+
+/** @internal */
+export const handleFrameApplyError = (
+  state: ClientRuntimeState<any, any>,
+  error: unknown
+) => {
+  const message =
+    error instanceof Error
+      ? error.message
+      : 'Unexpected error processing host frame.';
+  const err = new RemoteEditorError('protocol-error', message);
+
+  state.consecutiveApplyErrors += 1;
+  emitError(state, err);
+  if (
+    state.status === 'ready' &&
+    state.consecutiveApplyErrors <= MAX_CONSECUTIVE_APPLY_ERRORS
+  ) {
+    void requestResync(state, 'frame-apply-error', true).catch(() => {});
+  } else {
+    state.failFatal(err);
+  }
+};
+
+const isStaleReconnectWelcome = (
+  state: ClientRuntimeState<any, any>,
+  frame: Extract<WorkerHostFrame, { type: 'welcome' }>
+): boolean => {
+  const fence = state.reconnectFence;
+
+  if (!fence) return false;
+
+  const sameTargetHost =
+    frame.hostId === fence.hostId &&
+    (fence.hostInstanceId === null ||
+      frame.hostInstanceId === fence.hostInstanceId);
+
+  if (sameTargetHost) {
+    return frame.connectionGen < fence.minConnectionGen;
+  }
+
+  const prev = state.reconnectPreviousHost;
+
+  if (!prev || prev.hostId === null) return false;
+
+  return (
+    frame.hostId === prev.hostId &&
+    (prev.hostInstanceId === null ||
+      frame.hostInstanceId === prev.hostInstanceId)
+  );
+};
 
 /** @internal */
 export const processHostFrame = (
@@ -53,14 +107,26 @@ export const processHostFrame = (
   if (frame.type === 'host-ready') {
     if (state.status === 'connecting') {
       state.sendHello();
-    } else if (
-      state.status === 'ready' &&
-      (frame.hostId !== state.acceptedHostId ||
-        frame.connectionGen !== state.acceptedConnectionGen)
-    ) {
-      // Host reconnected on the same transport bridge: settle/cancel old
-      // generation work and re-handshake cleanly.
-      resetForHostReconnect(state);
+    } else if (state.status === 'ready') {
+      const sameHostInstance =
+        frame.hostId === state.acceptedHostId &&
+        (frame.hostInstanceId === undefined ||
+          state.acceptedHostInstanceId === null ||
+          frame.hostInstanceId === state.acceptedHostInstanceId);
+
+      // Ignore delayed host-ready from an older connectionGen on the same host
+      // instance; treat a new host instance or >= generation as a reconnect.
+      if (
+        !sameHostInstance ||
+        frame.connectionGen >= state.acceptedConnectionGen
+      ) {
+        resetForHostReconnect(
+          state,
+          frame.hostId,
+          frame.hostInstanceId ?? null,
+          frame.connectionGen
+        );
+      }
     }
 
     return;
@@ -127,7 +193,31 @@ export const processHostFrame = (
     return;
   }
 
+  // #26 Rebased-write IME ComposingGate:
+  // While composing on an attached editor, hold welcome, snapshot, ack,
+  // reject, selection, and any frame (including decorations) behind an
+  // already-held frame. For a standalone delta with empty hold queue, inspect
+  // the ACTUAL rebased H' against live ownerEditor before deciding to apply or hold.
+  const composing =
+    !draining &&
+    state.ownerEditor !== null &&
+    isOwnerComposing(state.ownerEditor);
+  const hasHeldWelcome =
+    state.status !== 'ready' &&
+    state.heldCompositionFrames.some((item) => item.frame.type === 'welcome');
+
+  if (frame.type !== 'welcome' && state.status !== 'ready' && !hasHeldWelcome) {
+    // Ignore stale post-handshake frames before welcome completes.
+    return;
+  }
+
   if (frame.type === 'decorations') {
+    if (composing && state.ownerEditor && isCompositionHolding(state)) {
+      holdCompositionFrame(state, frame, bytes);
+
+      return;
+    }
+
     if (frame.seq > state.lastDecSeq) {
       state.lastDecSeq = frame.seq;
       for (const patch of frame.patches) {
@@ -135,7 +225,7 @@ export const processHostFrame = (
         let ownerMap = state.decorationOwners.get(patch.owner);
 
         if (!ownerMap) {
-          ownerMap = new Map<string, ClientDecorationItem>();
+          ownerMap = new Map<string, RevisionedDecorationItem>();
           state.decorationOwners.set(patch.owner, ownerMap);
         }
 
@@ -144,7 +234,7 @@ export const processHostFrame = (
           for (const dec of patch.decorations) {
             ownerMap.set(dec.key, {
               dec: cloneValue(dec),
-              hostRevision: patchRev,
+              revision: patchRev,
             });
           }
         } else {
@@ -152,9 +242,23 @@ export const processHostFrame = (
             ownerMap.delete(key);
           }
           for (const dec of patch.upsert) {
+            if (
+              !ownerMap.has(dec.key) &&
+              ownerMap.size >= state.maxDecorationsPerOwner
+            ) {
+              const err = new RemoteEditorError(
+                'limit-exceeded',
+                `Decoration owner "${patch.owner}" exceeds maxDecorationsPerOwner (${state.maxDecorationsPerOwner}).`
+              );
+
+              emitError(state, err);
+              state.failFatal(err);
+
+              return;
+            }
             ownerMap.set(dec.key, {
               dec: cloneValue(dec),
-              hostRevision: patchRev,
+              revision: patchRev,
             });
           }
         }
@@ -176,15 +280,7 @@ export const processHostFrame = (
     return;
   }
 
-  // #26 Rebased-write IME ComposingGate:
-  // While composing on an attached editor, hold welcome, snapshot, ack,
-  // reject, selection, and any frame behind an already-held frame. For a
-  // standalone delta with empty hold queue, inspect the ACTUAL rebased H'
-  // against live ownerEditor before deciding to apply or hold.
-  const composing =
-    !draining &&
-    state.ownerEditor !== null &&
-    isOwnerComposing(state.ownerEditor);
+  let prePlannedDelta: PrePlannedDelta | undefined;
 
   if (composing && state.ownerEditor) {
     if (frame.type === 'welcome' && state.cancelHelloTimer) {
@@ -247,13 +343,17 @@ export const processHostFrame = (
 
         return;
       }
-      // Strictly disjoint and conflict-free: fall through to apply H' immediately!
+      // Strictly disjoint and conflict-free: reuse the rebase plan directly.
+      prePlannedDelta = { hostChange, nextConfirmed, planned };
     }
   }
 
   switch (frame.type) {
     case 'welcome': {
-      if (state.status !== 'connecting') {
+      if (
+        state.status !== 'connecting' ||
+        isStaleReconnectWelcome(state, frame)
+      ) {
         return;
       }
       if (state.cancelHelloTimer) {
@@ -278,7 +378,13 @@ export const processHostFrame = (
 
       state.clientId = frame.clientId;
       state.acceptedHostId = frame.hostId;
+      state.acceptedHostInstanceId = frame.hostInstanceId ?? null;
       state.acceptedConnectionGen = frame.connectionGen;
+      state.reconnectFence = null;
+      state.reconnectPreviousHost = null;
+      state.resyncInFlight = false;
+      state.activeResyncId = 0;
+      state.consecutiveApplyErrors = 0;
       state.hasCompletedInitialHandshake = true;
       state.confirmedRevision = frame.revision;
       state.confirmedHistory.length = 0;
@@ -369,6 +475,10 @@ export const processHostFrame = (
         state.handshakeWaiters.delete(waiter);
         waiter.resolve();
       }
+      for (const waiter of [...state.resyncWaiters]) {
+        state.resyncWaiters.delete(waiter);
+        waiter.resolve();
+      }
       settlePrefixWaiters(state);
       settleRevisionWaiters(state);
       notifySnapshot(state);
@@ -387,7 +497,7 @@ export const processHostFrame = (
     }
 
     case 'delta': {
-      handleDeltaFrame(state, frame);
+      handleDeltaFrame(state, frame, prePlannedDelta);
       break;
     }
 
@@ -441,10 +551,22 @@ export const drainHeldCompositionFrames = (
   const queued = state.heldCompositionFrames.splice(0);
 
   state.heldCompositionBytes = 0;
-  for (const item of queued) {
-    if (state.closed) break;
-    processHostFrame(state, item.frame, item.bytes, true);
+  state.drainingComposition = true;
+  try {
+    for (const item of queued) {
+      if (state.closed) break;
+      try {
+        processHostFrame(state, item.frame, item.bytes, true);
+      } catch (error) {
+        handleFrameApplyError(state, error);
+        break;
+      }
+    }
+  } finally {
+    state.drainingComposition = false;
   }
+
+  if (state.closed) return;
 
   settleRevisionWaiters(state);
   notifySnapshot(state);

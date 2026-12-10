@@ -7,7 +7,6 @@ import type { JsonEditorValue } from '../core/change/tokens';
 import { cloneValue } from '../core/clone';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { registerEditorTransactionGuard } from '../core/public-state';
-import { createElementIdMint } from '../core/reserved-element-id';
 import {
   computeEditorWireSchemaFingerprint,
   SYNC_RULES,
@@ -18,25 +17,25 @@ import {
   subscribeOwnerComposition,
 } from '../core/view-state';
 import type { Editor } from '../interfaces/editor';
-import { systemClock, uuidForClock } from '../sync/wire/clock';
+import { systemClock } from '../sync/wire/clock';
 import { documentOf, sameDocument, setValuedIn } from '../sync/wire/protocol';
-import { drainHeldCompositionFrames, processHostFrame } from './client-frames';
+import {
+  drainHeldCompositionFrames,
+  handleFrameApplyError,
+  processHostFrame,
+} from './client-frames';
 import {
   enqueueLocalChange,
   requestResync,
   sendSelectionMirror,
 } from './client-queue';
 import {
-  type ClientRuntimeState,
-  DEFAULT_MAX_DECORATIONS_PER_OWNER,
-  DEFAULT_MAX_HELD_COMPOSITION_BYTES,
-  DEFAULT_MAX_HELD_COMPOSITION_EVENTS,
-  DEFAULT_MAX_PENDING_BYTES,
-  DEFAULT_MAX_PENDING_CHANGES,
-  DEFAULT_REQUEST_TIMEOUT_MS,
+  buildClientSnapshot,
+  createClientRuntimeState,
   emitError,
-  getCurrentLocalDoc,
-  getForwardStepsSince,
+  estimateJsonBytes,
+  getConfirmedStepsSince,
+  getOptimisticSteps,
   type HandshakeWaiter,
   hasPendingAtOrBefore,
   isCompositionHolding,
@@ -46,18 +45,16 @@ import {
   pendingBytesTotal,
   pendingCountTotal,
   type PrefixWaiter,
+  rejectPendingRpcs,
+  rejectWaiterSet,
   safePost,
   suppressCapture,
 } from './client-state';
-import {
-  digestOfDocument,
-  setSelectionOnOwner,
-  snapshotToEditorDocumentValue,
-} from './converge';
+import { digestOfDocument, setSelectionOnOwner } from './converge';
 import { createClientDecorationSource } from './decorations';
-import { bindRemoteEditorPort, type BoundRemotePort } from './port';
+import { bindRemoteEditorPort } from './port';
 import {
-  DEFAULT_MAX_MESSAGE_BYTES,
+  inspectUntrustedPayload,
   isWorkerChannelMessage,
   parseHostFrame,
   WORKER_PROTOCOL_CHANNEL,
@@ -66,9 +63,7 @@ import {
 import {
   type CreateRemoteEditorClientOptions,
   type RemoteCallArgs,
-  type RemoteDecoration,
   type RemoteEditorClient,
-  type RemoteEditorClientSnapshot,
   RemoteEditorError,
   type RemoteEditorMethodShapes,
   type RemoteSelectionPayload,
@@ -129,86 +124,21 @@ export const createRemoteEditorClient = <
   // Prevent unhandled rejection if caller inspects status/onError instead of awaiting ready.
   void ready.catch(() => {});
 
-  const state: ClientRuntimeState<TEditor, TWidget> = {
-    acceptedConnectionGen: 0,
-    acceptedHostId: null,
-    activeResyncId: 0,
-    applyHostSelection: options.applyHostSelection ?? true,
-    boundPort: null as unknown as BoundRemotePort,
-    cachedDocRef: null,
-    cachedDocSnapshot: null,
-    cachedEditorVersion: -1,
-    cachedSnapshot: null,
-    cancelHelloTimer: null,
-    clientId: options.clientId ?? `client:${uuidForClock(clock)}`,
+  const state = createClientRuntimeState({
     clock,
-    closed: false,
-    confirmedDoc: initialDoc,
-    confirmedHistory: [],
-    confirmedRevision: 0,
-    currentSelection: ownerEditor ? ownerEditor.read.selection.value() : null,
-    decorationListeners: new Set(),
-    decorationOwners: new Map(),
-    deferredSelectionPending: false,
-    failFatal: () => {},
-    handshakeWaiters: new Set(),
-    hasCompletedInitialHandshake: false,
-    heldCompositionBytes: 0,
-    heldCompositionFrames: [],
-    heldOverflow: false,
-    helloRetryCount: 0,
-    inFlight: null,
     initialDigest,
     initialDoc,
-    lastDecSeq: 0,
-    lastSettledTxSeq: 0,
-    maxDecorationsPerOwner:
-      options.limits?.maxDecorationsPerOwner ??
-      DEFAULT_MAX_DECORATIONS_PER_OWNER,
-    maxHeldCompositionBytes:
-      options.limits?.maxHeldCompositionBytes ??
-      DEFAULT_MAX_HELD_COMPOSITION_BYTES,
-    maxHeldCompositionEvents:
-      options.limits?.maxHeldCompositionEvents ??
-      DEFAULT_MAX_HELD_COMPOSITION_EVENTS,
-    maxMessageBytes:
-      options.limits?.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES,
-    maxPendingBytes:
-      options.limits?.maxPendingBytes ?? DEFAULT_MAX_PENDING_BYTES,
-    maxPendingChanges:
-      options.limits?.maxPendingChanges ?? DEFAULT_MAX_PENDING_CHANGES,
-    mirrorSelection: options.mirrorSelection ?? true,
-    nextResyncId: 0,
-    nextRpcId: 1,
-    nextTxSeq: 1,
     options,
     ownerEditor,
-    ownersEpoch: 0,
-    pendingDecorationNotify: false,
-    pendingRpcs: new Map(),
-    prefixWaiters: new Set(),
-    preWelcomeJournal: [],
-    queuedTail: [],
-    rejectedTxErrors: new Map(),
     rejectReady,
-    repairMint: createElementIdMint(),
-    requestTimeoutMs: options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
     resolveReady,
-    resyncInFlight: false,
-    resyncWaiters: new Set(),
-    revisionWaiters: new Set(),
-    scheduleHelloRetry: () => {},
     schemaFingerprint,
-    sendHello: () => {},
-    snapshotListeners: new Set(),
-    status: 'connecting',
-    strictSchema: options.strictSchema ?? true,
-    suppressCaptureDepth: 0,
-    syncSessionRecords: options.syncSessionRecords ?? false,
-  };
+  });
 
   const decorationSource = createClientDecorationSource<TEditor, TWidget>({
-    getForwardStepsSince: (hostRev) => getForwardStepsSince(state, hostRev),
+    getConfirmedRevision: () => state.confirmedRevision,
+    getConfirmedStepsSince: (hostRev) => getConfirmedStepsSince(state, hostRev),
+    getOptimisticSteps: () => getOptimisticSteps(state),
     getOwners: () => state.decorationOwners,
     getOwnersEpoch: () => state.ownersEpoch,
     id: `worker-client:${state.clientId}`,
@@ -252,28 +182,11 @@ export const createRemoteEditorClient = <
     state.heldCompositionFrames.length = 0;
     state.heldCompositionBytes = 0;
 
-    for (const waiter of [...state.handshakeWaiters]) {
-      state.handshakeWaiters.delete(waiter);
-      waiter.reject(reasonError);
-    }
-    for (const waiter of [...state.prefixWaiters]) {
-      state.prefixWaiters.delete(waiter);
-      waiter.reject(reasonError);
-    }
-    for (const waiter of [...state.revisionWaiters]) {
-      state.revisionWaiters.delete(waiter);
-      waiter.reject(reasonError);
-    }
-    for (const waiter of [...state.resyncWaiters]) {
-      state.resyncWaiters.delete(waiter);
-      waiter.reject(reasonError);
-    }
-    for (const [id, rpc] of [...state.pendingRpcs]) {
-      state.pendingRpcs.delete(id);
-      rpc.cancelTimer?.();
-      rpc.cleanupAbort?.();
-      rpc.reject(reasonError);
-    }
+    rejectWaiterSet(state.handshakeWaiters, reasonError);
+    rejectWaiterSet(state.prefixWaiters, reasonError);
+    rejectWaiterSet(state.revisionWaiters, reasonError);
+    rejectWaiterSet(state.resyncWaiters, reasonError);
+    rejectPendingRpcs(state, reasonError);
 
     notifySnapshot(state);
     notifyDecorations(state);
@@ -355,7 +268,7 @@ export const createRemoteEditorClient = <
           let preWelcomeBytes = 0;
 
           if (hasDocChange && state.status === 'connecting') {
-            preWelcomeBytes = JSON.stringify(change.toJSON()).length * 2;
+            preWelcomeBytes = estimateJsonBytes(change.toJSON());
             if (
               pendingCountTotal(state) >= state.maxPendingChanges ||
               pendingBytesTotal(state) + preWelcomeBytes > state.maxPendingBytes
@@ -476,17 +389,7 @@ export const createRemoteEditorClient = <
       try {
         processHostFrame(state, parsed.frame, parsed.bytes);
       } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : 'Unexpected error processing host frame.';
-
-        emitError(state, new RemoteEditorError('protocol-error', message));
-        if (state.status === 'ready') {
-          void requestResync(state, 'frame-apply-error').catch(() => {});
-        } else {
-          failFatal(new RemoteEditorError('protocol-error', message));
-        }
+        handleFrameApplyError(state, error);
       }
     },
     onMessageError: () => {
@@ -538,57 +441,7 @@ export const createRemoteEditorClient = <
     });
   };
 
-  const getSnapshot = (): RemoteEditorClientSnapshot => {
-    if (state.cachedSnapshot) return state.cachedSnapshot;
-
-    const decMap = new Map<string, readonly RemoteDecoration[]>();
-
-    for (const [owner, ownerMap] of state.decorationOwners) {
-      const items: RemoteDecoration[] = [];
-
-      for (const item of ownerMap.values()) {
-        items.push(item.dec);
-      }
-      decMap.set(owner, items);
-    }
-
-    let docSnapshot = state.cachedDocSnapshot;
-
-    if (ownerEditor) {
-      const editorVersion = ownerEditor.read.runtime.snapshot().version;
-
-      if (editorVersion !== state.cachedEditorVersion) {
-        state.cachedEditorVersion = editorVersion;
-        const doc = documentOf(ownerEditor.read.value());
-
-        state.cachedDocRef = doc;
-        state.cachedDocSnapshot = snapshotToEditorDocumentValue(doc);
-        docSnapshot = state.cachedDocSnapshot;
-      }
-    } else {
-      const doc = getCurrentLocalDoc(state);
-
-      if (doc !== state.cachedDocRef) {
-        state.cachedDocRef = doc;
-        state.cachedDocSnapshot = doc
-          ? snapshotToEditorDocumentValue(doc)
-          : null;
-        docSnapshot = state.cachedDocSnapshot;
-      }
-    }
-
-    state.cachedSnapshot = Object.freeze({
-      decorations: decMap,
-      document: docSnapshot,
-      heldCompositionCount: state.heldCompositionFrames.length,
-      pendingCount: pendingCountTotal(state),
-      revision: state.confirmedRevision,
-      selection: state.currentSelection,
-      status: state.status,
-    });
-
-    return state.cachedSnapshot;
-  };
+  const getSnapshot = () => buildClientSnapshot(state);
 
   const flush = async (): Promise<void> => {
     if (state.status !== 'ready') {
@@ -665,26 +518,24 @@ export const createRemoteEditorClient = <
 
       if (afterVersion > beforeVersion) {
         const committed = ownerEditor.read.lastCommit();
+        let matched = false;
 
-        actualChange = change;
         if (committed) {
           try {
             if (sameDocument(committed.changes.apply(before), actualAfter)) {
               actualChange = committed.changes;
-            } else {
-              actualChange = documentChangeBetween(before, actualAfter, {
-                isSetValued: setValuedIn(ownerEditor),
-              });
+              matched = true;
             }
           } catch {
-            actualChange = documentChangeBetween(before, actualAfter, {
-              isSetValued: setValuedIn(ownerEditor),
-            });
+            // Fall back to diffing before -> actualAfter below.
           }
-        } else if (!sameDocument(before, actualAfter)) {
-          actualChange = documentChangeBetween(before, actualAfter, {
-            isSetValued: setValuedIn(ownerEditor),
-          });
+        }
+        if (!matched) {
+          actualChange = sameDocument(before, actualAfter)
+            ? change
+            : documentChangeBetween(before, actualAfter, {
+                isSetValued: setValuedIn(ownerEditor),
+              });
         }
       }
 
@@ -747,7 +598,34 @@ export const createRemoteEditorClient = <
       );
     }
 
+    if (
+      typeof method !== 'string' ||
+      method.length === 0 ||
+      method.length > 256
+    ) {
+      return Promise.reject(
+        new RemoteEditorError(
+          'invalid-argument',
+          'Remote call method must be a non-empty string (<= 256 chars).'
+        )
+      );
+    }
+
     const args = rest[0];
+
+    if (args !== undefined) {
+      const checked = inspectUntrustedPayload(args, state.maxMessageBytes);
+
+      if (!checked.ok) {
+        return Promise.reject(
+          new RemoteEditorError(
+            'invalid-argument',
+            `Remote call "${method}" args are not wire-safe: ${checked.reason}`
+          )
+        );
+      }
+    }
+
     const callOptions = rest[1];
     const signal = callOptions?.signal;
     const timeoutMs = callOptions?.timeoutMs ?? state.requestTimeoutMs;

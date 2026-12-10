@@ -1,33 +1,33 @@
 import type { DocumentChangeJson } from '../core/change/document-change';
 import { isRecord } from '../core/change/json';
-import {
-  isSelectionBookmark,
-  type SelectionBookmark,
-} from '../core/selection-bookmark';
+import { isSelectionBookmark } from '../core/selection-bookmark';
 import type { EditorDocumentValue } from '../interfaces/editor';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import type { Range } from '../interfaces/range';
 import type { EditorSelection } from '../interfaces/selection';
-import type {
-  RemoteDecoration,
-  RemoteDecorationOwnerState,
-  RemoteDecorationPatch,
-  RemoteEditorErrorCode,
-  RemoteRejectCode,
-  RemoteSelectionPayload,
-  RemoteSessionRecordOp,
-  RemoteSessionRecordSnapshot,
-  WorkerClientFrame,
-  WorkerHostFrame,
+import {
+  type RemoteDecoration,
+  type RemoteDecorationOwnerState,
+  type RemoteDecorationPatch,
+  RemoteEditorError,
+  type RemoteEditorErrorCode,
+  type RemoteRejectCode,
+  type RemoteSelectionPayload,
+  type RemoteSessionRecordOp,
+  type RemoteSessionRecordSnapshot,
+  type WorkerClientFrame,
+  type WorkerHostFrame,
 } from './types';
 
 export const WORKER_PROTOCOL_CHANNEL = 'editor-worker-v1' as const;
 export const WORKER_PROTOCOL_VERSION = 1 as const;
 
+export const DEFAULT_MAX_DECORATIONS_PER_OWNER = 10_000;
 export const DEFAULT_MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_MAX_DEPTH = 64;
 const DEFAULT_MAX_NODES = 200_000;
+const BYTES_PER_NODE_BUDGET = 20;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const VALID_BLOCK_TAGS = new Set(['div', 'li', 'span', 'tr']);
@@ -58,8 +58,31 @@ const VALID_ERROR_CODES = new Set<RemoteEditorErrorCode>([
 const isNonNegativeInt = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0;
 
-const isPositiveInt = (value: unknown): value is number =>
+export const isPositiveInt = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value > 0;
+
+/** @internal */
+export const resolveLimitInt = (
+  value: number | undefined,
+  fallback: number,
+  name: string,
+  min: 0 | 1 = 1
+): number => {
+  if (value === undefined) return fallback;
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    !Number.isInteger(value) ||
+    value < min
+  ) {
+    throw new RemoteEditorError(
+      'invalid-argument',
+      `Worker limit "${name}" must be an integer >= ${min}.`
+    );
+  }
+
+  return value;
+};
 
 const isSafeString = (value: unknown, maxLen = 1_048_576): value is string =>
   typeof value === 'string' && value.length <= maxLen;
@@ -83,22 +106,40 @@ export const inspectUntrustedPayload = (
   maxBytes: number = DEFAULT_MAX_MESSAGE_BYTES
 ):
   | Readonly<{ bytes: number; ok: true }>
-  | Readonly<{ ok: false; reason: string }> => {
+  | Readonly<{
+      limitExceeded?: boolean;
+      ok: false;
+      reason: string;
+    }> => {
+  const maxNodes = Math.max(
+    DEFAULT_MAX_NODES,
+    Math.ceil(maxBytes / BYTES_PER_NODE_BUDGET)
+  );
   let bytes = 0;
   let nodes = 0;
   const seen = new Set<object>();
 
-  const walk = (node: unknown, depth: number): string | null => {
+  const walk = (
+    node: unknown,
+    depth: number
+  ): Readonly<{ limitExceeded?: boolean; reason: string }> | null => {
     if (depth > DEFAULT_MAX_DEPTH) {
-      return 'Payload exceeds maximum nesting depth.';
+      return { reason: 'Payload exceeds maximum nesting depth.' };
     }
     nodes += 1;
-    if (nodes > DEFAULT_MAX_NODES) return 'Payload exceeds maximum node count.';
+    if (nodes > maxNodes) {
+      return {
+        limitExceeded: true,
+        reason: 'Payload exceeds maximum node count.',
+      };
+    }
 
     if (node === null || node === undefined) {
       bytes += 4;
 
-      return bytes > maxBytes ? 'Payload exceeds maxMessageBytes.' : null;
+      return bytes > maxBytes
+        ? { limitExceeded: true, reason: 'Payload exceeds maxMessageBytes.' }
+        : null;
     }
 
     const kind = typeof node;
@@ -106,32 +147,45 @@ export const inspectUntrustedPayload = (
     if (kind === 'boolean') {
       bytes += 5;
 
-      return bytes > maxBytes ? 'Payload exceeds maxMessageBytes.' : null;
+      return bytes > maxBytes
+        ? { limitExceeded: true, reason: 'Payload exceeds maxMessageBytes.' }
+        : null;
     }
     if (kind === 'number') {
-      if (!Number.isFinite(node)) return 'Non-finite number in payload.';
+      if (!Number.isFinite(node)) {
+        return { reason: 'Non-finite number in payload.' };
+      }
       bytes += 16;
 
-      return bytes > maxBytes ? 'Payload exceeds maxMessageBytes.' : null;
+      return bytes > maxBytes
+        ? { limitExceeded: true, reason: 'Payload exceeds maxMessageBytes.' }
+        : null;
     }
     if (kind === 'string') {
       bytes += (node as string).length * 2 + 2;
 
-      return bytes > maxBytes ? 'Payload exceeds maxMessageBytes.' : null;
+      return bytes > maxBytes
+        ? { limitExceeded: true, reason: 'Payload exceeds maxMessageBytes.' }
+        : null;
     }
     if (kind !== 'object') {
-      return `Unsupported value type "${kind}" in wire payload.`;
+      return { reason: `Unsupported value type "${kind}" in wire payload.` };
     }
 
     const obj = node;
 
-    if (seen.has(obj)) return 'Cyclic reference in wire payload.';
+    if (seen.has(obj)) return { reason: 'Cyclic reference in wire payload.' };
     seen.add(obj);
 
     try {
       if (Array.isArray(obj)) {
         bytes += 2;
-        if (bytes > maxBytes) return 'Payload exceeds maxMessageBytes.';
+        if (bytes > maxBytes) {
+          return {
+            limitExceeded: true,
+            reason: 'Payload exceeds maxMessageBytes.',
+          };
+        }
         for (const item of obj) {
           const err = walk(item, depth + 1);
 
@@ -142,16 +196,21 @@ export const inspectUntrustedPayload = (
       }
 
       if (!isPlainObject(obj)) {
-        return 'Non-plain object in wire payload.';
+        return { reason: 'Non-plain object in wire payload.' };
       }
 
       bytes += 2;
       for (const key of Object.keys(obj)) {
         if (FORBIDDEN_KEYS.has(key)) {
-          return `Forbidden key "${key}" in wire payload.`;
+          return { reason: `Forbidden key "${key}" in wire payload.` };
         }
         bytes += key.length * 2 + 4;
-        if (bytes > maxBytes) return 'Payload exceeds maxMessageBytes.';
+        if (bytes > maxBytes) {
+          return {
+            limitExceeded: true,
+            reason: 'Payload exceeds maxMessageBytes.',
+          };
+        }
         const err = walk(obj[key], depth + 1);
 
         if (err) return err;
@@ -165,7 +224,13 @@ export const inspectUntrustedPayload = (
 
   const error = walk(value, 0);
 
-  return error ? { ok: false, reason: error } : { bytes, ok: true };
+  return error
+    ? {
+        ...(error.limitExceeded ? { limitExceeded: true } : {}),
+        ok: false,
+        reason: error.reason,
+      }
+    : { bytes, ok: true };
 };
 
 const isValidPath = (value: unknown): value is Path =>
@@ -226,9 +291,6 @@ const isValidEditorSelection = (value: unknown): value is EditorSelection => {
   }
 };
 
-const isValidSelectionBookmark = (value: unknown): value is SelectionBookmark =>
-  isSelectionBookmark(value);
-
 const isValidSelectionPayload = (
   value: unknown
 ): value is RemoteSelectionPayload => {
@@ -236,8 +298,7 @@ const isValidSelectionPayload = (
 
   const selOk =
     value.selection === null || isValidEditorSelection(value.selection);
-  const bmOk =
-    value.bookmark === null || isValidSelectionBookmark(value.bookmark);
+  const bmOk = value.bookmark === null || isSelectionBookmark(value.bookmark);
 
   return selOk && bmOk;
 };
@@ -251,7 +312,18 @@ const isValidDecorationAttributes = (value: unknown): boolean => {
       continue;
     }
     if (key === 'style') {
-      if (entry !== undefined && !isPlainObject(entry)) return false;
+      if (entry !== undefined) {
+        if (!isPlainObject(entry)) return false;
+        for (const styleVal of Object.values(entry)) {
+          if (
+            styleVal !== undefined &&
+            typeof styleVal !== 'string' &&
+            typeof styleVal !== 'number'
+          ) {
+            return false;
+          }
+        }
+      }
       continue;
     }
     if (key.startsWith('aria-') || key.startsWith('data-')) {
@@ -456,342 +528,369 @@ const isValidDocumentShape = (value: unknown): value is EditorDocumentValue =>
 export const isWorkerChannelMessage = (data: unknown): boolean =>
   isPlainObject(data) && data.channel === WORKER_PROTOCOL_CHANNEL;
 
+const validateEnvelope = (
+  data: unknown,
+  maxBytes: number
+):
+  | Readonly<{
+      bytes: number;
+      frame: Record<string, unknown> & { type: string };
+      ok: true;
+    }>
+  | Readonly<{ limitExceeded?: boolean; ok: false; reason: string }> => {
+  const checked = inspectUntrustedPayload(data, maxBytes);
+
+  if (!checked.ok) return checked;
+  if (!isPlainObject(data)) {
+    return { ok: false, reason: 'Frame must be an object.' };
+  }
+  if (
+    data.channel !== WORKER_PROTOCOL_CHANNEL ||
+    data.version !== WORKER_PROTOCOL_VERSION ||
+    typeof data.type !== 'string'
+  ) {
+    return { ok: false, reason: 'Invalid worker protocol envelope.' };
+  }
+
+  return {
+    bytes: checked.bytes,
+    frame: data as Record<string, unknown> & { type: string },
+    ok: true,
+  };
+};
+
 /** @internal */
 export const parseClientFrame = (
   data: unknown,
   maxBytes: number = DEFAULT_MAX_MESSAGE_BYTES
 ):
   | Readonly<{ frame: WorkerClientFrame; ok: true }>
-  | Readonly<{ ok: false; reason: string }> => {
-  const checked = inspectUntrustedPayload(data, maxBytes);
+  | Readonly<{ limitExceeded?: boolean; ok: false; reason: string }> => {
+  const env = validateEnvelope(data, maxBytes);
 
-  if (!checked.ok) return checked;
-  if (!isPlainObject(data)) {
-    return { ok: false, reason: 'Frame must be an object.' };
-  }
-  if (
-    data.channel !== WORKER_PROTOCOL_CHANNEL ||
-    data.version !== WORKER_PROTOCOL_VERSION ||
-    typeof data.type !== 'string'
-  ) {
-    return { ok: false, reason: 'Invalid worker protocol envelope.' };
-  }
+  if (!env.ok) return env;
+  const { frame } = env;
 
-  switch (data.type) {
+  switch (frame.type) {
     case 'hello': {
-      if (!isSafeString(data.clientId, 256) || data.clientId.length === 0) {
+      if (!isSafeString(frame.clientId, 256) || frame.clientId.length === 0) {
         return { ok: false, reason: 'Invalid hello.clientId.' };
       }
       if (
-        data.schemaFingerprint !== undefined &&
-        !isSafeString(data.schemaFingerprint, 256)
+        frame.schemaFingerprint !== undefined &&
+        !isSafeString(frame.schemaFingerprint, 256)
       ) {
         return { ok: false, reason: 'Invalid hello.schemaFingerprint.' };
       }
       if (
-        data.initialDigest !== undefined &&
-        !isSafeString(data.initialDigest, 256)
+        frame.initialDigest !== undefined &&
+        !isSafeString(frame.initialDigest, 256)
       ) {
         return { ok: false, reason: 'Invalid hello.initialDigest.' };
       }
 
-      return { frame: data as WorkerClientFrame, ok: true };
+      break;
     }
     case 'submit': {
       if (
-        !isPositiveInt(data.txSeq) ||
-        !isNonNegativeInt(data.baseRevision) ||
-        !isValidDocumentChangeJsonShape(data.change)
+        !isPositiveInt(frame.txSeq) ||
+        !isNonNegativeInt(frame.baseRevision) ||
+        !isValidDocumentChangeJsonShape(frame.change)
       ) {
         return { ok: false, reason: 'Invalid submit frame.' };
       }
-      if (data.author !== undefined && !isSafeString(data.author, 256)) {
+      if (frame.author !== undefined && !isSafeString(frame.author, 256)) {
         return { ok: false, reason: 'Invalid submit.author.' };
       }
-      if (data.origin !== undefined && !isSafeString(data.origin, 256)) {
+      if (frame.origin !== undefined && !isSafeString(frame.origin, 256)) {
         return { ok: false, reason: 'Invalid submit.origin.' };
       }
       if (
-        data.selectionAfter !== undefined &&
-        data.selectionAfter !== null &&
-        !isValidSelectionPayload(data.selectionAfter)
+        frame.selectionAfter !== undefined &&
+        frame.selectionAfter !== null &&
+        !isValidSelectionPayload(frame.selectionAfter)
       ) {
         return { ok: false, reason: 'Invalid submit.selectionAfter.' };
       }
 
-      return { frame: data as WorkerClientFrame, ok: true };
+      break;
     }
     case 'selection': {
       if (
-        !isNonNegativeInt(data.revision) ||
+        !isNonNegativeInt(frame.revision) ||
         !isValidSelectionPayload({
-          bookmark: data.bookmark,
-          selection: data.selection,
+          bookmark: frame.bookmark,
+          selection: frame.selection,
         })
       ) {
         return { ok: false, reason: 'Invalid selection frame.' };
       }
 
-      return { frame: data as WorkerClientFrame, ok: true };
+      break;
     }
     case 'dec-ack': {
-      if (!isPositiveInt(data.seq)) {
+      if (!isPositiveInt(frame.seq)) {
         return { ok: false, reason: 'Invalid dec-ack.seq.' };
       }
 
-      return { frame: data as WorkerClientFrame, ok: true };
+      break;
     }
     case 'rpc-request': {
       if (
-        !isSafeString(data.id, 256) ||
-        data.id.length === 0 ||
-        !isSafeString(data.method, 256) ||
-        data.method.length === 0
+        !isSafeString(frame.id, 256) ||
+        frame.id.length === 0 ||
+        !isSafeString(frame.method, 256) ||
+        frame.method.length === 0
       ) {
         return { ok: false, reason: 'Invalid rpc-request frame.' };
       }
 
-      return { frame: data as WorkerClientFrame, ok: true };
+      break;
     }
     case 'resync': {
-      if (data.reason !== undefined && !isSafeString(data.reason, 256)) {
+      if (frame.reason !== undefined && !isSafeString(frame.reason, 256)) {
         return { ok: false, reason: 'Invalid resync.reason.' };
       }
-      if (data.resyncId !== undefined && !isPositiveInt(data.resyncId)) {
+      if (frame.resyncId !== undefined && !isPositiveInt(frame.resyncId)) {
         return { ok: false, reason: 'Invalid resync.resyncId.' };
       }
 
-      return { frame: data as WorkerClientFrame, ok: true };
+      break;
     }
     case 'bye': {
-      return { frame: data as WorkerClientFrame, ok: true };
+      break;
     }
     default: {
-      return { ok: false, reason: `Unknown client frame type "${data.type}".` };
+      return {
+        ok: false,
+        reason: `Unknown client frame type "${frame.type}".`,
+      };
     }
   }
+
+  return { frame: frame as WorkerClientFrame, ok: true };
 };
 
 /** @internal */
 export const parseHostFrame = (
   data: unknown,
   maxBytes: number = DEFAULT_MAX_MESSAGE_BYTES,
-  maxDecorationsPerOwner = 10_000
+  maxDecorationsPerOwner: number = DEFAULT_MAX_DECORATIONS_PER_OWNER
 ):
   | Readonly<{ bytes: number; frame: WorkerHostFrame; ok: true }>
-  | Readonly<{ ok: false; reason: string }> => {
-  const checked = inspectUntrustedPayload(data, maxBytes);
+  | Readonly<{ limitExceeded?: boolean; ok: false; reason: string }> => {
+  const env = validateEnvelope(data, maxBytes);
 
-  if (!checked.ok) return checked;
-  if (!isPlainObject(data)) {
-    return { ok: false, reason: 'Frame must be an object.' };
-  }
-  if (
-    data.channel !== WORKER_PROTOCOL_CHANNEL ||
-    data.version !== WORKER_PROTOCOL_VERSION ||
-    typeof data.type !== 'string'
-  ) {
-    return { ok: false, reason: 'Invalid worker protocol envelope.' };
-  }
+  if (!env.ok) return env;
+  const { bytes, frame } = env;
 
-  switch (data.type) {
+  switch (frame.type) {
     case 'host-ready': {
       if (
-        !isSafeString(data.hostId, 256) ||
-        !isPositiveInt(data.connectionGen)
+        !isSafeString(frame.hostId, 256) ||
+        !isPositiveInt(frame.connectionGen) ||
+        (frame.hostInstanceId !== undefined &&
+          !isSafeString(frame.hostInstanceId, 256))
       ) {
         return { ok: false, reason: 'Invalid host-ready frame.' };
       }
 
-      return { bytes: checked.bytes, frame: data as WorkerHostFrame, ok: true };
+      break;
     }
     case 'welcome': {
       if (
-        !isSafeString(data.hostId, 256) ||
-        !isSafeString(data.clientId, 256) ||
-        !isPositiveInt(data.connectionGen) ||
-        !isNonNegativeInt(data.revision) ||
-        !isSafeString(data.digest, 256) ||
-        !isNonNegativeInt(data.lastSettledTxSeq) ||
-        !isSafeString(data.schemaFingerprint, 256)
+        !isSafeString(frame.hostId, 256) ||
+        (frame.hostInstanceId !== undefined &&
+          !isSafeString(frame.hostInstanceId, 256)) ||
+        !isSafeString(frame.clientId, 256) ||
+        !isPositiveInt(frame.connectionGen) ||
+        !isNonNegativeInt(frame.revision) ||
+        !isSafeString(frame.digest, 256) ||
+        !isNonNegativeInt(frame.lastSettledTxSeq) ||
+        !isSafeString(frame.schemaFingerprint, 256)
       ) {
         return { ok: false, reason: 'Invalid welcome header fields.' };
       }
-      if (data.document !== undefined && !isValidDocumentShape(data.document)) {
+      if (
+        frame.document !== undefined &&
+        !isValidDocumentShape(frame.document)
+      ) {
         return { ok: false, reason: 'Invalid welcome.document.' };
       }
       if (
-        data.sessionRecords !== undefined &&
-        !isValidSessionRecordSnapshot(data.sessionRecords)
+        frame.sessionRecords !== undefined &&
+        !isValidSessionRecordSnapshot(frame.sessionRecords)
       ) {
         return { ok: false, reason: 'Invalid welcome.sessionRecords.' };
       }
       if (
-        data.decorations !== undefined &&
+        frame.decorations !== undefined &&
         !isValidDecorationOwnerStateList(
-          data.decorations,
+          frame.decorations,
           maxDecorationsPerOwner
         )
       ) {
         return { ok: false, reason: 'Invalid welcome.decorations.' };
       }
       if (
-        data.selection !== undefined &&
-        data.selection !== null &&
-        !isValidSelectionPayload(data.selection)
+        frame.selection !== undefined &&
+        frame.selection !== null &&
+        !isValidSelectionPayload(frame.selection)
       ) {
         return { ok: false, reason: 'Invalid welcome.selection.' };
       }
 
-      return { bytes: checked.bytes, frame: data as WorkerHostFrame, ok: true };
+      break;
     }
     case 'ack': {
       if (
-        !isPositiveInt(data.txSeq) ||
-        !isNonNegativeInt(data.revision) ||
-        typeof data.rewritten !== 'boolean' ||
-        (data.noop !== undefined && typeof data.noop !== 'boolean') ||
-        (data.digest !== undefined && !isSafeString(data.digest, 256))
+        !isPositiveInt(frame.txSeq) ||
+        !isNonNegativeInt(frame.revision) ||
+        typeof frame.rewritten !== 'boolean' ||
+        (frame.noop !== undefined && typeof frame.noop !== 'boolean') ||
+        (frame.digest !== undefined && !isSafeString(frame.digest, 256))
       ) {
         return { ok: false, reason: 'Invalid ack frame.' };
       }
       if (
-        data.appliedChange !== undefined &&
-        !isValidDocumentChangeJsonShape(data.appliedChange)
+        frame.appliedChange !== undefined &&
+        !isValidDocumentChangeJsonShape(frame.appliedChange)
       ) {
         return { ok: false, reason: 'Invalid ack.appliedChange.' };
       }
       if (
-        data.sessionRecords !== undefined &&
-        (!Array.isArray(data.sessionRecords) ||
-          !data.sessionRecords.every((op) => isValidSessionRecordOp(op)))
+        frame.sessionRecords !== undefined &&
+        (!Array.isArray(frame.sessionRecords) ||
+          !frame.sessionRecords.every((op) => isValidSessionRecordOp(op)))
       ) {
         return { ok: false, reason: 'Invalid ack.sessionRecords.' };
       }
 
-      return { bytes: checked.bytes, frame: data as WorkerHostFrame, ok: true };
+      break;
     }
     case 'reject': {
       if (
-        !isPositiveInt(data.txSeq) ||
-        !isNonNegativeInt(data.revision) ||
-        !VALID_REJECT_CODES.has(data.code as RemoteRejectCode) ||
-        !isSafeString(data.message, 4096)
+        !isPositiveInt(frame.txSeq) ||
+        !isNonNegativeInt(frame.revision) ||
+        !VALID_REJECT_CODES.has(frame.code as RemoteRejectCode) ||
+        !isSafeString(frame.message, 4096)
       ) {
         return { ok: false, reason: 'Invalid reject frame.' };
       }
 
-      return { bytes: checked.bytes, frame: data as WorkerHostFrame, ok: true };
+      break;
     }
     case 'delta': {
-      if (!isNonNegativeInt(data.revision)) {
+      if (!isNonNegativeInt(frame.revision)) {
         return { ok: false, reason: 'Invalid delta.revision.' };
       }
       if (
-        data.change !== undefined &&
-        !isValidDocumentChangeJsonShape(data.change)
+        frame.change !== undefined &&
+        !isValidDocumentChangeJsonShape(frame.change)
       ) {
         return { ok: false, reason: 'Invalid delta.change.' };
       }
       if (
-        data.sessionRecords !== undefined &&
-        (!Array.isArray(data.sessionRecords) ||
-          !data.sessionRecords.every((op) => isValidSessionRecordOp(op)))
+        frame.sessionRecords !== undefined &&
+        (!Array.isArray(frame.sessionRecords) ||
+          !frame.sessionRecords.every((op) => isValidSessionRecordOp(op)))
       ) {
         return { ok: false, reason: 'Invalid delta.sessionRecords.' };
       }
 
-      return { bytes: checked.bytes, frame: data as WorkerHostFrame, ok: true };
+      break;
     }
     case 'snapshot': {
       if (
-        !isPositiveInt(data.connectionGen) ||
-        !isNonNegativeInt(data.revision) ||
-        !isSafeString(data.digest, 256) ||
-        !isNonNegativeInt(data.lastSettledTxSeq) ||
-        !isValidDocumentShape(data.document)
+        !isPositiveInt(frame.connectionGen) ||
+        !isNonNegativeInt(frame.revision) ||
+        !isSafeString(frame.digest, 256) ||
+        !isNonNegativeInt(frame.lastSettledTxSeq) ||
+        !isValidDocumentShape(frame.document)
       ) {
         return { ok: false, reason: 'Invalid snapshot frame.' };
       }
-      if (data.resyncId !== undefined && !isPositiveInt(data.resyncId)) {
+      if (frame.resyncId !== undefined && !isPositiveInt(frame.resyncId)) {
         return { ok: false, reason: 'Invalid snapshot.resyncId.' };
       }
       if (
-        data.sessionRecords !== undefined &&
-        !isValidSessionRecordSnapshot(data.sessionRecords)
+        frame.sessionRecords !== undefined &&
+        !isValidSessionRecordSnapshot(frame.sessionRecords)
       ) {
         return { ok: false, reason: 'Invalid snapshot.sessionRecords.' };
       }
       if (
-        data.decorations !== undefined &&
+        frame.decorations !== undefined &&
         !isValidDecorationOwnerStateList(
-          data.decorations,
+          frame.decorations,
           maxDecorationsPerOwner
         )
       ) {
         return { ok: false, reason: 'Invalid snapshot.decorations.' };
       }
 
-      return { bytes: checked.bytes, frame: data as WorkerHostFrame, ok: true };
+      break;
     }
     case 'decorations': {
       if (
-        !isPositiveInt(data.seq) ||
-        !isNonNegativeInt(data.revision) ||
-        !Array.isArray(data.patches) ||
-        !data.patches.every((patch) =>
+        !isPositiveInt(frame.seq) ||
+        !isNonNegativeInt(frame.revision) ||
+        !Array.isArray(frame.patches) ||
+        !frame.patches.every((patch) =>
           isValidDecorationPatch(patch, maxDecorationsPerOwner)
         )
       ) {
         return { ok: false, reason: 'Invalid decorations frame.' };
       }
 
-      return { bytes: checked.bytes, frame: data as WorkerHostFrame, ok: true };
+      break;
     }
     case 'selection': {
       if (
-        !isNonNegativeInt(data.revision) ||
+        !isNonNegativeInt(frame.revision) ||
         !isValidSelectionPayload({
-          bookmark: data.bookmark,
-          selection: data.selection,
+          bookmark: frame.bookmark,
+          selection: frame.selection,
         })
       ) {
         return { ok: false, reason: 'Invalid selection frame.' };
       }
 
-      return { bytes: checked.bytes, frame: data as WorkerHostFrame, ok: true };
+      break;
     }
     case 'rpc-response': {
       if (
-        !isSafeString(data.id, 256) ||
-        !isNonNegativeInt(data.revision) ||
-        typeof data.ok !== 'boolean'
+        !isSafeString(frame.id, 256) ||
+        !isNonNegativeInt(frame.revision) ||
+        typeof frame.ok !== 'boolean'
       ) {
         return { ok: false, reason: 'Invalid rpc-response frame.' };
       }
       if (
-        !data.ok &&
-        (!VALID_ERROR_CODES.has(data.errorCode as RemoteEditorErrorCode) ||
-          !isSafeString(data.errorMessage, 4096))
+        !frame.ok &&
+        (!VALID_ERROR_CODES.has(frame.errorCode as RemoteEditorErrorCode) ||
+          !isSafeString(frame.errorMessage, 4096))
       ) {
         return { ok: false, reason: 'Invalid rpc-response error fields.' };
       }
 
-      return { bytes: checked.bytes, frame: data as WorkerHostFrame, ok: true };
+      break;
     }
     case 'error': {
       if (
-        !VALID_ERROR_CODES.has(data.code as RemoteEditorErrorCode) ||
-        !isSafeString(data.message, 4096) ||
-        (data.fatal !== undefined && typeof data.fatal !== 'boolean')
+        !VALID_ERROR_CODES.has(frame.code as RemoteEditorErrorCode) ||
+        !isSafeString(frame.message, 4096) ||
+        (frame.fatal !== undefined && typeof frame.fatal !== 'boolean')
       ) {
         return { ok: false, reason: 'Invalid error frame.' };
       }
 
-      return { bytes: checked.bytes, frame: data as WorkerHostFrame, ok: true };
+      break;
     }
     default: {
-      return { ok: false, reason: `Unknown host frame type "${data.type}".` };
+      return { ok: false, reason: `Unknown host frame type "${frame.type}".` };
     }
   }
+
+  return { bytes, frame: frame as WorkerHostFrame, ok: true };
 };

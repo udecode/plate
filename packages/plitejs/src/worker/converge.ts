@@ -22,7 +22,6 @@ import {
 } from '../core/public-state';
 import {
   getValueRecords,
-  recordOpsBetween,
   recordStoreToJson,
   withValueRecords,
 } from '../core/record-store';
@@ -44,12 +43,12 @@ import {
   type SyncRebaseOptions,
 } from '../sync/wire/protocol';
 import type {
+  RemoteSelectionPayload,
   RemoteSessionRecordOp,
   RemoteSessionRecordSnapshot,
 } from './types';
 
-/** @internal */
-export type RemintRepairResult = Readonly<{
+type RemintRepairResult = Readonly<{
   change: DocumentChange;
   idMap: ReadonlyMap<string, string>;
 }>;
@@ -137,86 +136,103 @@ export const remapDocumentElementIds = (
   );
 };
 
-/**
- * Remap element IDs across an existing `DocumentChange` using an established
- * `oldId -> newId` map (used to propagate `repair.*` remints through queued
- * tail edits).
- *
- * @internal
- */
-export const remapChangeElementIds = (
+const mapChangeStepElementIds = (
   change: DocumentChange,
-  idMap: ReadonlyMap<string, string>
+  mapRefId: (id: string) => string,
+  mapIntroducedId: (id: string) => string
 ): DocumentChange => {
-  if (idMap.size === 0) return change;
-
   const json = change.toJSON();
 
   if (!json.steps || json.steps.length === 0) return change;
 
-  const mapId = (id: string): string => idMap.get(id) ?? id;
-  const remapPlace = (place: V4Place): V4Place =>
-    'id' in place ? { ...place, id: mapId(place.id) } : place;
+  const remapPlace = (place: V4Place): V4Place => {
+    if (!('id' in place)) return place;
+    const nextId = mapRefId(place.id);
+
+    return nextId === place.id ? place : { ...place, id: nextId };
+  };
 
   let changed = false;
   const nextSteps: V4Step[] = json.steps.map((step): V4Step => {
-    const mark = <T extends V4Step>(next: T): T => {
-      if (!jsonEqual(next, step)) changed = true;
-
-      return next;
-    };
-
     switch (step.op) {
       case 'insert_text':
       case 'delete_text':
       case 'format_text': {
-        return mark({ ...step, target: mapId(step.target) });
+        const target = mapRefId(step.target);
+
+        if (target === step.target) return step;
+        changed = true;
+
+        return { ...step, target };
       }
       case 'insert_node': {
-        return mark({
-          ...step,
-          node: remapJsonNodeIds(step.node, mapId) as JsonElementNode,
-          to: remapPlace(step.to),
-        });
+        const node = remapJsonNodeIds(
+          step.node,
+          mapIntroducedId
+        ) as JsonElementNode;
+        const to = remapPlace(step.to);
+
+        if (node === step.node && to === step.to) return step;
+        changed = true;
+
+        return { ...step, node, to };
       }
       case 'remove_node':
       case 'set_props': {
-        return mark({ ...step, id: mapId(step.id) });
+        const id = mapRefId(step.id);
+
+        if (id === step.id) return step;
+        changed = true;
+
+        return { ...step, id };
       }
       case 'move_node': {
-        return mark({
-          ...step,
-          id: mapId(step.id),
-          to: remapPlace(step.to),
-        });
+        const id = mapRefId(step.id);
+        const to = remapPlace(step.to);
+
+        if (id === step.id && to === step.to) return step;
+        changed = true;
+
+        return { ...step, id, to };
       }
       case 'split_node': {
-        return mark({
-          ...step,
-          id: mapId(step.id),
-          newId: mapId(step.newId),
-        });
+        const id = mapRefId(step.id);
+        const newId = mapIntroducedId(step.newId);
+
+        if (id === step.id && newId === step.newId) return step;
+        changed = true;
+
+        return { ...step, id, newId };
       }
       case 'join_nodes': {
-        return mark({
-          ...step,
-          source: mapId(step.source),
-          target: mapId(step.target),
-        });
+        const source = mapRefId(step.source);
+        const target = mapRefId(step.target);
+
+        if (source === step.source && target === step.target) return step;
+        changed = true;
+
+        return { ...step, source, target };
       }
       case 'wrap_inline': {
-        return mark({
-          ...step,
-          node: remapJsonNodeIds(step.node, mapId) as JsonElementNode,
-          target: mapId(step.target),
-        });
+        const node = remapJsonNodeIds(
+          step.node,
+          mapIntroducedId
+        ) as JsonElementNode;
+        const target = mapRefId(step.target);
+
+        if (node === step.node && target === step.target) return step;
+        changed = true;
+
+        return { ...step, node, target };
       }
       case 'unwrap_inline': {
-        return mark({
-          ...step,
-          id: mapId(step.id),
-          parent: mapId(step.parent),
-        });
+        const id = mapRefId(step.id);
+        const parent = mapRefId(step.parent);
+
+        if (id === step.id && parent === step.parent) return step;
+        changed = true;
+
+        return { ...step, id, parent };
       }
       default: {
         return step;
@@ -230,6 +246,57 @@ export const remapChangeElementIds = (
     ...json,
     steps: nextSteps,
   });
+};
+
+/**
+ * Check whether a `DocumentChange` introduces any canonicalizer `repair.*` IDs.
+ *
+ * @internal
+ */
+export const changeIntroducesRepairId = (change: DocumentChange): boolean => {
+  const json = change.toJSON();
+
+  if (!json.steps || json.steps.length === 0) return false;
+
+  const nodeHasRepairId = (node: JsonNode): boolean => {
+    if (!isElementNode(node)) return false;
+    if (typeof node.id === 'string' && node.id.startsWith('repair.')) {
+      return true;
+    }
+
+    return node.children.some(nodeHasRepairId);
+  };
+
+  for (const step of json.steps) {
+    if (step.op === 'split_node' && step.newId.startsWith('repair.')) {
+      return true;
+    }
+    if (
+      (step.op === 'insert_node' || step.op === 'wrap_inline') &&
+      nodeHasRepairId(step.node)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+/**
+ * Remap element IDs across an existing `DocumentChange` using an established
+ * `oldId -> newId` map (used to propagate `repair.*` remints through queued
+ * tail edits).
+ *
+ * @internal
+ */
+export const remapChangeElementIds = (
+  change: DocumentChange,
+  idMap: ReadonlyMap<string, string>
+): DocumentChange => {
+  if (idMap.size === 0) return change;
+  const mapId = (id: string): string => idMap.get(id) ?? id;
+
+  return mapChangeStepElementIds(change, mapId, mapId);
 };
 
 /**
@@ -321,15 +388,7 @@ export const remintRepairIds = (
   change: DocumentChange,
   mint: () => string
 ): RemintRepairResult => {
-  const json = change.toJSON();
-
-  if (!json.steps || json.steps.length === 0) {
-    return { change, idMap: new Map() };
-  }
-
   const renamed = new Map<string, string>();
-  let changed = false;
-
   const mapId = (id: string): string => renamed.get(id) ?? id;
   const maybeRemint = (id: string): string => {
     if (!id.startsWith('repair.')) return id;
@@ -339,103 +398,14 @@ export const remintRepairIds = (
     if (!next) {
       next = mint();
       renamed.set(id, next);
-      changed = true;
     }
 
     return next;
   };
 
-  const remapNode = (node: JsonNode): JsonNode => {
-    if (!isElementNode(node)) return node;
+  const reminted = mapChangeStepElementIds(change, mapId, maybeRemint);
 
-    const nextId = typeof node.id === 'string' ? maybeRemint(node.id) : node.id;
-    const nextChildren = node.children.map(remapNode);
-
-    if (
-      nextId === node.id &&
-      nextChildren.every((child, index) => child === node.children[index])
-    ) {
-      return node;
-    }
-
-    return {
-      ...node,
-      ...(nextId === undefined ? {} : { id: nextId }),
-      children: nextChildren,
-    };
-  };
-
-  const remapPlace = (place: V4Place): V4Place =>
-    'id' in place ? { ...place, id: mapId(place.id) } : place;
-
-  const nextSteps: V4Step[] = json.steps.map((step): V4Step => {
-    switch (step.op) {
-      case 'insert_text':
-      case 'delete_text':
-      case 'format_text': {
-        return { ...step, target: mapId(step.target) };
-      }
-      case 'insert_node': {
-        return {
-          ...step,
-          node: remapNode(step.node) as JsonElementNode,
-          to: remapPlace(step.to),
-        };
-      }
-      case 'remove_node':
-      case 'set_props': {
-        return { ...step, id: mapId(step.id) };
-      }
-      case 'move_node': {
-        return {
-          ...step,
-          id: mapId(step.id),
-          to: remapPlace(step.to),
-        };
-      }
-      case 'split_node': {
-        return {
-          ...step,
-          id: mapId(step.id),
-          newId: maybeRemint(step.newId),
-        };
-      }
-      case 'join_nodes': {
-        return {
-          ...step,
-          source: mapId(step.source),
-          target: mapId(step.target),
-        };
-      }
-      case 'wrap_inline': {
-        return {
-          ...step,
-          node: remapNode(step.node) as JsonElementNode,
-          target: mapId(step.target),
-        };
-      }
-      case 'unwrap_inline': {
-        return {
-          ...step,
-          id: mapId(step.id),
-          parent: mapId(step.parent),
-        };
-      }
-      default: {
-        return step;
-      }
-    }
-  });
-
-  if (!changed) return { change, idMap: renamed };
-
-  return {
-    change: DocumentChange.fromJSON({
-      ...json,
-      steps: nextSteps,
-    }),
-    idMap: renamed,
-  };
+  return { change: reminted, idMap: renamed };
 };
 
 /** @internal */
@@ -450,6 +420,71 @@ export const setSelectionOnOwner = (
   owner.update(policy, (tx) => {
     tx.selection.set(selection);
   });
+};
+
+const restoreMappedSelection = (
+  editor: Editor<any, any>,
+  owner: Editor,
+  bookmark: SelectionBookmark,
+  change: DocumentChange,
+  base: JsonEditorValue,
+  policy: typeof REMOTE_SNAPSHOT_UPDATE | typeof REMOTE_UPDATE,
+  suppress: <T>(fn: () => T) => T
+) => {
+  const mapped = change.empty
+    ? bookmark
+    : mapSelectionBookmark(bookmark, change, {
+        base: base as EditorDocumentValue,
+      });
+  const resolved = mapped ? resolveSelectionBookmark(editor, mapped) : null;
+
+  if (resolved && !jsonEqual(editor.read.selection.value(), resolved)) {
+    suppress(() => {
+      setSelectionOnOwner(owner, resolved, policy);
+    });
+  }
+};
+
+/**
+ * Map a pending `RemoteSelectionPayload` across a rebased peer/correction step
+ * so queued submissions carry post-rebase coordinates matching their updated
+ * `baseRevision`.
+ *
+ * @internal
+ */
+export const remapSelectionPayload = (
+  payload: RemoteSelectionPayload | null | undefined,
+  change: DocumentChange,
+  baseDoc: JsonEditorValue,
+  afterDoc: JsonEditorValue
+): RemoteSelectionPayload | null | undefined => {
+  if (
+    payload === undefined ||
+    payload === null ||
+    payload.selection === null ||
+    payload.bookmark === null ||
+    change.empty
+  ) {
+    return payload;
+  }
+
+  const mapped = mapSelectionBookmark(payload.bookmark, change, {
+    base: baseDoc as EditorDocumentValue,
+  });
+
+  if (!mapped) {
+    return { bookmark: null, selection: null };
+  }
+
+  const targetDoc = afterDoc as EditorDocumentValue;
+  const resolved = resolveSelectionBookmark(targetDoc, mapped);
+
+  return resolved
+    ? {
+        bookmark: createSelectionBookmark(targetDoc, resolved),
+        selection: cloneValue(resolved),
+      }
+    : { bookmark: null, selection: null };
 };
 
 /**
@@ -498,23 +533,15 @@ export const applyRemoteChangeToEditor = (
 
   // Restore mapped non-text selections (#23 node/multi-range/grid) if needed.
   if (bookmarkBefore && bookmarkBefore.kind !== 'text') {
-    const mapped = mapSelectionBookmark(bookmarkBefore, change, {
-      base: baseBefore as EditorDocumentValue,
-    });
-
-    if (mapped) {
-      const resolved = resolveSelectionBookmark(editor, mapped);
-
-      if (resolved) {
-        const currentSel = editor.read.selection.value();
-
-        if (!jsonEqual(currentSel, resolved)) {
-          suppress(() => {
-            setSelectionOnOwner(owner, resolved, policy);
-          });
-        }
-      }
-    }
+    restoreMappedSelection(
+      editor,
+      owner,
+      bookmarkBefore,
+      change,
+      baseBefore,
+      policy,
+      suppress
+    );
   }
 
   return outcome;
@@ -577,22 +604,15 @@ export const convergeEditorToDocument = (
   });
 
   if (bookmarkBefore) {
-    const mapped = diff.empty
-      ? bookmarkBefore
-      : mapSelectionBookmark(bookmarkBefore, diff, {
-          base: current as EditorDocumentValue,
-        });
-    const resolved = mapped ? resolveSelectionBookmark(editor, mapped) : null;
-
-    if (resolved) {
-      const currentSel = editor.read.selection.value();
-
-      if (!jsonEqual(currentSel, resolved)) {
-        suppress(() => {
-          setSelectionOnOwner(owner, resolved, policy);
-        });
-      }
-    }
+    restoreMappedSelection(
+      editor,
+      owner,
+      bookmarkBefore,
+      diff,
+      current,
+      policy,
+      suppress
+    );
   }
 
   const finalDoc = documentOf(editor.read.value());
@@ -719,10 +739,3 @@ export const mapBookmarkForward = (
 export const snapshotToEditorDocumentValue = (
   value: JsonEditorValue
 ): EditorDocumentValue => cloneValue(documentOf(value)) as EditorDocumentValue;
-
-/** @internal */
-export const hasRecordDiff = (
-  before: JsonEditorValue,
-  after: JsonEditorValue
-): boolean =>
-  recordOpsBetween(getValueRecords(before), getValueRecords(after)).size > 0;

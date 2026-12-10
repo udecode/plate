@@ -4,23 +4,29 @@ import type {
 } from '../core/change/document-change';
 import type { JsonEditorValue } from '../core/change/tokens';
 import { cloneValue } from '../core/clone';
-import type { createElementIdMint } from '../core/reserved-element-id';
+import { createElementIdMint } from '../core/reserved-element-id';
 import { isOwnerComposing } from '../core/view-state';
 import type { Editor } from '../interfaces/editor';
 import type { EditorSelection } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
-import type { SyncClock } from '../sync/wire/clock';
+import { type SyncClock, uuidForClock } from '../sync/wire/clock';
 import { documentOf } from '../sync/wire/protocol';
-import type { snapshotToEditorDocumentValue } from './converge';
+import { snapshotToEditorDocumentValue } from './converge';
 import {
-  type ClientDecorationItem,
-  type ClientDecorationOwnerEntry,
+  compactDecorationOwnersBeforeEviction,
+  type DecorationOwnerMap,
   type DecorationStep,
-  mapRemoteDecorationThroughSteps,
-} from './decorations';
+  type RevisionedDecorationItem,
+} from './decorations-map';
 import type { BoundRemotePort } from './port';
+import {
+  DEFAULT_MAX_DECORATIONS_PER_OWNER,
+  DEFAULT_MAX_MESSAGE_BYTES,
+  resolveLimitInt,
+} from './protocol';
 import type {
   CreateRemoteEditorClientOptions,
+  RemoteDecoration,
   RemoteDecorationOwnerState,
   RemoteEditorClientSnapshot,
   RemoteEditorClientStatus,
@@ -32,37 +38,16 @@ import type {
   WorkerHostFrame,
 } from './types';
 
-/** @internal */
-export const DEFAULT_MAX_DECORATIONS_PER_OWNER = 10_000;
-/** @internal */
-export const DEFAULT_MAX_HELD_COMPOSITION_EVENTS = 256;
-/** @internal */
-export const DEFAULT_MAX_HELD_COMPOSITION_BYTES = 4 * 1024 * 1024;
-/** @internal */
-export const DEFAULT_MAX_PENDING_CHANGES = 256;
-/** @internal */
-export const DEFAULT_MAX_PENDING_BYTES = 4 * 1024 * 1024;
-/** @internal */
-export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-/** @internal */
-export const MAX_CONFIRMED_HISTORY = 64;
+const DEFAULT_MAX_HELD_COMPOSITION_EVENTS = 256;
+const DEFAULT_MAX_PENDING_CHANGES = 256;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const MAX_CONFIRMED_HISTORY = 64;
 /** @internal */
 export const MAX_HELLO_RETRIES = 10;
-/** @internal */
-export const MAX_REJECTED_TX_HISTORY = 512;
-
-const VALID_REJECT_CODES = new Set<string>([
-  'conflict',
-  'invalid-change',
-  'limit-exceeded',
-  'protocol-error',
-  'read-only',
-  'stale-base',
-]);
 
 /** @internal */
-export const toRejectCode = (code: string): RemoteRejectCode =>
-  VALID_REJECT_CODES.has(code) ? (code as RemoteRejectCode) : 'conflict';
+export const estimateJsonBytes = (value: unknown): number =>
+  JSON.stringify(value).length * 2;
 
 /** @internal */
 export type PendingEntry = {
@@ -140,6 +125,7 @@ export type ClientRuntimeState<
 > = {
   acceptedConnectionGen: number;
   acceptedHostId: string | null;
+  acceptedHostInstanceId: string | null;
   activeResyncId: number;
   readonly applyHostSelection: boolean;
   boundPort: BoundRemotePort;
@@ -154,10 +140,12 @@ export type ClientRuntimeState<
   confirmedDoc: JsonEditorValue | null;
   readonly confirmedHistory: DecorationStep[];
   confirmedRevision: number;
+  consecutiveApplyErrors: number;
   currentSelection: EditorSelection | null;
   readonly decorationListeners: Set<() => void>;
-  readonly decorationOwners: Map<string, ClientDecorationOwnerEntry>;
+  readonly decorationOwners: Map<string, DecorationOwnerMap>;
   deferredSelectionPending: boolean;
+  drainingComposition: boolean;
   failFatal: (error: RemoteEditorError) => void;
   readonly handshakeWaiters: Set<HandshakeWaiter>;
   hasCompletedInitialHandshake: boolean;
@@ -188,7 +176,15 @@ export type ClientRuntimeState<
   readonly prefixWaiters: Set<PrefixWaiter>;
   readonly preWelcomeJournal: PreWelcomeEntry[];
   readonly queuedTail: PendingEntry[];
-  readonly rejectedTxErrors: Map<number, RemoteEditorError>;
+  reconnectFence: Readonly<{
+    hostId: string;
+    hostInstanceId: string | null;
+    minConnectionGen: number;
+  }> | null;
+  reconnectPreviousHost: Readonly<{
+    hostId: string | null;
+    hostInstanceId: string | null;
+  }> | null;
   rejectReady: (error: RemoteEditorError) => void;
   readonly repairMint: ReturnType<typeof createElementIdMint>;
   readonly requestTimeoutMs: number;
@@ -246,21 +242,52 @@ export const notifySnapshot = (state: ClientRuntimeState<any, any>) => {
 /** @internal */
 export const isCompositionHolding = (
   state: ClientRuntimeState<any, any>
-): boolean => state.heldOverflow || state.heldCompositionFrames.length > 0;
+): boolean =>
+  state.drainingComposition ||
+  state.heldOverflow ||
+  state.heldCompositionFrames.length > 0;
 
 /** @internal */
-export const recordRejectedTx = (
+export const rejectPendingEntry = (
   state: ClientRuntimeState<any, any>,
-  txSeq: number,
+  entry: PendingEntry,
+  code: RemoteRejectCode,
+  error: RemoteEditorError,
+  revision: number
+) => {
+  entry.resolvePromise?.({
+    code,
+    message: error.message,
+    ok: false,
+    revision,
+    txSeq: entry.txSeq,
+  });
+  rejectPrefixWaitersAtOrAfter(state, entry.txSeq, error);
+};
+
+/** @internal */
+export const rejectWaiterSet = <
+  T extends Readonly<{ reject: (error: RemoteEditorError) => void }>,
+>(
+  waiters: Set<T>,
   error: RemoteEditorError
 ) => {
-  state.rejectedTxErrors.set(txSeq, error);
-  if (state.rejectedTxErrors.size > MAX_REJECTED_TX_HISTORY) {
-    const oldestKey = state.rejectedTxErrors.keys().next().value;
+  for (const waiter of [...waiters]) {
+    waiters.delete(waiter);
+    waiter.reject(error);
+  }
+};
 
-    if (oldestKey !== undefined) {
-      state.rejectedTxErrors.delete(oldestKey);
-    }
+/** @internal */
+export const rejectPendingRpcs = (
+  state: ClientRuntimeState<any, any>,
+  error: RemoteEditorError
+) => {
+  for (const [id, rpc] of [...state.pendingRpcs]) {
+    state.pendingRpcs.delete(id);
+    rpc.cancelTimer?.();
+    rpc.cleanupAbort?.();
+    rpc.reject(error);
   }
 };
 
@@ -351,58 +378,10 @@ export const pendingCountTotal = (
   state.preWelcomeJournal.length;
 
 /** @internal */
-export const getCurrentLocalDoc = (
-  state: ClientRuntimeState<any, any>
-): JsonEditorValue | null => {
-  if (state.ownerEditor) return documentOf(state.ownerEditor.read.value());
-
-  // Headless mode exposes strictly host-confirmed state.
-  return state.confirmedDoc;
-};
-
-/** @internal */
 export const getExpectedAttachedLocalDoc = (
   state: ClientRuntimeState<any, any>
 ): JsonEditorValue | null =>
   state.queuedTail.at(-1)?.after ?? state.inFlight?.after ?? state.confirmedDoc;
-
-const compactDecorationsBeforeEviction = (
-  state: ClientRuntimeState<any, any>,
-  dropCount: number
-) => {
-  if (
-    state.decorationOwners.size === 0 ||
-    state.confirmedHistory.length <= dropCount
-  ) {
-    return;
-  }
-
-  const firstOldRev = getDefined(state.confirmedHistory[0]).revision;
-  const firstKeptRev = getDefined(state.confirmedHistory[dropCount]).revision;
-  const targetRev = firstKeptRev - 1;
-
-  for (const [owner, ownerMap] of [...state.decorationOwners]) {
-    for (const [key, item] of [...ownerMap]) {
-      if (item.hostRevision >= targetRev) continue;
-      if (item.hostRevision + 1 < firstOldRev) {
-        ownerMap.delete(key);
-        continue;
-      }
-      const startIdx = item.hostRevision + 1 - firstOldRev;
-      const steps = state.confirmedHistory.slice(startIdx, dropCount);
-      const mapped = mapRemoteDecorationThroughSteps(item.dec, steps);
-
-      if (mapped) {
-        ownerMap.set(key, { dec: mapped, hostRevision: targetRev });
-      } else {
-        ownerMap.delete(key);
-      }
-    }
-    if (ownerMap.size === 0) {
-      state.decorationOwners.delete(owner);
-    }
-  }
-};
 
 /** @internal */
 export const pushConfirmedHistory = (
@@ -416,13 +395,18 @@ export const pushConfirmedHistory = (
   if (state.confirmedHistory.length > MAX_CONFIRMED_HISTORY) {
     const dropCount = state.confirmedHistory.length - MAX_CONFIRMED_HISTORY;
 
-    compactDecorationsBeforeEviction(state, dropCount);
+    compactDecorationOwnersBeforeEviction(
+      state.decorationOwners,
+      state.confirmedHistory,
+      dropCount,
+      rev
+    );
     state.confirmedHistory.splice(0, dropCount);
   }
 };
 
 /** @internal */
-export const getForwardStepsSince = (
+export const getConfirmedStepsSince = (
   state: ClientRuntimeState<any, any>,
   hostRev: number
 ): readonly DecorationStep[] | null => {
@@ -430,20 +414,25 @@ export const getForwardStepsSince = (
   // composition-held delta or resync) so coordinates never paint onto an
   // older document revision.
   if (hostRev > state.confirmedRevision) return null;
+  if (hostRev === state.confirmedRevision) return [];
+  if (state.confirmedHistory.length === 0) return null;
+
+  const firstRev = getDefined(state.confirmedHistory[0]).revision;
+
+  if (hostRev + 1 < firstRev) return null;
+
+  return state.confirmedHistory.slice(hostRev + 1 - firstRev);
+};
+
+/** @internal */
+export const getOptimisticSteps = (
+  state: ClientRuntimeState<any, any>
+): readonly DecorationStep[] | null => {
+  // During IME overflow, inFlight may have been cleared without advancing
+  // confirmedDoc, breaking the step chain until compositionend resyncs.
+  if (state.heldOverflow) return null;
 
   const steps: DecorationStep[] = [];
-
-  if (hostRev < state.confirmedRevision) {
-    if (state.confirmedHistory.length === 0) return null;
-    const firstRev = getDefined(state.confirmedHistory[0]).revision;
-
-    if (hostRev + 1 < firstRev) return null;
-    const startIndex = hostRev + 1 - firstRev;
-
-    for (let i = startIndex; i < state.confirmedHistory.length; i += 1) {
-      steps.push(getDefined(state.confirmedHistory[i]));
-    }
-  }
 
   if (
     state.inFlight &&
@@ -467,6 +456,21 @@ export const getForwardStepsSince = (
   }
 
   return steps;
+};
+
+/** @internal */
+export const getForwardStepsSince = (
+  state: ClientRuntimeState<any, any>,
+  hostRev: number
+): readonly DecorationStep[] | null => {
+  const confirmed = getConfirmedStepsSince(state, hostRev);
+
+  if (confirmed === null) return null;
+  const optimistic = getOptimisticSteps(state);
+
+  if (optimistic === null) return null;
+
+  return optimistic.length === 0 ? confirmed : [...confirmed, ...optimistic];
 };
 
 /** @internal */
@@ -518,6 +522,175 @@ export const safePost = (
 };
 
 /** @internal */
+export const createClientRuntimeState = <
+  TEditor extends Editor<any, any>,
+  TWidget,
+>(
+  params: Readonly<{
+    clock: SyncClock;
+    initialDigest: string | undefined;
+    initialDoc: JsonEditorValue | null;
+    options: CreateRemoteEditorClientOptions<TEditor, TWidget>;
+    ownerEditor: Editor | null;
+    rejectReady: (error: RemoteEditorError) => void;
+    resolveReady: () => void;
+    schemaFingerprint: string | undefined;
+  }>
+): ClientRuntimeState<TEditor, TWidget> => {
+  const { clock, options, ownerEditor } = params;
+
+  return {
+    acceptedConnectionGen: 0,
+    acceptedHostId: null,
+    acceptedHostInstanceId: null,
+    activeResyncId: 0,
+    applyHostSelection: options.applyHostSelection ?? true,
+    boundPort: null as unknown as BoundRemotePort,
+    cachedDocRef: null,
+    cachedDocSnapshot: null,
+    cachedEditorVersion: -1,
+    cachedSnapshot: null,
+    cancelHelloTimer: null,
+    clientId: options.clientId ?? `client:${uuidForClock(clock)}`,
+    clock,
+    closed: false,
+    confirmedDoc: params.initialDoc,
+    confirmedHistory: [],
+    confirmedRevision: 0,
+    consecutiveApplyErrors: 0,
+    currentSelection: ownerEditor ? ownerEditor.read.selection.value() : null,
+    decorationListeners: new Set(),
+    decorationOwners: new Map(),
+    deferredSelectionPending: false,
+    drainingComposition: false,
+    failFatal: () => {},
+    handshakeWaiters: new Set(),
+    hasCompletedInitialHandshake: false,
+    heldCompositionBytes: 0,
+    heldCompositionFrames: [],
+    heldOverflow: false,
+    helloRetryCount: 0,
+    inFlight: null,
+    initialDigest: params.initialDigest,
+    initialDoc: params.initialDoc,
+    lastDecSeq: 0,
+    lastSettledTxSeq: 0,
+    maxDecorationsPerOwner: resolveLimitInt(
+      options.limits?.maxDecorationsPerOwner,
+      DEFAULT_MAX_DECORATIONS_PER_OWNER,
+      'maxDecorationsPerOwner'
+    ),
+    maxHeldCompositionBytes: resolveLimitInt(
+      options.limits?.maxHeldCompositionBytes,
+      DEFAULT_MAX_MESSAGE_BYTES,
+      'maxHeldCompositionBytes'
+    ),
+    maxHeldCompositionEvents: resolveLimitInt(
+      options.limits?.maxHeldCompositionEvents,
+      DEFAULT_MAX_HELD_COMPOSITION_EVENTS,
+      'maxHeldCompositionEvents'
+    ),
+    maxMessageBytes: resolveLimitInt(
+      options.limits?.maxMessageBytes,
+      DEFAULT_MAX_MESSAGE_BYTES,
+      'maxMessageBytes'
+    ),
+    maxPendingBytes: resolveLimitInt(
+      options.limits?.maxPendingBytes,
+      DEFAULT_MAX_MESSAGE_BYTES,
+      'maxPendingBytes'
+    ),
+    maxPendingChanges: resolveLimitInt(
+      options.limits?.maxPendingChanges,
+      DEFAULT_MAX_PENDING_CHANGES,
+      'maxPendingChanges'
+    ),
+    mirrorSelection: options.mirrorSelection ?? true,
+    nextResyncId: 0,
+    nextRpcId: 1,
+    nextTxSeq: 1,
+    options,
+    ownerEditor,
+    ownersEpoch: 0,
+    pendingDecorationNotify: false,
+    pendingRpcs: new Map(),
+    prefixWaiters: new Set(),
+    preWelcomeJournal: [],
+    queuedTail: [],
+    reconnectFence: null,
+    reconnectPreviousHost: null,
+    rejectReady: params.rejectReady,
+    repairMint: createElementIdMint(),
+    requestTimeoutMs: options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+    resolveReady: params.resolveReady,
+    resyncInFlight: false,
+    resyncWaiters: new Set(),
+    revisionWaiters: new Set(),
+    scheduleHelloRetry: () => {},
+    schemaFingerprint: params.schemaFingerprint,
+    sendHello: () => {},
+    snapshotListeners: new Set(),
+    status: 'connecting',
+    strictSchema: options.strictSchema ?? true,
+    suppressCaptureDepth: 0,
+    syncSessionRecords: options.syncSessionRecords ?? false,
+  };
+};
+
+/** @internal */
+export const buildClientSnapshot = (
+  state: ClientRuntimeState<any, any>
+): RemoteEditorClientSnapshot => {
+  if (state.cachedSnapshot) return state.cachedSnapshot;
+
+  const decMap = new Map<string, readonly RemoteDecoration[]>();
+
+  for (const [owner, ownerMap] of state.decorationOwners) {
+    const items: RemoteDecoration[] = [];
+
+    for (const item of ownerMap.values()) {
+      items.push(item.dec);
+    }
+    decMap.set(owner, items);
+  }
+
+  let docSnapshot = state.cachedDocSnapshot;
+
+  if (state.ownerEditor) {
+    const editorVersion = state.ownerEditor.read.runtime.snapshot().version;
+
+    if (editorVersion !== state.cachedEditorVersion) {
+      state.cachedEditorVersion = editorVersion;
+      const doc = documentOf(state.ownerEditor.read.value());
+
+      state.cachedDocRef = doc;
+      state.cachedDocSnapshot = snapshotToEditorDocumentValue(doc);
+      docSnapshot = state.cachedDocSnapshot;
+    }
+  } else {
+    const doc = state.confirmedDoc;
+
+    if (doc !== state.cachedDocRef) {
+      state.cachedDocRef = doc;
+      state.cachedDocSnapshot = doc ? snapshotToEditorDocumentValue(doc) : null;
+      docSnapshot = state.cachedDocSnapshot;
+    }
+  }
+
+  state.cachedSnapshot = Object.freeze({
+    decorations: decMap,
+    document: docSnapshot,
+    heldCompositionCount: state.heldCompositionFrames.length,
+    pendingCount: pendingCountTotal(state),
+    revision: state.confirmedRevision,
+    selection: state.currentSelection,
+    status: state.status,
+  });
+
+  return state.cachedSnapshot;
+};
+
+/** @internal */
 export const hydrateDecorations = (
   state: ClientRuntimeState<any, any>,
   list: readonly RemoteDecorationOwnerState[] | undefined,
@@ -530,7 +703,7 @@ export const hydrateDecorations = (
       let map = state.decorationOwners.get(entry.owner);
 
       if (!map) {
-        map = new Map<string, ClientDecorationItem>();
+        map = new Map<string, RevisionedDecorationItem>();
         state.decorationOwners.set(entry.owner, map);
       }
       const entryRev = entry.revision ?? rev;
@@ -538,7 +711,7 @@ export const hydrateDecorations = (
       for (const dec of entry.decorations) {
         map.set(dec.key, {
           dec: cloneValue(dec),
-          hostRevision: entryRev,
+          revision: entryRev,
         });
       }
       if (map.size === 0) {

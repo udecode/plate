@@ -19,14 +19,12 @@ import type { NodeEntry } from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import { getDefined } from '../internal/get-defined';
 import {
-  type ClientDecorationOwnerEntry,
+  advanceOwnerDecorationsToRevision,
+  decorationGeometryOf,
   decorationIntersectsComposingScope,
+  type DecorationOwnerMap,
   type DecorationStep,
-  getBlockIdAtPath,
   mapRemoteDecorationThroughSteps,
-  spanIntersectsComposingScope,
-  targetRootOf,
-  targetTopIndexOf,
 } from './decorations-map';
 import type {
   RemoteBlockReplaceDecoration,
@@ -37,20 +35,7 @@ import type {
   RemoteWidgetDescriptor,
 } from './types';
 
-export {
-  applyOwnerPatchToMap,
-  type ClientDecorationItem,
-  type ClientDecorationOwnerEntry,
-  type DecorationStep,
-  type HostDecorationItem,
-  mapRemoteDecorationThroughSteps,
-  mergeDecorationPatches,
-  snapshotDecorations,
-} from './decorations-map';
-
 const EMPTY_DECORATIONS: readonly Decoration[] = Object.freeze([]);
-
-const decorationKeyOf = (dec: RemoteDecoration): string => dec.key;
 
 const toRemoteDecoration = (dec: Decoration): RemoteDecoration | null => {
   if (dec.kind === 'widget') return null;
@@ -158,10 +143,8 @@ export const createHostDecorationSourceDriver = <
 
     for (const list of entryCache.values()) {
       for (const dec of list) {
-        const k = decorationKeyOf(dec);
-
-        if (seen.has(k)) continue;
-        seen.add(k);
+        if (seen.has(dec.key)) continue;
+        seen.add(dec.key);
         combined.push(dec);
       }
     }
@@ -183,9 +166,6 @@ export const createHostDecorationSourceDriver = <
         !targetKeys.has(item.nodeKey)
       ) {
         continue;
-      }
-      if (targetKeys !== 'all' && item.nodeKey === null) {
-        // Always refresh root-scoped container sources on any refresh.
       }
       const raw = source.read({ editor, entry: item.entry });
       const converted: RemoteDecoration[] = [];
@@ -259,10 +239,12 @@ export const createClientDecorationSource = <
   TWidget,
 >(
   options: Readonly<{
-    getForwardStepsSince: (
+    getConfirmedRevision: () => number;
+    getConfirmedStepsSince: (
       hostRevision: number
     ) => readonly DecorationStep[] | null;
-    getOwners: () => ReadonlyMap<string, ClientDecorationOwnerEntry>;
+    getOptimisticSteps: () => readonly DecorationStep[] | null;
+    getOwners: () => ReadonlyMap<string, DecorationOwnerMap>;
     getOwnersEpoch: () => number;
     id: string;
     renderWidget?: (descriptor: RemoteWidgetDescriptor) => TWidget;
@@ -354,180 +336,111 @@ export const createClientDecorationSource = <
     // DOM marks/widgets stay untouched until compositionend.
     if (composing && frozenPreCompositionFrame && scope) {
       for (const prevDec of frozenPreCompositionFrame.all) {
-        const prevRoot =
-          prevDec.kind === 'node'
-            ? (prevDec.root ?? 'main')
-            : prevDec.kind === 'widget'
-              ? prevDec.block === true
-                ? (prevDec.root ?? 'main')
-                : (prevDec.at.root ?? 'main')
-              : prevDec.kind === 'replace'
-                ? prevDec.block === true
-                  ? (prevDec.root ?? 'main')
-                  : (prevDec.range.anchor.root ?? 'main')
-                : (prevDec.range.anchor.root ?? 'main');
-
-        if (prevRoot !== scope.root) continue;
-
-        let intersects = false;
-        let prevTop = 0;
-
-        if (prevDec.kind === 'node') {
-          prevTop = prevDec.at[0] ?? 0;
-          const id = getBlockIdAtPath(liveDoc, prevDec.at, prevRoot);
-
-          intersects = id !== null && scope.blockIds.has(id);
-        } else if (prevDec.kind === 'widget') {
-          const path = prevDec.block === true ? prevDec.at : prevDec.at.path;
-
-          prevTop = path[0] ?? 0;
-          const id = getBlockIdAtPath(liveDoc, path, prevRoot);
-
-          intersects = id !== null && scope.blockIds.has(id);
-        } else if (prevDec.kind === 'replace') {
-          if (prevDec.block === true) {
-            prevTop = prevDec.from[0] ?? 0;
-            intersects = spanIntersectsComposingScope(
-              liveDoc,
-              prevDec.from,
-              prevDec.to ?? prevDec.from,
-              prevRoot,
-              scope.blockIds
-            );
-          } else {
-            prevTop = prevDec.range.anchor.path[0] ?? 0;
-            intersects = spanIntersectsComposingScope(
-              liveDoc,
-              prevDec.range.anchor.path,
-              prevDec.range.focus.path,
-              prevRoot,
-              scope.blockIds
-            );
-          }
-        } else {
-          prevTop = prevDec.range.anchor.path[0] ?? 0;
-          intersects = spanIntersectsComposingScope(
+        if (
+          decorationIntersectsComposingScope(
+            prevDec,
             liveDoc,
-            prevDec.range.anchor.path,
-            prevDec.range.focus.path,
-            prevRoot,
-            scope.blockIds
-          );
-        }
+            scope.blockIds,
+            scope.root
+          )
+        ) {
+          const geom = decorationGeometryOf(prevDec);
 
-        if (intersects) {
-          pushCompiled(prevRoot, prevTop, prevDec);
+          pushCompiled(geom.root, geom.topIndex, prevDec);
         }
       }
     }
 
-    for (const [owner, ownerMap] of owners) {
-      for (const item of ownerMap.values()) {
-        let steps = stepsByRev.get(item.hostRevision);
+    const optimisticSteps = options.getOptimisticSteps();
 
-        if (steps === undefined && !stepsByRev.has(item.hostRevision)) {
-          steps = options.getForwardStepsSince(item.hostRevision);
-          stepsByRev.set(item.hostRevision, steps);
-        }
+    if (optimisticSteps !== null) {
+      const confirmedRev = options.getConfirmedRevision();
 
-        if (steps === null || steps === undefined) continue;
+      for (const [owner, ownerMap] of owners) {
+        const atConfirmed = advanceOwnerDecorationsToRevision(
+          ownerMap,
+          confirmedRev,
+          options.getConfirmedStepsSince,
+          stepsByRev
+        );
 
-        const mapped = mapRemoteDecorationThroughSteps(item.dec, steps);
+        for (const baseDec of atConfirmed.values()) {
+          const mapped =
+            optimisticSteps.length === 0
+              ? baseDec
+              : mapRemoteDecorationThroughSteps(baseDec, optimisticSteps);
 
-        if (!mapped) continue;
-        if (
-          composing &&
-          (!scope ||
-            decorationIntersectsComposingScope(
-              mapped,
-              liveDoc,
-              scope.blockIds,
-              scope.root
-            ))
-        ) {
-          continue;
-        }
-
-        const compiledKey = `${owner}:${mapped.key}`;
-        const kind = mapped.kind ?? 'mark';
-        const root = targetRootOf(mapped);
-        const topIndex = targetTopIndexOf(mapped);
-
-        if (kind === 'mark' || kind === 'atomic' || kind === 'node') {
-          pushCompiled(root, topIndex, {
-            ...(mapped as Decoration<TWidget>),
-            key: compiledKey,
-          });
-          continue;
-        }
-
-        if (kind === 'widget') {
-          const widgetDec = mapped as
-            | RemoteBlockWidgetDecoration
-            | RemoteInlineWidgetDecoration;
-          const interned = getInternedWidget(
-            owner,
-            widgetDec.key,
-            widgetDec.widgetType,
-            widgetDec.payload,
-            liveWidgetKeys
-          );
-
-          if (!interned) continue;
-
-          if (widgetDec.block === true) {
-            const { payload: _p, widgetType: _w, ...rest } = widgetDec;
-
-            pushCompiled(root, topIndex, {
-              ...rest,
-              key: compiledKey,
-              render: interned.render,
-              value: interned.token,
-            });
-          } else {
-            const { payload: _p, widgetType: _w, ...rest } = widgetDec;
-
-            pushCompiled(root, topIndex, {
-              ...rest,
-              key: compiledKey,
-              render: interned.render,
-              value: interned.token,
-            });
+          if (!mapped) continue;
+          if (
+            composing &&
+            (!scope ||
+              decorationIntersectsComposingScope(
+                mapped,
+                liveDoc,
+                scope.blockIds,
+                scope.root
+              ))
+          ) {
+            continue;
           }
-          continue;
-        }
 
-        if (kind === 'replace') {
-          const replaceDec = mapped as
-            | RemoteBlockReplaceDecoration
-            | RemoteInlineReplaceDecoration;
-          const interned =
-            replaceDec.widgetType === undefined
-              ? null
-              : getInternedWidget(
-                  owner,
-                  replaceDec.key,
-                  replaceDec.widgetType,
-                  replaceDec.payload,
-                  liveWidgetKeys
-                );
+          const compiledKey = `${owner.length}:${owner}:${mapped.key}`;
+          const kind = mapped.kind ?? 'mark';
+          const geom = decorationGeometryOf(mapped);
 
-          if (replaceDec.widgetType !== undefined && !interned) continue;
+          if (kind === 'mark' || kind === 'atomic' || kind === 'node') {
+            pushCompiled(geom.root, geom.topIndex, {
+              ...(mapped as Decoration<TWidget>),
+              key: compiledKey,
+            });
+            continue;
+          }
 
-          if (replaceDec.block === true) {
-            const { payload: _p, widgetType: _w, ...rest } = replaceDec;
+          if (kind === 'widget') {
+            const widgetDec = mapped as
+              | RemoteBlockWidgetDecoration
+              | RemoteInlineWidgetDecoration;
+            const interned = getInternedWidget(
+              owner,
+              widgetDec.key,
+              widgetDec.widgetType,
+              widgetDec.payload,
+              liveWidgetKeys
+            );
 
-            pushCompiled(root, topIndex, {
+            if (!interned) continue;
+
+            const { payload: _p, widgetType: _w, ...rest } = widgetDec;
+
+            pushCompiled(geom.root, geom.topIndex, {
               ...rest,
               key: compiledKey,
-              ...(interned
-                ? { render: interned.render, value: interned.token }
-                : {}),
+              render: interned.render,
+              value: interned.token,
             });
-          } else {
+            continue;
+          }
+
+          if (kind === 'replace') {
+            const replaceDec = mapped as
+              | RemoteBlockReplaceDecoration
+              | RemoteInlineReplaceDecoration;
+            const interned =
+              replaceDec.widgetType === undefined
+                ? null
+                : getInternedWidget(
+                    owner,
+                    replaceDec.key,
+                    replaceDec.widgetType,
+                    replaceDec.payload,
+                    liveWidgetKeys
+                  );
+
+            if (replaceDec.widgetType !== undefined && !interned) continue;
+
             const { payload: _p, widgetType: _w, ...rest } = replaceDec;
 
-            pushCompiled(root, topIndex, {
+            pushCompiled(geom.root, geom.topIndex, {
               ...rest,
               key: compiledKey,
               ...(interned
