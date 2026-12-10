@@ -424,7 +424,9 @@ export const readInkIndexedMark = (
 
       if (
         !node ||
-        (!places.schema.isVoid(node) && !places.schema.isObject(node))
+        (!places.schema.isVoid(node) && !places.schema.isObject(node)) ||
+        (copy.voids !== undefined &&
+          holderText(places, entry)?.voids !== copy.voids)
       ) {
         aligned = false;
       }

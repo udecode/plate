@@ -118,17 +118,27 @@ export type InkVoidBlock = Readonly<{
   key: NodeKey;
   path: Path;
   text: '';
+  voids?: string;
 }>;
 
 export const inkVoidBlockOf = (
   schema: Editor['read']['schema'],
   node: Node
-): Readonly<{ id: string; text: '' }> | undefined =>
-  ElementApi.isElement(node) &&
-  typeof node.id === 'string' &&
-  isInkObjectOrVoid(schema, node)
+): Readonly<{ id: string; text: ''; voids?: string }> | undefined => {
+  if (
+    !ElementApi.isElement(node) ||
+    typeof node.id !== 'string' ||
+    !isInkObjectOrVoid(schema, node)
+  ) {
+    return undefined;
+  }
+
+  const { voids } = inkText(schema, node);
+
+  return voids === undefined
     ? { id: node.id, text: '' }
-    : undefined;
+    : { id: node.id, text: '', voids };
+};
 
 export const inkVoidBlocks = (view: Editor): InkVoidBlock[] => {
   const { schema } = view.read;

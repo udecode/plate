@@ -48,11 +48,15 @@ import {
   type InkScrollPin,
   intersectPinChains,
   lowestBlockElements,
+  marginBoundsOf,
   resolvePinChain,
   stacksEditableChildren,
   touchedMarksOnMount,
 } from './inkScrollClip.internal';
 import type { InkLayoutChange } from './inkWatch.internal';
+
+const visibleBox = (box: InkBox): InkBox | undefined =>
+  box.width > 0 && box.height > 0 ? box : undefined;
 
 export type InkPlaced = Readonly<{
   bottom: number;
@@ -490,7 +494,9 @@ export const createInkPlacer = ({
 
           if (!key || !block) continue;
 
-          const box = block.isVoid ? inkVoidBoxOf(element, origin) : outer;
+          const box = block.isVoid
+            ? inkVoidBoxOf(element, origin)
+            : visibleBox(outer);
 
           knownBoxes.set(element, {
             height: outer.height,
@@ -526,7 +532,7 @@ export const createInkPlacer = ({
           element && found
             ? found.isVoid
               ? inkVoidBoxOf(element, origin)
-              : inkBoxOf(element, origin)
+              : visibleBox(inkBoxOf(element, origin))
             : undefined;
 
         byKey.set(
@@ -741,14 +747,21 @@ export const createInkPlacer = ({
         presentLive.length > 0
           ? Math.max(...presentLive.map((b) => b.box.left + b.box.width))
           : 0;
+      const marginBounds = marginBoundsOf(
+        mountedAnchors,
+        editable,
+        origin,
+        layerWidth,
+        clipBoxCache
+      );
       const candidate = placeMark({
         copies,
         live: measuredLive,
         margins:
           presentLive.length > 0
             ? {
-                left: Math.max(0, minBlockLeft),
-                right: Math.max(0, layerWidth - maxBlockRight),
+                left: Math.max(0, minBlockLeft - marginBounds.left),
+                right: Math.max(0, marginBounds.right - maxBlockRight),
               }
             : { left: 0, right: 0 },
         mark,

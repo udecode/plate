@@ -36,7 +36,31 @@ type Point = Readonly<{ x: number; y: number }>;
 const DEFAULT_STYLUS_ERASER_RADIUS = 8;
 const DRAG_HIT_PAD = 10;
 const DRAG_THRESHOLD_PX = 4;
+const TAP_HIT_PAD = 8;
 const EMPTY_ERASING: ReadonlySet<string> = new Set();
+
+const dragDelta = (
+  startClient: Point,
+  startOrigin: InkLayerOrigin | null,
+  clientX: number,
+  clientY: number,
+  endOrigin: InkLayerOrigin | null,
+  startPoint: Point,
+  endPoint: Point
+): Point => {
+  if (startOrigin && endOrigin) {
+    const [startX, startY] = inkPointIn(
+      startClient.x,
+      startClient.y,
+      startOrigin
+    );
+    const [endX, endY] = inkPointIn(clientX, clientY, endOrigin);
+
+    return { x: endX - startX, y: endY - startY };
+  }
+
+  return { x: endPoint.x - startPoint.x, y: endPoint.y - startPoint.y };
+};
 
 type DragItemSnapshot = Readonly<{
   dx: number;
@@ -249,7 +273,7 @@ export const attachInkPick = ({
   onErasingChange,
   onPenDown,
   painted,
-  picked = () => [],
+  picked = () => view.plugin(InkPlugin).viewStore.get('picked'),
   preview,
   tool,
   view,
@@ -483,6 +507,55 @@ export const attachInkPick = ({
     return hit ? items : null;
   };
 
+  const tapTargetAt = (point: Point) => {
+    const items = painted();
+
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      const { clip, dx, dy, mark, strokes } = item;
+
+      if (!holds(mark)) continue;
+      if (clip && !pointInClipRect(point.x, point.y, clip)) continue;
+
+      const { box, polygons } = outlineOf(mark, strokes);
+
+      if (
+        point.x < box.left + dx - TAP_HIT_PAD ||
+        point.x > box.right + dx + TAP_HIT_PAD ||
+        point.y < box.top + dy - TAP_HIT_PAD ||
+        point.y > box.bottom + dy + TAP_HIT_PAD
+      ) {
+        continue;
+      }
+
+      const localPoint = { x: point.x - dx, y: point.y - dy };
+      const localClip = clip
+        ? {
+            bottom: clip.bottom - dy,
+            left: clip.left - dx,
+            right: clip.right - dx,
+            top: clip.top - dy,
+          }
+        : undefined;
+
+      if (
+        polygons.some((polygon) =>
+          touchesPolygon(
+            polygon,
+            localPoint,
+            localPoint,
+            TAP_HIT_PAD,
+            localClip
+          )
+        )
+      ) {
+        return item;
+      }
+    }
+
+    return null;
+  };
+
   const end = () => {
     if (contact && 'loop' in contact) {
       preview.setAttribute('d', '');
@@ -642,16 +715,15 @@ export const attachInkPick = ({
       if ('loop' in current) lasso(current, point);
       else if ('ids' in current) {
         const moveOrigin = inkLayerOriginOf(layer);
-        const clientDx = sample.clientX - current.startClient.x;
-        const clientDy = sample.clientY - current.startClient.y;
-        const originShiftX =
-          current.startOrigin && moveOrigin
-            ? current.startOrigin.left - moveOrigin.left
-            : 0;
-        const originShiftY =
-          current.startOrigin && moveOrigin
-            ? current.startOrigin.top - moveOrigin.top
-            : 0;
+        const delta = dragDelta(
+          current.startClient,
+          current.startOrigin,
+          sample.clientX,
+          sample.clientY,
+          moveOrigin,
+          current.start,
+          point
+        );
         const firstSnap = current.items[0];
         const firstLive = firstSnap
           ? painted().find((entry) => entry.mark.id === firstSnap.mark.id)
@@ -660,18 +732,14 @@ export const attachInkPick = ({
           firstSnap && firstLive ? firstSnap.dx - firstLive.dx : 0;
         const itemShiftY =
           firstSnap && firstLive ? firstSnap.dy - firstLive.dy : 0;
-        const dx =
-          current.startOrigin && moveOrigin
-            ? clientDx + originShiftX + itemShiftX
-            : point.x - current.start.x;
-        const dy =
-          current.startOrigin && moveOrigin
-            ? clientDy + originShiftY + itemShiftY
-            : point.y - current.start.y;
+        const dx = delta.x + itemShiftX;
+        const dy = delta.y + itemShiftY;
+        const screenScaleX = moveOrigin?.scaleX ?? 1;
+        const screenScaleY = moveOrigin?.scaleY ?? 1;
 
         if (
           !current.moved &&
-          Math.hypot(clientDx + originShiftX, clientDy + originShiftY) <
+          Math.hypot(delta.x * screenScaleX, delta.y * screenScaleY) <
             DRAG_THRESHOLD_PX
         ) {
           continue;
@@ -703,18 +771,23 @@ export const attachInkPick = ({
           dropOrigin !== null &&
           (Math.abs(current.startOrigin.left - dropOrigin.left) > 0.5 ||
             Math.abs(current.startOrigin.top - dropOrigin.top) > 0.5));
-      const clientDx = event.clientX - current.startClient.x;
-      const clientDy = event.clientY - current.startClient.y;
-      const deltaX =
-        current.startOrigin && dropOrigin
-          ? current.startOrigin.left - dropOrigin.left + clientDx
-          : dropPoint.x - current.start.x;
-      const deltaY =
-        current.startOrigin && dropOrigin
-          ? current.startOrigin.top - dropOrigin.top + clientDy
-          : dropPoint.y - current.start.y;
+      const delta = dragDelta(
+        current.startClient,
+        current.startOrigin,
+        event.clientX,
+        event.clientY,
+        dropOrigin,
+        current.start,
+        dropPoint
+      );
+      const deltaX = delta.x;
+      const deltaY = delta.y;
+      const screenScaleX = dropOrigin?.scaleX ?? 1;
+      const screenScaleY = dropOrigin?.scaleY ?? 1;
       const moved =
-        current.moved || Math.hypot(deltaX, deltaY) >= DRAG_THRESHOLD_PX;
+        current.moved ||
+        Math.hypot(deltaX * screenScaleX, deltaY * screenScaleY) >=
+          DRAG_THRESHOLD_PX;
       const { items } = current;
 
       end();
@@ -794,9 +867,35 @@ export const attachInkPick = ({
       return;
     }
     if ('loop' in current) {
-      lasso(current, pointOf(event));
+      const releasePoint = pointOf(event);
+
+      lasso(current, releasePoint);
       end();
-      pick(current.loop);
+
+      const originPoint = current.loop[0] ?? releasePoint;
+      const isTap = current.loop.every(
+        (pt) =>
+          Math.hypot(pt.x - originPoint.x, pt.y - originPoint.y) <
+          DRAG_THRESHOLD_PX
+      );
+
+      if (isTap) {
+        const hit = tapTargetAt(releasePoint);
+
+        if (hit) {
+          const next = event.shiftKey
+            ? picked().includes(hit.mark.id)
+              ? picked().filter((id) => id !== hit.mark.id)
+              : [...picked(), hit.mark.id]
+            : [hit.mark.id];
+
+          view.plugin(InkPlugin).api.setPicked(next);
+        } else if (!event.shiftKey) {
+          view.plugin(InkPlugin).api.setPicked([]);
+        }
+      } else {
+        pick(current.loop);
+      }
       if (event.pointerType === 'mouse') {
         focusInkView(view, layer);
       }

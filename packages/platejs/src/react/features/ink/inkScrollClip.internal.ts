@@ -514,7 +514,7 @@ export const clipPlacedCandidate = (
   localBounds: InkClipRect | undefined;
   placement: InkPlacement;
 }> => {
-  if (!candidate || mark.margin || clipAncestors.length === 0) {
+  if (!candidate || clipAncestors.length === 0) {
     return { clip: undefined, localBounds: undefined, placement: candidate };
   }
 
@@ -603,7 +603,7 @@ export const followPlacedInk = <T extends InkFollowItem>(
 
     const nextDx = each.dx + moved.dx;
     const nextDy = each.dy + moved.dy;
-    const nextClip = each.mark.margin ? undefined : moved.clip;
+    const nextClip = moved.clip;
 
     if (nextClip) {
       const localBounds =
@@ -653,6 +653,41 @@ export const followPlacedInk = <T extends InkFollowItem>(
   }
 
   return changed ? next : ink;
+};
+
+const MARGIN_CONTAINER_SELECTOR = '[data-slot="column"], td, th';
+
+export const marginBoundsOf = (
+  anchors: readonly Element[],
+  editable: HTMLElement,
+  origin: InkLayerOrigin,
+  layerWidth: number,
+  boxCache: Map<Element, InkElementBoxes>
+): Readonly<{ left: number; right: number }> => {
+  if (anchors.length === 0) return { left: 0, right: layerWidth };
+
+  let shared: HTMLElement | null = null;
+
+  for (const anchor of anchors) {
+    const container = anchor.closest<HTMLElement>(MARGIN_CONTAINER_SELECTOR);
+
+    if (!container || container === editable || !editable.contains(container)) {
+      return { left: 0, right: layerWidth };
+    }
+    if (shared === null) shared = container;
+    else if (shared !== container) return { left: 0, right: layerWidth };
+  }
+
+  if (!shared) return { left: 0, right: layerWidth };
+
+  const { client } = readElementBoxes(shared, origin, boxCache);
+
+  return client.width > 0
+    ? {
+        left: Math.max(0, client.left),
+        right: Math.min(layerWidth, client.left + client.width),
+      }
+    : { left: 0, right: layerWidth };
 };
 
 export const containerOwnsMarkedBlock = (

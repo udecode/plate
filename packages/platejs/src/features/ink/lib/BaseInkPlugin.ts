@@ -607,7 +607,7 @@ const copyRecord = (
     voids:
       copy.voids === undefined
         ? undefined
-        : text.includes(INK_VOID)
+        : text.includes(INK_VOID) || flat.length === 0
           ? textIn(copy.voids, `${name}.voids`)
           : refuse(`${name}.voids needs an inline void in its text`),
     width: numberIn(copy.width, `${name}.width`, 0),
@@ -617,7 +617,11 @@ const copyRecord = (
 const encodeMark = (
   input: InkMarkInput,
   author: string,
-  voidsOf: (block: string, text: string) => string | undefined
+  voidsOf: (
+    block: string,
+    text: string,
+    voidCopy: boolean
+  ) => string | undefined
 ) => {
   const list = <T>(values: readonly T[]) => values.join(' ');
   if (typeof input !== 'object' || input === null) {
@@ -643,7 +647,9 @@ const encodeMark = (
     } = typeof block === 'object' && block !== null
       ? copyRecord(block, `blocks[${at}]`)
       : refuse(`blocks[${at}] must be an object`);
-    const voids = Object.hasOwn(block, 'voids') ? measured : voidsOf(id, text);
+    const voids = Object.hasOwn(block, 'voids')
+      ? measured
+      : voidsOf(id, text, lines.length === 0);
     const record = {
       block: id,
       height,
@@ -1366,8 +1372,10 @@ export const BaseInkPlugin = definePlugin('ink', {
               if (!holder) return false;
               if (saved.lines.length === 0) {
                 return (
-                  state.schema.isVoid(holder.node) ||
-                  state.schema.isObject(holder.node)
+                  (state.schema.isVoid(holder.node) ||
+                    state.schema.isObject(holder.node)) &&
+                  (saved.voids === undefined ||
+                    inkText(state.schema, holder.node).voids === saved.voids)
                 );
               }
 
@@ -1920,8 +1928,8 @@ export const BaseInkPlugin = definePlugin('ink', {
       const encoded = encodeMark(
         input,
         readEditorAuthor(editor),
-        (block, text) => {
-          if (!text.includes(INK_VOID)) return undefined;
+        (block, text, voidCopy) => {
+          if (!voidCopy && !text.includes(INK_VOID)) return undefined;
 
           const holder = tx.nodes.byId(block);
           const now = holder && inkText(tx.schema, holder.node);
@@ -2074,8 +2082,8 @@ export const BaseInkPlugin = definePlugin('ink', {
           const encoded = encodeMark(
             { ...input, at },
             author,
-            (block, text) => {
-              if (!text.includes(INK_VOID)) return undefined;
+            (block, text, voidCopy) => {
+              if (!voidCopy && !text.includes(INK_VOID)) return undefined;
 
               const holder = tx.nodes.byId(block);
               const now = holder && inkText(tx.schema, holder.node);

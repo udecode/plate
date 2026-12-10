@@ -1,6 +1,11 @@
 import * as React from 'react';
 
 import type { InkTool } from '../../../features/ink/lib';
+import {
+  type InkLayerOrigin,
+  inkLayerOriginOf,
+  inkPointIn,
+} from './inkMeasure.internal';
 
 type InkBrushCursorProps = Readonly<{
   activeTool: InkTool | null;
@@ -8,11 +13,13 @@ type InkBrushCursorProps = Readonly<{
 }>;
 
 /**
- * Adaptive dual-ring brush and eraser cursor tracked via viewport coordinates
- * (`position: fixed` + `translate3d`) so hover moves perform zero layout reads.
+ * Adaptive dual-ring brush and eraser cursor tracked in unscaled layer
+ * coordinates (`position: absolute` + `translate3d`) with cached origin so
+ * hover moves perform zero layout reads and stay aligned under CSS scale.
  */
 export function InkBrushCursor({ activeTool, layer }: InkBrushCursorProps) {
   const ref = React.useRef<SVGSVGElement>(null);
+  const originRef = React.useRef<InkLayerOrigin | null>(null);
   const kind = !activeTool
     ? null
     : activeTool.type === 'erase'
@@ -32,6 +39,35 @@ export function InkBrushCursor({ activeTool, layer }: InkBrushCursorProps) {
   const color =
     activeTool?.type === 'draw' ? activeTool.brush.color : undefined;
   const opacity = activeTool?.type === 'draw' ? activeTool.brush.opacity : 1;
+
+  React.useEffect(() => {
+    if (!layer) {
+      originRef.current = null;
+
+      return undefined;
+    }
+
+    originRef.current = inkLayerOriginOf(layer);
+
+    const resetOrigin = () => {
+      originRef.current = null;
+    };
+    const win = layer.ownerDocument.defaultView;
+
+    layer.addEventListener('pointerenter', resetOrigin);
+    win?.addEventListener('scroll', resetOrigin, {
+      capture: true,
+      passive: true,
+    });
+    win?.addEventListener('resize', resetOrigin, { passive: true });
+
+    return () => {
+      layer.removeEventListener('pointerenter', resetOrigin);
+      win?.removeEventListener('scroll', resetOrigin, true);
+      win?.removeEventListener('resize', resetOrigin);
+      originRef.current = null;
+    };
+  }, [layer]);
 
   React.useEffect(() => {
     if (!layer || !kind) return undefined;
@@ -57,7 +93,21 @@ export function InkBrushCursor({ activeTool, layer }: InkBrushCursorProps) {
         return;
       }
 
-      node.style.transform = `translate3d(${event.clientX}px, ${event.clientY}px, 0)`;
+      if (!originRef.current) {
+        originRef.current = inkLayerOriginOf(layer);
+      }
+
+      const origin = originRef.current;
+
+      if (!origin) {
+        node.style.opacity = '0';
+
+        return;
+      }
+
+      const [x, y] = inkPointIn(event.clientX, event.clientY, origin);
+
+      node.style.transform = `translate3d(${x}px, ${y}px, 0)`;
       node.style.opacity = '1';
     };
     const hide = () => {
@@ -94,7 +144,7 @@ export function InkBrushCursor({ activeTool, layer }: InkBrushCursorProps) {
         left: -center,
         opacity: 0,
         pointerEvents: 'none',
-        position: 'fixed',
+        position: 'absolute',
         top: -center,
         transition: 'opacity 120ms ease-out',
         zIndex: 60,

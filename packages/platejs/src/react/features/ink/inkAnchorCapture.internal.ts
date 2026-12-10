@@ -535,6 +535,7 @@ export const buildAnchoredCapture = ({
           runs: [],
           text: '',
           top: box.top,
+          ...(block.voids !== undefined ? { voids: block.voids } : {}),
           width: box.width,
         },
       ],

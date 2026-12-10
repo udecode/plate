@@ -80,11 +80,46 @@ const sortedKeys = (_: string, value: unknown) =>
 type InkSchema = Readonly<{
   identity: () => object;
   isInline: (node: Node) => boolean;
+  isObject?: (node: Node) => boolean;
   isVoid: (node: Node) => boolean;
   property: (
     query: Readonly<{ key: string; placement: 'element'; type?: string }>
   ) => Readonly<{ role: string }> | null;
 }>;
+
+const BLOCK_VOID_LAYOUT_KEYS = new Set([
+  'align',
+  'alt',
+  'caption',
+  'children',
+  'height',
+  'id',
+  'initialHeight',
+  'initialWidth',
+  'lineHeight',
+  'margin',
+  'naturalHeight',
+  'naturalWidth',
+  'textAlign',
+  'title',
+  'width',
+  'wrap',
+  'wrapMargin',
+]);
+
+const blockVoidDigest = (schema: InkSchema, block: Element) => {
+  const type = typeof block.type === 'string' ? block.type : undefined;
+  const content = Object.fromEntries(
+    Object.entries(block).filter(
+      ([key]) =>
+        !BLOCK_VOID_LAYOUT_KEYS.has(key) &&
+        schema.property({ key, placement: 'element', type })?.role !==
+          'metadata'
+    )
+  );
+
+  return digest(JSON.stringify(content, sortedKeys));
+};
 
 const voidEntry = (schema: InkSchema, child: Element, at: number) => {
   const type = typeof child.type === 'string' ? child.type : undefined;
@@ -113,6 +148,17 @@ export const inkText = (schema: InkSchema, block: Node): InkText => {
   let read = texts.get(block);
 
   if (!read) {
+    if (
+      ElementApi.isElement(block) &&
+      !schema.isInline(block) &&
+      (schema.isVoid(block) || schema.isObject?.(block))
+    ) {
+      read = { text: '', voids: blockVoidDigest(schema, block) };
+      texts.set(block, read);
+
+      return read;
+    }
+
     let text = '';
     let voidSlot = 0;
     const voids: string[] = [];
@@ -566,11 +612,17 @@ export const placeMark = ({
     ) {
       return null;
     }
+    const voidChanged =
+      copy.voids !== undefined &&
+      now.voids !== undefined &&
+      copy.voids !== now.voids;
+
     if (
       Math.abs(now.box.width - copy.width) <= 0.5 &&
       Math.abs(now.box.height - copy.height) <= 0.5
     ) {
       return {
+        ...(voidChanged && { drifted: true as const }),
         dx: now.box.left - block.left,
         dy: now.box.top - block.top,
         type: 'ink',
@@ -587,6 +639,7 @@ export const placeMark = ({
     ]);
 
     return {
+      ...(voidChanged && { drifted: true as const }),
       dx: 0,
       dy: 0,
       strokes: [scaled],
