@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import { getEditorRuntimeOwner } from 'platejs';
 import {
   type Editor,
@@ -397,6 +398,81 @@ const ToolbarOverlayContext = React.createContext<
   (id: symbol, open: boolean) => void
 >(() => {});
 const ToolbarElementContext = React.createContext<HTMLElement | null>(null);
+export type ToolbarTooltipSide = 'bottom' | 'left' | 'right' | 'top';
+const ToolbarTooltipSideContext = React.createContext<
+  ToolbarTooltipSide | undefined
+>(undefined);
+
+export function useToolbarTooltipSide(): ToolbarTooltipSide | undefined {
+  return React.useContext(ToolbarTooltipSideContext);
+}
+
+export function ToolbarSplitButton({
+  className,
+  pressed,
+  ...props
+}: React.ComponentPropsWithoutRef<'div'> & { pressed?: boolean }) {
+  return (
+    <div
+      className={cn('group flex gap-0 px-0 hover:bg-transparent', className)}
+      data-pressed={pressed || undefined}
+      role="group"
+      {...props}
+    />
+  );
+}
+
+export function ToolbarGroup({
+  children,
+  className,
+}: React.ComponentProps<'div'>) {
+  return (
+    <div
+      className={cn(
+        'group/toolbar-group',
+        'relative hidden shrink-0 has-[button]:flex',
+        className
+      )}
+    >
+      <div className="flex shrink-0 items-center">{children}</div>
+
+      <div
+        className="mx-1.5 h-6 w-px bg-border group-last/toolbar-group:hidden!"
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
+
+export function ToolbarMenuGroup({
+  children,
+  className,
+  label,
+  ...props
+}: React.ComponentProps<'div'> & { label?: string }) {
+  return (
+    <div
+      role="group"
+      {...props}
+      className={cn(
+        'hidden',
+        'group/menu-group my-1.5 border-border',
+        'has-[[role=gridcell]]:block has-[[role=menuitem]]:block has-[[role=menuitemcheckbox]]:block has-[[role=menuitemradio]]:block has-[[role=option]]:block has-[[data-slot=color-picker-swatch-item]]:block',
+        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:border-t',
+        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:border-solid',
+        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:pt-1.5',
+        className
+      )}
+    >
+      {label && (
+        <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground select-none">
+          {label}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
 
 const CLIPPING_OVERFLOW_PATTERN = /^(auto|clip|hidden|overlay|scroll)$/;
 const POSITIONED_PATTERN = /^(absolute|fixed|relative|sticky)$/;
@@ -937,10 +1013,12 @@ export function ToolbarOverlayProvider({
   children,
   element,
   onOpenChange,
+  tooltipSide,
 }: {
   children: React.ReactNode;
   element: HTMLElement | null;
   onOpenChange?: (open: boolean) => void;
+  tooltipSide?: ToolbarTooltipSide;
 }) {
   const editor = useOptionalEditor();
   const liveRef = React.useRef({ editor, onOpenChange });
@@ -971,15 +1049,17 @@ export function ToolbarOverlayProvider({
   }, []);
 
   return (
-    <ToolbarOverlayContext.Provider value={reportOverlayOpen}>
-      <ToolbarElementContext.Provider value={element}>
-        <EditorProvider
-          editor={capturedEditor === undefined ? editor : capturedEditor}
-        >
-          {children}
-        </EditorProvider>
-      </ToolbarElementContext.Provider>
-    </ToolbarOverlayContext.Provider>
+    <ToolbarTooltipSideContext.Provider value={tooltipSide}>
+      <ToolbarOverlayContext.Provider value={reportOverlayOpen}>
+        <ToolbarElementContext.Provider value={element}>
+          <EditorProvider
+            editor={capturedEditor === undefined ? editor : capturedEditor}
+          >
+            {children}
+          </EditorProvider>
+        </ToolbarElementContext.Provider>
+      </ToolbarOverlayContext.Provider>
+    </ToolbarTooltipSideContext.Provider>
   );
 }
 

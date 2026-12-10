@@ -28,6 +28,42 @@ export const LIST_LEAF_FORMATS = [
   ['task', 'To-do list'],
 ] as const;
 
+const LEAF_FORMAT_LABELS = new Map<LeafFormat, string>([
+  ['text', 'Text'],
+  ...HEADING_LEAF_FORMATS,
+  ...LIST_LEAF_FORMATS,
+]);
+
+const EMPTY_HEADING_LEVELS: readonly number[] = [];
+
+export const getLeafFormatLabel = (format: LeafFormat | undefined) =>
+  format ? (LEAF_FORMAT_LABELS.get(format) ?? 'Mixed') : 'Mixed';
+
+export const getConfiguredHeadingLevels = (
+  editor: Editor
+): readonly number[] => {
+  const heading = editor.plugin(BaseHeadingPlugin);
+
+  return heading.installed ? heading.store.get().levels : EMPTY_HEADING_LEVELS;
+};
+
+export const getHeadingLeafFormats = (
+  levels: readonly number[],
+  options?: { activeFormat?: LeafFormat; maxCount?: number }
+) => {
+  if (levels.length === 0) return [];
+
+  const allowed = new Set<number>(levels);
+  const filtered = HEADING_LEAF_FORMATS.filter(
+    ([value], index) =>
+      allowed.has(index + 1) || value === options?.activeFormat
+  );
+
+  return options?.maxCount === undefined
+    ? filtered
+    : filtered.slice(0, options.maxCount);
+};
+
 export const isWrappedInBlockquote = (
   editor: Editor,
   entries: ReturnType<Editor['read']['nodes']['blocks']>
@@ -163,7 +199,7 @@ export const turnIntoLeaf = defineCommand<
   locate: false,
 });
 
-const isLeafFormatAvailable = (editor: Editor, format: LeafFormat) => {
+export const isLeafFormatAvailable = (editor: Editor, format: LeafFormat) => {
   if (isListFormat(format)) return editor.plugin(BaseListPlugin).installed;
 
   const level = headingLevelOf(format);

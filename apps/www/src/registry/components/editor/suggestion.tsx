@@ -31,6 +31,7 @@ import * as React from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import { watchSuggestionThreads } from '@/registry/lib/suggestion-threads';
 
 const escapeCssString = (value: string) =>
   Array.from(value)
@@ -154,8 +155,6 @@ function SuggestionRefusals() {
   return null;
 }
 
-type RuntimeEditor = ReturnType<typeof useEditor>;
-
 const HOVER_INTENT_DELAY_MS = 250;
 const HOVER_LEAVE_DELAY_MS = 250;
 // A pointer must travel this far before a typing or click suppression lifts,
@@ -208,33 +207,6 @@ const rectNearPointer = ({ span, x, y }: HoverTarget) => {
   }
 
   return nearest ?? span.getBoundingClientRect();
-};
-
-// A decision closes each conversation whose suggestion it settled, including
-// related suggestions decided alongside. Resolving keeps the messages, and a
-// failed resolve must not undo the decision.
-const watchSuggestionThreads = (editor: RuntimeEditor) => {
-  const comments = editor.plugin(CommentsPlugin);
-  const pending = comments.installed
-    ? comments.api.getThreads().flatMap(({ id, resolution, target }) => {
-        if (resolution !== null || target.type !== 'change') return [];
-        const attachment = comments.api.attachment(id);
-        return attachment?.type === 'change' && attachment.status === 'pending'
-          ? [id]
-          : [];
-      })
-    : [];
-
-  return () => {
-    for (const id of pending) {
-      const attachment = comments.api.attachment(id);
-      if (attachment?.type === 'change' && attachment.status !== 'pending') {
-        void Promise.resolve()
-          .then(() => comments.api.resolve(id, { history: 'skip' }))
-          .catch(() => undefined);
-      }
-    }
-  };
 };
 
 const focusReviewComposer = (ownerDocument: Document, groupId: string) => {

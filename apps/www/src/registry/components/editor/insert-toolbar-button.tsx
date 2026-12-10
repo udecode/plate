@@ -64,6 +64,7 @@ import {
   ToolbarButton,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
+import { getConfiguredHeadingLevels } from '@/registry/lib/turn-into-block';
 
 import { linkPlugin } from './link';
 import {
@@ -103,7 +104,7 @@ function getGroups(
   const advancedBlocks: Item[] = [];
   const inline: Item[] = [];
   const paragraph = editor.plugin(BaseParagraphPlugin);
-  const heading = editor.plugin(BaseHeadingPlugin);
+  const headingLevels = getConfiguredHeadingLevels(editor);
   const list = editor.plugin(BaseListPlugin);
   const table = editor.plugin(BaseTablePlugin);
   const codeBlock = editor.plugin(BaseCodeBlockPlugin);
@@ -132,7 +133,9 @@ function getGroups(
     });
   }
 
-  if (heading.installed) {
+  if (headingLevels.length > 0) {
+    const allowedHeadingLevels = new Set<number>(headingLevels);
+
     (
       [
         ['heading-1', 'Heading 1', <Heading1Icon key="heading-1" />, 1],
@@ -140,6 +143,8 @@ function getGroups(
         ['heading-3', 'Heading 3', <Heading3Icon key="heading-3" />, 3],
       ] as const
     ).forEach(([value, label, icon, level]) => {
+      if (!allowedHeadingLevels.has(level)) return;
+
       basicBlocks.push({
         icon,
         label,

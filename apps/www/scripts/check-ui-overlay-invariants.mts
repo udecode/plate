@@ -141,22 +141,55 @@ const TW_ANIMATE_STYLESHEET_FILES = new Set([
   'private-apps/space/src/styles/globals.css',
 ]);
 
-const TOOLTIP_NO_EXIT_FADE_FILES = new Set([
+const TOOLBAR_ADAPTER_FILES = new Set([
   'apps/www/src/registry/bases/base/toolbar.tsx',
-  'apps/www/src/registry/bases/base/tooltip.tsx',
   'apps/www/src/registry/bases/radix/toolbar.tsx',
-  'apps/www/src/registry/bases/radix/tooltip.tsx',
   'apps/www/src/registry/bases/ui-sdk/toolbar.tsx',
-  'apps/www/src/registry/bases/ui-sdk/tooltip.tsx',
   'private-apps/agent/src/registry/components/editor/toolbar.tsx',
+  'private-apps/paper/src/registry/components/editor/toolbar.tsx',
+  'private-apps/space/src/registry/components/editor/toolbar.tsx',
+]);
+
+const TOOLTIP_NO_EXIT_FADE_FILES = new Set([
+  'apps/www/src/registry/bases/base/tooltip.tsx',
+  'apps/www/src/registry/bases/radix/tooltip.tsx',
+  'apps/www/src/registry/bases/ui-sdk/tooltip.tsx',
   'private-apps/agent/src/registry/components/editor/tooltip.tsx',
   'private-apps/paper/src/components/ui/tooltip.tsx',
-  'private-apps/paper/src/registry/components/editor/toolbar.tsx',
   'private-apps/paper/src/registry/components/editor/tooltip.tsx',
   'private-apps/space/src/components/ui/tooltip.tsx',
-  'private-apps/space/src/registry/components/editor/toolbar.tsx',
   'private-apps/space/src/registry/components/editor/tooltip.tsx',
 ]);
+
+const HEADING_MENU_FILES = new Set([
+  'apps/www/src/registry/components/editor/block-menu.tsx',
+  'apps/www/src/registry/components/editor/insert-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/turn-into-toolbar-button.tsx',
+  'private-apps/agent/src/registry/components/editor/block-menu.tsx',
+  'private-apps/agent/src/registry/components/editor/turn-into-toolbar-button.tsx',
+  'private-apps/paper/src/registry/components/editor/block-menu.tsx',
+  'private-apps/paper/src/registry/components/editor/insert-toolbar-button.tsx',
+  'private-apps/paper/src/registry/components/editor/turn-into-toolbar-button.tsx',
+  'private-apps/space/src/registry/components/editor/block-menu.tsx',
+  'private-apps/space/src/registry/components/editor/insert-toolbar-button.tsx',
+  'private-apps/space/src/registry/components/editor/turn-into-toolbar-button.tsx',
+]);
+
+const SUGGESTION_THREAD_OWNER_SUFFIX =
+  '/src/registry/lib/suggestion-threads.ts';
+
+const EXTRA_SUGGESTION_THREAD_CALLER_FILES = new Set([
+  'apps/www/src/previews/mobile-diff/mobile-diff-engine.ts',
+]);
+
+const FIXED_TOOLBAR_BLOCK_FILES = new Set([
+  'apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx',
+  'apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx',
+  'apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx',
+  'apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx',
+]);
+
+const INNER_HORIZONTAL_SCROLL_RE = /\boverflow-x-(?:auto|scroll)\b/u;
 
 const TOOLTIP_POINTER_EVENTS_NONE_FILES = new Set([
   ...TOOLTIP_NO_EXIT_FADE_FILES,
@@ -274,8 +307,89 @@ export function checkUiOverlaySource(
   let resolvesDialogPortalInTooltip = false;
   let guardsRadixMenubarRoot = false;
   let guardsRadixMenubarContent = false;
+  let importsEditorTooltipInToolbar = false;
+  let readsConfiguredHeadingLevels = false;
+  let fixedToolbarDepth = 0;
 
   const visit = (node: ts.Node) => {
+    if (
+      TOOLBAR_ADAPTER_FILES.has(normalized) &&
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      const spec = node.moduleSpecifier.text;
+
+      if (spec === './tooltip') {
+        importsEditorTooltipInToolbar = true;
+      } else if (spec.endsWith('/ui/tooltip')) {
+        violations.push({
+          file: normalized,
+          fix: "Import Tooltip, TooltipContent, and TooltipTrigger from './tooltip' (@plate/editor-tooltip) instead of raw ui/tooltip so editor-tooltip stays the single owner of tooltip pointer-events, exit-fade suppression, and portal containment.",
+          invariant: 'toolbar-uses-editor-tooltip',
+          line: lineOf(sourceFile, node),
+        });
+      }
+    }
+
+    if (
+      !normalized.endsWith(SUGGESTION_THREAD_OWNER_SUFFIX) &&
+      ((ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === 'watchSuggestionThreads') ||
+        (ts.isFunctionDeclaration(node) &&
+          node.name?.text === 'watchSuggestionThreads'))
+    ) {
+      violations.push({
+        file: normalized,
+        fix: "Import watchSuggestionThreads from '@/registry/lib/suggestion-threads' instead of duplicating it inline.",
+        invariant: 'no-duplicated-watch-suggestion-threads',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
+    if (HEADING_MENU_FILES.has(normalized)) {
+      if (ts.isIdentifier(node) && node.text === 'getConfiguredHeadingLevels') {
+        readsConfiguredHeadingLevels = true;
+      }
+
+      if (ts.isIdentifier(node) && node.text === 'HEADING_LEAF_FORMATS') {
+        violations.push({
+          file: normalized,
+          fix: 'Use getHeadingLeafFormats(getConfiguredHeadingLevels(editor), ...) from lib/turn-into-block.ts instead of iterating raw HEADING_LEAF_FORMATS.',
+          invariant: 'heading-formats-respect-configured-levels',
+          line: lineOf(sourceFile, node),
+        });
+      }
+    }
+
+    const isFixedToolbarElement =
+      ts.isJsxElement(node) &&
+      ts.isIdentifier(node.openingElement.tagName) &&
+      node.openingElement.tagName.text === 'FixedToolbar';
+
+    if (
+      fixedToolbarDepth > 0 &&
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))
+    ) {
+      const classNameAttr = node.attributes.properties.find(
+        (attr) =>
+          ts.isJsxAttribute(attr) &&
+          ts.isIdentifier(attr.name) &&
+          attr.name.text === 'className'
+      );
+
+      if (
+        classNameAttr &&
+        INNER_HORIZONTAL_SCROLL_RE.test(classNameAttr.getText(sourceFile))
+      ) {
+        violations.push({
+          file: normalized,
+          fix: 'Do not nest an overflow-x-auto/overflow-x-scroll wrapper inside <FixedToolbar>; put <FixedToolbar> directly on the scrollable track beside sibling end controls so built-in fade/steppers and ToolbarOverlayProvider scroll-dismiss stay active.',
+          invariant: 'fixed-toolbar-no-inner-scroller',
+          line: lineOf(sourceFile, classNameAttr),
+        });
+      }
+    }
     if (
       DISCUSSION_FILES.has(normalized) &&
       ts.isImportDeclaration(node) &&
@@ -642,6 +756,15 @@ export function checkUiOverlaySource(
       });
     }
 
+    if (isFixedToolbarElement) {
+      fixedToolbarDepth += 1;
+      for (const child of node.children) {
+        visit(child);
+      }
+      fixedToolbarDepth -= 1;
+      return;
+    }
+
     ts.forEachChild(node, visit);
   };
 
@@ -755,6 +878,24 @@ export function checkUiOverlaySource(
     }
   }
 
+  if (TOOLBAR_ADAPTER_FILES.has(normalized) && !importsEditorTooltipInToolbar) {
+    violations.push({
+      file: normalized,
+      fix: "Import Tooltip, TooltipContent, and TooltipTrigger from './tooltip' (@plate/editor-tooltip) so toolbar tooltips inherit Plate's tooltip contract from one owner.",
+      invariant: 'toolbar-uses-editor-tooltip',
+      line: 1,
+    });
+  }
+
+  if (HEADING_MENU_FILES.has(normalized) && !readsConfiguredHeadingLevels) {
+    violations.push({
+      file: normalized,
+      fix: 'Filter heading items through getConfiguredHeadingLevels from lib/turn-into-block.ts so unconfigured BaseHeadingPlugin levels stay hidden.',
+      invariant: 'heading-formats-respect-configured-levels',
+      line: 1,
+    });
+  }
+
   return violations;
 }
 
@@ -835,6 +976,18 @@ function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   }
 
   for (const rel of RADIX_MENUBAR_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
+  for (const rel of EXTRA_SUGGESTION_THREAD_CALLER_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
+  for (const rel of FIXED_TOOLBAR_BLOCK_FILES) {
     if (fs.existsSync(path.join(rootDir, rel))) {
       files.push(rel);
     }

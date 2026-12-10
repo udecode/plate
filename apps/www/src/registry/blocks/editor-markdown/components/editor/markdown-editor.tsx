@@ -558,10 +558,13 @@ export function MarkdownEditor({
             emitMarkdown(nextMarkdown);
           }}
         >
-          <FixedToolbar className="justify-between gap-2 rounded-none border-b bg-background/95 px-2 py-1.5 backdrop-blur-sm">
-            <div
+          <div
+            className="flex items-center justify-between gap-2 border-b bg-background/95 px-2 py-1.5 backdrop-blur-sm print:hidden"
+            data-editor-keep-selection-visible=""
+          >
+            <FixedToolbar
               className={cn(
-                'flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pr-7 [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)] scrollbar-none sm:pr-0 sm:[mask-image:none]',
+                'w-auto min-w-0 flex-1 shrink justify-start gap-0.5 rounded-none border-b-0 bg-transparent p-0',
                 isSource && 'pointer-events-none opacity-40'
               )}
             >
@@ -603,7 +606,7 @@ export function MarkdownEditor({
                 <MarkdownImageToolbarButton disabled={isSource} />
                 <MarkdownHorizontalRuleButton disabled={isSource} />
               </ToolbarGroup>
-            </div>
+            </FixedToolbar>
             <div
               aria-label="Editor mode"
               className="inline-flex shrink-0 items-center rounded-md border bg-muted/50 p-0.5 text-xs"
@@ -638,7 +641,7 @@ export function MarkdownEditor({
                 Source
               </button>
             </div>
-          </FixedToolbar>
+          </div>
 
           {isSource ? (
             <textarea

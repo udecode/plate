@@ -13,19 +13,16 @@ import * as React from 'react';
 
 import { toggleVariants } from '@/registry/bases/ui-sdk/ui/toggle';
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/registry/bases/ui-sdk/ui/tooltip';
-import {
+  ToolbarGroup,
+  ToolbarMenuGroup,
   ToolbarOverlayProvider,
-  useOverlayPortalContainer,
+  ToolbarSplitButton,
+  type ToolbarTooltipSide,
   useToolbarOverlayButtonProps,
+  useToolbarTooltipSide,
 } from '@/registry/components/editor/toolbar-overlay';
 
-type TooltipSide = React.ComponentProps<typeof TooltipContent>['side'];
-
-const ToolbarTooltipSideContext = React.createContext<TooltipSide>(undefined);
+import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip';
 
 export function Toolbar({
   className,
@@ -36,24 +33,23 @@ export function Toolbar({
 }: React.ComponentProps<typeof ToolbarPrimitiveRoot> & {
   onOverlayOpenChange?: (open: boolean) => void;
   ref?: React.Ref<HTMLDivElement>;
-  tooltipSide?: TooltipSide;
+  tooltipSide?: ToolbarTooltipSide;
 }) {
   const [element, setElement] = React.useState<HTMLDivElement | null>(null);
   const rootRef = useComposedRef(ref, setElement);
 
   return (
-    <ToolbarTooltipSideContext.Provider value={tooltipSide}>
-      <ToolbarOverlayProvider
-        element={element}
-        onOpenChange={onOverlayOpenChange}
-      >
-        <ToolbarPrimitiveRoot
-          ref={rootRef}
-          className={cn('relative flex select-none items-center', className)}
-          {...props}
-        />
-      </ToolbarOverlayProvider>
-    </ToolbarTooltipSideContext.Provider>
+    <ToolbarOverlayProvider
+      element={element}
+      onOpenChange={onOverlayOpenChange}
+      tooltipSide={tooltipSide}
+    >
+      <ToolbarPrimitiveRoot
+        ref={rootRef}
+        className={cn('relative flex select-none items-center', className)}
+        {...props}
+      />
+    </ToolbarOverlayProvider>
   );
 }
 
@@ -106,15 +102,7 @@ export function ToolbarButton({
   'children' | 'render'
 > &
   VariantProps<typeof toggleVariants>) {
-  const [buttonEl, setButtonEl] = React.useState<HTMLButtonElement | null>(
-    null
-  );
-  const buttonRef = useComposedRef(ref, setButtonEl);
-  const defaultTooltipSide = React.useContext(ToolbarTooltipSideContext);
-  const body = useOverlayPortalContainer(
-    buttonEl,
-    tooltipContentProps?.container
-  );
+  const defaultTooltipSide = useToolbarTooltipSide();
 
   const overlayButtonProps = useToolbarOverlayButtonProps({
     'aria-expanded': props['aria-expanded'],
@@ -128,7 +116,7 @@ export function ToolbarButton({
 
   const button = (
     <ToolbarPrimitiveButton
-      ref={buttonRef}
+      ref={ref}
       className={cn(
         toggleVariants({ size, variant }),
         'shrink-0 cursor-pointer',
@@ -160,33 +148,13 @@ export function ToolbarButton({
     <Tooltip {...tooltipProps}>
       <TooltipTrigger render={button} {...tooltipTriggerProps} />
       <TooltipContent
-        container={body}
         side={defaultTooltipSide}
         sideOffset={4}
         {...tooltipContentProps}
-        className={cn(
-          'pointer-events-none data-closed:invisible data-closed:animate-none! data-instant:animate-none!',
-          tooltipContentProps?.className
-        )}
       >
         {tooltip}
       </TooltipContent>
     </Tooltip>
-  );
-}
-
-export function ToolbarSplitButton({
-  className,
-  pressed,
-  ...props
-}: React.ComponentPropsWithoutRef<'div'> & { pressed?: boolean }) {
-  return (
-    <div
-      className={cn('group flex gap-0 px-0 hover:bg-transparent', className)}
-      data-pressed={pressed || undefined}
-      role="group"
-      {...props}
-    />
   );
 }
 
@@ -268,28 +236,6 @@ export function ToolbarSplitButtonSecondary({
   );
 }
 
-export function ToolbarGroup({
-  children,
-  className,
-}: React.ComponentProps<'div'>) {
-  return (
-    <div
-      className={cn(
-        'group/toolbar-group',
-        'relative hidden shrink-0 has-[button]:flex',
-        className
-      )}
-    >
-      <div className="flex shrink-0 items-center">{children}</div>
-
-      <div
-        className="mx-1.5 h-6 w-px bg-border group-last/toolbar-group:hidden!"
-        aria-hidden="true"
-      />
-    </div>
-  );
-}
-
 export function ToolbarInput({
   className,
   ...props
@@ -306,32 +252,4 @@ export function ToolbarInput({
   );
 }
 
-export function ToolbarMenuGroup({
-  children,
-  className,
-  label,
-  ...props
-}: React.ComponentProps<'div'> & { label?: string }) {
-  return (
-    <div
-      role="group"
-      {...props}
-      className={cn(
-        'hidden',
-        'group/menu-group my-1.5 border-border',
-        'has-[[role=gridcell]]:block has-[[role=menuitem]]:block has-[[role=menuitemcheckbox]]:block has-[[role=menuitemradio]]:block has-[[role=option]]:block has-[[data-slot=color-picker-swatch-item]]:block',
-        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:border-t',
-        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:border-solid',
-        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:pt-1.5',
-        className
-      )}
-    >
-      {label && (
-        <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground select-none">
-          {label}
-        </div>
-      )}
-      {children}
-    </div>
-  );
-}
+export { ToolbarGroup, ToolbarMenuGroup, ToolbarSplitButton };

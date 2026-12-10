@@ -23,7 +23,6 @@ import {
 import {
   BaseBlockquotePlugin,
   BaseCodeBlockPlugin,
-  BaseHeadingPlugin,
   BaseListPlugin,
   ElementApi,
   PathApi,
@@ -58,10 +57,12 @@ import {
   useFormatShortcut,
 } from '@/registry/hooks/use-shortcut-props';
 import {
+  getConfiguredHeadingLevels,
+  getHeadingLeafFormats,
   getLeafFormat,
+  getLeafFormatLabel,
   getLeafFormatShortcutKeys,
   getRefusedLeafFormats,
-  HEADING_LEAF_FORMATS,
   type LeafFormat,
   LIST_LEAF_FORMATS,
   readBlocks,
@@ -309,44 +310,6 @@ const getRefusedItems = (editor: Editor) => {
   return refused;
 };
 
-const getTurnIntoLabel = (value: LeafFormat | undefined) => {
-  switch (value) {
-    case 'bulleted': {
-      return 'Bulleted list';
-    }
-    case 'numbered': {
-      return 'Numbered list';
-    }
-    case 'task': {
-      return 'To-do list';
-    }
-    case 'heading-1': {
-      return 'Heading 1';
-    }
-    case 'heading-2': {
-      return 'Heading 2';
-    }
-    case 'heading-3': {
-      return 'Heading 3';
-    }
-    case 'heading-4': {
-      return 'Heading 4';
-    }
-    case 'heading-5': {
-      return 'Heading 5';
-    }
-    case 'heading-6': {
-      return 'Heading 6';
-    }
-    case 'text': {
-      return 'Text';
-    }
-    default: {
-      return 'Mixed';
-    }
-  }
-};
-
 function TurnIntoLeafItem({
   children,
   disabled,
@@ -413,7 +376,7 @@ export function TurnIntoToolbarButton({
     { dependsOn: 'selection' }
   );
   const formatShortcut = useFormatShortcut();
-  const heading = editor.plugin(BaseHeadingPlugin);
+  const headingLevels = useEditorSelector(getConfiguredHeadingLevels);
   const list = editor.plugin(BaseListPlugin);
   const quote = editor.plugin(BaseBlockquotePlugin);
   const callout = editor.plugin(BaseCalloutPlugin);
@@ -421,7 +384,7 @@ export function TurnIntoToolbarButton({
   const code = editor.plugin(BaseCodeBlockPlugin);
   const columns = editor.plugin(BaseColumnGroupPlugin);
   const codeActive = code.installed && structural.code.active;
-  const triggerLabel = codeActive ? 'Code' : getTurnIntoLabel(leafValue);
+  const triggerLabel = codeActive ? 'Code' : getLeafFormatLabel(leafValue);
   const card = variant === 'card';
   const leafItems: LeafItem[] = [
     {
@@ -433,8 +396,8 @@ export function TurnIntoToolbarButton({
     },
   ];
 
-  if (heading.installed) {
-    HEADING_LEAF_FORMATS.forEach(([value, label]) => {
+  getHeadingLeafFormats(headingLevels, { activeFormat: leafValue }).forEach(
+    ([value, label]) => {
       leafItems.push({
         icon: HEADING_ICONS[value],
         label,
@@ -442,8 +405,8 @@ export function TurnIntoToolbarButton({
         value,
         onSelect: () => setLeafFormat(editor, value, { skipIfActive: true }),
       });
-    });
-  }
+    }
+  );
 
   if (list.installed) {
     LIST_LEAF_FORMATS.forEach(([type, label]) => {

@@ -16,7 +16,6 @@ import {
   type AuthoredView,
 } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
-import { CommentsPlugin } from 'platejs/comments/react';
 import { BaseLockPlugin, isLockRefusal } from 'platejs/lock';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
@@ -39,6 +38,7 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUser } from '@/registry/components/editor/user-directory';
+import { watchSuggestionThreads } from '@/registry/lib/suggestion-threads';
 
 const MODE_ITEMS = {
   editing: {
@@ -233,32 +233,6 @@ const selectionPlaces = (editor: Editor): ReadonlyArray<Location | NodeKey> => {
 
 const sameAuthorIds = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id, index) => id === b[index]);
-
-// A decision closes each conversation whose suggestion it settled. Resolving
-// keeps the messages, and a failed resolve must not undo the decision.
-const watchSuggestionThreads = (editor: Editor) => {
-  const comments = editor.plugin(CommentsPlugin);
-  const pending = comments.installed
-    ? comments.api.getThreads().flatMap(({ id, resolution, target }) => {
-        if (resolution !== null || target.type !== 'change') return [];
-        const attachment = comments.api.attachment(id);
-        return attachment?.type === 'change' && attachment.status === 'pending'
-          ? [id]
-          : [];
-      })
-    : [];
-
-  return () => {
-    for (const id of pending) {
-      const attachment = comments.api.attachment(id);
-      if (attachment?.type === 'change' && attachment.status !== 'pending') {
-        void Promise.resolve()
-          .then(() => comments.api.resolve(id, { history: 'skip' }))
-          .catch(() => undefined);
-      }
-    }
-  };
-};
 
 function DecideItems({ readOnly }: { readOnly: boolean }) {
   const editor = useEditor();

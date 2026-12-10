@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import {
   BaseBlockquotePlugin,
-  BaseHeadingPlugin,
   BaseIndentPlugin,
   BaseListPlugin,
   BaseTextAlignPlugin,
@@ -104,10 +103,11 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useCoarsePointer } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import {
+  getConfiguredHeadingLevels,
+  getHeadingLeafFormats,
   getLeafFormat,
   getLeafFormatShortcutKeys,
   getRefusedLeafFormats,
-  HEADING_LEAF_FORMATS,
   isWrappedInBlockquote,
   type LeafFormat,
   LIST_LEAF_FORMATS,
@@ -229,31 +229,20 @@ function useBlockMenuState() {
         a.remove === b.remove,
     }
   );
-  const headingLevels = useEditorSelector((current) => {
-    const heading = current.plugin(BaseHeadingPlugin);
-
-    return heading.installed ? heading.store.get().levels : null;
-  });
-  const allowedHeadingLevels = headingLevels
-    ? new Set<number>(headingLevels)
-    : null;
+  const headingLevels = useEditorSelector(getConfiguredHeadingLevels);
   const leafItems = [
     {
       label: 'Text',
       value: 'text' as const,
       onSelect: () => setLeafFormat(editor, 'text'),
     },
-    ...(allowedHeadingLevels
-      ? HEADING_LEAF_FORMATS.filter((_, index) =>
-          allowedHeadingLevels.has(index + 1)
-        )
-          .slice(0, 3)
-          .map(([value, label]) => ({
-            label,
-            value,
-            onSelect: () => setLeafFormat(editor, value),
-          }))
-      : []),
+    ...getHeadingLeafFormats(headingLevels, { maxCount: 3 }).map(
+      ([value, label]) => ({
+        label,
+        value,
+        onSelect: () => setLeafFormat(editor, value),
+      })
+    ),
     ...(editor.plugin(BaseListPlugin).installed
       ? LIST_LEAF_FORMATS.map(([value, label]) => ({
           label,

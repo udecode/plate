@@ -9,15 +9,17 @@ import * as React from 'react';
 
 import { toggleVariants } from '@/registry/bases/base/ui/toggle';
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/registry/bases/base/ui/tooltip';
-import {
   getOwnerWindow,
+  ToolbarGroup,
+  ToolbarMenuGroup,
   ToolbarOverlayProvider,
+  ToolbarSplitButton,
+  type ToolbarTooltipSide,
   useToolbarOverlayButtonProps,
+  useToolbarTooltipSide,
 } from '@/registry/components/editor/toolbar-overlay';
+
+import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip';
 
 function isToolbarItemVisible(item: HTMLElement, root: Element): boolean {
   const view = getOwnerWindow(item);
@@ -40,10 +42,6 @@ function isToolbarItemVisible(item: HTMLElement, root: Element): boolean {
   return true;
 }
 
-type TooltipSide = React.ComponentProps<typeof TooltipContent>['side'];
-
-const ToolbarTooltipSideContext = React.createContext<TooltipSide>(undefined);
-
 export function Toolbar({
   className,
   onKeyDown,
@@ -54,70 +52,69 @@ export function Toolbar({
 }: ToolbarPrimitive.Root.Props & {
   onOverlayOpenChange?: (open: boolean) => void;
   ref?: React.Ref<HTMLDivElement>;
-  tooltipSide?: TooltipSide;
+  tooltipSide?: ToolbarTooltipSide;
 }) {
   const [element, setElement] = React.useState<HTMLDivElement | null>(null);
   const rootRef = useComposedRef(ref, setElement);
 
   return (
-    <ToolbarTooltipSideContext.Provider value={tooltipSide}>
-      <ToolbarOverlayProvider
-        element={element}
-        onOpenChange={onOverlayOpenChange}
-      >
-        <ToolbarPrimitive.Root
-          ref={rootRef}
-          className={cn('relative flex select-none items-center', className)}
-          onKeyDown={(event) => {
-            onKeyDown?.(event);
-            if (
-              event.defaultPrevented ||
-              (event.key !== 'Home' && event.key !== 'End') ||
-              event.altKey ||
-              event.ctrlKey ||
-              event.metaKey ||
-              event.shiftKey
-            ) {
-              return;
-            }
+    <ToolbarOverlayProvider
+      element={element}
+      onOpenChange={onOverlayOpenChange}
+      tooltipSide={tooltipSide}
+    >
+      <ToolbarPrimitive.Root
+        ref={rootRef}
+        className={cn('relative flex select-none items-center', className)}
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          if (
+            event.defaultPrevented ||
+            (event.key !== 'Home' && event.key !== 'End') ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey
+          ) {
+            return;
+          }
 
-            const target = event.target as Node | null;
-            const targetElement =
-              target && target.nodeType === 1
-                ? (target as Element)
-                : (target?.parentElement ?? null);
+          const target = event.target as Node | null;
+          const targetElement =
+            target && target.nodeType === 1
+              ? (target as Element)
+              : (target?.parentElement ?? null);
 
-            if (
-              !targetElement ||
-              !event.currentTarget.contains(targetElement) ||
-              targetElement.closest(
-                'input, textarea, select, [contenteditable="true"]'
-              )
-            ) {
-              return;
-            }
+          if (
+            !targetElement ||
+            !event.currentTarget.contains(targetElement) ||
+            targetElement.closest(
+              'input, textarea, select, [contenteditable="true"]'
+            )
+          ) {
+            return;
+          }
 
-            const items = Array.from(
-              event.currentTarget.querySelectorAll<HTMLElement>(
-                'button:not(:disabled):not([data-disabled]), [role="button"]:not([aria-disabled="true"]):not([data-disabled])'
-              )
-            ).filter(
-              (candidate) =>
-                !candidate.closest(
-                  '[data-slot="fixed-toolbar-scroll-controls"]'
-                ) && isToolbarItemVisible(candidate, event.currentTarget)
-            );
-            const destination = event.key === 'Home' ? items[0] : items.at(-1);
+          const items = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>(
+              'button:not(:disabled):not([data-disabled]), [role="button"]:not([aria-disabled="true"]):not([data-disabled])'
+            )
+          ).filter(
+            (candidate) =>
+              !candidate.closest(
+                '[data-slot="fixed-toolbar-scroll-controls"]'
+              ) && isToolbarItemVisible(candidate, event.currentTarget)
+          );
+          const destination = event.key === 'Home' ? items[0] : items.at(-1);
 
-            if (destination) {
-              event.preventDefault();
-              destination.focus();
-            }
-          }}
-          {...props}
-        />
-      </ToolbarOverlayProvider>
-    </ToolbarTooltipSideContext.Provider>
+          if (destination) {
+            event.preventDefault();
+            destination.focus();
+          }
+        }}
+        {...props}
+      />
+    </ToolbarOverlayProvider>
   );
 }
 
@@ -165,7 +162,7 @@ export function ToolbarButton({
   >;
 } & Omit<ToolbarPrimitive.Button.Props, 'render'> &
   VariantProps<typeof toggleVariants>) {
-  const defaultTooltipSide = React.useContext(ToolbarTooltipSideContext);
+  const defaultTooltipSide = useToolbarTooltipSide();
   const overlayButtonProps = useToolbarOverlayButtonProps({
     'aria-expanded': props['aria-expanded'],
     'aria-haspopup': props['aria-haspopup'],
@@ -212,29 +209,10 @@ export function ToolbarButton({
         side={defaultTooltipSide}
         sideOffset={4}
         {...tooltipContentProps}
-        className={cn(
-          'pointer-events-none data-closed:invisible data-closed:animate-none! data-instant:animate-none!',
-          tooltipContentProps?.className
-        )}
       >
         {tooltip}
       </TooltipContent>
     </Tooltip>
-  );
-}
-
-export function ToolbarSplitButton({
-  className,
-  pressed,
-  ...props
-}: React.ComponentPropsWithoutRef<'div'> & { pressed?: boolean }) {
-  return (
-    <div
-      className={cn('group flex gap-0 px-0 hover:bg-transparent', className)}
-      data-pressed={pressed || undefined}
-      role="group"
-      {...props}
-    />
   );
 }
 
@@ -319,28 +297,6 @@ export function ToolbarSplitButtonSecondary({
   );
 }
 
-export function ToolbarGroup({
-  children,
-  className,
-}: React.ComponentProps<'div'>) {
-  return (
-    <div
-      className={cn(
-        'group/toolbar-group',
-        'relative hidden shrink-0 has-[button]:flex',
-        className
-      )}
-    >
-      <div className="flex shrink-0 items-center">{children}</div>
-
-      <div
-        className="mx-1.5 h-6 w-px bg-border group-last/toolbar-group:hidden!"
-        aria-hidden="true"
-      />
-    </div>
-  );
-}
-
 export function ToolbarInput({
   className,
   ...props
@@ -357,32 +313,4 @@ export function ToolbarInput({
   );
 }
 
-export function ToolbarMenuGroup({
-  children,
-  className,
-  label,
-  ...props
-}: React.ComponentProps<'div'> & { label?: string }) {
-  return (
-    <div
-      role="group"
-      {...props}
-      className={cn(
-        'hidden',
-        'group/menu-group my-1.5 border-border',
-        'has-[[role=gridcell]]:block has-[[role=menuitem]]:block has-[[role=menuitemcheckbox]]:block has-[[role=menuitemradio]]:block has-[[role=option]]:block has-[[data-slot=color-picker-swatch-item]]:block',
-        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:border-t',
-        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:border-solid',
-        '[[role=group]:has([role=gridcell],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[data-slot=color-picker-swatch-item])~&]:pt-1.5',
-        className
-      )}
-    >
-      {label && (
-        <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground select-none">
-          {label}
-        </div>
-      )}
-      {children}
-    </div>
-  );
-}
+export { ToolbarGroup, ToolbarMenuGroup, ToolbarSplitButton };

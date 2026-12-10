@@ -39,17 +39,25 @@ for (const variant of variants) {
     appRoot,
     `src/registry/bases/${variant}/toolbar.tsx`
   );
+  const tooltipSource = path.join(
+    appRoot,
+    `src/registry/bases/${variant}/tooltip.tsx`
+  );
 
   copyFileSync(
     toolbarSource,
     path.join(sourceRoot, 'components/editor/toolbar.tsx')
   );
-  const toolbar = readFileSync(toolbarSource, 'utf-8');
+  copyFileSync(
+    tooltipSource,
+    path.join(sourceRoot, 'components/editor/tooltip.tsx')
+  );
+  const variantSources = `${readFileSync(toolbarSource, 'utf-8')}\n${readFileSync(tooltipSource, 'utf-8')}`;
 
   // Some copies import the /create page's icon placeholder, which this
-  // fixture's paths do not map, so copy only the ones the toolbar imports.
+  // fixture's paths do not map, so copy only the ones the toolbar or tooltip imports.
   for (const name of SHADCN_UI_COPIES.filter((copy) =>
-    toolbar.includes(`'@/registry/bases/${variant}/ui/${copy}'`)
+    variantSources.includes(`'@/registry/bases/${variant}/ui/${copy}'`)
   )) {
     copyFileSync(
       path.join(appRoot, 'src/registry', getShadcnCopyPath(variant, name)),

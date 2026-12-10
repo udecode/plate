@@ -27,6 +27,18 @@ export const registryLib: Registry['items'] = [
   },
   {
     description:
+      'Auto-resolves settled change-target comment threads without pushing extra undo steps.',
+    files: [
+      {
+        path: 'lib/suggestion-threads.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'suggestion-threads',
+    type: 'registry:lib',
+  },
+  {
+    description:
       'Shared leaf block conversion helpers for Block Menu and Turn Into.',
     files: [
       {

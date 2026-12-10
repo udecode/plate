@@ -22,7 +22,6 @@ import {
   useActiveAuthored,
   useAuthoredGroups,
 } from 'platejs/authored/react';
-import { CommentsPlugin } from 'platejs/comments/react';
 import { isHotkey } from 'platejs/dom';
 import { isLockRefusal } from 'platejs/lock';
 import {
@@ -50,6 +49,7 @@ import {
   isAIAuthorId,
   useUser,
 } from '@/registry/components/editor/user-directory';
+import { watchSuggestionThreads } from '@/registry/lib/suggestion-threads';
 
 const PREV_HUNK_KEYS = [
   'shift+f7',
@@ -136,32 +136,6 @@ const isComposingKey = (event: KeyboardEvent) =>
   event.isComposing ||
   // oxlint-disable-next-line typescript/no-deprecated -- Safari can clear isComposing before the final IME key event.
   event.keyCode === 229;
-
-const watchSuggestionThreads = (editor: Editor) => {
-  const comments = editor.plugin(CommentsPlugin);
-  const pending = comments.installed
-    ? comments.api.getThreads().flatMap(({ id, resolution, target }) => {
-        if (resolution !== null || target.type !== 'change') return [];
-        const attachment = comments.api.attachment(id);
-
-        return attachment?.type === 'change' && attachment.status === 'pending'
-          ? [id]
-          : [];
-      })
-    : [];
-
-  return () => {
-    for (const id of pending) {
-      const attachment = comments.api.attachment(id);
-
-      if (attachment?.type === 'change' && attachment.status !== 'pending') {
-        void Promise.resolve()
-          .then(() => comments.api.resolve(id, { history: 'skip' }))
-          .catch(() => undefined);
-      }
-    }
-  };
-};
 
 const matchingEditorHost = (
   editor: Editor,

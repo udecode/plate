@@ -85,6 +85,7 @@ import {
   useUser,
 } from '@/registry/components/editor/user-directory';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
+import { watchSuggestionThreads } from '@/registry/lib/suggestion-threads';
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
@@ -853,33 +854,6 @@ const sameSuggestionText = (
 ) =>
   sameLines(left.descriptions, right.descriptions) &&
   sameLines(left.reasons, right.reasons);
-
-// A decision closes each conversation whose suggestion it settled, including
-// related suggestions decided alongside. Resolving keeps the messages, and a
-// failed resolve must not undo the decision.
-const watchSuggestionThreads = (editor: RuntimeEditor) => {
-  const comments = editor.plugin(CommentsPlugin);
-  const pending = comments.installed
-    ? comments.api.getThreads().flatMap(({ id, resolution, target }) => {
-        if (resolution !== null || target.type !== 'change') return [];
-        const attachment = comments.api.attachment(id);
-        return attachment?.type === 'change' && attachment.status === 'pending'
-          ? [id]
-          : [];
-      })
-    : [];
-
-  return () => {
-    for (const id of pending) {
-      const attachment = comments.api.attachment(id);
-      if (attachment?.type === 'change' && attachment.status !== 'pending') {
-        void Promise.resolve()
-          .then(() => comments.api.resolve(id, { history: 'skip' }))
-          .catch(() => undefined);
-      }
-    }
-  };
-};
 
 export function SuggestionDiscussionCard({
   createdAt,
@@ -1845,6 +1819,24 @@ function DiscussionPopover({
       equalityFn: sameGroups,
     }
   );
+  const activeThreadCreatedAt = useEditorSelector(
+    () =>
+      new Map(
+        activeCommentIds.flatMap((id) => {
+          const createdAt = threadIndex.threadBlocks.has(id)
+            ? comments.getThread(id)?.createdAt
+            : undefined;
+
+          return createdAt ? [[id, createdAt] as const] : [];
+        })
+      ),
+    {
+      dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
+      equalityFn: (left, right) =>
+        left.size === right.size &&
+        [...left].every(([id, createdAt]) => right.get(id) === createdAt),
+    }
+  );
   const activeItems: DiscussionItem[] = React.useMemo(() => {
     const activeOrder = new Map(
       activeCommentIds.map((id, index) => [id, index])
@@ -1853,13 +1845,13 @@ function DiscussionPopover({
     return [
       ...activeCommentIds.flatMap((id): readonly CommentItem[] => {
         const blockKeys = threadIndex.threadBlocks.get(id);
-        const thread = blockKeys ? comments.getThread(id) : undefined;
-        if (!blockKeys || !thread) return [];
+        const createdAt = activeThreadCreatedAt.get(id);
+        if (!blockKeys || !createdAt) return [];
 
         return [
           {
             blockKeys,
-            createdAt: new Date(thread.createdAt),
+            createdAt: new Date(createdAt),
             id,
             kind: 'comment' as const,
           },
@@ -1874,13 +1866,32 @@ function DiscussionPopover({
   }, [
     activeCommentIds,
     activeGroups,
-    comments,
+    activeThreadCreatedAt,
     threadIndex.threadBlocks,
     threads,
   ]);
   const targetOrderRevision = useEditorSelector(
     (current) => (targetKey ? current.read.revision() : null),
     { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
+  );
+  const blockThreadIds = targetKey
+    ? (threadIndex.blockThreads.get(targetKey) ?? NO_IDS)
+    : NO_IDS;
+  const targetThreadCreatedAt = useEditorSelector(
+    () =>
+      new Map(
+        blockThreadIds.flatMap((id) => {
+          const createdAt = comments.getThread(id)?.createdAt;
+
+          return createdAt ? [[id, createdAt] as const] : [];
+        })
+      ),
+    {
+      dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
+      equalityFn: (left, right) =>
+        left.size === right.size &&
+        [...left].every(([id, createdAt]) => right.get(id) === createdAt),
+    }
   );
   const targetItems = React.useMemo(() => {
     void targetOrderRevision;
@@ -1900,16 +1911,15 @@ function DiscussionPopover({
       return range ? RangeApi.start(range) : null;
     };
 
-    const blockThreadIds = threadIndex.blockThreads.get(targetKey) ?? NO_IDS;
     const blockComments = blockThreadIds.flatMap(
       (id): readonly CommentItem[] => {
-        const thread = comments.getThread(id);
-        if (!thread) return [];
+        const createdAt = targetThreadCreatedAt.get(id);
+        if (!createdAt) return [];
 
         return [
           {
             blockKeys: threadIndex.threadBlocks.get(id) ?? [],
-            createdAt: new Date(thread.createdAt),
+            createdAt: new Date(createdAt),
             id,
             kind: 'comment' as const,
           },
@@ -1929,12 +1939,13 @@ function DiscussionPopover({
       .toSorted(compareDiscussionOrder)
       .map(({ item }) => item);
   }, [
+    blockThreadIds,
     comments,
     presentationView,
     targetGroups,
     targetKey,
     targetOrderRevision,
-    threadIndex.blockThreads,
+    targetThreadCreatedAt,
     threadIndex.threadBlocks,
     threads,
   ]);

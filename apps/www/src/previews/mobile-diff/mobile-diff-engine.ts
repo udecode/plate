@@ -14,9 +14,10 @@ import {
   AuthoredPlugin,
   type AuthoredResult,
 } from 'platejs/authored';
-import { CommentsPlugin } from 'platejs/comments/react';
 import { isLockRefusal } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
+
+import { watchSuggestionThreads } from '@/registry/lib/suggestion-threads';
 
 export type SwipeAxisLock = 'horizontal' | 'none' | 'vertical';
 
@@ -570,32 +571,6 @@ export const firstGroupRange = (
   }
 
   return authored.read.change(groupId)?.ranges[0] ?? null;
-};
-
-const watchSuggestionThreads = (editor: Editor) => {
-  const comments = editor.plugin(CommentsPlugin);
-  const pending = comments.installed
-    ? comments.api.getThreads().flatMap(({ id, resolution, target }) => {
-        if (resolution !== null || target.type !== 'change') return [];
-        const attachment = comments.api.attachment(id);
-
-        return attachment?.type === 'change' && attachment.status === 'pending'
-          ? [id]
-          : [];
-      })
-    : [];
-
-  return () => {
-    for (const id of pending) {
-      const attachment = comments.api.attachment(id);
-
-      if (attachment?.type === 'change' && attachment.status !== 'pending') {
-        void Promise.resolve()
-          .then(() => comments.api.resolve(id, { history: 'skip' }))
-          .catch(() => undefined);
-      }
-    }
-  };
 };
 
 /**
