@@ -92,6 +92,10 @@ import {
   type TableGridAnchor,
 } from './internal/grid';
 import {
+  resolveDomTable,
+  resolveMeasuredTableColumnWidths,
+} from './internal/measureTableColumnWidths';
+import {
   applyTableMutationPlan,
   applyTableOperations,
   planTableMutation,
@@ -136,6 +140,7 @@ import {
 } from './internal/tabularText';
 import {
   computeEqualColumnWidths,
+  computeSubdividedColumnWidths,
   createTableResize,
   getColumnWidthsWrite,
   getFallbackColumnWidth,
@@ -3018,27 +3023,29 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               const header = selected.cell.header === true;
               const computeSubdividedWidths = () => {
                 if (subdivision.columns <= 1) return null;
-                const currentWidths = getTableColumnSizes(view.table);
 
-                if (!currentWidths) return null;
-                const currentWidth = currentWidths[selected.col] ?? null;
-                const splitWidths: Array<number | null> =
-                  typeof currentWidth === 'number'
-                    ? computeEqualColumnWidths(
-                        subdivision.columns,
-                        currentWidth,
-                        store.get().minColumnWidth
-                      )
-                    : Array.from({ length: subdivision.columns }, () => null);
-                const nextWidths = Array.from(
-                  { length: view.grid.width },
-                  (_, index) => currentWidths[index] ?? null
-                );
+                const { defaultTableWidth, minColumnWidth } = store.get();
+                const storedWidths = getTableColumnSizes(view.table);
+                const measuredWidths = resolveMeasuredTableColumnWidths({
+                  columnCount: view.grid.width,
+                  defaultTableWidth,
+                  domTable: resolveDomTable(
+                    activeEditor.api.dom?.resolveDOMNode(view.tableKey) ?? null
+                  ),
+                  storedWidths,
+                });
 
-                nextWidths.splice(selected.col, 1, ...splitWidths);
-
-                return nextWidths;
+                return computeSubdividedColumnWidths({
+                  colIndex: selected.col,
+                  columnCount: view.grid.width,
+                  defaultTableWidth,
+                  measuredWidths,
+                  minColumnWidth,
+                  storedWidths,
+                  subdivisionColumns: subdivision.columns,
+                });
               };
+              const nextWidths = computeSubdividedWidths();
 
               if (proposing) {
                 const [bandStart, bandEnd] =
@@ -3127,8 +3134,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
                   view.root
                 );
 
-                const nextWidths = computeSubdividedWidths();
-
                 if (nextWidths) {
                   tx.nodes.set(
                     { columnWidths: nextWidths },
@@ -3205,8 +3210,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
                   path: view.tablePath.concat(selected.row + 1),
                 });
               }
-
-              const nextWidths = computeSubdividedWidths();
 
               if (nextWidths) {
                 ops.push({

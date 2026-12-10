@@ -5,13 +5,13 @@ import type {
   TableResize,
   TableResizeTarget,
 } from '../../../features/table';
-import { getOptionalAuthoredRead } from '../../../internal/authored/optionalAuthored.internal';
-import { useEditor, useEditorReadOnly, useEditorSelector } from '../../core';
-import { bindPointerSession } from '../../utils/bindPointerSession.internal';
 import {
   getContentTableRows,
   resolveMeasuredTableColumnWidths,
-} from './measureTableColumnWidths.internal';
+} from '../../../features/table/lib/internal/measureTableColumnWidths';
+import { getOptionalAuthoredRead } from '../../../internal/authored/optionalAuthored.internal';
+import { useEditor, useEditorReadOnly, useEditorSelector } from '../../core';
+import { bindPointerSession } from '../../utils/bindPointerSession.internal';
 import { TablePlugin } from './TablePlugin';
 
 /** Logical column or row handle passed to `useTableResize`. */

@@ -889,6 +889,14 @@ const isPureColumnSizesMove = (
   return jsonEqual(expected, after);
 };
 
+const isValidColumnSizeEntry = (size: unknown): boolean =>
+  size === null ||
+  (typeof size === 'number' && Number.isFinite(size) && size > 0);
+
+const matchesSiblingColumnSize = (before: unknown, after: unknown): boolean =>
+  jsonEqual(before, after) ||
+  (before === null && isValidColumnSizeEntry(after));
+
 const isPureColumnSizesSplit = (
   mark: Extract<AuthoredMark, { kind: 'format' }>,
   extraColumns: number
@@ -896,14 +904,34 @@ const isPureColumnSizesSplit = (
   const before = Object.hasOwn(mark, 'before') ? mark.before : undefined;
   const after = mark.write.kind === 'set' ? mark.write.value : undefined;
 
-  if (!Array.isArray(before) || !Array.isArray(after)) return false;
+  if (!Array.isArray(after)) return false;
+  if (before === undefined) {
+    return (
+      extraColumns > 0 &&
+      after.length > extraColumns &&
+      after.every(isValidColumnSizeEntry)
+    );
+  }
+  if (!Array.isArray(before)) return false;
   if (after.length !== before.length + extraColumns) return false;
 
   for (let col = 0; col < before.length; col += 1) {
-    if (
-      jsonEqual(before.slice(0, col), after.slice(0, col)) &&
-      jsonEqual(before.slice(col + 1), after.slice(col + 1 + extraColumns))
-    ) {
+    let siblingsMatch = true;
+
+    for (let i = 0; i < col; i += 1) {
+      if (!matchesSiblingColumnSize(before[i], after[i])) {
+        siblingsMatch = false;
+        break;
+      }
+    }
+    if (!siblingsMatch) continue;
+    for (let i = col + 1; i < before.length; i += 1) {
+      if (!matchesSiblingColumnSize(before[i], after[i + extraColumns])) {
+        siblingsMatch = false;
+        break;
+      }
+    }
+    if (siblingsMatch) {
       return true;
     }
   }

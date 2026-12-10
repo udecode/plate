@@ -7,10 +7,19 @@ export const getContentTableRows = (
       !row.hasAttribute('data-editor-root-chrome-ignore')
   );
 
+export const resolveDomTable = (
+  host: HTMLElement | null
+): HTMLTableElement | null => {
+  if (!host) return null;
+  if (host.tagName === 'TABLE') return host as HTMLTableElement;
+
+  return host.querySelector<HTMLTableElement>('table');
+};
+
 /**
  * Measures rendered pixel widths for each logical column of a table.
  * Prefers direct `<col>` elements (excluding `[data-table-control-col]`),
- * then falls back to single-column cell rects in direct table rows.
+ * then falls back to single-column cell rects and remaining table width.
  */
 export const measureTableColumnWidths = (
   table: HTMLTableElement,
@@ -78,7 +87,31 @@ export const measureTableColumnWidths = (
     }
   }
 
-  return widths.every((width) => width !== undefined) ? widths : undefined;
+  let knownTotal = 0;
+  let missingCount = 0;
+
+  for (const width of widths) {
+    if (width === undefined) {
+      missingCount += 1;
+    } else {
+      knownTotal += width;
+    }
+  }
+
+  if (missingCount > 0) {
+    const tableWidth = table.getBoundingClientRect().width;
+    const remaining = tableWidth - knownTotal;
+
+    if (Number.isFinite(remaining) && remaining > 0) {
+      const sharedWidth = remaining / missingCount;
+
+      return widths.map((width) => width ?? sharedWidth);
+    }
+
+    return undefined;
+  }
+
+  return widths as number[];
 };
 
 export const resolveMeasuredTableColumnWidths = ({

@@ -14,6 +14,11 @@ import type {
   TableResizeTarget,
 } from '../../../features/table';
 import { compileTableGrid } from '../../../features/table/lib/internal/grid';
+import {
+  getContentTableRows,
+  measureTableColumnWidths,
+  resolveMeasuredTableColumnWidths,
+} from '../../../features/table/lib/internal/measureTableColumnWidths';
 import { getOptionalAuthoredRead } from '../../../internal/authored/optionalAuthored.internal';
 import {
   useEditor,
@@ -21,11 +26,6 @@ import {
   useEditorSelector,
   usePluginStore,
 } from '../../core';
-import {
-  getContentTableRows,
-  measureTableColumnWidths,
-  resolveMeasuredTableColumnWidths,
-} from './measureTableColumnWidths.internal';
 import { TablePlugin } from './TablePlugin';
 import { type TableResizeHandle, useTableResize } from './useTableResize';
 

@@ -190,6 +190,103 @@ export const computeEqualColumnWidths = (
   );
 };
 
+// Cumulative floor keeps integer seeded widths within the measured table width
+// so fluid tables do not gain a 1px horizontal scrollbar on split.
+const roundMeasuredColumnWidths = (
+  measured: readonly number[],
+  storedWidths: ReadonlyArray<number | null> | undefined
+): number[] => {
+  let acc = 0;
+  let prev = 0;
+
+  return measured.map((width, index) => {
+    const explicit = storedWidths?.[index];
+
+    if (typeof explicit === 'number') {
+      return explicit;
+    }
+
+    acc += width;
+    const next = Math.floor(acc);
+    const rounded = Math.max(1, next - prev);
+
+    prev = next;
+
+    return rounded;
+  });
+};
+
+export const computeSubdividedColumnWidths = ({
+  colIndex,
+  columnCount,
+  defaultTableWidth,
+  measuredWidths,
+  minColumnWidth,
+  storedWidths,
+  subdivisionColumns,
+}: Readonly<{
+  colIndex: number;
+  columnCount: number;
+  defaultTableWidth: number | null;
+  measuredWidths?: readonly number[];
+  minColumnWidth: number;
+  storedWidths: ReadonlyArray<number | null> | undefined;
+  subdivisionColumns: number;
+}>): Array<number | null> | null => {
+  if (subdivisionColumns <= 1 || columnCount <= 0) return null;
+
+  let baseWidths: Array<number | null> | null = null;
+
+  if (
+    storedWidths &&
+    storedWidths.length >= columnCount &&
+    storedWidths
+      .slice(0, columnCount)
+      .every((width) => typeof width === 'number')
+  ) {
+    baseWidths = storedWidths.slice(0, columnCount);
+  } else if (isPositiveFiniteNumber(defaultTableWidth)) {
+    const equalFallback = computeEqualColumnWidths(
+      columnCount,
+      defaultTableWidth,
+      minColumnWidth
+    );
+
+    baseWidths = Array.from(
+      { length: columnCount },
+      (_, index) => storedWidths?.[index] ?? equalFallback[index]
+    );
+  } else if (
+    measuredWidths &&
+    measuredWidths.length === columnCount &&
+    measuredWidths.every(isPositiveFiniteNumber)
+  ) {
+    baseWidths = roundMeasuredColumnWidths(measuredWidths, storedWidths);
+  } else if (storedWidths) {
+    baseWidths = Array.from(
+      { length: columnCount },
+      (_, index) => storedWidths[index] ?? null
+    );
+  }
+
+  if (!baseWidths) return null;
+
+  const currentWidth = baseWidths[colIndex] ?? null;
+  const splitWidths: Array<number | null> =
+    typeof currentWidth === 'number'
+      ? computeEqualColumnWidths(
+          subdivisionColumns,
+          currentWidth,
+          minColumnWidth
+        )
+      : Array.from({ length: subdivisionColumns }, () => null);
+  const nextWidths = [...baseWidths];
+
+  nextWidths.splice(colIndex, 1, ...splitWidths);
+
+  return nextWidths;
+};
+
 export const createTableResize = (
   editor: Editor,
   table: Element,
