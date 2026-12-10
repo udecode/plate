@@ -67,6 +67,7 @@ import {
   copyDocumentState,
   getActiveEditorUpdateId,
   getActiveUpdateRoot,
+  flushDeferredSpecBookmarks,
   getCurrentChildrenRoot,
   getDocumentState,
   getEditorChildrenRoot,
@@ -321,6 +322,7 @@ export const placeSelection = <T>(editor: Editor, write: () => T): T => {
 
   if (!context || PLACING.has(context)) return write();
 
+  flushDeferredSpecBookmarks(context);
   const before = context.caret;
   let result: T;
 
@@ -542,6 +544,7 @@ const PREPARED_TRANSACTION_SPECS = new WeakMap<
     deferValidation: boolean;
     discardedNodeKeys: ReadonlySet<NodeKey>;
     document: object;
+    selectionAssociation?: ApplyDocumentChangeOptions['selectionAssociation'];
   }>
 >();
 
@@ -1172,6 +1175,9 @@ const finalizeTransactionSpecContext = (
       deferValidation: context.deferValidation,
       discardedNodeKeys: new Set(snapshot.discardedNodeKeys),
       document: snapshot.builder.prepare(changes, { classify: false }),
+      ...(context.deferredSpecAssociation
+        ? { selectionAssociation: context.deferredSpecAssociation }
+        : {}),
     })
   );
   if (snapshot.dirtyStateKeys.size > 0) {
@@ -1288,8 +1294,11 @@ const applyTransactionSpecContents = <V extends Value>(
 
   const landing = TRANSACTION_SPEC_LANDINGS.get(spec);
   const carried = TRANSACTION_SPEC_CARETS.get(spec);
+  const selectionAssociation =
+    PREPARED_TRANSACTION_SPECS.get(spec)?.selectionAssociation;
   const options = {
     ...(carried ? { carried } : {}),
+    ...(selectionAssociation ? { selectionAssociation } : {}),
     ...(spec.selection
       ? {
           selection: {
@@ -1461,6 +1470,7 @@ const applyTransactionSpecContents = <V extends Value>(
 
   if (context && spec.selection) markSelectionPlaced(context);
   if (context && carried) {
+    flushDeferredSpecBookmarks(context);
     setDraftCaret(editor, landCarets(editor, context.caret, carried));
   }
   getTransactionSpecHost().landSpecTypedMarks(editor, spec);

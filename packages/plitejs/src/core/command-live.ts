@@ -21,9 +21,7 @@ import {
   isInTransaction,
   registerLazyTransactionSpecResolver,
   withEditorTargetRuntime,
-  withLiveTransactionCheckpoint,
 } from './public-state';
-import { finalizeTransactionRepresentation } from './transaction-spec';
 import { withViewPlacement } from './view-carets';
 
 export const runWithCommandPlacement = <T>(
@@ -174,12 +172,11 @@ const runLiveWriterInTransaction = <
 ): boolean | undefined => {
   const selectionOnly = getCommandRuntime(command).selection;
   const runInTx = (
-    tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>,
-    finalizeAfter: boolean
+    tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
   ) => {
-    const draft = getActiveDocumentChangeBuilder(owner);
-    const wasCanonical = draft.isCanonical;
-    const beforeDoc = selectionOnly ? draft.value : undefined;
+    const beforeDoc = selectionOnly
+      ? getActiveDocumentChangeBuilder(owner).value
+      : undefined;
     const applied = writer(tx);
 
     if (applied === false) return false;
@@ -189,9 +186,6 @@ const runLiveWriterInTransaction = <
         command.id,
         getActiveDocumentChangeBuilder(owner).value !== beforeDoc
       );
-    }
-    if (finalizeAfter && wasCanonical && !selectionOnly) {
-      finalizeTransactionRepresentation(owner, { validate: false });
     }
 
     return true;
@@ -207,14 +201,8 @@ const runLiveWriterInTransaction = <
         ? getRootTransaction(owner, targetRoot)
         : getActiveEditorTransaction(owner);
 
-    if (activeTx) {
-      return withLiveTransactionCheckpoint(owner, () =>
-        runInTx(activeTx, true)
-      );
-    }
+    if (activeTx) return runInTx(activeTx);
   }
 
-  return editor.update({ tags: 'semantic-command' }, (tx) =>
-    runInTx(tx, false)
-  );
+  return editor.update({ tags: 'semantic-command' }, runInTx);
 };

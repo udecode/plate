@@ -490,6 +490,7 @@ type LazyV4SnapshotFallback = Readonly<{
 type V4StepTree =
   | readonly V4Step[]
   | DocumentChange
+  | Readonly<{ inner: V4StepTree; registerSteps: readonly V4RecordStep[] }>
   | Readonly<{ left: V4StepTree; right: V4StepTree }>;
 
 type LazyV4Source =
@@ -786,16 +787,32 @@ export const compactV4Steps = (steps: readonly V4Step[]): readonly V4Step[] => {
 export const isUnboundV4DocumentChange = (change: DocumentChange): boolean =>
   requireDocumentChangeState(change).projection === null;
 
+const preserveExistingRecordSteps = (
+  change: DocumentChange,
+  state: DocumentChangeState
+) => {
+  if (state.registerSteps === null && state.steps !== null) {
+    const preserved = getV4RecordSteps(change);
+
+    if (preserved.length > 0) state.registerSteps = preserved;
+  }
+};
+
 /** @internal */
 export const attachV4Steps = (
   change: DocumentChange,
   steps: readonly V4Step[],
-  options?: Readonly<{ fromLoweredV4?: boolean }>
+  options?: Readonly<{ fromLoweredV4?: boolean; mergeRegisters?: boolean }>
 ): DocumentChange => {
   const state = requireDocumentChangeState(change);
 
-  state.steps = Object.freeze([...steps]);
-  state.lazySteps = null;
+  if (options?.mergeRegisters === true) {
+    preserveExistingRecordSteps(change, state);
+    commitResolvedV4Steps(state, steps);
+  } else {
+    state.steps = Object.freeze([...steps]);
+    state.lazySteps = null;
+  }
   state.authoritative = true;
   if (options?.fromLoweredV4) {
     state.fromLoweredV4 = true;
@@ -873,11 +890,7 @@ export const attachLazyV4Compute = (
     (options?.overwrite === true ||
       (state.steps === null && state.lazySteps === null))
   ) {
-    if (state.registerSteps === null && state.steps !== null) {
-      const preserved = getV4RecordSteps(change);
-
-      if (preserved.length > 0) state.registerSteps = preserved;
-    }
+    preserveExistingRecordSteps(change, state);
     state.steps = null;
     state.lazySteps = {
       ...(options?.attached === true ? { attached: true } : {}),
@@ -1116,21 +1129,26 @@ const detachLazyV4 = <T extends Readonly<{ attached?: boolean }>>(
   lazy: T
 ): T => (lazy.attached ? { ...lazy, attached: false } : lazy);
 
+type ComposeResolveFrame =
+  | V4StepTree
+  | Readonly<{
+      registerSteps: readonly V4RecordStep[];
+      startIndex: number;
+    }>;
+
 const resolveLazyV4Compose = (
   state: DocumentChangeState,
   lazy: Extract<LazyV4Source, { kind: 'compose' }>,
   authoritativeOnly: boolean
 ): readonly V4Step[] | null => {
   const flat: V4Step[] = [];
-  const stack: V4StepTree[] = [lazy.tree];
+  const stack: ComposeResolveFrame[] = [lazy.tree];
   let allAuthoritative = state.authoritative;
 
   while (stack.length > 0) {
     const current = getDefined(stack.pop());
 
-    if (Array.isArray(current)) {
-      for (const step of current) flat.push(step);
-    } else if (current instanceof DocumentChange) {
+    if (current instanceof DocumentChange) {
       const steps = readV4Steps(current, authoritativeOnly);
 
       if (!requireDocumentChangeState(current).authoritative) {
@@ -1142,13 +1160,31 @@ const resolveLazyV4Compose = (
         return null;
       }
       for (const step of steps) flat.push(step);
-    } else {
-      const branch = current as Readonly<{
-        left: V4StepTree;
-        right: V4StepTree;
-      }>;
+    } else if ('startIndex' in current) {
+      let write = current.startIndex;
 
-      stack.push(branch.right, branch.left);
+      for (let i = current.startIndex; i < flat.length; i += 1) {
+        const step = getDefined(flat[i]);
+
+        if (step.op !== 'patch_record') {
+          flat[write] = step;
+          write += 1;
+        }
+      }
+      flat.length = write;
+      for (const step of current.registerSteps) flat.push(step);
+    } else if ('inner' in current) {
+      stack.push(
+        {
+          registerSteps: current.registerSteps,
+          startIndex: flat.length,
+        },
+        current.inner
+      );
+    } else if ('left' in current) {
+      stack.push(current.right, current.left);
+    } else {
+      for (const step of current) flat.push(step);
     }
   }
 
@@ -1167,7 +1203,11 @@ const extractComposedV4Tree = (
   const lazy = state.lazySteps;
 
   if (!lazy) return null;
-  if (lazy.kind === 'compose') return lazy.tree;
+  if (lazy.kind === 'compose') {
+    return state.registerSteps !== null
+      ? { inner: lazy.tree, registerSteps: state.registerSteps }
+      : lazy.tree;
+  }
   if (
     lazy.kind === 'compute' &&
     state.authoritative &&
@@ -2442,18 +2482,10 @@ export class DocumentChange {
         getInternalDocumentChangeRecords(composedForward).size === 0 &&
         getV4RecordSteps(composedForward).length === 0
       ) {
-        const otherBeforeIndexAt = otherLazy.beforeIndexAt;
-        const thisBeforeIndexAt = thisLazy.beforeIndexAt;
-        const mergedBeforeIndexAt =
-          otherBeforeIndexAt && thisBeforeIndexAt
-            ? (root: string) =>
-                otherBeforeIndexAt(root) ?? thisBeforeIndexAt(root)
-            : (otherBeforeIndexAt ?? thisBeforeIndexAt);
-
         return createLazyInverseDocumentChange({
           after: thisLazy.after,
           before: otherLazy.before,
-          beforeIndexAt: mergedBeforeIndexAt,
+          beforeIndexAt: otherLazy.beforeIndexAt,
           forward: composedForward,
           materialize: otherLazy.materialize,
         });
@@ -2831,6 +2863,7 @@ export const invertDocumentChangeWithMint = (
     return createV4DocumentChange(
       invertV4Steps(value, steps, { mintWriteId }),
       {
+        authoritative: changeState.authoritative,
         records: invertRecordOps(getValueRecords(value), changeState.records),
       }
     );
@@ -3369,7 +3402,8 @@ const hasUnresolvedV4NodeId = (steps: readonly V4Step[]): boolean =>
 export const isLoweredV4DocumentChange = (change: DocumentChange): boolean =>
   requireDocumentChangeState(change).fromLoweredV4;
 
-const hasAuthoritativeV4Source = (change: DocumentChange): boolean =>
+/** @internal */
+export const hasAuthoritativeV4Source = (change: DocumentChange): boolean =>
   change.empty || requireDocumentChangeState(change).authoritative;
 
 const tryReplayV4StepsOf = (

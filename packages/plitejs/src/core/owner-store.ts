@@ -435,6 +435,8 @@ export type TransactionSpecContext = {
   caret: CaretState;
   changed: boolean;
   currentChildrenRoot: string;
+  deferredSpecAssociation?: ApplyDocumentChangeOptions['selectionAssociation'];
+  deferredSpecBookmarks?: () => void;
   deferValidation: boolean;
   depth: number;
   documentState: Record<string, unknown> | undefined;
@@ -1600,6 +1602,17 @@ export type ApplyDocumentChangeOptions = Readonly<{
    */
   settles?: 'all' | 'content';
 }>;
+
+export const flushDeferredSpecBookmarks = (
+  context: TransactionSpecContext | undefined
+) => {
+  const flush = context?.deferredSpecBookmarks;
+
+  if (!flush) return;
+  context.deferredSpecBookmarks = undefined;
+  context.deferredSpecAssociation = undefined;
+  flush();
+};
 
 export const assertSynchronousTransactionAuthorResult = (result: unknown) => {
   if (

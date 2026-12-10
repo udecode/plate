@@ -44,6 +44,7 @@ import {
   getInternalDocumentRootChange,
   getV4RecordSteps,
   hasAttachedV4Steps,
+  hasAuthoritativeV4Source,
   isInternalRecordsOnlyChange,
   isLoweredV4DocumentChange,
   rootsComposeRebuilds,
@@ -526,6 +527,20 @@ const PREPARED_DOCUMENT_CHANGES = new WeakMap<object, PreparedDocumentChange>();
 /** Builds and applies canonical document steps against one immutable draft. */
 let nextChangeRevision = 0;
 
+const replayDeferredV4ForChange = (
+  ops: readonly DeferredV4Op[],
+  fromOp: number,
+  hasDocumentChanges: boolean
+): readonly V4Step[] | null => {
+  const steps = replayDeferredV4Ops(ops, fromOp);
+
+  if (steps === null || (hasDocumentChanges && steps.length === 0)) {
+    return null;
+  }
+
+  return steps;
+};
+
 const attachDeferredOrFallbackV4 = (
   change: DocumentChange,
   before: JsonEditorValue,
@@ -533,13 +548,16 @@ const attachDeferredOrFallbackV4 = (
   fromBuilder: boolean,
   isSetValued: DocumentSetPropertyResolver | undefined,
   ops: readonly DeferredV4Op[] | null,
-  overwrite: boolean
+  overwrite: boolean,
+  fromOp = 0
 ) => {
-  if (ops !== null && ops.length > 0) {
+  if (ops !== null) {
+    const hasDocumentChanges = !isInternalRecordsOnlyChange(change);
+
     if (ops.length <= 4) {
       attachLazyV4Compute(
         change,
-        () => replayDeferredV4Ops(ops),
+        () => replayDeferredV4ForChange(ops, fromOp, hasDocumentChanges),
         {
           after,
           before,
@@ -551,17 +569,10 @@ const attachDeferredOrFallbackV4 = (
       return;
     }
 
-    const computed = replayDeferredV4Ops(ops);
+    const computed = replayDeferredV4ForChange(ops, fromOp, hasDocumentChanges);
 
     if (computed !== null) {
-      const existingReg = getV4RecordSteps(change);
-      const steps =
-        existingReg.length > 0 &&
-        !computed.some((step) => step.op === 'patch_record')
-          ? [...computed, ...existingReg]
-          : computed;
-
-      attachV4Steps(change, steps);
+      attachV4Steps(change, computed, { mergeRegisters: true });
       return;
     }
   }
@@ -649,6 +660,9 @@ export class ChangeDraft {
     DocumentChange,
     ReadonlyMap<string, readonly DocumentChangeRuntimeCandidate[]>
   >();
+  private lastAttachedAccumulated: DocumentChange | null = null;
+  private lastAttachedRevision = -1;
+  private lastAttachedV4OpsLen = -2;
   private readonly validate?: (
     value: JsonEditorValue,
     change: DocumentChange
@@ -756,8 +770,14 @@ export class ChangeDraft {
 
   get change() {
     const accumulated = this.getAccumulated();
+    const opsLen = this.v4Ops ? this.v4Ops.length : -1;
 
-    if (!accumulated.empty) {
+    if (
+      !accumulated.empty &&
+      (accumulated !== this.lastAttachedAccumulated ||
+        this.changeRevisionCounter !== this.lastAttachedRevision ||
+        opsLen !== this.lastAttachedV4OpsLen)
+    ) {
       attachDeferredOrFallbackV4(
         accumulated,
         this.source,
@@ -767,6 +787,9 @@ export class ChangeDraft {
         this.v4Ops ? this.v4Ops.slice() : null,
         true
       );
+      this.lastAttachedAccumulated = accumulated;
+      this.lastAttachedRevision = this.changeRevisionCounter;
+      this.lastAttachedV4OpsLen = opsLen;
     }
 
     return accumulated;
@@ -779,21 +802,23 @@ export class ChangeDraft {
   ) {
     if (change.empty || !this.v4Ops) return;
 
-    const attached = getAttachedV4Steps(change);
+    if (hasAuthoritativeV4Source(change)) {
+      const attached = getAttachedV4Steps(change);
 
-    if (attached) {
-      this.v4Ops.push((r) => r.appendRaw(attached));
-      return;
-    }
+      if (attached) {
+        this.v4Ops.push((r) => r.appendRaw(attached));
+        return;
+      }
 
-    if (hasAttachedV4Steps(change) || isLoweredV4DocumentChange(change)) {
-      this.v4Ops.push((r) => {
-        const steps = getAuthoritativeV4Steps(change);
+      if (hasAttachedV4Steps(change) || isLoweredV4DocumentChange(change)) {
+        this.v4Ops.push((r) => {
+          const steps = getAuthoritativeV4Steps(change);
 
-        if (steps) r.appendRaw(steps);
-        else r.invalidate();
-      });
-      return;
+          if (steps) r.appendRaw(steps);
+          else r.invalidate();
+        });
+        return;
+      }
     }
 
     if (documentChangeFillsOnlyMissingElementIds(change, indexedBefore)) {
@@ -1569,10 +1594,19 @@ export class ChangeDraft {
       freezeReadonlyMap(runtimeCandidates)
     );
     const existingSteps = getAttachedV4Steps(change);
+    const opsLen = this.v4Ops ? this.v4Ops.length : -1;
 
     if (!classifiedChange.empty) {
       copyV4StepsMetadata(change, classifiedChange);
-      if (existingSteps === null && change === this.accumulated) {
+      if (
+        existingSteps === null &&
+        change === this.accumulated &&
+        !(
+          change === this.lastAttachedAccumulated &&
+          this.changeRevisionCounter === this.lastAttachedRevision &&
+          opsLen === this.lastAttachedV4OpsLen
+        )
+      ) {
         attachDeferredOrFallbackV4(
           classifiedChange,
           this.source,
@@ -1655,11 +1689,12 @@ export class ChangeDraft {
         records: getInternalDocumentChangeRecords(change),
       }
     );
-    const attachedSteps =
-      getAttachedV4Steps(change) ??
-      (isLoweredV4DocumentChange(change)
-        ? getAuthoritativeV4Steps(change)
-        : null);
+    const attachedSteps = hasAuthoritativeV4Source(change)
+      ? (getAttachedV4Steps(change) ??
+        (isLoweredV4DocumentChange(change)
+          ? getAuthoritativeV4Steps(change)
+          : null))
+      : null;
 
     copyV4StepsMetadata(change, classifiedChange);
     if (attachedSteps && !getAttachedV4Steps(classifiedChange)) {
@@ -1688,7 +1723,7 @@ export class ChangeDraft {
       const fromOp = this.cursor.recordMark;
       const ops =
         options.v4Recorded && this.v4Ops && fromOp < this.v4Ops.length
-          ? this.v4Ops.slice(fromOp)
+          ? this.v4Ops.slice()
           : null;
 
       attachDeferredOrFallbackV4(
@@ -1698,7 +1733,8 @@ export class ChangeDraft {
         false,
         this.isSetValued,
         ops,
-        false
+        false,
+        fromOp
       );
     }
 

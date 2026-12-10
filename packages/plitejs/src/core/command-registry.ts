@@ -630,6 +630,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   input: Input
 ): boolean | undefined => {
   const owner = getEditorRuntimeOwner(editor);
+  const wasInTransaction = isInTransaction(owner);
   const resolveTargetFor = (nextInput: Input): ImplicitTargetResolution => {
     if (
       !isImplicitTargetCommand(command, nextInput) ||
@@ -650,7 +651,9 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   const runUnframed = () => {
     const located = locateCommandInput(command, input, unframedPlace(editor));
     const canRunLive =
-      !isEditorLensView(editor) && !isBuildingTransactionSpec(owner);
+      !wasInTransaction &&
+      !isEditorLensView(editor) &&
+      !isBuildingTransactionSpec(owner);
 
     return (
       located !== null &&

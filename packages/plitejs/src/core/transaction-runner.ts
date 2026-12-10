@@ -277,6 +277,7 @@ import {
   getCurrentChildrenRoot,
   getDocumentState,
   getEditorChildrenRoot,
+  flushDeferredSpecBookmarks,
   getEditorDocumentRecords,
   getEditorSessionRecords,
   getEditorTransactionDepth,
@@ -3873,6 +3874,7 @@ const applySpeculativeCaretSelection = (
   documentValue: EditorDocumentValue,
   requiresDocumentChange?: boolean
 ) => {
+  flushDeferredSpecBookmarks(context);
   const beforeCaret = context.caret;
   const beforeChanged = context.changed;
   const baseMutationVersion = context.mutationVersion;
@@ -4297,123 +4299,6 @@ const rebindTransactionBuilderToCurrentSchema = (
   builder.resume(snapshot.builder.checkpoint());
   snapshot.builder = builder;
   snapshot.builderValidation = 'configuration-publication';
-};
-
-const resetSet = <T>(target: Set<T>, saved: T[] | null) => {
-  target.clear();
-  if (saved) for (const item of saved) target.add(item);
-};
-
-const resetMap = <K, V>(target: Map<K, V>, saved: Array<[K, V]> | null) => {
-  target.clear();
-  if (saved) for (const [k, v] of saved) target.set(k, v);
-};
-
-export const withLiveTransactionCheckpoint = (
-  editor: Editor,
-  run: () => boolean
-): boolean => {
-  const owner = getEditorRuntimeOwner(editor);
-  const context = getTransactionSpecContext(owner);
-  const snapshot = context?.snapshot;
-
-  if (!context || !snapshot) return run();
-
-  const savedRev = snapshot.builder.changeRevision;
-  const savedCanonical = snapshot.builder.isCanonical;
-  const checkpoint =
-    savedRev > 0 || !savedCanonical ? snapshot.builder.checkpoint() : null;
-  const { caret, changed, draftEpoch, mutationVersion, selectionWritten } =
-    context;
-  const {
-    groupingIntent,
-    selection,
-    selectionInDroppedRoot,
-    selectionRoot,
-    settlementSplit,
-  } = snapshot;
-  const prevEffectsLen = snapshot.effects.length;
-  const prevTags = snapshot.tags.size > 0 ? [...snapshot.tags] : null;
-  const prevAnnotations =
-    snapshot.annotations.size > 0 ? [...snapshot.annotations] : null;
-  const prevRootIndexes =
-    snapshot.rootIndexes.size > 0 ? [...snapshot.rootIndexes] : null;
-  const prevDeletedRoots =
-    snapshot.deletedRoots.size > 0 ? [...snapshot.deletedRoots] : null;
-  const prevDiscardedKeys =
-    snapshot.discardedNodeKeys.size > 0
-      ? [...snapshot.discardedNodeKeys]
-      : null;
-  const prevRootDirAdvanced = snapshot.rootDirectory.advanced;
-  const hadTypedMarks = DRAFT_TYPED_MARKS.has(context);
-  const prevTypedMarks = DRAFT_TYPED_MARKS.get(context);
-
-  const rollback = () => {
-    if (
-      snapshot.builder.changeRevision !== savedRev ||
-      snapshot.builder.isCanonical !== savedCanonical
-    ) {
-      const before = snapshot.builder.value as EditorDocumentValue;
-      const nextBuilder = createEditorDocumentChangeBuilder(
-        owner,
-        getChangeValue(snapshot.roots, snapshot.records),
-        snapshot.builderValidation
-          ? { validation: snapshot.builderValidation }
-          : {}
-      );
-
-      if (checkpoint) nextBuilder.resume(checkpoint);
-      else nextBuilder.restoreChangeRevision(savedRev);
-      snapshot.builder = nextBuilder;
-
-      const after = nextBuilder.value as EditorDocumentValue;
-
-      if (hasScopedAnchorListeners(owner)) {
-        const back =
-          before !== after ? DocumentChange.between(before, after) : null;
-
-        if (back && !back.empty) {
-          notifyAnchorChanges(owner, back, checkpoint?.indexedAfter, {
-            runtimePaths: false,
-          });
-        }
-      } else {
-        context.exitAnchorScope();
-        context.exitAnchorScope = enterAnchorScope(owner, after);
-      }
-    }
-
-    context.caret = caret;
-    context.changed = changed;
-    context.draftEpoch = draftEpoch;
-    context.mutationVersion = mutationVersion;
-    context.selectionWritten = selectionWritten;
-    snapshot.groupingIntent = groupingIntent;
-    snapshot.selection = selection;
-    snapshot.selectionInDroppedRoot = selectionInDroppedRoot;
-    snapshot.selectionRoot = selectionRoot;
-    snapshot.settlementSplit = settlementSplit;
-    snapshot.effects.length = prevEffectsLen;
-    snapshot.rootDirectory.advanced = prevRootDirAdvanced;
-    resetSet(snapshot.tags, prevTags);
-    resetMap(snapshot.annotations, prevAnnotations);
-    resetMap(snapshot.rootIndexes, prevRootIndexes);
-    resetSet(snapshot.deletedRoots, prevDeletedRoots);
-    resetSet(snapshot.discardedNodeKeys, prevDiscardedKeys);
-    if (hadTypedMarks) DRAFT_TYPED_MARKS.set(context, prevTypedMarks ?? null);
-    else DRAFT_TYPED_MARKS.delete(context);
-    clearSnapshotCache(owner);
-  };
-
-  try {
-    const result = run();
-
-    if (!result) rollback();
-    return result;
-  } catch (error) {
-    rollback();
-    throw error;
-  }
 };
 
 export const applyDocumentChangeStep = (
@@ -5338,6 +5223,7 @@ export const applyTransactionSpecDocumentChangeStep = (
   const selectionBefore = getCurrentSelection(editor);
   const selectionRoot = getCurrentSelectionRoot(editor);
   const explicitSelection = options.selection;
+  flushDeferredSpecBookmarks(specContext);
   // An explicit selection places before the step maps the book, so a caret it
   // takes from another view parks in the document that caret sat in.
   const placed = explicitSelection
@@ -5361,6 +5247,13 @@ export const applyTransactionSpecDocumentChangeStep = (
     : null;
   const carets = placed ?? specContext.caret;
   const changedRoots = [...getInternalDocumentChangeEntries(step.change)];
+  const deferSpecBookmarks =
+    specContext.kind === 'spec' &&
+    !snapshot.frameSelection &&
+    snapshot.builder.draftSteps.length === 1 &&
+    carets.book === specContext.baseCaret.book &&
+    !options.carried &&
+    options.selectionMapping !== 'representation';
 
   const runtimeIndexes = profileCoreDuration(
     specContext.kind === 'spec'
@@ -5451,10 +5344,9 @@ export const applyTransactionSpecDocumentChangeStep = (
           )
         : null;
 
-    specContext.caret = {
-      ...carets,
-      book: pruneCaretBookRecords(
-        mapBookThroughStep(carets.book, {
+    const mapSpecBook = (book: typeof carets.book) =>
+      pruneCaretBookRecords(
+        mapBookThroughStep(book, {
           ...(options.carried ? { carried: options.carried } : {}),
           before: (root) =>
             step.indexedBefore.get(root) ?? valueRootIndex(step.before, root),
@@ -5464,8 +5356,21 @@ export const applyTransactionSpecDocumentChangeStep = (
           roots: changedRoots,
         }),
         getValueRecords(after)
-      ),
+      );
+
+    specContext.caret = {
+      ...carets,
+      book: deferSpecBookmarks ? carets.book : mapSpecBook(carets.book),
     };
+    if (deferSpecBookmarks) {
+      specContext.deferredSpecAssociation = options.selectionAssociation;
+      specContext.deferredSpecBookmarks = () => {
+        specContext.caret = {
+          ...specContext.caret,
+          book: mapSpecBook(specContext.caret.book),
+        };
+      };
+    }
     if (explicitSelection) {
       setCurrentSelection(
         editor,

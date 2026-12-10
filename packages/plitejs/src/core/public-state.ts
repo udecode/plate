@@ -342,7 +342,6 @@ export {
   withEditorRootChildrenGenerator,
   withEditorUpdateRootChildren,
   withEditorUpdateRootScope,
-  withLiveTransactionCheckpoint,
   withTransactionDocumentChangeObserver,
   withTransactionSpecDraftRead,
   withUpdateTagContext,
