@@ -31,8 +31,6 @@ import {
   setEditorDOMRootElement,
 } from '../../dom/internal';
 import { watchFocusSuperseded } from '../../dom/plugin/dom-editor';
-import { isInactivePageFocus } from '../../dom/plugin/dom-root-runtime';
-import { isDOMHTMLElement } from '../../dom/utils/dom';
 import type {
   EditableDOMBeforeInputHandler,
   EditableKeyDownHandler,
@@ -222,16 +220,14 @@ export const createEditableSurfaceController = ({
   const { domPhaseScheduler, editor, inputController, rootRef } = runtime;
   let props = initialProps;
   let connected = false;
-  let rootAttached = false;
   let lastRoot: HTMLDivElement | null = null;
   let lastForwardedRef: ForwardedRef<HTMLDivElement> | undefined =
     initialProps.forwardedRef;
   let boundForwardedRef: ForwardedRef<HTMLDivElement> | undefined;
   let lastReconcileCleanup: (() => void) | undefined;
   let cancelPendingInsertionMarks: (() => void) | undefined;
-  let lastPendingMarksCheckKey: unknown = undefined;
+  let lastPendingMarksCheckKey: unknown;
   let lastHasPendingMarks = false;
-  let strictRemountFocus: HTMLElement | null = null;
 
   const holder = createDetachedSafeRootRefHolder();
 
@@ -240,7 +236,6 @@ export const createEditableSurfaceController = ({
       const prevRoot = runtime.rootRef.current ?? lastRoot;
 
       if (node == null) {
-        rootAttached = false;
         runtime.cancelSelectionChangeHandlers();
         if (prevRoot && ELEMENT_TO_NODE.get(prevRoot) === editor) {
           ELEMENT_TO_NODE.delete(prevRoot);
@@ -249,35 +244,33 @@ export const createEditableSurfaceController = ({
         EDITOR_TO_ELEMENT.delete(editor);
         setEditorDOMEditableElement(editor, null);
         setEditorDOMRootElement(editor, null);
-      } else {
-        rootAttached = true;
-        lastRoot = node;
-        mountedRootRef.current = node;
-        const editorWindow = getDefaultView(node);
-
-        if (editorWindow) {
-          EDITOR_TO_WINDOW.set(editor, editorWindow);
-        }
-        EDITOR_TO_ELEMENT.set(editor, node);
-        ELEMENT_TO_NODE.set(node, editor);
-        setEditorDOMRootElement(editor, node);
-        setEditorDOMEditableElement(editor, node);
-      }
-      runtime.setRoot(node);
-      if (node == null) {
+        runtime.setRoot(null);
         assignForwardedRef(boundForwardedRef, null);
         boundForwardedRef = undefined;
-      } else {
-        boundForwardedRef = lastForwardedRef;
-        assignForwardedRef(boundForwardedRef, node);
-      }
-      if (node == null && prevRoot && !prevRoot.isConnected) {
-        prevRoot.replaceChildren();
-        lastRoot = null;
-        if (mountedRootRef.current === prevRoot) {
-          mountedRootRef.current = null;
+        if (prevRoot && !prevRoot.isConnected) {
+          prevRoot.replaceChildren();
+          lastRoot = null;
+          if (mountedRootRef.current === prevRoot) {
+            mountedRootRef.current = null;
+          }
         }
+        return;
       }
+
+      lastRoot = node;
+      mountedRootRef.current = node;
+      const editorWindow = getDefaultView(node);
+
+      if (editorWindow) {
+        EDITOR_TO_WINDOW.set(editor, editorWindow);
+      }
+      EDITOR_TO_ELEMENT.set(editor, node);
+      ELEMENT_TO_NODE.set(node, editor);
+      setEditorDOMRootElement(editor, node);
+      setEditorDOMEditableElement(editor, node);
+      runtime.setRoot(node);
+      boundForwardedRef = lastForwardedRef;
+      assignForwardedRef(boundForwardedRef, node);
     });
   };
   attachRootHandler();
@@ -597,7 +590,10 @@ export const createEditableSurfaceController = ({
   const rawEventBindings = {
     onBeforeInput: (e: ReactInputEvent<HTMLDivElement>) =>
       ev().beforeInput.onReactBeforeInput(e),
-    onBlur: (e: FocusEvent<HTMLDivElement>) => ev().focusMouse.onBlur(e),
+    onBlur: (e: FocusEvent<HTMLDivElement>) => {
+      if (!connected) return;
+      ev().focusMouse.onBlur(e);
+    },
     onBlurCapture: (e: FocusEvent<HTMLDivElement>) =>
       props.callbacks.onBlurCapture?.(e),
     onClick: (e: MouseEvent<HTMLDivElement>) => ev().focusMouse.onClick(e),
@@ -720,7 +716,7 @@ export const createEditableSurfaceController = ({
   let baseCleanups: Array<() => void> = [];
 
   const schedulePendingInsertionMarksSync = () => {
-    if (!connected || !rootAttached || !runtime.rootRef.current) return;
+    if (!connected || !runtime.rootRef.current) return;
     const marks = editor.read((stateView) => stateView.marks());
     const hasPending = EDITOR_TO_PENDING_INSERTION_MARKS.has(editor);
 
@@ -839,15 +835,6 @@ export const createEditableSurfaceController = ({
   const connect = () => {
     attachRootHandler();
     connected = true;
-    const restore = strictRemountFocus;
-
-    strictRemountFocus = null;
-    if (
-      restore?.isConnected &&
-      isInactivePageFocus(restore, focusedElementOnPage(restore))
-    ) {
-      restore.focus({ preventScroll: true });
-    }
     syncRuntimeConfig();
     const disposeSelectionImport = runtime.installDisposable(
       'selection-import',
@@ -923,19 +910,6 @@ export const createEditableSurfaceController = ({
     syncDynamicSlots();
 
     return () => {
-      const root = mountedRootRef.current;
-
-      if (root?.isConnected) {
-        const active = focusedElementOnPage(root);
-
-        if (isDOMHTMLElement(active) && containsShadowAware(root, active)) {
-          strictRemountFocus = active;
-          queueMicrotask(() => {
-            if (strictRemountFocus === active) strictRemountFocus = null;
-          });
-          active.blur();
-        }
-      }
       connected = false;
       cancelPendingInsertionMarks?.();
       cancelPendingInsertionMarks = undefined;

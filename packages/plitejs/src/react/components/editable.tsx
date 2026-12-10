@@ -34,6 +34,7 @@ import {
   createEditableSurfaceController,
   type EditableSurfaceLiveProps,
 } from '../editable/editable-surface-controller';
+import { connectEditableUnmountFocus } from '../editable/editable-surface-slots';
 import type {
   EditableRepairRequest,
   InputIntent,
@@ -314,6 +315,10 @@ export const EditableDOMRoot = (
   useIsomorphicLayoutEffect(() => {
     controller.syncLayout();
   });
+  useIsomorphicLayoutEffect(
+    () => connectEditableUnmountFocus(mountedRootRef),
+    []
+  );
 
   const rootRefCallback = useMemo(() => {
     const base = controller.rootRefCallback;

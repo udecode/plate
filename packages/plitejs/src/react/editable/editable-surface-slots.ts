@@ -1,3 +1,5 @@
+import type { RefObject } from 'react';
+
 import { type EditorCommit, SelectionApi } from '../..';
 import {
   getEditorRuntime,
@@ -5,7 +7,13 @@ import {
 } from '../../core/editor-runtime';
 import { getLastDeliveredCommitVersion } from '../../core/public-state';
 import { getPlacementGeneration } from '../../core/view-carets';
-import type { DOMRootSelectionExportOptions } from '../../dom/internal';
+import { containsShadowAware } from '../../dom';
+import {
+  type DOMRootSelectionExportOptions,
+  focusedElementOnPage,
+} from '../../dom/internal';
+import { isInactivePageFocus } from '../../dom/plugin/dom-root-runtime';
+import { isDOMHTMLElement } from '../../dom/utils/dom';
 import { ReactEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
 import { snapSelectionOutOfAtomicRanges } from './atomic-range-navigation';
@@ -271,4 +279,44 @@ export const createEditableSurfaceSlots = ({
   };
 
   return { drainDisposers, sync };
+};
+
+const STRICT_REMOUNT_FOCUS = new WeakMap<
+  RefObject<HTMLDivElement | null>,
+  HTMLElement
+>();
+
+// Release focus only on actual unmount while the root is still connected so
+// React 19 clears SelectEventPlugin.activeElementInst without blurring
+// reused slots on editor swaps or dropping focus across StrictMode replays.
+export const connectEditableUnmountFocus = (
+  mountedRootRef: RefObject<HTMLDivElement | null>
+) => {
+  const restore = STRICT_REMOUNT_FOCUS.get(mountedRootRef);
+
+  STRICT_REMOUNT_FOCUS.delete(mountedRootRef);
+  if (
+    restore?.isConnected &&
+    isInactivePageFocus(restore, focusedElementOnPage(restore))
+  ) {
+    restore.focus({ preventScroll: true });
+  }
+
+  return () => {
+    const root = mountedRootRef.current;
+
+    if (!root?.isConnected) return;
+
+    const active = focusedElementOnPage(root);
+
+    if (isDOMHTMLElement(active) && containsShadowAware(root, active)) {
+      STRICT_REMOUNT_FOCUS.set(mountedRootRef, active);
+      queueMicrotask(() => {
+        if (STRICT_REMOUNT_FOCUS.get(mountedRootRef) === active) {
+          STRICT_REMOUNT_FOCUS.delete(mountedRootRef);
+        }
+      });
+      active.blur();
+    }
+  };
 };
