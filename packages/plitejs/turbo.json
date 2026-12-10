@@ -1033,7 +1033,6 @@
     "source-hash:partition:workspace": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:calc",
         "source-hash:partition:context",
         "source-hash:partition:diagnostics",
         "source-hash:partition:search",
@@ -1196,6 +1195,7 @@
     "test:partition:calc": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:calc",
         "source-hash:partition:testing",
         "source-hash:partition:workspace",
         "source-hash:test-harness"

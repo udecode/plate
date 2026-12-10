@@ -36,9 +36,6 @@
   ],
   "references": [
     {
-      "path": "./calc.json"
-    },
-    {
       "path": "./context.json"
     },
     {

@@ -4709,6 +4709,7 @@
     "source-hash:partition:proxies": {
       "cache": true,
       "dependsOn": [
+        "plitejs#source-hash:partition:calc",
         "plitejs#source-hash:partition:history",
         "plitejs#source-hash:partition:interchange",
         "plitejs#source-hash:partition:outline",
