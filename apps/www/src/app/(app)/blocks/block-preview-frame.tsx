@@ -377,14 +377,21 @@ export function BlockPreviewFrame({
 
       <div
         ref={canvasRef}
-        className={cn('relative', canvasHeight, view === 'code' && 'hidden')}
+        className={cn(
+          'relative overflow-hidden rounded-xl border border-border/80 bg-muted/30 shadow-xs',
+          canvasHeight,
+          view === 'code' && 'hidden'
+        )}
       >
         <div
           aria-hidden
-          className="absolute inset-0 rounded-xl bg-muted/30 [background-image:radial-gradient(var(--color-border)_1px,transparent_1px)] [background-size:16px_16px]"
+          className="pointer-events-none absolute inset-0 [background-image:radial-gradient(var(--color-border)_1px,transparent_1px)] [background-size:16px_16px]"
         />
         <div
-          className="relative mx-auto h-full overflow-hidden rounded-xl border border-border/80 bg-background shadow-xs"
+          className={cn(
+            'relative mx-auto h-full overflow-hidden bg-background',
+            viewport !== 'desktop' && 'border-x border-border/80 shadow-xs'
+          )}
           style={{ maxWidth: VIEWPORT_WIDTHS[viewport] }}
         >
           {nearViewport && (

@@ -375,14 +375,17 @@ function BlocksGalleryContent({
         <nav
           ref={navRef}
           aria-label={copy.tabs}
-          className="sticky top-(--header-height) z-20 flex min-w-0 flex-col border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:flex-row md:items-center md:gap-3"
+          className="sticky top-(--header-height) z-20 -mx-6 flex min-w-0 flex-col border-b bg-background/95 px-6 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:mx-0 md:flex-row md:items-center md:gap-3 md:px-0"
         >
           <div
             ref={railRef}
-            className="no-scrollbar min-w-0 overflow-x-auto data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:flex-1"
+            className="-mx-6 no-scrollbar min-w-0 scroll-px-6 overflow-x-auto data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:mx-0 md:flex-1 md:scroll-px-0"
             data-overflow={railOverflow}
           >
-            <div className="flex w-max items-center gap-5" role="tablist">
+            <div
+              className="flex w-max items-center gap-5 px-6 md:px-0"
+              role="tablist"
+            >
               {BLOCK_TABS.map((value) => {
                 const active = !filtering && value === tab;
 
