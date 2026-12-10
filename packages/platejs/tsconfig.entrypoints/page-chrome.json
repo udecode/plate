@@ -23,6 +23,9 @@
   "include": ["../src/page-chrome/**/*"],
   "references": [
     {
+      "path": "../../plitejs/tsconfig.entrypoints/pagination.json"
+    },
+    {
       "path": "./edge-crypto.json"
     }
   ]

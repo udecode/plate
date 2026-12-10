@@ -1,6 +1,7 @@
-// Zero-import, strict Web-Standard ES2023+DOM ("types": []) Page Chrome Engine.
-// 5-way byte-identical across MIT (apps/www/src/registry/lib), Pro (@plate-pro/docs-press),
-// Business (@plate-business/security-kernel), and private-apps/{agent,paper} security mirrors.
+import type {
+  PageSectionSettings,
+  PageSettings,
+} from './pagination-bridge.internal';
 
 /** Version tag included in page-chrome digests and compiled print seals. */
 export const PAGE_CHROME_ENGINE_VERSION = 1 as const;
@@ -86,40 +87,6 @@ export const WATERMARK_LAYOUTS = ['diagonal', 'tiled', 'banner'] as const;
 /** Union of supported page watermark layout modes. */
 export type WatermarkLayout = (typeof WATERMARK_LAYOUTS)[number];
 
-/** Pagination break behavior for a section break (`continuous`, `evenPage`, `nextPage`, `oddPage`). */
-export type PageChromeSectionBreakType =
-  | 'continuous'
-  | 'evenPage'
-  | 'nextPage'
-  | 'oddPage';
-
-/** Uniform margin in points or per-edge `{ top, right, bottom, left }` page margins. */
-export type PageChromeMargins =
-  | number
-  | Readonly<{
-      bottom: number;
-      left: number;
-      right: number;
-      top: number;
-    }>;
-
-/** Header or footer band placement for dynamic page numbers. */
-export type PageChromeNumberPosition = 'footer' | 'header';
-
-/** Page numbering settings persisted in `layout.page` (position, first-page visibility, starting number). */
-export type PageChromeNumbering = Readonly<{
-  position?: PageChromeNumberPosition;
-  showOnFirstPage?: boolean;
-  startAt?: number;
-}>;
-
-/** Named document root IDs holding default, first-page, and even-page header or footer stories. */
-export type PageChromeStoryRoots = Readonly<{
-  default?: string;
-  even?: string;
-  first?: string;
-}>;
-
 /** Legal line-numbering configuration (enabled flag, restart mode, start number, and step). */
 export type PageLineNumbersConfig = Readonly<{
   enabled: boolean;
@@ -155,43 +122,10 @@ export type PageFlowProps = Readonly<{
 }>;
 
 /** Per-section page geometry, orientation, columns, headers/footers, and line-numbering settings. */
-export type PageChromeSectionSettings = Readonly<{
-  afterBlockIndex?: number;
-  breakType?: PageChromeSectionBreakType;
-  columns?: Readonly<{
-    count: number;
-    separator?: boolean;
-    spacePx?: number;
+export type PageChromeSectionSettings = PageSectionSettings &
+  Readonly<{
+    lineNumbers?: PageLineNumbersConfig;
   }>;
-  differentFirstPage?: boolean;
-  footerRoots?: PageChromeStoryRoots;
-  headerRoots?: PageChromeStoryRoots;
-  lineNumbers?: PageLineNumbersConfig;
-  margins?: PageChromeMargins;
-  orientation?: 'landscape' | 'portrait';
-  pageNumbering?: PageChromeNumbering;
-  preset?: 'a4' | 'letter';
-  size?: Readonly<{ heightPx: number; widthPx: number }>;
-}>;
-
-/** Document-level page setup settings including defaults and per-section overrides. */
-export type PageChromePageSettings = Readonly<{
-  columns?: Readonly<{
-    count: number;
-    separator?: boolean;
-    spacePx?: number;
-  }>;
-  differentFirstPage?: boolean;
-  differentOddEven?: boolean;
-  footerRoots?: PageChromeStoryRoots;
-  headerRoots?: PageChromeStoryRoots;
-  margins: PageChromeMargins;
-  orientation?: 'landscape' | 'portrait';
-  pageNumbering?: PageChromeNumbering;
-  preset: 'a4' | 'letter';
-  sections?: readonly PageChromeSectionSettings[];
-  size?: Readonly<{ heightPx: number; widthPx: number }>;
-}>;
 
 /** Top-level page chrome configuration combining cover, watermark, line numbers, and pageless width. */
 export type PageChromeConfig = Readonly<{
@@ -288,7 +222,7 @@ export type StructuralLineNumberSeal = Readonly<{
 
 /** Options for compiling browser `@media print` `@page` rules from live page settings and story roots. */
 export type PageChromeBrowserPrintCssOptions = Readonly<{
-  pageSettings?: PageChromePageSettings | null;
+  pageSettings?: PageSettings | null;
   roots?: Readonly<Record<string, readonly PageChromeNodeLike[]>>;
 }>;
 
@@ -298,7 +232,7 @@ export type PageChromePrintCompileOptions = Readonly<{
   classificationBanner?: string;
   footerTextFallback?: string;
   headerTextFallback?: string;
-  pageSettings?: PageChromePageSettings;
+  pageSettings?: PageSettings;
   roots?: Readonly<Record<string, readonly PageChromeNodeLike[]>>;
   title?: string;
   watermarkOverride?: PageWatermarkConfig;
@@ -399,14 +333,6 @@ export const DEFAULT_WATERMARK_CONFIG: PageWatermarkConfig = Object.freeze({
   opacity: 0.14,
   text: 'CONFIDENTIAL',
 });
-
-/** Frozen default US Letter portrait page settings with 1-inch (`72 pt`) margins. */
-export const DEFAULT_PAGE_CHROME_SETTINGS: PageChromePageSettings =
-  Object.freeze({
-    margins: 72,
-    orientation: 'portrait',
-    preset: 'letter',
-  });
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -513,42 +439,6 @@ export function isSafeCoverImageUrl(
     }
   }
   return false;
-}
-
-/** Sanitizes raw page-numbering settings into a valid `PageChromeNumbering` object, or `undefined` when empty. */
-export function normalizePageNumbering(
-  input: unknown
-): PageChromeNumbering | undefined {
-  if (!isRecord(input)) return undefined;
-  const position: PageChromeNumberPosition | undefined =
-    input.position === 'header' || input.position === 'footer'
-      ? input.position
-      : undefined;
-  const showOnFirstPage =
-    typeof input.showOnFirstPage === 'boolean'
-      ? input.showOnFirstPage
-      : undefined;
-  const startAt =
-    typeof input.startAt === 'number' &&
-    Number.isSafeInteger(input.startAt) &&
-    input.startAt >= 0 &&
-    input.startAt <= 99_999
-      ? input.startAt
-      : undefined;
-
-  if (
-    position === undefined &&
-    showOnFirstPage === undefined &&
-    startAt === undefined
-  ) {
-    return undefined;
-  }
-
-  return {
-    ...(position !== undefined ? { position } : {}),
-    ...(showOnFirstPage !== undefined ? { showOnFirstPage } : {}),
-    ...(startAt !== undefined ? { startAt } : {}),
-  };
 }
 
 /** Sanitizes and bounds raw line-numbering config input into a valid `PageLineNumbersConfig`. */

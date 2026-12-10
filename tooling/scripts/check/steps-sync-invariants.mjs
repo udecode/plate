@@ -266,7 +266,7 @@ export const steps = [
     cores: 2,
     invariant:
       'Pure-TS 2D GridWindowMap differential linear-oracle parity, unconditional segment pixel conservation across pinned/retained/paged row breaks, bounded <=400-cell 50k x 50 staircase-span scale, O(1) span-free grid selection windowing, minimax-optimal balancePageColumns parity against exhaustive DP, CSS 2.1 margin-collapse inverse, and multi-column full vs incremental slicer parity hold.',
-    fix: 'Fix packages/plitejs/src/core/{grid-window-map,grid-selection}.ts, packages/plitejs/src/react/virtualized/use-grid-window.ts, or packages/plitejs/src/pagination/{index,columns.internal,page-slicer.internal,react}.ts*; debug with pnpm check:grid-window-columns-invariants --seed=<n>',
+    fix: 'Fix packages/plitejs/src/core/{grid-window-map,grid-selection}.ts, packages/plitejs/src/react/virtualized/use-grid-window.ts, or packages/plitejs/src/pagination/; debug with pnpm check:grid-window-columns-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/grid-window-columns-invariants.ts',
       'packages/plitejs/src/layout/grid-window-map.ts',
@@ -276,10 +276,7 @@ export const steps = [
       'packages/plitejs/src/react/viewport-bridge.ts',
       'packages/plitejs/src/react/virtualized.tsx',
       'packages/plitejs/src/react/virtualized/use-grid-window.ts',
-      'packages/plitejs/src/pagination/index.ts',
-      'packages/plitejs/src/pagination/columns.internal.ts',
-      'packages/plitejs/src/pagination/page-slicer.internal.ts',
-      'packages/plitejs/src/pagination/react.tsx'
+      'packages/plitejs/src/pagination/'
     ),
   },
   {
@@ -304,8 +301,7 @@ export const steps = [
       'packages/plitejs/src/react/virtualized.tsx',
       'packages/plitejs/src/react/virtualized/grid-window-helpers.internal.ts',
       'packages/plitejs/src/react/virtualized/use-grid-window.ts',
-      'packages/plitejs/src/pagination/index.ts',
-      'packages/plitejs/src/pagination/react.tsx',
+      'packages/plitejs/src/pagination/',
       'packages/platejs/src/page-chrome/page-chrome-02.ts'
     ),
   },
@@ -330,16 +326,11 @@ export const steps = [
     name: 'flow-pagination-invariants',
     cores: 2,
     invariant:
-      'Coupled per-page footnote/float insertion budgets, greatest-legal-prefix Relayout and MigrateOrigin/footnoteSpill monotonic termination, interactive widows/orphans line fragmentation, DistributionSnapshot sticky-chain rollback with page-top loop-breaker and O(N) non-rearming chains, multi-column and table per-page footnote budgets, bounded MAX_ITERS=5 fixed-point LayoutIntrospector TOC/PAGEREF/STYLEREF convergence, >=99% 200-page randomized float+footnote convergence, and O(1) 1,000-page unchanged-keystroke work-count parity hold.',
-    fix: 'Fix packages/plitejs/src/pagination/{flow-insertions.internal,introspector.internal,line-breaks.internal,page-slicer.internal,index,react}.ts*; debug with pnpm check:flow-pagination-invariants --seed=<n>',
+      'Coupled per-page footnote insertion budgets, MigrateOrigin and whole-footnote deferral monotonic termination, DistributionSnapshot sticky-chain rollback with page-top loop-breaker and O(N) non-rearming chains, multi-column and table per-page footnote budgets, bounded MAX_ITERS=5 fixed-point LayoutIntrospector TOC/PAGEREF/STYLEREF convergence, differential full vs incremental parity across 2,000 randomized rounds, and O(1) 1,000-page unchanged-keystroke work-count parity hold.',
+    fix: 'Fix packages/plitejs/src/pagination/; debug with pnpm check:flow-pagination-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/flow-pagination-invariants.ts',
-      'packages/plitejs/src/pagination/flow-insertions.internal.ts',
-      'packages/plitejs/src/pagination/introspector.internal.ts',
-      'packages/plitejs/src/pagination/line-breaks.internal.ts',
-      'packages/plitejs/src/pagination/page-slicer.internal.ts',
-      'packages/plitejs/src/pagination/index.ts',
-      'packages/plitejs/src/pagination/react.tsx'
+      'packages/plitejs/src/pagination/'
     ),
   },
   {
@@ -359,10 +350,7 @@ export const steps = [
       'packages/plitejs/src/react/editable/use-editor-virtualization.ts',
       'packages/plitejs/src/react/editable/use-height-map-viewport.ts',
       'packages/plitejs/src/react/virtualized.tsx',
-      'packages/plitejs/src/pagination/index.ts',
-      'packages/plitejs/src/pagination/frame-cache.internal.ts',
-      'packages/plitejs/src/pagination/page-slicer.internal.ts',
-      'packages/plitejs/src/pagination/react.tsx'
+      'packages/plitejs/src/pagination/'
     ),
   },
   {

@@ -1,8 +1,3 @@
-import {
-  computeFlowPageBreaks,
-  hasFlowBlockExtensions,
-  isFlowPageSliceResult,
-} from './flow-insertions.internal';
 import type {
   ConvergePageLayoutOptions,
   ConvergePageLayoutOutput,
@@ -12,18 +7,20 @@ import type {
   PageFlowMarker,
   PageLayoutPage,
   PageLayoutSnapshot,
-  PageLineBreak,
   PageRunningMarkerPolicy,
   PageSettings,
 } from './index';
+import { computePageBreaks } from './placement.internal';
 import {
-  buildPageLayoutSnapshot,
-  computePageBreaks,
+  computeDisplayPageNumbers,
   DEFAULT_PAGE_GAP,
   DEFAULT_PAGE_SETTINGS,
   resolvePageMetrics,
+} from './settings.internal';
+import {
+  buildPageLayoutSnapshot,
   samePageLayoutSnapshot,
-} from './page-slicer.internal';
+} from './snapshot.internal';
 
 /** Hard upper bound on fixed-point layout introspection iterations (Typst parity). */
 export const MAX_LAYOUT_INTROSPECTION_ITERS = 5;
@@ -49,39 +46,6 @@ export type InternalLayoutIntrospector = LayoutIntrospector &
     _runningFirst: ReadonlyArray<ReadonlyMap<string, string>>;
     _runningLast: ReadonlyArray<ReadonlyMap<string, string>>;
   }>;
-
-/**
- * Compute the 1-based logical display page number for `pageIndex`, honoring
- * per-section and document `pageNumbering.startAt` independently of whether
- * first-page footer chrome is hidden (`showOnFirstPage: false`).
- */
-const computeDisplayPageNumbers = (
-  pages: readonly PageLayoutPage[],
-  settings: PageSettings
-): readonly number[] => {
-  const result = new Array<number>(pages.length);
-  const { sections } = settings;
-  const docStartAt = settings.pageNumbering?.startAt ?? 1;
-  let runningNum = docStartAt;
-
-  for (let i = 0; i < pages.length; i += 1) {
-    const page = pages[i];
-    const section = sections?.[page.sectionIndex];
-
-    if (
-      page.sectionPageIndex === 0 &&
-      section?.pageNumbering?.startAt !== undefined
-    ) {
-      runningNum = section.pageNumbering.startAt;
-    } else if (i > 0) {
-      runningNum += 1;
-    }
-
-    result[i] = runningNum;
-  }
-
-  return result;
-};
 
 const sameBlockLocation = (
   left: PageBlockLocation | undefined,
@@ -184,8 +148,6 @@ export const createLayoutIntrospector = (
     }
   }
 
-  // Build O(1) per-page running marker lookup tables ('first' and 'last' policies)
-  // carrying forward the last seen value across subsequent pages.
   const pageFirstRaw: Array<Map<string, string>> = Array.from(
     { length: pageCount },
     () => new Map()
@@ -291,11 +253,15 @@ const sameStringMap = (
 
 export const sameLayoutIntrospector = (
   left: InternalLayoutIntrospector | null,
-  right: InternalLayoutIntrospector | null
+  right: InternalLayoutIntrospector | null,
+  options?: Readonly<{ ignoreConvergenceMeta?: boolean }>
 ): boolean => {
   if (left === right) return true;
   if (!left || !right) return false;
   if (
+    (!options?.ignoreConvergenceMeta &&
+      (left.converged !== right.converged ||
+        left.iterations !== right.iterations)) ||
     left.pageCount !== right.pageCount ||
     left._locations.size !== right._locations.size ||
     left._runningFirst.length !== right._runningFirst.length
@@ -323,30 +289,6 @@ export const sameLayoutIntrospector = (
   return true;
 };
 
-const sameLineBreaks = (
-  left: readonly PageLineBreak[],
-  right: readonly PageLineBreak[]
-): boolean => {
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    const a = left[i];
-    const b = right[i];
-
-    if (
-      a.blockKey !== b.blockKey ||
-      a.lineIndex !== b.lineIndex ||
-      a.pageIndex !== b.pageIndex ||
-      a.breakOffset !== b.breakOffset ||
-      Math.abs(a.gapHeight - b.gapHeight) > 0.5 ||
-      Math.abs(a.targetTop - b.targetTop) > 0.5
-    ) {
-      return false;
-    }
-  }
-
-  return true;
-};
-
 const collectMarkersMap = (
   blocks: readonly PageFlowBlock[]
 ): Map<string, readonly PageFlowMarker[]> => {
@@ -362,12 +304,11 @@ const collectMarkersMap = (
 };
 
 /**
- * Run bounded fixed-point flow pagination convergence (`MAX_ITERS = 5`).
+ * Run bounded fixed-point pagination convergence (`MAX_ITERS = 5`).
  *
  * Calls `measure(prevIntrospector, iteration)` on each pass until layout sheet
- * geometry, block page assignments, running markers, and line breaks reach an
- * exact fixed point, or terminates cleanly at `maxIterations` with
- * `converged: false`.
+ * geometry, block page assignments, and running markers reach an exact fixed
+ * point, or terminates cleanly at `maxIterations` with `converged: false`.
  */
 export const convergePageLayout = (
   options: ConvergePageLayoutOptions
@@ -385,18 +326,10 @@ export const convergePageLayout = (
 
   let prevIntrospector: InternalLayoutIntrospector | null = null;
   let prevSnapshot: PageLayoutSnapshot | null = null;
-  let prevLineBreaks: readonly PageLineBreak[] = [];
 
   for (let iter = 1; iter <= maxIterations; iter += 1) {
     const blocks = options.measure(prevIntrospector, iter - 1);
-    const useFlow = hasFlowBlockExtensions(blocks);
-    const slice = useFlow
-      ? computeFlowPageBreaks(blocks, metrics, settings, options.budget)
-      : computePageBreaks(blocks, metrics, settings);
-    const flowSlice = isFlowPageSliceResult(slice) ? slice : null;
-    const lineBreaks: readonly PageLineBreak[] = flowSlice?.lineBreaks ?? [];
-    const placedInsertionPages = flowSlice?.placedInsertionPages;
-    const blockEndPages = flowSlice?.blockEndPages;
+    const slice = computePageBreaks(blocks, metrics, settings, options.budget);
     const markersByKey = collectMarkersMap(blocks);
 
     const candidateSnapshot = buildPageLayoutSnapshot(
@@ -408,7 +341,7 @@ export const convergePageLayout = (
       { converged: false, iterations: iter }
     );
     const candidateIntrospector = createLayoutIntrospector({
-      blockEndPages,
+      blockEndPages: slice.blockEndPages,
       blockPages: slice.blockPages,
       blockTops: slice.blockTops,
       converged: false,
@@ -417,7 +350,7 @@ export const convergePageLayout = (
       keys: slice.keys,
       markersByKey,
       pages: slice.pages,
-      placedInsertionPages,
+      placedInsertionPages: slice.placedInsertionPages,
       previousLocations: prevIntrospector?._locations,
       settings,
     });
@@ -428,8 +361,9 @@ export const convergePageLayout = (
       samePageLayoutSnapshot(prevSnapshot, candidateSnapshot, {
         ignoreConvergenceMeta: true,
       }) &&
-      sameLayoutIntrospector(prevIntrospector, candidateIntrospector) &&
-      sameLineBreaks(prevLineBreaks, lineBreaks);
+      sameLayoutIntrospector(prevIntrospector, candidateIntrospector, {
+        ignoreConvergenceMeta: true,
+      });
 
     if (isConverged) {
       const convergedSnapshot = buildPageLayoutSnapshot(
@@ -441,7 +375,7 @@ export const convergePageLayout = (
         { converged: true, iterations: iter }
       );
       const convergedIntrospector = createLayoutIntrospector({
-        blockEndPages,
+        blockEndPages: slice.blockEndPages,
         blockPages: slice.blockPages,
         blockTops: slice.blockTops,
         converged: true,
@@ -450,7 +384,7 @@ export const convergePageLayout = (
         keys: slice.keys,
         markersByKey,
         pages: slice.pages,
-        placedInsertionPages,
+        placedInsertionPages: slice.placedInsertionPages,
         previousLocations: candidateIntrospector._locations,
         settings,
       });
@@ -459,14 +393,12 @@ export const convergePageLayout = (
         converged: true,
         introspector: convergedIntrospector,
         iterations: iter,
-        lineBreaks: Object.freeze(lineBreaks.slice()),
         snapshot: convergedSnapshot,
       });
     }
 
     prevSnapshot = candidateSnapshot;
     prevIntrospector = candidateIntrospector;
-    prevLineBreaks = lineBreaks;
   }
 
   if (!prevIntrospector || !prevSnapshot) {
@@ -477,7 +409,6 @@ export const convergePageLayout = (
     converged: false,
     introspector: prevIntrospector,
     iterations: maxIterations,
-    lineBreaks: Object.freeze(prevLineBreaks.slice()),
     snapshot: prevSnapshot,
   });
 };

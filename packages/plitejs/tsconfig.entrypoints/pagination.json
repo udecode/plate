@@ -5,6 +5,8 @@
     "declarationMap": false,
     "emitDeclarationOnly": true,
     "incremental": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": [],
     "noEmit": false,
     "outDir": "../.turbo/entrypoint-types/pagination",
     "rootDir": "../src",
@@ -12,19 +14,17 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/pagination.tsbuildinfo"
   },
   "exclude": [
+    "../src/pagination/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/pagination/**/*", "../src/pagination/react.*"],
+  "include": ["../src/pagination/**/*"],
   "references": [
     {
       "path": "./core.json"
-    },
-    {
-      "path": "./react.json"
     },
     {
       "path": "./telemetry.json"

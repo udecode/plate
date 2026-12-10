@@ -16,7 +16,6 @@ import {
 import { getActiveElement, isComposingKeyEvent } from 'platejs/dom';
 import {
   type PageChromeConfig,
-  type PageChromeNumberPosition,
   type PageLineNumbersConfig,
   type PagelessWidthPreset,
   type WatermarkLayout,
@@ -38,6 +37,7 @@ import {
 } from 'platejs/page-chrome';
 import {
   type PageMargins,
+  type PageNumberPosition,
   type PageSectionSettings,
   type PageSettings,
   pageSettingsCodec,
@@ -49,6 +49,7 @@ import {
   PaginationContent,
   PaginationPlugin,
   useIsInsidePagination,
+  useLayoutIntrospector,
   usePageLayout,
 } from 'platejs/pagination/react';
 import {
@@ -601,6 +602,7 @@ export function PageChromeStoryBand({
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const introspector = useLayoutIntrospector();
   const { active, setActive } = usePageChrome();
   const { page, pageCount, settings } = props;
   const sectionIndex = props.sectionIndex ?? 0;
@@ -613,6 +615,7 @@ export function PageChromeStoryBand({
     sectionPageIndex,
   });
   const numbering = resolvePageNumberDisplay({
+    displayPageNumber: introspector?.getDisplayPageNumber(page.index),
     pageCount,
     pageIndex: page.index,
     pageSettings: settings,
@@ -835,7 +838,7 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
     }
   );
 
-  const initialPosition: PageChromeNumberPosition =
+  const initialPosition: PageNumberPosition =
     page.pageNumbering?.position ??
     (existingRoots.hasHeaderNum && !existingRoots.hasFooterNum
       ? 'header'
@@ -844,7 +847,7 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
   const initialStartAt = page.pageNumbering?.startAt ?? 1;
 
   const [position, setPosition] =
-    React.useState<PageChromeNumberPosition>(initialPosition);
+    React.useState<PageNumberPosition>(initialPosition);
   const [showOnFirstPage, setShowOnFirstPage] = React.useState(
     initialShowOnFirstPage
   );
@@ -859,9 +862,7 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
     parsedStartAt <= 99_999;
   const previewStart = validStartAt ? parsedStartAt : 1;
   const firstPreviewLabel = showOnFirstPage ? String(previewStart) : null;
-  const secondPreviewLabel = String(
-    showOnFirstPage ? previewStart + 1 : previewStart
-  );
+  const secondPreviewLabel = String(previewStart + 1);
   const hasExisting =
     existingRoots.hasHeaderNum ||
     existingRoots.hasFooterNum ||

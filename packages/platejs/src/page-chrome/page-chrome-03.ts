@@ -3,7 +3,6 @@ import {
   canonicalPageChromeJson,
   type CrossRefFormat,
   DEFAULT_LINE_NUMBERS_CONFIG,
-  DEFAULT_PAGE_CHROME_SETTINGS,
   escapePageChromeCssString,
   escapePageChromeHtml,
   escapePageChromeTypstMarkup,
@@ -43,6 +42,11 @@ import {
   resolvePageHeaderFooterRoots,
   splitTableHeaderRows,
 } from './page-chrome-02';
+import {
+  DEFAULT_PAGE_SETTINGS,
+  resolvePageMetrics,
+  resolveSectionPageMetrics,
+} from './pagination-bridge.internal';
 
 const FOOTNOTE_REF_TYPE = 'footnoteReference';
 const FOOTNOTE_DEF_TYPE = 'footnoteDefinition';
@@ -178,7 +182,7 @@ export function compilePageChromePrintHtml(
   nodes: readonly PageChromeNodeLike[],
   options: PageChromePrintCompileOptions = {}
 ): PageChromePrintCompileResult {
-  const pageSettings = options.pageSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  const pageSettings = options.pageSettings ?? DEFAULT_PAGE_SETTINGS;
   const sections = resolveEffectivePageSections(nodes, pageSettings);
   const index = indexPageChromeDocument(nodes, sections);
   const lineNumberSeal = computeStructuralLineNumberSeal(
@@ -209,6 +213,13 @@ export function compilePageChromePrintHtml(
     const preset = sec.preset ?? pageSettings.preset ?? 'letter';
     const orientation =
       sec.orientation ?? pageSettings.orientation ?? 'portrait';
+    const secSize = sec.size ?? pageSettings.size;
+    const sizeDecl = secSize
+      ? (() => {
+          const metrics = resolveSectionPageMetrics(pageSettings, sec);
+          return `${Math.round(metrics.pageWidth)}px ${Math.round(metrics.pageHeight)}px`;
+        })()
+      : `${preset} ${orientation}`;
     const m = normalizeCssMargins(sec.margins ?? pageSettings.margins);
     const resolvedRoots = resolvePageHeaderFooterRoots({
       pageIndex: 0,
@@ -242,7 +253,7 @@ export function compilePageChromePrintHtml(
 
     pageCssRules.push(
       `@page sec_${s} { ` +
-        `size: ${preset} ${orientation}; ` +
+        `size: ${sizeDecl}; ` +
         `margin: ${m.top}px ${m.right}px ${m.bottom}px ${m.left}px; ${
           effectiveHeader
             ? `@top-center { content: "${escapePageChromeCssString(effectiveHeader)}"; font-size: 9pt; color: #475569; } `
@@ -368,8 +379,16 @@ export function compilePageChromePrintHtml(
       }
     }
 
+    const secStartAt =
+      sections[s]?.pageNumbering?.startAt ??
+      (s === 0 ? pageSettings.pageNumbering?.startAt : undefined);
+    const secCounterStyle =
+      secStartAt !== undefined && secStartAt !== 1
+        ? ` counter-reset: page ${secStartAt - 1};`
+        : '';
+
     sectionsHtml.push(
-      `<section class="page-chrome-section" style="page: sec_${s};" data-section-index="${s}">${secBlocks.join('\n')}</section>`
+      `<section class="page-chrome-section" style="page: sec_${s};${secCounterStyle}" data-section-index="${s}">${secBlocks.join('\n')}</section>`
     );
   }
 
@@ -458,7 +477,7 @@ export function compilePageChromeToTypst(
   nodes: readonly PageChromeNodeLike[],
   options: PageChromePrintCompileOptions = {}
 ): PageChromeTypstCompileResult {
-  const pageSettings = options.pageSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  const pageSettings = options.pageSettings ?? DEFAULT_PAGE_SETTINGS;
   const sections = resolveEffectivePageSections(nodes, pageSettings);
   const index = indexPageChromeDocument(nodes, sections);
   const lineNumberSeal = computeStructuralLineNumberSeal(
@@ -555,6 +574,16 @@ export function compilePageChromeToTypst(
       (sec.preset ?? pageSettings.preset) === 'a4' ? 'a4' : 'us-letter';
     const flipped =
       (sec.orientation ?? pageSettings.orientation) === 'landscape';
+    const secSize = sec.size ?? pageSettings.size;
+    const typstPaperArgs = secSize
+      ? (() => {
+          const metrics = resolveSectionPageMetrics(pageSettings, sec);
+          return [
+            `width: ${Math.round(metrics.pageWidth * 0.75)}pt`,
+            `height: ${Math.round(metrics.pageHeight * 0.75)}pt`,
+          ];
+        })()
+      : [`paper: "${preset}"`, `flipped: ${flipped ? 'true' : 'false'}`];
     const m = normalizeCssMargins(sec.margins ?? pageSettings.margins);
     const resolvedRoots = resolvePageHeaderFooterRoots({
       pageIndex: 0,
@@ -591,8 +620,7 @@ export function compilePageChromeToTypst(
       : 'none';
 
     const pageArgs = [
-      `paper: "${preset}"`,
-      `flipped: ${flipped ? 'true' : 'false'}`,
+      ...typstPaperArgs,
       `margin: (top: ${Math.round(m.top * 0.75)}pt, right: ${Math.round(m.right * 0.75)}pt, bottom: ${Math.round(m.bottom * 0.75)}pt, left: ${Math.round(m.left * 0.75)}pt)`,
       effectiveHeader
         ? `header: align(center, text(size: 9pt, "${escapePageChromeTypstString(effectiveHeader)}"))`
@@ -814,12 +842,15 @@ const clearMarginBoxes = (area: 'bottom' | 'top'): string =>
 export function compilePageChromeBrowserPrintCss(
   options: PageChromeBrowserPrintCssOptions = {}
 ): string {
-  const settings = options.pageSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  const settings = options.pageSettings ?? DEFAULT_PAGE_SETTINGS;
   const roots = options.roots ?? {};
   const m = normalizeCssMargins(settings.margins);
   const orientation = settings.orientation ?? 'portrait';
   const sizeDecl = settings.size
-    ? `${Math.round(settings.size.widthPx)}px ${Math.round(settings.size.heightPx)}px`
+    ? (() => {
+        const metrics = resolvePageMetrics(settings);
+        return `${Math.round(metrics.pageWidth)}px ${Math.round(metrics.pageHeight)}px`;
+      })()
     : `${settings.preset === 'a4' ? 'A4' : 'letter'} ${orientation}`;
 
   const defaultHeaderKey = settings.headerRoots?.default;
@@ -833,8 +864,13 @@ export function compilePageChromeBrowserPrintCss(
       ? roots[defaultFooterKey]
       : undefined;
 
-  const showOnFirstPage = settings.pageNumbering?.showOnFirstPage ?? true;
-  const startAt = settings.pageNumbering?.startAt ?? 1;
+  const section0Numbering = settings.sections?.[0]?.pageNumbering;
+  const showOnFirstPage =
+    section0Numbering?.showOnFirstPage ??
+    settings.pageNumbering?.showOnFirstPage ??
+    true;
+  const startAt =
+    section0Numbering?.startAt ?? settings.pageNumbering?.startAt ?? 1;
   const defaultHeaderBox = compileStoryToMarginBoxRule(
     'top',
     defaultHeaderNodes,
@@ -930,11 +966,22 @@ export function compilePageChromeBrowserPrintCss(
     }
   }
 
-  const counterOffset = showOnFirstPage ? startAt - 1 : startAt - 2;
+  const counterOffset = startAt - 1;
   if (counterOffset !== 0) {
     rules.push(
       `body, [data-slot="page-chrome-content"], [data-slot="page-chrome-static"] { counter-reset: page ${counterOffset}; }`
     );
+  }
+
+  if (settings.sections && settings.sections.length > 1) {
+    for (let s = 1; s < settings.sections.length; s += 1) {
+      const secStartAt = settings.sections[s]?.pageNumbering?.startAt;
+      if (secStartAt !== undefined) {
+        rules.push(
+          `[data-section-index="${s}"], [data-section-break-index="${s}"] { counter-reset: page ${secStartAt - 1}; }`
+        );
+      }
+    }
   }
 
   return `@media print {\n${rules.map((rule) => `  ${rule}`).join('\n')}\n}`;

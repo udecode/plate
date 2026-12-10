@@ -4,7 +4,7 @@ import {
   getActiveTelemetrySink,
   TELEMETRY_WORK_COUNTER_INDEX,
 } from '../telemetry/internal';
-import type { TableRowCellSpan } from './page-slicer.internal';
+import type { TableRowCellSpan } from './slice-types.internal';
 
 /**
  * Internal Typst `comemo`-style intrinsic block layout cache keyed by

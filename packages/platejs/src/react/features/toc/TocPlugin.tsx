@@ -212,17 +212,11 @@ export function useTocHeadingPage(
   );
 
   const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      if (!blockKey) return NOOP_SUBSCRIBE();
-
-      return subscribePagedBlockLocation(
-        editor,
-        blockKey,
-        onStoreChange,
-        editableRef
-      );
-    },
-    [blockKey, editableRef, editor]
+    (onStoreChange: () => void) =>
+      blockKey
+        ? subscribePagedBlockLocation(editor, onStoreChange)
+        : NOOP_SUBSCRIBE(),
+    [blockKey, editor]
   );
 
   const getSnapshot = useCallback(

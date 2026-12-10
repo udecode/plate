@@ -4486,6 +4486,7 @@
     "source-hash:partition:page-chrome": {
       "cache": true,
       "dependsOn": [
+        "plitejs#source-hash:partition:pagination",
         "source-hash:partition:edge-crypto",
         "source-hash:tsconfig"
       ],
@@ -4520,6 +4521,7 @@
     "source-hash:partition:pagination-react": {
       "cache": true,
       "dependsOn": [
+        "plitejs#source-hash:partition:pagination-react",
         "source-hash:partition:pagination",
         "source-hash:partition:react-core",
         "source-hash:tsconfig"
@@ -8449,6 +8451,7 @@
       "dependsOn": [
         "@platejs/test#source-hash:partition:playwright",
         "@platejs/test#source-hash:partition:react",
+        "plitejs#source-hash:partition:pagination-react",
         "plitejs#source-hash:partition:react-virtualized",
         "plitejs#source-hash:partition:testing-sim",
         "source-hash:partition:docx-export",

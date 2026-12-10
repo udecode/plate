@@ -21,7 +21,7 @@
     "../src/history/**/*",
     "../src/hyperscript/**/*",
     "../src/pagination/**/*",
-    "../src/pagination/react.*",
+    "../src/pagination/react/**/*",
     "../src/react/**/*",
     "../src/react/virtualized.*",
     "../src/react/virtualized/**/*",

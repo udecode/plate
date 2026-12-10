@@ -443,7 +443,9 @@ export const entrypointDags = {
         directory('meeting-docs', [], [], { edgeSafe: true })
       ),
       'page-chrome': headless(
-        directory('page-chrome', ['edge-crypto'], [], { edgeSafe: true })
+        directory('page-chrome', ['edge-crypto'], ['plitejs/pagination'], {
+          edgeSafe: true,
+        })
       ),
       playbook: headless(directory('playbook', [], [], { edgeSafe: true })),
       'smart-chip': headless(
@@ -784,9 +786,11 @@ export const entrypointDags = {
       history: headless(directory('history', ['root'])),
       hyperscript: headless(directory('hyperscript', ['root'])),
       internal: headless(file('internal/index', ['root'])),
-      pagination: headless(directory('pagination', ['root', 'telemetry'])),
+      pagination: headless(
+        directory('pagination', ['root', 'telemetry'], [], { edgeSafe: true })
+      ),
       'pagination/react': client(
-        file(
+        directory(
           'pagination/react',
           ['root', 'pagination', 'react', 'telemetry'],
           [],
@@ -815,7 +819,7 @@ export const entrypointDags = {
           peerDependencies: ['react', 'react-dom'],
         })
       ),
-      root: headless(root(['telemetry'])),
+      root: headless(root(['telemetry'], [], { edgeSafe: true })),
       'sync-wire': headless(
         privateDirectory('sync/wire', ['root', 'telemetry'])
       ),
@@ -931,7 +935,8 @@ export const entrypointDags = {
       history: ['history'],
       interchange: ['interchange'],
       outline: ['outline'],
-      pagination: ['pagination', 'pagination/react'],
+      pagination: ['pagination'],
+      'pagination-react': ['pagination/react'],
       react: ['react'],
       'react-virtualized': ['react/virtualized', 'react-virtualized-core'],
       search: ['search'],

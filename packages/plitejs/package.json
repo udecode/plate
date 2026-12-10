@@ -115,9 +115,9 @@
       "default": "./dist/pagination/index.js"
     },
     "./pagination/react": {
-      "types": "./dist/pagination/react.d.ts",
-      "import": "./dist/pagination/react.js",
-      "default": "./dist/pagination/react.js"
+      "types": "./dist/pagination/react/index.d.ts",
+      "import": "./dist/pagination/react/index.js",
+      "default": "./dist/pagination/react/index.js"
     },
     "./react": {
       "types": "./dist/react/index.d.ts",
@@ -241,6 +241,7 @@
     "lint:partition:interchange": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs interchange",
     "lint:partition:outline": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs outline",
     "lint:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs pagination",
+    "lint:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs pagination-react",
     "lint:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs react",
     "lint:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs react-virtualized",
     "lint:partition:search": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs search",

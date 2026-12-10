@@ -22,21 +22,23 @@ import {
 import { collapseVerticalMargins } from '../src/pagination/frame-cache.internal';
 import {
   type PageColumns,
+  type PageFlowBlock,
   type PageSettings,
   pageSettingsCodec,
 } from '../src/pagination/index';
+import { computePageBreaks } from '../src/pagination/placement.internal';
+import { computeIncrementalPageBreaks } from '../src/pagination/replay.internal';
+import { resolvePageMetrics } from '../src/pagination/settings.internal';
+import type { TableRowCellSpan } from '../src/pagination/slice-types.internal';
 import {
   buildPageLayoutSnapshot,
-  computeIncrementalPageBreaks,
-  computePageBreaks,
+  samePageLayoutSnapshot,
+} from '../src/pagination/snapshot.internal';
+import {
   computeSparseTableRowSpanGroups,
   computeTableRowBreaks,
   computeTableRowSpanGroups,
-  resolvePageMetrics,
-  samePageLayoutSnapshot,
-  type SlicerBlockInput,
-  type TableRowCellSpan,
-} from '../src/pagination/page-slicer.internal';
+} from '../src/pagination/table-rows.internal';
 import { createSimRng } from '../src/testing/core';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
@@ -972,7 +974,7 @@ const runColumnBalanceOracle = () => {
   const collapseMetrics = resolvePageMetrics(collapseSettings);
 
   for (const prevBottom of [-24, -8, 0, 8, 16, 32]) {
-    const blocks: SlicerBlockInput[] = [
+    const blocks: PageFlowBlock[] = [
       {
         collapsedMarginTop: 0,
         height: 120,
@@ -1039,7 +1041,7 @@ const runMultiColumnSlicerParity = () => {
   };
 
   // Counterexample A (Sol C7): [10, 10, 10, 10] -> [10, 10, 10, 30] shifts 2|2 to 3|1.
-  const solBase: SlicerBlockInput[] = [0, 1, 2, 3].map((i) => ({
+  const solBase: PageFlowBlock[] = [0, 1, 2, 3].map((i) => ({
     collapsedMarginTop: 0,
     height: 10,
     key: `s${i}`,
@@ -1050,7 +1052,7 @@ const runMultiColumnSlicerParity = () => {
     solPrev.blockColumns?.[2] === 1 && solPrev.blockColumns?.[3] === 1,
     'Sol base should split 2|2'
   );
-  const solNextItems: SlicerBlockInput[] = solBase.map((b, i) =>
+  const solNextItems: PageFlowBlock[] = solBase.map((b, i) =>
     i === 3 ? { ...b, height: 30 } : b
   );
   const solInc = computeIncrementalPageBreaks(
@@ -1085,7 +1087,7 @@ const runMultiColumnSlicerParity = () => {
   );
 
   // Counterexample B (Fable C3): 3 cols [200, 100, 100, 50] -> [150, 100, 100, 50].
-  const fableBase: SlicerBlockInput[] = [200, 100, 100, 50].map((h, i) => ({
+  const fableBase: PageFlowBlock[] = [200, 100, 100, 50].map((h, i) => ({
     collapsedMarginTop: 0,
     height: h,
     key: `f${i}`,
@@ -1129,7 +1131,7 @@ const runMultiColumnSlicerParity = () => {
       { breakType: 'continuous', columns: { count: 1 } },
     ],
   };
-  const contBlocks: SlicerBlockInput[] = [
+  const contBlocks: PageFlowBlock[] = [
     { collapsedMarginTop: 0, height: 120, key: 'c0' },
     { collapsedMarginTop: 0, height: 100, key: 'c1' },
     { collapsedMarginTop: 0, height: 80, key: 'c2' },
@@ -1167,7 +1169,7 @@ const runMultiColumnSlicerParity = () => {
       margins: 72,
       preset: 'letter',
     };
-    const items: SlicerBlockInput[] = Array.from({ length: count }, (_, i) => ({
+    const items: PageFlowBlock[] = Array.from({ length: count }, (_, i) => ({
       collapsedMarginTop: Math.floor(rng() * 12),
       columnSpan: i > 0 && rng() < 0.06 ? 'all' : undefined,
       height: 60 + Math.floor(rng() * 140),
@@ -1297,7 +1299,7 @@ const runMultiColumnSlicerParity = () => {
   );
 
   // Oversized splittable table in multi-column run: starts on page 0 and never overlaps followers.
-  const multiPageTableItems: SlicerBlockInput[] = [
+  const multiPageTableItems: PageFlowBlock[] = [
     { collapsedMarginTop: 0, height: 40, key: 't_p0' },
     { collapsedMarginTop: 0, height: 2280, key: 't_tbl', splittable: true },
     { collapsedMarginTop: 0, height: 40, key: 't_p1' },
@@ -1320,7 +1322,7 @@ const runMultiColumnSlicerParity = () => {
   );
 
   // Incremental edit after a 3000px table must match full computePageBreaks.
-  const tallItems: SlicerBlockInput[] = [
+  const tallItems: PageFlowBlock[] = [
     { collapsedMarginTop: 0, height: 3000, key: 'tall0', splittable: true },
     { collapsedMarginTop: 0, height: 100, key: 'tall1' },
     { collapsedMarginTop: 0, height: 80, key: 'tall2' },
@@ -1348,12 +1350,12 @@ const runMultiColumnSlicerParity = () => {
   }
 
   // prevMarginBottom mutation must bypass unchanged fast path.
-  const mbBase: SlicerBlockInput[] = [
+  const mbBase: PageFlowBlock[] = [
     { collapsedMarginTop: 0, height: 100, key: 'mb0', prevMarginBottom: 0 },
     { collapsedMarginTop: 0, height: 100, key: 'mb1', prevMarginBottom: 0 },
   ];
   const mbPrev = computePageBreaks(mbBase, metrics, twoColSettings);
-  const mbNext: SlicerBlockInput[] = [
+  const mbNext: PageFlowBlock[] = [
     mbBase[0],
     { collapsedMarginTop: 0, height: 100, key: 'mb1', prevMarginBottom: 24 },
   ];
@@ -1374,7 +1376,7 @@ const runMultiColumnSlicerParity = () => {
 
   // O(N) multi-column scale & incremental early-cutoff convergence.
   const largeCount = isLight ? 1200 : 5000;
-  const largeItems: SlicerBlockInput[] = Array.from(
+  const largeItems: PageFlowBlock[] = Array.from(
     { length: largeCount },
     (_, i) => ({
       collapsedMarginTop: 8,
@@ -1405,14 +1407,14 @@ const runMultiColumnSlicerParity = () => {
 
   // Round 2 regressions:
   // 1. Multi-column incremental rewind across earlier-column spill (Sol R2 C2).
-  const spillRewindBase: SlicerBlockInput[] = [
-    650, 600, 300, 700, 700, 700,
-  ].map((h, i) => ({
-    collapsedMarginTop: 0,
-    height: h,
-    keepWithNext: i === 0,
-    key: `sr${i}`,
-  }));
+  const spillRewindBase: PageFlowBlock[] = [650, 600, 300, 700, 700, 700].map(
+    (h, i) => ({
+      collapsedMarginTop: 0,
+      height: h,
+      keepWithNext: i === 0,
+      key: `sr${i}`,
+    })
+  );
   const spillRewindPrev = computePageBreaks(
     spillRewindBase,
     metrics,
@@ -1466,7 +1468,7 @@ const runMultiColumnSlicerParity = () => {
   );
 
   // 3. Long keepWithNext chain caps at pageContentHeight instead of stacking across pages (Fable R2 W1).
-  const keepChainItems: SlicerBlockInput[] = Array.from(
+  const keepChainItems: PageFlowBlock[] = Array.from(
     { length: 20 },
     (_, i) => ({
       collapsedMarginTop: 0,

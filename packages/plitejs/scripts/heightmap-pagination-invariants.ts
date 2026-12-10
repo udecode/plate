@@ -15,17 +15,16 @@ import {
   createPaginationFrameCache,
   hashLayoutBlock,
 } from '../src/pagination/frame-cache.internal';
-import type { PageSettings } from '../src/pagination/index';
+import type { PageFlowBlock, PageSettings } from '../src/pagination/index';
+import { pageContentStart } from '../src/pagination/page-transitions.internal';
+import { computePageBreaks } from '../src/pagination/placement.internal';
+import { computeIncrementalPageBreaks } from '../src/pagination/replay.internal';
+import { resolvePageMetrics } from '../src/pagination/settings.internal';
+import type { PageSliceState } from '../src/pagination/slice-types.internal';
 import {
   buildPageLayoutSnapshot,
-  computeIncrementalPageBreaks,
-  computePageBreaks,
-  pageContentStart,
-  resolvePageMetrics,
   samePageLayoutSnapshot,
-  type PageSliceState,
-  type SlicerBlockInput,
-} from '../src/pagination/page-slicer.internal';
+} from '../src/pagination/snapshot.internal';
 import { flushMeasure, requestMeasure } from '../src/react/request-measure';
 import { createEditableViewportPlan } from '../src/react/viewport-plan';
 import { createSimRng } from '../src/testing/core';
@@ -735,13 +734,13 @@ const runPageSlicerInvariants = () => {
   const metrics = resolvePageMetrics(settings, 24);
 
   // Sol C4 probe 1: changing ONLY `splittable` must invalidate incremental fast path!
-  const splitBase: SlicerBlockInput[] = [
+  const splitBase: PageFlowBlock[] = [
     { collapsedMarginTop: 0, height: 800, key: 'k0' },
     { collapsedMarginTop: 0, height: 200, key: 'k1', splittable: true },
     { collapsedMarginTop: 0, height: 40, key: 'k2' },
   ];
   const prevSplit = computePageBreaks(splitBase, metrics, settings);
-  const splitNext: SlicerBlockInput[] = [
+  const splitNext: PageFlowBlock[] = [
     splitBase[0],
     { collapsedMarginTop: 0, height: 200, key: 'k1', splittable: false },
     splitBase[2],
@@ -764,16 +763,13 @@ const runPageSlicerInvariants = () => {
   assertReached('PS-SPLITTABLE-PUSHED', incrSplit.blockPages[1] === 1);
 
   // Constant-page-shift early cutoff: insert a full-page block on page 0 -> shifts remaining pages by +1.
-  const uniformDoc: SlicerBlockInput[] = Array.from(
-    { length: 120 },
-    (_, i) => ({
-      collapsedMarginTop: i === 0 ? 0 : 12,
-      height: 100,
-      key: `u${i}`,
-    })
-  );
+  const uniformDoc: PageFlowBlock[] = Array.from({ length: 120 }, (_, i) => ({
+    collapsedMarginTop: i === 0 ? 0 : 12,
+    height: 100,
+    key: `u${i}`,
+  }));
   const prevUniform = computePageBreaks(uniformDoc, metrics, settings);
-  const shiftedDoc: SlicerBlockInput[] = [
+  const shiftedDoc: PageFlowBlock[] = [
     {
       collapsedMarginTop: 0,
       height: metrics.contentHeight,
@@ -820,13 +816,13 @@ const runPageSlicerInvariants = () => {
     size: { heightPx: 100, widthPx: 400 },
   };
   const oddMetrics = resolvePageMetrics(oddPageSettings, 20);
-  const oddBase: SlicerBlockInput[] = [
+  const oddBase: PageFlowBlock[] = [
     { collapsedMarginTop: 0, height: 105, key: 's0' },
     { collapsedMarginTop: 0, height: 20, key: 's1' },
     { collapsedMarginTop: 0, height: 20, key: 's2' },
   ];
   const prevOdd = computePageBreaks(oddBase, oddMetrics, oddPageSettings);
-  const oddNext: SlicerBlockInput[] = [
+  const oddNext: PageFlowBlock[] = [
     { collapsedMarginTop: 0, height: 225, key: 's0' },
     oddBase[1],
     oddBase[2],

@@ -3932,9 +3932,7 @@ export const getCarriedCaretEditor = <TView extends Editor>(view: TView) => {
       return view;
     }
 
-    return projectEditorView(view, {
-      root: toPublicRoot(caretRoot),
-    }) as unknown as TView;
+    return getCarriedRootEditor(view, toPublicRoot(caretRoot));
   }
 
   return ROOT_EDITORS.get(view)?.(

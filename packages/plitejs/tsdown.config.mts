@@ -17,7 +17,7 @@ export default defineDirectPackageConfig(
       'interchange/index': 'src/interchange/index.ts',
       'outline/index': 'src/outline/index.ts',
       'pagination/index': 'src/pagination/index.ts',
-      'pagination/react': 'src/pagination/react.tsx',
+      'pagination/react/index': 'src/pagination/react/index.tsx',
       'react/index': 'src/react/index.ts',
       'react/virtualized': 'src/react/virtualized.tsx',
       'search/index': 'src/search/index.ts',

@@ -185,7 +185,7 @@
       "plitejs/internal": ["./src/internal/index.ts"],
       "plitejs/outline": ["./src/outline/index.ts"],
       "plitejs/pagination": ["./src/pagination/index.ts"],
-      "plitejs/pagination/react": ["./src/pagination/react.tsx"],
+      "plitejs/pagination/react": ["./src/pagination/react/index.tsx"],
       "plitejs/react": ["./src/react/index.ts"],
       "plitejs/react/virtualized": ["./src/react/virtualized.tsx"],
       "plitejs/search": ["./src/search/index.ts"],

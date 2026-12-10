@@ -18,7 +18,7 @@ import {
   type PageSettings,
   paginationPageField,
 } from '../src/pagination/index';
-import { samePageSettings } from '../src/pagination/page-slicer.internal';
+import { samePageSettings } from '../src/pagination/settings.internal';
 import {
   resolveEffectiveRole,
   resolveVirtualizedFlowItemRole,

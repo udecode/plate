@@ -293,7 +293,7 @@
       "plitejs/outline": ["../../packages/plitejs/src/outline/index.ts"],
       "plitejs/pagination": ["../../packages/plitejs/src/pagination/index.ts"],
       "plitejs/pagination/react": [
-        "../../packages/plitejs/src/pagination/react.tsx"
+        "../../packages/plitejs/src/pagination/react/index.tsx"
       ],
       "plitejs/react": ["../../packages/plitejs/src/react/index.ts"],
       "plitejs/react/virtualized": [

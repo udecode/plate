@@ -12,13 +12,13 @@ import {
   type Element,
 } from '../src/index';
 import { createPaginationFrameCache } from '../src/pagination/frame-cache.internal';
+import { computePageBreaks } from '../src/pagination/placement.internal';
+import { computeIncrementalPageBreaks } from '../src/pagination/replay.internal';
 import {
-  buildPageLayoutSnapshot,
-  computeIncrementalPageBreaks,
-  computePageBreaks,
   DEFAULT_PAGE_SETTINGS,
   resolveSectionPageMetrics,
-} from '../src/pagination/page-slicer.internal';
+} from '../src/pagination/settings.internal';
+import { buildPageLayoutSnapshot } from '../src/pagination/snapshot.internal';
 import { createSearchController } from '../src/search/index';
 import {
   createLocalOplog,

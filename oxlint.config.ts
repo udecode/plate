@@ -170,6 +170,7 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/diff/index.ts',
   'packages/platejs/src/dom/index.ts',
   'packages/platejs/src/dom/plite-dom.internal.ts',
+  'packages/platejs/src/page-chrome/pagination-bridge.internal.ts',
   'packages/platejs/src/facade.ts',
   'packages/platejs/src/history/index.ts',
   'packages/platejs/src/history/plite-history.internal.ts',
@@ -599,7 +600,7 @@ const config = defineConfig({
       files: ['packages/plitejs/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}'],
       excludeFiles: [
         'packages/plitejs/src/react/**',
-        'packages/plitejs/src/pagination/react.tsx',
+        'packages/plitejs/src/pagination/react/**',
         'packages/plitejs/src/sync/react/**',
         'packages/plitejs/src/workspace/react/**',
         'packages/plitejs/src/**/*.spec.*',

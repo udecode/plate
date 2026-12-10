@@ -8,21 +8,46 @@ import {
   type NamedRootKey,
   type NodeKey,
 } from '..';
-import { DEFAULT_PAGE_INSERTION_BUDGET } from './flow-insertions.internal';
 import {
   convergePageLayout,
   MAX_LAYOUT_INTROSPECTION_ITERS,
 } from './introspector.internal';
+import { DEFAULT_PAGE_INSERTION_BUDGET } from './placement.internal';
 import {
+  computeDisplayPageNumbers,
+  decodePageSettings,
   DEFAULT_PAGE_SETTINGS,
+  normalizePageMargins,
+  normalizePageNumbering,
+  projectPageSections,
+  resolveBlockSectionIndex,
+  type ResolvedPageMetrics,
+  type ResolvedPageNumberDisplay,
+  resolvePageMetrics,
+  resolvePageNumberDisplay,
+  resolveSectionPageMetrics,
   samePageSettings,
-} from './page-slicer.internal';
+  tryDecodePageSectionSettings,
+  tryDecodePageSettings,
+} from './settings.internal';
 
 export {
+  computeDisplayPageNumbers,
   convergePageLayout,
   DEFAULT_PAGE_INSERTION_BUDGET,
   DEFAULT_PAGE_SETTINGS,
   MAX_LAYOUT_INTROSPECTION_ITERS,
+  normalizePageMargins,
+  normalizePageNumbering,
+  projectPageSections,
+  resolveBlockSectionIndex,
+  type ResolvedPageMetrics,
+  type ResolvedPageNumberDisplay,
+  resolvePageMetrics,
+  resolvePageNumberDisplay,
+  resolveSectionPageMetrics,
+  tryDecodePageSectionSettings,
+  tryDecodePageSettings,
 };
 
 /** Shared persisted state-field key for document page layout settings. */
@@ -206,34 +231,11 @@ export type PageLayoutColumnSeparator = Readonly<{
 /** Running header/footer marker selection policy (`STYLEREF` / `STYLEREF \l`). */
 export type PageRunningMarkerPolicy = 'first' | 'last';
 
-/** Vertical anchor placement for a page-anchored float exclusion zone. */
-export type PageFloatPlacement = 'bottom' | 'top';
-
-/** Intrinsic relative line box inside a paragraph block for line-level fragmentation. */
-export type PageLineBox = Readonly<{
-  /** Optional UTF-16 offset within block text where this line begins. */
-  breakOffset?: number;
-  height: number;
-  top: number;
-}>;
-
 /** Measured footnote insertion referenced by a body block in headless flow pagination. */
 export type PageFlowFootnote = Readonly<{
   height: number;
   id: string;
-  lineHeights?: readonly number[];
-  minLines?: number;
-  originLineIndex?: number;
   originTop?: number;
-  splittable?: boolean;
-}>;
-
-/** Measured page-anchored float insertion referenced by a body block. */
-export type PageFlowFloat = Readonly<{
-  clearancePx?: number;
-  height: number;
-  id: string;
-  placement: PageFloatPlacement;
 }>;
 
 /** Neutral running header/footer marker emitted by a block (for example `STYLEREF`). */
@@ -242,66 +244,36 @@ export type PageFlowMarker = Readonly<{
   value: string;
 }>;
 
-/** Headless block input for flow pagination with insertions, line fragmentation, and markers. */
+/** Headless block input for pagination with footnotes, sticky chains, and running markers. */
 export type PageFlowBlock = Readonly<{
   collapsedMarginTop: number;
   columnBreakBefore?: boolean;
   columnSpan?: 'all' | 'none';
-  floats?: readonly PageFlowFloat[];
   footnotes?: readonly PageFlowFootnote[];
   height: number;
   keepLinesTogether?: boolean;
   keepWithNext?: boolean;
   key: string;
-  lineBoxes?: readonly PageLineBox[];
   markers?: readonly PageFlowMarker[];
-  orphans?: number;
   pageBreakBefore?: boolean;
   prevMarginBottom?: number;
   splittable?: boolean;
   trailingPadding?: number;
-  widows?: number;
 }>;
 
-/** Per-page insertion reservation and widow/orphan fragmentation budgets. */
+/** Per-page footnote insertion reservation budget. */
 export type PageInsertionBudget = Readonly<{
-  defaultOrphans?: number;
-  defaultWidows?: number;
-  floatGapPx?: number;
   footnoteGapPx?: number;
   footnoteSeparatorHeightPx?: number;
-  maxFloatRatio?: number;
   maxFootnoteRatio?: number;
   minBodyHeightPx?: number;
 }>;
 
 /** Placed footnote entry assigned to a page's footnote band. */
 export type PagePlacedFootnote = Readonly<{
-  continuedFromPrev: boolean;
-  continuedOnNext: boolean;
-  height: number;
-  id: string;
-  lineRange?: readonly [startLine: number, endLine: number];
-  originBlockKey: string;
-}>;
-
-/** Placed page-anchored float assigned to a page's top or bottom exclusion band. */
-export type PagePlacedFloat = Readonly<{
   height: number;
   id: string;
   originBlockKey: string;
-  placement: PageFloatPlacement;
-  rect: PageRect;
-}>;
-
-/** Computed line-level page break inside a fragmented paragraph block. */
-export type PageLineBreak = Readonly<{
-  blockKey: string;
-  breakOffset?: number;
-  gapHeight: number;
-  lineIndex: number;
-  pageIndex: number;
-  targetTop: number;
 }>;
 
 /** Model-only footnote citation carried by a `#2` `PageFlowSource` index (zero DOM pixel heights). */
@@ -312,23 +284,12 @@ export type PageBlockFootnoteCitation = Readonly<{
   originTextOffset?: number;
 }>;
 
-/** Model-only page-anchored float hint carried by a `#2` `PageFlowSource` index. */
-export type PageBlockFloatHint = Readonly<{
-  clearancePx?: number;
-  estimatedHeight?: number;
-  id: string;
-  placement: PageFloatPlacement;
-}>;
-
 /** Model-only per-block flow metadata produced by a `#2` `PageFlowSource` index. */
 export type PageBlockFlowHint = Readonly<{
-  floats?: readonly PageBlockFloatHint[];
   footnotes?: readonly PageBlockFootnoteCitation[];
   /** True for blocks rendering layout-dependent text (TOC, PAGEREF) that must bypass the intrinsic frame cache. */
   layoutDependent?: boolean;
   markers?: readonly PageFlowMarker[];
-  orphans?: number;
-  widows?: number;
 }>;
 
 /** Snapshot produced by a `#2` reactive `PageFlowSource` index. */
@@ -364,7 +325,7 @@ export type LayoutIntrospector = Readonly<{
   pageCount: number;
 }>;
 
-/** Options for bounded headless fixed-point flow pagination (`convergePageLayout`). */
+/** Options for bounded headless fixed-point pagination convergence (`convergePageLayout`). */
 export type ConvergePageLayoutOptions = Readonly<{
   budget?: PageInsertionBudget;
   maxIterations?: number;
@@ -376,23 +337,21 @@ export type ConvergePageLayoutOptions = Readonly<{
   settings?: PageSettings;
 }>;
 
-/** Output of bounded headless fixed-point flow pagination (`convergePageLayout`). */
+/** Output of bounded headless fixed-point pagination convergence (`convergePageLayout`). */
 export type ConvergePageLayoutOutput = Readonly<{
   converged: boolean;
   introspector: LayoutIntrospector;
   iterations: number;
-  lineBreaks: readonly PageLineBreak[];
   snapshot: PageLayoutSnapshot;
 }>;
 
 /** Geometry of one rendered page sheet inside a paginated surface. */
 export type PageLayoutPage = Readonly<{
-  /** Effective body flow rect inside `contentRect` when footnotes or floats reserve space. */
+  /** Effective body flow rect inside `contentRect` when footnotes reserve space. */
   bodyRect?: PageRect;
   columns?: readonly PageLayoutColumn[];
   columnSeparators?: readonly PageLayoutColumnSeparator[];
   contentRect: PageRect;
-  floats?: readonly PagePlacedFloat[];
   footnoteRect?: PageRect;
   footnotes?: readonly PagePlacedFootnote[];
   height: number;
@@ -414,278 +373,6 @@ export type PageLayoutSnapshot = Readonly<{
   settled: boolean;
   settings: PageSettings;
 }>;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const isPositiveFinite = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value) && value > 0;
-
-const isNonNegativeFinite = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0;
-
-const isNonEmptyString = (value: unknown): value is string =>
-  typeof value === 'string' && value.trim().length > 0;
-
-const decodePageMargins = (value: unknown): PageMargins => {
-  if (isNonNegativeFinite(value)) {
-    return value;
-  }
-  if (!isRecord(value)) throw new Error('Invalid page margins.');
-
-  const { bottom, left, right, top } = value;
-
-  if (![bottom, left, right, top].every(isNonNegativeFinite)) {
-    throw new Error('Invalid page margins.');
-  }
-
-  return {
-    bottom: bottom as number,
-    left: left as number,
-    right: right as number,
-    top: top as number,
-  };
-};
-
-const decodePageOrientation = (value: unknown): PageOrientation | undefined => {
-  if (value === undefined) return undefined;
-  if (value !== 'portrait' && value !== 'landscape') {
-    throw new Error('Invalid page orientation.');
-  }
-
-  return value;
-};
-
-const decodePageSizePx = (value: unknown): PageSizePx | undefined => {
-  if (value === undefined) return undefined;
-  if (
-    !isRecord(value) ||
-    !isPositiveFinite(value.widthPx) ||
-    !isPositiveFinite(value.heightPx)
-  ) {
-    throw new Error('Invalid page size.');
-  }
-
-  return {
-    heightPx: value.heightPx,
-    widthPx: value.widthPx,
-  };
-};
-
-const decodePageColumns = (value: unknown): PageColumns | undefined => {
-  if (value === undefined) return undefined;
-  if (
-    !isRecord(value) ||
-    typeof value.count !== 'number' ||
-    !Number.isSafeInteger(value.count) ||
-    value.count < 1 ||
-    value.count > 12
-  ) {
-    throw new Error('Invalid page columns.');
-  }
-  if (
-    value.fill !== undefined &&
-    value.fill !== 'auto' &&
-    value.fill !== 'balance'
-  ) {
-    throw new Error('Invalid page column fill.');
-  }
-  if (value.spacePx !== undefined && !isNonNegativeFinite(value.spacePx)) {
-    throw new Error('Invalid page column spacing.');
-  }
-  if (value.separator !== undefined && typeof value.separator !== 'boolean') {
-    throw new Error('Invalid page column separator.');
-  }
-
-  return {
-    count: value.count,
-    ...(value.fill !== undefined ? { fill: value.fill } : {}),
-    ...(value.separator !== undefined ? { separator: value.separator } : {}),
-    ...(value.spacePx !== undefined ? { spacePx: value.spacePx } : {}),
-  };
-};
-
-const decodePageNumbering = (value: unknown): PageNumbering | undefined => {
-  if (value === undefined) return undefined;
-  if (!isRecord(value)) throw new Error('Invalid page numbering.');
-
-  if (
-    value.position !== undefined &&
-    value.position !== 'header' &&
-    value.position !== 'footer'
-  ) {
-    throw new Error('Invalid page numbering position.');
-  }
-  if (
-    value.showOnFirstPage !== undefined &&
-    typeof value.showOnFirstPage !== 'boolean'
-  ) {
-    throw new Error('Invalid page numbering showOnFirstPage.');
-  }
-  if (
-    value.startAt !== undefined &&
-    (typeof value.startAt !== 'number' ||
-      !Number.isSafeInteger(value.startAt) ||
-      value.startAt < 0 ||
-      value.startAt > 99_999)
-  ) {
-    throw new Error('Invalid page numbering startAt.');
-  }
-
-  const out: {
-    position?: PageNumberPosition;
-    showOnFirstPage?: boolean;
-    startAt?: number;
-  } = {};
-
-  if (value.position !== undefined) out.position = value.position;
-  if (value.showOnFirstPage !== undefined) {
-    out.showOnFirstPage = value.showOnFirstPage;
-  }
-  if (value.startAt !== undefined) out.startAt = value.startAt;
-
-  return Object.keys(out).length > 0 ? out : undefined;
-};
-
-const decodePageStoryRoots = (value: unknown): PageStoryRoots | undefined => {
-  if (value === undefined) return undefined;
-  if (!isRecord(value)) throw new Error('Invalid page story roots.');
-
-  const out: { default?: string; even?: string; first?: string } = {};
-
-  for (const slot of ['default', 'even', 'first'] as const) {
-    const raw = value[slot];
-
-    if (raw === undefined) continue;
-    if (!isNonEmptyString(raw)) {
-      throw new Error(`Invalid page story root for "${slot}".`);
-    }
-    out[slot] = raw;
-  }
-
-  return Object.keys(out).length > 0 ? out : undefined;
-};
-
-const decodePageSectionBreak = (
-  value: unknown
-): PageSectionBreak | undefined => {
-  if (value === undefined) return undefined;
-  if (
-    value !== 'continuous' &&
-    value !== 'evenPage' &&
-    value !== 'nextPage' &&
-    value !== 'oddPage'
-  ) {
-    throw new Error('Invalid page section break type.');
-  }
-
-  return value;
-};
-
-const decodePageSectionSettings = (value: unknown): PageSectionSettings => {
-  if (!isRecord(value)) throw new Error('Invalid page section settings.');
-  if (
-    value.afterBlockIndex !== undefined &&
-    (typeof value.afterBlockIndex !== 'number' ||
-      !Number.isSafeInteger(value.afterBlockIndex) ||
-      value.afterBlockIndex < -1)
-  ) {
-    throw new Error('Invalid page section afterBlockIndex.');
-  }
-  if (
-    value.preset !== undefined &&
-    value.preset !== 'a4' &&
-    value.preset !== 'letter'
-  ) {
-    throw new Error('Invalid page section preset.');
-  }
-  if (
-    value.differentFirstPage !== undefined &&
-    typeof value.differentFirstPage !== 'boolean'
-  ) {
-    throw new Error('Invalid page section differentFirstPage.');
-  }
-
-  const breakType = decodePageSectionBreak(value.breakType);
-  const columns = decodePageColumns(value.columns);
-  const footerRoots = decodePageStoryRoots(value.footerRoots);
-  const headerRoots = decodePageStoryRoots(value.headerRoots);
-  const margins =
-    value.margins !== undefined ? decodePageMargins(value.margins) : undefined;
-  const orientation = decodePageOrientation(value.orientation);
-  const pageNumbering = decodePageNumbering(value.pageNumbering);
-  const size = decodePageSizePx(value.size);
-
-  return {
-    ...(value.afterBlockIndex !== undefined
-      ? { afterBlockIndex: value.afterBlockIndex }
-      : {}),
-    ...(breakType !== undefined ? { breakType } : {}),
-    ...(columns !== undefined ? { columns } : {}),
-    ...(value.differentFirstPage !== undefined
-      ? { differentFirstPage: value.differentFirstPage }
-      : {}),
-    ...(footerRoots !== undefined ? { footerRoots } : {}),
-    ...(headerRoots !== undefined ? { headerRoots } : {}),
-    ...(margins !== undefined ? { margins } : {}),
-    ...(orientation !== undefined ? { orientation } : {}),
-    ...(pageNumbering !== undefined ? { pageNumbering } : {}),
-    ...(value.preset !== undefined ? { preset: value.preset } : {}),
-    ...(size !== undefined ? { size } : {}),
-  };
-};
-
-const decodePageSettings = (value: unknown): PageSettings => {
-  if (
-    !isRecord(value) ||
-    (value.preset !== 'a4' && value.preset !== 'letter')
-  ) {
-    throw new Error('Invalid page settings.');
-  }
-  if (
-    value.differentFirstPage !== undefined &&
-    typeof value.differentFirstPage !== 'boolean'
-  ) {
-    throw new Error('Invalid page differentFirstPage.');
-  }
-  if (
-    value.differentOddEven !== undefined &&
-    typeof value.differentOddEven !== 'boolean'
-  ) {
-    throw new Error('Invalid page differentOddEven.');
-  }
-  if (value.sections !== undefined && !Array.isArray(value.sections)) {
-    throw new Error('Invalid page sections.');
-  }
-
-  const columns = decodePageColumns(value.columns);
-  const footerRoots = decodePageStoryRoots(value.footerRoots);
-  const headerRoots = decodePageStoryRoots(value.headerRoots);
-  const orientation = decodePageOrientation(value.orientation);
-  const pageNumbering = decodePageNumbering(value.pageNumbering);
-  const sections = Array.isArray(value.sections)
-    ? value.sections.map(decodePageSectionSettings)
-    : undefined;
-  const size = decodePageSizePx(value.size);
-
-  return {
-    ...(columns !== undefined ? { columns } : {}),
-    ...(value.differentFirstPage !== undefined
-      ? { differentFirstPage: value.differentFirstPage }
-      : {}),
-    ...(value.differentOddEven !== undefined
-      ? { differentOddEven: value.differentOddEven }
-      : {}),
-    ...(footerRoots !== undefined ? { footerRoots } : {}),
-    ...(headerRoots !== undefined ? { headerRoots } : {}),
-    margins: decodePageMargins(value.margins),
-    ...(orientation !== undefined ? { orientation } : {}),
-    ...(pageNumbering !== undefined ? { pageNumbering } : {}),
-    preset: value.preset,
-    ...(sections !== undefined && sections.length > 0 ? { sections } : {}),
-    ...(size !== undefined ? { size } : {}),
-  };
-};
 
 /** Validating JSON codec for persisting `PageSettings` in an editor state field. */
 export const pageSettingsCodec = Object.freeze({
@@ -713,59 +400,6 @@ export const paginationPageField: EditorStateField<PageSettings | null> =
     },
   });
 
-const buildBaseSection = (
-  base: PageSettings,
-  afterBlockIndex?: number
-): PageSectionSettings => ({
-  ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
-  ...(base.columns !== undefined ? { columns: base.columns } : {}),
-  ...(base.differentFirstPage !== undefined
-    ? { differentFirstPage: base.differentFirstPage }
-    : {}),
-  ...(base.footerRoots !== undefined ? { footerRoots: base.footerRoots } : {}),
-  ...(base.headerRoots !== undefined ? { headerRoots: base.headerRoots } : {}),
-  margins: base.margins,
-  ...(base.orientation !== undefined ? { orientation: base.orientation } : {}),
-  ...(base.pageNumbering !== undefined
-    ? { pageNumbering: base.pageNumbering }
-    : {}),
-  preset: base.preset,
-  ...(base.size !== undefined ? { size: base.size } : {}),
-});
-
-const mergeSectionOverride = (
-  base: PageSettings,
-  override: PageSectionOverride | null | undefined,
-  afterBlockIndex?: number
-): PageSectionSettings => {
-  const columns = override?.columns ?? base.columns;
-  const differentFirstPage =
-    override?.differentFirstPage !== undefined
-      ? override.differentFirstPage
-      : base.differentFirstPage;
-  const footerRoots = override?.footerRoots ?? base.footerRoots;
-  const headerRoots = override?.headerRoots ?? base.headerRoots;
-  const margins = override?.margins ?? base.margins;
-  const orientation = override?.orientation ?? base.orientation;
-  const pageNumbering = override?.pageNumbering ?? base.pageNumbering;
-  const preset = override?.preset ?? base.preset;
-  const size = override?.size ?? base.size;
-
-  return {
-    ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
-    breakType: override?.breakType ?? 'nextPage',
-    ...(columns !== undefined ? { columns } : {}),
-    ...(differentFirstPage !== undefined ? { differentFirstPage } : {}),
-    ...(footerRoots !== undefined ? { footerRoots } : {}),
-    ...(headerRoots !== undefined ? { headerRoots } : {}),
-    margins,
-    ...(orientation !== undefined ? { orientation } : {}),
-    ...(pageNumbering !== undefined ? { pageNumbering } : {}),
-    preset,
-    ...(size !== undefined ? { size } : {}),
-  };
-};
-
 const projectSettingsFromBreaks = (
   base: PageSettings,
   breaks: readonly PageSectionBreakEntry[],
@@ -775,17 +409,13 @@ const projectSettingsFromBreaks = (
     return base;
   }
 
-  const sections: PageSectionSettings[] = [
-    buildBaseSection(base, breaks[0].blockIndex),
-  ];
-
-  for (let i = 0; i < breaks.length; i += 1) {
-    const current = breaks[i];
-    const next = breaks[i + 1];
-    const override = extractSection?.(current, base);
-
-    sections.push(mergeSectionOverride(base, override, next?.blockIndex));
-  }
+  const sections = projectPageSections(
+    base,
+    breaks.map((entry) => ({
+      blockIndex: entry.blockIndex,
+      override: extractSection?.(entry, base),
+    }))
+  );
 
   return {
     ...base,

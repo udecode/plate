@@ -21,7 +21,7 @@
   "include": ["../src/pagination/react/**/*"],
   "references": [
     {
-      "path": "../../plitejs/tsconfig.entrypoints/pagination.json"
+      "path": "../../plitejs/tsconfig.entrypoints/pagination-react.json"
     },
     {
       "path": "./core.json"

@@ -3,7 +3,6 @@ import {
   canonicalPageChromeJson,
   clampFinite,
   type CrossRefFormat,
-  DEFAULT_PAGE_CHROME_SETTINGS,
   extractVisiblePlainText,
   getCaptionSeqCategory,
   type IndexedBookmarkEntry,
@@ -19,180 +18,33 @@ import {
   MAX_TREE_NODES,
   normalizeBookmarkSlug,
   normalizeLineNumbersConfig,
-  normalizePageNumbering,
   PAGE_CHROME_CROSS_REF_TYPE,
   PAGE_CHROME_INLINE_CAPTION_TYPE,
   PAGE_CHROME_SECTION_BREAK_TYPE,
   PAGE_CHROME_TABLE_OF_CAPTIONS_TYPE,
   type PageChromeDocumentIndex,
   type PageChromeDocumentLike,
-  type PageChromeMargins,
   type PageChromeNodeLike,
-  type PageChromeNumberPosition,
-  type PageChromePageSettings,
-  type PageChromeSectionBreakType,
   type PageChromeSectionSettings,
-  type PageChromeStoryRoots,
   type PageLineNumbersConfig,
   parseCaptionSeqCategory,
   type StructuralLineNumberEntry,
   type StructuralLineNumberSeal,
   UNRESOLVED_CROSS_REF_LABEL,
 } from './page-chrome-01';
+import {
+  DEFAULT_PAGE_SETTINGS,
+  type PageMargins,
+  type PageSectionSettings,
+  type PageSettings,
+  type PageStoryRoots,
+  projectPageSections,
+  resolveBlockSectionIndex as resolvePliteBlockSectionIndex,
+  tryDecodePageSectionSettings,
+  tryDecodePageSettings,
+} from './pagination-bridge.internal';
 
 // JsonEditorValue layout.page reader and N+1 section projection
-
-const parseMargins = (value: unknown): PageChromeMargins | undefined => {
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-    return value;
-  }
-  if (!isRecord(value)) return undefined;
-  const { bottom, left, right, top } = value;
-  if (
-    typeof bottom === 'number' &&
-    typeof left === 'number' &&
-    typeof right === 'number' &&
-    typeof top === 'number' &&
-    [bottom, left, right, top].every((n) => Number.isFinite(n) && n >= 0)
-  ) {
-    return { bottom, left, right, top };
-  }
-  return undefined;
-};
-
-const parseStoryRoots = (value: unknown): PageChromeStoryRoots | undefined => {
-  if (!isRecord(value)) return undefined;
-  const out: { default?: string; even?: string; first?: string } = {};
-  for (const slot of ['default', 'even', 'first'] as const) {
-    const raw = value[slot];
-    if (typeof raw === 'string' && raw.trim().length > 0) {
-      out[slot] = raw.trim();
-    }
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
-};
-
-const parseSectionBreakType = (
-  value: unknown
-): PageChromeSectionBreakType | undefined =>
-  value === 'continuous' ||
-  value === 'evenPage' ||
-  value === 'nextPage' ||
-  value === 'oddPage'
-    ? value
-    : undefined;
-
-const parseSectionSettings = (
-  raw: unknown
-): PageChromeSectionSettings | null => {
-  if (!isRecord(raw)) return null;
-  const margins = parseMargins(raw.margins);
-  const headerRoots = parseStoryRoots(raw.headerRoots);
-  const footerRoots = parseStoryRoots(raw.footerRoots);
-  const breakType = parseSectionBreakType(raw.breakType);
-  const orientation =
-    raw.orientation === 'portrait' || raw.orientation === 'landscape'
-      ? raw.orientation
-      : undefined;
-  const preset =
-    raw.preset === 'a4' || raw.preset === 'letter' ? raw.preset : undefined;
-  const columns =
-    isRecord(raw.columns) &&
-    typeof raw.columns.count === 'number' &&
-    Number.isInteger(raw.columns.count) &&
-    raw.columns.count >= 1 &&
-    raw.columns.count <= 12
-      ? {
-          count: raw.columns.count,
-          ...(typeof raw.columns.separator === 'boolean'
-            ? { separator: raw.columns.separator }
-            : {}),
-          ...(typeof raw.columns.spacePx === 'number' &&
-          Number.isFinite(raw.columns.spacePx) &&
-          raw.columns.spacePx >= 0
-            ? { spacePx: raw.columns.spacePx }
-            : {}),
-        }
-      : undefined;
-  const size =
-    isRecord(raw.size) &&
-    typeof raw.size.widthPx === 'number' &&
-    Number.isFinite(raw.size.widthPx) &&
-    raw.size.widthPx > 0 &&
-    typeof raw.size.heightPx === 'number' &&
-    Number.isFinite(raw.size.heightPx) &&
-    raw.size.heightPx > 0
-      ? { heightPx: raw.size.heightPx, widthPx: raw.size.widthPx }
-      : undefined;
-  const afterBlockIndex =
-    typeof raw.afterBlockIndex === 'number' &&
-    Number.isSafeInteger(raw.afterBlockIndex) &&
-    raw.afterBlockIndex >= -1
-      ? raw.afterBlockIndex
-      : undefined;
-  const differentFirstPage =
-    typeof raw.differentFirstPage === 'boolean'
-      ? raw.differentFirstPage
-      : undefined;
-  const lineNumbers = isRecord(raw.lineNumbers)
-    ? normalizeLineNumbersConfig(raw.lineNumbers)
-    : undefined;
-  const pageNumbering = normalizePageNumbering(raw.pageNumbering);
-  return {
-    ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
-    ...(breakType ? { breakType } : {}),
-    ...(columns ? { columns } : {}),
-    ...(differentFirstPage !== undefined ? { differentFirstPage } : {}),
-    ...(footerRoots ? { footerRoots } : {}),
-    ...(headerRoots ? { headerRoots } : {}),
-    ...(lineNumbers ? { lineNumbers } : {}),
-    ...(margins !== undefined ? { margins } : {}),
-    ...(orientation ? { orientation } : {}),
-    ...(pageNumbering ? { pageNumbering } : {}),
-    ...(preset ? { preset } : {}),
-    ...(size ? { size } : {}),
-  };
-};
-
-/** Validates and decodes persisted `layout.page` JSON data into `PageChromePageSettings`. */
-export function decodePageChromeSettings(
-  raw: unknown
-): PageChromePageSettings | null {
-  if (!isRecord(raw)) return null;
-  const preset =
-    raw.preset === 'a4' || raw.preset === 'letter' ? raw.preset : null;
-  const margins = parseMargins(raw.margins);
-  if (!preset || margins === undefined) return null;
-  const baseParsed = parseSectionSettings(raw);
-  const orientation = baseParsed?.orientation;
-  const headerRoots = baseParsed?.headerRoots;
-  const footerRoots = baseParsed?.footerRoots;
-  const pageNumbering = baseParsed?.pageNumbering;
-  const columns = baseParsed?.columns;
-  const size = baseParsed?.size;
-  const sections = Array.isArray(raw.sections)
-    ? raw.sections
-        .map(parseSectionSettings)
-        .filter((s): s is PageChromeSectionSettings => s !== null)
-    : undefined;
-  return {
-    ...(columns ? { columns } : {}),
-    ...(typeof raw.differentFirstPage === 'boolean'
-      ? { differentFirstPage: raw.differentFirstPage }
-      : {}),
-    ...(typeof raw.differentOddEven === 'boolean'
-      ? { differentOddEven: raw.differentOddEven }
-      : {}),
-    ...(footerRoots ? { footerRoots } : {}),
-    ...(headerRoots ? { headerRoots } : {}),
-    margins,
-    ...(orientation ? { orientation } : {}),
-    ...(pageNumbering ? { pageNumbering } : {}),
-    preset,
-    ...(sections && sections.length > 0 ? { sections } : {}),
-    ...(size ? { size } : {}),
-  };
-}
 
 /**
  * Read `layout.page` from a `JsonEditorValue` envelope
@@ -200,7 +52,7 @@ export function decodePageChromeSettings(
  */
 export function readDocumentPageSettings(
   doc: PageChromeDocumentLike | null | undefined
-): PageChromePageSettings | null {
+): PageSettings | null {
   if (!doc) return null;
   const sharedState = doc.records?.['shared-state'];
   const recordEntry = isRecord(sharedState)
@@ -209,14 +61,14 @@ export function readDocumentPageSettings(
   if (isRecord(recordEntry)) {
     const outer = recordEntry.value;
     if (isRecord(outer) && 'value' in outer) {
-      const decoded = decodePageChromeSettings(outer.value);
+      const decoded = tryDecodePageSettings(outer.value);
       if (decoded) return decoded;
     }
-    const direct = decodePageChromeSettings(outer);
+    const direct = tryDecodePageSettings(outer);
     if (direct) return direct;
   }
   if (doc.meta && 'layout.page' in doc.meta) {
-    return decodePageChromeSettings(doc.meta['layout.page']);
+    return tryDecodePageSettings(doc.meta['layout.page']);
   }
   return null;
 }
@@ -229,85 +81,36 @@ export type PageChromeSectionBreakEntry = Readonly<{
 
 /**
  * Project pre-indexed top-level `sectionBreak` entries into OOXML/Plate N+1
- * `PageChromeSectionSettings` in O(K) time without scanning document children.
+ * `PageChromeSectionSettings` in O(K) time using the shared section projector.
  */
 export function resolveEffectivePageSectionsFromBreaks(
   breakIndices: readonly PageChromeSectionBreakEntry[],
-  baseSettings?: PageChromePageSettings | null
+  baseSettings?: PageSettings | null
 ): readonly PageChromeSectionSettings[] {
-  const effectiveBase = baseSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  const effectiveBase = baseSettings ?? DEFAULT_PAGE_SETTINGS;
 
   if (breakIndices.length === 0) {
-    if (effectiveBase.sections && effectiveBase.sections.length > 0) {
-      return effectiveBase.sections;
-    }
-    return [
-      {
-        ...(effectiveBase.columns ? { columns: effectiveBase.columns } : {}),
-        differentFirstPage: effectiveBase.differentFirstPage,
-        footerRoots: effectiveBase.footerRoots,
-        headerRoots: effectiveBase.headerRoots,
-        margins: effectiveBase.margins,
-        orientation: effectiveBase.orientation ?? 'portrait',
-        ...(effectiveBase.pageNumbering
-          ? { pageNumbering: effectiveBase.pageNumbering }
-          : {}),
-        preset: effectiveBase.preset,
-        ...(effectiveBase.size ? { size: effectiveBase.size } : {}),
-      },
-    ];
+    return projectPageSections(effectiveBase, []);
   }
 
-  const result: PageChromeSectionSettings[] = [];
-  const firstBreak = breakIndices[0];
-  if (!firstBreak) return result;
-  result.push({
-    afterBlockIndex: firstBreak.index,
-    ...(effectiveBase.columns ? { columns: effectiveBase.columns } : {}),
-    differentFirstPage: effectiveBase.differentFirstPage,
-    footerRoots: effectiveBase.footerRoots,
-    headerRoots: effectiveBase.headerRoots,
-    margins: effectiveBase.margins,
-    orientation: effectiveBase.orientation ?? 'portrait',
-    ...(effectiveBase.pageNumbering
-      ? { pageNumbering: effectiveBase.pageNumbering }
-      : {}),
-    preset: effectiveBase.preset,
-    ...(effectiveBase.size ? { size: effectiveBase.size } : {}),
+  const projected = projectPageSections(
+    effectiveBase,
+    breakIndices.map((entry) => ({
+      blockIndex: entry.index,
+      override: tryDecodePageSectionSettings(entry.node),
+    }))
+  );
+
+  return projected.map((section, idx): PageChromeSectionSettings => {
+    if (idx === 0) return section;
+    const rawNode = breakIndices[idx - 1]?.node;
+    const lineNumbers =
+      rawNode && isRecord(rawNode.lineNumbers)
+        ? normalizeLineNumbersConfig(rawNode.lineNumbers)
+        : undefined;
+
+    return lineNumbers ? { ...section, lineNumbers } : section;
   });
-
-  for (let i = 0; i < breakIndices.length; i += 1) {
-    const current = breakIndices[i];
-    if (!current) continue;
-    const next = breakIndices[i + 1];
-    const parsed = parseSectionSettings(current.node);
-    const isFinal = next === undefined;
-    const sectionPageNumbering =
-      parsed?.pageNumbering ?? effectiveBase.pageNumbering;
-    const sectionColumns = parsed?.columns ?? effectiveBase.columns;
-    const sectionSize = parsed?.size ?? effectiveBase.size;
-    result.push({
-      ...(!isFinal ? { afterBlockIndex: next.index } : {}),
-      breakType: parsed?.breakType ?? 'nextPage',
-      ...(sectionColumns ? { columns: sectionColumns } : {}),
-      ...(parsed?.differentFirstPage !== undefined
-        ? { differentFirstPage: parsed.differentFirstPage }
-        : effectiveBase.differentFirstPage !== undefined
-          ? { differentFirstPage: effectiveBase.differentFirstPage }
-          : {}),
-      footerRoots: parsed?.footerRoots ?? effectiveBase.footerRoots,
-      headerRoots: parsed?.headerRoots ?? effectiveBase.headerRoots,
-      ...(parsed?.lineNumbers ? { lineNumbers: parsed.lineNumbers } : {}),
-      margins: parsed?.margins ?? effectiveBase.margins,
-      orientation:
-        parsed?.orientation ?? effectiveBase.orientation ?? 'portrait',
-      ...(sectionPageNumbering ? { pageNumbering: sectionPageNumbering } : {}),
-      preset: parsed?.preset ?? effectiveBase.preset,
-      ...(sectionSize ? { size: sectionSize } : {}),
-    });
-  }
-
-  return result;
 }
 
 /**
@@ -317,7 +120,7 @@ export function resolveEffectivePageSectionsFromBreaks(
  */
 export function resolveEffectivePageSections(
   nodes: readonly PageChromeNodeLike[],
-  baseSettings?: PageChromePageSettings | null
+  baseSettings?: PageSettings | null
 ): readonly PageChromeSectionSettings[] {
   const breakIndices: PageChromeSectionBreakEntry[] = [];
 
@@ -333,7 +136,7 @@ export function resolveEffectivePageSections(
 
 const stripSectionLineNumbers = (
   section: PageChromeSectionSettings
-): PageChromeSectionSettings => {
+): PageSectionSettings => {
   const { lineNumbers: _lineNumbers, ...rest } = section;
   return rest;
 };
@@ -341,9 +144,9 @@ const stripSectionLineNumbers = (
 /** Combines base document page settings with pre-indexed top-level `sectionBreak` entries in O(K) time. */
 export function projectPageSettingsFromSectionBreaks(
   breaks: readonly PageChromeSectionBreakEntry[],
-  baseSettings?: PageChromePageSettings | null
-): PageChromePageSettings {
-  const effectiveBase = baseSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  baseSettings?: PageSettings | null
+): PageSettings {
+  const effectiveBase = baseSettings ?? DEFAULT_PAGE_SETTINGS;
   const sections = resolveEffectivePageSectionsFromBreaks(
     breaks,
     effectiveBase
@@ -361,8 +164,8 @@ export function projectPageSettingsFromSectionBreaks(
 /** Combines base document page settings with in-document `sectionBreak` nodes into effective settings. */
 export function projectPageSettingsFromNodes(
   nodes: readonly PageChromeNodeLike[],
-  baseSettings?: PageChromePageSettings | null
-): PageChromePageSettings {
+  baseSettings?: PageSettings | null
+): PageSettings {
   const breakIndices: PageChromeSectionBreakEntry[] = [];
 
   for (let i = 0; i < nodes.length; i += 1) {
@@ -377,9 +180,9 @@ export function projectPageSettingsFromNodes(
 
 /** Return the sorted unique named story root keys inspected by `compilePageChromeBrowserPrintCss`. */
 export function collectPageChromePrintStoryRootKeys(
-  pageSettings?: PageChromePageSettings | null
+  pageSettings?: PageSettings | null
 ): readonly string[] {
-  const settings = pageSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  const settings = pageSettings ?? DEFAULT_PAGE_SETTINGS;
   const keys = new Set<string>();
   const add = (key: string | undefined) => {
     if (key && key.length > 0) keys.add(key);
@@ -404,21 +207,14 @@ export function resolveBlockSectionIndex(
   blockIndex: number,
   sections: readonly PageChromeSectionSettings[]
 ): number {
-  if (sections.length <= 1) return 0;
-  for (let i = 0; i < sections.length - 1; i += 1) {
-    const boundary = sections[i]?.afterBlockIndex;
-    if (boundary !== undefined && blockIndex <= boundary) {
-      return i;
-    }
-  }
-  return sections.length - 1;
+  return resolvePliteBlockSectionIndex(sections, blockIndex);
 }
 
 /** Resolves the active header and footer story root names for a specific page index and section. */
 export function resolvePageHeaderFooterRoots(
   input: Readonly<{
     pageIndex: number;
-    pageSettings: PageChromePageSettings;
+    pageSettings: PageSettings;
     section?: PageChromeSectionSettings;
     sectionPageIndex: number;
   }>
@@ -440,8 +236,8 @@ export function resolvePageHeaderFooterRoots(
         : 'default';
 
   const pick = (
-    secRoots?: PageChromeStoryRoots,
-    docRoots?: PageChromeStoryRoots
+    secRoots?: PageStoryRoots,
+    docRoots?: PageStoryRoots
   ): string | undefined =>
     (secRoots && Object.hasOwn(secRoots, slot) ? secRoots[slot] : undefined) ??
     secRoots?.default ??
@@ -452,62 +248,6 @@ export function resolvePageHeaderFooterRoots(
     footerRoot: pick(section?.footerRoots, pageSettings.footerRoots),
     headerRoot: pick(section?.headerRoots, pageSettings.headerRoots),
     slot,
-  };
-}
-
-/** Resolved display number and numbering settings for one rendered page. */
-export type ResolvedPageNumberDisplay = Readonly<{
-  pageCount: number;
-  pageNumber: number | null;
-  position: PageChromeNumberPosition;
-  showOnFirstPage: boolean;
-  startAt: number;
-}>;
-
-/**
- * Resolves the displayed page number for a rendered page index, honoring
- * `pageNumbering.startAt` and `pageNumbering.showOnFirstPage` at section or
- * document scope. Returns `pageNumber: null` when suppressed on the first page.
- */
-export function resolvePageNumberDisplay(
-  input: Readonly<{
-    pageCount: number;
-    pageIndex: number;
-    pageSettings: PageChromePageSettings;
-    section?: PageChromeSectionSettings;
-    sectionPageIndex: number;
-  }>
-): ResolvedPageNumberDisplay {
-  const { pageCount, pageIndex, pageSettings, section, sectionPageIndex } =
-    input;
-  const docNumbering = pageSettings.pageNumbering;
-  const secNumbering = section?.pageNumbering;
-  const position: PageChromeNumberPosition =
-    secNumbering?.position ?? docNumbering?.position ?? 'footer';
-  const showOnFirstPage =
-    secNumbering?.showOnFirstPage ?? docNumbering?.showOnFirstPage ?? true;
-  const startAt = secNumbering?.startAt ?? docNumbering?.startAt ?? 1;
-
-  if (!showOnFirstPage && sectionPageIndex === 0) {
-    return {
-      pageCount,
-      pageNumber: null,
-      position,
-      showOnFirstPage,
-      startAt,
-    };
-  }
-
-  const baseIndex =
-    secNumbering?.startAt !== undefined ? sectionPageIndex : pageIndex;
-  const offset = showOnFirstPage ? 0 : 1;
-
-  return {
-    pageCount,
-    pageNumber: startAt + Math.max(0, baseIndex - offset),
-    position,
-    showOnFirstPage,
-    startAt,
   };
 }
 
@@ -525,10 +265,10 @@ export type EffectiveChromeSlotDescriptor = Readonly<{
  * root redirection or omission.
  */
 export function resolveAllEffectiveChromeSlots(
-  pageSettings: PageChromePageSettings | null | undefined,
+  pageSettings: PageSettings | null | undefined,
   sections: readonly PageChromeSectionSettings[]
 ): readonly EffectiveChromeSlotDescriptor[] {
-  const effectiveSettings = pageSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  const effectiveSettings = pageSettings ?? DEFAULT_PAGE_SETTINGS;
   const effectiveSections =
     sections.length > 0 ? sections : [effectiveSettings];
   const slots: EffectiveChromeSlotDescriptor[] = [];
@@ -855,7 +595,7 @@ export function computeStructuralLineNumberSeal(
 ): StructuralLineNumberSeal {
   const baseCfg = normalizeLineNumbersConfig(defaultLineNumbers);
   const effectiveSections: readonly PageChromeSectionSettings[] =
-    sections.length > 0 ? sections : [DEFAULT_PAGE_CHROME_SETTINGS];
+    sections.length > 0 ? sections : [DEFAULT_PAGE_SETTINGS];
   const sectionConfigs: PageLineNumbersConfig[] = effectiveSections.map(
     (sec) =>
       sec.lineNumbers ? normalizeLineNumbersConfig(sec.lineNumbers) : baseCfg
@@ -918,7 +658,7 @@ export function computeStructuralLineNumberSeal(
 // 4-Context Compilers: @page Print HTML and Typst 0.15.1
 
 export const normalizeCssMargins = (
-  margins: PageChromeMargins | undefined
+  margins: PageMargins | undefined
 ): Readonly<{ bottom: number; left: number; right: number; top: number }> => {
   if (typeof margins === 'number' && Number.isFinite(margins) && margins >= 0) {
     return { bottom: margins, left: margins, right: margins, top: margins };

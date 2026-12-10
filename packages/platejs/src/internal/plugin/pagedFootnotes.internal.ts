@@ -13,25 +13,15 @@ type PagedFlowFootnoteCitation = Readonly<{
   originTextOffset?: number;
 }>;
 
-type PagedFlowFloatHint = Readonly<{
-  clearancePx?: number;
-  estimatedHeight?: number;
-  id: string;
-  placement: 'bottom' | 'top';
-}>;
-
 type PagedFlowMarker = Readonly<{
   kind: string;
   value: string;
 }>;
 
 type PagedFlowBlockHint = Readonly<{
-  floats?: readonly PagedFlowFloatHint[];
   footnotes?: readonly PagedFlowFootnoteCitation[];
   layoutDependent?: boolean;
   markers?: readonly PagedFlowMarker[];
-  orphans?: number;
-  widows?: number;
 }>;
 
 export type PagedFlowSnapshot = Readonly<{
@@ -65,11 +55,7 @@ const samePagedFlowBlockHint = (
 ): boolean => {
   if (left === right) return true;
   if (!right) return false;
-  if (
-    Boolean(left.layoutDependent) !== Boolean(right.layoutDependent) ||
-    left.orphans !== right.orphans ||
-    left.widows !== right.widows
-  ) {
+  if (Boolean(left.layoutDependent) !== Boolean(right.layoutDependent)) {
     return false;
   }
   const lf = left.footnotes;
@@ -82,22 +68,6 @@ const samePagedFlowBlockHint = (
         lf[i].definitionKey !== rf[i].definitionKey ||
         lf[i].id !== rf[i].id ||
         lf[i].originTextOffset !== rf[i].originTextOffset
-      ) {
-        return false;
-      }
-    }
-  }
-  const lfl = left.floats;
-  const rfl = right.floats;
-
-  if ((lfl?.length ?? 0) !== (rfl?.length ?? 0)) return false;
-  if (lfl && rfl) {
-    for (let i = 0; i < lfl.length; i += 1) {
-      if (
-        lfl[i].id !== rfl[i].id ||
-        lfl[i].placement !== rfl[i].placement ||
-        lfl[i].estimatedHeight !== rfl[i].estimatedHeight ||
-        lfl[i].clearancePx !== rfl[i].clearancePx
       ) {
         return false;
       }
@@ -161,26 +131,17 @@ const mergePagedFlowHints = (
     }
   }
 
-  const floats =
-    existing.floats && incoming.floats
-      ? Object.freeze([...existing.floats, ...incoming.floats])
-      : (incoming.floats ?? existing.floats);
   const markers =
     existing.markers && incoming.markers
       ? Object.freeze([...existing.markers, ...incoming.markers])
       : (incoming.markers ?? existing.markers);
   const layoutDependent =
     existing.layoutDependent || incoming.layoutDependent ? true : undefined;
-  const orphans = incoming.orphans ?? existing.orphans;
-  const widows = incoming.widows ?? existing.widows;
 
   return Object.freeze({
-    ...(floats !== undefined ? { floats } : {}),
     ...(footnotes !== undefined ? { footnotes } : {}),
     ...(layoutDependent !== undefined ? { layoutDependent } : {}),
     ...(markers !== undefined ? { markers } : {}),
-    ...(orphans !== undefined ? { orphans } : {}),
-    ...(widows !== undefined ? { widows } : {}),
   });
 };
 
@@ -254,11 +215,8 @@ const getComposedPaginationFlow = (
 };
 
 type PagedFootnoteItem = Readonly<{
-  continuedFromPrev: boolean;
-  continuedOnNext: boolean;
   height: number;
   id: string;
-  lineRange?: readonly [startLine: number, endLine: number];
   originBlockKey: string;
 }>;
 

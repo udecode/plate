@@ -2,7 +2,6 @@
 
 import {
   PaginationSurface,
-  type PaginationRenderFloatProps,
   type PaginationRenderFootnotesProps,
   type PaginationRenderPageProps,
   useLayoutIntrospector as usePliteLayoutIntrospector,
@@ -249,7 +248,6 @@ export type PaginationContentProps = WrapContentProps &
     /** Select which top-level roots mount `<PaginationSurface>`. Defaults to `root === 'main'`. */
     matchRoot?: (root: RootKey) => boolean;
     page?: PageSettingsSource;
-    renderFloat?: (props: PaginationRenderFloatProps) => React.ReactNode;
     renderFooter?: (props: PaginationRenderPageProps) => React.ReactNode;
     renderFootnotes?: (
       props: PaginationRenderFootnotesProps
@@ -352,7 +350,6 @@ function PaginationFootnoteOrdinalsBridge({
       let pageOrdinal = 1;
 
       for (const item of page.footnotes ?? []) {
-        if (item.continuedFromPrev && ordinals.has(item.id)) continue;
         ordinals.set(item.id, pageOrdinal);
         pageOrdinal += 1;
       }
@@ -390,7 +387,6 @@ export function PaginationContent({
   flow,
   matchRoot,
   page: pageOverride,
-  renderFloat,
   renderFooter,
   renderFootnotes,
   renderHeader,
@@ -473,7 +469,6 @@ export function PaginationContent({
       flow={effectiveFlow}
       page={effectivePage}
       pageGap={pageGap}
-      renderFloat={renderFloat}
       renderFooter={renderFooter}
       renderFootnotes={effectiveRenderFootnotes}
       renderHeader={renderHeader}

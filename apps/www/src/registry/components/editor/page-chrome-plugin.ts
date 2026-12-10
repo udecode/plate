@@ -22,13 +22,9 @@ import {
   type InlineCaptionKind,
   type PageChromeDocumentIndex,
   type PageChromeNodeLike,
-  type PageChromeNumberPosition,
-  type PageChromeNumbering,
   type PageChromeSectionBreakEntry,
-  type PageChromeStoryRoots,
   type PageLineNumbersConfig,
   CROSS_REF_FORMATS,
-  DEFAULT_PAGE_CHROME_SETTINGS,
   INLINE_CAPTION_KINDS,
   LINE_NUMBER_RESTART_MODES,
   PAGE_CHROME_CROSS_REF_TYPE,
@@ -50,7 +46,11 @@ import {
   UNRESOLVED_CROSS_REF_LABEL,
 } from 'platejs/page-chrome';
 import {
+  DEFAULT_PAGE_SETTINGS,
+  type PageNumberPosition,
+  type PageNumbering,
   type PageSettings,
+  type PageStoryRoots,
   pageSettingsCodec,
   paginationPageField,
 } from 'platejs/pagination';
@@ -97,12 +97,12 @@ export const PAGE_CHROME_PRINT_CSS = `@media print {
 export type SectionBreakProps = Readonly<{
   breakType?: (typeof SECTION_BREAK_TYPES)[number];
   differentFirstPage?: boolean;
-  footerRoots?: PageChromeStoryRoots;
-  headerRoots?: PageChromeStoryRoots;
+  footerRoots?: PageStoryRoots;
+  headerRoots?: PageStoryRoots;
   lineNumbers?: PageLineNumbersConfig;
   margins?: PageSettings['margins'];
   orientation?: 'landscape' | 'portrait';
-  pageNumbering?: PageChromeNumbering;
+  pageNumbering?: PageNumbering;
   preset?: 'a4' | 'letter';
 }>;
 
@@ -123,7 +123,7 @@ const isPageMargins = (value: unknown): value is PageSettings['margins'] =>
     isMargin(value.bottom) &&
     isMargin(value.left));
 
-const isStoryRoots = (value: unknown): value is PageChromeStoryRoots =>
+const isStoryRoots = (value: unknown): value is PageStoryRoots =>
   isRecord(value) &&
   Object.entries(value).every(
     ([slot, root]) =>
@@ -145,7 +145,7 @@ const isLineNumbersConfig = (value: unknown): value is PageLineNumbersConfig =>
   isIntInRange(value.start, 1, 99_999) &&
   isIntInRange(value.step, 1, 100);
 
-const isPageNumbering = (value: unknown): value is PageChromeNumbering =>
+const isPageNumbering = (value: unknown): value is PageNumbering =>
   normalizePageNumbering(value) !== undefined;
 
 const pickEnum = <const T extends readonly string[]>(
@@ -999,7 +999,7 @@ export function applyPageNumberSettings(
   editor: Editor,
   options: Readonly<{
     fallbackPage?: PageSettings;
-    position: PageChromeNumberPosition;
+    position: PageNumberPosition;
     showOnFirstPage: boolean;
     startAt: number;
   }>
@@ -1013,7 +1013,7 @@ export function applyPageNumberSettings(
   );
   const { position, showOnFirstPage } = options;
   const targetArea = position;
-  const oppositeArea: PageChromeNumberPosition =
+  const oppositeArea: PageNumberPosition =
     targetArea === 'header' ? 'footer' : 'header';
   const targetRootKey = `${targetArea}:default` as const;
   const oppositeRootKey = `${oppositeArea}:default` as const;
@@ -1022,7 +1022,7 @@ export function applyPageNumberSettings(
     const current =
       tx.getField(paginationPageField) ??
       options.fallbackPage ??
-      DEFAULT_PAGE_CHROME_SETTINGS;
+      DEFAULT_PAGE_SETTINGS;
     const roots = tx.value().roots ?? {};
     const existingTarget = roots[targetRootKey] as
       | readonly PageChromeNodeLike[]
@@ -1155,9 +1155,7 @@ export function applyPageNumberSettings(
 export function removePageNumbers(editor: Editor, fallbackPage?: PageSettings) {
   editor.update((tx) => {
     const current =
-      tx.getField(paginationPageField) ??
-      fallbackPage ??
-      DEFAULT_PAGE_CHROME_SETTINGS;
+      tx.getField(paginationPageField) ?? fallbackPage ?? DEFAULT_PAGE_SETTINGS;
     const roots = tx.value().roots ?? {};
 
     for (const [key, nodes] of Object.entries(roots)) {
@@ -1185,9 +1183,7 @@ export function removeStoryArea(
 
   editor.update((tx) => {
     const current =
-      tx.getField(paginationPageField) ??
-      fallbackPage ??
-      DEFAULT_PAGE_CHROME_SETTINGS;
+      tx.getField(paginationPageField) ?? fallbackPage ?? DEFAULT_PAGE_SETTINGS;
     const doc = tx.value();
     const roots = doc.roots ?? {};
     const keysToClear = new Set<string>();
