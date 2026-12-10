@@ -1622,10 +1622,7 @@ function CalculationCell({
       <FloatingPopoverTrigger>
         <button
           aria-label={`Calculate ${property.name}`}
-          className={cn(
-            'flex h-6 w-full min-w-0 items-center justify-end gap-1 rounded px-1 text-xs text-muted-foreground transition-[opacity,background-color] duration-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 after:absolute after:inset-0',
-            !result && !open && 'opacity-50 group-hover/footer:opacity-100'
-          )}
+          className="flex h-6 w-full min-w-0 items-center justify-end gap-1 rounded px-1 text-xs text-muted-foreground transition-colors duration-100 after:absolute after:inset-0 hover:bg-accent hover:text-foreground"
           type="button"
         >
           {result ? (
@@ -3090,7 +3087,7 @@ export function DatabaseTable({
           </tbody>
           {viewRows.length > 0 && (
             <tfoot>
-              <tr className="group/footer" data-database-calculations="">
+              <tr data-database-calculations="">
                 {edit && (
                   <td
                     aria-label="Calculation gutter"
