@@ -316,8 +316,8 @@ function PagedEditorSurface({
 
   return (
     <>
-      <FixedToolbar className="justify-between gap-2 rounded-none border-b bg-background px-2 py-1.5 print:hidden">
-        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+      <div className="flex items-center gap-2 border-b bg-background px-1 py-0.5 print:hidden">
+        <FixedToolbar className="w-auto min-w-0 flex-1 shrink justify-start gap-0.5 rounded-none border-b-0 bg-background">
           <ToolbarGroup>
             <UndoToolbarButton />
             <RedoToolbarButton />
@@ -373,9 +373,9 @@ function PagedEditorSurface({
             <CapitalizationToolbarButton />
             <ClearFormattingToolbarButton />
           </ToolbarGroup>
-        </div>
+        </FixedToolbar>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1 pe-1">
           <output
             className="hidden items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 text-xs font-medium text-muted-foreground tabular-nums 2xl:inline-flex"
             data-slot="page-count"
@@ -463,7 +463,7 @@ function PagedEditorSurface({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-      </FixedToolbar>
+      </div>
 
       <div className="print:hidden">
         <PageRuler scrollContainerRef={canvasRef} zoom={effectiveZoom} />

@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-paged-toolbar-overflow",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-paged-toolbar-overflow.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Use FixedToolbar scroll fade and overflow controls in PagedEditor",
+  "targets": [
+    {
+      "name": "editor-paged",
+      "files": [
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx",
+        "apps/www/src/registry/blocks/editor-paged/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-editor-paged-fixedtoolbar-scroll-fade-overflow-f216ecc9",
+      "kind": "fix",
+      "summary": "Use FixedToolbar scroll fade and overflow controls in PagedEditor",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-paged"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-paged-toolbar-overflow",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

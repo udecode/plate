@@ -486,25 +486,25 @@ function BasicGlimpse() {
 }
 
 /**
- * Where each template shot zooms in, as a focal point in percent. The shot
- * always covers its tile, so no tile size leaves a blank edge.
+ * Crops past each template's left sidebar/chat rail by pinning the right edge
+ * and sizing width so the document canvas starts cleanly at every viewport.
  */
-const PRO_FOCUS: Record<TemplateAppId, { x: number; y: number; zoom: number }> =
-  {
-    agent: { x: 38, y: 82, zoom: 1.35 },
-    paper: { x: 32, y: 14, zoom: 1.25 },
-    space: { x: 22, y: 34, zoom: 1.35 },
-  };
+const PRO_CROP: Record<
+  TemplateAppId,
+  { anchor: 'bottom' | 'top'; offsetPct: number; widthPct: number }
+> = {
+  agent: { anchor: 'bottom', offsetPct: 0, widthPct: 147 },
+  paper: { anchor: 'top', offsetPct: 7, widthPct: 128 },
+  space: { anchor: 'top', offsetPct: 8, widthPct: 130 },
+};
 
 function ProShot({ id }: { id: TemplateAppId }) {
   const template = TEMPLATE_DEMOS[id];
-  const focus = PRO_FOCUS[id];
-  const origin = `${focus.x}% ${focus.y}%`;
-  const style = {
-    objectPosition: origin,
-    transform: `scale(${focus.zoom})`,
-    transformOrigin: origin,
-  };
+  const crop = PRO_CROP[id];
+  const style: React.CSSProperties =
+    crop.anchor === 'bottom'
+      ? { bottom: `${-crop.offsetPct}%`, width: `${crop.widthPct}%` }
+      : { top: `${-crop.offsetPct}%`, width: `${crop.widthPct}%` };
 
   return (
     <>
@@ -516,7 +516,7 @@ function ProShot({ id }: { id: TemplateAppId }) {
           key={image.src}
           alt=""
           className={cn(
-            'absolute inset-0 size-full object-cover',
+            'absolute right-0 h-auto min-h-full max-w-none object-cover object-right',
             image.className
           )}
           height={760}

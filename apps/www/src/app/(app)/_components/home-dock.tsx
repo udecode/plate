@@ -38,7 +38,7 @@ function DockButton({
       aria-label={label}
       aria-selected={active}
       className={cn(
-        'group/dock relative flex h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-[10px] px-1 pt-1 pb-1.5 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:h-auto md:w-[4.75rem] md:shrink-0 md:gap-1 md:px-1.5 md:pt-2 md:pb-2.5',
+        'group/dock relative flex w-[4.25rem] shrink-0 cursor-pointer snap-start flex-col items-center justify-center gap-1 rounded-[10px] px-1 pt-1.5 pb-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:w-[4.75rem] md:px-1.5 md:pt-2 md:pb-2.5',
         active
           ? 'bg-muted text-foreground'
           : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted'
@@ -66,7 +66,7 @@ function DockButton({
       <span
         aria-hidden
         className={cn(
-          'absolute bottom-1 left-1/2 hidden size-1 -translate-x-1/2 rounded-full bg-foreground transition-opacity duration-150 motion-reduce:transition-none md:block',
+          'absolute bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full bg-foreground transition-opacity duration-150 motion-reduce:transition-none',
           active ? 'opacity-100' : 'opacity-0'
         )}
       />
@@ -75,10 +75,9 @@ function DockButton({
 }
 
 /**
- * One switcher for every home app: a floating pill on desktop (`md+`) and a
- * compact 2-row × 5-column grid on mobile so all 10 apps stay visible without
- * horizontal scroll or clipped labels. Sticky inside the stage wrapper so it
- * leaves cleanly before Capabilities and the footer.
+ * Single-row floating pill switcher across every breakpoint, scrolling
+ * horizontally with edge fades when narrower than all 10 apps. Sticky inside
+ * the stage wrapper so it leaves cleanly before Capabilities and the footer.
  */
 export function HomeDock({
   active,
@@ -89,34 +88,91 @@ export function HomeDock({
   locale: HomeLocale;
   onSelect: (id: HomeAppId) => void;
 }) {
+  const listRef = React.useRef<HTMLDivElement>(null);
+  const [fade, setFade] = React.useState({ end: false, start: false });
+
+  React.useEffect(() => {
+    const el = listRef.current;
+
+    if (!el) return undefined;
+
+    const measure = () => {
+      const max = el.scrollWidth - el.clientWidth;
+
+      if (max <= 1) {
+        setFade((current) =>
+          current.start || current.end ? { end: false, start: false } : current
+        );
+
+        return;
+      }
+
+      const offset = Math.abs(el.scrollLeft);
+      const start = offset > 1;
+      const end = max - offset > 1;
+
+      setFade((current) =>
+        current.start === start && current.end === end
+          ? current
+          : { end, start }
+      );
+    };
+
+    const observer = new ResizeObserver(measure);
+
+    observer.observe(el);
+    el.addEventListener('scroll', measure, { passive: true });
+    measure();
+
+    return () => {
+      observer.disconnect();
+      el.removeEventListener('scroll', measure);
+    };
+  }, []);
+
+  const maskClass =
+    fade.start && fade.end
+      ? '[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%-1.5rem),transparent)]'
+      : fade.start
+        ? '[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]'
+        : fade.end
+          ? '[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]'
+          : undefined;
+
   return (
     <nav
-      className="pointer-events-none sticky bottom-0 z-40 mt-3 flex justify-center md:bottom-3 md:mt-4"
+      className="pointer-events-none sticky bottom-3 z-40 mt-3 flex justify-center px-2 pb-[env(safe-area-inset-bottom)] md:mt-4 md:pb-0"
       data-slot="home-dock"
     >
-      <div
-        aria-label={TABLIST_LABEL[locale]}
-        className="pointer-events-auto grid w-full grid-cols-5 items-center gap-1 border-t bg-background/95 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md md:flex md:w-auto md:gap-1 md:rounded-[18px] md:border md:p-1.5 md:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] dark:md:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]"
-        role="tablist"
-      >
-        {FREE_APPS.map((app) => (
-          <DockButton
-            key={app.id}
-            active={active === app.id}
-            app={app}
-            locale={locale}
-            onSelect={onSelect}
-          />
-        ))}
-        {HOME_PRO_APPS.map((app) => (
-          <DockButton
-            key={app.id}
-            active={active === app.id}
-            app={app}
-            locale={locale}
-            onSelect={onSelect}
-          />
-        ))}
+      <div className="pointer-events-auto max-w-full overflow-hidden rounded-[18px] border bg-background/95 shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25),0_2px_6px_-2px_rgb(0_0_0/0.08)] backdrop-blur-md dark:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.8)]">
+        <div
+          ref={listRef}
+          aria-label={TABLIST_LABEL[locale]}
+          className={cn(
+            'no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto p-1.5 snap-x snap-mandatory',
+            maskClass
+          )}
+          role="tablist"
+        >
+          {FREE_APPS.map((app) => (
+            <DockButton
+              key={app.id}
+              active={active === app.id}
+              app={app}
+              locale={locale}
+              onSelect={onSelect}
+            />
+          ))}
+          {HOME_PRO_APPS.map((app) => (
+            <DockButton
+              key={app.id}
+              active={active === app.id}
+              app={app}
+              locale={locale}
+              onSelect={onSelect}
+            />
+          ))}
+        </div>
       </div>
     </nav>
   );
