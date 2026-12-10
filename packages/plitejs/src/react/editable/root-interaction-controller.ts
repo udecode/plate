@@ -1,7 +1,6 @@
 import {
   type MouseEvent,
   type MouseEventHandler,
-  useContext,
   useEffect,
   useInsertionEffect,
   useState,
@@ -65,7 +64,7 @@ import {
   usesAppleDOMHotkeys,
 } from '../../dom/utils/environment';
 import { sameDOMSelectionPoints } from '../../dom/utils/selection-writes';
-import { PliteContentRootContext } from '../context';
+import { usePliteContentRootContext } from '../context';
 import {
   type focusPliteEditable,
   focusPliteEditableAfterEventFrame,
@@ -3058,7 +3057,7 @@ export const createRootInteractionController = (
 export const useRootInteractionController = (
   options: RootInteractionControllerOptions
 ): RootInteractionController => {
-  const { owner: slotOwner } = useContext(PliteContentRootContext);
+  const { owner: slotOwner } = usePliteContentRootContext();
   const [box] = useState(() => {
     let current: CreateRootInteractionControllerOptions = {
       ...options,

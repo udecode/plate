@@ -1,10 +1,10 @@
 import {
   createContext,
   createElement,
+  useCallback,
   useContext,
   useMemo,
   type ReactNode,
-  useCallback,
   useSyncExternalStore,
 } from 'react';
 
@@ -19,7 +19,9 @@ import {
   subscribeActiveCaretRoot,
 } from '../../core/public-state';
 import type { ViewLockScope } from '../../editor-runtime-view';
-import { PliteEditingAreaContext } from '../context';
+import { useSurfaceBoolean } from '../context';
+import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
+import { PliteViewContext } from '../view-context';
 import { useOptionalEditorContext } from './use-editor-context';
 import { useOptionalEditorViewState } from './use-editor-view-state';
 import { useOptionalPliteRuntimeContext } from './use-plite-runtime';
@@ -35,21 +37,29 @@ const DEFAULT_READ_ONLY_SCOPE: ReadOnlyScope = {
   readOnly: undefined,
   viewLockScope: undefined,
 };
-
-export const ReadOnlyScopeContext = createContext<ReadOnlyScope>(
-  DEFAULT_READ_ONLY_SCOPE
-);
-
-export const useViewLockScope = () =>
-  useContext(ReadOnlyScopeContext).viewLockScope;
-
-export const useExplicitReadOnlyOverride = () =>
-  useContext(ReadOnlyScopeContext).explicitOverride;
-
+const NOOP_SUBSCRIBE = () => () => {};
+const RETURN_NULL = (): string | null => null;
+const readSurfaceReadOnly = (runtime: EditableDOMRuntime) =>
+  runtime.surfaceReadOnly;
 const readViewReadOnly = (view: EditorStateView['view']) => view.isReadOnly();
 
-export const useInheritedReadOnly = (): boolean =>
-  useContext(ReadOnlyScopeContext).readOnly ?? false;
+export const ReadOnlyScopeContext = createContext<ReadOnlyScope | null>(null);
+
+const useReadOnlyScope = (): ReadOnlyScope => {
+  const direct = useContext(ReadOnlyScopeContext);
+  const view = useContext(PliteViewContext);
+
+  return direct ?? view?.readOnlyScope ?? DEFAULT_READ_ONLY_SCOPE;
+};
+
+export const useViewLockScope = () => useReadOnlyScope().viewLockScope;
+
+export const useInheritedReadOnly = (): boolean => {
+  const scopeReadOnly = useReadOnlyScope().readOnly ?? false;
+  const [, surfaceReadOnly] = useSurfaceBoolean(readSurfaceReadOnly, true);
+
+  return scopeReadOnly || surfaceReadOnly;
+};
 
 /**
  * Props for `EditorReadOnlyProvider`.
@@ -67,7 +77,8 @@ export const EditorReadOnlyProvider = ({
   children,
   readOnly,
 }: EditorReadOnlyProviderProps) => {
-  const inheritedScope = useContext(ReadOnlyScopeContext);
+  const directScope = useContext(ReadOnlyScopeContext);
+  const inheritedScope = useReadOnlyScope();
   const nextScope = useMemo<ReadOnlyScope>(
     () => ({
       explicitOverride: readOnly,
@@ -77,6 +88,8 @@ export const EditorReadOnlyProvider = ({
     }),
     [inheritedScope.viewLockScope, readOnly]
   );
+
+  if (readOnly === undefined && directScope === null) return children;
 
   return createElement(
     ReadOnlyScopeContext.Provider,
@@ -88,13 +101,12 @@ export const EditorReadOnlyProvider = ({
 /**
  * Get the current `readOnly` state of the active editor.
  */
-const NOOP_READ_ONLY_SUBSCRIBE = () => () => {};
-const RETURN_NULL_ACTIVE_ROOT = (): string | null => null;
-
 export const useEditorReadOnly = (): boolean => {
-  const { explicitOverride, readOnly: inheritedReadOnly } =
-    useContext(ReadOnlyScopeContext);
-  const insideEditingArea = useContext(PliteEditingAreaContext);
+  const { explicitOverride, readOnly: inheritedReadOnly } = useReadOnlyScope();
+  const [insideEditingArea, surfaceReadOnly] = useSurfaceBoolean(
+    readSurfaceReadOnly,
+    true
+  );
   const contextEditor = useOptionalEditorContext();
   const runtimeContext = useOptionalPliteRuntimeContext();
   const needsLiveView =
@@ -115,9 +127,9 @@ export const useEditorReadOnly = (): boolean => {
     [owner]
   );
   const activeRoot = useSyncExternalStore(
-    owner ? subscribe : NOOP_READ_ONLY_SUBSCRIBE,
-    owner ? readActiveRoot : RETURN_NULL_ACTIVE_ROOT,
-    owner ? readActiveRoot : RETURN_NULL_ACTIVE_ROOT
+    owner ? subscribe : NOOP_SUBSCRIBE,
+    owner ? readActiveRoot : RETURN_NULL,
+    owner ? readActiveRoot : RETURN_NULL
   );
   const target = !needsLiveView
     ? null
@@ -135,7 +147,7 @@ export const useEditorReadOnly = (): boolean => {
   );
 
   if (explicitOverride !== undefined) return explicitOverride;
-  if (insideEditingArea) return inheritedReadOnly ?? false;
+  if (insideEditingArea) return surfaceReadOnly || (inheritedReadOnly ?? false);
   if (target !== null) return viewReadOnly;
 
   return inheritedReadOnly ?? false;

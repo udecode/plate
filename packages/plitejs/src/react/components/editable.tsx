@@ -1,7 +1,6 @@
 import React, {
   useCallback,
   useContext,
-  useEffect,
   useInsertionEffect,
   useMemo,
   useReducer,
@@ -15,7 +14,6 @@ import { getViewLensSession } from '../../core/lens-host';
 import type { DOMRange } from '../../dom';
 import { scrollDOMRangeFocusIntoViewIfNeeded } from '../../dom/internal';
 import { PliteContentRootContext } from '../context';
-import { useDecorationManager } from '../decoration-context';
 import {
   ARIA_MULTILINE_ROLES,
   ARIA_READONLY_ROLES,
@@ -56,27 +54,15 @@ import {
   EditableDOMRuntimeContext,
   useEditableDOMRuntime,
 } from '../hooks/use-claim-editable-dom-commit';
-import { ComposingContext } from '../hooks/use-editor-composing';
-import { useEditorContext } from '../hooks/use-editor-context';
-import {
-  ReadOnlyScopeContext,
-  type ReadOnlyScope,
-} from '../hooks/use-editor-read-only';
-import {
-  useFlushDeferredSelectorsOnRender,
-  useRequiredEditorSelectorContext,
-} from '../hooks/use-editor-selector';
 import { useHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
-  PliteRuntimeContext,
-  useEditingAreaRuntimeContextValue,
-  useOptionalPliteRuntimeContext,
+  createEditingAreaRuntimeContextValue,
+  type PliteRuntimeContextValue,
 } from '../hooks/use-plite-runtime';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
 import { useOptionalPliteViewContext } from '../view-context';
-import { usePliteViewSelectionPresence } from '../view-selection-decoration';
 import type { MountedTopLevelRange } from '../viewport-commands';
 import {
   EditableDOMCommitFence,
@@ -138,10 +124,47 @@ const readEditableReadOnly = (
   editor.read.view.isReadOnly() ||
   Boolean(getViewLensSession(editor)?.isBlocksReadOnly());
 
-const HistoryStepPane = ({ runtime }: { runtime: EditableDOMRuntime }) => {
-  const register = useOptionalPliteRuntimeContext()?.registerHistoryStepPane;
+const useEditableShellContexts = () => {
+  const viewContext = useOptionalPliteViewContext();
+  const enclosingRuntime = useEditableDOMRuntime();
+  const directContentRoot = useContext(PliteContentRootContext);
 
-  useIsomorphicLayoutEffect(() => register?.(runtime), [register, runtime]);
+  if (!viewContext) {
+    throw new Error(
+      `The \`useEditorContext\` hook must be used inside <EditorRoot>.`
+    );
+  }
+
+  const pliteRuntimeContext =
+    (enclosingRuntime && enclosingRuntime.editor === viewContext.editor
+      ? (enclosingRuntime.editingAreaRuntime as PliteRuntimeContextValue | null)
+      : null) ?? viewContext.runtimeScope;
+
+  if (!pliteRuntimeContext) {
+    throw new Error('Editor roots must be rendered inside <EditorRoot>.');
+  }
+
+  return {
+    contentRootOwner:
+      (directContentRoot ?? viewContext.contentRoot)?.owner ?? null,
+    decorationStore: viewContext.decorationManager,
+    editor: viewContext.editor,
+    enclosingRuntime,
+    hasViewSelection: viewContext.hasViewSelection,
+    nestedHost: viewContext.nestedHost,
+    runtimeContext: pliteRuntimeContext,
+    selectorContext: viewContext.selectorContext,
+  };
+};
+
+const HistoryStepPane = ({
+  register,
+  runtime,
+}: {
+  register: PliteRuntimeContextValue['registerHistoryStepPane'];
+  runtime: EditableDOMRuntime;
+}) => {
+  useIsomorphicLayoutEffect(() => register(runtime), [register, runtime]);
 
   return null;
 };
@@ -166,7 +189,9 @@ export const EditableDOMRoot = (
     onDropResult?: (result: EditableDropResult) => void;
     onPasteResult?: (result: EditablePasteResult) => void;
     onPointerSelectionEnd?: EditablePointerSelectionEndHandler;
+    ownerHandlers?: Record<string, unknown>;
     readOnly?: boolean;
+    renderUnknownElement?: unknown;
     scrollSelectionIntoView?: (
       editor: ReactRuntimeEditor,
       domRange: DOMRange
@@ -195,7 +220,9 @@ export const EditableDOMRoot = (
     onDropResult,
     onPasteResult,
     onPointerSelectionEnd,
+    ownerHandlers,
     readOnly: readOnlyProp = false,
+    renderUnknownElement,
     scrollSelectionIntoView = defaultScrollSelectionIntoView,
     style: userStyle = {},
     as: Component = 'div',
@@ -204,29 +231,34 @@ export const EditableDOMRoot = (
     ...attributes
   } = editableProps;
 
-  const editor = useEditorContext();
-  const enclosingRuntime = useEditableDOMRuntime();
-  const pliteRuntimeContext = useOptionalPliteRuntimeContext();
-  const selectorContext = useRequiredEditorSelectorContext();
-  const decorationStore = useDecorationManager();
-  const { owner: contentRootOwner } = useContext(PliteContentRootContext);
-  const viewContext = useOptionalPliteViewContext();
-  const editingAreaRuntime = useEditingAreaRuntimeContextValue();
-  const inheritedReadOnlyScope = useContext(ReadOnlyScopeContext);
+  const {
+    contentRootOwner,
+    decorationStore,
+    editor,
+    enclosingRuntime,
+    hasViewSelection,
+    nestedHost,
+    runtimeContext: pliteRuntimeContext,
+    selectorContext,
+  } = useEditableShellContexts();
+  const editingAreaRuntime = useMemo(
+    () => createEditingAreaRuntimeContextValue(pliteRuntimeContext),
+    [pliteRuntimeContext]
+  );
 
-  useFlushDeferredSelectorsOnRender();
-  const hasViewSelection = usePliteViewSelectionPresence(editor);
-
-  const readOnlyPropRef = useRef(readOnlyProp);
-  const committedReadOnlyRef = useRef<boolean | null>(null);
+  const readOnlyStateRef = useRef({
+    committed: null as boolean | null,
+    prevSurface: null as boolean | null,
+    prop: readOnlyProp,
+  });
   const readReadOnly = () => readEditableReadOnly(editor, readOnlyProp);
   const readOnly = useSyncExternalStore(
     useCallback(
       (listener) =>
         subscribeSharedEditorViewState(editor, 'readOnly', () => {
           if (
-            readEditableReadOnly(editor, readOnlyPropRef.current) ===
-            committedReadOnlyRef.current
+            readEditableReadOnly(editor, readOnlyStateRef.current.prop) ===
+            readOnlyStateRef.current.committed
           ) {
             return;
           }
@@ -238,8 +270,10 @@ export const EditableDOMRoot = (
     readReadOnly,
     readReadOnly
   );
+  if (readOnlyStateRef.current.prevSurface === null) {
+    readOnlyStateRef.current.prevSurface = readOnly;
+  }
 
-  const [isComposing, setIsComposing] = useState(false);
   const [explicitViewportBackedSelection, setExplicitViewportBackedSelection] =
     useState(false);
   const [, forceRender] = useReducer((s: number) => s + 1, 0);
@@ -255,12 +289,9 @@ export const EditableDOMRoot = (
   const viewportBackedSelection =
     explicitViewportBackedSelection || modelViewportBackedSelection;
 
-  useEffect(() => {
-    if (explicitViewportBackedSelection && !modelViewportBackedSelection) {
-      // oxlint-disable-next-line react-doctor/no-adjust-state-on-prop-change -- [P0 behavior-boundary] The explicit partial-selection flag is external runtime state; clear it only after the editor model catches up.
-      setExplicitViewportBackedSelection(false);
-    }
-  }, [explicitViewportBackedSelection, modelViewportBackedSelection]);
+  if (explicitViewportBackedSelection && !modelViewportBackedSelection) {
+    setExplicitViewportBackedSelection(false);
+  }
 
   const liveProps: EditableSurfaceLiveProps = {
     autoFocus,
@@ -271,7 +302,7 @@ export const EditableDOMRoot = (
     editorRoot,
     forwardedRef,
     ignoreBlankEditableRootClicks,
-    nestedHost: viewContext?.nestedHost,
+    nestedHost,
     nodeSelectionFocus,
     onComposingChange,
     onDOMBeforeInput: propsOnDOMBeforeInput,
@@ -299,7 +330,7 @@ export const EditableDOMRoot = (
       initialProps: liveProps,
       mountedRootRef,
       runtime: nextRuntime,
-      setComposing: setIsComposing,
+      setComposing: (next) => nextRuntime.setSurfaceComposing(next),
       setExplicitViewportBackedSelection,
     });
 
@@ -307,22 +338,37 @@ export const EditableDOMRoot = (
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- [P0 behavior-boundary] Editor identity owns the runtime and imperative surface controller; syncProps/syncLayout keep live props updated without recreating them.
   }, [editor]);
 
+  runtime.editingAreaRuntime = editingAreaRuntime;
+  runtime.editorRoot = editorRoot;
+  runtime.ownerHandlers = ownerHandlers ?? null;
+  runtime.renderUnknownElement = renderUnknownElement;
+  runtime.surfaceReadOnly = readOnly;
+
   useInsertionEffect(() => {
-    readOnlyPropRef.current = readOnlyProp;
-    committedReadOnlyRef.current = readOnly;
+    readOnlyStateRef.current.prop = readOnlyProp;
+    readOnlyStateRef.current.committed = readOnly;
     controller.syncProps(liveProps);
 
     return registerEnclosingEditableRuntime(runtime, enclosingRuntime);
   });
 
-  useIsomorphicLayoutEffect(() => controller.connect(), [controller]);
   useIsomorphicLayoutEffect(() => {
+    const disconnect = controller.connect();
+    const disconnectFocus = connectEditableUnmountFocus(mountedRootRef);
+
+    return () => {
+      disconnectFocus();
+      disconnect();
+    };
+  }, [controller]);
+  useIsomorphicLayoutEffect(() => {
+    selectorContext.flushDeferred();
+    if (readOnlyStateRef.current.prevSurface !== readOnly) {
+      readOnlyStateRef.current.prevSurface = readOnly;
+      runtime.notifySurfaceListeners();
+    }
     controller.syncLayout();
   });
-  useIsomorphicLayoutEffect(
-    () => connectEditableUnmountFocus(mountedRootRef),
-    []
-  );
 
   const supportsBeforeInput = useSyncExternalStore(
     runtime.subscribeHostFacts,
@@ -356,19 +402,6 @@ export const EditableDOMRoot = (
           ARIA_READONLY_ROLES.has(effectiveRole)
         ? true
         : undefined;
-
-  const editableReadOnlyScope = useMemo<ReadOnlyScope>(
-    () => ({
-      explicitOverride: inheritedReadOnlyScope.explicitOverride,
-      readOnly,
-      viewLockScope: inheritedReadOnlyScope.viewLockScope,
-    }),
-    [
-      inheritedReadOnlyScope.explicitOverride,
-      inheritedReadOnlyScope.viewLockScope,
-      readOnly,
-    ]
-  );
 
   const domEditable =
     !readOnly &&
@@ -425,29 +458,26 @@ export const EditableDOMRoot = (
       }}
       suppressContentEditableWarning
     >
-      <PliteRuntimeContext value={editingAreaRuntime}>
-        {usesNativeBlockFlow ? (
-          customChildren
-        ) : (
-          <EditableDOMCommitFence runtime={runtime}>
-            {customChildren}
-          </EditableDOMCommitFence>
-        )}
-      </PliteRuntimeContext>
+      {usesNativeBlockFlow ? (
+        customChildren
+      ) : (
+        <EditableDOMCommitFence runtime={runtime}>
+          {customChildren}
+        </EditableDOMCommitFence>
+      )}
     </Component>
   );
 
   return (
-    <ReadOnlyScopeContext value={editableReadOnlyScope}>
-      <ComposingContext value={isComposing}>
-        <EditableDOMRuntimeContext value={runtime}>
-          <HistoryStepPane runtime={runtime} />
-          <EditableDOMHostCommitFence activeOnly runtime={runtime}>
-            {surfaceElement}
-          </EditableDOMHostCommitFence>
-        </EditableDOMRuntimeContext>
-      </ComposingContext>
-    </ReadOnlyScopeContext>
+    <EditableDOMRuntimeContext value={runtime}>
+      <HistoryStepPane
+        register={pliteRuntimeContext.registerHistoryStepPane}
+        runtime={runtime}
+      />
+      <EditableDOMHostCommitFence activeOnly runtime={runtime}>
+        {surfaceElement}
+      </EditableDOMHostCommitFence>
+    </EditableDOMRuntimeContext>
   );
 };
 

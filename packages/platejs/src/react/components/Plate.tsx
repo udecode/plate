@@ -23,17 +23,13 @@ import {
   subscribeEditorNodeChange,
   subscribeEditorTextChange,
   subscribePublishedCommits,
+  subscribeSharedEditorViewState,
 } from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import { getPlateDecorationSources } from '../../internal/plugin/getPlateDecorationSources';
 import type { Editor, EditorReference } from '../editor/Editor';
 import { getPlateEditorInstanceKey } from '../internal/getPlateEditorInstanceKey';
-import {
-  PlateCaretScope,
-  PlateModelContext,
-  PlateModelRevisionContext,
-  PlateReadOnlyContext,
-} from '../internal/plate-context';
+import { PlateCaretScope, PlateModelContext } from '../internal/plate-context';
 import { EditorRoot as RuntimeEditorRoot } from '../internal/plite-components';
 import { usePlateInstancesWarn } from '../internal/usePlateInstancesWarn';
 import { usePlateModelRevision } from '../internal/usePlateModelRevision';
@@ -41,7 +37,29 @@ import type {
   NestedEditorOptions,
   RenderUnknownElementRenderer,
 } from '../plite-react';
-import { useEditorSelector } from '../stores/plate/useEditorSelector';
+
+const NOOP_SUBSCRIBE = () => () => {};
+
+const createReadOnlyStore = (initial: boolean) => {
+  let value = initial;
+  const listeners = new Set<() => void>();
+
+  return {
+    get: () => value,
+    set: (next: boolean) => {
+      if (value === next) return;
+      value = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+};
 
 export type SelectionChangeContext<E = Editor> = CommitContext<E> & {
   selection: Selection;
@@ -165,46 +183,46 @@ function PlateEditorObservers({
   const hasTextChange = !isDocumentView(editor) && Boolean(onTextChange);
 
   useIsomorphicLayoutEffect(() => {
-    const cleanups: Array<() => void> = [];
-
-    if (hasNodeChange) {
-      cleanups.push(
-        subscribeEditorNodeChange(editor, (context) => {
-          runEditorObserver(
-            editor,
-            'node-change-listener',
-            () => {
-              observersRef.current.onNodeChange?.({
-                ...context,
-                editor,
-              });
-            },
-            'EditorRoot'
-          );
-        })
-      );
-    }
-
-    if (hasTextChange) {
-      cleanups.push(
-        subscribeEditorTextChange(editor, (context) => {
-          runEditorObserver(
-            editor,
-            'text-change-listener',
-            () => {
-              observersRef.current.onTextChange?.({
-                ...context,
-                editor,
-              });
-            },
-            'EditorRoot'
-          );
-        })
-      );
-    }
+    const bindChange = <TContext extends object>(
+      enabled: boolean,
+      subscribe: (
+        target: Editor,
+        listener: (context: TContext) => void
+      ) => () => void,
+      phase: 'node-change-listener' | 'text-change-listener',
+      key: 'onNodeChange' | 'onTextChange'
+    ) =>
+      enabled
+        ? subscribe(editor, (context) =>
+            runEditorObserver(
+              editor,
+              phase,
+              () =>
+                (
+                  observersRef.current[key] as
+                    | ((ctx: TContext & { editor: Editor }) => void)
+                    | undefined
+                )?.({ ...context, editor }),
+              'EditorRoot'
+            )
+          )
+        : undefined;
+    const stopNode = bindChange(
+      hasNodeChange,
+      subscribeEditorNodeChange,
+      'node-change-listener',
+      'onNodeChange'
+    );
+    const stopText = bindChange(
+      hasTextChange,
+      subscribeEditorTextChange,
+      'text-change-listener',
+      'onTextChange'
+    );
 
     return () => {
-      cleanups.forEach((cleanup) => cleanup());
+      stopNode?.();
+      stopText?.();
     };
   }, [editor, hasNodeChange, hasTextChange]);
 
@@ -240,29 +258,14 @@ function PlateEditorObservers({
       const valueChanged = didCommitChangePersistedValue(editor, commit);
       const context = { commit, editor, snapshot };
 
-      runEditorObserver(
-        editor,
-        'commit-listener',
-        () => {
-          innerOnCommit?.(context);
-        },
-        'EditorRoot'
-      );
+      const runCommitObserver = (fn: () => void) =>
+        runEditorObserver(editor, 'commit-listener', fn, 'EditorRoot');
+
+      if (innerOnCommit) runCommitObserver(() => innerOnCommit(context));
 
       if (valueChanged && innerOnValueChange) {
         const value = getCommitDocumentValue(commit) ?? editor.read.value();
-
-        runEditorObserver(
-          editor,
-          'commit-listener',
-          () => {
-            innerOnValueChange({
-              ...context,
-              value,
-            });
-          },
-          'EditorRoot'
-        );
+        runCommitObserver(() => innerOnValueChange({ ...context, value }));
       }
 
       const rootSelectionChanged =
@@ -280,16 +283,8 @@ function PlateEditorObservers({
           snapshot.selection
         )
       ) {
-        runEditorObserver(
-          editor,
-          'commit-listener',
-          () => {
-            innerOnSelectionChange({
-              ...context,
-              selection: snapshot.selection,
-            });
-          },
-          'EditorRoot'
+        runCommitObserver(() =>
+          innerOnSelectionChange({ ...context, selection: snapshot.selection })
         );
       }
     };
@@ -348,15 +343,36 @@ function PlateInner({
 
     return getPlateDecorationSources<React.ReactNode>(currentEditor);
   }, [currentEditor, modelRevision]);
-  const editorReadOnly = useEditorSelector(
-    currentEditor,
-    (current) => current.read.view.isReadOnly(),
-    { dependsOn: 'readOnly' }
+  const editorReadOnly = React.useSyncExternalStore(
+    React.useCallback(
+      (listener: () => void) =>
+        readOnly === undefined
+          ? subscribeSharedEditorViewState(currentEditor, 'readOnly', listener)
+          : NOOP_SUBSCRIBE(),
+      [currentEditor, readOnly]
+    ),
+    () =>
+      readOnly === undefined ? currentEditor.read.view.isReadOnly() : false,
+    () =>
+      readOnly === undefined ? currentEditor.read.view.isReadOnly() : false
   );
   const plateReadOnly = readOnly ?? editorReadOnly;
+  const [readOnlyStore] = React.useState(() =>
+    createReadOnlyStore(plateReadOnly)
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    readOnlyStore.set(plateReadOnly);
+  }, [plateReadOnly, readOnlyStore]);
+
   const model = React.useMemo(
-    () => ({ editor: currentEditor, containerRef }),
-    [containerRef, currentEditor]
+    () => ({
+      containerRef,
+      editor: currentEditor,
+      getReadOnly: readOnlyStore.get,
+      subscribeReadOnly: readOnlyStore.subscribe,
+    }),
+    [containerRef, currentEditor, readOnlyStore]
   );
 
   const hasObservers = Boolean(
@@ -387,15 +403,11 @@ function PlateInner({
         readOnly={plateReadOnly}
         renderUnknownElement={renderUnknownElement}
       >
-        <PlateReadOnlyContext value={plateReadOnly}>
-          <PlateModelContext value={model}>
-            <PlateModelRevisionContext value={modelRevision}>
-              <PlateCaretScope primary={primary ?? true}>
-                {children}
-              </PlateCaretScope>
-            </PlateModelRevisionContext>
-          </PlateModelContext>
-        </PlateReadOnlyContext>
+        <PlateModelContext value={model}>
+          <PlateCaretScope primary={primary ?? true}>
+            {children}
+          </PlateCaretScope>
+        </PlateModelContext>
       </RuntimeEditorRoot>
     </>
   );

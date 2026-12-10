@@ -31,12 +31,13 @@ export type ViewFact = 'composing' | 'focused' | 'readOnly';
 type ServerFacts = Readonly<Record<ViewFact, boolean>>;
 
 export type PlateScope = Readonly<{
+  getServerFact?: (fact: ViewFact) => boolean;
   getServerSnapshot: () => PlateTarget | null;
   getSnapshot: () => PlateTarget | null;
-  server: ServerFacts | null;
   subscribe: (listener: () => void) => () => void;
   fixed?: PlateTarget | null;
   fromProvider?: true;
+  mountedView?: Editor | null;
   views?: AreaViews;
 }>;
 
@@ -44,27 +45,36 @@ const stopNothing = () => {};
 const subscribeNothing = () => stopNothing;
 
 const readNothing = () => null;
-const readTrue = () => true;
-const readFalse = () => false;
-const readBoolean = (value: boolean) => (value ? readTrue : readFalse);
-
 const readViewFact: Record<ViewFact, (editor: Editor) => boolean> = {
   composing: (editor) => editor.read.view.isComposing(),
   focused: (editor) => editor.read.view.isFocused(),
   readOnly: (editor) => editor.read.view.isReadOnly(),
 };
 
-const readServerFacts = ({ editor }: PlateTarget): ServerFacts => ({
-  composing: readViewFact.composing(editor),
-  focused: readViewFact.focused(editor),
-  readOnly: readViewFact.readOnly(editor),
-});
+const createLazyServerFactReader = (
+  readTarget: () => PlateTarget | null
+): ((fact: ViewFact) => boolean) => {
+  let cached: ServerFacts | null | undefined;
+
+  return (fact) => {
+    if (cached === undefined) {
+      const target = readTarget();
+      cached = target
+        ? {
+            composing: target.editor.read.view.isComposing(),
+            focused: target.editor.read.view.isFocused(),
+            readOnly: target.editor.read.view.isReadOnly(),
+          }
+        : null;
+    }
+    return cached ? cached[fact] : false;
+  };
+};
 
 const noTarget: PlateScope = {
   fixed: null,
   getServerSnapshot: readNothing,
   getSnapshot: readNothing,
-  server: null,
   subscribe: subscribeNothing,
 };
 
@@ -75,22 +85,25 @@ const noProviderTarget: PlateScope = {
 
 export const useFixedScope = (
   target: PlateTarget | null,
-  options?: { fromProvider?: true }
+  options?: { fromProvider?: true; mountedView?: Editor | null }
 ): PlateScope => {
-  const [server] = React.useState(() => target && readServerFacts(target));
   const fromProvider = options?.fromProvider;
+  const mountedView = options?.mountedView;
+
   return React.useMemo(() => {
     if (!target) return fromProvider ? noProviderTarget : noTarget;
     const read = () => target;
+
     return {
       fixed: target,
       ...(fromProvider ? { fromProvider: true as const } : {}),
+      ...(mountedView !== undefined ? { mountedView } : {}),
+      getServerFact: createLazyServerFactReader(read),
       getServerSnapshot: read,
       getSnapshot: read,
-      server,
       subscribe: subscribeNothing,
     };
-  }, [fromProvider, server, target]);
+  }, [fromProvider, mountedView, target]);
 };
 
 const createAreaViews = () => {
@@ -138,9 +151,10 @@ export const useAreaScope = (around: PlateScope): PlateScope => {
   return React.useMemo(
     () => ({
       fromProvider: around.fromProvider,
+      getServerFact: around.getServerFact,
       getServerSnapshot: around.getServerSnapshot,
       getSnapshot: () => views.usedLast() ?? around.getSnapshot(),
-      server: around.server,
+      mountedView: around.mountedView,
       subscribe: (listener) => {
         const stops = [
           views.subscribe(listener),
@@ -164,7 +178,6 @@ export const outsideEveryProvider: PlateScope = {
   fixed: null,
   getServerSnapshot: readNothing,
   getSnapshot: readNothing,
-  server: null,
   subscribe: subscribeNothing,
 };
 
@@ -206,27 +219,32 @@ const createCaretScope = (
         failInvariant('Expected a mounted editor root'),
       containerRef
     );
-  const first = getSnapshot();
+  let first: PlateTarget | undefined;
+  const getServerSnapshot = () => (first ??= getSnapshot());
+
   return {
-    getServerSnapshot: () => first,
+    getServerFact: createLazyServerFactReader(getServerSnapshot),
+    getServerSnapshot,
     getSnapshot,
-    server: readServerFacts(first),
     subscribe: (listener) =>
       subscribeCaretTarget(getInternalEditorRuntimeOwner(view), listener),
   };
 };
 
-const createCaretSlotScope = (own: PlateTarget) => {
+const createCaretSlotScope = (own: PlateTarget): PlateScope => {
   const owner = getInternalEditorRuntimeOwner(own.editor);
+  const getServerSnapshot = () => own;
+
   return {
-    getServerSnapshot: () => own,
+    getServerFact: createLazyServerFactReader(getServerSnapshot),
+    getServerSnapshot,
     getSnapshot: () => {
       const view = readCaretViewIn(own.editor);
       return view && view !== own.editor
         ? targetOf(view, own.containerRef)
         : own;
     },
-    server: readServerFacts(own),
+    mountedView: own.editor,
     subscribe: (listener: () => void) => {
       const stops = [
         subscribeCaretTarget(owner, listener),
@@ -238,20 +256,21 @@ const createCaretSlotScope = (own: PlateTarget) => {
 };
 
 export const PlateScopeContext = React.createContext(outsideEveryProvider);
-type PlateModel = Readonly<{
+export type PlateModel = Readonly<{
   editor: Editor;
   containerRef: React.RefObject<HTMLDivElement | null>;
+  getReadOnly: () => boolean;
+  subscribeReadOnly: (listener: () => void) => () => void;
 }>;
 export const PlateModelContext = React.createContext<PlateModel | null>(null);
-export const NO_PLATE_MODEL_REVISION = Symbol('noEditorModelRevision');
-
-export const PlateModelRevisionContext = React.createContext<unknown>(
-  NO_PLATE_MODEL_REVISION
-);
-export const PlateMountedViewContext = React.createContext<Editor | null>(null);
-export const PlateReadOnlyContext = React.createContext(false);
-export const PlateEditorPlaceholderContext = React.createContext(false);
 export const PlateDOMEditabilityFreezeContext = React.createContext(false);
+
+export const usePlateModelReadOnly = (model: PlateModel) =>
+  React.useSyncExternalStore(
+    model.subscribeReadOnly,
+    model.getReadOnly,
+    model.getReadOnly
+  );
 
 export type PlateRootOutside = Readonly<{
   model: PlateModel;
@@ -411,10 +430,12 @@ export function PlateCaretSlots({
     scope.getServerSnapshot
   );
 
+  const activeTarget = target ?? own;
+
   return (
     <PlateScopeContext value={scope}>
       {slots.map(({ Caret, name }) => (
-        <Caret editableRef={target.editableRef} key={name} />
+        <Caret editableRef={activeTarget.editableRef} key={name} />
       ))}
     </PlateScopeContext>
   );
@@ -425,11 +446,15 @@ export const useTargetViewState = (
   fact: ViewFact,
   withoutEditor: boolean
 ) => {
-  const { server } = usePlateScope();
+  const { getServerFact } = usePlateScope();
   const editor = target?.editor;
   const readFact = React.useCallback(
     () => (editor ? readViewFact[fact](editor) : withoutEditor),
     [editor, fact, withoutEditor]
+  );
+  const readServerFact = React.useCallback(
+    () => (getServerFact ? getServerFact(fact) : withoutEditor),
+    [fact, getServerFact, withoutEditor]
   );
   return React.useSyncExternalStore(
     React.useCallback(
@@ -440,7 +465,7 @@ export const useTargetViewState = (
       [editor, fact]
     ),
     readFact,
-    readBoolean(server?.[fact] ?? withoutEditor)
+    readServerFact
   );
 };
 
@@ -488,7 +513,7 @@ export function PlateMountedView({
     () => ({ editor, containerRef: model.containerRef, editableRef }),
     [editableRef, editor, model.containerRef]
   );
-  const scope = useFixedScope(target);
+  const scope = useFixedScope(target, { mountedView: editor });
 
   React.useInsertionEffect(() => {
     targets.set(editor, target);
@@ -536,9 +561,5 @@ export function PlateMountedView({
     };
   }, [area, editor, target]);
 
-  return (
-    <PlateMountedViewContext value={editor}>
-      <PlateScopeContext value={scope}>{children}</PlateScopeContext>
-    </PlateMountedViewContext>
-  );
+  return <PlateScopeContext value={scope}>{children}</PlateScopeContext>;
 }

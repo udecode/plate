@@ -34,7 +34,12 @@ import {
 import type { ShortcutApiOwner } from './createPlateRuntimePlugins';
 import { DOM_HANDLER_PROP_BY_NAME, type DOMHandlerProp } from './domHandlers';
 import { isEditOnly } from './isEditOnlyDisabled';
-import { type PlatePluginCache, STRUCTURAL_RULE_KEYS } from './plateRuntime';
+import {
+  PLATE_SHELL_CAPABILITY,
+  type PlatePluginCache,
+  SHELL_CAPABILITY_BY_PLUGIN,
+  STRUCTURAL_RULE_KEYS,
+} from './plateRuntime';
 import {
   type CachedPublishedDescriptorSnapshot,
   resolvePublishedPluginList,
@@ -107,6 +112,7 @@ export const createMutablePlatePluginCache = (): MutablePlatePluginCache => {
     },
     slots: slots as unknown as MutablePlatePluginCache['slots'],
     rules: rules as unknown as MutablePlatePluginCache['rules'],
+    shellCapabilityMask: 0,
     useViewElementAttributes: [],
   };
 };
@@ -733,8 +739,12 @@ export const createPlateModelPublication = (
         publishedModel.byName[plugin.name]?.elementType
       );
       if (plugin.decorate) pluginCache.decorate.push(plugin.name);
+      pluginCache.shellCapabilityMask |=
+        SHELL_CAPABILITY_BY_PLUGIN[plugin.name] ?? 0;
       if (plugin.render.useViewElementAttributes) {
         pluginCache.useViewElementAttributes.push(plugin.name);
+        pluginCache.shellCapabilityMask |=
+          PLATE_SHELL_CAPABILITY.CUSTOM_VIEW_ATTRIBUTES;
       }
       if (plugin.on) {
         if (plugin.on.pointerSelectionEnd) {
@@ -806,6 +816,7 @@ export const createPlateModelPublication = (
           ])
         )
       ) as PlatePluginCache['rules'],
+      shellCapabilityMask: pluginCache.shellCapabilityMask,
       useViewElementAttributes: freezeList(
         pluginCache.useViewElementAttributes
       ),

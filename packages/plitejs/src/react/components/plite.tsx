@@ -47,6 +47,11 @@ import {
   runWithObserverDrainGuard,
 } from '../../core/public-state';
 import {
+  activateStagedRootViewHandoff,
+  clearRootViewHandoff,
+  stageRootViewHandoff,
+} from '../../core/root-target';
+import {
   retainPresentation,
   type ViewPresentation,
 } from '../../core/view-presentation';
@@ -67,10 +72,11 @@ import {
 } from '../../editor-runtime-view';
 import type { AnyEditor } from '../../interfaces/editor';
 import {
+  DEFAULT_CONTENT_ROOT_CONTEXT,
   ElementContext,
   ElementNodeKeyContext,
   PliteContentRootContext,
-  PliteEditingAreaContext,
+  type PliteContentRootContextValue,
   PliteUnknownElementRendererContext,
   type RenderUnknownElementRenderer,
 } from '../context';
@@ -92,12 +98,9 @@ import type {
   NestedEditorOptions,
 } from '../foreign-surface';
 import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
-import { useOptionalEditorContext } from '../hooks/use-editor-context';
 import {
   ReadOnlyScopeContext,
-  useExplicitReadOnlyOverride,
   useViewLockScope,
-  type ReadOnlyScope,
 } from '../hooks/use-editor-read-only';
 import { useEditorSelectorContext } from '../hooks/use-editor-selector';
 import { PliteHydrationContext, useHydrated } from '../hooks/use-hydrated';
@@ -105,13 +108,11 @@ import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect
 import { syncChangedTextToDOM } from '../hooks/use-plite-node-ref';
 import {
   createReactRuntimeViewEditor,
-  PliteRuntimeContext,
+  getSurfaceRuntimeScope,
   type PliteRuntimeContextValue,
   type PliteRuntimeProviderValue,
-  RuntimeModelCommitSubscriber,
   useEditorRuntimeProviderState,
   useOptionalPliteRuntimeContext,
-  useSurfaceRuntimeScopeValue,
 } from '../hooks/use-plite-runtime';
 import type {
   EditorContextValue,
@@ -134,24 +135,9 @@ import { EditorAnnouncementLiveRegion } from './editor-announcement-live-region'
 
 const EMPTY_DECORATIONS: ReadonlyArray<DecorationSource<any, React.ReactNode>> =
   Object.freeze([]);
-
-type PliteChangeCallbacks<E extends ReactEditorType<any, any>> = {
-  onCommit?: (context: CommitContext<E>) => void;
-  onSelectionChange?: (context: SelectionChangeContext<E>) => void;
-  onValueChange?: (context: ValueChangeContext<E>) => void;
-};
-
-const useCommittedChangeCallbackCell = <E extends ReactEditorType<any, any>>(
-  callbacks: PliteChangeCallbacks<E>
-) => {
-  const cell = useRef(callbacks);
-
-  useInsertionEffect(() => {
-    cell.current = callbacks;
-  }, [callbacks, cell]);
-
-  return cell;
-};
+const NOOP_SUBSCRIBE = () => () => {};
+const RETURN_FALSE = () => false;
+const RETURN_TRUE = () => true;
 
 /** Canonical commit payload observed by a Plite React provider. */
 export type CommitContext<
@@ -237,13 +223,14 @@ const getRuntimeKey = (editor: unknown) => {
  * with another runtime remounts everything below. Named root views may change
  * within the same runtime.
  */
-export const EditorRoot = <
+const renderRootContent = <
   E extends ReactEditorType<any, any>,
   const TRoot extends RootKey = RootKey,
 >(
-  props: EditorRootProps<E, TRoot>
+  props: EditorRootProps<E, TRoot>,
+  runtimeContext: PliteRuntimeContextValue | null,
+  preserveReadOnlyOverride = false
 ) => {
-  const runtimeContext = useOptionalPliteRuntimeContext();
   const key = getRuntimeKey(props.editor);
   // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- [P0 typecheck-boundary] Widening before the guard avoids recursively comparing the plugin graph.
   const owner = isEditor(props.editor as unknown)
@@ -254,15 +241,29 @@ export const EditorRoot = <
     runtimeContext !== null &&
     getEditorRuntimeOwner(runtimeContext.runtime) === owner;
 
-  const content = hasMatchingRuntime ? (
+  return hasMatchingRuntime ? (
     <NestedEditorRootContent
       key={key}
       {...props}
+      preserveReadOnlyOverride={preserveReadOnlyOverride}
       runtimeContext={runtimeContext}
     />
   ) : (
-    <OwnedEditorRootContent key={key} {...props} />
+    <OwnedEditorRootContent
+      key={key}
+      {...props}
+      preserveReadOnlyOverride={preserveReadOnlyOverride}
+    />
   );
+};
+
+export const EditorRoot = <
+  E extends ReactEditorType<any, any>,
+  const TRoot extends RootKey = RootKey,
+>(
+  props: EditorRootProps<E, TRoot>
+) => {
+  const content = renderRootContent(props, useOptionalPliteRuntimeContext());
 
   return props.renderUnknownElement !== undefined ? (
     <PliteUnknownElementRendererContext value={props.renderUnknownElement}>
@@ -285,30 +286,11 @@ export const SurfaceRoot = ({
     () => withMountedPresentation(editor, editor, nested),
     [editor, nested]
   );
-  const key = getRuntimeKey(surfaceEditor);
-  const owner = isEditor(surfaceEditor)
-    ? getEditorRuntimeOwner(surfaceEditor)
-    : null;
-  const hasMatchingRuntime =
-    owner !== null &&
-    runtimeContext !== null &&
-    getEditorRuntimeOwner(runtimeContext.runtime) === owner;
 
-  return hasMatchingRuntime ? (
-    <NestedEditorRootContent
-      key={key}
-      {...props}
-      editor={surfaceEditor}
-      preserveReadOnlyOverride
-      runtimeContext={runtimeContext}
-    />
-  ) : (
-    <OwnedEditorRootContent
-      key={key}
-      {...props}
-      editor={surfaceEditor}
-      preserveReadOnlyOverride
-    />
+  return renderRootContent(
+    { ...props, editor: surfaceEditor },
+    runtimeContext,
+    true
   );
 };
 
@@ -394,14 +376,22 @@ const usePreparedEditorRootViewProps = <
     },
     [uncontrolledReadOnlySource]
   );
-  const readUncontrolledReadOnly = () =>
-    uncontrolledReadOnlySource
-      ? isEditorViewOwnReadOnly(uncontrolledReadOnlySource)
-      : defaults.readOnly;
+  const readUncontrolledReadOnly = useCallback(
+    () =>
+      uncontrolledReadOnlySource
+        ? isEditorViewOwnReadOnly(uncontrolledReadOnlySource)
+        : defaults.readOnly,
+    [defaults.readOnly, uncontrolledReadOnlySource]
+  );
+  const readLiveDefaultReadOnly = uncontrolledReadOnlySource
+    ? readUncontrolledReadOnly
+    : defaults.readOnly
+      ? RETURN_TRUE
+      : RETURN_FALSE;
   const liveDefaultReadOnly = useSyncExternalStore(
-    subscribeUncontrolledReadOnly,
-    readUncontrolledReadOnly,
-    readUncontrolledReadOnly
+    uncontrolledReadOnlySource ? subscribeUncontrolledReadOnly : NOOP_SUBSCRIBE,
+    readLiveDefaultReadOnly,
+    readLiveDefaultReadOnly
   );
   const viewInput: EditorRuntimeViewProps<E> = {
     ...viewProps,
@@ -432,17 +422,11 @@ const NestedEditorRootContent = <
   preserveReadOnlyOverride?: boolean;
   runtimeContext: PliteRuntimeContextValue;
 }) => {
-  const { owner, viewInput } = usePreparedEditorRootViewProps<E, TRoot>(
+  const { viewInput } = usePreparedEditorRootViewProps<E, TRoot>(
     props as EditorRootProps<E, TRoot> & { preserveReadOnlyOverride?: boolean }
   );
-  const viewTree = useEditorRuntimeViewRender(viewInput, runtimeContext);
 
-  return (
-    <>
-      <EditorAnnouncementLiveRegion editor={owner} />
-      {viewTree}
-    </>
-  );
+  return useEditorRuntimeViewRender(viewInput, runtimeContext);
 };
 
 const OwnedEditorRootContent = <
@@ -454,8 +438,7 @@ const OwnedEditorRootContent = <
   }
 ) => {
   const { owner, viewInput } = usePreparedEditorRootViewProps(props);
-  const { defaultScope, handleSelectorChange, provider } =
-    useEditorRuntimeProviderState(owner);
+  const { defaultScope, provider } = useEditorRuntimeProviderState(owner);
   const viewTree = useEditorRuntimeViewRender(
     viewInput,
     defaultScope,
@@ -466,10 +449,6 @@ const OwnedEditorRootContent = <
   return (
     <>
       <EditorAnnouncementLiveRegion editor={owner} />
-      <RuntimeModelCommitSubscriber
-        editor={owner}
-        onChange={handleSelectorChange}
-      />
       {viewTree}
     </>
   );
@@ -508,7 +487,7 @@ const useEditorRuntimeViewRender = <
     updateViewInstance,
   } = runtimeContext;
   const parentViewContext = useOptionalPliteViewContext();
-  const parentEditor = useOptionalEditorContext();
+  const parentEditor = parentViewContext?.editor ?? null;
   const inheritedEditableRuntime = useContext(EditableDOMRuntimeContext);
   const inheritedElementContext = use(ElementContext);
   const inheritedElementNodeKey =
@@ -516,23 +495,32 @@ const useEditorRuntimeViewRender = <
     inheritedElementContext?.nodeKey ??
     null;
   const inheritedElement = inheritedElementNodeKey ?? inheritedElementContext;
-  const inheritedEditingArea = useContext(PliteEditingAreaContext);
-  const inheritedExplicitReadOnly = useExplicitReadOnlyOverride();
-  const inheritedHydration = useContext(PliteHydrationContext);
+  const inheritedReadOnlyOverride = useContext(ReadOnlyScopeContext);
+  const inheritedContentRootOverride = useContext(PliteContentRootContext);
+  const inheritedHydrationOverride = useContext(PliteHydrationContext);
+  const inheritedExplicitReadOnly = (
+    inheritedReadOnlyOverride ?? parentViewContext?.readOnlyScope
+  )?.explicitOverride;
   const hasClientDOM = useHydrated();
-  const [resetsElementContext] = useState(() => inheritedElement !== null);
-  const [resetsEditingArea] = useState(() => inheritedEditingArea);
-  const [resetsEditableRuntime] = useState(
-    () => isOwnedRoot && inheritedEditableRuntime !== null
-  );
-  const inheritedContentRoot = useContext(PliteContentRootContext);
+  const [viewInit] = useState(() => ({
+    lastAuthoredProp: null as { editor: E; key: unknown } | null,
+    lockScope: createViewLockScope(readOnly),
+    paneKey: createContentRootPaneKey(),
+    resetsEditableRuntime: isOwnedRoot && inheritedEditableRuntime !== null,
+    resetsElementContext: inheritedElement !== null,
+    viewInstance: null as PliteContentRootContextValue['instance'],
+  }));
+  const { lockScope, paneKey, resetsEditableRuntime, resetsElementContext } =
+    viewInit;
+  const inheritedContentRoot =
+    inheritedContentRootOverride ??
+    parentViewContext?.contentRoot ??
+    DEFAULT_CONTENT_ROOT_CONTEXT;
   const contentRootOwner = isOwnedRoot ? null : inheritedContentRoot.owner;
   const contentRootInstance = isOwnedRoot
     ? null
     : inheritedContentRoot.instance;
-  const [paneKey] = useState(createContentRootPaneKey);
   const { selectorContext, onChange } = useEditorSelectorContext();
-  const [lockScope] = useState(() => createViewLockScope(readOnly));
   const editor = useMemo(() => {
     const sourceDocumentView =
       lifetime && isEditor(lifetime) && isDocumentView(lifetime)
@@ -580,7 +568,7 @@ const useEditorRuntimeViewRender = <
       },
     [ownSlotInstance, paneKey, runtimeOwner, viewRoot]
   );
-  const viewInstanceRef = useRef(descendantInstanceContext);
+  viewInit.viewInstance ??= descendantInstanceContext;
 
   // Insertion effects survive StrictMode replays and Activity hides, so a
   // surface keeps its resting carets until it really unmounts.
@@ -588,76 +576,109 @@ const useEditorRuntimeViewRender = <
     const releasePresentation = retainPresentation(viewPresentation);
     const leaveLockScope = joinViewLockScope(lockScope, reactEditor);
 
+    registerHistoryStepView(reactEditor, viewRoot);
+
     return () => {
       leaveLockScope();
       linkViewLockScope(lockScope, undefined);
       setEditorReadOnly(reactEditor, true);
       releasePresentation();
     };
-  }, [lockScope, reactEditor, viewPresentation]);
+  }, [
+    lockScope,
+    reactEditor,
+    registerHistoryStepView,
+    viewPresentation,
+    viewRoot,
+  ]);
+  if (
+    !isOwnedRoot &&
+    !readOnly &&
+    parentViewContext?.editor &&
+    viewRoot === getEditorRuntimeRoot(parentViewContext.editor)
+  ) {
+    stageRootViewHandoff(parentViewContext.editor, reactEditor);
+  }
+
   useInsertionEffect(() => {
     setViewLockScopeLocked(lockScope, readOnly);
     setEditorReadOnly(reactEditor, readOnly);
     linkViewLockScope(lockScope, lockLink);
-    viewInstanceRef.current = descendantInstanceContext;
-  }, [descendantInstanceContext, lockLink, lockScope, reactEditor, readOnly]);
-  useInsertionEffect(
-    () => registerHistoryStepView(reactEditor, viewRoot),
-    [reactEditor, registerHistoryStepView, viewRoot]
-  );
-  useIsomorphicLayoutEffect(() => {
-    const stopSelection = mountPliteViewSelection(reactEditor);
-    const stopRegister = registerViewEditor(
-      reactEditor,
-      viewRoot,
-      viewInstanceRef.current
-    );
-
-    return () => {
-      stopRegister();
-      stopSelection();
-    };
-  }, [reactEditor, registerViewEditor, viewRoot]);
-  useIsomorphicLayoutEffect(() => {
-    if (authored) requestAuthoredView(reactEditor, authored);
-    // Equivalent inline props must preserve a mode changed by view commands.
-  }, [
-    authored &&
-      (authored.intent !== undefined ? authored.intent : authored.preview),
-    reactEditor,
-  ]);
-  useIsomorphicLayoutEffect(() => {
-    if (!authoredSource) return undefined;
-
-    let lastKey = readAuthoredViewKey(authoredSource);
-    const initial = readAuthoredView(authoredSource);
-
-    if (initial && readAuthoredViewKey(reactEditor) !== lastKey) {
-      requestAuthoredView(reactEditor, initial);
-    }
-
-    return subscribeSharedEditorViewState(authoredSource, 'authored', () => {
-      const next = readAuthoredView(authoredSource);
-      const nextKey = readAuthoredViewKey(authoredSource);
-
-      if (!next || nextKey === lastKey) return;
-      lastKey = nextKey;
-      requestAuthoredView(reactEditor, next);
-    });
-  }, [authoredSource, reactEditor]);
-  // An insertion effect may not schedule updates, so the lock's notice goes
-  // out here, before the commit that wrote it ends.
-  useIsomorphicLayoutEffect(() => {
-    updateViewInstance(reactEditor, descendantInstanceContext);
-    flushEditorViewState(reactEditor);
-    flushViewLockScope(lockScope);
+    viewInit.viewInstance = descendantInstanceContext;
   }, [
     descendantInstanceContext,
     lockLink,
     lockScope,
     reactEditor,
     readOnly,
+    viewInit,
+  ]);
+  const authoredPropKey =
+    authored &&
+    (authored.intent !== undefined ? authored.intent : authored.preview);
+  useIsomorphicLayoutEffect(() => {
+    const stopSelection = mountPliteViewSelection(reactEditor);
+    const stopRegister = registerViewEditor(
+      reactEditor,
+      viewRoot,
+      viewInit.viewInstance
+    );
+    if (parentViewContext?.editor) {
+      clearRootViewHandoff(parentViewContext.editor, reactEditor);
+    }
+    let stopAuthoredSource: (() => void) | undefined;
+
+    if (authoredSource) {
+      let lastKey = readAuthoredViewKey(authoredSource);
+      const initial = readAuthoredView(authoredSource);
+
+      if (initial && readAuthoredViewKey(reactEditor) !== lastKey) {
+        requestAuthoredView(reactEditor, initial);
+      }
+
+      stopAuthoredSource = subscribeSharedEditorViewState(
+        authoredSource,
+        'authored',
+        () => {
+          const next = readAuthoredView(authoredSource);
+          const nextKey = readAuthoredViewKey(authoredSource);
+
+          if (!next || nextKey === lastKey) return;
+          lastKey = nextKey;
+          requestAuthoredView(reactEditor, next);
+        }
+      );
+    }
+
+    return () => {
+      stopAuthoredSource?.();
+      stopRegister();
+      stopSelection();
+    };
+  }, [authoredSource, reactEditor, registerViewEditor, viewInit, viewRoot]);
+  // An insertion effect may not schedule updates, so the lock's notice goes
+  // out here, before the commit that wrote it ends.
+  useIsomorphicLayoutEffect(() => {
+    if (
+      authored &&
+      (viewInit.lastAuthoredProp?.editor !== reactEditor ||
+        viewInit.lastAuthoredProp.key !== authoredPropKey)
+    ) {
+      viewInit.lastAuthoredProp = { editor: reactEditor, key: authoredPropKey };
+      requestAuthoredView(reactEditor, authored);
+    }
+    updateViewInstance(reactEditor, descendantInstanceContext);
+    flushEditorViewState(reactEditor);
+    flushViewLockScope(lockScope);
+  }, [
+    authoredPropKey,
+    descendantInstanceContext,
+    lockLink,
+    lockScope,
+    reactEditor,
+    readOnly,
     updateViewInstance,
+    viewInit,
   ]);
   const ownContentRootOwner =
     contentRootOwner &&
@@ -666,28 +687,18 @@ const useEditorRuntimeViewRender = <
       ? contentRootOwner
       : null;
   const hasViewSelection = usePliteViewSelectionPresence(reactEditor);
-  const viewSelectionDecoration = useMemo(
-    () =>
-      hasViewSelection
-        ? createPliteViewSelectionDecorationSource(
-            reactEditor,
-            ownContentRootOwner
-          )
-        : null,
-    [hasViewSelection, ownContentRootOwner, reactEditor]
-  );
   const allDecorations = useMemo(
     () =>
-      hasViewSelection && viewSelectionDecoration
+      hasViewSelection
         ? [
             ...(decorations ?? []),
-            viewSelectionDecoration as unknown as DecorationSource<
-              E,
-              React.ReactNode
-            >,
+            createPliteViewSelectionDecorationSource(
+              reactEditor,
+              ownContentRootOwner
+            ) as unknown as DecorationSource<E, React.ReactNode>,
           ]
         : (decorations ?? EMPTY_DECORATIONS),
-    [decorations, hasViewSelection, viewSelectionDecoration]
+    [decorations, hasViewSelection, ownContentRootOwner, reactEditor]
   );
   const decorationManager = usePliteDecorationManager(
     reactEditor,
@@ -698,7 +709,7 @@ const useEditorRuntimeViewRender = <
     providerOverride ??
     parentViewContext?.provider ??
     failInvariant('A mounted surface requires an editor runtime provider.');
-  const surfaceRuntimeScope = useSurfaceRuntimeScopeValue(
+  const surfaceRuntimeScope = getSurfaceRuntimeScope(
     reactEditor,
     viewPresentation,
     activeProvider
@@ -706,61 +717,65 @@ const useEditorRuntimeViewRender = <
   const nextExplicitReadOnly = preserveReadOnlyOverride
     ? inheritedExplicitReadOnly
     : undefined;
-  const readOnlyScope = useMemo<ReadOnlyScope>(
-    () => ({
-      explicitOverride: nextExplicitReadOnly,
-      readOnly,
-      viewLockScope: lockScope,
-    }),
-    [lockScope, nextExplicitReadOnly, readOnly]
-  );
-  const contentRootContextValue = useMemo(
-    () => ({
-      instance: descendantInstanceContext,
-      owner: ownContentRootOwner,
-    }),
-    [descendantInstanceContext, ownContentRootOwner]
-  );
   const effectiveImperativeTextFlow =
     hasClientDOM &&
-    (Boolean(parentEditor) || inheritedHydration.imperativeTextFlow);
-  const hydrationContextValue = useMemo(
-    () => ({
-      hydrated: hasClientDOM,
-      imperativeTextFlow: effectiveImperativeTextFlow,
-    }),
-    [effectiveImperativeTextFlow, hasClientDOM]
-  );
-  const nestedHost = useMemo<NestedEditorHostBinding | null>(
-    () =>
+    (Boolean(parentEditor) ||
+      (inheritedHydrationOverride?.imperativeTextFlow ??
+        parentViewContext?.hydration?.imperativeTextFlow ??
+        true));
+  const viewContextValue = useMemo<PliteViewContextValue>(() => {
+    const nestedHost: NestedEditorHostBinding | null =
       isOwnedRoot && inheritedEditableRuntime
         ? {
             hostNodeKey: inheritedElementNodeKey,
             options: nested,
             parentRuntime: inheritedEditableRuntime,
           }
-        : null,
-    [inheritedEditableRuntime, inheritedElementNodeKey, isOwnedRoot, nested]
-  );
-  const viewContextValue = useMemo<PliteViewContextValue>(
-    () => ({
+        : null;
+
+    return {
+      contentRoot: {
+        instance: descendantInstanceContext,
+        owner: ownContentRootOwner,
+      },
       decorationManager,
       editor: reactEditor as unknown as EditorContextValue,
+      hasViewSelection,
+      hydration: {
+        hydrated: hasClientDOM,
+        imperativeTextFlow: effectiveImperativeTextFlow,
+      },
       ...(nestedHost ? { nestedHost } : {}),
       provider: activeProvider,
+      readOnlyScope: {
+        explicitOverride: nextExplicitReadOnly,
+        readOnly,
+        viewLockScope: lockScope,
+      },
+      runtimeScope: surfaceRuntimeScope,
       selectorContext,
-    }),
-    [
-      activeProvider,
-      decorationManager,
-      nestedHost,
-      reactEditor,
-      selectorContext,
-    ]
-  );
+    };
+  }, [
+    activeProvider,
+    decorationManager,
+    descendantInstanceContext,
+    effectiveImperativeTextFlow,
+    hasClientDOM,
+    hasViewSelection,
+    inheritedEditableRuntime,
+    inheritedElementNodeKey,
+    isOwnedRoot,
+    lockScope,
+    nested,
+    nextExplicitReadOnly,
+    ownContentRootOwner,
+    reactEditor,
+    readOnly,
+    selectorContext,
+    surfaceRuntimeScope,
+  ]);
 
   let scopedChildren: React.ReactNode = children;
-
   if (resetsEditableRuntime) {
     scopedChildren = (
       <EditableDOMRuntimeContext value={null}>
@@ -768,20 +783,32 @@ const useEditorRuntimeViewRender = <
       </EditableDOMRuntimeContext>
     );
   }
-
-  if (resetsEditingArea) {
-    scopedChildren = (
-      <PliteEditingAreaContext value={false}>
-        {scopedChildren}
-      </PliteEditingAreaContext>
-    );
-  }
-
   if (resetsElementContext) {
     scopedChildren = (
       <ElementNodeKeyContext value={null}>
         <ElementContext value={null}>{scopedChildren}</ElementContext>
       </ElementNodeKeyContext>
+    );
+  }
+  if (inheritedHydrationOverride !== null && viewContextValue.hydration) {
+    scopedChildren = (
+      <PliteHydrationContext value={viewContextValue.hydration}>
+        {scopedChildren}
+      </PliteHydrationContext>
+    );
+  }
+  if (inheritedReadOnlyOverride !== null && viewContextValue.readOnlyScope) {
+    scopedChildren = (
+      <ReadOnlyScopeContext value={viewContextValue.readOnlyScope}>
+        {scopedChildren}
+      </ReadOnlyScopeContext>
+    );
+  }
+  if (inheritedContentRootOverride !== null && viewContextValue.contentRoot) {
+    scopedChildren = (
+      <PliteContentRootContext value={viewContextValue.contentRoot}>
+        {scopedChildren}
+      </PliteContentRootContext>
     );
   }
 
@@ -801,15 +828,7 @@ const useEditorRuntimeViewRender = <
         onValueChange={onValueChange}
         root={viewRoot}
       />
-      <PliteRuntimeContext value={surfaceRuntimeScope}>
-        <PliteContentRootContext value={contentRootContextValue}>
-          <ReadOnlyScopeContext value={readOnlyScope}>
-            <PliteHydrationContext value={hydrationContextValue}>
-              {scopedChildren}
-            </PliteHydrationContext>
-          </ReadOnlyScopeContext>
-        </PliteContentRootContext>
-      </PliteRuntimeContext>
+      {scopedChildren}
     </PliteViewContext>
   );
 };
@@ -836,6 +855,7 @@ class ViewReadOnlyLock extends Component<{
     }
     if (prev.editor === editor && prev.readOnly) return null;
 
+    activateStagedRootViewHandoff(editor);
     setViewLockScopeLocked(scope, true);
     setEditorReadOnly(editor, true);
 
@@ -850,26 +870,6 @@ class ViewReadOnlyLock extends Component<{
   }
 }
 
-type ChangeCallbacksInput<E extends ReactEditorType<any, any>> = {
-  editor: E;
-  onChange: ReturnType<typeof useEditorSelectorContext>['onChange'];
-  onCommit?: (context: CommitContext<E>) => void;
-  onSelectionChange?: (context: SelectionChangeContext<E>) => void;
-  onValueChange?: (context: ValueChangeContext<E>) => void;
-  root: RootKey;
-};
-
-const FirstChildViewStart = <E extends ReactEditorType<any, any>>(
-  props: ChangeCallbacksInput<E>
-) => {
-  usePliteChangeCallbacks(props);
-  useIsomorphicLayoutEffect(() => {
-    startOwnedEditor(props.editor);
-  }, [props.editor]);
-
-  return null;
-};
-
 const readFastLastCommit = (target: AnyEditor): EditorCommit | null => {
   if (isDocumentView(target)) return null;
   if (isEditorLensView(target)) return target.read.lastCommit();
@@ -878,19 +878,27 @@ const readFastLastCommit = (target: AnyEditor): EditorCommit | null => {
   return commit ? getAuthoredViewCommit(target, commit) : null;
 };
 
-const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
+const FirstChildViewStart = <E extends ReactEditorType<any, any>>({
   editor,
   onChange,
   onCommit,
   onSelectionChange,
   onValueChange,
   root,
-}: ChangeCallbacksInput<E>) => {
-  const changeCallbacks = useMemo(
-    () => ({ onCommit, onSelectionChange, onValueChange }),
-    [onCommit, onSelectionChange, onValueChange]
-  );
-  const changeCallbacksCell = useCommittedChangeCallbackCell(changeCallbacks);
+}: {
+  editor: E;
+  onChange: ReturnType<typeof useEditorSelectorContext>['onChange'];
+  onCommit?: (context: CommitContext<E>) => void;
+  onSelectionChange?: (context: SelectionChangeContext<E>) => void;
+  onValueChange?: (context: ValueChangeContext<E>) => void;
+  root: RootKey;
+}) => {
+  const callbacksRef = useRef({ onCommit, onSelectionChange, onValueChange });
+
+  useInsertionEffect(() => {
+    callbacksRef.current = { onCommit, onSelectionChange, onValueChange };
+  }, [onCommit, onSelectionChange, onValueChange]);
+
   const editorBaseline = useMemo(
     () => ({
       commitVersion: readFastLastCommit(editor)?.version ?? 0,
@@ -898,23 +906,24 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
     }),
     [editor]
   );
-  const [lastSnapshotRef] = useState(() => ({
-    current: editorBaseline.snapshot,
-  }));
-  const [lastVersionRef] = useState(() => ({
-    current: editorBaseline.commitVersion,
-  }));
-  const [queueBaselineRef] = useState<{
-    current: typeof editorBaseline | null;
-  }>(() => ({ current: null }));
+  const deliveryRef = useRef<{
+    baseline: typeof editorBaseline | null;
+    lastSnapshot: EditorSnapshot<ValueOf<E>>;
+    lastVersion: number;
+  }>({
+    baseline: null,
+    lastSnapshot: editorBaseline.snapshot,
+    lastVersion: editorBaseline.commitVersion,
+  });
 
   useIsomorphicLayoutEffect(() => {
+    startOwnedEditor(editor);
     // Strict Mode and Activity reconnect this effect; a commit it already
     // delivered must not be delivered again.
-    if (queueBaselineRef.current !== editorBaseline) {
-      queueBaselineRef.current = editorBaseline;
-      lastSnapshotRef.current = editorBaseline.snapshot;
-      lastVersionRef.current = editorBaseline.commitVersion;
+    if (deliveryRef.current.baseline !== editorBaseline) {
+      deliveryRef.current.baseline = editorBaseline;
+      deliveryRef.current.lastSnapshot = editorBaseline.snapshot;
+      deliveryRef.current.lastVersion = editorBaseline.commitVersion;
     }
 
     const publishContextChange = (
@@ -936,63 +945,31 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
         ],
         publicRoot
       );
-      const previousSnapshot = lastSnapshotRef.current;
+      const previousSnapshot = deliveryRef.current.lastSnapshot;
       const valueChanged = didCommitChangePersistedValue(editor, commit);
       const selectionChanged =
         isRootSelectionChanged(root, commit) &&
         !SelectionApi.equals(previousSnapshot.selection, snapshot.selection);
-      lastSnapshotRef.current = snapshot;
+      deliveryRef.current.lastSnapshot = snapshot;
 
-      const context = {
-        commit,
-        editor,
-        snapshot,
-      } as CommitContext<E>;
+      const context = { commit, editor, snapshot } as CommitContext<E>;
       const {
         onCommit: innerOnCommit,
         onSelectionChange: innerOnSelectionChange,
         onValueChange: innerOnValueChange,
-      } = changeCallbacksCell.current;
+      } = callbacksRef.current;
 
-      if (innerOnCommit) {
-        runEditorObserver(
-          editor,
-          'commit-listener',
-          () => {
-            innerOnCommit(context);
-          },
-          'EditorRoot'
-        );
-      }
-
+      const runCommit = (fn: () => void) =>
+        runEditorObserver(editor, 'commit-listener', fn, 'EditorRoot');
+      if (innerOnCommit) runCommit(() => innerOnCommit(context));
       if (valueChanged && innerOnValueChange) {
         const value = (getCommitDocumentValue(commit) ??
           editor.read.value()) as EditorDocumentValue<ReadValue<ValueOf<E>>>;
-
-        runEditorObserver(
-          editor,
-          'commit-listener',
-          () => {
-            innerOnValueChange({
-              ...context,
-              value,
-            });
-          },
-          'EditorRoot'
-        );
+        runCommit(() => innerOnValueChange({ ...context, value }));
       }
-
       if (selectionChanged && innerOnSelectionChange) {
-        runEditorObserver(
-          editor,
-          'commit-listener',
-          () => {
-            innerOnSelectionChange({
-              ...context,
-              selection: snapshot.selection,
-            });
-          },
-          'EditorRoot'
+        runCommit(() =>
+          innerOnSelectionChange({ ...context, selection: snapshot.selection })
         );
       }
     };
@@ -1000,8 +977,8 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
       commit: EditorCommit,
       snapshot: EditorSnapshot<ValueOf<E>>
     ) => {
-      if (commit.version <= lastVersionRef.current) return;
-      lastVersionRef.current = commit.version;
+      if (commit.version <= deliveryRef.current.lastVersion) return;
+      deliveryRef.current.lastVersion = commit.version;
       publishContextChange(commit, snapshot);
     };
     const unsubscribe = getEditorRuntime(editor).subscribe(deliverOnce);
@@ -1013,14 +990,12 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
         const nextPreview = readShownPreview(editor);
         const snapshot = editorGetSnapshot(editor);
         const childrenChanged =
-          snapshot.children !== lastSnapshotRef.current.children;
+          snapshot.children !== deliveryRef.current.lastSnapshot.children;
 
         if (nextPreview === lastShownPreview && !childrenChanged) return;
         lastShownPreview = nextPreview;
-        if (childrenChanged) {
-          syncChangedTextToDOM(editor, []);
-        }
-        lastSnapshotRef.current = snapshot;
+        if (childrenChanged) syncChangedTextToDOM(editor, []);
+        deliveryRef.current.lastSnapshot = snapshot;
         onChange(undefined, [], editor.read.view.root());
       }
     );
@@ -1028,7 +1003,7 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
 
     if (
       latestCommit &&
-      latestCommit.version > lastVersionRef.current &&
+      latestCommit.version > deliveryRef.current.lastVersion &&
       latestCommit.version <= getLastDeliveredCommitVersion(editor)
     ) {
       runWithObserverDrainGuard(editor, () => {
@@ -1040,14 +1015,9 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
       unsubscribe();
       unsubscribeView();
     };
-  }, [
-    changeCallbacksCell,
-    lastVersionRef,
-    onChange,
-    editor,
-    editorBaseline,
-    root,
-  ]);
+  }, [onChange, editor, editorBaseline, root]);
+
+  return null;
 };
 
 const usePliteDecorationManager = <E,>(
@@ -1062,31 +1032,35 @@ const usePliteDecorationManager = <E,>(
   );
   // Keep ownerSources readable synchronously during render for nested content roots.
   manager.setOwnerSources(ownerSources);
-  const lastOwnerSourcesRef = useRef(ownerSources);
-  const lifecycleVersionRef = useRef(0);
-  const currentManagerRef = useRef(manager);
+  const stateRef = useRef({
+    currentManager: manager,
+    lastOwnerSources: ownerSources,
+    lastSources: sources,
+    lifecycleVersion: 0,
+  });
 
   useIsomorphicLayoutEffect(() => {
-    manager.setSources(sources ?? []);
-  }, [manager, sources]);
-  useIsomorphicLayoutEffect(() => {
-    if (lastOwnerSourcesRef.current !== ownerSources) {
-      lastOwnerSourcesRef.current = ownerSources;
+    if (stateRef.current.lastSources !== sources) {
+      stateRef.current.lastSources = sources;
+      manager.setSources(sources ?? []);
+    }
+    if (stateRef.current.lastOwnerSources !== ownerSources) {
+      stateRef.current.lastOwnerSources = ownerSources;
       manager.notifyOwnerSources();
     }
-  }, [manager, ownerSources]);
+  }, [manager, ownerSources, sources]);
   useInsertionEffect(() => {
-    currentManagerRef.current = manager;
-    lifecycleVersionRef.current += 1;
-    const lifecycleVersion = lifecycleVersionRef.current;
+    stateRef.current.currentManager = manager;
+    stateRef.current.lifecycleVersion += 1;
+    const { lifecycleVersion } = stateRef.current;
     const unmount = manager.mount();
 
     return () => {
       unmount();
       queueMicrotask(() => {
         if (
-          currentManagerRef.current !== manager ||
-          lifecycleVersionRef.current === lifecycleVersion
+          stateRef.current.currentManager !== manager ||
+          stateRef.current.lifecycleVersion === lifecycleVersion
         ) {
           manager.destroy();
         }

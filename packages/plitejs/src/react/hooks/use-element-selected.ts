@@ -14,11 +14,7 @@ import {
 } from '../../core/selector-dependencies';
 import { createEditorSelectorStore } from '../../core/selector-store';
 import type { AnyEditor } from '../../interfaces/editor';
-import {
-  ElementContext,
-  ElementNodeKeyContext,
-  PliteContentRootContext,
-} from '../context';
+import { usePliteContentRootContext } from '../context';
 import {
   getPathByNodeKey as editorGetPathByNodeKey,
   hasPath as editorHasPath,
@@ -29,6 +25,7 @@ import {
   resolveProjectedViewSelection,
   resolveRuntimeViewSelection,
 } from '../editable/runtime-root-selection-attributes';
+import { ElementContext, ElementNodeKeyContext } from '../hooks/use-element';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import {
   readPliteViewSelection,
@@ -81,7 +78,7 @@ export const useElementSelected = ({
   mode = 'intersects',
 }: UseElementSelectedOptions = {}): boolean => {
   const editor = useEditorContext();
-  const { owner } = useContext(PliteContentRootContext);
+  const { owner } = usePliteContentRootContext();
   const contextNodeKey = useContext(ElementNodeKeyContext);
   const fallbackContext = contextNodeKey === null ? use(ElementContext) : null;
   const element = fallbackContext?.element ?? null;

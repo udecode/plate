@@ -2261,14 +2261,16 @@ function DndBlockGutterOverlay({
             {ADD_BLOCK_ICON}
           </button>
         )}
-        <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
-          <TooltipTrigger asChild>{handleButton}</TooltipTrigger>
-          <TooltipContent>
-            {ownLocked
-              ? 'Locked block, Option/Alt-drag to copy, click for actions'
-              : 'Drag to move, click for actions'}
-          </TooltipContent>
-        </Tooltip>
+        <TooltipProvider>
+          <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
+            <TooltipTrigger asChild>{handleButton}</TooltipTrigger>
+            <TooltipContent>
+              {ownLocked
+                ? 'Locked block, Option/Alt-drag to copy, click for actions'
+                : 'Drag to move, click for actions'}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       </div>
       {actionsOpen && activeMenu && (
         <HandleActionsMenuContent
@@ -3171,33 +3173,6 @@ function subscribeColdDndWake({
   };
 }
 
-function ColdDndWakeEffect({
-  editableRef,
-  editor,
-  initialWakeEventRef,
-  wakeRef,
-}: {
-  editableRef: React.RefObject<HTMLDivElement | null>;
-  editor: ReturnType<typeof useEditor>;
-  initialWakeEventRef: React.RefObject<InitialDndWakeState | null>;
-  wakeRef: React.RefObject<() => void>;
-}) {
-  React.useEffect(
-    () =>
-      subscribeColdDndWake({
-        editableRef,
-        editor,
-        initialWakeEventRef,
-        wake: () => {
-          wakeRef.current();
-        },
-      }),
-    [editableRef, editor, initialWakeEventRef, wakeRef]
-  );
-
-  return null;
-}
-
 function DndOverlayProvider({
   children,
   editableRef,
@@ -3213,7 +3188,17 @@ function DndOverlayProvider({
     React.useState<DndOverlayStateValue | null>(null);
   const initialWakeEventRef = React.useRef<InitialDndWakeState | null>(null);
   const stateSetterRef = React.useRef(setOverlayState);
-  const wakeRef = React.useRef(() => setActive(true));
+
+  React.useEffect(() => {
+    if (active) return undefined;
+
+    return subscribeColdDndWake({
+      editableRef,
+      editor,
+      initialWakeEventRef,
+      wake: () => setActive(true),
+    });
+  }, [active, editableRef, editor]);
 
   return (
     <DndOverlayStateContext value={overlayState}>
@@ -3223,14 +3208,7 @@ function DndOverlayProvider({
           initialWakeEventRef={initialWakeEventRef}
           stateSetterRef={stateSetterRef}
         />
-      ) : (
-        <ColdDndWakeEffect
-          editableRef={editableRef}
-          editor={editor}
-          initialWakeEventRef={initialWakeEventRef}
-          wakeRef={wakeRef}
-        />
-      )}
+      ) : null}
       {children}
     </DndOverlayStateContext>
   );
@@ -3540,11 +3518,9 @@ function DropIndicator(): React.ReactElement | null {
 
 function DndRoot({ children, editableRef }: WrapRootProps) {
   return (
-    <TooltipProvider>
-      <DndOverlayProvider editableRef={editableRef}>
-        {children}
-      </DndOverlayProvider>
-    </TooltipProvider>
+    <DndOverlayProvider editableRef={editableRef}>
+      {children}
+    </DndOverlayProvider>
   );
 }
 

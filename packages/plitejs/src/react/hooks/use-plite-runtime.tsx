@@ -1,14 +1,10 @@
 import React, {
-  createContext,
   useCallback,
-  useContext,
   useMemo,
   useInsertionEffect,
   useRef,
-  useState,
   useSyncExternalStore,
 } from 'react';
-import ReactDOM from 'react-dom';
 
 import {
   type CompatibleEditorCommand,
@@ -79,7 +75,7 @@ import {
   registerOptionalRuntimeRootEditorLookup,
 } from '../../editor-runtime-view';
 import type { Editor } from '../../interfaces/editor';
-import { PliteEditableRootContext, PliteEditingAreaContext } from '../context';
+import { useEditableRoot, useIsInsideEditingArea } from '../context';
 import {
   deleteViewEditorContentRootOwner,
   getRegisteredViewEditorContentRootOwner,
@@ -100,7 +96,6 @@ import {
   getEditorRuntimeOwner,
   inheritPluginRegistry,
   dispatchCommand,
-  failInvariant,
   setEditorRuntime,
   getLastCommit as editorGetLastCommit,
 } from '../editable/runtime-editor-api';
@@ -121,13 +116,13 @@ import type {
 } from '../plugin/with-react';
 import { MAIN_ROOT_KEY, toPublicRootOption } from '../root-key';
 import { createSlotArrivalHost, type ViewInstanceInfo } from '../slot-arrival';
-import { REACT_MAJOR_VERSION } from '../utils/environment';
 import {
   getPliteViewBoundaryOwnerKey,
   type PliteViewBoundaryOwner,
 } from '../view-boundary-graph-core';
-import { useOptionalPliteViewContext } from '../view-context';
+import { PliteViewContext } from '../view-context';
 import { focusPliteEditable } from './focus-plite-editable';
+import { EditableDOMRuntimeContext } from './use-claim-editable-dom-commit';
 import { useOptionalEditorContext } from './use-editor-context';
 import {
   type EditorSelectorContextValue,
@@ -217,6 +212,7 @@ export type PliteRuntimeContextValue = {
   ) => () => void;
   rootEditor: (root?: NamedRootKey, readOnly?: boolean) => ReactEditorType;
   runtime: ReactEditorType;
+  scopedToArea?: boolean;
   selectorContext: EditorSelectorContextValue;
   subscribeRootTarget: (root: RootKey, listener: () => void) => () => void;
   updateViewInstance: (
@@ -462,39 +458,30 @@ const scopeOfView = (
   return context;
 };
 
-export const useSurfaceRuntimeScopeValue = (
-  mountedEditor: MountedViewEditor | null,
+export const getSurfaceRuntimeScope = (
+  mountedEditor: MountedViewEditor,
   presentation: ViewPresentation | null,
-  providerOverride?: PliteRuntimeProviderValue
-) => {
-  const inheritedProvider = useOptionalPliteViewContext()?.provider ?? null;
-  const provider =
-    providerOverride ??
-    inheritedProvider ??
-    failInvariant('A mounted surface requires an editor runtime provider.');
+  provider: PliteRuntimeProviderValue
+) => scopeOfView(provider, presentation, mountedEditor);
 
-  return useMemo(
-    () =>
-      mountedEditor
-        ? scopeOfView(provider, presentation, mountedEditor)
-        : withRootEditors(scopeRuntimeContext(provider, presentation, null)),
-    [mountedEditor, presentation, provider]
-  );
-};
-
-export const useEditingAreaRuntimeContextValue = () => {
-  const around = useRequiredPliteRuntimeContext();
-
-  return useMemo(() => withRootEditors(around), [around]);
-};
-
-export const PliteRuntimeContext =
-  createContext<PliteRuntimeContextValue | null>(null);
+export const createEditingAreaRuntimeContextValue = (
+  around: PliteRuntimeContextValue
+) => withRootEditors({ ...around, scopedToArea: true });
 
 // Must keep React.use (not useContext): Plate's useRootEditor invokes this lookup conditionally in its fallback branch.
-function useOptionalRuntimeRootEditorLookup() {
-  return React.use(PliteRuntimeContext)?.rootEditor ?? null;
+export function useOptionalPliteRuntimeContext(): PliteRuntimeContextValue | null {
+  const view = React.use(PliteViewContext);
+  const editableRuntime = React.use(EditableDOMRuntimeContext);
+
+  return editableRuntime && editableRuntime.editor === view?.editor
+    ? ((editableRuntime.editingAreaRuntime as PliteRuntimeContextValue | null) ??
+        view?.runtimeScope ??
+        null)
+    : (view?.runtimeScope ?? null);
 }
+
+const useOptionalRuntimeRootEditorLookup = () =>
+  useOptionalPliteRuntimeContext()?.rootEditor ?? null;
 
 registerOptionalRuntimeRootEditorLookup(useOptionalRuntimeRootEditorLookup);
 
@@ -628,12 +615,8 @@ export const createReactRuntimeViewEditor = <
   return Object.freeze(editor) as ReactRuntimeViewEditor<V, TPlugins>;
 };
 
-export function useOptionalPliteRuntimeContext() {
-  return useContext(PliteRuntimeContext);
-}
-
 export function useRequiredPliteRuntimeContext(): PliteRuntimeContextValue {
-  const context = useContext(PliteRuntimeContext);
+  const context = useOptionalPliteRuntimeContext();
 
   if (!context) {
     throw new Error('Editor roots must be rendered inside <EditorRoot>.');
@@ -642,315 +625,247 @@ export function useRequiredPliteRuntimeContext(): PliteRuntimeContextValue {
   return context;
 }
 
-export function RuntimeModelCommitSubscriber({
-  editor: runtime,
-  onChange: handleSelectorChange,
-}: {
-  editor: ReactEditorType;
-  onChange: ReturnType<typeof useEditorSelectorContext>['onChange'];
-}) {
-  const baseline = useMemo(
-    () => ({ version: editorGetLastCommit(runtime)?.version ?? 0 }),
+function useRuntimeModelCommitSubscriber(
+  runtime: ReactEditorType,
+  handleSelectorChange: ReturnType<typeof useEditorSelectorContext>['onChange']
+) {
+  const renderVersion = useMemo(
+    () => editorGetLastCommit(runtime)?.version ?? 0,
     [runtime]
   );
-  const baselineRef = useRef<typeof baseline | null>(null);
-  const lastVersionRef = useRef(baseline.version);
+  const versionRef = useRef<{
+    runtime: ReactEditorType | null;
+    version: number;
+  }>({
+    runtime: null,
+    version: 0,
+  });
 
   useIsomorphicLayoutEffect(() => {
-    if (baselineRef.current !== baseline) {
-      baselineRef.current = baseline;
-      lastVersionRef.current = baseline.version;
+    if (versionRef.current.runtime !== runtime) {
+      versionRef.current = {
+        runtime,
+        version: renderVersion,
+      };
     }
-
-    const maybeBatchUpdates =
-      REACT_MAJOR_VERSION < 18
-        ? ReactDOM.unstable_batchedUpdates
-        : (callback: () => void) => {
-            callback();
-          };
-
-    const deliverCommit = (
-      commit: NonNullable<ReturnType<typeof editorGetLastCommit>>
-    ) => {
-      if (commit.version <= lastVersionRef.current) return;
-      lastVersionRef.current = commit.version;
-      maybeBatchUpdates(() => {
-        handleSelectorChange(
-          commit,
-          getSchemaInvalidatedNodeKeys(runtime, commit)
-        );
-      });
-    };
 
     return subscribePublishedCommits(
       runtime,
       (commit) => {
-        deliverCommit(commit);
+        if (commit.version <= versionRef.current.version) return;
+        versionRef.current.version = commit.version;
+        handleSelectorChange(
+          commit,
+          getSchemaInvalidatedNodeKeys(runtime, commit)
+        );
       },
-      { catchUpFromVersion: lastVersionRef.current }
+      { catchUpFromVersion: versionRef.current.version }
     );
-  }, [baseline, handleSelectorChange, runtime]);
-
-  return null;
+  }, [handleSelectorChange, renderVersion, runtime]);
 }
 
 export function useEditorRuntimeProviderState(runtime: ReactEditorType) {
   const { selectorContext, onChange: handleSelectorChange } =
     useEditorSelectorContext();
-  const reactEditor = toReactRuntimeEditor(runtime);
-  const [historyStepViews] = useState(() => createHistoryStepViews(runtime));
-  const [slotArrivalHost] = useState(() => createSlotArrivalHost(runtime));
-  const completeHistoryReplay = useCallback(
-    (replay: EditableHistoryReplay) =>
-      completeHistoryFocus(replay, historyStepViews),
-    [historyStepViews]
-  );
-  const contentRootOwnerViewEditorsRef = useRef(
-    new Map<ViewPresentation, Map<string, typeof reactEditor>>()
-  );
-  const lastRootUseBySlotRef = useRef(
-    new WeakMap<
+  const state = useMemo(() => {
+    const historyStepViews = createHistoryStepViews(runtime);
+    const slotArrivalHost = createSlotArrivalHost(runtime);
+    const contentRootOwnerViewEditors = new Map<
+      ViewPresentation,
+      Map<string, MountedViewEditor>
+    >();
+    const lastRootUseBySlot = new WeakMap<
       Editor,
       Map<string, Readonly<{ content: number; interaction: number }>>
-    >()
-  );
-  const subscribeProviderRootTarget = useCallback(
-    (
+    >();
+    const readProviderRootTarget = (
       root: RootKey,
-      presentation: ViewPresentation | null,
-      listener: () => void
+      presentation: ViewPresentation | null
     ) =>
-      presentation
-        ? subscribeRootTarget(runtime, presentation, root, listener)
-        : () => {},
-    [runtime]
-  );
-  const getView = useCallback(
-    (
-      options: EditorViewOptions = {},
-      presentation?: ViewPresentation,
-      policyTarget?: ViewPolicyTarget,
-      mountedIn?: Editor,
-      sourceEditor?: Editor
-    ) =>
-      createEditorViewRuntime(
-        (sourceEditor ?? runtime) as typeof runtime,
-        options,
-        presentation,
-        policyTarget,
-        mountedIn
-      ),
-    [runtime]
-  );
-  // The store types a view as a core editor. `registerViewEditor` is the one
-  // caller that mounts a view of this runtime there.
-  const readProviderRootTarget = useCallback(
-    (root: RootKey, presentation: ViewPresentation | null) =>
       (presentation
         ? readRootTarget(runtime, presentation, root)
-        : null) as MountedRootTarget | null,
-    [runtime]
-  );
-  const findMountedViewEditor = useCallback(
-    (root: RootKey, presentation: ViewPresentation | null) =>
-      readProviderRootTarget(root, presentation)?.view ?? null,
-    [readProviderRootTarget]
-  );
-  const findMountedContentViewEditor = useCallback(
-    (root: RootKey, presentation: ViewPresentation | null) =>
+        : null) as MountedRootTarget | null;
+    const findMountedContentViewEditor = (
+      root: RootKey,
+      presentation: ViewPresentation | null
+    ) =>
       ((presentation
         ? readRootContentTarget(runtime, presentation, root)?.view
-        : null) ?? null) as MountedViewEditor | null,
-    [runtime]
-  );
-  const registerViewEditor = useCallback(
-    (
-      editor: typeof reactEditor,
-      root: RootKey,
-      instance: ViewInstanceInfo | null
-    ) => {
-      const presentation = getViewPresentation(editor);
-      const unmountRootView = mountRootView(
-        runtime,
-        presentation,
-        root,
-        editor
-      );
-      let unmountArrivalView: () => void;
-      try {
-        unmountArrivalView = slotArrivalHost.onViewMounted(
-          editor,
+        : null) ?? null) as MountedViewEditor | null;
+    const provider: PliteRuntimeProviderValue = {
+      completeHistoryReplay: (replay: EditableHistoryReplay) =>
+        completeHistoryFocus(replay, historyStepViews),
+      getActiveContentRootOwner: (root, presentation) => {
+        const activeViewEditor = findMountedContentViewEditor(
           root,
-          instance
+          presentation
         );
-      } catch (error) {
-        unmountRootView();
-        throw error;
-      }
 
-      return () => {
-        const clearOwnerMaps = () => {
-          const owner = getRegisteredViewEditorContentRootOwner(editor);
-          const ownerViewEditors =
-            contentRootOwnerViewEditorsRef.current.get(presentation);
+        return activeViewEditor
+          ? getRegisteredViewEditorContentRootOwner(activeViewEditor)
+          : null;
+      },
+      getContentRootOwnerViewEditor: (owner, presentation) => {
+        const key = getPliteViewBoundaryOwnerKey(owner);
 
-          deleteViewEditorContentRootOwner(editor);
-          if (owner && ownerViewEditors) {
+        if (presentation) {
+          return (
+            contentRootOwnerViewEditors.get(presentation)?.get(key) ?? null
+          );
+        }
+        for (const ownerViewEditors of contentRootOwnerViewEditors.values()) {
+          const viewEditor = ownerViewEditors.get(key);
+
+          if (viewEditor) return viewEditor;
+        }
+
+        return null;
+      },
+      getMountedContentViewEditor: findMountedContentViewEditor,
+      getMountedViewEditor: (root, presentation) =>
+        readProviderRootTarget(root, presentation)?.view ?? null,
+      getRootTarget: readProviderRootTarget,
+      getView: (
+        options: EditorViewOptions = {},
+        presentation?: ViewPresentation,
+        policyTarget?: ViewPolicyTarget,
+        mountedIn?: Editor,
+        sourceEditor?: Editor
+      ) =>
+        createEditorViewRuntime(
+          (sourceEditor ?? runtime) as typeof runtime,
+          options,
+          presentation,
+          policyTarget,
+          mountedIn
+        ),
+      registerContentRootOwner: (editor, owner, slot) => {
+        const ownerViewEditors = presentationMap(
+          contentRootOwnerViewEditors,
+          getViewPresentation(editor)
+        );
+        const lastRootUses =
+          lastRootUseBySlot.get(slot.parent) ??
+          new Map<string, Readonly<{ content: number; interaction: number }>>();
+        const place = getSlotRootKey(slot, owner);
+        const lastUse = lastRootUses.get(place);
+
+        lastRootUseBySlot.set(slot.parent, lastRootUses);
+        if (lastUse) {
+          continueRootViewUse(editor, lastUse.content, lastUse.interaction);
+        }
+        setViewEditorContentRootOwner(editor, owner);
+        ownerViewEditors.set(getPliteViewBoundaryOwnerKey(owner), editor);
+
+        return () => {
+          lastRootUses.set(place, {
+            content: readRootViewContentUse(editor),
+            interaction: readRootViewUse(editor),
+          });
+          if (getRegisteredViewEditorContentRootOwner(editor) === owner) {
+            deleteViewEditorContentRootOwner(editor, owner);
             unregisterContentRootOwnerViewEditor(
               ownerViewEditors,
               owner,
               editor
             );
           }
-
-          const presentationStillMounted = readMountedRootViewEditors(
-            runtime
-          ).some(
-            (viewEditor) => getViewPresentation(viewEditor) === presentation
-          );
-
-          if (!presentationStillMounted) {
-            contentRootOwnerViewEditorsRef.current.delete(presentation);
-          }
         };
-
-        runCleanupsLifo(
-          [
-            clearOwnerMaps,
-            () => {
-              releaseEditorViewLifetime(editor);
-            },
-            unmountRootView,
-            unmountArrivalView,
-          ],
-          'registerViewEditor'
+      },
+      registerHistoryStepPane: historyStepViews.registerPane,
+      registerHistoryStepSlot: historyStepViews.registerSlot,
+      registerHistoryStepView: historyStepViews.registerView,
+      registerViewEditor: (editor, root, instance) => {
+        const presentation = getViewPresentation(editor);
+        const unmountRootView = mountRootView(
+          runtime,
+          presentation,
+          root,
+          editor
         );
-      };
-    },
-    [runtime, slotArrivalHost]
-  );
-  const registerContentRootOwner = useCallback(
-    (
-      editor: typeof reactEditor,
-      owner: PliteViewBoundaryOwner,
-      slot: HistoryStepSlot
-    ) => {
-      const ownerViewEditors = presentationMap(
-        contentRootOwnerViewEditorsRef.current,
-        getViewPresentation(editor)
-      );
-      const lastRootUses =
-        lastRootUseBySlotRef.current.get(slot.parent) ??
-        new Map<string, Readonly<{ content: number; interaction: number }>>();
-      const place = getSlotRootKey(slot, owner);
-      const lastUse = lastRootUses.get(place);
-
-      lastRootUseBySlotRef.current.set(slot.parent, lastRootUses);
-      if (lastUse) {
-        continueRootViewUse(editor, lastUse.content, lastUse.interaction);
-      }
-      setViewEditorContentRootOwner(editor, owner);
-      ownerViewEditors.set(getPliteViewBoundaryOwnerKey(owner), editor);
-
-      return () => {
-        lastRootUses.set(place, {
-          content: readRootViewContentUse(editor),
-          interaction: readRootViewUse(editor),
-        });
-        if (getRegisteredViewEditorContentRootOwner(editor) === owner) {
-          deleteViewEditorContentRootOwner(editor, owner);
-          unregisterContentRootOwnerViewEditor(ownerViewEditors, owner, editor);
+        let unmountArrivalView: () => void;
+        try {
+          unmountArrivalView = slotArrivalHost.onViewMounted(
+            editor,
+            root,
+            instance
+          );
+        } catch (error) {
+          unmountRootView();
+          throw error;
         }
-      };
-    },
-    []
-  );
+
+        return () => {
+          const clearOwnerMaps = () => {
+            const owner = getRegisteredViewEditorContentRootOwner(editor);
+            const ownerViewEditors =
+              contentRootOwnerViewEditors.get(presentation);
+
+            deleteViewEditorContentRootOwner(editor);
+            if (owner && ownerViewEditors) {
+              unregisterContentRootOwnerViewEditor(
+                ownerViewEditors,
+                owner,
+                editor
+              );
+            }
+
+            if (
+              !readMountedRootViewEditors(runtime).some(
+                (viewEditor) => getViewPresentation(viewEditor) === presentation
+              )
+            ) {
+              contentRootOwnerViewEditors.delete(presentation);
+            }
+          };
+
+          runCleanupsLifo(
+            [
+              clearOwnerMaps,
+              () => releaseEditorViewLifetime(editor),
+              unmountRootView,
+              unmountArrivalView,
+            ],
+            'registerViewEditor'
+          );
+        };
+      },
+      runtime,
+      selectorContext,
+      subscribeRootTarget: (root, presentation, listener) =>
+        presentation
+          ? subscribeRootTarget(runtime, presentation, root, listener)
+          : () => {},
+      updateViewInstance: slotArrivalHost.updateViewInstance,
+    };
+
+    return {
+      defaultScope: withRootEditors(scopeRuntimeContext(provider, null, null)),
+      historyStepViews,
+      provider,
+      slotArrivalHost,
+    };
+  }, [runtime, selectorContext]);
+
+  useRuntimeModelCommitSubscriber(runtime, handleSelectorChange);
+
   // Insertion effects survive StrictMode replays and Activity hides, so the
   // recorder and slot arrival host stay subscribed until the provider unmounts.
   useInsertionEffect(() => {
-    const stopHistory = historyStepViews.subscribe();
-    const stopCarryHost = registerSlotCarryHost(runtime, slotArrivalHost);
-    const stopCommit = runtime.subscribeCommit(slotArrivalHost.onCommit);
+    const stopHistory = state.historyStepViews.subscribe();
+    const stopCarryHost = registerSlotCarryHost(runtime, state.slotArrivalHost);
+    const stopCommit = runtime.subscribeCommit(state.slotArrivalHost.onCommit);
 
     return () => {
       stopCommit();
       stopCarryHost();
-      slotArrivalHost.clear();
-      clearHistoryFocusWait(historyStepViews);
+      state.slotArrivalHost.clear();
+      clearHistoryFocusWait(state.historyStepViews);
       stopHistory();
     };
-  }, [historyStepViews, runtime, slotArrivalHost]);
-  const getContentRootOwnerViewEditor = useCallback(
-    (owner: PliteViewBoundaryOwner, presentation: ViewPresentation | null) => {
-      const key = getPliteViewBoundaryOwnerKey(owner);
+  }, [runtime, state]);
 
-      if (presentation) {
-        return (
-          contentRootOwnerViewEditorsRef.current.get(presentation)?.get(key) ??
-          null
-        );
-      }
-      for (const ownerViewEditors of contentRootOwnerViewEditorsRef.current.values()) {
-        const viewEditor = ownerViewEditors.get(key);
-
-        if (viewEditor) return viewEditor;
-      }
-
-      return null;
-    },
-    []
-  );
-  const getActiveContentRootOwner = useCallback(
-    (root: RootKey, presentation: ViewPresentation | null) => {
-      const activeViewEditor = findMountedContentViewEditor(root, presentation);
-
-      return activeViewEditor
-        ? getRegisteredViewEditorContentRootOwner(activeViewEditor)
-        : null;
-    },
-    [findMountedContentViewEditor]
-  );
-
-  const provider = useMemo(
-    () => ({
-      completeHistoryReplay,
-      getActiveContentRootOwner,
-      getContentRootOwnerViewEditor,
-      getMountedContentViewEditor: findMountedContentViewEditor,
-      getMountedViewEditor: findMountedViewEditor,
-      getRootTarget: readProviderRootTarget,
-      getView,
-      registerContentRootOwner,
-      registerHistoryStepPane: historyStepViews.registerPane,
-      registerHistoryStepSlot: historyStepViews.registerSlot,
-      registerHistoryStepView: historyStepViews.registerView,
-      registerViewEditor,
-      runtime,
-      selectorContext,
-      subscribeRootTarget: subscribeProviderRootTarget,
-      updateViewInstance: slotArrivalHost.updateViewInstance,
-    }),
-    [
-      completeHistoryReplay,
-      findMountedContentViewEditor,
-      findMountedViewEditor,
-      getActiveContentRootOwner,
-      getContentRootOwnerViewEditor,
-      getView,
-      historyStepViews,
-      readProviderRootTarget,
-      registerContentRootOwner,
-      registerViewEditor,
-      runtime,
-      selectorContext,
-      slotArrivalHost,
-      subscribeProviderRootTarget,
-    ]
-  );
-
-  const defaultScope = useSurfaceRuntimeScopeValue(null, null, provider);
-
-  return { defaultScope, handleSelectorChange, provider };
+  return state;
 }
 
 type ReactEditorState = EditorStateView<
@@ -988,10 +903,13 @@ const findRootViewEditor = (
     mountedEditor,
     presentation,
     runtime,
+    scopedToArea,
   }: RuntimeScopeLookups,
   root: RootKey
 ) =>
-  ((mountedEditor && presentation
+  ((mountedEditor &&
+  presentation &&
+  (scopedToArea || getEditorRuntime(mountedEditor).mountedIn !== undefined)
     ? readNestedRootView(runtime, presentation, root, mountedEditor)
     : null) as MountedViewEditor | null) ?? getMountedViewEditor(root);
 
@@ -1090,7 +1008,7 @@ export function useOptionalEditor(): EditorContextValue | null {
   }
 
   const contextEditor = useOptionalEditorContext();
-  const insideEditable = useContext(PliteEditingAreaContext);
+  const insideEditable = useIsInsideEditingArea();
   const runtimeContext = useOptionalPliteRuntimeContext();
   const owner =
     !insideEditable && runtimeContext
@@ -1196,7 +1114,7 @@ export function useCommand<
     throw new Error('Omit root to target the primary document.');
   }
 
-  const editableRoot = useContext(PliteEditableRootContext);
+  const editableRoot = useEditableRoot();
   const fixedRoot = root ?? editableRoot;
   const context = useRequiredPliteRuntimeContext();
 

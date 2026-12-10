@@ -99,7 +99,6 @@ export type {
 
 export {
   useEditorEditableElement,
-  useEditorFocused,
   EditorReadOnlyProvider,
   useEditorReadOnly,
   useEditorRootAreas,

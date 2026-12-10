@@ -12,6 +12,7 @@ import {
   EditorContainer as EditorContainerPrimitive,
   EditorContent,
   EditorPreview,
+  useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useGlobalHistoryShortcuts,
@@ -133,27 +134,22 @@ const editorVariants = cva(
   }
 );
 
-export function Editor({
+type EditorProps = (EditorContentProps &
+  VariantProps<typeof editorVariants>) & {
+  ref?: React.Ref<HTMLDivElement>;
+};
+
+function EditorBody({
   className,
   disabled,
   focused,
+  isAuthoredPreview,
   spellCheck,
   variant,
   ref,
   ...props
-}: (EditorContentProps & VariantProps<typeof editorVariants>) & {
-  ref?: React.Ref<HTMLDivElement>;
-}) {
+}: EditorProps & { isAuthoredPreview: boolean }) {
   const readOnly = useEditorReadOnly();
-  const isAuthoredPreview = useEditorSelector(
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-      const view = authored.installed ? authored.read.view() : null;
-
-      return view !== null && 'preview' in view;
-    },
-    { dependsOn: 'authored' }
-  );
 
   return (
     <>
@@ -177,6 +173,29 @@ export function Editor({
       <NodeSelectionDrag className="z-50 border border-editor-primary/25 bg-editor-primary/15 print:hidden" />
     </>
   );
+}
+
+function AuthoredAwareEditor(props: EditorProps) {
+  const isAuthoredPreview = useEditorSelector(
+    (current) => {
+      const view = current.plugin(AuthoredPlugin).read.view();
+
+      return view !== null && 'preview' in view;
+    },
+    { dependsOn: 'authored' }
+  );
+
+  return <EditorBody {...props} isAuthoredPreview={isAuthoredPreview} />;
+}
+
+export function Editor(props: EditorProps) {
+  const editor = useEditor();
+
+  if (editor.plugin(AuthoredPlugin).installed) {
+    return <AuthoredAwareEditor {...props} />;
+  }
+
+  return <EditorBody {...props} isAuthoredPreview={false} />;
 }
 
 export type EditorAction = 'ai' | 'comment' | 'suggestion';

@@ -1,5 +1,3 @@
-import * as React from 'react';
-
 type Recorder = { mounts: number; stop: () => void };
 
 const unreleasedPresses = new WeakMap<Event, { dragOrMenu: Event | null }>();
@@ -86,29 +84,23 @@ const record = (view: Window): Recorder => {
   };
 };
 
-export function TapOrderEffect({
-  editableRef,
-}: {
-  editableRef: React.RefObject<HTMLDivElement | null>;
-}) {
-  React.useLayoutEffect(() => {
-    const view = editableRef.current?.ownerDocument.defaultView;
+export const attachTapOrderRecorder = (
+  element: HTMLElement | null
+): (() => void) | undefined => {
+  const view = element?.ownerDocument.defaultView;
 
-    if (!view) return undefined;
+  if (!view) return undefined;
 
-    const recorder = recorders.get(view) ?? record(view);
-    recorders.set(view, recorder);
-    recorder.mounts += 1;
+  const recorder = recorders.get(view) ?? record(view);
+  recorders.set(view, recorder);
+  recorder.mounts += 1;
 
-    return () => {
-      recorder.mounts -= 1;
-      queueMicrotask(() => {
-        if (recorder.mounts > 0 || recorders.get(view) !== recorder) return;
-        recorders.delete(view);
-        recorder.stop();
-      });
-    };
-  }, [editableRef]);
-
-  return null;
-}
+  return () => {
+    recorder.mounts -= 1;
+    queueMicrotask(() => {
+      if (recorder.mounts > 0 || recorders.get(view) !== recorder) return;
+      recorders.delete(view);
+      recorder.stop();
+    });
+  };
+};
