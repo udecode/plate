@@ -1961,6 +1961,32 @@ export const wrapLensTransaction = <V extends Value>(
         const snap = liveSnap();
 
         if (!options?.at) {
+          const targetRoot =
+            options?.root !== undefined
+              ? toInternalRoot(options.root as RootKey)
+              : viewRoot;
+
+          if (
+            options?.root !== undefined &&
+            !session.isRootAllowedInSnapshot(targetRoot, snap)
+          ) {
+            throw new EditorLensError(
+              'hidden-target',
+              `Root "${targetRoot}" is hidden by this lens.`
+            );
+          }
+
+          const mapping = snap.rootMappings.get(targetRoot);
+
+          if (!mapping || mapping.missingSubtree) {
+            throw new EditorLensError(
+              'subtree-missing',
+              mapping?.hoistAnchorId
+                ? `Focused hoist target "${mapping.hoistAnchorId}" is missing.`
+                : `Root "${targetRoot}" is unavailable in this lens.`
+            );
+          }
+
           const liftedSplices: Array<{
             at: Path;
             children: readonly Descendant[];
@@ -1976,26 +2002,75 @@ export const wrapLensTransaction = <V extends Value>(
           }>) {
             const prepared = session.prepareInsertedBlocks(
               splice.children,
-              viewRoot,
+              targetRoot,
+              snap
+            );
+            const liftedAt = session.liftViewPath(
+              splice.at,
+              splice.at.length === 0 ? 'insert' : 'existing',
+              targetRoot,
               snap
             );
 
-            runForTargetOrSelection(
-              { at: splice.at },
-              { mode: 'existing' },
-              (lifted) => {
-                if (lifted && PathApi.isPath(lifted.at)) {
-                  liftedSplices.push({
-                    ...splice,
-                    at: lifted.at,
-                    children: prepared,
-                  });
+            if (splice.at.length > 0) {
+              const cIdx = extractCanonicalTopIndex(liftedAt, mapping.basePath);
+
+              session.assertBlocksWritable([cIdx], targetRoot, snap);
+            } else {
+              session.assertEnclosingContainersWritable(targetRoot, snap);
+            }
+            liftedSplices.push({
+              ...splice,
+              at: liftedAt,
+              children: prepared,
+            });
+          }
+
+          if (liftedSplices.length > 0) {
+            let liftedNewSelection: unknown;
+
+            if (options?.newSelection !== undefined) {
+              if (options.newSelection === null) {
+                liftedNewSelection = null;
+              } else {
+                const mappedSelection = session.liftSelectionTarget(
+                  options.newSelection as Parameters<
+                    LensSession['liftSelectionTarget']
+                  >[0],
+                  targetRoot,
+                  snap
+                );
+
+                if (mappedSelection) {
+                  liftedNewSelection = mappedSelection;
+                } else if (
+                  mapping.hiddenIndices.length === 0 &&
+                  mapping.basePath.length === 0 &&
+                  !session.hasTextMask()
+                ) {
+                  liftedNewSelection = options.newSelection;
+                } else {
+                  throw new EditorLensError(
+                    'hidden-target',
+                    'Selection targets a hidden node.'
+                  );
                 }
               }
-            );
-          }
-          if (liftedSplices.length > 0) {
-            rawTx.nodes.replaceChildren(liftedSplices);
+            }
+
+            const batchOptions =
+              options?.root !== undefined || liftedNewSelection !== undefined
+                ? {
+                    ...(options?.root !== undefined
+                      ? { root: options.root }
+                      : {}),
+                    ...(liftedNewSelection !== undefined
+                      ? { newSelection: liftedNewSelection }
+                      : {}),
+                  }
+                : undefined;
+
+            rawTx.nodes.replaceChildren(liftedSplices, batchOptions);
           }
           return;
         }

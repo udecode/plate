@@ -4300,6 +4300,7 @@ export const applyBuiltDocumentChange = (
   build: (builder: ChangeDraft, root: RootKey) => DocumentChangeStep,
   options: ApplyDocumentChangeOptions &
     Readonly<{
+      hasKeyRebinds?: boolean;
       nodeKeyTransfers?: ReadonlyArray<
         Readonly<{
           path: Path;
@@ -4318,7 +4319,14 @@ export const applyBuiltDocumentChange = (
   const step = profileCoreDuration('document-change-build', () =>
     build(getActiveDocumentChangeBuilder(editor), root)
   );
-  const { nodeKeyTransfers, storedCopies, ...applyOptions } = options;
+  const { hasKeyRebinds, nodeKeyTransfers, storedCopies, ...applyOptions } =
+    options;
+
+  if (hasKeyRebinds) {
+    const activeSnapshot = getTransactionSnapshot(editor);
+
+    if (activeSnapshot) activeSnapshot.hadKeyRebinds = true;
+  }
 
   if (storedCopies?.length) {
     const activeSnapshot = getTransactionSnapshot(editor);
@@ -4656,6 +4664,10 @@ const inheritDocumentChangeStepNodeKeys = (
 
         const stepCandidates = step.runtimeCandidates.get(root);
 
+        const markKeyRebind = () => {
+          snapshot.hadKeyRebinds = true;
+        };
+
         return profileCoreDuration('transaction-runtime-map-index', () =>
           pathStable
             ? advancePathStableSnapshotIndex(
@@ -4669,7 +4681,8 @@ const inheritDocumentChangeStepNodeKeys = (
                 property === 'reroot',
                 lane,
                 (stepCandidates?.length ?? 0) > 0,
-                makeIsKeyLiveInOtherRoot(root, lane)
+                makeIsKeyLiveInOtherRoot(root, lane),
+                markKeyRebind
               )
             : mapSnapshotIndexThroughChange(
                 before,
@@ -4682,7 +4695,8 @@ const inheritDocumentChangeStepNodeKeys = (
                 publishNodeKeys ? 'publish' : 'inherited',
                 lane,
                 makeIsKeyLiveInOtherRoot(root, lane),
-                hasMultipleChangedRoots
+                hasMultipleChangedRoots,
+                markKeyRebind
               )
         );
       } finally {

@@ -3416,6 +3416,23 @@ export function TableElement(
           const wrapperEl = tableEl.parentElement;
 
           if (!(wrapperEl instanceof HTMLDivElement)) return;
+          const hostEl = wrapperEl.closest<HTMLElement>(
+            '[data-editor-node-key]'
+          );
+          const tableNodeKey =
+            (hostEl?.getAttribute('data-editor-node-key') as NodeKey | null) ??
+            props.editor.key(props.element);
+
+          if (tableNodeKey) {
+            if (props.editor.api.dom.resolveDOMNode(props.element) === hostEl) {
+              notifyPassiveTableDomMount(props.editor, tableNodeKey);
+            } else {
+              queueMicrotask(() => {
+                notifyPassiveTableDomMount(props.editor, tableNodeKey);
+              });
+            }
+          }
+
           const tablePlugin = props.editor.plugin(TablePlugin);
           const { defaultTableWidth } = tablePlugin.store.get();
           const hasStoredWidths = Boolean(
@@ -3444,7 +3461,6 @@ export function TableElement(
             tablePlugin.api.columnWidths(props.element),
             defaultTableWidth
           );
-          notifyPassiveTableRemount(props.editor);
         }}
         className={cn(
           'me-0 table h-px w-full table-fixed border-collapse',
@@ -3919,6 +3935,10 @@ const PASSIVE_TABLE_REMOUNT_LISTENERS = new WeakMap<
   Editor,
   Set<PassiveTableRemountListener>
 >();
+const PASSIVE_TABLE_DOM_LISTENERS = new WeakMap<
+  Editor,
+  Map<NodeKey, Set<() => void>>
+>();
 const PENDING_PASSIVE_TABLE_REMOUNT = new WeakSet<Editor>();
 
 function subscribePassiveTableRemount(
@@ -3941,19 +3961,72 @@ function subscribePassiveTableRemount(
   };
 }
 
-function notifyPassiveTableRemount(editor: Editor, force = true) {
-  const listeners = PASSIVE_TABLE_REMOUNT_LISTENERS.get(editor);
+function subscribePassiveTableDomMount(
+  editor: Editor,
+  tableNodeKey: NodeKey,
+  listener: () => void
+) {
+  let byKey = PASSIVE_TABLE_DOM_LISTENERS.get(editor);
+
+  if (!byKey) {
+    byKey = new Map();
+    PASSIVE_TABLE_DOM_LISTENERS.set(editor, byKey);
+  }
+  let listeners = byKey.get(tableNodeKey);
+
+  if (!listeners) {
+    listeners = new Set();
+    byKey.set(tableNodeKey, listeners);
+  }
+  listeners.add(listener);
+
+  return () => {
+    listeners?.delete(listener);
+    if (listeners && listeners.size === 0) {
+      byKey?.delete(tableNodeKey);
+      if (byKey && byKey.size === 0) {
+        PASSIVE_TABLE_DOM_LISTENERS.delete(editor);
+      }
+    }
+  };
+}
+
+function notifyPassiveTableDomMount(editor: Editor, tableNodeKey: NodeKey) {
+  const listeners = PASSIVE_TABLE_DOM_LISTENERS.get(editor)?.get(tableNodeKey);
 
   if (!listeners || listeners.size === 0) return;
   for (const listener of listeners) {
-    listener(force);
+    listener();
   }
+}
+
+function notifyAllPassiveTableDomMounts(editor: Editor) {
+  const byKey = PASSIVE_TABLE_DOM_LISTENERS.get(editor);
+
+  if (!byKey || byKey.size === 0) return;
+  for (const listeners of byKey.values()) {
+    for (const listener of listeners) {
+      listener();
+    }
+  }
+}
+
+function notifyPassiveTableRemount(editor: Editor, force = true) {
+  const listeners = PASSIVE_TABLE_REMOUNT_LISTENERS.get(editor);
+
+  if (listeners && listeners.size > 0) {
+    for (const listener of listeners) {
+      listener(force);
+    }
+  }
+  notifyAllPassiveTableDomMounts(editor);
 }
 
 function schedulePassiveTableRemount(editor: Editor) {
   if (
     PENDING_PASSIVE_TABLE_REMOUNT.has(editor) ||
-    !PASSIVE_TABLE_REMOUNT_LISTENERS.has(editor)
+    (!PASSIVE_TABLE_REMOUNT_LISTENERS.has(editor) &&
+      !PASSIVE_TABLE_DOM_LISTENERS.has(editor))
   ) {
     return;
   }
@@ -4391,7 +4464,11 @@ function usePassiveTableDom(
         onStoreChange();
       };
       const stopCommit = editor.subscribeCommit(syncAndCheck);
-      const stopRemount = subscribePassiveTableRemount(editor, syncAndCheck);
+      const stopRemount = subscribePassiveTableDomMount(
+        editor,
+        tableNodeKey,
+        syncAndCheck
+      );
 
       return () => {
         stopCommit();
@@ -4706,16 +4783,15 @@ function ActiveTableOverlay() {
     });
     const onPagedRemount = () => {
       syncTables(true);
+      notifyAllPassiveTableDomMounts(editor);
     };
 
     root.addEventListener('editor-dom-freeze-change', onPagedRemount);
-    root.addEventListener('editor-table-remount', onPagedRemount);
 
     return () => {
       stopCommit();
       stopRemount();
       root.removeEventListener('editor-dom-freeze-change', onPagedRemount);
-      root.removeEventListener('editor-table-remount', onPagedRemount);
     };
   }, [defaultTableWidth, editor]);
 

@@ -1,5 +1,5 @@
 import { getDefined } from '../../../internal/get-defined';
-import { mergeNodeProps } from '../atomic-ops';
+import { coalesceSameSlotChildRuns, mergeNodeProps } from '../atomic-ops';
 import type { DocumentIndex } from '../document-index';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
 import {
@@ -1876,16 +1876,17 @@ class V4BuilderRecorder {
   ) {
     if (this.steps === null || runs.length === 0) return;
 
+    const coalesced = coalesceSameSlotChildRuns(runs);
     const ordered =
-      runs.length > 1
-        ? runs
+      coalesced.length > 1
+        ? coalesced
             .map((run) => ({
               pos: document.childPosition(run.path, run.index),
               run,
             }))
             .sort((left, right) => right.pos - left.pos)
             .map((entry) => entry.run)
-        : runs;
+        : coalesced;
 
     for (const run of ordered) {
       if (this.steps === null) return;

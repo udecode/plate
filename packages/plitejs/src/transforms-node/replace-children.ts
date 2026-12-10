@@ -137,12 +137,15 @@ const findNewNodes = (
   index: number
 ) => {
   const found: Array<{ path: Path; source: Descendant }> = [];
+  let hasExistingKeys = false;
   const seen = new Set<Node>();
   const collect = (node: Node, path: Path) => {
     if (seen.has(node)) return;
     seen.add(node);
     if (getNodeKeyForNode(node, owner) === null) {
       found.push({ path, source: node as Descendant });
+    } else {
+      hasExistingKeys = true;
     }
     if (ElementApi.isElement(node)) {
       node.children.forEach((child, childIndex) =>
@@ -153,7 +156,68 @@ const findNewNodes = (
 
   children.forEach((child, offset) => collect(child, [...at, index + offset]));
 
-  return found;
+  return { found, hasExistingKeys };
+};
+
+const pathKeyOf = (path: readonly number[]) =>
+  path.length === 0 ? '' : path.join(',');
+
+const resolvePostEditSplicePlacement = (
+  runs: ReadonlyArray<
+    Readonly<{
+      delta: number;
+      index: number;
+      order: number;
+      path: Path;
+      removeCount: number;
+    }>
+  >,
+  targetOrder: number
+): Readonly<{ index: number; path: Path }> => {
+  const target = runs[targetOrder];
+
+  if (runs.length <= 1) {
+    return { index: target.index, path: target.path };
+  }
+
+  let shiftedPath: number[] | null = null;
+
+  for (let depth = 0; depth < target.path.length; depth += 1) {
+    const ancestorKey = pathKeyOf(target.path.slice(0, depth));
+    const childIndex = target.path[depth];
+    let shift = 0;
+
+    for (const other of runs) {
+      if (pathKeyOf(other.path) !== ancestorKey) continue;
+      if (other.index + other.removeCount <= childIndex) {
+        shift += other.delta;
+      }
+    }
+
+    if (shift !== 0) {
+      shiftedPath ??= [...target.path];
+      shiftedPath[depth] = childIndex + shift;
+    }
+  }
+
+  const targetParentKey = pathKeyOf(target.path);
+  let indexShift = 0;
+
+  for (const other of runs) {
+    if (other.order === target.order) continue;
+    if (pathKeyOf(other.path) !== targetParentKey) continue;
+    if (
+      other.index < target.index ||
+      (other.index === target.index && other.order < target.order)
+    ) {
+      indexShift += other.delta;
+    }
+  }
+
+  return {
+    index: target.index + indexShift,
+    path: shiftedPath ?? target.path,
+  };
 };
 
 export const replaceChildSplices = <
@@ -210,25 +274,40 @@ export const replaceChildSplices = <
     )
   );
   const storedCopies: Array<{ path: Path; source: Descendant }> = [];
-  const finalRuns: ChildRun[] = runs.map((r, i) => {
-    const next = mintMissingElementIds(editor, owner, kept[i]);
+  let hasExistingKeys = false;
+  const finalRuns: ChildRun[] = runs.map((r, i) => ({
+    children: mintMissingElementIds(editor, owner, kept[i]),
+    index: r.index,
+    path: r.path,
+    removeCount: r.removeCount,
+  }));
+  const runMeta = finalRuns.map((r, order) => ({
+    delta: r.children.length - r.removeCount,
+    index: r.index,
+    order,
+    path: r.path,
+    removeCount: r.removeCount,
+  }));
 
-    if (next.length > 0) {
-      storedCopies.push(...findNewNodes(owner, r.children, r.path, r.index));
-    }
+  for (let i = 0; i < runs.length; i += 1) {
+    if (finalRuns[i].children.length === 0) continue;
+    const placement = resolvePostEditSplicePlacement(runMeta, i);
+    const scanned = findNewNodes(
+      owner,
+      runs[i].children,
+      placement.path,
+      placement.index
+    );
 
-    return {
-      children: next,
-      index: r.index,
-      path: r.path,
-      removeCount: r.removeCount,
-    };
-  });
+    if (scanned.hasExistingKeys) hasExistingKeys = true;
+    storedCopies.push(...scanned.found);
+  }
   const apply = () =>
     applyBuiltDocumentChange(
       editor,
       (builder, root) => builder.replaceChildRuns(root, finalRuns),
       {
+        hasKeyRebinds: hasExistingKeys || undefined,
         storedCopies: storedCopies.length > 0 ? storedCopies : undefined,
         ...(newSelection === undefined
           ? {}
@@ -427,7 +506,12 @@ export const replaceChildren = <
   })();
   const selectionAfter =
     newSelection === undefined ? retainedSelection : newSelection;
-  const storedCopies = findNewNodes(owner, replacements, at, index);
+  const { found: storedCopies, hasExistingKeys } = findNewNodes(
+    owner,
+    replacements,
+    at,
+    index
+  );
 
   const apply = () =>
     applyBuiltDocumentChange(
@@ -437,6 +521,7 @@ export const replaceChildren = <
           ...children,
         ] as Descendant[]),
       {
+        hasKeyRebinds: hasExistingKeys || undefined,
         nodeKeyTransfers: preserveKeys
           ? children
               .slice(0, replacedChildren.length)

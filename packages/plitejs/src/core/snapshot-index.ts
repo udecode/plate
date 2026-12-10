@@ -2480,6 +2480,7 @@ const MAPPED = new WeakMap<
       Readonly<{
         before: WeakRef<DocumentIndex>;
         binding: NodeKeyBinding;
+        hadKeyRebinds: boolean;
         lane: ProjectionLane;
         result: SnapshotIndex;
       }>
@@ -2498,7 +2499,8 @@ export const mapSnapshotIndexThroughChange = (
   binding: NodeKeyBinding = 'publish',
   lane: ProjectionLane = 'stored',
   isKeyLiveInOtherRoot?: (key: NodeKey, changedRootsOnly?: boolean) => boolean,
-  hasMultipleChangedRoots = false
+  hasMultipleChangedRoots = false,
+  onKeyRebind?: () => void
 ): SnapshotIndex => {
   assertMappingLengths(before, after, change);
   let crossRootCollided = false;
@@ -2525,6 +2527,8 @@ export const mapSnapshotIndexThroughChange = (
     known.binding === binding &&
     known.lane === lane
   ) {
+    if (known.hadKeyRebinds) onKeyRebind?.();
+
     return known.result;
   }
   sequenceOf(index, before);
@@ -2537,7 +2541,14 @@ export const mapSnapshotIndexThroughChange = (
     ? null
     : new Map<object, NodeKey>(prevInheritedMeta?.boundNodes);
   let needsPublishRemap = Boolean(prevInheritedMeta?.needsPublishRemap);
+  let hadKeyRebinds = false;
   const bindNodeKey = (node: object, owner: Editor, nodeKey: NodeKey) => {
+    const previousKey = getNodeKeyForNode(node, owner, lane);
+
+    if (previousKey !== null && previousKey !== nodeKey) {
+      hadKeyRebinds = true;
+      onKeyRebind?.();
+    }
     if (publishNodeKeys) {
       setNodeKey(node, owner, nodeKey, lane);
       return;
@@ -3003,6 +3014,7 @@ export const mapSnapshotIndexThroughChange = (
     byAfter.set(after, {
       before: new WeakRef(before),
       binding,
+      hadKeyRebinds,
       lane,
       result: mapped,
     });
@@ -3034,7 +3046,8 @@ export const advancePathStableSnapshotIndex = (
   rerooted = false,
   lane: ProjectionLane = 'stored',
   candidatesComplete = false,
-  isKeyLiveInOtherRoot?: (key: NodeKey, structural?: boolean) => boolean
+  isKeyLiveInOtherRoot?: (key: NodeKey, structural?: boolean) => boolean,
+  onKeyRebind?: () => void
 ): SnapshotIndex => {
   assertMappingLengths(before, after, change);
   const forks = sequenceOf(index, before) === 'fork';
@@ -3067,7 +3080,9 @@ export const advancePathStableSnapshotIndex = (
       runtimeCandidates,
       binding,
       lane,
-      isKeyLiveInOtherRoot
+      isKeyLiveInOtherRoot,
+      false,
+      onKeyRebind
     );
 
   if (
@@ -3088,6 +3103,11 @@ export const advancePathStableSnapshotIndex = (
       : null;
   let needsPublishRemap = Boolean(prevInheritedMeta?.needsPublishRemap);
   const bindNodeKey = (node: object, owner: Editor, nodeKey: NodeKey) => {
+    const previousKey = getNodeKeyForNode(node, owner, lane);
+
+    if (previousKey !== null && previousKey !== nodeKey) {
+      onKeyRebind?.();
+    }
     if (binding !== 'inherited') {
       setNodeKey(node, owner, nodeKey, lane);
       return;

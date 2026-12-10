@@ -4,6 +4,7 @@ import type { OrderedPrefixEvent } from '../content-completion';
 import { getValueRecords, type RecordStore } from '../record-store';
 import { countCoreWork } from '../work';
 import {
+  coalesceSameSlotChildRuns,
   setNodesChangeWithIndex,
   splitAndSetTextMarksChange,
   type SplitChainLevel,
@@ -2951,10 +2952,11 @@ export class ChangeDraft {
 
   replaceChildRuns(root: string, runs: readonly ChildRun[]) {
     const document = this.getIndex(root);
-    const change = replaceChildRunsChange(document, runs);
+    const coalesced = coalesceSameSlotChildRuns(runs);
+    const change = replaceChildRunsChange(document, coalesced);
 
     if (this.v4Ops) {
-      const runsCopy = runs.map((run) => ({
+      const runsCopy = coalesced.map((run) => ({
         children: cloneFrozen(run.children),
         index: run.index,
         path: [...run.path],
@@ -2965,7 +2967,7 @@ export class ChangeDraft {
         r.recordReplaceChildRuns(document, root, runsCopy)
       );
     }
-    for (const run of runs) {
+    for (const run of coalesced) {
       if (run.removeCount > 0 && run.children.length === 0) {
         for (let i = 0; i < run.removeCount; i += 1) {
           const childPath = [...run.path, run.index + i];
@@ -2980,14 +2982,14 @@ export class ChangeDraft {
     }
 
     const after =
-      runs.length === 1
+      coalesced.length === 1
         ? document.withSplicedNodes(
-            runs[0].path,
-            runs[0].index,
-            runs[0].removeCount,
-            runs[0].children
+            coalesced[0].path,
+            coalesced[0].index,
+            coalesced[0].removeCount,
+            coalesced[0].children
           )
-        : document.withSplicedChildRuns(runs);
+        : document.withSplicedChildRuns(coalesced);
 
     return this.applyRoot(root, 'replace', change, after);
   }

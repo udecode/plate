@@ -506,6 +506,23 @@ const initialState: TablePluginState = {
 const MAX_IMPORTED_TABLE_CONSTRAINT_WORK = 10_000;
 const TABLE_WIDTH_CONSTRAINT_EPSILON = 0.001;
 
+const CLEAN_TABLE_KEYS = new WeakMap<Editor, Set<string>>();
+const STRUCTURAL_TABLE_PASSES = new WeakSet<Element>();
+
+const hasAuthoredTableStructure = (table: Element): boolean => {
+  if ('authored' in table) return true;
+
+  for (const row of table.children) {
+    if (!ElementApi.isElement(row)) continue;
+    if ('authored' in row) return true;
+    for (const cell of row.children) {
+      if (ElementApi.isElement(cell) && 'authored' in cell) return true;
+    }
+  }
+
+  return false;
+};
+
 const isCleanRectangularTable = (
   table: Element,
   isContent: (node: Node) => boolean
@@ -4632,6 +4649,21 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
       {
         event: ['children', 'properties'],
         query: { type: PLUGINS.table },
+        correct({ editor, entry }) {
+          const [node, path] = entry;
+
+          if (!ElementApi.isElement(node)) return;
+          STRUCTURAL_TABLE_PASSES.add(node);
+          const tableKey = editor.key(path);
+
+          if (tableKey) {
+            CLEAN_TABLE_KEYS.get(editor)?.delete(tableKey);
+          }
+        },
+      },
+      {
+        event: 'content',
+        query: { type: PLUGINS.table },
         correct({ editor, entry, tx }) {
           const tableType = editor.plugin(BaseTableSchemaPlugin).schema.type;
           const [node, path] = entry;
@@ -4642,8 +4674,33 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
 
           if (node.type === tableType) {
             const table = node;
+            const tableKey = editor.key(path);
+
+            if (tableKey && CLEAN_TABLE_KEYS.get(editor)?.has(tableKey)) {
+              return;
+            }
+
+            const markTableClean = () => {
+              if (
+                !tableKey ||
+                STRUCTURAL_TABLE_PASSES.has(table) ||
+                hasAuthoredTableStructure(table)
+              ) {
+                return;
+              }
+              let keys = CLEAN_TABLE_KEYS.get(editor);
+
+              if (!keys) {
+                keys = new Set();
+                CLEAN_TABLE_KEYS.set(editor, keys);
+              } else if (keys.size > 256) {
+                keys.clear();
+              }
+              keys.add(tableKey);
+            };
 
             if (isCleanRectangularTable(table, tx.nodes.isContent)) {
+              markTableClean();
               return;
             }
 
@@ -4663,6 +4720,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               content === table &&
               compileTableGrid(table).problems.length === 0
             ) {
+              markTableClean();
               return;
             }
 

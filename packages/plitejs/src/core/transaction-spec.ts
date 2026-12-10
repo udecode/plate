@@ -546,6 +546,7 @@ const PREPARED_TRANSACTION_SPECS = new WeakMap<
     deferValidation: boolean;
     discardedNodeKeys: ReadonlySet<NodeKey>;
     document: object;
+    hadKeyRebinds: boolean;
     rootIndexes?: ReadonlyMap<string, PreparedSpecRootIndex>;
     selectionAssociation?: ApplyDocumentChangeOptions['selectionAssociation'];
   }>
@@ -1209,6 +1210,7 @@ const finalizeTransactionSpecContext = (
       deferValidation: context.deferValidation,
       discardedNodeKeys: new Set(snapshot.discardedNodeKeys),
       document: snapshot.builder.prepare(changes, { classify: false }),
+      hadKeyRebinds: Boolean(snapshot.hadKeyRebinds),
       ...(preparedRootIndexes ? { rootIndexes: preparedRootIndexes } : {}),
       ...(context.deferredSpecAssociation
         ? { selectionAssociation: context.deferredSpecAssociation }
@@ -1296,6 +1298,7 @@ const applyPreparedTransactionSpecChange = (
   if (!step) return false;
 
   if (prepared.deferValidation) snapshot.builder.requireValidation();
+  if (prepared.hadKeyRebinds) snapshot.hadKeyRebinds = true;
 
   const hadOuterDiscarded = snapshot.discardedNodeKeys.size > 0;
 
