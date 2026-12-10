@@ -18,6 +18,7 @@ import {
   fetchGreenRef,
   fetchNext,
   fetchTag,
+  GREEN_REF,
   greenTipMarker,
   hasCommitsAhead,
   isPrPinnedToGreen,
@@ -291,7 +292,7 @@ export function planBetaRelease({
       action: 'noop',
       auto_merge: 'false',
       published_version: publishedVersion,
-      reason: 'refs/pstack/local-ci-green does not exist on origin yet',
+      reason: `${GREEN_REF} does not exist on origin yet`,
       release_mode: 'manual',
       target_sha: '',
     };

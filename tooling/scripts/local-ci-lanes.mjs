@@ -1,0 +1,246 @@
+// Zero-dependency per-lane classifier for Local CI green refs so a red step
+// in one blast radius (e.g., www browser or a tooling test) never starves
+// unrelated lanes (packages beta releases or Cloudflare Worker deploys).
+
+export const LEGACY_GREEN_REF = 'refs/pstack/local-ci-green';
+
+export const GREEN_LANES = ['packages', 'www', 'apps'];
+
+export const GREEN_LANE_REFS = {
+  apps: 'refs/pstack/local-ci-green-apps',
+  packages: 'refs/pstack/local-ci-green-packages',
+  www: 'refs/pstack/local-ci-green-www',
+};
+
+const SHARED_STEPS = new Set([
+  'lint',
+  'lint-baseline',
+  'lint-type-aware',
+  'manifests',
+  'private',
+  'private-imports',
+  'prod-guard',
+  'public-types',
+  'test',
+  'typecheck',
+]);
+
+const NON_GATING_STEPS = new Set([
+  'agent-contracts',
+  'authored-order',
+  'autoformat-rules-full',
+  'bench-targets',
+  'browser-test-imports',
+  'create-options',
+  'cross-editor-perf-gate',
+  'ga-preflight',
+  'markdown-round-trip',
+  'removed-api-teaching',
+  'skill-mirrors',
+  'step-reads',
+  'test-slow-benchmarks',
+  'test-slow-tooling-core',
+  'test-slow-tooling-ops',
+  'triage',
+]);
+
+const WWW_STEPS = new Set([
+  'api-reference',
+  'autoformat-rules',
+  'book-studio-invariants',
+  'callout-ui-invariants',
+  'component-props',
+  'demo-craft',
+  'menu-ranking-invariants',
+  'mobile-layout-invariants',
+  'plate-brand',
+  'react-compiler-contract',
+  'registry-changelog',
+  'registry-icons',
+  'spec-evidence',
+  'styles-toolbar-invariants',
+  'test-slow-www',
+  'toolbar-variants',
+  'ui-focus-invariants',
+  'ui-overlay-invariants',
+  'ui-slop',
+  'www',
+  'www-build',
+  'www-docs',
+  'www-editor-schema',
+  'www-focus-browser',
+  'www-list-browser',
+  'www-mobile-browser',
+  'www-registry',
+  'www-registry-source',
+  'www-tokens-browser',
+]);
+
+const APPS_STEPS = new Set([
+  'consumer-bundle-budget',
+  'private-agent',
+  'private-api',
+  'private-api-manifests',
+  'private-business-tests',
+  'private-paper',
+  'private-plate-verify',
+  'private-space',
+  'private-templates-typecheck',
+  'template-schema-compat',
+]);
+
+const PACKAGES_STEPS = new Set([
+  'agent-invariants',
+  'api-reference-docs',
+  'authored-recording',
+  'authored-safety',
+  'barrels',
+  'blob-store-invariants',
+  'board-keyboard-invariants',
+  'branch-invariants',
+  'calc-invariants',
+  'causal-e2ee-invariants',
+  'causal-undo-replay-invariants',
+  'change-requests-quorum-invariants',
+  'chunked-sync-hydration-invariants',
+  'cli-test',
+  'clipboard-invariants',
+  'combobox-invariants',
+  'comments-invariants',
+  'composing-gate-invariants',
+  'consumer-bundle-packages',
+  'context-invariants',
+  'conversion-invariants',
+  'core-audits',
+  'decoration-invariants',
+  'delete-paste-ranges',
+  'diagnostics-invariants',
+  'diff-invariants',
+  'dnd-invariants',
+  'docx-import-report',
+  'docx-round-trip',
+  'editing-ranges-invariants',
+  'entrypoint-graph',
+  'entrypoint-owners',
+  'events-handlers-invariants',
+  'external-text-invariants',
+  'federated-mounts-invariants',
+  'field-invariants',
+  'find-invariants',
+  'flow-pagination-invariants',
+  'foreign-surface-invariants',
+  'geometry-invariants',
+  'grid-window-columns-invariants',
+  'heightmap-pagination-invariants',
+  'history-invariants',
+  'hook-generics',
+  'index-invariants',
+  'ink-invariants',
+  'interchange-invariants',
+  'knip',
+  'lens-invariants',
+  'link-invariants',
+  'list-invariants',
+  'local-sync-invariants',
+  'markdown-bridge-invariants',
+  'mathml-tex-symbols',
+  'mesh-sync-invariants',
+  'model-invariants',
+  'multi-tab-sync-invariants',
+  'multibuffer-invariants',
+  'native-invariants',
+  'outbox-actor-leases-invariants',
+  'outline-folding-hoisting-invariants',
+  'package-tests',
+  'paired-entrypoints',
+  'persistence-invariants',
+  'plite-app-typecheck',
+  'plite-bridge',
+  'plite-device-typecheck',
+  'plite-docs',
+  'plite-module-cycles',
+  'plugin-invariants',
+  'position-inference',
+  'provenance-capabilities-invariants',
+  'react-invariants',
+  'relational-pivot-invariants',
+  'release-artifacts',
+  'resilient-range-anchors-invariants',
+  'root-lock-invariants',
+  'runtime-invariants',
+  'scoped-lens-sync-invariants',
+  'search-invariants',
+  'selection-invariants',
+  'selection-writes',
+  'sim-harness-invariants',
+  'spatial-invariants',
+  'spatial-pointer-agent-scale-invariants',
+  'speculative-invariants',
+  'structured-selection-invariants',
+  'styles-invariants',
+  'surface-budget',
+  'sync-simulation',
+  'sync-wire-compat-invariants',
+  'table-grid',
+  'taint-legal-hold-crypto-shred-invariants',
+  'telemetry-governor-sim-invariants',
+  'template-invariants',
+  'test-package-test',
+  'third-party-notices',
+  'timeline-anchor-invariants',
+  'transactions-invariants',
+  'type-tests',
+  'undo-redo-history',
+  'upload-invariants',
+  'v4-intent-oracle',
+  'value-records',
+  'viewport-lease-budget-invariants',
+  'virtualized-a11y-chrome-invariants',
+  'worker-transport-invariants',
+  'workspace-invariants',
+  'workspace-ivm-invariants',
+  'workspace-query-invariants',
+  'workspace-transclusion-invariants',
+]);
+
+const PACKAGES_PREFIXES = ['plitejs-test-', 'platejs-test-', 'plite-browser-'];
+
+const isPackagesStep = (stepName) =>
+  PACKAGES_STEPS.has(stepName) ||
+  PACKAGES_PREFIXES.some((prefix) => stepName.startsWith(prefix));
+
+export const isClassifiedStep = (stepName) =>
+  typeof stepName === 'string' &&
+  (SHARED_STEPS.has(stepName) ||
+    NON_GATING_STEPS.has(stepName) ||
+    WWW_STEPS.has(stepName) ||
+    APPS_STEPS.has(stepName) ||
+    isPackagesStep(stepName));
+
+export const stepLanes = (stepName) => {
+  if (typeof stepName !== 'string' || stepName === '') return [...GREEN_LANES];
+  if (NON_GATING_STEPS.has(stepName)) return [];
+  if (SHARED_STEPS.has(stepName)) return [...GREEN_LANES];
+  if (WWW_STEPS.has(stepName)) return ['www'];
+  if (APPS_STEPS.has(stepName)) return ['apps'];
+  if (isPackagesStep(stepName)) return ['packages'];
+  return [...GREEN_LANES];
+};
+
+export const passingGreenLanes = ({
+  allOk = false,
+  failedSteps = [],
+  interruptedSteps = [],
+  passedSteps = [],
+} = {}) => {
+  if (allOk) return [...GREEN_LANES];
+  if (interruptedSteps.length > 0) return [];
+  if (passedSteps.length === 0 && failedSteps.length === 0) return [];
+  const blocked = new Set();
+  for (const step of failedSteps) {
+    for (const lane of stepLanes(step)) {
+      blocked.add(lane);
+    }
+  }
+  return GREEN_LANES.filter((lane) => !blocked.has(lane));
+};

@@ -3,11 +3,12 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 import { appendLocalCiEvent, readLocalCiEvents } from './local-ci-events.mjs';
+import { GREEN_LANE_REFS, LEGACY_GREEN_REF } from './local-ci-lanes.mjs';
 
 const USAGE = `Usage: node tooling/scripts/beta-release.mjs <command>
   due              print whether a beta is due and why, as JSON
   trigger [--manual | --auto | --sync | --sync-tags] [--dry]
-                   dispatch release.yml for origin's refs/pstack/local-ci-green
+                   dispatch release.yml for origin's refs/pstack/local-ci-green-packages
                    (--manual by default; --sync-tags repairs dist-tags, git tags,
                    and missing GitHub pre-release without requiring green ref)
   wake             trigger the hands-free beta workflow when green changesets
@@ -16,7 +17,8 @@ const USAGE = `Usage: node tooling/scripts/beta-release.mjs <command>
 export const REPO = 'udecode/plate';
 export const PACKAGE = 'platejs';
 export const VERSION_BRANCH = 'changeset-release/next';
-export const GREEN_REF = 'refs/pstack/local-ci-green';
+export const GREEN_REF = GREEN_LANE_REFS.packages;
+export { LEGACY_GREEN_REF };
 export const BETA = /^\d+\.\d+\.\d+-beta\.\d+$/u;
 export const AUTO_RELEASE_COOLDOWN_MS = 60 * 60_000;
 export const PUBLISH_TAG_GRACE_MS = 30 * 60_000;
@@ -95,13 +97,18 @@ export const fetchNext = (runner) => {
 };
 
 export const fetchGreenRef = (runner) => {
-  runner.sh('git', [
-    'fetch',
-    '--quiet',
-    'origin',
-    `+${GREEN_REF}:${GREEN_REF}`,
-  ]);
-  return runner.revParseCommit(GREEN_REF);
+  for (const ref of [GREEN_REF, LEGACY_GREEN_REF]) {
+    const fetched = runner.sh('git', [
+      'fetch',
+      '--quiet',
+      'origin',
+      `+${ref}:${ref}`,
+    ]);
+    if (fetched.status !== 0) continue;
+    const sha = runner.revParseCommit(ref);
+    if (sha) return sha;
+  }
+  return null;
 };
 
 export const versionAt = (runner, ref) =>

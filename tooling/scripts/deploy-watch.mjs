@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { isGitAncestor } from './local-ci-events.mjs';
+
 export const DEPLOY_BETA_STEP = 'deploy-beta';
 export const DEPLOY_WORKFLOW = 'deploy.yml';
 export const DEPLOY_REPO = 'udecode/plate';
@@ -199,4 +201,104 @@ export const checkDeployBeta = ({
   });
 
   return decision;
+};
+
+export const maybeDispatchDeployBeta = ({
+  dry = false,
+  emit,
+  events = [],
+  main,
+  nextTip = null,
+  runGh = defaultRunGh,
+  wwwGreenTip = null,
+}) => {
+  if (dry) return { action: 'noop', reason: 'dry' };
+  if (!wwwGreenTip) return { action: 'noop', reason: 'no-www-green' };
+  if (process.env.LOCAL_CI_DEPLOY_WATCH !== '1' && !isPlateOrigin(main)) {
+    return { action: 'noop', reason: 'not-plate-origin' };
+  }
+  if (nextTip && !isGitAncestor(main, wwwGreenTip, nextTip)) {
+    return { action: 'noop', reason: 'not-on-next' };
+  }
+  if (
+    events.some(
+      (event) =>
+        event.kind === 'deploy-beta-dispatch' && event.tip === wwwGreenTip
+    )
+  ) {
+    return { action: 'noop', reason: 'already-dispatched' };
+  }
+
+  const listResult = runGh(['api', DEPLOY_API_PATH], main);
+  if (listResult.status !== 0) {
+    const detail = (listResult.stderr || listResult.stdout || '')
+      .trim()
+      .split('\n')[0];
+    console.error(
+      `[local-ci] deploy-beta dispatch check skipped: ${detail || `gh exit ${listResult.status}`}`
+    );
+    return { action: 'error' };
+  }
+
+  let runs = [];
+  try {
+    const parsed = JSON.parse(listResult.stdout);
+    runs = Array.isArray(parsed.workflow_runs) ? parsed.workflow_runs : [];
+  } catch (error) {
+    console.error(
+      `[local-ci] deploy-beta dispatch parse error: ${error instanceof Error ? error.message : String(error)}`
+    );
+    return { action: 'error' };
+  }
+
+  if (
+    runs.some((run) => run.status === 'in_progress' || run.status === 'queued')
+  ) {
+    return { action: 'noop', reason: 'in-flight' };
+  }
+
+  // On workflow_dispatch runs, head_sha is next's head at dispatch time rather
+  // than the local-ci-green-www commit actually deployed; only trust head_sha
+  // on legacy push runs (event dedup handles dispatched workflow_dispatch tips).
+  const latestSuccess = runs.find(
+    (run) => run.status === 'completed' && run.conclusion === 'success'
+  );
+  if (
+    latestSuccess?.event === 'push' &&
+    latestSuccess?.head_sha === wwwGreenTip
+  ) {
+    return { action: 'noop', reason: 'already-deployed' };
+  }
+
+  const dispatched = runGh(
+    [
+      'workflow',
+      'run',
+      DEPLOY_WORKFLOW,
+      '--repo',
+      DEPLOY_REPO,
+      '--ref',
+      'next',
+      '-f',
+      'mode=green',
+    ],
+    main
+  );
+  if (dispatched.status !== 0) {
+    const detail = (dispatched.stderr || dispatched.stdout || '')
+      .trim()
+      .split('\n')[0];
+    console.error(
+      `[local-ci] deploy-beta dispatch failed: ${detail || `gh exit ${dispatched.status}`}`
+    );
+    return { action: 'error' };
+  }
+
+  emit({
+    kind: 'deploy-beta-dispatch',
+    step: DEPLOY_BETA_STEP,
+    tip: wwwGreenTip,
+    wake: false,
+  });
+  return { action: 'dispatched', tip: wwwGreenTip };
 };
