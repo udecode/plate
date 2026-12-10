@@ -1432,6 +1432,8 @@ class V4BuilderRecorder {
           op: 'format_text',
           target: info.parentId,
         });
+      } else {
+        this.invalidate();
       }
       return;
     }

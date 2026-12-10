@@ -1431,6 +1431,9 @@ const applyTransactionSpecContents = <V extends Value>(
         );
       }
     } else if (spec.selection) {
+      const activeContext = getTransactionSpecContext(editor);
+
+      if (activeContext) flushDeferredSpecBookmarks(activeContext);
       getTransactionSpecHost().setCurrentSelection(
         editor,
         spec.selection.value,

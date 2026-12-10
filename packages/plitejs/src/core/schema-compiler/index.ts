@@ -2,7 +2,6 @@ export {
   areEditorSchemaIdentitiesEqual,
   canonicalJson,
   createSchemaMismatchError,
-  getSchemaIdentityToken,
   hasIncompatiblePersistedRepair,
   hashSchemaIdentityString,
   isPersistedSchemaCompatible,

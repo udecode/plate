@@ -268,14 +268,16 @@ export const hasUnclosedLiteralMarkOpener = (
   if (vetoedMarks.length === 0) return false;
 
   const vetoedSet = new Set(vetoedMarks);
-  const { all } = getPlateRuntime(editor).inputRules.insertText;
+  const runtime = getPlateRuntime(editor);
+  const { all } = runtime.inputRules.insertText;
 
   for (const rule of all) {
     const { markMeta } = rule;
 
     if (!markMeta || markMeta.start === currentStart) continue;
 
-    const markKeys = resolveMarkKeys(context.editor, markMeta, rule.plugin);
+    const livePlugin = runtime.plugins[rule.plugin.name] ?? rule.plugin;
+    const markKeys = resolveMarkKeys(context.editor, markMeta, livePlugin);
 
     if (!markKeys?.some((key) => vetoedSet.has(key))) continue;
 
@@ -283,7 +285,7 @@ export const hasUnclosedLiteralMarkOpener = (
       typeof rule.enabled === 'function' &&
       !rule.enabled({
         ...context,
-        plugin: rule.plugin,
+        plugin: livePlugin,
         text: markMeta.trigger,
       })
     ) {

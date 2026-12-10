@@ -953,18 +953,6 @@ export class DOMInputRuntime {
     return frame as DOMInputEventFrame | null;
   }
 
-  endFrame() {
-    const frame = this.currentFrame();
-
-    if (!frame) return null;
-
-    const inactiveFrame = Object.freeze({ ...frame, active: false });
-
-    this.currentFrameValue = inactiveFrame;
-
-    return inactiveFrame;
-  }
-
   clearTrace() {
     this.traces.length = 0;
   }
@@ -1081,24 +1069,24 @@ export class DOMInputRuntime {
     });
   }
 
-  private editingEpochForTrace(trace: DOMInputEditingEpochTrace) {
-    const epoch = this.currentEditingEpoch();
-
-    return epoch && this.canTraceJoinEditingEpoch(epoch, trace) ? epoch : null;
-  }
-
   editingEpochForCommandTrace(trace: DOMInputCommandEditingEpochTrace) {
-    return this.editingEpochForTrace({
-      commandKey:
-        describeDOMInputEditingCommand(trace.command)?.commandKey ?? null,
-      eventFamily: trace.eventFamily,
-      ownership: trace.ownership,
-      selectionChangeOrigin: trace.selectionChangeOrigin,
-    });
+    const epoch = this.currentEditingEpoch();
+
+    return epoch &&
+      this.canTraceJoinEditingEpoch(epoch, {
+        commandKey:
+          describeDOMInputEditingCommand(trace.command)?.commandKey ?? null,
+        eventFamily: trace.eventFamily,
+        ownership: trace.ownership,
+        selectionChangeOrigin: trace.selectionChangeOrigin,
+      })
+      ? epoch
+      : null;
   }
 
-  private markEditingEpochCommandHandled(command: unknown, commandKey: string) {
-    const epoch = this.currentEditingEpoch();
+  markCommandEditingEpochHandled(command: unknown) {
+    const commandKey = describeDOMInputEditingCommand(command)?.commandKey;
+    const epoch = commandKey ? this.currentEditingEpoch() : null;
 
     if (!epoch?.active || epoch.commandKey !== commandKey) return;
 
@@ -1107,14 +1095,6 @@ export class DOMInputRuntime {
       handledCommand: command,
       handledCommandKey: commandKey,
     });
-  }
-
-  markCommandEditingEpochHandled(command: unknown) {
-    const commandKey = describeDOMInputEditingCommand(command)?.commandKey;
-
-    if (commandKey) {
-      this.markEditingEpochCommandHandled(command, commandKey);
-    }
   }
 
   completeDuplicateCommandEditingEpoch(command: unknown) {
@@ -1127,42 +1107,23 @@ export class DOMInputRuntime {
     return true;
   }
 
-  private closeEditingEpochAfterTrace(
-    trace: DOMInputEditingEpochTrace & { epochId: number | null }
-  ) {
-    if (
-      trace.epochId !== null &&
-      trace.eventFamily === 'selectionchange' &&
-      (trace.selectionChangeOrigin === 'repair-induced' ||
-        trace.selectionChangeOrigin === 'programmatic-export')
-    ) {
-      this.endEditingEpoch();
-      return;
-    }
-
-    if (
-      trace.epochId === null &&
-      (trace.eventFamily === 'beforeinput' ||
-        trace.eventFamily === 'keydown' ||
-        trace.eventFamily === 'selectionchange')
-    ) {
-      this.endEditingEpoch();
-    }
-  }
-
   closeCommandEditingEpochAfterTrace(
     trace: DOMInputCommandEditingEpochTrace & {
       epochId: number | null;
     }
   ) {
-    this.closeEditingEpochAfterTrace({
-      commandKey:
-        describeDOMInputEditingCommand(trace.command)?.commandKey ?? null,
-      epochId: trace.epochId,
-      eventFamily: trace.eventFamily,
-      ownership: trace.ownership,
-      selectionChangeOrigin: trace.selectionChangeOrigin,
-    });
+    if (
+      (trace.epochId !== null &&
+        trace.eventFamily === 'selectionchange' &&
+        (trace.selectionChangeOrigin === 'repair-induced' ||
+          trace.selectionChangeOrigin === 'programmatic-export')) ||
+      (trace.epochId === null &&
+        (trace.eventFamily === 'beforeinput' ||
+          trace.eventFamily === 'keydown' ||
+          trace.eventFamily === 'selectionchange'))
+    ) {
+      this.endEditingEpoch();
+    }
   }
 
   beginComposition({

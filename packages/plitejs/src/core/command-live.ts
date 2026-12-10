@@ -15,6 +15,7 @@ import {
   getActiveDocumentChangeBuilder,
   getActiveEditorTransaction,
   getTargetRuntime,
+  getTransactionSnapshot,
   isInTransaction,
   registerLazyTransactionSpecResolver,
   runWithCoalescedTransactionChange,
@@ -118,6 +119,30 @@ export const assertSelectionCommandUnchanged = <
   }
 };
 
+const LIVE_COMMAND_CANCELLED = new Error('cancelled');
+
+export const runTopLevelCommandUpdate = <TEditor extends BaseEditor<any, any>>(
+  editor: TEditor,
+  fn: (
+    tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
+  ) => boolean
+): boolean => {
+  try {
+    return (
+      editor.update((tx) => {
+        if (!fn(tx)) {
+          throw LIVE_COMMAND_CANCELLED;
+        }
+
+        return true;
+      }) === true
+    );
+  } catch (error) {
+    if (error === LIVE_COMMAND_CANCELLED) return false;
+    throw error;
+  }
+};
+
 export const applyCommandEvaluationResult = <
   Input,
   TEditor extends BaseEditor<any, any>,
@@ -129,7 +154,7 @@ export const applyCommandEvaluationResult = <
     result: EditorCommandResult;
   }>,
   activeTx?: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
-) => {
+): boolean => {
   const owner = getEditorRuntimeOwner(editor);
 
   if (evaluation.liveWriter) {
@@ -148,7 +173,8 @@ export const applyCommandEvaluationResult = <
   assertSelectionCommandUnchanged(command, result);
 
   if (!isInTransaction(owner)) {
-    return editor.update({ tags: 'semantic-command' }, () => {
+    return runTopLevelCommandUpdate(editor, (tx) => {
+      tx.tags.add('semantic-command');
       applyTransactionSpec(owner, result);
 
       return true;
@@ -170,14 +196,18 @@ const runLiveWriterInTransaction = <
   command: EditorCommand<Input, TEditor>,
   writer: CommandLiveWriter,
   activeTx?: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
-): boolean | undefined => {
+): boolean => {
   const selectionOnly = getCommandRuntime(command).selection;
   const runInTx = (
     tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
-  ) => {
+  ): boolean => {
     const beforeDoc = selectionOnly
       ? getActiveDocumentChangeBuilder(owner).value
       : undefined;
+    const shared = selectionOnly
+      ? getTransactionSnapshot(owner)?.stagedSharedFields
+      : undefined;
+    const beforeShared = shared ? new Map(shared) : undefined;
     const applied = runWithCoalescedTransactionChange(owner, () => writer(tx));
 
     if (applied === false) return false;
@@ -185,25 +215,24 @@ const runLiveWriterInTransaction = <
     if (selectionOnly) {
       assertSelectionUnchanged(
         command.id,
-        getActiveDocumentChangeBuilder(owner).value !== beforeDoc
+        getActiveDocumentChangeBuilder(owner).value !== beforeDoc ||
+          Boolean(
+            shared &&
+            beforeShared &&
+            (beforeShared.size !== shared.size ||
+              [...shared].some(([k, v]) => beforeShared.get(k) !== v))
+          )
       );
     }
 
     return true;
   };
 
-  if (activeTx) return runInTx(activeTx);
-  if (isInTransaction(owner)) {
-    const currentTx = getActiveEditorTransaction(owner);
+  const currentTx =
+    activeTx ??
+    (isInTransaction(owner) ? getActiveEditorTransaction(owner) : null);
 
-    if (currentTx) return runInTx(currentTx);
-  }
-
-  return editor.update({ tags: 'semantic-command' }, (tx) =>
-    runInTx(
-      tx as unknown as NonNullable<
-        ReturnType<typeof getActiveEditorTransaction>
-      >
-    )
-  );
+  return currentTx
+    ? runInTx(currentTx)
+    : runTopLevelCommandUpdate(editor, runInTx);
 };

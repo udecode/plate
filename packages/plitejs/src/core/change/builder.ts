@@ -96,7 +96,6 @@ import {
   PROPERTY_SECTION_LENGTH,
 } from './tokens';
 import { type DeferredV4Op, replayDeferredV4Ops } from './v4/builder-recorder';
-import type { V4Step } from './v4/types';
 
 type SliceShape = 'letters' | 'nodes' | 'part';
 
@@ -523,21 +522,6 @@ const PREPARED_DOCUMENT_CHANGES = new WeakMap<object, PreparedDocumentChange>();
 /** Builds and applies canonical document steps against one immutable draft. */
 let nextChangeRevision = 0;
 
-const replayDeferredV4ForChange = (
-  ops: readonly DeferredV4Op[],
-  fromOp: number,
-  hasDocumentChanges: boolean,
-  toOp = ops.length
-): readonly V4Step[] | null => {
-  const steps = replayDeferredV4Ops(ops, fromOp, toOp);
-
-  if (steps === null || (hasDocumentChanges && steps.length === 0)) {
-    return null;
-  }
-
-  return steps;
-};
-
 const attachDeferredOrFallbackV4 = (
   change: DocumentChange,
   before: JsonEditorValue,
@@ -551,12 +535,10 @@ const attachDeferredOrFallbackV4 = (
   defer = false
 ) => {
   if (ops !== null) {
-    const hasDocumentChanges = !isInternalRecordsOnlyChange(change);
-
     if (defer || fromOp > 0 || toOp <= 4) {
       attachLazyV4Compute(
         change,
-        () => replayDeferredV4ForChange(ops, fromOp, hasDocumentChanges, toOp),
+        () => replayDeferredV4Ops(ops, fromOp, toOp),
         {
           after,
           before,
@@ -568,12 +550,7 @@ const attachDeferredOrFallbackV4 = (
       return;
     }
 
-    const computed = replayDeferredV4ForChange(
-      ops,
-      fromOp,
-      hasDocumentChanges,
-      toOp
-    );
+    const computed = replayDeferredV4Ops(ops, fromOp, toOp);
 
     if (computed !== null) {
       attachV4Steps(change, computed, { mergeRegisters: true });
@@ -846,11 +823,6 @@ export class ChangeDraft {
     }
 
     this.v4Ops = null;
-  }
-
-  /** Recorded semantic v4 steps for this draft when available. @internal */
-  get v4Steps(): readonly V4Step[] | null {
-    return this.v4Ops ? replayDeferredV4Ops(this.v4Ops) : null;
   }
 
   /** Append-only step change log for `draft-track` (survives cancel-out resets). @internal */

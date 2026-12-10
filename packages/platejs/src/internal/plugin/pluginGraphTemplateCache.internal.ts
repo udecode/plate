@@ -41,6 +41,7 @@ type GraphTemplateSlot =
 
 type GraphTrieNode = {
   children?: WeakMap<object, GraphTrieNode>;
+  staticOrdered?: BasePlugins;
   template?: Readonly<{
     slots: readonly GraphTemplateSlot[];
   }>;

@@ -13,6 +13,7 @@ import {
   createReservedElementIdProperty,
   type ElementIdMint,
 } from '../reserved-element-id';
+import { readSchemaIdentity } from './fingerprint';
 import { isDeeplyFrozenDeclaration } from './overrides';
 import { canonicalDescriptor, clonePropertyDescriptor } from './properties';
 import { getCompiledSchemaPropertyId } from './targets';
@@ -1628,14 +1629,17 @@ export const stripCompiledEditorSchemaRuntimeValidations = (
     );
   }
 
-  return Object.freeze({
+  const stripped: StructuralCompiledEditorSchema = Object.freeze({
     ...rest,
+    getIdentity: () => readSchemaIdentity(stripped),
     properties: Object.freeze({
       ...rest.properties,
       byId: freezeMap(byId),
     }),
     recordSets: toStructuralRecordSets(recordSets),
   });
+
+  return stripped;
 };
 
 const isBoundTo = (

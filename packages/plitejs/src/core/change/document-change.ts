@@ -536,6 +536,7 @@ type DocumentChangeState = {
   primaryClassification: DocumentChangeRootClassification | null;
   projection: PositionProjection | null;
   records: RecordOps;
+  registerOverride?: boolean;
   registerSteps: readonly V4RecordStep[] | null;
   rootClassifications: ReadonlyMap<string, DocumentChangeRootClassification>;
   steps: readonly V4Step[] | null;
@@ -977,6 +978,7 @@ const cloneWithUpdatedRecordSteps = (
     }
   } else {
     copyV4StepsMetadata(change, next);
+    nextState.registerOverride = true;
     nextState.registerSteps = Object.freeze(nextReg);
   }
 
@@ -1218,7 +1220,7 @@ const extractComposedV4Tree = (
 
   if (!lazy) return null;
   if (lazy.kind === 'compose') {
-    return state.registerSteps !== null
+    return state.registerOverride && state.registerSteps !== null
       ? { inner: lazy.tree, registerSteps: state.registerSteps }
       : lazy.tree;
   }

@@ -36,6 +36,7 @@ import {
   applyCommandEvaluationResult,
   assertSelectionCommandUnchanged,
   createLazySpecSentinel,
+  runTopLevelCommandUpdate,
   runWithCommandPlacement,
 } from './command-live';
 import { getEditorRuntimeOwner } from './editor-runtime';
@@ -686,9 +687,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
         throw new EditorReadOnlyError('Cannot update a read-only editor view.');
       }
 
-      return editor.update({ tags: 'semantic-command' }, (tx) =>
-        run(tx as unknown as LiveCommandTransaction)
-      );
+      return runTopLevelCommandUpdate(editor, run);
     }
 
     if (!isInTransaction(owner)) {
@@ -723,13 +722,12 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
 
     if (result === false) return false;
     assertSelectionCommandUnchanged(command, result);
+    getActiveEditorTransaction(owner)?.tags.add('semantic-command');
     applyTransactionSpec(owner, result);
 
     return true;
   };
   const apply = (activeTx?: LiveCommandTransaction) => {
-    getActiveEditorTransaction(owner)?.tags.add('semantic-command');
-
     if (selection) return applyWith(input);
 
     const resolution = resolveTargetFor(input);
@@ -750,9 +748,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
 
   if (isInTransaction(owner)) return apply();
 
-  return editor.update({ tags: 'semantic-command' }, (tx) =>
-    apply(tx as unknown as LiveCommandTransaction)
-  );
+  return runTopLevelCommandUpdate(editor, apply);
 };
 
 const assertCommandLocated = <Input, TEditor extends BaseEditor<any, any>>(

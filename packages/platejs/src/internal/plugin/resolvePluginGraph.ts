@@ -26,6 +26,7 @@ import {
   type PreResolvedPluginMap,
 } from './pluginGraphTemplateCache.internal';
 import {
+  getRenderOnlyStaticBaseDescriptor,
   RENDER_ONLY_CONFIG_KEYS,
   STATIC_RESOLVED_PLUGIN_CACHE,
 } from './pluginResolutionCache.internal';
@@ -879,7 +880,6 @@ const resolveAndSortPluginsCandidate = (
   return ordered;
 };
 
-const STATIC_RESOLVED_GRAPHS = new WeakMap<object, BasePlugins>();
 const STATIC_PLUGIN_LISTS = new WeakSet<object>();
 
 export const isStaticResolvedPluginList = (value: object): boolean =>
@@ -890,23 +890,6 @@ export const resolveAndSortPlugins = (
   sources: PlatePluginSourceInput,
   precomputedCandidates?: readonly AnyBasePlugin[]
 ): BasePlugins => {
-  const cacheableSource =
-    !Array.isArray(sources) && typeof sources === 'object' && sources !== null
-      ? sources
-      : null;
-
-  if (cacheableSource) {
-    const cached = STATIC_RESOLVED_GRAPHS.get(cacheableSource);
-
-    if (cached) {
-      for (const plugin of cached) {
-        setCompiledPlatePluginCandidate(editor, plugin);
-      }
-
-      return cached;
-    }
-  }
-
   const normalized = normalizePlatePluginSources(sources);
   const candidates =
     precomputedCandidates ?? collectPlatePluginSourceCandidates(sources);
@@ -917,6 +900,22 @@ export const resolveAndSortPlugins = (
   const trieNode = hasApplicationElementTypeOverrides
     ? null
     : lookupGraphTrieNode(normalized.baseCore, normalized.user);
+
+  const hasRenderOnlyInputs =
+    normalized.baseCore.some(
+      (plugin) => getRenderOnlyStaticBaseDescriptor(plugin) !== undefined
+    ) ||
+    normalized.user.some(
+      (plugin) => getRenderOnlyStaticBaseDescriptor(plugin) !== undefined
+    );
+
+  if (!hasRenderOnlyInputs && trieNode?.staticOrdered) {
+    for (const plugin of trieNode.staticOrdered) {
+      setCompiledPlatePluginCandidate(editor, plugin);
+    }
+
+    return trieNode.staticOrdered;
+  }
 
   let preResolved: PreResolvedPluginMap | undefined;
 
@@ -934,7 +933,7 @@ export const resolveAndSortPlugins = (
   }
 
   const allStatic =
-    cacheableSource !== null &&
+    !hasRenderOnlyInputs &&
     !hasApplicationElementTypeOverrides &&
     candidates.every((candidate) => isStaticPluginDescriptor(candidate));
 
@@ -950,13 +949,13 @@ export const resolveAndSortPlugins = (
 
   if (
     allStatic &&
-    cacheableSource &&
+    trieNode &&
     ordered.every((plugin) => staticNodeNames.has(plugin.name))
   ) {
     const frozen = Object.freeze(ordered) as BasePlugins;
 
     STATIC_PLUGIN_LISTS.add(frozen);
-    STATIC_RESOLVED_GRAPHS.set(cacheableSource, frozen);
+    trieNode.staticOrdered = frozen;
 
     return frozen;
   }

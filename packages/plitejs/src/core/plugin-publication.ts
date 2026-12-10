@@ -1773,16 +1773,6 @@ type InitialScopedRecordTemplate = Readonly<{
   sources: PluginRecord['sources'];
 }>;
 
-type InitialScopedEntriesPlan = Readonly<{
-  aliasedDependencies: ReadonlyArray<
-    readonly [PluginReference, PluginReference]
-  >;
-  blueprintsByBase: WeakMap<object, InitialRegistryBlueprint>;
-  nextOrder: number;
-  orderedTemplates: readonly InitialScopedRecordTemplate[];
-  unresolvedConflicts: readonly PluginReference[];
-}>;
-
 const EMPTY_PLUGIN_RECORDS: readonly PluginRecord[] = Object.freeze([]);
 const createBlueprintMap = (
   configurationEditor: Editor,
@@ -1811,6 +1801,9 @@ type InitialScopedEntriesStructuralTemplate = Readonly<{
 }>;
 
 type InitialScopedEntriesStructuralPlan = Readonly<{
+  aliasedDependencies: ReadonlyArray<
+    readonly [PluginReference, PluginReference]
+  >;
   allConflictRefs: ReadonlySet<PluginReference>;
   blueprintsByBase: WeakMap<object, InitialRegistryBlueprint>;
   entryChecks: ReadonlyArray<
@@ -1827,10 +1820,6 @@ type InitialScopedEntriesStructuralPlan = Readonly<{
   staticDescriptors: ReadonlySet<PluginReference>;
 }>;
 
-const INITIAL_SCOPED_ENTRIES_PLAN_CACHE = new WeakMap<
-  readonly InternalPluginPublicationEntry[],
-  InitialScopedEntriesPlan
->();
 const INITIAL_SCOPED_ENTRIES_TRIE_ROOT: WeakTrieNode<InitialScopedEntriesStructuralPlan> =
   {};
 
@@ -1873,6 +1862,15 @@ const matchesStructuralScopedEntriesPlan = (
   descriptorAliases: ReadonlyMap<PluginReference, PluginReference> | null
 ): boolean => {
   if (plan.entryChecks.length !== compiledEntries.length) return false;
+  if (
+    plan.aliasedDependencies.length > 0 &&
+    (!descriptorAliases ||
+      !plan.aliasedDependencies.every(
+        ([dep, target]) => descriptorAliases.get(dep) === target
+      ))
+  ) {
+    return false;
+  }
   const { allConflictRefs, staticDescriptors } = plan;
 
   if (allConflictRefs.size > 0 && descriptorAliases) {
@@ -1928,21 +1926,6 @@ const createCachedInitialRecord = (
   stamp: allocatePluginRecordStamp(),
 });
 
-const toScopedRecordTemplate = (
-  record: PluginRecord
-): InitialScopedRecordTemplate =>
-  Object.freeze({
-    createPortal: record.createPortal,
-    definition: record.definition,
-    descriptor: record.descriptor,
-    explicit: record.explicit,
-    name: record.descriptor.name,
-    order: record.order,
-    requiredBy: record.requiredBy,
-    slotOwners: record.slotOwners,
-    sources: record.sources,
-  });
-
 const prepareCachedInitialPlan = <TEditor extends Editor>(
   configurationEditor: TEditor,
   state: PluginState,
@@ -1988,41 +1971,6 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
   const previousRegistry = getConfiguredPluginRegistry(configurationEditor);
   const previousRecords = state.records;
   const descriptorAliases = getPluginDescriptorAliases(configurationEditor);
-
-  if (
-    previousRecords.size === 0 &&
-    state.nextOrder === 0 &&
-    Object.isFrozen(entries)
-  ) {
-    const cachedPlan = INITIAL_SCOPED_ENTRIES_PLAN_CACHE.get(entries);
-
-    if (
-      cachedPlan &&
-      (cachedPlan.aliasedDependencies.length === 0 ||
-        (descriptorAliases !== null &&
-          cachedPlan.aliasedDependencies.every(
-            ([dep, target]) => descriptorAliases.get(dep) === target
-          ))) &&
-      (cachedPlan.unresolvedConflicts.length === 0 ||
-        descriptorAliases === null ||
-        cachedPlan.unresolvedConflicts.every(
-          (conflict) => !descriptorAliases.has(conflict)
-        ))
-    ) {
-      return prepareCachedInitialPlan(
-        configurationEditor,
-        state,
-        previousRegistry,
-        previousRecords,
-        cachedPlan.blueprintsByBase,
-        cachedPlan.nextOrder,
-        cachedPlan.orderedTemplates.map((template) =>
-          createCachedInitialRecord(configurationEditor, template)
-        ),
-        options
-      );
-    }
-  }
   const compiledEntries = entries.map((entry) =>
     'descriptor' in entry
       ? entry
@@ -2382,9 +2330,7 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
   const orderedForCache =
     previousRecords.size === 0 &&
     state.nextOrder === 0 &&
-    ((Object.isFrozen(entries) &&
-      entries.every((entry) => entry.editor === undefined)) ||
-      structuralTrieNode !== undefined)
+    structuralTrieNode !== undefined
       ? resolveAndValidatePluginGraph(nextRecords, descriptorAliases)
       : undefined;
 
@@ -2406,11 +2352,14 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
     }
   );
 
-  if (orderedForCache && orderedForCache.length === installedRecords.length) {
+  if (
+    orderedForCache &&
+    orderedForCache.length === installedRecords.length &&
+    structuralTrieNode
+  ) {
     const aliasedDependencies: Array<
       readonly [PluginReference, PluginReference]
     > = [];
-    const unresolvedConflicts: PluginReference[] = [];
 
     for (const record of orderedForCache) {
       for (const dependency of record.definition.dependencies ?? []) {
@@ -2422,152 +2371,121 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
           }
         }
       }
-      for (const conflict of record.definition.conflicts ?? []) {
-        unresolvedConflicts.push(conflict);
+    }
+
+    const seenExplicitNames = new Set<string>();
+    const indexByDescriptor = new Map<PluginReference, number>();
+    let allDirect = true;
+
+    for (let i = 0; i < compiledEntries.length; i += 1) {
+      const { descriptor } = compiledEntries[i];
+
+      if (seenExplicitNames.has(descriptor.name)) {
+        allDirect = false;
+        break;
       }
+      seenExplicitNames.add(descriptor.name);
+      indexByDescriptor.set(descriptor, i);
     }
 
-    if (
-      Object.isFrozen(entries) &&
-      entries.every((entry) => entry.editor === undefined)
-    ) {
-      INITIAL_SCOPED_ENTRIES_PLAN_CACHE.set(
-        entries,
-        Object.freeze({
-          aliasedDependencies: Object.freeze(aliasedDependencies),
-          blueprintsByBase: createBlueprintMap(
-            configurationEditor,
-            createdBlueprint
-          ),
-          nextOrder,
-          orderedTemplates: Object.freeze(
-            orderedForCache.map(toScopedRecordTemplate)
-          ),
-          unresolvedConflicts: Object.freeze(unresolvedConflicts),
-        })
-      );
-    }
+    const mappedTemplates: InitialScopedEntriesStructuralTemplate[] = [];
+    const staticDescriptors = new Set<PluginReference>();
 
-    if (structuralTrieNode && aliasedDependencies.length === 0) {
-      const seenExplicitNames = new Set<string>();
-      const indexByDescriptor = new Map<PluginReference, number>();
-      let allDirect = true;
+    if (allDirect) {
+      for (const record of orderedForCache) {
+        const entryIndex = indexByDescriptor.get(record.descriptor);
+        const isStatic =
+          entryIndex === undefined &&
+          !seenExplicitNames.has(record.descriptor.name) &&
+          getPluginCompartmentOwner(record.descriptor) === undefined &&
+          getPluginCompartmentInput(record.descriptor) === undefined;
 
-      for (let i = 0; i < compiledEntries.length; i += 1) {
-        const { descriptor } = compiledEntries[i];
-
-        if (seenExplicitNames.has(descriptor.name)) {
+        if (entryIndex === undefined && !isStatic) {
           allDirect = false;
           break;
         }
-        seenExplicitNames.add(descriptor.name);
-        indexByDescriptor.set(descriptor, i);
-      }
-
-      const mappedTemplates: InitialScopedEntriesStructuralTemplate[] = [];
-      const staticDescriptors = new Set<PluginReference>();
-
-      if (allDirect) {
-        for (const record of orderedForCache) {
-          const entryIndex = indexByDescriptor.get(record.descriptor);
-          const isStatic =
-            entryIndex === undefined &&
-            !seenExplicitNames.has(record.descriptor.name) &&
-            getPluginCompartmentOwner(record.descriptor) === undefined &&
-            getPluginCompartmentInput(record.descriptor) === undefined;
-
-          if (entryIndex === undefined && !isStatic) {
-            allDirect = false;
-            break;
-          }
-          if (isStatic) staticDescriptors.add(record.descriptor);
-          mappedTemplates.push(
-            Object.freeze({
-              entryIndex: entryIndex ?? -1,
-              explicit: record.explicit,
-              name: record.descriptor.name,
-              order: record.order,
-              requiredBy: record.requiredBy,
-              slotOwners: record.slotOwners,
-              ...(isStatic
-                ? { staticTemplate: toScopedRecordTemplate(record) }
-                : {}),
-            })
-          );
-        }
-      }
-
-      if (allDirect) {
-        const allConflictRefs = new Set<PluginReference>();
-        const requiredRefsByEntry = compiledEntries.map(
-          () => new Set<PluginReference>()
+        if (isStatic) staticDescriptors.add(record.descriptor);
+        mappedTemplates.push(
+          Object.freeze({
+            entryIndex: entryIndex ?? -1,
+            explicit: record.explicit,
+            name: record.descriptor.name,
+            order: record.order,
+            requiredBy: record.requiredBy,
+            slotOwners: record.slotOwners,
+            ...(isStatic
+              ? {
+                  staticTemplate: Object.freeze({
+                    createPortal: record.createPortal,
+                    definition: record.definition,
+                    descriptor: record.descriptor,
+                    explicit: record.explicit,
+                    name: record.descriptor.name,
+                    order: record.order,
+                    requiredBy: record.requiredBy,
+                    slotOwners: record.slotOwners,
+                    sources: record.sources,
+                  }),
+                }
+              : {}),
+          })
         );
-        const entryIndexByRef = new Map<PluginReference, number>();
+      }
+    }
 
-        compiledEntries.forEach((entry, i) => {
-          entryIndexByRef.set(entry.descriptor, i);
-          for (const source of entry.sources) entryIndexByRef.set(source, i);
-        });
+    if (allDirect) {
+      const allConflictRefs = new Set<PluginReference>();
+      const requiredRefsByEntry = compiledEntries.map(
+        () => new Set<PluginReference>()
+      );
+      const entryIndexByRef = new Map<PluginReference, number>();
 
-        for (const record of orderedForCache) {
-          for (const conflict of record.definition.conflicts ?? []) {
-            allConflictRefs.add(conflict);
-          }
-          for (const dep of record.definition.dependencies ?? []) {
-            const targetIndex = entryIndexByRef.get(dep);
+      compiledEntries.forEach((entry, i) => {
+        entryIndexByRef.set(entry.descriptor, i);
+        for (const source of entry.sources) entryIndexByRef.set(source, i);
+      });
 
-            if (targetIndex !== undefined) {
-              requiredRefsByEntry[targetIndex].add(dep);
-            }
+      for (const record of orderedForCache) {
+        for (const conflict of record.definition.conflicts ?? []) {
+          allConflictRefs.add(conflict);
+        }
+        for (const dep of record.definition.dependencies ?? []) {
+          const targetIndex = entryIndexByRef.get(dep);
+
+          if (targetIndex !== undefined) {
+            requiredRefsByEntry[targetIndex].add(dep);
           }
         }
-
-        structuralTrieNode.value = Object.freeze({
-          allConflictRefs,
-          blueprintsByBase: createBlueprintMap(
-            configurationEditor,
-            createdBlueprint
-          ),
-          entryChecks: Object.freeze(
-            compiledEntries.map((entry, index) =>
-              Object.freeze({
-                conflicts: Object.freeze([
-                  ...(entry.definition.conflicts ?? []),
-                ]),
-                dependencies: Object.freeze([
-                  ...(entry.definition.dependencies ?? []),
-                ]),
-                name: entry.descriptor.name,
-                requiredRefs: Object.freeze([...requiredRefsByEntry[index]]),
-                sourcesLength: entry.sources.length,
-              })
-            )
-          ),
-          nextOrder,
-          orderedTemplates: Object.freeze(mappedTemplates),
-          staticDescriptors,
-        });
       }
+
+      structuralTrieNode.value = Object.freeze({
+        aliasedDependencies: Object.freeze(aliasedDependencies),
+        allConflictRefs,
+        blueprintsByBase: createBlueprintMap(
+          configurationEditor,
+          createdBlueprint
+        ),
+        entryChecks: Object.freeze(
+          compiledEntries.map((entry, index) =>
+            Object.freeze({
+              conflicts: Object.freeze([...(entry.definition.conflicts ?? [])]),
+              dependencies: Object.freeze([
+                ...(entry.definition.dependencies ?? []),
+              ]),
+              name: entry.descriptor.name,
+              requiredRefs: Object.freeze([...requiredRefsByEntry[index]]),
+              sourcesLength: entry.sources.length,
+            })
+          )
+        ),
+        nextOrder,
+        orderedTemplates: Object.freeze(mappedTemplates),
+        staticDescriptors,
+      });
     }
   }
 
   return publication;
-};
-
-const INITIAL_AUTHORED_ENTRIES_TRIE_ROOT: WeakTrieNode<
-  readonly InternalCompiledPluginPublicationEntry[]
-> = {};
-
-const getSharedInitialAuthoredEntries = (
-  plugins: readonly PluginReference[]
-): readonly InternalCompiledPluginPublicationEntry[] => {
-  let node = INITIAL_AUTHORED_ENTRIES_TRIE_ROOT;
-
-  for (const plugin of plugins) node = stepWeakTrie(node, plugin);
-
-  return (node.value ??= Object.freeze(
-    plugins.map((plugin) => getDefined(createAuthoredPluginInput(plugin)))
-  ));
 };
 
 /**
@@ -2583,7 +2501,9 @@ export const prepareInitialPluginPublication = (
 ): PreparedPluginPublication =>
   prepareScopedPluginPublication(
     editor,
-    getSharedInitialAuthoredEntries(normalizePluginInput(input)),
+    normalizePluginInput(input).map((plugin) =>
+      getDefined(createAuthoredPluginInput(plugin))
+    ),
     {
       initialPublication: true,
       initializeDocument,

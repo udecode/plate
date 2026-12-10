@@ -2038,10 +2038,6 @@ export class EditableDOMRuntime {
     return this.rootRuntime.runUnobservedDOMMutation(callback);
   }
 
-  releaseDisposable(key: string) {
-    this.rootRuntime.releaseDisposable(key);
-  }
-
   hasForeignComposing(): boolean {
     return hasComposingForeignSurfaceForRoot(this.rootRef.current);
   }

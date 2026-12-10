@@ -14,8 +14,8 @@ import type {
   PluginFormatContext,
 } from '../../lib/plugin';
 import {
-  type CompiledHtmlPlan,
   compilePlateHtmlFormat,
+  type HtmlBlueprintPlanCache,
   SHARED_HTML_DATA_TRANSFER_FORMAT,
 } from '../../lib/plugins/html/HtmlPlugin';
 import { serializePlatePlainTextSlice } from './compilePlainTextMappings';
@@ -296,7 +296,7 @@ type CompiledCustomFormatPlugin = ReturnType<
 export type CompiledPlateFormatBlueprint = {
   customFormatPlugins?: readonly CompiledCustomFormatPlugin[];
   customFormatSources?: readonly unknown[];
-  htmlPlansByBindings?: WeakMap<object, Map<string, CompiledHtmlPlan>>;
+  htmlPlansByBindings?: HtmlBlueprintPlanCache;
 };
 
 const getSharedFormatContext = (
@@ -339,9 +339,7 @@ export const compilePlateFormats = (
   plugins: readonly AnyBasePlugin[],
   blueprintFormats?: CompiledPlateFormatBlueprint
 ) => {
-  let htmlPlansByBindings:
-    | WeakMap<object, Map<string, CompiledHtmlPlan>>
-    | undefined;
+  let htmlPlansByBindings: HtmlBlueprintPlanCache | undefined;
 
   if (blueprintFormats) {
     blueprintFormats.htmlPlansByBindings ??= new WeakMap();

@@ -639,6 +639,7 @@ export class TopologyBuilder {
   private readonly hasContentRootOwners: boolean;
   private holders: ReadonlyArray<UniqueHashMap<Holders>>;
   private holdersOwned: boolean;
+  private readonly inFlightKeys = new Map<number, NodeKey>();
   keys: RangeMap<number>;
   private lastBulkKey = -1;
   private ownerOrder: OwnerOrderVersion;
@@ -863,8 +864,14 @@ export class TopologyBuilder {
   }
 
   cellOfKey(nodeKey: NodeKey) {
+    this.flushBulkKeys();
     this.flushPendingKeys();
-    return readCellOfKey(this, nodeKey);
+    const cell = keyCell(this, nodeKey);
+
+    if (cell === undefined) return undefined;
+    if (this.inFlightKeys.get(cell) === nodeKey) return cell;
+
+    return readCell(this, cell).key === nodeKey ? cell : undefined;
   }
 
   private flushBulkKeys() {
@@ -1742,7 +1749,10 @@ export class TopologyBuilder {
     const cell = takeCellAddress();
     const nodeKey = keyOf(node, path);
 
-    if (nodeKey) this.setKey(nodeKey, cell);
+    if (nodeKey) {
+      this.setKey(nodeKey, cell);
+      this.inFlightKeys.set(cell, nodeKey);
+    }
     let childSummary: TypeSummary | null = null;
     let children = NO_TREE;
     let soleChild = false;
@@ -1781,6 +1791,7 @@ export class TopologyBuilder {
       sole: soleChild,
       sum: summary,
     });
+    if (nodeKey) this.inFlightKeys.delete(cell);
     if (!this.bulk) this.reorderOwnersOf(kind);
     this.holdAll(cell, held);
     return { address: cell, summary };

@@ -503,6 +503,19 @@ export const registerAuthoredPlugin = <
   return descriptor;
 };
 
+export const cloneAuthoredPluginDescriptor = <T extends PluginReference>(
+  source: T
+): T => {
+  const definition = PLUGIN_AUTHORED_DEFINITIONS.get(source);
+
+  if (!definition) return source;
+  const descriptor = brandPluginDescriptor(Object.assign({}, source));
+
+  PLUGIN_AUTHORED_DEFINITIONS.set(descriptor, definition);
+
+  return descriptor;
+};
+
 /** Compile one owner-authored descriptor into an editor-local publication. */
 export const compilePluginInput = <
   TEditor extends BaseEditor<any, any> = Editor,

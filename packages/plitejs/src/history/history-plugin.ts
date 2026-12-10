@@ -92,6 +92,7 @@ import {
   type NativeGroupingInput,
   nativeGroupingInput,
 } from '../core/native-grouping-input';
+import { cloneAuthoredPluginDescriptor } from '../core/plugin-definition';
 import {
   getCompiledEditorSchema,
   getPluginRegistry,
@@ -4628,9 +4629,11 @@ export const history = <const TEnabled extends boolean | undefined = undefined>(
   options: HistoryOptions<TEnabled> = {}
 ): HistoryPlugin<TEnabled> => {
   if (Reflect.ownKeys(options).length === 0) {
-    return (defaultHistoryPlugin ??= createHistoryPlugin(
-      {}
-    )) as unknown as HistoryPlugin<TEnabled>;
+    defaultHistoryPlugin ??= createHistoryPlugin({});
+
+    return cloneAuthoredPluginDescriptor(
+      defaultHistoryPlugin
+    ) as unknown as HistoryPlugin<TEnabled>;
   }
 
   return createHistoryPlugin(options);

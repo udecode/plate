@@ -1,5 +1,6 @@
 import type {
   EditorSchemaElementStructure,
+  EditorSchemaIdentity,
   EditorSchemaUnknownPolicy,
   PropertyValueDescriptor,
   SchemaContentRootOwnership,
@@ -11,12 +12,14 @@ import {
   canonicalContentProgram,
   canonicalSchemaElementBehavior,
   canonicalSlicePolicy,
+  declaredContractBehavior,
   hashSchemaIdentityString,
   stableStringify,
 } from './canonical';
 import { canonicalDescriptor } from './properties';
 import { canonicalTarget } from './targets';
 import {
+  type CompiledEditorSchema,
   type CompiledSchemaContentProgram,
   type CompiledSchemaProperty,
   type CompiledSchemaPropertyMergeStrategy,
@@ -163,4 +166,50 @@ export const computeSchemaFingerprint = (
   };
 
   return `fnv1a64:${hashSchemaIdentityString(stableStringify(canonicalModel))}`;
+};
+
+const SCHEMA_IDENTITIES_BY_META = new WeakMap<object, EditorSchemaIdentity>();
+
+export const readSchemaIdentity = (
+  schema: Pick<
+    CompiledEditorSchema,
+    'elements' | 'identityMeta' | 'primaryRoot' | 'roots' | 'unknown'
+  > &
+    Readonly<{
+      properties: Readonly<{
+        byId: ReadonlyMap<string, SchemaFingerprintPropertyInput>;
+      }>;
+    }>
+): EditorSchemaIdentity => {
+  const { identityMeta } = schema;
+  const cached = SCHEMA_IDENTITIES_BY_META.get(identityMeta);
+
+  if (cached) return cached;
+
+  const fingerprint = computeSchemaFingerprint({
+    elements: [...schema.elements.byType].map(([type, el]) => ({
+      behavior: declaredContractBehavior(el.behavior),
+      content: el.content,
+      contentRoots: [...el.contentRoots],
+      construction: el.construction,
+      groups: el.groups,
+      slice: el.slice,
+      ...(el.structure ? { structure: el.structure } : {}),
+      type,
+    })),
+    groups: [...schema.elements.groups],
+    primaryRootContent: schema.primaryRoot.content,
+    properties: [...schema.properties.byId.values()],
+    roots: [...schema.roots.values()],
+    storageRevision: 4,
+    unknown: schema.unknown,
+  });
+  const identity: EditorSchemaIdentity = Object.freeze({
+    ...identityMeta,
+    fingerprint,
+  });
+
+  SCHEMA_IDENTITIES_BY_META.set(identityMeta, identity);
+
+  return identity;
 };

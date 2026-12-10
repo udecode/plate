@@ -1,4 +1,3 @@
-import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import { getDefined } from '../../internal/get-defined';
 import { freezeMap, freezeSet, freezeSetMap } from '../freeze-collections';
 import { profileCoreDuration } from '../profiling';
@@ -7,11 +6,10 @@ import {
   createReservedElementIdProperty,
   type ElementIdMint,
 } from '../reserved-element-id';
-import { declaredContractBehavior } from './canonical';
 import { compileSchemaElementsAndPrograms } from './compile-elements';
 import { compileSchemaPropertiesAndElements } from './compile-properties';
 import { retypeDropOf } from './derived-queries';
-import { computeSchemaFingerprint } from './fingerprint';
+import { readSchemaIdentity } from './fingerprint';
 import { prepareEditorSchemaRecords } from './overrides';
 import { compilePropertyLookup } from './properties';
 import {
@@ -40,7 +38,6 @@ const compileEditorSchemaInternal = (
     frozenPrograms,
     groupParents,
     mutableGroups,
-    primaryProgram,
     rootNames,
     textGroups,
     unknownPolicy,
@@ -134,42 +131,6 @@ const compileEditorSchemaInternal = (
         kind: 'named' as const,
         version: definition.version,
       });
-  let cachedIdentity: EditorSchemaIdentity | undefined;
-  const getIdentity = (): EditorSchemaIdentity => {
-    if (cachedIdentity) return cachedIdentity;
-    const fingerprint = computeSchemaFingerprint({
-      elements: [...elements.byType].map(([type, element]) => ({
-        behavior: declaredContractBehavior(element.behavior),
-        content: element.content,
-        contentRoots: [...element.contentRoots],
-        construction: element.construction,
-        groups: element.groups,
-        slice: element.slice,
-        ...(element.structure ? { structure: element.structure } : {}),
-        type,
-      })),
-      groups: [...frozenGroups],
-      primaryRootContent: primaryProgram,
-      properties: compiledProperties,
-      roots: [...frozenRoots].map(([name, root]) => ({
-        content: root.content,
-        name,
-      })),
-      storageRevision: 4,
-      unknown: unknownPolicy,
-    });
-    cachedIdentity =
-      identityMeta.kind === 'derived'
-        ? Object.freeze({ fingerprint, kind: 'derived' as const })
-        : Object.freeze({
-            fingerprint,
-            id: identityMeta.id,
-            kind: 'named' as const,
-            version: identityMeta.version,
-          });
-
-    return cachedIdentity;
-  };
 
   for (const property of mutableProperties) {
     const refusal = property.lifecycle.unique
@@ -193,11 +154,11 @@ const compileEditorSchemaInternal = (
   const mint = elementIdMint ?? createElementIdMint();
   const reservedElementId = createReservedElementIdProperty(mint);
 
-  return Object.freeze({
+  const compiled: CompiledEditorSchema = Object.freeze({
     diagnostics: Object.freeze([]),
     elementIdMint: mint,
     elements,
-    getIdentity,
+    getIdentity: () => readSchemaIdentity(compiled),
     identityMeta,
     primaryRoot: Object.freeze({
       content: getDefined(frozenPrograms.get('root')),
@@ -220,6 +181,8 @@ const compileEditorSchemaInternal = (
     unknown: unknownPolicy,
     vocabulary,
   });
+
+  return compiled;
 };
 
 export const compileEditorSchemaContributions = (

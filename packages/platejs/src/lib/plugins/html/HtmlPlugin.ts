@@ -313,14 +313,19 @@ export const decodeHtmlDataTransfer = (context: DataTransferDecodeContext) => {
   );
 };
 
-export type CompiledHtmlPlan = Readonly<{
+type CompiledHtmlPlan = Readonly<{
   matcherIndex: ReturnType<typeof compileMatcherIndex>;
   prepareDocument: readonly CompiledHtmlRule[];
   rules: readonly CompiledHtmlRule[];
   serializerIndex: ReturnType<typeof compileSerializerIndex>;
 }>;
 
-type HtmlBlueprintPlanCache = WeakMap<object, Map<string, CompiledHtmlPlan>>;
+type HtmlPlanTrieNode = {
+  byBlockType?: Map<string, CompiledHtmlPlan>;
+  children?: WeakMap<object, HtmlPlanTrieNode>;
+};
+
+export type HtmlBlueprintPlanCache = WeakMap<object, HtmlPlanTrieNode>;
 
 type PendingPlateHtml = Readonly<{
   blueprintPlans?: HtmlBlueprintPlanCache;
@@ -434,26 +439,83 @@ const buildCompiledHtmlPlan = (
   };
 };
 
-const getBlueprintHtmlPlan = (
+const resolveHtmlPlanTrieNode = (
   blueprintPlans: HtmlBlueprintPlanCache | undefined,
   bindings: object,
-  cacheKey: string
-): CompiledHtmlPlan | undefined => blueprintPlans?.get(bindings)?.get(cacheKey);
+  plugins: readonly AnyBasePlugin[],
+  create: boolean
+): HtmlPlanTrieNode | undefined => {
+  if (!blueprintPlans) return undefined;
+  let current = blueprintPlans.get(bindings);
 
-const setBlueprintHtmlPlan = (
-  blueprintPlans: HtmlBlueprintPlanCache | undefined,
-  bindings: object,
-  cacheKey: string,
-  plan: CompiledHtmlPlan
-): void => {
-  if (!blueprintPlans) return;
-  let byBlockType = blueprintPlans.get(bindings);
-
-  if (!byBlockType) {
-    byBlockType = new Map();
-    blueprintPlans.set(bindings, byBlockType);
+  if (!current) {
+    if (!create) return undefined;
+    blueprintPlans.set(bindings, (current = {}));
   }
-  byBlockType.set(cacheKey, plan);
+  let node: HtmlPlanTrieNode = current;
+
+  for (const plugin of plugins) {
+    const { htmlMappingContributions } = getPluginDescriptorMetadata(
+      getRenderOnlyBasePlugin(plugin) ?? plugin
+    );
+
+    if (htmlMappingContributions.length === 0) continue;
+    const children =
+      node.children ?? (create ? (node.children = new WeakMap()) : undefined);
+
+    if (!children) return undefined;
+    let next = children.get(htmlMappingContributions);
+
+    if (!next) {
+      if (!create) return undefined;
+      children.set(htmlMappingContributions, (next = {}));
+    }
+    node = next;
+  }
+
+  return node;
+};
+
+const resolveCompiledHtmlPlan = (
+  editor: Editor,
+  model: CompiledPlateModel,
+  plugins: readonly AnyBasePlugin[],
+  defaultBlockType: string | null,
+  blueprintPlans?: HtmlBlueprintPlanCache
+): CompiledHtmlPlan => {
+  const cacheKey = defaultBlockType ?? '';
+  const allHtmlOwnersStatic = hasOnlyStaticHtmlOwners(plugins);
+  const cached = allHtmlOwnersStatic
+    ? resolveHtmlPlanTrieNode(
+        blueprintPlans,
+        model.bindings,
+        plugins,
+        false
+      )?.byBlockType?.get(cacheKey)
+    : undefined;
+
+  if (cached) return cached;
+
+  const built = buildCompiledHtmlPlan(
+    editor,
+    model,
+    plugins,
+    defaultBlockType,
+    allHtmlOwnersStatic
+  );
+
+  if (!built.planIsEditorBound) {
+    const node = resolveHtmlPlanTrieNode(
+      blueprintPlans,
+      model.bindings,
+      plugins,
+      true
+    );
+
+    if (node) (node.byBlockType ??= new Map()).set(cacheKey, built.plan);
+  }
+
+  return built.plan;
 };
 
 const ensureCompiledPlateHtml = (
@@ -471,36 +533,17 @@ const ensureCompiledPlateHtml = (
 
   if (!pending) return null;
 
-  const defaultBlockType = resolveDefaultHtmlBlockType(
-    editor,
-    schemaApi,
-    readState
+  const plan = resolveCompiledHtmlPlan(
+    pending.editor,
+    model,
+    pending.plugins,
+    resolveDefaultHtmlBlockType(editor, schemaApi, readState),
+    pending.blueprintPlans
   );
-  const cacheKey = defaultBlockType ?? '';
-  const { blueprintPlans, plugins } = pending;
-  const allHtmlOwnersStatic = hasOnlyStaticHtmlOwners(plugins);
-  let plan = allHtmlOwnersStatic
-    ? getBlueprintHtmlPlan(blueprintPlans, model.bindings, cacheKey)
-    : undefined;
-
-  if (!plan) {
-    const built = buildCompiledHtmlPlan(
-      pending.editor,
-      model,
-      plugins,
-      defaultBlockType,
-      allHtmlOwnersStatic
-    );
-
-    ({ plan } = built);
-    if (!built.planIsEditorBound) {
-      setBlueprintHtmlPlan(blueprintPlans, model.bindings, cacheKey, plan);
-    }
-  }
 
   HTML_FORMAT_CONTEXT_BY_EDITOR.set(
     getPlateRuntimeOwner(editor),
-    createPluginFormatOperationContext(pending.editor, model, plugins)
+    createPluginFormatOperationContext(pending.editor, model, pending.plugins)
   );
   COMPILED_PLATE_HTML.set(model.revision, plan);
   PENDING_PLATE_HTML.delete(model.revision);
@@ -519,39 +562,17 @@ export const compilePlateHtmlFormat = (
   }
 
   const owner = getPlateRuntimeOwner(editor);
-  const defaultBlockType = resolveDefaultHtmlBlockType(editor);
-  const cacheKey = defaultBlockType ?? '';
-  const allHtmlOwnersStatic = hasOnlyStaticHtmlOwners(plugins);
-  const validatedPlan = allHtmlOwnersStatic
-    ? getBlueprintHtmlPlan(blueprintPlans, model.bindings, cacheKey)
-    : undefined;
 
-  if (!validatedPlan) {
-    const built = buildCompiledHtmlPlan(
-      owner,
-      model,
-      plugins,
-      defaultBlockType,
-      allHtmlOwnersStatic
-    );
-
-    if (!built.planIsEditorBound) {
-      setBlueprintHtmlPlan(
-        blueprintPlans,
-        model.bindings,
-        cacheKey,
-        built.plan
-      );
-    }
-  }
-
+  resolveCompiledHtmlPlan(
+    owner,
+    model,
+    plugins,
+    resolveDefaultHtmlBlockType(editor),
+    blueprintPlans
+  );
   PENDING_PLATE_HTML.set(
     model.revision,
-    Object.freeze({
-      blueprintPlans,
-      editor: owner,
-      plugins,
-    })
+    Object.freeze({ blueprintPlans, editor: owner, plugins })
   );
 };
 

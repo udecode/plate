@@ -16,10 +16,9 @@ import {
   persistentMapSet,
 } from './persistent-map';
 import { profileCoreDuration } from './profiling';
-import {
-  type CompiledEditorSchema,
-  type CompiledSchemaContentProgram,
-  getSchemaIdentityToken,
+import type {
+  CompiledEditorSchema,
+  CompiledSchemaContentProgram,
 } from './schema-compiler';
 import { countCoreWork } from './work';
 
@@ -186,10 +185,8 @@ const freezeIndex = ({ childRoots, issues }: MutableIndex) =>
 
 const schemaIndexes = new WeakMap<
   DocumentIndex,
-  Map<string, Map<RootKey, ElementOwnedRootIndex>>
+  WeakMap<object, Map<number, Map<RootKey, ElementOwnedRootIndex>>>
 >();
-const schemaIndexKey = (schema: CompiledEditorSchema) =>
-  `${getSchemaIdentityToken(schema.identityMeta)}:${schema.revision}`;
 
 const cacheIndex = (
   schema: CompiledEditorSchema,
@@ -200,15 +197,20 @@ const cacheIndex = (
   let bySchema = schemaIndexes.get(document);
 
   if (!bySchema) {
-    bySchema = new Map();
+    bySchema = new WeakMap();
     schemaIndexes.set(document, bySchema);
   }
-  const key = schemaIndexKey(schema);
-  let byRoot = bySchema.get(key);
+  let byRevision = bySchema.get(schema.identityMeta);
+
+  if (!byRevision) {
+    byRevision = new Map();
+    bySchema.set(schema.identityMeta, byRevision);
+  }
+  let byRoot = byRevision.get(schema.revision);
 
   if (!byRoot) {
     byRoot = new Map();
-    bySchema.set(key, byRoot);
+    byRevision.set(schema.revision, byRoot);
   }
   byRoot.set(root, index);
 
@@ -220,7 +222,11 @@ const getElementOwnedRootIndex = (
   root: RootKey,
   document: DocumentIndex
 ) =>
-  schemaIndexes.get(document)?.get(schemaIndexKey(schema))?.get(root) ?? null;
+  schemaIndexes
+    .get(document)
+    ?.get(schema.identityMeta)
+    ?.get(schema.revision)
+    ?.get(root) ?? null;
 
 const getElementType = (element: { type?: unknown }) =>
   typeof element.type === 'string' && element.type.length > 0

@@ -35,6 +35,7 @@ import {
   getEditorRuntimeOwner,
 } from './editor-runtime';
 import { getViewLensSession } from './lens-host';
+import { flushDeferredSpecBookmarks } from './owner-store';
 import { toInternalRoot, toPublicRoot } from './public-root';
 import {
   getActiveEditorTransaction,
@@ -1182,7 +1183,10 @@ export const restoreHistoryCarets = (
   target: 'after' | 'before'
 ) => {
   const owner = getEditorRuntimeOwner(editor);
-  const { caret } = getDefined(getTransactionSpecContext(owner));
+  const specContext = getDefined(getTransactionSpecContext(owner));
+
+  flushDeferredSpecBookmarks(specContext);
+  const { caret } = specContext;
   const value = () => getEditorDocumentValue(owner);
   const writes: BookmarkWrite[] = [];
 
