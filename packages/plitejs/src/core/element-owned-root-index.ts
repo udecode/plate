@@ -16,9 +16,10 @@ import {
   persistentMapSet,
 } from './persistent-map';
 import { profileCoreDuration } from './profiling';
-import type {
-  CompiledEditorSchema,
-  CompiledSchemaContentProgram,
+import {
+  type CompiledEditorSchema,
+  type CompiledSchemaContentProgram,
+  getSchemaIdentityToken,
 } from './schema-compiler';
 import { countCoreWork } from './work';
 
@@ -188,7 +189,7 @@ const schemaIndexes = new WeakMap<
   Map<string, Map<RootKey, ElementOwnedRootIndex>>
 >();
 const schemaIndexKey = (schema: CompiledEditorSchema) =>
-  `${schema.identity.fingerprint}:${schema.revision}`;
+  `${getSchemaIdentityToken(schema.identityMeta)}:${schema.revision}`;
 
 const cacheIndex = (
   schema: CompiledEditorSchema,

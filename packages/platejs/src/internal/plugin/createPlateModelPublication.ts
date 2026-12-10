@@ -2,6 +2,8 @@ import type {
   EditorStateSchemaApi,
   RuntimePluginReference,
   SchemaPropertyHandle,
+  SchemaPropertyKey,
+  SchemaTarget,
 } from '../../facade';
 import {
   getCompiledEditorSchemaFromApi,
@@ -24,6 +26,7 @@ import type {
   PlateModelPublication,
 } from './compilePlateModel';
 import {
+  assertShortcutDeclaration,
   createPluginInputRules,
   createPluginShortcuts,
 } from './compilePluginInputMaps';
@@ -31,7 +34,10 @@ import type { ShortcutApiOwner } from './createPlateRuntimePlugins';
 import { DOM_HANDLER_PROP_BY_NAME, type DOMHandlerProp } from './domHandlers';
 import { isEditOnly } from './isEditOnlyDisabled';
 import { type PlatePluginCache, STRUCTURAL_RULE_KEYS } from './plateRuntime';
-import { publishPlatePluginDescriptors } from './pluginDescriptorSnapshot';
+import {
+  type RenderSnapshotTrieNode,
+  resolvePublishedPluginList,
+} from './pluginDescriptorSnapshot';
 import {
   getRenderOnlyBasePlugin,
   isStaticResolvedPlugin,
@@ -50,12 +56,38 @@ type MutablePlatePluginCache = MutableDeep<
 > &
   Pick<PlatePluginCache, 'contentAttributes'>;
 
+const PLUGIN_SLOT_KEYS = [
+  'afterContainer',
+  'afterEditable',
+  'afterNodeChildren',
+  'beforeContainer',
+  'beforeEditable',
+  'caret',
+  'wrapContent',
+  'wrapNode',
+  'wrapNodeChildren',
+  'wrapRoot',
+] as const;
+
+const RESERVED_CONTENT_ATTRIBUTES = new Set([
+  'placeholder',
+  'data-editor',
+  'data-editor-node',
+  'data-editor-root',
+  'data-editor-format-painter',
+  'data-editor-viewport-selection',
+  'data-readonly',
+  'aria-disabled',
+  'aria-multiline',
+  'aria-readonly',
+]);
+
 export const createMutablePlatePluginCache = (): MutablePlatePluginCache => {
   const rules: Record<string, string[]> = {};
+  const slots: Record<string, string[]> = {};
 
-  for (const key of STRUCTURAL_RULE_KEYS) {
-    rules[key] = [];
-  }
+  for (const key of STRUCTURAL_RULE_KEYS) rules[key] = [];
+  for (const key of PLUGIN_SLOT_KEYS) slots[key] = [];
 
   return {
     contentAttributes: { editable: {}, readOnly: {} },
@@ -72,107 +104,149 @@ export const createMutablePlatePluginCache = (): MutablePlatePluginCache => {
       textAttributeMarks: [],
       textRenderers: [],
     },
-    slots: {
-      afterContainer: [],
-      afterEditable: [],
-      afterNodeChildren: [],
-      beforeContainer: [],
-      beforeEditable: [],
-      caret: [],
-      wrapContent: [],
-      wrapNode: [],
-      wrapNodeChildren: [],
-      wrapRoot: [],
-    },
+    slots: slots as unknown as MutablePlatePluginCache['slots'],
     rules: rules as unknown as MutablePlatePluginCache['rules'],
     useViewElementAttributes: [],
   };
+};
+
+const sameSchemaPropertyKey = (
+  left: SchemaPropertyKey,
+  right: SchemaPropertyKey
+): boolean =>
+  left === right ||
+  (typeof left !== 'string' &&
+    typeof right !== 'string' &&
+    left.prefix === right.prefix);
+
+const sameSchemaTarget = (
+  left: SchemaTarget | undefined,
+  right: SchemaTarget | undefined
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right || left.kind !== right.kind) return false;
+  if (left.kind === 'group') return left.group === (right as typeof left).group;
+  if (left.kind === 'type') return left.type === (right as typeof left).type;
+  if (left.kind === 'root') return left.root === (right as typeof left).root;
+  if (left.kind === 'types') {
+    const r = (right as typeof left).types;
+
+    return (
+      left.types.length === r.length && left.types.every((t, i) => t === r[i])
+    );
+  }
+  if (left.kind === 'not' || left.kind === 'parent') {
+    return sameSchemaTarget(left.target, (right as typeof left).target);
+  }
+  const r = (right as typeof left).targets;
+
+  return (
+    left.targets.length === r.length &&
+    left.targets.every((child, i) => sameSchemaTarget(child, r[i]))
+  );
 };
 
 const publishCompiledSchemaHandles = (
   model: CompiledPlateModel,
   compiledSchema: NonNullable<ReturnType<typeof getCompiledEditorSchemaFromApi>>
 ): CompiledPlateModel => {
-  const compiledProperties = [...compiledSchema.properties.byId.values()];
+  const { byId } = compiledSchema.properties;
+  type CompiledProp = NonNullable<ReturnType<typeof byId.get>>;
+  let byOwnerCache: Map<string, CompiledProp[]> | undefined;
+  const getByOwner = (owner: string): readonly CompiledProp[] => {
+    if (!byOwnerCache) {
+      byOwnerCache = new Map();
+      for (const compiled of byId.values()) {
+        const list = byOwnerCache.get(compiled.owner) ?? [];
+
+        list.push(compiled);
+        byOwnerCache.set(compiled.owner, list);
+      }
+    }
+
+    return byOwnerCache.get(owner) ?? [];
+  };
+
+  let anyBindingChanged = false;
   const bindings = model.bindings.map((binding) => {
-    const properties = Object.freeze(
-      binding.properties.map((property) => {
-        const { id } = schemaDefinition.handle.property(property);
-        const matches = compiledProperties.filter(
-          (compiled) => compiled.owner === binding.name && compiled.id === id
+    const handleEntries = Object.entries(binding.propertyHandles);
+
+    if (
+      binding.properties.length === 0 &&
+      handleEntries.length === 0 &&
+      !binding.propertyKey
+    ) {
+      return binding;
+    }
+
+    let propertiesChanged = false;
+    const nextProperties = binding.properties.map((property) => {
+      const { id } = schemaDefinition.handle.property(property);
+      const compiled = byId.get(id);
+
+      if (!compiled || compiled.owner !== binding.name) {
+        throw new Error(
+          `Plate plugin "${binding.name}" schema property "${id}" did not resolve to one compiled property.`
         );
+      }
+      const compiledTarget = compiled.target ?? undefined;
 
-        if (matches.length !== 1) {
-          throw new Error(
-            `Plate plugin "${binding.name}" schema property "${id}" did not resolve to one compiled property.`
-          );
-        }
-        const compiled = matches[0];
-        const compiledTarget = compiled.target ?? undefined;
+      if (
+        sameSchemaPropertyKey(property.key, compiled.key) &&
+        sameSchemaTarget(property.target, compiledTarget)
+      ) {
+        return property;
+      }
+      propertiesChanged = true;
 
-        if (
-          JSON.stringify(property.key) === JSON.stringify(compiled.key) &&
-          JSON.stringify(property.target ?? null) ===
-            JSON.stringify(compiledTarget ?? null)
-        ) {
-          return property;
-        }
+      return Object.freeze({
+        ...property,
+        key: compiled.key,
+        target: compiledTarget,
+      }) as typeof property;
+    });
 
-        return Object.freeze({
-          ...property,
-          key: compiled.key,
-          target: compiledTarget,
-        }) as typeof property;
-      })
-    );
+    let handlesChanged = false;
     const propertyHandles: Record<string, SchemaPropertyHandle> =
       Object.create(null);
 
-    for (const [localId, handle] of Object.entries(binding.propertyHandles)) {
+    for (const [localId, handle] of handleEntries) {
       if (!handle) continue;
-      const exact = compiledProperties.filter(
-        (property) =>
-          property.owner === binding.name && property.id === handle.id
-      );
-      const matches =
-        exact.length === 1
-          ? exact
-          : compiledProperties.filter(
-              (property) =>
-                property.owner === binding.name &&
-                property.placement === handle.placement &&
-                (typeof property.key === 'string'
-                  ? property.key === handle.key
-                  : typeof handle.key !== 'string' &&
-                    property.key.prefix === handle.key.prefix)
-            );
+      const exact = byId.get(handle.id);
+      let matched: CompiledProp | undefined =
+        exact && exact.owner === binding.name ? exact : undefined;
 
-      if (matches.length !== 1) {
+      if (!matched) {
+        const fallback = getByOwner(binding.name).filter(
+          (candidate) =>
+            candidate.placement === handle.placement &&
+            sameSchemaPropertyKey(candidate.key, handle.key)
+        );
+
+        if (fallback.length === 1) matched = fallback[0];
+      }
+
+      if (!matched) {
         throw new Error(
-          `Plate plugin "${binding.name}" schema property "${localId}" (${
-            handle.id
-          }) did not resolve to one compiled property. Compiled owner candidates: ${
-            compiledProperties
-              .filter((property) => property.owner === binding.name)
-              .map(
-                (property) =>
-                  `${property.id}:${
-                    typeof property.key === 'string'
-                      ? property.key
-                      : `${property.key.prefix}*`
-                  }`
-              )
-              .join(', ') || 'none'
-          }.`
+          `Plate plugin "${binding.name}" schema property "${localId}" (${handle.id}) did not resolve to one compiled property.`
         );
       }
 
-      propertyHandles[localId] = Object.freeze({
-        id: matches[0].id,
-        key: matches[0].key,
-        kind: 'schema-property' as const,
-        placement: matches[0].placement,
-      });
+      if (
+        handle.id === matched.id &&
+        sameSchemaPropertyKey(handle.key, matched.key) &&
+        handle.placement === matched.placement
+      ) {
+        propertyHandles[localId] = handle;
+      } else {
+        handlesChanged = true;
+        propertyHandles[localId] = Object.freeze({
+          id: matched.id,
+          key: matched.key,
+          kind: 'schema-property' as const,
+          placement: matched.placement,
+        });
+      }
     }
     const primaryPropertyHandle = binding.textPropertyId
       ? Object.values(propertyHandles).find(
@@ -191,9 +265,21 @@ const publishCompiledSchemaHandles = (
           })()
       : null;
 
+    if (
+      !propertiesChanged &&
+      !handlesChanged &&
+      propertyKey === binding.propertyKey
+    ) {
+      return binding;
+    }
+
+    anyBindingChanged = true;
+
     return Object.freeze({
       ...binding,
-      properties,
+      properties: propertiesChanged
+        ? Object.freeze(nextProperties)
+        : binding.properties,
       propertyKey,
       propertyHandles: Object.freeze(propertyHandles),
       schema: Object.freeze({
@@ -217,6 +303,9 @@ const publishCompiledSchemaHandles = (
       }),
     });
   });
+
+  if (!anyBindingChanged) return model;
+
   const byName: Record<string, (typeof bindings)[number]> = Object.create(null);
   const byType: Record<string, (typeof bindings)[number]> = Object.create(null);
   const byKey: Record<string, (typeof bindings)[number]> = Object.create(null);
@@ -281,40 +370,51 @@ const isGenericElementToggleEligible = (
   );
 };
 
-const PUBLISHED_SCHEMA_HANDLES_CACHE = new WeakMap<
-  CompiledPlateModel['bindings'],
-  WeakMap<object, WeakMap<object, CompiledPlateModel>>
->();
 const CACHED_SCHEMA_HANDLES_REVISION = Object.freeze({});
+
+type ShortcutRuntimeValue = ReturnType<typeof createPluginShortcuts>;
+
+type CachedStaticPublicationCore = {
+  genericElementToggles: readonly string[];
+  inputRules?: PlateModelPublication['inputRules'];
+  pluginCache: PlatePluginCache;
+  plugins: Readonly<Record<string, AnyBasePlugin>> | null;
+  publishedUpdateMethods: Readonly<Record<string, readonly string[]>>;
+  shortcutRuntimeByApiSig: Map<string, ShortcutRuntimeValue>;
+  sourcePlugins: ReadonlyArray<AnyBasePlugin | null>;
+  updateMethods: Readonly<Record<string, readonly string[] | undefined>>;
+};
+
+export type CompiledPlatePublicationBlueprint = {
+  coreBySchema?: WeakMap<object, CachedStaticPublicationCore>;
+  publishedModelBySchema?: WeakMap<object, CompiledPlateModel>;
+  publishedSnapshotRoot?: RenderSnapshotTrieNode;
+};
 
 const getOrPublishCompiledSchemaHandles = (
   model: CompiledPlateModel,
-  compiledSchema: NonNullable<ReturnType<typeof getCompiledEditorSchemaFromApi>>
+  compiledSchema: NonNullable<
+    ReturnType<typeof getCompiledEditorSchemaFromApi>
+  >,
+  blueprint?: CompiledPlatePublicationBlueprint
 ): CompiledPlateModel => {
-  let byElements = PUBLISHED_SCHEMA_HANDLES_CACHE.get(model.bindings);
+  let bySchema: WeakMap<object, CompiledPlateModel> | undefined;
 
-  if (!byElements) {
-    byElements = new WeakMap();
-    PUBLISHED_SCHEMA_HANDLES_CACHE.set(model.bindings, byElements);
+  if (blueprint) {
+    blueprint.publishedModelBySchema ??= new WeakMap();
+    bySchema = blueprint.publishedModelBySchema;
   }
-
-  let byProperties = byElements.get(compiledSchema.elements);
-
-  if (!byProperties) {
-    byProperties = new WeakMap();
-    byElements.set(compiledSchema.elements, byProperties);
-  }
-
-  let published = byProperties.get(compiledSchema.properties);
+  let published = bySchema?.get(compiledSchema.elements);
 
   if (!published) {
     const built = publishCompiledSchemaHandles(model, compiledSchema);
 
+    if (!bySchema) return built;
     published = Object.freeze({
       ...built,
       revision: CACHED_SCHEMA_HANDLES_REVISION,
     });
-    byProperties.set(compiledSchema.properties, published);
+    bySchema.set(compiledSchema.elements, published);
   }
 
   return Object.freeze({
@@ -322,17 +422,6 @@ const getOrPublishCompiledSchemaHandles = (
     revision: model.revision,
   });
 };
-
-type ShortcutRuntimeValue = ReturnType<typeof createPluginShortcuts>;
-
-type CachedStaticPublicationCore = Readonly<{
-  genericElementToggles: readonly string[];
-  inputRules: PlateModelPublication['inputRules'];
-  pluginCache: PlatePluginCache;
-  plugins: Readonly<Record<string, AnyBasePlugin>> | null;
-  publishedUpdateMethods: Readonly<Record<string, readonly string[]>>;
-  shortcutRuntimeByApiSig: Map<string, ShortcutRuntimeValue>;
-}>;
 
 const buildShortcutApiSignature = (
   publishedPluginList: readonly AnyBasePlugin[],
@@ -360,88 +449,75 @@ const buildShortcutApiSignature = (
   return sig;
 };
 
-type PublicationCoreTrieNode = {
-  byKey?: WeakMap<
-    object,
-    WeakMap<object, WeakMap<object, CachedStaticPublicationCore>>
-  >;
-  children?: WeakMap<object, PublicationCoreTrieNode>;
-};
-
-const PUBLICATION_CORE_TRIE_ROOT: PublicationCoreTrieNode = {};
-const MINIMAL_PUBLICATION_TOKENS = new Map<string, object>();
-
-const getMinimalPublicationToken = (sig: string): object => {
-  let token = MINIMAL_PUBLICATION_TOKENS.get(sig);
-
-  if (!token) {
-    token = Object.freeze({});
-    if (MINIMAL_PUBLICATION_TOKENS.size < 256) {
-      MINIMAL_PUBLICATION_TOKENS.set(sig, token);
+const assertShortcutDeclarations = (
+  pluginList: readonly AnyBasePlugin[]
+): void => {
+  for (const plugin of pluginList) {
+    if (!plugin.shortcuts) continue;
+    for (const [originalKey, hotkey] of Object.entries(plugin.shortcuts)) {
+      if (hotkey && typeof hotkey === 'object') {
+        assertShortcutDeclaration(`${plugin.name}.${originalKey}`, hotkey);
+      }
     }
   }
-
-  return token;
 };
-
-const hasNoOwnKeys = (value: unknown): boolean =>
-  !value || (typeof value === 'object' && Reflect.ownKeys(value).length === 0);
 
 const isSameRenderCoreMetadata = (
   plugin: AnyBasePlugin,
   base: AnyBasePlugin
 ): boolean =>
-  plugin.render.contentAttributes === base.render.contentAttributes &&
-  (plugin.render.mark?.placement ?? 'leaf') ===
-    (base.render.mark?.placement ?? 'leaf') &&
-  plugin.render.mark?.leafComponent === base.render.mark?.leafComponent &&
-  plugin.render.mark?.leafAttributes === base.render.mark?.leafAttributes &&
-  plugin.render.mark?.textAttributes === base.render.mark?.textAttributes &&
-  plugin.render.useViewElementAttributes ===
-    base.render.useViewElementAttributes &&
-  plugin.slots === base.slots &&
-  Boolean(plugin.decorate) === Boolean(base.decorate) &&
-  plugin.shortcuts === base.shortcuts &&
-  plugin.inputRules === base.inputRules &&
-  plugin.rules === base.rules &&
-  plugin.on === base.on &&
-  plugin.inject === base.inject &&
-  plugin.editOnly === base.editOnly &&
-  plugin.targetPlugins.length === base.targetPlugins.length;
+  plugin === base ||
+  (plugin.name === base.name &&
+    plugin.render.contentAttributes === base.render.contentAttributes &&
+    (plugin.render.mark?.placement ?? 'leaf') ===
+      (base.render.mark?.placement ?? 'leaf') &&
+    plugin.render.mark?.leafComponent === base.render.mark?.leafComponent &&
+    plugin.render.mark?.leafAttributes === base.render.mark?.leafAttributes &&
+    plugin.render.mark?.textAttributes === base.render.mark?.textAttributes &&
+    plugin.slots === base.slots &&
+    Boolean(plugin.decorate) === Boolean(base.decorate) &&
+    plugin.render.useViewElementAttributes ===
+      base.render.useViewElementAttributes &&
+    plugin.shortcuts === base.shortcuts &&
+    plugin.inputRules === base.inputRules &&
+    plugin.rules === base.rules &&
+    plugin.on === base.on &&
+    plugin.inject === base.inject &&
+    plugin.editOnly === base.editOnly &&
+    plugin.targetPlugins.length === base.targetPlugins.length);
 
-const getPublicationCorePluginKey = (
-  sourcePlugin: AnyBasePlugin,
-  publishedPlugin: AnyBasePlugin
-): object => {
-  const renderBase = getRenderOnlyBasePlugin(sourcePlugin);
+const hasNoOwnKeys = (value: unknown): boolean =>
+  !value || (typeof value === 'object' && Reflect.ownKeys(value).length === 0);
 
-  if (renderBase && isSameRenderCoreMetadata(sourcePlugin, renderBase)) {
-    return renderBase;
+const isMinimalDynamicPlugin = (plugin: AnyBasePlugin): boolean =>
+  (!plugin.inputRules || plugin.inputRules.length === 0) &&
+  hasNoOwnKeys(plugin.shortcuts) &&
+  hasNoOwnKeys(plugin.slots) &&
+  hasNoOwnKeys(plugin.rules) &&
+  hasNoOwnKeys(plugin.on) &&
+  !plugin.inject.nodeProps &&
+  plugin.render.contentAttributes == null &&
+  !plugin.render.mark &&
+  !plugin.render.useViewElementAttributes &&
+  !plugin.decorate;
+
+const matchesCachedCorePlugins = (
+  cached: ReadonlyArray<AnyBasePlugin | null>,
+  current: readonly AnyBasePlugin[]
+): boolean => {
+  if (cached.length !== current.length) return false;
+  for (let i = 0; i < current.length; i += 1) {
+    const prior = cached[i];
+
+    if (prior === null) {
+      if (!isMinimalDynamicPlugin(current[i])) return false;
+      continue;
+    }
+    if (!isSameRenderCoreMetadata(current[i], prior)) return false;
   }
 
-  if (
-    (!publishedPlugin.inputRules || publishedPlugin.inputRules.length === 0) &&
-    hasNoOwnKeys(publishedPlugin.shortcuts) &&
-    hasNoOwnKeys(publishedPlugin.slots) &&
-    hasNoOwnKeys(publishedPlugin.rules) &&
-    hasNoOwnKeys(publishedPlugin.on) &&
-    !publishedPlugin.inject.nodeProps &&
-    publishedPlugin.render.contentAttributes == null &&
-    !publishedPlugin.render.mark &&
-    !publishedPlugin.render.useViewElementAttributes
-  ) {
-    return getMinimalPublicationToken(
-      `${publishedPlugin.name}:${publishedPlugin.decorate ? '1' : '0'}`
-    );
-  }
-
-  return sourcePlugin;
+  return true;
 };
-
-const STATIC_PUBLICATION_CORE_CACHE = new WeakMap<
-  readonly AnyBasePlugin[],
-  WeakMap<object, WeakMap<object, WeakMap<object, CachedStaticPublicationCore>>>
->();
 
 /** Compile the Plate runtime projection published by the schema plugin. */
 export const createPlateModelPublication = (
@@ -457,7 +533,8 @@ export const createPlateModelPublication = (
   >,
   shortcutApiByPlugin: Readonly<Record<string, ShortcutApiOwner | undefined>>,
   updateMethods: Readonly<Record<string, readonly string[] | undefined>>,
-  existingPublishedPluginList?: readonly AnyBasePlugin[]
+  existingPublishedPluginList?: readonly AnyBasePlugin[],
+  blueprint?: CompiledPlatePublicationBlueprint
 ): PlateModelPublication => {
   const compiledSchema = getCompiledEditorSchemaFromApi(schemaApi);
 
@@ -466,52 +543,29 @@ export const createPlateModelPublication = (
   }
   const publishedModel = getOrPublishCompiledSchemaHandles(
     model,
-    compiledSchema
+    compiledSchema,
+    blueprint
   );
-  const publishedPluginList =
-    existingPublishedPluginList ??
-    publishPlatePluginDescriptors(pluginList, publishedModel);
+  const publishedPluginList = resolvePublishedPluginList(
+    pluginList,
+    publishedModel,
+    existingPublishedPluginList,
+    blueprint
+  );
 
-  let core = STATIC_PUBLICATION_CORE_CACHE.get(publishedPluginList)
-    ?.get(compiledSchema.elements)
-    ?.get(compiledSchema.properties)
-    ?.get(updateMethods);
-  let coreExactMatch = Boolean(core);
-  let coreTrieNode: PublicationCoreTrieNode | undefined;
-  let hasSharedCoreKey = false;
-
-  if (!core) {
-    let node = PUBLICATION_CORE_TRIE_ROOT;
-
-    for (let i = 0; i < publishedPluginList.length; i += 1) {
-      const key = getPublicationCorePluginKey(
-        pluginList[i],
-        publishedPluginList[i]
-      );
-
-      if (key !== pluginList[i]) {
-        hasSharedCoreKey = true;
-      }
-      let { children } = node;
-
-      if (!children) {
-        children = new WeakMap();
-        node.children = children;
-      }
-      let next = children.get(key);
-
-      if (!next) {
-        next = {};
-        children.set(key, next);
-      }
-      node = next;
-    }
-    coreTrieNode = node;
-    core = node.byKey
-      ?.get(compiledSchema.elements)
-      ?.get(compiledSchema.properties)
-      ?.get(updateMethods);
-  }
+  const cachedCore = blueprint?.coreBySchema?.get(compiledSchema.elements);
+  let core: CachedStaticPublicationCore | undefined =
+    cachedCore &&
+    cachedCore.updateMethods === updateMethods &&
+    matchesCachedCorePlugins(cachedCore.sourcePlugins, pluginList)
+      ? cachedCore
+      : undefined;
+  const coreExactMatch = Boolean(
+    core &&
+    core.plugins !== null &&
+    core.sourcePlugins.length === pluginList.length &&
+    core.sourcePlugins.every((plugin, index) => plugin === pluginList[index])
+  );
 
   if (!core) {
     const genericElementToggles = Object.freeze(
@@ -548,62 +602,51 @@ export const createPlateModelPublication = (
       plugins[plugin.name] = plugin;
     });
 
-    const leafAttributeMarks: string[] = [];
-    const leafRenderers: string[] = [];
-    const textAttributeMarks: string[] = [];
-    const textRenderers: string[] = [];
+    const pluginCache = createMutablePlatePluginCache();
+    const {
+      containerTypes,
+      leafAttributeMarks,
+      leafRenderers,
+      textAttributeMarks,
+      textRenderers,
+    } = pluginCache.node;
+
     publishedModel.bindings.forEach((binding) => {
       const plugin = plugins[binding.name];
 
-      if (binding.kind === 'none' || !plugin) return;
-      if (binding.kind !== 'mark') return;
-      const markPlacement = plugin.render.mark?.placement ?? 'leaf';
+      if (binding.kind !== 'mark' || !plugin) return;
+      const { mark } = plugin.render;
+      const markPlacement = mark?.placement ?? 'leaf';
 
-      if (markPlacement === 'leaf' || plugin.render.mark?.leafComponent) {
+      if (markPlacement === 'leaf' || mark?.leafComponent) {
         leafRenderers.push(binding.name);
       }
-      if (markPlacement === 'text') {
-        textRenderers.push(binding.name);
-      }
-      if (plugin.render.mark?.leafAttributes) {
-        leafAttributeMarks.push(binding.name);
-      }
-      if (plugin.render.mark?.textAttributes) {
-        textAttributeMarks.push(binding.name);
-      }
+      if (markPlacement === 'text') textRenderers.push(binding.name);
+      if (mark?.leafAttributes) leafAttributeMarks.push(binding.name);
+      if (mark?.textAttributes) textAttributeMarks.push(binding.name);
     });
 
     const blockTypes = compiledSchema.elements.groups.get('block');
-    const containerTypes = publishedModel.bindings.flatMap((binding) => {
-      if (binding.kind !== 'element' || !blockTypes) return [];
 
-      const childTypes = compiledSchema.elements.byType.get(
-        binding.elementType ?? failInvariant('Expected value to be defined')
-      )?.content?.allowedElementTypes;
+    if (blockTypes) {
+      for (const binding of publishedModel.bindings) {
+        if (binding.kind !== 'element' || !binding.elementType) continue;
+        const childTypes = compiledSchema.elements.byType.get(
+          binding.elementType
+        )?.content?.allowedElementTypes;
 
-      if (!childTypes) return [];
-
-      for (const childType of childTypes) {
-        if (blockTypes.has(childType)) {
-          return [
-            binding.elementType ??
-              failInvariant('Expected value to be defined'),
-          ];
+        if (!childTypes) continue;
+        for (const childType of childTypes) {
+          if (blockTypes.has(childType)) {
+            containerTypes.push(binding.elementType);
+            break;
+          }
         }
       }
-
-      return [];
-    });
-    const pluginCache = createMutablePlatePluginCache();
+    }
 
     let contentAttributes = EMPTY_RENDERED_ATTRIBUTES;
     let readOnlyContentAttributes = EMPTY_RENDERED_ATTRIBUTES;
-
-    pluginCache.node.containerTypes.push(...containerTypes);
-    pluginCache.node.leafAttributeMarks.push(...leafAttributeMarks);
-    pluginCache.node.leafRenderers.push(...leafRenderers);
-    pluginCache.node.textAttributeMarks.push(...textAttributeMarks);
-    pluginCache.node.textRenderers.push(...textRenderers);
 
     publishedPluginList.forEach((plugin) => {
       if (plugin.render.contentAttributes != null) {
@@ -616,18 +659,7 @@ export const createPlateModelPublication = (
           );
         }
         for (const name of Object.keys(plugin.render.contentAttributes)) {
-          if (
-            name === 'placeholder' ||
-            name === 'data-editor' ||
-            name === 'data-editor-node' ||
-            name === 'data-editor-root' ||
-            name === 'data-editor-format-painter' ||
-            name === 'data-editor-viewport-selection' ||
-            name === 'data-readonly' ||
-            name === 'aria-disabled' ||
-            name === 'aria-multiline' ||
-            name === 'aria-readonly'
-          ) {
+          if (RESERVED_CONTENT_ATTRIBUTES.has(name)) {
             throw new Error(
               `Content attribute "${name}" is reserved by the editor.`
             );
@@ -659,35 +691,8 @@ export const createPlateModelPublication = (
           pluginCache.inject.nodeProps.text.push(plugin.name);
         }
       }
-      if (plugin.slots.wrapContent) {
-        pluginCache.slots.wrapContent.push(plugin.name);
-      }
-      if (plugin.slots.wrapNode) {
-        pluginCache.slots.wrapNode.push(plugin.name);
-      }
-      if (plugin.slots.wrapRoot) {
-        pluginCache.slots.wrapRoot.push(plugin.name);
-      }
-      if (plugin.slots.afterContainer) {
-        pluginCache.slots.afterContainer.push(plugin.name);
-      }
-      if (plugin.slots.afterEditable) {
-        pluginCache.slots.afterEditable.push(plugin.name);
-      }
-      if (plugin.slots.beforeContainer) {
-        pluginCache.slots.beforeContainer.push(plugin.name);
-      }
-      if (plugin.slots.beforeEditable) {
-        pluginCache.slots.beforeEditable.push(plugin.name);
-      }
-      if (plugin.slots.caret) {
-        pluginCache.slots.caret.push(plugin.name);
-      }
-      if (plugin.slots.wrapNodeChildren) {
-        pluginCache.slots.wrapNodeChildren.push(plugin.name);
-      }
-      if (plugin.slots.afterNodeChildren) {
-        pluginCache.slots.afterNodeChildren.push(plugin.name);
+      for (const slotKey of PLUGIN_SLOT_KEYS) {
+        if (plugin.slots[slotKey]) pluginCache.slots[slotKey].push(plugin.name);
       }
       for (const key of STRUCTURAL_RULE_KEYS) {
         const [family, action] = key.split('.') as [
@@ -765,18 +770,14 @@ export const createPlateModelPublication = (
         textAttributeMarks: freezeList(textAttributeMarks),
         textRenderers: freezeList(textRenderers),
       }),
-      slots: Object.freeze({
-        afterContainer: freezeList(pluginCache.slots.afterContainer),
-        afterEditable: freezeList(pluginCache.slots.afterEditable),
-        afterNodeChildren: freezeList(pluginCache.slots.afterNodeChildren),
-        beforeContainer: freezeList(pluginCache.slots.beforeContainer),
-        beforeEditable: freezeList(pluginCache.slots.beforeEditable),
-        caret: freezeList(pluginCache.slots.caret),
-        wrapContent: freezeList(pluginCache.slots.wrapContent),
-        wrapNode: freezeList(pluginCache.slots.wrapNode),
-        wrapNodeChildren: freezeList(pluginCache.slots.wrapNodeChildren),
-        wrapRoot: freezeList(pluginCache.slots.wrapRoot),
-      }),
+      slots: Object.freeze(
+        Object.fromEntries(
+          PLUGIN_SLOT_KEYS.map((key) => [
+            key,
+            freezeList(pluginCache.slots[key]),
+          ])
+        )
+      ) as PlatePluginCache['slots'],
       rules: Object.freeze(
         Object.fromEntries(
           STRUCTURAL_RULE_KEYS.map((key) => [
@@ -790,77 +791,52 @@ export const createPlateModelPublication = (
       ),
     });
 
-    const hasRenderOnlyOverrides = pluginList.some(
-      (plugin) => getRenderOnlyBasePlugin(plugin) !== undefined
-    );
-    const hasPerEditorPlugins =
-      hasSharedCoreKey ||
-      hasRenderOnlyOverrides ||
-      pluginList.some((plugin) => !isStaticResolvedPlugin(plugin));
-    const inputRuleSourcePlugins = hasRenderOnlyOverrides
-      ? publishedPluginList.map(
-          (published, index) =>
-            getRenderOnlyBasePlugin(pluginList[index]) ?? published
-        )
-      : publishedPluginList;
-    const cachedPluginsMap = hasPerEditorPlugins
-      ? null
-      : Object.freeze(plugins);
+    let hasPerEditorPlugins = false;
+    let canCacheCoreOnBlueprint = Boolean(blueprint);
+    const cachedSourcePlugins: Array<AnyBasePlugin | null> = [];
 
-    core = Object.freeze({
+    for (const plugin of pluginList) {
+      const renderBase = getRenderOnlyBasePlugin(plugin);
+
+      if (!isStaticResolvedPlugin(plugin)) {
+        hasPerEditorPlugins = true;
+        if (canCacheCoreOnBlueprint) {
+          if (isMinimalDynamicPlugin(plugin)) cachedSourcePlugins.push(null);
+          else canCacheCoreOnBlueprint = false;
+        }
+        continue;
+      }
+      if (renderBase) {
+        hasPerEditorPlugins = true;
+        if (
+          canCacheCoreOnBlueprint &&
+          !isSameRenderCoreMetadata(plugin, renderBase)
+        ) {
+          canCacheCoreOnBlueprint = false;
+        }
+      }
+      if (canCacheCoreOnBlueprint) {
+        cachedSourcePlugins.push(renderBase ?? plugin);
+      }
+    }
+
+    core = {
       genericElementToggles,
-      inputRules: snapshotApiValue(
-        createPluginInputRules(inputRuleSourcePlugins)
-      ),
       pluginCache: publishedPluginCache,
-      plugins: cachedPluginsMap,
+      plugins: hasPerEditorPlugins ? null : Object.freeze(plugins),
       publishedUpdateMethods,
       shortcutRuntimeByApiSig: new Map(),
-    });
+      sourcePlugins: Object.freeze(cachedSourcePlugins),
+      updateMethods,
+    };
 
-    coreExactMatch = !hasPerEditorPlugins;
-    let byElements = STATIC_PUBLICATION_CORE_CACHE.get(publishedPluginList);
-
-    if (!byElements) {
-      byElements = new WeakMap();
-      STATIC_PUBLICATION_CORE_CACHE.set(publishedPluginList, byElements);
-    }
-    let byProperties = byElements.get(compiledSchema.elements);
-
-    if (!byProperties) {
-      byProperties = new WeakMap();
-      byElements.set(compiledSchema.elements, byProperties);
-    }
-    let byUpdate = byProperties.get(compiledSchema.properties);
-
-    if (!byUpdate) {
-      byUpdate = new WeakMap();
-      byProperties.set(compiledSchema.properties, byUpdate);
-    }
-    byUpdate.set(updateMethods, core);
-
-    if (coreTrieNode) {
-      let trieByElements = coreTrieNode.byKey;
-
-      if (!trieByElements) {
-        trieByElements = new WeakMap();
-        coreTrieNode.byKey = trieByElements;
-      }
-      let trieByProps = trieByElements.get(compiledSchema.elements);
-
-      if (!trieByProps) {
-        trieByProps = new WeakMap();
-        trieByElements.set(compiledSchema.elements, trieByProps);
-      }
-      let trieByUpdate = trieByProps.get(compiledSchema.properties);
-
-      if (!trieByUpdate) {
-        trieByUpdate = new WeakMap();
-        trieByProps.set(compiledSchema.properties, trieByUpdate);
-      }
-      trieByUpdate.set(updateMethods, core);
+    if (canCacheCoreOnBlueprint && blueprint) {
+      blueprint.coreBySchema ??= new WeakMap();
+      blueprint.coreBySchema.set(compiledSchema.elements, core);
     }
   }
+
+  assertShortcutDeclarations(publishedPluginList);
 
   let publishedPluginsMap = core.plugins;
 
@@ -873,38 +849,82 @@ export const createPlateModelPublication = (
     publishedPluginsMap = Object.freeze(nextPlugins);
   }
 
-  const apiSig = buildShortcutApiSignature(
-    publishedPluginList,
-    shortcutApiByPlugin
-  );
-  let shortcutRuntime = core.shortcutRuntimeByApiSig.get(apiSig);
-
-  if (!shortcutRuntime) {
-    shortcutRuntime = snapshotApiValue(
-      createPluginShortcuts(
-        publishedPluginList,
-        shortcutApiByPlugin,
-        core.publishedUpdateMethods
-      )
+  const resolvedCore = core;
+  let editorShortcutRuntime: ShortcutRuntimeValue | undefined;
+  const getShortcutRuntime = (): ShortcutRuntimeValue => {
+    if (editorShortcutRuntime) return editorShortcutRuntime;
+    const apiSig = buildShortcutApiSignature(
+      publishedPluginList,
+      shortcutApiByPlugin
     );
-    if (core.shortcutRuntimeByApiSig.size < 8) {
-      core.shortcutRuntimeByApiSig.set(apiSig, shortcutRuntime);
-    }
-  }
+    let cached = resolvedCore.shortcutRuntimeByApiSig.get(apiSig);
 
-  return Object.freeze({
+    if (!cached) {
+      cached = snapshotApiValue(
+        createPluginShortcuts(
+          publishedPluginList,
+          shortcutApiByPlugin,
+          resolvedCore.publishedUpdateMethods
+        )
+      );
+      if (resolvedCore.shortcutRuntimeByApiSig.size < 8) {
+        resolvedCore.shortcutRuntimeByApiSig.set(apiSig, cached);
+      }
+    }
+    editorShortcutRuntime = cached;
+
+    return cached;
+  };
+  const getInputRules = (): PlateModelPublication['inputRules'] => {
+    if (resolvedCore.inputRules) return resolvedCore.inputRules;
+    const hasRenderOnlyOverrides = pluginList.some(
+      (plugin) => getRenderOnlyBasePlugin(plugin) !== undefined
+    );
+    const inputRuleSourcePlugins = hasRenderOnlyOverrides
+      ? publishedPluginList.map(
+          (published, index) =>
+            getRenderOnlyBasePlugin(pluginList[index]) ?? published
+        )
+      : publishedPluginList;
+    const compiled = snapshotApiValue(
+      createPluginInputRules(inputRuleSourcePlugins)
+    );
+
+    resolvedCore.inputRules = compiled;
+
+    return compiled;
+  };
+
+  const publication: Record<string, unknown> = {
     apiByPlugin,
     applicationSchema,
-    genericElementToggles: core.genericElementToggles,
+    genericElementToggles: resolvedCore.genericElementToggles,
     identity,
-    inputRules: core.inputRules,
     model: publishedModel,
-    pluginCache: core.pluginCache,
+    pluginCache: resolvedCore.pluginCache,
     pluginInputs,
     pluginList: publishedPluginList,
     plugins: publishedPluginsMap,
-    shortcutTable: shortcutRuntime.shortcutTable,
-    shortcuts: shortcutRuntime.shortcuts,
     updateMethods,
+  };
+
+  Object.defineProperties(publication, {
+    inputRules: {
+      configurable: false,
+      enumerable: true,
+      get: getInputRules,
+    },
+    shortcutTable: {
+      configurable: false,
+      enumerable: true,
+      get: () => getShortcutRuntime().shortcutTable,
+    },
+    shortcuts: {
+      configurable: false,
+      enumerable: true,
+      get: () => getShortcutRuntime().shortcuts,
+    },
   });
+
+  return Object.freeze(publication) as unknown as PlateModelPublication;
 };

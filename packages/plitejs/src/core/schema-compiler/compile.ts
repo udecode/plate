@@ -1,3 +1,4 @@
+import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import { getDefined } from '../../internal/get-defined';
 import { freezeMap, freezeSet, freezeSetMap } from '../freeze-collections';
 import { profileCoreDuration } from '../profiling';
@@ -108,24 +109,6 @@ const compileEditorSchemaInternal = (
       (property) => [property.id, property.lifecycle] as const
     )
   );
-  const fingerprint = computeSchemaFingerprint({
-    elements: [...compiledElements].map(([type, element]) => ({
-      behavior: declaredContractBehavior(element.behavior),
-      content: element.content,
-      contentRoots: [...element.contentRoots],
-      construction: element.construction,
-      groups: element.groups,
-      slice: element.slice,
-      ...(element.structure ? { structure: element.structure } : {}),
-      type,
-    })),
-    groups: [...mutableGroups],
-    primaryRootContent: primaryProgram,
-    properties: compiledProperties,
-    roots: [...roots].map(([name, root]) => ({ content: root.content, name })),
-    storageRevision: 4,
-    unknown: unknownPolicy,
-  });
   const vocabulary = Object.freeze({
     elementTypes: Object.freeze(sortedStrings(elementTypes)),
     groupNames: Object.freeze(sortedStrings(groupParents.keys())),
@@ -133,6 +116,7 @@ const compileEditorSchemaInternal = (
     rootNames: Object.freeze(sortedStrings(rootNames)),
   });
   const frozenGroups = freezeSetMap(mutableGroups);
+  const frozenRoots = freezeMap(roots);
   const elements = Object.freeze({
     allowedChildren: freezeMap(allowedChildren),
     allowedParents: freezeSetMap(allowedParents),
@@ -143,6 +127,49 @@ const compileEditorSchemaInternal = (
     textGroups: freezeSet(textGroups),
     wrapperPlans: freezeMap(wrapperPlans),
   });
+  const identityMeta = isDerivedSchemaDefinition(definition)
+    ? Object.freeze({ kind: 'derived' as const })
+    : Object.freeze({
+        id: definition.id,
+        kind: 'named' as const,
+        version: definition.version,
+      });
+  let cachedIdentity: EditorSchemaIdentity | undefined;
+  const getIdentity = (): EditorSchemaIdentity => {
+    if (cachedIdentity) return cachedIdentity;
+    const fingerprint = computeSchemaFingerprint({
+      elements: [...elements.byType].map(([type, element]) => ({
+        behavior: declaredContractBehavior(element.behavior),
+        content: element.content,
+        contentRoots: [...element.contentRoots],
+        construction: element.construction,
+        groups: element.groups,
+        slice: element.slice,
+        ...(element.structure ? { structure: element.structure } : {}),
+        type,
+      })),
+      groups: [...frozenGroups],
+      primaryRootContent: primaryProgram,
+      properties: compiledProperties,
+      roots: [...frozenRoots].map(([name, root]) => ({
+        content: root.content,
+        name,
+      })),
+      storageRevision: 4,
+      unknown: unknownPolicy,
+    });
+    cachedIdentity =
+      identityMeta.kind === 'derived'
+        ? Object.freeze({ fingerprint, kind: 'derived' as const })
+        : Object.freeze({
+            fingerprint,
+            id: identityMeta.id,
+            kind: 'named' as const,
+            version: identityMeta.version,
+          });
+
+    return cachedIdentity;
+  };
 
   for (const property of mutableProperties) {
     const refusal = property.lifecycle.unique
@@ -170,14 +197,8 @@ const compileEditorSchemaInternal = (
     diagnostics: Object.freeze([]),
     elementIdMint: mint,
     elements,
-    identity: isDerivedSchemaDefinition(definition)
-      ? Object.freeze({ fingerprint, kind: 'derived' })
-      : Object.freeze({
-          fingerprint,
-          id: definition.id,
-          kind: 'named',
-          version: definition.version,
-        }),
+    getIdentity,
+    identityMeta,
     primaryRoot: Object.freeze({
       content: getDefined(frozenPrograms.get('root')),
       name: null,
@@ -195,7 +216,7 @@ const compileEditorSchemaInternal = (
     recordSets: compiledRecordSets,
     reservedElementId,
     revision,
-    roots: freezeMap(roots),
+    roots: frozenRoots,
     unknown: unknownPolicy,
     vocabulary,
   });

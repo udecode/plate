@@ -72,6 +72,47 @@ const createApiShortcutHandler =
     return Reflect.apply(command, commandApi, []);
   };
 
+export const assertShortcutDeclaration = (
+  namespacedKey: string,
+  hotkey: NonNullable<BasePlugin['shortcuts'][string]>
+): void => {
+  const { handler, priority, target } = hotkey;
+
+  for (const [field, value] of Object.entries(hotkey)) {
+    if (
+      value !== undefined &&
+      field !== 'handler' &&
+      field !== 'keys' &&
+      field !== 'priority' &&
+      field !== 'target'
+    ) {
+      throw new TypeError(
+        `Plate shortcut "${namespacedKey}" has unknown field \`${field}\`. A shortcut takes \`keys\`, \`priority\`, and a \`handler\` or a \`target\`.`
+      );
+    }
+  }
+  if (handler && target !== undefined) {
+    throw new Error(
+      `Plate shortcut "${namespacedKey}" cannot define \`target\` together with a custom handler.`
+    );
+  }
+  if (
+    !handler &&
+    target !== undefined &&
+    target !== 'api' &&
+    target !== 'update'
+  ) {
+    throw new Error(
+      `Plate shortcut "${namespacedKey}" target must be "update" or "api".`
+    );
+  }
+  if (priority !== undefined && !Number.isFinite(priority)) {
+    throw new TypeError(
+      `Plate shortcut "${namespacedKey}" priority must be a finite number.`
+    );
+  }
+};
+
 export const createPluginShortcuts = (
   pluginList: readonly AnyBasePlugin[],
   shortcutApiByPlugin?: Readonly<Record<string, ShortcutApiOwner | undefined>>,
@@ -96,34 +137,11 @@ export const createPluginShortcuts = (
         if (hotkey === null) {
           delete shortcuts[namespacedKey];
         } else if (hotkey && typeof hotkey === 'object') {
+          assertShortcutDeclaration(namespacedKey, hotkey);
           const { handler: declaredHandler, target, ...options } = hotkey;
-          const unknownField = Object.entries(options).find(
-            ([field, value]) =>
-              value !== undefined && field !== 'keys' && field !== 'priority'
-          )?.[0];
           let handler = declaredHandler;
 
-          if (unknownField) {
-            throw new TypeError(
-              `Plate shortcut "${namespacedKey}" has unknown field \`${unknownField}\`. A shortcut takes \`keys\`, \`priority\`, and a \`handler\` or a \`target\`.`
-            );
-          }
-          if (handler && target !== undefined) {
-            throw new Error(
-              `Plate shortcut "${namespacedKey}" cannot define \`target\` together with a custom handler.`
-            );
-          }
-
           if (!handler && updateMethods) {
-            if (
-              target !== undefined &&
-              target !== 'api' &&
-              target !== 'update'
-            ) {
-              throw new Error(
-                `Plate shortcut "${namespacedKey}" target must be "update" or "api".`
-              );
-            }
             const hasUpdate =
               updateMethods[plugin.name]?.includes(originalKey) === true;
             const apiScopes = shortcutApiByPlugin?.[plugin.name];

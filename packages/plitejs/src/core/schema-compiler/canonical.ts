@@ -48,6 +48,22 @@ export const isSchemaMismatchError = (error: unknown): error is Error =>
     SCHEMA_MISMATCH_BRAND
   ] === true;
 
+const SCHEMA_IDENTITY_TOKENS = new WeakMap<object, number>();
+let nextSchemaIdentityToken = 0;
+
+/** @internal */
+export const getSchemaIdentityToken = (identity: object): number => {
+  let token = SCHEMA_IDENTITY_TOKENS.get(identity);
+
+  if (token === undefined) {
+    nextSchemaIdentityToken += 1;
+    token = nextSchemaIdentityToken;
+    SCHEMA_IDENTITY_TOKENS.set(identity, token);
+  }
+
+  return token;
+};
+
 /**
  * Exact equality for schema identities, including absent metadata.
  *

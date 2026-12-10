@@ -1453,7 +1453,17 @@ export class ChangeDraft {
     }
     if (this.v4Ops) {
       if (payload.v4Ops !== null) {
-        this.v4Ops.push(...payload.v4Ops);
+        const forkedOps = payload.v4Ops;
+
+        this.v4Ops.push((r) => {
+          const steps = replayDeferredV4Ops(forkedOps);
+
+          if (steps) {
+            r.appendRaw(steps);
+          } else {
+            r.invalidate();
+          }
+        });
       } else {
         this.v4Ops = null;
       }
@@ -2980,18 +2990,22 @@ export class ChangeDraft {
   ) {
     const document = this.getIndex(root);
 
-    this.v4Ops?.push((r) => {
-      for (const update of updates) {
-        r.recordSetNode(
-          document,
-          root,
-          update.path,
-          update.newProperties,
-          update.properties,
-          this.isSetValued
-        );
-      }
-    });
+    if (this.v4Ops) {
+      const updatesCopy = updates.map((u) => ({ ...u, path: [...u.path] }));
+
+      this.v4Ops.push((r) => {
+        for (const u of updatesCopy) {
+          r.recordSetNode(
+            document,
+            root,
+            u.path,
+            u.newProperties,
+            u.properties,
+            this.isSetValued
+          );
+        }
+      });
+    }
 
     const { change, indexedAfter } = setNodesChangeWithIndex(
       document,
@@ -3012,6 +3026,20 @@ export class ChangeDraft {
     properties: JsonRecord
   ) {
     const document = this.getIndex(root);
+    const { change, indexedAfter } = splitAndSetTextMarksChange(
+      document,
+      path,
+      startOffset,
+      endOffset,
+      newProperties,
+      properties,
+      this.isSetValued,
+      root === 'main' ? null : root
+    );
+
+    if (change.empty) {
+      return this.applyRoot(root, 'props', change, indexedAfter);
+    }
 
     const pathCopy = [...path];
 
@@ -3025,17 +3053,6 @@ export class ChangeDraft {
         this.isSetValued,
         { end: endOffset, start: startOffset }
       )
-    );
-
-    const { change, indexedAfter } = splitAndSetTextMarksChange(
-      document,
-      path,
-      startOffset,
-      endOffset,
-      newProperties,
-      properties,
-      this.isSetValued,
-      root === 'main' ? null : root
     );
     const { from } = document.nodeRange(path);
     const node = document.node(path);
@@ -3103,13 +3120,19 @@ export class ChangeDraft {
         relocations.push({ at: openAt, length: 1, root, source });
       }
       if (trackCuts && !isTextNode(document.node(level.path))) {
-        cuts.push([openAt - 1]);
+        cuts.push([boundary + i]);
       }
     }
 
-    const splitsCopy = [...splits];
+    if (this.v4Ops) {
+      const splitsCopy = splits.map((s) => ({
+        ...s,
+        path: [...s.path],
+        properties: { ...s.properties },
+      }));
 
-    this.v4Ops?.push((r) => r.recordSplitChain(document, root, splitsCopy));
+      this.v4Ops.push((r) => r.recordSplitChain(document, root, splitsCopy));
+    }
 
     return this.applyRoot(
       root,

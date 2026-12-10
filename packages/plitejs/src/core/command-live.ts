@@ -114,18 +114,25 @@ export const applyCommandEvaluationResult = <
   editor: TEditor,
   command: EditorCommand<Input, TEditor>,
   evaluation: Readonly<{
-    liveApplied?: boolean;
+    liveWriter?: CommandLiveWriter;
     result: EditorCommandResult;
   }>
 ) => {
-  if (evaluation.liveApplied !== undefined) return evaluation.liveApplied;
+  const owner = getEditorRuntimeOwner(editor);
+
+  if (evaluation.liveWriter) {
+    return runLiveWriterInTransaction(
+      editor,
+      owner,
+      command,
+      evaluation.liveWriter
+    );
+  }
 
   const { result } = evaluation;
 
   if (result === false) return false;
   assertSelectionCommandUnchanged(command, result);
-
-  const owner = getEditorRuntimeOwner(editor);
 
   if (!isInTransaction(owner)) {
     return editor.update({ tags: 'semantic-command' }, () => {
@@ -141,7 +148,7 @@ export const applyCommandEvaluationResult = <
   return true;
 };
 
-export const runLiveWriterInTransaction = <
+const runLiveWriterInTransaction = <
   Input,
   TEditor extends BaseEditor<any, any>,
 >(
@@ -155,12 +162,13 @@ export const runLiveWriterInTransaction = <
     tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>,
     finalizeAfter: boolean
   ) => {
-    tx.tags.add('semantic-command');
     const draft = getActiveDocumentChangeBuilder(owner);
     const wasCanonical = draft.isCanonical;
     const beforeDoc = selectionOnly ? draft.value : undefined;
     const applied = writer(tx);
 
+    if (applied === false) return false;
+    tx.tags.add('semantic-command');
     if (
       selectionOnly &&
       getActiveDocumentChangeBuilder(owner).value !== beforeDoc
@@ -173,7 +181,7 @@ export const runLiveWriterInTransaction = <
       finalizeTransactionRepresentation(owner, { validate: false });
     }
 
-    return applied !== false;
+    return true;
   };
 
   if (isInTransaction(owner)) {

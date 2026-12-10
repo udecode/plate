@@ -887,7 +887,8 @@ export const isStaticResolvedPluginList = (value: object): boolean =>
 
 export const resolveAndSortPlugins = (
   editor: Editor,
-  sources: PlatePluginSourceInput
+  sources: PlatePluginSourceInput,
+  precomputedCandidates?: readonly AnyBasePlugin[]
 ): BasePlugins => {
   const cacheableSource =
     !Array.isArray(sources) && typeof sources === 'object' && sources !== null
@@ -907,7 +908,8 @@ export const resolveAndSortPlugins = (
   }
 
   const normalized = normalizePlatePluginSources(sources);
-  const candidates = collectPlatePluginSourceCandidates(sources);
+  const candidates =
+    precomputedCandidates ?? collectPlatePluginSourceCandidates(sources);
   const hasApplicationElementTypeOverrides = candidates.some(
     (candidate) =>
       getCandidateApplicationElementType(editor, candidate) !== undefined

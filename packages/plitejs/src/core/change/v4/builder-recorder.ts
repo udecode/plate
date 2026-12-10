@@ -1403,6 +1403,8 @@ class V4BuilderRecorder {
       return;
     }
 
+    if (isEmptyPropDelta(delta)) return;
+
     if (textRange) {
       const addedLeaves =
         (textRange.start > 0 ? 1 : 0) +
@@ -1419,8 +1421,6 @@ class V4BuilderRecorder {
         if (this.steps === null) return;
       }
     }
-
-    if (isEmptyPropDelta(delta)) return;
 
     if (!textRange && node.text.length === 0) {
       if (info.parent.children.length === 1) {

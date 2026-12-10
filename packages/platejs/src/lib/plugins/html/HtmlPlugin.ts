@@ -10,6 +10,7 @@ import {
   getCompiledEditorSchemaFromApi,
   type EditorCoreStateView,
   type EditorDocumentValue,
+  type EditorStateSchemaApi,
   type InternalEditorSchemaApi,
   type RootKey,
   type Value,
@@ -55,7 +56,6 @@ import {
 } from './htmlDom';
 import {
   COMPILED_PLATE_HTML,
-  COMPILED_PLATE_HTML_BY_SCHEMA,
   type CompiledHtmlRule,
   type CompiledPlateHtmlArtifact,
   HTML_FORMAT,
@@ -245,7 +245,10 @@ const decodeHtmlTransferWithArtifact = (
 };
 
 const getCompiledHtmlArtifact = (context: DataTransferDecodeContext) => {
-  const artifact = COMPILED_PLATE_HTML_BY_SCHEMA.get(context.state.schema);
+  const activeEditor = getPlateStateViewEditor(context.state);
+  const artifact = activeEditor
+    ? ensureCompiledPlateHtml(activeEditor, context.state.schema)
+    : null;
 
   if (!artifact) {
     throw new Error('Plate HTML format is not compiled for this editor state.');
@@ -306,66 +309,67 @@ export const decodeHtmlDataTransfer = (context: DataTransferDecodeContext) => {
   );
 };
 
-type CompiledHtmlPlan = Readonly<{
+export type CompiledHtmlPlan = Readonly<{
   matcherIndex: ReturnType<typeof compileMatcherIndex>;
   prepareDocument: readonly CompiledHtmlRule[];
   rules: readonly CompiledHtmlRule[];
   serializerIndex: ReturnType<typeof compileSerializerIndex>;
 }>;
 
-type HtmlPlanTrieNode = {
-  byBindings?: WeakMap<object, Map<string, CompiledHtmlPlan>>;
-  children?: WeakMap<object, HtmlPlanTrieNode>;
-};
+type PendingPlateHtml = Readonly<{
+  blueprintPlans?: Map<string, CompiledHtmlPlan>;
+  editor: Editor;
+  plugins: readonly AnyBasePlugin[];
+}>;
 
-const COMPILED_HTML_PLAN_TRIE_ROOT: HtmlPlanTrieNode = {};
+const PENDING_PLATE_HTML = new WeakMap<object, PendingPlateHtml>();
 
-export const compilePlateHtmlFormat = (
+const ensureCompiledPlateHtml = (
   editor: Editor,
-  model: CompiledPlateModel,
-  plugins: readonly AnyBasePlugin[]
-): DataTransferFormat => {
-  const schemaApi = editor.read((state) => state.schema);
+  schemaApi?: EditorStateSchemaApi,
+  readState?: HtmlStateReader
+): CompiledHtmlPlan | null => {
+  const model = getCompiledPlateModel(editor);
+  const existing = COMPILED_PLATE_HTML.get(model.revision);
+
+  if (existing) return existing;
+
+  const pending = PENDING_PLATE_HTML.get(model.revision);
+
+  if (!pending) return null;
+
+  const resolvedSchemaApi =
+    schemaApi ??
+    (readState
+      ? readState((state) => state.schema)
+      : editor.read((state) => state.schema));
   const rootContent =
-    getCompiledEditorSchemaFromApi(schemaApi)?.primaryRoot?.content;
+    getCompiledEditorSchemaFromApi(resolvedSchemaApi)?.primaryRoot?.content;
   const defaultBlockType =
     rootContent?.prefix?.[0]?.type ??
     (rootContent?.defaultPlan?.kind === 'element'
       ? rootContent.defaultPlan.type
       : null);
   const cacheKey = defaultBlockType ?? '';
-  let trieNode = COMPILED_HTML_PLAN_TRIE_ROOT;
-  let hasHtmlPlugin = false;
+  const { blueprintPlans, plugins } = pending;
   let allHtmlOwnersStatic = true;
 
   for (const plugin of plugins) {
-    if (plugin.name === HTML_PLUGIN_NAME) hasHtmlPlugin = true;
     const canonical = getRenderOnlyBasePlugin(plugin) ?? plugin;
-    const contributions =
-      getPluginDescriptorMetadata(canonical).htmlMappingContributions;
 
-    if (contributions.length === 0) continue;
-    if (!isStaticResolvedPlugin(canonical)) {
+    if (
+      getPluginDescriptorMetadata(canonical).htmlMappingContributions.length >
+        0 &&
+      !isStaticResolvedPlugin(canonical)
+    ) {
       allHtmlOwnersStatic = false;
+      break;
     }
-    let { children } = trieNode;
-
-    if (!children) {
-      children = new WeakMap();
-      trieNode.children = children;
-    }
-    let next = children.get(contributions);
-
-    if (!next) {
-      next = {};
-      children.set(contributions, next);
-    }
-    trieNode = next;
   }
 
   let plan =
-    hasHtmlPlugin && allHtmlOwnersStatic
-      ? trieNode.byBindings?.get(model.bindings)?.get(cacheKey)
+    allHtmlOwnersStatic && blueprintPlans
+      ? blueprintPlans.get(cacheKey)
       : undefined;
 
   if (!plan) {
@@ -385,7 +389,7 @@ export const compilePlateHtmlFormat = (
           getPluginDescriptorMetadata(plugin).htmlMappingContributions.flatMap(
             ({ factory, targetPlugin }) =>
               compileRule(
-                editor,
+                pending.editor,
                 model,
                 pluginsByName,
                 plugin,
@@ -416,85 +420,100 @@ export const compilePlateHtmlFormat = (
       preparedOwners.add(rule.owner);
     });
 
-    const htmlPlugin = pluginsByName.get(HTML_PLUGIN_NAME);
-
-    if (!htmlPlugin) throw new Error('Plate HTML plugin is not installed.');
     plan = Object.freeze({
       matcherIndex,
       prepareDocument,
       rules,
       serializerIndex,
     });
-    if (hasHtmlPlugin && !planIsEditorBound) {
-      trieNode.byBindings ??= new WeakMap();
-      let byBlockType = trieNode.byBindings.get(model.bindings);
-
-      if (!byBlockType) {
-        byBlockType = new Map();
-        trieNode.byBindings.set(model.bindings, byBlockType);
-      }
-      byBlockType.set(cacheKey, plan);
+    if (blueprintPlans && !planIsEditorBound) {
+      blueprintPlans.set(cacheKey, plan);
     }
   }
 
   HTML_FORMAT_CONTEXT_BY_EDITOR.set(
     getPlateRuntimeOwner(editor),
-    createPluginFormatOperationContext(editor, model, plugins)
+    createPluginFormatOperationContext(pending.editor, model, plugins)
   );
   COMPILED_PLATE_HTML.set(model.revision, plan);
-  COMPILED_PLATE_HTML_BY_SCHEMA.set(schemaApi, plan);
+  PENDING_PLATE_HTML.delete(model.revision);
 
-  return SHARED_HTML_DATA_TRANSFER_FORMAT;
+  return plan;
 };
 
-const SHARED_HTML_DATA_TRANSFER_FORMAT: DataTransferFormat = Object.freeze({
-  mimeType: HTML_FORMAT,
-  key: HTML_HOST_KEY,
-  claims: Object.freeze([{ kind: 'schema' as const }]),
-  decode: (context: DataTransferDecodeContext) => {
-    const artifact = COMPILED_PLATE_HTML_BY_SCHEMA.get(context.state.schema);
-    const activeEditor = getPlateStateViewEditor(context.state);
+export const compilePlateHtmlFormat = (
+  editor: Editor,
+  model: CompiledPlateModel,
+  plugins: readonly AnyBasePlugin[],
+  blueprintPlans?: Map<string, CompiledHtmlPlan>
+): void => {
+  if (!plugins.some((plugin) => plugin.name === HTML_PLUGIN_NAME)) {
+    throw new Error('Plate HTML plugin is not installed.');
+  }
 
-    if (!artifact || !activeEditor) return null;
-    const slice = decodeHtmlTransferWithArtifact(
-      activeEditor,
-      artifact,
-      context
-    );
+  PENDING_PLATE_HTML.set(
+    model.revision,
+    Object.freeze({
+      blueprintPlans,
+      editor: getPlateRuntimeOwner(editor),
+      plugins,
+    })
+  );
+};
 
-    return slice?.content.length ? slice : null;
-  },
-  encode: (context: DataTransferEncodeContext) => {
-    const artifact = COMPILED_PLATE_HTML_BY_SCHEMA.get(context.state.schema);
-    const activeEditor = getPlateStateViewEditor(context.state);
+export const SHARED_HTML_DATA_TRANSFER_FORMAT: DataTransferFormat =
+  Object.freeze({
+    mimeType: HTML_FORMAT,
+    key: HTML_HOST_KEY,
+    claims: Object.freeze([{ kind: 'schema' as const }]),
+    decode: (context: DataTransferDecodeContext) => {
+      const activeEditor = getPlateStateViewEditor(context.state);
+      const artifact = activeEditor
+        ? ensureCompiledPlateHtml(activeEditor, context.state.schema)
+        : null;
 
-    if (!artifact || !activeEditor) return null;
-    const losses: HtmlMappingLoss[] = [];
-    const removals: HtmlUnsafeOutput[] = [];
-
-    try {
-      const data = encodeCompiledHtml(
+      if (!artifact || !activeEditor) return null;
+      const slice = decodeHtmlTransferWithArtifact(
         activeEditor,
-        context.slice,
-        artifact.serializerIndex,
-        context.state,
-        {
-          getFormatContext: getEditorHtmlFormatContext(activeEditor),
-          onLoss: (loss) => losses.push(loss),
-          onUnsafe: (removal) => removals.push(removal),
-          operationKey: context.slice,
-        }
+        artifact,
+        context
       );
 
-      // Clipboard HTML is written only when it carries the slice faithfully.
-      return losses.length > 0 || removals.length > 0 ? null : data;
-    } catch (error) {
-      if (error instanceof ReportedHtmlEncodeError) return null;
+      return slice?.content.length ? slice : null;
+    },
+    encode: (context: DataTransferEncodeContext) => {
+      const activeEditor = getPlateStateViewEditor(context.state);
+      const artifact = activeEditor
+        ? ensureCompiledPlateHtml(activeEditor, context.state.schema)
+        : null;
 
-      throw error;
-    }
-  },
-});
+      if (!artifact || !activeEditor) return null;
+      const losses: HtmlMappingLoss[] = [];
+      const removals: HtmlUnsafeOutput[] = [];
+
+      try {
+        const data = encodeCompiledHtml(
+          activeEditor,
+          context.slice,
+          artifact.serializerIndex,
+          context.state,
+          {
+            getFormatContext: getEditorHtmlFormatContext(activeEditor),
+            onLoss: (loss) => losses.push(loss),
+            onUnsafe: (removal) => removals.push(removal),
+            operationKey: context.slice,
+          }
+        );
+
+        // Clipboard HTML is written only when it carries the slice faithfully.
+        return losses.length > 0 || removals.length > 0 ? null : data;
+      } catch (error) {
+        if (error instanceof ReportedHtmlEncodeError) return null;
+
+        throw error;
+      }
+    },
+  });
 
 const decodeMaterializedHtmlWithEditor = (
   editor: Editor,
@@ -508,8 +527,7 @@ const decodeMaterializedHtmlWithEditor = (
   // mapping delegates to a lower candidate; direct parsing reports it by throwing.
   isolateMappingErrors = false
 ): HtmlDocumentParseResult | HtmlSliceParseResult => {
-  const model = getCompiledPlateModel(editor);
-  const artifact = COMPILED_PLATE_HTML.get(model.revision);
+  const artifact = ensureCompiledPlateHtml(editor, undefined, readState);
 
   if (!artifact) throw new Error('Plate HTML format is not compiled.');
   const getFormatContext = getEditorHtmlFormatContext(editor);
@@ -657,9 +675,7 @@ const decodeHtmlAstWithEditor = (
   resolveLossPolicy(options.lossPolicy);
   const limits = resolveTextParseLimits('HTML', options.limits);
   const targetDocument = ownerDocument ?? createBrowserHtmlDocument();
-  const artifact = COMPILED_PLATE_HTML.get(
-    getCompiledPlateModel(editor).revision
-  );
+  const artifact = ensureCompiledPlateHtml(editor, undefined, readState);
 
   if (!artifact) throw new Error('Plate HTML format is not compiled.');
   const parsed = parseHtmlAst(source, kind, {
@@ -752,8 +768,7 @@ export const serializeHtmlDocumentWithState = (
   projectionDiagnostics: readonly HtmlWarningDiagnostic[],
   lossPolicy: 'allow' | 'reject'
 ): HtmlSerializeResult => {
-  const model = getCompiledPlateModel(editor);
-  const artifact = COMPILED_PLATE_HTML.get(model.revision);
+  const artifact = ensureCompiledPlateHtml(editor, state.schema);
 
   if (!artifact) throw new Error('Plate HTML format is not compiled.');
   const losses: HtmlMappingLoss[] = [];

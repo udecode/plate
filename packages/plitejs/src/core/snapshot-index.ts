@@ -2664,60 +2664,76 @@ export const mapSnapshotIndexThroughChange = (
         claimedInside.add(path.slice(0, length).join('.'));
       }
     }
-    const usable = (nodeKey: NodeKey | null | undefined): nodeKey is NodeKey =>
-      !!nodeKey &&
-      !discardedNodeKeys.has(nodeKey) &&
-      (source.pathOf(nodeKey) != null || checkOtherRoot?.(nodeKey) !== true) &&
-      builder.cellOfKey(nodeKey) === undefined;
-    const keyOf: KeyOf = (node, path) => {
-      countCoreWork('identityClaimsExamined');
-      const claim = assignments.get(pathKey(path));
-      let nodeKey: NodeKey | null = null;
+    const makeKeyOf = (claimedInReset: Set<NodeKey> | null): KeyOf => {
+      const isFree = (nodeKey: NodeKey) =>
+        claimedInReset
+          ? !claimedInReset.has(nodeKey)
+          : builder.cellOfKey(nodeKey) === undefined;
+      const usable = (
+        nodeKey: NodeKey | null | undefined
+      ): nodeKey is NodeKey =>
+        !!nodeKey &&
+        !discardedNodeKeys.has(nodeKey) &&
+        (source.pathOf(nodeKey) != null ||
+          checkOtherRoot?.(nodeKey) !== true) &&
+        isFree(nodeKey);
 
-      if (claim && builder.cellOfKey(claim) === undefined) {
-        nodeKey = claim;
-      } else {
-        const own = getNodeKeyForNode(node, editor, lane);
+      return (node, path) => {
+        countCoreWork('identityClaimsExamined');
+        const claim = assignments.get(pathKey(path));
+        let nodeKey: NodeKey | null = null;
 
-        if (usable(own) && !(usedNodeKeys.has(own) && own !== claim)) {
-          nodeKey = own;
-        }
-        if (!nodeKey) {
-          forEachMatchingPlacement(
-            retainedByParent,
-            path,
-            (placement, local) => {
-              const prepared = getPreparedDocumentNodeKey(
-                placement.slice,
-                local
-              );
+        if (claim && isFree(claim)) {
+          nodeKey = claim;
+        } else {
+          const own = getNodeKeyForNode(node, editor, lane);
 
-              if (prepared && usable(prepared) && !usedNodeKeys.has(prepared)) {
-                nodeKey = prepared;
-                return true;
-              }
-              return false;
-            }
-          );
-        }
-        if (!nodeKey) {
-          const sourcePath = mapPathBackward(segment, path);
-          const inherited = sourcePath ? source.keyAt(sourcePath) : null;
-
-          if (usable(inherited) && !usedNodeKeys.has(inherited)) {
-            nodeKey = inherited;
+          if (usable(own) && !(usedNodeKeys.has(own) && own !== claim)) {
+            nodeKey = own;
           }
-        }
-        nodeKey ??= publishNodeKeys
-          ? assignFreshNodeKey(node, editor, lane)
-          : allocateDraftNodeKey();
-      }
-      if (getNodeKeyForNode(node, editor, lane) !== nodeKey) {
-        bindNodeKey(node, editor, nodeKey);
-      }
+          if (!nodeKey) {
+            forEachMatchingPlacement(
+              retainedByParent,
+              path,
+              (placement, local) => {
+                const prepared = getPreparedDocumentNodeKey(
+                  placement.slice,
+                  local
+                );
 
-      return nodeKey;
+                if (
+                  prepared &&
+                  usable(prepared) &&
+                  !usedNodeKeys.has(prepared)
+                ) {
+                  nodeKey = prepared;
+                  return true;
+                }
+                return false;
+              }
+            );
+          }
+          if (!nodeKey) {
+            const sourcePath = mapPathBackward(segment, path);
+            const inherited = sourcePath ? source.keyAt(sourcePath) : null;
+
+            if (usable(inherited) && !usedNodeKeys.has(inherited)) {
+              nodeKey = inherited;
+            }
+          }
+          nodeKey ??= publishNodeKeys
+            ? assignFreshNodeKey(node, editor, lane)
+            : allocateDraftNodeKey();
+        }
+        claimedInReset?.add(nodeKey);
+        if (getNodeKeyForNode(node, editor, lane) !== nodeKey) {
+          bindNodeKey(node, editor, nodeKey);
+        }
+
+        return nodeKey;
+      };
     };
+    const keyOf = makeKeyOf(null);
 
     // O(1) full-root reset when replacing the entire root with a few fresh
     // nodes (e.g. select-all-delete): avoids releasing hundreds of old nodes
@@ -2752,7 +2768,7 @@ export const mapSnapshotIndexThroughChange = (
         return finishMapped(
           admitRoot(
             freshRoots,
-            keyOf,
+            makeKeyOf(new Set()),
             sourceTopology.uniqueProperties,
             sourceTopology.contentRoots,
             false

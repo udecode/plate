@@ -376,6 +376,7 @@ export const editorCommands: EditorCommands = Object.freeze({
       return at === null ? null : { ...input, at };
     },
     plan: ({ input, state }) => {
+      const activeEditor = getActiveCommandEditor();
       const target = readCommandTarget(state, input.at) ?? undefined;
       const at =
         SelectionApi.isNode(target) ||
@@ -388,8 +389,6 @@ export const editorCommands: EditorCommands = Object.freeze({
       const root = rootOrUpdateRoot(range?.anchor.root ?? range?.focus.root);
 
       if (SelectionApi.isMultiRange(target)) {
-        const activeEditor = getActiveCommandEditor();
-
         for (const member of target.ranges) {
           refuseCrossing(
             getSetSite(activeEditor),
@@ -398,7 +397,7 @@ export const editorCommands: EditorCommands = Object.freeze({
           );
         }
       } else if (range) {
-        refuseCrossing(getSetSite(getActiveCommandEditor()), range, root);
+        refuseCrossing(getSetSite(activeEditor), range, root);
       }
       const landing =
         at !== undefined && range
@@ -418,15 +417,13 @@ export const editorCommands: EditorCommands = Object.freeze({
           landing.keeps !== 'default' ||
           !landing.whole) &&
         canApplyCommandWholeBlockLanding(
-          getActiveCommandEditor(),
+          activeEditor,
           range,
           landing.blocks,
           root
         )
       ) {
         return (tx) => {
-          const activeEditor = getActiveCommandEditor();
-
           writeWholeBlockLanding(tx, landing, {
             at: range,
             direction: input.direction,
@@ -443,11 +440,10 @@ export const editorCommands: EditorCommands = Object.freeze({
         if (
           SelectionApi.isNode(target) &&
           !preservesSelectionForExplicitTarget(
-            getActiveCommandEditor(),
+            activeEditor,
             input.at !== undefined,
             {
-              targetRoot:
-                target.root ?? getEditorUpdateRoot(getActiveCommandEditor()),
+              targetRoot: target.root ?? getEditorUpdateRoot(activeEditor),
             }
           )
         ) {
@@ -509,12 +505,11 @@ export const editorCommands: EditorCommands = Object.freeze({
       return located;
     },
     plan: ({ input, state }) => {
+      const activeEditor = getActiveCommandEditor();
       const nodeSelection = getCurrentNodeSelection(state);
 
       if (input.options?.at === undefined && nodeSelection) {
-        if (
-          refusesReadOnlyNodeSelection(getActiveCommandEditor(), nodeSelection)
-        ) {
+        if (refusesReadOnlyNodeSelection(activeEditor, nodeSelection)) {
           return false;
         }
         const nodeReplacementText = limitTextInsert(state, input.text, {
@@ -526,7 +521,7 @@ export const editorCommands: EditorCommands = Object.freeze({
           return false;
         }
         const root = rootOrUpdateRoot(SelectionApi.root(state.selection()));
-        const typing = typesAtSelection(getActiveCommandEditor(), {
+        const typing = typesAtSelection(activeEditor, {
           marks: input.options?.marks,
         });
         const firstBlock = getDefined(nodeBlocks[0])[0];
@@ -555,7 +550,6 @@ export const editorCommands: EditorCommands = Object.freeze({
         if (!nodeReplacement) return false;
 
         return (tx) => {
-          const activeEditor = getActiveCommandEditor();
           const apply = () => {
             replaceSelectedBlocks(tx, nodeReplacement);
           };
@@ -574,7 +568,7 @@ export const editorCommands: EditorCommands = Object.freeze({
       );
       const target = readCommandTarget(state, input.options?.at);
       const range = readLandingRange(state, target);
-      const typing = typesAtSelection(getActiveCommandEditor(), {
+      const typing = typesAtSelection(activeEditor, {
         at: range ?? undefined,
         marks: input.options?.marks,
       });
@@ -584,7 +578,7 @@ export const editorCommands: EditorCommands = Object.freeze({
       );
 
       if (range) {
-        refuseCrossing(getSetSite(getActiveCommandEditor()), range, rangeRoot);
+        refuseCrossing(getSetSite(activeEditor), range, rangeRoot);
       }
       const replacementText = range
         ? limitTextInsert(state, input.text, { at: range })
@@ -599,7 +593,7 @@ export const editorCommands: EditorCommands = Object.freeze({
         over?.landing.keeps === 'first' &&
         !typesInPlace(state, over.landing.blocks, replacementText) &&
         canApplyCommandWholeBlockLanding(
-          getActiveCommandEditor(),
+          activeEditor,
           range,
           over.landing.blocks,
           over.root
@@ -608,7 +602,6 @@ export const editorCommands: EditorCommands = Object.freeze({
         const { landing } = over;
 
         return (tx) => {
-          const activeEditor = getActiveCommandEditor();
           const preservesSelection = preservesSelectionForExplicitTarget(
             activeEditor,
             input.options?.at !== undefined,
@@ -660,14 +653,13 @@ export const editorCommands: EditorCommands = Object.freeze({
         range &&
         replacement &&
         canApplyCommandWholeBlockLanding(
-          getActiveCommandEditor(),
+          activeEditor,
           range,
           replacement.blocks,
           rangeRoot
         )
       ) {
         return (tx) => {
-          const activeEditor = getActiveCommandEditor();
           const preservesSelection = preservesSelectionForExplicitTarget(
             activeEditor,
             input.options?.at !== undefined,
@@ -696,11 +688,8 @@ export const editorCommands: EditorCommands = Object.freeze({
 
       return (tx) => {
         selectMovedTarget(tx, state, input.options?.at, target);
-        writeComposedText(
-          getActiveCommandEditor(),
-          input.options?.at,
-          input.text,
-          () => tx.text.insert(input.text, input.options)
+        writeComposedText(activeEditor, input.options?.at, input.text, () =>
+          tx.text.insert(input.text, input.options)
         );
       };
     },

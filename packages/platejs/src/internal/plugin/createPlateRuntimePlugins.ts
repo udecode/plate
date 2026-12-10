@@ -179,34 +179,6 @@ const BUILTIN_LAZY_API_PLUGIN_NAMES = new Set<string>([
   'video',
 ]);
 
-const isPureFunctionApiRecord = (
-  value: Record<PropertyKey, unknown>,
-  depth = 0
-): boolean => {
-  if (depth > 3) return false;
-  const keys = Reflect.ownKeys(value);
-
-  for (const key of keys) {
-    const entry = value[key];
-
-    if (typeof entry === 'function') continue;
-    if (
-      entry &&
-      typeof entry === 'object' &&
-      !Array.isArray(entry) &&
-      (Object.getPrototypeOf(entry) === Object.prototype ||
-        Object.getPrototypeOf(entry) === null) &&
-      isPureFunctionApiRecord(entry as Record<PropertyKey, unknown>, depth + 1)
-    ) {
-      continue;
-    }
-
-    return false;
-  }
-
-  return true;
-};
-
 const LAZY_PLUGIN_API = Symbol.for('editor.plugin.lazyApi');
 const LAZY_PLUGIN_READ = Symbol.for('editor.plugin.lazyRead');
 
@@ -374,7 +346,6 @@ const buildPlateRuntimePluginRecord = (
   );
   const canLazyBuildApi =
     canCacheEntry && isBuiltInLazy && apiContributions.length > 0;
-  let lazyApiReady = false;
   const computePluginApi = (context: { editor: Editor }) => {
     const callSnapshots = canCacheEntry
       ? new WeakMap<object, unknown>()
@@ -484,18 +455,9 @@ const buildPlateRuntimePluginRecord = (
     ...(conflicts.length > 0 ? { conflicts: runtimeConflicts } : {}),
     ...(exposesApi
       ? {
-          api: (context) => {
-            if (lazyApiReady) {
-              return createLazyPluginApi(() => computePluginApi(context));
-            }
-            const result = computePluginApi(context);
-
-            if (canLazyBuildApi && isPureFunctionApiRecord(result)) {
-              lazyApiReady = true;
-            }
-
-            return result;
-          },
+          api: canLazyBuildApi
+            ? (context) => createLazyPluginApi(() => computePluginApi(context))
+            : (context) => computePluginApi(context),
         }
       : {}),
     ...(readHandler ? { read: readHandler } : {}),

@@ -7,11 +7,7 @@ import type {
   PluginReference,
 } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
-import {
-  getEditorRuntimeOwner,
-  getEditorRuntimeRoot,
-  type InternalCompiledPluginPublicationEntry,
-} from './editor-runtime';
+import { getEditorRuntimeOwner, getEditorRuntimeRoot } from './editor-runtime';
 import {
   assertSynchronousLifecycleResult,
   CANONICAL_PLUGINS,
@@ -102,51 +98,68 @@ export const resolvePluginApi = <TEditor extends Editor>(
   });
 };
 
-/**
- * Make exact author descriptors available while an owning compiler evaluates
- * callbacks before publication has produced installed records.
- *
- * @internal
- */
+type PluginPortalCandidateEntry = Readonly<{
+  createPortal: PluginPortalFactory;
+  descriptor: PluginReference;
+  sources?: readonly PluginReference[];
+}>;
+
+const putPortalCandidate = (
+  candidates: Map<PluginReference, PluginPortalFactory>,
+  descriptor: PluginReference,
+  createPortal: PluginPortalFactory
+) => {
+  const existing = candidates.get(descriptor);
+
+  if (existing && existing !== createPortal) {
+    throw new Error(
+      `Editor plugin descriptor "${descriptor.name}" has multiple candidate portal owners.`
+    );
+  }
+  candidates.set(descriptor, createPortal);
+};
+
+/** @internal */
 export const withPluginPortalCandidates = <T>(
   editor: Editor,
-  entries: ReadonlyArray<
-    Readonly<{
-      createPortal: NonNullable<
-        InternalCompiledPluginPublicationEntry['createPortal']
-      >;
-      descriptor: PluginReference;
-      sources?: readonly PluginReference[];
-    }>
-  >,
+  entries:
+    | readonly PluginPortalCandidateEntry[]
+    | ReadonlyMap<PluginReference, PluginPortalFactory>,
   run: () => T
 ): T => {
   const owner = getEditorRuntimeOwner(editor);
   const previous = PLUGIN_PORTAL_CANDIDATES.get(owner);
-  const candidates = new Map(previous);
+  let candidates: ReadonlyMap<PluginReference, PluginPortalFactory>;
 
-  for (const entry of entries) {
-    for (const descriptor of [entry.descriptor, ...(entry.sources ?? [])]) {
-      const existing = candidates.get(descriptor);
+  if (!Array.isArray(entries) && !previous) {
+    candidates = entries as ReadonlyMap<PluginReference, PluginPortalFactory>;
+  } else {
+    const merged = new Map(previous);
 
-      if (existing && existing !== entry.createPortal) {
-        throw new Error(
-          `Editor plugin descriptor "${descriptor.name}" has multiple candidate portal owners.`
-        );
+    if (Array.isArray(entries)) {
+      for (const entry of entries) {
+        putPortalCandidate(merged, entry.descriptor, entry.createPortal);
+        for (const source of entry.sources ?? []) {
+          putPortalCandidate(merged, source, entry.createPortal);
+        }
       }
-      candidates.set(descriptor, entry.createPortal);
+    } else {
+      for (const [descriptor, createPortal] of entries as ReadonlyMap<
+        PluginReference,
+        PluginPortalFactory
+      >) {
+        putPortalCandidate(merged, descriptor, createPortal);
+      }
     }
+    candidates = merged;
   }
-  PLUGIN_PORTAL_CANDIDATES.set(owner, candidates);
 
+  PLUGIN_PORTAL_CANDIDATES.set(owner, candidates);
   try {
     return run();
   } finally {
-    if (previous) {
-      PLUGIN_PORTAL_CANDIDATES.set(owner, previous);
-    } else {
-      PLUGIN_PORTAL_CANDIDATES.delete(owner);
-    }
+    if (previous) PLUGIN_PORTAL_CANDIDATES.set(owner, previous);
+    else PLUGIN_PORTAL_CANDIDATES.delete(owner);
   }
 };
 

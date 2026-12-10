@@ -109,6 +109,7 @@ export const createEditorSchemaContract = (
   schema: CompiledEditorSchema
 ): EditorSchemaContract => {
   const structural = stripCompiledEditorSchemaRuntimeValidations(schema);
+  const identity = structural.getIdentity();
 
   return cloneFrozen({
     elements: Object.freeze({
@@ -119,9 +120,9 @@ export const createEditorSchemaContract = (
       ),
       groups: contractStringSets(structural.elements.groups),
     }),
-    fingerprint: structural.identity.fingerprint,
+    fingerprint: identity.fingerprint,
     formatVersion: EDITOR_SCHEMA_CONTRACT_FORMAT,
-    identity: structural.identity,
+    identity,
     primaryRoot: contractRoot(structural.primaryRoot),
     properties: Object.freeze({
       byId: Object.freeze(

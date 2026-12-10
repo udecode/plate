@@ -98,7 +98,8 @@ const applyPluginsToEditor = (
  */
 export const resolvePlugins = (
   editor: Editor,
-  sources: PlatePluginSourceInput = []
+  sources: PlatePluginSourceInput = [],
+  precomputedCandidates?: readonly AnyBasePlugin[]
 ) => {
   if (getPlateModelPublication(editor)) {
     throw new Error(
@@ -119,7 +120,11 @@ export const resolvePlugins = (
     shortcuts: Object.create(null),
     updateMethods: Object.freeze(Object.create(null)),
   });
-  const resolvedPlugins = resolveAndSortPlugins(editor, sources);
+  const resolvedPlugins = resolveAndSortPlugins(
+    editor,
+    sources,
+    precomputedCandidates
+  );
   const isStaticList = isStaticResolvedPluginList(resolvedPlugins);
 
   if (!isStaticList || !SNAPSHOTTED_STATIC_PLUGIN_LISTS.has(resolvedPlugins)) {

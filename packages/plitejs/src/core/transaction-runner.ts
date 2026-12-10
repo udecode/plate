@@ -6313,8 +6313,8 @@ const runEditorTransactionBody = <R>(
       if (pluginPublication && !pluginPublication.documentChange.empty) {
         if (
           areEditorSchemaIdentitiesEqual(
-            pluginPublication.schemas.before.identity,
-            pluginPublication.schemas.after.identity
+            pluginPublication.schemas.before.getIdentity(),
+            pluginPublication.schemas.after.getIdentity()
           )
         ) {
           applyEditorUpdateTags(snapshot.tags, ['history-skip']);

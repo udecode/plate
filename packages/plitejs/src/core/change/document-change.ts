@@ -498,8 +498,9 @@ type LazyV4Source =
   | Readonly<{
       attached?: boolean;
       before?: JsonEditorValue;
-      compute: () => readonly V4Step[] | null;
+      compute: (authoritativeOnly?: boolean) => readonly V4Step[] | null;
       fallback?: LazyV4SnapshotFallback;
+      keepOnDowngrade?: boolean;
       kind: 'compute';
     }>;
 
@@ -1130,7 +1131,7 @@ const resolveLazyV4Compute = (
 ): readonly V4Step[] | null => {
   state.lazySteps = null;
   try {
-    const computed = lazy.compute();
+    const computed = lazy.compute(downgradeToSnapshot);
 
     if (computed) {
       const frozen = Object.freeze([
@@ -1145,6 +1146,10 @@ const resolveLazyV4Compute = (
   }
 
   state.authoritative = false;
+  if (downgradeToSnapshot && lazy.keepOnDowngrade) {
+    state.lazySteps = lazy;
+    return null;
+  }
   if (!lazy.fallback) return null;
   if (downgradeToSnapshot) {
     state.lazySteps = { ...lazy.fallback, kind: 'snapshot' };
@@ -2564,9 +2569,10 @@ export class DocumentChange {
 
       composedState.lazySteps = {
         ...(composedAttached ? { attached: true } : {}),
-        compute: () => {
-          const leftSteps = this.empty ? [] : getV4Steps(this);
-          const rightSteps = other.empty ? [] : getV4Steps(other);
+        compute: (authoritativeOnly = false) => {
+          const read = authoritativeOnly ? getAuthoritativeV4Steps : getV4Steps;
+          const leftSteps = this.empty ? [] : read(this);
+          const rightSteps = other.empty ? [] : read(other);
 
           if (
             composedState.authoritative &&
@@ -2578,6 +2584,7 @@ export class DocumentChange {
 
           return leftSteps && rightSteps ? [...leftSteps, ...rightSteps] : null;
         },
+        keepOnDowngrade: true,
         kind: 'compute',
       };
       composedState.authoritative = composedAuth;

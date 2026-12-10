@@ -7198,19 +7198,18 @@ export const replaceChildRunsChange = (
     }
 
     const totalLength = parent ? parent.children.length : document.nodes.length;
-    const clampedIndex = Math.max(0, Math.min(index, totalLength));
-    const effectiveRemove = Math.max(
-      0,
-      Math.min(removeCount, totalLength - clampedIndex)
-    );
+    const inBounds = index >= 0 && index <= totalLength;
+    const effectiveRemove = inBounds
+      ? Math.max(0, Math.min(removeCount, totalLength - index))
+      : 0;
 
-    if (effectiveRemove === children.length) {
+    if (inBounds && effectiveRemove === children.length) {
       let allEqual = true;
 
       for (let i = 0; i < effectiveRemove; i += 1) {
         const existing = parent
-          ? parent.children[clampedIndex + i]
-          : document.child(clampedIndex + i);
+          ? parent.children[index + i]
+          : document.child(index + i);
 
         if (!jsonEqual(existing, children[i])) {
           allEqual = false;
@@ -7221,9 +7220,9 @@ export const replaceChildRunsChange = (
     }
 
     patches.push({
-      from: document.childPosition(path, clampedIndex),
+      from: document.childPosition(path, index),
       insert: PreparedTokenSlice.fromNodes(children),
-      to: document.childPosition(path, clampedIndex + effectiveRemove),
+      to: document.childPosition(path, index + effectiveRemove),
     });
   }
 

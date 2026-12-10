@@ -151,6 +151,7 @@ import {
   type CompiledSchemaTargetContext,
   createSchemaMismatchError,
   getCompiledPropertyCandidates,
+  getSchemaIdentityToken,
   hasIncompatiblePersistedRepair,
   isWildcardSchemaRootName,
   matchesCompiledSchemaTarget,
@@ -1633,7 +1634,7 @@ export const createEditorSchema = <V extends Value = Value>(
     const schema = getDeclarativeSchema();
 
     return schema
-      ? `schema:${schema.identity.fingerprint}:${schema.revision}`
+      ? `schema:${getSchemaIdentityToken(schema.identityMeta)}:${schema.revision}`
       : `schema:unavailable:${getRegistry().schemaRevision}`;
   };
 
@@ -2602,7 +2603,7 @@ export const createEditorSchema = <V extends Value = Value>(
     child: Descendant
   ) =>
     contentAllows(schema, content, child) ||
-    (schema.identity.kind === 'derived' &&
+    (schema.identityMeta.kind === 'derived' &&
       !content.allowsText &&
       content.max !== 0 &&
       ElementApi.isElement(child) &&
@@ -7316,7 +7317,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
   const verifyCompatiblePersistedLoad: InternalEditorSchemaApi<V>['verifyCompatiblePersistedLoad'] =
     (source, run) => {
-      const current = getRegistry().schemaContributions.compiled.identity;
+      const current = getRegistry().schemaContributions.compiled.getIdentity();
       let outcome: ReturnType<typeof run>;
 
       try {
@@ -7456,7 +7457,7 @@ export const createEditorSchema = <V extends Value = Value>(
     getTextPropertyAt,
     getVocabulary,
     hasContentRoots,
-    identity: () => getRegistry().schemaContributions.compiled.identity,
+    identity: () => getRegistry().schemaContributions.compiled.getIdentity(),
     isAtom: (element: Node) =>
       ElementApi.isElement(element) && getElementBehavior(element).atom,
     isBlock: (element: Node) =>

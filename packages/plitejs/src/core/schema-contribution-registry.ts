@@ -137,7 +137,6 @@ const getCachedDeclarationKey = (
   recordList: readonly EditorSchemaContributionRegistration[]
 ): string => {
   if (recordList.length === 0) return EMPTY_SCHEMA_DECLARATION_KEY;
-
   let node = DECLARATION_KEY_TRIE_ROOT;
   let namesKey = '';
 
@@ -151,7 +150,6 @@ const getCachedDeclarationKey = (
     ) {
       return getEditorSchemaDeclarationKey(recordList);
     }
-
     let next = node.children.get(contribution);
 
     if (!next) {
@@ -166,10 +164,14 @@ const getCachedDeclarationKey = (
 
   if (key === undefined) {
     key = getEditorSchemaDeclarationKey(recordList);
-    node.byNames ??= new Map();
-    if (node.byNames.size < 16) {
-      node.byNames.set(namesKey, key);
+    let { byNames } = node;
+
+    if (!byNames) {
+      byNames = new Map();
+      node.byNames = byNames;
     }
+
+    if (byNames.size < 16) byNames.set(namesKey, key);
   }
 
   return key;
@@ -245,12 +247,24 @@ export const mergeSchemaContributionRegistries = (
         elementIdMint,
         revision,
       });
+  const prev = previous?.compiled ?? null;
   const declarativeSchemaChanged =
     options.incrementRevisionOnSchemaChange === true &&
-    !areEditorSchemaIdentitiesEqual(
-      previous?.compiled.identity ?? null,
-      compiledBase.identity
-    );
+    !fromPrevious &&
+    (!prev ||
+      prev.identityMeta.kind !== compiledBase.identityMeta.kind ||
+      (prev.identityMeta.kind === 'named' &&
+        compiledBase.identityMeta.kind === 'named' &&
+        (prev.identityMeta.id !== compiledBase.identityMeta.id ||
+          prev.identityMeta.version !== compiledBase.identityMeta.version)) ||
+      prev.vocabulary.elementTypes.length !==
+        compiledBase.vocabulary.elementTypes.length ||
+      prev.vocabulary.propertyIds.length !==
+        compiledBase.vocabulary.propertyIds.length ||
+      !areEditorSchemaIdentitiesEqual(
+        prev.getIdentity(),
+        compiledBase.getIdentity()
+      ));
   const compiled = declarativeSchemaChanged
     ? Object.freeze({
         ...compiledBase,

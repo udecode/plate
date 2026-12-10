@@ -158,7 +158,6 @@ import {
   createReservedElementIdProperty,
 } from './reserved-element-id';
 import {
-  areEditorSchemaIdentitiesEqual,
   createEditorSchemaContract,
   type CompiledEditorSchema,
   type EditorSchemaContract,
@@ -181,40 +180,17 @@ const rejectMigratedDocument = (issue: EditorRecordIssue): never => {
   return rejectEditorRecord('Schema migration result')(issue);
 };
 
-const createStatelessCommitListener =
+const createCommitListener =
   <TEditor extends Editor>(
     onCommit: NonNullable<
       NonNullable<PluginDefinitionInput<TEditor>['on']>['commit']
     >,
-    pluginName: string
+    pluginName: string,
+    boundEditor: TEditor | null
   ): PluginCommitListener<TEditor> =>
   (commit, activeEditor) => {
-    if (!activeEditor) return;
-    runEditorObserver(
-      activeEditor,
-      'commit-listener',
-      () =>
-        onCommit({
-          commit,
-          editor: activeEditor,
-          snapshot: getEditorCommitSnapshot(
-            commit,
-            getEditorRuntimeRoot(activeEditor)
-          ),
-        }),
-      pluginName
-    );
-  };
-
-const createBoundCommitListener =
-  <TEditor extends Editor>(
-    editor: TEditor,
-    onCommit: NonNullable<
-      NonNullable<PluginDefinitionInput<TEditor>['on']>['commit']
-    >,
-    pluginName: string
-  ): PluginCommitListener<TEditor> =>
-  (commit) =>
+    const editor = boundEditor ?? activeEditor;
+    if (!editor) return;
     runEditorObserver(
       editor,
       'commit-listener',
@@ -229,94 +205,37 @@ const createBoundCommitListener =
         }),
       pluginName
     );
+  };
 
-const createStatelessNodeChangeListener =
-  <TEditor extends Editor>(
-    onNodeChange: NonNullable<
-      NonNullable<PluginDefinitionInput<TEditor>['on']>['nodeChange']
-    >,
-    pluginName: string
-  ): PluginNodeChangeListener<TEditor> =>
-  (context, activeEditor) => {
-    if (!activeEditor) return;
+const createContextObserverListener =
+  <TEditor extends Editor, TContext extends object>(
+    kind: 'node-change-listener' | 'text-change-listener',
+    listener: (context: TContext & { editor: TEditor }) => void,
+    pluginName: string,
+    boundEditor: TEditor | null
+  ) =>
+  (context: TContext, activeEditor?: TEditor) => {
+    const editor = boundEditor ?? activeEditor;
+    if (!editor) return;
     runEditorObserver(
-      activeEditor,
-      'node-change-listener',
-      () => onNodeChange({ ...context, editor: activeEditor }),
+      editor,
+      kind,
+      () => listener({ ...context, editor }),
       pluginName
     );
   };
 
-const createBoundNodeChangeListener =
-  <TEditor extends Editor>(
-    editor: TEditor,
-    onNodeChange: NonNullable<
-      NonNullable<PluginDefinitionInput<TEditor>['on']>['nodeChange']
-    >,
-    pluginName: string
-  ): PluginNodeChangeListener<TEditor> =>
-  (context) =>
-    runEditorObserver(
-      editor,
-      'node-change-listener',
-      () => onNodeChange({ ...context, editor }),
-      pluginName
-    );
-
-const createStatelessTextChangeListener =
-  <TEditor extends Editor>(
-    onTextChange: NonNullable<
-      NonNullable<PluginDefinitionInput<TEditor>['on']>['textChange']
-    >,
-    pluginName: string
-  ): PluginTextChangeListener<TEditor> =>
-  (context, activeEditor) => {
-    if (!activeEditor) return;
-    runEditorObserver(
-      activeEditor,
-      'text-change-listener',
-      () => onTextChange({ ...context, editor: activeEditor }),
-      pluginName
-    );
-  };
-
-const createBoundTextChangeListener =
-  <TEditor extends Editor>(
-    editor: TEditor,
-    onTextChange: NonNullable<
-      NonNullable<PluginDefinitionInput<TEditor>['on']>['textChange']
-    >,
-    pluginName: string
-  ): PluginTextChangeListener<TEditor> =>
-  (context) =>
-    runEditorObserver(
-      editor,
-      'text-change-listener',
-      () => onTextChange({ ...context, editor }),
-      pluginName
-    );
-
-const createStatelessTransactionChangeListener =
+const createTransactionChangeListener =
   <TEditor extends Editor>(
     onTransactionChange: NonNullable<
       NonNullable<PluginDefinitionInput<TEditor>['on']>['transactionChange']
-    >
+    >,
+    boundEditor: TEditor | null
   ): EditorTransactionChangeHandler<TEditor> =>
   (context) =>
-    onTransactionChange(context);
-
-const createBoundTransactionChangeListener =
-  <TEditor extends Editor>(
-    editor: TEditor,
-    onTransactionChange: NonNullable<
-      NonNullable<PluginDefinitionInput<TEditor>['on']>['transactionChange']
-    >
-  ): EditorTransactionChangeHandler<TEditor> =>
-  (context) =>
-    onTransactionChange({
-      ...context,
-      editor,
-    });
+    onTransactionChange(
+      boundEditor ? { ...context, editor: boundEditor } : context
+    );
 
 const createReadGroupFactory = <TEditor extends Editor>(
   readSlot: NonNullable<PluginDefinitionInput<TEditor>['read']>
@@ -354,6 +273,17 @@ const createTxGroupFactory =
       tx,
     });
 
+const SHARED_COMMAND_CONTEXT: PluginCommandContext<any> = Object.freeze({
+  around: (command, handler) =>
+    createCommandRegistration(command, 'around', handler),
+  handle: (command, handler) =>
+    createCommandRegistration(command, 'handle', handler),
+});
+
+const SHARED_READ_CONTEXT: PluginReadContext<any> = Object.freeze({
+  around: (read, handler) => createReadRegistration(read, handler),
+});
+
 const registerPluginSlots = <TEditor extends Editor>(
   boundEditor: TEditor | null,
   plugin: PluginRuntimeDefinition,
@@ -362,23 +292,18 @@ const registerPluginSlots = <TEditor extends Editor>(
   const cleanups: Array<() => void> = [];
   const registerSlots = (slots: PluginDefinitionInput<TEditor>) => {
     assertNoUnsupportedSlots(plugin);
-    const commandContext: PluginCommandContext<TEditor> = Object.freeze({
-      around: (command, handler) =>
-        createCommandRegistration(command, 'around', handler),
-      handle: (command, handler) =>
-        createCommandRegistration(command, 'handle', handler),
-    });
 
-    for (const registration of slots.commands?.(commandContext) ?? []) {
+    for (const registration of slots.commands?.(
+      SHARED_COMMAND_CONTEXT as unknown as PluginCommandContext<TEditor>
+    ) ?? []) {
       cleanups.push(
         registerCommandInRegistry(registry.commands, registration, plugin.name)
       );
     }
-    const readContext: PluginReadContext<TEditor> = Object.freeze({
-      around: (read, handler) => createReadRegistration(read, handler),
-    });
 
-    for (const registration of slots.readMiddleware?.(readContext) ?? []) {
+    for (const registration of slots.readMiddleware?.(
+      SHARED_READ_CONTEXT as unknown as PluginReadContext<TEditor>
+    ) ?? []) {
       cleanups.push(registerReadInRegistry(registry.reads, registration));
     }
 
@@ -437,13 +362,7 @@ const registerPluginSlots = <TEditor extends Editor>(
       cleanups.push(
         registerCommitListenerInRegistry(
           registry,
-          boundEditor === null
-            ? createStatelessCommitListener(slots.on.commit, plugin.name)
-            : createBoundCommitListener(
-                boundEditor,
-                slots.on.commit,
-                plugin.name
-              )
+          createCommitListener(slots.on.commit, plugin.name, boundEditor)
         )
       );
     }
@@ -452,16 +371,12 @@ const registerPluginSlots = <TEditor extends Editor>(
       cleanups.push(
         registerNodeChangeListenerInRegistry(
           registry,
-          boundEditor === null
-            ? createStatelessNodeChangeListener(
-                slots.on.nodeChange,
-                plugin.name
-              )
-            : createBoundNodeChangeListener(
-                boundEditor,
-                slots.on.nodeChange,
-                plugin.name
-              )
+          createContextObserverListener(
+            'node-change-listener',
+            slots.on.nodeChange,
+            plugin.name,
+            boundEditor
+          ) as PluginNodeChangeListener<TEditor>
         )
       );
     }
@@ -470,16 +385,12 @@ const registerPluginSlots = <TEditor extends Editor>(
       cleanups.push(
         registerTextChangeListenerInRegistry(
           registry,
-          boundEditor === null
-            ? createStatelessTextChangeListener(
-                slots.on.textChange,
-                plugin.name
-              )
-            : createBoundTextChangeListener(
-                boundEditor,
-                slots.on.textChange,
-                plugin.name
-              )
+          createContextObserverListener(
+            'text-change-listener',
+            slots.on.textChange,
+            plugin.name,
+            boundEditor
+          ) as PluginTextChangeListener<TEditor>
         )
       );
     }
@@ -488,14 +399,10 @@ const registerPluginSlots = <TEditor extends Editor>(
       cleanups.push(
         registerTransactionChangeListenerInRegistry(
           registry,
-          boundEditor === null
-            ? createStatelessTransactionChangeListener(
-                slots.on.transactionChange
-              )
-            : createBoundTransactionChangeListener(
-                boundEditor,
-                slots.on.transactionChange
-              )
+          createTransactionChangeListener(
+            slots.on.transactionChange,
+            boundEditor
+          )
         )
       );
     }
@@ -654,12 +561,62 @@ type InitialRegistryBlueprint = Readonly<{
   >;
 }>;
 
-type InitialRegistryBlueprintTrieNode = {
-  children?: WeakMap<object, InitialRegistryBlueprintTrieNode>;
-  value?: InitialRegistryBlueprint;
+type WeakTrieNode<TValue> = {
+  children?: WeakMap<object, WeakTrieNode<TValue>>;
+  value?: TValue;
 };
 
-const INITIAL_REGISTRY_BLUEPRINT_TRIE_ROOT: InitialRegistryBlueprintTrieNode =
+const stepWeakTrie = <TValue>(
+  node: WeakTrieNode<TValue>,
+  key: object
+): WeakTrieNode<TValue> => {
+  let { children } = node;
+
+  if (!children) {
+    children = new WeakMap();
+    node.children = children;
+  }
+  let next = children.get(key);
+
+  if (!next) {
+    next = {};
+    children.set(key, next);
+  }
+
+  return next;
+};
+
+const registerOrderedPluginDescriptors = (
+  orderedRecords: readonly PluginRecord[],
+  nextRecords: ReadonlyMap<string, PluginRecord>,
+  plugins: Map<string, ReturnType<typeof getRegisteredPlugin>>,
+  pluginsByDescriptor: Map<
+    PluginReference,
+    ReturnType<typeof getRegisteredPlugin>
+  >,
+  dependencyOrder: PluginReference[],
+  onRecord?: (record: PluginRecord) => void
+) => {
+  for (const record of orderedRecords) {
+    const registered = getRegisteredPlugin(record, nextRecords);
+
+    plugins.set(record.descriptor.name, registered);
+    for (const reference of getPluginLookupReferences(record)) {
+      const known = pluginsByDescriptor.get(reference);
+
+      if (known && known.descriptor !== registered.descriptor) {
+        throw new Error(
+          `Editor plugin source reference "${reference.name}" resolves to multiple installed descriptors.`
+        );
+      }
+      pluginsByDescriptor.set(reference, registered);
+    }
+    dependencyOrder.push(record.descriptor);
+    onRecord?.(record);
+  }
+};
+
+const INITIAL_REGISTRY_BLUEPRINT_TRIE_ROOT: WeakTrieNode<InitialRegistryBlueprint> =
   {};
 
 const matchesInitialRegistryBlueprint = (
@@ -710,37 +667,22 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     orderedRecords.length > 0 &&
     orderedRecords.every((record) => record.editor === editor);
 
-  let blueprintTrieNode: InitialRegistryBlueprintTrieNode | undefined;
+  let blueprintTrieNode: WeakTrieNode<InitialRegistryBlueprint> | undefined;
   let hasSharedSlotBlueprintKey = false;
   let matchedBlueprint: InitialRegistryBlueprint | undefined =
     canUseInitialBlueprint ? preMatchedBlueprint : undefined;
 
   if (canUseInitialBlueprint && !matchedBlueprint) {
-    let node = INITIAL_REGISTRY_BLUEPRINT_TRIE_ROOT;
-    const step = (key: object) => {
-      let { children } = node;
+    let node = stepWeakTrie(
+      INITIAL_REGISTRY_BLUEPRINT_TRIE_ROOT,
+      getBasePluginRegistryShapeKey(editor)
+    );
 
-      if (!children) {
-        children = new WeakMap();
-        node.children = children;
-      }
-      let next = children.get(key);
-
-      if (!next) {
-        next = {};
-        children.set(key, next);
-      }
-      node = next;
-    };
-
-    step(getBasePluginRegistryShapeKey(editor));
     for (const record of orderedRecords) {
       const slotKey = getPluginSlotBlueprintKey(record);
 
-      if (slotKey !== record.definition) {
-        hasSharedSlotBlueprintKey = true;
-      }
-      step(slotKey);
+      if (slotKey !== record.definition) hasSharedSlotBlueprintKey = true;
+      node = stepWeakTrie(node, slotKey);
     }
     blueprintTrieNode = node;
     if (
@@ -790,22 +732,13 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       >();
       const dependencyOrder: PluginReference[] = [];
 
-      for (const record of orderedRecords) {
-        const registered = getRegisteredPlugin(record, nextRecords);
-
-        plugins.set(record.descriptor.name, registered);
-        for (const reference of getPluginLookupReferences(record)) {
-          const known = pluginsByDescriptor.get(reference);
-
-          if (known && known.descriptor !== registered.descriptor) {
-            throw new Error(
-              `Editor plugin source reference "${reference.name}" resolves to multiple installed descriptors.`
-            );
-          }
-          pluginsByDescriptor.set(reference, registered);
-        }
-        dependencyOrder.push(record.descriptor);
-      }
+      registerOrderedPluginDescriptors(
+        orderedRecords,
+        nextRecords,
+        plugins,
+        pluginsByDescriptor,
+        dependencyOrder
+      );
 
       const frozenPlugins = freezeOwnImmutableMap(
         plugins,
@@ -842,29 +775,22 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     const dependencyOrder: PluginReference[] = [];
 
     try {
-      for (const record of orderedRecords) {
-        const registered = getRegisteredPlugin(record, nextRecords);
-
-        registry.plugins.set(record.descriptor.name, registered);
-        for (const reference of getPluginLookupReferences(record)) {
-          const known = registry.pluginsByDescriptor.get(reference);
-
-          if (known && known.descriptor !== registered.descriptor) {
-            throw new Error(
-              `Editor plugin source reference "${reference.name}" resolves to multiple installed descriptors.`
-            );
-          }
-          registry.pluginsByDescriptor.set(reference, registered);
+      registerOrderedPluginDescriptors(
+        orderedRecords,
+        nextRecords,
+        registry.plugins,
+        registry.pluginsByDescriptor,
+        dependencyOrder,
+        (record) => {
+          cleanups.push(
+            ...registerPluginSlots(
+              canUseInitialBlueprint ? null : (record.editor as TEditor),
+              record.definition,
+              registry
+            )
+          );
         }
-        dependencyOrder.push(record.descriptor);
-        cleanups.push(
-          ...registerPluginSlots(
-            canUseInitialBlueprint ? null : (record.editor as TEditor),
-            record.definition,
-            registry
-          )
-        );
-      }
+      );
       registry.dependencyOrder = dependencyOrder;
     } catch (error) {
       for (const cleanup of cleanups.toReversed()) cleanup();
@@ -877,15 +803,8 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       previousCurrentRegistry.schemaContributions,
       { incrementRevisionOnSchemaChange: true }
     );
-    const previousIdentity =
-      previousCurrentRegistry.schemaContributions.compiled?.identity ?? null;
-    const nextIdentity =
-      mergedCandidate.schemaContributions.compiled?.identity ?? null;
-
-    declarativeSchemaChanged = !areEditorSchemaIdentitiesEqual(
-      previousIdentity,
-      nextIdentity
-    );
+    declarativeSchemaChanged =
+      mergedCandidate.schemaRevision !== previousCurrentRegistry.schemaRevision;
     registry.schemaRevision = mergedCandidate.schemaRevision;
     candidate = finalizePluginRegistry(registry);
 
@@ -932,29 +851,31 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
   CANDIDATE_PLUGIN_APIS.set(ownerForCandidate, candidateApis);
   CANDIDATE_PLUGIN_API_VALUES.set(ownerForCandidate, candidateApiValues);
 
+  let defaultApiContext:
+    | ReturnType<typeof createPluginApiFactoryContext<TEditor>>
+    | undefined;
+
   try {
     for (const record of orderedRecords) {
-      if (record.definition.api === undefined) {
-        const retainedApi = record.api ?? {};
+      const api =
+        record.definition.api === undefined
+          ? (record.api ?? {})
+          : resolvePluginApi(
+              record.definition,
+              record.editor === editor
+                ? (defaultApiContext ??= createPluginApiFactoryContext(
+                    editor,
+                    mergedCandidate
+                  ))
+                : createPluginApiFactoryContext(
+                    record.editor as TEditor,
+                    mergedCandidate
+                  )
+            );
 
-        for (const reference of getPluginLookupReferences(record)) {
-          candidateApis.set(reference, retainedApi);
-        }
-        for (const key of Object.keys(retainedApi)) {
-          if (!candidateApiValues.has(key)) {
-            candidateApiValues.set(key, retainedApi[key]);
-          }
-        }
-        continue;
+      if (record.definition.api !== undefined) {
+        resolvedApis.set(record.descriptor.name, api);
       }
-
-      const { definition, descriptor } = record;
-      const api = resolvePluginApi(
-        definition,
-        createPluginApiFactoryContext(record.editor as TEditor, mergedCandidate)
-      );
-
-      resolvedApis.set(descriptor.name, api);
       for (const reference of getPluginLookupReferences(record)) {
         candidateApis.set(reference, api);
       }
@@ -1848,10 +1769,21 @@ type InitialScopedEntriesPlan = Readonly<{
 }>;
 
 const EMPTY_PLUGIN_RECORDS: readonly PluginRecord[] = Object.freeze([]);
-const INITIAL_SCOPED_ENTRIES_PLAN_CACHE = new WeakMap<
-  readonly InternalPluginPublicationEntry[],
-  InitialScopedEntriesPlan
->();
+const createBlueprintMap = (
+  configurationEditor: Editor,
+  createdBlueprint: InitialRegistryBlueprint | undefined
+) => {
+  const blueprintsByBase = new WeakMap<object, InitialRegistryBlueprint>();
+
+  if (createdBlueprint) {
+    blueprintsByBase.set(
+      getBasePluginRegistryShapeKey(configurationEditor),
+      createdBlueprint
+    );
+  }
+
+  return blueprintsByBase;
+};
 
 type InitialScopedEntriesStructuralTemplate = Readonly<{
   entryIndex: number;
@@ -1880,12 +1812,12 @@ type InitialScopedEntriesStructuralPlan = Readonly<{
   staticDescriptors: ReadonlySet<PluginReference>;
 }>;
 
-type InitialScopedEntriesTrieNode = {
-  children?: WeakMap<object, InitialScopedEntriesTrieNode>;
-  value?: InitialScopedEntriesStructuralPlan;
-};
-
-const INITIAL_SCOPED_ENTRIES_TRIE_ROOT: InitialScopedEntriesTrieNode = {};
+const INITIAL_SCOPED_ENTRIES_PLAN_CACHE = new WeakMap<
+  readonly InternalPluginPublicationEntry[],
+  InitialScopedEntriesPlan
+>();
+const INITIAL_SCOPED_ENTRIES_TRIE_ROOT: WeakTrieNode<InitialScopedEntriesStructuralPlan> =
+  {};
 
 const getCompiledEntrySlotKey = (
   entry: InternalCompiledPluginPublicationEntry
@@ -1898,13 +1830,34 @@ const getCompiledEntrySlotKey = (
   return EMPTY_SLOT_BLUEPRINT_KEY;
 };
 
+const sameRefList = (
+  left: readonly PluginReference[] | undefined,
+  right: readonly PluginReference[]
+): boolean => {
+  const list = left ?? [];
+
+  if (list.length !== right.length) return false;
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i] !== right[i]) return false;
+  }
+
+  return true;
+};
+
+const hasAnyRefInSet = (
+  set: ReadonlySet<PluginReference>,
+  entry: InternalCompiledPluginPublicationEntry
+): boolean =>
+  set.size > 0 &&
+  (set.has(entry.descriptor) ||
+    entry.sources.some((source) => set.has(source)));
+
 const matchesStructuralScopedEntriesPlan = (
   plan: InitialScopedEntriesStructuralPlan,
   compiledEntries: readonly InternalCompiledPluginPublicationEntry[],
   descriptorAliases: ReadonlyMap<PluginReference, PluginReference> | null
 ): boolean => {
   if (plan.entryChecks.length !== compiledEntries.length) return false;
-
   const { allConflictRefs, staticDescriptors } = plan;
 
   if (allConflictRefs.size > 0 && descriptorAliases) {
@@ -1923,23 +1876,11 @@ const matchesStructuralScopedEntriesPlan = (
       entry.definition.enabled === false ||
       entry.sources.length !== check.sourcesLength ||
       getPluginCompartmentOwner(entry.descriptor) !== undefined ||
-      getPluginCompartmentInput(entry.descriptor) !== undefined
-    ) {
-      return false;
-    }
-
-    if (
-      allConflictRefs.size > 0 &&
-      (allConflictRefs.has(entry.descriptor) ||
-        entry.sources.some((source) => allConflictRefs.has(source)))
-    ) {
-      return false;
-    }
-
-    if (
-      staticDescriptors.size > 0 &&
-      (staticDescriptors.has(entry.descriptor) ||
-        entry.sources.some((source) => staticDescriptors.has(source)))
+      getPluginCompartmentInput(entry.descriptor) !== undefined ||
+      hasAnyRefInSet(allConflictRefs, entry) ||
+      hasAnyRefInSet(staticDescriptors, entry) ||
+      !sameRefList(entry.definition.dependencies, check.dependencies) ||
+      !sameRefList(entry.definition.conflicts, check.conflicts)
     ) {
       return false;
     }
@@ -1949,23 +1890,77 @@ const matchesStructuralScopedEntriesPlan = (
         return false;
       }
     }
-
-    const deps = entry.definition.dependencies ?? [];
-
-    if (deps.length !== check.dependencies.length) return false;
-    for (let d = 0; d < deps.length; d += 1) {
-      if (deps[d] !== check.dependencies[d]) return false;
-    }
-
-    const conflicts = entry.definition.conflicts ?? [];
-
-    if (conflicts.length !== check.conflicts.length) return false;
-    for (let c = 0; c < conflicts.length; c += 1) {
-      if (conflicts[c] !== check.conflicts[c]) return false;
-    }
   }
 
   return true;
+};
+
+const createCachedInitialRecord = (
+  editor: Editor,
+  template: InitialScopedRecordTemplate
+): PluginRecord => ({
+  activation: null,
+  api: null,
+  createPortal: template.createPortal,
+  definition: template.definition,
+  descriptor: template.descriptor,
+  editor,
+  explicit: template.explicit,
+  order: template.order,
+  requiredBy: template.requiredBy,
+  slotOwners: template.slotOwners,
+  sources: template.sources,
+  stamp: allocatePluginRecordStamp(),
+});
+
+const toScopedRecordTemplate = (
+  record: PluginRecord
+): InitialScopedRecordTemplate =>
+  Object.freeze({
+    createPortal: record.createPortal,
+    definition: record.definition,
+    descriptor: record.descriptor,
+    explicit: record.explicit,
+    name: record.descriptor.name,
+    order: record.order,
+    requiredBy: record.requiredBy,
+    slotOwners: record.slotOwners,
+    sources: record.sources,
+  });
+
+const prepareCachedInitialPlan = <TEditor extends Editor>(
+  configurationEditor: TEditor,
+  state: PluginState,
+  previousRegistry: PluginRegistry<TEditor>,
+  previousRecords: Map<string, PluginRecord>,
+  blueprintsByBase: WeakMap<object, InitialRegistryBlueprint>,
+  nextOrder: number,
+  installedRecords: readonly PluginRecord[],
+  options: PluginPublicationOptions
+): PreparedPluginPublication => {
+  const nextRecords = new Map<string, PluginRecord>();
+
+  for (const record of installedRecords) {
+    nextRecords.set(record.descriptor.name, record);
+  }
+  const baseRegistryKey = getBasePluginRegistryShapeKey(configurationEditor);
+
+  return prepareRecordPublication(
+    configurationEditor,
+    state,
+    previousRegistry,
+    previousRecords,
+    nextRecords,
+    nextOrder,
+    installedRecords,
+    EMPTY_PLUGIN_RECORDS,
+    options,
+    installedRecords,
+    blueprintsByBase.get(baseRegistryKey),
+    (created) => {
+      blueprintsByBase.set(baseRegistryKey, created);
+    }
+  );
 };
 
 export const prepareScopedPluginPublication = <TEditor extends Editor>(
@@ -1999,51 +1994,17 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
           (conflict) => !descriptorAliases.has(conflict)
         ))
     ) {
-      const nextRecords = new Map<string, PluginRecord>();
-      const installedRecords = new Array<PluginRecord>(
-        cachedPlan.orderedTemplates.length
-      );
-
-      for (let i = 0; i < cachedPlan.orderedTemplates.length; i += 1) {
-        const template = cachedPlan.orderedTemplates[i];
-        const record: PluginRecord = {
-          activation: null,
-          api: null,
-          createPortal: template.createPortal,
-          definition: template.definition,
-          descriptor: template.descriptor,
-          editor: configurationEditor,
-          explicit: template.explicit,
-          order: template.order,
-          requiredBy: template.requiredBy,
-          slotOwners: template.slotOwners,
-          sources: template.sources,
-          stamp: allocatePluginRecordStamp(),
-        };
-
-        nextRecords.set(template.name, record);
-        installedRecords[i] = record;
-      }
-
-      const baseRegistryKey =
-        getBasePluginRegistryShapeKey(configurationEditor);
-      const cachedBlueprint = cachedPlan.blueprintsByBase.get(baseRegistryKey);
-
-      return prepareRecordPublication(
+      return prepareCachedInitialPlan(
         configurationEditor,
         state,
         previousRegistry,
         previousRecords,
-        nextRecords,
+        cachedPlan.blueprintsByBase,
         cachedPlan.nextOrder,
-        installedRecords,
-        EMPTY_PLUGIN_RECORDS,
-        options,
-        installedRecords,
-        cachedBlueprint,
-        (created) => {
-          cachedPlan.blueprintsByBase.set(baseRegistryKey, created);
-        }
+        cachedPlan.orderedTemplates.map((template) =>
+          createCachedInitialRecord(configurationEditor, template)
+        ),
+        options
       );
     }
   }
@@ -2053,7 +2014,9 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
       : getDefined(createAuthoredPluginInput(entry.plugin, entry.editor))
   );
 
-  let structuralTrieNode: InitialScopedEntriesTrieNode | undefined;
+  let structuralTrieNode:
+    | WeakTrieNode<InitialScopedEntriesStructuralPlan>
+    | undefined;
   const canTryStructuralPlan =
     previousRecords.size === 0 &&
     state.nextOrder === 0 &&
@@ -2072,20 +2035,7 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
     let node = INITIAL_SCOPED_ENTRIES_TRIE_ROOT;
 
     for (const compiledEntry of compiledEntries) {
-      const key = getCompiledEntrySlotKey(compiledEntry);
-      let { children } = node;
-
-      if (!children) {
-        children = new WeakMap();
-        node.children = children;
-      }
-      let next = children.get(key);
-
-      if (!next) {
-        next = {};
-        children.set(key, next);
-      }
-      node = next;
+      node = stepWeakTrie(node, getCompiledEntrySlotKey(compiledEntry));
     }
     structuralTrieNode = node;
 
@@ -2099,74 +2049,35 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
         descriptorAliases
       )
     ) {
-      const nextRecords = new Map<string, PluginRecord>();
-      const installedRecords = new Array<PluginRecord>(
-        structuralPlan.orderedTemplates.length
-      );
-
-      for (let i = 0; i < structuralPlan.orderedTemplates.length; i += 1) {
-        const template = structuralPlan.orderedTemplates[i];
-        const { staticTemplate } = template;
-        let record: PluginRecord;
-
-        if (staticTemplate) {
-          record = {
-            activation: null,
-            api: null,
-            createPortal: staticTemplate.createPortal,
-            definition: staticTemplate.definition,
-            descriptor: staticTemplate.descriptor,
-            editor: configurationEditor,
-            explicit: staticTemplate.explicit,
-            order: staticTemplate.order,
-            requiredBy: staticTemplate.requiredBy,
-            slotOwners: staticTemplate.slotOwners,
-            sources: staticTemplate.sources,
-            stamp: allocatePluginRecordStamp(),
-          };
-        } else {
-          const entry = getDefined(compiledEntries[template.entryIndex]);
-
-          record = {
-            activation: null,
-            api: null,
-            createPortal: entry.createPortal,
-            definition: entry.definition,
-            descriptor: entry.descriptor,
-            editor: configurationEditor,
-            explicit: template.explicit,
-            order: template.order,
-            requiredBy: template.requiredBy,
-            slotOwners: template.slotOwners,
-            sources: entry.sources,
-            stamp: allocatePluginRecordStamp(),
-          };
-        }
-
-        nextRecords.set(template.name, record);
-        installedRecords[i] = record;
-      }
-
-      const baseRegistryKey =
-        getBasePluginRegistryShapeKey(configurationEditor);
-      const cachedBlueprint =
-        structuralPlan.blueprintsByBase.get(baseRegistryKey);
-
-      return prepareRecordPublication(
+      return prepareCachedInitialPlan(
         configurationEditor,
         state,
         previousRegistry,
         previousRecords,
-        nextRecords,
+        structuralPlan.blueprintsByBase,
         structuralPlan.nextOrder,
-        installedRecords,
-        EMPTY_PLUGIN_RECORDS,
-        options,
-        installedRecords,
-        cachedBlueprint,
-        (created) => {
-          structuralPlan.blueprintsByBase.set(baseRegistryKey, created);
-        }
+        structuralPlan.orderedTemplates.map((template) => {
+          if (template.staticTemplate) {
+            return createCachedInitialRecord(
+              configurationEditor,
+              template.staticTemplate
+            );
+          }
+          const entry = getDefined(compiledEntries[template.entryIndex]);
+
+          return createCachedInitialRecord(configurationEditor, {
+            createPortal: entry.createPortal,
+            definition: entry.definition,
+            descriptor: entry.descriptor,
+            explicit: template.explicit,
+            name: template.name,
+            order: template.order,
+            requiredBy: template.requiredBy,
+            slotOwners: template.slotOwners,
+            sources: entry.sources,
+          });
+        }),
+        options
       );
     }
   }
@@ -2324,6 +2235,7 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
     }
 
     if (
+      !options.initialPublication &&
       previous &&
       previous.editor === entry.editor &&
       previous.definition === entry.definition &&
@@ -2504,34 +2416,17 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
       Object.isFrozen(entries) &&
       entries.every((entry) => entry.editor === undefined)
     ) {
-      const blueprintsByBase = new WeakMap<object, InitialRegistryBlueprint>();
-
-      if (createdBlueprint) {
-        blueprintsByBase.set(
-          getBasePluginRegistryShapeKey(configurationEditor),
-          createdBlueprint
-        );
-      }
       INITIAL_SCOPED_ENTRIES_PLAN_CACHE.set(
         entries,
         Object.freeze({
           aliasedDependencies: Object.freeze(aliasedDependencies),
-          blueprintsByBase,
+          blueprintsByBase: createBlueprintMap(
+            configurationEditor,
+            createdBlueprint
+          ),
           nextOrder,
           orderedTemplates: Object.freeze(
-            orderedForCache.map((record) =>
-              Object.freeze({
-                createPortal: record.createPortal,
-                definition: record.definition,
-                descriptor: record.descriptor,
-                explicit: record.explicit,
-                name: record.descriptor.name,
-                order: record.order,
-                requiredBy: record.requiredBy,
-                slotOwners: record.slotOwners,
-                sources: record.sources,
-              })
-            )
+            orderedForCache.map(toScopedRecordTemplate)
           ),
           unresolvedConflicts: Object.freeze(unresolvedConflicts),
         })
@@ -2541,13 +2436,13 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
     if (structuralTrieNode && aliasedDependencies.length === 0) {
       const seenExplicitNames = new Set<string>();
       const indexByDescriptor = new Map<PluginReference, number>();
-      let uniqueExplicitNames = true;
+      let allDirect = true;
 
       for (let i = 0; i < compiledEntries.length; i += 1) {
         const { descriptor } = compiledEntries[i];
 
         if (seenExplicitNames.has(descriptor.name)) {
-          uniqueExplicitNames = false;
+          allDirect = false;
           break;
         }
         seenExplicitNames.add(descriptor.name);
@@ -2556,56 +2451,34 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
 
       const mappedTemplates: InitialScopedEntriesStructuralTemplate[] = [];
       const staticDescriptors = new Set<PluginReference>();
-      let allDirect = uniqueExplicitNames;
 
       if (allDirect) {
         for (const record of orderedForCache) {
           const entryIndex = indexByDescriptor.get(record.descriptor);
-
-          if (entryIndex !== undefined) {
-            mappedTemplates.push(
-              Object.freeze({
-                entryIndex,
-                explicit: record.explicit,
-                name: record.descriptor.name,
-                order: record.order,
-                requiredBy: record.requiredBy,
-                slotOwners: record.slotOwners,
-              })
-            );
-            continue;
-          }
-          if (
+          const isStatic =
+            entryIndex === undefined &&
             !seenExplicitNames.has(record.descriptor.name) &&
             getPluginCompartmentOwner(record.descriptor) === undefined &&
-            getPluginCompartmentInput(record.descriptor) === undefined
-          ) {
-            staticDescriptors.add(record.descriptor);
-            mappedTemplates.push(
-              Object.freeze({
-                entryIndex: -1,
-                explicit: record.explicit,
-                name: record.descriptor.name,
-                order: record.order,
-                requiredBy: record.requiredBy,
-                slotOwners: record.slotOwners,
-                staticTemplate: Object.freeze({
-                  createPortal: record.createPortal,
-                  definition: record.definition,
-                  descriptor: record.descriptor,
-                  explicit: record.explicit,
-                  name: record.descriptor.name,
-                  order: record.order,
-                  requiredBy: record.requiredBy,
-                  slotOwners: record.slotOwners,
-                  sources: record.sources,
-                }),
-              })
-            );
-            continue;
+            getPluginCompartmentInput(record.descriptor) === undefined;
+
+          if (entryIndex === undefined && !isStatic) {
+            allDirect = false;
+            break;
           }
-          allDirect = false;
-          break;
+          if (isStatic) staticDescriptors.add(record.descriptor);
+          mappedTemplates.push(
+            Object.freeze({
+              entryIndex: entryIndex ?? -1,
+              explicit: record.explicit,
+              name: record.descriptor.name,
+              order: record.order,
+              requiredBy: record.requiredBy,
+              slotOwners: record.slotOwners,
+              ...(isStatic
+                ? { staticTemplate: toScopedRecordTemplate(record) }
+                : {}),
+            })
+          );
         }
       }
 
@@ -2616,42 +2489,30 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
         );
         const entryIndexByRef = new Map<PluginReference, number>();
 
-        for (let i = 0; i < compiledEntries.length; i += 1) {
-          const entry = compiledEntries[i];
-
+        compiledEntries.forEach((entry, i) => {
           entryIndexByRef.set(entry.descriptor, i);
-          for (const source of entry.sources) {
-            entryIndexByRef.set(source, i);
-          }
-        }
+          for (const source of entry.sources) entryIndexByRef.set(source, i);
+        });
 
         for (const record of orderedForCache) {
           for (const conflict of record.definition.conflicts ?? []) {
             allConflictRefs.add(conflict);
           }
-          for (const dependency of record.definition.dependencies ?? []) {
-            const targetIndex = entryIndexByRef.get(dependency);
+          for (const dep of record.definition.dependencies ?? []) {
+            const targetIndex = entryIndexByRef.get(dep);
 
             if (targetIndex !== undefined) {
-              requiredRefsByEntry[targetIndex].add(dependency);
+              requiredRefsByEntry[targetIndex].add(dep);
             }
           }
         }
 
-        const blueprintsByBase = new WeakMap<
-          object,
-          InitialRegistryBlueprint
-        >();
-
-        if (createdBlueprint) {
-          blueprintsByBase.set(
-            getBasePluginRegistryShapeKey(configurationEditor),
-            createdBlueprint
-          );
-        }
         structuralTrieNode.value = Object.freeze({
           allConflictRefs,
-          blueprintsByBase,
+          blueprintsByBase: createBlueprintMap(
+            configurationEditor,
+            createdBlueprint
+          ),
           entryChecks: Object.freeze(
             compiledEntries.map((entry, index) =>
               Object.freeze({
@@ -2678,6 +2539,22 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
   return publication;
 };
 
+const INITIAL_AUTHORED_ENTRIES_TRIE_ROOT: WeakTrieNode<
+  readonly InternalCompiledPluginPublicationEntry[]
+> = {};
+
+const getSharedInitialAuthoredEntries = (
+  plugins: readonly PluginReference[]
+): readonly InternalCompiledPluginPublicationEntry[] => {
+  let node = INITIAL_AUTHORED_ENTRIES_TRIE_ROOT;
+
+  for (const plugin of plugins) node = stepWeakTrie(node, plugin);
+
+  return (node.value ??= Object.freeze(
+    plugins.map((plugin) => getDefined(createAuthoredPluginInput(plugin)))
+  ));
+};
+
 /**
  * Initial construction is the only publication allowed to fill root defaults.
  *
@@ -2691,9 +2568,7 @@ export const prepareInitialPluginPublication = (
 ): PreparedPluginPublication =>
   prepareScopedPluginPublication(
     editor,
-    normalizePluginInput(input).map((plugin) =>
-      getDefined(createAuthoredPluginInput(plugin, editor))
-    ),
+    getSharedInitialAuthoredEntries(normalizePluginInput(input)),
     {
       initialPublication: true,
       initializeDocument,

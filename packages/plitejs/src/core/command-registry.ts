@@ -36,7 +36,6 @@ import {
   applyCommandEvaluationResult,
   assertSelectionCommandUnchanged,
   createLazySpecSentinel,
-  runLiveWriterInTransaction,
   runWithCommandPlacement,
 } from './command-live';
 import { getEditorRuntimeOwner } from './editor-runtime';
@@ -207,11 +206,6 @@ const assertCommandResult = (
   throw new Error(`Command "${id}" must return false or a transaction spec.`);
 };
 
-type LiveCommandDispatch = Readonly<{
-  releaseRead: () => void;
-  run: (writer: CommandLiveWriter) => boolean;
-}>;
-
 const evaluateCommandChainInRead = <
   Input,
   TEditor extends BaseEditor<any, any>,
@@ -222,8 +216,8 @@ const evaluateCommandChainInRead = <
   state: EditorStateView<any, any>,
   resolveImplicit?: (nextInput: Input) => ImplicitTargetResolution,
   probeMode = false,
-  liveDispatch?: LiveCommandDispatch
-): EditorCommandEvaluation & Readonly<{ liveApplied?: boolean }> => {
+  allowLive = false
+): EditorCommandEvaluation & Readonly<{ liveWriter?: CommandLiveWriter }> => {
   if (state.view.isReadOnly()) {
     throw new EditorReadOnlyError('Cannot update a read-only editor view.');
   }
@@ -251,7 +245,7 @@ const evaluateCommandChainInRead = <
 
   const entries = getCommandRegistry(owner).get(command)?.entries ?? [];
   const runtime = getCommandRuntime(command);
-  const livePlanner = liveDispatch ? getCommandLivePlanner(command) : undefined;
+  const livePlanner = allowLive ? getCommandLivePlanner(command) : undefined;
   const restores: Array<() => void> = [];
   let cachedReadState = state as unknown as
     | EditorCommandContext<Input, TEditor>['state']
@@ -313,10 +307,11 @@ const evaluateCommandChainInRead = <
 
     if (!registration) {
       if (
-        liveDispatch &&
+        allowLive &&
         livePlanner &&
         !livePlanner.mayCancelInWrite &&
         !probeMode &&
+        restores.length === 0 &&
         !isBuildingTransactionSpec(owner)
       ) {
         const currentState = readState();
@@ -533,7 +528,12 @@ const evaluateCommandChainInRead = <
   commandStacks.set(owner, stack);
   activeCommandEditors.push(editor);
   try {
-    if (entries.length === 0 && liveDispatch && livePlanner) {
+    if (
+      entries.length === 0 &&
+      allowLive &&
+      livePlanner &&
+      !livePlanner.mayCancelInWrite
+    ) {
       const preparedInput = normalizeCommandInput(command, input);
       const writer = livePlanner.plan({
         input: preparedInput,
@@ -545,11 +545,8 @@ const evaluateCommandChainInRead = <
         return NOTHING_EVALUATED;
       }
 
-      liveDispatch.releaseRead();
-      const applied = liveDispatch.run(writer);
-
       return {
-        liveApplied: applied,
+        liveWriter: writer,
         materialHandlers: EMPTY_MATERIAL_HANDLERS,
         nativeEquivalent: true,
         result: false,
@@ -563,16 +560,14 @@ const evaluateCommandChainInRead = <
       : dispatch(0, input);
 
     if (
-      liveDispatch &&
+      allowLive &&
       pendingLiveWriter &&
       result === pendingLiveSentinel &&
-      !liveMaterialized
+      !liveMaterialized &&
+      restores.length === 0
     ) {
-      liveDispatch.releaseRead();
-      const applied = liveDispatch.run(pendingLiveWriter);
-
       return {
-        liveApplied: applied,
+        liveWriter: pendingLiveWriter,
         materialHandlers: EMPTY_MATERIAL_HANDLERS,
         nativeEquivalent: true,
         result: false,
@@ -598,7 +593,6 @@ const evaluateCommandChainInRead = <
       result: resolvedResult,
     });
   } finally {
-    liveDispatch?.releaseRead();
     for (let index = restores.length - 1; index >= 0; index -= 1) {
       restores[index]?.();
     }
@@ -614,8 +608,8 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   input: Input,
   resolveImplicit?: (nextInput: Input) => ImplicitTargetResolution,
   probeMode = false,
-  liveRun?: (writer: CommandLiveWriter) => boolean
-): EditorCommandEvaluation & Readonly<{ liveApplied?: boolean }> => {
+  allowLive = false
+): EditorCommandEvaluation & Readonly<{ liveWriter?: CommandLiveWriter }> => {
   const owner = getEditorRuntimeOwner(editor);
   const readState = () => editor.read((state) => state);
   const state =
@@ -623,13 +617,6 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
       ? withTransactionSpecDraftRead(owner, readState)
       : readState();
   const exitRead = enterEditorRead(owner);
-  let readReleased = false;
-  const releaseRead = () => {
-    if (!readReleased) {
-      readReleased = true;
-      exitRead();
-    }
-  };
 
   try {
     return evaluateCommandChainInRead(
@@ -639,10 +626,10 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
       state,
       resolveImplicit,
       probeMode,
-      liveRun ? { releaseRead, run: liveRun } : undefined
+      allowLive
     );
   } finally {
-    releaseRead();
+    exitRead();
   }
 };
 
@@ -661,6 +648,7 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   input: Input
 ): boolean | undefined => {
   const owner = getEditorRuntimeOwner(editor);
+  const wasInTransaction = isInTransaction(owner);
   const resolveTargetFor = (nextInput: Input): ImplicitTargetResolution => {
     if (
       !isImplicitTargetCommand(command, nextInput) ||
@@ -681,7 +669,9 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   const runUnframed = () => {
     const located = locateCommandInput(command, input, unframedPlace(editor));
     const canRunLive =
-      !isEditorLensView(editor) && !isBuildingTransactionSpec(owner);
+      !wasInTransaction &&
+      !isEditorLensView(editor) &&
+      !isBuildingTransactionSpec(owner);
 
     return (
       located !== null &&
@@ -695,9 +685,6 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
           resolveTargetFor,
           false,
           canRunLive
-            ? (writer) =>
-                runLiveWriterInTransaction(editor, owner, command, writer)
-            : undefined
         )
       )
     );

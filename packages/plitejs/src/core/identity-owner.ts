@@ -1355,8 +1355,14 @@ export class TopologyBuilder {
   }
 
   private joinPageTrees(left: number, right: number, owner: number): number {
-    if (left === NO_TREE) return right;
-    if (right === NO_TREE) return left;
+    if (left === NO_TREE) {
+      if (right !== NO_TREE) this.setUp(right, NO_PARENT_PAGE);
+      return right;
+    }
+    if (right === NO_TREE) {
+      this.setUp(left, NO_PARENT_PAGE);
+      return left;
+    }
 
     const hL = this.pageHeight(left);
     const hR = this.pageHeight(right);
@@ -1587,10 +1593,14 @@ export class TopologyBuilder {
     const midChild = row.items[childIdx];
 
     this.droppedPages.push(tree);
-    const sub =
-      rest === 0
-        ? { left: NO_TREE, right: midChild }
-        : this.splitPageTree(midChild, rest, owner);
+    let sub: Readonly<{ left: number; right: number }>;
+
+    if (rest === 0) {
+      this.setUp(midChild, NO_PARENT_PAGE);
+      sub = { left: NO_TREE, right: midChild };
+    } else {
+      sub = this.splitPageTree(midChild, rest, owner);
+    }
 
     return {
       left: this.joinPageTrees(

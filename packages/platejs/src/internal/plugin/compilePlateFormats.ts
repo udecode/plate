@@ -13,7 +13,11 @@ import type {
   PluginDataTransferEncodeContext,
   PluginFormatContext,
 } from '../../lib/plugin';
-import { compilePlateHtmlFormat } from '../../lib/plugins/html/HtmlPlugin';
+import {
+  type CompiledHtmlPlan,
+  compilePlateHtmlFormat,
+  SHARED_HTML_DATA_TRANSFER_FORMAT,
+} from '../../lib/plugins/html/HtmlPlugin';
 import { serializePlatePlainTextSlice } from './compilePlainTextMappings';
 import type {
   CompiledPlateModel,
@@ -259,77 +263,108 @@ const SHARED_PLAIN_TEXT_FORMAT_PLUGIN = dataTransferFormats(
   ]
 );
 
-const SHARED_HTML_FORMAT_PLUGINS = new WeakMap<
-  DataTransferFormat,
-  ReturnType<typeof dataTransferFormats<'core:html-format'>>
->();
+let sharedHtmlFormatPlugin:
+  | ReturnType<typeof dataTransferFormats<'core:html-format'>>
+  | undefined;
+let sharedDefaultFormatPlugins:
+  | readonly [
+      typeof SHARED_PLAIN_TEXT_FORMAT_PLUGIN,
+      ReturnType<typeof dataTransferFormats<'core:html-format'>>,
+    ]
+  | undefined;
+
+const getSharedHtmlFormatPlugin = () =>
+  (sharedHtmlFormatPlugin ??= dataTransferFormats('core:html-format', [
+    SHARED_HTML_DATA_TRANSFER_FORMAT,
+  ]));
+
+const getSharedDefaultFormatPlugins = () =>
+  (sharedDefaultFormatPlugins ??= Object.freeze([
+    SHARED_PLAIN_TEXT_FORMAT_PLUGIN,
+    getSharedHtmlFormatPlugin(),
+  ] as const));
 
 const FORMAT_OPERATION_CONTEXT_BY_EDITOR = new WeakMap<
   Editor,
   ReturnType<typeof createPluginFormatOperationContext>
 >();
 
-const getSharedHtmlFormatPlugin = (format: DataTransferFormat) => {
-  let cached = SHARED_HTML_FORMAT_PLUGINS.get(format);
-
-  if (!cached) {
-    cached = dataTransferFormats('core:html-format', [format]);
-    SHARED_HTML_FORMAT_PLUGINS.set(format, cached);
-  }
-
-  return cached;
-};
-
 type CompiledCustomFormatPlugin = ReturnType<
   typeof dataTransferFormats<`${string}:format:${number}`>
 >;
 
-type CustomFormatPluginsTrieNode = {
-  byBindings?: WeakMap<object, readonly CompiledCustomFormatPlugin[]>;
-  children?: WeakMap<object, CustomFormatPluginsTrieNode>;
+export type CompiledPlateFormatBlueprint = {
+  customFormatPlugins?: readonly CompiledCustomFormatPlugin[];
+  customFormatSources?: readonly unknown[];
+  htmlPlanByBlockType?: Map<string, CompiledHtmlPlan>;
 };
 
-const CUSTOM_FORMAT_PLUGINS_TRIE_ROOT: CustomFormatPluginsTrieNode = {};
+const getSharedFormatContext = (
+  ownerName: string,
+  state: DataTransferDecodeContext['state'],
+  operationKey: object
+) => {
+  const activeEditor = getPlateStateViewEditor(state);
+  const resolver = activeEditor
+    ? FORMAT_OPERATION_CONTEXT_BY_EDITOR.get(getPlateRuntimeOwner(activeEditor))
+    : undefined;
+
+  if (!resolver) {
+    throw new Error(
+      `Plate format owner "${ownerName}" has no active editor format context.`
+    );
+  }
+
+  return resolver(ownerName, state, operationKey);
+};
 
 const EMPTY_FORMAT_PLUGINS: readonly CompiledCustomFormatPlugin[] =
   Object.freeze([]);
 
+const sameArrayRefs = (
+  left: readonly unknown[] | undefined,
+  right: readonly unknown[]
+): boolean => {
+  if (!left || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+
+  return true;
+};
+
 export const compilePlateFormats = (
   editor: Editor,
   model: CompiledPlateModel,
-  plugins: readonly AnyBasePlugin[]
+  plugins: readonly AnyBasePlugin[],
+  blueprintFormats?: CompiledPlateFormatBlueprint
 ) => {
-  const htmlFormat = compilePlateHtmlFormat(editor, model, plugins);
-  const htmlFormatPlugin = getSharedHtmlFormatPlugin(htmlFormat);
+  let htmlPlanCache: Map<string, CompiledHtmlPlan> | undefined;
 
-  let hasCustomFormats = false;
-  let canCacheCustomFormats = true;
-  let trieNode = CUSTOM_FORMAT_PLUGINS_TRIE_ROOT;
+  if (blueprintFormats) {
+    blueprintFormats.htmlPlanByBlockType ??= new Map();
+    htmlPlanCache = blueprintFormats.htmlPlanByBlockType;
+  }
+  compilePlateHtmlFormat(editor, model, plugins, htmlPlanCache);
+
+  const customFormatSources: unknown[] = [];
+  let canCacheCustomFormats = Boolean(blueprintFormats);
 
   for (const plugin of plugins) {
-    if (!Array.isArray(plugin.dataTransferFormats)) continue;
-    if (plugin.dataTransferFormats.length === 0) continue;
-    hasCustomFormats = true;
+    if (
+      !Array.isArray(plugin.dataTransferFormats) ||
+      plugin.dataTransferFormats.length === 0
+    ) {
+      continue;
+    }
+    customFormatSources.push(plugin.dataTransferFormats);
     if (!isStaticResolvedPlugin(plugin)) {
       canCacheCustomFormats = false;
     }
-    let { children } = trieNode;
-
-    if (!children) {
-      children = new WeakMap();
-      trieNode.children = children;
-    }
-    let next = children.get(plugin.dataTransferFormats);
-
-    if (!next) {
-      next = {};
-      children.set(plugin.dataTransferFormats, next);
-    }
-    trieNode = next;
   }
 
-  if (!hasCustomFormats) {
-    return Object.freeze([SHARED_PLAIN_TEXT_FORMAT_PLUGIN, htmlFormatPlugin]);
+  if (customFormatSources.length === 0) {
+    return getSharedDefaultFormatPlugins();
   }
 
   const getEditorFormatContext = createPluginFormatOperationContext(
@@ -343,31 +378,13 @@ export const compilePlateFormats = (
     getEditorFormatContext
   );
 
-  let customPlugins = canCacheCustomFormats
-    ? trieNode.byBindings?.get(model.bindings)
-    : undefined;
+  let customPlugins =
+    canCacheCustomFormats &&
+    sameArrayRefs(blueprintFormats?.customFormatSources, customFormatSources)
+      ? blueprintFormats?.customFormatPlugins
+      : undefined;
 
   if (!customPlugins) {
-    const getFormatContext = (
-      ownerName: string,
-      state: DataTransferDecodeContext['state'],
-      operationKey: object
-    ) => {
-      const activeEditor = getPlateStateViewEditor(state);
-      const resolver = activeEditor
-        ? FORMAT_OPERATION_CONTEXT_BY_EDITOR.get(
-            getPlateRuntimeOwner(activeEditor)
-          )
-        : undefined;
-
-      if (!resolver) {
-        throw new Error(
-          `Plate format owner "${ownerName}" has no active editor format context.`
-        );
-      }
-
-      return resolver(ownerName, state, operationKey);
-    };
     const declarations = plugins.flatMap((plugin) => {
       if (!Array.isArray(plugin.dataTransferFormats)) return [];
 
@@ -384,7 +401,7 @@ export const compilePlateFormats = (
         return compileDeclaration(
           plugin.name,
           model,
-          getFormatContext,
+          getSharedFormatContext,
           declaration.mimeType,
           declaration
         );
@@ -440,15 +457,15 @@ export const compilePlateFormats = (
               ])
             )
           );
-    if (canCacheCustomFormats) {
-      trieNode.byBindings ??= new WeakMap();
-      trieNode.byBindings.set(model.bindings, customPlugins);
+    if (canCacheCustomFormats && blueprintFormats) {
+      blueprintFormats.customFormatSources = Object.freeze(customFormatSources);
+      blueprintFormats.customFormatPlugins = customPlugins;
     }
   }
 
   return Object.freeze([
     SHARED_PLAIN_TEXT_FORMAT_PLUGIN,
-    htmlFormatPlugin,
+    getSharedHtmlFormatPlugin(),
     ...customPlugins,
   ]);
 };

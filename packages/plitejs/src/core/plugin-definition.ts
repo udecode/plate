@@ -488,20 +488,6 @@ export const canonicalizePlugin = <
   return descriptor;
 };
 
-export const cloneAuthoredPluginDescriptor = <TPlugin extends PluginReference>(
-  source: TPlugin
-): TPlugin => {
-  const definition = PLUGIN_AUTHORED_DEFINITIONS.get(source);
-
-  if (!definition) return source;
-
-  const descriptor = brandPluginDescriptor(Object.freeze({ ...definition }));
-
-  PLUGIN_AUTHORED_DEFINITIONS.set(descriptor, definition);
-
-  return descriptor as TPlugin;
-};
-
 export const registerAuthoredPlugin = <
   TDescriptor extends Readonly<{ name: string }>,
   TEditor extends BaseEditor<any, any> = Editor,

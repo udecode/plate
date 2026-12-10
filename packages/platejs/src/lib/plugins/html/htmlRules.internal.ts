@@ -206,11 +206,6 @@ export const COMPILED_PLATE_HTML = new WeakMap<
   CompiledPlateHtmlArtifact
 >();
 
-export const COMPILED_PLATE_HTML_BY_SCHEMA = new WeakMap<
-  object,
-  CompiledPlateHtmlArtifact
->();
-
 export const isContainerElement = (value: unknown): value is HTMLElement =>
   typeof value === 'object' &&
   value !== null &&

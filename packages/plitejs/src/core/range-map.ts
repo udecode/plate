@@ -1,4 +1,3 @@
-import { getDefined } from '../internal/get-defined';
 import { type CoreWork, countCoreWork } from './work';
 
 const WIDTH = 32;
@@ -27,17 +26,16 @@ export const emptyRangeMap = <V>(): RangeMap<V> => EMPTY_RANGE_MAP;
 
 type SlotCounter = keyof CoreWork;
 
-const maxKeyOf = <V>(node: RangeNode<V>): number =>
-  getDefined(node.keys.at(-1));
+const maxKeyOf = <V>(node: RangeNode<V>): number => node.keys.at(-1) ?? 0;
 
 const minKeyOf = <V>(node: RangeNode<V>): number => {
   let current = node;
 
   while (!current.leaf) {
-    current = getDefined(current.items[0]) as RangeNode<V>;
+    current = current.items[0] as RangeNode<V>;
   }
 
-  return getDefined(current.keys[0]);
+  return current.keys[0];
 };
 
 const boundIndex = (
@@ -50,7 +48,7 @@ const boundIndex = (
 
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    const key = getDefined(keys[mid]);
+    const key = keys[mid];
 
     if (upper ? key <= target : key < target) lo = mid + 1;
     else hi = mid;
@@ -84,7 +82,7 @@ const makeBranch = <V>(
   let size = 0;
 
   for (let i = 0; i < children.length; i += 1) {
-    const child = getDefined(children[i]);
+    const child = children[i];
 
     keys[i] = maxKeyOf(child);
     size += child.size;
@@ -93,7 +91,7 @@ const makeBranch = <V>(
 
   return {
     edit,
-    height: getDefined(children[0]).height + 1,
+    height: children[0].height + 1,
     items: children,
     keys,
     leaf: false,
@@ -196,7 +194,7 @@ export const rangeMapGet = <V>(
     const idx = boundIndex(node.keys, key);
 
     if (idx >= node.items.length) return undefined;
-    node = getDefined(node.items[idx]) as RangeNode<V>;
+    node = node.items[idx] as RangeNode<V>;
   }
 
   const idx = boundIndex(node.keys, key);
@@ -260,7 +258,7 @@ const insertInto = <V>(
 
   if (idx >= node.items.length) idx = node.items.length - 1;
 
-  const child = getDefined(node.items[idx]) as RangeNode<V>;
+  const child = node.items[idx] as RangeNode<V>;
   const res = insertInto(child, key, value, edit, copied);
 
   if (!res.added && res.left === child && res.right === null) {
@@ -319,7 +317,7 @@ const joinSameOrLower = <V>(
   const descendLeft = left.height > right.height;
   const branch = cloneNode(descendLeft ? left : right, edit, copied);
   const slot = descendLeft ? branch.items.length - 1 : 0;
-  const slotChild = getDefined(branch.items[slot]) as RangeNode<V>;
+  const slotChild = branch.items[slot] as RangeNode<V>;
   const sub = descendLeft
     ? joinSameOrLower(slotChild, right, edit, copied)
     : joinSameOrLower(left, slotChild, edit, copied);
@@ -350,7 +348,7 @@ const sliceBranch = <V>(
   items.length === 0
     ? null
     : items.length === 1
-      ? (getDefined(items[0]) as RangeNode<V>)
+      ? (items[0] as RangeNode<V>)
       : makeBranch(items as Array<RangeNode<V>>, edit);
 
 const splitRange = <V>(
@@ -378,7 +376,7 @@ const splitRange = <V>(
   const sub =
     idx < node.items.length
       ? splitRange(
-          getDefined(node.items[idx]) as RangeNode<V>,
+          node.items[idx] as RangeNode<V>,
           bound,
           greater,
           edit,
@@ -421,18 +419,18 @@ export const rangeMapDeleteRuns = <V>(
   if (!map.root || keys.length === 0) return map;
 
   for (let i = 1; i < keys.length; i += 1) {
-    if (getDefined(keys[i]) < getDefined(keys[i - 1])) {
+    if (keys[i] < keys[i - 1]) {
       keys.sort((a, b) => a - b);
       break;
     }
   }
 
   let current = map;
-  let runStart = getDefined(keys[0]);
+  let runStart = keys[0];
   let runEnd = runStart;
 
   for (let i = 1; i < keys.length; i += 1) {
-    const key = getDefined(keys[i]);
+    const key = keys[i];
 
     if (key === runEnd) continue;
     if (key === runEnd + 1) {
@@ -490,7 +488,7 @@ export const rangeMapFromSorted = <V>(
     level = nextLevel;
   }
 
-  return { root: getDefined(level[0]), size: total };
+  return { root: level[0], size: total };
 };
 
 export const rangeMapForEach = <V>(
@@ -500,7 +498,7 @@ export const rangeMapForEach = <V>(
   const walk = (node: RangeNode<V>) => {
     if (node.leaf) {
       for (let i = 0; i < node.keys.length; i += 1) {
-        visit(getDefined(node.items[i]) as V, getDefined(node.keys[i]));
+        visit(node.items[i] as V, node.keys[i]);
       }
       return;
     }

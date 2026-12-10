@@ -196,6 +196,18 @@ export const splitChainChange = (
       throw new Error('Cannot split the document root.');
     }
 
+    if (i > 0) {
+      const prev = getDefined(splits[i - 1]);
+
+      if (
+        prev.path.length !== path.length + 1 ||
+        position !== getDefined(prev.path[path.length]) + 1 ||
+        !path.every((seg, segIdx) => seg === prev.path[segIdx])
+      ) {
+        throw new Error('Split chain levels must be contiguous.');
+      }
+    }
+
     const node = document.node(path);
 
     if (isTextNode(node)) {

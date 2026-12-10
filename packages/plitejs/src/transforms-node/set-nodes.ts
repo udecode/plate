@@ -341,28 +341,38 @@ export const setNodes = ((
           );
 
           if (hasChanges) {
+            const pointRoot = start.root ?? end.root;
             const targetPath =
               start.offset > 0 ? PathApi.next(start.path) : start.path;
-            const nextStart: Point = { offset: 0, path: targetPath };
+            const nextStart: Point = {
+              offset: 0,
+              path: targetPath,
+              ...(pointRoot !== undefined ? { root: pointRoot } : {}),
+            };
             const nextEnd: Point = {
               offset: end.offset - start.offset,
               path: targetPath,
+              ...(pointRoot !== undefined ? { root: pointRoot } : {}),
             };
             const preservedRange = RangeApi.isBackward(at)
               ? { anchor: nextEnd, focus: nextStart }
               : { anchor: nextStart, focus: nextEnd };
+            let changed = false;
 
-            applyBuiltDocumentChange(editor, (builder, innerRoot) =>
-              builder.splitAndSetTextMarks(
+            applyBuiltDocumentChange(editor, (builder, innerRoot) => {
+              const step = builder.splitAndSetTextMarks(
                 innerRoot,
                 start.path,
                 start.offset,
                 end.offset,
                 newProperties,
                 properties
-              )
-            );
-            if (options.at == null) {
+              );
+
+              changed = !step.change.empty;
+              return step;
+            });
+            if (changed && options.at == null) {
               withoutPlacement(editor, () => select(editor, preservedRange));
             }
           }

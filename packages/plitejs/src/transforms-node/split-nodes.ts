@@ -165,11 +165,22 @@ const getTextEndForwardPoint = (
   return editorPoint(editor, nextPath, { edge: 'start' });
 };
 
-const isTextStartSplit = (node: Node, point: Point, path: Path) =>
+const isTextStartSplit = (
+  editor: Editor,
+  node: Node,
+  point: Point,
+  path: Path
+) =>
   NodeApi.isText(node) &&
-  node.text.length > 0 &&
   PathApi.equals(path, point.path) &&
-  point.offset === 0;
+  point.offset === 0 &&
+  (node.text.length > 0 ||
+    isInlineStartSplit(
+      editor,
+      editorParent(editor, path)[0],
+      point,
+      PathApi.parent(path)
+    ));
 
 const isInlineStartSplit = (
   editor: Editor,
@@ -493,18 +504,17 @@ const runSplitNodes = (
             const isEnd =
               !didSplitDescendant && editorIsEnd(editor, point, path);
 
+            const textStart =
+              always && isTextStartSplit(editor, node, splitPoint, path);
+
             if (
               (textEndForwardPoint && PathApi.equals(path, splitPoint.path)) ||
+              textStart ||
               (always &&
-                (isTextStartSplit(node, splitPoint, path) ||
-                  (!targetWasPath &&
-                    isInlineStartSplit(editor, node, splitPoint, path))))
+                !targetWasPath &&
+                isInlineStartSplit(editor, node, splitPoint, path))
             ) {
-              if (
-                always &&
-                NodeApi.isText(node) &&
-                isTextStartSplit(node, splitPoint, path)
-              ) {
+              if (textStart && NodeApi.isText(node)) {
                 const preserved = getEditorSchema(
                   editor
                 ).textPropertiesForSplitAt(node, path, activeRoot);
@@ -513,6 +523,7 @@ const runSplitNodes = (
                   preservedStartTextProps = preserved;
                 }
               }
+              flushPlannedSplits();
               split = false;
             } else if (
               didSplitDescendant ||
@@ -571,6 +582,8 @@ const runSplitNodes = (
               }
               didSplitDescendant = true;
               rightHighestPath = PathApi.next(path);
+            } else {
+              flushPlannedSplits();
             }
 
             position = getDefined(path.at(-1)) + (split || isEnd ? 1 : 0);

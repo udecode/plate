@@ -39,7 +39,7 @@ import {
 import { toCompiledNodeContext } from './schema-compiler';
 import { defineUpdateAnnotation } from './transaction-values';
 import { areEditorJsonValuesEqual } from './value-codec';
-import { canReplaceChildrenWithText, holdsWritableText } from './writable-text';
+import { holdsWritableText } from './writable-text';
 
 type LandingStateView = Pick<
   EditorCoreStateView,
@@ -81,7 +81,6 @@ export type WholeBlockLanding = {
   readonly root: NamedRootKey | undefined;
 } & (
   | Readonly<{
-      canEmptyAtomically: boolean;
       keeps: 'first';
       spansLines: boolean;
       text: Range;
@@ -494,20 +493,9 @@ export const readWholeBlockLanding = (
       );
       const spansLines =
         !!startLine && !!endLine && !PathApi.equals(startLine[1], endLine[1]);
-      const canEmptyAtomically =
-        blocks.length > 1 &&
-        !spansLines &&
-        first.children.every(NodeApi.isText) &&
-        canReplaceChildrenWithText(
-          getInternalEditorSchemaFromApi(state.schema),
-          first
-        ) &&
-        isStructuralEdge(first, firstPath, RangeApi.start(text), 'start') &&
-        isStructuralEdge(first, firstPath, RangeApi.end(text), 'end');
 
       return {
         ...landing,
-        canEmptyAtomically,
         keeps: 'first',
         spansLines,
         text,
@@ -626,38 +614,6 @@ export const writeWholeBlockLanding = (
     return;
   }
   if (landing.keeps === 'first') {
-    if (
-      landing.canEmptyAtomically &&
-      !selectsText &&
-      !RangeApi.isCollapsed(landing.text)
-    ) {
-      const [first] = getDefined(blocks[0]);
-      let consistentMarks: Record<string, unknown> | null | undefined;
-
-      for (const child of first.children) {
-        if (!NodeApi.isText(child) || child.text.length === 0) continue;
-        const marks = getTextMarks(child);
-
-        if (consistentMarks === undefined) {
-          consistentMarks = marks;
-          continue;
-        }
-        if (!areEditorJsonValuesEqual(consistentMarks, marks)) {
-          consistentMarks = null;
-          break;
-        }
-      }
-
-      replace(parentPath, index, blocks.length, [
-        { ...first, children: [{ text: '' }] },
-      ]);
-      collapse({ offset: 0, path: [...firstPath, 0] });
-      if (!preservesSelection && consistentMarks) {
-        tx.marks.set(consistentMarks);
-      }
-      return;
-    }
-
     replace(parentPath, index + 1, blocks.length - 1);
     if (RangeApi.isCollapsed(landing.text)) {
       collapse(landing.text.anchor);
