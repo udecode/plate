@@ -663,6 +663,7 @@ export const shouldEmitTriageEvent = (
   const last = events.findLast(
     (event) =>
       event.kind === kind &&
+      event.sandboxOk !== false &&
       (repo == null || (event.repo ?? 'plate-private') === repo)
   );
   if (!last) return true;
