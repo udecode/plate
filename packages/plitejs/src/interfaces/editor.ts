@@ -473,6 +473,17 @@ type EditorReplaceChildrenBatchOptions = Readonly<{
   root?: NamedRootKey;
 }>;
 
+type EditorReplaceChildrenMethod<V extends Value = Value> = {
+  replaceChildren(
+    children: ReadonlyArray<ElementOrTextIn<V>>,
+    options: EditorReplaceChildrenOptions
+  ): void;
+  replaceChildren(
+    splices: ReadonlyArray<EditorReplaceChildrenSplice<V>>,
+    options?: EditorReplaceChildrenBatchOptions
+  ): void;
+}['replaceChildren'];
+
 export type EditorReplaceChildrenOptions = Omit<
   NodeReplaceChildrenOptions,
   'at'
@@ -1553,16 +1564,7 @@ export type EditorTransactionNodesApi<V extends Value = Value> =
       nodes: T | readonly T[],
       options: EditorReplaceNodeOptions
     ) => boolean;
-    replaceChildren: {
-      (
-        children: ReadonlyArray<ElementOrTextIn<V>>,
-        options: EditorReplaceChildrenOptions
-      ): void;
-      (
-        splices: ReadonlyArray<EditorReplaceChildrenSplice<V>>,
-        options?: EditorReplaceChildrenBatchOptions
-      ): void;
-    };
+    replaceChildren: EditorReplaceChildrenMethod<V>;
     set: EditorNodeSetObject<V>;
     split: {
       <const TType extends NodeTypeSelector>(options: {
@@ -2396,13 +2398,12 @@ export type EditorCoreUpdateMethods<
       | 'move'
       | 'remove'
       | 'replace'
-      | 'replaceChildren'
       | 'split'
       | 'unwrap'
       | 'wrap'
     >
   > &
-    Pick<EditorTransactionNodesApi<V>, 'set' | 'unset'>;
+    Pick<EditorTransactionNodesApi<V>, 'replaceChildren' | 'set' | 'unset'>;
   records: EditorUpdateRecordsApi;
   roots: EditorDirectMethods<
     Pick<EditorTransactionRootsApi<V>, 'create' | 'delete' | 'fork' | 'replace'>
