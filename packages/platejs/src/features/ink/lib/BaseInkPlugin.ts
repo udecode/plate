@@ -1227,34 +1227,25 @@ const writeEncodedMark = (
     }
   }
   if (replaceExisting) {
-    const existingMark = readRecord(getRecordSetVersion(store, MARKS), id);
     const patchSet: Record<string, unknown> = {
       copies: copyIds.join(' '),
+      direction: encoded.mark.direction,
       origins: encoded.mark.origins,
+      points,
     };
-    const patchUnset: string[] = [];
+    let patchUnset: readonly string[] | undefined;
 
-    if (existingMark?.points !== points) {
-      patchSet.points = points;
-    }
-    if (
-      typeof encoded.mark.direction === 'string' &&
-      existingMark?.direction !== encoded.mark.direction
-    ) {
-      patchSet.direction = encoded.mark.direction;
-    }
     if (typeof encoded.mark.runs === 'string') {
       patchSet.runs = encoded.mark.runs;
-      if (existingMark && 'reach' in existingMark) patchUnset.push('reach');
-      if (existingMark && 'side' in existingMark) patchUnset.push('side');
+      patchUnset = ['reach', 'side'];
     } else if (typeof encoded.mark.side === 'string') {
       patchSet.side = encoded.mark.side;
       patchSet.reach = encoded.mark.reach;
-      if (existingMark && 'runs' in existingMark) patchUnset.push('runs');
+      patchUnset = ['runs'];
     }
     tx.records.patch(MARKS, id, {
       set: patchSet,
-      ...(patchUnset.length > 0 ? { unset: patchUnset } : {}),
+      ...(patchUnset ? { unset: patchUnset } : {}),
     });
 
     return;
@@ -2139,7 +2130,14 @@ export const BaseInkPlugin = definePlugin('ink', {
         const store = getValueRecords(tx.value());
         const marks = getRecordSetVersion(store, MARKS);
         const digitized = getRecordSetVersion(store, DIGITIZED);
-        const updated: string[] = [];
+        const prepared: Array<
+          Readonly<{
+            encoded: ReturnType<typeof encodeMark>;
+            id: string;
+            points: string;
+            record: SavedRecord;
+          }>
+        > = [];
         const seen = new Set<string>();
 
         for (const { id, input } of entries) {
@@ -2179,8 +2177,46 @@ export const BaseInkPlugin = definePlugin('ink', {
           );
           const points = encodeSamples(input.samples);
 
+          prepared.push({ encoded, id, points, record });
+        }
+
+        const updated: string[] = [];
+        const supersededCopies = new Set<string>();
+
+        for (const { encoded, id, points, record } of prepared) {
+          for (const cid of copiesOf(record) ?? []) {
+            supersededCopies.add(cid);
+          }
           writeEncodedMark(tx, id, encoded, points, true);
           updated.push(id);
+        }
+
+        if (
+          tx.tags.has('history-skip') &&
+          supersededCopies.size > 0 &&
+          readEditorSyncAccess(editor) === undefined
+        ) {
+          const finalStore = getValueRecords(tx.value());
+          const finalMarks = getRecordSetVersion(finalStore, MARKS);
+          const finalCopies = getRecordSetVersion(finalStore, COPIES);
+          const usedCopies = new Set<string>(historyReferencedCopyIds(editor));
+
+          for (const markId of recordSetIds(finalMarks)) {
+            const markRecord = readRecord(finalMarks, markId);
+
+            if (!markRecord) continue;
+            for (const cid of copiesOf(markRecord) ?? []) {
+              usedCopies.add(cid);
+            }
+          }
+          for (const cid of supersededCopies) {
+            if (
+              !usedCopies.has(cid) &&
+              readRecord(finalCopies, cid) !== undefined
+            ) {
+              tx.records.drop(COPIES, cid);
+            }
+          }
         }
 
         return updated;

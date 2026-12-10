@@ -7,6 +7,7 @@ import { jsonEqual, type JsonRecord } from '../core/change/json';
 import {
   computeRecordWriteIdFromMeta,
   parseRecordSetMemberKey,
+  parseRecordWriteIdToMeta,
   readRecordExpectedKeyWriteId,
   readRecordFieldBaseWriteId,
   readRecordMeta,
@@ -79,6 +80,15 @@ export const recordLocalHistoryRecordWriteIds = (
 
   for (const step of steps) {
     localHistoryWriteIds.add(step.writeId);
+    if (step.action === 'patch' && step.expectedWriteIds) {
+      for (const expected of Object.values(step.expectedWriteIds)) {
+        if (typeof expected === 'string') {
+          localHistoryWriteIds.add(
+            parseRecordWriteIdToMeta(expected).baseWriteId
+          );
+        }
+      }
+    }
   }
 };
 

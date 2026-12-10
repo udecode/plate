@@ -1165,6 +1165,15 @@ const validateBatches = <V extends Value>(
 
     for (const step of getV4RecordSteps(checked.batch.change)) {
       replayedRecordWriteIds.add(step.writeId);
+      if (step.action === 'patch' && step.expectedWriteIds) {
+        for (const expected of Object.values(step.expectedWriteIds)) {
+          if (typeof expected === 'string') {
+            replayedRecordWriteIds.add(
+              parseRecordWriteIdToMeta(expected).baseWriteId
+            );
+          }
+        }
+      }
     }
 
     bases?.set(batch, value);

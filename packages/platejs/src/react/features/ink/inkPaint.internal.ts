@@ -494,15 +494,18 @@ export const createInkSurface = (
 
       if (win?.requestAnimationFrame) {
         flashRaf = win.requestAnimationFrame(() => {
-          flashRaf = null;
-          if (flashGroup === group) group.style.opacity = '0';
+          if (flashGroup !== group) return;
+          flashRaf = win.requestAnimationFrame(() => {
+            flashRaf = null;
+            if (flashGroup === group) group.style.opacity = '0';
+          });
         });
       } else {
         group.style.opacity = '0';
       }
       flashTimer = setTimeout(() => {
         if (flashGroup === group) clearFlash();
-      }, ANCHOR_FLASH_MS + 16);
+      }, ANCHOR_FLASH_MS + 48);
     },
     painted: () => ink,
     paint: (placed: InkPlaced['ink']) => {

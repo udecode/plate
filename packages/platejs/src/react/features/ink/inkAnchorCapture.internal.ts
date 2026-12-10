@@ -39,12 +39,12 @@ export type EnteredVoidBlock = Readonly<{
   direction: InkMarkInput['direction'];
 }>;
 
-export type MeasuredTextCandidate = Readonly<{
+type MeasuredTextCandidate = Readonly<{
   block: InkTextBlock;
   box: ReturnType<typeof inkBoxOf>;
 }>;
 
-export type AnchoredCaptureResult = Readonly<{
+type AnchoredCaptureResult = Readonly<{
   flashRects: readonly InkBox[];
   input: InkMarkInput;
   isEnclosure: boolean;
@@ -653,7 +653,9 @@ export const buildAnchoredCapture = ({
         .filter(
           ({ box }) =>
             box.top <= bounds.maxY + radius &&
-            box.top + box.height >= bounds.minY - radius
+            box.top + box.height >= bounds.minY - radius &&
+            box.left < first.live.box.left + first.live.box.width &&
+            box.left + box.width > first.live.box.left
         )
         .sort((a, b) => a.box.top - b.box.top);
 
@@ -741,132 +743,253 @@ export const buildAnchoredCapture = ({
   };
 };
 
-export const anchorSamplesToDocument = ({
-  at,
-  brush,
-  origin,
-  samples,
-  view,
-}: Readonly<{
-  at: number;
-  brush: InkBrush;
-  origin: InkLayerOrigin;
-  samples: readonly InkSample[];
-  view: Editor;
-}>): AnchoredCaptureResult | undefined => {
-  if (samples.length === 0) return undefined;
+const overlapArea = (a: InkBox, b: InkBox) => {
+  const w =
+    Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left);
+  const h =
+    Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top);
 
-  const points = samples.map(([x, y]): InkPoint2D => [x, y]);
-  const radius = brush.size / 2;
-  const bounds = boundsOfPoints(points);
+  return w > 0 && h > 0 ? w * h : 0;
+};
 
-  if (!Number.isFinite(bounds.minX)) return undefined;
+export const createDocumentAnchorResolver = (
+  view: Editor,
+  origin: InkLayerOrigin
+) => {
+  const voidTargets = inkVoidBlocks(view).flatMap((block) => {
+    const box = inkVoidBoxOf(block.element, origin);
 
-  const voidTargets = inkVoidBlocks(view).map((block) => ({
-    block,
-    box: inkVoidBoxOf(block.element, origin),
-  }));
-  const hitVoid = voidTargets.find(
-    (target) =>
-      target.box !== undefined && footprintEnters(points, radius, target.box)
+    return box ? [{ block, box }] : [];
+  });
+  const textCandidates: MeasuredTextCandidate[] = inkTextBlocks(view).map(
+    (block) => ({
+      block,
+      box: inkBoxOf(block.element, origin),
+    })
   );
-
-  if (hitVoid?.box) {
-    return buildAnchoredCapture({
-      allowMargin: false,
-      at,
-      blocksAtOrigin: () => [],
-      brush,
-      enterBlock: () => undefined,
-      entered: [],
-      samples,
-      voidBlock: {
-        block: hitVoid.block,
-        box: hitVoid.box,
-        direction:
-          getComputedStyle(hitVoid.block.element).direction === 'rtl'
-            ? 'rtl'
-            : 'ltr',
-      },
-    });
-  }
-
-  const textCandidates = inkTextBlocks(view).map((block) => ({
-    block,
-    box: inkBoxOf(block.element, origin),
-  }));
-
-  if (textCandidates.length === 0) return undefined;
+  const enteredCache = new Map<string, EnteredTextBlock | undefined>();
 
   const enterBlock = (block: InkTextBlock): EnteredTextBlock | undefined => {
-    const live = measureInkBlock(block.element, block.text, origin);
+    if (enteredCache.has(block.id)) return enteredCache.get(block.id);
 
-    return (
-      live && {
+    const live = measureInkBlock(block.element, block.text, origin);
+    const entry =
+      live &&
+      ({
         block,
         direction:
           getComputedStyle(block.element).direction === 'rtl' ? 'rtl' : 'ltr',
         live,
-      }
-    );
+      } satisfies EnteredTextBlock);
+
+    enteredCache.set(block.id, entry);
+
+    return entry;
   };
 
-  const entered: EnteredTextBlock[] = [];
-
-  for (const candidate of textCandidates) {
-    if (!footprintEnters(points, radius, candidate.box)) continue;
-
-    const entry = enterBlock(candidate.block);
-
-    if (entry) entered.push(entry);
-  }
-
-  if (entered.length > 0) {
-    return buildAnchoredCapture({
-      allowMargin: false,
-      at,
-      blocksAtOrigin: () => textCandidates,
-      brush,
-      enterBlock,
-      entered,
-      samples,
-    });
-  }
-
-  // Off-block drop: only anchor as a margin note if vertically aligned with a block
-  // and horizontally within `MARGIN_MAX_REACH` of its margin edge.
-  const midY = (bounds.minY + bounds.maxY) / 2;
-  const verticallyAligned = textCandidates
-    .map((candidate) => ({
-      candidate,
-      verticalDist: Math.max(
-        candidate.box.top - bounds.maxY,
-        bounds.minY - (candidate.box.top + candidate.box.height),
-        0
-      ),
-      midDist: Math.abs(candidate.box.top + candidate.box.height / 2 - midY),
-    }))
-    .filter(({ verticalDist }) => verticalDist <= 24)
-    .sort((a, b) => a.verticalDist - b.verticalDist || a.midDist - b.midDist);
-  const nearest = verticallyAligned[0]?.candidate;
-
-  if (!nearest) return undefined;
-
-  const entry = enterBlock(nearest.block);
-
-  if (!entry) return undefined;
-
-  const margin = marginOf(entry.live, points, radius);
-
-  if (!margin || margin.reach > MARGIN_MAX_REACH) return undefined;
-
-  return buildAnchoredCapture({
-    allowMargin: true,
+  const anchor = ({
     at,
-    blocksAtOrigin: () => textCandidates,
     brush,
-    enterBlock,
-    entered: [entry],
     samples,
-  });
+  }: Readonly<{
+    at: number;
+    brush: InkBrush;
+    samples: readonly InkSample[];
+  }>): AnchoredCaptureResult | undefined => {
+    if (samples.length === 0) return undefined;
+
+    const points = samples.map(([x, y]): InkPoint2D => [x, y]);
+    const radius = brush.size / 2;
+    const bounds = boundsOfPoints(points);
+
+    if (!Number.isFinite(bounds.minX)) return undefined;
+
+    const strokeBox: InkBox = {
+      height: Math.max(1, bounds.maxY - bounds.minY),
+      left: bounds.minX,
+      top: bounds.minY,
+      width: Math.max(1, bounds.maxX - bounds.minX),
+    };
+
+    const hitVoids = voidTargets.filter((target) =>
+      footprintEnters(points, radius, target.box)
+    );
+    const bestVoid = hitVoids
+      .map((target) => ({
+        area: overlapArea(strokeBox, target.box),
+        pointsInside: points.filter((pt) => pointInBox(pt, target.box)).length,
+        target,
+      }))
+      .sort((a, b) => b.pointsInside - a.pointsInside || b.area - a.area)[0];
+
+    const entered: EnteredTextBlock[] = [];
+
+    for (const candidate of textCandidates) {
+      if (!footprintEnters(points, radius, candidate.box)) continue;
+
+      const entry = enterBlock(candidate.block);
+
+      if (entry) entered.push(entry);
+    }
+
+    if (bestVoid) {
+      const textPoints =
+        entered.length > 0
+          ? points.filter((pt) =>
+              entered.some((entry) => pointInBox(pt, entry.live.box))
+            ).length
+          : 0;
+      const textArea = entered.reduce(
+        (sum, entry) => sum + overlapArea(strokeBox, entry.live.box),
+        0
+      );
+      const voidWins =
+        entered.length === 0 ||
+        bestVoid.pointsInside > textPoints ||
+        (bestVoid.pointsInside === textPoints && bestVoid.area > textArea);
+
+      if (voidWins) {
+        return buildAnchoredCapture({
+          allowMargin: false,
+          at,
+          blocksAtOrigin: () => [],
+          brush,
+          enterBlock: () => undefined,
+          entered: [],
+          samples,
+          voidBlock: {
+            block: bestVoid.target.block,
+            box: bestVoid.target.box,
+            direction:
+              getComputedStyle(bestVoid.target.block.element).direction ===
+              'rtl'
+                ? 'rtl'
+                : 'ltr',
+          },
+        });
+      }
+    }
+
+    if (textCandidates.length === 0) return undefined;
+
+    if (entered.length > 0) {
+      return buildAnchoredCapture({
+        allowMargin: false,
+        at,
+        blocksAtOrigin: () => textCandidates,
+        brush,
+        enterBlock,
+        entered,
+        samples,
+      });
+    }
+
+    const midX = (bounds.minX + bounds.maxX) / 2;
+    const midY = (bounds.minY + bounds.maxY) / 2;
+
+    // Off-block underline directly below a block's last line (within UNDERLINE_MAX_UPWARD_REACH)
+    const belowCandidates = textCandidates
+      .filter(({ box }) => {
+        const belowGap = bounds.minY - (box.top + box.height);
+
+        return (
+          belowGap >= 0 &&
+          belowGap <= UNDERLINE_MAX_UPWARD_REACH &&
+          bounds.maxX + radius >= box.left &&
+          bounds.minX - radius <= box.left + box.width
+        );
+      })
+      .sort(
+        (a, b) =>
+          bounds.minY -
+            (a.box.top + a.box.height) -
+            (bounds.minY - (b.box.top + b.box.height)) ||
+          Math.abs(a.box.left + a.box.width / 2 - midX) -
+            Math.abs(b.box.left + b.box.width / 2 - midX)
+      );
+
+    for (const candidate of belowCandidates) {
+      const entry = enterBlock(candidate.block);
+
+      if (!entry) continue;
+
+      const resolved = buildAnchoredCapture({
+        allowMargin: false,
+        at,
+        blocksAtOrigin: () => textCandidates,
+        brush,
+        enterBlock,
+        entered: [entry],
+        samples,
+      });
+
+      if (resolved?.input.blocks.some((block) => block.runs.length > 0)) {
+        return resolved;
+      }
+    }
+
+    // Off-block margin note: vertically aligned within 24px, tie-broken horizontally
+    // across columns, and near-edge gap within MARGIN_MAX_REACH.
+    const marginCandidates = textCandidates
+      .map((candidate) => {
+        const { box } = candidate;
+
+        return {
+          candidate,
+          horizDist: Math.max(
+            box.left - bounds.maxX,
+            bounds.minX - (box.left + box.width),
+            0
+          ),
+          midDist: Math.abs(box.top + box.height / 2 - midY),
+          midXDist: Math.abs(box.left + box.width / 2 - midX),
+          verticalDist: Math.max(
+            box.top - bounds.maxY,
+            bounds.minY - (box.top + box.height),
+            0
+          ),
+        };
+      })
+      .filter(({ verticalDist }) => verticalDist <= 24)
+      .sort(
+        (a, b) =>
+          a.verticalDist - b.verticalDist ||
+          a.horizDist - b.horizDist ||
+          a.midDist - b.midDist ||
+          a.midXDist - b.midXDist
+      );
+
+    for (const { candidate } of marginCandidates) {
+      const entry = enterBlock(candidate.block);
+      const margin = entry && marginOf(entry.live, points, radius);
+
+      if (!entry || !margin) continue;
+
+      const nearEdgeGap =
+        margin.side === 'left'
+          ? Math.max(0, entry.live.box.left - (bounds.maxX + radius))
+          : Math.max(
+              0,
+              bounds.minX -
+                radius -
+                (entry.live.box.left + entry.live.box.width)
+            );
+
+      if (nearEdgeGap > MARGIN_MAX_REACH) continue;
+
+      return buildAnchoredCapture({
+        allowMargin: true,
+        at,
+        blocksAtOrigin: () => textCandidates,
+        brush,
+        enterBlock,
+        entered: [entry],
+        samples,
+      });
+    }
+
+    return undefined;
+  };
+
+  return { anchor };
 };

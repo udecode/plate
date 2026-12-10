@@ -8,7 +8,7 @@ import {
 import { roundSample } from '../../../features/ink/lib/inkCodec.internal';
 import { segmentGap, windsAround } from '../../../internal/penStroke.internal';
 import type { Editor } from '../../core';
-import { anchorSamplesToDocument } from './inkAnchorCapture.internal';
+import { createDocumentAnchorResolver } from './inkAnchorCapture.internal';
 import {
   dispatchInkPassthrough,
   focusInkView,
@@ -40,10 +40,7 @@ const DRAG_THRESHOLD_PX = 4;
 const EMPTY_ERASING: ReadonlySet<string> = new Set();
 
 type Dragging = {
-  dx: number;
-  dy: number;
   readonly ids: ReadonlySet<string>;
-  readonly items: ReadonlyArray<InkPlaced['ink'][number]>;
   moved: boolean;
   readonly pointerId: number;
   readonly pointerType: string;
@@ -436,7 +433,7 @@ export const attachInkPick = ({
       }
     } else if (contact && 'pendingIds' in contact) {
       onErasingChange?.(EMPTY_ERASING);
-    } else if (contact && 'items' in contact) {
+    } else if (contact && 'ids' in contact) {
       onDragOffset?.(EMPTY_ERASING, 0, 0);
     }
     contact = null;
@@ -491,10 +488,7 @@ export const attachInkPick = ({
 
       if (dragItems) {
         contact = {
-          dx: 0,
-          dy: 0,
           ids: new Set(dragItems.map(({ mark }) => mark.id)),
-          items: dragItems,
           moved: false,
           pointerId,
           pointerType,
@@ -570,14 +564,12 @@ export const attachInkPick = ({
       const point = pointOf(sample);
 
       if ('loop' in current) lasso(current, point);
-      else if ('items' in current) {
+      else if ('ids' in current) {
         const dx = point.x - current.start.x;
         const dy = point.y - current.start.y;
 
         if (!current.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) continue;
         current.moved = true;
-        current.dx = dx;
-        current.dy = dy;
         onDragOffset?.(current.ids, dx, dy);
       } else {
         showRing(point, current.radius);
@@ -589,60 +581,45 @@ export const attachInkPick = ({
     const current = holdOrEnd(event);
 
     if (!current) return;
-    if ('items' in current) {
+    if ('ids' in current) {
       const dropPoint = pointOf(event);
       const dx = dropPoint.x - current.start.x;
       const dy = dropPoint.y - current.start.y;
       const moved = current.moved || Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX;
-      const { items } = current;
+      const { ids } = current;
 
       end();
       if (moved) {
         const origin = inkLayerOriginOf(layer);
+        const liveItems = painted().filter(
+          ({ digitized, mark }) =>
+            !digitized && ids.has(mark.id) && canErase(mark)
+        );
 
-        if (origin) {
+        if (origin && liveItems.length === ids.size && liveItems.length > 0) {
+          const resolver = createDocumentAnchorResolver(view, origin);
           const anchored: Array<
             Readonly<{
               flashRects: readonly InkBox[];
               id: string;
-              input: NonNullable<
-                ReturnType<typeof anchorSamplesToDocument>
-              >['input'];
+              input: NonNullable<ReturnType<typeof resolver.anchor>>['input'];
             }>
           > = [];
 
-          for (const item of items) {
-            let sourceSamples = item.mark.samples;
-            let shiftX = item.dx + dx;
-            let shiftY = item.dy + dy;
+          for (const item of liveItems) {
+            if (item.strokes && item.strokes.length > 1) break;
 
-            if (item.strokes?.length === 1) {
-              sourceSamples = item.strokes[0];
-            } else if (item.strokes && item.strokes.length > 1) {
-              const renderedBox = boxOf(
-                item.strokes.flat().map(([x, y]): Point => ({ x, y }))
-              );
-              const rawBox = boxOf(
-                item.mark.samples.map(([x, y]): Point => ({ x, y }))
-              );
-
-              shiftX +=
-                (renderedBox.left + renderedBox.right) / 2 -
-                (rawBox.left + rawBox.right) / 2;
-              shiftY +=
-                (renderedBox.top + renderedBox.bottom) / 2 -
-                (rawBox.top + rawBox.bottom) / 2;
-            }
-
+            const sourceSamples =
+              item.strokes?.length === 1 ? item.strokes[0] : item.mark.samples;
+            const shiftX = item.dx + dx;
+            const shiftY = item.dy + dy;
             const shifted = sourceSamples.map(([x, y, p, t]) =>
               roundSample([x + shiftX, y + shiftY, p, t])
             );
-            const result = anchorSamplesToDocument({
+            const result = resolver.anchor({
               at: item.mark.at,
               brush: item.mark.brush,
-              origin,
               samples: shifted,
-              view,
             });
 
             if (!result) break;
@@ -653,7 +630,7 @@ export const attachInkPick = ({
             });
           }
 
-          if (anchored.length === items.length && anchored.length > 0) {
+          if (anchored.length === liveItems.length && anchored.length > 0) {
             let reanchored: string[] = [];
 
             editor.update((tx) => {
@@ -662,7 +639,10 @@ export const attachInkPick = ({
                 .reanchor(anchored.map(({ id, input }) => ({ id, input })));
             });
             if (reanchored.length > 0) {
-              const flashRects = anchored.flatMap((entry) => entry.flashRects);
+              const reanchoredSet = new Set(reanchored);
+              const flashRects = anchored
+                .filter((entry) => reanchoredSet.has(entry.id))
+                .flatMap((entry) => entry.flashRects);
 
               if (flashRects.length > 0) onAnchorFlash?.(flashRects);
             }
