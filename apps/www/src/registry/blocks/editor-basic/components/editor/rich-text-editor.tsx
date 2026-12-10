@@ -159,7 +159,7 @@ export function RichTextEditor({
     <TooltipProvider>
       <div
         className={cn(
-          'flex min-h-[360px] w-full flex-col overflow-clip rounded-xl border bg-card text-card-foreground shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:ring-[3px] focus-within:ring-ring/15',
+          'isolate flex min-h-[360px] w-full flex-col overflow-clip rounded-xl border bg-card text-card-foreground shadow-xs transition-[border-color,box-shadow] focus-within:border-ring/60 focus-within:ring-[3px] focus-within:ring-ring/15',
           className
         )}
         data-slot="basic-editor"
@@ -168,7 +168,7 @@ export function RichTextEditor({
           editor={editor}
           onValueChange={({ value }) => onValueChange?.(value.children)}
         >
-          <FixedToolbar className="justify-start gap-1 rounded-none rounded-t-[11px] border-b bg-background px-2 py-1.5">
+          <FixedToolbar className="justify-start gap-1 rounded-none border-b bg-transparent px-2 py-1.5">
             <ToolbarGroup>
               <UndoToolbarButton />
               <RedoToolbarButton />

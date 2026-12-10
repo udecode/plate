@@ -521,7 +521,7 @@ export function MarkdownEditor({
     <TooltipProvider>
       <div
         className={cn(
-          'flex min-h-[480px] w-full flex-col overflow-hidden rounded-xl border bg-background shadow-xs',
+          'isolate flex min-h-[480px] w-full flex-col overflow-clip rounded-xl border bg-background shadow-xs',
           className
         )}
         data-slot="markdown-editor"
@@ -559,7 +559,7 @@ export function MarkdownEditor({
           }}
         >
           <div
-            className="flex items-center justify-between gap-2 border-b bg-background/95 px-2 py-1.5 backdrop-blur-sm print:hidden"
+            className="flex items-center justify-between gap-2 border-b bg-transparent px-2 py-1.5 print:hidden"
             data-editor-keep-selection-visible=""
           >
             <FixedToolbar
