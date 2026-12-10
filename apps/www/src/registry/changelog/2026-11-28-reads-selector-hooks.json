@@ -41,38 +41,50 @@
     },
     {
       "name": "document-migration-demo",
-      "files": [
-        "apps/www/src/registry/examples/document-migration-demo.tsx",
-        "apps/www/src/registry/examples/values/document-migration-value.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for document-migration-demo."
+        }
+      ]
     },
     {
       "name": "field-demo",
       "files": [
+        "apps/www/src/registry/examples/field-demo-tabs.tsx",
         "apps/www/src/registry/examples/field-demo.tsx",
-        "apps/www/src/registry/examples/values/cn/field-value.tsx",
-        "apps/www/src/registry/examples/values/field-value.tsx"
+        "apps/www/src/registry/examples/values/cn/field-submit-value.ts",
+        "apps/www/src/registry/examples/values/field-submit-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },
     {
       "name": "field-serialization-demo",
-      "files": ["apps/www/src/registry/examples/field-serialization-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for field-serialization-demo."
+        }
+      ]
     },
     {
       "name": "field-submit-demo",
-      "files": [
-        "apps/www/src/registry/examples/field-submit-demo.tsx",
-        "apps/www/src/registry/examples/values/cn/field-submit-value.ts",
-        "apps/www/src/registry/examples/values/field-submit-value.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for field-submit-demo."
+        }
+      ]
     }
   ],
   "entries": [

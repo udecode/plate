@@ -19,7 +19,11 @@
   "targets": [
     {
       "name": "suggestion-demo",
-      "files": ["apps/www/src/registry/examples/suggestion-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/suggestion-demo-tabs.tsx",
+        "apps/www/src/registry/examples/suggestion-demo.tsx",
+        "apps/www/src/registry/examples/values/suggestion-document.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     }

@@ -526,7 +526,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Board',
     meta: {
       docs: [{ route: '/docs/board' }],
-      examples: ['board-demo', 'board-page-demo'],
+      examples: ['board-demo'],
     },
   },
   {
@@ -667,11 +667,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Code Block',
     meta: {
       docs: [{ route: '/docs/code-block' }],
-      examples: [
-        'code-block-demo',
-        'code-block-huge-demo',
-        'code-block-codemirror-demo',
-      ],
+      examples: ['code-block-demo'],
     },
   },
   {
@@ -688,7 +684,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Code Block CodeMirror',
     meta: {
       docs: [{ route: '/docs/code-block' }],
-      examples: ['code-block-codemirror-demo', 'code-block-views-demo'],
+      examples: ['code-block-demo'],
     },
   },
   {
@@ -709,7 +705,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Code Block Diagram',
     meta: {
       docs: [{ route: '/docs/code-block#diagrams' }],
-      examples: ['code-block-diagram-demo', 'live-explainer-demo'],
+      examples: ['code-block-demo', 'live-explainer-demo'],
     },
   },
   {
@@ -726,7 +722,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Code Block Diagram Mermaid',
     meta: {
       docs: [{ route: '/docs/code-block#diagrams' }],
-      examples: ['code-block-diagram-demo'],
+      examples: ['code-block-demo'],
     },
   },
   {
@@ -743,7 +739,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Code Block Diagram Graphviz',
     meta: {
       docs: [{ route: '/docs/code-block#diagrams' }],
-      examples: ['code-block-diagram-demo'],
+      examples: ['code-block-demo'],
     },
   },
   {
@@ -760,7 +756,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Code Block Diagram Flowchart',
     meta: {
       docs: [{ route: '/docs/code-block#diagrams' }],
-      examples: ['code-block-diagram-demo'],
+      examples: ['code-block-demo'],
     },
   },
   {
@@ -808,12 +804,7 @@ export const registryFeatures: Registry['items'] = [
       'Rich comment cards, forms, and styling for package-owned thread records and mapped editor ranges.',
     meta: {
       docs: [{ route: '/docs/comment' }],
-      examples: [
-        'comment-demo',
-        'comment-overlap-demo',
-        'comment-persistence-demo',
-        'comment-review-demo',
-      ],
+      examples: ['comment-demo'],
     },
     title: 'Comment Threads',
     type: 'registry:component',
@@ -828,7 +819,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'comment-static',
     meta: {
       docs: [{ route: '/docs/comment' }],
-      examples: ['comment-review-demo'],
+      examples: ['comment-demo'],
     },
     description:
       'Decoration attributes for static comment ranges and overlaps.',
@@ -941,7 +932,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Lint',
     meta: {
       docs: [{ route: '/docs/lint' }],
-      examples: ['lint-demo', 'guardrails-demo'],
+      examples: ['guardrails-demo'],
     },
   },
   {
@@ -1009,13 +1000,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Field',
     meta: {
       docs: [{ route: '/docs/field', title: 'Field' }],
-      examples: [
-        'field-authoring-demo',
-        'field-fill-demo',
-        'field-submit-demo',
-        'field-serialization-demo',
-        'field-demo',
-      ],
+      examples: ['field-demo'],
     },
   },
   {
@@ -1031,7 +1016,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Drag and Drop',
     meta: {
       docs: [{ route: '/docs/dnd', title: 'Drag & Drop' }],
-      examples: ['dnd-demo', 'dnd-multi-editor-demo', 'dnd-table-demo'],
+      examples: ['dnd-demo', 'dnd-multi-editor-demo'],
       usage: [`createEditor({ plugins: DndKit })`],
       // Click the plus button next to the drag button to insert blocks
     },
@@ -1145,9 +1130,7 @@ export const registryFeatures: Registry['items'] = [
       },
     ],
     name: 'floating-toolbar',
-    meta: {
-      examples: ['floating-toolbar-demo'],
-    },
+    meta: {},
     title: 'Floating Toolbar',
     type: 'registry:component',
     description:
@@ -1161,9 +1144,7 @@ export const registryFeatures: Registry['items'] = [
       },
     ],
     name: 'floating-toolbar-buttons',
-    meta: {
-      examples: ['floating-toolbar-demo'],
-    },
+    meta: {},
     title: 'Floating Toolbar Buttons',
     type: 'registry:component',
     description: 'Default formatting buttons and kit for the floating toolbar.',
@@ -1378,7 +1359,7 @@ export const registryFeatures: Registry['items'] = [
     registryDependencies: ['@plate/upload'],
     type: 'registry:component',
     title: 'Browser Upload',
-    meta: { docs: [{ route: '/docs/upload' }], examples: ['playground-demo'] },
+    meta: { docs: [{ route: '/docs/upload' }], examples: ['upload-demo'] },
   },
   {
     files: [
@@ -1525,7 +1506,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Table',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['table-demo', 'records-demo', 'row-automations-demo'],
+      examples: ['table-demo', 'records-demo'],
     },
   },
   {
@@ -1592,7 +1573,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Database Portals',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['database-portal-demo'],
+      examples: ['records-demo'],
     },
   },
   {
@@ -1609,7 +1590,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Database Portals Static',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['database-portal-demo'],
+      examples: ['records-demo'],
     },
   },
   {
@@ -1630,7 +1611,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Row Automations',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['row-automations-demo'],
+      examples: ['records-demo'],
     },
   },
   {
@@ -1647,7 +1628,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Row Automations Static',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['row-automations-demo'],
+      examples: ['records-demo'],
     },
   },
   {
@@ -1668,7 +1649,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Table Import & Styled XLSX Export',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['table-io-demo'],
+      examples: ['records-demo'],
     },
   },
   {
@@ -1685,7 +1666,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Table Import & Export Static',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['table-io-demo'],
+      examples: ['records-demo'],
     },
   },
   {
@@ -1710,7 +1691,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'AI Autofill & Linked Views',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['ai-autofill-views-demo'],
+      examples: ['records-demo'],
     },
   },
   {
@@ -1731,7 +1712,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'AI Autofill & Linked Views Static',
     meta: {
       docs: [{ route: '/docs/table' }],
-      examples: ['ai-autofill-views-demo'],
+      examples: ['records-demo'],
     },
   },
   {
@@ -1752,7 +1733,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Agent Canvas',
     meta: {
       docs: [{ route: '/docs/ai' }],
-      examples: ['agent-canvas-demo'],
+      examples: ['agent-starter-demo'],
     },
   },
   {
@@ -1770,7 +1751,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Agent Canvas Static',
     meta: {
       docs: [{ route: '/docs/ai' }],
-      examples: ['agent-canvas-demo'],
+      examples: ['agent-starter-demo'],
     },
   },
   {
@@ -1795,7 +1776,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Agent Artifact Workspace',
     meta: {
       docs: [{ route: '/docs/ai' }],
-      examples: ['chat-doc-artifact-demo'],
+      examples: ['agent-starter-demo'],
     },
   },
   {
@@ -1812,7 +1793,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Agent Artifact Workspace Static',
     meta: {
       docs: [{ route: '/docs/ai' }],
-      examples: ['chat-doc-artifact-demo'],
+      examples: ['agent-starter-demo'],
     },
   },
   {
@@ -1867,7 +1848,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Artifact UX',
     meta: {
       docs: [{ route: '/docs/ai' }],
-      examples: ['chat-doc-artifact-demo'],
+      examples: ['agent-starter-demo'],
     },
   },
   {
@@ -2243,7 +2224,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
-      examples: ['workspace-ai-chat-demo'],
+      examples: ['agent-starter-demo'],
     },
     name: 'workspace-ai-drawer',
     title: 'Workspace AI Drawer',
@@ -2260,7 +2241,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
-      examples: ['workspace-ai-chat-demo'],
+      examples: ['agent-starter-demo'],
     },
     name: 'workspace-ai-drawer-static',
     title: 'Workspace AI Drawer Static',
@@ -2332,7 +2313,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/pagination', title: 'Pagination' }],
-      examples: ['page-chrome-demo'],
+      examples: ['pagination-demo'],
     },
     name: 'page-chrome',
     title: 'Page Chrome',
@@ -2349,7 +2330,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/pagination', title: 'Pagination' }],
-      examples: ['page-chrome-demo'],
+      examples: ['pagination-demo'],
     },
     name: 'page-setup-dialog',
     title: 'Page Setup Dialog',
@@ -2370,7 +2351,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/pagination', title: 'Pagination' }],
-      examples: ['page-chrome-demo'],
+      examples: ['pagination-demo'],
     },
     name: 'page-chrome-static',
     title: 'Page Chrome Static',
@@ -2425,7 +2406,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/agent-memory', title: 'Agent Memory' }],
-      examples: ['agent-projects-memory-demo'],
+      examples: ['agent-skills-tasks-demo'],
     },
     name: 'agent-memory',
     title: 'Agent Projects & Memory',
@@ -2442,7 +2423,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/agent-memory', title: 'Agent Memory' }],
-      examples: ['agent-projects-memory-demo'],
+      examples: ['agent-skills-tasks-demo'],
     },
     name: 'agent-memory-static',
     title: 'Agent Memory Static',
@@ -2851,7 +2832,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/format-blocks', title: 'Format Blocks' }],
-      examples: ['format-blocks-demo'],
+      examples: ['template-demo'],
     },
     name: 'dropdown-chip',
     title: 'Dropdown Chip',
@@ -2872,7 +2853,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/format-blocks', title: 'Format Blocks' }],
-      examples: ['format-blocks-demo'],
+      examples: ['template-demo'],
     },
     name: 'dropdown-chip-static',
     title: 'Dropdown Chip Static',
@@ -2893,7 +2874,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/format-blocks', title: 'Format Blocks' }],
-      examples: ['format-blocks-demo'],
+      examples: ['template-demo'],
     },
     name: 'format-blocks',
     registryDependencies: ['@plate/dropdown-chip', '@plate/suggestion'],
@@ -2911,7 +2892,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/format-blocks', title: 'Format Blocks' }],
-      examples: ['format-blocks-demo'],
+      examples: ['template-demo'],
     },
     name: 'format-blocks-static',
     registryDependencies: ['@plate/dropdown-chip-static'],

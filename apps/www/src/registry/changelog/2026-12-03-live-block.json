@@ -29,9 +29,15 @@
     },
     {
       "name": "live-block-demo",
-      "files": ["apps/www/src/registry/examples/live-block-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for live-block-demo."
+        }
+      ]
     },
     {
       "name": "sketch-to-block",

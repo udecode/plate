@@ -35,7 +35,7 @@ const LAUNCH_OPTIONS = {
 };
 const TIERS = ['Slate', 'Plate', 'New Slate', 'New Plate', 'unresolved'];
 
-const FRAMED_SITE_DEMOS = new Set(['space-iframe-demo']);
+const FRAMED_SITE_DEMOS = new Set();
 const EDITORLESS_ROUTES = new Set([
   '/docs/examples/server-side',
   '/examples/plite/persistent-annotation-anchors',

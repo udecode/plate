@@ -1,6 +1,7 @@
 import type { MetadataRoute } from 'next';
 
 import { BLOCKS } from '@/app/(app)/blocks/blocks-catalog';
+import { DEMOS } from '@/app/(app)/demos/demos-catalog';
 import {
   type DocsLocale,
   generateDocStaticParams,
@@ -16,11 +17,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/cn',
     '/blocks',
     '/cn/blocks',
+    '/demos',
     '/create',
     '/pricing',
     '/cn/pricing',
     '/security',
     ...BLOCKS.map((block) => `/blocks/${block.slug}`),
+    ...DEMOS.map((demo) => `/blocks/${demo.slug}`),
     ...locales.flatMap((locale) =>
       generateDocStaticParams(locale).map(({ slug }) =>
         getDocsPath(slug, locale)

@@ -161,7 +161,7 @@ function ComponentPreviewInner({
     </p>
   );
 
-  let item =
+  const item =
     props.item ??
     parseGeneratedItem(props.__item__) ??
     parseRegistryItem(registryEntry) ??
@@ -181,17 +181,6 @@ function ComponentPreviewInner({
         <ExampleErrorBoundary name={name}>{Preview}</ExampleErrorBoundary>
       </div>
     );
-  }
-
-  if (name === 'space-iframe-demo') {
-    item = {
-      ...item,
-      meta: {
-        ...item.meta,
-        descriptionSrc: '/pricing',
-        isPro: true,
-      },
-    };
   }
 
   const effectiveHeight =

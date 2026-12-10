@@ -19,31 +19,51 @@
   "targets": [
     {
       "name": "field-authoring-demo",
-      "files": ["apps/www/src/registry/examples/field-authoring-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for field-authoring-demo."
+        }
+      ]
     },
     {
       "name": "field-fill-demo",
-      "files": ["apps/www/src/registry/examples/field-fill-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for field-fill-demo."
+        }
+      ]
     },
     {
       "name": "field-submit-demo",
-      "files": [
-        "apps/www/src/registry/examples/field-submit-demo.tsx",
-        "apps/www/src/registry/examples/values/cn/field-submit-value.ts",
-        "apps/www/src/registry/examples/values/field-submit-value.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for field-submit-demo."
+        }
+      ]
     },
     {
       "name": "field-serialization-demo",
-      "files": ["apps/www/src/registry/examples/field-serialization-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for field-serialization-demo."
+        }
+      ]
     }
   ],
   "entries": [

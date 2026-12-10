@@ -19,12 +19,15 @@
   "targets": [
     {
       "name": "code-block-huge-demo",
-      "files": [
-        "apps/www/src/registry/examples/code-block-huge-demo.tsx",
-        "apps/www/src/registry/examples/values/huge-code-block-value.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for code-block-huge-demo."
+        }
+      ]
     }
   ],
   "entries": [

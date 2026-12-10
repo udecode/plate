@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { notFound } from 'next/navigation';
+import { notFound, permanentRedirect } from 'next/navigation';
 import * as React from 'react';
 
 import { getAllBlocks } from '@/lib/blocks';
@@ -7,6 +7,10 @@ import { createOgImageUrl } from '@/lib/og-signature';
 import { getRegistryComponent } from '@/lib/registry-component';
 import { getRegistryInstallCommand } from '@/lib/registry-install';
 import { getRegistryDefinition } from '@/lib/rehype-utils';
+import {
+  getRetiredDemoAlias,
+  getRetiredDemoRedirectHref,
+} from '@/lib/retired-demo-aliases';
 import { cn } from '@/lib/utils';
 import { getAppPreview } from '@/previews';
 
@@ -54,9 +58,10 @@ export async function generateBlockPreviewMetadata({
   params: Promise<{ name: string }>;
 }): Promise<Metadata> {
   const { name } = await params;
+  const resolvedName = getRetiredDemoAlias(name)?.target ?? name;
 
-  const item = getRegistryDefinition(name);
-  const preview = item ? undefined : getAppPreview(name);
+  const item = getRegistryDefinition(resolvedName);
+  const preview = item ? undefined : getAppPreview(resolvedName);
 
   if (!item && !preview) {
     return {};
@@ -64,10 +69,10 @@ export async function generateBlockPreviewMetadata({
 
   const title =
     (item?.title ?? preview?.title)?.trim() ||
-    formatBlockTitle(item?.name ?? preview?.name ?? name);
+    formatBlockTitle(item?.name ?? preview?.name ?? resolvedName);
   const description =
     (item?.description ?? preview?.description)?.trim() ||
-    getRegistryInstallCommand(item?.name ?? name);
+    getRegistryInstallCommand(item?.name ?? resolvedName);
   const ogImageUrl = createOgImageUrl(title, description);
 
   return {
@@ -103,12 +108,42 @@ export function generateBlockPreviewStaticParams() {
   }));
 }
 
+async function BlockPreviewRenderer({
+  Component,
+  id,
+  searchParams,
+}: {
+  Component: React.ElementType;
+  id: string;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const resolved = searchParams ? await searchParams : undefined;
+  const rawTab = resolved?.tab;
+  const rawMode = resolved?.mode;
+  const tab = Array.isArray(rawTab) ? rawTab[0] : rawTab;
+  const mode = Array.isArray(rawMode) ? rawMode[0] : rawMode;
+  const props: Record<string, unknown> = { id };
+
+  if (tab) props.defaultTab = tab;
+  if (mode) props.defaultMode = mode;
+
+  return React.createElement(Component, props);
+}
+
 export async function BlockPreviewPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ name: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { name } = await params;
+  const alias = getRetiredDemoAlias(name);
+
+  if (alias) {
+    permanentRedirect(getRetiredDemoRedirectHref(alias));
+  }
+
   const item = getRegistryDefinition(name);
   const preview = item ? undefined : getAppPreview(name);
   const Component = item ? getRegistryComponent(name) : preview?.component;
@@ -129,7 +164,11 @@ export async function BlockPreviewPage({
       )}
     >
       <React.Suspense fallback={null}>
-        {React.createElement(Component, { id: name.replace('-demo', '') })}
+        <BlockPreviewRenderer
+          Component={Component}
+          id={name.replace('-demo', '')}
+          searchParams={searchParams}
+        />
       </React.Suspense>
     </div>
   );

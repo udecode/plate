@@ -32,9 +32,10 @@
     {
       "name": "field-demo",
       "files": [
+        "apps/www/src/registry/examples/field-demo-tabs.tsx",
         "apps/www/src/registry/examples/field-demo.tsx",
-        "apps/www/src/registry/examples/values/cn/field-value.tsx",
-        "apps/www/src/registry/examples/values/field-value.tsx"
+        "apps/www/src/registry/examples/values/cn/field-submit-value.ts",
+        "apps/www/src/registry/examples/values/field-submit-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []

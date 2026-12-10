@@ -28,6 +28,7 @@ const APP_PREVIEW_COMPONENTS: Readonly<
   'board-fairies-demo': React.lazy(
     () => import('@/previews/board-fairies/board-fairies-demo')
   ),
+  'book-demo': React.lazy(() => import('@/previews/book/book-demo')),
   'card-studio-demo': React.lazy(
     () => import('@/previews/card-studio/card-studio-demo')
   ),
@@ -45,9 +46,6 @@ const APP_PREVIEW_COMPONENTS: Readonly<
   ),
   'ink-steer-chat-demo': React.lazy(
     () => import('@/previews/ink-steer-chat/ink-steer-chat-demo')
-  ),
-  'markdown-vault-bridge-demo': React.lazy(
-    () => import('@/previews/markdown-vault-bridge/markdown-vault-bridge-demo')
   ),
   'meeting-to-spec-demo': React.lazy(
     () => import('@/previews/meeting-to-spec/meeting-to-spec-demo')

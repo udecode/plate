@@ -10,7 +10,7 @@ docs:
 
 A field is a typed blank in a document that one role fills, such as a tenant's name, a start date, a checkbox or a signature. Each field is an inline void `field` element with a `kind`, a `role`, a `label` and a `fieldId` that no other field in the document holds. Plate checks roles, never users; your app maps each person to a role.
 
-<ComponentPreview name="field-authoring-demo" height="420px" caption="Insert inline fields and configure their labels, keys, and roles while authoring a template." />
+<ComponentPreview name="field-demo" defaultTab="authoring" height="420px" caption="Insert inline fields and configure their labels, keys, and roles while authoring a template." />
 
 Insert a field of any kind from the toolbar menu, or click a chip to edit its label, role, `name`, options or `Show when` condition. In this lease template, Tenant name appears twice under one `name`, Pet name uses a two-rule `all` condition, and Gas meter number applies when Utilities includes `gas`.
 
@@ -92,7 +92,7 @@ export function FieldToolbar() {
 
 This example starts with `fillRole: 'tenant'`. Click tenant chips to answer them, tick **I have a pet** to unmute **Pet name**, type **Tenant name** once to watch both copies fill together, and try typing in the surrounding prose to see non-field edits refused. **Undo** reverts only the active role's answers; switch to **Fill as landlord** or **Author** to compare modes.
 
-<ComponentPreview name="field-fill-demo" height="460px" caption="Tab through fillable inline fields in fill mode while surrounding template prose stays protected." />
+<ComponentPreview name="field-demo" defaultTab="fill" height="460px" caption="Tab through fillable inline fields in fill mode while surrounding template prose stays protected." />
 
 See [Fill as one role](#fill-as-one-role) for `fillRole` state, undo boundaries and collaboration rules.
 
@@ -100,7 +100,7 @@ See [Fill as one role](#fill-as-one-role) for `fillRole` state, undo boundaries 
 
 In **Author** mode, click **Fill from sample data** to submit the locked `app` role (`address` and `rent`), start the tenant with `tenant_name` from the same record, and open the tenant fill view. Click **Submit** as either role to inspect `applyFieldValues` refusals (`missing-required`, `waiting`, `skipped`), the static print output (`EditorStatic` + `BaseFieldKit`), `Waiting on` pending roles, and `readFieldAnswers` grouped by role and name.
 
-<ComponentPreview name="field-submit-demo" height="600px" caption="Fill required fields and click Submit to test validation errors and completion state." />
+<ComponentPreview name="field-demo" defaultTab="submit" height="600px" caption="Fill required fields and click Submit to test validation errors and completion state." />
 
 See [Submit answers](#submit-answers) and [App data](#app-data) for the server workflow.
 
@@ -108,7 +108,7 @@ See [Submit answers](#submit-answers) and [App data](#app-data) for the server w
 
 Click any field chip to change its answer or settings and watch the live `data-editor-html-field-*` HTML attributes, `<field>` Markdown tags, and Word export `property-dropped` diagnostics update across tabs.
 
-<ComponentPreview name="field-serialization-demo" height="480px" caption="Edit field values and inspect the structured key-value payload extracted from the document." />
+<ComponentPreview name="field-demo" defaultTab="serialization" height="480px" caption="Edit field values and inspect the structured key-value payload extracted from the document." />
 
 See [HTML](#html), [Markdown](#markdown), and [Word](#word) for exact attribute and diagnostic rules.
 

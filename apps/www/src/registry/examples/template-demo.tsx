@@ -1,159 +1,62 @@
 'use client';
 
-import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
-import type { TemplateDocumentInput } from 'platejs/template';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  Editor,
-  EditorContainer,
-  EditorFrame,
-} from '@/registry/components/editor/editor';
-import { FieldToolbarButton } from '@/registry/components/editor/field-toolbar-button';
-import {
-  TemplateIntakeView,
-  TemplateKit,
-  TemplateMailMergePanel,
-  TemplateToolbarButton,
-} from '@/registry/components/editor/template';
-import { Toolbar } from '@/registry/components/editor/toolbar';
-import {
-  SectorPresetPicker,
-  useSectorPreset,
-} from '@/registry/examples/sector-preset-picker';
-import {
-  TEMPLATE_SECTOR_PRESETS,
-  type TemplateSectorPreset,
-} from '@/registry/examples/values/template-presets';
+  FormatBlocksPanel,
+  LockedTemplatesPanel,
+} from '@/registry/examples/template-demo-panels';
 
-type DemoTab = 'author' | 'intake' | 'merge';
+type TemplateDemoTab = 'blocks' | 'templates';
 
-const DEMO_TABS: ReadonlyArray<{ id: DemoTab; label: string }> = [
-  { id: 'author', label: 'Author' },
-  { id: 'intake', label: 'Fill & sign' },
-  { id: 'merge', label: 'Mail merge' },
+const TABS: ReadonlyArray<{ id: TemplateDemoTab; label: string }> = [
+  { id: 'templates', label: 'Locked Templates' },
+  { id: 'blocks', label: 'Building Blocks & Pills' },
 ];
 
-function TemplateDemoTabs({
-  activeTab,
-  onPresetChange,
-  onTabChange,
-  preset,
+export default function TemplateDemo({
+  defaultTab = 'templates',
 }: {
-  activeTab: DemoTab;
-  onPresetChange: (id: TemplateSectorPreset['id']) => void;
-  onTabChange: (tab: DemoTab) => void;
-  preset: TemplateSectorPreset;
-}) {
-  const liveTemplate = useEditorSelector(
-    (editor) => editor.read.value() as TemplateDocumentInput,
-    { dependsOn: 'document' }
-  );
+  defaultTab?: TemplateDemoTab;
+} = {}) {
+  const [activeTab, setActiveTab] = React.useState<TemplateDemoTab>(defaultTab);
 
   return (
-    <EditorFrame
-      className="overflow-hidden rounded-lg border bg-background"
-      data-slot="template-demo"
-    >
-      <Toolbar className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-2.5 py-1.5">
-        <div
-          aria-label="Template workflow views"
-          className="flex flex-wrap items-center gap-1"
-          role="tablist"
-        >
-          {DEMO_TABS.map((tab) => (
-            <Button
-              key={tab.id}
-              aria-selected={activeTab === tab.id}
-              className="h-7 px-2.5 text-xs"
-              role="tab"
-              size="sm"
-              type="button"
-              variant={activeTab === tab.id ? 'secondary' : 'ghost'}
-              onClick={() => onTabChange(tab.id)}
-            >
-              {tab.label}
-            </Button>
-          ))}
-        </div>
-
-        <SectorPresetPicker
-          options={TEMPLATE_SECTOR_PRESETS}
-          value={preset.id}
-          onValueChange={onPresetChange}
-        />
-
-        {activeTab === 'author' && (
-          <div className="ms-auto flex items-center gap-1">
-            <TemplateToolbarButton />
-            <FieldToolbarButton />
+    <div className="mx-auto max-w-6xl p-4" data-slot="template-demo">
+      <div className="overflow-hidden rounded-lg border bg-background">
+        <div className="flex flex-wrap items-center gap-1 border-b bg-muted/40 px-3 py-1.5">
+          <div
+            aria-label="Template and block workflows"
+            className="flex flex-wrap items-center gap-1"
+            role="tablist"
+          >
+            {TABS.map((tab) => {
+              const selected = activeTab === tab.id;
+              return (
+                <Button
+                  key={tab.id}
+                  aria-selected={selected}
+                  className="h-7 px-2.5 text-xs"
+                  role="tab"
+                  size="sm"
+                  type="button"
+                  variant={selected ? 'secondary' : 'ghost'}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  {tab.label}
+                </Button>
+              );
+            })}
           </div>
+        </div>
+
+        {activeTab === 'templates' ? (
+          <LockedTemplatesPanel />
+        ) : (
+          <FormatBlocksPanel />
         )}
-      </Toolbar>
-
-      {activeTab === 'author' && (
-        <EditorContainer className="h-[520px]">
-          <Editor variant="demo" />
-        </EditorContainer>
-      )}
-
-      {activeTab === 'intake' && (
-        <div className="p-4">
-          <TemplateIntakeView
-            initialData={preset.intakeData}
-            template={liveTemplate}
-          />
-        </div>
-      )}
-
-      {activeTab === 'merge' && (
-        <div className="p-4">
-          <TemplateMailMergePanel
-            initialRows={preset.mergeRows}
-            template={liveTemplate}
-          />
-        </div>
-      )}
-    </EditorFrame>
-  );
-}
-
-function TemplateWorkbench({
-  preset,
-  ...tabs
-}: React.ComponentProps<typeof TemplateDemoTabs>) {
-  const editor = useCreateEditor({
-    initialValue: preset.template,
-    plugins: TemplateKit,
-  });
-
-  return (
-    <EditorRoot editor={editor}>
-      <TemplateDemoTabs preset={preset} {...tabs} />
-    </EditorRoot>
-  );
-}
-
-export default function TemplateDemo() {
-  const [activeTab, setActiveTab] = React.useState<DemoTab>('author');
-  const [presetId, setPresetId] = useSectorPreset(
-    TEMPLATE_SECTOR_PRESETS,
-    'sales-proposal'
-  );
-  const preset =
-    TEMPLATE_SECTOR_PRESETS.find((item) => item.id === presetId) ??
-    TEMPLATE_SECTOR_PRESETS[0];
-
-  return (
-    <div className="mx-auto max-w-6xl p-4">
-      <TemplateWorkbench
-        key={preset.id}
-        activeTab={activeTab}
-        preset={preset}
-        onPresetChange={setPresetId}
-        onTabChange={setActiveTab}
-      />
+      </div>
     </div>
   );
 }

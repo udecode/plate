@@ -116,7 +116,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 点击 "overlapping" 可同时打开两个对话。编辑高亮文本，然后尝试撤销和重做。当引用文本消失后，可通过 **All comments** 找到已发布的对话。
 
-<ComponentPreview name="comment-overlap-demo" height="360px" />
+<ComponentPreview name="comment-demo" defaultTab="overlap" height="360px" />
 
 在范围内插入文本会扩大范围，删除文本会缩小范围；边界处插入的文本保持在范围之外。原子替换会把目标延续到替换文本上。删除目标后重新输入属于独立编辑，新文本不会继承该评论。落在被删范围两端之间的内容仍可能进入评论，例如在被清空的段落中输入的文本或移入该位置的块。当没有可显示的范围时，`attachment(id)` 返回 `unavailable`；**All comments** 保留线程及其原始摘录，不会残留过期区块计数。同一会话中的撤销和重做会恢复映射范围，包括反向选区和重叠范围。
 
@@ -128,7 +128,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 选择 **Preview saved version with current comments** 可在已保存文档上预览当前对话及该版本对应的目标。快照之后创建的线程仍保留在面板中，目标显示为不可用。
 
-<ComponentPreview name="comment-persistence-demo" height="700px" />
+<ComponentPreview name="comment-demo" defaultTab="persistence" height="700px" />
 
 在 `CommentComposer` 的 `onSubmit` 中等待评论操作返回，并仅将 `status: 'applied'` 视为成功。遇到拒绝、中止或错误时保留富文本输入，并在等待期间阻止重复提交。通过 `initialState.mutate` 配置持久化与授权。
 
@@ -136,7 +136,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 在只读视图中打开 **All comments** 或选中文本点击 **Comment**，即可阅读、定位、创建线程和回复。文档只读会阻止正文编辑，并避免评论创建进入文档撤销历史。对话操作仍记录编辑器的 `userId`，并继续由 `mutate` 授权。静态快照绘制相同的初始锚点，不含线程交互控件。
 
-<ComponentPreview name="comment-review-demo" height="720px" />
+<ComponentPreview name="comment-demo" defaultTab="review" height="720px" />
 
 在 `EditorRoot` 和 `Editor` 上同时设置 `readOnly` 以禁止文档编辑。评论权限始终由应用决定；本示例允许新建评论和回复。
 

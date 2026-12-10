@@ -53,33 +53,49 @@
     },
     {
       "name": "suggestion-demo",
-      "files": ["apps/www/src/registry/examples/suggestion-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/suggestion-demo-tabs.tsx",
+        "apps/www/src/registry/examples/suggestion-demo.tsx",
+        "apps/www/src/registry/examples/values/suggestion-document.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },
     {
       "name": "suggestion-format-demo",
-      "files": ["apps/www/src/registry/examples/suggestion-format-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for suggestion-format-demo."
+        }
+      ]
     },
     {
       "name": "suggestion-view-demo",
-      "files": [
-        "apps/www/src/registry/examples/suggestion-view-demo.tsx",
-        "apps/www/src/registry/examples/values/suggestion-document.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for suggestion-view-demo."
+        }
+      ]
     },
     {
       "name": "suggestion-persistence-demo",
-      "files": [
-        "apps/www/src/registry/examples/suggestion-persistence-demo.tsx",
-        "apps/www/src/registry/examples/values/suggestion-document.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for suggestion-persistence-demo."
+        }
+      ]
     },
     {
       "name": "version-history-demo",

@@ -27,20 +27,20 @@
     },
     {
       "name": "floating-toolbar-demo",
-      "files": [
-        "apps/www/src/registry/examples/floating-toolbar-demo.tsx",
-        "apps/www/src/registry/examples/values/floating-toolbar-value.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for floating-toolbar-demo."
+        }
+      ]
     },
     {
       "name": "demo",
-      "files": [
-        "apps/www/src/registry/examples/demo.tsx",
-        "apps/www/src/registry/examples/playground-demo.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "files": ["apps/www/src/registry/examples/demo.tsx"],
+      "definitionFiles": [],
       "diagnostics": []
     }
   ],

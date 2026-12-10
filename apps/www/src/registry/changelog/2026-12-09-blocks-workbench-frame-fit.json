@@ -30,18 +30,26 @@
       "name": "agent-starter-demo",
       "files": [
         "apps/www/src/registry/examples/agent-starter-demo.tsx",
-        "apps/www/src/registry/examples/values/agent-starter-presets.ts"
+        "apps/www/src/registry/examples/agent-starter-panels.tsx",
+        "apps/www/src/registry/examples/values/agent-canvas-presets.ts",
+        "apps/www/src/registry/examples/values/agent-starter-presets.ts",
+        "apps/www/src/registry/examples/values/chat-doc-artifact-presets.ts",
+        "apps/www/src/registry/examples/values/workspace-ai-chat-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },
     {
       "name": "agent-projects-memory-demo",
-      "files": [
-        "apps/www/src/registry/examples/agent-projects-memory-demo.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for agent-projects-memory-demo."
+        }
+      ]
     },
     {
       "name": "board-demo",
@@ -60,30 +68,39 @@
     },
     {
       "name": "chat-doc-artifact-demo",
-      "files": [
-        "apps/www/src/registry/examples/chat-doc-artifact-demo.tsx",
-        "apps/www/src/registry/examples/values/chat-doc-artifact-presets.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for chat-doc-artifact-demo."
+        }
+      ]
     },
     {
       "name": "context-chips-demo",
       "files": [
         "apps/www/src/registry/examples/context-chips-demo.tsx",
-        "apps/www/src/registry/examples/values/context-chips-value.ts"
+        "apps/www/src/registry/examples/context-chips-panels.tsx",
+        "apps/www/src/registry/examples/values/agent-composer-presets.ts",
+        "apps/www/src/registry/examples/values/context-chips-value.ts",
+        "apps/www/src/registry/examples/values/prompt-editor-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },
     {
       "name": "database-portal-demo",
-      "files": [
-        "apps/www/src/registry/examples/database-portal-demo.tsx",
-        "apps/www/src/registry/examples/values/portal-presets.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for database-portal-demo."
+        }
+      ]
     },
     {
       "name": "discussion-demo",
@@ -111,13 +128,15 @@
     },
     {
       "name": "row-automations-demo",
-      "files": [
-        "apps/www/src/registry/examples/row-automations-demo.tsx",
-        "apps/www/src/registry/examples/sector-preset-picker.tsx",
-        "apps/www/src/registry/examples/values/row-automations-presets.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for row-automations-demo."
+        }
+      ]
     },
     {
       "name": "smart-chip-demo",
@@ -143,6 +162,8 @@
       "name": "vault-bridge-workbench-demo",
       "files": [
         "apps/www/src/registry/examples/values/vault-bridge-workbench-value.ts",
+        "apps/www/src/registry/examples/values/workspace-query-value.ts",
+        "apps/www/src/registry/examples/vault-bridge-panels.tsx",
         "apps/www/src/registry/examples/vault-bridge-workbench-demo.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
@@ -168,12 +189,15 @@
     },
     {
       "name": "workspace-query-demo",
-      "files": [
-        "apps/www/src/registry/examples/values/workspace-query-value.ts",
-        "apps/www/src/registry/examples/workspace-query-demo.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for workspace-query-demo."
+        }
+      ]
     }
   ],
   "entries": [

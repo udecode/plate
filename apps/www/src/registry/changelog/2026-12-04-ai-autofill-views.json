@@ -38,12 +38,15 @@
     },
     {
       "name": "ai-autofill-views-demo",
-      "files": [
-        "apps/www/src/registry/examples/ai-autofill-views-demo.tsx",
-        "apps/www/src/registry/examples/values/ai-autofill-views-presets.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for ai-autofill-views-demo."
+        }
+      ]
     }
   ],
   "entries": [

@@ -64,9 +64,9 @@ const editor = createEditor({
 
 ### 白板页面
 
-在这个示例中，白板是页面中唯一的块，就像白板应用一样。它在这里填满预览框，在[自己的页面](/blocks/board-page-demo)中填满整个窗口。在空白处拖动会绘制选择框。滚动滚轮、用抓手拖动、按住 Space 拖动或用中键拖动可平移，按住 Mod 并滚动滚轮可缩放。
+在这个示例中，白板是页面中唯一的块，就像白板应用一样。它在这里填满预览框，在[自己的页面](/blocks/board-demo)中填满整个窗口。在空白处拖动会绘制选择框。滚动滚轮、用抓手拖动、按住 Space 拖动或用中键拖动可平移，按住 Mod 并滚动滚轮可缩放。
 
-<ComponentPreview name="board-page-demo" />
+<ComponentPreview name="board-demo" defaultMode="page" />
 
 `BoardPageKit` 用 `BoardPageElement` 绘制白板，它向 `BoardSurface` 传入 `height="100%"`。这个 `height` 在此视图中替代白板存储的 `height`，且不会改变文档，因此白板取其外层编辑器的高度。请给编辑器设置高度，就像示例在一个设定了高度的容器中使用 `<Editor className="h-full" variant="none" />` 那样。去掉包裹每个块或在最后一个块后添加段落的套件，例如 `EditorKit` 的拖动手柄和末尾块。示例安装了 `ImagePlugin` 和 `BoardImageKit`，因此粘贴的图片链接或网页图片会按[图片](#图片)一节所述落在白板上。它没有安装 `UploadPlugin`，因此它的白板不接收[图片文件](#图片文件)，图片按钮也是禁用的。
 

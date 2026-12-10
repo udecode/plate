@@ -21,7 +21,10 @@
       "name": "context-chips-demo",
       "files": [
         "apps/www/src/registry/examples/context-chips-demo.tsx",
-        "apps/www/src/registry/examples/values/context-chips-value.ts"
+        "apps/www/src/registry/examples/context-chips-panels.tsx",
+        "apps/www/src/registry/examples/values/agent-composer-presets.ts",
+        "apps/www/src/registry/examples/values/context-chips-value.ts",
+        "apps/www/src/registry/examples/values/prompt-editor-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []

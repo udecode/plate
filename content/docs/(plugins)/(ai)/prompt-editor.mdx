@@ -7,7 +7,7 @@ docs:
     title: Mention
 ---
 
-<ComponentPreview name="prompt-editor-demo" caption="Type @ to insert a context chip, press Tab to accept inline ghost completion, select text from an assistant reply to quote it, queue follow-ups with Enter while streaming, edit with Alt+Up, or steer immediately with Cmd+Enter." />
+<ComponentPreview name="context-chips-demo" defaultMode="basic" caption="Type @ to insert a context chip, press Tab to accept inline ghost completion, select text from an assistant reply to quote it, queue follow-ups with Enter while streaming, edit with Alt+Up, or steer immediately with Cmd+Enter." />
 
 `PromptEditor` is the message field of a chat form, in place of a text area. Typing `@` opens a menu of the app's `items`, and a picked item becomes a chip. Pass `complete` to render multiline inline ghost-text completions backed by `CopilotPlugin` (`Tab` accepts, `Mod+Right` accepts the next word, `Escape` dismisses, `Ctrl+Space` triggers manually). Plain `Enter` presses the form's Send button, while `Cmd+Enter` (`Ctrl+Enter` / `Meta+Enter`) and `Alt+Enter` can be intercepted in `onKeyDown` for actions like steering a streaming reply. The message is a string with each chip written as a `<mention>` tag and optional leading `<quote>` tags for quoted context.
 
@@ -161,7 +161,7 @@ Ghost completions stay suppressed while an `@`, `/`, `$`, or `#` menu is open, i
 
 ### Queue & Steer and Cite-to-Composer
 
-Import `usePromptQueue`, `PromptQueueRail`, and `PromptComposerActions` from `@/components/editor/prompt-queue`, and `PromptCiteSelectionPopover`, `PromptCiteReplyButton`, `PromptCiteEmbed`, `PromptMessageContent`, and `scrollAndHighlightCite` from `@/components/editor/prompt-cite` to add non-blocking queueing, mid-stream steering, and inline citations to any chat form (used by `prompt-editor-demo`, `AgentChat`, and `AgentStarter`):
+Import `usePromptQueue`, `PromptQueueRail`, and `PromptComposerActions` from `@/components/editor/prompt-queue`, and `PromptCiteSelectionPopover`, `PromptCiteReplyButton`, `PromptCiteEmbed`, `PromptMessageContent`, and `scrollAndHighlightCite` from `@/components/editor/prompt-cite` to add non-blocking queueing, mid-stream steering, and inline citations to any chat form (used by `context-chips-demo`, `AgentChat`, and `AgentStarter`):
 
 - **Queue while streaming:** While the reply runs, plain `Enter` appends the draft to `PromptQueueRail` and clears the composer. Queued items send in order once `status` returns to `'ready'`, unless `Stop` pauses the queue.
 - **Steer immediately:** `Cmd+Enter` (`Ctrl+Enter` on Windows and Linux) interrupts the running reply and sends the current draft right away; `Cmd+Shift+Enter` promotes the oldest queued item.
@@ -172,13 +172,13 @@ Import `usePromptQueue`, `PromptQueueRail`, and `PromptComposerActions` from `@/
 
 Enable `markdownReveal` for dimmed-delimiter live Markdown styling (zero hidden text and zero layout shift), pass `skills` and `onPinSkill` for `$` skills with `Alt+Enter` pinned Custom Modes, pass `refSources` for `#` PR/issue/commit pickers, pass `slots` for declared `{{slot}}` Tab-fill, and pair `PromptEditor` with `prompt-composer-bar.tsx` for `Cmd+S` Prompt Stash, `ArrowUp` chip-preserving history, paste folding (`Cmd+Shift+V` raw paste), voice dictionary cleanup, and Queue & Steer.
 
-<ComponentPreview name="agent-composer-demo" caption="Type **bold**, $review (Alt+Enter to pin), #pr, press Tab across {{slot}} placeholders, Cmd+S to stash, or submit during a simulated run to Queue or Steer." />
+<ComponentPreview name="context-chips-demo" defaultMode="skills" caption="Type **bold**, $review (Alt+Enter to pin), #pr, press Tab across {{slot}} placeholders, Cmd+S to stash, or submit during a simulated run to Queue or Steer." />
 
 ### AI SDK chat
 
 The demo sends messages, inline citations, and attached files through the AI SDK's `useChat` with an abortable local transport. Pasted and dropped files go to `onFiles`, large plain-text pastes fold into attachments through `onPaste`, and removing an attachment moves focus back to the field through its `ref`.
 
-<ComponentSource name="prompt-editor-demo" />
+<ComponentSource name="context-chips-demo" />
 
 ### AI Elements
 

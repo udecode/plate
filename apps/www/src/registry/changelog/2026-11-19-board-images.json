@@ -38,12 +38,15 @@
     },
     {
       "name": "board-page-demo",
-      "files": [
-        "apps/www/src/registry/examples/board-page-demo.tsx",
-        "apps/www/src/registry/examples/values/board-value.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for board-page-demo."
+        }
+      ]
     }
   ],
   "entries": [

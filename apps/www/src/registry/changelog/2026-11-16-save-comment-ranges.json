@@ -27,25 +27,32 @@
     },
     {
       "name": "comment-persistence-demo",
-      "files": [
-        "apps/www/src/registry/examples/comment-persistence-demo.tsx",
-        "apps/www/src/registry/examples/values/comment-value.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for comment-persistence-demo."
+        }
+      ]
     },
     {
       "name": "suggestion-persistence-demo",
-      "files": [
-        "apps/www/src/registry/examples/suggestion-persistence-demo.tsx",
-        "apps/www/src/registry/examples/values/suggestion-document.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for suggestion-persistence-demo."
+        }
+      ]
     },
     {
       "name": "comment-demo",
       "files": [
+        "apps/www/src/registry/examples/comment-demo-tabs.tsx",
         "apps/www/src/registry/examples/comment-demo.tsx",
         "apps/www/src/registry/examples/values/comment-value.tsx"
       ],
@@ -54,21 +61,27 @@
     },
     {
       "name": "comment-overlap-demo",
-      "files": [
-        "apps/www/src/registry/examples/comment-overlap-demo.tsx",
-        "apps/www/src/registry/examples/values/comment-value.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for comment-overlap-demo."
+        }
+      ]
     },
     {
       "name": "comment-review-demo",
-      "files": [
-        "apps/www/src/registry/examples/comment-review-demo.tsx",
-        "apps/www/src/registry/examples/values/comment-value.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for comment-review-demo."
+        }
+      ]
     },
     {
       "name": "editor-ai",

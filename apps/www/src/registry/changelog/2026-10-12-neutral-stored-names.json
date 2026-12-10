@@ -49,6 +49,7 @@
     {
       "name": "comment-demo",
       "files": [
+        "apps/www/src/registry/examples/comment-demo-tabs.tsx",
         "apps/www/src/registry/examples/comment-demo.tsx",
         "apps/www/src/registry/examples/values/comment-value.tsx"
       ],

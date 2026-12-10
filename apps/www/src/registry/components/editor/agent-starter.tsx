@@ -86,6 +86,7 @@ import {
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
+  useMessageScroller,
 } from '@/registry/components/editor/message-scroller';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
@@ -463,6 +464,21 @@ function MessageText({
       </React.Fragment>
     );
   });
+}
+
+/** Scrolls to the newest message only after a user or assistant turn appends, preserving top-of-thread framing on mount. */
+function ScrollToEndOnAppend({ count }: { count: number }) {
+  const { scrollToEnd } = useMessageScroller();
+  const prevCountRef = React.useRef(count);
+
+  React.useEffect(() => {
+    if (count > prevCountRef.current) {
+      scrollToEnd({ behavior: 'smooth' });
+    }
+    prevCountRef.current = count;
+  }, [count, scrollToEnd]);
+
+  return null;
 }
 
 function TraceSummary({ summary }: { summary: string }) {
@@ -1739,7 +1755,11 @@ export function AgentStarterWorkspace({
               </Popover>
             </header>
 
-            <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+            <MessageScrollerProvider
+              key={thread.id}
+              defaultScrollPosition="start"
+            >
+              <ScrollToEndOnAppend count={thread.messages.length} />
               <MessageScroller className="min-h-0 flex-1">
                 {/* Fades lines that scroll under the header instead of
                     slicing them in half. */}
@@ -1973,6 +1993,7 @@ export function AgentStarterWorkspace({
           >
             <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-background px-2">
               <Tabs
+                className="min-w-0"
                 value={artifact?.kind ?? 'doc'}
                 onValueChange={(kind) => {
                   const target = thread.artifacts.find(
@@ -1988,11 +2009,14 @@ export function AgentStarterWorkspace({
                   }
                 }}
               >
-                <TabsList variant="line">
+                <TabsList
+                  className="no-scrollbar max-w-full overflow-x-auto"
+                  variant="line"
+                >
                   {ARTIFACT_TABS.map((tab) => (
                     <TabsTrigger
                       key={tab.kind}
-                      className="gap-1 px-1.5 text-xs sm:gap-1.5 sm:px-2"
+                      className="gap-1 px-1.5 text-xs sm:gap-1.5 sm:px-2 max-sm:[&_svg]:hidden"
                       disabled={
                         !thread.artifacts.some((item) => item.kind === tab.kind)
                       }
@@ -2005,7 +2029,7 @@ export function AgentStarterWorkspace({
                 </TabsList>
               </Tabs>
               {artifact ? (
-                <div className="ms-auto flex min-w-0 items-center gap-1.5">
+                <div className="ms-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
                   <span className="hidden truncate text-xs text-muted-foreground sm:inline">
                     {artifact.title}
                   </span>

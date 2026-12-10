@@ -1,10 +1,10 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
+import PlaygroundDemo from '@/components/playground-demo';
 import { createOgImageUrl } from '@/lib/og-signature';
 import { getRegistryInstallCommand } from '@/lib/registry-install';
 import { cn } from '@/lib/utils';
-import PlaygroundDemo from '@/registry/examples/playground-demo';
 
 const title = 'Playground';
 const description = getRegistryInstallCommand('editor-ai');

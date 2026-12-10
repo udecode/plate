@@ -6,11 +6,13 @@ import {
   Columns2Icon,
   FileTextIcon,
   GitCompareArrowsIcon,
+  GitForkIcon,
   LinkIcon,
   Loader2Icon,
   LockIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
+  TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
 import {
@@ -29,6 +31,7 @@ import { createMarkdownBridgeCodec } from 'platejs/markdown';
 import { createEditor, EditorRoot } from 'platejs/react';
 import { memoryStorageAdapter } from 'platejs/sync/local';
 import {
+  type CloudSafeResult,
   createPlateDocProjection,
   createWorkspace,
   type DocId,
@@ -36,6 +39,7 @@ import {
   type FileReconcileResult,
   type FileSystemAdapter,
   type FolderAuthorityConflict,
+  isCloudSafeReceipt,
   memoryFileSystemAdapter,
   openWorkspaceFilesystemBridge,
   parseDocId,
@@ -51,11 +55,17 @@ import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ReferenceKit } from '@/registry/components/editor/reference';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
@@ -360,10 +370,44 @@ type Note = Readonly<{
 }>;
 
 type View = Readonly<{
+  cloudSafe: CloudSafeResult<unknown>;
+  conflictTexts: Readonly<Record<string, string>>;
   disk: string;
   editor: NoteEditor;
   note: Note;
 }>;
+
+const CLASH_PAIRS = [
+  {
+    disk: 'External agent on disk: hold rollout until the lock-file review signs off.',
+    editor:
+      'Rollout starts with 12 design partners in week 2 after the vault canary passes.',
+  },
+  {
+    disk: 'External agent on disk: open directly to Pro teams with automated vault checks.',
+    editor:
+      'Rollout shifts to week 3 so multi-device conflict drills finish first.',
+  },
+] as const;
+
+const findClashTarget = (editor: NoteEditor, disk: string) => {
+  const diskLines = disk.split('\n');
+  const { children } = editor.read.value();
+  let fallback: { blockIndex: number; lineIndex: number; text: string } | null =
+    null;
+
+  for (let index = 0; index < children.length; index += 1) {
+    const block = children[index];
+    if (!ElementApi.isElement(block) || block.type !== 'paragraph') continue;
+    const text = NodeApi.string(block).trim();
+    if (!text || text.includes('[[') || text.startsWith('!')) continue;
+    const lineIndex = diskLines.findIndex((line) => line.trim() === text);
+    if (lineIndex === -1) continue;
+    fallback = { blockIndex: index, lineIndex, text };
+  }
+
+  return fallback;
+};
 
 const scanVault = async (rt: Runtime): Promise<Note[]> => {
   const entries = await rt.fs.listFiles();
@@ -465,7 +509,16 @@ export function VaultBridgeWorkbench({
 
         return;
       }
-      const disk = await readText(runtime.fs, note.relPath);
+      const [disk, cloudSafe, conflictEntries] = await Promise.all([
+        readText(runtime.fs, note.relPath),
+        runtime.bridge.checkCloudSafe({ path: note.relPath }),
+        Promise.all(
+          note.conflicts.map(
+            async (conflictPath) =>
+              [conflictPath, await readText(runtime.fs, conflictPath)] as const
+          )
+        ),
+      ]);
       const parsed = codec.parseWithSpans(disk);
       const handle = note.local
         ? null
@@ -474,7 +527,13 @@ export function VaultBridgeWorkbench({
         handle?.editor() ??
         createNoteEditor(note.docId, parsed.ok ? parsed.document : undefined);
 
-      setView({ disk, editor, note });
+      setView({
+        cloudSafe,
+        conflictTexts: Object.fromEntries(conflictEntries),
+        disk,
+        editor,
+        note,
+      });
       setDraft(disk);
     },
     []
@@ -619,6 +678,31 @@ export function VaultBridgeWorkbench({
     run(async () => {
       clearTimeout(flushTimer.current);
       if (rawDirty) await rt.fs.writeFile(note.relPath, encoder.encode(draft));
+
+      return settle(await rt.bridge.reconcileFile(note.relPath));
+    });
+
+  const clash = () =>
+    run(async () => {
+      if (note.local || pending || proposalPaused.current) return undefined;
+      clearTimeout(flushTimer.current);
+      const currentDisk = await readText(rt.fs, note.relPath);
+      const target = findClashTarget(view.editor, currentDisk);
+      if (!target) {
+        return 'Add a plain paragraph before triggering a 3-way clash';
+      }
+      const pair =
+        target.text === CLASH_PAIRS[0].editor ? CLASH_PAIRS[1] : CLASH_PAIRS[0];
+      view.editor.update((tx) => {
+        tx.nodes.replaceChildren([{ text: pair.editor }], {
+          at: [target.blockIndex],
+        });
+      });
+      // Cancel the debounced auto-flush scheduled by onValueChange so both sides stay diverged until reconcileFile runs.
+      clearTimeout(flushTimer.current);
+      const lines = currentDisk.split('\n');
+      lines[target.lineIndex] = pair.disk;
+      await rt.fs.writeFile(note.relPath, encoder.encode(lines.join('\n')));
 
       return settle(await rt.bridge.reconcileFile(note.relPath));
     });
@@ -853,25 +937,68 @@ export function VaultBridgeWorkbench({
       <header className="flex min-h-11 flex-wrap items-center gap-1.5 border-b border-border px-3 py-1.5">
         <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate text-sm font-medium">{note.name}</span>
-        {note.local ? (
-          <Badge
-            className="border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300"
-            data-cloud-safe="private"
-            variant="outline"
-          >
-            <LockIcon />
-            Private · Local only
-          </Badge>
-        ) : (
-          <Badge
-            className="border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
-            data-cloud-safe="ok"
-            variant="outline"
-          >
-            <ShieldCheckIcon />
-            CloudSafe
-          </Badge>
-        )}
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              className={cn(
+                'inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
+                note.local
+                  ? 'border-red-500/30 bg-red-500/10 text-red-700 hover:bg-red-500/15 dark:text-red-300'
+                  : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/15 dark:text-emerald-300'
+              )}
+              data-cloud-safe={note.local ? 'private' : 'ok'}
+              data-cloudsafe-state={view.cloudSafe.ok ? 'ready' : 'blocked'}
+              type="button"
+            >
+              {note.local ? (
+                <>
+                  <LockIcon className="size-3" />
+                  Private · Local only
+                </>
+              ) : (
+                <>
+                  <ShieldCheckIcon className="size-3" />
+                  CloudSafe
+                </>
+              )}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-80 text-xs">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+              <dt className="text-muted-foreground">File</dt>
+              <dd className="flex min-w-0 font-mono">
+                <MiddleTruncate>{note.relPath}</MiddleTruncate>
+              </dd>
+              {view.cloudSafe.ok ? (
+                <>
+                  <dt className="text-muted-foreground">Receipt</dt>
+                  <dd>
+                    {isCloudSafeReceipt(view.cloudSafe.receipt)
+                      ? 'Verified, unforgeable'
+                      : 'Rejected'}
+                  </dd>
+                  <dt className="text-muted-foreground">Disk SHA-256</dt>
+                  <dd className="font-mono">
+                    {view.cloudSafe.receipt.diskSha256.slice(0, 16)}…
+                  </dd>
+                </>
+              ) : (
+                <>
+                  <dt className="text-muted-foreground">Reason</dt>
+                  <dd className="font-mono text-rose-700 dark:text-rose-300">
+                    {view.cloudSafe.reason}
+                  </dd>
+                  <dt className="text-muted-foreground">Detail</dt>
+                  <dd>{view.cloudSafe.detail}</dd>
+                </>
+              )}
+              <dt className="text-muted-foreground">Lock</dt>
+              <dd className="font-mono">
+                {rt.bridge.lock.isHeld() ? 'Held' : 'Lost'}
+              </dd>
+            </dl>
+          </PopoverContent>
+        </Popover>
         <span
           className="font-mono text-xs text-muted-foreground tabular-nums"
           data-cloud-sends={sends}
@@ -910,6 +1037,16 @@ export function VaultBridgeWorkbench({
               Agent diff
             </Button>
           )}
+          <Button
+            data-vault-action="clash"
+            disabled={busy || pending || note.local}
+            onClick={() => void clash()}
+            size="sm"
+            variant="ghost"
+          >
+            <GitForkIcon data-icon="inline-start" />
+            Clash
+          </Button>
           <Button
             data-vault-action="reconcile"
             disabled={busy || pending}
@@ -1039,39 +1176,74 @@ export function VaultBridgeWorkbench({
                 </Button>
               </div>
             )}
-            {note.conflicts.map((conflictPath) => (
-              <div
-                className="flex flex-col gap-2 border-b border-amber-500/30 bg-amber-50/70 px-4 py-2.5 text-xs dark:bg-amber-400/5"
-                data-vault-conflict={conflictPath}
-                key={conflictPath}
-              >
-                <p className="text-amber-900 dark:text-amber-200">
-                  The editor and the file changed the same lines. The
-                  editor&apos;s version stays in{' '}
-                  <b className="font-medium">{note.relPath}</b>; the disk
-                  version is in{' '}
-                  <code className="font-mono">{conflictPath}</code>.
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {(['editor', 'disk', 'both'] as const).map((keep) => (
-                    <Button
-                      data-vault-resolve={keep}
-                      disabled={busy || pending}
-                      key={keep}
-                      onClick={() => void resolve(conflictPath, keep)}
-                      size="xs"
-                      variant="outline"
-                    >
-                      {keep === 'editor'
-                        ? 'Keep editor'
-                        : keep === 'disk'
-                          ? 'Keep disk'
-                          : 'Keep both'}
-                    </Button>
-                  ))}
+            {note.conflicts.map((conflictPath) => {
+              const sidecarText = view.conflictTexts[conflictPath] ?? '';
+              const diskLines = new Set(view.disk.split('\n'));
+              const sidecarChanges = sidecarText
+                .split('\n')
+                .map((line, index) => ({ line, number: index + 1 }))
+                .filter(({ line }) => line.trim() && !diskLines.has(line));
+
+              return (
+                <div
+                  className="border-b border-amber-500/30 bg-amber-500/5 text-xs"
+                  data-vault-conflict={conflictPath}
+                  key={conflictPath}
+                >
+                  <div className="flex flex-wrap items-center gap-2 px-4 py-2">
+                    <TriangleAlertIcon className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <MiddleTruncate className="min-w-0 font-mono text-amber-950 dark:text-amber-100">
+                      {conflictPath}
+                    </MiddleTruncate>
+                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-800 dark:text-amber-200">
+                      Non-destructive sidecar
+                    </span>
+                    <div className="ms-auto flex flex-wrap gap-1.5">
+                      {(['editor', 'disk', 'both'] as const).map((keep) => (
+                        <Button
+                          data-vault-resolve={keep}
+                          disabled={busy || pending}
+                          key={keep}
+                          onClick={() => void resolve(conflictPath, keep)}
+                          size="xs"
+                          variant={keep === 'both' ? 'default' : 'outline'}
+                        >
+                          {keep === 'editor'
+                            ? 'Keep editor'
+                            : keep === 'disk'
+                              ? 'Keep disk'
+                              : 'Keep both'}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  {sidecarChanges.length > 0 && (
+                    <ol className="border-t border-amber-500/20 py-1.5 font-mono leading-5">
+                      {sidecarChanges.map(({ line, number }) => (
+                        <li className="flex gap-3 px-4" key={number}>
+                          <span className="w-6 shrink-0 text-right text-muted-foreground tabular-nums">
+                            {number}
+                          </span>
+                          <span className="min-w-0 whitespace-pre-wrap text-amber-900 dark:text-amber-100">
+                            {line}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                  {sidecarText && (
+                    <details className="border-t border-amber-500/20">
+                      <summary className="cursor-pointer px-4 py-1.5 text-muted-foreground">
+                        Full sidecar file
+                      </summary>
+                      <pre className="max-h-40 overflow-auto px-4 pb-2.5 font-mono leading-5 whitespace-pre-wrap text-muted-foreground">
+                        {sidecarText}
+                      </pre>
+                    </details>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
             {note.local && (
               <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">
                 This note stays on this device. Edit the file on the right; the

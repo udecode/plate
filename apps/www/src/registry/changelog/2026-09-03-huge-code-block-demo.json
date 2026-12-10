@@ -28,8 +28,11 @@
     {
       "name": "code-block-demo",
       "files": [
+        "apps/www/src/registry/examples/code-block-demo-tabs.tsx",
         "apps/www/src/registry/examples/code-block-demo.tsx",
-        "apps/www/src/registry/examples/values/code-block-value.tsx"
+        "apps/www/src/registry/examples/values/code-block-diagram-value.tsx",
+        "apps/www/src/registry/examples/values/code-block-value.tsx",
+        "apps/www/src/registry/examples/values/huge-code-block-value.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []

@@ -1,20 +1,37 @@
 'use client';
 
 import { EditorRoot, useCreateEditor } from 'platejs/react';
+import * as React from 'react';
 
+import { Button } from '@/components/ui/button';
 import {
   Editor,
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
+import {
+  CodeBlockCodeMirrorTab,
+  CodeBlockDiagramTab,
+  CodeBlockHugeTab,
+  CodeBlockViewsTab,
+} from '@/registry/examples/code-block-demo-tabs';
+import { codeBlockValue } from '@/registry/examples/values/code-block-value';
 
-import { createValue } from './values/demo-values';
+type CodeBlockDemoTab = 'basic' | 'diagram' | 'codemirror' | 'huge' | 'views';
 
-export default function CodeBlockDemo({ id }: { id: string }) {
+const TABS: ReadonlyArray<{ id: CodeBlockDemoTab; label: string }> = [
+  { id: 'basic', label: 'Standard' },
+  { id: 'diagram', label: 'Diagrams' },
+  { id: 'codemirror', label: 'CodeMirror' },
+  { id: 'huge', label: 'Large File' },
+  { id: 'views', label: 'Custom Views' },
+];
+
+function CodeBlockBasicTab() {
   const editor = useCreateEditor({
     plugins: EditorKit,
-    initialValue: createValue(id),
+    initialValue: codeBlockValue,
   });
 
   return (
@@ -25,5 +42,46 @@ export default function CodeBlockDemo({ id }: { id: string }) {
         </EditorContainer>
       </EditorFrame>
     </EditorRoot>
+  );
+}
+
+export default function CodeBlockDemo({
+  defaultTab = 'basic',
+  id,
+}: {
+  defaultTab?: CodeBlockDemoTab;
+  id?: string;
+}) {
+  const [activeTab, setActiveTab] =
+    React.useState<CodeBlockDemoTab>(defaultTab);
+
+  return (
+    <div className="flex w-full flex-col" data-slot="code-block-demo">
+      <div
+        aria-label="Code block demo views"
+        className="flex flex-wrap items-center gap-1 border-b bg-muted/30 px-2.5 py-1.5"
+        role="tablist"
+      >
+        {TABS.map((tab) => (
+          <Button
+            key={tab.id}
+            aria-selected={activeTab === tab.id}
+            className="h-7 px-2.5 text-xs"
+            role="tab"
+            size="sm"
+            type="button"
+            variant={activeTab === tab.id ? 'secondary' : 'ghost'}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+          </Button>
+        ))}
+      </div>
+      {activeTab === 'basic' && <CodeBlockBasicTab />}
+      {activeTab === 'diagram' && <CodeBlockDiagramTab />}
+      {activeTab === 'codemirror' && <CodeBlockCodeMirrorTab />}
+      {activeTab === 'huge' && <CodeBlockHugeTab id={id} />}
+      {activeTab === 'views' && <CodeBlockViewsTab />}
+    </div>
   );
 }

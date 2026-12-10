@@ -16,10 +16,10 @@ description: 在自有数据库之上嵌入结构化的表格、看板、时间�
 - 为 Plate 文档新增类型化的数据库与查询区块模式，覆盖表格、看板、卡片、列表、时间轴、日历、画廊、透视表与图表视图。
 - 计算电子表格公式、关键路径时间轴依赖、透视交叉表与精确小数图表，避免浮点数精度漂移。
 - 按 YAML 或 TOML frontmatter 属性筛选、分组与排序工作区文档，支持电子表格安全的 CSV 导出与 CSP 沙箱隔离的服务端 SVG 图表渲染。
-- 将同一数据库发布为按角色隔离的外部门户、审批看板与条件采集表单，支持 Row Owner 线上投影、单元格条件访问规则、模式锁与管理员 View As 模拟（体验[数据库门户演示](/blocks/database-portal-demo)）。
-- 导入 `.csv`、`.xlsx` 与 Airtable 数据库，提供列类型推断、基于主键的 Merge with CSV 预演差异、原子并发提交与多工作表带样式 `.xlsx` 工作簿导出（体验[表格导入与导出演示](/blocks/table-io-demo)）。
-- 运行响应式 BYOK AI 自动填充列、单调递增的 D1 自增 ID、多数据源关联视图（Linked Views）、12 列仪表板（Dashboard）、动态流（Feed）、CSP 沙箱隔离的 SVG 地图与条件配色规则（体验[AI 自动填充与关联视图演示](/blocks/ai-autofill-views-demo)）。
-- 提供运行在你自有 D1、Postgres 或 API 数据层之上的默认拒绝 Web 标准 HTTP Worker 处理器，支持授权查询、行编辑、采集表单、自动化规则、定时触发器、一次性更新链接与工作簿导出（体验[行级自动化演示](/blocks/row-automations-demo)）。
+- 将同一数据库发布为按角色隔离的外部门户、审批看板与条件采集表单，支持 Row Owner 线上投影、单元格条件访问规则、模式锁与管理员 View As 模拟（体验[数据库门户演示](/blocks/records-demo)）。
+- 导入 `.csv`、`.xlsx` 与 Airtable 数据库，提供列类型推断、基于主键的 Merge with CSV 预演差异、原子并发提交与多工作表带样式 `.xlsx` 工作簿导出（体验[表格导入与导出演示](/blocks/records-demo)）。
+- 运行响应式 BYOK AI 自动填充列、单调递增的 D1 自增 ID、多数据源关联视图（Linked Views）、12 列仪表板（Dashboard）、动态流（Feed）、CSP 沙箱隔离的 SVG 地图与条件配色规则（体验[AI 自动填充与关联视图演示](/blocks/records-demo)）。
+- 提供运行在你自有 D1、Postgres 或 API 数据层之上的默认拒绝 Web 标准 HTTP Worker 处理器，支持授权查询、行编辑、采集表单、自动化规则、定时触发器、一次性更新链接与工作簿导出（体验[行级自动化演示](/blocks/records-demo)）。
 
 ## 快速开始
 
@@ -46,10 +46,10 @@ export const handleRecordsRequest = createRecordsQueryHandler({
 ## 相关文档
 
 - [表格](/cn/docs/table)
-- [数据库门户演示](/blocks/database-portal-demo)
-- [行级自动化演示](/blocks/row-automations-demo)
-- [表格导入与导出演示](/blocks/table-io-demo)
-- [AI 自动填充与关联视图演示](/blocks/ai-autofill-views-demo)
+- [数据库门户演示](/blocks/records-demo)
+- [行级自动化演示](/blocks/records-demo)
+- [表格导入与导出演示](/blocks/records-demo)
+- [AI 自动填充与关联视图演示](/blocks/records-demo)
 - [安全内核](/cn/docs/business/security-kernel)
 - [Pro 安装指南](/cn/docs/pro/installation)
 - [定价](/cn/pricing)

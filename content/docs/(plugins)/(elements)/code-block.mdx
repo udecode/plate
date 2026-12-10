@@ -100,13 +100,13 @@ CodeMirror owns the block's mounted DOM, input surface, and incremental syntax p
 
 ### Native Plate DOM
 
-This preview contains 1,000 lines. [Open the 10,000-line stress test](/blocks/code-block-huge-demo).
+This preview contains 1,000 lines. [Open the 10,000-line stress test](/blocks/code-block-demo).
 
-<ComponentPreview name="code-block-huge-demo" id="code-block-preview" caption="Scroll and edit inside a large multi-thousand-line code block to test responsiveness." />
+<ComponentPreview name="code-block-demo" defaultTab="huge" id="code-block-preview" caption="Scroll and edit inside a large multi-thousand-line code block to test responsiveness." />
 
 ### CodeMirror
 
-<ComponentPreview name="code-block-codemirror-demo" caption="Edit inside the CodeMirror code block to test syntax highlighting, indentation, and language switching." />
+<ComponentPreview name="code-block-demo" defaultTab="codemirror" caption="Edit inside the CodeMirror code block to test syntax highlighting, indentation, and language switching." />
 
 <ComponentSource name="code-block-codemirror" />
 
@@ -167,7 +167,7 @@ for the native view. Its syntax decorations carry `data-code-block-syntax`;
 CodeMirror excludes those decorations and paints its own syntax. Native views
 retain the full code DOM.
 
-<ComponentPreview name="code-block-views-demo" caption="Switch between code, preview, and split views on a code block without losing edits." />
+<ComponentPreview name="code-block-demo" defaultTab="views" caption="Switch between code, preview, and split views on a code block without losing edits." />
 
 This choice is never automatic. Do not switch renderers at a character
 threshold, and do not combine a block adapter with whole-document
@@ -229,7 +229,7 @@ component.
 
 A code block in a diagram language can draw its picture below the source.
 
-<ComponentPreview name="code-block-diagram-demo" caption="Edit the diagram source code to watch the Mermaid, Graphviz, or flowchart preview update live." />
+<ComponentPreview name="code-block-demo" defaultTab="diagram" caption="Edit the diagram source code to watch the Mermaid, Graphviz, or flowchart preview update live." />
 
 Add the diagram wrapper and one renderer item for each engine you draw:
 

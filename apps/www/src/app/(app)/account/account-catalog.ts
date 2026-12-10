@@ -362,7 +362,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   },
   {
     category: 'workspace',
-    demoHref: '/blocks/agent-projects-memory-demo',
+    demoHref: '/blocks/agent-skills-tasks-demo',
     description:
       'Self-hosted Cloudflare Worker with D1 or Postgres storage for project instructions and files, searchable memory with source citations, Incognito sessions that store nothing, memory import, and thread branch checkpoints.',
     docHref: '/docs/pro/slices/agent-memory',
@@ -399,7 +399,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   },
   {
     category: 'workspace',
-    demoHref: '/blocks/chat-doc-artifact-demo',
+    demoHref: '/blocks/agent-starter-demo',
     description:
       'Standalone Cloudflare Worker and D1 store for live Plate agent artifacts, per-turn checkpoints, safe rewind, and versioned share links.',
     docHref: '/docs/pro/slices/agent-workspace',
@@ -759,7 +759,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   },
   {
     category: 'workspace',
-    demoHref: '/blocks/format-blocks-demo',
+    demoHref: '/blocks/template-demo',
     description:
       'Self-hosted Cloudflare Worker for org Building Blocks with two-person approval, org status dropdown presets, Match doc format and Match writing style with your own AI key, leak scanning on style examples, and a Paper-ready client.',
     docHref: '/docs/pro/slices/format-blocks',
@@ -839,7 +839,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   },
   {
     category: 'workspace',
-    demoHref: '/blocks/live-block-demo',
+    demoHref: '/blocks/live-explainer-demo',
     description:
       '47 curated Plate-styled components, a zero-JS server renderer, a Worker for streamed specs, vision, and explainer packs, conflict-safe actions, and Records, Board, and MCP bindings.',
     docHref: '/docs/pro/slices/live-blocks',
@@ -1065,7 +1065,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
   },
   {
     category: 'workspace',
-    demoHref: '/blocks/workspace-ai-chat-demo',
+    demoHref: '/blocks/agent-starter-demo',
     description:
       'Standalone Cloudflare Worker for scheduled AI tasks with daily caps, AI Block refresh proposals and approvals, pages and workspace skills as instructions, per-page agent access from the Share modal, and SSRF-safe bring-your-own LLM calls.',
     docHref: '/docs/pro/slices/workspace-ai',

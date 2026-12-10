@@ -470,7 +470,6 @@ export const steps = [
       'apps/www/src/registry/components/editor/ink-dock.tsx',
       'apps/www/src/registry/components/editor/page-chrome.tsx',
       'apps/www/src/registry/examples/markdown-streaming-demo.tsx',
-      'apps/www/src/registry/examples/page-chrome-demo.tsx',
       'apps/www/src/registry/examples/pagination-demo.tsx',
       'private-apps/paper/src/components/editor/paper-paged-canvas.tsx',
       'private-apps/paper/src/components/editor/paper-pagination-content.tsx',
@@ -493,7 +492,7 @@ export const steps = [
       'apps/www/scripts/book-studio-invariants.ts',
       'apps/www/src/registry/components/editor/book-studio.tsx',
       'apps/www/src/registry/components/editor/book-studio.spec.ts',
-      'apps/www/src/registry/examples/book-demo.tsx',
+      'apps/www/src/previews/book/book-demo.tsx',
       'packages/plitejs/src/pagination/introspector.internal.ts'
     ),
   },

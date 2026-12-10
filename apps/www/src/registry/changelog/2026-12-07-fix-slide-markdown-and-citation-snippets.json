@@ -49,12 +49,15 @@
     },
     {
       "name": "workspace-ai-chat-demo",
-      "files": [
-        "apps/www/src/registry/examples/values/workspace-ai-chat-value.ts",
-        "apps/www/src/registry/examples/workspace-ai-chat-demo.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for workspace-ai-chat-demo."
+        }
+      ]
     }
   ],
   "entries": [

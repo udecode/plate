@@ -176,7 +176,7 @@ const { activeId, setActiveId } = useActiveAuthored();
 
 第一条 proposal 将句子加粗，第二条插入段落。打开每个段落的讨论按钮来接受或拒绝修改。选择文本并使用**加粗**，或按 Enter 提议新段落。
 
-<ComponentPreview name="suggestion-format-demo" height="360px" />
+<ComponentPreview name="suggestion-demo" defaultTab="format" height="360px" />
 
 为编辑器支持的文本格式添加[基础标记](/docs/basic-marks)。View 处于建议模式时，编辑器命令会将文本、mark 和 node 操作记录为 proposal。列表编辑、代码块和单元格内容都会记录为 proposal。
 
@@ -186,7 +186,7 @@ const { activeId, setActiveId } = useActiveAuthored();
 
 此示例以一条建议添加的表格行开头。打开表格的讨论按钮来接受或拒绝它，然后将光标放入单元格并使用表格菜单提议另一项行、列或表格变更。
 
-<ComponentPreview name="suggestion-table-demo" height="400px" />
+<ComponentPreview name="suggestion-demo" defaultTab="table" height="400px" />
 
 整行、整列、整个表格，以及表格、行和单元格上的格式（例如单元格背景、边框、列宽和行高）都会记录为 proposal。建议模式每张表格同时保留一条待处理的行、列或格式建议，并会预先拒绝以下编辑：
 
@@ -200,7 +200,7 @@ const { activeId, setActiveId } = useActiveAuthored();
 
 切换 view，比较已接受内容、拟议结果，以及显示待处理插入和删除的 markup view。三个 view 中的 proposal 都保持待处理状态。
 
-<ComponentPreview name="suggestion-view-demo" height="400px" />
+<ComponentPreview name="suggestion-demo" defaultTab="view" height="400px" />
 
 Accepted 和 Proposed 控件设置 `preview` view；Markup 设置 `{ intent: 'edit' }`。此示例在 `EditorRoot` 和 `Editor` 上都设置 `readOnly`，因此任何 view 都不接受文档输入。应用仍负责审阅操作和远程写入的授权。
 
@@ -208,7 +208,7 @@ Accepted 和 Proposed 控件设置 `preview` view；Markup 设置 `{ intent: 'ed
 
 打开 change 的讨论按钮并添加回复，然后保存 snapshot。接受或拒绝该 change，或输入另一条 proposal，再重新加载 snapshot。
 
-<ComponentPreview name="suggestion-persistence-demo" height="440px" />
+<ComponentPreview name="suggestion-demo" defaultTab="persistence" height="440px" />
 
 Snapshot 仅保存在内存中，页面重新加载后会消失。**Reload snapshot** 会从已保存的文档、其评论锚点和一起保存的线程行创建新 editor，丢弃未保存的工作，并从空的本地 undo stack 开始。待处理 change 属于文档；对话独立于文档 undo 保存。
 

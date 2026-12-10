@@ -7,7 +7,8 @@ import { getBlockIframeHeights } from '@/lib/blocks';
 import { createOgImageUrl } from '@/lib/og-signature';
 
 const title = '区块';
-const description = `${BLOCKS.length} 个可交互的 Plate 编辑器区块，覆盖协作、工作区、治理与发布场景，并附带 Plate Space、Paper 与 Plate Agent 模板。一条命令安装，代码完全归你所有。`;
+const description =
+  '可交互的 Plate 编辑器区块，覆盖协作、工作区、治理与发布场景，并附带 Plate Space、Paper 与 Plate Agent 模板。一条命令安装，代码完全归你所有。';
 const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {

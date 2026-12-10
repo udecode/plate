@@ -85,7 +85,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
-      examples: ['ai-demo', 'floating-toolbar-demo'],
+      examples: ['ai-demo'],
     },
     name: 'ai-toolbar-button',
     title: 'AI Toolbar Button',
@@ -262,7 +262,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/comment' }],
-      examples: ['discussion-demo', 'floating-toolbar-demo'],
+      examples: ['discussion-demo'],
     },
     name: 'comment-toolbar-button',
     title: 'Comment Toolbar Button',
@@ -441,11 +441,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/prompt-editor' }],
-      examples: [
-        'prompt-editor-demo',
-        'context-chips-demo',
-        'agent-composer-demo',
-      ],
+      examples: ['context-chips-demo'],
     },
     name: 'prompt-editor',
     title: 'Prompt Editor',
@@ -462,7 +458,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/prompt-editor' }],
-      examples: ['agent-composer-demo'],
+      examples: ['context-chips-demo'],
     },
     name: 'agent-composer',
     title: 'Agent Composer',
@@ -682,7 +678,7 @@ export const editorComponents: Registry['items'] = [
         { route: '/docs/live-block', title: 'Live Blocks' },
         { route: '/docs/ai', title: 'AI' },
       ],
-      examples: ['live-block-demo', 'live-explainer-demo'],
+      examples: ['live-explainer-demo'],
     },
     name: 'live-block',
     title: 'Live Block',
@@ -702,7 +698,6 @@ export const editorComponents: Registry['items'] = [
         { route: '/docs/pagination', title: 'Pagination' },
         { route: '/docs/suggestion', title: 'Suggestion' },
       ],
-      examples: ['book-demo'],
     },
     name: 'book-studio',
     title: 'Live Book Studio',
@@ -798,7 +793,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/field', title: 'Field' }],
-      examples: ['field-authoring-demo', 'field-demo'],
+      examples: ['field-demo'],
     },
     name: 'field-toolbar-button',
     title: 'Field Toolbar Button',
@@ -949,7 +944,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/workspace', title: 'Workspace' }],
-      examples: ['workspace-query-demo'],
+      examples: ['vault-bridge-workbench-demo'],
     },
     name: 'workspace-query-bar',
     title: 'Workspace Query Palette',
@@ -1196,7 +1191,7 @@ export const editorNodes: Registry['items'] = [
           title: 'Equation',
         },
       ],
-      examples: ['equation-demo', 'floating-toolbar-demo'],
+      examples: ['equation-demo'],
     },
     name: 'equation-toolbar-button',
     title: 'Equation Toolbar Button',

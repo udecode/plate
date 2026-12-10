@@ -11,6 +11,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import { AgentArtifactWorkspace } from '@/registry/components/editor/agent-artifact-workspace';
+import { AgentCanvasWorkspace } from '@/registry/components/editor/agent-canvas';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
@@ -20,6 +22,15 @@ import {
   AgentAccessSettingsPanel,
   WorkspaceAiDrawer,
 } from '@/registry/components/editor/workspace-ai-drawer';
+import { AGENT_CANVAS_THREAD } from '@/registry/examples/values/agent-canvas-presets';
+import {
+  CHAT_DOC_ARTIFACTS,
+  CHAT_DOC_MESSAGES,
+  CHAT_DOC_REVIEW_COMMENTS,
+  CHAT_DOC_STARTER,
+  CHAT_DOC_USERS,
+  scriptChatDocTurn,
+} from '@/registry/examples/values/chat-doc-artifact-presets';
 import {
   AGENT_ID,
   createInitialGrants,
@@ -36,17 +47,46 @@ import {
   type WorkspaceDocId,
 } from '@/registry/examples/values/workspace-ai-chat-value';
 
-const PLUGINS = [...BasicNodesKit, ...SuggestionKit];
+const WORKSPACE_AI_PLUGINS = [...BasicNodesKit, ...SuggestionKit];
 
-const DOCS: ReadonlyArray<{ id: WorkspaceDocId; title: string }> = [
-  { id: 'q4-launch', title: 'Q4 Product Launch' },
-  { id: 'pricing-faq', title: 'Pricing FAQ' },
-];
+const WORKSPACE_AI_DOCS: ReadonlyArray<{ id: WorkspaceDocId; title: string }> =
+  [
+    { id: 'q4-launch', title: 'Q4 Product Launch' },
+    { id: 'pricing-faq', title: 'Pricing FAQ' },
+  ];
 
 const isDocId = (pageId: string): pageId is WorkspaceDocId =>
-  DOCS.some((doc) => doc.id === pageId);
+  WORKSPACE_AI_DOCS.some((doc) => doc.id === pageId);
 
-export default function WorkspaceAiChatDemo() {
+export function AgentCanvasPanel() {
+  return (
+    <div
+      className="h-full min-h-0 w-full overflow-auto rounded-xl border bg-background p-2 sm:p-4"
+      data-slot="agent-canvas-demo"
+    >
+      <AgentCanvasWorkspace thread={AGENT_CANVAS_THREAD} />
+    </div>
+  );
+}
+
+export function AgentArtifactPanel() {
+  return (
+    <AgentArtifactWorkspace
+      artifacts={CHAT_DOC_ARTIFACTS}
+      className="h-full min-h-0 rounded-xl border shadow-xs"
+      defaultTier="supervised"
+      initialComposer={CHAT_DOC_STARTER}
+      initialMessages={CHAT_DOC_MESSAGES}
+      onSubmitTurn={scriptChatDocTurn}
+      reviewComments={CHAT_DOC_REVIEW_COMMENTS}
+      submitLabel="Stream rewrite"
+      title="Workspace Sync launch"
+      users={CHAT_DOC_USERS}
+    />
+  );
+}
+
+export function WorkspaceAiChatPanel() {
   const [nowMs] = React.useState(() => Date.now());
   const [activeId, setActiveId] = React.useState<WorkspaceDocId>('q4-launch');
   const [settingsByPage, setSettingsByPage] = React.useState(INITIAL_SETTINGS);
@@ -55,12 +95,12 @@ export default function WorkspaceAiChatDemo() {
 
   const launchEditor = useCreateEditor({
     initialValue: DOC_VALUES['q4-launch'],
-    plugins: PLUGINS,
+    plugins: WORKSPACE_AI_PLUGINS,
     userId: OWNER_ID,
   });
   const faqEditor = useCreateEditor({
     initialValue: DOC_VALUES['pricing-faq'],
-    plugins: PLUGINS,
+    plugins: WORKSPACE_AI_PLUGINS,
     userId: OWNER_ID,
   });
   const editor = activeId === 'q4-launch' ? launchEditor : faqEditor;
@@ -80,7 +120,7 @@ export default function WorkspaceAiChatDemo() {
   return (
     <UserDirectoryProvider initialUsers={WORKSPACE_USERS}>
       <div
-        className="relative flex h-full min-h-[640px] flex-col bg-background"
+        className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background"
         data-slot="workspace-ai-chat-demo"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
@@ -89,7 +129,7 @@ export default function WorkspaceAiChatDemo() {
           </span>
           <span className="hidden text-muted-foreground sm:inline">/</span>
           <nav aria-label="Pages" className="flex min-w-0 gap-0.5">
-            {DOCS.map((doc) => (
+            {WORKSPACE_AI_DOCS.map((doc) => (
               <button
                 aria-current={doc.id === activeId ? 'page' : undefined}
                 className={cn(
@@ -155,7 +195,9 @@ export default function WorkspaceAiChatDemo() {
               <SuggestionReviewBar />
               <EditorContainer className="flex-1 bg-background">
                 <Editor
-                  aria-label={DOCS.find((doc) => doc.id === activeId)?.title}
+                  aria-label={
+                    WORKSPACE_AI_DOCS.find((doc) => doc.id === activeId)?.title
+                  }
                   className="mx-auto max-w-2xl px-6 pt-8 pb-24 text-[16px] leading-[1.7] sm:px-10 [&_h1]:mb-4 [&_h1]:text-3xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-6 [&_h2]:mb-2 [&_h2]:text-lg [&_h2]:font-semibold [&_p]:mb-3"
                   variant="none"
                 />
@@ -167,13 +209,13 @@ export default function WorkspaceAiChatDemo() {
             activePageId={activeId}
             className="max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-10"
             defaultInstructionPageIds={['launch-voice']}
+            defaultPages={WORKSPACE_PAGES}
             defaultSkillPageIds={['risk-review']}
             defaultTasks={INITIAL_TASKS}
             editor={editor}
             members={WORKSPACE_MEMBERS}
             onOpenPage={openPage}
             onSearchOpenChange={setSearchOpen}
-            defaultPages={WORKSPACE_PAGES}
             respond={streamWorkspaceAiReply}
             searchOpen={searchOpen}
           />

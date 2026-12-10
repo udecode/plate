@@ -45,6 +45,14 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     name: 'board-fairies-demo',
     title: 'Board fairies',
   },
+  'book-demo': {
+    containerClassName: 'h-dvh',
+    description:
+      'Flip and edit all 61 chapters of Pride and Prejudice in one live 700-page Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
+    files: ['previews/book/book-demo.tsx'],
+    name: 'book-demo',
+    title: 'Live Book Studio',
+  },
   'card-studio-demo': {
     containerClassName: 'h-dvh',
     description:
@@ -115,17 +123,6 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     ],
     name: 'ink-steer-chat-demo',
     title: 'Ink steer chat',
-  },
-  'markdown-vault-bridge-demo': {
-    description:
-      'Edit a three-note Markdown vault in Plate beside the raw .md file: flip private frontmatter to trip CloudSafe, let an external agent edit disk and 3-way merge it, then force a clash that saves a non-destructive .conflict sidecar.',
-    files: [
-      'previews/markdown-vault-bridge/markdown-vault-bridge-demo.tsx',
-      'previews/markdown-vault-bridge/markdown-vault-bridge.tsx',
-      'previews/markdown-vault-bridge/markdown-vault-bridge-value.ts',
-    ],
-    name: 'markdown-vault-bridge-demo',
-    title: 'Markdown Vault Bridge',
   },
   'meeting-to-spec-demo': {
     description:

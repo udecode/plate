@@ -92,7 +92,7 @@ const commandMenuCopyableRegistryNames = new Set(
   code-block-demo collaboration-demo column-demo
   controlled-demo copilot-demo date-demo discussion-demo
   dnd-demo editable-voids-demo emoji-demo equation-demo board-demo
-  exit-break-demo find-demo floating-toolbar-demo font-demo
+  exit-break-demo find-demo font-demo
   footnote-demo huge-document-demo hundreds-editors-demo html-demo
   indent-demo link-demo line-height-demo list-demo
   markdown-demo media-demo mention-demo plugin-rules-demo preview-markdown-demo

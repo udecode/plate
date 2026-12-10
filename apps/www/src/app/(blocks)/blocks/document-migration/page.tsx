@@ -34,10 +34,8 @@ import {
 import { ListKit } from '@/registry/components/editor/list';
 import { MediaKit } from '@/registry/components/editor/media';
 import { TableKit } from '@/registry/components/editor/table';
-import {
-  migrationFacts,
-  paymentsBriefV53,
-} from '@/registry/examples/values/document-migration-value';
+
+import { migrationFacts, paymentsBriefV53 } from './document-migration-value';
 
 const MigrationDemoKit = [
   ...BasicBlocksKit,

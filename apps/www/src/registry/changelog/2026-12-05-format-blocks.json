@@ -67,12 +67,15 @@
     },
     {
       "name": "format-blocks-demo",
-      "files": [
-        "apps/www/src/registry/examples/format-blocks-demo.tsx",
-        "apps/www/src/registry/examples/values/format-blocks-value.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for format-blocks-demo."
+        }
+      ]
     },
     {
       "name": "mention",

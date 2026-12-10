@@ -60,9 +60,15 @@
     },
     {
       "name": "playground-demo",
-      "files": ["apps/www/src/registry/examples/playground-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for playground-demo."
+        }
+      ]
     },
     {
       "name": "code-drawing-demo",

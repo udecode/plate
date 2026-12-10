@@ -31,7 +31,9 @@
       "name": "template-demo",
       "files": [
         "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/template-demo-panels.tsx",
         "apps/www/src/registry/examples/template-demo.tsx",
+        "apps/www/src/registry/examples/values/format-blocks-value.ts",
         "apps/www/src/registry/examples/values/template-presets.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],

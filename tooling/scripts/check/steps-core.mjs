@@ -201,7 +201,7 @@ export const steps = [
       run: 'pnpm --filter www test:www-browser:chromium tests/browser/regressions/mobile-viewport-overflow-invariants.spec.ts',
       fix: 'Fix horizontal overflow or control clipping at 390px/411px and rerun pnpm check www-mobile-browser',
       invariant:
-        'Guarded mobile surfaces (/docs/ink, /blocks/ink-demo, /docs/examples/html-export, /docs/installation/{next,react}, /docs/markdown, /blocks/page-chrome-demo, /docs/pagination, /blocks/pagination-demo) keep zero horizontal page overflow, unclipped controls, readable previews, and >= 24px export margins at 390px/411px.',
+        'Guarded mobile surfaces (/docs/ink, /blocks/ink-demo, /docs/examples/html-export, /docs/installation/{next,react}, /docs/markdown, /docs/pagination, /blocks/pagination-demo) keep zero horizontal page overflow, unclipped controls, readable previews, and >= 24px export margins at 390px/411px.',
       files: [
         'apps/www/src/components/code-block-command.tsx',
         'apps/www/src/components/ui/alert.tsx',
@@ -211,7 +211,6 @@ export const steps = [
         'apps/www/src/registry/components/editor/ink-dock.tsx',
         'apps/www/src/registry/components/editor/page-chrome.tsx',
         'apps/www/src/registry/examples/markdown-streaming-demo.tsx',
-        'apps/www/src/registry/examples/page-chrome-demo.tsx',
         'apps/www/src/registry/examples/pagination-demo.tsx',
         'apps/www/tests/browser/regressions/mobile-viewport-overflow-invariants.spec.ts',
       ],

@@ -8,7 +8,8 @@ import { BLOCKS } from './blocks-catalog';
 import { BlocksGallery } from './blocks-gallery';
 
 const title = 'Blocks';
-const description = `${BLOCKS.length} live, interactive Plate editor blocks for collaboration, workspace, governance and publishing apps, plus the Plate Space, Paper, and Plate Agent templates. Install with one command and own the code.`;
+const description =
+  'Live, interactive Plate editor blocks for collaboration, workspace, governance and publishing apps, plus the Plate Space, Paper, and Plate Agent templates. Install with one command and own the code.';
 const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {

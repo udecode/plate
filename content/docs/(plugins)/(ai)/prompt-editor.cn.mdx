@@ -7,7 +7,7 @@ docs:
     title: 提及功能
 ---
 
-<ComponentPreview name="prompt-editor-demo" caption="输入 @ 插入上下文标签，按 Tab 接受行内幽灵补全，选中助手回复文本进行引用，流式输出期间按 Enter 排队后续消息，按 Alt+Up 编辑排队内容，或按 Cmd+Enter 立即引导。" />
+<ComponentPreview name="context-chips-demo" defaultMode="basic" caption="输入 @ 插入上下文标签，按 Tab 接受行内幽灵补全，选中助手回复文本进行引用，流式输出期间按 Enter 排队后续消息，按 Alt+Up 编辑排队内容，或按 Cmd+Enter 立即引导。" />
 
 `PromptEditor` 是聊天表单的消息输入框，用来代替文本框。输入 `@` 会打开应用 `items` 的菜单，选中的条目会变成标签。传入 `complete` 后可基于 `CopilotPlugin` 渲染多行行内幽灵文本补全（`Tab` 接受全部、`Mod+Right` 接受下一个词、`Escape` 取消、`Ctrl+Space` 手动触发）。按 Enter 会按下表单的发送按钮。消息是一个字符串：输入的文本，每个标签写成一个 `<mention>` 标记。
 
@@ -157,7 +157,7 @@ Enter 会按下表单的第一个提交按钮，所以表单和使用文本框�
 
 这个演示通过 AI SDK 的 `useChat` 发送消息和附加的文件。它使用一个本地传输层，流式输出固定的回复，而不调用模型。粘贴和拖放的文件会交给 `onFiles`，移除一个文件后，焦点会通过输入框的 `ref` 回到输入框。
 
-<ComponentSource name="prompt-editor-demo" />
+<ComponentSource name="context-chips-demo" />
 
 ### AI Elements
 

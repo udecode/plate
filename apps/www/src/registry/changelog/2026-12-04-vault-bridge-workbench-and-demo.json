@@ -29,6 +29,8 @@
       "name": "vault-bridge-workbench-demo",
       "files": [
         "apps/www/src/registry/examples/values/vault-bridge-workbench-value.ts",
+        "apps/www/src/registry/examples/values/workspace-query-value.ts",
+        "apps/www/src/registry/examples/vault-bridge-panels.tsx",
         "apps/www/src/registry/examples/vault-bridge-workbench-demo.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],

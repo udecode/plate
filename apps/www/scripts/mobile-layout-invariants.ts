@@ -66,10 +66,9 @@ const FIT_GUTTER_PX = 16;
 const DESKTOP_GUTTER_PX = 64;
 const INLINE_PREVIEW_MAX_HEIGHT_PX = 780;
 const INLINE_PREVIEW_HEIGHT_GUARDED_DEMOS = new Set([
-  'apps/www/src/registry/examples/agent-projects-memory-demo.tsx',
+  'apps/www/src/registry/examples/agent-skills-tasks-demo.tsx',
   'apps/www/src/registry/examples/document-tabs-demo.tsx',
   'apps/www/src/registry/examples/docx-demo.tsx',
-  'apps/www/src/registry/examples/page-chrome-demo.tsx',
   'apps/www/src/registry/examples/pagination-demo.tsx',
 ]);
 const FULL_VIEWPORTS = [
@@ -649,8 +648,7 @@ export const checkMobileSourceInvariants = (
   if (
     (normalized ===
       'apps/www/src/registry/examples/markdown-streaming-demo.tsx' ||
-      normalized === 'apps/www/src/registry/examples/pagination-demo.tsx' ||
-      normalized === 'apps/www/src/registry/examples/page-chrome-demo.tsx') &&
+      normalized === 'apps/www/src/registry/examples/pagination-demo.tsx') &&
     (!hasWrapOrScrollToolbar || hasForbiddenP20)
   ) {
     violations.push({
@@ -725,11 +723,10 @@ export const collectGuardedMobileFiles = (rootDir: string): string[] => {
     'apps/www/src/registry/components/editor/editor-static.tsx',
     'apps/www/src/registry/components/editor/ink-dock.tsx',
     'apps/www/src/registry/components/editor/page-chrome.tsx',
-    'apps/www/src/registry/examples/agent-projects-memory-demo.tsx',
+    'apps/www/src/registry/examples/agent-skills-tasks-demo.tsx',
     'apps/www/src/registry/examples/document-tabs-demo.tsx',
     'apps/www/src/registry/examples/docx-demo.tsx',
     'apps/www/src/registry/examples/markdown-streaming-demo.tsx',
-    'apps/www/src/registry/examples/page-chrome-demo.tsx',
     'apps/www/src/registry/examples/pagination-demo.tsx',
   ]);
 

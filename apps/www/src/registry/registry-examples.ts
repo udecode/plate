@@ -10,67 +10,19 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
-    name: 'suggestion-format-demo',
-    title: 'Formatting and Block Suggestions',
-    description:
-      'Review proposed formatting and inserted paragraphs with local history.',
-    type: 'registry:example',
-    files: [
-      { path: 'examples/suggestion-format-demo.tsx', type: 'registry:example' },
-    ],
-    meta: { docs: [{ route: '/docs/suggestion', title: 'Suggestions' }] },
-  },
-  {
-    name: 'suggestion-table-demo',
-    title: 'Table Suggestions',
-    description:
-      'Propose and review whole table row, column, and formatting changes.',
-    type: 'registry:example',
-    files: [
-      { path: 'examples/suggestion-table-demo.tsx', type: 'registry:example' },
-    ],
-    meta: { docs: [{ route: '/docs/suggestion', title: 'Suggestions' }] },
-  },
-  {
-    name: 'suggestion-view-demo',
-    title: 'Suggestion Projections',
-    description:
-      'Compare accepted, proposed, and markup content in a read-only document.',
-    type: 'registry:example',
-    files: [
-      { path: 'examples/suggestion-view-demo.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/suggestion-document.tsx',
-        type: 'registry:example',
-      },
-    ],
-    meta: { docs: [{ route: '/docs/suggestion', title: 'Suggestions' }] },
-  },
-  {
-    name: 'suggestion-persistence-demo',
-    title: 'Save and Reload Suggestions',
-    description:
-      'Save proposals and discussion threads together in an in-memory snapshot.',
-    type: 'registry:example',
-    files: [
-      {
-        path: 'examples/suggestion-persistence-demo.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/suggestion-document.tsx',
-        type: 'registry:example',
-      },
-    ],
-    meta: { docs: [{ route: '/docs/suggestion', title: 'Suggestions' }] },
-  },
-  {
     name: 'suggestion-demo',
     title: 'Suggestions',
     description:
       'Propose text edits, review insertions and deletions, and undo decisions.',
     type: 'registry:example',
-    files: [{ path: 'examples/suggestion-demo.tsx', type: 'registry:example' }],
+    files: [
+      { path: 'examples/suggestion-demo.tsx', type: 'registry:example' },
+      { path: 'examples/suggestion-demo-tabs.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/suggestion-document.tsx',
+        type: 'registry:example',
+      },
+    ],
     meta: { docs: [{ route: '/docs/suggestion', title: 'Suggestions' }] },
   },
   {
@@ -101,89 +53,9 @@ export const examples: Registry['items'] = [
       'Create comments, reply in threads, and resolve conversations.',
     type: 'registry:example',
     files: [
-      {
-        path: 'examples/comment-demo.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/comment-value.tsx',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [
-        {
-          route: '/docs/comment',
-          title: 'Comments',
-        },
-      ],
-    },
-  },
-  {
-    name: 'comment-overlap-demo',
-    title: 'Overlapping Comments',
-    description:
-      'Edit overlapping comment ranges and follow them through undo and redo.',
-    type: 'registry:example',
-    files: [
-      {
-        path: 'examples/comment-overlap-demo.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/comment-value.tsx',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [
-        {
-          route: '/docs/comment',
-          title: 'Comments',
-        },
-      ],
-    },
-  },
-  {
-    name: 'comment-persistence-demo',
-    title: 'Save and Reload Comments',
-    description:
-      'Save a local document snapshot with comments and retry a simulated failed reply.',
-    type: 'registry:example',
-    files: [
-      {
-        path: 'examples/comment-persistence-demo.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/comment-value.tsx',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [
-        {
-          route: '/docs/comment',
-          title: 'Comments',
-        },
-      ],
-    },
-  },
-  {
-    name: 'comment-review-demo',
-    title: 'Read-only and Static Comments',
-    description:
-      'Read comments on a read-only document and render static highlights.',
-    type: 'registry:example',
-    files: [
-      {
-        path: 'examples/comment-review-demo.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/comment-value.tsx',
-        type: 'registry:example',
-      },
+      { path: 'examples/comment-demo.tsx', type: 'registry:example' },
+      { path: 'examples/values/comment-value.tsx', type: 'registry:example' },
+      { path: 'examples/comment-demo-tabs.tsx', type: 'registry:example' },
     ],
     meta: {
       docs: [
@@ -235,32 +107,20 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'A chat form whose message field holds @ chips and sends through the AI SDK.',
-    files: [
-      { path: 'examples/prompt-editor-demo.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/prompt-editor-value.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [
-        {
-          route: '/docs/prompt-editor',
-        },
-      ],
-    },
-    name: 'prompt-editor-demo',
-    title: 'Prompt Editor',
-    type: 'registry:example',
-  },
-  {
-    description:
       'AI review composer with expandable @ context chips, parameterized / slash commands, and a Cmd+K command bar.',
     files: [
       { path: 'examples/context-chips-demo.tsx', type: 'registry:example' },
       {
         path: 'examples/values/context-chips-value.ts',
+        type: 'registry:example',
+      },
+      { path: 'examples/context-chips-panels.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/agent-composer-presets.ts',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/prompt-editor-value.ts',
         type: 'registry:example',
       },
     ],
@@ -276,28 +136,24 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Rich-text Agent Composer with dimmed-delimiter live Markdown styling, $ skills & Alt+Enter pinned Custom Modes, # PR/issue ref pickers, declared {{slot}} Tab-fill, Cmd+S Prompt Stash, voice dictionary cleanup, paste folding, and Queue & Steer.',
-    files: [
-      { path: 'examples/agent-composer-demo.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/agent-composer-presets.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/prompt-editor' }],
-    },
-    name: 'agent-composer-demo',
-    title: 'Agent Composer',
-    type: 'registry:example',
-  },
-  {
-    description:
       'An agent workspace that opens on a Q3 launch thread: chat with traces and a pending two-question ask_user card beside a live Docs, Board, Ink and Table workbench with revisions and checkpoint rewind.',
     files: [
       { path: 'examples/agent-starter-demo.tsx', type: 'registry:example' },
       {
         path: 'examples/values/agent-starter-presets.ts',
+        type: 'registry:example',
+      },
+      { path: 'examples/agent-starter-panels.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/agent-canvas-presets.ts',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/chat-doc-artifact-presets.ts',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/workspace-ai-chat-value.ts',
         type: 'registry:example',
       },
     ],
@@ -315,109 +171,23 @@ export const examples: Registry['items'] = [
       { path: 'examples/records-demo.tsx', type: 'registry:example' },
       { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
       { path: 'examples/values/records-presets.ts', type: 'registry:example' },
+      { path: 'examples/records-demo-panels.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/ai-autofill-views-presets.ts',
+        type: 'registry:example',
+      },
+      { path: 'examples/values/portal-presets.ts', type: 'registry:example' },
+      {
+        path: 'examples/values/row-automations-presets.ts',
+        type: 'registry:example',
+      },
+      { path: 'examples/values/tableio-presets.ts', type: 'registry:example' },
     ],
     meta: {
       docs: [{ route: '/docs/table' }],
     },
     name: 'records-demo',
     title: 'Records & Calculated Ledger',
-    type: 'registry:example',
-  },
-  {
-    description:
-      'A procurement workspace shared through three portals: vendors edit only their own draft requests, approvers decide on submitted ones with margin in view, and an intake form reveals and requires fields as the amount grows. Switch who you view as and inspect exactly what reaches their browser.',
-    files: [
-      { path: 'examples/database-portal-demo.tsx', type: 'registry:example' },
-      { path: 'examples/values/portal-presets.ts', type: 'registry:example' },
-    ],
-    meta: {
-      docs: [{ route: '/docs/table' }],
-    },
-    name: 'database-portal-demo',
-    title: 'Database Portals',
-    type: 'registry:example',
-  },
-  {
-    description:
-      'Row action buttons with DisableIf guards, status-change triggers, UTC cron schedules, atomic approve-and-lock rows, and scoped external Update Requests bound to live Plate tables.',
-    files: [
-      { path: 'examples/row-automations-demo.tsx', type: 'registry:example' },
-      { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/row-automations-presets.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/table' }],
-    },
-    name: 'row-automations-demo',
-    title: 'Row Automations & Update Requests',
-    type: 'registry:example',
-  },
-  {
-    description:
-      'A revenue operations workspace importing Q4 renewal CSV updates, an Airtable deals base with a duplicate-key conflict, and a formula-bearing .xlsx workbook through a column mapper and primary-key Merge with CSV dry-run diff, then exporting a styled multi-sheet .xlsx package.',
-    files: [
-      { path: 'examples/table-io-demo.tsx', type: 'registry:example' },
-      { path: 'examples/values/tableio-presets.ts', type: 'registry:example' },
-    ],
-    meta: {
-      docs: [{ route: '/docs/table' }],
-    },
-    name: 'table-io-demo',
-    title: 'Table Import & Styled XLSX Export',
-    type: 'registry:example',
-  },
-  {
-    description:
-      'Two synchronized multi-source Linked Views inside one live Plate document with reactive AI Autofill columns (Summarize and Translate), monotonic auto-increment IDs, Conditional color highlights, a Multi-Source Feed, a zero-dependency SVG Map view, and a 12-column Executive Dashboard.',
-    files: [
-      { path: 'examples/ai-autofill-views-demo.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/ai-autofill-views-presets.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/table' }],
-    },
-    name: 'ai-autofill-views-demo',
-    title: 'AI Autofill Columns & Multi-Source Linked Views',
-    type: 'registry:example',
-  },
-  {
-    description:
-      'A Q4 product launch chat beside a three-mode canvas: mark up the launch page or the agent plan with Ink to send a steer turn, send board fairies to cluster and cite notes into chat, and edit a streamed budget table live across Ledger, Timeline, Chart, and Pivot.',
-    files: [
-      { path: 'examples/agent-canvas-demo.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/agent-canvas-presets.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/ai' }],
-    },
-    name: 'agent-canvas-demo',
-    title: 'Agent Canvas',
-    type: 'registry:example',
-  },
-  {
-    description:
-      'Split-screen or inline chat beside live co-editable Plate Docs, Plans, and Code: stream word-level tracked diffs around quoted paragraphs, review hunks with SuggestionReviewBar or DocumentDiff, attach review comment chips, switch permission tiers, and rewind turns.',
-    files: [
-      { path: 'examples/chat-doc-artifact-demo.tsx', type: 'registry:example' },
-      {
-        path: 'examples/values/chat-doc-artifact-presets.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/ai' }],
-    },
-    name: 'chat-doc-artifact-demo',
-    title: 'Chat Doc Artifact Workspace',
     type: 'registry:example',
   },
   {
@@ -517,28 +287,6 @@ export const examples: Registry['items'] = [
   {
     files: [
       {
-        path: 'examples/multiple-editors-demo.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/basic-blocks-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/basic-marks-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/media-value.tsx',
-        type: 'registry:example',
-      },
-    ],
-    name: 'multiple-editors-demo',
-    type: 'registry:example',
-  },
-  {
-    files: [
-      {
         path: 'examples/version-history-demo.tsx',
         type: 'registry:example',
       },
@@ -624,27 +372,6 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'A docked workspace AI drawer beside a Q4 launch doc: the active-page chip follows document switches, approval modes clamp to page grants, scheduled tasks preview tracked diffs, and Search or ask hands queries to the drawer.',
-    files: [
-      {
-        path: 'examples/workspace-ai-chat-demo.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/workspace-ai-chat-value.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      containerClassName: 'h-dvh',
-      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
-    },
-    name: 'workspace-ai-chat-demo',
-    title: 'Workspace AI chat',
-    type: 'registry:example',
-  },
-  {
-    description:
       'A launch spec with in-page tabs for Overview, API Spec and Rollout, toggle headings 2 to 4, and an AI block that refreshes its risk summary as a tracked suggestion; switch the page to CloudSafe private and every AI path locks.',
     files: [
       {
@@ -690,48 +417,6 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'A cloud services agreement with an editable confidential header, page-numbered footer, page-bottom footnotes, auto-numbered figure and table captions, live cross-references, a list of figures and tables, a landscape appendix with legal line numbers, and a watermark.',
-    files: [
-      {
-        path: 'examples/page-chrome-demo.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/page-chrome-value.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      containerClassName: 'h-dvh',
-      docs: [{ route: '/docs/pagination', title: 'Pagination' }],
-    },
-    name: 'page-chrome-demo',
-    title: 'Page chrome',
-    type: 'registry:example',
-  },
-  {
-    description:
-      'A launch spec with inline status pills, @ inserted dropdowns and Building Blocks, and a Format AI composer that proposes Match doc format and Match writing style as tracked suggestions, blocking rewrites that leak exemplar codenames.',
-    files: [
-      {
-        path: 'examples/format-blocks-demo.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/format-blocks-value.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      containerClassName: 'h-dvh',
-      docs: [{ route: '/docs/format-blocks', title: 'Format Blocks' }],
-    },
-    name: 'format-blocks-demo',
-    title: 'Format blocks & status pills',
-    type: 'registry:example',
-  },
-  {
-    description:
       'Listen to any document tab aloud with paragraph-synced highlighting, click inline Play Audio Summary and 2-Speaker Overview buttons, dictate continuously with SpeculativeLane voice formatting commands, and toggle audience redaction or CloudSafe local-only playback.',
     files: [
       {
@@ -749,23 +434,6 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Switch Projects with scoped instructions and files, confirm or forget persistent memories with provenance citations, toggle Incognito for zero-persistence turns, and fork thread branches synced with artifact checkpoints.',
-    files: [
-      {
-        path: 'examples/agent-projects-memory-demo.tsx',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      containerClassName: 'h-dvh',
-      docs: [{ route: '/docs/agent-memory', title: 'Agent Memory' }],
-    },
-    name: 'agent-projects-memory-demo',
-    title: 'Agent projects & memory',
-    type: 'registry:example',
-  },
-  {
-    description:
       'Author reusable $ skills and OAuth/MCP connectors in SkillPluginStudio, run recurring Scheduled Agent Tasks that propose tracked AuthoredPlugin diffs into a Plate Release Brief artifact, and approve or deny paused Always Ask tool calls with secret-scrubbed argument diffs.',
     files: [
       {
@@ -774,6 +442,10 @@ export const examples: Registry['items'] = [
       },
       {
         path: 'examples/values/agent-automations-presets.ts',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/agent-skills-tasks-panels.tsx',
         type: 'registry:example',
       },
     ],
@@ -804,26 +476,6 @@ export const examples: Registry['items'] = [
     },
     name: 'deep-research-demo',
     title: 'Deep research & verified citations',
-    type: 'registry:example',
-  },
-  {
-    description:
-      'Search a 12-document release workspace through SQLite in the browser: type in the editor and BM25 hits update live, filter by team or priority, page with keyset cursors, and flip a deliverable status to move the budget rollup.',
-    files: [
-      {
-        path: 'examples/workspace-query-demo.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/workspace-query-value.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/workspace', title: 'Workspace' }],
-    },
-    name: 'workspace-query-demo',
-    title: 'Workspace Query',
     type: 'registry:example',
   },
   {
@@ -888,6 +540,11 @@ export const examples: Registry['items'] = [
         path: 'examples/values/vault-bridge-workbench-value.ts',
         type: 'registry:example',
       },
+      { path: 'examples/vault-bridge-panels.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/workspace-query-value.ts',
+        type: 'registry:example',
+      },
     ],
     meta: {
       docs: [
@@ -948,32 +605,6 @@ export const demoExamples: Registry['items'] = (
       },
       name: 'board-demo',
       title: 'Board',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'A page whose only block is a board that fills the window, like a whiteboard app.',
-      files: [
-        {
-          path: 'examples/board-page-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/board-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/board',
-            title: 'Board',
-          },
-        ],
-      },
-      name: 'board-page-demo',
-      title: 'Board page',
       type: 'registry:example',
     },
     {
@@ -1074,36 +705,11 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'CSP-safe Generative UI Live Blocks inside a Plate document: interactive pricing calculator and launch checklist backed by collaborative or personal CRDT records, one-step undo, and streaming RFC 6902 SpecStream patches.',
-      files: [
-        {
-          path: 'examples/live-block-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/live-block',
-            title: 'Live Blocks',
-          },
-          {
-            route: '/docs/ai',
-            title: 'AI',
-          },
-        ],
-      },
-      name: 'live-block-demo',
-      title: 'Live blocks',
-      type: 'registry:example',
-    },
-    {
-      description:
         'Live data-bound interactive explainer connecting LiveBlockKit sliders, exact-decimal Records workbook formulas, live SVG charts, reactive KaTeX equations, and step-through Mermaid diagrams synced two-way with Plate Board.',
       files: [
+        { path: 'examples/live-explainer-demo.tsx', type: 'registry:example' },
         {
-          path: 'examples/live-explainer-demo.tsx',
+          path: 'examples/live-explainer-panels.tsx',
           type: 'registry:example',
         },
       ],
@@ -1126,32 +732,6 @@ export const demoExamples: Registry['items'] = (
       },
       name: 'live-explainer-demo',
       title: 'Live data-bound explainers',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Flip and edit all 61 chapters of Pride and Prejudice in one live paginated Plate document: drag page corners in 3D, fan through 700+ pages with the physical fore-edge scrubber, search the entire novel, and run tracked-diff rewrites that reflow downstream pages live.',
-      files: [
-        {
-          path: 'examples/book-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/pagination',
-            title: 'Pagination',
-          },
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestion',
-          },
-        ],
-      },
-      name: 'book-demo',
-      title: 'Live book studio',
       type: 'registry:example',
     },
     {
@@ -1214,30 +794,14 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Live prose linting with inline squiggles, one-click quick fixes, F8 navigation, and an async style-guide check.',
-      files: [
-        {
-          path: 'examples/lint-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/lint-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: { iframeHeight: 900 },
-      name: 'lint-demo',
-      title: 'Lint',
-      type: 'registry:example',
-    },
-    {
-      description:
         'Real-time compliance guardrails: evasion-resistant banned-claim and DLP rules with inline one-click fixes, cross-block disclosures, and a live compliance panel.',
       files: [
+        { path: 'examples/guardrails-demo.tsx', type: 'registry:example' },
         {
-          path: 'examples/guardrails-demo.tsx',
+          path: 'examples/guardrails-demo-panels.tsx',
           type: 'registry:example',
         },
+        { path: 'examples/values/lint-value.tsx', type: 'registry:example' },
       ],
       meta: {
         docs: [{ route: '/docs/lint' }],
@@ -1465,6 +1029,15 @@ export const demoExamples: Registry['items'] = (
           path: 'examples/values/code-block-value.tsx',
           type: 'registry:example',
         },
+        { path: 'examples/code-block-demo-tabs.tsx', type: 'registry:example' },
+        {
+          path: 'examples/values/code-block-diagram-value.tsx',
+          type: 'registry:example',
+        },
+        {
+          path: 'examples/values/huge-code-block-value.tsx',
+          type: 'registry:example',
+        },
       ],
       meta: {
         docs: [
@@ -1475,89 +1048,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'code-block-demo',
-      type: 'registry:example',
-    },
-    {
-      description: 'Render a 10,000-line code block with native Plate DOM.',
-      files: [
-        {
-          path: 'examples/code-block-huge-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/huge-code-block-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [
-          {
-            route: '/docs/code-block',
-            title: 'Code Block',
-          },
-        ],
-      },
-      name: 'code-block-huge-demo',
-      type: 'registry:example',
-    },
-    {
-      description: 'Render a 10,000-line code block with CodeMirror.',
-      files: [
-        {
-          path: 'examples/code-block-codemirror-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/huge-code-block-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [
-          {
-            route: '/docs/code-block',
-            title: 'Code Block',
-          },
-        ],
-      },
-      name: 'code-block-codemirror-demo',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Draw Mermaid, Graphviz and Flowchart code blocks below their source.',
-      files: [
-        {
-          path: 'examples/code-block-diagram-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/code-block-diagram-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [
-          {
-            route: '/docs/code-block#diagrams',
-            title: 'Code Block',
-          },
-        ],
-      },
-      name: 'code-block-diagram-demo',
-      title: 'Code Block Diagram',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Edit shared code through native Plate and CodeMirror views.',
-      files: [
-        {
-          path: 'examples/code-block-views-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      name: 'code-block-views-demo',
       type: 'registry:example',
     },
     {
@@ -1616,6 +1106,14 @@ export const demoExamples: Registry['items'] = (
           path: 'examples/values/pagination-value.ts',
           type: 'registry:example',
         },
+        {
+          path: 'examples/pagination-demo-panels.tsx',
+          type: 'registry:example',
+        },
+        {
+          path: 'examples/values/page-chrome-value.ts',
+          type: 'registry:example',
+        },
       ],
       meta: {
         docs: [{ route: '/docs/pagination', title: 'Pagination' }],
@@ -1649,12 +1147,13 @@ export const demoExamples: Registry['items'] = (
         'A residential lease template where Author, Landlord, and Tenant switch roles, fill conditional fields, and submit with inline status feedback.',
       files: [
         { path: 'examples/field-demo.tsx', type: 'registry:example' },
+        { path: 'examples/field-demo-tabs.tsx', type: 'registry:example' },
         {
-          path: 'examples/values/field-value.tsx',
+          path: 'examples/values/field-submit-value.ts',
           type: 'registry:example',
         },
         {
-          path: 'examples/values/cn/field-value.tsx',
+          path: 'examples/values/cn/field-submit-value.ts',
           type: 'registry:example',
         },
       ],
@@ -1688,6 +1187,11 @@ export const demoExamples: Registry['items'] = (
         { path: 'examples/sector-preset-picker.tsx', type: 'registry:example' },
         {
           path: 'examples/values/template-presets.ts',
+          type: 'registry:example',
+        },
+        { path: 'examples/template-demo-panels.tsx', type: 'registry:example' },
+        {
+          path: 'examples/values/format-blocks-value.ts',
           type: 'registry:example',
         },
       ],
@@ -1773,65 +1277,6 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Author a lease template: insert fields from the toolbar and click a chip to change its kind, role, name or condition.',
-      files: [
-        { path: 'examples/field-authoring-demo.tsx', type: 'registry:example' },
-      ],
-      meta: {
-        docs: [{ route: '/docs/field', title: 'Field' }],
-      },
-      name: 'field-authoring-demo',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Fill a lease as one role: only the fields of that role open, the rest of the document stays locked and undo takes back only its answers.',
-      files: [
-        { path: 'examples/field-fill-demo.tsx', type: 'registry:example' },
-      ],
-      meta: {
-        docs: [{ route: '/docs/field', title: 'Field' }],
-      },
-      name: 'field-fill-demo',
-      type: 'registry:example',
-    },
-    {
-      description:
-        "Prefill sample data, validate each role's required and conditional fields with human inline errors, and review a grouped summary or print preview.",
-      files: [
-        { path: 'examples/field-submit-demo.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/field-submit-value.ts',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/cn/field-submit-value.ts',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [{ route: '/docs/field', title: 'Field' }],
-      },
-      name: 'field-submit-demo',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Export fields with a mention and a date to HTML, Markdown and Word, and the diagnostics of each format.',
-      files: [
-        {
-          path: 'examples/field-serialization-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [{ route: '/docs/field', title: 'Field' }],
-      },
-      name: 'field-serialization-demo',
-      type: 'registry:example',
-    },
-    {
-      description:
         'GFM footnote references and definitions as dedicated editor nodes.',
       files: [
         { path: 'examples/demo.tsx', type: 'registry:example' },
@@ -1911,26 +1356,6 @@ export const demoExamples: Registry['items'] = (
           path: 'examples/values/dnd-multi-editor-value.tsx',
           type: 'registry:example',
         },
-      ],
-      meta: {
-        docs: [
-          {
-            route: '/docs/dnd',
-            title: 'Drag & Drop',
-          },
-        ],
-      },
-      name: 'dnd-multi-editor-demo',
-      title: 'Drag & Drop Between Editors',
-      type: 'registry:example',
-    },
-    {
-      description: 'Drags table rows, columns and the blocks inside columns.',
-      files: [
-        {
-          path: 'examples/dnd-table-demo.tsx',
-          type: 'registry:example',
-        },
         {
           path: 'examples/values/dnd-table-value.tsx',
           type: 'registry:example',
@@ -1944,8 +1369,8 @@ export const demoExamples: Registry['items'] = (
           },
         ],
       },
-      name: 'dnd-table-demo',
-      title: 'Drag & Drop in Tables and Columns',
+      name: 'dnd-multi-editor-demo',
+      title: 'Drag & Drop Between Editors',
       type: 'registry:example',
     },
     {
@@ -1999,48 +1424,6 @@ export const demoExamples: Registry['items'] = (
       ],
       name: 'exit-break-demo',
       title: 'Exit Break',
-      type: 'registry:example',
-    },
-    // {
-    //
-    //     description: 'LaTeX equations with inline and block formats.',
-    //     docs: [
-    //       {
-    //         route: '/docs/equation',
-    //         title: 'Equation',
-    //       },
-    //     ],
-    //   },
-    //   files: [
-    // {type: 'registry:example',path:  //     'examples/demo.tsx',}
-    // {type: 'registry:example',path:  //     'components/editor/math.tsx',}
-    // {type: 'registry:example',path:  //     'examples/values/equation-value.tsx',}
-    //   ],
-    //   name: 'equation-demo',
-    //   type: 'registry:example',
-    // },
-    {
-      description:
-        'Floating toolbar with text formatting and AI assistance options.',
-      files: [
-        {
-          path: 'examples/floating-toolbar-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/floating-toolbar-value.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [
-          {
-            route: '/docs/ai',
-            title: 'AI',
-          },
-        ],
-      },
-      name: 'floating-toolbar-demo',
       type: 'registry:example',
     },
     {
@@ -2391,41 +1774,6 @@ export const demoExamples: Registry['items'] = (
 
 export const internalExamples: Registry['items'] = (
   [
-    {
-      files: [
-        {
-          path: 'examples/document-migration-demo.tsx',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/document-migration-value.ts',
-          type: 'registry:example',
-        },
-      ],
-      name: 'document-migration-demo',
-      type: 'registry:example',
-    },
-    {
-      files: [
-        { path: 'examples/playground-demo.tsx', type: 'registry:example' },
-      ],
-      name: 'playground-demo',
-      type: 'registry:example',
-    },
-    {
-      files: [
-        { path: 'examples/playground-demo.tsx', type: 'registry:example' },
-      ],
-      name: 'demo',
-      type: 'registry:example',
-    },
-    {
-      files: [
-        { path: 'examples/space-iframe-demo.tsx', type: 'registry:example' },
-      ],
-      name: 'space-iframe-demo',
-      type: 'registry:example',
-    },
     {
       files: [
         {

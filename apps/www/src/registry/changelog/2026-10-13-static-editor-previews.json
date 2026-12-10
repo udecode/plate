@@ -25,12 +25,15 @@
     },
     {
       "name": "comment-review-demo",
-      "files": [
-        "apps/www/src/registry/examples/comment-review-demo.tsx",
-        "apps/www/src/registry/examples/values/comment-value.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for comment-review-demo."
+        }
+      ]
     },
     {
       "name": "markdown-streaming-demo",

@@ -1,11 +1,6 @@
 'use client';
 
-import {
-  ArrowRightIcon,
-  LayoutTemplateIcon,
-  SearchIcon,
-  XIcon,
-} from 'lucide-react';
+import { ArrowRightIcon, SearchIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -17,6 +12,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group';
+import { getRetiredDemoAlias } from '@/lib/retired-demo-aliases';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -38,40 +34,40 @@ const COPY = {
   cn: {
     clear: '清除',
     clearFilter: '清除筛选',
+    demos: '交互演示',
     earlyAccess: '加入抢先体验',
     filter: '筛选区块',
-    filterPlaceholder: `筛选 ${BLOCKS.length} 个区块`,
+    filterPlaceholder: '筛选区块',
     heading: '区块',
     matches: () => '个区块匹配',
     noMatches: (query: string) => `没有区块匹配 "${query}"。`,
-    pricing: '定价',
     proDocs: 'Plate Pro 文档',
     showMore: (count: number) => `再显示 ${count} 个`,
-    subtitle: `${BLOCKS.length} 个可交互的编辑器区块，一条命令安装到你的代码库，代码完全归你所有。`,
+    subtitle:
+      '开源交互式编辑器 UI 区块。任何区块均可一条命令安装到代码库；Pro 与 Business 额外提供生产级 Workers、鉴权与安全后端。',
     tabs: '区块分类',
     templateDemo: '在线演示',
     templateDocs: '模板文档',
-    templates: '模板',
     templatesDescription:
       '三个可直接克隆上线的完整应用模板：Plate Space、Paper 与 Plate Agent。',
   },
   en: {
     clear: 'Clear',
     clearFilter: 'Clear filter',
+    demos: 'Interactive demos',
     earlyAccess: 'Join early access',
     filter: 'Filter blocks',
-    filterPlaceholder: `Filter ${BLOCKS.length} blocks`,
+    filterPlaceholder: 'Filter blocks',
     heading: 'Blocks',
     matches: (count: number) => (count === 1 ? 'match for' : 'matches for'),
     noMatches: (query: string) => `No blocks match "${query}".`,
-    pricing: 'Pricing',
     proDocs: 'Plate Pro docs',
     showMore: (count: number) => `Show ${count} more`,
-    subtitle: `${BLOCKS.length} live, interactive editor blocks. Install one with a single command and own the code.`,
+    subtitle:
+      'Open-source interactive editor UI blocks. Install any block with one command; Pro and Business add production Workers, auth, and security backends.',
     tabs: 'Block categories',
     templateDemo: 'Live demo',
     templateDocs: 'Template docs',
-    templates: 'Templates',
     templatesDescription:
       'Three full app templates (Plate Space, Paper, and Plate Agent) you can clone and ship.',
   },
@@ -140,6 +136,9 @@ function getRailOverflow(rail: HTMLElement): RailOverflow {
   return right ? 'right' : 'none';
 }
 
+const useIsomorphicLayoutEffect =
+  typeof window === 'undefined' ? React.useEffect : React.useLayoutEffect;
+
 export function BlocksGallery({
   iframeHeights,
   locale,
@@ -187,11 +186,14 @@ export function BlocksGallery({
     setQuery(value);
   };
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const rail = railRef.current;
     const update = () => {
       if (rail) setRailOverflow(getRailOverflow(rail));
     };
+
+    update();
+
     const observer = new ResizeObserver(update);
 
     if (rail) observer.observe(rail);
@@ -226,7 +228,8 @@ export function BlocksGallery({
 
   React.useEffect(() => {
     const openHash = (behavior: ScrollBehavior) => {
-      const slug = decodeURIComponent(window.location.hash.slice(1));
+      const rawSlug = decodeURIComponent(window.location.hash.slice(1));
+      const slug = getRetiredDemoAlias(rawSlug)?.target ?? rawSlug;
       const block = BLOCKS.find((item) => item.slug === slug);
 
       if (!block) return;
@@ -256,26 +259,24 @@ export function BlocksGallery({
   return (
     <div className="container-wrapper flex-1" data-slot="blocks-gallery">
       <div className="container mx-auto flex max-w-screen-xl flex-col px-4 md:px-6">
-        <header className="flex max-w-2xl flex-col gap-3 pt-8 pb-6 md:pt-10 md:pb-7">
+        <header className="flex max-w-2xl flex-col gap-2 pt-5 pb-3 md:gap-3 md:pt-10 md:pb-7">
           <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
             {copy.heading}
           </h1>
           <p className="text-base text-pretty text-muted-foreground">
             {copy.subtitle}
           </p>
-          <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 sm:gap-x-1.5">
+          <div className="-ml-2 flex flex-wrap items-center gap-x-1 gap-y-1.5 sm:gap-x-1.5">
             <Button
-              className="h-8 gap-1.5 px-2.5 shadow-none has-[>svg]:px-2.5 sm:px-3 sm:has-[>svg]:px-3 pointer-coarse:h-10"
+              asChild
+              className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground has-[>svg]:px-2 sm:px-2.5 sm:has-[>svg]:px-2.5 pointer-coarse:h-10"
               size="sm"
-              type="button"
-              variant="outline"
-              onClick={() => selectTab('templates')}
+              variant="ghost"
             >
-              <LayoutTemplateIcon className="text-muted-foreground" />
-              {copy.templates}
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {getTabCount('templates')}
-              </span>
+              <Link href={hrefWithLocale('/demos', locale)}>
+                {copy.demos}
+                <ArrowRightIcon className="size-3.5" />
+              </Link>
             </Button>
             <Button
               asChild
@@ -288,27 +289,17 @@ export function BlocksGallery({
                 <ArrowRightIcon className="size-3.5" />
               </Link>
             </Button>
-            <Button
-              asChild
-              className="h-8 px-2 text-muted-foreground hover:text-foreground sm:px-2.5 pointer-coarse:h-10"
-              size="sm"
-              variant="ghost"
-            >
-              <Link href={hrefWithLocale('/pricing', locale)}>
-                {copy.pricing}
-              </Link>
-            </Button>
           </div>
         </header>
 
         <nav
           ref={navRef}
           aria-label={copy.tabs}
-          className="sticky top-(--header-height) z-20 -mx-4 flex min-w-0 flex-col border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:-mx-6 md:flex-row md:items-center md:gap-3 md:pr-6"
+          className="sticky top-(--header-height) z-20 flex min-w-0 flex-col border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:flex-row md:items-center md:gap-3"
         >
           <div
             ref={railRef}
-            className="no-scrollbar min-w-0 overflow-x-auto pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:flex-1 md:pr-0 md:pl-6"
+            className="no-scrollbar min-w-0 overflow-x-auto data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:flex-1"
             data-overflow={railOverflow}
           >
             <div className="flex w-max items-center gap-5" role="tablist">
@@ -347,7 +338,7 @@ export function BlocksGallery({
             </div>
           </div>
           <div
-            className="order-first pt-2 pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] md:order-none md:w-60 md:shrink-0 md:p-0"
+            className="order-first pt-2 md:order-none md:w-60 md:shrink-0 md:p-0"
             role="search"
           >
             <InputGroup className="h-9 shadow-none md:h-8">
@@ -391,7 +382,7 @@ export function BlocksGallery({
 
         <div
           ref={panelRef}
-          className="pt-6 pb-16 md:pb-24"
+          className="pt-4 pb-16 md:pt-6 md:pb-24"
           role={filtering ? undefined : 'tabpanel'}
         >
           {filtering ? (

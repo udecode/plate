@@ -1,0 +1,241 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-consolidate-blocks-demos",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-consolidate-blocks-demos.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Consolidate overlapping registry demos into tabbed flagships, fix Agent Starter initial chat scroll, and add 3-way conflict reconciliation to Vault Bridge",
+  "targets": [
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "vault-bridge-workbench",
+      "files": [
+        "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-starter-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-starter-demo.tsx",
+        "apps/www/src/registry/examples/agent-starter-panels.tsx",
+        "apps/www/src/registry/examples/values/agent-canvas-presets.ts",
+        "apps/www/src/registry/examples/values/agent-starter-presets.ts",
+        "apps/www/src/registry/examples/values/chat-doc-artifact-presets.ts",
+        "apps/www/src/registry/examples/values/workspace-ai-chat-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "context-chips-demo",
+      "files": [
+        "apps/www/src/registry/examples/context-chips-demo.tsx",
+        "apps/www/src/registry/examples/context-chips-panels.tsx",
+        "apps/www/src/registry/examples/values/agent-composer-presets.ts",
+        "apps/www/src/registry/examples/values/context-chips-value.ts",
+        "apps/www/src/registry/examples/values/prompt-editor-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-skills-tasks-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-skills-tasks-demo.tsx",
+        "apps/www/src/registry/examples/agent-skills-tasks-panels.tsx",
+        "apps/www/src/registry/examples/values/agent-automations-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "vault-bridge-workbench-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/vault-bridge-workbench-value.ts",
+        "apps/www/src/registry/examples/values/workspace-query-value.ts",
+        "apps/www/src/registry/examples/vault-bridge-panels.tsx",
+        "apps/www/src/registry/examples/vault-bridge-workbench-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-demo",
+      "files": [
+        "apps/www/src/registry/examples/records-demo-panels.tsx",
+        "apps/www/src/registry/examples/records-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/ai-autofill-views-presets.ts",
+        "apps/www/src/registry/examples/values/portal-presets.ts",
+        "apps/www/src/registry/examples/values/records-presets.ts",
+        "apps/www/src/registry/examples/values/row-automations-presets.ts",
+        "apps/www/src/registry/examples/values/tableio-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "pagination-demo",
+      "files": [
+        "apps/www/src/registry/examples/pagination-demo-panels.tsx",
+        "apps/www/src/registry/examples/pagination-demo.tsx",
+        "apps/www/src/registry/examples/values/page-chrome-value.ts",
+        "apps/www/src/registry/examples/values/pagination-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-explainer-demo",
+      "files": [
+        "apps/www/src/registry/examples/live-explainer-demo.tsx",
+        "apps/www/src/registry/examples/live-explainer-panels.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "template-demo",
+      "files": [
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/template-demo-panels.tsx",
+        "apps/www/src/registry/examples/template-demo.tsx",
+        "apps/www/src/registry/examples/values/format-blocks-value.ts",
+        "apps/www/src/registry/examples/values/template-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board-demo",
+      "files": [
+        "apps/www/src/registry/examples/board-demo.tsx",
+        "apps/www/src/registry/examples/values/board-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "guardrails-demo",
+      "files": [
+        "apps/www/src/registry/examples/guardrails-demo-panels.tsx",
+        "apps/www/src/registry/examples/guardrails-demo.tsx",
+        "apps/www/src/registry/examples/values/lint-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-demo",
+      "files": [
+        "apps/www/src/registry/examples/comment-demo-tabs.tsx",
+        "apps/www/src/registry/examples/comment-demo.tsx",
+        "apps/www/src/registry/examples/values/comment-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-demo",
+      "files": [
+        "apps/www/src/registry/examples/suggestion-demo-tabs.tsx",
+        "apps/www/src/registry/examples/suggestion-demo.tsx",
+        "apps/www/src/registry/examples/values/suggestion-document.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-demo",
+      "files": [
+        "apps/www/src/registry/examples/code-block-demo-tabs.tsx",
+        "apps/www/src/registry/examples/code-block-demo.tsx",
+        "apps/www/src/registry/examples/values/code-block-diagram-value.tsx",
+        "apps/www/src/registry/examples/values/code-block-value.tsx",
+        "apps/www/src/registry/examples/values/huge-code-block-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-demo",
+      "files": [
+        "apps/www/src/registry/examples/field-demo-tabs.tsx",
+        "apps/www/src/registry/examples/field-demo.tsx",
+        "apps/www/src/registry/examples/values/cn/field-submit-value.ts",
+        "apps/www/src/registry/examples/values/field-submit-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd-multi-editor-demo",
+      "files": [
+        "apps/www/src/registry/examples/dnd-multi-editor-demo.tsx",
+        "apps/www/src/registry/examples/values/dnd-multi-editor-value.tsx",
+        "apps/www/src/registry/examples/values/dnd-table-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-agent-starter-consolidate-overlapping-registry-demos-51f87aed",
+      "kind": "behavior",
+      "summary": "Consolidate overlapping registry demos into tabbed flagships, fix Agent Starter initial chat scroll, and add 3-way conflict reconciliation to Vault Bridge",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "agent-starter",
+        "vault-bridge-workbench",
+        "agent-starter-demo",
+        "context-chips-demo",
+        "agent-skills-tasks-demo",
+        "vault-bridge-workbench-demo",
+        "records-demo",
+        "pagination-demo",
+        "live-explainer-demo",
+        "template-demo",
+        "board-demo",
+        "guardrails-demo",
+        "comment-demo",
+        "suggestion-demo",
+        "code-block-demo",
+        "field-demo",
+        "dnd-multi-editor-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-consolidate-blocks-demos",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

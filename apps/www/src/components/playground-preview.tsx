@@ -41,7 +41,7 @@ const HOME_PREVIEW_WIDTHS = {
 };
 
 const LazyPlaygroundDemo = dynamic(
-  () => import('@/registry/examples/playground-demo'),
+  () => import('@/components/playground-demo'),
   {
     loading: () => (
       <div

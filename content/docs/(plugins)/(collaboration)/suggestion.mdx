@@ -182,7 +182,7 @@ In the current view, clicking a marked element activates the first card its `dat
 
 The first proposal makes a sentence bold and the second inserts a paragraph. Open each paragraph's discussion button to accept or reject it. Select text and use **Bold**, or press Enter to propose a new paragraph.
 
-<ComponentPreview name="suggestion-format-demo" height="360px" caption="Apply bold, italic, or mark changes in Suggesting mode to record and review formatting proposals." />
+<ComponentPreview name="suggestion-demo" defaultTab="format" height="360px" caption="Apply bold, italic, or mark changes in Suggesting mode to record and review formatting proposals." />
 
 Add [Basic Marks](/docs/basic-marks) for supported text formatting. Editor commands record text, mark, and node operations as proposals while the view is in suggesting mode. List edits, code blocks, and cell content record as proposals.
 
@@ -192,7 +192,7 @@ A `propose` view refuses a write it cannot record as a proposal and rolls it bac
 
 The demo starts with a proposed table row. Open the table's discussion button to accept or reject it, then place the caret in a cell and use the table menu to suggest another row, column, or table edit.
 
-<ComponentPreview name="suggestion-table-demo" height="400px" caption="Edit text and structure inside table cells in Suggesting mode, then review cell-level proposals." />
+<ComponentPreview name="suggestion-demo" defaultTab="table" height="400px" caption="Edit text and structure inside table cells in Suggesting mode, then review cell-level proposals." />
 
 Whole rows, whole columns, whole tables, row and column moves, whole-band cell merge and unmerge, 1x1 cell subdivision, mixed-range paste over tables, and formatting on tables, rows, and cells (such as cell backgrounds, borders, column widths, and row heights) record as proposals. Independent row insertions and deletions coexist in one table alongside compatible column or formatting suggestions so every accept or reject order stays rectangular. Suggesting refuses these edits up front:
 
@@ -206,7 +206,7 @@ Whole rows, whole columns, whole tables, row and column moves, whole-band cell m
 
 Switch views to compare accepted content, the proposed result, and the markup view that shows pending insertions and deletions. The proposals stay pending in all three views.
 
-<ComponentPreview name="suggestion-view-demo" height="400px" caption="Switch between Original, Suggesting, and Final preview modes to inspect accepted vs pending states." />
+<ComponentPreview name="suggestion-demo" defaultTab="view" height="400px" caption="Switch between Original, Suggesting, and Final preview modes to inspect accepted vs pending states." />
 
 The Accepted and Proposed controls set a `preview` view; Markup sets `{ intent: 'edit' }`. This example sets `readOnly` on both `EditorRoot` and `Editor`, so no view takes document input. The application still owns authorization for review actions and remote writes.
 
@@ -214,7 +214,7 @@ The Accepted and Proposed controls set a `preview` view; Markup sets `{ intent: 
 
 Open a change's discussion button and add a reply, then save a snapshot. Accept or reject that change, or type another proposal, and reload the snapshot.
 
-<ComponentPreview name="suggestion-persistence-demo" height="440px" caption="Propose edits and inspect the saved document snapshot preserving pending authored changes." />
+<ComponentPreview name="suggestion-demo" defaultTab="persistence" height="440px" caption="Propose edits and inspect the saved document snapshot preserving pending authored changes." />
 
 The snapshot stays in memory and disappears when the page reloads. **Reload snapshot** creates a fresh editor from the saved document, its comment anchors and the thread rows saved beside them, discarding unsaved work and starting an empty local undo stack. Pending changes belong to the document; conversations persist separately from document undo.
 

@@ -7,6 +7,7 @@ import {
   useBoardActions,
   useBoardView,
 } from 'platejs/board/react';
+import { ImagePlugin } from 'platejs/media/react';
 import {
   type EditorElementProps,
   EditorRoot,
@@ -16,10 +17,14 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { AutoformatKit } from '@/registry/components/editor/autoformat';
+import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
   BoardElement,
   BoardImageKit,
   BoardKit,
+  BoardPageKit,
 } from '@/registry/components/editor/board';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
@@ -28,6 +33,8 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { FindKit } from '@/registry/components/editor/find';
+import { LinkKit } from '@/registry/components/editor/link';
+import { ListKit } from '@/registry/components/editor/list';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import {
   Tooltip,
@@ -66,7 +73,6 @@ function BoardDemoChrome({
 
   React.useEffect(() => {
     const host = triggerRef.current?.closest('[data-board]');
-
     if (!host) return undefined;
 
     const touch = () => setTouched(true);
@@ -99,7 +105,6 @@ function BoardDemoChrome({
 
   const drawSketch = () => {
     const board = editor.key(element);
-
     clearSketch();
     setTool('pen');
     if (!board) return;
@@ -129,8 +134,8 @@ function BoardDemoChrome({
       >
         <Button
           className="h-7 rounded-full px-3 text-xs shadow-sm"
-          onClick={drawSketch}
           size="sm"
+          onClick={drawSketch}
         >
           <PencilLineIcon />
           Sketch callout
@@ -141,9 +146,9 @@ function BoardDemoChrome({
               <Button
                 aria-label="Reset sketch"
                 className="size-7 rounded-full bg-background/95 shadow-sm"
-                onClick={clearSketch}
                 size="icon-sm"
                 variant="outline"
+                onClick={clearSketch}
               >
                 <RotateCcwIcon />
               </Button>
@@ -173,9 +178,10 @@ function BoardDemoElement(props: EditorElementProps<typeof BoardPlugin>) {
   );
 }
 
-export default function BoardDemo() {
+function BoardWhiteboardView() {
   const [browserUploads] = React.useState(createBrowserUploadKit);
   const editor = useCreateEditor({
+    initialValue: boardValue,
     plugins: [
       ...EditorKit,
       ...browserUploads.plugins,
@@ -185,7 +191,6 @@ export default function BoardDemo() {
       ...DiscussionKit,
       ...FindKit,
     ],
-    initialValue: boardValue,
   });
 
   React.useEffect(() => browserUploads.dispose, [browserUploads]);
@@ -193,7 +198,7 @@ export default function BoardDemo() {
   return (
     <UserDirectoryProvider initialUsers={BOARD_DEMO_USERS}>
       <EditorRoot editor={editor}>
-        <EditorFrame className="min-h-[650px] in-data-[block-preview]:min-h-0">
+        <EditorFrame className="min-h-[600px] flex-1 in-data-[block-preview]:min-h-0">
           <EditorContainer>
             <Editor
               aria-label="Checkout v3 launch flow"
@@ -204,5 +209,86 @@ export default function BoardDemo() {
         </EditorFrame>
       </EditorRoot>
     </UserDirectoryProvider>
+  );
+}
+
+function BoardInlinePageView() {
+  const editor = useCreateEditor({
+    initialValue: {
+      children: [
+        {
+          childRoots: { shapes: 'board:demo' },
+          children: [{ text: '' }],
+          type: 'board',
+        },
+      ],
+      roots: { 'board:demo': boardValue.roots['board:demo'] },
+    },
+    plugins: [
+      ...BasicBlocksKit,
+      ...BasicMarksKit,
+      ...ListKit,
+      ...LinkKit,
+      ...AutoformatKit,
+      ...BoardPageKit,
+      ImagePlugin,
+      ...BoardImageKit,
+    ],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <EditorFrame className="min-h-[600px] flex-1 in-data-[block-preview]:min-h-0">
+        <EditorContainer>
+          <Editor className="h-full" variant="none" />
+        </EditorContainer>
+      </EditorFrame>
+    </EditorRoot>
+  );
+}
+
+type BoardMode = 'board' | 'page';
+
+const MODES: ReadonlyArray<{ id: BoardMode; label: string }> = [
+  { id: 'board', label: 'Whiteboard' },
+  { id: 'page', label: 'Inline Page' },
+];
+
+export default function BoardDemo({
+  defaultMode = 'board',
+}: {
+  defaultMode?: BoardMode;
+} = {}) {
+  const [mode, setMode] = React.useState<BoardMode>(defaultMode);
+
+  return (
+    <div
+      className="flex h-full w-full flex-col bg-background"
+      data-slot="board-demo"
+    >
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3">
+        <div
+          aria-label="Board display mode"
+          className="flex items-center gap-0.5 rounded-full border bg-muted/40 p-0.5"
+          role="tablist"
+        >
+          {MODES.map((item) => (
+            <Button
+              key={item.id}
+              aria-selected={mode === item.id}
+              className="h-6 rounded-full px-2.5 text-xs"
+              role="tab"
+              size="xs"
+              type="button"
+              variant={mode === item.id ? 'secondary' : 'ghost'}
+              onClick={() => setMode(item.id)}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+      {mode === 'board' ? <BoardWhiteboardView /> : <BoardInlinePageView />}
+    </div>
   );
 }

@@ -25,6 +25,7 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
   BLOCK_FRAME_HEIGHT_CLASSES,
   BLOCK_FRAME_HEIGHT_PX,
+  type BlockPreviewHeightTier,
   resolveBlockPreviewHeightTier,
 } from '@/lib/block-frame-height';
 import {
@@ -36,7 +37,16 @@ import { hrefWithLocale } from '@/lib/withLocale';
 import { isAppPreview } from '@/previews';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
-import type { Block } from './blocks-catalog';
+import type { BlockTier } from './blocks-catalog';
+
+export type BlockFrameItem = {
+  description: string;
+  docHref: string;
+  previewHeight?: Exclude<BlockPreviewHeightTier, 'default'>;
+  slug: string;
+  tier?: BlockTier;
+  title: string;
+};
 
 const COPY = {
   cn: {
@@ -114,10 +124,12 @@ export function BlockPreviewFrame({
   block,
   iframeHeight,
   locale,
+  showInstallCommand,
 }: {
-  block: Block;
+  block: BlockFrameItem;
   iframeHeight?: number;
   locale: 'cn' | 'en';
+  showInstallCommand?: boolean;
 }) {
   const copy = COPY[locale];
   const [view, setView] = React.useState<'code' | 'preview'>('preview');
@@ -131,6 +143,7 @@ export function BlockPreviewFrame({
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const previewHref = `/blocks/${block.slug}`;
+  const canInstall = showInstallCommand ?? !isAppPreview(block.slug);
   const heightTier = resolveBlockPreviewHeightTier(
     block.previewHeight,
     iframeHeight
@@ -177,7 +190,7 @@ export function BlockPreviewFrame({
   return (
     <section
       aria-label={block.title}
-      className="flex min-w-0 scroll-mt-40 flex-col gap-3 md:scroll-mt-32"
+      className="flex min-w-0 scroll-mt-40 flex-col gap-2 sm:gap-3 md:scroll-mt-32"
       data-frame-height={BLOCK_FRAME_HEIGHT_PX[heightTier].desktop}
       data-height-tier={heightTier}
       data-slot="block-preview-frame"
@@ -194,7 +207,7 @@ export function BlockPreviewFrame({
                 {block.title}
               </a>
             </h3>
-            <LabelPill label={block.tier} />
+            {block.tier && <LabelPill label={block.tier} />}
           </div>
           <Link
             className="inline-flex shrink-0 items-center gap-0.5 pt-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
@@ -227,48 +240,52 @@ export function BlockPreviewFrame({
 
         <div className="ml-auto flex min-w-0 items-center gap-2">
           <div className="flex h-8 shrink-0 items-center gap-1 rounded-md border p-[3px]">
-            <ToggleGroup
-              className="hidden gap-1 *:data-[slot=toggle-group-item]:size-6! *:data-[slot=toggle-group-item]:rounded-sm! lg:flex"
-              type="single"
-              value={viewport}
-              onValueChange={(value) => {
-                const next = VIEWPORTS.find((item) => item === value);
+            {view === 'preview' && (
+              <>
+                <ToggleGroup
+                  className="hidden gap-1 *:data-[slot=toggle-group-item]:size-6! *:data-[slot=toggle-group-item]:rounded-sm! lg:flex"
+                  type="single"
+                  value={viewport}
+                  onValueChange={(value) => {
+                    const next = VIEWPORTS.find((item) => item === value);
 
-                if (!next) return;
+                    if (!next) return;
 
-                setView('preview');
-                setViewport(next);
-              }}
-            >
-              <ToggleGroupItem
-                aria-label={copy.desktop}
-                className="extend-touch-target"
-                title={copy.desktop}
-                value="desktop"
-              >
-                <Monitor />
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                aria-label={copy.tablet}
-                className="extend-touch-target"
-                title={copy.tablet}
-                value="tablet"
-              >
-                <Tablet />
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                aria-label={copy.mobile}
-                className="extend-touch-target"
-                title={copy.mobile}
-                value="mobile"
-              >
-                <Smartphone />
-              </ToggleGroupItem>
-            </ToggleGroup>
-            <Separator
-              className="hidden h-4! lg:block"
-              orientation="vertical"
-            />
+                    setView('preview');
+                    setViewport(next);
+                  }}
+                >
+                  <ToggleGroupItem
+                    aria-label={copy.desktop}
+                    className="extend-touch-target"
+                    title={copy.desktop}
+                    value="desktop"
+                  >
+                    <Monitor />
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    aria-label={copy.tablet}
+                    className="extend-touch-target"
+                    title={copy.tablet}
+                    value="tablet"
+                  >
+                    <Tablet />
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    aria-label={copy.mobile}
+                    className="extend-touch-target"
+                    title={copy.mobile}
+                    value="mobile"
+                  >
+                    <Smartphone />
+                  </ToggleGroupItem>
+                </ToggleGroup>
+                <Separator
+                  className="hidden h-4! lg:block"
+                  orientation="vertical"
+                />
+              </>
+            )}
             <Button
               asChild
               className="extend-touch-target size-6 rounded-sm p-0"
@@ -285,20 +302,22 @@ export function BlockPreviewFrame({
                 <span className="sr-only">{copy.open}</span>
               </Link>
             </Button>
-            <Button
-              className="extend-touch-target size-6 rounded-sm p-0"
-              size="icon"
-              title={copy.refresh}
-              type="button"
-              variant="ghost"
-              onClick={refresh}
-            >
-              <RotateCw />
-              <span className="sr-only">{copy.refresh}</span>
-            </Button>
+            {view === 'preview' && (
+              <Button
+                className="extend-touch-target size-6 rounded-sm p-0"
+                size="icon"
+                title={copy.refresh}
+                type="button"
+                variant="ghost"
+                onClick={refresh}
+              >
+                <RotateCw />
+                <span className="sr-only">{copy.refresh}</span>
+              </Button>
+            )}
           </div>
 
-          {!isAppPreview(block.slug) && (
+          {canInstall && (
             <Button
               className="extend-touch-target h-8 min-w-0 shrink gap-1.5 px-2 shadow-none has-[>svg]:px-2"
               size="sm"
@@ -431,6 +450,9 @@ function BlockSourceView({
   });
   const [attempt, setAttempt] = React.useState(0);
   const [activePath, setActivePath] = React.useState<string | null>(null);
+  const [failedHighlightPaths, setFailedHighlightPaths] = React.useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
   React.useEffect(() => {
@@ -444,7 +466,7 @@ function BlockSourceView({
     const load = async () => {
       try {
         const response = await fetch(
-          `/api/registry-source/${encodeURIComponent(slug)}`,
+          `/api/registry-source/${encodeURIComponent(slug)}?lazy=1`,
           { signal: controller.signal }
         );
 
@@ -456,6 +478,7 @@ function BlockSourceView({
 
         const data: { files?: SourceFile[] | null } = await response.json();
 
+        setFailedHighlightPaths(new Set());
         setSource(
           data.files?.length
             ? { files: data.files, status: 'ready' }
@@ -478,6 +501,76 @@ function BlockSourceView({
       controller.abort();
     };
   }, [attempt, slug]);
+
+  const activeFile =
+    source.status === 'ready'
+      ? (source.files.find((item) => item.path === activePath) ??
+        source.files[0])
+      : null;
+  const pendingHighlightPath =
+    activeFile &&
+    !activeFile.highlightedContent &&
+    activeFile.content.length > 0 &&
+    !failedHighlightPaths.has(activeFile.path)
+      ? activeFile.path
+      : null;
+
+  React.useEffect(() => {
+    if (!pendingHighlightPath) return undefined;
+
+    const controller = new AbortController();
+
+    const loadFileHighlight = async () => {
+      try {
+        const response = await fetch(
+          `/api/registry-source/${encodeURIComponent(slug)}?file=${encodeURIComponent(pendingHighlightPath)}`,
+          { signal: controller.signal }
+        );
+
+        if (!response.ok) {
+          setFailedHighlightPaths((prev) =>
+            new Set(prev).add(pendingHighlightPath)
+          );
+
+          return;
+        }
+
+        const data: { file?: SourceFile | null } = await response.json();
+        const highlighted = data.file?.highlightedContent;
+
+        if (!highlighted) {
+          setFailedHighlightPaths((prev) =>
+            new Set(prev).add(pendingHighlightPath)
+          );
+
+          return;
+        }
+
+        setSource((prev) => {
+          if (prev.status !== 'ready') return prev;
+
+          return {
+            files: prev.files.map((item) =>
+              item.path === pendingHighlightPath
+                ? { ...item, highlightedContent: highlighted }
+                : item
+            ),
+            status: 'ready',
+          };
+        });
+      } catch {
+        if (!controller.signal.aborted) {
+          setFailedHighlightPaths((prev) =>
+            new Set(prev).add(pendingHighlightPath)
+          );
+        }
+      }
+    };
+
+    void loadFileHighlight();
+
+    return () => controller.abort();
+  }, [pendingHighlightPath, slug]);
 
   const frameClassName = cn(
     'flex overflow-hidden rounded-xl border bg-code text-code-foreground',
@@ -519,8 +612,7 @@ function BlockSourceView({
     );
   }
 
-  const file =
-    source.files.find((item) => item.path === activePath) ?? source.files[0];
+  const file = activeFile ?? source.files[0];
   const fileName = file.target ?? file.path;
   const language = file.path.split('.').pop() ?? 'tsx';
 
@@ -529,7 +621,7 @@ function BlockSourceView({
       {source.files.length > 1 && (
         <nav
           aria-label={copy.files}
-          className="flex max-h-28 shrink-0 flex-col overflow-y-auto border-b py-2 sm:max-h-none sm:w-60 sm:border-r sm:border-b-0"
+          className="flex max-h-28 shrink-0 flex-col overflow-y-auto border-b py-2 sm:max-h-none sm:w-72 sm:border-r sm:border-b-0"
         >
           {source.files.map((item) => {
             const name = item.target ?? item.path;
@@ -540,7 +632,7 @@ function BlockSourceView({
                 key={item.path}
                 aria-current={active ? 'true' : undefined}
                 className={cn(
-                  'flex min-w-0 px-4 py-1 text-left font-mono text-xs transition-colors pointer-coarse:py-3',
+                  'flex min-w-0 px-3 py-1 text-left font-mono text-xs transition-colors pointer-coarse:py-3',
                   active
                     ? 'bg-muted-foreground/15 text-code-foreground'
                     : 'text-code-foreground/85 hover:text-code-foreground'
@@ -581,12 +673,23 @@ function BlockSourceView({
             <span className="sr-only">{copy.copyCode}</span>
           </Button>
         </figcaption>
-        <div
-          key={file.path}
-          className="no-scrollbar min-h-0 flex-1 overflow-auto"
-          // oxlint-disable-next-line react/no-danger -- [P0 behavior-boundary] The registry highlighter owns and escapes this generated HTML before it reaches the viewer.
-          dangerouslySetInnerHTML={{ __html: file.highlightedContent }}
-        />
+        {file.highlightedContent ? (
+          <div
+            key={file.path}
+            className="no-scrollbar min-h-0 flex-1 overflow-auto"
+            // oxlint-disable-next-line react/no-danger -- [P0 behavior-boundary] The registry highlighter owns and escapes this generated HTML before it reaches the viewer.
+            dangerouslySetInnerHTML={{ __html: file.highlightedContent }}
+          />
+        ) : (
+          <div
+            key={file.path}
+            className="no-scrollbar min-h-0 flex-1 overflow-auto"
+          >
+            <pre className="no-scrollbar min-w-0 overflow-x-auto px-4 py-3.5 font-mono text-xs leading-relaxed outline-none">
+              <code>{file.content}</code>
+            </pre>
+          </div>
+        )}
       </figure>
     </div>
   );

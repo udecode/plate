@@ -21,7 +21,10 @@
       "name": "context-chips-demo",
       "files": [
         "apps/www/src/registry/examples/context-chips-demo.tsx",
-        "apps/www/src/registry/examples/values/context-chips-value.ts"
+        "apps/www/src/registry/examples/context-chips-panels.tsx",
+        "apps/www/src/registry/examples/values/agent-composer-presets.ts",
+        "apps/www/src/registry/examples/values/context-chips-value.ts",
+        "apps/www/src/registry/examples/values/prompt-editor-value.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
@@ -40,12 +43,15 @@
     },
     {
       "name": "lint-demo",
-      "files": [
-        "apps/www/src/registry/examples/lint-demo.tsx",
-        "apps/www/src/registry/examples/values/lint-value.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for lint-demo."
+        }
+      ]
     },
     {
       "name": "lint",
@@ -67,12 +73,15 @@
     },
     {
       "name": "suggestion-view-demo",
-      "files": [
-        "apps/www/src/registry/examples/suggestion-view-demo.tsx",
-        "apps/www/src/registry/examples/values/suggestion-document.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for suggestion-view-demo."
+        }
+      ]
     }
   ],
   "entries": [

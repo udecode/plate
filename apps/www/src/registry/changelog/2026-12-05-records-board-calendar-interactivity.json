@@ -31,9 +31,14 @@
     {
       "name": "records-demo",
       "files": [
+        "apps/www/src/registry/examples/records-demo-panels.tsx",
         "apps/www/src/registry/examples/records-demo.tsx",
         "apps/www/src/registry/examples/sector-preset-picker.tsx",
-        "apps/www/src/registry/examples/values/records-presets.ts"
+        "apps/www/src/registry/examples/values/ai-autofill-views-presets.ts",
+        "apps/www/src/registry/examples/values/portal-presets.ts",
+        "apps/www/src/registry/examples/values/records-presets.ts",
+        "apps/www/src/registry/examples/values/row-automations-presets.ts",
+        "apps/www/src/registry/examples/values/tableio-presets.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []

@@ -40,7 +40,11 @@
     },
     {
       "name": "guardrails-demo",
-      "files": ["apps/www/src/registry/examples/guardrails-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/guardrails-demo-panels.tsx",
+        "apps/www/src/registry/examples/guardrails-demo.tsx",
+        "apps/www/src/registry/examples/values/lint-value.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },
