@@ -5,6 +5,7 @@ import type {
   InkMark,
   InkSample,
 } from '../../../features/ink/lib';
+import { alignClusterPlacements } from '../../../features/ink/lib/inkCluster.internal';
 import {
   type InkBox,
   type InkLiveBlock,
@@ -235,9 +236,6 @@ const inkInputs = (
   };
 };
 
-const MARGIN_BURST_MS = 4000;
-const MARGIN_BURST_LINE_GAP = 0.65;
-
 const markYRange = (mark: InkMark): readonly [number, number] => {
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
@@ -248,65 +246,6 @@ const markYRange = (mark: InkMark): readonly [number, number] => {
   }
 
   return [minY, maxY];
-};
-
-const alignMarginBursts = (
-  ink: Array<InkPlaced['ink'][number]>,
-  entryOf: (mark: InkMark) => InkIndexedMark | undefined
-) => {
-  const groups = new Map<string, number[]>();
-
-  for (const [index, item] of ink.entries()) {
-    if (!item.mark.margin || item.strokes !== undefined) continue;
-
-    const copy = entryOf(item.mark)?.copies[0];
-
-    if (!copy) continue;
-
-    const key = `${copy.block}|${item.mark.author}|${item.mark.margin.side}`;
-    const list = groups.get(key) ?? [];
-
-    list.push(index);
-    groups.set(key, list);
-  }
-
-  for (const indices of groups.values()) {
-    if (indices.length < 2) continue;
-
-    indices.sort((a, b) => byMark(ink[a].mark, ink[b].mark));
-
-    let leader = ink[indices[0]];
-    let prevAt = leader.mark.at;
-    let [burstTop, burstBottom] = markYRange(leader.mark);
-    const lines = entryOf(leader.mark)?.copies[0]?.lines ?? [];
-    const avgLh =
-      lines.length > 0
-        ? lines.reduce((sum, line) => sum + line.height, 0) / lines.length
-        : 24;
-
-    for (let i = 1; i < indices.length; i += 1) {
-      const idx = indices[i];
-      const item = ink[idx];
-      const [minY, maxY] = markYRange(item.mark);
-      const yGap = Math.max(0, minY - burstBottom, burstTop - maxY);
-
-      if (
-        item.mark.at - prevAt <= MARGIN_BURST_MS &&
-        yGap <= MARGIN_BURST_LINE_GAP * avgLh
-      ) {
-        burstTop = Math.min(burstTop, minY);
-        burstBottom = Math.max(burstBottom, maxY);
-        prevAt = item.mark.at;
-        if (item.dy !== leader.dy) {
-          ink[idx] = { ...item, dy: leader.dy };
-        }
-      } else {
-        leader = item;
-        prevAt = item.mark.at;
-        [burstTop, burstBottom] = [minY, maxY];
-      }
-    }
-  }
 };
 
 const placeInkMarks = (
@@ -356,7 +295,7 @@ const placeInkMarks = (
     });
   }
 
-  alignMarginBursts(ink, entryOf);
+  alignClusterPlacements(ink, (mark) => entryOf(mark)?.copies ?? []);
 
   return {
     bottom: editable.offsetTop + editable.offsetHeight,

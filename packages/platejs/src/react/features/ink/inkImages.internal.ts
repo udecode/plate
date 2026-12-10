@@ -1,8 +1,4 @@
-import {
-  BaseInkPlugin,
-  type InkMark,
-  type InkPassage,
-} from '../../../features/ink/lib';
+import { BaseInkPlugin, type InkPassage } from '../../../features/ink/lib';
 import {
   type InkLiveBlock,
   inkHolds,
@@ -19,10 +15,12 @@ import {
   inkLayerOriginOf,
   measureInkBlock,
 } from './inkMeasure.internal';
-import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkImagesOptions, InkPassageImages } from './InkPlugin';
 import {
   type CapturedVoidMedia,
+  type DrawableMark,
+  type PlacedImageMark,
+  buildDrawableMarks,
   captureVoidPassage,
   paintInkMarks,
   paintVoidMedia,
@@ -69,14 +67,6 @@ type DrawableRun = Readonly<{
   top: number;
   width: number;
   wordSpacing: string;
-}>;
-
-type DrawableMark = Readonly<{
-  bounds: readonly [minX: number, minY: number, maxX: number, maxY: number];
-  dx: number;
-  dy: number;
-  mark: InkMark;
-  outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
 }>;
 
 type CapturedFrame = Readonly<{
@@ -471,8 +461,7 @@ const capturePassage = (
       }
     }
 
-    const drawableMarks: DrawableMark[] = [];
-    let driftedActiveCount = 0;
+    const placedMarks: PlacedImageMark[] = [];
 
     for (const { copies, mark } of marksToDraw) {
       const primaryIndex = copies.findIndex((copy) => copy.block === blockId);
@@ -562,46 +551,31 @@ const capturePassage = (
       });
 
       if (!placement) continue;
-      if (
-        (placement.drifted || placement.resynthesized) &&
-        !priorMarkIds.has(mark.id)
-      ) {
-        driftedActiveCount += 1;
-      }
 
-      const { dx, dy } = placement;
-      const outlines = placement.strokes
-        ? inkStrokeOutlinesPoints(mark.brush, placement.strokes)
-        : [inkOutlinePoints(mark)];
-      const nonEmpty = outlines.filter((poly) => poly.length > 0);
-
-      if (nonEmpty.length === 0) continue;
-
-      let mMinX = Number.POSITIVE_INFINITY;
-      let mMinY = Number.POSITIVE_INFINITY;
-      let mMaxX = Number.NEGATIVE_INFINITY;
-      let mMaxY = Number.NEGATIVE_INFINITY;
-
-      for (const outline of nonEmpty) {
-        for (const [x, y] of outline) {
-          const lx = x + dx;
-          const ly = y + dy;
-
-          mMinX = Math.min(mMinX, lx);
-          mMinY = Math.min(mMinY, ly);
-          mMaxX = Math.max(mMaxX, lx);
-          mMaxY = Math.max(mMaxY, ly);
-        }
-      }
-
-      includeBox(mMinX, mMinY, mMaxX - mMinX, mMaxY - mMinY);
-      drawableMarks.push({
-        bounds: [mMinX, mMinY, mMaxX, mMaxY],
-        dx,
-        dy,
+      placedMarks.push({
+        copies,
+        ...(placement.drifted ? { drifted: true as const } : {}),
+        dx: placement.dx,
+        dy: placement.dy,
         mark,
-        outlines: nonEmpty,
+        ...(placement.resynthesized ? { resynthesized: true as const } : {}),
+        ...(placement.strokes ? { strokes: placement.strokes } : {}),
       });
+    }
+
+    const { driftedActiveCount, marks: drawableMarks } = buildDrawableMarks(
+      placedMarks,
+      blockId,
+      priorMarkIds
+    );
+
+    for (const { bounds } of drawableMarks) {
+      includeBox(
+        bounds[0],
+        bounds[1],
+        bounds[2] - bounds[0],
+        bounds[3] - bounds[1]
+      );
     }
 
     if (

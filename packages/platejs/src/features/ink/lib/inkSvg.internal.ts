@@ -23,6 +23,7 @@ import type {
   InkSample,
 } from './BaseInkPlugin';
 import { matchMarkBlock } from './inkAnchor.internal';
+import { alignClusterPlacements } from './inkCluster.internal';
 import {
   INK_VOID,
   type InkBox,
@@ -915,6 +916,14 @@ export function renderInkPassageSvgFor(
   }
 
   const placedStrokes: PlacedStroke[] = [];
+  const placedItems: Array<{
+    drifted?: true;
+    dx: number;
+    dy: number;
+    mark: InkMark;
+    strokes?: ReadonlyArray<readonly InkSample[]>;
+  }> = [];
+  const copiesByMark = new Map<string, readonly InkCopy[]>();
 
   for (const mark of marks) {
     const copies = mark.blocks.map((block) => ink.copy(block.copy));
@@ -932,7 +941,8 @@ export function renderInkPassageSvgFor(
 
     let dx = -blockEntry.left;
     let dy = -blockEntry.top;
-    let strokes: ReadonlyArray<readonly InkSample[]> = [mark.samples];
+    let drifted: true | undefined;
+    let strokes: ReadonlyArray<readonly InkSample[]> | undefined;
 
     if (!allExactSingleCopy) {
       const liveForMark = resolvedCopies.map((c) => {
@@ -1013,19 +1023,37 @@ export function renderInkPassageSvgFor(
 
         if (!placed) continue;
         ({ dx, dy } = placed);
+        if (placed.drifted) drifted = true;
         if (placed.strokes && placed.strokes.length > 0) {
           ({ strokes } = placed);
         }
       }
     }
 
+    copiesByMark.set(mark.id, resolvedCopies);
+    placedItems.push({
+      ...(drifted ? { drifted: true as const } : {}),
+      dx,
+      dy,
+      mark,
+      ...(strokes ? { strokes } : {}),
+    });
+  }
+
+  alignClusterPlacements(
+    placedItems,
+    (m) => copiesByMark.get(m.id) ?? [],
+    passage.block
+  );
+
+  for (const { dx, dy, mark, strokes } of placedItems) {
     const paths: string[] = [];
     let mMinX = Number.POSITIVE_INFINITY;
     let mMinY = Number.POSITIVE_INFINITY;
     let mMaxX = Number.NEGATIVE_INFINITY;
     let mMaxY = Number.NEGATIVE_INFINITY;
 
-    for (const stroke of strokes) {
+    for (const stroke of strokes ?? [mark.samples]) {
       const rendered = strokePathFor(
         stroke,
         mark.brush.size,

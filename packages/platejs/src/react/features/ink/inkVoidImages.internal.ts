@@ -1,5 +1,6 @@
 import type { Node } from '../../../facade';
-import type { InkCopy, InkMark } from '../../../features/ink/lib';
+import type { InkCopy, InkMark, InkSample } from '../../../features/ink/lib';
+import { alignClusterPlacements } from '../../../features/ink/lib/inkCluster.internal';
 import {
   type InkLiveBlock,
   placeMark,
@@ -23,13 +24,90 @@ export type CapturedVoidMedia = Readonly<{
   width: number;
 }>;
 
-type DrawableVoidMark = Readonly<{
+export type DrawableMark = Readonly<{
   bounds: readonly [minX: number, minY: number, maxX: number, maxY: number];
   dx: number;
   dy: number;
   mark: InkMark;
   outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
 }>;
+
+export type PlacedImageMark = {
+  copies: readonly InkCopy[];
+  drifted?: true;
+  dx: number;
+  dy: number;
+  mark: InkMark;
+  resynthesized?: true;
+  strokes?: ReadonlyArray<readonly InkSample[]>;
+};
+
+export const buildDrawableMarks = (
+  placed: PlacedImageMark[],
+  blockId: string,
+  priorMarkIds?: ReadonlySet<string>
+): Readonly<{
+  driftedActiveCount: number;
+  marks: DrawableMark[];
+}> => {
+  const copiesByMark = new Map<string, readonly InkCopy[]>(
+    placed.map((item) => [item.mark.id, item.copies])
+  );
+
+  alignClusterPlacements(
+    placed,
+    (mark) => copiesByMark.get(mark.id) ?? [],
+    blockId
+  );
+
+  const marks: DrawableMark[] = [];
+  let driftedActiveCount = 0;
+
+  for (const item of placed) {
+    if (
+      priorMarkIds &&
+      (item.drifted || item.resynthesized) &&
+      !priorMarkIds.has(item.mark.id)
+    ) {
+      driftedActiveCount += 1;
+    }
+
+    const outlines = (
+      item.strokes
+        ? inkStrokeOutlinesPoints(item.mark.brush, item.strokes)
+        : [inkOutlinePoints(item.mark)]
+    ).filter((poly) => poly.length > 0);
+
+    if (outlines.length === 0) continue;
+
+    let mMinX = Number.POSITIVE_INFINITY;
+    let mMinY = Number.POSITIVE_INFINITY;
+    let mMaxX = Number.NEGATIVE_INFINITY;
+    let mMaxY = Number.NEGATIVE_INFINITY;
+
+    for (const outline of outlines) {
+      for (const [x, y] of outline) {
+        const lx = x + item.dx;
+        const ly = y + item.dy;
+
+        mMinX = Math.min(mMinX, lx);
+        mMinY = Math.min(mMinY, ly);
+        mMaxX = Math.max(mMaxX, lx);
+        mMaxY = Math.max(mMaxY, ly);
+      }
+    }
+
+    marks.push({
+      bounds: [mMinX, mMinY, mMaxX, mMaxY],
+      dx: item.dx,
+      dy: item.dy,
+      mark: item.mark,
+      outlines,
+    });
+  }
+
+  return { driftedActiveCount, marks };
+};
 
 export const voidLiveOf = (
   schema: Editor['read']['schema'],
@@ -145,7 +223,7 @@ const buildVoidPassageFrame = ({
   let minY = voidMedia.top;
   let maxX = voidMedia.left + voidMedia.width;
   let maxY = voidMedia.top + voidMedia.height;
-  const marks: DrawableVoidMark[] = [];
+  const placed: PlacedImageMark[] = [];
 
   for (const { copies, mark } of resolvedMarks) {
     const placement = placeMark({
@@ -161,38 +239,24 @@ const buildVoidPassageFrame = ({
 
     if (!placement) continue;
 
-    const outlines = (
-      placement.strokes
-        ? inkStrokeOutlinesPoints(mark.brush, placement.strokes)
-        : [inkOutlinePoints(mark)]
-    ).filter((poly) => poly.length > 0);
-
-    if (outlines.length === 0) continue;
-
-    let mMinX = Number.POSITIVE_INFINITY;
-    let mMinY = Number.POSITIVE_INFINITY;
-    let mMaxX = Number.NEGATIVE_INFINITY;
-    let mMaxY = Number.NEGATIVE_INFINITY;
-
-    for (const outline of outlines) {
-      for (const [x, y] of outline) {
-        mMinX = Math.min(mMinX, x + placement.dx);
-        mMinY = Math.min(mMinY, y + placement.dy);
-        mMaxX = Math.max(mMaxX, x + placement.dx);
-        mMaxY = Math.max(mMaxY, y + placement.dy);
-      }
-    }
-    minX = Math.min(minX, mMinX);
-    minY = Math.min(minY, mMinY);
-    maxX = Math.max(maxX, mMaxX);
-    maxY = Math.max(maxY, mMaxY);
-    marks.push({
-      bounds: [mMinX, mMinY, mMaxX, mMaxY],
+    placed.push({
+      copies,
+      ...(placement.drifted ? { drifted: true as const } : {}),
       dx: placement.dx,
       dy: placement.dy,
       mark,
-      outlines,
+      ...(placement.resynthesized ? { resynthesized: true as const } : {}),
+      ...(placement.strokes ? { strokes: placement.strokes } : {}),
     });
+  }
+
+  const { marks } = buildDrawableMarks(placed, blockId);
+
+  for (const { bounds } of marks) {
+    minX = Math.min(minX, bounds[0]);
+    minY = Math.min(minY, bounds[1]);
+    maxX = Math.max(maxX, bounds[2]);
+    maxY = Math.max(maxY, bounds[3]);
   }
 
   if (marks.length === 0) return null;
@@ -287,7 +351,7 @@ export const paintInkMarks = (
   ctx: CanvasRenderingContext2D,
   cropLeft: number,
   cropTop: number,
-  marks: readonly DrawableVoidMark[],
+  marks: readonly DrawableMark[],
   priorMarkIds: ReadonlySet<string>,
   priorOpacity: number,
   yOffset: number

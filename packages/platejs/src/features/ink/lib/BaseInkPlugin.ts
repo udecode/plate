@@ -30,6 +30,7 @@ import {
   matchMarginBlock,
   matchMarkBlock,
 } from './inkAnchor.internal';
+import { clusterPassageMarks } from './inkCluster.internal';
 import {
   countInkDecode,
   decodePoints,
@@ -862,8 +863,6 @@ const markIn = (id: string, record: SavedRecord, copies: RecordSetVersion) => {
   return mark;
 };
 
-const CLUSTER_PAD = 10;
-
 const stringListOf = (value: unknown): readonly string[] | undefined => {
   if (!Array.isArray(value)) return undefined;
 
@@ -1065,119 +1064,6 @@ const canRemoveMarkAuthor = (
 ): boolean =>
   canModifyForeignInk(editor) ||
   (typeof author === 'string' && author === readEditorAuthor(editor));
-
-const markBounds = (
-  mark: InkMark,
-  offsetX = 0,
-  offsetY = 0
-): readonly [number, number, number, number] => {
-  const radius = mark.brush.size / 2 + CLUSTER_PAD;
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-
-  for (const [rawX, rawY] of mark.samples) {
-    const x = rawX - offsetX;
-    const y = rawY - offsetY;
-
-    if (x - radius < minX) minX = x - radius;
-    if (y - radius < minY) minY = y - radius;
-    if (x + radius > maxX) maxX = x + radius;
-    if (y + radius > maxY) maxY = y + radius;
-  }
-
-  return [minX, minY, maxX, maxY];
-};
-
-const clusterPassageMarks = (
-  passageMarks: readonly InkPassageMark[],
-  markById: ReadonlyMap<string, InkMark>,
-  blockId: string,
-  copyOf: (id: string) => InkCopy | undefined
-): readonly InkPassageCluster[] => {
-  const count = passageMarks.length;
-
-  if (count === 0) return Object.freeze([]);
-
-  const parent = Array.from({ length: count }, (_, i) => i);
-  const find = (i: number): number => {
-    let cur = i;
-
-    while (parent[cur] !== cur) {
-      parent[cur] = parent[parent[cur]];
-      cur = parent[cur];
-    }
-
-    return cur;
-  };
-  const union = (a: number, b: number) => {
-    const ra = find(a);
-    const rb = find(b);
-
-    if (ra !== rb) parent[Math.max(ra, rb)] = Math.min(ra, rb);
-  };
-
-  const boxes = passageMarks.map((pm) => {
-    const mark = markById.get(pm.id);
-
-    if (!mark) return null;
-
-    const entry = mark.blocks.find((b) => copyOf(b.copy)?.block === blockId);
-
-    return markBounds(mark, entry?.left ?? 0, entry?.top ?? 0);
-  });
-
-  for (let i = 0; i < count; i++) {
-    const a = boxes[i];
-
-    if (!a) continue;
-    for (let j = i + 1; j < count; j++) {
-      const b = boxes[j];
-
-      if (!b) continue;
-      if (a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]) {
-        union(i, j);
-      }
-    }
-  }
-
-  const groups = new Map<number, number[]>();
-
-  for (let i = 0; i < count; i++) {
-    const root = find(i);
-    const list = groups.get(root) ?? [];
-
-    list.push(i);
-    groups.set(root, list);
-  }
-
-  let clusterIndex = 0;
-
-  return Object.freeze(
-    [...groups.values()].map((indices): InkPassageCluster => {
-      clusterIndex += 1;
-      const words = new Set<number>();
-      let allMargin = true;
-      const markIds: string[] = [];
-
-      for (const idx of indices) {
-        const pm = passageMarks[idx];
-
-        markIds.push(pm.id);
-        if (!pm.margin) allMargin = false;
-        for (const w of pm.words) words.add(w);
-      }
-
-      return Object.freeze({
-        id: `c${clusterIndex}`,
-        markIds: Object.freeze(markIds),
-        position: allMargin ? 'margin' : 'text',
-        words: Object.freeze([...words].sort((a, b) => a - b)),
-      });
-    })
-  );
-};
 
 const writeEncodedMark = (
   tx: Readonly<{
