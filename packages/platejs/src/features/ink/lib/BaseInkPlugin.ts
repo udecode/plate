@@ -281,6 +281,7 @@ export type InkViewState = {
   digitizedMode: InkDigitizedMode;
   fingerDraws: boolean;
   hidden: boolean;
+  hiddenAuthors: readonly string[];
   picked: readonly string[];
   tool: InkTool | null;
 };
@@ -1327,6 +1328,7 @@ export const BaseInkPlugin = definePlugin('ink', {
     digitizedMode: 'hide',
     fingerDraws: false,
     hidden: false,
+    hiddenAuthors: [],
     picked: [],
     tool: null,
   }),

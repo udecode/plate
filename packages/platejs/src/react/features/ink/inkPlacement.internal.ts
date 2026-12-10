@@ -346,11 +346,34 @@ export const createInkPlacer = ({
   let placedShownMarks: readonly InkMark[] | undefined;
   let placedShowDigitized = false;
 
+  let cachedFilterSource: readonly InkMark[] | undefined;
+  let cachedFilterHidden: readonly string[] | undefined;
+  let cachedFilteredMarks: readonly InkMark[] = [];
+
+  const filterByAuthors = (
+    list: readonly InkMark[],
+    hiddenAuthors: readonly string[]
+  ): readonly InkMark[] => {
+    if (hiddenAuthors.length === 0) return list;
+    if (list === cachedFilterSource && hiddenAuthors === cachedFilterHidden) {
+      return cachedFilteredMarks;
+    }
+    const hiddenSet = new Set(hiddenAuthors);
+
+    cachedFilterSource = list;
+    cachedFilterHidden = hiddenAuthors;
+    cachedFilteredMarks = list.filter((mark) => !hiddenSet.has(mark.author));
+
+    return cachedFilteredMarks;
+  };
+
   const activeMarks = () => {
-    const showDigitized =
-      view.plugin(InkPlugin).viewStore.get('digitizedMode') !== 'hide';
+    const { viewStore } = view.plugin(InkPlugin);
+    const showDigitized = viewStore.get('digitizedMode') !== 'hide';
+    const hiddenAuthors = viewStore.get('hiddenAuthors');
     const shownMarks = read.shownMarks();
-    const marks = showDigitized ? read.marks() : shownMarks;
+    const rawMarks = showDigitized ? read.marks() : shownMarks;
+    const marks = filterByAuthors(rawMarks, hiddenAuthors);
 
     return { marks, showDigitized, shownMarks };
   };

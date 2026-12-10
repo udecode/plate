@@ -170,6 +170,47 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
 
       setInkDrawOverlayActive(editor, next.tool !== null && !next.hidden);
     },
+    /** Hide ink drawn by the named authors in this view. */
+    setHiddenAuthors: (authors: readonly string[]) => {
+      const nextHidden = [...new Set(authors)];
+      const hiddenSet = new Set(nextHidden);
+
+      viewStore.set((draft) => {
+        draft.hiddenAuthors = nextHidden;
+        if (hiddenSet.size > 0 && draft.picked.length > 0) {
+          const readInk = editor.plugin(BaseInkPlugin).read;
+          const kept = draft.picked.filter((id) => {
+            const mark = readInk.mark(id);
+
+            return mark !== undefined && !hiddenSet.has(mark.author);
+          });
+
+          if (kept.length !== draft.picked.length) draft.picked = kept;
+        }
+      });
+    },
+    /** Toggle visibility for one ink author in this view. */
+    toggleAuthor: (author: string) => {
+      const current = viewStore.get('hiddenAuthors');
+      const nextHidden = current.includes(author)
+        ? current.filter((item) => item !== author)
+        : [...current, author];
+      const hiddenSet = new Set(nextHidden);
+
+      viewStore.set((draft) => {
+        draft.hiddenAuthors = nextHidden;
+        if (hiddenSet.size > 0 && draft.picked.length > 0) {
+          const readInk = editor.plugin(BaseInkPlugin).read;
+          const kept = draft.picked.filter((id) => {
+            const mark = readInk.mark(id);
+
+            return mark !== undefined && !hiddenSet.has(mark.author);
+          });
+
+          if (kept.length !== draft.picked.length) draft.picked = kept;
+        }
+      });
+    },
     /**
      * Control how digitized marks render: `'hide'` omits them, `'dim'` draws
      * them at 30% opacity, and `'show'` draws them at full opacity. Both

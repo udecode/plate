@@ -22,6 +22,7 @@ import { PlateDOMEditabilityFreezeContext } from '../../internal/plate-context';
 import { registerInkLayerHost } from './inkAnchor.internal';
 import { InkBrushCursor } from './InkBrushCursor.internal';
 import { attachInkCapture } from './inkCapture.internal';
+import { InkHoverCard } from './InkHoverCard.internal';
 import {
   clearActiveInkView,
   consumeInkExitFocus,
@@ -40,6 +41,7 @@ import {
   NOTHING_PLACED,
 } from './inkPlacement.internal';
 import { InkPlugin } from './InkPlugin';
+import { attachInkPresence } from './inkPresence.internal';
 import { observeInkLayout } from './inkWatch.internal';
 
 const ARRIVE_MS = 50;
@@ -86,13 +88,20 @@ const retainSharedInkFreezeStyles = (doc: Document): (() => void) => {
 };
 
 const isInkUndoKey = (event: KeyboardEvent): boolean =>
+  typeof event.key === 'string' &&
   !event.altKey &&
   !event.shiftKey &&
   event.metaKey !== event.ctrlKey &&
   event.key.toLowerCase() === 'z';
 
 const isInkRedoKey = (event: KeyboardEvent): boolean => {
-  if (event.altKey || event.metaKey === event.ctrlKey) return false;
+  if (
+    typeof event.key !== 'string' ||
+    event.altKey ||
+    event.metaKey === event.ctrlKey
+  ) {
+    return false;
+  }
   const key = event.key.toLowerCase();
 
   if (key === 'z') return event.shiftKey;
@@ -301,6 +310,10 @@ function InkLayer({
   const [strokesGroup, setStrokesGroup] = React.useState<SVGGElement | null>(
     null
   );
+  const [remoteGroup, setRemoteGroup] = React.useState<SVGGElement | null>(
+    null
+  );
+  const paintedRef = React.useRef<InkPlaced>(NOTHING_PLACED);
   const surface = React.useMemo(
     () =>
       highlightsGroup && strokesGroup
@@ -536,6 +549,7 @@ function InkLayer({
         ? null
         : tools.get('tool');
     const readsFingerDraws = () => tools.get('fingerDraws');
+    const presence = attachInkPresence({ editor, remoteGroup });
     let cancelPickTouch: (() => void) | undefined;
     const attached = attachInkCapture({
       editor,
@@ -547,6 +561,8 @@ function InkLayer({
       onPenDown: () => {
         cancelPickTouch?.();
       },
+      onStrokeEnd: presence.onStrokeEnd,
+      onStrokePoint: presence.onStrokePoint,
       preview: path,
       tool: live,
       view,
@@ -604,6 +620,7 @@ function InkLayer({
     let stopArrival: (() => void) | undefined;
     const show = (next: InkPlaced) => {
       painted = next;
+      paintedRef.current = next;
       surface.paint(next.ink);
       attached.onPainted();
       layer.style.setProperty('min-height', `${next.bottom}px`);
@@ -764,7 +781,10 @@ function InkLayer({
       ) {
         end();
       }
-      if (state.digitizedMode !== previous.digitizedMode) {
+      if (
+        state.digitizedMode !== previous.digitizedMode ||
+        state.hiddenAuthors !== previous.hiddenAuthors
+      ) {
         end();
         schedule();
       }
@@ -797,9 +817,10 @@ function InkLayer({
       win?.removeEventListener('afterprint', onAfterPrint);
       attached.detach();
       picker.detach();
+      presence.detach();
       surface.destroy();
     };
-  }, [editableRef, editor, layer, surface, view]);
+  }, [editableRef, editor, layer, remoteGroup, surface, view]);
 
   React.useLayoutEffect(() => {
     surface?.setLook(hidden, picked, digitizedMode);
@@ -839,6 +860,7 @@ function InkLayer({
       </svg>
       <svg aria-hidden data-ink-strokes="" style={INK_STROKES_SVG_STYLE}>
         <g ref={setStrokesGroup} />
+        <g data-ink-remote-live="" ref={setRemoteGroup} />
         <path data-ink-stroke="" ref={preview} />
         <circle
           data-ink-eraser-ring=""
@@ -851,6 +873,16 @@ function InkLayer({
         />
       </svg>
       <InkBrushCursor activeTool={activeTool} layer={layer} />
+      <InkHoverCard
+        activeTool={activeTool !== null}
+        editableRef={editableRef}
+        editor={editor}
+        hidden={hidden}
+        layer={layer}
+        paintedRef={paintedRef}
+        readOnly={readOnly}
+        view={view}
+      />
       <div
         data-ink-capture=""
         style={{

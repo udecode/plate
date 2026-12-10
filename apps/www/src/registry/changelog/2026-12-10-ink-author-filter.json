@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-ink-author-filter",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-ink-author-filter.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add per-author ink visibility checkboxes to InkSwitchToolbarButton",
+  "targets": [
+    {
+      "name": "ink-switch-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ink-switch-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-ink-switch-author-filter",
+      "kind": "behavior",
+      "summary": "Adds an Authors checkbox group wired to `InkPlugin.api.toggleAuthor` so reviewers can show or hide ink marks per author.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-switch-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-ink-author-filter",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -369,6 +369,54 @@ const collectConvergedSplitOps = (
   return ops;
 };
 
+const isStrictSubsequence = (needle: string, haystack: string): boolean => {
+  if (needle.length >= haystack.length) return false;
+  let i = 0;
+
+  for (let j = 0; j < haystack.length && i < needle.length; j += 1) {
+    if (needle[i] === haystack[j]) i += 1;
+  }
+
+  return i === needle.length;
+};
+
+const shouldPruneRemotelyDeletedMark = (
+  tx: LifecycleTx,
+  copies: RecordSetVersion,
+  decoded: InkMark,
+  readCopy: InkLifecycleCodec['readCopy']
+): boolean => {
+  for (const block of decoded.blocks) {
+    const copy = readCopy(copies, block.copy);
+
+    if (!copy || copy.lines.length === 0) continue;
+    const holder = tx.nodes.byId(copy.block);
+
+    // Never write back on a missing block: concurrent block delete + mark add
+    // keeps zero remote write-back so undo restores both cleanly.
+    if (!holder) continue;
+
+    const now = inkText(tx.schema, holder.node);
+
+    if (copy.text.length > 0 && now.text.length === 0) return true;
+    if (
+      !decoded.margin &&
+      block.runs.length > 0 &&
+      matchMarkBlock(copy, block, now).kind === 'changed' &&
+      isStrictSubsequence(now.text, copy.text) &&
+      block.runs.every((run) => {
+        const snippet = copy.text.slice(run.start, run.end).trim();
+
+        return snippet.length > 0 && !now.text.includes(snippet);
+      })
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 export const reconcileConvergedSplitMarks = (
   editor: RuntimeAnyEditor,
   tx: LifecycleTx,
@@ -381,6 +429,7 @@ export const reconcileConvergedSplitMarks = (
   if (!marks || !copies) return;
 
   const digitized = getRecordSetVersion(store, DIGITIZED);
+  const droppedIds: string[] = [];
 
   for (const id of recordSetIds(marks)) {
     const rec = readRecord(marks, id);
@@ -394,11 +443,21 @@ export const reconcileConvergedSplitMarks = (
     }
 
     const decoded = codec.decodeMark(id, rec, copies);
-    const ops = decoded
-      ? collectConvergedSplitOps(tx, copies, decoded, codec.readCopy)
-      : [];
 
-    if (!decoded || ops.length === 0) continue;
+    if (!decoded) continue;
+
+    const ops = collectConvergedSplitOps(tx, copies, decoded, codec.readCopy);
+
+    if (ops.length === 0) {
+      if (shouldPruneRemotelyDeletedMark(tx, copies, decoded, codec.readCopy)) {
+        tx.records.drop(MARKS, id);
+        if (readRecord(digitized, id) !== undefined) {
+          tx.records.drop(DIGITIZED, id);
+        }
+        droppedIds.push(id);
+      }
+      continue;
+    }
 
     const wm = toWorkingMark(
       id,
@@ -422,6 +481,28 @@ export const reconcileConvergedSplitMarks = (
     }
     if (wm.changed && !wm.dropped && wm.blocks.length > 0) {
       encodeAndWriteWorkingMark(tx, wm, codec);
+    }
+  }
+
+  if (droppedIds.length > 0) {
+    const afterStore = getValueRecords(tx.value());
+    const afterMarks = getRecordSetVersion(afterStore, MARKS);
+    const afterCopies = getRecordSetVersion(afterStore, COPIES);
+
+    if (afterCopies) {
+      const referenced = new Set<string>();
+
+      for (const markId of recordSetIds(afterMarks)) {
+        const markRec = readRecord(afterMarks, markId);
+
+        if (!markRec) continue;
+        for (const copyId of codec.copiesOf(markRec) ?? []) {
+          referenced.add(copyId);
+        }
+      }
+      for (const copyId of recordSetIds(afterCopies)) {
+        if (!referenced.has(copyId)) tx.records.drop(COPIES, copyId);
+      }
     }
   }
 };

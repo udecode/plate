@@ -178,6 +178,8 @@ export const attachInkCapture = ({
   layer,
   onAnchorFlash,
   onPenDown,
+  onStrokeEnd,
+  onStrokePoint,
   preview,
   tool,
   view,
@@ -189,6 +191,8 @@ export const attachInkCapture = ({
   layer: HTMLElement;
   onAnchorFlash?: (rects: readonly InkBox[]) => void;
   onPenDown?: () => void;
+  onStrokeEnd?: () => void;
+  onStrokePoint?: (x: number, y: number, brush: InkBrush) => void;
   preview: SVGPathElement;
   tool: () => InkTool | null;
   view: Editor;
@@ -457,6 +461,7 @@ export const attachInkCapture = ({
 
   const seal = (): boolean => {
     clearDwell();
+    onStrokeEnd?.();
     const done = epoch;
 
     epoch = null;
@@ -627,6 +632,7 @@ export const attachInkCapture = ({
     open.samples.push(
       roundSample([point[0], point[1], nextPressure, nextTime])
     );
+    onStrokePoint?.(point[0], point[1], brush);
     if (!open.snapped) scheduleDwell(point);
   };
 
@@ -710,6 +716,7 @@ export const attachInkCapture = ({
 
   const cancel = () => {
     clearDwell();
+    onStrokeEnd?.();
     epoch = null;
     contact = null;
     changedSinceCut = new Map();

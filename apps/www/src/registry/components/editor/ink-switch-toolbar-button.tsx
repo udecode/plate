@@ -53,7 +53,17 @@ export function InkSwitchToolbarButton() {
 function InkSwitchToolbarButtonInner() {
   const editor = useEditor();
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);
+  const hiddenAuthors = useViewStore(InkPlugin, (state) => state.hiddenAuthors);
   const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
+  const authors = useEditorSelector((current) => {
+    const names = new Set<string>();
+
+    for (const mark of current.plugin(BaseInkPlugin).read.marks()) {
+      if (mark.author) names.add(mark.author);
+    }
+
+    return [...names].sort();
+  });
   const readOnly = useEditorSelector(
     (current) => {
       if (current.read.view.isReadOnly()) return true;
@@ -128,6 +138,31 @@ function InkSwitchToolbarButtonInner() {
           </DropdownMenuGroup>
 
           <DropdownMenuSeparator />
+
+          {authors.length > 0 && (
+            <>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Authors</DropdownMenuLabel>
+                {authors.map((author) => {
+                  const visible = !hiddenAuthors.includes(author);
+
+                  return (
+                    <DropdownMenuCheckboxItem
+                      checked={visible}
+                      key={author}
+                      onSelect={() =>
+                        editor.plugin(InkPlugin).api.toggleAuthor(author)
+                      }
+                    >
+                      {author}
+                    </DropdownMenuCheckboxItem>
+                  );
+                })}
+              </DropdownMenuGroup>
+
+              <DropdownMenuSeparator />
+            </>
+          )}
 
           <DropdownMenuItem
             disabled={readOnly || !hasRemovableDigitized}
