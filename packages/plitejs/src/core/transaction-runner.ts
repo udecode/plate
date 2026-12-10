@@ -2264,66 +2264,37 @@ export const runEditorDocumentRecorder = (editor: Editor) => {
   });
 };
 
-const runEditorAdmissionChecks = (
+const runEditorCommitChecks = (
   checks: readonly EditorAdmissionCheck[],
-  before: EditorDocumentValue,
-  after: EditorDocumentValue,
-  change: DocumentChange,
-  effects: readonly EditorEffect[],
-  commit: EditorCommit,
-  replace: boolean,
-  schema: EditorSchemaIdentity,
-  ignoreRefusals: boolean
-) => {
-  for (const check of checks) {
-    try {
-      check({
-        after,
-        before,
-        change,
-        commit,
-        effects,
-        replace,
-        schema,
-      });
-    } catch (error) {
-      if (!ignoreRefusals || !(error instanceof EditorRefusalError)) {
-        throw error;
-      }
-    }
-  }
-};
-
-const runEditorTransactionGuards = (
   guards: readonly EditorTransactionGuard[],
-  before: EditorDocumentValue,
-  after: EditorDocumentValue,
-  change: DocumentChange,
-  effects: readonly EditorEffect[],
-  commit: EditorCommit,
-  replace: boolean,
-  schema: EditorSchemaIdentity,
+  payload: Readonly<{
+    after: EditorDocumentValue;
+    before: EditorDocumentValue;
+    change: DocumentChange;
+    commit: EditorCommit;
+    effects: readonly EditorEffect[];
+    replace: boolean;
+    schema: EditorSchemaIdentity;
+  }>,
   ignoreRefusals: boolean
 ) => {
   const publications: Array<() => void> = [];
-  for (const guard of guards) {
+  const run = (
+    fn: (arg: typeof payload) => (() => void) | void,
+    collect: boolean
+  ) => {
     try {
-      const publish = guard({
-        after,
-        before,
-        change,
-        effects,
-        commit,
-        replace,
-        schema,
-      });
-      if (publish) publications.push(publish);
+      const publish = fn(payload);
+      if (collect && publish) publications.push(publish);
     } catch (error) {
       if (!ignoreRefusals || !(error instanceof EditorRefusalError)) {
         throw error;
       }
     }
-  }
+  };
+
+  for (const check of checks) run(check, false);
+  for (const guard of guards) run(guard, true);
   return publications;
 };
 
@@ -6825,31 +6796,21 @@ const runEditorTransactionBody = <R>(
             const branchSchemaChanged =
               Boolean(pluginPublication) &&
               !jsonEqual(getEditorSchema(editor).identity(), schemaIdentity);
-            const runGuards = () => {
-              runEditorAdmissionChecks(
+            const runGuards = () =>
+              runEditorCommitChecks(
                 admissionChecks,
-                beforeValue,
-                afterValue,
-                canonicalChanges,
-                snapshot.effects,
-                change,
-                snapshot.reason === 'replace',
-                schemaIdentity,
-                options.ignoreGuardRefusals === true
-              );
-
-              return runEditorTransactionGuards(
                 transactionGuards,
-                beforeValue,
-                afterValue,
-                canonicalChanges,
-                snapshot.effects,
-                change,
-                snapshot.reason === 'replace',
-                schemaIdentity,
+                {
+                  after: afterValue,
+                  before: beforeValue,
+                  change: canonicalChanges,
+                  commit: change,
+                  effects: snapshot.effects,
+                  replace: snapshot.reason === 'replace',
+                  schema: schemaIdentity,
+                },
                 options.ignoreGuardRefusals === true
               );
-            };
             const publications = pluginPublication
               ? pluginPublication.withCandidateRegistry(runGuards)
               : runGuards();
@@ -7799,8 +7760,14 @@ export const runEditorCan = <
                         const admissionChecks = [
                           ...(store.admissionChecks ?? []),
                         ];
+                        const transactionGuards = options.checkTransactionGuards
+                          ? [...(store.guards ?? [])]
+                          : [];
 
-                        if (admissionChecks.length > 0) {
+                        if (
+                          admissionChecks.length > 0 ||
+                          transactionGuards.length > 0
+                        ) {
                           store.draft.preparingCommit = true;
                           try {
                             const {
@@ -7813,16 +7780,18 @@ export const runEditorCan = <
                               snapshot,
                               draftContext
                             );
-
-                            runEditorAdmissionChecks(
+                            runEditorCommitChecks(
                               admissionChecks,
-                              beforeValue,
-                              afterValue,
-                              canonicalChanges,
-                              snapshot.effects,
-                              commit,
-                              snapshot.reason === 'replace',
-                              getEditorSchema(owner).identity(),
+                              transactionGuards,
+                              {
+                                after: afterValue,
+                                before: beforeValue,
+                                change: canonicalChanges,
+                                commit,
+                                effects: snapshot.effects,
+                                replace: snapshot.reason === 'replace',
+                                schema: getEditorSchema(owner).identity(),
+                              },
                               false
                             );
                           } finally {

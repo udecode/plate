@@ -66,8 +66,11 @@ import {
 } from './history-replay';
 import { mapSelectiveHistoryMapping } from './history-selective';
 import {
+  appendPendingReplayMapping,
   applySettledSessionEntry,
+  dropPendingReplayState,
   mapSessionReplayEffects,
+  type PendingReplayChangeJournal,
   type SessionReplaySettlementInput,
   settleSessionBranches,
   settleSkippedSessionBranches,
@@ -207,6 +210,7 @@ export type ResolvedHistoryEntry<V extends Value> = Readonly<{
 type PendingHistoryReplay<V extends Value> = Readonly<{
   activation: object;
   claimVersion: number;
+  claimChanges: PendingReplayChangeJournal<V> | null;
   direction: 'redo' | 'undo';
   edited: boolean;
   entry: ResolvedHistoryEntry<V> | null;
@@ -1255,7 +1259,7 @@ export const beginHistoryReplay = <V extends Value>(
   editor: Editor<V>,
   input: Omit<
     PendingHistoryReplay<V>,
-    'edited' | 'entry' | 'phase' | 'replayMappings'
+    'claimChanges' | 'edited' | 'phase' | 'replayMappings'
   >
 ) => {
   const store = getStore(editor);
@@ -1269,8 +1273,8 @@ export const beginHistoryReplay = <V extends Value>(
     store,
     Object.freeze({
       ...input,
+      claimChanges: null,
       edited: false,
-      entry: null,
       phase: 'attached',
       replayMappings: null,
     })
@@ -1285,45 +1289,36 @@ export const dropPendingHistoryReplayEntry = (editor: Editor) => {
   const pending = store.pendingReplay;
 
   if (!pending || pending.phase === 'dropped') return;
-
-  replacePendingReplay(
-    editor,
-    store,
-    Object.freeze({
-      ...pending,
-      entry: null,
-      phase: 'dropped',
-      undosAtClaim: null,
-    })
-  );
+  replacePendingReplay(editor, store, dropPendingReplayState(pending));
 };
 
 export const queuePendingHistoryReplayMapping = <V extends Value>(
   editor: Editor<V>,
+  before: EditorDocumentValue<V>,
   change: DocumentChange,
-  after: EditorDocumentValue<V>
+  after: EditorDocumentValue<V>,
+  trackMapping = true
 ) => {
-  if (change.empty) return;
-
   const store = getStore(editor);
   const pending = store.pendingReplay;
 
-  if (!pending || pending.phase !== 'attached') return;
+  if (change.empty || !pending || pending.phase === 'dropped') return;
+  const nextMapping =
+    trackMapping && pending.phase === 'attached'
+      ? Object.freeze({
+          entry: Object.freeze({
+            after,
+            change,
+            textOnly: isTextOnlyMapping(change),
+          }),
+          previous: pending.replayMappings,
+        })
+      : null;
 
   replacePendingReplay(
     editor,
     store,
-    Object.freeze({
-      ...pending,
-      replayMappings: Object.freeze({
-        entry: Object.freeze({
-          after,
-          change,
-          textOnly: isTextOnlyMapping(change),
-        }),
-        previous: pending.replayMappings,
-      }),
-    })
+    appendPendingReplayMapping(pending, before, change, after, nextMapping)
   );
 };
 
@@ -1357,6 +1352,7 @@ export const markPendingHistoryReplayEdited = <V extends Value>(
     withDrops(store, drops),
     Object.freeze({
       ...pending,
+      claimChanges: null,
       edited: true,
       entry,
       phase: entry ? 'detached' : 'dropped',
@@ -1417,7 +1413,7 @@ export const settlePendingHistoryReplay = <V extends Value>(
     (candidate) => candidate.identity === pending.identity
   );
   const claimed =
-    pending.phase === 'detached' ? pending.entry : (attached ?? null);
+    pending.phase === 'dropped' ? null : (attached ?? pending.entry);
 
   if (!claimed) {
     replacePendingReplay(editor, withDrops(store, drops), null, {
@@ -1476,6 +1472,8 @@ export const settlePendingHistoryReplay = <V extends Value>(
   >({
     addMapping,
     after: input.after,
+    claimedHadChange: !claimed.batch.change.empty,
+    currentDoc: () => getEditorDocumentValue(getEditorRuntimeOwner(editor)),
     direction: pending.direction,
     edited: pending.edited,
     editedRedoAtHead: applied.editedRedoAtHead,

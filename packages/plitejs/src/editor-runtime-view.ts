@@ -2825,12 +2825,9 @@ const createViewRuntime = <V extends Value>(
                 )
               ),
             {
-              ...(canOptions?.onRefusal
-                ? { onRefusal: canOptions.onRefusal }
-                : {}),
+              ...canOptions,
               placement: viewState.presentation,
               root: viewState.root,
-              ...(canOptions?.skipCorrections ? { skipCorrections: true } : {}),
               tags,
             }
           );

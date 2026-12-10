@@ -8,9 +8,87 @@ import {
   getInternalDocumentChangeRootKeys,
   getV4RecordSteps,
 } from '../core/change/document-change';
-import { jsonEqual } from '../core/change/json';
+import { getEffectTypeRuntime } from '../core/state-handles';
 import { mapEffect } from '../core/transaction-values';
 import { countCoreWork } from '../core/work';
+
+export type PendingReplayChange<V extends Value = Value> = Readonly<{
+  after: EditorDocumentValue<V>;
+  before: EditorDocumentValue<V>;
+  change: DocumentChange;
+}>;
+
+export type PendingReplayChangeJournal<V extends Value = Value> = Readonly<{
+  entry: PendingReplayChange<V>;
+  previous: PendingReplayChangeJournal<V> | null;
+}>;
+
+const appendPendingReplayChange = <V extends Value>(
+  journal: PendingReplayChangeJournal<V> | null,
+  before: EditorDocumentValue<V>,
+  change: DocumentChange,
+  after: EditorDocumentValue<V>
+): PendingReplayChangeJournal<V> =>
+  Object.freeze({
+    entry: Object.freeze({ after, before, change }),
+    previous: journal,
+  });
+
+export const listPendingReplayChanges = <V extends Value>(
+  journal: PendingReplayChangeJournal<V> | null
+): Array<PendingReplayChange<V>> => {
+  const entries: Array<PendingReplayChange<V>> = [];
+
+  for (let current = journal; current; current = current.previous) {
+    entries.push(current.entry);
+  }
+
+  return entries.reverse();
+};
+
+export const dropPendingReplayState = <
+  P extends Readonly<{
+    claimChanges: unknown;
+    entry: unknown;
+    phase: 'attached' | 'detached' | 'dropped';
+    undosAtClaim: unknown;
+  }>,
+>(
+  pending: P
+): P =>
+  Object.freeze({
+    ...pending,
+    claimChanges: null,
+    entry: null,
+    phase: 'dropped' as const,
+    undosAtClaim: null,
+  });
+
+export const appendPendingReplayMapping = <
+  V extends Value,
+  M,
+  P extends Readonly<{
+    claimChanges: PendingReplayChangeJournal<V> | null;
+    phase: 'attached' | 'detached' | 'dropped';
+    replayMappings: M | null;
+  }>,
+>(
+  pending: P,
+  before: EditorDocumentValue<V>,
+  change: DocumentChange,
+  after: EditorDocumentValue<V>,
+  nextMapping: M | null
+): P =>
+  Object.freeze({
+    ...pending,
+    claimChanges: appendPendingReplayChange(
+      pending.claimChanges,
+      before,
+      change,
+      after
+    ),
+    ...(nextMapping !== null ? { replayMappings: nextMapping } : {}),
+  });
 
 const isLegacyRecordOnlyChange = (change: DocumentChange): boolean =>
   change.createRoots.size === 0 &&
@@ -27,19 +105,33 @@ export type SessionReplaySettlementInput<V extends Value> = Readonly<{
   status: 'applied' | 'blocked' | 'skipped';
 }>;
 
+export const mapEffectsOverChanges = (
+  effects: readonly EditorEffect[],
+  changes: readonly DocumentChange[],
+  onlySession = false
+): EditorEffect[] =>
+  changes.length === 0
+    ? [...effects]
+    : changes.reduce(
+        (mapped, change) =>
+          mapped.flatMap((effect) => {
+            if (
+              onlySession &&
+              getEffectTypeRuntime(effect.type).history !== 'session'
+            ) {
+              return [effect];
+            }
+            const next = mapEffect(effect, change);
+
+            return next ? [next] : [];
+          }),
+        [...effects]
+      );
+
 export const mapSessionReplayEffects = (
   effects: readonly EditorEffect[],
   changes: readonly DocumentChange[]
-): EditorEffect[] =>
-  changes.reduce(
-    (mapped, change) =>
-      mapped.flatMap((effect) => {
-        const next = mapEffect(effect, change);
-
-        return next ? [next] : [];
-      }),
-    [...effects]
-  );
+): EditorEffect[] => mapEffectsOverChanges(effects, changes, true);
 
 const resolveSessionSettlementBase = <V extends Value>({
   anchorBase,
@@ -449,6 +541,8 @@ export const settleSessionBranches = <
 >({
   addMapping,
   after,
+  claimedHadChange,
+  currentDoc,
   direction,
   edited,
   editedRedoAtHead,
@@ -470,6 +564,8 @@ export const settleSessionBranches = <
     }>
   ) => B | null;
   after: EditorDocumentValue<V> | undefined;
+  claimedHadChange: boolean;
+  currentDoc: () => EditorDocumentValue<V>;
   direction: 'redo' | 'undo';
   edited: boolean;
   editedRedoAtHead: boolean;
@@ -487,46 +583,68 @@ export const settleSessionBranches = <
   resolveEntries: (branch: B | null) => readonly E[];
 }>): Readonly<{ redos: B | null; undos: B | null }> => {
   const redos = rebuildBranch(nextRedos, maxDepth);
-
-  if (forward.empty || !after) {
-    return { redos, undos: rebuildBranch(nextUndos, maxDepth) };
-  }
-
-  const mapping = { after, change: forward, textOnly: false };
+  const mapping =
+    !forward.empty && after
+      ? { after, change: forward, textOnly: false }
+      : null;
 
   if (direction === 'undo') {
-    if (!edited) {
-      return {
-        redos,
-        undos: rebaseOnto(rebuildBranch(nextUndos, maxDepth), after),
-      };
-    }
-
     if (removedUndoIndex > 0 && removedUndoIndex < nextUndos.length) {
       const prefix = nextUndos.slice(0, removedUndoIndex);
       const older = nextUndos.slice(removedUndoIndex);
-      const mappedPrefix = addMapping(rebuildBranch(prefix, maxDepth), mapping);
+      const prefixBranch = rebuildBranch(prefix, maxDepth);
+      const mappedPrefix =
+        mapping && prefixBranch
+          ? addMapping(prefixBranch, mapping)
+          : prefixBranch;
       const resolvedPrefix = mappedPrefix ? resolveEntries(mappedPrefix) : [];
-      const tailAfter = resolvedPrefix.at(-1)?.replay.record().after ?? after;
+      const tailAfter =
+        resolvedPrefix.at(-1)?.replay.record().after ?? after ?? currentDoc();
+      const olderBranch = rebuildBranch(
+        older,
+        Math.max(0, maxDepth - resolvedPrefix.length)
+      );
+      const bridgedOlder = olderBranch
+        ? rebaseOnto(olderBranch, tailAfter)
+        : null;
 
-      if (jsonEqual(tailAfter, older[0].base)) {
-        return {
-          redos,
-          undos: rebuildBranch([...resolvedPrefix, ...older], maxDepth),
-        };
-      }
+      return {
+        redos,
+        undos: rebuildBranch(resolvedPrefix, maxDepth, bridgedOlder),
+      };
+    }
+
+    const undosBranch = rebuildBranch(nextUndos, maxDepth);
+
+    if (removedUndoIndex === 0) {
+      const targetDoc = after ?? currentDoc();
+
+      return {
+        redos,
+        undos:
+          mapping || claimedHadChange
+            ? rebaseOnto(undosBranch, targetDoc)
+            : undosBranch,
+      };
     }
 
     return {
       redos,
-      undos: addMapping(rebuildBranch(nextUndos, maxDepth), mapping),
+      undos: mapping ? addMapping(undosBranch, mapping) : undosBranch,
     };
   }
 
   const undos = rebuildBranch(nextUndos, maxDepth);
 
+  if (!mapping) {
+    return {
+      redos: claimedHadChange && after ? rebaseOnto(redos, after) : redos,
+      undos,
+    };
+  }
+
   return {
-    redos: rebaseOnto(redos, after),
+    redos: rebaseOnto(redos, mapping.after),
     undos: edited && !editedRedoAtHead ? addMapping(undos, mapping) : undos,
   };
 };

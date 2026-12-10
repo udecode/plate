@@ -154,6 +154,7 @@ export type HistoryRecordOptions<TValue = unknown> = Readonly<{
    * Optional synchronous companion document update applied in the same atomic
    * commit as the session effect (e.g. records, shared state fields, named
    * roots, or block edits). Replays and rebases together with the session step.
+   * Cannot be combined with `firstWrite`.
    */
   update?: (tx: EditorUpdateTransaction) => void;
 }>;

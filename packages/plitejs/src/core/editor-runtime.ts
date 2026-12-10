@@ -132,6 +132,7 @@ export type InternalEditorSnapshotRuntime<V extends Value = Value> = {
 };
 
 export type InternalEditorCanOptions = Readonly<{
+  checkTransactionGuards?: boolean;
   onRefusal?: (refusal: unknown) => void;
   placement?: ViewPresentation;
   root?: string;

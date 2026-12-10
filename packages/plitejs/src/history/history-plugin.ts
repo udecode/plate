@@ -51,7 +51,6 @@ import {
   collapseDocumentElementPropertyWrites,
   collapseHistoryRegisterSteps,
   createInternalDocumentChange,
-  documentChangeBetween,
   filterDocumentChangeRegisterKeys,
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
@@ -238,7 +237,10 @@ import {
   resolveHistoryStackEntries,
   writeHistory,
 } from './history-selective-state';
-import { mapSessionReplayEffects } from './history-session-replay';
+import {
+  listPendingReplayChanges,
+  mapEffectsOverChanges,
+} from './history-session-replay';
 import {
   beginHistoryReplay,
   captureHistoryState,
@@ -258,6 +260,7 @@ import {
   peekHistoryEntry,
   peekHistoryReplayEntry,
   peekJoinableUndoEntry,
+  type ResolvedHistoryEntry,
   takeDroppedHistoryCauses,
   queuePendingHistoryReplayMapping,
   queueHistoryMapping,
@@ -828,6 +831,7 @@ const resolveUndoHead = (editor: Editor) => {
 type HistoryReplayClaim = Readonly<{
   activation: object;
   direction: HistoryAction;
+  entry: ResolvedHistoryEntry<Value> | null;
   identity: object;
   request: number;
   undosAtClaim: HistoryBranch<Value> | null;
@@ -1493,6 +1497,15 @@ const answerFirstWrite = (
  * anything can throw, and the step counts as recorded once History publishes
  * it, whatever faults after.
  */
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  typeof (value as { then?: unknown } | null | undefined)?.then === 'function';
+
+const assertNotHistoryRecord = (commit: EditorCommit) => {
+  if (historyRecord.of(commit)) {
+    throw new Error('History did not record the session step.');
+  }
+};
+
 const recordHistoryStep = (
   editor: Editor,
   effect: EditorEffectType,
@@ -1516,11 +1529,14 @@ const recordHistoryStep = (
 
   const firstWrite = options?.firstWrite;
 
-  if (
-    firstWrite !== undefined &&
-    typeof (firstWrite as { then?: unknown } | null)?.then !== 'function'
-  ) {
+  if (firstWrite !== undefined && !isThenable(firstWrite)) {
     throw new Error('History record takes a first write as a promise.');
+  }
+  if (firstWrite !== undefined && update !== undefined) {
+    void Promise.resolve(firstWrite).catch(() => {});
+    throw new Error(
+      'History record cannot combine firstWrite with a companion update.'
+    );
   }
   const write = firstWrite
     ? observeFirstWrite(firstWrite, (observed, outcome) =>
@@ -1563,7 +1579,24 @@ const recordHistoryStep = (
   try {
     blocked = historyRecord.with(token, (id) =>
       blockedOf(editor, (tx) => {
-        update?.(tx);
+        if (isThenable(update?.(tx))) {
+          throw new Error(
+            'History record update callbacks must be synchronous.'
+          );
+        }
+        const invalidUpdate =
+          tx.annotations.get(historyRestore) !== undefined
+            ? 'restore history'
+            : tx.annotations.get(documentReplacement) === true
+              ? 'replace the document'
+              : tx.tags.has('history-skip')
+                ? 'skip history'
+                : null;
+        if (invalidUpdate) {
+          throw new Error(
+            `History record update callbacks cannot ${invalidUpdate}.`
+          );
+        }
         emitAnyEditorEffect(owner, effect, value);
         tx.annotations.set(historyRecord.annotation, id);
       })
@@ -1858,6 +1891,7 @@ const createHistoryPlugin = <
     }
 
     if (restoreTokenId !== undefined) {
+      assertNotHistoryRecord(commit);
       let restoredHistory: History | undefined;
 
       for (const updateId of getActiveEditorUpdateIds(editor)) {
@@ -1882,6 +1916,7 @@ const createHistoryPlugin = <
     }
 
     if (commit.annotations[documentReplacement.key]) {
+      assertNotHistoryRecord(commit);
       dropPendingHistoryReplayEntry(editor);
       replaceHistoryState(
         editor,
@@ -2178,6 +2213,7 @@ const createHistoryPlugin = <
         Boolean(anchorCapture?.recovery)
       )
     ) {
+      assertNotHistoryRecord(commit);
       if (commit.changed.hasAny('snapshot')) {
         runtime.lastAutomaticGroupTime = undefined;
       }
@@ -2189,7 +2225,7 @@ const createHistoryPlugin = <
         );
 
         if (!changes.empty) {
-          queuePendingHistoryReplayMapping(editor, changes, after);
+          queuePendingHistoryReplayMapping(editor, before, changes, after);
         }
         if (!changes.empty || supersededEffectKeys) {
           const otherWriter = commit.tags.includes('collaboration');
@@ -2258,6 +2294,9 @@ const createHistoryPlugin = <
     if (!prepared) return undefined;
 
     const pendingReplayEdited = markPendingHistoryReplayEdited(editor);
+    if (pendingReplayEdited && !changes.empty) {
+      queuePendingHistoryReplayMapping(editor, before, changes, after, false);
+    }
     const parts = settledParts(commit, kept);
     const partedBatch = parts?.change
       ? { ...prepared.batch, change: parts.change }
@@ -2724,23 +2763,12 @@ const createHistoryPlugin = <
             phase: 'replay',
             source: 'history',
           });
-        const settleBlocked = () => {
+        const settleStatus = (status: 'blocked' | 'skipped') => {
           getEditorRuntime(owner).update(
             (tx) => {
               tx.annotations.set(historyReplaySettlement, {
                 request,
-                status: 'blocked',
-              });
-            },
-            { ignoreGuardRefusals: true }
-          );
-        };
-        const settleSkipped = () => {
-          getEditorRuntime(owner).update(
-            (tx) => {
-              tx.annotations.set(historyReplaySettlement, {
-                request,
-                status: 'skipped',
+                status,
               });
             },
             { ignoreGuardRefusals: true }
@@ -2750,7 +2778,7 @@ const createHistoryPlugin = <
           releaseAdmitted();
           if (holdsClaim()) {
             try {
-              settleBlocked();
+              settleStatus('blocked');
             } catch (clearError) {
               if (clearError !== cause) report(clearError);
             }
@@ -2759,9 +2787,160 @@ const createHistoryPlugin = <
           return FAILED_HISTORY_RESULT;
         };
 
+        const nonSessionEffects = (effects: readonly EditorEffect[]) =>
+          effects.filter(
+            (effect) => getEffectTypeRuntime(effect.type).history !== 'session'
+          );
+        const mapNonSessionEffects = (
+          effects: readonly EditorEffect[],
+          changes: readonly DocumentChange[]
+        ) =>
+          effects.length > 0 && changes.length > 0
+            ? mapEffectsOverChanges(effects, changes)
+            : effects;
+        const readOnlyBlocked = Object.freeze({
+          reason: 'read-only',
+          status: 'blocked',
+        }) satisfies HistoryOutcome;
+        const replayOrigin =
+          direction === 'undo' ? 'history-undo' : 'history-redo';
+
+        const rawCompanionChange = keptHistoryChange(
+          editor,
+          entry.batch.change
+        );
+        const rawCompanionEffects = nonSessionEffects(entry.batch.effects);
+        const isLegacyRecordOnly =
+          !rawCompanionChange.empty &&
+          isRecordOnlyChange(rawCompanionChange) &&
+          getV4RecordSteps(rawCompanionChange).length === 0;
+
+        const checkCompanionAccess = (
+          companionChange: DocumentChange,
+          companionEffects: readonly EditorEffect[],
+          currentDoc: EditorDocumentValue
+        ): HistoryOutcome | null => {
+          if (companionChange.empty && companionEffects.length === 0) {
+            return null;
+          }
+          if (editor !== owner && editor.read.view.isReadOnly()) {
+            return readOnlyBlocked;
+          }
+          if (isProposeOnlyView(editor)) {
+            return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+          }
+          const lensSession = getViewLensSession(editor);
+
+          if (lensSession) {
+            if (
+              !isHistoryEffectsConfinedToLens(
+                editor,
+                lensSession,
+                companionEffects
+              )
+            ) {
+              return readOnlyBlocked;
+            }
+            if (!companionChange.empty) {
+              let afterDoc: EditorDocumentValue;
+
+              try {
+                afterDoc = companionChange.apply(currentDoc);
+              } catch {
+                return readOnlyBlocked;
+              }
+              if (
+                !isHistoryChangeConfinedToLens(
+                  owner,
+                  lensSession,
+                  currentDoc,
+                  afterDoc,
+                  companionChange
+                )
+              ) {
+                return readOnlyBlocked;
+              }
+            }
+          }
+
+          return null;
+        };
+
+        const applyCompanion = (
+          tx: HistoryTransaction,
+          change: DocumentChange,
+          effects: readonly EditorEffect[],
+          extraEffect?: EditorEffect
+        ) => {
+          runHistoricUpdate(editor, root, tx, entry.batch, () => {
+            if (!change.empty) applyDocumentChange(owner, change);
+            for (const companionEffect of effects) {
+              emitAnyEditorEffect(
+                owner,
+                companionEffect.type,
+                companionEffect.value
+              );
+            }
+            if (extraEffect) {
+              emitAnyEditorEffect(owner, extraEffect.type, extraEffect.value);
+            }
+          });
+        };
+
+        const preflightCompanion = (): HistoryOutcome | null => {
+          if (rawCompanionChange.empty && rawCompanionEffects.length === 0) {
+            return null;
+          }
+          const accessBlocked = checkCompanionAccess(
+            rawCompanionChange,
+            rawCompanionEffects,
+            getEditorDocumentValue(owner)
+          );
+
+          if (accessBlocked) return accessBlocked;
+
+          let refused: HistoryOutcome | null = null;
+          const allowed = getEditorRuntime(editor).can(
+            (tx) => {
+              applyCompanion(tx, rawCompanionChange, rawCompanionEffects);
+              return true;
+            },
+            {
+              checkTransactionGuards: true,
+              onRefusal: (refusal) => {
+                refused = Object.freeze({
+                  reason: refusalReason(refusal),
+                  status: 'blocked',
+                });
+              },
+              root,
+            }
+          );
+
+          return refused ?? (allowed ? null : readOnlyBlocked);
+        };
+
+        if (replayOwner) {
+          const preflightBlocked = preflightCompanion();
+
+          if (preflightBlocked) {
+            releaseAdmitted();
+            return preflightBlocked;
+          }
+        }
+
+        const claimedStackEntry =
+          resolveHistoryStackEntries(
+            owner,
+            direction === 'undo' ? 'undos' : 'redos'
+          ).entries.find(
+            (candidate) => candidate.identity === entry.identity
+          ) ?? null;
+
         runtime.pendingReplayClaims.set(request, {
           activation,
           direction,
+          entry: claimedStackEntry,
           identity: entry.identity,
           request,
           undosAtClaim: direction === 'redo' ? resolveUndoHead(editor) : null,
@@ -2785,35 +2964,35 @@ const createHistoryPlugin = <
           return claimBlocked ?? FAILED_HISTORY_RESULT;
         }
 
-        const rawCompanionChange = keptHistoryChange(
-          editor,
-          entry.batch.change
-        );
-        const rawCompanionEffects = entry.batch.effects.filter(
-          (effect) => getEffectTypeRuntime(effect.type).history !== 'session'
-        );
-        const isLegacyRecordOnly =
-          !rawCompanionChange.empty &&
-          isRecordOnlyChange(rawCompanionChange) &&
-          getV4RecordSteps(rawCompanionChange).length === 0;
+        type CompanionResolution =
+          | Readonly<{
+              change: DocumentChange;
+              effects: readonly EditorEffect[];
+              ok: true;
+            }>
+          | Readonly<{
+              missingParents?: readonly string[];
+              ok: false;
+              reason: string;
+            }>;
 
         const resolveCompanionForApply = (
           currentDoc: EditorDocumentValue
-        ): Readonly<{
-          change: DocumentChange;
-          effects: readonly EditorEffect[];
-        }> => {
+        ): CompanionResolution => {
+          const pending = captureHistoryState(editor)?.pendingReplay;
+          const claimChanges = listPendingReplayChanges(
+            pending?.claimChanges ?? null
+          );
+          const interveningChanges = claimChanges.map((item) => item.change);
+
           if (rawCompanionChange.empty) {
             return {
               change: DocumentChange.empty,
-              effects:
-                rawCompanionEffects.length > 0 && currentDoc !== entry.base
-                  ? mapSessionReplayEffects(rawCompanionEffects, [
-                      documentChangeBetween(entry.base, currentDoc, {
-                        isSetValued: historyReplaySchemaOf(editor).isSetValued,
-                      }),
-                    ])
-                  : rawCompanionEffects,
+              effects: mapNonSessionEffects(
+                rawCompanionEffects,
+                interveningChanges
+              ),
+              ok: true,
             };
           }
 
@@ -2825,7 +3004,11 @@ const createHistoryPlugin = <
                 entry.origin?.outside ?? null,
                 rawCompanionChange
               ),
-              effects: rawCompanionEffects,
+              effects: mapNonSessionEffects(
+                rawCompanionEffects,
+                interveningChanges
+              ),
+              ok: true,
             };
           }
 
@@ -2833,11 +3016,68 @@ const createHistoryPlugin = <
             return {
               change: rawCompanionChange,
               effects: rawCompanionEffects,
+              ok: true,
             };
           }
 
-          const pending = captureHistoryState(editor)?.pendingReplay;
+          const rebaseFailed: CompanionResolution = {
+            ok: false,
+            reason: 'rebase-failed',
+          };
+
+          if (pending?.phase === 'dropped') return rebaseFailed;
+
           const schema = historyReplaySchemaOf(editor);
+          const finishRebase = (
+            rebased: ReturnType<typeof rebaseSelectiveEntryToHead>,
+            effects: readonly EditorEffect[],
+            changes: readonly DocumentChange[]
+          ): CompanionResolution =>
+            rebased.ok
+              ? {
+                  change: keptHistoryChange(editor, rebased.change),
+                  effects: mapNonSessionEffects(effects, changes),
+                  ok: true,
+                }
+              : {
+                  missingParents: rebased.missingParents,
+                  ok: false,
+                  reason: rebased.reason,
+                };
+          const rebaseEntryOverJournal = (
+            claimedEntry: ResolvedHistoryEntry<Value>
+          ): CompanionResolution => {
+            const forwardSteps: SelectiveForwardStep[] = [];
+
+            for (const item of claimChanges) {
+              const steps = stepsOfChange(
+                item.before,
+                item.change,
+                schema.isSetValued
+              );
+
+              if (steps === null) return rebaseFailed;
+              forwardSteps.push({
+                after: item.after,
+                base: item.before,
+                records: getInternalDocumentChangeRecords(item.change),
+                steps,
+              });
+            }
+
+            return finishRebase(
+              rebaseSelectiveEntryToHead(
+                [claimedEntry],
+                0,
+                currentDoc,
+                schema.isSetValued,
+                'block',
+                forwardSteps
+              ),
+              nonSessionEffects(claimedEntry.batch.effects),
+              interveningChanges
+            );
+          };
 
           if (direction === 'undo' || pending?.phase === 'attached') {
             const { entries } = resolveHistoryStackEntries(
@@ -2849,103 +3089,75 @@ const createHistoryPlugin = <
             );
 
             if (targetIndex === -1) {
-              return { change: DocumentChange.empty, effects: [] };
+              return pending?.entry
+                ? rebaseEntryOverJournal(pending.entry)
+                : rebaseFailed;
             }
 
             if (targetIndex === 0) {
               const live = entries[0];
+              const refusal = historyRefusalOf(live.batch);
 
-              if (historyRefusalOf(live.batch)) {
-                return { change: DocumentChange.empty, effects: [] };
+              if (refusal) {
+                return {
+                  missingParents: refusal.missingParents,
+                  ok: false,
+                  reason: refusal.reason,
+                };
               }
 
               return {
                 change: keptHistoryChange(editor, live.batch.change),
-                effects: live.batch.effects.filter(
-                  (effect) =>
-                    getEffectTypeRuntime(effect.type).history !== 'session'
-                ),
+                effects: nonSessionEffects(live.batch.effects),
+                ok: true,
               };
             }
 
-            const rebased = rebaseSelectiveEntryToHead(
-              entries,
-              targetIndex,
-              currentDoc,
-              schema.isSetValued,
-              'skip'
-            );
+            const followingChanges: DocumentChange[] = [];
 
-            if (!rebased.ok) {
-              return { change: DocumentChange.empty, effects: [] };
+            for (let j = targetIndex - 1; j >= 0; j -= 1) {
+              try {
+                followingChanges.push(
+                  entries[j].batch.change.invert(entries[j].base)
+                );
+              } catch {
+                // Skip uninvertible intermediate entries when mapping companion effects.
+              }
             }
 
-            const targetEffects = entries[targetIndex].batch.effects.filter(
-              (effect) =>
-                getEffectTypeRuntime(effect.type).history !== 'session'
-            );
-
-            return {
-              change: keptHistoryChange(editor, rebased.change),
-              effects:
-                targetEffects.length > 0
-                  ? mapSessionReplayEffects(targetEffects, [
-                      documentChangeBetween(
-                        entries[targetIndex].base,
-                        currentDoc,
-                        { isSetValued: schema.isSetValued }
-                      ),
-                    ])
-                  : [],
-            };
-          }
-
-          if (pending?.phase !== 'detached' || !pending.entry) {
-            return { change: DocumentChange.empty, effects: [] };
-          }
-
-          const claimed = pending.entry;
-          const forward = documentChangeBetween(claimed.base, currentDoc, {
-            isSetValued: schema.isSetValued,
-          });
-          const forwardSteps = stepsOfChange(
-            claimed.base,
-            forward,
-            schema.isSetValued
-          );
-          const rebased = forwardSteps
-            ? rebaseSelectiveEntryToHead(
-                [claimed],
-                0,
+            return finishRebase(
+              rebaseSelectiveEntryToHead(
+                entries,
+                targetIndex,
                 currentDoc,
                 schema.isSetValued,
-                'skip',
-                [
-                  {
-                    after: currentDoc,
-                    base: claimed.base,
-                    records: getInternalDocumentChangeRecords(forward),
-                    steps: forwardSteps,
-                  },
-                ]
-              )
-            : null;
-
-          if (!rebased?.ok) {
-            return { change: DocumentChange.empty, effects: [] };
+                'block'
+              ),
+              nonSessionEffects(entries[targetIndex].batch.effects),
+              followingChanges
+            );
           }
 
-          const claimedEffects = claimed.batch.effects.filter(
-            (effect) => getEffectTypeRuntime(effect.type).history !== 'session'
-          );
+          return pending?.phase === 'detached' && pending.entry
+            ? rebaseEntryOverJournal(pending.entry)
+            : rebaseFailed;
+        };
 
-          return {
-            change: keptHistoryChange(editor, rebased.change),
-            effects:
-              claimedEffects.length > 0
-                ? mapSessionReplayEffects(claimedEffects, [forward])
-                : [],
-          };
+        const finishApplied = (
+          blocked: HistoryOutcome | null
+        ): HistoryResult => {
+          const receipt = runtime.preparedReplays.get(request);
+          runtime.preparedReplays.delete(request);
+          if (holdsClaim()) {
+            settleStatus('blocked');
+            return blocked ?? FAILED_HISTORY_RESULT;
+          }
+          const result = Object.freeze({
+            status: 'applied',
+          }) satisfies HistorySettlement;
+
+          if (receipt) recordEditorHistoryReplayReceipt(result, receipt);
+          return result;
         };
 
         const settle = (
@@ -2961,7 +3173,7 @@ const createHistoryPlugin = <
                   : ownerResult;
             }
             if (ownerResult.status === 'blocked') {
-              settleBlocked();
+              settleStatus('blocked');
               return ownerResult;
             }
 
@@ -2980,9 +3192,9 @@ const createHistoryPlugin = <
               if (survivingLegacyRecords.empty) {
                 const editedDuringClaim =
                   captureHistoryState(editor)?.pendingReplay?.edited === true;
-                settleSkipped();
+                settleStatus('skipped');
                 if (holdsClaim()) {
-                  settleBlocked();
+                  settleStatus('blocked');
                   return FAILED_HISTORY_RESULT;
                 }
                 return editedDuringClaim || ownerResult.cascade === false
@@ -2992,76 +3204,85 @@ const createHistoryPlugin = <
                     ? replaySelective(direction, scopedReplayOptions, false)
                     : replayHead(direction, false, scopedReplayOptions);
               }
-              getEditorRuntime(owner).update(
-                (tx) => {
-                  runHistoricUpdate(editor, root, tx, entry.batch, () => {
-                    applyDocumentChange(owner, survivingLegacyRecords);
-                  });
-                  tx.annotations.set(historyReplaySettlement, {
-                    request,
-                    status: 'applied',
-                  });
-                },
-                { ignoreGuardRefusals: true }
+              const legacyAccessBlocked = checkCompanionAccess(
+                survivingLegacyRecords,
+                [],
+                currentDoc
               );
-              const receipt = runtime.preparedReplays.get(request);
-              runtime.preparedReplays.delete(request);
-              if (holdsClaim()) {
-                settleBlocked();
-                return FAILED_HISTORY_RESULT;
-              }
-              const result = Object.freeze({
-                status: 'applied',
-              }) satisfies HistorySettlement;
 
-              if (receipt) recordEditorHistoryReplayReceipt(result, receipt);
-              return result;
+              if (legacyAccessBlocked) {
+                settleStatus('blocked');
+                return legacyAccessBlocked;
+              }
+              return finishApplied(
+                blockedOf(
+                  editor,
+                  (tx) => {
+                    applyCompanion(tx, survivingLegacyRecords, []);
+                    tx.annotations.set(historyReplaySettlement, {
+                      request,
+                      status: 'applied',
+                    });
+                  },
+                  { origin: replayOrigin }
+                )
+              );
             }
 
             const companion = resolveCompanionForApply(currentDoc);
+
+            if (!companion.ok) {
+              settleStatus('blocked');
+              return Object.freeze({
+                ...(companion.missingParents?.length
+                  ? {
+                      missingParents: Object.freeze([
+                        ...companion.missingParents,
+                      ]),
+                    }
+                  : {}),
+                reason: companion.reason,
+                status: 'blocked',
+              });
+            }
+
+            const settlementAccessBlocked = checkCompanionAccess(
+              companion.change,
+              companion.effects,
+              currentDoc
+            );
+
+            if (settlementAccessBlocked) {
+              settleStatus('blocked');
+              return settlementAccessBlocked;
+            }
+
             const replayedEffect = createEditorEffect(
               sessionEffect.type,
               ownerResult.value
             );
-            getEditorRuntime(owner).update(
-              (tx) => {
-                runHistoricUpdate(editor, root, tx, entry.batch, () => {
-                  if (!companion.change.empty) {
-                    applyDocumentChange(owner, companion.change);
-                  }
-                  for (const companionEffect of companion.effects) {
-                    emitAnyEditorEffect(
-                      owner,
-                      companionEffect.type,
-                      companionEffect.value
-                    );
-                  }
-                  emitAnyEditorEffect(
-                    owner,
-                    replayedEffect.type,
-                    replayedEffect.value
-                  );
-                });
-                tx.annotations.set(historyReplaySettlement, {
-                  request,
-                  status: 'applied',
-                });
-              },
-              { ignoreGuardRefusals: true }
+            const hasCompanion =
+              !companion.change.empty || companion.effects.length > 0;
+            const applySettlement = (tx: EditorUpdateTransaction) => {
+              applyCompanion(
+                tx,
+                companion.change,
+                companion.effects,
+                replayedEffect
+              );
+              tx.annotations.set(historyReplaySettlement, {
+                request,
+                status: 'applied',
+              });
+            };
+            return finishApplied(
+              hasCompanion
+                ? blockedOf(editor, applySettlement, { origin: replayOrigin })
+                : (getEditorRuntime(owner).update(applySettlement, {
+                    ignoreGuardRefusals: true,
+                  }),
+                  null)
             );
-
-            const receipt = runtime.preparedReplays.get(request);
-            runtime.preparedReplays.delete(request);
-            if (holdsClaim()) {
-              settleBlocked();
-              return FAILED_HISTORY_RESULT;
-            }
-            const result = Object.freeze({
-              status: 'applied',
-            }) satisfies HistorySettlement;
-
-            if (receipt) recordEditorHistoryReplayReceipt(result, receipt);
-            return result;
           } catch (error) {
             runtime.preparedReplays.delete(request);
             return fail(error);
@@ -3091,10 +3312,7 @@ const createHistoryPlugin = <
         } catch (error) {
           return fail(error);
         }
-        if (
-          typeof (ownerResult as { then?: unknown } | null | undefined)
-            ?.then !== 'function'
-        ) {
+        if (!isThenable(ownerResult)) {
           return settle(ownerResult as EditorEffectHistoryReplayResult);
         }
 
