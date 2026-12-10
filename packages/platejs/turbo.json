@@ -9494,6 +9494,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:details",
+        "source-hash:partition:find",
         "source-hash:partition:testing",
         "source-hash:partition:toc",
         "source-hash:test-harness"

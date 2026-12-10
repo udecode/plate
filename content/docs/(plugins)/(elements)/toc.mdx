@@ -14,6 +14,9 @@ docs:
 
 - Automatically generates a table of contents from document headings
 - Indents each entry by its heading level, 1 to 6
+- View-local heading-section folding with clickable fold placeholders and nested fold memory
+- Non-destructive section hoisting through `EditorLens` with live ancestor breadcrumbs
+- Automatic unfold on TOC navigation, selection, and `FindKit` search matches
 - Smooth scrolling to headings
 - Keyboard-accessible heading navigation with `Enter` and `Space`
 
@@ -189,9 +192,19 @@ same read.
 
 ### `TocPlugin`
 
-Plugin for the table of contents element. It has no options; its
-[`read.headings()`](#editorplugintocpluginreadheadings) lists the headings, and
-a [read override](#custom-heading-list) changes them.
+Plugin for the table of contents element. Its
+[`read.headings()`](#editorplugintocpluginreadheadings) lists the headings (a
+[read override](#custom-heading-list) changes them), and its view-local outline
+API backs heading-section folding, section hoisting (`TocHoistLensView`), and
+automatic unfold on `editor.api.dom.reveal(...)`.
+
+**Options**
+
+- `autoUnfoldOnSelection` (`boolean` *(optional)*):
+  Unfold enclosing heading sections when selection enters a hidden block.
+  - **Default:** `true`
+- `renderFoldPlaceholder` (`TocFoldPlaceholderRenderer | null` *(optional)*):
+  Render a replacement widget below a collapsed heading. Configured by `TocKit`.
 
 ### `TocElement`
 
@@ -214,6 +227,17 @@ Scroll options belong to the copied view. The heading list belongs to `TocPlugin
 
 Lists the document's headings in document order. The copied TOC renders this
 list, and the static TOC and Word export read it through `BaseTocPlugin`.
+
+### Outline folding and hoisting API
+
+`BaseTocPlugin` and `TocPlugin` manage view-local `FoldController` and
+`HoistController` instances per mounted view and root without mutating the
+document or static exports:
+
+- `api.fold(target)` / `api.unfold(target)` / `api.toggleFold(target)` / `api.foldAll(options?)` / `api.unfoldAll()`: Collapse or expand heading sections by `NodeKey`, block `id`, `Path`, or `FoldAnchor`.
+- `api.isFolded(target)` / `api.foldRegion(target)` / `api.foldSnapshot()` / `api.foldController()`: Inspect collapsed state and subscribe from custom UI.
+- `api.hoist(target)` / `api.unhoist()` / `api.zoomOut()` / `api.hoistState()` / `api.hoistController()`: Zoom the current view into a heading section and navigate live ancestor breadcrumbs.
+- `useTocFoldSnapshot()` / `useTocHoistState()` / `TocHoistLensView` (`platejs/toc/react`): React hooks and lens wrapper used by `TocElement`, `TocSidebar`, and `TocKit`.
 
 ### `readTocHeadings`
 

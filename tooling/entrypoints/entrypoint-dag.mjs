@@ -100,7 +100,7 @@ export const publicFeatureDependencies = Object.freeze({
   'prompt-editor': ['mention'],
   reference: [],
   table: ['authored', 'dom'],
-  toc: ['standard/basic-nodes', 'pagination'],
+  toc: ['standard/basic-nodes', 'outline', 'pagination'],
 });
 
 export const publicFeatureReactEntrypoints = Object.freeze([
@@ -137,7 +137,7 @@ const standardReactDependencies = {
   'format-painter': ['standard/basic-styles'],
   ink: ['dom'],
   table: ['authored', 'dom'],
-  toc: ['pagination/react'],
+  toc: ['outline', 'pagination/react'],
 };
 
 const standardReactPeerDependencies = {
