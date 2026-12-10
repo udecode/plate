@@ -484,10 +484,11 @@ function LassoNib() {
   );
 }
 
-function RulerGlyph() {
+function RulerGlyph({ className }: { className?: string }) {
   return (
     <svg
       aria-hidden
+      className={className}
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1674,7 +1675,7 @@ export function InkDock() {
             <div
               aria-hidden={collapsed || undefined}
               className={cn(
-                'flex h-full w-max shrink-0 items-center gap-0.5 px-2 transition-[opacity,filter,transform] ease-[cubic-bezier(0.22,0.9,0.16,1)] motion-reduce:transition-none sm:gap-1 sm:px-2.5',
+                'flex h-full w-max shrink-0 items-center gap-0.5 px-1.5 transition-[opacity,filter,transform] ease-[cubic-bezier(0.22,0.9,0.16,1)] motion-reduce:transition-none sm:gap-1 sm:px-2.5',
                 collapsed
                   ? 'pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 scale-[0.92] opacity-0 blur-[6px] duration-200'
                   : 'relative scale-100 opacity-100 blur-0 delay-75 duration-[340ms]'
@@ -1686,11 +1687,14 @@ export function InkDock() {
                 {tools.map((item) => (
                   <ToolbarButton
                     aria-label={item.label}
-                    className={
+                    className={cn(
                       item.kind === 'lasso' || item.kind === 'laser'
                         ? 'my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 [&_svg]:size-4.5!'
-                        : 'h-11 w-8 items-end justify-center overflow-hidden rounded-none bg-transparent p-0 hover:bg-transparent aria-pressed:bg-transparent [&_svg]:h-11! [&_svg]:w-6.5! [&_svg]:translate-y-2.5 [&_svg]:drop-shadow-[0_1px_1px_rgba(0,0,0,0.14)] [&_svg]:transition-[transform,filter] [&_svg]:duration-300 [&_svg]:ease-[cubic-bezier(0.175,0.885,0.32,1.1)] hover:[&_svg]:translate-y-1 aria-pressed:[&_svg]:translate-y-0 aria-pressed:[&_svg]:drop-shadow-[0_4px_6px_rgba(0,0,0,0.22)] motion-reduce:[&_svg]:transition-none'
-                    }
+                        : 'h-11 w-8 items-end justify-center overflow-hidden rounded-none bg-transparent p-0 hover:bg-transparent aria-pressed:bg-transparent [&_svg]:h-11! [&_svg]:w-6.5! [&_svg]:translate-y-2.5 [&_svg]:drop-shadow-[0_1px_1px_rgba(0,0,0,0.14)] [&_svg]:transition-[transform,filter] [&_svg]:duration-300 [&_svg]:ease-[cubic-bezier(0.175,0.885,0.32,1.1)] hover:[&_svg]:translate-y-1 aria-pressed:[&_svg]:translate-y-0 aria-pressed:[&_svg]:drop-shadow-[0_4px_6px_rgba(0,0,0,0.22)] motion-reduce:[&_svg]:transition-none',
+                      item.kind === 'laser' &&
+                        activeKind !== 'laser' &&
+                        'max-sm:hidden'
+                    )}
                     key={item.kind}
                     onClick={(event) =>
                       setKind(
@@ -1707,7 +1711,7 @@ export function InkDock() {
                 ))}
                 <ToolbarButton
                   aria-label="Ruler"
-                  className="my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 [&_svg]:size-4.5!"
+                  className="my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 max-sm:hidden [&_svg]:size-4.5!"
                   data-slot="ink-ruler-toggle"
                   onClick={() =>
                     editor
@@ -1725,13 +1729,15 @@ export function InkDock() {
                 aria-hidden
                 className={cn(
                   'h-5 w-px shrink-0 bg-border/80 sm:mx-0.5',
-                  activeKind === 'lasso' && 'hidden sm:block'
+                  (activeKind === 'lasso' || activeKind === 'laser') &&
+                    'hidden sm:block'
                 )}
               />
               <div
                 className={cn(
                   'flex items-center justify-between gap-1.5 sm:w-[13.5rem]',
-                  activeKind === 'lasso' && 'hidden sm:flex'
+                  (activeKind === 'lasso' || activeKind === 'laser') &&
+                    'hidden sm:flex'
                 )}
               >
                 {activeBrush ? (
@@ -2048,6 +2054,49 @@ export function InkDock() {
                     />
                   </>
                 )}
+                <button
+                  aria-pressed={rulerVisible}
+                  className="flex h-8 items-center justify-between gap-3 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:text-accent-foreground sm:hidden"
+                  data-slot="ink-ruler-toggle-mobile"
+                  onClick={() =>
+                    editor
+                      .plugin(InkPlugin)
+                      .api.setRuler({ visible: !rulerVisible })
+                  }
+                  onMouseDown={keepFocus}
+                  title="Ruler (R)"
+                  type="button"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <RulerGlyph className="size-4" />
+                    Ruler
+                  </span>
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'flex h-4 w-7 shrink-0 items-center rounded-full bg-input p-0.5 transition-colors',
+                      rulerVisible && 'bg-primary'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'size-3 rounded-full bg-background shadow-sm transition-transform',
+                        rulerVisible && 'translate-x-3'
+                      )}
+                    />
+                  </span>
+                </button>
+                <button
+                  className="flex h-8 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:hidden"
+                  data-slot="ink-laser-tool-mobile"
+                  onClick={() => setKind('laser', false)}
+                  onMouseDown={keepFocus}
+                  title="Laser (K)"
+                  type="button"
+                >
+                  <ZapIcon className="size-4" />
+                  Laser pointer
+                </button>
                 <button
                   aria-pressed={fingerDraws}
                   className="flex h-8 items-center justify-between gap-3 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:text-accent-foreground"
