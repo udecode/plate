@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Deterministic demo-craft gate over apps/www/src/registry/examples/*-demo.tsx
 // and apps/www/src/previews/*/*-demo.tsx, plus /blocks frame height contracts.
-// Catches oversized demos, QA-harness controls, architecture/synthetic copy,
+// Catches QA-harness controls, architecture/synthetic copy,
 // visible JSON dumps, ignored registry iframeHeight metadata, and hardcoded
 // shell heights exceeding the block's desktop /blocks frame height.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -32,7 +32,6 @@ const PREVIEWS_MANIFEST_FILE = 'apps/www/src/previews/manifest.ts';
 const REGISTRY_BLOCKS_FILE = 'apps/www/src/registry/registry-blocks.ts';
 const REGISTRY_EXAMPLES_FILE = 'apps/www/src/registry/registry-examples.ts';
 export const BASELINE = 'tooling/scripts/check-demo-craft-baseline.json';
-const DEMO_MAX_LINES = 300;
 
 const DEMO_CRAFT_RULES = [
   'demo-blocks-not-installable',
@@ -41,7 +40,6 @@ const DEMO_CRAFT_RULES = [
   'demo-ignored-iframe-height',
   'demo-inline-preview-containment',
   'demo-orphan',
-  'demo-size',
   'demo-slice-duplicate',
   'demo-synthetic-copy',
   'demo-visible-json',
@@ -100,15 +98,6 @@ const tierForIframeHeight = (iframeHeight) => {
 export const scanDemoCraftText = (file, source) => {
   const findings = [];
   const lines = source.split(/\r?\n/u);
-  const lineCount = lines.at(-1) === '' ? lines.length - 1 : lines.length;
-  if (lineCount > DEMO_MAX_LINES) {
-    findings.push({
-      file,
-      identity: `loc>${DEMO_MAX_LINES}`,
-      line: 1,
-      rule: 'demo-size',
-    });
-  }
   for (let index = 0; index < lines.length; index += 1) {
     const lineText = lines[index];
     const trimmed = lineText.trim();

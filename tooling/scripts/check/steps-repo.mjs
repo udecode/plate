@@ -521,9 +521,9 @@ export const steps = [
     land: true,
     private: true,
     run: 'node tooling/scripts/ceo/check-surface-budget.mjs --land',
-    fix: 'Remove new plitejs/internal bridges, extract >150 LOC custom template glue or >1000 LOC pure-TS registry engines, avoid new >1000 LOC monoliths in core/tooling/business/src, or add a hack disposition tag to newly done plite-substrate.md rows (run node tooling/scripts/ceo/check-surface-budget.mjs --lower after shrinking debt)',
+    fix: 'Remove new plitejs/internal bridges, move new *-engine.ts registry engines to platejs/plitejs, remove unsafe runtime internals probes, or add a hack disposition tag to newly done plite-substrate.md rows (run node tooling/scripts/ceo/check-surface-budget.mjs --lower after shrinking debt)',
     invariant:
-      'plitejs/internal bridges, custom >150 LOC template glue, >1000 LOC pure-TS registry engines, giant core/tooling/business files, and undisposed done substrate hacks only shrink.',
+      'plitejs/internal bridges, *-engine.ts registry engines, unsafe internals probes, and undisposed done substrate hacks only shrink.',
     affected: (files) =>
       touches(
         'business/src/',
