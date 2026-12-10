@@ -232,8 +232,8 @@ const SURFACES_BY_ROOT_NODE_KEY = new WeakMap<
 >();
 const RETIRED_HOSTS_BY_ROOT = new WeakMap<HTMLElement, WeakSet<HTMLElement>>();
 
-const isShadowRootNode = (
-  value: Document | ShadowRoot | undefined
+export const isShadowRootNode = (
+  value: Node | null | undefined
 ): value is ShadowRoot =>
   Boolean(value && value.nodeType === 11 && 'host' in value);
 

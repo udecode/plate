@@ -622,6 +622,7 @@ export type {
   EditorLifecycleErrorSink,
   EditorNextOptions,
   HistoryApi,
+  HistoryBatchEntry,
   HistorySessionOwner,
   HistorySessionReplay,
   EditorNodeChangeContext,

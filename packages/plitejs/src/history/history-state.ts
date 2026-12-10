@@ -28,6 +28,7 @@ import type { KeptWrap } from '../core/change/root-change';
 import { isElementNode, type JsonNode, nodeProps } from '../core/change/tokens';
 import { extractV4Between } from '../core/change/v4/extract';
 import { cloneFrozen } from '../core/clone';
+import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { MAIN_ROOT_KEY } from '../core/public-root';
 import { getEditorDocumentValue } from '../core/public-state';
 import { recordOpsToJson } from '../core/record-store';
@@ -1387,18 +1388,38 @@ export const settlePendingHistoryReplay = <V extends Value>(
   const undos = resolveAll(editor, drops, store.undos);
   const redos = resolveAll(editor, drops, listed);
   if (input.status === 'skipped') {
+    const skippedBranches = settleSkippedSessionBranches({
+      direction: pending.direction,
+      identity: pending.identity,
+      listed,
+      maxDepth: store.maxDepth,
+      rebuildBranch,
+      redos,
+      storeRedos: store.redos,
+      undos,
+    });
+    const skippedSource =
+      pending.direction === 'undo' ? undos.entries : redos.entries;
+    const skippedEntry = skippedSource.find(
+      (c) => c.identity === pending.identity
+    );
+    const needsRebase = Boolean(
+      skippedEntry && !skippedEntry.batch.change.empty
+    );
+    const currentDoc = needsRebase
+      ? getEditorDocumentValue(getEditorRuntimeOwner(editor))
+      : undefined;
+
     publish(editor, withDrops(store, drops), {
       pendingReplay: null,
-      ...settleSkippedSessionBranches({
-        direction: pending.direction,
-        identity: pending.identity,
-        listed,
-        maxDepth: store.maxDepth,
-        rebuildBranch,
-        redos,
-        storeRedos: store.redos,
-        undos,
-      }),
+      redos:
+        needsRebase && currentDoc && pending.direction === 'redo'
+          ? rebaseOnto(editor, drops, skippedBranches.redos, currentDoc)
+          : skippedBranches.redos,
+      undos:
+        needsRebase && currentDoc && pending.direction === 'undo'
+          ? rebaseOnto(editor, drops, skippedBranches.undos, currentDoc)
+          : skippedBranches.undos,
     });
     return null;
   }

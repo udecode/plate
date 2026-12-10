@@ -235,6 +235,12 @@ export type EditorHistoryRuntime = Readonly<{
   ) => readonly string[];
   forgetStep: (step: string) => boolean;
   hasPendingReplay: () => boolean;
+  hasSessionFlushOwners: (editor: Editor) => boolean;
+  withPreFlushedSession: <T>(
+    editor: Editor,
+    direction: 'redo' | 'undo',
+    fn: () => T
+  ) => T;
   headRoots: (
     direction: 'redo' | 'undo',
     filter?: HistoryScopeFilter,

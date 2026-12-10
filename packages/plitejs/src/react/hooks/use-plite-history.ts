@@ -16,7 +16,11 @@ import type {
   NamedRootKey,
   RootKey,
 } from '../..';
-import { readEditorHistoryHeadRoots } from '../../core/public-state';
+import {
+  hasEditorHistorySessionFlushOwners,
+  readEditorHistoryHeadRoots,
+  withPreFlushedEditorHistorySession,
+} from '../../core/public-state';
 import { subscribeRootViewPresentation } from '../../core/root-target';
 import type { ViewPresentation } from '../../core/view-presentation';
 import { isComposingKeyEvent } from '../../dom';
@@ -245,17 +249,26 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
     };
   }, [presentation, source, updateGates]);
 
-  const historyEditor = follows
-    ? (openView(gates?.undo) ?? openView(gates?.redo))
-    : fixedView;
+  const undoView = follows ? openView(gates?.undo) : fixedView;
+  const redoView = follows ? openView(gates?.redo) : fixedView;
   const shown = providedEditor || follows ? true : (target?.shown ?? false);
-  const readOnly = useEditorSelector(
-    historyEditor ?? source,
+  const undoReadOnly = useEditorSelector(
+    undoView ?? source,
     (current) => current.read.view.isReadOnly(),
     { dependsOn: 'readOnly' }
   );
-  const composing = useEditorSelector(
-    historyEditor ?? source,
+  const redoReadOnly = useEditorSelector(
+    redoView ?? source,
+    (current) => current.read.view.isReadOnly(),
+    { dependsOn: 'readOnly' }
+  );
+  const undoComposing = useEditorSelector(
+    undoView ?? source,
+    (current) => current.read.view.isComposing(),
+    { dependsOn: 'composing' }
+  );
+  const redoComposing = useEditorSelector(
+    redoView ?? source,
     (current) => current.read.view.isComposing(),
     { dependsOn: 'composing' }
   );
@@ -267,26 +280,31 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
 
   const applyHistory = useCallback(
     (direction: HistoryDirection) => {
-      const editor = follows
-        ? contextScope &&
-          openView(
-            readHistoryGate(contextScope, direction, undefined, replayOptions)
-          )
-        : (providedEditor ??
-          (targetContext && fixedRoot
-            ? targetContext.getRootTarget(fixedRoot)?.view
-            : undefined));
+      const flushTarget = providedEditor ?? source;
+      const run = () => {
+        const editor = follows
+          ? contextScope &&
+            openView(
+              readHistoryGate(contextScope, direction, undefined, replayOptions)
+            )
+          : (providedEditor ??
+            (targetContext && fixedRoot
+              ? targetContext.getRootTarget(fixedRoot)?.view
+              : undefined));
 
-      return editor
-        ? applyModelOwnedHistoryIntent({
-            direction,
-            editor,
-            focusPolicy,
-            origin: 'control',
-            replayOptions,
-            rootCheck: follows ? 'check' : 'skip',
-          })
-        : false;
+        return editor
+          ? applyModelOwnedHistoryIntent({
+              direction,
+              editor,
+              focusPolicy,
+              origin: 'control',
+              replayOptions,
+              rootCheck: follows ? 'check' : 'skip',
+            })
+          : false;
+      };
+
+      return withPreFlushedEditorHistorySession(flushTarget, direction, run);
     },
     [
       contextScope,
@@ -295,6 +313,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       follows,
       providedEditor,
       replayOptions,
+      source,
       targetContext,
     ]
   );
@@ -308,45 +327,48 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
         revertOptions?.onMissingParent === undefined
           ? { ...revertOptions, onMissingParent }
           : revertOptions;
+      const flushTarget = providedEditor ?? source;
 
-      let editor: ReactRuntimeEditor | undefined;
+      return withPreFlushedEditorHistorySession(flushTarget, 'undo', () => {
+        let editor: ReactRuntimeEditor | undefined;
 
-      if (follows) {
-        if (!contextScope) {
+        if (follows) {
+          if (!contextScope) {
+            return Object.freeze({ reason: 'unmounted', status: 'blocked' });
+          }
+
+          const gate = readRevertGate(
+            contextScope,
+            revertTarget,
+            mergedOptions?.onMissingParent
+          );
+
+          if (gate.status === 'empty') {
+            return Object.freeze({ status: 'empty' });
+          }
+          if (gate.status === 'refused') {
+            return Object.freeze({ reason: gate.reason, status: 'blocked' });
+          }
+
+          editor = gate.view as ReactRuntimeEditor;
+        } else {
+          editor = (providedEditor ??
+            (targetContext && fixedRoot
+              ? targetContext.getRootTarget(fixedRoot)?.view
+              : undefined)) as ReactRuntimeEditor | undefined;
+        }
+
+        if (!editor) {
           return Object.freeze({ reason: 'unmounted', status: 'blocked' });
         }
 
-        const gate = readRevertGate(
-          contextScope,
-          revertTarget,
-          mergedOptions?.onMissingParent
-        );
-
-        if (gate.status === 'empty') {
-          return Object.freeze({ status: 'empty' });
-        }
-        if (gate.status === 'refused') {
-          return Object.freeze({ reason: gate.reason, status: 'blocked' });
-        }
-
-        editor = gate.view as ReactRuntimeEditor;
-      } else {
-        editor = (providedEditor ??
-          (targetContext && fixedRoot
-            ? targetContext.getRootTarget(fixedRoot)?.view
-            : undefined)) as ReactRuntimeEditor | undefined;
-      }
-
-      if (!editor) {
-        return Object.freeze({ reason: 'unmounted', status: 'blocked' });
-      }
-
-      return applyModelOwnedHistoryRevert({
-        editor,
-        focusPolicy,
-        options: mergedOptions,
-        origin: 'control',
-        target: revertTarget,
+        return applyModelOwnedHistoryRevert({
+          editor,
+          focusPolicy,
+          options: mergedOptions,
+          origin: 'control',
+          target: revertTarget,
+        });
       });
     },
     [
@@ -356,6 +378,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       follows,
       onMissingParent,
       providedEditor,
+      source,
       targetContext,
     ]
   );
@@ -371,8 +394,21 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
 
       const direction = getHistoryDirectionFromNativeEvent(event.nativeEvent);
 
-      if (!direction || readOnly || composing) return;
-      if (!pending && (direction === 'undo' ? !undoReady : !redoReady)) {
+      if (!direction) return;
+
+      const branchReadOnly = direction === 'undo' ? undoReadOnly : redoReadOnly;
+      const branchComposing =
+        direction === 'undo' ? undoComposing : redoComposing;
+
+      if (branchReadOnly || branchComposing) return;
+
+      const ready = direction === 'undo' ? undoReady : redoReady;
+
+      if (
+        !pending &&
+        !ready &&
+        !hasEditorHistorySessionFlushOwners(providedEditor ?? source)
+      ) {
         return;
       }
       if (!applyHistory(direction)) return;
@@ -381,15 +417,34 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       event.preventDefault();
       event.stopPropagation();
     },
-    [applyHistory, composing, pending, readOnly, redoReady, undoReady]
+    [
+      applyHistory,
+      pending,
+      providedEditor,
+      redoComposing,
+      redoReadOnly,
+      redoReady,
+      source,
+      undoComposing,
+      undoReadOnly,
+      undoReady,
+    ]
   );
 
   return useMemo(
     () => ({
       canRedo:
-        shown && !readOnly && !composing && pending === null && redoReady,
+        shown &&
+        !redoReadOnly &&
+        !redoComposing &&
+        pending === null &&
+        redoReady,
       canUndo:
-        shown && !readOnly && !composing && pending === null && undoReady,
+        shown &&
+        !undoReadOnly &&
+        !undoComposing &&
+        pending === null &&
+        undoReady,
       onKeyDown,
       pending,
       redo,
@@ -397,15 +452,17 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       undo,
     }),
     [
-      composing,
       onKeyDown,
       pending,
-      readOnly,
       redo,
+      redoComposing,
+      redoReadOnly,
       redoReady,
       revert,
       shown,
       undo,
+      undoComposing,
+      undoReadOnly,
       undoReady,
     ]
   );

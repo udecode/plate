@@ -69,48 +69,51 @@ An otherwise-compatible automatic native edit that arrives after the `newBatchDe
 
 ## External history effects
 
-Use one local effect when undo or redo must replay state outside the document.
-The `history` value owns its replay callback, so a replayable effect cannot be
-declared without the code that settles it.
+Use a session effect (`history: "session"`) when undo or redo must replay state
+outside the document. Bind its live `replay` (and optional synchronous
+pre-replay `flush`) handler on each editor instance through
+`editor.api.history.register`:
 
 ```typescript
-import { createEditor, defineEffect, definePlugin } from "platejs";
+import { createEditor, defineEffect } from "platejs";
 
 type Transition = Readonly<{ previous: string; value: string }>;
 
 const externalValue = { current: "" };
 const externalValueEffect = defineEffect<Transition>({
-  history: {
-    replay: (_editor, transition) => {
-      if (externalValue.current !== transition.previous) {
-        return { reason: "external-value-changed", status: "blocked" };
-      }
-
-      externalValue.current = transition.value;
-      return { status: "applied", value: transition };
-    },
-  },
+  history: "session",
   invert: ({ previous, value }) => ({ previous: value, value: previous }),
   key: "external-value.set",
 });
-const ExternalValuePlugin = definePlugin("externalValue", {
-  effectTypes: [externalValueEffect],
+const editor = createEditor();
+const dispose = editor.api.history.register(externalValueEffect, {
+  replay: (transition) => {
+    if (externalValue.current !== transition.previous) {
+      return { reason: "external-value-changed", status: "blocked" };
+    }
+
+    externalValue.current = transition.value;
+    return { status: "applied", value: transition };
+  },
 });
-const editor = createEditor({ plugins: [ExternalValuePlugin] });
 
 const previous = externalValue.current;
 externalValue.current = "saved";
 editor.api.history.record(externalValueEffect, { previous, value: "saved" });
+dispose();
 ```
 
-Record the step with `editor.api.history.record` outside `editor.read(...)` and
-`editor.update(...)`, once the external value has changed. `tx.effects.emit` throws on an effect that
-owns a replay. The effect is local, effect-only, excluded from serialized
-History, and never merged with another batch. Return
-`{ status: "blocked", reason }` when the external owner cannot apply the
-transition. An applied result returns the exact
-transition the owner applied, including any canonical value returned by that
-owner.
+Registering an owner dynamically admits the session effect without a plugin
+`effectTypes` declaration, stacks multiple registrations in LIFO order, and
+returns an idempotent disposer. Record the step with `editor.api.history.record`
+outside `editor.read(...)` and `editor.update(...)`, once the external value has
+changed. `tx.effects.emit` throws on a session effect. The step is local,
+effect-only, excluded from serialized History, and never merged with another
+batch. Return `{ status: "blocked", reason }` when the owner cannot apply the
+transition, or `{ status: "skipped", reason?, cascade? }` to drop a stale step
+and continue to the next entry (`cascade: false` drops the step without
+cascading). An applied result returns the exact transition the owner applied,
+including any canonical value returned by that owner.
 
 ## Record a write that is still running
 
@@ -126,7 +129,6 @@ returns the exact transition the server applied.
 import {
   createEditor,
   defineEffect,
-  definePlugin,
   type EditorEffectHistoryReplayResult,
 } from "platejs";
 
@@ -159,24 +161,23 @@ const writeCell = async (
 };
 
 const cellEditEffect = defineEffect<CellEdit>({
-  history: {
-    replay: async (_editor, edit, { firstWrite }) => {
-      const first = await firstWrite?.catch(() => null);
-
-      if (first?.status === "blocked") {
-        return { status: "applied", value: edit };
-      }
-
-      return writeCell(first ? invertCellEdit(first.value) : edit);
-    },
-  },
+  history: "session",
   invert: invertCellEdit,
   key: "database.cell-edit",
 });
-const CellEditPlugin = definePlugin("cellEdit", {
-  effectTypes: [cellEditEffect],
+const editor = createEditor();
+
+editor.api.history.register(cellEditEffect, {
+  replay: async (edit, { firstWrite }) => {
+    const first = await firstWrite?.catch(() => null);
+
+    if (first?.status === "blocked") {
+      return { status: "applied", value: edit };
+    }
+
+    return writeCell(first?.status === "applied" ? invertCellEdit(first.value) : edit);
+  },
 });
-const editor = createEditor({ plugins: [CellEditPlugin] });
 
 const edit = { cellId: "a1", previous: "Draft", value: "Final" };
 
@@ -411,19 +412,24 @@ complete batch. Live-session batches are effect-only, local to the current
 session, excluded from serialized History, and never merged with another
 batch.
 
+#### `editor.api.history.register(effect, owner): () => void`
+
+Register a live `replay` and/or synchronous pre-replay `flush` owner for a
+`history: "session"` effect on this editor or lens scope. Registrations stack
+in LIFO order and return an idempotent disposer.
+
 #### `editor.api.history.record(effect, value, options?): HistoryRecordResult`
 
 Record one live-session step in its own update and return
-`{ status: "recorded" }`. A read-only view returns
-`{ status: "blocked", reason: "read-only" }`, and a guard that refuses the
-update returns its reason. `options.firstWrite` takes the promise of a write
-that is still running, as
+`{ status: "recorded" }`. A read-only view, a non-passthrough lens, or a guard
+that refuses the update returns `{ status: "blocked", reason }`.
+`options.firstWrite` takes the promise of a write that is still running, as
 [Record a write that is still running](#record-a-write-that-is-still-running)
 shows. `record` throws inside `editor.read(...)` or `editor.update(...)`, for
-an effect without a `replay` owner or that no installed plugin registers, and
-for a first write without a `then` method. History watches a first write
-before any other check, so its rejection still reports when `record` returns
-`blocked` or throws.
+an effect whose `history` policy is not `"session"`, for an effect without an
+active replay owner on this scope, and for a first write without a `then`
+method. History watches a first write before any other check, so its rejection
+still reports when `record` returns `blocked` or throws.
 
 #### `tx.history.restore(history): void`
 

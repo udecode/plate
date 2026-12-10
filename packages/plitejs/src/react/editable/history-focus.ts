@@ -18,11 +18,11 @@ import {
   type HistoryStepTarget,
   readHistoryStepSites,
 } from '../history-step-views';
-import { isElementDrawn } from './caret-engine';
 import {
   type EditableDOMRuntime,
   type EditableHistoryReplay,
   findFocusedExternalTextRuntime,
+  isRuntimeShown,
 } from './editable-dom-runtime';
 import {
   getEditorRuntimeOwner,
@@ -65,14 +65,6 @@ type HistoryFocusDecision =
 const NONE: HistoryFocusDecision = Object.freeze({ kind: 'none' });
 const RESTORE: HistoryFocusDecision = Object.freeze({ kind: 'restore' });
 
-// `checkVisibility` catches a closed `<details>`, which leaves the computed
-// styles of its content alone.
-const isShown = (element: HTMLElement) =>
-  !element.closest('[hidden], [inert]') &&
-  (typeof element.checkVisibility !== 'function' ||
-    element.checkVisibility()) &&
-  isElementDrawn(element);
-
 const isFocusablePane = (pane: EditableDOMRuntime) => {
   const element = pane.rootElement;
 
@@ -81,7 +73,7 @@ const isFocusablePane = (pane: EditableDOMRuntime) => {
     !!element &&
     !pane.readOnly &&
     !pane.editor.read.view.isReadOnly() &&
-    isShown(element)
+    isRuntimeShown(element)
   );
 };
 
@@ -191,7 +183,7 @@ const decideTarget = (
   if (target.kind === 'rebinding') {
     const element = target.pane.rootElement;
 
-    return element && isShown(element)
+    return element && isRuntimeShown(element)
       ? { kind: 'wait', mode: 'walk', selection, site }
       : RESTORE;
   }
@@ -311,7 +303,7 @@ const restoreHistoryFocus = (
         ((resolved?.kind === 'rebinding' &&
           !resolved.focusOwned &&
           !!resolved.pane.rootElement &&
-          isShown(resolved.pane.rootElement)) ||
+          isRuntimeShown(resolved.pane.rootElement)) ||
           (!resolved && views.isSiteBound(invokerSlot)))
       ) {
         waitForRebindingSlot(replay, views, invoker, site, {
@@ -413,7 +405,7 @@ const waitForRebindingSlot = (
           resolved?.kind === 'rebinding' &&
           !resolved.focusOwned &&
           resolved.pane.rootElement &&
-          isShown(resolved.pane.rootElement)
+          isRuntimeShown(resolved.pane.rootElement)
         ) {
           return;
         }

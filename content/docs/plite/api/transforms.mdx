@@ -586,8 +586,9 @@ writes (`collab: 'shared'`) record a canonical `set_register` change in
 Emit a typed `push` or `skip` effect. Installed state fields reduce effects
 during the same transaction. Effect descriptors define history policy,
 inversion, and mapping through canonical document changes. An effect defined
-with `history: { replay }` records through `editor.api.history.record` outside
-any update, and `emit` throws on it.
+with `history: "session"` binds its replay owner through
+`editor.api.history.register` and records through `editor.api.history.record`
+outside any update; `emit` throws on it.
 
 ## Correction methods
 

@@ -103,6 +103,7 @@
     "check:taint-legal-hold-crypto-shred-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/taint-legal-hold-crypto-shred-invariants.ts",
     "check:local-sync-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/local-sync-invariants.ts",
     "check:causal-undo-replay-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/causal-undo-replay-invariants.ts",
+    "check:history-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/history-invariants.ts",
     "check:workspace-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/workspace-invariants.ts",
     "check:multibuffer-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/multibuffer-invariants.ts",
     "check:workspace-transclusion-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/workspace-transclusion-invariants.ts",

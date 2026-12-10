@@ -14,6 +14,7 @@ import {
   isDOMElement,
   isDOMNode,
 } from '../../dom';
+import { isShadowRootNode } from '../../dom/foreign-surface';
 import {
   findForeignSurfaceRecord,
   subscribeEditorDOMScope,
@@ -104,19 +105,23 @@ export type UseGlobalHistoryShortcutsOptions = Readonly<{
   targetDocument?: Document | ShadowRoot | null;
 }>;
 
-const CONTENT_EDITABLE_SELECTOR =
-  '[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]';
-
 const BLOCKING_OVERLAY_ANCESTOR_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], dialog[open]';
 
 const OPEN_BLOCKING_OVERLAY_SELECTOR =
   'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
 
-const isShadowRootNode = (
-  value: Node | null | undefined
-): value is ShadowRoot =>
-  Boolean(value && value.nodeType === 11 && 'host' in value);
+const isInsideContentEditable = (element: Element): boolean => {
+  const nearest = closestShadowAware(element, '[contenteditable]');
+
+  if (nearest) {
+    const value = nearest.getAttribute('contenteditable');
+
+    return value !== null && value.toLowerCase() !== 'false';
+  }
+
+  return 'isContentEditable' in element && Boolean(element.isContentEditable);
+};
 
 const isScopeRef = (
   scope: UseGlobalHistoryShortcutsOptions['scope']
@@ -360,7 +365,7 @@ const handleGlobalHistoryKeyDown = ({
 
   if (
     targetElement &&
-    closestShadowAware(targetElement, CONTENT_EDITABLE_SELECTOR) &&
+    isInsideContentEditable(targetElement) &&
     !allowTextTarget
   ) {
     return;

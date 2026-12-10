@@ -61,15 +61,28 @@ export function useGlobalHistoryShortcuts(
             return true;
           }
 
+          if (
+            hasOverlayInShadowRoot(
+              context.targetElement,
+              options.targetDocument
+            )
+          ) {
+            return true;
+          }
+
           const targetRoot = context.targetElement?.getRootNode();
 
-          if (hasOverlayInShadowRoot(context.targetElement, targetRoot)) {
+          if (
+            targetRoot !== options.targetDocument &&
+            hasOverlayInShadowRoot(context.targetElement, targetRoot)
+          ) {
             return true;
           }
 
           const mountedRoot = overlayEditor?.api.dom.root?.()?.getRootNode();
 
           if (
+            mountedRoot !== options.targetDocument &&
             mountedRoot !== targetRoot &&
             hasOverlayInShadowRoot(context.targetElement, mountedRoot)
           ) {

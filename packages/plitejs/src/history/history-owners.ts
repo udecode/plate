@@ -22,19 +22,22 @@ type HistoryOwnerKeyEntry = {
   tokens: HistoryOwnerToken[];
 };
 
-type HistoryOwnerScope = {
-  byKey: Map<string, HistoryOwnerKeyEntry>;
-  tokens: HistoryOwnerToken[];
-};
-
 type AdmittedEffectEntry = {
   count: number;
   effect: EditorEffectType;
 };
 
-type HistoryOwnerTable = {
+type HistoryOwnerScope = {
   admitted: Map<string, AdmittedEffectEntry>;
+  byKey: Map<string, HistoryOwnerKeyEntry>;
+  tokens: HistoryOwnerToken[];
+};
+
+type HistoryOwnerTable = {
   flushing: boolean;
+  lensScopes: Set<WeakRef<object>>;
+  preFlushedScopes: Set<object>;
+  retained: Map<string, AdmittedEffectEntry>;
   scopes: WeakMap<object, HistoryOwnerScope>;
 };
 
@@ -58,8 +61,10 @@ const getOwnerTable = (editor: AnyEditor): HistoryOwnerTable => {
 
   if (!table) {
     table = {
-      admitted: new Map(),
       flushing: false,
+      lensScopes: new Set(),
+      preFlushedScopes: new Set(),
+      retained: new Map(),
       scopes: new WeakMap(),
     };
     HISTORY_OWNER_TABLES.set(runtimeOwner, table);
@@ -70,6 +75,45 @@ const getOwnerTable = (editor: AnyEditor): HistoryOwnerTable => {
 
 const peekOwnerTable = (editor: AnyEditor): HistoryOwnerTable | undefined =>
   HISTORY_OWNER_TABLES.get(getEditorRuntimeOwner(editor));
+
+const lookupAdmittedInTable = (
+  editor: AnyEditor,
+  table: HistoryOwnerTable | undefined,
+  key: string
+): EditorEffectType | undefined => {
+  if (!table) return undefined;
+
+  const retained = table.retained.get(key);
+
+  if (retained) return retained.effect;
+
+  const runtimeOwner = getEditorRuntimeOwner(editor);
+  const rootAdmitted = table.scopes.get(runtimeOwner)?.admitted.get(key);
+
+  if (rootAdmitted) return rootAdmitted.effect;
+
+  for (const ref of table.lensScopes) {
+    const scopeKey = ref.deref();
+
+    if (!scopeKey) {
+      table.lensScopes.delete(ref);
+      continue;
+    }
+
+    const scope = table.scopes.get(scopeKey);
+
+    if (!scope || scope.admitted.size === 0) {
+      table.lensScopes.delete(ref);
+      continue;
+    }
+
+    const found = scope.admitted.get(key);
+
+    if (found) return found.effect;
+  }
+
+  return undefined;
+};
 
 const assertNoEffectKeyCollision = (
   editor: AnyEditor,
@@ -86,25 +130,25 @@ const assertNoEffectKeyCollision = (
     );
   }
 
-  const existing = table.admitted.get(effect.key);
+  const existing = lookupAdmittedInTable(editor, table, effect.key);
 
-  if (existing && existing.effect !== effect) {
+  if (existing && existing !== effect) {
     throw new Error(
       `Editor effect "${effect.key}" is already registered by a different effect descriptor.`
     );
   }
 };
 
-const retainAdmitted = (
-  table: HistoryOwnerTable,
+const retainInMap = (
+  map: Map<string, AdmittedEffectEntry>,
   effect: EditorEffectType
 ): (() => void) => {
-  const existing = table.admitted.get(effect.key);
+  const existing = map.get(effect.key);
 
   if (existing) {
     existing.count += 1;
   } else {
-    table.admitted.set(effect.key, { count: 1, effect });
+    map.set(effect.key, { count: 1, effect });
   }
 
   let released = false;
@@ -112,11 +156,11 @@ const retainAdmitted = (
   return () => {
     if (released) return;
     released = true;
-    const current = table.admitted.get(effect.key);
+    const current = map.get(effect.key);
 
     if (!current || current.effect !== effect) return;
     if (current.count <= 1) {
-      table.admitted.delete(effect.key);
+      map.delete(effect.key);
     } else {
       current.count -= 1;
     }
@@ -158,15 +202,21 @@ export const registerHistorySessionOwner = <TValue>(
 
   assertNoEffectKeyCollision(editor, table, effect);
 
+  const runtimeOwner = getEditorRuntimeOwner(editor);
   const scopeKey = resolveScopeKey(editor);
   let scope = table.scopes.get(scopeKey);
 
   if (!scope) {
     scope = {
+      admitted: new Map(),
       byKey: new Map(),
       tokens: [],
     };
     table.scopes.set(scopeKey, scope);
+  }
+
+  if (scopeKey !== runtimeOwner && scope.admitted.size === 0) {
+    table.lensScopes.add(new WeakRef(scopeKey));
   }
 
   const token: HistoryOwnerToken = {
@@ -186,7 +236,7 @@ export const registerHistorySessionOwner = <TValue>(
   }
   keyEntry.tokens.push(token);
 
-  const releaseAdmitted = retainAdmitted(table, effect);
+  const releaseAdmitted = retainInMap(scope.admitted, effect);
 
   return () => {
     if (token.disposed) return;
@@ -219,12 +269,12 @@ export const getAdmittedSessionEffect = (
   editor: AnyEditor,
   key: string
 ): EditorEffectType | undefined =>
-  peekOwnerTable(editor)?.admitted.get(key)?.effect;
+  lookupAdmittedInTable(editor, peekOwnerTable(editor), key);
 
 export const retainAdmittedSessionEffect = (
   editor: AnyEditor,
   effect: EditorEffectType
-): (() => void) => retainAdmitted(getOwnerTable(editor), effect);
+): (() => void) => retainInMap(getOwnerTable(editor).retained, effect);
 
 const resolveReplayInScope = <TValue = unknown>(
   table: HistoryOwnerTable | undefined,
@@ -328,6 +378,45 @@ export const resolveHistorySessionReplay = <TValue = unknown>(
 export const isFlushingHistorySessionOwners = (editor: AnyEditor): boolean =>
   peekOwnerTable(editor)?.flushing === true;
 
+export const hasHistorySessionFlushOwners = (editor: AnyEditor): boolean => {
+  const scope = peekOwnerTable(editor)?.scopes.get(resolveScopeKey(editor));
+
+  if (!scope) return false;
+
+  for (const token of scope.tokens) {
+    if (!token.disposed && token.flush) return true;
+  }
+
+  return false;
+};
+
+/**
+ * Run `fn` after flushing the caller's session owners once, suppressing a
+ * second flush inside nested `history.undo`/`redo`/`revert` calls during the
+ * same synchronous turn.
+ */
+export const withPreFlushedHistorySession = <T>(
+  editor: AnyEditor,
+  direction: 'redo' | 'undo',
+  fn: () => T
+): T => {
+  const table = peekOwnerTable(editor);
+
+  if (!table) return fn();
+
+  const scopeKey = resolveScopeKey(editor);
+
+  if (table.preFlushedScopes.has(scopeKey)) return fn();
+
+  flushHistorySessionOwners(editor, direction);
+  table.preFlushedScopes.add(scopeKey);
+  try {
+    return fn();
+  } finally {
+    table.preFlushedScopes.delete(scopeKey);
+  }
+};
+
 export const flushHistorySessionOwners = (
   editor: AnyEditor,
   direction: 'redo' | 'undo'
@@ -336,7 +425,11 @@ export const flushHistorySessionOwners = (
 
   if (!table || table.flushing) return;
 
-  const primaryScope = table.scopes.get(resolveScopeKey(editor));
+  const scopeKey = resolveScopeKey(editor);
+
+  if (table.preFlushedScopes.has(scopeKey)) return;
+
+  const primaryScope = table.scopes.get(scopeKey);
 
   if (!primaryScope) return;
 

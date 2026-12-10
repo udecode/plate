@@ -92,7 +92,6 @@ import {
   type NativeGroupingInput,
   nativeGroupingInput,
 } from '../core/native-grouping-input';
-import { getEditorSessionRecords } from '../core/owner-store';
 import {
   getCompiledEditorSchema,
   getPluginRegistry,
@@ -148,6 +147,7 @@ import { refuseWritePolicy } from '../core/view-presentation';
 import { countCoreWork } from '../core/work';
 import { isProposeOnlyView } from '../editor-runtime-view';
 import { getSelection } from '../interfaces/editor';
+import { EditorLensError } from '../interfaces/lens';
 import { type Batch, History } from './history';
 import {
   historyCaretViews,
@@ -156,16 +156,25 @@ import {
 } from './history-carets';
 import { normalizeRestoredHistory } from './history-codec';
 import {
+  createEmptyLensHistory,
+  isHistoryChangeConfinedToLens,
+  isHistoryEffectsConfinedToLens,
+  isHistoryEntryConfinedToLens,
+  readVisiblePendingDirection,
+} from './history-confinement';
+import {
   dropFrozenRedos,
   endFirstWrite,
   type FirstWrite,
   type FirstWriteOutcome,
+  type FirstWriteWithdrawal,
   firstWriteChanges,
   firstWriteOf,
   resolveFrozenRedo,
   isRedoFrozen,
   joinRedoFreeze,
   observeFirstWrite,
+  parseSessionReplayResult,
   readHistory,
   releaseFirstWrite,
   settleFirstWrite,
@@ -185,13 +194,14 @@ import {
   clearHistorySessionOwners,
   flushHistorySessionOwners,
   getAdmittedSessionEffect,
+  hasHistorySessionFlushOwners,
   isFlushingHistorySessionOwners,
-  isSessionStepAllowedInScope,
   recordHistorySessionStepScope,
   registerHistorySessionOwner,
   resolveHistorySessionRecordScope,
   resolveHistorySessionReplay,
   retainAdmittedSessionEffect,
+  withPreFlushedHistorySession,
 } from './history-owners';
 import { recordLocalHistoryRecordWriteIds } from './history-record-rebind';
 import {
@@ -275,6 +285,7 @@ import {
 import { getHistoryRuntime } from './history-store';
 
 export type {
+  HistoryBatchEntry,
   HistoryEntrySummary,
   HistoryMissingParentPolicy,
   HistoryReplayOptions,
@@ -306,6 +317,8 @@ const readHeadRoots = <V extends Value>(
   withPublishedHistoryState(editor, () => {
     if (direction === 'redo' && isRedoFrozen(editor)) return null;
 
+    const lensSession = getViewLensSession(editor);
+
     if (!hasScopeFilter(filter) && onMissingParent === undefined) {
       let entry: ReturnType<typeof peekHistoryEntry>;
 
@@ -318,6 +331,12 @@ const readHeadRoots = <V extends Value>(
         return 'broken';
       }
       if (!entry) return null;
+      if (
+        lensSession &&
+        !isHistoryEntryConfinedToLens(editor, lensSession, entry)
+      ) {
+        return null;
+      }
 
       const known = HEAD_ROOTS.get(entry.batch);
 
@@ -341,8 +360,11 @@ const readHeadRoots = <V extends Value>(
       return 'broken';
     }
 
-    const targetIndex = entries.findIndex((entry) =>
-      matchesHistoryScopeFilter(stepAttributionOf(entry.identity), filter)
+    const targetIndex = entries.findIndex(
+      (entry) =>
+        matchesHistoryScopeFilter(stepAttributionOf(entry.identity), filter) &&
+        (!lensSession ||
+          isHistoryEntryConfinedToLens(editor, lensSession, entry))
     );
 
     if (targetIndex === -1) return null;
@@ -456,11 +478,19 @@ const readRevertRoots = (
 
     if (matchedIndices.length === 0) return null;
 
+    const lensSession = getViewLensSession(editor);
+
     for (const index of matchedIndices) {
       if (
         entries[index].batch.effects.some(
           (effect) => getEffectTypeRuntime(effect.type).history === 'session'
         )
+      ) {
+        return 'blocked';
+      }
+      if (
+        lensSession &&
+        !isHistoryEntryConfinedToLens(editor, lensSession, entries[index])
       ) {
         return 'blocked';
       }
@@ -823,7 +853,7 @@ type HistoryRecordToken = {
 type FirstWriteSettlement = {
   readonly end: 'confirmed' | 'withdrawn';
   published: boolean;
-  readonly undo: Extract<HistorySettlement, { status: 'blocked' }> | null;
+  readonly undo: FirstWriteWithdrawal | null;
   readonly write: FirstWrite;
 };
 
@@ -1411,7 +1441,10 @@ const answerFirstWrite = (
   outcome: FirstWriteOutcome
 ) => {
   if (write.state === 'running' && write.identity) {
-    const end = outcome.kind === 'blocked' ? 'withdrawn' : 'confirmed';
+    const end =
+      outcome.kind === 'blocked' || outcome.kind === 'skipped'
+        ? 'withdrawn'
+        : 'confirmed';
 
     if (firstWriteChanges(editor, write.identity, end)) {
       const settlement: FirstWriteSettlement = {
@@ -1420,7 +1453,13 @@ const answerFirstWrite = (
         undo:
           outcome.kind === 'blocked'
             ? Object.freeze({ reason: outcome.reason, status: 'blocked' })
-            : null,
+            : outcome.kind === 'skipped'
+              ? Object.freeze({
+                  cascade: outcome.cascade,
+                  reason: outcome.reason,
+                  status: 'skipped',
+                })
+              : null,
         write,
       };
 
@@ -2742,9 +2781,10 @@ const createHistoryPlugin = <
         }
 
         const settle = (
-          ownerResult: EditorEffectHistoryReplayResult
+          rawOwnerResult: EditorEffectHistoryReplayResult
         ): HistoryResult => {
           try {
+            const ownerResult = parseSessionReplayResult(rawOwnerResult);
             if (!holdsClaim()) {
               return ownerResult.status === 'applied'
                 ? Object.freeze({ status: 'applied' })
@@ -2877,8 +2917,23 @@ const createHistoryPlugin = <
           return settle(ownerResult as EditorEffectHistoryReplayResult);
         }
 
-        // A first write that answers `blocked` first withdraws the step and
-        // settles this undo; the owner's later answer is dropped.
+        const finishAsyncCascade = (
+          cascaded: HistoryResult
+        ): HistorySettlement | Promise<HistorySettlement> => {
+          if (cascaded.status === 'pending') return cascaded.settled;
+          if (cascaded.status === 'busy') {
+            reportFailedHistoryReplay(
+              editor,
+              direction,
+              new Error('History replay became busy during skipped cascade.')
+            );
+            return FAILED_HISTORY_RESULT;
+          }
+          return cascaded;
+        };
+
+        // A first write that answers `blocked` or `skipped` first withdraws the
+        // step and settles this undo; the owner's later answer is dropped.
         let withdrawn = false;
         const owned: Promise<HistorySettlement> = Promise.resolve(
           ownerResult
@@ -2889,9 +2944,7 @@ const createHistoryPlugin = <
               return FAILED_HISTORY_RESULT;
             }
             if (write) write.settleUndo = null;
-            const settled = settle(result);
-            if (settled.status === 'pending') return settled.settled;
-            return settled.status === 'busy' ? FAILED_HISTORY_RESULT : settled;
+            return finishAsyncCascade(settle(result));
           },
           (error: unknown) => {
             if (withdrawn) {
@@ -2908,10 +2961,46 @@ const createHistoryPlugin = <
             write?.state === 'running'
               ? Promise.race([
                   new Promise<HistorySettlement>((resolve) => {
-                    write.settleUndo = (settlement) => {
+                    write.settleUndo = (withdrawal) => {
                       withdrawn = true;
                       releaseAdmitted();
-                      resolve(settlement);
+                      if (withdrawal.status === 'skipped') {
+                        if (!withdrawal.cascade) {
+                          resolve(EMPTY_HISTORY_RESULT);
+                          return;
+                        }
+                        try {
+                          const cascaded =
+                            scopedReplayOptions &&
+                            usesSelectiveReplay(scopedReplayOptions)
+                              ? replaySelective(
+                                  direction,
+                                  scopedReplayOptions,
+                                  false
+                                )
+                              : replayHead(
+                                  direction,
+                                  false,
+                                  scopedReplayOptions
+                                );
+                          Promise.resolve(finishAsyncCascade(cascaded)).then(
+                            resolve,
+                            (error: unknown) => {
+                              reportFailedHistoryReplay(
+                                editor,
+                                direction,
+                                error
+                              );
+                              resolve(FAILED_HISTORY_RESULT);
+                            }
+                          );
+                        } catch (error) {
+                          reportFailedHistoryReplay(editor, direction, error);
+                          resolve(FAILED_HISTORY_RESULT);
+                        }
+                        return;
+                      }
+                      resolve(withdrawal);
                     };
                   }),
                   owned,
@@ -2920,11 +3009,11 @@ const createHistoryPlugin = <
           status: 'pending',
         });
       };
-      const replayHead = (
+      const prepareHistoryReplay = (
         direction: HistoryAction,
-        shouldFlush = true,
-        scopedReplayOptions?: HistoryReplayOptions
-      ): HistoryResult => {
+        label: 'replay' | 'revert',
+        shouldFlush: boolean
+      ): HistoryOutcome | null => {
         const owner = getEditorRuntimeOwner(editor);
 
         if (editor !== owner && editor.read.view.isReadOnly()) {
@@ -2933,11 +3022,9 @@ const createHistoryPlugin = <
         if (isProposeOnlyView(editor)) {
           return Object.freeze({ reason: 'propose-only', status: 'blocked' });
         }
-        const lensSession = getViewLensSession(editor);
-
         if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
           throw new Error(
-            'History replay cannot run inside editor.update or a transaction spec.'
+            `History ${label} cannot run inside editor.update or a transaction spec.`
           );
         }
         if (
@@ -2956,6 +3043,39 @@ const createHistoryPlugin = <
           }
           if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
         }
+
+        return null;
+      };
+      const checkMatchEntry = (
+        direction: HistoryAction,
+        batch: Batch,
+        matchEntry: HistoryReplayOptions['matchEntry']
+      ): HistoryOutcome | null => {
+        if (!matchEntry) return null;
+        try {
+          return matchEntry(batch, direction)
+            ? null
+            : OUTSIDE_SCOPE_HISTORY_RESULT;
+        } catch (error) {
+          reportFailedHistoryReplay(editor, direction, error);
+          return FAILED_HISTORY_RESULT;
+        }
+      };
+      const replayHead = (
+        direction: HistoryAction,
+        shouldFlush = true,
+        scopedReplayOptions?: HistoryReplayOptions
+      ): HistoryResult => {
+        const blockedPreFlight = prepareHistoryReplay(
+          direction,
+          'replay',
+          shouldFlush
+        );
+
+        if (blockedPreFlight) return blockedPreFlight;
+
+        const owner = getEditorRuntimeOwner(editor);
+        const lensSession = getViewLensSession(editor);
 
         let entry: ReturnType<typeof peekHistoryEntry>;
         const drops = crossingDropCount(editor);
@@ -3002,6 +3122,52 @@ const createHistoryPlugin = <
 
         const preservedRefusal = historyRefusalOf(entry.batch);
 
+        if (lensSession) {
+          if (
+            !isHistoryEffectsConfinedToLens(
+              editor,
+              lensSession,
+              entry.batch.effects,
+              entry.identity
+            )
+          ) {
+            return Object.freeze({ reason: 'read-only', status: 'blocked' });
+          }
+          if (!preservedRefusal) {
+            try {
+              const currentDoc = getEditorDocumentValue(owner);
+              const candidateDoc = entry.batch.change.empty
+                ? currentDoc
+                : (entry.batch.change.apply(currentDoc) as EditorDocumentValue);
+
+              if (
+                !isHistoryChangeConfinedToLens(
+                  owner,
+                  lensSession,
+                  currentDoc,
+                  candidateDoc,
+                  entry.batch.change
+                )
+              ) {
+                return Object.freeze({
+                  reason: 'read-only',
+                  status: 'blocked',
+                });
+              }
+            } catch {
+              return Object.freeze({ reason: 'read-only', status: 'blocked' });
+            }
+          }
+        }
+
+        const matchBlocked = checkMatchEntry(
+          direction,
+          entry.batch,
+          scopedReplayOptions?.matchEntry
+        );
+
+        if (matchBlocked) return matchBlocked;
+
         if (preservedRefusal) {
           if (preservedRefusal.reason === 'root-content-diverged') {
             return Object.freeze({
@@ -3031,52 +3197,6 @@ const createHistoryPlugin = <
             },
             false
           );
-        }
-
-        if (lensSession) {
-          if (
-            entry.batch.effects.length > 0 &&
-            lensSession.getStateFieldsPolicy() !== 'passthrough'
-          ) {
-            return Object.freeze({ reason: 'read-only', status: 'blocked' });
-          }
-          if (
-            entry.batch.effects.some(
-              (effect) =>
-                getEffectTypeRuntime(effect.type).history === 'session'
-            ) &&
-            !isSessionStepAllowedInScope(editor, entry.identity)
-          ) {
-            return Object.freeze({ reason: 'read-only', status: 'blocked' });
-          }
-          try {
-            const currentDoc = getEditorDocumentValue(owner);
-            const currentSession = getEditorSessionRecords(owner);
-            const candidateDoc = entry.batch.change.empty
-              ? currentDoc
-              : (entry.batch.change.apply(currentDoc) as EditorDocumentValue);
-
-            if (
-              !lensSession.isCanonicalChangeConfined(
-                currentDoc,
-                candidateDoc,
-                currentSession,
-                currentSession,
-                entry.batch.change
-              )
-            ) {
-              return Object.freeze({ reason: 'read-only', status: 'blocked' });
-            }
-          } catch {
-            return Object.freeze({ reason: 'read-only', status: 'blocked' });
-          }
-        }
-
-        if (
-          scopedReplayOptions?.matchEntry &&
-          !scopedReplayOptions.matchEntry(entry.batch, direction)
-        ) {
-          return OUTSIDE_SCOPE_HISTORY_RESULT;
         }
 
         const sessionEffect = entry.batch.effects.find(
@@ -3258,27 +3378,32 @@ const createHistoryPlugin = <
 
         const lensSession = getViewLensSession(editor);
 
-        if (lensSession) {
-          if (
-            targetEntry.batch.effects.length > 0 &&
-            lensSession.getStateFieldsPolicy() !== 'passthrough'
-          ) {
-            return Object.freeze({ reason: 'read-only', status: 'blocked' });
-          }
-          const currentSession = getEditorSessionRecords(owner);
-
-          if (
-            !lensSession.isCanonicalChangeConfined(
+        if (
+          lensSession &&
+          (!isHistoryEffectsConfinedToLens(
+            editor,
+            lensSession,
+            targetEntry.batch.effects,
+            targetEntry.identity
+          ) ||
+            !isHistoryChangeConfinedToLens(
+              owner,
+              lensSession,
               currentDoc,
               candidateDoc,
-              currentSession,
-              currentSession,
               appliedChange
-            )
-          ) {
-            return Object.freeze({ reason: 'read-only', status: 'blocked' });
-          }
+            ))
+        ) {
+          return Object.freeze({ reason: 'read-only', status: 'blocked' });
         }
+
+        const matchBlocked = checkMatchEntry(
+          direction,
+          targetEntry.batch,
+          replayOptions?.matchEntry
+        );
+
+        if (matchBlocked) return matchBlocked;
 
         const request = nextHistoryReplayRequest;
 
@@ -3376,35 +3501,13 @@ const createHistoryPlugin = <
         replayOptions: HistoryReplayOptions,
         shouldFlush = true
       ): HistoryResult => {
-        const owner = getEditorRuntimeOwner(editor);
+        const blockedPreFlight = prepareHistoryReplay(
+          direction,
+          'replay',
+          shouldFlush
+        );
 
-        if (editor !== owner && editor.read.view.isReadOnly()) {
-          return Object.freeze({ reason: 'read-only', status: 'blocked' });
-        }
-        if (isProposeOnlyView(editor)) {
-          return Object.freeze({ reason: 'propose-only', status: 'blocked' });
-        }
-        if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
-          throw new Error(
-            'History replay cannot run inside editor.update or a transaction spec.'
-          );
-        }
-        if (
-          readPendingHistoryReplay(editor) ||
-          isFlushingHistorySessionOwners(editor)
-        ) {
-          return BUSY_HISTORY_RESULT;
-        }
-        if (shouldFlush) {
-          flushHistorySessionOwners(editor, direction);
-          if (editor !== owner && editor.read.view.isReadOnly()) {
-            return Object.freeze({ reason: 'read-only', status: 'blocked' });
-          }
-          if (isProposeOnlyView(editor)) {
-            return Object.freeze({ reason: 'propose-only', status: 'blocked' });
-          }
-          if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
-        }
+        if (blockedPreFlight) return blockedPreFlight;
         if (direction === 'redo' && isRedoFrozen(editor)) {
           return resolveFrozenRedo(editor)
             ? BUSY_HISTORY_RESULT
@@ -3412,22 +3515,27 @@ const createHistoryPlugin = <
         }
 
         const stack = direction === 'undo' ? 'undos' : 'redos';
-        const { entries } = resolveHistoryStackEntries(editor, stack);
-        const targetIndex = entries.findIndex((entry) =>
-          matchesHistoryScopeFilter(
-            stepAttributionOf(entry.identity),
-            replayOptions
-          )
+        const lensSession = getViewLensSession(editor);
+        let entries: ReturnType<typeof resolveHistoryStackEntries>['entries'];
+
+        try {
+          ({ entries } = resolveHistoryStackEntries(editor, stack));
+        } catch (error) {
+          reportFailedHistoryReplay(editor, direction, error);
+          return FAILED_HISTORY_RESULT;
+        }
+
+        const targetIndex = entries.findIndex(
+          (entry) =>
+            matchesHistoryScopeFilter(
+              stepAttributionOf(entry.identity),
+              replayOptions
+            ) &&
+            (!lensSession ||
+              isHistoryEntryConfinedToLens(editor, lensSession, entry))
         );
 
         if (targetIndex === -1) return EMPTY_HISTORY_RESULT;
-        if (
-          targetIndex > 0 &&
-          replayOptions.matchEntry &&
-          !replayOptions.matchEntry(entries[targetIndex].batch, direction)
-        ) {
-          return OUTSIDE_SCOPE_HISTORY_RESULT;
-        }
 
         return replayEntryAtIndex(
           direction,
@@ -3442,35 +3550,19 @@ const createHistoryPlugin = <
         target: HistoryRevertTarget,
         revertOptions: HistoryRevertOptions = {}
       ): HistoryResult => {
+        const blockedPreFlight = prepareHistoryReplay('undo', 'revert', true);
+
+        if (blockedPreFlight) return blockedPreFlight;
+
         const owner = getEditorRuntimeOwner(editor);
+        let entries: ReturnType<typeof resolveHistoryStackEntries>['entries'];
 
-        if (editor !== owner && editor.read.view.isReadOnly()) {
-          return Object.freeze({ reason: 'read-only', status: 'blocked' });
+        try {
+          ({ entries } = resolveHistoryStackEntries(editor, 'undos'));
+        } catch (error) {
+          reportFailedHistoryReplay(editor, 'undo', error);
+          return FAILED_HISTORY_RESULT;
         }
-        if (isProposeOnlyView(editor)) {
-          return Object.freeze({ reason: 'propose-only', status: 'blocked' });
-        }
-        if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
-          throw new Error(
-            'History revert cannot run inside editor.update or a transaction spec.'
-          );
-        }
-        if (
-          readPendingHistoryReplay(editor) ||
-          isFlushingHistorySessionOwners(editor)
-        ) {
-          return BUSY_HISTORY_RESULT;
-        }
-        flushHistorySessionOwners(editor, 'undo');
-        if (editor !== owner && editor.read.view.isReadOnly()) {
-          return Object.freeze({ reason: 'read-only', status: 'blocked' });
-        }
-        if (isProposeOnlyView(editor)) {
-          return Object.freeze({ reason: 'propose-only', status: 'blocked' });
-        }
-        if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
-
-        const { entries } = resolveHistoryStackEntries(editor, 'undos');
         const matchedIndices: number[] = [];
 
         for (let i = 0; i < entries.length; i += 1) {
@@ -3682,20 +3774,22 @@ const createHistoryPlugin = <
 
         const lensSession = getViewLensSession(editor);
 
-        if (lensSession) {
-          const currentSession = getEditorSessionRecords(owner);
-
-          if (
-            !lensSession.isCanonicalChangeConfined(
+        if (
+          lensSession &&
+          (!isHistoryEffectsConfinedToLens(
+            editor,
+            lensSession,
+            collectedEffects
+          ) ||
+            !isHistoryChangeConfinedToLens(
+              owner,
+              lensSession,
               currentDoc,
               simDoc,
-              currentSession,
-              currentSession,
               netChange
-            )
-          ) {
-            return Object.freeze({ reason: 'read-only', status: 'blocked' });
-          }
+            ))
+        ) {
+          return Object.freeze({ reason: 'read-only', status: 'blocked' });
         }
 
         const request = nextHistoryReplayRequest;
@@ -3810,97 +3904,73 @@ const createHistoryPlugin = <
             batch: Batch;
             identity: object;
           }>
-        ): boolean => {
-          if (
-            entry.batch.effects.length > 0 &&
-            lensSession.getStateFieldsPolicy() !== 'passthrough'
-          ) {
-            return false;
-          }
-          if (
-            entry.batch.effects.some(
-              (effect) =>
-                getEffectTypeRuntime(effect.type).history === 'session'
-            ) &&
-            !isSessionStepAllowedInScope(editor, entry.identity)
-          ) {
-            return false;
-          }
+        ): boolean => isHistoryEntryConfinedToLens(editor, lensSession, entry);
+        const isHeadEntryConfined = (stack: 'redos' | 'undos'): boolean => {
           try {
-            const baseDoc = entry.base;
-            const currentSession = getEditorSessionRecords(owner);
-            const candidateDoc = entry.batch.change.empty
-              ? baseDoc
-              : entry.batch.change.apply(baseDoc);
+            const entry = peekHistoryEntry(owner, stack);
 
-            return lensSession.isCanonicalChangeConfined(
-              baseDoc,
-              candidateDoc,
-              currentSession,
-              currentSession,
-              entry.batch.change
-            );
+            return entry ? isEntryConfined(entry) : false;
           } catch {
             return false;
           }
         };
-        const isHeadEntryConfined = (stack: 'redos' | 'undos'): boolean => {
-          const entry = peekHistoryEntry(owner, stack);
 
-          return entry ? isEntryConfined(entry) : false;
-        };
-
-        return Object.assign(
-          () =>
-            Object.freeze({
-              redos: Object.freeze([]),
-              revision: lensSession.getProjectionRevision(),
-              schema: owner.read.schema.identity(),
-              undos: Object.freeze([]),
-            }),
-          {
-            entries: (
-              branch: 'redo' | 'undo' = 'undo',
-              filter?: HistoryScopeFilter
-            ) =>
-              withPublishedHistoryState(owner, () =>
-                listHistoryEntries(
+        return Object.assign(() => createEmptyLensHistory(owner, lensSession), {
+          entries: (
+            branch: 'redo' | 'undo' = 'undo',
+            filter?: HistoryScopeFilter
+          ) =>
+            withPublishedHistoryState(owner, () => {
+              try {
+                return listHistoryEntries(
                   owner,
                   branch === 'redo' ? 'redos' : 'undos',
                   filter,
                   isEntryConfined
-                )
-              ),
-            hasRedo: (filter?: HistoryScopeFilter) =>
-              withPublishedHistoryState(owner, () => {
-                if (isRedoFrozen(owner)) return false;
-                if (hasScopeFilter(filter)) {
+                );
+              } catch {
+                return [];
+              }
+            }),
+          hasRedo: (filter?: HistoryScopeFilter) =>
+            withPublishedHistoryState(owner, () => {
+              if (isRedoFrozen(owner)) return false;
+              if (hasScopeFilter(filter)) {
+                try {
                   return (
                     listHistoryEntries(owner, 'redos', filter, isEntryConfined)
                       .length > 0
                   );
+                } catch {
+                  return false;
                 }
+              }
 
-                return isHeadEntryConfined('redos');
-              }),
-            hasUndo: (filter?: HistoryScopeFilter) =>
-              withPublishedHistoryState(owner, () => {
-                if (hasScopeFilter(filter)) {
+              return isHeadEntryConfined('redos');
+            }),
+          hasUndo: (filter?: HistoryScopeFilter) =>
+            withPublishedHistoryState(owner, () => {
+              if (hasScopeFilter(filter)) {
+                try {
                   return (
                     listHistoryEntries(owner, 'undos', filter, isEntryConfined)
                       .length > 0
                   );
+                } catch {
+                  return false;
                 }
+              }
 
-                return isHeadEntryConfined('undos');
-              }),
-            pending: () =>
-              withPublishedHistoryState(
-                owner,
-                () => readPendingHistoryReplay(owner)?.direction ?? null
-              ),
-          }
-        ) satisfies HistoryStateApi;
+              return isHeadEntryConfined('undos');
+            }),
+          pending: () =>
+            withPublishedHistoryState(owner, () =>
+              readVisiblePendingDirection(
+                editor,
+                readPendingHistoryReplay(owner)
+              )
+            ),
+        }) satisfies HistoryStateApi;
       }
 
       return Object.assign(() => readHistory(editor), {
@@ -3908,29 +3978,41 @@ const createHistoryPlugin = <
           branch: 'redo' | 'undo' = 'undo',
           filter?: HistoryScopeFilter
         ) =>
-          withPublishedHistoryState(editor, () =>
-            listHistoryEntries(
-              editor,
-              branch === 'redo' ? 'redos' : 'undos',
-              filter
-            )
-          ),
+          withPublishedHistoryState(editor, () => {
+            try {
+              return listHistoryEntries(
+                editor,
+                branch === 'redo' ? 'redos' : 'undos',
+                filter
+              );
+            } catch {
+              return [];
+            }
+          }),
         hasRedo: (filter?: HistoryScopeFilter) =>
           withPublishedHistoryState(editor, () => {
             if (isRedoFrozen(editor)) return false;
-            if (hasScopeFilter(filter)) {
-              return listHistoryEntries(editor, 'redos', filter).length > 0;
-            }
+            try {
+              if (hasScopeFilter(filter)) {
+                return listHistoryEntries(editor, 'redos', filter).length > 0;
+              }
 
-            return peekHistoryEntry(editor, 'redos') !== undefined;
+              return peekHistoryEntry(editor, 'redos') !== undefined;
+            } catch {
+              return false;
+            }
           }),
         hasUndo: (filter?: HistoryScopeFilter) =>
           withPublishedHistoryState(editor, () => {
-            if (hasScopeFilter(filter)) {
-              return listHistoryEntries(editor, 'undos', filter).length > 0;
-            }
+            try {
+              if (hasScopeFilter(filter)) {
+                return listHistoryEntries(editor, 'undos', filter).length > 0;
+              }
 
-            return peekHistoryEntry(editor, 'undos') !== undefined;
+              return peekHistoryEntry(editor, 'undos') !== undefined;
+            } catch {
+              return false;
+            }
           }),
         pending: () =>
           withPublishedHistoryState(
@@ -3945,6 +4027,12 @@ const createHistoryPlugin = <
         merge: createHistoryControl(tx, 'merge'),
         newBatch: createHistoryControl(tx, 'push'),
         restore: txLocate(false, (value) => {
+          if (getViewLensSession(editor)) {
+            throw new EditorLensError(
+              'write-denied',
+              'Cannot restore editor history through a lens view.'
+            );
+          }
           if (isProposeOnlyView(getAuthoredUpdateView(editor))) {
             refuseWritePolicy('history.restore');
           }
@@ -4040,6 +4128,10 @@ const createHistoryPlugin = <
               editor,
               () => readPendingHistoryReplay(editor) !== null
             ),
+          hasSessionFlushOwners: (callerEditor) =>
+            hasHistorySessionFlushOwners(callerEditor),
+          withPreFlushedSession: (callerEditor, direction, fn) =>
+            withPreFlushedHistorySession(callerEditor, direction, fn),
           headRoots: (direction, filter, onMissingParent) =>
             readHeadRoots(editor, direction, filter, onMissingParent),
           mintStepOf: (commit) => commitStepWith(commit, historyStepId),

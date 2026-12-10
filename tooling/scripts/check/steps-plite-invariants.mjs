@@ -514,6 +514,7 @@ export const steps = [
       'packages/plitejs/src/search/foreign-sources.ts',
       'packages/plitejs/src/search/controller.ts',
       'packages/plitejs/src/react/foreign-surface.ts',
+      'packages/plitejs/src/react/foreign-surface-undo.ts',
       'packages/plitejs/src/react/components/plite.tsx',
       'packages/plitejs/src/react/components/editable.tsx',
       'packages/plitejs/src/react/editable/interaction-owner.ts',
@@ -571,6 +572,27 @@ export const steps = [
       'packages/plitejs/src/workspace/undo-manager.ts',
       'packages/plitejs/src/workspace/workspace-host.ts',
       'packages/plitejs/src/workspace/workspace.ts'
+    ),
+  },
+  {
+    name: 'history-invariants',
+    cores: 1,
+    light: true,
+    invariant:
+      'Unified lens confinement across all history read/replay/revert/toJSON/restore surfaces (including post-record reclassification and pending scoping), single-pass session owner flush and LIFO disposal, fail-closed session replay result parsing, matchEntry enforcement across index 0/selective/skip-cascade without lens side channels, and firstWrite skipped-vs-blocked withdrawal semantics hold with zero baseline.',
+    fix: "Fix packages/plitejs/src/history/{history-confinement,history-first-write,history-owners,history-plugin,history-state}.ts or react history hooks; debug with pnpm check:history-invariants --case='<id>'",
+    affected: runsScript(
+      'packages/plitejs/scripts/history-invariants.ts',
+      'packages/plitejs/src/history/',
+      'packages/plitejs/src/interfaces/history.ts',
+      'packages/plitejs/src/react/editable/editable-dom-runtime.ts',
+      'packages/plitejs/src/react/editable/history-focus.ts',
+      'packages/plitejs/src/react/editable/mutation-history.ts',
+      'packages/plitejs/src/react/foreign-surface-undo.ts',
+      'packages/plitejs/src/react/hooks/use-global-history-shortcuts.ts',
+      'packages/plitejs/src/react/hooks/use-plite-history.ts',
+      'packages/platejs/src/react/stores/plate/useGlobalHistoryShortcuts.ts',
+      'packages/platejs/src/react/utils/shortcuts.ts'
     ),
   },
   {

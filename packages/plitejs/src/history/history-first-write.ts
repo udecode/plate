@@ -5,10 +5,12 @@ import type {
   Value,
 } from '..';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
+import { getViewLensSession } from '../core/lens-host';
 import { enterEditorRead } from '../core/public-state';
 import { countCoreWork } from '../core/work';
 import type { AnyEditor } from '../interfaces/editor';
 import type { Batch, History } from './history';
+import { createEmptyLensHistory } from './history-confinement';
 import {
   addMapping,
   captureHistoryState,
@@ -35,17 +37,20 @@ type FirstWriteState = 'confirmed' | 'recording' | 'running' | 'withdrawn';
 export type FirstWriteOutcome =
   | Readonly<{ kind: 'applied' }>
   | Readonly<{ kind: 'blocked'; reason: string }>
+  | Readonly<{ cascade: boolean; kind: 'skipped'; reason: string }>
   | Readonly<{ cause: unknown; kind: 'failed' }>;
+
+export type FirstWriteWithdrawal =
+  | Extract<HistorySettlement, { status: 'blocked' }>
+  | Readonly<{ cascade: boolean; reason: string; status: 'skipped' }>;
 
 export type FirstWrite = {
   readonly parsed: Promise<EditorEffectHistoryReplayResult>;
   identity: object | null;
   state: FirstWriteState;
-  /** The waiting undo of the step, which a withdrawal settles `blocked`. */
-  settleUndo: ((settlement: HistorySettlement) => void) | null;
+  /** The waiting undo of the step, which a withdrawal settles `blocked` or `skipped`. */
+  settleUndo: ((settlement: FirstWriteWithdrawal) => void) | null;
 };
-
-type BlockedSettlement = Extract<HistorySettlement, { status: 'blocked' }>;
 
 /** Redo arrays a read handed out while redo was frozen, which encode as no redo. */
 const FROZEN_REDOS = new WeakSet<readonly Batch[]>();
@@ -62,11 +67,14 @@ const inRead = <T>(editor: AnyEditor, fn: () => T): T => {
   }
 };
 
-const MALFORMED_FIRST_WRITE =
-  'A session step first write must resolve to an applied or blocked replay result.';
+const MALFORMED_SESSION_RESULT =
+  'A session history replay must resolve to an applied, blocked, or skipped result.';
 
-/** Read an app's answer once; a getter that throws makes it malformed. */
-const parseFirstWrite = (result: unknown): EditorEffectHistoryReplayResult => {
+/** Read an app's session replay or first-write answer once; a throwing getter makes it malformed. */
+export const parseSessionReplayResult = (
+  result: unknown,
+  message = MALFORMED_SESSION_RESULT
+): EditorEffectHistoryReplayResult => {
   let parsed: EditorEffectHistoryReplayResult | null = null;
 
   try {
@@ -98,12 +106,18 @@ const parseFirstWrite = (result: unknown): EditorEffectHistoryReplayResult => {
       }
     }
   } catch (error) {
-    throw new Error(MALFORMED_FIRST_WRITE, { cause: error });
+    throw new Error(message, { cause: error });
   }
-  if (!parsed) throw new Error(MALFORMED_FIRST_WRITE);
+  if (!parsed) throw new Error(message);
 
   return parsed;
 };
+
+const MALFORMED_FIRST_WRITE =
+  'A session step first write must resolve to an applied or blocked replay result.';
+
+const parseFirstWrite = (result: unknown): EditorEffectHistoryReplayResult =>
+  parseSessionReplayResult(result, MALFORMED_FIRST_WRITE);
 
 /**
  * Observe a first write before anything can throw, so its rejection is never
@@ -133,7 +147,11 @@ export const observeFirstWrite = (
       value.status === 'blocked'
         ? { kind: 'blocked', reason: value.reason }
         : value.status === 'skipped'
-          ? { kind: 'blocked', reason: value.reason ?? 'skipped' }
+          ? {
+              cascade: value.cascade !== false,
+              kind: 'skipped',
+              reason: value.reason ?? 'skipped',
+            }
           : { kind: 'applied' }
     );
 
@@ -163,7 +181,7 @@ export const firstWriteOf = (identity: object) => stepFirstWriteOf(identity);
 export const endFirstWrite = (
   write: FirstWrite,
   end: 'confirmed' | 'withdrawn',
-  undo: BlockedSettlement | null = null
+  undo: FirstWriteWithdrawal | null = null
 ) => {
   if (write.state !== 'running') return;
   write.state = end;
@@ -267,6 +285,15 @@ export const joinRedoFreeze = (editor: AnyEditor, identity: object) => {
 
 export const readHistory = <V extends Value>(editor: Editor<V>): History<V> =>
   withPublishedHistoryState(editor, () => {
+    const lensSession = getViewLensSession(editor);
+
+    if (lensSession) {
+      return createEmptyLensHistory<V>(
+        getEditorRuntimeOwner(editor),
+        lensSession
+      );
+    }
+
     // A frozen list resolves on its own first, so only its own entries can
     // drop it; an undo entry that cannot map throws as at the base.
     if (isRedoFrozen(editor)) resolveFrozenRedo(editor);

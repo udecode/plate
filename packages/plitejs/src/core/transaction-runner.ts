@@ -1083,6 +1083,20 @@ export const hasEditorHistoryRuntime = (editor: Editor): boolean =>
 export const hasEditorPendingHistoryReplay = (editor: Editor): boolean =>
   peekOwnerStore(editor)?.historyRuntime?.hasPendingReplay() ?? false;
 
+export const hasEditorHistorySessionFlushOwners = (editor: Editor): boolean =>
+  peekOwnerStore(editor)?.historyRuntime?.hasSessionFlushOwners(editor) ??
+  false;
+
+export const withPreFlushedEditorHistorySession = <T>(
+  editor: Editor,
+  direction: 'redo' | 'undo',
+  fn: () => T
+): T => {
+  const runtime = peekOwnerStore(editor)?.historyRuntime;
+
+  return runtime ? runtime.withPreFlushedSession(editor, direction, fn) : fn();
+};
+
 export const readEditorCommitHistoryStep = (
   editor: Editor,
   commit: EditorCommit

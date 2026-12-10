@@ -1,6 +1,7 @@
 export {
   type Batch,
   History,
+  type HistoryBatchEntry,
   type HistoryEntrySummary,
   type HistoryJSON,
   type HistoryMissingParentPolicy,

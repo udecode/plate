@@ -1,5 +1,6 @@
 import {
   ariaKeyShortcuts,
+  closestShadowAware,
   type ComposingKeyEventLike,
   type HotkeyPlatform,
   type HotkeySpec,
@@ -185,7 +186,19 @@ export const hasOpenBlockingOverlay = (
 ): boolean => {
   const element = asTargetLike(target);
 
-  if (element?.closest?.(OVERLAY_ANCESTOR_SELECTOR)) return true;
+  if (
+    element !== null &&
+    typeof element === 'object' &&
+    'nodeType' in element &&
+    (element as { nodeType?: unknown }).nodeType === 1
+      ? closestShadowAware(
+          element as unknown as Element,
+          OVERLAY_ANCESTOR_SELECTOR
+        )
+      : element?.closest?.(OVERLAY_ANCESTOR_SELECTOR)
+  ) {
+    return true;
+  }
 
   return Boolean(
     resolveDocument(target, rootDocument)?.querySelector?.(

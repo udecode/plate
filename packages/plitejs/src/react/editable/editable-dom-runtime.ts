@@ -24,6 +24,7 @@ import {
   type EditorHistoryReplayReceipt,
   getMutationVersion,
   readEditorHistoryReplayReceipt,
+  withPreFlushedEditorHistorySession,
   withUpdateTagContext,
 } from '../../core/public-state';
 import {
@@ -500,7 +501,7 @@ export const hasMountedEditableCompositionOwner = (
       runtime.inputController.state.isComposing
   );
 
-const isRuntimeShown = (element: HTMLElement) =>
+export const isRuntimeShown = (element: HTMLElement) =>
   !element.closest('[hidden], [inert]') &&
   (typeof element.checkVisibility !== 'function' ||
     element.checkVisibility()) &&
@@ -2246,27 +2247,45 @@ export class EditableDOMRuntime {
       return { reason: 'not-installed', status: 'unavailable' };
     }
 
-    const gate =
-      rootCheck === 'check' && this.historyScope
-        ? readHistoryGate(
-            this.historyScope,
-            direction,
-            this.editorValue,
-            replayOptions
-          )
-        : null;
+    const runReplay = () => {
+      const gate =
+        rootCheck === 'check' && this.historyScope
+          ? readHistoryGate(
+              this.historyScope,
+              direction,
+              this.editorValue,
+              replayOptions
+            )
+          : null;
 
-    if (gate?.status === 'refused') {
-      return {
-        reason: gate.reason,
-        root: toPublicRootOption(gate.root),
-        status: 'unavailable',
-      };
-    }
+      if (gate?.status === 'refused') {
+        return {
+          kind: 'unavailable' as const,
+          outcome: {
+            reason: gate.reason,
+            root: toPublicRootOption(gate.root),
+            status: 'unavailable' as const,
+          },
+        };
+      }
+
+      const run = () =>
+        replayOptions
+          ? history[direction](replayOptions)
+          : history[direction]();
+      const replayed =
+        focusPolicy === 'preserve'
+          ? withUpdateTagContext(
+              owner,
+              PLITE_REACT_PRESERVE_SELECTION_TAGS,
+              run
+            )
+          : run();
+
+      return { kind: 'replayed' as const, replayed };
+    };
 
     const owner = getEditorRuntimeOwner(this.editorValue);
-    const run = () =>
-      replayOptions ? history[direction](replayOptions) : history[direction]();
     const finishWatch = watchReplay(this.editorValue, root.ownerDocument);
     let watched: ReturnType<typeof finishWatch>;
     let result: HistoryOutcome;
@@ -2277,14 +2296,21 @@ export class EditableDOMRuntime {
     );
 
     try {
-      const replayed =
-        focusPolicy === 'preserve'
-          ? withUpdateTagContext(
-              owner,
-              PLITE_REACT_PRESERVE_SELECTION_TAGS,
-              run
+      const step =
+        rootCheck === 'check' && this.historyScope
+          ? withPreFlushedEditorHistorySession(
+              replayEditor,
+              direction,
+              runReplay
             )
-          : run();
+          : runReplay();
+
+      if (step.kind === 'unavailable') {
+        finishWatch();
+        return step.outcome;
+      }
+
+      const { replayed } = step;
 
       onStarted?.(
         replayed.status === 'applied' ||
