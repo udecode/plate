@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-workspace-ai-launcher-polish",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-workspace-ai-launcher-polish.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Redesign the WorkspaceAiDrawer floating launcher with an elevated neutral surface, responsive mobile circle, hover shortcut tooltip, and mod+alt+a toggle shortcut",
+  "targets": [
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-composer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-controls.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-controller.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-model.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-header.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-panels.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-tools-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-workspace-ai-drawer-redesign-workspaceaidrawer-floating-launcher-dd44be2f",
+      "kind": "behavior",
+      "summary": "Redesign the WorkspaceAiDrawer floating launcher with an elevated neutral surface, responsive mobile circle, hover shortcut tooltip, and mod+alt+a toggle shortcut",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-ai-drawer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-workspace-ai-launcher-polish",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -70,6 +70,7 @@ import {
   UserPromptEditor,
 } from '@/registry/components/editor/workspace-ai-reply';
 import { WorkspaceAiToolsViews } from '@/registry/components/editor/workspace-ai-tools-views';
+import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
 export {
   AgentAccessSettingsPanel,
@@ -153,6 +154,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
     onOpenPage,
     onSearchOpenChange,
     open,
+    openShortcut,
     openView,
     promptEditorRef,
     rerun,
@@ -171,6 +173,13 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
     toolDecision,
     view,
   } = drawer;
+
+  const [launcherHovered, setLauncherHovered] = React.useState(false);
+  const formatShortcut = useFormatShortcut();
+  const launcherShortcut =
+    !embedded && openShortcut !== false
+      ? formatShortcut(openShortcut)
+      : undefined;
 
   const search = (
     <WorkspaceSearchOrAsk
@@ -196,14 +205,45 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
       <>
         {search}
         {!embedded && (
-          <Button
-            className="absolute end-4 bottom-4 z-20 rounded-full shadow-lg transition-[color,background-color,border-color,box-shadow,opacity,scale] duration-150 ease-out active:scale-[0.97] motion-reduce:transition-none"
+          <button
+            aria-keyshortcuts={launcherShortcut?.ariaKeyShortcuts}
+            aria-label={agentName}
+            className="group/launcher extend-touch-target absolute end-5 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-20 inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-border/80 bg-popover/95 px-3.5 text-[13px] font-medium tracking-[-0.01em] text-popover-foreground shadow-[0_2px_6px_-1px_rgb(0_0_0/0.06),0_8px_20px_-4px_rgb(0_0_0/0.08)] ring-1 ring-black/[0.03] backdrop-blur-md transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] outline-none select-none hover:border-foreground/20 hover:bg-popover hover:shadow-[0_4px_12px_-2px_rgb(0_0_0/0.08),0_12px_28px_-6px_rgb(0_0_0/0.12)] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] motion-reduce:transition-none max-sm:end-4 max-sm:bottom-[max(1rem,env(safe-area-inset-bottom))] max-sm:size-11 max-sm:justify-center max-sm:gap-0 max-sm:p-0 dark:border-white/[0.12] dark:shadow-[0_2px_8px_rgb(0_0_0/0.4),0_10px_24px_-4px_rgb(0_0_0/0.55)] dark:ring-white/[0.04] dark:hover:border-white/20 dark:hover:bg-popover dark:hover:shadow-[0_4px_14px_rgb(0_0_0/0.5),0_14px_30px_-6px_rgb(0_0_0/0.65)]"
             data-workspace-ai-launcher=""
-            onClick={() => setOpen(true)}
+            onBlur={() => setLauncherHovered(false)}
+            onClick={() => {
+              setLauncherHovered(false);
+              setOpen(true);
+            }}
+            onFocus={() => setLauncherHovered(true)}
+            onMouseEnter={() => setLauncherHovered(true)}
+            onMouseLeave={() => setLauncherHovered(false)}
+            title={
+              launcherShortcut
+                ? `${agentName} (${launcherShortcut.label})`
+                : agentName
+            }
+            type="button"
           >
-            <PlateAiIcon blink state={busy ? 'thinking' : 'idle'} />
-            {agentName}
-          </Button>
+            <PlateAiIcon
+              blink
+              className="size-4 shrink-0 text-foreground max-sm:size-[18px]"
+              state={busy ? 'thinking' : launcherHovered ? 'listening' : 'idle'}
+            />
+            <span className="text-foreground/90 transition-colors duration-150 group-hover/launcher:text-foreground max-sm:sr-only">
+              {agentName}
+            </span>
+            {launcherShortcut && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute end-0 bottom-[calc(100%+8px)] hidden items-center gap-1 rounded-md bg-foreground px-2 py-1 text-[11px] leading-none font-medium whitespace-nowrap text-background opacity-0 shadow-sm transition-opacity duration-150 ease-out group-focus-visible/launcher:opacity-100 motion-reduce:transition-none sm:inline-flex [@media(hover:hover)]:group-hover/launcher:opacity-100"
+              >
+                <kbd className="font-sans font-normal">
+                  {launcherShortcut.label}
+                </kbd>
+              </span>
+            )}
+          </button>
         )}
       </>
     );

@@ -884,10 +884,15 @@ export function applyWorkspaceAiEdits(
 
 export function matchesShortcut(event: KeyboardEvent, shortcut: string) {
   const parts = shortcut.toLowerCase().split('+');
-  const key = parts.at(-1);
+  const rawKey = parts.at(-1) ?? '';
+  const key =
+    rawKey.startsWith('key') && rawKey.length === 4 ? rawKey.slice(3) : rawKey;
+  const keyMatches =
+    event.key.toLowerCase() === key ||
+    (key.length === 1 && event.code.toLowerCase() === `key${key}`);
 
   return (
-    event.key.toLowerCase() === key &&
+    keyMatches &&
     (event.metaKey || event.ctrlKey) === parts.includes('mod') &&
     event.shiftKey === parts.includes('shift') &&
     event.altKey === parts.includes('alt')
@@ -1323,6 +1328,8 @@ export type WorkspaceAiDrawerProps = {
   ) => void;
   /** Controls whether the drawer is open; pair with `onOpenChange`. */
   open?: boolean;
+  /** Keyboard shortcut that toggles the non-embedded drawer; pass `false` to disable. */
+  openShortcut?: string | false;
   /**
    * A question asked from outside the drawer; each new `id` sends once. With
    * `mode: 'draft'` it fills the composer for the user to finish instead.

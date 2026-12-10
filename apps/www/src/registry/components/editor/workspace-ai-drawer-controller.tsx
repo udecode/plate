@@ -91,6 +91,7 @@ import {
   dedupe,
   groupThreads,
   listPageBlocks,
+  matchesShortcut,
   mentionRefs,
   newId,
   pageItem,
@@ -166,6 +167,7 @@ export function useWorkspaceAiDrawerController({
   onThreadsChange,
   onToolOverridesChange,
   open: openProp,
+  openShortcut = 'mod+alt+a',
   pendingAsk,
   policy,
   recordProviders,
@@ -343,6 +345,23 @@ export function useWorkspaceAiDrawerController({
     if (openProp === undefined) setUncontrolledOpen(next);
     onOpenChange?.(next);
   };
+  const toggleOpenFromShortcut = React.useEffectEvent(() => setOpen(!open));
+
+  React.useEffect(() => {
+    if (embedded || openShortcut === false) return undefined;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !matchesShortcut(event, openShortcut)) {
+        return;
+      }
+      event.preventDefault();
+      toggleOpenFromShortcut();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [embedded, openShortcut]);
   const model = modelProp ?? uncontrolledModel;
   const selectModel = (next: string) => {
     if (modelProp === undefined) setUncontrolledModel(next);
@@ -2113,6 +2132,7 @@ export function useWorkspaceAiDrawerController({
     onSearchOpenChange,
     onTestConnector,
     open,
+    openShortcut,
     openView,
     ownerId,
     pageById,
