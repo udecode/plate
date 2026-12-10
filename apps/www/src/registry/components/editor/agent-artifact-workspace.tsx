@@ -2835,7 +2835,7 @@ function AgentChatHeader({
 
   return (
     <header
-      className="flex h-10 shrink-0 items-center border-b bg-background/90 px-3"
+      className="flex h-11 shrink-0 items-center border-b bg-background/90 px-3"
       data-slot="agent-chat-header"
     >
       <div
