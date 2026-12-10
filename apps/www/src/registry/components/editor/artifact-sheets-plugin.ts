@@ -135,9 +135,8 @@ export function createInitialSheetDocument(): Value {
           '=qty * rate',
           '=line_total * 12'
         ),
-        ledgerRow('Total', '=SUM(qty)', '', '=SUM(line_total)', '=SUM(annual)'),
       ],
-      columnWidths: [134, 82, 86, 138, 136],
+      columnWidths: [130, 74, 74, 126, 126],
       type: 'table',
     },
     {

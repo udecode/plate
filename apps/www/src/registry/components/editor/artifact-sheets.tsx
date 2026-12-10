@@ -569,10 +569,10 @@ function SheetsCanvasViewport({
   };
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 py-5 sm:px-5">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain">
       {isStopped ? (
         <div
-          className="flex min-h-[360px] flex-1 items-center justify-center rounded-xl border border-dashed bg-muted/15 p-6"
+          className="m-4 flex min-h-[360px] flex-1 items-center justify-center rounded-xl border border-dashed bg-muted/15 p-6 sm:m-5"
           data-slot="sheets-recovery-state"
           role="status"
         >
@@ -623,7 +623,7 @@ function SheetsCanvasViewport({
         </div>
       ) : isWaitingForSheet ? (
         <div
-          className="flex min-h-[360px] flex-1 items-center justify-center rounded-xl border bg-muted/15 p-6 text-xs text-muted-foreground"
+          className="m-4 flex min-h-[360px] flex-1 items-center justify-center rounded-xl border bg-muted/15 p-6 text-xs text-muted-foreground sm:m-5"
           data-slot="sheets-connecting-state"
           role="status"
         >
@@ -636,7 +636,7 @@ function SheetsCanvasViewport({
       <EditorContent
         aria-label={title}
         className={cn(
-          'mx-auto w-full max-w-5xl min-w-0 outline-none [&_h2]:mb-2 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground',
+          'mx-auto min-h-full w-full max-w-5xl min-w-0 px-5 py-5 ps-11 text-[15px] leading-7 outline-none sm:px-10 sm:py-8 sm:ps-14 [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground',
           (isStopped || isWaitingForSheet) && 'sr-only'
         )}
       />

@@ -471,9 +471,7 @@ export function ArtifactDesignInspector({
       data-state={locked ? 'locked' : 'open'}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate font-mono text-xs font-medium">
-          {target}
-        </span>
+        <span className="min-w-0 truncate text-sm font-medium">{target}</span>
         <span
           className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-px text-xs font-medium text-emerald-700 tabular-nums dark:text-emerald-300"
           data-slot="artifact-design-token-cost"
@@ -587,7 +585,7 @@ export function ArtifactDesignInspector({
 
       <div className="flex min-w-0 items-center gap-2 border-t pt-2.5">
         <p
-          className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
+          className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
           data-slot="artifact-design-diff"
           title={diffs
             .map((diff) => `${diff.token}: ${diff.before} → ${diff.after}`)

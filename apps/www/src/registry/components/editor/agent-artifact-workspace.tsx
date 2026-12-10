@@ -2853,7 +2853,10 @@ function AgentChatHeader({
         )}
       >
         <span
-          className="inline-flex min-w-0 items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground"
+          className={cn(
+            'inline-flex min-w-0 items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground',
+            mode === 'sidebar' && 'md:hidden'
+          )}
           data-kind={context.kind ?? 'artifact'}
           data-slot="agent-context-chip"
           title={context.label}
@@ -2869,7 +2872,7 @@ function AgentChatHeader({
           <PopoverTrigger asChild>
             <Button
               aria-label="AI panel options"
-              className="extend-touch-target shrink-0"
+              className="extend-touch-target ms-auto shrink-0"
               data-slot="agent-chat-menu-trigger"
               size="icon-xs"
               type="button"

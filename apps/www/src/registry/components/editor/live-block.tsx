@@ -1285,7 +1285,9 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
       ),
     Metric: ({ props }) => (
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-xs text-muted-foreground">{props.label}</span>
+        {props.label ? (
+          <span className="text-xs text-muted-foreground">{props.label}</span>
+        ) : null}
         <div className="flex flex-wrap items-baseline gap-x-1.5">
           <span className="text-xl font-semibold tracking-tight tabular-nums">
             {props.value}

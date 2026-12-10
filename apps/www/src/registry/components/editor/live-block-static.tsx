@@ -295,9 +295,9 @@ const renderStaticNode = (
           className="flex flex-col gap-0.5"
           data-slot="live-block-metric"
         >
-          <span className="text-xs text-muted-foreground">
-            {typeof props.label === 'string' ? props.label : ''}
-          </span>
+          {typeof props.label === 'string' && props.label ? (
+            <span className="text-xs text-muted-foreground">{props.label}</span>
+          ) : null}
           <div className="flex items-baseline gap-1.5">
             <span className="text-xl font-semibold tabular-nums">
               {asText(props.value)}

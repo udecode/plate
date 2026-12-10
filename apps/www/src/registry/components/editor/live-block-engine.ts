@@ -567,7 +567,7 @@ export const liveBlockCatalog = defineCatalog(liveBlockSchema, {
       description: 'Highlighted numeric KPI readout with optional caption.',
       props: z.object({
         caption: z.string().optional(),
-        label: z.string(),
+        label: z.string().optional(),
         value: z.union([z.number(), z.string()]),
       }),
       slots: [],
@@ -1322,16 +1322,20 @@ export const liveBlockSpecToMarkdown = (
         break;
       }
       case 'Metric': {
-        if (typeof props.label === 'string') {
-          const scalarVal =
-            typeof props.value === 'string' ||
-            typeof props.value === 'number' ||
-            typeof props.value === 'boolean'
-              ? String(props.value)
-              : '';
-          lines.push(
-            `- **${props.label}:** ${scalarVal}${typeof props.caption === 'string' && props.caption ? ` (${props.caption})` : ''}`
-          );
+        const scalarVal =
+          typeof props.value === 'string' ||
+          typeof props.value === 'number' ||
+          typeof props.value === 'boolean'
+            ? String(props.value)
+            : '';
+        const caption =
+          typeof props.caption === 'string' && props.caption
+            ? ` (${props.caption})`
+            : '';
+        if (typeof props.label === 'string' && props.label) {
+          lines.push(`- **${props.label}:** ${scalarVal}${caption}`);
+        } else if (scalarVal) {
+          lines.push(`- ${scalarVal}${caption}`);
         }
         break;
       }
@@ -1712,7 +1716,6 @@ export const createPricingLiveBlockSpec = (
       children: [],
       props: {
         caption: '/seat/mo',
-        label: tier.name,
         value: {
           $computed: 'formatCurrency',
           args: {
@@ -1770,6 +1773,7 @@ export const createPricingLiveBlockSpec = (
         },
         description: tier.description,
         highlighted: Boolean(tier.highlighted),
+        title: tier.name,
       },
       type: 'Card',
     };

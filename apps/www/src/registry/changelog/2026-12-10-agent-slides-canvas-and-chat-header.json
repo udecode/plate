@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-agent-slides-canvas-and-chat-header",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-agent-slides-canvas-and-chat-header.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Enforce 16:9 slide frames and previews in ArtifactSlidesWorkspace, hide duplicate desktop chat context chips, promote pricing tier titles above taglines in live blocks, drop monospace from Design popover labels, and bind composer sigils with non-breaking spaces",
+  "targets": [
+    {
+      "name": "artifact-slides",
+      "files": ["apps/www/src/registry/components/editor/artifact-slides.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-sheets",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sheets-plugin.ts",
+        "apps/www/src/registry/components/editor/artifact-sheets.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-ux",
+      "files": ["apps/www/src/registry/components/editor/artifact-ux.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-block",
+      "files": [
+        "apps/www/src/registry/components/editor/live-block-engine.ts",
+        "apps/www/src/registry/components/editor/live-block-static.tsx",
+        "apps/www/src/registry/components/editor/live-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-artifact-slides-enforce-16-9-container-62d82158",
+      "kind": "fix",
+      "summary": "Enforce 16:9 container-scaled slide frames and filmstrip previews in ArtifactSlidesWorkspace, align Sheets title size and padding with Docs while removing the duplicate seed Total row, hide duplicate desktop chat context chips in split mode, render pricing tier names as Card titles above descriptions in LiveBlock, use sans typography for Design popover labels, align ledger view tab order with Database views, and bind composer placeholder sigils with non-breaking spaces.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "artifact-slides",
+        "artifact-sheets",
+        "agent-artifact-workspace",
+        "agent-starter",
+        "artifact-ux",
+        "live-block",
+        "records"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-agent-slides-canvas-and-chat-header",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

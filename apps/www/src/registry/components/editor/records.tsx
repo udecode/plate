@@ -1172,9 +1172,9 @@ export const writeLedgerTableCell = (
 
 const LEDGER_VIEWS = [
   { icon: <TableIcon />, label: 'Table', value: 'table' },
-  { icon: <ChartGanttIcon />, label: 'Timeline', value: 'timeline' },
-  { icon: <CalendarDaysIcon />, label: 'Calendar', value: 'calendar' },
   { icon: <LayoutGridIcon />, label: 'Gallery', value: 'gallery' },
+  { icon: <CalendarDaysIcon />, label: 'Calendar', value: 'calendar' },
+  { icon: <ChartGanttIcon />, label: 'Timeline', value: 'timeline' },
   { icon: <Grid3x3Icon />, label: 'Pivot', value: 'pivot' },
   { icon: <ChartColumnIcon />, label: 'Chart', value: 'chart' },
 ] as const;
@@ -1225,7 +1225,7 @@ function LedgerViewsPanel({
     >
       <div
         aria-label="Ledger views"
-        className="flex flex-wrap items-center gap-1"
+        className="flex flex-wrap items-center gap-0.5"
         role="group"
       >
         {LEDGER_VIEWS.map(({ icon, label, value }) => (
@@ -1233,7 +1233,7 @@ function LedgerViewsPanel({
             key={value}
             aria-pressed={view === value}
             className={cn(
-              'inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-3.5',
+              'inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-1.5 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-3.5',
               view === value && 'bg-accent/80 font-medium text-foreground'
             )}
             data-ledger-view-option={value}

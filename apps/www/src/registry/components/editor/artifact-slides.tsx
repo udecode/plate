@@ -175,6 +175,119 @@ export function normalizeArtifactSlidesState(
   return { activeId, slides };
 }
 
+type SlidePreviewBlock = Readonly<{
+  heading: boolean;
+  key: string;
+  text: string;
+}>;
+
+/** Text blocks a filmstrip thumbnail can draw; the frame clips the rest. */
+const previewBlocks = (
+  slideId: string,
+  document: EditorDocumentValue
+): SlidePreviewBlock[] =>
+  document.children.slice(0, 6).flatMap((node, index) => {
+    const text = textOf(node).trim();
+    if (!text) return [];
+    return [
+      {
+        heading: isRecord(node) && node.type === 'heading',
+        key:
+          isRecord(node) && typeof node.id === 'string'
+            ? node.id
+            : `${slideId}-${index}`,
+        text,
+      },
+    ];
+  });
+
+/**
+ * Fixed 16:9 slide. All type and spacing inside is in `cqw` of this frame, so
+ * the editor, the filmstrip and Present mode lay a slide out identically at
+ * any width, and content can never stretch the frame off its ratio.
+ */
+function SlideFrame({
+  children,
+  className,
+  counter,
+  subtitle,
+}: {
+  readonly children: React.ReactNode;
+  readonly className?: string;
+  readonly counter: string;
+  readonly subtitle: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'relative aspect-video w-full min-w-0 shrink-0 overflow-hidden rounded-xl border bg-card @container',
+        className
+      )}
+      data-slot="slide-frame"
+    >
+      <div className="absolute inset-0 flex flex-col p-[5.5cqw]">
+        <div className="mb-[2.4cqw] flex shrink-0 items-center justify-between gap-[2cqw] text-[length:max(0.5625rem,1.8cqw)] leading-[1.25] text-muted-foreground">
+          <span className="min-w-0 truncate font-medium tracking-wider uppercase">
+            {subtitle}
+          </span>
+          <span className="shrink-0 font-mono tabular-nums">{counter}</span>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SlideThumbnail({
+  number,
+  selected,
+  slide,
+  total,
+}: {
+  readonly number: number;
+  readonly selected: boolean;
+  readonly slide: AgentSlide;
+  readonly total: number;
+}) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'relative block aspect-video w-full min-w-0 overflow-hidden rounded-md border bg-card shadow-xs transition-colors @container',
+        selected
+          ? 'border-primary/70 ring-2 ring-primary/40'
+          : 'group-hover:border-foreground/25'
+      )}
+    >
+      <span className="absolute inset-0 flex flex-col p-[5.5cqw]">
+        <span className="mb-[2.4cqw] flex shrink-0 items-center justify-between gap-[2cqw] text-[1.8cqw] leading-[1.25] text-muted-foreground">
+          <span className="min-w-0 truncate font-medium tracking-wider uppercase">
+            {slide.subtitle}
+          </span>
+          <span className="shrink-0 font-mono tabular-nums">
+            {number} / {total}
+          </span>
+        </span>
+        {previewBlocks(slide.id, slide.document).map((block) => (
+          <span
+            className={cn(
+              'block py-[0.5cqw] break-words',
+              block.heading
+                ? 'mb-[1.6cqw] text-[5cqw] leading-[1.15] font-semibold tracking-tight text-foreground'
+                : 'text-[2.6cqw] leading-[1.45] text-foreground/90'
+            )}
+            key={block.key}
+          >
+            {block.text}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
 function SlideEditorStage({
   document,
   onChange,
@@ -200,7 +313,7 @@ function SlideEditorStage({
     >
       <EditorContent
         aria-label={`Slide: ${title}`}
-        className="min-h-[200px] min-w-0 outline-none [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight sm:[&_h2]:text-3xl [&_p]:mb-2.5 [&_p]:text-sm [&_p]:leading-6 [&_p]:text-foreground/90 sm:[&_p]:text-base"
+        className="min-h-full min-w-0 text-[2.6cqw] leading-[1.45] text-foreground/90 outline-none [&_[data-editor-node=element]]:py-[0.5cqw] [&_h1]:mt-0 [&_h1]:mb-[1.6cqw] [&_h1]:text-[6cqw] [&_h1]:leading-[1.1] [&_h1]:text-foreground [&_h2]:mt-0 [&_h2]:mb-[1.6cqw] [&_h2]:text-[5cqw] [&_h2]:leading-[1.15] [&_h2]:text-foreground [&_h3]:mt-[1cqw] [&_h3]:mb-[1cqw] [&_h3]:text-[3.4cqw] [&_h3]:leading-[1.2] [&_h3]:text-foreground"
         readOnly={readOnly}
       />
     </EditorRoot>
@@ -248,18 +361,19 @@ function SlidePresenter({
             Exit
           </Button>
         </div>
-        <div className="flex min-h-0 flex-1 items-center justify-center">
-          <div className="flex aspect-video max-h-full w-full max-w-5xl min-w-0 flex-col justify-center overflow-hidden rounded-2xl border bg-card p-6 shadow-lg sm:p-14">
-            <span className="mb-4 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-              {slide.subtitle}
-            </span>
+        <div className="[container-type:size] flex min-h-0 flex-1 items-center justify-center">
+          <SlideFrame
+            className="w-[min(100cqw,calc(100cqh*16/9))] max-w-5xl rounded-2xl shadow-lg"
+            counter={`${activeIndex + 1} / ${total}`}
+            subtitle={slide.subtitle}
+          >
             <SlideEditorStage
               document={slide.document}
               key={slide.id}
               readOnly
               title={slide.title}
             />
-          </div>
+          </SlideFrame>
         </div>
         <div className="flex items-center justify-center gap-2">
           <Button
@@ -390,7 +504,9 @@ export function ArtifactSlidesWorkspace({
           className="extend-touch-target h-7 gap-1 px-2 text-xs"
           onClick={() =>
             onQuoteToChat(
-              `Tighten slide ${activeIndex + 1} ("${activeSlide.title}") into three crisp executive bullets.`
+              `Tighten slide ${activeIndex + 1} ("${
+                activeSlide.title
+              }") into three crisp executive bullets.`
             )
           }
           size="sm"
@@ -450,55 +566,58 @@ export function ArtifactSlidesWorkspace({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         <nav
           aria-label="Slides"
-          className="flex shrink-0 gap-2 overflow-x-auto overscroll-contain border-b bg-muted/20 p-2.5 lg:w-48 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:border-e lg:border-b-0"
+          className="flex shrink-0 gap-1 overflow-x-auto overscroll-contain border-b bg-muted/20 p-2 sm:p-3 lg:w-44 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:border-e lg:border-b-0"
         >
           {slides.map((slide, index) => {
             const selected = slide.id === activeSlide.id;
             return (
               <button
                 aria-current={selected ? 'true' : undefined}
-                className={cn(
-                  'flex w-36 shrink-0 flex-col gap-1 rounded-lg border p-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring lg:w-full',
-                  selected
-                    ? 'border-primary/60 bg-background shadow-xs ring-1 ring-primary/40'
-                    : 'border-border bg-background/60 hover:bg-background'
-                )}
+                aria-label={`Slide ${index + 1}: ${
+                  slide.title || 'Untitled slide'
+                }`}
+                className="group flex w-32 shrink-0 items-start gap-1.5 rounded-lg p-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring lg:w-full"
                 key={slide.id}
                 onClick={() => setActiveId(slide.id)}
                 type="button"
               >
-                <span className="flex min-w-0 items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                  <span className="font-mono tabular-nums">{index + 1}</span>
-                  <span className="min-w-0 truncate">{slide.subtitle}</span>
+                <span
+                  className={cn(
+                    'w-4 shrink-0 text-right font-mono text-[11px] leading-4 tabular-nums',
+                    selected
+                      ? 'font-semibold text-foreground'
+                      : 'text-muted-foreground'
+                  )}
+                >
+                  {index + 1}
                 </span>
-                <span className="line-clamp-2 text-xs font-medium text-foreground">
-                  {slide.title || 'Untitled slide'}
-                </span>
+                <SlideThumbnail
+                  number={index + 1}
+                  selected={selected}
+                  slide={slide}
+                  total={slides.length}
+                />
               </button>
             );
           })}
         </nav>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain p-3 sm:p-5">
-          <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col justify-center gap-3">
-            <div className="w-full min-w-0 rounded-xl border bg-card p-5 shadow-sm sm:aspect-video sm:p-10">
-              <div className="mb-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span className="min-w-0 truncate font-medium tracking-wide uppercase">
-                  {activeSlide.subtitle}
-                </span>
-                <span className="shrink-0 font-mono tabular-nums">
-                  {activeIndex + 1} / {slides.length}
-                </span>
-              </div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain p-3 sm:p-4">
+          <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col justify-start gap-3">
+            <SlideFrame
+              className="shadow-sm"
+              counter={`${activeIndex + 1} / ${slides.length}`}
+              subtitle={activeSlide.subtitle}
+            >
               <SlideEditorStage
                 document={activeSlide.document}
                 key={activeSlide.id}
                 onChange={(next) => updateDocument(activeSlide.id, next)}
                 title={activeSlide.title}
               />
-            </div>
+            </SlideFrame>
 
-            <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/20 p-3">
+            <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/20 p-2.5">
               <label
                 className="text-xs font-medium text-muted-foreground"
                 htmlFor={notesId}

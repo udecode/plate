@@ -1936,7 +1936,9 @@ export function AgentStarterWorkspace({
                   citeContainerRef={messagesRef}
                   className="max-h-32 min-h-10 overflow-y-auto px-3 py-2"
                   markdownReveal
-                  placeholder="Ask the agent · @ sources · # refs · $ skills"
+                  placeholder={
+                    'Ask the agent · @\u00A0sources · #\u00A0refs · $\u00A0skills'
+                  }
                   refSources={refSources}
                   skills={skills}
                   sources={sources}
