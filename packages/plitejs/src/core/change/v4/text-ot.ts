@@ -1,4 +1,5 @@
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
+import type { JsonNode } from '../tokens';
 import type { GridSchemaSpec } from './grid';
 import {
   applyPropDeltaToRecord,
@@ -41,11 +42,25 @@ export type V4TextStep = Extract<
 export type V4RebaseOptions = Readonly<{
   canRemoveEmptyParent?: boolean;
   computeAfter?: boolean;
+  deduplicateEqualInserts?: boolean;
   deduplicateEqualRestores?: boolean;
+  dropBOnTargetDeleted?: boolean;
   formatConflictWinner?: 'a' | 'b';
   gridSpec?: GridSchemaSpec | null;
+  historyInsertedIds?: ReadonlySet<string>;
+  historyJoinSourceIds?: ReadonlySet<string>;
+  historyRejoinOnMove?: boolean;
+  historyRemovedIds?: ReadonlySet<string>;
+  historyRemoveOverMove?: boolean;
   insertTieBreak?: 'a' | 'b';
   keepEqualEdits?: boolean;
+  preservePeerTextInRemoved?: boolean;
+  rejoinMoveTargetContainers?: ReadonlySet<string>;
+  satisfyEmptyJoinRemove?: boolean;
+  splitOverlappingInlineWrap?: Readonly<{
+    canContain?: (parent: JsonNode, child: JsonNode) => boolean;
+    hasIdInDoc?: (id: string) => boolean;
+  }>;
 }>;
 
 const propDeltaOf = (step: V4PropDelta): V4PropDelta => ({
@@ -1088,7 +1103,8 @@ export const transformInlineInsertWithText = (
 export const transformWrapInlineWithText = (
   wrap: Extract<V4Step, { op: 'wrap_inline' }>,
   textStep: V4TextStep,
-  wrapIsA: boolean
+  wrapIsA: boolean,
+  splitCrossing = false
 ): V4PairTransform => {
   const wStart = wrap.offset;
   const wEnd = wrap.offset + wrap.length;
@@ -1184,6 +1200,18 @@ export const transformWrapInlineWithText = (
         : { aPrime: [nextDel], bOutcome: 'applied', bPrime: [wrap], ok: true };
     }
     if (dStart >= wStart && dEnd <= wEnd) {
+      if (splitCrossing && textStep.length === wrap.length) {
+        const delWrap: V4Step = {
+          length: 1,
+          offset: wStart,
+          op: 'delete_text',
+          target: wrap.target,
+        };
+
+        return wrapIsA
+          ? { aPrime: [], bOutcome: 'applied', bPrime: [delWrap], ok: true }
+          : { aPrime: [delWrap], bOutcome: 'satisfied', bPrime: [], ok: true };
+      }
       const innerDel: V4Step = {
         length: textStep.length,
         offset: dStart - wStart,
@@ -1208,6 +1236,104 @@ export const transformWrapInlineWithText = (
             bPrime: [shrunkWrap],
             ok: true,
           };
+    }
+
+    if (splitCrossing) {
+      if (dStart <= wStart && dEnd >= wEnd) {
+        const delOnWrapped: V4Step = {
+          length: textStep.length - (wrap.length - 1),
+          offset: dStart,
+          op: 'delete_text',
+          target: wrap.target,
+        };
+
+        return wrapIsA
+          ? {
+              aPrime: [],
+              bOutcome: 'applied',
+              bPrime: [delOnWrapped],
+              ok: true,
+            }
+          : {
+              aPrime: [delOnWrapped],
+              bOutcome: 'satisfied',
+              bPrime: [],
+              ok: true,
+            };
+      }
+      if (dStart < wStart && dEnd > wStart && dEnd < wEnd) {
+        const outerBefore = wStart - dStart;
+        const innerOverlap = dEnd - wStart;
+        const delPieces: V4Step[] = [
+          {
+            length: innerOverlap,
+            offset: 0,
+            op: 'delete_text',
+            target: wrapperId,
+          },
+          {
+            length: outerBefore,
+            offset: dStart,
+            op: 'delete_text',
+            target: wrap.target,
+          },
+        ];
+        const nextWrap: V4Step = {
+          ...wrap,
+          length: wEnd - dEnd,
+          offset: dStart,
+        };
+
+        return wrapIsA
+          ? {
+              aPrime: [nextWrap],
+              bOutcome: 'applied',
+              bPrime: delPieces,
+              ok: true,
+            }
+          : {
+              aPrime: delPieces,
+              bOutcome: 'applied',
+              bPrime: [nextWrap],
+              ok: true,
+            };
+      }
+      if (dStart > wStart && dStart < wEnd && dEnd > wEnd) {
+        const innerOverlap = wEnd - dStart;
+        const outerAfter = dEnd - wEnd;
+        const delPieces: V4Step[] = [
+          {
+            length: innerOverlap,
+            offset: dStart - wStart,
+            op: 'delete_text',
+            target: wrapperId,
+          },
+          {
+            length: outerAfter,
+            offset: wStart + 1,
+            op: 'delete_text',
+            target: wrap.target,
+          },
+        ];
+        const nextWrap: V4Step = {
+          ...wrap,
+          length: dStart - wStart,
+        };
+
+        return wrapIsA
+          ? {
+              aPrime: [nextWrap],
+              bOutcome: 'applied',
+              bPrime: delPieces,
+              ok: true,
+            }
+          : {
+              aPrime: delPieces,
+              bOutcome: 'applied',
+              bPrime: [nextWrap],
+              ok: true,
+            };
+      }
     }
 
     return { ok: false, reason: 'inline-wrap-crossing' };
@@ -1248,6 +1374,40 @@ export const transformWrapInlineWithText = (
     return wrapIsA
       ? { aPrime: [wrap], bOutcome: 'applied', bPrime: [innerFmt], ok: true }
       : { aPrime: [innerFmt], bOutcome: 'applied', bPrime: [wrap], ok: true };
+  }
+
+  if (splitCrossing) {
+    const pieces: V4Step[] = [];
+
+    if (fStart < wStart) {
+      pieces.push({
+        ...textStep,
+        length: wStart - fStart,
+        offset: fStart,
+      });
+    }
+    const innerStart = Math.max(fStart, wStart);
+    const innerEnd = Math.min(fEnd, wEnd);
+
+    if (innerEnd > innerStart) {
+      pieces.push({
+        ...textStep,
+        length: innerEnd - innerStart,
+        offset: innerStart - wStart,
+        target: wrapperId,
+      });
+    }
+    if (fEnd > wEnd) {
+      pieces.push({
+        ...textStep,
+        length: fEnd - wEnd,
+        offset: wStart + 1,
+      });
+    }
+
+    return wrapIsA
+      ? { aPrime: [wrap], bOutcome: 'applied', bPrime: pieces, ok: true }
+      : { aPrime: pieces, bOutcome: 'applied', bPrime: [wrap], ok: true };
   }
 
   return { ok: false, reason: 'inline-wrap-crossing' };

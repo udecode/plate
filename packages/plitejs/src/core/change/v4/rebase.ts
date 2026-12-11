@@ -9,9 +9,9 @@ import {
   withValueRecords,
 } from '../../record-store';
 import { countCoreWork } from '../../work';
-import { rootIndexOf } from '../document-index';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
-import { copyRoots, visitRootNames } from '../lazy-root';
+import { copyRoots, lazyRootOf, visitRootNames } from '../lazy-root';
+import type { DocumentSetPropertyResolver } from '../root-change';
 import {
   isElementNode,
   type JsonEditorValue,
@@ -32,6 +32,7 @@ import {
   toV4TextStream,
 } from './apply';
 import { canonicalizeRebasedGrids } from './grid';
+import { collectElementIds } from './ids';
 import { getValueIdLookup } from './lower';
 import { applyV4RecordStep, transformV4RecordStepPair } from './record-steps';
 import {
@@ -49,10 +50,12 @@ import {
   type V4StepOutcome,
 } from './text-ot';
 import {
+  applyPropDeltaToRecord,
   assertV4Step,
   isEmptyPropDelta,
   type V4Place,
   type V4PropDelta,
+  type V4RecordStep,
   type V4Step,
 } from './types';
 
@@ -345,7 +348,8 @@ const transformDeleteTextWithDeletedInline = (
   del: Extract<V4Step, { op: 'delete_text' }>,
   other: V4Step,
   doc: DocSnapshotIndex,
-  delIsA: boolean
+  delIsA: boolean,
+  options?: V4RebaseOptions
 ): V4PairTransform | null => {
   const targetInfo = doc.elements.get(del.target);
 
@@ -379,6 +383,17 @@ const transformDeleteTextWithDeletedInline = (
     }
     for (const refId of referencedElementIds(other)) {
       if (isInSubtree(doc, refId, inlineId)) {
+        if (
+          options?.dropBOnTargetDeleted &&
+          delIsA &&
+          other.op !== 'remove_node' &&
+          isFilterableReplayStep(other) &&
+          (other.op !== 'unwrap_inline' ||
+            isInSubtree(doc, other.parent, inlineId))
+        ) {
+          return { aPrime: [del], bOutcome: 'satisfied', bPrime: [], ok: true };
+        }
+
         return { ok: false, reason: 'target-deleted' };
       }
     }
@@ -922,7 +937,8 @@ const transformJoinWithOther = (
   join: Extract<V4Step, { op: 'join_nodes' }>,
   other: V4Step,
   doc: DocSnapshotIndex,
-  joinIsA: boolean
+  joinIsA: boolean,
+  options?: V4RebaseOptions
 ): V4PairTransform => {
   const targetInfo = doc.elements.get(join.target);
   const sourceInfo = doc.elements.get(join.source);
@@ -1094,6 +1110,22 @@ const transformJoinWithOther = (
       containerKeyOfPlace(other.to) === joinContainer
     ) {
       if (other.to.index === sourceIndex) {
+        if (options?.historyRejoinOnMove && !joinIsA) {
+          return {
+            aPrime: [other],
+            bOutcome: 'applied',
+            bPrime: [
+              {
+                id: join.source,
+                op: 'move_node',
+                to: placeWithIndex(other.to, sourceIndex),
+              },
+              join,
+            ],
+            ok: true,
+          };
+        }
+
         // Inserting strictly between target and source breaks adjacency!
         return { ok: false, reason: 'not-adjacent' };
       }
@@ -1110,6 +1142,89 @@ const transformJoinWithOther = (
 
   if (other.op === 'move_node') {
     if (other.id === join.target || other.id === join.source) {
+      const canRejoinTarget =
+        !joinIsA &&
+        other.id === join.target &&
+        !('offset' in other.to) &&
+        (options?.historyRejoinOnMove === true ||
+          ('id' in other.to &&
+            options?.rejoinMoveTargetContainers?.has(other.to.id) === true)) &&
+        !(
+          'id' in other.to &&
+          (isInSubtree(doc, other.to.id, join.source) ||
+            isInSubtree(doc, other.to.id, join.target))
+        );
+
+      if (canRejoinTarget && !('offset' in other.to)) {
+        const dstParentId = 'id' in other.to ? other.to.id : null;
+        const emptiesSourceParent =
+          options?.historyRejoinOnMove === true &&
+          sourceInfo.parentId !== null &&
+          sourceInfo.parentId !== dstParentId &&
+          containerChildIds(doc, joinContainer).length <=
+            (targetInfo.parentId === sourceInfo.parentId ? 2 : 1);
+
+        if (emptiesSourceParent && !options.canRemoveEmptyParent) {
+          return { ok: false, reason: 'not-adjacent' };
+        }
+        let nextOtherTo: V4Place = other.to;
+        let moveSourceIdx = other.to.index + 1;
+
+        if (containerKeyOfPlace(other.to) === joinContainer) {
+          const children = containerChildIds(doc, joinContainer);
+          const withoutMoved = children.filter((cid) => cid !== other.id);
+          const sourcePosAfter = withoutMoved.indexOf(join.source);
+
+          if (sourcePosAfter !== -1 && other.to.index > sourcePosAfter) {
+            nextOtherTo = placeWithIndex(other.to, other.to.index - 1);
+            moveSourceIdx = other.to.index;
+          }
+        }
+        const moveSourceTo = placeWithIndex(other.to, moveSourceIdx);
+        const remEmpty: V4Step[] =
+          emptiesSourceParent && sourceInfo.parentId !== null
+            ? [{ id: sourceInfo.parentId, op: 'remove_node' }]
+            : [];
+
+        return {
+          aPrime: [{ ...other, to: nextOtherTo }, ...remEmpty],
+          bOutcome: 'applied',
+          bPrime: [
+            { id: join.source, op: 'move_node', to: moveSourceTo },
+            join,
+            ...remEmpty,
+          ],
+          ok: true,
+        };
+      }
+
+      if (
+        options?.historyRejoinOnMove &&
+        !joinIsA &&
+        other.id === join.source &&
+        !('offset' in other.to) &&
+        !(
+          'id' in other.to &&
+          (isInSubtree(doc, other.to.id, join.source) ||
+            isInSubtree(doc, other.to.id, join.target))
+        )
+      ) {
+        const backAfterTarget: V4Place =
+          targetInfo.parentId === null
+            ? { index: targetInfo.index + 1, root: targetInfo.root }
+            : { id: targetInfo.parentId, index: targetInfo.index + 1 };
+
+        return {
+          aPrime: [],
+          bOutcome: 'applied',
+          bPrime: [
+            { id: join.source, op: 'move_node', to: backAfterTarget },
+            join,
+          ],
+          ok: true,
+        };
+      }
+
       return { ok: false, reason: 'not-adjacent' };
     }
     if ('id' in other.to && other.to.id === join.source) {
@@ -1147,6 +1262,22 @@ const transformJoinWithOther = (
       const sourcePosAfter = withoutMoved.indexOf(join.source);
 
       if (sourcePosAfter !== -1 && other.to.index === sourcePosAfter) {
+        if (options?.historyRejoinOnMove && !joinIsA) {
+          return {
+            aPrime: [other],
+            bOutcome: 'applied',
+            bPrime: [
+              {
+                id: join.source,
+                op: 'move_node',
+                to: placeWithIndex(other.to, sourcePosAfter),
+              },
+              join,
+            ],
+            ok: true,
+          };
+        }
+
         return { ok: false, reason: 'not-adjacent' };
       }
       if (sourcePosAfter !== -1 && other.to.index > sourcePosAfter) {
@@ -1380,6 +1511,16 @@ export const transformV4StepPair = (
     return { ok: false, reason: 'root-content-diverged' };
   }
 
+  if (
+    options?.deduplicateEqualInserts &&
+    a.op === 'insert_node' &&
+    b.op === 'insert_node' &&
+    placesEqual(a.to, b.to) &&
+    nodesEqualIgnoringIds(a.node, b.node)
+  ) {
+    return { aPrime: [], bOutcome: 'satisfied', bPrime: [], ok: true };
+  }
+
   if (stepsCreateCollidingElementId(a, b)) {
     return { ok: false, reason: 'move-conflict' };
   }
@@ -1469,6 +1610,222 @@ export const transformV4StepPair = (
     // (includes R1-R3 remove_node(p1/p2) vs join_nodes(p1, p2)!)
     for (const refId of referencedElementIds(other)) {
       if (isInSubtree(doc, refId, rem.id)) {
+        if (
+          options?.historyRemoveOverMove &&
+          !remIsA &&
+          other.op === 'move_node'
+        ) {
+          if (isInSubtree(doc, other.id, rem.id)) {
+            const escaped =
+              other.id !== rem.id &&
+              !('id' in other.to && isInSubtree(doc, other.to.id, rem.id));
+
+            return {
+              aPrime: [],
+              bOutcome: 'applied',
+              bPrime: escaped
+                ? [{ id: other.id, op: 'remove_node' }, rem]
+                : [rem],
+              ok: true,
+            };
+          }
+          if (
+            options.historyRemovedIds?.has(other.id) &&
+            'id' in other.to &&
+            isInSubtree(doc, other.to.id, rem.id)
+          ) {
+            return {
+              aPrime: [{ id: other.id, op: 'remove_node' }],
+              bOutcome: 'applied',
+              bPrime: [rem],
+              ok: true,
+            };
+          }
+        }
+        if (
+          remIsA &&
+          other.op === 'move_node' &&
+          (options?.historyRemovedIds?.has(other.id) ||
+            options?.historyRemovedIds?.has(rem.id)) &&
+          isInSubtree(doc, other.id, rem.id)
+        ) {
+          return {
+            aPrime: [rem, { id: other.id, op: 'remove_node' }],
+            bOutcome: 'satisfied',
+            bPrime: [],
+            ok: true,
+          };
+        }
+        if (
+          options?.preservePeerTextInRemoved &&
+          !remIsA &&
+          other.op === 'insert_text' &&
+          other.target === rem.id &&
+          !remInfo.parentTextBearing &&
+          isTextBearingElement(remInfo.node)
+        ) {
+          const baseLen = elementStreamLength(remInfo.node);
+
+          if (baseLen === 0) {
+            const siblings = containerChildIds(
+              doc,
+              containerKeyOfElementInfo(remInfo)
+            );
+            const sibId = siblings.find((cid) => {
+              if (cid === rem.id || options.historyRemovedIds?.has(cid)) {
+                return false;
+              }
+              const sib = doc.elements.get(cid);
+
+              return sib !== undefined && isTextBearingElement(sib.node);
+            });
+
+            if (sibId !== undefined) {
+              const sibInfo = getDefined(doc.elements.get(sibId));
+              const sibLen = elementStreamLength(sibInfo.node);
+              const bPrime: V4Step[] = [];
+
+              if (remInfo.index !== sibInfo.index + 1) {
+                const afterIdx =
+                  remInfo.index < sibInfo.index
+                    ? sibInfo.index
+                    : sibInfo.index + 1;
+                const to: V4Place =
+                  remInfo.parentId === null
+                    ? { index: afterIdx, root: remInfo.root }
+                    : { id: remInfo.parentId, index: afterIdx };
+
+                bPrime.push({ id: rem.id, op: 'move_node', to });
+              }
+              bPrime.push({ op: 'join_nodes', source: rem.id, target: sibId });
+
+              return {
+                aPrime: [
+                  {
+                    ...(other.marks ? { marks: other.marks } : {}),
+                    offset: sibLen,
+                    op: 'insert_text',
+                    target: sibId,
+                    text: other.text,
+                  },
+                ],
+                bOutcome: 'applied',
+                bPrime,
+                ok: true,
+              };
+            }
+
+            return { ok: false, reason: 'target-deleted' };
+          }
+          const insLen = other.text.length;
+          const bPrime: V4Step[] = [];
+
+          if (other.offset < baseLen) {
+            bPrime.push({
+              length: baseLen - other.offset,
+              offset: other.offset + insLen,
+              op: 'delete_text',
+              target: rem.id,
+            });
+          }
+          if (other.offset > 0) {
+            bPrime.push({
+              length: other.offset,
+              offset: 0,
+              op: 'delete_text',
+              target: rem.id,
+            });
+          }
+          const remPlace: V4Place =
+            remInfo.parentId === null
+              ? { index: remInfo.index, root: remInfo.root }
+              : { id: remInfo.parentId, index: remInfo.index };
+          const revivedNode: JsonElementNode = {
+            ...nodeProps(remInfo.node),
+            children: [{ ...other.marks, text: other.text }],
+            id: rem.id,
+            type: remInfo.node.type,
+          };
+
+          return {
+            aPrime: [{ node: revivedNode, op: 'insert_node', to: remPlace }],
+            bOutcome: bPrime.length > 0 ? 'applied' : 'satisfied',
+            bPrime,
+            ok: true,
+          };
+        }
+        if (
+          options?.satisfyEmptyJoinRemove &&
+          !remIsA &&
+          other.op === 'insert_node' &&
+          !('offset' in other.to) &&
+          'id' in other.to &&
+          other.to.id === rem.id &&
+          isTextBearingElement(other.node) &&
+          elementStreamLength(other.node) === 0
+        ) {
+          return { aPrime: [], bOutcome: 'applied', bPrime: [rem], ok: true };
+        }
+        if (
+          options?.satisfyEmptyJoinRemove &&
+          other.op === 'join_nodes' &&
+          other.source === rem.id
+        ) {
+          const empty = isTextBearingElement(remInfo.node)
+            ? elementStreamLength(remInfo.node) === 0
+            : remInfo.node.children.length === 0;
+
+          if (empty) {
+            return { aPrime: [], bOutcome: 'satisfied', bPrime: [], ok: true };
+          }
+          if (remIsA && isTextBearingElement(remInfo.node)) {
+            const targetInfo = doc.elements.get(other.target);
+
+            if (targetInfo && isTextBearingElement(targetInfo.node)) {
+              const remLen = elementStreamLength(remInfo.node);
+              const targetLen = elementStreamLength(targetInfo.node);
+
+              return {
+                aPrime: [
+                  {
+                    length: remLen,
+                    offset: targetLen,
+                    op: 'delete_text',
+                    target: other.target,
+                  },
+                ],
+                bOutcome: 'satisfied',
+                bPrime: [],
+                ok: true,
+              };
+            }
+          }
+        }
+        if (
+          options?.satisfyEmptyJoinRemove &&
+          remIsA &&
+          other.op === 'join_nodes' &&
+          other.target === rem.id &&
+          options.historyRemovedIds?.has(rem.id)
+        ) {
+          return {
+            aPrime: [rem],
+            bOutcome: 'applied',
+            bPrime: [{ id: other.source, op: 'remove_node' }],
+            ok: true,
+          };
+        }
+        if (
+          options?.dropBOnTargetDeleted &&
+          remIsA &&
+          other.op !== 'remove_node' &&
+          isFilterableReplayStep(other) &&
+          (other.op !== 'unwrap_inline' ||
+            isInSubtree(doc, other.parent, rem.id))
+        ) {
+          return { aPrime: [rem], bOutcome: 'satisfied', bPrime: [], ok: true };
+        }
+
         return { ok: false, reason: 'target-deleted' };
       }
     }
@@ -1554,12 +1911,12 @@ export const transformV4StepPair = (
 
   // 4. delete_text deleting an existing inline element referenced by the other step
   if (a.op === 'delete_text') {
-    const hit = transformDeleteTextWithDeletedInline(a, b, doc, true);
+    const hit = transformDeleteTextWithDeletedInline(a, b, doc, true, options);
 
     if (hit) return hit;
   }
   if (b.op === 'delete_text') {
-    const hit = transformDeleteTextWithDeletedInline(b, a, doc, false);
+    const hit = transformDeleteTextWithDeletedInline(b, a, doc, false, options);
 
     if (hit) return hit;
   }
@@ -1574,10 +1931,10 @@ export const transformV4StepPair = (
 
   // 6. join_nodes vs everything remaining
   if (a.op === 'join_nodes') {
-    return transformJoinWithOther(a, b, doc, true);
+    return transformJoinWithOther(a, b, doc, true, options);
   }
   if (b.op === 'join_nodes') {
-    return transformJoinWithOther(b, a, doc, false);
+    return transformJoinWithOther(b, a, doc, false, options);
   }
 
   // 7. unwrap_inline vs everything remaining
@@ -1691,6 +2048,35 @@ export const transformV4StepPair = (
         return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
       }
 
+      if (
+        options?.splitOverlappingInlineWrap &&
+        typeof other.node.id === 'string' &&
+        other.node.id.length > 0
+      ) {
+        const grownWrap: V4Step = {
+          ...other,
+          length: other.length + (innerLen - 1),
+        };
+        const innerUnwrap: V4Step = {
+          ...unwrap,
+          parent: other.node.id,
+        };
+
+        return unwrapIsA
+          ? {
+              aPrime: [innerUnwrap],
+              bOutcome: 'applied',
+              bPrime: [grownWrap],
+              ok: true,
+            }
+          : {
+              aPrime: [grownWrap],
+              bOutcome: 'applied',
+              bPrime: [innerUnwrap],
+              ok: true,
+            };
+      }
+
       return { ok: false, reason: 'inline-wrap-crossing' };
     }
     if (
@@ -1768,6 +2154,128 @@ export const transformV4StepPair = (
         };
       }
 
+      if (options?.splitOverlappingInlineWrap && a.length > 0 && b.length > 0) {
+        const { canContain, hasIdInDoc } = options.splitOverlappingInlineWrap;
+        const aId = a.node.id;
+        const bId = b.node.id;
+
+        if (
+          typeof aId === 'string' &&
+          aId.length > 0 &&
+          typeof bId === 'string' &&
+          bId.length > 0
+        ) {
+          if (
+            options.deduplicateEqualInserts &&
+            a.offset <= b.offset &&
+            bEnd <= aEnd &&
+            nodesEqualIgnoringIds(a.node, b.node)
+          ) {
+            return {
+              aPrime: [{ id: bId, op: 'unwrap_inline', parent: a.target }, a],
+              bOutcome: 'satisfied',
+              bPrime: [],
+              ok: true,
+            };
+          }
+          if (
+            b.offset <= a.offset &&
+            aEnd <= bEnd &&
+            canContain &&
+            canContain(b.node, a.node)
+          ) {
+            return {
+              aPrime: [{ ...a, offset: a.offset - b.offset, target: bId }],
+              bOutcome: 'applied',
+              bPrime: [{ ...b, length: b.length - (a.length - 1) }],
+              ok: true,
+            };
+          }
+          if (
+            a.offset <= b.offset &&
+            bEnd <= aEnd &&
+            canContain &&
+            canContain(a.node, b.node)
+          ) {
+            return {
+              aPrime: [{ ...a, length: a.length - (b.length - 1) }],
+              bOutcome: 'applied',
+              bPrime: [{ ...b, offset: b.offset - a.offset, target: aId }],
+              ok: true,
+            };
+          }
+
+          const hasLeft = b.offset > a.offset;
+          const hasRight = aEnd > bEnd;
+          let rightId = aId;
+
+          if (hasLeft && hasRight) {
+            let candidate = `${aId}.split`;
+            let counter = 1;
+
+            while (
+              doc.elements.get(candidate) !== undefined ||
+              candidate === bId ||
+              (hasIdInDoc ? hasIdInDoc(candidate) : false)
+            ) {
+              candidate = `${aId}.split${counter}`;
+              counter += 1;
+            }
+            rightId = candidate;
+          }
+
+          const aPrime: V4Step[] = [];
+          const bPrime: V4Step[] = [
+            { id: aId, op: 'unwrap_inline', parent: a.target },
+          ];
+
+          if (hasRight) {
+            const rightLen = aEnd - bEnd;
+            const rightNode: JsonElementNode = hasLeft
+              ? { ...cloneJson(a.node), id: rightId }
+              : a.node;
+
+            aPrime.push({
+              length: rightLen,
+              node: rightNode,
+              offset: b.offset + 1,
+              op: 'wrap_inline',
+              target: a.target,
+            });
+            bPrime.push({
+              length: rightLen,
+              node: rightNode,
+              offset: bEnd,
+              op: 'wrap_inline',
+              target: a.target,
+            });
+          }
+
+          bPrime.push(b);
+
+          if (hasLeft) {
+            const leftLen = b.offset - a.offset;
+
+            aPrime.push({
+              length: leftLen,
+              node: a.node,
+              offset: a.offset,
+              op: 'wrap_inline',
+              target: a.target,
+            });
+            bPrime.push({
+              length: leftLen,
+              node: a.node,
+              offset: a.offset,
+              op: 'wrap_inline',
+              target: a.target,
+            });
+          }
+
+          return { aPrime, bOutcome: 'applied', bPrime, ok: true };
+        }
+      }
+
       return { ok: false, reason: 'inline-wrap-crossing' };
     }
 
@@ -1776,7 +2284,12 @@ export const transformV4StepPair = (
     const other = wrapIsA ? b : a;
 
     if (isTextStep(other) && other.target === wrap.target) {
-      return transformWrapInlineWithText(wrap, other, wrapIsA);
+      return transformWrapInlineWithText(
+        wrap,
+        other,
+        wrapIsA,
+        Boolean(options?.splitOverlappingInlineWrap)
+      );
     }
     if (
       other.op === 'insert_node' &&
@@ -1889,6 +2402,31 @@ export const transformV4StepPair = (
       if (a.id === b.id) {
         if (placesEqual(a.to, b.to)) {
           return { aPrime: [], bOutcome: 'satisfied', bPrime: [], ok: true };
+        }
+        const info = doc.elements.get(a.id);
+
+        if (
+          options?.historyRemoveOverMove &&
+          !('offset' in a.to) &&
+          !('offset' in b.to) &&
+          (options.historyRemovedIds?.has(a.id) ||
+            options.historyJoinSourceIds?.has(a.id) ||
+            (info !== undefined &&
+              containerKeyOfPlace(a.to) === containerKeyOfElementInfo(info) &&
+              'id' in b.to &&
+              options.historyInsertedIds?.has(b.to.id)))
+        ) {
+          return { aPrime: [], bOutcome: 'applied', bPrime: [b], ok: true };
+        }
+
+        if (
+          info?.parentId !== null &&
+          info?.parentId !== undefined &&
+          options?.historyRemovedIds?.has(info.parentId) &&
+          !('offset' in a.to) &&
+          !('offset' in b.to)
+        ) {
+          return { aPrime: [a], bOutcome: 'satisfied', bPrime: [], ok: true };
         }
 
         return { ok: false, reason: 'move-conflict' };
@@ -2762,13 +3300,19 @@ const tryScopeBaseForV4Rebase = (
   let gapSeq = 0;
 
   for (const root of allRoots) {
-    if (root !== 'main' && !readNamedRootChildren(base.roots, root)) {
-      return null;
-    }
-    const index =
+    const lazy =
       root === 'main'
-        ? rootIndexOf(base, 'children')
-        : rootIndexOf(base.roots ?? {}, root);
+        ? lazyRootOf(base, 'children')
+        : lazyRootOf(base.roots, root);
+    const list = lazy
+      ? null
+      : root === 'main'
+        ? base.children
+        : readNamedRootChildren(base.roots, root);
+
+    if (!lazy && !list) return null;
+    const rootSize = lazy ? lazy.size : (list?.length ?? 0);
+    const childAt = (idx: number) => (lazy ? lazy.child(idx) : list?.[idx]);
 
     const idSet = touchedIndicesByRoot.get(root);
     const rootToList = rootTargets.get(root);
@@ -2783,7 +3327,7 @@ const tryScopeBaseForV4Rebase = (
       const gapIds: string[] = [];
 
       for (const blockIdx of sorted) {
-        if (blockIdx < 0 || blockIdx >= index.size) return null;
+        if (blockIdx < 0 || blockIdx >= rootSize) return null;
         const lastRun = runs.at(-1);
 
         if (lastRun && blockIdx === lastRun.end) {
@@ -2802,7 +3346,7 @@ const tryScopeBaseForV4Rebase = (
           }
           runs.push({ end: blockIdx + 1, start: blockIdx });
         }
-        const child = index.child(blockIdx);
+        const child = childAt(blockIdx);
 
         if (!child) return null;
         nodes.push(child);
@@ -2835,7 +3379,7 @@ const tryScopeBaseForV4Rebase = (
         }
       }
 
-      let minIdx = index.size;
+      let minIdx = rootSize;
       let maxIdx = -1;
 
       if (idSet) {
@@ -2845,21 +3389,21 @@ const tryScopeBaseForV4Rebase = (
         }
       }
       for (const toIdx of rootToList) {
-        const low = Math.max(0, Math.min(index.size, toIdx - insCount - 1));
+        const low = Math.max(0, Math.min(rootSize, toIdx - insCount - 1));
 
         if (low < minIdx) minIdx = low;
-        const high = Math.min(index.size - 1, toIdx + remCount + 1);
+        const high = Math.min(rootSize - 1, toIdx + remCount);
 
         if (high > maxIdx) maxIdx = high;
       }
-      if (minIdx > index.size) minIdx = 0;
+      if (minIdx > rootSize) minIdx = 0;
       const windowEnd =
-        maxIdx >= minIdx ? Math.min(index.size, maxIdx + 1) : minIdx;
+        maxIdx >= minIdx ? Math.min(rootSize, maxIdx + 1) : minIdx;
 
       if (windowEnd - minIdx > MAX_ROOT_WINDOW_SPAN) return null;
 
       for (let i = minIdx; i < windowEnd; i += 1) {
-        const child = index.child(i);
+        const child = childAt(i);
 
         if (!child) return null;
         nodes.push(child);
@@ -3336,3 +3880,1325 @@ export function rebaseV4Changes(
     ok: true,
   };
 }
+
+export type ValidateReplayChildren = (
+  children: readonly JsonNode[],
+  root: string,
+  ancestors: readonly JsonNode[]
+) => boolean;
+
+type ReplayCanContain = (parent: JsonNode, child: JsonNode) => boolean;
+
+type ReplayPieceProps = (
+  element: JsonNode,
+  parent: readonly number[],
+  root: string,
+  nodes: readonly JsonNode[]
+) => JsonRecord;
+
+export type V4ReplayRebaseOptions = Readonly<{
+  anchor?: boolean;
+  aStepsAuthoritative?: boolean;
+  canContain?: ReplayCanContain;
+  hasIdInDoc?: (id: string) => boolean;
+  isSetValued?: DocumentSetPropertyResolver;
+  pieceProps?: ReplayPieceProps;
+  validateChildren?: ValidateReplayChildren;
+}>;
+
+export type V4ReplayRebaseResult =
+  | Readonly<{ kind: 'drop-all' }>
+  | Readonly<{
+      aPrime: readonly V4Step[];
+      bPrime: readonly V4Step[];
+      kind: 'steps';
+    }>;
+
+export type V4HistoryStepResolveInput = Readonly<{
+  base: JsonEditorValue;
+  canRemoveEmptyParent: boolean;
+  deduplicateEqualRestores?: boolean;
+  editAfter: JsonEditorValue;
+  editDocSteps: readonly V4Step[];
+  editRegSteps: readonly V4RecordStep[];
+  exact: boolean;
+  isSetValued: DocumentSetPropertyResolver;
+  stepAfter: JsonEditorValue;
+  stepDocSteps: readonly V4Step[];
+  stepRegSteps: readonly V4RecordStep[];
+}>;
+
+export type V4HistoryStepResolveResult = Readonly<{
+  nextEditSteps: readonly V4Step[];
+  nextStepSteps: readonly V4Step[];
+}>;
+
+export const hasV4ReplayCandidateSteps = (
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[]
+): boolean => {
+  let aRemove = false;
+  let aJoin = false;
+  let aInsert = false;
+  let aMove = false;
+  let aInline = false;
+  let aUnwrap = false;
+  let aFollowUp = false;
+  let aInsertTargets: Set<string> | null = null;
+
+  for (const step of aSteps) {
+    if (step.op === 'remove_node') aRemove = true;
+    else if (step.op === 'join_nodes') aJoin = true;
+    else if (step.op === 'insert_node') {
+      aInsert = true;
+      if ('offset' in step.to) aInline = true;
+      else if ('id' in step.to) {
+        aInsertTargets ??= new Set<string>();
+        aInsertTargets.add(step.to.id);
+      }
+    } else if (step.op === 'move_node') aMove = true;
+    else if (step.op === 'wrap_inline') aInline = true;
+    else if (step.op === 'unwrap_inline') aUnwrap = true;
+    else if (
+      step.op === 'insert_text' ||
+      step.op === 'delete_text' ||
+      step.op === 'format_text' ||
+      step.op === 'set_props' ||
+      step.op === 'split_node'
+    ) {
+      aFollowUp = true;
+    }
+  }
+
+  for (const step of bSteps) {
+    if (aRemove) return true;
+    if (
+      step.op === 'remove_node' &&
+      (aJoin || (aMove && aInsertTargets?.has(step.id) === true))
+    ) {
+      return true;
+    }
+    if (step.op === 'join_nodes' && aInsert && aMove) return true;
+    if (
+      (step.op === 'wrap_inline' ||
+        (step.op === 'insert_node' && 'offset' in step.to)) &&
+      aInline
+    ) {
+      return true;
+    }
+    if (step.op === 'unwrap_inline' && (aUnwrap || aInline || aFollowUp)) {
+      return true;
+    }
+  }
+
+  return (
+    bSteps.some((s) => s.op === 'join_nodes') &&
+    bSteps.some((s) => s.op === 'move_node') &&
+    (aInsert || aRemove)
+  );
+};
+
+const isFilterableReplayStep = (step: V4Step): boolean =>
+  step.op !== 'join_nodes' &&
+  step.op !== 'move_node' &&
+  step.op !== 'split_node';
+
+const validateReplayContainers = (
+  state: MutableV4State,
+  changedContainerIds: ReadonlySet<string>,
+  options: V4ReplayRebaseOptions
+): boolean => {
+  const { canContain, validateChildren } = options;
+
+  if (!canContain && !validateChildren) return true;
+
+  for (const id of changedContainerIds) {
+    const loc = state.idMap.get(id);
+
+    if (!loc) continue;
+    const { node } = loc;
+
+    if (canContain) {
+      for (const child of node.children) {
+        if (!canContain(node, child)) return false;
+      }
+    }
+    if (validateChildren) {
+      const ancestors: JsonNode[] = [node];
+      let cur = loc.parent;
+
+      while (cur !== null) {
+        ancestors.push(cur);
+        const curId = typeof cur.id === 'string' ? cur.id : null;
+        const parentLoc = curId ? state.idMap.get(curId) : undefined;
+
+        cur = parentLoc ? parentLoc.parent : null;
+      }
+      if (!validateChildren(node.children, loc.root, ancestors)) return false;
+    }
+  }
+
+  return true;
+};
+
+const stripNodeIds = (node: JsonNode): unknown => {
+  if (!isElementNode(node)) return node;
+  const { children, id: _id, ...rest } = node;
+
+  return { ...rest, children: children.map(stripNodeIds) };
+};
+
+const nodesEqualIgnoringIds = (left: JsonNode, right: JsonNode): boolean =>
+  jsonEqual(stripNodeIds(left), stripNodeIds(right));
+
+const docsConverge = (left: JsonEditorValue, right: JsonEditorValue): boolean =>
+  jsonEqual(left.children, right.children) &&
+  jsonEqual(left.roots ?? {}, right.roots ?? {});
+
+const isCleanJoinBatchForWrap = (
+  steps: readonly V4Step[],
+  allowExistingMove = true
+): boolean => {
+  let joinIndex = -1;
+
+  for (let i = 0; i < steps.length; i += 1) {
+    if (getDefined(steps[i]).op === 'join_nodes') {
+      if (joinIndex !== -1) return false;
+      joinIndex = i;
+    }
+  }
+  if (joinIndex === -1) return false;
+  const joinStep = getDefined(steps[joinIndex]);
+
+  if (joinStep.op !== 'join_nodes') return false;
+
+  const prev = joinIndex > 0 ? getDefined(steps[joinIndex - 1]) : null;
+  const hasExistingMove = Boolean(
+    prev &&
+    prev.op === 'move_node' &&
+    (prev.id === joinStep.source || prev.id === joinStep.target) &&
+    'id' in prev.to
+  );
+
+  if (hasExistingMove && !allowExistingMove) return false;
+
+  const moveStart = hasExistingMove ? joinIndex - 1 : joinIndex;
+
+  for (let i = 0; i < moveStart; i += 1) {
+    const { op } = getDefined(steps[i]);
+
+    if (op !== 'delete_text' && op !== 'format_text' && op !== 'set_props') {
+      return false;
+    }
+  }
+  for (let i = joinIndex + 1; i < steps.length; i += 1) {
+    const { op } = getDefined(steps[i]);
+
+    if (
+      op !== 'set_props' &&
+      op !== 'delete_text' &&
+      op !== 'format_text' &&
+      op !== 'remove_node'
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const hasSynthesizedMergeRemoval = (
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  scopedPlan?: ScopedRebasePlan | null
+): boolean => {
+  const removedIds = collectRemovedStepIds(aSteps);
+  const insertedTexts = aSteps.flatMap((step) =>
+    step.op === 'insert_text' ? [step.text] : []
+  );
+
+  if (removedIds.size === 0 || insertedTexts.length === 0) return false;
+
+  const scoped =
+    scopedPlan !== undefined
+      ? scopedPlan
+      : tryScopeBaseForV4Rebase(base, aSteps, bSteps);
+  const state = createMutableV4State(scoped ? scoped.scopedBase : base);
+  const plainText = (node: JsonElementNode): string =>
+    node.children
+      .map((child) =>
+        isElementNode(child)
+          ? plainText(child)
+          : typeof child.text === 'string'
+            ? child.text
+            : ''
+      )
+      .join('');
+
+  for (const id of removedIds) {
+    const loc = state.idMap.get(id);
+
+    if (!loc) continue;
+    const text = plainText(loc.node);
+
+    if (
+      text.length > 0 &&
+      insertedTexts.some((inserted) => inserted.includes(text))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const tryRebaseJoinWrapperSpecialCases = (
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  options: V4ReplayRebaseOptions,
+  scopedPlan?: ScopedRebasePlan | null
+): V4ReplayRebaseResult | null => {
+  if (!isCleanJoinBatchForWrap(bSteps)) return null;
+
+  const joinStep = bSteps.find(
+    (step): step is Extract<V4Step, { op: 'join_nodes' }> =>
+      step.op === 'join_nodes'
+  );
+
+  if (!joinStep) return null;
+
+  const scoped =
+    scopedPlan !== undefined
+      ? scopedPlan
+      : tryScopeBaseForV4Rebase(base, aSteps, bSteps);
+  const workBase = scoped ? scoped.scopedBase : base;
+  const workA = scoped ? scoped.aSteps : aSteps;
+  const workB = scoped ? scoped.bSteps : bSteps;
+  const state = createMutableV4State(workBase);
+  const targetLoc = state.idMap.get(joinStep.target);
+  const sourceLoc = state.idMap.get(joinStep.source);
+
+  if (!targetLoc || !sourceLoc) return null;
+
+  // Case 1: peer removed target (or an ancestor of target) while b is a
+  // previously wrapped split-undo join batch (has a leading move_node).
+  if (
+    workA.some((step) => step.op === 'remove_node') &&
+    workB.some((step) => step.op === 'move_node' && step.id === joinStep.source)
+  ) {
+    const afterA = createMutableV4State(workBase);
+
+    try {
+      for (const step of workA) applyV4StepToState(afterA, step);
+    } catch {
+      return null;
+    }
+    if (!afterA.idMap.has(joinStep.target)) {
+      const onlyJoinAndCleanup = workB.every(
+        (step) =>
+          step.op === 'join_nodes' ||
+          (step.op === 'move_node' && step.id === joinStep.source) ||
+          step.op === 'remove_node'
+      );
+
+      if (onlyJoinAndCleanup) return { kind: 'drop-all' };
+    }
+  }
+
+  // Case 2: peer wrapped source (and possibly later siblings) in a new wrapper
+  // container (e.g. a min-2 container or a second quote wrapper).
+  const firstInsert = workA.find(
+    (step): step is Extract<V4Step, { op: 'insert_node' }> =>
+      step.op === 'insert_node' &&
+      !('offset' in step.to) &&
+      typeof step.node.id === 'string' &&
+      step.node.id.length > 0
+  );
+
+  if (!firstInsert || typeof firstInsert.node.id !== 'string') return null;
+  const wrapperId = firstInsert.node.id;
+  const sourceMoveInA = workA.find(
+    (step): step is Extract<V4Step, { op: 'move_node' }> =>
+      step.op === 'move_node' &&
+      step.id === joinStep.source &&
+      'id' in step.to &&
+      step.to.id === wrapperId
+  );
+
+  if (!sourceMoveInA) return null;
+
+  const restoreIndices = (steps: readonly V4Step[]): readonly V4Step[] => {
+    if (!scoped) return steps;
+    const shifts = new Map<string, number>();
+
+    for (const [root, plan] of scoped.plans) shifts.set(root, plan.shift);
+
+    return shiftStepsRootIndices(steps, shifts, 1);
+  };
+  const checkAndReturn = (
+    aPrime: readonly V4Step[],
+    bPrime: readonly V4Step[],
+    validateIds: readonly string[],
+    verifyConvergence: boolean
+  ): V4ReplayRebaseResult | null => {
+    try {
+      const viaA = createMutableV4State(workBase);
+
+      for (const step of workA) applyV4StepToState(viaA, step);
+      for (const step of bPrime) applyV4StepToState(viaA, step);
+      if (verifyConvergence) {
+        const viaB = createMutableV4State(workBase);
+
+        for (const step of workB) applyV4StepToState(viaB, step);
+        for (const step of aPrime) applyV4StepToState(viaB, step);
+        if (
+          !docsConverge(
+            finalizeMutableV4State(viaA, workBase),
+            finalizeMutableV4State(viaB, workBase)
+          )
+        ) {
+          return null;
+        }
+      }
+      if (!validateReplayContainers(viaA, new Set(validateIds), options)) {
+        return null;
+      }
+
+      return {
+        aPrime: restoreIndices(aPrime),
+        bPrime: restoreIndices(bPrime),
+        kind: 'steps',
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  // Subcase 2a: b already moves source into target's parent (two quotes);
+  // moving source out empties wrapperId, so prune wrapperId on bPrime.
+  if (
+    workB.length === 2 &&
+    workB[0]?.op === 'move_node' &&
+    workB[0].id === joinStep.source &&
+    workB[1]?.op === 'join_nodes' &&
+    workA.length === 2 &&
+    workA[0] === firstInsert &&
+    workA[1] === sourceMoveInA
+  ) {
+    return checkAndReturn(
+      [],
+      [...workB, { id: wrapperId, op: 'remove_node' }],
+      [joinStep.target],
+      false
+    );
+  }
+
+  // Subcase 2b: bare join_nodes where peer wrapped source (and later siblings)
+  // in wrapperId; move target into wrapperId[0] and join so min-N stays valid.
+  if (
+    workB.length === 1 &&
+    workB[0]?.op === 'join_nodes' &&
+    targetLoc.parentId === sourceLoc.parentId &&
+    sourceLoc.index === targetLoc.index + 1 &&
+    workA.every(
+      (step) =>
+        step === firstInsert ||
+        (step.op === 'move_node' && 'id' in step.to && step.to.id === wrapperId)
+    )
+  ) {
+    const aPrime: V4Step[] = workA.map((step) => {
+      if (step === firstInsert && !('offset' in step.to)) {
+        return {
+          ...step,
+          to: placeWithIndex(
+            step.to,
+            step.to.index > targetLoc.index ? step.to.index - 1 : step.to.index
+          ),
+        };
+      }
+
+      return step === sourceMoveInA ? { ...step, id: joinStep.target } : step;
+    });
+
+    return checkAndReturn(
+      aPrime,
+      [
+        {
+          id: joinStep.target,
+          op: 'move_node',
+          to: { id: wrapperId, index: 0 },
+        },
+        joinStep,
+      ],
+      [wrapperId, joinStep.target],
+      true
+    );
+  }
+
+  return null;
+};
+
+const isOwnedByInlineSplit = (
+  candidateId: unknown,
+  ownerId: string
+): candidateId is string => {
+  if (typeof candidateId !== 'string') return false;
+  if (candidateId === ownerId) return true;
+  const prefix = `${ownerId}.split`;
+
+  return (
+    candidateId === prefix ||
+    (candidateId.startsWith(prefix) &&
+      /^[0-9]+$/.test(candidateId.slice(prefix.length)))
+  );
+};
+
+const tryRebaseSharedInlineFollowUp = (
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  options: V4ReplayRebaseOptions
+): V4ReplayRebaseResult | null => {
+  if (bSteps.length < 2 || bSteps[0]?.op !== 'unwrap_inline') return null;
+
+  const unwrapB = bSteps[0];
+
+  // Case A: peer unwraps the same inline whose split remnants bSteps re-wraps
+  // (optionally followed by additional peer edits in the same batch).
+  if (
+    aSteps[0]?.op === 'unwrap_inline' &&
+    aSteps[0].id === unwrapB.id &&
+    aSteps[0].parent === unwrapB.parent
+  ) {
+    const remnantIds: string[] = [];
+    const survivingB: V4Step[] = [];
+
+    for (let i = 1; i < bSteps.length; i += 1) {
+      const step = getDefined(bSteps[i]);
+
+      if (
+        step.op === 'wrap_inline' &&
+        step.target === unwrapB.parent &&
+        isOwnedByInlineSplit(step.node.id, unwrapB.id)
+      ) {
+        remnantIds.push(step.node.id);
+      } else {
+        survivingB.push(step);
+      }
+    }
+    if (remnantIds.length === 0) return null;
+
+    const unwrapRemnants: V4Step[] = remnantIds.map((id) => ({
+      id,
+      op: 'unwrap_inline',
+      parent: unwrapB.parent,
+    }));
+    const restA = aSteps.slice(1);
+
+    try {
+      const scoped = tryScopeBaseForV4Rebase(base, aSteps, bSteps);
+      const workBase = scoped ? scoped.scopedBase : base;
+      const afterUnwrap = applyV4Steps(workBase, [aSteps[0]]);
+      let finalB: readonly V4Step[] = survivingB;
+      let aPrimeRest: readonly V4Step[] = [];
+
+      if (restA.length > 0) {
+        const rebasedRest = rebaseV4Changes(afterUnwrap, restA, survivingB, {
+          computeAfter: false,
+          insertTieBreak: 'b',
+          splitOverlappingInlineWrap: {
+            canContain: options.canContain,
+            hasIdInDoc: options.hasIdInDoc,
+          },
+        });
+
+        if (!rebasedRest.ok) return null;
+        finalB = rebasedRest.bPrime;
+        aPrimeRest = rebasedRest.aPrime;
+      }
+
+      const aPrime: V4Step[] = [...unwrapRemnants, ...aPrimeRest];
+      const viaA = applyV4Steps(applyV4Steps(workBase, aSteps), finalB);
+      const viaB = applyV4Steps(applyV4Steps(workBase, bSteps), aPrime);
+
+      if (!docsConverge(viaA, viaB)) return null;
+
+      return finalB.length === 0
+        ? { kind: 'drop-all' }
+        : { aPrime, bPrime: finalB, kind: 'steps' };
+    } catch {
+      return null;
+    }
+  }
+
+  // Case B: peer updates props (e.g. link URL) on the inline whose split
+  // remnants bSteps unwraps and re-wraps; propagate props to every remnant.
+  if (
+    aSteps.length === 1 &&
+    aSteps[0]?.op === 'set_props' &&
+    aSteps[0].id === unwrapB.id
+  ) {
+    const propStep = aSteps[0];
+    const remnantIds: string[] = [];
+    const nextB: V4Step[] = bSteps.map((step, i) => {
+      if (
+        i > 0 &&
+        step.op === 'wrap_inline' &&
+        step.target === unwrapB.parent &&
+        isOwnedByInlineSplit(step.node.id, unwrapB.id)
+      ) {
+        remnantIds.push(step.node.id);
+        const updatedProps = applyPropDeltaToRecord(
+          nodeProps(step.node),
+          propStep
+        );
+
+        return {
+          ...step,
+          node: {
+            ...updatedProps,
+            children: step.node.children,
+            id: step.node.id,
+            type: step.node.type,
+          },
+        };
+      }
+
+      return step;
+    });
+
+    if (remnantIds.length === 0) return null;
+
+    return {
+      aPrime: remnantIds.map((id) => ({ ...propStep, id })),
+      bPrime: nextB,
+      kind: 'steps',
+    };
+  }
+
+  // Case C: peer removed or split the inline whose span bSteps unwraps and re-wraps.
+  if (
+    aSteps.some(
+      (step) =>
+        (step.op === 'remove_node' && step.id === unwrapB.id) ||
+        (step.op === 'split_node' &&
+          (step.id === unwrapB.id || step.id === unwrapB.parent))
+    ) &&
+    bSteps.every(
+      (step, i) =>
+        i === 0 || (step.op === 'wrap_inline' && step.target === unwrapB.parent)
+    )
+  ) {
+    return { kind: 'drop-all' };
+  }
+
+  return null;
+};
+
+const tryScopeReplayPrefix = (
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  touchedRoots: ReadonlySet<string>
+): JsonEditorValue | null => {
+  const needed = new Set<string>();
+  const created = new Set<string>();
+
+  for (const step of [...aSteps, ...bSteps]) {
+    if (
+      step.op === 'create_root' ||
+      step.op === 'delete_root' ||
+      ((step.op === 'insert_node' || step.op === 'move_node') &&
+        'root' in step.to)
+    ) {
+      return null;
+    }
+    if (step.op === 'insert_node') {
+      collectElementIds([step.node], created);
+    } else if (step.op === 'split_node' || step.op === 'wrap_inline') {
+      const createdId = stepCreatedElementId(step);
+
+      if (createdId) created.add(createdId);
+    }
+    for (const id of referencedElementIds(step)) {
+      if (!created.has(id)) needed.add(id);
+    }
+  }
+  if (needed.size === 0) return null;
+
+  const found = new Set<string>();
+  const scopedRoots: Record<string, JsonNode[]> = {};
+  let scopedMain: JsonNode[] = [];
+
+  for (const root of touchedRoots) {
+    const list =
+      root === 'main' ? base.children : readNamedRootChildren(base.roots, root);
+
+    if (!list) continue;
+    const kept: JsonNode[] = [];
+
+    for (let i = 0; i < list.length && found.size < needed.size; i += 1) {
+      const child = getDefined(list[i]);
+      let matched = false;
+
+      for (const id of collectElementIds([child])) {
+        if (needed.has(id)) {
+          found.add(id);
+          matched = true;
+        }
+      }
+      if (matched) kept.push(child);
+    }
+    if (root === 'main') scopedMain = kept;
+    else if (kept.length > 0) scopedRoots[root] = kept;
+  }
+
+  if (found.size < needed.size) return null;
+
+  return {
+    children: scopedMain,
+    ...(Object.keys(scopedRoots).length > 0 ? { roots: scopedRoots } : {}),
+  };
+};
+
+export const rebaseV4ForReplay = (
+  base: JsonEditorValue,
+  aSteps: readonly V4Step[],
+  bSteps: readonly V4Step[],
+  touchedRoots: ReadonlySet<string>,
+  options: V4ReplayRebaseOptions = {}
+): V4ReplayRebaseResult | null => {
+  if (touchedRoots.size === 0) return null;
+  if (!hasV4ReplayCandidateSteps(aSteps, bSteps)) return null;
+
+  const sharedInline = tryRebaseSharedInlineFollowUp(
+    base,
+    aSteps,
+    bSteps,
+    options
+  );
+
+  if (sharedInline) return sharedInline;
+
+  const scopedPlan = tryScopeBaseForV4Rebase(base, aSteps, bSteps);
+  const joinSpecial = tryRebaseJoinWrapperSpecialCases(
+    base,
+    aSteps,
+    bSteps,
+    options,
+    scopedPlan
+  );
+
+  if (joinSpecial) return joinSpecial;
+
+  const allowDropB =
+    options.aStepsAuthoritative === true ||
+    !hasSynthesizedMergeRemoval(base, aSteps, bSteps, scopedPlan);
+
+  let rejoinMoveTargetContainers: Set<string> | undefined;
+
+  if (isCleanJoinBatchForWrap(bSteps, false)) {
+    for (const step of aSteps) {
+      if (
+        step.op === 'insert_node' &&
+        !('offset' in step.to) &&
+        typeof step.node.id === 'string' &&
+        step.node.id.length > 0
+      ) {
+        rejoinMoveTargetContainers ??= new Set<string>();
+        rejoinMoveTargetContainers.add(step.node.id);
+      }
+    }
+  }
+
+  const workBase =
+    scopedPlan?.scopedBase ??
+    tryScopeReplayPrefix(base, aSteps, bSteps, touchedRoots) ??
+    base;
+  const workA = scopedPlan ? scopedPlan.aSteps : aSteps;
+  const workB = scopedPlan ? scopedPlan.bSteps : bSteps;
+  const needsValidation = Boolean(
+    options.canContain || options.validateChildren
+  );
+  const { editCreatesWrapper, editMutatesAfterMove } =
+    classifyHistoryEditSteps(workA);
+  const bRemovedIds = collectRemovedStepIds(workB);
+  const aRefillsRemovedContainer =
+    options.anchor === true &&
+    !editCreatesWrapper &&
+    !editMutatesAfterMove &&
+    bRemovedIds.size > 0 &&
+    !workA.some((step) => step.op === 'remove_node') &&
+    workA.some(
+      (step) =>
+        step.op === 'insert_node' &&
+        'id' in step.to &&
+        !('offset' in step.to) &&
+        bRemovedIds.has(step.to.id)
+    );
+  const rebaseOpts: V4RebaseOptions = {
+    ...(needsValidation ? {} : { computeAfter: false }),
+    ...(options.anchor ? { deduplicateEqualInserts: true } : {}),
+    ...(allowDropB ? { dropBOnTargetDeleted: true } : {}),
+    ...(aRefillsRemovedContainer
+      ? {
+          historyRemovedIds: bRemovedIds,
+          historyRemoveOverMove: true,
+          satisfyEmptyJoinRemove: true,
+        }
+      : {}),
+    insertTieBreak: 'b',
+    ...(rejoinMoveTargetContainers ? { rejoinMoveTargetContainers } : {}),
+    splitOverlappingInlineWrap: {
+      canContain: options.canContain,
+      hasIdInDoc: options.hasIdInDoc,
+    },
+  };
+  let rebased: V4RebaseResult | V4RebaseNoAfterResult;
+
+  try {
+    rebased = rebaseV4Changes(workBase, workA, workB, rebaseOpts);
+  } catch {
+    return null;
+  }
+
+  if (!rebased.ok) return null;
+  if (rebased.bPrime.length === 0) return { kind: 'drop-all' };
+
+  if (needsValidation && 'after' in rebased) {
+    const changedContainers = new Set<string>();
+
+    for (const step of rebased.bPrime) {
+      for (const id of referencedElementIds(step)) changedContainers.add(id);
+    }
+    if (changedContainers.size > 0) {
+      const checkState = createMutableV4State(rebased.after);
+
+      if (!validateReplayContainers(checkState, changedContainers, options)) {
+        return null;
+      }
+    }
+  }
+
+  let finalA = rebased.aPrime;
+  let finalB = rebased.bPrime;
+
+  if (scopedPlan) {
+    const shifts = new Map<string, number>();
+
+    for (const [root, plan] of scopedPlan.plans) shifts.set(root, plan.shift);
+    finalA = shiftStepsRootIndices(finalA, shifts, 1);
+    finalB = shiftStepsRootIndices(finalB, shifts, 1);
+  }
+
+  return {
+    aPrime: finalA,
+    bPrime: finalB,
+    kind: 'steps',
+  };
+};
+
+const collectRemovedStepIds = (steps: readonly V4Step[]): Set<string> => {
+  const ids = new Set<string>();
+
+  for (const step of steps) {
+    if (step.op === 'remove_node') ids.add(step.id);
+  }
+
+  return ids;
+};
+
+const classifyHistoryEditSteps = (
+  steps: readonly V4Step[]
+): Readonly<{
+  editCreatesWrapper: boolean;
+  editMutatesAfterMove: boolean;
+  editReinsertsRemoved: boolean;
+}> => {
+  const insertedContainers = new Set<string>();
+
+  for (const step of steps) {
+    if (
+      step.op === 'insert_node' &&
+      !('offset' in step.to) &&
+      typeof step.node.id === 'string' &&
+      step.node.id.length > 0
+    ) {
+      insertedContainers.add(step.node.id);
+    }
+  }
+  const editCreatesWrapper =
+    insertedContainers.size > 0 &&
+    steps.some(
+      (step) =>
+        step.op === 'move_node' &&
+        'id' in step.to &&
+        insertedContainers.has(step.to.id)
+    );
+  const editReinsertsRemoved =
+    insertedContainers.size > 0 &&
+    steps.some(
+      (step) => step.op === 'remove_node' && insertedContainers.has(step.id)
+    );
+  const movedIds = new Set<string>();
+  let editMutatesAfterMove = false;
+
+  for (const step of steps) {
+    if (step.op === 'move_node') {
+      movedIds.add(step.id);
+    } else if (movedIds.size > 0) {
+      for (const refId of referencedElementIds(step)) {
+        if (movedIds.has(refId)) {
+          editMutatesAfterMove = true;
+          break;
+        }
+      }
+    }
+    if (editMutatesAfterMove) break;
+  }
+
+  return { editCreatesWrapper, editMutatesAfterMove, editReinsertsRemoved };
+};
+
+const wrapsAcrossPeerSplit = (
+  editDocSteps: readonly V4Step[],
+  stepDocSteps: readonly V4Step[]
+): boolean => {
+  const splitIds = new Set<string>();
+
+  for (const step of editDocSteps) {
+    if (step.op === 'split_node') splitIds.add(step.id);
+  }
+  if (splitIds.size === 0) return false;
+
+  const insertedWrappers = new Set<string>();
+
+  for (const step of stepDocSteps) {
+    if (
+      step.op === 'insert_node' &&
+      'id' in step.to &&
+      splitIds.has(step.to.id) &&
+      typeof step.node.id === 'string'
+    ) {
+      insertedWrappers.add(step.node.id);
+    }
+  }
+  if (insertedWrappers.size === 0) return false;
+
+  let movedIntoWrapper = 0;
+
+  for (const step of stepDocSteps) {
+    if (
+      step.op === 'move_node' &&
+      'id' in step.to &&
+      insertedWrappers.has(step.to.id)
+    ) {
+      movedIntoWrapper += 1;
+    }
+  }
+
+  return movedIntoWrapper >= 2;
+};
+
+const tryRelocatedTextDeleteRebase = (
+  base: JsonEditorValue,
+  editDocSteps: readonly V4Step[],
+  stepDocSteps: readonly V4Step[],
+  editAfter: JsonEditorValue,
+  stepAfter: JsonEditorValue
+): Readonly<{
+  editDoc: readonly V4Step[];
+  stepDoc: readonly V4Step[];
+}> | null => {
+  let targetDel: Extract<V4Step, { op: 'delete_text' }> | null = null;
+
+  for (const s of stepDocSteps) {
+    if (s.op === 'delete_text') {
+      if (targetDel !== null) return null;
+      targetDel = s;
+    } else if (s.op !== 'format_text') {
+      return null;
+    }
+  }
+  if (!targetDel) return null;
+  for (const s of stepDocSteps) {
+    if (
+      s.op === 'format_text' &&
+      (s.target !== targetDel.target ||
+        s.offset < targetDel.offset ||
+        s.offset + s.length > targetDel.offset + targetDel.length)
+    ) {
+      return null;
+    }
+  }
+  const delIdx = editDocSteps.findIndex(
+    (s) =>
+      s.op === 'delete_text' &&
+      s.target === targetDel.target &&
+      s.offset === targetDel.offset &&
+      s.length === targetDel.length
+  );
+
+  if (delIdx === -1) return null;
+
+  const scoped = tryScopeBaseForV4Rebase(base, editDocSteps, stepDocSteps);
+  const baseState = createMutableV4State(scoped ? scoped.scopedBase : base);
+  const baseHost = baseState.idMap.get(targetDel.target)?.node;
+
+  if (!baseHost || !isTextBearingElement(baseHost)) return null;
+
+  const units = toV4TextStream(baseHost.children).units.slice(
+    targetDel.offset,
+    targetDel.offset + targetDel.length
+  );
+
+  if (
+    units.length !== targetDel.length ||
+    units.some((u) => u.kind !== 'char')
+  ) {
+    return null;
+  }
+
+  const firstMarks = units[0]?.kind === 'char' ? units[0].marks : {};
+
+  if (
+    !units.every((u) => u.kind === 'char' && jsonEqual(u.marks, firstMarks))
+  ) {
+    return null;
+  }
+
+  const deletedText = units
+    .map((u) => (u.kind === 'char' ? u.ch : ''))
+    .join('');
+
+  let insIdx = editDocSteps.findIndex(
+    (s, i) =>
+      i !== delIdx &&
+      s.op === 'insert_text' &&
+      s.text === deletedText &&
+      jsonEqual(s.marks ?? {}, firstMarks) &&
+      (s.target !== targetDel.target || s.offset !== targetDel.offset)
+  );
+  let companionFmtIdx = -1;
+
+  if (insIdx === -1) {
+    for (let i = 0; i < editDocSteps.length; i += 1) {
+      if (i === delIdx) continue;
+      const s = editDocSteps[i];
+
+      if (
+        s?.op !== 'insert_text' ||
+        s.text !== deletedText ||
+        (s.target === targetDel.target && s.offset === targetDel.offset)
+      ) {
+        continue;
+      }
+      const nextStep = editDocSteps[i + 1];
+
+      if (
+        nextStep?.op === 'format_text' &&
+        nextStep.target === s.target &&
+        nextStep.offset === s.offset &&
+        nextStep.length === s.text.length &&
+        jsonEqual({ ...s.marks, ...nextStep.set }, firstMarks)
+      ) {
+        insIdx = i;
+        companionFmtIdx = i + 1;
+        break;
+      }
+    }
+  }
+
+  if (insIdx === -1) return null;
+
+  const insStep = editDocSteps[insIdx];
+
+  if (insStep?.op !== 'insert_text') return null;
+
+  const destTarget = insStep.target;
+  let destOffset = insStep.offset;
+
+  for (
+    let i = Math.max(insIdx, companionFmtIdx) + 1;
+    i < editDocSteps.length;
+    i += 1
+  ) {
+    const later = editDocSteps[i];
+
+    if (!later) continue;
+    if (later.op === 'insert_text' && later.target === destTarget) {
+      if (later.offset <= destOffset) destOffset += later.text.length;
+    } else if (later.op === 'delete_text' && later.target === destTarget) {
+      if (later.offset + later.length <= destOffset) {
+        destOffset -= later.length;
+      } else if (later.offset < destOffset + targetDel.length) {
+        return null;
+      }
+    } else if (
+      later.op === 'split_node' ||
+      later.op === 'join_nodes' ||
+      later.op === 'remove_node'
+    ) {
+      return null;
+    }
+  }
+
+  const nextStepDoc: readonly V4Step[] = [
+    {
+      length: targetDel.length,
+      offset: destOffset,
+      op: 'delete_text',
+      target: destTarget,
+    },
+  ];
+  const nextEditDoc = editDocSteps.filter(
+    (_, i) => i !== delIdx && i !== insIdx && i !== companionFmtIdx
+  );
+
+  try {
+    const viaEdit = applyV4Steps(editAfter, nextStepDoc);
+    const viaStep = applyV4Steps(stepAfter, nextEditDoc);
+
+    if (!docsConverge(viaEdit, viaStep)) return null;
+
+    return { editDoc: nextEditDoc, stepDoc: nextStepDoc };
+  } catch {
+    return null;
+  }
+};
+
+const tryRebaseHistoryJoinRecovery = (
+  base: JsonEditorValue,
+  editDocSteps: readonly V4Step[],
+  stepDocSteps: readonly V4Step[],
+  editAfter: JsonEditorValue,
+  stepAfter: JsonEditorValue
+): Readonly<{
+  editDoc: readonly V4Step[];
+  stepDoc: readonly V4Step[];
+}> | null => {
+  const scoped = tryScopeBaseForV4Rebase(base, editDocSteps, stepDocSteps);
+  const workBase = scoped ? scoped.scopedBase : base;
+  const baseState = createMutableV4State(workBase);
+  const afterEditState = createMutableV4State(workBase);
+
+  try {
+    for (const step of scoped ? scoped.aSteps : editDocSteps) {
+      applyV4StepToState(afterEditState, step);
+    }
+  } catch {
+    return null;
+  }
+
+  // Case 1: undo of merged unwrap + split where peer removed join.target while
+  // join.source survives; re-wrap surviving join.source in the restored wrapper.
+  const firstJoin = stepDocSteps[0];
+
+  if (
+    firstJoin?.op === 'join_nodes' &&
+    !afterEditState.idMap.has(firstJoin.target) &&
+    afterEditState.idMap.has(firstJoin.source) &&
+    editDocSteps.some(
+      (step) => step.op === 'remove_node' && step.id === firstJoin.target
+    )
+  ) {
+    const sourceNode = baseState.idMap.get(firstJoin.source)?.node;
+    const rewrittenStep = stepDocSteps
+      .slice(1)
+      .map((step) =>
+        step.op === 'move_node' && step.id === firstJoin.target
+          ? { ...step, id: firstJoin.source }
+          : step
+      );
+    const wrapMove = rewrittenStep.find(
+      (step): step is Extract<V4Step, { op: 'move_node' }> =>
+        step.op === 'move_node' && step.id === firstJoin.source
+    );
+
+    if (sourceNode && wrapMove && 'id' in wrapMove.to) {
+      const nextEditDoc: readonly V4Step[] = [
+        { id: firstJoin.target, op: 'remove_node' },
+        {
+          node: cloneJson(sourceNode),
+          op: 'insert_node',
+          to: wrapMove.to,
+        },
+      ];
+
+      try {
+        const viaEdit = applyV4Steps(editAfter, rewrittenStep);
+        const viaStep = applyV4Steps(stepAfter, nextEditDoc);
+
+        if (docsConverge(viaEdit, viaStep)) {
+          return { editDoc: nextEditDoc, stepDoc: rewrittenStep };
+        }
+      } catch {
+        // Fall through.
+      }
+    }
+  }
+
+  return null;
+};
+
+export const resolveV4HistoryStepsInternal = (
+  input: V4HistoryStepResolveInput
+): V4HistoryStepResolveResult | null => {
+  const {
+    base,
+    canRemoveEmptyParent,
+    deduplicateEqualRestores = false,
+    editAfter,
+    editDocSteps,
+    editRegSteps,
+    exact,
+    stepAfter,
+    stepDocSteps,
+    stepRegSteps,
+  } = input;
+
+  let nextStepRegs: readonly V4RecordStep[] = stepRegSteps;
+  let nextEditRegs: readonly V4RecordStep[] = editRegSteps;
+
+  if (editRegSteps.length > 0 || stepRegSteps.length > 0) {
+    let regRebase: V4RebaseNoAfterResult;
+
+    try {
+      regRebase = rebaseV4Changes(base, editRegSteps, stepRegSteps, {
+        computeAfter: false,
+      });
+    } catch {
+      return null;
+    }
+
+    if (!regRebase.ok) return null;
+    nextEditRegs = regRebase.aPrime.filter(isRecordStep);
+    nextStepRegs = regRebase.bPrime.filter(isRecordStep);
+  }
+
+  const editRemovedIds = new Set<string>();
+
+  for (const step of editDocSteps) {
+    if (step.op === 'remove_node') editRemovedIds.add(step.id);
+  }
+
+  const bothRemovedIds = new Set<string>();
+
+  if (editRemovedIds.size > 0) {
+    for (const step of stepDocSteps) {
+      if (step.op === 'remove_node' && editRemovedIds.has(step.id)) {
+        bothRemovedIds.add(step.id);
+      }
+    }
+  }
+
+  const effectiveStepDoc =
+    bothRemovedIds.size > 0
+      ? stepDocSteps.filter((step) => {
+          if (
+            (step.op === 'insert_text' ||
+              step.op === 'delete_text' ||
+              step.op === 'format_text') &&
+            bothRemovedIds.has(step.target)
+          ) {
+            return false;
+          }
+          if (step.op === 'set_props' && bothRemovedIds.has(step.id)) {
+            return false;
+          }
+
+          return true;
+        })
+      : stepDocSteps;
+
+  let nextStepDoc: readonly V4Step[] = effectiveStepDoc;
+  let nextEditDoc: readonly V4Step[] = editDocSteps;
+
+  if (editDocSteps.length > 0 || effectiveStepDoc.length > 0) {
+    if (wrapsAcrossPeerSplit(editDocSteps, effectiveStepDoc)) return null;
+
+    const relocated = tryRelocatedTextDeleteRebase(
+      base,
+      editDocSteps,
+      effectiveStepDoc,
+      editAfter,
+      stepAfter
+    );
+
+    if (relocated) {
+      nextEditDoc = relocated.editDoc;
+      nextStepDoc = relocated.stepDoc;
+    } else {
+      let docRebase: V4RebaseNoAfterResult;
+
+      const { editCreatesWrapper, editMutatesAfterMove, editReinsertsRemoved } =
+        classifyHistoryEditSteps(editDocSteps);
+      const stepRemovedIds = collectRemovedStepIds(effectiveStepDoc);
+      const stepInsertedIds = new Set<string>();
+      const stepJoinSourceIds = new Set<string>();
+
+      for (const step of effectiveStepDoc) {
+        if (
+          step.op === 'insert_node' &&
+          !('offset' in step.to) &&
+          typeof step.node.id === 'string' &&
+          step.node.id.length > 0
+        ) {
+          stepInsertedIds.add(step.node.id);
+        } else if (step.op === 'join_nodes') {
+          stepJoinSourceIds.add(step.source);
+        }
+      }
+
+      try {
+        docRebase = rebaseV4Changes(base, editDocSteps, effectiveStepDoc, {
+          ...(!editCreatesWrapper && stepInsertedIds.size > 0
+            ? { historyInsertedIds: stepInsertedIds }
+            : {}),
+          ...(!editCreatesWrapper && stepJoinSourceIds.size > 0
+            ? { historyJoinSourceIds: stepJoinSourceIds }
+            : {}),
+          ...(!editCreatesWrapper && stepRemovedIds.size > 0
+            ? { historyRemovedIds: stepRemovedIds }
+            : {}),
+          canRemoveEmptyParent,
+          computeAfter: false,
+          deduplicateEqualRestores,
+          dropBOnTargetDeleted: !editReinsertsRemoved,
+          formatConflictWinner: 'a',
+          historyRejoinOnMove: !editCreatesWrapper,
+          historyRemoveOverMove: !editCreatesWrapper && !editMutatesAfterMove,
+          insertTieBreak: exact ? 'a' : 'b',
+          preservePeerTextInRemoved: !editCreatesWrapper,
+          satisfyEmptyJoinRemove: true,
+        });
+      } catch {
+        return null;
+      }
+
+      if (!docRebase.ok) {
+        const special = tryRebaseHistoryJoinRecovery(
+          base,
+          editDocSteps,
+          effectiveStepDoc,
+          editAfter,
+          stepAfter
+        );
+
+        if (!special) return null;
+        nextEditDoc = special.editDoc;
+        nextStepDoc = special.stepDoc;
+      } else {
+        nextEditDoc = docRebase.aPrime;
+        nextStepDoc = docRebase.bPrime;
+      }
+    }
+  }
+
+  return {
+    nextEditSteps: [...nextEditDoc, ...nextEditRegs],
+    nextStepSteps: [...nextStepDoc, ...nextStepRegs],
+  };
+};

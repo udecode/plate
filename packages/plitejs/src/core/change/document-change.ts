@@ -85,14 +85,14 @@ import {
   type ValueElementLocation,
   type ValueIdLookup,
 } from './v4/lower';
-import { rebaseV4Changes } from './v4/rebase';
-import { collapseHistoryRecordSteps } from './v4/record-steps';
 import {
   hasV4ReplayCandidateSteps,
+  rebaseV4Changes,
   rebaseV4ForReplay as resolveV4Replay,
   resolveV4HistoryStepsInternal as resolveV4HistorySteps,
   type ValidateReplayChildren,
-} from './v4/resolve-batch';
+} from './v4/rebase';
+import { collapseHistoryRecordSteps } from './v4/record-steps';
 import type { V4EscalationReason, V4StepOutcome } from './v4/text-ot';
 import {
   assertV4Steps,
@@ -3546,10 +3546,7 @@ const tryReplayV4StepsOf = (
     });
 
     return {
-      authoritative:
-        authoritativeSource &&
-        existing !== null &&
-        existing.some((step) => step.op === 'remove_node'),
+      authoritative: false,
       steps: extracted,
     };
   } catch {
@@ -4324,6 +4321,7 @@ const tryRebaseV4ForReplay = (
   };
 
   const rebasedV4 = resolveV4Replay(value, aDocSteps, bDocSteps, touchedRoots, {
+    anchor: replay.anchor,
     aStepsAuthoritative,
     canContain: replay.canContain,
     hasIdInDoc,
@@ -4385,54 +4383,6 @@ const tryRebaseV4ForReplay = (
       propagateDocumentStepFirstAt(a, b, aPrime);
 
       return { a: aPrime, b: bPrime, keptWrap: null };
-    }
-
-    if (rebasedV4.kind === 'filter-b') {
-      const boundA = bindV4DocumentChange(a, value);
-      const survivingChange = bindV4DocumentChange(
-        createV4DocumentChange([...rebasedV4.survivingBSteps, ...bRegisters], {
-          records: getInternalDocumentChangeRecords(b),
-        }),
-        value
-      );
-      const rebased = rebasedPair(
-        boundA,
-        survivingChange,
-        value,
-        options,
-        records
-      );
-      const afterSurvivingB = survivingChange.apply(value);
-      const afterB = b.apply(value);
-      const undoDroppedSteps = invertV4Steps(
-        afterSurvivingB,
-        rebasedV4.droppedBSteps
-      );
-      const undoDropped = bindV4DocumentChange(
-        createV4DocumentChange(undoDroppedSteps),
-        afterB
-      );
-      const restored = undoDropped.apply(afterB);
-
-      for (const root of touchedRoots) {
-        if (
-          !jsonEqual(
-            valueRoot(restored, root),
-            valueRoot(afterSurvivingB, root)
-          )
-        ) {
-          return null;
-        }
-      }
-
-      const aPrime = undoDropped.compose(rebased.a, afterB);
-
-      attachLazyV4Steps(aPrime, afterB, aPrime.apply(afterB), {
-        isSetValued: options.isSetValued,
-      });
-      propagateDocumentStepFirstAt(boundA, b, aPrime);
-
-      return { a: aPrime, b: rebased.b, keptWrap: rebased.keptWrap };
     }
 
     const afterA = a.apply(value);
