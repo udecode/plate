@@ -238,7 +238,7 @@ export const splitChainChange = (
 
       closes.push(closeToken('text'));
       opens.push(open);
-      leftEntry = makeText(node, node.text.slice(0, position));
+      leftEntry = makeText(nodeProps(node), node.text.slice(0, position));
       rightEntry = makeText(open.props, node.text.slice(position));
     } else {
       if (position < 0 || position > node.children.length + (i === 0 ? 0 : 1)) {
@@ -274,7 +274,7 @@ export const splitChainChange = (
       }
 
       leftEntry = makeIndexedElementEntry(
-        node,
+        { ...nodeProps(node), children: [] },
         childTree.splice(cut, childTree.size - cut, leftInsert),
         leftChildren
       );
