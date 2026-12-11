@@ -888,6 +888,80 @@ function scrollAnchorIntoVisualViewport(
   }
 }
 
+const POPOVER_EDGE_PADDING_PX = 8;
+
+/**
+ * Keeps popovers inside a padded boundary's content column (such as an editor's
+ * horizontal text padding) without overflowing narrow panes.
+ */
+function resolveBoundaryShiftPadding(
+  boundary: Element | null | undefined,
+  floatingWidth: number
+): number | { bottom: number; left: number; right: number; top: number } {
+  if (!boundary || floatingWidth <= 0) return POPOVER_EDGE_PADDING_PX;
+
+  const view = boundary.ownerDocument?.defaultView;
+  if (!view) return POPOVER_EDGE_PADDING_PX;
+
+  const style = view.getComputedStyle(boundary);
+  const desiredLeft = Math.max(
+    POPOVER_EDGE_PADDING_PX,
+    Number.parseFloat(style.paddingLeft) || 0
+  );
+  const desiredRight = Math.max(
+    POPOVER_EDGE_PADDING_PX,
+    Number.parseFloat(style.paddingRight) || 0
+  );
+
+  if (
+    desiredLeft === POPOVER_EDGE_PADDING_PX &&
+    desiredRight === POPOVER_EDGE_PADDING_PX
+  ) {
+    return POPOVER_EDGE_PADDING_PX;
+  }
+
+  const rect = boundary.getBoundingClientRect();
+  if (rect.width <= 0) return POPOVER_EDGE_PADDING_PX;
+
+  const visibleWidth = Math.min(
+    rect.width,
+    Math.max(0, Math.min(view.innerWidth, rect.right) - Math.max(0, rect.left))
+  );
+  const availableExtra = Math.max(0, visibleWidth - floatingWidth);
+
+  if (desiredLeft + desiredRight <= availableExtra) {
+    return {
+      bottom: POPOVER_EDGE_PADDING_PX,
+      left: desiredLeft,
+      right: desiredRight,
+      top: POPOVER_EDGE_PADDING_PX,
+    };
+  }
+
+  if (availableExtra <= POPOVER_EDGE_PADDING_PX * 2) {
+    const pad = Math.floor(availableExtra / 2);
+
+    return {
+      bottom: POPOVER_EDGE_PADDING_PX,
+      left: pad,
+      right: pad,
+      top: POPOVER_EDGE_PADDING_PX,
+    };
+  }
+
+  const extraAboveMin = availableExtra - POPOVER_EDGE_PADDING_PX * 2;
+  const desiredExtraLeft = desiredLeft - POPOVER_EDGE_PADDING_PX;
+  const desiredExtraRight = desiredRight - POPOVER_EDGE_PADDING_PX;
+  const scale = extraAboveMin / (desiredExtraLeft + desiredExtraRight);
+
+  return {
+    bottom: POPOVER_EDGE_PADDING_PX,
+    left: Math.floor(POPOVER_EDGE_PADDING_PX + desiredExtraLeft * scale),
+    right: Math.floor(POPOVER_EDGE_PADDING_PX + desiredExtraRight * scale),
+    top: POPOVER_EDGE_PADDING_PX,
+  };
+}
+
 export function FloatingPopoverContent({
   align = 'center',
   alignOffset,
@@ -941,13 +1015,22 @@ export function FloatingPopoverContent({
   } = useFloating({
     middleware: [
       offset({ alignmentAxis: alignOffset, mainAxis: sideOffset }),
-      shift({
-        boundary: boundary ?? undefined,
-        crossAxis: false,
-        limiter: limitShift(),
-        padding: 8,
-      }),
-      flip(boundary ? { boundary } : undefined),
+      flip({ padding: POPOVER_EDGE_PADDING_PX }),
+      {
+        fn: (state) =>
+          shift({
+            boundary: boundary ?? undefined,
+            crossAxis: false,
+            limiter: limitShift(),
+            padding: resolveBoundaryShiftPadding(
+              boundary,
+              state.rects.floating.width
+            ),
+          }).fn(state),
+        name: 'shift',
+        // Plain options let Floating UI's deepEqual detect late-mounted boundary elements.
+        options: { boundary: boundary ?? null },
+      },
       visualViewportClampMiddleware({
         enabled: !pinned && !anchorHidden,
         padding: VISUAL_VIEWPORT_PADDING_PX,

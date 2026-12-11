@@ -759,6 +759,7 @@ function FloatingColumn({
       contentEditable={false}
       data-editor-keep-selection-visible=""
       data-floating-discussion=""
+      data-floating-discussion-pending={hasPending || undefined}
       onKeyDown={(event) => {
         if (
           event.defaultPrevented ||
@@ -793,6 +794,11 @@ function FloatingColumn({
       }}
     >
       {hoverRule && <style>{hoverRule}</style>}
+      {hasPending && (
+        <style href="floating-discussion-pending" precedence="default">
+          {PENDING_HIGHLIGHT_STYLE}
+        </style>
+      )}
       {items.map((item) => (
         <FloatingCard
           active={item.id === activeId}
@@ -906,6 +912,12 @@ function SuggestionFloatingColumn(
 // would only duplicate it.
 const HIDE_BLOCK_TRIGGERS =
   '*:has(> [data-floating-discussion]) [data-discussion-block-trigger] { display: none; }';
+
+const PENDING_HIGHLIGHT_STYLE = `
+*:has(> [data-floating-discussion][data-floating-discussion-pending="true"]) [data-editor="true"]:not([data-variant="comment"]):not([data-floating-discussion] *) [data-editor-inactive-selection] {
+  border-bottom: 2px solid color-mix(in oklab, var(--color-highlight) 85%, transparent);
+  background-color: color-mix(in oklab, var(--color-highlight) 35%, transparent);
+}`;
 
 // Room for the text column beside a 284px card column, with the text column
 // centered when the page is wide enough. The page title follows the text.

@@ -1558,6 +1558,12 @@ const DISCUSSION_MARGIN_STYLE = `
   padding-inline-end: max(284px, calc(50% - 350px)) !important;
 }`;
 
+const DISCUSSION_PENDING_STYLE = `
+*:has(> [data-discussion-root][data-discussion-pending="true"]) [data-editor="true"]:not([data-variant="comment"]):not([data-discussion-popover] *) [data-editor-inactive-selection] {
+  border-bottom: 2px solid color-mix(in oklab, var(--color-highlight) 85%, transparent);
+  background-color: color-mix(in oklab, var(--color-highlight) 35%, transparent);
+}`;
+
 /**
  * Whether an inline comment composer (and its immediately posted thread card)
  * opens in the right margin beside its text on wide desktop pages, instead of
@@ -2373,6 +2379,7 @@ function DiscussionPopover({
       return focusedControl === active;
     },
     measure: measureAnchor,
+    union: !marginAnchor && !targetElement,
   });
   const open = Boolean(
     anchorElement &&
@@ -2723,11 +2730,17 @@ function DiscussionPopover({
     <div
       data-discussion-margin={marginAnchor || undefined}
       data-discussion-margin-reserve={reserveMargin || undefined}
+      data-discussion-pending={Boolean(effectivePending) || undefined}
       data-discussion-root=""
     >
       {reserveMargin && (
         <style href="discussion-margin" precedence="default">
           {DISCUSSION_MARGIN_STYLE}
+        </style>
+      )}
+      {Boolean(effectivePending) && (
+        <style href="discussion-pending" precedence="default">
+          {DISCUSSION_PENDING_STYLE}
         </style>
       )}
       <FloatingPopover
@@ -2790,7 +2803,7 @@ function DiscussionPopover({
             setPlacedAnchor(anchorElement);
           }}
           side={marginAnchor ? 'right' : 'bottom'}
-          sideOffset={marginAnchor ? 0 : undefined}
+          sideOffset={marginAnchor ? 0 : 8}
         >
           {content}
         </FloatingPopoverContent>

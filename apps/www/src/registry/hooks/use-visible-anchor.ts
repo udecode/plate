@@ -40,6 +40,33 @@ const EMPTY_RECT: DOMRectReadOnly = Object.freeze({
   },
 });
 
+function unionRects(rects: readonly ViewportRect[]): ViewportRect | undefined {
+  const [first, ...rest] = rects;
+
+  if (!first) return undefined;
+  if (rest.length === 0) return first;
+
+  let { bottom, left, right, top } = first;
+
+  for (const rect of rest) {
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+
+  return {
+    bottom,
+    height: bottom - top,
+    left,
+    right,
+    top,
+    width: right - left,
+    x: left,
+    y: top,
+  };
+}
+
 function toDOMRectReadOnly(
   rect: ViewportRect | undefined,
   view: (Window & typeof globalThis) | null | undefined
@@ -84,10 +111,13 @@ export function useVisibleAnchor({
   editableRef,
   keepShown,
   measure,
+  union = false,
 }: {
   editableRef: React.RefObject<HTMLElement | null>;
   keepShown?: () => boolean;
   measure: (() => readonly DOMRectReadOnly[]) | null;
+  /** Combine all visible boxes into one bounding rect so popovers clear multi-line selections on both bottom and flipped-top placements. */
+  union?: boolean;
 }) {
   const editor = useEditor();
   const mountedEditable = useEditorEditableElement(editor);
@@ -175,7 +205,8 @@ export function useVisibleAnchor({
         }
 
         const boxes = measure();
-        const [visible] = clip(boxes);
+        const visibleBoxes = clip(boxes);
+        const visible = union ? unionRects(visibleBoxes) : visibleBoxes[0];
 
         store.setClipped(!visible);
 
@@ -183,7 +214,9 @@ export function useVisibleAnchor({
 
         return visible
           ? toDOMRectReadOnly(visible, view)
-          : (boxes[0] ?? toDOMRectReadOnly(undefined, view));
+          : union && boxes.length > 1
+            ? toDOMRectReadOnly(unionRects(boxes), view)
+            : (boxes[0] ?? toDOMRectReadOnly(undefined, view));
       },
     };
   }, [
@@ -194,6 +227,7 @@ export function useVisibleAnchor({
     selfScrolls,
     store,
     triggerRebind,
+    union,
   ]);
 
   useIsomorphicLayoutEffect(() => {

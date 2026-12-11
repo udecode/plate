@@ -3246,7 +3246,7 @@ function ArtifactContent({
     <EditorContent
       aria-label={title}
       className={cn(
-        'min-h-full px-5 py-5 ps-11 outline-none sm:px-10 sm:py-8 sm:ps-14',
+        'min-h-full px-5 py-5 ps-11 outline-none sm:px-10 sm:py-8 sm:ps-14 **:data-editor-inactive-selection:bg-editor-primary/20 dark:**:data-editor-inactive-selection:bg-editor-primary/25',
         ARTIFACT_TYPOGRAPHY,
         TRACKED_COLORS,
         className
