@@ -48,6 +48,7 @@ import {
   getProSliceInstallCommand,
   getProSliceSyncCommand,
 } from './account-catalog';
+import { PRO_SKILL_DESC_CN, PRO_SLICE_COPY_CN } from './account-catalog-cn';
 
 const CATEGORY_LABELS: Record<
   AccountLocale,
@@ -258,13 +259,21 @@ export function UnlockedCatalog({
         }
         if (!normalizedQuery) return true;
 
+        const cnSlice =
+          locale === 'cn' ? PRO_SLICE_COPY_CN[slice.name] : undefined;
+
         return (
           slice.name.toLowerCase().includes(normalizedQuery) ||
           slice.title.toLowerCase().includes(normalizedQuery) ||
-          slice.description.toLowerCase().includes(normalizedQuery)
+          slice.description.toLowerCase().includes(normalizedQuery) ||
+          Boolean(
+            cnSlice &&
+            (cnSlice.title.toLowerCase().includes(normalizedQuery) ||
+              cnSlice.description.toLowerCase().includes(normalizedQuery))
+          )
         );
       }),
-    [normalizedQuery, selectedCategory]
+    [locale, normalizedQuery, selectedCategory]
   );
 
   const componentsJsonSnippet = React.useMemo(
@@ -532,6 +541,12 @@ export function UnlockedCatalog({
                 const isExpanded = expandedSlice === slice.name;
                 const installCmd = getProSliceInstallCommand(slice.name);
                 const syncCmd = getProSliceSyncCommand(slice.name);
+                const cnSlice =
+                  locale === 'cn' ? PRO_SLICE_COPY_CN[slice.name] : undefined;
+                const title = cnSlice ? cnSlice.title : slice.title;
+                const description = cnSlice
+                  ? cnSlice.description
+                  : slice.description;
 
                 return (
                   <div
@@ -554,7 +569,7 @@ export function UnlockedCatalog({
                             @plate-pro/{slice.name}
                           </code>
                           <span className="text-sm font-medium text-foreground">
-                            {slice.title}
+                            {title}
                           </span>
                           <Badge
                             className="h-5 px-1.5 text-xs font-normal"
@@ -564,7 +579,7 @@ export function UnlockedCatalog({
                           </Badge>
                         </div>
                         <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                          {slice.description}
+                          {description}
                         </p>
                       </button>
 
@@ -575,7 +590,7 @@ export function UnlockedCatalog({
                           copyLabel={t.copyCommand}
                         />
                         <div className="flex justify-end gap-3">
-                          {slice.demoHref && (
+                          {'demoHref' in slice && slice.demoHref && (
                             <Link
                               className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                               data-slot="catalog-slice-demo-link"
@@ -669,7 +684,9 @@ export function UnlockedCatalog({
                       </span>
                     </div>
                     <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                      {skill.description}
+                      {locale === 'cn'
+                        ? PRO_SKILL_DESC_CN[skill.name]
+                        : skill.description}
                     </p>
                   </div>
                   <div className="shrink-0 lg:w-80">

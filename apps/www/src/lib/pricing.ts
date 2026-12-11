@@ -9,6 +9,7 @@ import {
   getPlateVerifyCommand,
   getProSkillSyncCommand,
   getWhoamiCommand,
+  PRO_SKILL_COUNT,
   PRO_SKILLS,
   PRO_SLICE_COUNT,
   PRO_SLICES,
@@ -18,6 +19,7 @@ export {
   BUSINESS_CANARY_COUNT,
   BUSINESS_CANARY_GROUPS,
   type BusinessCanaryGroupId,
+  PRO_SKILL_COUNT,
   PRO_SLICE_COUNT,
 };
 
@@ -35,7 +37,6 @@ export type PricingDeliverable = {
 
 export type PricingTier = {
   annualPriceUsd: number | null;
-  audience: string;
   badge?: string;
   cardDescription: string;
   cardHighlights: readonly string[];
@@ -107,7 +108,6 @@ export function getTierCheckoutHref(tierId: 'business' | 'pro'): string {
 export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 0,
-    audience: 'Everyone',
     cardDescription: 'Full rich-text editor, plugins, and copied UI kits.',
     cardHighlights: [
       'All platejs packages & codecs',
@@ -158,7 +158,6 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   },
   {
     annualPriceUsd: 1490,
-    audience: 'Solo builders, indie founders, and B2B startups shipping fast',
     badge: 'Popular',
     cardDescription: 'Full-stack apps, source modules, and deploy skills.',
     cardHighlights: [
@@ -166,7 +165,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       'Space Mobile (Expo) app',
       `${PRO_SLICE_COUNT} @plate-pro/* modules`,
       'Private module READMEs',
-      '4 deploy & upgrade skills',
+      `${PRO_SKILL_COUNT} deploy & upgrade skills`,
       'Playwright UI & IME suites',
     ],
     cardHighlightsIntro: 'Everything in Free, plus:',
@@ -184,7 +183,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
-        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (agent-automations, agent-memory, agent-starter, agent-workspace, approvals, board-workspace, branch-review, change-requests, citations, collab-do, context-chips, database-block, deck, deep-research, disclosure, doc-audio, doc-share, docs-press, document-tabs, e2ee-vault, emailpress, floating-discussion, format-blocks, gitsync, guardrails, ink-loop, live-blocks, mcp-apps, meeting-docs, playbooks, playwright-suite, procedures, smart-chips, sources, space-mobile, synced-block, templates, vault-mcp, workspace-ai, workspace-migrator, workspace-types)`,
+        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (${PRO_SLICES.map((slice) => slice.name).join(', ')})`,
       },
       {
         availability: 'available',
@@ -213,8 +212,6 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   },
   {
     annualPriceUsd: 4990,
-    audience:
-      'B2B and regulated SaaS needing server trust boundaries and formal proof',
     badge: 'Zero PII',
     cardDescription:
       'Server trust boundaries and formal proof CI on your infra.',
@@ -274,7 +271,6 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   },
   {
     annualPriceUsd: null,
-    audience: 'AI app builders, agencies, and regulated enterprises',
     cardDescription: 'For agencies, AI app builders, and multi-entity orgs.',
     cardHighlights: [
       'OEM & client redistribution',

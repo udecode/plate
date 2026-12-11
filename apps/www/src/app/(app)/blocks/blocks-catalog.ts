@@ -308,7 +308,8 @@ const SLICE_BLOCK_COPY: Record<
 };
 
 const SLICE_BLOCKS = PRO_SLICES.flatMap((slice): Block[] => {
-  const slug = slice.demoHref?.replace('/blocks/', '');
+  const slug =
+    'demoHref' in slice ? slice.demoHref.replace('/blocks/', '') : undefined;
 
   if (!slug || isAppPreview(slug)) return [];
 

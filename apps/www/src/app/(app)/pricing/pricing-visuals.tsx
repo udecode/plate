@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
+import type { ProSliceName } from '@/app/(app)/account/account-catalog';
 import { BUSINESS_CANARY_COUNT } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
@@ -612,7 +613,7 @@ function InlineChip({
 }
 
 const SLICE_VISUALS: Partial<
-  Record<string, (locale: VisualLocale) => React.ReactNode>
+  Record<ProSliceName, (locale: VisualLocale) => React.ReactNode>
 > = {
   approvals: (locale) => {
     const cnMode = locale === 'cn';
@@ -1664,7 +1665,7 @@ export function ProSliceVisual({
   name,
 }: {
   files: readonly string[];
-  name: string;
+  name: ProSliceName;
   locale?: VisualLocale;
 }) {
   const Visual = SLICE_VISUALS[name];

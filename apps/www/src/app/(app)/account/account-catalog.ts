@@ -60,10 +60,12 @@ export type BusinessCanaryGroupId =
   | 'publishing'
   | 'read-isolation';
 
-export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
+type BusinessCanaryGroupShape = {
   canaries: ReadonlyArray<{ id: string; title: string }>;
   id: BusinessCanaryGroupId;
-}> = [
+};
+
+export const BUSINESS_CANARY_GROUPS = [
   {
     canaries: [
       { id: 'wire-redaction', title: 'Wire-level sync read redaction' },
@@ -296,7 +298,10 @@ export const BUSINESS_CANARY_GROUPS: ReadonlyArray<{
     ],
     id: 'publishing',
   },
-];
+] as const satisfies readonly BusinessCanaryGroupShape[];
+
+export type BusinessCanaryId =
+  (typeof BUSINESS_CANARY_GROUPS)[number]['canaries'][number]['id'];
 
 export const BUSINESS_CANARY_COUNT = BUSINESS_CANARY_GROUPS.reduce(
   (total, group) => total + group.canaries.length,
@@ -339,7 +344,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
   },
 ];
 
-export const PRO_SLICES: readonly ProSliceItem[] = [
+export const PRO_SLICES = [
   {
     category: 'workspace',
     demoHref: '/blocks/agent-skills-tasks-demo',
@@ -1119,9 +1124,11 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     relatedPluginHref: '/docs/workspace',
     title: 'Workspace Supertags & .base D1/JSON1 Worker',
   },
-];
+] as const satisfies readonly ProSliceItem[];
 
-export const PRO_SKILLS: readonly SkillCatalogItem[] = [
+export type ProSliceName = (typeof PRO_SLICES)[number]['name'];
+
+export const PRO_SKILLS = [
   {
     description:
       '1-command Cloudflare Workers, Durable Objects, D1, R2, Cron Triggers, and Browser Rendering deploy with live smoke verification across workspace, AI, audio, research, and print routes.',
@@ -1150,7 +1157,11 @@ export const PRO_SKILLS: readonly SkillCatalogItem[] = [
     tier: 'pro',
     title: 'Continuous Plate Upgrade Playbook',
   },
-];
+] as const satisfies readonly SkillCatalogItem[];
+
+export type ProSkillName = (typeof PRO_SKILLS)[number]['name'];
+
+export const PRO_SKILL_COUNT = PRO_SKILLS.length;
 
 export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
   {

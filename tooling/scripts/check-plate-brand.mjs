@@ -22,7 +22,7 @@ const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PLITE_MENTION_RE = /\bplite(?:js)?\b/iu;
 const V2_CODENAME_RE = /\b(?:plate|space|potion|paper)\s+v2\b|\bv2\s+beta\b/iu;
 const PRELAUNCH_COMMERCIAL_COPY_RE =
-  /\b(?:early[- ]access|beta\s+rates?|coming[- ]soon)\b|早期访问|Beta\s*价|抢先体验/iu;
+  /\b(?:early[- ]access|beta\s+rates?|coming[- ]soon)\b|早期访问|Beta\s*(?:优惠)?价|抢先体验/iu;
 const MAX_COMMERCIAL_BULLET_WORDS = 55;
 const MAX_COMMERCIAL_BULLET_COMMAS = 8;
 const CODE_SPAN_RE = /\\.|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/gu;
