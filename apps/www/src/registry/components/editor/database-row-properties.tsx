@@ -257,7 +257,14 @@ function PropertyValue({
     );
   }
   if (!edit || isReadOnlyPropertyType(property.type)) {
-    return <CellText people={people} property={property} row={row} />;
+    return (
+      <CellText
+        numberAlign="left"
+        people={people}
+        property={property}
+        row={row}
+      />
+    );
   }
   if (isSelectProperty(property)) {
     return (
@@ -291,12 +298,20 @@ function PropertyValue({
     );
   }
   if (!canEditAsText(property)) {
-    return <CellText people={people} property={property} row={row} />;
+    return (
+      <CellText
+        numberAlign="left"
+        people={people}
+        property={property}
+        row={row}
+      />
+    );
   }
   if (editing) {
     return (
       <CellEditor
         edit={edit}
+        numberAlign="left"
         onEnd={onEnd}
         property={property}
         row={row}
@@ -349,7 +364,12 @@ function PropertyValue({
       onClick={onEdit}
       type="button"
     >
-      <CellText people={people} property={property} row={row} />
+      <CellText
+        numberAlign="left"
+        people={people}
+        property={property}
+        row={row}
+      />
     </button>
   );
 }

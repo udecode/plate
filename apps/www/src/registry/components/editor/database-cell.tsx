@@ -693,6 +693,7 @@ export function canWrapInEditor(property: ValueProperty | { type: 'title' }) {
 export function CellEditor({
   anchor,
   edit,
+  numberAlign = 'right',
   onEnd,
   property,
   row,
@@ -704,6 +705,7 @@ export function CellEditor({
   row: DatabaseRow;
   text: string | null;
   anchor?: HTMLElement | null;
+  numberAlign?: 'left' | 'right';
 }) {
   const [draft] = useState(() => draftFor(edit, property, row));
   const [value, setValue] = useState(() =>
@@ -819,7 +821,10 @@ export function CellEditor({
         aria-label={draft.label}
         className={cn(
           'w-full min-w-0 bg-transparent outline-none select-text placeholder:text-muted-foreground pointer-coarse:text-base',
-          property.type === 'number' && 'text-right tabular-nums'
+          property.type === 'number' &&
+            (numberAlign === 'right'
+              ? 'text-right tabular-nums'
+              : 'text-left tabular-nums')
         )}
         defaultValue={
           draft.type === 'date' ? draft.value : (text ?? draft.value)
@@ -866,12 +871,14 @@ export function CellEditor({
 
 /** Read-only rendering of any value property, shared by every layout. */
 export function CellText({
+  numberAlign = 'right',
   people,
   property,
   row,
 }: {
   property: ValueProperty;
   row: DatabaseRow;
+  numberAlign?: 'left' | 'right';
   people?: readonly DatabasePerson[];
 }) {
   const view = readCell(property, row.cells[property.id], row);
@@ -913,7 +920,12 @@ export function CellText({
     }
     case 'number': {
       return (
-        <span className="block text-right tabular-nums">
+        <span
+          className={cn(
+            'block tabular-nums',
+            numberAlign === 'right' ? 'text-right' : 'text-left'
+          )}
+        >
           {view.value === null ? '' : view.value.toLocaleString('en-US')}
         </span>
       );
