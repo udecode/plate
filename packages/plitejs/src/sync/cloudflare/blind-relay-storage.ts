@@ -106,8 +106,20 @@ export const appendOnlySqliteStorage = (
       );
     }
     storage.sql.exec(
-      `CREATE TABLE IF NOT EXISTS "${partsTableName}" (storage_key TEXT NOT NULL COLLATE BINARY, part_idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (storage_key, part_idx))`
+      `CREATE TABLE IF NOT EXISTS "${partsTableName}" (storage_key TEXT NOT NULL COLLATE BINARY, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (storage_key, part))`
     );
+    const partCols = storage.sql
+      .exec(`PRAGMA table_info("${partsTableName}")`)
+      .toArray();
+
+    if (
+      !partCols.some((col) => col.name === 'part') &&
+      partCols.some((col) => col.name === 'part_idx')
+    ) {
+      storage.sql.exec(
+        `ALTER TABLE "${partsTableName}" RENAME COLUMN part_idx TO part`
+      );
+    }
     initialized = true;
   };
 
@@ -134,7 +146,7 @@ export const appendOnlySqliteStorage = (
 
     const partRows = storage.sql
       .exec(
-        `SELECT data FROM "${partsTableName}" WHERE storage_key = ? ORDER BY part_idx ASC`,
+        `SELECT data FROM "${partsTableName}" WHERE storage_key = ? ORDER BY part ASC`,
         encodedKey
       )
       .toArray();
@@ -294,7 +306,7 @@ export const appendOnlySqliteStorage = (
             );
 
             storage.sql.exec(
-              `INSERT INTO "${partsTableName}" (storage_key, part_idx, data) VALUES (?, ?, ?)`,
+              `INSERT INTO "${partsTableName}" (storage_key, part, data) VALUES (?, ?, ?)`,
               encoded,
               partIdx,
               toArrayBuffer(incoming.subarray(offset, end))
