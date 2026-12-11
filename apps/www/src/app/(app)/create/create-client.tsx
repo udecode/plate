@@ -116,6 +116,10 @@ function CreateClientInner({
     DEFAULT_PLATE_CREATE_THEME
   );
   const [previewReady, setPreviewReady] = React.useState(false);
+  const [switcherFade, setSwitcherFade] = React.useState({
+    end: false,
+    start: false,
+  });
   const frameRef = React.useRef<HTMLIFrameElement>(null);
   const switcherRef = React.useRef<HTMLDivElement>(null);
   const shortcutRef = React.useRef<
@@ -227,10 +231,58 @@ function CreateClientInner({
   const activeCanvas = config.view === 'sink' ? 'sink' : config.editor;
 
   React.useEffect(() => {
+    const el = switcherRef.current;
+
+    if (!el) return undefined;
+
+    const measure = () => {
+      const max = el.scrollWidth - el.clientWidth;
+
+      if (max <= 1) {
+        setSwitcherFade((current) =>
+          current.start || current.end ? { end: false, start: false } : current
+        );
+
+        return;
+      }
+
+      const offset = Math.abs(el.scrollLeft);
+      const start = offset > 1;
+      const end = max - offset > 1;
+
+      setSwitcherFade((current) =>
+        current.start === start && current.end === end
+          ? current
+          : { end, start }
+      );
+    };
+
+    const observer = new ResizeObserver(measure);
+
+    observer.observe(el);
+    el.addEventListener('scroll', measure, { passive: true });
+    measure();
+
+    return () => {
+      observer.disconnect();
+      el.removeEventListener('scroll', measure);
+    };
+  }, []);
+
+  React.useEffect(() => {
     switcherRef.current
       ?.querySelector<HTMLElement>('[data-active="true"]')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [activeCanvas]);
+
+  const switcherMaskClass =
+    switcherFade.start && switcherFade.end
+      ? 'mask-[linear-gradient(to_right,transparent,#000_2rem,#000_calc(100%-3.5rem),transparent)]'
+      : switcherFade.start
+        ? 'mask-[linear-gradient(to_right,transparent,#000_2rem)]'
+        : switcherFade.end
+          ? 'mask-[linear-gradient(to_right,#000_calc(100%-3.5rem),transparent)]'
+          : undefined;
 
   return (
     <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden section-soft [--customizer-width:--spacing(48)] [--gap:--spacing(4)] md:[--gap:--spacing(6)] 2xl:[--customizer-width:--spacing(56)]">
@@ -264,38 +316,43 @@ function CreateClientInner({
               title="Plate create preview"
             />
           </div>
-          <div
-            ref={switcherRef}
-            aria-label="Preview view"
-            className="relative z-20 no-scrollbar flex shrink-0 items-center justify-start gap-0.5 overflow-x-auto border-t bg-background p-1.5 md:justify-end"
-            data-slot="preview-switcher"
-            role="group"
-          >
-            {PREVIEW_SWITCHER_ITEMS.map((item) => {
-              const active = activeCanvas === item.value;
+          <div className="relative z-20 shrink-0 border-t bg-background">
+            <div
+              ref={switcherRef}
+              aria-label="Preview view"
+              className={cn(
+                'no-scrollbar flex items-center justify-start gap-0.5 overflow-x-auto p-1.5 pe-6 md:justify-end md:pe-1.5',
+                switcherMaskClass
+              )}
+              data-slot="preview-switcher"
+              role="group"
+            >
+              {PREVIEW_SWITCHER_ITEMS.map((item) => {
+                const active = activeCanvas === item.value;
 
-              return (
-                <button
-                  key={item.value}
-                  aria-pressed={active}
-                  className={cn(
-                    'h-7 min-w-8 shrink-0 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors pointer-coarse:h-10 pointer-coarse:px-3.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-                    active
-                      ? 'bg-muted text-foreground'
-                      : 'text-foreground/70 hover:bg-muted/60 hover:text-foreground'
-                  )}
-                  data-active={active}
-                  onClick={() =>
-                    item.value === 'sink'
-                      ? pick({ view: 'sink' })
-                      : pick({ editor: item.value, view: 'editor' })
-                  }
-                  type="button"
-                >
-                  {item.label}
-                </button>
-              );
-            })}
+                return (
+                  <button
+                    key={item.value}
+                    aria-pressed={active}
+                    className={cn(
+                      'h-7 min-w-8 shrink-0 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors pointer-coarse:h-10 pointer-coarse:px-3.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+                      active
+                        ? 'bg-muted text-foreground'
+                        : 'text-foreground/70 hover:bg-muted/60 hover:text-foreground'
+                    )}
+                    data-active={active}
+                    onClick={() =>
+                      item.value === 'sink'
+                        ? pick({ view: 'sink' })
+                        : pick({ editor: item.value, view: 'editor' })
+                    }
+                    type="button"
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
         <Customizer

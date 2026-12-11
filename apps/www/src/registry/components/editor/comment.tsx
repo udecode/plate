@@ -1307,10 +1307,13 @@ function CommentMessageRow({
           </AvatarFallback>
         </Avatar>
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <h4 className="min-w-0 truncate text-sm leading-tight font-semibold">
+          <div className="flex min-h-6 min-w-0 items-center gap-2">
+            <h4 className="min-w-0 truncate text-sm leading-none font-semibold">
               {user?.name ?? 'Unknown'}
             </h4>
+            <span className="shrink-0 text-xs leading-none text-muted-foreground/80 tabular-nums">
+              {formatCommentDate(message.editedAt ?? message.createdAt)}
+            </span>
             {saving && (
               <span
                 aria-label="Saving"
@@ -1320,26 +1323,25 @@ function CommentMessageRow({
                 <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
               </span>
             )}
-            {kind && (
-              <span
-                className={cn(
-                  'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
-                  COMMENT_KIND_STYLES[kind]
-                )}
-                data-comment-kind={kind}
-                data-slot="comment-kind"
-              >
-                {COMMENT_KIND_LABELS[kind]}
-              </span>
-            )}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-xs leading-none text-muted-foreground/80 tabular-nums">
-            <span>
-              {formatCommentDate(message.editedAt ?? message.createdAt)}
-            </span>
-            {message.editedAt && <span>(edited)</span>}
-            {resolved && index === 0 && <span>Resolved</span>}
-          </div>
+          {(kind || message.editedAt || (resolved && index === 0)) && (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs leading-none text-muted-foreground/80">
+              {kind && (
+                <span
+                  className={cn(
+                    'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
+                    COMMENT_KIND_STYLES[kind]
+                  )}
+                  data-comment-kind={kind}
+                  data-slot="comment-kind"
+                >
+                  {COMMENT_KIND_LABELS[kind]}
+                </span>
+              )}
+              {message.editedAt && <span>(edited)</span>}
+              {resolved && index === 0 && <span>Resolved</span>}
+            </div>
+          )}
         </div>
 
         {!editing && (

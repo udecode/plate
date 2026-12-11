@@ -208,7 +208,7 @@ export function RichTextEditor({
                 floatingDiscussion && hasMarginCards ? (
                   <Button
                     aria-label="AI Settings"
-                    className="group fixed bottom-4 z-40 size-10 overflow-hidden rounded-full shadow-md hover:shadow-lg max-lg:end-4 lg:start-4 print:hidden"
+                    className="group fixed bottom-4 z-40 size-10 overflow-hidden rounded-full shadow-md hover:shadow-lg max-[859px]:end-4 min-[860px]:start-4 print:hidden"
                     size="icon"
                     variant="default"
                   >

@@ -1074,7 +1074,7 @@ export function SuggestionDiscussionCard({
       className="relative flex flex-col"
       data-suggestion-review={group.id}
     >
-      <header className="relative flex items-center pe-14">
+      <header className="relative flex min-h-6 items-center gap-2 pe-14">
         {isAIAuthorId(group.authorId) && !user?.avatarUrl ? (
           <PlateAiIcon
             blink
@@ -1082,17 +1082,17 @@ export function SuggestionDiscussionCard({
             state="idle"
           />
         ) : (
-          <Avatar className="size-5">
+          <Avatar className="size-5 shrink-0">
             <AvatarImage alt={user?.name} src={user?.avatarUrl} />
             <AvatarFallback className="text-xs font-medium">
               {getUserInitials(user?.name)}
             </AvatarFallback>
           </Avatar>
         )}
-        <span className="mx-2 text-sm leading-none font-semibold">
+        <span className="min-w-0 truncate text-sm leading-none font-semibold">
           {user?.name ?? group.authorId}
         </span>
-        <span className="text-xs leading-none text-muted-foreground/80">
+        <span className="shrink-0 text-xs leading-none text-muted-foreground/80 tabular-nums">
           {formatCommentDate(createdAt)}
         </span>
         <span className="editor-suggestion-actions absolute end-0 top-0 flex gap-1">
