@@ -92,10 +92,12 @@ export const inlineDiffClassName = [
   // Outlines instead of rings or borders: no layout shift, and they leave the
   // active hunk's ring (box-shadow) intact on empty and void blocks.
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:px-1.5',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-editor-insert/50',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:px-1.5',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:bg-editor-delete/10',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:opacity-70',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-1',
@@ -133,6 +135,7 @@ const splitDiffClassName = [
   // Outlines instead of rings or borders: no layout shift, and they leave the
   // active hunk's ring (box-shadow) intact on empty and void blocks.
   '[&_[data-diff-block-kind]]:rounded-xs',
+  '[&_[data-diff-block-kind]]:px-1.5',
   '[&_[data-diff-block-kind]]:outline-1',
   '[&_[data-diff-block-kind=format]]:outline-dotted',
   '[&_[data-diff-block-kind=structure]]:outline-dashed',

@@ -14,12 +14,15 @@ const PRICING_STYLES = `<style>
   main { max-width: 640px; margin: 0 auto; padding: 20px; display: grid; gap: 16px; }
   h1 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
   p { margin: 0; color: var(--color-text-secondary); }
-  .tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-  .tier { text-align: left; padding: 12px; border-radius: 12px; border: 1px solid var(--color-border-primary); background: var(--color-background-secondary); color: inherit; font: inherit; cursor: pointer; }
+  .tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .tier { min-width: 0; text-align: left; padding: 12px; border-radius: 12px; border: 1px solid var(--color-border-primary); background: var(--color-background-secondary); color: inherit; font: inherit; cursor: pointer; }
   .tier[aria-pressed="true"] { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }
   .tier strong { display: block; font-size: 13px; }
   .tier span { font-size: 20px; font-weight: 600; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  label.row { white-space: nowrap; flex-shrink: 0; gap: 6px; }
+  @media (max-width: 440px) { main { padding: 16px; } .tier { padding: 10px 8px; } .tier span { font-size: 16px; } }
+  @media (max-width: 320px) { .tiers { grid-template-columns: 1fr; } }
   input[type="checkbox"], input[type="range"] { accent-color: var(--color-accent); }
   input[type="range"] { width: 100%; }
   .totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }

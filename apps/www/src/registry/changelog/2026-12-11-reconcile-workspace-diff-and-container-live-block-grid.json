@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-reconcile-workspace-diff-and-container-live-block-grid",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-reconcile-workspace-diff-and-container-live-block-grid.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Reconcile unchanged blocks in workspace diffs, use container queries for LiveBlock grids, and pad diff blocks",
+  "targets": [
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-block",
+      "files": [
+        "apps/www/src/registry/components/editor/live-block-engine.ts",
+        "apps/www/src/registry/components/editor/live-block-static.tsx",
+        "apps/www/src/registry/components/editor/live-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-agent-artifact-workspace-reconcile-unchanged-blocks-diffs-9fe7c062",
+      "kind": "fix",
+      "summary": "Reconcile unchanged blocks in workspace diffs, use container queries for LiveBlock grids, and pad diff blocks",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-artifact-workspace", "diff", "live-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-reconcile-workspace-diff-and-container-live-block-grid",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

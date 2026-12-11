@@ -3282,7 +3282,7 @@ function TurnDiff({
       before={before}
       beforeLabel="Before this turn"
       defaultView="unified"
-      identity="authoritative"
+      identity="reconcile"
       onBackToEdit={onBackToEdit}
       plugins={plugins}
     />
@@ -3402,7 +3402,7 @@ function VersionPreviewPane({
               }
               beforeLabel={`v${checkpoint.version}`}
               defaultView="unified"
-              identity="authoritative"
+              identity="reconcile"
               onBackToEdit={onExit}
               plugins={plugins}
             />

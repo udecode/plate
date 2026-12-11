@@ -133,9 +133,9 @@ const JUSTIFY_CLASSES: Readonly<Record<string, string>> = {
 
 const GRID_COL_CLASSES: Readonly<Record<number, string>> = {
   1: 'grid-cols-1',
-  2: 'grid-cols-1 sm:grid-cols-2',
-  3: 'grid-cols-1 sm:grid-cols-3',
-  4: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4',
+  2: 'grid-cols-1 @[420px]:grid-cols-2',
+  3: 'grid-cols-1 @[480px]:grid-cols-3',
+  4: 'grid-cols-1 @[420px]:grid-cols-2 @[640px]:grid-cols-4',
 };
 
 const asText = (value: unknown, fallback = ''): string =>
@@ -173,7 +173,7 @@ const renderStaticNode = (
     case 'Grid': {
       const cols =
         GRID_COL_CLASSES[Number(props.columns ?? 2)] ??
-        'grid-cols-1 sm:grid-cols-2';
+        'grid-cols-1 @[420px]:grid-cols-2';
       const gap = GAP_CLASSES[asText(props.gap, 'sm')] ?? 'gap-2';
 
       return (
@@ -786,7 +786,7 @@ export function LiveBlockStatic(
   return (
     <EditorElement {...props} className="my-3">
       <div
-        className="rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs"
+        className="@container rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs"
         data-live-block-mode={stateMode}
         data-slot="live-block-static"
       >

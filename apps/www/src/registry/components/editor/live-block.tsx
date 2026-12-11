@@ -157,9 +157,9 @@ const JUSTIFY_CLASSES: Readonly<Record<string, string>> = {
 
 const GRID_COL_CLASSES: Readonly<Record<number, string>> = {
   1: 'grid-cols-1',
-  2: 'grid-cols-1 sm:grid-cols-2',
-  3: 'grid-cols-1 sm:grid-cols-3',
-  4: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4',
+  2: 'grid-cols-1 @[420px]:grid-cols-2',
+  3: 'grid-cols-1 @[480px]:grid-cols-3',
+  4: 'grid-cols-1 @[420px]:grid-cols-2 @[640px]:grid-cols-4',
 };
 
 const STATUS_PILL_CLASSES: Readonly<Record<string, string>> = {
@@ -1727,7 +1727,7 @@ export function LiveBlockElement(
       <div
         aria-disabled={pending || undefined}
         className={cn(
-          'group/live-block rounded-xl border bg-card text-card-foreground shadow-xs transition-shadow group-data-[editor-selection-mode~=node]/selected:ring-2 group-data-[editor-selection-mode~=node]/selected:ring-ring/40',
+          'group/live-block @container rounded-xl border bg-card text-card-foreground shadow-xs transition-shadow group-data-[editor-selection-mode~=node]/selected:ring-2 group-data-[editor-selection-mode~=node]/selected:ring-ring/40',
           pending && 'pointer-events-none opacity-80'
         )}
         contentEditable={false}
