@@ -991,6 +991,7 @@ function TableSelectionAttributesSync({
 
     const stopCommit = view.subscribeCommit((commit) => {
       if (
+        !pendingAfterCommit &&
         appliedRef.current.size === 0 &&
         !missingDomRef.current &&
         !commit.selectionChanged &&

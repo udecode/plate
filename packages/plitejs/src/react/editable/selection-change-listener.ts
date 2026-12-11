@@ -6,7 +6,6 @@ import {
   shouldSuppressSelectionProbeEvent,
 } from '../../dom/internal';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
-import { reconcileDOMSelectionRecordOnSelectionChange } from '../../dom/utils/selection-writes';
 import type { EditableInputController } from './input-controller';
 import { markPendingDOMSelectionImport } from './input-state';
 import type { AnyEditor } from './runtime-editor-api';
@@ -58,11 +57,6 @@ const createSelectionTransport = (document: Document) => {
     ) {
       return;
     }
-
-    reconcileDOMSelectionRecordOnSelectionChange(
-      document,
-      getSelection(document)
-    );
 
     if (singleRegistration) {
       const reg = singleRegistration;

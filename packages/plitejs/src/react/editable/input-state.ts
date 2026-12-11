@@ -26,9 +26,7 @@ import {
 } from '../../dom/plugin/dom-root-runtime';
 import {
   type DOMSelectionPoints,
-  invalidateDOMSelectionRecordLive,
   isDOMSelectionWriteEcho,
-  readAuthoritativeDOMSelectionPoints,
   sameDOMSelectionPoints,
 } from '../../dom/utils/selection-writes';
 import type { OpenedInput } from '../../dom/utils/weak-maps';
@@ -1353,7 +1351,7 @@ export const scheduleEditableDOMSelectionClear = ({
     if (!claimPageSelection()) return;
     doClear();
   };
-  const runDeferred = (checkLive: boolean) => {
+  const runDeferred = () => {
     if (
       editable.getRootNode() !== tree ||
       getDeferredSelectionWriteStatus({
@@ -1364,9 +1362,6 @@ export const scheduleEditableDOMSelectionClear = ({
       }) !== 'ready'
     ) {
       return;
-    }
-    if (checkLive) {
-      invalidateDOMSelectionRecordLive(tree);
     }
     if (afterImmediate) {
       const current = readPoints();
@@ -1395,21 +1390,18 @@ export const scheduleEditableDOMSelectionClear = ({
   }
 
   if (!domPhaseScheduler) return;
-  const authoritativeAfterImmediate = readAuthoritativeDOMSelectionPoints(tree);
-  const afterImmediate = authoritativeAfterImmediate.hit
-    ? authoritativeAfterImmediate.points
-    : readPoints();
+  const afterImmediate = readPoints();
 
   domPhaseScheduler.schedule(
     'selection-repair',
     `${label}-microtask`,
-    () => runDeferred(false),
+    runDeferred,
     { timing: 'microtask' }
   );
   domPhaseScheduler.schedule(
     'selection-repair',
     `${label}-frame`,
-    () => runDeferred(true),
+    runDeferred,
     { timing: 'animation-frame' }
   );
 };

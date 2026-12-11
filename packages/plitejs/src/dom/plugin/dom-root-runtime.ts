@@ -56,7 +56,6 @@ import {
   changeDOMSelection,
   type DOMSelectionPoints,
   forgetDOMSelectionRecord,
-  readAuthoritativeDOMSelectionPoints,
   readDOMSelectionRange,
   readDOMSelectionRecord,
   readSelectionDirection,
@@ -981,20 +980,11 @@ export const isSelectionOwnedByEditable = (
     !(exclude && exclude !== editable && containsShadowAware(exclude, node)) &&
     !isNestedEditableOrInput(editable, node);
 
-  const tree = editable.getRootNode() as Document | ShadowRoot;
-  const authoritative = readAuthoritativeDOMSelectionPoints(tree);
-
-  if (authoritative.hit) {
-    return (
-      authoritative.points !== null &&
-      (owns(authoritative.points.anchor[0]) ||
-        owns(authoritative.points.focus[0]))
-    );
-  }
-
   if (owns(selection.anchorNode) || owns(selection.focusNode)) {
     return true;
   }
+
+  const tree = editable.getRootNode() as Document | ShadowRoot;
 
   if (tree.nodeType !== tree.DOCUMENT_FRAGMENT_NODE) {
     return false;

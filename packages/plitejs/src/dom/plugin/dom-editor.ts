@@ -97,7 +97,6 @@ import { isAndroidDOMHost, isGeckoDOMHost } from '../utils/environment';
 import {
   type DOMSelectionPoints,
   getDOMRangeSelectionPoints,
-  invalidateDOMSelectionRecordLive,
   readDOMSelectionRange,
   readDOMSelectionRecord,
   sameDOMSelectionPoints,
@@ -372,7 +371,6 @@ export const focusEditableElement = (editor: EditorType, el: HTMLElement) => {
   findDOMRootRuntime(el)?.wake();
   setEditorFocused(editor, true, { sync: false });
   el.focus({ preventScroll: true });
-  invalidateDOMSelectionRecordLive(el.getRootNode() as Document | ShadowRoot);
   if (isElementFocused(el)) {
     setEditorFocused(editor, true);
     return true;
@@ -1994,7 +1992,6 @@ const DOMEditorImpl: DOMEditorInterface = {
       const targetRuntime = findDOMRootRuntime(targetEditable);
 
       if (targetRuntime?.isSelectionHeld()) return;
-      invalidateDOMSelectionRecordLive(root);
       if (
         targetRuntime?.exportSelection({
           coverageMode: 'model-only',

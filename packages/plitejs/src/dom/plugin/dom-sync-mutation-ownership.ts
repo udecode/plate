@@ -1,4 +1,3 @@
-import { invalidateDOMSelectionRecordLiveForTextNode } from '../utils/selection-writes';
 import type { DOMPhaseScheduler } from './dom-phase-scheduler';
 
 type DOMSyncMutationToken = {
@@ -243,9 +242,6 @@ export const markDOMSyncMutationTarget = (
   type: MutationRecord['type'],
   attributeName: string | null = null
 ) => {
-  if (type === 'characterData') {
-    invalidateDOMSelectionRecordLiveForTextNode(target);
-  }
   if (
     connectedOwnerCount === 0 ||
     (type !== 'characterData' && pausedOwnerCount === connectedOwnerCount)

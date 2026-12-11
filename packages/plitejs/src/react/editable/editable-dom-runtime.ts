@@ -83,7 +83,6 @@ import {
 } from '../../dom/plugin/dom-root-runtime';
 import { isDOMNode } from '../../dom/utils/dom';
 import { hasDOMHostQuirk } from '../../dom/utils/environment';
-import { invalidateDOMSelectionRecordLive } from '../../dom/utils/selection-writes';
 import type {
   EditableHandlerContext,
   EditableViewportRuntime,
@@ -2053,7 +2052,7 @@ export class EditableDOMRuntime {
             | ShadowRoot
             | undefined;
           const needsFrameFollowUp =
-            outcome === 'retry' ||
+            outcome !== 'exported' ||
             this.isAndroidHost ||
             (rootTree !== undefined &&
               hasDOMHostQuirk(rootTree, 'unrendered-caret-needs-rewrite'));
@@ -2394,9 +2393,6 @@ export class EditableDOMRuntime {
     }
 
     if (!preserveExpandedViewSelection) {
-      invalidateDOMSelectionRecordLive(
-        root.getRootNode() as Document | ShadowRoot
-      );
       this.requestSelectionExportAfterDOMCommit();
     }
 
@@ -2944,9 +2940,6 @@ export class EditableDOMRuntime {
     // A composition takes the view's caret before the input method writes,
     // because moving the caret after it writes reverts its text.
     const handleCompositionStart = (event: CompositionEvent) => {
-      invalidateDOMSelectionRecordLive(
-        node.getRootNode() as Document | ShadowRoot
-      );
       const { kind } = classifyEditableTarget(
         node,
         getEventTargetInRoot(node, event)
@@ -2976,9 +2969,6 @@ export class EditableDOMRuntime {
       const classified = classifyOwnNativeInput(event);
 
       if (!classified) return;
-      invalidateDOMSelectionRecordLive(
-        node.getRootNode() as Document | ShadowRoot
-      );
       if (
         this.state.isComposing
           ? compositionTookViewCaret
@@ -3074,9 +3064,6 @@ export class EditableDOMRuntime {
         this.unreadPress.pointerDown(readOnlyEditorPress);
       }
       if (inRoot) {
-        invalidateDOMSelectionRecordLive(
-          node.getRootNode() as Document | ShadowRoot
-        );
         if (!isInteractiveTarget) {
           recordEditableUserGesture(this.inputController, this.editorValue);
         }

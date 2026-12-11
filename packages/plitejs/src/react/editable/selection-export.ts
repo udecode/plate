@@ -34,9 +34,7 @@ import { getFlatTreeParentElement } from '../../dom/utils/dom';
 import {
   type DOMSelectionPoints,
   getDOMRangeSelectionPoints,
-  invalidateDOMSelectionRecordLive,
   readDOMSelectionRange,
-  willChangeDOMSelection,
 } from '../../dom/utils/selection-writes';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
@@ -91,9 +89,9 @@ export type EditableDOMSelectionSyncOptions = {
   clearDelayMs?: number;
   coverageMode?: 'all' | 'model-only';
   forceModelExport?: boolean;
-  forceWrite?: boolean;
   mode?: 'direct' | 'reconcile';
   onCleanup?: (cleanup: () => void) => void;
+  onOutcome?: (outcome: 'deferred' | 'exported' | 'unresolved') => void;
   preserveScroll?: boolean;
   requireFocused?: boolean;
   skipScroll?: boolean;
@@ -204,51 +202,52 @@ const exportDOMCoverageSelection = ({
     selection,
   });
 
-const supportsOverflowAnchor = (element: HTMLElement) =>
-  'overflowAnchor' in element.style;
-
-const preserveScrollAround = (startElement: HTMLElement, write: () => void) => {
-  if (supportsOverflowAnchor(startElement)) {
-    write();
-    return;
-  }
-
-  const elements: Array<{
+const createScrollPreserver = (startElement: HTMLElement) => {
+  let elements: Array<{
     element: Element;
     scrollLeft: number;
     scrollTop: number;
-  }> = [];
+  }> | null = null;
 
-  for (
-    let element: Element | null = startElement;
-    element;
-    element = getFlatTreeParentElement(element)
-  ) {
-    elements.push({
-      element,
-      scrollLeft: element.scrollLeft,
-      scrollTop: element.scrollTop,
-    });
-  }
+  return {
+    capture: () => {
+      elements = [];
+      for (
+        let element: Element | null = startElement;
+        element;
+        element = getFlatTreeParentElement(element)
+      ) {
+        elements.push({
+          element,
+          scrollLeft: element.scrollLeft,
+          scrollTop: element.scrollTop,
+        });
+      }
+    },
+    restore: () => {
+      if (!elements) return;
 
-  write();
+      for (const { element, scrollLeft, scrollTop } of elements) {
+        if (element.scrollLeft !== scrollLeft) element.scrollLeft = scrollLeft;
+        if (element.scrollTop !== scrollTop) element.scrollTop = scrollTop;
+      }
 
-  for (const { element, scrollLeft, scrollTop } of elements) {
-    if (element.scrollLeft !== scrollLeft) element.scrollLeft = scrollLeft;
-    if (element.scrollTop !== scrollTop) element.scrollTop = scrollTop;
-  }
+      const window = startElement.ownerDocument.defaultView;
+      const { scrollingElement } = startElement.ownerDocument;
 
-  const window = startElement.ownerDocument.defaultView;
-  const { scrollingElement } = startElement.ownerDocument;
-
-  if (
-    window &&
-    scrollingElement &&
-    (scrollingElement.scrollLeft !== window.scrollX ||
-      scrollingElement.scrollTop !== window.scrollY)
-  ) {
-    window.scrollTo(scrollingElement.scrollLeft, scrollingElement.scrollTop);
-  }
+      if (
+        window &&
+        scrollingElement &&
+        (scrollingElement.scrollLeft !== window.scrollX ||
+          scrollingElement.scrollTop !== window.scrollY)
+      ) {
+        window.scrollTo(
+          scrollingElement.scrollLeft,
+          scrollingElement.scrollTop
+        );
+      }
+    },
+  };
 };
 
 export const syncEditableDOMSelectionToEditor = ({
@@ -286,12 +285,22 @@ export const syncEditableDOMSelectionToEditor = ({
   const skipFocus = shouldSkipSelectionFocus(editor);
 
   if (!isReconcile) {
-    if (!claimPageSelection()) return true;
-    if (runtime.externalText.focusSelection({ allowFocus: !skipFocus })) {
+    if (!claimPageSelection()) {
+      options?.onOutcome?.('deferred');
       return true;
     }
-    if (runtime.shouldDeferCompositionSelectionExport()) return true;
-    if (runtime.androidInputManagerRef.current?.hasPendingAction()) return true;
+    if (runtime.externalText.focusSelection({ allowFocus: !skipFocus })) {
+      options?.onOutcome?.('exported');
+      return true;
+    }
+    if (runtime.shouldDeferCompositionSelectionExport()) {
+      options?.onOutcome?.('deferred');
+      return true;
+    }
+    if (runtime.androidInputManagerRef.current?.hasPendingAction()) {
+      options?.onOutcome?.('deferred');
+      return true;
+    }
     if (
       isSelectionHeldForNativeMove(
         runtime.inputController,
@@ -299,12 +308,14 @@ export const syncEditableDOMSelectionToEditor = ({
         explicitEditorElement ?? runtime.rootElement
       )
     ) {
+      options?.onOutcome?.('deferred');
       return true;
     }
     if (
       runtime.inputController.state.isNativeSelectionDragActive &&
       !runtime.inputController.state.isProjectingSelection
     ) {
+      options?.onOutcome?.('deferred');
       return true;
     }
   }
@@ -418,6 +429,7 @@ export const syncEditableDOMSelectionToEditor = ({
         ? !isElementFocused(editorElement)
         : !canWriteDOMSelection(editorElement, editor))
     ) {
+      options?.onOutcome?.('deferred');
       return true;
     }
 
@@ -450,13 +462,16 @@ export const syncEditableDOMSelectionToEditor = ({
       return true;
     }
 
+    if (isReconcile || viewSelection || !isModelOnlySelection(selection)) {
+      runtime.inputController.state.clearedNodeSelectionState = null;
+    }
+
     const preserveScroll =
       options?.preserveScroll || shouldSkipSelectionScroll(editor);
     const skipScroll = preserveScroll || options?.skipScroll;
 
     if (!isReconcile) {
       if (nativeViewSelection) {
-        runtime.inputController.state.clearedNodeSelectionState = null;
         const range = resolveNativeViewSelectionDOMRange(
           editor,
           viewSelection,
@@ -467,25 +482,33 @@ export const syncEditableDOMSelectionToEditor = ({
           range,
           viewSelection.segments.backward
         );
-        const writeSelection = () =>
-          exportEditableDOMSelection(state, editorElement, points, {
-            editor,
-            onExport: clearAfter('clear-exported-view-range-update'),
-            writePolicy: requireFocused ? 'focused' : 'editable',
-          });
+        const scrollPreserver = preserveScroll
+          ? createScrollPreserver(editorElement)
+          : null;
+        const onViewRangeExport = clearAfter(
+          'clear-exported-view-range-update'
+        );
+        const wrote = exportEditableDOMSelection(state, editorElement, points, {
+          editor,
+          onExport: scrollPreserver
+            ? (token) => {
+                scrollPreserver.capture();
+                onViewRangeExport(token);
+              }
+            : onViewRangeExport,
+          writePolicy: requireFocused ? 'focused' : 'editable',
+        });
 
-        if (preserveScroll && willChangeDOMSelection(root, points)) {
-          preserveScrollAround(editorElement, writeSelection);
-        } else {
-          writeSelection();
+        if (wrote) {
+          scrollPreserver?.restore();
         }
+        options?.onOutcome?.(wrote ? 'exported' : 'deferred');
         return true;
       }
       if (collapsedViewSelection) {
-        runtime.inputController.state.clearedNodeSelectionState = null;
         const point = resolveViewBoundaryDOMPoint(editor, viewSelection.focus);
         if (!point) return false;
-        exportEditableDOMSelection(
+        const wrote = exportEditableDOMSelection(
           state,
           editorElement,
           { anchor: point, focus: point },
@@ -495,28 +518,35 @@ export const syncEditableDOMSelectionToEditor = ({
             writePolicy: requireFocused ? 'focused' : 'editable',
           }
         );
+        options?.onOutcome?.(wrote ? 'exported' : 'deferred');
         return true;
       }
       if (viewSelection || !projectedSelection) {
-        const {
-          clearedNodeSelectionState: previousClear,
-          lastUserGesture,
-          selectionChangeSeq,
-        } = runtime.inputController.state;
+        const isPureModelOnlySelection =
+          !viewSelection && isModelOnlySelection(selection);
 
-        if (
-          previousClear &&
-          previousClear.selectionChangeSeq === selectionChangeSeq &&
-          previousClear.lastUserGesture === lastUserGesture &&
-          !shouldClearEditableDOMSelection(editorElement, editor)
-        ) {
-          return true;
+        if (isPureModelOnlySelection) {
+          const {
+            clearedNodeSelectionState: previousClear,
+            lastUserGesture,
+            selectionChangeSeq,
+          } = runtime.inputController.state;
+
+          if (
+            previousClear &&
+            previousClear.selectionChangeSeq === selectionChangeSeq &&
+            previousClear.lastUserGesture === lastUserGesture &&
+            !shouldClearEditableDOMSelection(editorElement, editor)
+          ) {
+            options?.onOutcome?.('exported');
+            return true;
+          }
+
+          runtime.inputController.state.clearedNodeSelectionState = {
+            lastUserGesture,
+            selectionChangeSeq,
+          };
         }
-
-        runtime.inputController.state.clearedNodeSelectionState = {
-          lastUserGesture,
-          selectionChangeSeq,
-        };
 
         const label = viewSelection
           ? 'view-selection'
@@ -534,14 +564,25 @@ export const syncEditableDOMSelectionToEditor = ({
             ),
             selection
           );
+        let immediateCleared: boolean | null = null;
 
         scheduleEditableDOMSelectionClear({
-          clear: () =>
-            exportEditableDOMSelection(state, editorElement, null, {
-              clearPolicy: requireFocused ? 'focused' : 'editable',
-              editor,
-              onExport: clearUpdate,
-            }),
+          clear: () => {
+            const cleared = exportEditableDOMSelection(
+              state,
+              editorElement,
+              null,
+              {
+                clearPolicy: requireFocused ? 'focused' : 'editable',
+                editor,
+                onExport: clearUpdate,
+              }
+            );
+
+            if (immediateCleared === null) {
+              immediateCleared = cleared;
+            }
+          },
           domPhaseScheduler,
           editable: editorElement,
           editor,
@@ -567,6 +608,9 @@ export const syncEditableDOMSelectionToEditor = ({
             return true;
           },
         });
+        options?.onOutcome?.(
+          immediateCleared === false ? 'deferred' : 'exported'
+        );
         return true;
       }
 
@@ -577,6 +621,7 @@ export const syncEditableDOMSelectionToEditor = ({
           selection: projectedSelection,
         })
       ) {
+        options?.onOutcome?.('exported');
         return true;
       }
     }
@@ -795,6 +840,9 @@ export const syncEditableDOMSelectionToEditor = ({
           state,
         })
       ) {
+        if (!isReconcile) {
+          options?.onOutcome?.('exported');
+        }
         return true;
       }
 
@@ -838,9 +886,6 @@ export const syncEditableDOMSelectionToEditor = ({
           isReconcile &&
           (!selection || isModelOnlySelection(selection) || !projectedSelection)
         ) {
-          if (hasDomSelection) {
-            invalidateDOMSelectionRecordLive(root);
-          }
           exportEditableDOMSelection(state, editorElement, null, {
             editor,
             onExport: onRangeExport,
@@ -907,30 +952,27 @@ export const syncEditableDOMSelectionToEditor = ({
         );
       }
 
-      runtime.inputController.state.clearedNodeSelectionState = null;
+      const scrollPreserver =
+        !isReconcile && preserveScroll
+          ? createScrollPreserver(editorElement)
+          : null;
+      const wrote = exportEditableDOMSelection(state, editorElement, points, {
+        editor,
+        onExport: scrollPreserver
+          ? (token) => {
+              scrollPreserver.capture();
+              onRangeExport(token);
+            }
+          : onRangeExport,
+        writePolicy,
+      });
 
-      if (isReconcile || forceChange || options?.forceWrite) {
-        invalidateDOMSelectionRecordLive(root);
-      }
-
-      const writeSelection = () =>
-        exportEditableDOMSelection(state, editorElement, points, {
-          editor,
-          onExport: onRangeExport,
-          writePolicy,
-        });
-
-      if (
-        !isReconcile &&
-        preserveScroll &&
-        willChangeDOMSelection(root, points)
-      ) {
-        preserveScrollAround(editorElement, writeSelection);
-      } else {
-        writeSelection();
-        if (!skipScroll) {
-          scrollSelectionIntoView(editor, domRange);
+      if (scrollPreserver) {
+        if (wrote) {
+          scrollPreserver.restore();
         }
+      } else if (!skipScroll) {
+        scrollSelectionIntoView(editor, domRange);
       }
 
       if (isReconcile) {
@@ -943,6 +985,8 @@ export const syncEditableDOMSelectionToEditor = ({
         ) {
           writePliteViewSelection(editor, null);
         }
+      } else {
+        options?.onOutcome?.(wrote ? 'exported' : 'deferred');
       }
 
       return true;

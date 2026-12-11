@@ -23,12 +23,7 @@ export type DOMSelectionRecord = Readonly<{
   source: 'judged' | 'moved' | 'write';
 }>;
 
-type StoredDOMSelectionRecord = DOMSelectionRecord &
-  Readonly<{
-    live: boolean;
-  }>;
-
-const RECORDS = new WeakMap<Document | ShadowRoot, StoredDOMSelectionRecord>();
+const RECORDS = new WeakMap<Document | ShadowRoot, DOMSelectionRecord>();
 
 // WebKit keeps a caret written into content with no layout box, such as a
 // hidden caption, but never places it, so typing there does nothing until the
@@ -364,143 +359,8 @@ export const sameDOMSelectionPoints = (
     : sameDOMPoint(points.anchor, other.anchor) &&
       sameDOMPoint(points.focus, other.focus);
 
-const isLiveDOMPointInTree = (
-  tree: Document | ShadowRoot,
-  [node, offset]: DOMPoint
-): boolean => {
-  if (!node.isConnected || node.getRootNode() !== tree) return false;
-
-  const maxOffset =
-    node.nodeType === 3 ||
-    node.nodeType === 4 ||
-    node.nodeType === 7 ||
-    node.nodeType === 8
-      ? (node as CharacterData).length
-      : node.childNodes.length;
-
-  return offset >= 0 && offset <= maxOffset;
-};
-
-export const readAuthoritativeDOMSelectionPoints = (
-  tree: Document | ShadowRoot
-):
-  | Readonly<{ hit: true; points: DOMSelectionPoints | null }>
-  | Readonly<{ hit: false }> => {
-  if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) {
-    return { hit: false };
-  }
-
-  const record = RECORDS.get(tree);
-
-  if (!record?.live) {
-    return { hit: false };
-  }
-  if (record.points === null) {
-    return { hit: true, points: null };
-  }
-  if (
-    isLiveDOMPointInTree(tree, record.points.anchor) &&
-    isLiveDOMPointInTree(tree, record.points.focus)
-  ) {
-    return { hit: true, points: record.points };
-  }
-
-  RECORDS.set(tree, {
-    live: false,
-    points: record.points,
-    source: record.source,
-  });
-
-  return { hit: false };
-};
-
-export const invalidateDOMSelectionRecordLive = (
-  tree: Document | ShadowRoot
-) => {
-  const record = RECORDS.get(tree);
-
-  if (!record?.live) return;
-  RECORDS.set(tree, {
-    live: false,
-    points: record.points,
-    source: record.source,
-  });
-};
-
-export const invalidateDOMSelectionRecordLiveForTextNode = (target: Node) => {
-  const tree = target.ownerDocument;
-
-  if (!tree) return;
-
-  const record = RECORDS.get(tree);
-
-  if (!record?.live || !record.points) return;
-  if (record.points.anchor[0] === target || record.points.focus[0] === target) {
-    RECORDS.set(tree, {
-      live: false,
-      points: record.points,
-      source: record.source,
-    });
-  }
-};
-
-export const reconcileDOMSelectionRecordOnSelectionChange = (
-  tree: Document | ShadowRoot,
-  selection: Selection | null
-) => {
-  if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) return;
-
-  const record = RECORDS.get(tree);
-
-  if (!record?.live) return;
-  if (!selection) {
-    RECORDS.set(tree, {
-      live: false,
-      points: record.points,
-      source: record.source,
-    });
-    return;
-  }
-
-  const matches =
-    record.points === null
-      ? selection.rangeCount === 0
-      : selection.rangeCount > 0 &&
-        selection.anchorNode === record.points.anchor[0] &&
-        selection.anchorOffset === record.points.anchor[1] &&
-        selection.focusNode === record.points.focus[0] &&
-        selection.focusOffset === record.points.focus[1];
-
-  if (!matches) {
-    RECORDS.set(tree, {
-      live: false,
-      points: record.points,
-      source: record.source,
-    });
-  }
-};
-
-export const willChangeDOMSelection = (
-  tree: Document | ShadowRoot,
-  points: DOMSelectionPoints | null
-): boolean => {
-  if (
-    points !== null &&
-    sameDOMSelectionPoints(UNPLACED_WRITES.get(tree) ?? null, points)
-  ) {
-    return true;
-  }
-
-  const authoritative = readAuthoritativeDOMSelectionPoints(tree);
-
-  return !(
-    authoritative.hit && sameDOMSelectionPoints(authoritative.points, points)
-  );
-};
-
-export const readDOMSelectionRecord = (
-  tree: Document | ShadowRoot
-): DOMSelectionRecord | null => RECORDS.get(tree) ?? null;
+export const readDOMSelectionRecord = (tree: Document | ShadowRoot) =>
+  RECORDS.get(tree) ?? null;
 
 export const isDOMSelectionWriteEcho = (
   tree: Document | ShadowRoot,
@@ -518,11 +378,7 @@ export const recordDOMSelection = (
   points: DOMSelectionPoints,
   source: 'judged' | 'moved'
 ) => {
-  RECORDS.set(tree, {
-    live: tree.nodeType !== tree.DOCUMENT_FRAGMENT_NODE,
-    points,
-    source,
-  });
+  RECORDS.set(tree, { points, source });
   UNPLACED_WRITES.delete(tree);
 };
 
@@ -586,43 +442,33 @@ export const changeDOMSelection = (
   if (!rewritesUnplaced) UNPLACED_WRITES.delete(tree);
   const isShadowTree = tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE;
   const preserveShadowClear = points === null && isShadowTree && !!canCommit;
-  let initialComposed: AbstractRange | null = null;
-
-  if (isShadowTree) {
-    initialComposed = readComposedSelectionRange(tree, selection);
-    const currentPoints = initialComposed
+  const initialComposed = isShadowTree
+    ? readComposedSelectionRange(tree, selection)
+    : null;
+  const currentPoints = isShadowTree
+    ? initialComposed
       ? getDOMRangeSelectionPoints(
           initialComposed,
           isComposedSelectionBackward(selection)
         )
       : readsSelectionAsHost(tree)
         ? null
-        : readDOMSelectionPoints(selection);
-    const canSkipSameSelection =
-      points === null ||
-      RECORDS.get(tree)?.source === 'write' ||
-      (!readsSelectionAsHost(tree) &&
-        readDOMSelectionPoints(selection) !== null);
+        : readDOMSelectionPoints(selection)
+    : readDOMSelectionPoints(selection);
+  const canSkipSameSelection =
+    !isShadowTree ||
+    points === null ||
+    RECORDS.get(tree)?.source === 'write' ||
+    (!readsSelectionAsHost(tree) && readDOMSelectionPoints(selection) !== null);
 
-    if (
-      !preserveShadowClear &&
-      canSkipSameSelection &&
-      sameDOMSelectionPoints(currentPoints, points) &&
-      (points !== null || selection.rangeCount === 0) &&
-      !(rewritesUnplaced && hasLayoutBox(points.anchor))
-    ) {
-      return true;
-    }
-  } else {
-    const authoritative = readAuthoritativeDOMSelectionPoints(tree);
-
-    if (
-      authoritative.hit &&
-      sameDOMSelectionPoints(authoritative.points, points) &&
-      !(rewritesUnplaced && points !== null && hasLayoutBox(points.anchor))
-    ) {
-      return true;
-    }
+  if (
+    !preserveShadowClear &&
+    canSkipSameSelection &&
+    sameDOMSelectionPoints(currentPoints, points) &&
+    (points !== null || selection.rangeCount === 0) &&
+    !(rewritesUnplaced && hasLayoutBox(points.anchor))
+  ) {
+    return true;
   }
   beforeChange?.();
   if (canCommit && !canCommit()) return false;
@@ -705,27 +551,21 @@ export const changeDOMSelection = (
     UNPLACED_WRITES.delete(tree);
   }
 
-  if (isShadowTree) {
-    const writtenPoints =
-      points !== null && !readsSelectionAsHost(tree)
-        ? readShadowAwareDOMSelectionPoints(tree, selection)
-        : readDOMSelectionPoints(selection);
+  const writtenPoints =
+    points !== null && isShadowTree && !readsSelectionAsHost(tree)
+      ? readShadowAwareDOMSelectionPoints(tree, selection)
+      : readDOMSelectionPoints(selection);
 
-    RECORDS.set(tree, {
-      live: false,
-      points:
-        readsSelectionAsHost(tree) || (points !== null && !writtenPoints)
-          ? points
-          : writtenPoints,
-      source: 'write',
-    });
-  } else {
-    RECORDS.set(tree, {
-      live: true,
-      points,
-      source: 'write',
-    });
-  }
+  RECORDS.set(tree, {
+    points:
+      readsSelectionAsHost(tree) ||
+      (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE &&
+        points !== null &&
+        !writtenPoints)
+        ? points
+        : writtenPoints,
+    source: 'write',
+  });
 
   return true;
 };
