@@ -1,0 +1,523 @@
+'use client';
+
+import {
+  getEditorRuntimeOwner,
+  type NodeKey,
+  type Range,
+  RangeApi,
+} from 'platejs';
+import type { AuthoredChangeGroup } from 'platejs/authored';
+import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredReactPlugin } from 'platejs/authored/react';
+import {
+  type CommentThreadIndex,
+  useCommentThreadIndex,
+} from 'platejs/comments/react';
+import {
+  useEditor,
+  useEditorSelector,
+  useIsomorphicLayoutEffect,
+  type WrapRootProps,
+} from 'platejs/react';
+import * as React from 'react';
+
+type RuntimeEditor = ReturnType<typeof useEditor>;
+
+export type DiscussionItem =
+  | Readonly<{
+      blockKeys: readonly NodeKey[];
+      createdAt: Date;
+      id: string;
+      kind: 'comment';
+    }>
+  | Readonly<{
+      createdAt: Date;
+      group: AuthoredChangeGroup;
+      id: string;
+      kind: 'suggestion';
+      threadIds: readonly string[];
+    }>;
+
+export type CommentItem = Extract<DiscussionItem, { kind: 'comment' }>;
+
+export type SuggestionItem = Extract<DiscussionItem, { kind: 'suggestion' }>;
+
+export type CommentAnchor = Readonly<{
+  changeId: string | null;
+  range: Range | null;
+}>;
+
+export type DiscussionBlockSnapshot = Readonly<{
+  active: boolean;
+  comments: number;
+}>;
+
+export type DiscussionTarget = Readonly<{
+  anchor: HTMLElement;
+  blockKey: NodeKey;
+}>;
+
+export type DiscussionSnapshot = Readonly<{
+  lastTrigger: NodeKey | null;
+  target: DiscussionTarget | null;
+}>;
+
+const EMPTY_BLOCK_SNAPSHOT: DiscussionBlockSnapshot = Object.freeze({
+  active: false,
+  comments: 0,
+});
+const EMPTY_DISCUSSION_SNAPSHOT: DiscussionSnapshot = Object.freeze({
+  lastTrigger: null,
+  target: null,
+});
+
+export const DISCUSSION_PAGE_SIZE = 20;
+export const DISCUSSION_DOCUMENT_DEPENDENCIES = [
+  'document',
+  'authored',
+] as const;
+
+type CommentsPanelState = Readonly<{ composer: boolean; open: boolean }>;
+type CommentsPanelClaim = { composer: boolean };
+type CommentsPanelRegistry = {
+  claims: Set<CommentsPanelClaim>;
+  listeners: Set<() => void>;
+  snapshot: CommentsPanelState;
+};
+
+const EMPTY_COMMENTS_PANEL_STATE: CommentsPanelState = Object.freeze({
+  composer: false,
+  open: false,
+});
+
+const commentsPanelByOwner = new WeakMap<object, CommentsPanelRegistry>();
+
+const getCommentsPanelOwner = (editor: RuntimeEditor): object => {
+  try {
+    return getEditorRuntimeOwner(editor);
+  } catch {
+    return editor;
+  }
+};
+
+const getOrCreateCommentsPanelRegistry = (
+  owner: object
+): CommentsPanelRegistry => {
+  let registry = commentsPanelByOwner.get(owner);
+  if (!registry) {
+    registry = {
+      claims: new Set(),
+      listeners: new Set(),
+      snapshot: EMPTY_COMMENTS_PANEL_STATE,
+    };
+    commentsPanelByOwner.set(owner, registry);
+  }
+  return registry;
+};
+
+const syncCommentsPanelSnapshot = (
+  owner: object,
+  registry: CommentsPanelRegistry
+) => {
+  const open = registry.claims.size > 0;
+  let composer = false;
+  for (const claim of registry.claims) {
+    if (claim.composer) {
+      composer = true;
+      break;
+    }
+  }
+  const changed =
+    registry.snapshot.open !== open || registry.snapshot.composer !== composer;
+  if (changed) {
+    registry.snapshot = open
+      ? Object.freeze({ composer, open })
+      : EMPTY_COMMENTS_PANEL_STATE;
+    for (const listener of [...registry.listeners]) {
+      listener();
+    }
+  }
+  if (registry.claims.size === 0 && registry.listeners.size === 0) {
+    commentsPanelByOwner.delete(owner);
+  }
+};
+
+/**
+ * Registers an application Comments sidebar panel for the current editor's
+ * runtime owner so `DiscussionKit` and `FloatingDiscussionKit` yield margin
+ * cards, comment-only block triggers, and duplicate comment popovers strictly
+ * for that editor.
+ */
+export const useRegisterCommentsPanel = (
+  options?: Readonly<{ composer?: boolean }>
+) => {
+  const editor = useEditor();
+  const owner = getCommentsPanelOwner(editor);
+  const composer = Boolean(options?.composer);
+  const claimRef = React.useRef<CommentsPanelClaim | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const claim: CommentsPanelClaim = { composer };
+    claimRef.current = claim;
+    const registry = getOrCreateCommentsPanelRegistry(owner);
+    registry.claims.add(claim);
+    syncCommentsPanelSnapshot(owner, registry);
+
+    return () => {
+      if (claimRef.current === claim) {
+        claimRef.current = null;
+      }
+      registry.claims.delete(claim);
+      syncCommentsPanelSnapshot(owner, registry);
+    };
+  }, [owner]);
+
+  useIsomorphicLayoutEffect(() => {
+    const claim = claimRef.current;
+    if (!claim || claim.composer === composer) return;
+    claim.composer = composer;
+    const registry = commentsPanelByOwner.get(owner);
+    if (registry) {
+      syncCommentsPanelSnapshot(owner, registry);
+    }
+  }, [composer, owner]);
+};
+
+/** Whether an application Comments panel is registered for this editor's runtime owner. */
+export const useCommentsPanelState = (
+  editor: RuntimeEditor
+): CommentsPanelState => {
+  const owner = getCommentsPanelOwner(editor);
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      const registry = getOrCreateCommentsPanelRegistry(owner);
+      registry.listeners.add(listener);
+      return () => {
+        registry.listeners.delete(listener);
+        if (registry.claims.size === 0 && registry.listeners.size === 0) {
+          commentsPanelByOwner.delete(owner);
+        }
+      };
+    },
+    [owner]
+  );
+  const getSnapshot = React.useCallback(
+    () =>
+      commentsPanelByOwner.get(owner)?.snapshot ?? EMPTY_COMMENTS_PANEL_STATE,
+    [owner]
+  );
+
+  return React.useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    () => EMPTY_COMMENTS_PANEL_STATE
+  );
+};
+
+export const NO_GROUPS: readonly AuthoredChangeGroup[] = Object.freeze([]);
+export const NO_IDS: readonly string[] = Object.freeze([]);
+const NO_THREADS: ReadonlyMap<string, readonly string[]> = new Map();
+
+export const sameGroups = (
+  left: readonly AuthoredChangeGroup[],
+  right: readonly AuthoredChangeGroup[]
+) =>
+  left.length === right.length &&
+  left.every(
+    (group, index) =>
+      group.id === right[index]?.id && group.revision === right[index].revision
+  );
+
+export const sameCommentAnchor = (
+  left: CommentAnchor | null,
+  right: CommentAnchor | null
+) =>
+  left?.changeId === right?.changeId &&
+  RangeApi.equals(left?.range ?? null, right?.range ?? null);
+
+export const suggestionItemOf = (
+  threads: ReadonlyMap<string, readonly string[]>,
+  group: AuthoredChangeGroup
+): SuggestionItem => ({
+  createdAt: new Date(group.createdAt),
+  group,
+  id: group.id,
+  kind: 'suggestion',
+  threadIds: threads.get(group.id) ?? NO_IDS,
+});
+
+const sameBlockSnapshot = (
+  left: DiscussionBlockSnapshot | undefined,
+  right: DiscussionBlockSnapshot
+) => left?.active === right.active && left.comments === right.comments;
+
+const createDiscussionStore = () => {
+  const listeners = new Set<() => void>();
+  const blockListeners = new Map<NodeKey, Set<() => void>>();
+  const blockTriggers = new Map<NodeKey, HTMLElement>();
+  const blockTriggerElements = new Set<HTMLElement>();
+  const blockSnapshots = new Map<NodeKey, DiscussionBlockSnapshot>();
+  const threadListeners = new Set<() => void>();
+  let blockCounts = new Map<NodeKey, number>();
+  let prepareSelection: (() => boolean | void) | null = null;
+  let suggestionThreads = NO_THREADS;
+  let snapshot = EMPTY_DISCUSSION_SNAPSHOT;
+
+  const notifyBlocks = (keys: ReadonlySet<NodeKey>) => {
+    keys.forEach((key) => {
+      blockListeners.get(key)?.forEach((listener) => {
+        listener();
+      });
+    });
+  };
+  const readBlockSnapshot = (blockKey: NodeKey): DiscussionBlockSnapshot => {
+    const active = snapshot.target?.blockKey === blockKey;
+    const comments = blockCounts.get(blockKey) ?? 0;
+
+    return active || comments > 0 ? { active, comments } : EMPTY_BLOCK_SNAPSHOT;
+  };
+  const publishBlockSnapshots = (keys: ReadonlySet<NodeKey>) => {
+    const changedKeys = new Set<NodeKey>();
+
+    keys.forEach((key) => {
+      const previous = blockSnapshots.get(key);
+      const next = readBlockSnapshot(key);
+
+      if (next === EMPTY_BLOCK_SNAPSHOT) blockSnapshots.delete(key);
+      else if (previous && sameBlockSnapshot(previous, next)) return;
+      else blockSnapshots.set(key, next);
+      if (previous !== next) changedKeys.add(key);
+    });
+    notifyBlocks(changedKeys);
+  };
+  const publishTarget = (target: DiscussionTarget | null) => {
+    if (snapshot.target === target) return;
+
+    const keys = new Set<NodeKey>();
+
+    if (snapshot.target) keys.add(snapshot.target.blockKey);
+    if (target) keys.add(target.blockKey);
+    snapshot = { ...snapshot, target };
+    listeners.forEach((listener) => {
+      listener();
+    });
+    publishBlockSnapshots(keys);
+  };
+
+  return {
+    clearTarget() {
+      publishTarget(null);
+    },
+    forgetTrigger() {
+      if (!snapshot.lastTrigger) return;
+
+      snapshot = { ...snapshot, lastTrigger: null };
+      listeners.forEach((listener) => {
+        listener();
+      });
+    },
+    getBlockSnapshot(key: NodeKey) {
+      return blockSnapshots.get(key) ?? EMPTY_BLOCK_SNAPSHOT;
+    },
+    getBlockTrigger(key: NodeKey) {
+      return blockTriggers.get(key) ?? null;
+    },
+    isBlockTrigger(target: Element) {
+      const trigger = target.closest<HTMLElement>(
+        '[data-discussion-block-trigger]'
+      );
+
+      return Boolean(trigger && blockTriggerElements.has(trigger));
+    },
+    getSnapshot: () => snapshot,
+    getThreads: () => suggestionThreads,
+    selectBlock(blockKey: NodeKey, anchor: HTMLElement) {
+      if (!prepareSelection) return;
+
+      if (prepareSelection() === false) return;
+
+      snapshot = { ...snapshot, lastTrigger: blockKey };
+      publishTarget(
+        snapshot.target?.blockKey === blockKey ? null : { anchor, blockKey }
+      );
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+
+      return () => listeners.delete(listener);
+    },
+    subscribeBlock(key: NodeKey, listener: () => void) {
+      const keyListeners = blockListeners.get(key) ?? new Set<() => void>();
+
+      keyListeners.add(listener);
+      blockListeners.set(key, keyListeners);
+
+      return () => {
+        keyListeners.delete(listener);
+        if (keyListeners.size === 0) blockListeners.delete(key);
+      };
+    },
+    subscribeThreads: (listener: () => void) => {
+      threadListeners.add(listener);
+
+      return () => threadListeners.delete(listener);
+    },
+    setPrepareSelection(next: typeof prepareSelection) {
+      prepareSelection = next;
+    },
+    setBlockTrigger(key: NodeKey, element: HTMLElement | null) {
+      const previous = blockTriggers.get(key);
+      if (previous) blockTriggerElements.delete(previous);
+      if (element) {
+        blockTriggers.set(key, element);
+        blockTriggerElements.add(element);
+      } else {
+        blockTriggers.delete(key);
+      }
+    },
+    syncIndex(index: CommentThreadIndex) {
+      const previousKeys = new Set(blockCounts.keys());
+      const nextCounts = new Map<NodeKey, number>();
+
+      index.blockThreads.forEach((ids, blockKey) => {
+        if (ids.length > 0) nextCounts.set(blockKey, ids.length);
+      });
+      blockCounts = nextCounts;
+      if (suggestionThreads !== index.groupThreads) {
+        suggestionThreads = index.groupThreads;
+        threadListeners.forEach((listener) => {
+          listener();
+        });
+      }
+      publishBlockSnapshots(new Set([...previousKeys, ...blockCounts.keys()]));
+    },
+  };
+};
+
+export type DiscussionStore = ReturnType<typeof createDiscussionStore>;
+
+type DiscussionStoreRegistry = {
+  listeners: Set<() => void>;
+  store: DiscussionStore | null;
+};
+
+const discussionStoreByOwner = new WeakMap<object, DiscussionStoreRegistry>();
+
+const getOrCreateDiscussionStoreRegistry = (
+  owner: object
+): DiscussionStoreRegistry => {
+  let registry = discussionStoreByOwner.get(owner);
+  if (!registry) {
+    registry = { listeners: new Set(), store: null };
+    discussionStoreByOwner.set(owner, registry);
+  }
+  return registry;
+};
+
+export const useRegisteredDiscussionStore = (
+  editor: RuntimeEditor
+): DiscussionStore | null => {
+  const owner = getCommentsPanelOwner(editor);
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      const registry = getOrCreateDiscussionStoreRegistry(owner);
+      registry.listeners.add(listener);
+      return () => {
+        registry.listeners.delete(listener);
+        if (registry.store === null && registry.listeners.size === 0) {
+          discussionStoreByOwner.delete(owner);
+        }
+      };
+    },
+    [owner]
+  );
+  const getSnapshot = React.useCallback(
+    () => discussionStoreByOwner.get(owner)?.store ?? null,
+    [owner]
+  );
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, () => null);
+};
+
+export const DiscussionContext = React.createContext<DiscussionStore | null>(
+  null
+);
+const CommentThreadIndexContext =
+  React.createContext<CommentThreadIndex | null>(null);
+
+export const SuggestionsInstalledContext = React.createContext(false);
+
+export const useDiscussionStore = () => {
+  const store = React.useContext(DiscussionContext);
+
+  if (!store) throw new Error('Discussion requires DiscussionSlots.');
+
+  return store;
+};
+
+export const useDiscussionThreadIndex = () => {
+  const index = React.useContext(CommentThreadIndexContext);
+
+  if (!index) throw new Error('Discussion requires DiscussionSlots.');
+
+  return index;
+};
+
+export const readAuthoredViewMode = (editor: RuntimeEditor) => {
+  const authored = editor.plugin(AuthoredPlugin);
+  const current = authored.installed ? authored.read.view() : null;
+
+  if (!current) return null;
+
+  return current.intent !== undefined
+    ? current.intent
+    : `preview:${current.preview}`;
+};
+
+const useDiscussionController = () => {
+  const editor = useEditor();
+  const owner = getCommentsPanelOwner(editor);
+  const threadIndex = useCommentThreadIndex();
+  const [store] = React.useState(createDiscussionStore);
+
+  useIsomorphicLayoutEffect(() => {
+    store.syncIndex(threadIndex);
+  }, [store, threadIndex]);
+
+  useIsomorphicLayoutEffect(() => {
+    const registry = getOrCreateDiscussionStoreRegistry(owner);
+    const previous = registry.store;
+    registry.store = store;
+    for (const listener of [...registry.listeners]) listener();
+
+    return () => {
+      if (registry.store === store) {
+        registry.store = previous;
+        for (const listener of [...registry.listeners]) listener();
+      }
+      if (registry.store === null && registry.listeners.size === 0) {
+        discussionStoreByOwner.delete(owner);
+      }
+    };
+  }, [owner, store]);
+
+  return { store, threadIndex };
+};
+
+export function DiscussionRoot({ children }: WrapRootProps) {
+  const { store, threadIndex } = useDiscussionController();
+  const suggestions = useEditorSelector(
+    (current) => current.plugin(AuthoredReactPlugin).installed,
+    { dependsOn: 'configuration' }
+  );
+
+  return (
+    <DiscussionContext value={store}>
+      <CommentThreadIndexContext value={threadIndex}>
+        <SuggestionsInstalledContext value={suggestions}>
+          {children}
+        </SuggestionsInstalledContext>
+      </CommentThreadIndexContext>
+    </DiscussionContext>
+  );
+}

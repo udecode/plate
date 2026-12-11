@@ -102,11 +102,31 @@ const HTML_EXPORT_CALLER_FILES = new Set([
   'private-apps/space/src/components/navbar/export-dialog.tsx',
 ]);
 
-const DISCUSSION_FILES = new Set([
-  'apps/www/src/registry/components/editor/discussion.tsx',
-  'private-apps/paper/src/registry/components/editor/discussion.tsx',
-  'private-apps/space/src/registry/components/editor/discussion.tsx',
-]);
+const DISCUSSION_ROOTS = [
+  'apps/www/src/registry/components/editor',
+  'private-apps/agent/src/registry/components/editor',
+  'private-apps/paper/src/registry/components/editor',
+  'private-apps/space/src/registry/components/editor',
+] as const;
+
+const DISCUSSION_MODULE_NAMES = [
+  'discussion.tsx',
+  'discussion-panel-model.tsx',
+  'discussion-popover.tsx',
+  'discussion-shared.ts',
+  'discussion-store.tsx',
+  'discussion-suggestion-card.tsx',
+] as const;
+
+const DISCUSSION_FILES = new Set(
+  DISCUSSION_ROOTS.flatMap((root) =>
+    DISCUSSION_MODULE_NAMES.map((file) => `${root}/${file}`)
+  )
+);
+
+const DISCUSSION_SHARED_FILES = new Set(
+  DISCUSSION_ROOTS.map((root) => `${root}/discussion-shared.ts`)
+);
 
 const COMMENT_DRAFT_FILES = new Set([
   'apps/www/src/registry/components/editor/comment.tsx',
@@ -114,11 +134,9 @@ const COMMENT_DRAFT_FILES = new Set([
   'private-apps/space/src/registry/components/editor/comment.tsx',
 ]);
 
-const FLOATING_DISCUSSION_FILES = new Set([
-  'apps/www/src/registry/components/editor/floating-discussion.tsx',
-  'private-apps/paper/src/registry/components/editor/floating-discussion.tsx',
-  'private-apps/space/src/registry/components/editor/floating-discussion.tsx',
-]);
+const FLOATING_DISCUSSION_FILES = new Set(
+  DISCUSSION_ROOTS.map((root) => `${root}/floating-discussion.tsx`)
+);
 
 const DISCUSSION_PANEL_FILES = new Set([
   'private-apps/paper/src/components/context-panel/discussion-panel.tsx',
@@ -128,6 +146,7 @@ const DISCUSSION_PANEL_FILES = new Set([
 const FLOATING_DISCUSSION_LAYOUT_MIT =
   'apps/www/src/registry/components/editor/floating-discussion-layout.ts';
 const FLOATING_DISCUSSION_LAYOUT_TEMPLATE_MIRRORS = [
+  'private-apps/agent/src/registry/components/editor/floating-discussion-layout.ts',
   'private-apps/paper/src/registry/components/editor/floating-discussion-layout.ts',
   'private-apps/space/src/registry/components/editor/floating-discussion-layout.ts',
 ];
@@ -309,6 +328,8 @@ export function checkUiOverlaySource(
   let guardsRadixMenubarContent = false;
   let importsEditorTooltipInToolbar = false;
   let readsConfiguredHeadingLevels = false;
+  let callsBuildDiscussionMarginStyle = false;
+  let foundSharedMarginExcludedVariants = false;
   let fixedToolbarDepth = 0;
 
   const visit = (node: ts.Node) => {
@@ -447,23 +468,55 @@ export function checkUiOverlaySource(
     }
 
     if (
-      FLOATING_DISCUSSION_FILES.has(normalized) &&
+      DISCUSSION_SHARED_FILES.has(normalized) &&
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
-      node.name.text === 'RESERVE_MARGIN' &&
+      node.name.text === 'DISCUSSION_MARGIN_EXCLUDED_VARIANTS' &&
       node.initializer &&
       (ts.isNoSubstitutionTemplateLiteral(node.initializer) ||
         ts.isStringLiteral(node.initializer))
     ) {
+      foundSharedMarginExcludedVariants = true;
       const css = node.initializer.text;
       for (const variant of ['select', 'ai', 'aiChat', 'none']) {
         if (!css.includes(`:not([data-variant="${variant}"])`)) {
           violations.push({
             file: normalized,
-            fix: `Exclude [data-variant="${variant}"] in RESERVE_MARGIN to match DISCUSSION_MARGIN_STYLE.`,
+            fix: `Exclude [data-variant="${variant}"] in DISCUSSION_MARGIN_EXCLUDED_VARIANTS inside discussion-shared.ts so both DiscussionPopover and FloatingDiscussion keep variant exclusions intact.`,
             invariant: 'floating-discussion-reserve-margin-variants',
             line: lineOf(sourceFile, node),
           });
+        }
+      }
+    }
+
+    if (
+      FLOATING_DISCUSSION_FILES.has(normalized) &&
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'RESERVE_MARGIN' &&
+      node.initializer
+    ) {
+      if (
+        ts.isCallExpression(node.initializer) &&
+        ts.isIdentifier(node.initializer.expression) &&
+        node.initializer.expression.text === 'buildDiscussionMarginStyle'
+      ) {
+        callsBuildDiscussionMarginStyle = true;
+      } else if (
+        ts.isNoSubstitutionTemplateLiteral(node.initializer) ||
+        ts.isStringLiteral(node.initializer)
+      ) {
+        const css = node.initializer.text;
+        for (const variant of ['select', 'ai', 'aiChat', 'none']) {
+          if (!css.includes(`:not([data-variant="${variant}"])`)) {
+            violations.push({
+              file: normalized,
+              fix: `Build RESERVE_MARGIN via buildDiscussionMarginStyle from discussion-shared.ts and exclude [data-variant="${variant}"].`,
+              invariant: 'floating-discussion-reserve-margin-variants',
+              line: lineOf(sourceFile, node),
+            });
+          }
         }
       }
     }
@@ -883,6 +936,30 @@ export function checkUiOverlaySource(
       file: normalized,
       fix: "Import Tooltip, TooltipContent, and TooltipTrigger from './tooltip' (@plate/editor-tooltip) so toolbar tooltips inherit Plate's tooltip contract from one owner.",
       invariant: 'toolbar-uses-editor-tooltip',
+      line: 1,
+    });
+  }
+
+  if (
+    DISCUSSION_SHARED_FILES.has(normalized) &&
+    !foundSharedMarginExcludedVariants
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Define DISCUSSION_MARGIN_EXCLUDED_VARIANTS in discussion-shared.ts with :not([data-variant="select|ai|aiChat|none"]) exclusions.',
+      invariant: 'floating-discussion-reserve-margin-variants',
+      line: 1,
+    });
+  }
+
+  if (
+    FLOATING_DISCUSSION_FILES.has(normalized) &&
+    !callsBuildDiscussionMarginStyle
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Build RESERVE_MARGIN via buildDiscussionMarginStyle from discussion-shared.ts so FloatingDiscussion shares margin variant exclusions and [data-document-column-align] with DiscussionPopover.',
+      invariant: 'floating-discussion-reserve-margin-variants',
       line: 1,
     });
   }

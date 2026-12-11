@@ -2,15 +2,21 @@
 
 import { cn } from 'cn';
 import {
+  createEditorView,
   type Descendant,
   NodeApi,
   type Point,
   PointApi,
+  type Range,
   RangeApi,
 } from 'platejs';
 import { type AuthoredChangeGroup, AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
-import type { CommentAttachment, CommentThread } from 'platejs/comments';
+import type {
+  CommentAttachment,
+  CommentThread,
+  PendingComment,
+} from 'platejs/comments';
 import {
   CommentsPlugin,
   useCommentThread,
@@ -29,6 +35,7 @@ import {
   matchesCommentQuery,
   setPendingCommentDraft,
 } from '@/registry/components/editor/comment';
+import { resolvePendingChangeThreadGroupIds } from '@/registry/components/editor/discussion-shared';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
@@ -296,53 +303,28 @@ export function useDiscussionPanelEntries(options?: {
         thread.target.type === 'change'
       ) {
         const attachment = comments?.attachment(id);
-        let matchedGroupId: string | null = null;
+        const matchedGroupIds = resolvePendingChangeThreadGroupIds(
+          { target: thread.target },
+          attachment,
+          authored.read
+        ).filter((groupId) => activeGroupIds.has(groupId));
 
-        if (attachment?.type === 'change' && attachment.status === 'pending') {
-          if (
-            'groupId' in attachment &&
-            typeof attachment.groupId === 'string' &&
-            activeGroupIds.has(attachment.groupId)
-          ) {
-            matchedGroupId = attachment.groupId;
-          }
-          if (!matchedGroupId && 'locations' in attachment) {
-            for (const location of attachment.locations ?? []) {
-              const candidate = authored.read.groupOf(location.changeId)?.id;
-              if (candidate && activeGroupIds.has(candidate)) {
-                matchedGroupId = candidate;
-                break;
-              }
-            }
-          }
-          if (
-            !matchedGroupId &&
-            'activeChangeId' in attachment &&
-            typeof attachment.activeChangeId === 'string'
-          ) {
-            const candidate = authored.read.groupOf(
-              attachment.activeChangeId
-            )?.id;
-            if (candidate && activeGroupIds.has(candidate)) {
-              matchedGroupId = candidate;
-            }
-          }
-        }
-
-        if (!matchedGroupId) {
+        if (matchedGroupIds.length === 0) {
           const candidate = authored.read.groupOf(thread.target.id)?.id;
           if (candidate && activeGroupIds.has(candidate)) {
-            matchedGroupId = candidate;
+            matchedGroupIds.push(candidate);
           }
         }
 
-        if (matchedGroupId) {
-          let bucket = threadsByGroupId.get(matchedGroupId);
-          if (!bucket) {
-            bucket = [];
-            threadsByGroupId.set(matchedGroupId, bucket);
+        if (matchedGroupIds.length > 0) {
+          for (const groupId of matchedGroupIds) {
+            let bucket = threadsByGroupId.get(groupId);
+            if (!bucket) {
+              bucket = [];
+              threadsByGroupId.set(groupId, bucket);
+            }
+            bucket.push(thread);
           }
-          bucket.push(thread);
           continue;
         }
       }
@@ -507,14 +489,96 @@ export function useDiscussionPanelFilter(
   };
 }
 
+export function PendingCommentComposer({
+  autoFocus = false,
+  className,
+  onCancel,
+  onCreated,
+  onInteractionChange,
+  onSubmitFailed,
+  onSubmitStart,
+  pending,
+  pendingRange,
+  placeholder = 'Write a comment...',
+}: {
+  autoFocus?: boolean;
+  className?: string;
+  onCancel?: () => void;
+  onCreated?: (threadId: string, token: number) => void;
+  onInteractionChange?: (blocked: boolean) => void;
+  onSubmitFailed?: (token: number) => void;
+  onSubmitStart?: () => number;
+  pending: PendingComment;
+  pendingRange?: Range | null;
+  placeholder?: string;
+}) {
+  const editor = useEditor();
+  const viewRoot = useEditorSelector((current) => current.read.view.root(), {
+    dependsOn: 'readOnly',
+  });
+  const pendingRoot = pendingRange
+    ? RangeApi.start(pendingRange).root
+    : undefined;
+  const submitEditor = React.useMemo(
+    () =>
+      !pendingRange || pendingRoot === viewRoot
+        ? editor
+        : createEditorView(editor, { root: pendingRoot }),
+    [editor, pendingRange, pendingRoot, viewRoot]
+  );
+  const commentsPortal = submitEditor.plugin(CommentsPlugin);
+  const comments = commentsPortal.installed ? commentsPortal.api : null;
+
+  return (
+    <CommentComposer
+      ariaLabel="New comment"
+      autoFocus={autoFocus}
+      className={className}
+      initialBody={getPendingCommentDraft(editor, pending.id)}
+      key={pending.id}
+      onCancel={() => {
+        setPendingCommentDraft(editor, pending.id, null);
+        onSubmitFailed?.(-1);
+        comments?.cancel();
+        onCancel?.();
+      }}
+      onDraftChange={(draft) =>
+        setPendingCommentDraft(editor, pending.id, draft)
+      }
+      onInteractionChange={onInteractionChange}
+      onSubmit={async (body) => {
+        if (!comments) {
+          return { reason: 'no-pending-comment', status: 'invalid' };
+        }
+
+        const token = onSubmitStart?.() ?? 0;
+        try {
+          const result = await comments.create(body);
+
+          if (result.status === 'applied') {
+            setPendingCommentDraft(editor, pending.id, null);
+            onCreated?.(result.value, token);
+          } else {
+            onSubmitFailed?.(token);
+          }
+
+          return result;
+        } catch (error) {
+          onSubmitFailed?.(token);
+          throw error;
+        }
+      }}
+      placeholder={placeholder}
+      variant="inline"
+    />
+  );
+}
+
 export function DiscussionPanelPendingComposer({
   onCreated,
 }: {
   onCreated?: () => void;
 }) {
-  const editor = useEditor();
-  const commentsPortal = editor.plugin(CommentsPlugin);
-  const comments = commentsPortal.installed ? commentsPortal.api : null;
   const pending = usePendingComment();
 
   if (!pending) return null;
@@ -533,34 +597,10 @@ export function DiscussionPanelPendingComposer({
           <div className="ms-2 line-clamp-3 min-w-0">{pending.excerpt}</div>
         </div>
       )}
-      <CommentComposer
-        ariaLabel="New comment"
+      <PendingCommentComposer
         autoFocus
-        initialBody={getPendingCommentDraft(editor, pending.id)}
-        key={pending.id}
-        onCancel={() => {
-          setPendingCommentDraft(editor, pending.id, null);
-          comments?.cancel();
-        }}
-        onDraftChange={(draft) =>
-          setPendingCommentDraft(editor, pending.id, draft)
-        }
-        onSubmit={async (body) => {
-          if (!comments) {
-            return { reason: 'no-pending-comment', status: 'invalid' };
-          }
-
-          const result = await comments.create(body);
-
-          if (result.status === 'applied') {
-            setPendingCommentDraft(editor, pending.id, null);
-            onCreated?.();
-          }
-
-          return result;
-        }}
-        placeholder="Write a comment..."
-        variant="inline"
+        onCreated={() => onCreated?.()}
+        pending={pending}
       />
     </div>
   );

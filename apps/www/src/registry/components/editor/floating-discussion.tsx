@@ -21,11 +21,8 @@ import {
 import * as React from 'react';
 
 import {
-  CommentComposer,
   CommentKit,
   CommentThreadCard,
-  getPendingCommentDraft,
-  setPendingCommentDraft,
 } from '@/registry/components/editor/comment';
 import {
   announceCommentThreadAction,
@@ -33,10 +30,18 @@ import {
   DiscussionBlockTrigger,
   type DiscussionOrderKey,
   DiscussionSlots,
+  PendingCommentComposer,
   SuggestionDiscussionCard,
   useCommentsPanelState,
   useRegisterCommentsPanel,
 } from '@/registry/components/editor/discussion';
+import {
+  buildDiscussionMarginStyle,
+  buildDiscussionPendingStyle,
+  DISCUSSION_MARGIN_MIN_EDITABLE_WIDTH,
+  DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH,
+  isDiscussionMarginVariantEligible,
+} from '@/registry/components/editor/discussion-shared';
 import {
   buildFloatingDiscussionHoverRule,
   computeFloatingDiscussionPositions,
@@ -50,9 +55,6 @@ import {
   resolveFloatingDiscussionZoom,
 } from '@/registry/components/editor/floating-discussion-layout';
 
-const MARGIN_GAP = 32;
-const MIN_MARGIN_GAP = 16;
-const MIN_MARGIN_WIDTH = 256;
 const PAGED_GAP = 16;
 const PAGED_MIN_TOP = 12;
 const PENDING_ID = FLOATING_DISCUSSION_PENDING_ID;
@@ -184,44 +186,25 @@ const useMarginColumn = (
           const paddingRight = Number.parseFloat(
             getComputedStyle(editable).paddingRight
           );
+          const isPaged = editable.hasAttribute('data-editor-paged');
+          const zoom = isPaged ? resolveFloatingDiscussionZoom(editable) : 1;
+          const layout = resolveFloatingDiscussionColumn({
+            containerClientWidth: container?.clientWidth,
+            editableOffsetLeft: editable.offsetLeft,
+            editableOffsetWidth: editable.offsetWidth,
+            editablePaddingRight: paddingRight,
+            isPaged,
+            sheetRightPx:
+              isPaged && container
+                ? (editable.getBoundingClientRect().right -
+                    container.getBoundingClientRect().left) /
+                  zoom
+                : undefined,
+          });
 
-          if (editable.hasAttribute('data-editor-paged')) {
-            // The column sits in the editor container, beside the paged shell,
-            // so the sheet is measured from the container's edge.
-            const zoom = resolveFloatingDiscussionZoom(editable);
-            const sheetRightPx = container
-              ? (editable.getBoundingClientRect().right -
-                  container.getBoundingClientRect().left) /
-                zoom
-              : undefined;
-            const pagedLayout = resolveFloatingDiscussionColumn({
-              containerClientWidth: container?.clientWidth,
-              editableOffsetLeft: editable.offsetLeft,
-              editableOffsetWidth: editable.offsetWidth,
-              editablePaddingRight: paddingRight,
-              isPaged: true,
-              sheetRightPx,
-            });
-
-            return pagedLayout.visible
-              ? { left: pagedLayout.left, width: pagedLayout.width }
-              : null;
-          }
-
-          if (paddingRight < MIN_MARGIN_WIDTH) return null;
-
-          const width = Math.min(
-            280,
-            Math.max(248, Math.floor(paddingRight - 28))
-          );
-          const gap = Math.max(
-            MIN_MARGIN_GAP,
-            Math.min(MARGIN_GAP, paddingRight - width - 12)
-          );
-          const left =
-            editable.offsetLeft + editable.offsetWidth - paddingRight + gap;
-
-          return { left, width };
+          return layout.visible
+            ? { left: layout.left, width: layout.width }
+            : null;
         },
         write: (next) => {
           cancel = null;
@@ -301,9 +284,9 @@ const useMarginReservation = (
           if (!editable.hasAttribute('data-editor-paged')) {
             return {
               pageless:
-                view.innerWidth >= 1200 &&
-                editable.clientWidth >= 900 &&
-                editable.dataset.variant !== 'fullWidth',
+                view.innerWidth >= DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH &&
+                editable.clientWidth >= DISCUSSION_MARGIN_MIN_EDITABLE_WIDTH &&
+                isDiscussionMarginVariantEligible(editable.dataset.variant),
               pagedPx: 0,
             };
           }
@@ -841,47 +824,29 @@ function FloatingColumn({
             />
           )}
           {item.kind === 'pending' && (
-            <CommentComposer
-              ariaLabel="New comment"
+            <PendingCommentComposer
               autoFocus={placedPending === pending}
-              initialBody={getPendingCommentDraft(editor, item.pending.id)}
               key={item.pending.id}
-              onCancel={() => {
-                setPendingCommentDraft(editor, item.pending.id, null);
+              onCreated={(threadId) => {
+                if (submittingPendingRef.current === item.pending) {
+                  submittingPendingRef.current = null;
+                }
+                setFocusThreadId(
+                  comments.activeIds().includes(threadId) ? threadId : null
+                );
+              }}
+              onSubmitFailed={() => {
                 if (submittingPendingRef.current === item.pending) {
                   submittingPendingRef.current = null;
                 }
                 setFocusThreadId(null);
-                comments.cancel();
               }}
-              onDraftChange={(draft) =>
-                setPendingCommentDraft(editor, item.pending.id, draft)
-              }
-              onSubmit={async (body) => {
+              onSubmitStart={() => {
                 submittingPendingRef.current = item.pending;
-                try {
-                  const result = await comments.create(body);
-
-                  if (result.status === 'applied') {
-                    setPendingCommentDraft(editor, item.pending.id, null);
-                  }
-                  if (
-                    result.status === 'applied' &&
-                    comments.activeIds().includes(result.value)
-                  ) {
-                    setFocusThreadId(result.value);
-                  } else {
-                    setFocusThreadId(null);
-                  }
-                  return result;
-                } finally {
-                  if (submittingPendingRef.current === item.pending) {
-                    submittingPendingRef.current = null;
-                  }
-                }
+                return 0;
               }}
-              placeholder="Write a comment..."
-              variant="inline"
+              pending={item.pending}
+              pendingRange={item.range}
             />
           )}
         </FloatingCard>
@@ -913,22 +878,17 @@ function SuggestionFloatingColumn(
 const HIDE_BLOCK_TRIGGERS =
   '*:has(> [data-floating-discussion]) [data-discussion-block-trigger] { display: none; }';
 
-const PENDING_HIGHLIGHT_STYLE = `
-*:has(> [data-floating-discussion][data-floating-discussion-pending="true"]) [data-editor="true"]:not([data-variant="comment"]):not([data-floating-discussion] *) [data-editor-inactive-selection] {
-  border-bottom: 2px solid color-mix(in oklab, var(--color-highlight) 85%, transparent);
-  background-color: color-mix(in oklab, var(--color-highlight) 35%, transparent);
-}`;
+const PENDING_HIGHLIGHT_STYLE = buildDiscussionPendingStyle(
+  '[data-floating-discussion][data-floating-discussion-pending="true"]',
+  '[data-floating-discussion]'
+);
 
 // Room for the text column beside a 284px card column, with the text column
 // centered when the page is wide enough. The page title follows the text.
-const RESERVE_MARGIN = `
-[data-document-surface]:not([data-editor-paged]):has([data-floating-discussion-margin="true"]) > [data-node-selection-start],
-*:has(> [data-floating-discussion-margin="true"]) [data-editor="true"][data-variant="default"]:not([data-floating-discussion] *):not([data-editor-paged]):not([data-editor-paged] *),
-*:has(> [data-floating-discussion-margin="true"]) [data-editor="true"][data-variant="demo"]:not([data-floating-discussion] *):not([data-editor-paged]):not([data-editor-paged] *),
-*:has(> [data-floating-discussion-margin="true"]) > [contenteditable="true"]:not([data-variant="comment"]):not([data-variant="fullWidth"]):not([data-variant="select"]):not([data-variant="ai"]):not([data-variant="aiChat"]):not([data-variant="none"]):not([data-editor-paged]) {
-  padding-inline-start: max(64px, calc(100% - 700px - max(284px, calc(50% - 350px)))) !important;
-  padding-inline-end: max(284px, calc(50% - 350px)) !important;
-}`;
+const RESERVE_MARGIN = buildDiscussionMarginStyle(
+  '[data-floating-discussion-margin="true"]',
+  '[data-floating-discussion]'
+);
 
 // Narrows the paged shell from the right so the sheet and its page surfaces
 // center together in the space left of the card column.

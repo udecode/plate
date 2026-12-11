@@ -14,6 +14,8 @@ import {
   readContainerFrame,
 } from 'platejs/react';
 
+import { resolvePendingChangeThreadGroupIds } from '@/registry/components/editor/discussion-shared';
+
 export type FloatingDiscussionCardAnchor = Readonly<{
   anchorTop: number;
   cardHeight: number;
@@ -28,11 +30,8 @@ export type FloatingDiscussionCardPosition = Readonly<{
 
 export type FloatingDiscussionPluginRef = typeof BaseCommentsPlugin;
 
-export type FloatingDiscussionDensity = 'expanded' | 'hidden' | 'minimal';
-
 export type FloatingDiscussionColumnMetrics = Readonly<{
   containerClientWidth?: number;
-  density?: FloatingDiscussionDensity;
   editableOffsetLeft: number;
   editableOffsetWidth: number;
   editablePaddingRight: number;
@@ -42,13 +41,11 @@ export type FloatingDiscussionColumnMetrics = Readonly<{
 
 export type FloatingDiscussionColumnLayout =
   | Readonly<{
-      density: 'expanded' | 'minimal';
       left: number;
       visible: true;
       width: number;
     }>
   | Readonly<{
-      density: FloatingDiscussionDensity;
       left: null;
       visible: false;
       width: 0;
@@ -73,14 +70,14 @@ export type FloatingDiscussionItem =
 export const FLOATING_DISCUSSION_PENDING_ID = 'floating-discussion-pending';
 export const FLOATING_DISCUSSION_EXPANDED_WIDTH = 288;
 export const FLOATING_DISCUSSION_MIN_EXPANDED_WIDTH = 248;
-export const FLOATING_DISCUSSION_MINIMAL_WIDTH = 56;
 export const FLOATING_DISCUSSION_DEFAULT_GAP = 12;
 export const FLOATING_DISCUSSION_DEFAULT_ANCHOR_OFFSET = 30;
 
+const PAGELESS_MIN_MARGIN_WIDTH = 256;
+const PAGELESS_MIN_GAP = 16;
 const PAGELESS_MARGIN_GAP = 32;
+const PAGELESS_RIGHT_INSET = 12;
 const PAGED_MARGIN_GAP = 16;
-const MIN_MINIMAL_PAGELESS_GAP = 20;
-const MIN_MINIMAL_PAGED_GAP = 12;
 
 /**
  * Computes collision-free vertical positions for wide-screen margin comment
@@ -141,26 +138,11 @@ export function computeFloatingDiscussionPositions(
 
 /**
  * Resolves wide-screen margin column visibility, left offset, and card width
- * across both Pageless and Paged (`data-editor-paged`) layouts and three
- * density modes (`expanded`, `minimal`, `hidden`).
+ * across both Pageless and Paged (`data-editor-paged`) layouts.
  */
 export function resolveFloatingDiscussionColumn(
   metrics: FloatingDiscussionColumnMetrics
 ): FloatingDiscussionColumnLayout {
-  const density = metrics.density ?? 'expanded';
-  if (density === 'hidden') {
-    return { density: 'hidden', left: null, visible: false, width: 0 };
-  }
-
-  const width =
-    density === 'minimal'
-      ? FLOATING_DISCUSSION_MINIMAL_WIDTH
-      : FLOATING_DISCUSSION_EXPANDED_WIDTH;
-  const pagedGap =
-    density === 'minimal' ? MIN_MINIMAL_PAGED_GAP : PAGED_MARGIN_GAP;
-  const pagelessGap =
-    density === 'minimal' ? MIN_MINIMAL_PAGELESS_GAP : PAGELESS_MARGIN_GAP;
-
   if (metrics.isPaged) {
     if (
       typeof metrics.containerClientWidth !== 'number' ||
@@ -168,44 +150,58 @@ export function resolveFloatingDiscussionColumn(
       !Number.isFinite(metrics.containerClientWidth) ||
       !Number.isFinite(metrics.sheetRightPx)
     ) {
-      return { density, left: null, visible: false, width: 0 };
+      return { left: null, visible: false, width: 0 };
     }
     const availableRight = metrics.containerClientWidth - metrics.sheetRightPx;
-    const minWidth =
-      density === 'minimal' ? width : FLOATING_DISCUSSION_MIN_EXPANDED_WIDTH;
-    if (availableRight < minWidth + pagedGap) {
-      return { density, left: null, visible: false, width: 0 };
+    if (
+      availableRight <
+      FLOATING_DISCUSSION_MIN_EXPANDED_WIDTH + PAGED_MARGIN_GAP
+    ) {
+      return { left: null, visible: false, width: 0 };
     }
     return {
-      density,
-      left: Math.round(metrics.sheetRightPx + pagedGap),
+      left: Math.round(metrics.sheetRightPx + PAGED_MARGIN_GAP),
       visible: true,
-      width:
-        density === 'minimal'
-          ? width
-          : Math.min(
-              width,
-              Math.max(minWidth, Math.floor(availableRight - pagedGap - 8))
-            ),
+      width: Math.min(
+        FLOATING_DISCUSSION_EXPANDED_WIDTH,
+        Math.max(
+          FLOATING_DISCUSSION_MIN_EXPANDED_WIDTH,
+          Math.floor(availableRight - PAGED_MARGIN_GAP - 8)
+        )
+      ),
     };
   }
 
-  const minPagelessMargin =
-    density === 'minimal' ? width + pagelessGap : width + pagelessGap * 1.5;
   if (
     !Number.isFinite(metrics.editablePaddingRight) ||
-    metrics.editablePaddingRight < minPagelessMargin
+    metrics.editablePaddingRight < PAGELESS_MIN_MARGIN_WIDTH
   ) {
-    return { density, left: null, visible: false, width: 0 };
+    return { left: null, visible: false, width: 0 };
   }
 
+  const width = Math.min(
+    FLOATING_DISCUSSION_EXPANDED_WIDTH,
+    Math.max(
+      FLOATING_DISCUSSION_MIN_EXPANDED_WIDTH,
+      Math.floor(
+        metrics.editablePaddingRight - PAGELESS_MIN_GAP - PAGELESS_RIGHT_INSET
+      )
+    )
+  );
+  const gap = Math.max(
+    PAGELESS_MIN_GAP,
+    Math.min(
+      PAGELESS_MARGIN_GAP,
+      metrics.editablePaddingRight - width - PAGELESS_RIGHT_INSET
+    )
+  );
+
   return {
-    density,
     left: Math.round(
       metrics.editableOffsetLeft +
         metrics.editableOffsetWidth -
         metrics.editablePaddingRight +
-        pagelessGap
+        gap
     ),
     visible: true,
     width,
@@ -420,34 +416,6 @@ export function measureFloatingDiscussionAnchorTops(
   return tops;
 }
 
-/**
- * Measures a range's zoom-adjusted vertical anchor position relative to the
- * floating margin column origin.
- */
-export function resolveFloatingDiscussionAnchorTop(
-  editor: FloatingDiscussionDomEditorLike,
-  range: Range,
-  originTop: number,
-  options?: Readonly<{ anchorOffsetPx?: number; zoom?: number }>
-): number | null {
-  const domRange = editor.api.dom.resolveDOMRange(range);
-  if (!domRange) return null;
-
-  const clientRect = Array.from(domRange.getClientRects()).find(
-    ({ height, width }) => height > 0 || width > 0
-  );
-  const rect = clientRect ?? domRange.getBoundingClientRect();
-  if (rect.height <= 0 && rect.width <= 0) return null;
-  const zoom =
-    options?.zoom && Number.isFinite(options.zoom) && options.zoom > 0.05
-      ? options.zoom
-      : 1;
-  const anchorOffset =
-    options?.anchorOffsetPx ?? FLOATING_DISCUSSION_DEFAULT_ANCHOR_OFFSET;
-
-  return Math.max((rect.top - originTop) / zoom - anchorOffset, 0);
-}
-
 const escapeCssAttrValue = (value: string): string => {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
     return CSS.escape(value);
@@ -582,8 +550,7 @@ export function readFloatingDiscussionItems(
   const visible = new Set(
     options.visibleThreadIds ?? snapshot.visibleThreadIds
   );
-  const changeThreads = new Map<string, Set<string>>();
-  const directGroupThreads = new Map<string, Set<string>>();
+  const groupThreads = new Map<string, Set<string>>();
   const items: FloatingDiscussionItem[] = [];
 
   const authoredPortal =
@@ -596,78 +563,19 @@ export function readFloatingDiscussionItems(
     if (thread.resolution) continue;
 
     if (thread.target.type === 'change') {
+      if (!authoredRead) continue;
       if (options.visibleThreadIds && !visible.has(thread.id)) continue;
-      const attachment = comments.attachment(thread.id);
-      if (
-        !attachment ||
-        attachment.type !== 'change' ||
-        attachment.status !== 'pending'
-      ) {
-        continue;
-      }
 
-      const resolvedGroupIds = new Set<string>();
-      const candidateIds = new Set<string>();
-      if ('groupId' in attachment && typeof attachment.groupId === 'string') {
-        resolvedGroupIds.add(attachment.groupId);
-      }
-      const locations =
-        'locations' in attachment && Array.isArray(attachment.locations)
-          ? attachment.locations
-          : [];
-      for (const location of locations) {
-        candidateIds.add(location.changeId);
-      }
-      if (locations.length === 0) {
-        if (
-          'activeChangeId' in attachment &&
-          typeof attachment.activeChangeId === 'string'
-        ) {
-          candidateIds.add(attachment.activeChangeId);
-        }
-        const members =
-          thread.target.members && thread.target.members.length > 0
-            ? thread.target.members
-            : [
-                {
-                  id: thread.target.id,
-                  ...(thread.target.incarnation !== undefined
-                    ? { incarnations: [thread.target.incarnation] }
-                    : {}),
-                },
-              ];
-        for (const member of members) {
-          if (authoredRead?.outcome) {
-            const incarnations =
-              member.incarnations && member.incarnations.length > 0
-                ? member.incarnations
-                : [undefined];
-            if (
-              incarnations.some(
-                (incarnation) =>
-                  authoredRead.outcome?.(member.id, incarnation) === 'pending'
-              )
-            ) {
-              candidateIds.add(member.id);
-            }
-          } else {
-            candidateIds.add(member.id);
-          }
-        }
-      }
+      const resolvedGroupIds = resolvePendingChangeThreadGroupIds(
+        { target: thread.target },
+        comments.attachment(thread.id),
+        authoredRead
+      );
       for (const groupId of resolvedGroupIds) {
-        let bucket = directGroupThreads.get(groupId);
+        let bucket = groupThreads.get(groupId);
         if (!bucket) {
           bucket = new Set<string>();
-          directGroupThreads.set(groupId, bucket);
-        }
-        bucket.add(thread.id);
-      }
-      for (const changeId of candidateIds) {
-        let bucket = changeThreads.get(changeId);
-        if (!bucket) {
-          bucket = new Set<string>();
-          changeThreads.set(changeId, bucket);
+          groupThreads.set(groupId, bucket);
         }
         bucket.add(thread.id);
       }
@@ -687,31 +595,6 @@ export function readFloatingDiscussionItems(
 
   if (authoredRead) {
     const read = authoredRead;
-    const groupThreads = new Map<string, Set<string>>();
-
-    for (const [groupId, threadIds] of directGroupThreads) {
-      let bucket = groupThreads.get(groupId);
-      if (!bucket) {
-        bucket = new Set<string>();
-        groupThreads.set(groupId, bucket);
-      }
-      for (const threadId of threadIds) {
-        bucket.add(threadId);
-      }
-    }
-    for (const [changeId, threadIds] of changeThreads) {
-      const groupId = read.groupOf(changeId)?.id;
-      if (!groupId) continue;
-      let bucket = groupThreads.get(groupId);
-      if (!bucket) {
-        bucket = new Set<string>();
-        groupThreads.set(groupId, bucket);
-      }
-      for (const threadId of threadIds) {
-        bucket.add(threadId);
-      }
-    }
-
     const groups = new Map<
       string,
       { group: AuthoredChangeGroup; range: Range }

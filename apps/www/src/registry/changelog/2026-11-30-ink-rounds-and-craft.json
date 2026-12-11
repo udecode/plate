@@ -55,6 +55,10 @@
       "name": "discussion",
       "files": [
         "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
         "apps/www/src/registry/components/editor/discussion.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],

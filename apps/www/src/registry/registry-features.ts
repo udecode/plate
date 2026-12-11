@@ -856,6 +856,22 @@ export const registryFeatures: Registry['items'] = [
         path: 'components/editor/discussion-panel-model.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/discussion-popover.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/discussion-shared.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/discussion-store.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/discussion-suggestion-card.tsx',
+        type: 'registry:component',
+      },
     ],
     name: 'discussion',
     description:
