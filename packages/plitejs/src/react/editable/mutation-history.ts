@@ -20,7 +20,7 @@ import type { ViewPresentation } from '../../core/view-presentation';
 import { countCoreWork } from '../../core/work';
 import { closestShadowAware } from '../../dom';
 import {
-  getEditorHistoryCoordinator,
+  getEditableHistoryCoordinator,
   isProposeOnlyView,
 } from '../../editor-runtime-view';
 import type {
@@ -361,7 +361,7 @@ export const dispatchEditableCoordinatedHistory = ({
   repeat?: boolean;
   runtime?: EditableDOMRuntime | null;
 }): 'blocked' | 'handled' | 'unmanaged' => {
-  const coordinator = getEditorHistoryCoordinator(editor);
+  const coordinator = getEditableHistoryCoordinator(editor);
 
   if (!coordinator) return 'unmanaged';
 

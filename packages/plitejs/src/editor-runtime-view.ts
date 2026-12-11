@@ -3941,7 +3941,7 @@ export const registerEditorHistoryCoordinator = (
   };
 };
 
-const resolveEditorHistoryCoordinatorOwner = (
+const resolveEditableHistoryCoordinatorOwner = (
   editor: Editor
 ): object | null => {
   if (canBindEditorHistoryCoordinator(editor)) {
@@ -4001,22 +4001,28 @@ const resolveEditorHistoryCoordinatorOwner = (
   return null;
 };
 
-export const getEditorHistoryCoordinator = (
+export const getEditableHistoryCoordinator = (
   editor: Editor
 ): EditorHistoryCoordinatorBinding | null => {
-  const owner = resolveEditorHistoryCoordinatorOwner(editor);
+  const owner = resolveEditableHistoryCoordinatorOwner(editor);
 
   return owner ? (EDITOR_COORDINATOR_BINDINGS.get(owner) ?? null) : null;
 };
+
+export const getEditorHistoryCoordinator = (
+  editor: Editor
+): EditorHistoryCoordinatorBinding | null =>
+  canBindEditorHistoryCoordinator(editor)
+    ? (EDITOR_COORDINATOR_BINDINGS.get(getEditorRuntimeOwner(editor)) ?? null)
+    : null;
 
 export const subscribeEditorHistoryCoordinator = (
   editor: Editor,
   listener: () => void
 ): (() => void) => {
-  const owner = resolveEditorHistoryCoordinatorOwner(editor);
+  if (!canBindEditorHistoryCoordinator(editor)) return () => {};
 
-  if (!owner) return () => {};
-
+  const owner = getEditorRuntimeOwner(editor);
   let listeners = EDITOR_COORDINATOR_LISTENERS.get(owner);
 
   if (!listeners) {
