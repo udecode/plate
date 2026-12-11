@@ -2759,14 +2759,25 @@ export function PromptEditor({
 
         if (root && inserted) {
           editor.api.dom.focus();
-          root.dispatchEvent(
-            new InputEvent('beforeinput', {
-              bubbles: true,
-              cancelable: true,
-              data: text,
-              inputType: 'insertText',
-            })
-          );
+          const view = root.ownerDocument.defaultView;
+          const dispatchTyped = () => {
+            if (!root.isConnected || editor.read.view.isReadOnly()) return;
+            editor.api.dom.focus();
+            root.dispatchEvent(
+              new InputEvent('beforeinput', {
+                bubbles: true,
+                cancelable: true,
+                data: text,
+                inputType: 'insertText',
+              })
+            );
+          };
+
+          if (view?.requestAnimationFrame) {
+            view.requestAnimationFrame(dispatchTyped);
+          } else {
+            dispatchTyped();
+          }
         } else if (inserted && options?.focus !== false) {
           editor.api.dom.focus();
         }

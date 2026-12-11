@@ -1,11 +1,6 @@
 'use client';
 
-import {
-  CheckIcon,
-  FileTextIcon,
-  QuoteIcon,
-  RotateCcwIcon,
-} from 'lucide-react';
+import { CheckIcon, RotateCcwIcon } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import type { Value } from 'platejs';
 import * as React from 'react';
@@ -13,6 +8,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { CommentSubmitPayload } from '@/registry/blocks/editor-comment/components/editor/comment-editor';
+import type { PromptContextItem } from '@/registry/blocks/editor-prompt/components/editor/prompt-composer';
 import {
   CommentThread,
   type CommentThreadMessage,
@@ -207,64 +203,36 @@ const PROMPT_CONTRACT_SKILLS: readonly PromptSkill[] = [
   },
 ];
 
-function observePromptPin(chat: HTMLElement) {
-  let pinned = true;
-  let lastScrollTop = 0;
-  let resize: ResizeObserver | null = null;
-  let observed: HTMLElement | null = null;
+const PROMPT_CONTRACT_CONTEXT: readonly PromptContextItem[] = [
+  {
+    badge: 'Section 8.2',
+    content: <ClauseExcerpt />,
+    icon: 'file',
+    id: 'msa',
+    title: `@${HOME_PROMPT.file.label}`,
+  },
+  {
+    content: HOME_PROMPT.citeText,
+    icon: 'quote',
+    id: 'cite',
+    title: 'Cited reply',
+  },
+  {
+    content: HOME_PROMPT_DIFF,
+    icon: 'code',
+    id: 'diff',
+    mono: true,
+    title: HOME_PROMPT.attachment,
+  },
+];
 
-  const onScroll = () => {
-    if (!observed) return;
-
-    const atBottom =
-      observed.scrollHeight - observed.scrollTop - observed.clientHeight < 12;
-
-    if (atBottom) {
-      pinned = true;
-    } else if (observed.scrollTop < lastScrollTop) {
-      pinned = false;
-    }
-
-    lastScrollTop = observed.scrollTop;
-  };
-
-  const pin = () => {
-    if (!observed || !pinned) return;
-
-    observed.scrollTop = observed.scrollHeight;
-    lastScrollTop = observed.scrollTop;
-  };
-
-  const attach = () => {
-    const messages = chat.querySelector<HTMLElement>(
-      '[data-slot="prompt-messages"]'
-    );
-
-    if (!messages) return false;
-
-    observed = messages;
-    messages.addEventListener('scroll', onScroll, { passive: true });
-    resize = new ResizeObserver(pin);
-    resize.observe(messages);
-    pin();
-
-    return true;
-  };
-
-  const observer = attach()
-    ? null
-    : new MutationObserver(() => {
-        if (attach()) observer?.disconnect();
-      });
-
-  observer?.observe(chat, { childList: true, subtree: true });
-
-  return () => {
-    observer?.disconnect();
-    resize?.disconnect();
-    observed?.removeEventListener('scroll', onScroll);
-  };
-}
+const PROMPT_CONTRACT_FOOTER = (
+  <p className="text-xs leading-5 text-pretty text-muted-foreground">
+    <span className="font-mono text-foreground">${HOME_PROMPT.skill}</span> runs
+    your own review skill. Type @ for files, / for commands, or paste a long log
+    to attach it.
+  </p>
+);
 
 export function HomePromptView() {
   const [files] = React.useState(() => [
@@ -272,83 +240,25 @@ export function HomePromptView() {
       type: 'application/json',
     }),
   ]);
-  const chatRef = React.useRef<HTMLDivElement>(null);
-
-  // The composer loads lazily and grows as its draft hydrates; keep the
-  // conversation pinned to its latest reply until the user scrolls up.
-  React.useEffect(() => {
-    const chat = chatRef.current;
-
-    if (!chat) return undefined;
-
-    return observePromptPin(chat);
-  }, []);
 
   return (
     <div
       className={cn(
         HOME_STAGE_BODY_HEIGHT,
-        'grid grid-rows-[minmax(0,1fr)] overflow-hidden lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem-var(--home-stage-footer,0px)))] lg:grid-cols-[minmax(0,1fr)_21rem]',
-        CANVAS
+        'overflow-hidden bg-background lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem-var(--home-stage-footer,0px)))]'
       )}
     >
-      <div
-        ref={chatRef}
-        className="flex min-h-0 min-w-0 flex-col justify-end overflow-hidden px-3 py-3 sm:px-8 sm:py-5"
-      >
-        <LazyPromptComposer
-          className="flex min-h-0 max-w-[44rem] flex-1 flex-col justify-end [&_[data-slot=prompt-messages]]:min-h-0 [&_[data-slot=prompt-messages]]:overflow-y-auto [&_[data-slot=prompt-messages]]:overscroll-contain [&_[data-slot=prompt-messages]]:[mask-image:linear-gradient(to_bottom,transparent,black_1.5rem)] [&_[data-slot=prompt-messages]]:pt-3 [&_[data-slot=prompt-messages]]:pb-1"
-          commands={PROMPT_CONTRACT_COMMANDS}
-          initialFiles={files}
-          initialMessages={HOME_PROMPT_MESSAGES}
-          initialValue={HOME_PROMPT_DRAFT}
-          skills={PROMPT_CONTRACT_SKILLS}
-          sources={PROMPT_CONTRACT_SOURCES}
-          suggestions={HOME_PROMPT.suggestions}
-        />
-      </div>
-      <aside
-        aria-label="Prompt context"
-        className="hidden min-h-0 min-w-0 flex-col gap-2.5 overflow-y-auto border-l bg-background p-3.5 lg:flex"
-      >
-        <PanelLabel>In context</PanelLabel>
-        <section className="rounded-lg border">
-          <header className="flex items-center gap-2 border-b px-3 py-1.5 text-xs font-medium">
-            <FileTextIcon className="size-3.5 text-muted-foreground" />@
-            {HOME_PROMPT.file.label}
-            <span className="ml-auto font-normal text-muted-foreground">
-              Section 8.2
-            </span>
-          </header>
-          <div className="px-3 py-2">
-            <ClauseExcerpt />
-          </div>
-        </section>
-        <section className="rounded-lg border">
-          <header className="flex items-center gap-2 border-b px-3 py-1.5 text-xs font-medium">
-            <QuoteIcon className="size-3.5 text-muted-foreground" />
-            Cited reply
-          </header>
-          <p className="border-l-2 border-foreground/30 px-3 py-2 text-[13px] leading-5 text-muted-foreground">
-            {HOME_PROMPT.citeText}
-          </p>
-        </section>
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-lg border">
-          <header className="flex items-center gap-2 border-b px-3 py-1.5 font-mono text-xs font-medium">
-            {HOME_PROMPT.attachment}
-          </header>
-          <pre className="min-h-0 overflow-auto bg-muted/40 px-3 py-2 font-mono text-xs leading-[1.55] text-foreground/90">
-            {HOME_PROMPT_DIFF}
-          </pre>
-        </section>
-        <p className="text-xs leading-5 text-pretty text-muted-foreground">
-          <span className="font-mono text-foreground">
-            ${HOME_PROMPT.skill}
-          </span>{' '}
-          runs your own review skill. Type @ for files, / for commands, or paste
-          a long log to attach it.
-        </p>
-      </aside>
+      <LazyPromptComposer
+        commands={PROMPT_CONTRACT_COMMANDS}
+        contextFooter={PROMPT_CONTRACT_FOOTER}
+        contextItems={PROMPT_CONTRACT_CONTEXT}
+        initialFiles={files}
+        initialMessages={HOME_PROMPT_MESSAGES}
+        initialValue={HOME_PROMPT_DRAFT}
+        skills={PROMPT_CONTRACT_SKILLS}
+        sources={PROMPT_CONTRACT_SOURCES}
+        suggestions={HOME_PROMPT.suggestions}
+      />
     </div>
   );
 }

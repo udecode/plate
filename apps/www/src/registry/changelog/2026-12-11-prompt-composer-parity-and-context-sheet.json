@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-prompt-composer-parity-and-context-sheet",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-prompt-composer-parity-and-context-sheet.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add muted user bubbles, built-in scroll pinning and top fade, collapsible context rail and mobile sheet, + quick-insert menu, and seeded defaults to PromptComposer",
+  "targets": [
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-editor-prompt-muted-user-bubbles-built-c735a00d",
+      "kind": "new",
+      "summary": "Add muted user bubbles, built-in scroll pinning and top fade, collapsible context rail and mobile sheet, + quick-insert menu, and seeded defaults to PromptComposer",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-prompt", "prompt-editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-prompt-composer-parity-and-context-sheet",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
