@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-disable-single-suggestion-step-buttons",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-disable-single-suggestion-step-buttons.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Disable SuggestionReviewBar prev/next step buttons when the sole active suggestion has nowhere to step",
+  "targets": [
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-suggestion-review-bar-disable-suggestionreviewbar-prev-next-2d51ed93",
+      "kind": "fix",
+      "summary": "Disable SuggestionReviewBar prev/next step buttons when the sole active suggestion has nowhere to step",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["suggestion-review-bar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-disable-single-suggestion-step-buttons",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

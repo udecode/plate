@@ -1006,7 +1006,11 @@ function SuggestionReviewBarContent({
         />
         <Button
           aria-label="Previous suggestion (Shift+F7)"
-          disabled={groups.length === 0 || isPreview}
+          disabled={
+            groups.length === 0 ||
+            (groups.length === 1 && activeIndex >= 0) ||
+            isPreview
+          }
           onClick={() => step(-1)}
           size="xs"
           title={
@@ -1030,7 +1034,11 @@ function SuggestionReviewBarContent({
         </span>
         <Button
           aria-label="Next suggestion (F7)"
-          disabled={groups.length === 0 || isPreview}
+          disabled={
+            groups.length === 0 ||
+            (groups.length === 1 && activeIndex >= 0) ||
+            isPreview
+          }
           onClick={() => step(1)}
           size="xs"
           title={

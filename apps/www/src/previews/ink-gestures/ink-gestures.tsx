@@ -1,8 +1,16 @@
 'use client';
 
 import { cn } from 'cn';
-import { BoldIcon, CheckIcon, Trash2Icon, XIcon } from 'lucide-react';
+import {
+  BoldIcon,
+  CheckIcon,
+  PencilLineIcon,
+  Trash2Icon,
+  XIcon,
+} from 'lucide-react';
 import type { Editor } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
+import { useActiveAuthored } from 'platejs/authored/react';
 import type { InkLine, InkMark } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
 import { useEditor, useEditorScrollElement } from 'platejs/react';
@@ -10,7 +18,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   applyCircleBold,
@@ -41,6 +48,8 @@ type ActiveCircleTarget = Readonly<{
   end: number;
   rect: InkGestureBox;
   start: number;
+  strokePath: string;
+  strokeWidth: number;
   text: string;
 }>;
 
@@ -59,9 +68,19 @@ type TextPiece =
     }>;
 
 const INK_VOID = '\uFFFC';
-const GHOST_DURATION_MS = 280;
+const STROKE_GHOST_DURATION_MS = 280;
+const STROKE_GHOST_FADE_DELAY_MS = 60;
 const POPOVER_WIDTH = 304;
 const POPOVER_GUTTER = 12;
+
+const isProposing = (editor: Editor): boolean => {
+  const authored = editor.plugin(AuthoredPlugin);
+
+  if (!authored.installed) return false;
+  const view = authored.read.view();
+
+  return 'intent' in view && view.intent === 'propose';
+};
 
 const GESTURE_COLORS: Record<InkGestureKind, string> = {
   circle: '#7c3aed',
@@ -250,13 +269,16 @@ const shortenLabel = (text: string, max = 28) => {
  */
 export function InkGesturesController({
   enabled = true,
+  onCircleDismiss,
   onGesture,
 }: {
   enabled?: boolean;
+  onCircleDismiss?: () => void;
   onGesture?: (event: InkGestureEvent) => void;
 }) {
   const editor = useEditor();
   const scrollElement = useEditorScrollElement(editor);
+  const { setActiveId } = useActiveAuthored();
   const [circleTarget, setCircleTarget] =
     React.useState<ActiveCircleTarget | null>(null);
   const [draftText, setDraftText] = React.useState('');
@@ -315,9 +337,28 @@ export function InkGesturesController({
 
       window.setTimeout(() => {
         setGhosts((current) => current.filter((ghost) => ghost.id !== id));
-      }, GHOST_DURATION_MS);
+      }, STROKE_GHOST_DURATION_MS);
     }
   );
+
+  const focusNewestSuggestion = (previousIds: ReadonlySet<string>) => {
+    const authored = editor.plugin(AuthoredPlugin);
+
+    if (!authored.installed) return;
+    const groups = authored.read.groups();
+    const created =
+      groups.find((group) => !previousIds.has(group.id)) ?? groups.at(-1);
+
+    if (created) setActiveId(created.id);
+  };
+
+  const snapshotSuggestionIds = () => {
+    const authored = editor.plugin(AuthoredPlugin);
+
+    return new Set(
+      authored.installed ? authored.read.groups().map((group) => group.id) : []
+    );
+  };
 
   const applyGesture = React.useEffectEvent(
     (
@@ -326,21 +367,38 @@ export function InkGesturesController({
       blockEl: HTMLElement,
       markBlock: InkMark['blocks'][number]
     ) => {
-      spawnGhost(mark, match.kind, blockEl, markBlock);
+      if (match.kind !== 'circle') {
+        spawnGhost(mark, match.kind, blockEl, markBlock);
+      }
+      const proposing = isProposing(editor);
 
       if (match.kind === 'scratch-out') {
+        const previousIds = snapshotSuggestionIds();
+
         if (applyScratchOutGesture(editor, match)) {
           setCircleTarget(null);
-          emitGesture('scratch-out', `Deleted "${shortenLabel(match.text)}"`);
+          focusNewestSuggestion(previousIds);
+          emitGesture(
+            'scratch-out',
+            proposing
+              ? `Suggested cut: \u201C${shortenLabel(match.text)}\u201D`
+              : `Deleted \u201C${shortenLabel(match.text)}\u201D`
+          );
         }
 
         return;
       }
 
       if (match.kind === 'split') {
+        const previousIds = snapshotSuggestionIds();
+
         if (applySplitGesture(editor, match)) {
           setCircleTarget(null);
-          emitGesture('split', 'Split paragraph');
+          focusNewestSuggestion(previousIds);
+          emitGesture(
+            'split',
+            proposing ? 'Suggested paragraph split' : 'Split paragraph'
+          );
         }
 
         return;
@@ -352,6 +410,15 @@ export function InkGesturesController({
 
       if (!container) return;
 
+      const blockRect = blockEl.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      const offsetX =
+        blockRect.left -
+        containerRect.left +
+        container.scrollLeft -
+        markBlock.left;
+      const offsetY =
+        blockRect.top - containerRect.top + container.scrollTop - markBlock.top;
       const rect = toContainerBox(match.rect, blockEl, container);
 
       setCircleTarget({
@@ -359,10 +426,12 @@ export function InkGesturesController({
         end: match.end,
         rect,
         start: match.start,
+        strokePath: buildGhostPath(mark, offsetX, offsetY),
+        strokeWidth: Math.max(2.5, mark.brush.size),
         text: match.text,
       });
       setDraftText(match.text);
-      emitGesture('circle', `Circled "${shortenLabel(match.text)}"`);
+      emitGesture('circle', `Circled \u201C${shortenLabel(match.text)}\u201D`);
     }
   );
 
@@ -435,6 +504,13 @@ export function InkGesturesController({
     return editor.subscribeCommit(handleCommit);
   }, [editor]);
 
+  const handleDismissCircle = () => {
+    setCircleTarget(null);
+    onCircleDismiss?.();
+  };
+
+  const dismissCircle = React.useEffectEvent(handleDismissCircle);
+
   React.useEffect(() => {
     if (!circleTarget) return undefined;
 
@@ -446,7 +522,7 @@ export function InkGesturesController({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        setCircleTarget(null);
+        dismissCircle();
       }
     };
 
@@ -456,7 +532,7 @@ export function InkGesturesController({
       if (target instanceof Node && popoverRef.current?.contains(target)) {
         return;
       }
-      setCircleTarget(null);
+      dismissCircle();
     };
 
     document.addEventListener('keydown', onKeyDown, true);
@@ -480,8 +556,16 @@ export function InkGesturesController({
       return;
     }
 
+    const previousIds = snapshotSuggestionIds();
+
     if (applyCircleReplace(editor, circleTarget, trimmed, reason)) {
-      emitGesture('circle', `Replaced with "${shortenLabel(trimmed)}"`);
+      focusNewestSuggestion(previousIds);
+      emitGesture(
+        'circle',
+        isProposing(editor)
+          ? `Suggested \u201C${shortenLabel(trimmed)}\u201D`
+          : `Replaced with \u201C${shortenLabel(trimmed)}\u201D`
+      );
     }
     setCircleTarget(null);
   };
@@ -489,8 +573,16 @@ export function InkGesturesController({
   const commitBold = () => {
     if (!circleTarget) return;
 
+    const previousIds = snapshotSuggestionIds();
+
     if (applyCircleBold(editor, circleTarget)) {
-      emitGesture('circle', `Bolded "${shortenLabel(circleTarget.text)}"`);
+      focusNewestSuggestion(previousIds);
+      emitGesture(
+        'circle',
+        isProposing(editor)
+          ? `Suggested bold: \u201C${shortenLabel(circleTarget.text)}\u201D`
+          : `Bolded \u201C${shortenLabel(circleTarget.text)}\u201D`
+      );
     }
     setCircleTarget(null);
   };
@@ -498,8 +590,16 @@ export function InkGesturesController({
   const commitDelete = () => {
     if (!circleTarget) return;
 
+    const previousIds = snapshotSuggestionIds();
+
     if (applyCircleDelete(editor, circleTarget)) {
-      emitGesture('circle', `Deleted "${shortenLabel(circleTarget.text)}"`);
+      focusNewestSuggestion(previousIds);
+      emitGesture(
+        'circle',
+        isProposing(editor)
+          ? `Suggested cut: \u201C${shortenLabel(circleTarget.text)}\u201D`
+          : `Deleted \u201C${shortenLabel(circleTarget.text)}\u201D`
+      );
     }
     setCircleTarget(null);
   };
@@ -547,7 +647,7 @@ export function InkGesturesController({
         >
           {ghosts.map((ghost) => (
             <path
-              className="opacity-65 transition-opacity duration-200"
+              className="animate-out opacity-80 fade-out-0 fill-mode-forwards"
               d={ghost.d}
               fill="none"
               key={ghost.id}
@@ -555,6 +655,10 @@ export function InkGesturesController({
               strokeLinecap="round"
               strokeLinejoin="round"
               strokeWidth={ghost.strokeWidth}
+              style={{
+                animationDelay: `${STROKE_GHOST_FADE_DELAY_MS}ms`,
+                animationDuration: `${STROKE_GHOST_DURATION_MS - STROKE_GHOST_FADE_DELAY_MS}ms`,
+              }}
             />
           ))}
         </svg>
@@ -564,15 +668,33 @@ export function InkGesturesController({
         <>
           <div
             aria-hidden
-            className="pointer-events-none absolute z-[56] rounded-md border-2 border-violet-500/80 bg-violet-500/12 shadow-[0_0_0_3px_rgba(124,58,237,0.12)] transition-opacity"
+            className="pointer-events-none absolute z-[55] rounded-sm bg-violet-500/10"
             data-slot="ink-gesture-target"
             style={{
-              height: circleTarget.rect.height + 6,
-              left: circleTarget.rect.left - 4,
-              top: circleTarget.rect.top - 3,
-              width: circleTarget.rect.width + 8,
+              height: circleTarget.rect.height + 2,
+              left: circleTarget.rect.left - 2,
+              top: circleTarget.rect.top - 1,
+              width: circleTarget.rect.width + 4,
             }}
           />
+
+          {circleTarget.strokePath && (
+            <svg
+              aria-hidden
+              className="pointer-events-none absolute inset-0 z-[56] size-full overflow-visible"
+              data-slot="ink-gesture-circle-stroke"
+            >
+              <path
+                d={circleTarget.strokePath}
+                fill="none"
+                stroke={GESTURE_COLORS.circle}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeOpacity={0.85}
+                strokeWidth={circleTarget.strokeWidth}
+              />
+            </svg>
+          )}
 
           <div
             className="pointer-events-auto absolute z-[60] rounded-xl border bg-popover/98 p-2.5 text-popover-foreground shadow-lg ring-1 ring-black/5 backdrop-blur-md dark:ring-white/10"
@@ -587,7 +709,7 @@ export function InkGesturesController({
           >
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <PlateAiIcon className="size-4 shrink-0 text-violet-600 dark:text-violet-400" />
+                <PencilLineIcon className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" />
                 <span className="truncate">
                   Edit &ldquo;{shortenLabel(circleTarget.text, 22)}&rdquo;
                 </span>
@@ -595,7 +717,7 @@ export function InkGesturesController({
               <Button
                 aria-label="Close inline edit"
                 className="size-6 shrink-0"
-                onClick={() => setCircleTarget(null)}
+                onClick={handleDismissCircle}
                 size="icon-sm"
                 variant="ghost"
               >

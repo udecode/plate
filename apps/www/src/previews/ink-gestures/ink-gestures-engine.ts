@@ -10,6 +10,7 @@ import {
   TextApi,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import { History } from 'platejs/history';
 import {
   BaseInkPlugin,
   type InkCopy,
@@ -1159,7 +1160,23 @@ export const consumeGestureMark = (editor: Editor, markId: string): void => {
   const history = editor.plugin(HistoryPlugin);
 
   if (history.installed && editor.read.history().undos.length > 0) {
+    const prevRedoCount = editor.read.history().redos.length;
+
     history.api.undo();
+
+    const after = editor.read.history();
+
+    if (after.redos.length > prevRedoCount) {
+      const snapshot = History.toJSON(editor);
+      const trimmed = History.fromJSON(editor, {
+        ...snapshot,
+        redos: snapshot.redos.slice(0, prevRedoCount),
+      });
+
+      editor.update((tx) => {
+        tx.history.restore(trimmed);
+      });
+    }
   }
 
   if (ink.read.mark(markId)) {
@@ -1232,44 +1249,14 @@ export const applySplitGesture = (
     if (!entry || !ElementApi.isElement(entry.node)) return;
 
     tx.plugin(AuthoredPlugin).propose({
-      data: { reason: 'Split paragraph with ink gesture' },
+      data: { reason: 'Sliced with ink gesture' },
     });
 
-    if (match.trimEnd > match.trimStart) {
-      const trimStart = resolveInkOffsetToPoint(
-        editor,
-        entry.node,
-        entry.path,
-        match.trimStart,
-        'start'
-      );
-      const trimEnd = resolveInkOffsetToPoint(
-        editor,
-        entry.node,
-        entry.path,
-        match.trimEnd,
-        'end'
-      );
-
-      if (trimStart && trimEnd) {
-        tx.text.delete({ at: { anchor: trimStart, focus: trimEnd } });
-      }
-    }
-
-    const latest = tx.nodes.byId(match.blockId);
-
-    if (!latest || !ElementApi.isElement(latest.node)) return;
-
-    // `tx.text.delete` removes the separator space in the transaction's draft
-    // state before commit, so splitting at `trimStart` lands right before the
-    // next word and AuthoredPlugin records both the deleted space and the split.
-    const splitOffset =
-      match.trimEnd > match.trimStart ? match.trimStart : match.offset;
     const splitPoint = resolveInkOffsetToPoint(
       editor,
-      latest.node,
-      latest.path,
-      splitOffset,
+      entry.node,
+      entry.path,
+      match.offset,
       'start'
     );
 
@@ -1278,7 +1265,7 @@ export const applySplitGesture = (
     tx.nodes.split({
       always: true,
       at: splitPoint,
-      match: (_node, path) => PathApi.equals(path, latest.path),
+      match: (_node, path) => PathApi.equals(path, entry.path),
     });
     applied = true;
   });
