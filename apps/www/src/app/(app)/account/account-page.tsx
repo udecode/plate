@@ -285,6 +285,34 @@ function formatDate(value: string | null, locale: AccountLocale): string {
   });
 }
 
+function StatusIndicator({
+  active,
+  label,
+}: {
+  active: boolean;
+  label: string;
+}) {
+  return (
+    <span
+      className={
+        active
+          ? 'inline-flex items-center gap-1.5 text-sm font-medium text-foreground'
+          : 'inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground'
+      }
+    >
+      <span
+        aria-hidden
+        className={
+          active
+            ? 'size-1.5 shrink-0 rounded-full bg-emerald-500'
+            : 'size-1.5 shrink-0 rounded-full bg-muted-foreground/40'
+        }
+      />
+      {label}
+    </span>
+  );
+}
+
 export function AccountPageClient({
   locale = 'en',
 }: {
@@ -327,6 +355,7 @@ export function AccountPageClient({
       locale={locale}
       onClearAuthCallbackError={() => setAuthCallbackError(null)}
       providers={session.providers}
+      providersVerified={session.providersVerified}
       sessionRevision={session.revision}
       skipInitialFetch={
         isPostMountTransition &&
@@ -344,6 +373,7 @@ function AccountPageContent({
   locale,
   onClearAuthCallbackError,
   providers,
+  providersVerified,
   sessionRevision,
   skipInitialFetch,
 }: {
@@ -353,6 +383,7 @@ function AccountPageContent({
   locale: AccountLocale;
   onClearAuthCallbackError: () => void;
   providers: AuthProviders;
+  providersVerified: boolean;
   sessionRevision: number;
   skipInitialFetch: boolean;
 }) {
@@ -923,21 +954,39 @@ function AccountPageContent({
                   {state.error}
                 </p>
                 <div className="mt-4 flex flex-wrap items-center gap-2">
-                  <Button asChild size="sm">
+                  <Button
+                    onClick={() => void loadAccount()}
+                    size="sm"
+                    type="button"
+                  >
+                    <RefreshCwIcon className="size-3.5" />
+                    {t.retry}
+                  </Button>
+                  <Button asChild size="sm" variant="outline">
                     <a href={githubSignInHref}>
                       <Icons.gitHub className="size-3.5" />
                       {t.continueGitHub}
                     </a>
                   </Button>
-                  <Button
-                    onClick={() => void loadAccount()}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    <RefreshCwIcon className="size-3.5" />
-                    {t.retry}
-                  </Button>
+                  {!providersVerified || providers.google ? (
+                    <Button asChild size="sm" variant="outline">
+                      <a href={googleSignInHref}>
+                        <Icons.google className="size-3.5" />
+                        {t.continueGoogle}
+                      </a>
+                    </Button>
+                  ) : (
+                    <Button
+                      disabled
+                      size="sm"
+                      title={t.googleUnavailableNote}
+                      type="button"
+                      variant="outline"
+                    >
+                      <Icons.google className="size-3.5" />
+                      {t.continueGoogle}
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>
@@ -947,7 +996,7 @@ function AccountPageContent({
         {state.status === 'signed-in' && (
           <div className="mt-8 flex flex-col gap-6">
             <section className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="min-w-0 text-lg font-semibold tracking-tight break-words">
@@ -974,7 +1023,7 @@ function AccountPageContent({
                   </p>
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2 sm:max-w-[60%] sm:justify-end">
+                <div className="flex flex-wrap items-center gap-2 md:shrink-0 md:justify-end">
                   {state.data.entitlement.isFoundingPlus &&
                     !state.data.entitlement.unlimitedOrgDevs && (
                       <Button asChild size="sm" variant="secondary">
@@ -1045,22 +1094,31 @@ function AccountPageContent({
                   <div className="text-xs text-muted-foreground">
                     {t.proCardLabel}
                   </div>
-                  <div className="text-sm font-medium">
-                    {state.data.entitlement.hasProBlueprints
-                      ? t.active
-                      : t.notActive}
-                  </div>
+                  <StatusIndicator
+                    active={state.data.entitlement.hasProBlueprints}
+                    label={
+                      state.data.entitlement.hasProBlueprints
+                        ? t.active
+                        : t.notActive
+                    }
+                  />
                 </div>
                 <div className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
                   <div className="text-xs text-muted-foreground">
                     {t.businessCardLabel}
                   </div>
-                  <div className="text-sm font-medium">
-                    {state.data.entitlement.hasBusinessModules ||
-                    state.data.entitlement.hasPlateVerifyCi
-                      ? t.active
-                      : t.notActive}
-                  </div>
+                  <StatusIndicator
+                    active={
+                      state.data.entitlement.hasBusinessModules ||
+                      state.data.entitlement.hasPlateVerifyCi
+                    }
+                    label={
+                      state.data.entitlement.hasBusinessModules ||
+                      state.data.entitlement.hasPlateVerifyCi
+                        ? t.active
+                        : t.notActive
+                    }
+                  />
                 </div>
                 <div className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
                   <div className="text-xs text-muted-foreground">
@@ -1081,7 +1139,9 @@ function AccountPageContent({
                     ) : state.data.entitlement.hasProBlueprints ? (
                       t.soloDev
                     ) : (
-                      t.freeTier
+                      <span className="text-muted-foreground">
+                        {t.freeTier}
+                      </span>
                     )}
                   </div>
                 </div>
@@ -1089,7 +1149,13 @@ function AccountPageContent({
                   <div className="text-xs text-muted-foreground">
                     {t.billingCardLabel}
                   </div>
-                  <div className="text-sm font-medium">
+                  <div
+                    className={
+                      state.data.stripeEnabled
+                        ? 'text-sm font-medium text-foreground'
+                        : 'text-sm font-medium text-muted-foreground'
+                    }
+                  >
                     {state.data.stripeEnabled
                       ? t.billingEnabled
                       : t.billingDisabled}
