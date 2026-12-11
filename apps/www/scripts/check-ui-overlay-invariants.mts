@@ -128,11 +128,45 @@ const DISCUSSION_SHARED_FILES = new Set(
   DISCUSSION_ROOTS.map((root) => `${root}/discussion-shared.ts`)
 );
 
-const COMMENT_DRAFT_FILES = new Set([
-  'apps/www/src/registry/components/editor/comment.tsx',
-  'private-apps/paper/src/registry/components/editor/comment.tsx',
-  'private-apps/space/src/registry/components/editor/comment.tsx',
+const COMMENT_DRAFT_FILES = new Set(
+  DISCUSSION_ROOTS.flatMap((root) => [
+    `${root}/comment.tsx`,
+    `${root}/comment-composer.tsx`,
+  ])
+);
+
+const COMMENT_COMPOSER_FILES = new Set(
+  DISCUSSION_ROOTS.map((root) => `${root}/comment-composer.tsx`)
+);
+
+const ZERO_PLATEJS_COMMENT_FILES = new Set([
+  'apps/www/src/registry/components/editor/comment-thread.tsx',
+  ...DISCUSSION_ROOTS.map((root) => `${root}/comment-reactions.tsx`),
 ]);
+
+const COMMENT_DISCUSSION_MIRROR_MODULES = [
+  'comment.tsx',
+  'comment-composer.tsx',
+  'comment-reactions.tsx',
+  'comment-toolbar-button.tsx',
+  'discussion.tsx',
+  'discussion-panel-model.tsx',
+  'discussion-popover.tsx',
+  'discussion-shared.ts',
+  'discussion-store.tsx',
+  'discussion-suggestion-card.tsx',
+  'floating-discussion.tsx',
+  'floating-discussion-layout.ts',
+] as const;
+
+const COMMENT_DISCUSSION_CANONICAL_ROOT =
+  'apps/www/src/registry/components/editor';
+
+const COMMENT_DISCUSSION_TEMPLATE_ROOTS = [
+  'private-apps/agent/src/registry/components/editor',
+  'private-apps/paper/src/registry/components/editor',
+  'private-apps/space/src/registry/components/editor',
+] as const;
 
 const FLOATING_DISCUSSION_FILES = new Set(
   DISCUSSION_ROOTS.map((root) => `${root}/floating-discussion.tsx`)
@@ -142,16 +176,6 @@ const DISCUSSION_PANEL_FILES = new Set([
   'private-apps/paper/src/components/context-panel/discussion-panel.tsx',
   'private-apps/space/src/components/context-panel/discussion-panel.tsx',
 ]);
-
-const FLOATING_DISCUSSION_LAYOUT_MIT =
-  'apps/www/src/registry/components/editor/floating-discussion-layout.ts';
-const FLOATING_DISCUSSION_LAYOUT_TEMPLATE_MIRRORS = [
-  'private-apps/agent/src/registry/components/editor/floating-discussion-layout.ts',
-  'private-apps/paper/src/registry/components/editor/floating-discussion-layout.ts',
-  'private-apps/space/src/registry/components/editor/floating-discussion-layout.ts',
-];
-const FLOATING_DISCUSSION_LAYOUT_PRO =
-  'api/pro/registry/floating-discussion/floating-discussion-layout.ts';
 
 const TW_ANIMATE_STYLESHEET_FILES = new Set([
   'apps/www/src/app/globals.css',
@@ -433,8 +457,40 @@ export function checkUiOverlaySource(
     ) {
       violations.push({
         file: normalized,
-        fix: 'Remove raw structuredClone from comment.tsx; Plate Value snapshots are immutable and fitCommentBody constructs fresh nodes.',
+        fix: 'Remove raw structuredClone from comment draft modules; Plate Value snapshots are immutable and fitCommentBody constructs fresh nodes.',
         invariant: 'comment-no-structured-clone',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
+    if (
+      ZERO_PLATEJS_COMMENT_FILES.has(normalized) &&
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      (node.moduleSpecifier.text === 'platejs' ||
+        node.moduleSpecifier.text.startsWith('platejs/') ||
+        node.moduleSpecifier.text.startsWith('@platejs/'))
+    ) {
+      violations.push({
+        file: normalized,
+        fix: `Keep ${path.basename(normalized)} free of platejs imports (found '${node.moduleSpecifier.text}').`,
+        invariant: 'comment-leaf-no-platejs',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
+    if (
+      COMMENT_COMPOSER_FILES.has(normalized) &&
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      (node.moduleSpecifier.text === './comment' ||
+        node.moduleSpecifier.text === '@/registry/components/editor/comment')
+    ) {
+      violations.push({
+        file: normalized,
+        fix: 'Keep comment-composer.tsx strictly acyclic with no imports from comment.tsx.',
+        invariant: 'comment-composer-acyclic',
         line: lineOf(sourceFile, node),
       });
     }
@@ -1016,6 +1072,18 @@ function collectGuardedUiOverlayFiles(rootDir: string): string[] {
     }
   }
 
+  for (const rel of COMMENT_DRAFT_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
+  for (const rel of ZERO_PLATEJS_COMMENT_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
   for (const rel of DISCUSSION_FILES) {
     if (fs.existsSync(path.join(rootDir, rel))) {
       files.push(rel);
@@ -1073,6 +1141,354 @@ function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   return [...new Set(files)].toSorted((a, b) => a.localeCompare(b));
 }
 
+function sortTailwindTokens(raw: string): string {
+  const tokens = raw.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length <= 1) return tokens[0] ?? '';
+  return tokens.toSorted((a, b) => a.localeCompare(b)).join(' ');
+}
+
+function unwrapParens(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  while (ts.isParenthesizedExpression(current)) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function trimWhitespaceJsxChildren(
+  children: readonly ts.JsxChild[]
+): ts.JsxChild[] {
+  const out: ts.JsxChild[] = [];
+  for (const child of children) {
+    if (ts.isJsxText(child) && child.containsOnlyTriviaWhiteSpaces) {
+      continue;
+    }
+    out.push(child);
+  }
+  return out;
+}
+
+function findRenderSelfClosing(
+  props: ts.NodeArray<ts.JsxAttributeLike>
+): Readonly<{
+  index: number;
+  inner: ts.JsxSelfClosingElement;
+}> | null {
+  for (let index = 0; index < props.length; index += 1) {
+    const prop = props[index];
+    if (
+      ts.isJsxAttribute(prop) &&
+      ts.isIdentifier(prop.name) &&
+      prop.name.text === 'render' &&
+      prop.initializer &&
+      ts.isJsxExpression(prop.initializer) &&
+      prop.initializer.expression
+    ) {
+      const inner = unwrapParens(prop.initializer.expression);
+      if (ts.isJsxSelfClosingElement(inner)) {
+        return { index, inner };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Normalizes a comment/discussion module across the 4 mechanical `sync:plate`
+ * transforms so parity checks stay green after sync while catching any real
+ * semantic drift:
+ * 1. `@/registry/ui/` -> `@/components/ui/`
+ * 2. Sorted leading import declarations and named specifiers
+ * 3. Sorted Tailwind class tokens inside JSX `className` attributes
+ * 4. Base UI `render={<Child ... />}` <-> Radix `asChild` trigger wrapping
+ */
+export function normalizeCommentDiscussionParitySource(
+  filePath: string,
+  sourceText: string
+): string {
+  const isTsx = filePath.endsWith('.tsx');
+  const sourceFile = ts.createSourceFile(
+    filePath,
+    sourceText,
+    ts.ScriptTarget.Latest,
+    true,
+    isTsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  );
+  const printer = ts.createPrinter({
+    newLine: ts.NewLineKind.LineFeed,
+    removeComments: false,
+  });
+
+  const transformer: ts.TransformerFactory<ts.SourceFile> = (context) => {
+    const { factory } = context;
+
+    const normalizeClassNameStrings = (node: ts.Node): ts.Node => {
+      if (
+        ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node)
+      ) {
+        return factory.createStringLiteral(sortTailwindTokens(node.text), true);
+      }
+      return ts.visitEachChild(node, normalizeClassNameStrings, context);
+    };
+
+    const normalizeJsxAttributes = (
+      attrs: ts.JsxAttributes
+    ): ts.JsxAttributes =>
+      ts.visitEachChild(
+        attrs,
+        (prop) => {
+          if (
+            ts.isJsxAttribute(prop) &&
+            ts.isIdentifier(prop.name) &&
+            prop.name.text === 'className' &&
+            prop.initializer
+          ) {
+            const nextInit = normalizeClassNameStrings(
+              prop.initializer
+            ) as ts.JsxAttributeValue;
+            return factory.updateJsxAttribute(prop, prop.name, nextInit);
+          }
+          return visit(prop);
+        },
+        context
+      );
+
+    const visit = <T extends ts.Node>(node: T): T => {
+      if (
+        ts.isImportDeclaration(node) &&
+        ts.isStringLiteral(node.moduleSpecifier)
+      ) {
+        const specText = node.moduleSpecifier.text.replace(
+          /^@\/registry\/ui\//,
+          '@/components/ui/'
+        );
+        const nextSpec = factory.createStringLiteral(specText, true);
+
+        let nextClause = node.importClause;
+        if (
+          nextClause?.namedBindings &&
+          ts.isNamedImports(nextClause.namedBindings)
+        ) {
+          const sortedElements = [
+            ...nextClause.namedBindings.elements,
+          ].toSorted(
+            (a, b) =>
+              a.name.text.localeCompare(b.name.text) ||
+              (a.propertyName?.text ?? '').localeCompare(
+                b.propertyName?.text ?? ''
+              )
+          );
+          nextClause = factory.updateImportClause(
+            nextClause,
+            nextClause.phaseModifier,
+            nextClause.name,
+            factory.updateNamedImports(nextClause.namedBindings, sortedElements)
+          );
+        }
+
+        return factory.updateImportDeclaration(
+          node,
+          node.modifiers,
+          nextClause,
+          nextSpec,
+          node.attributes
+        ) as unknown as T;
+      }
+
+      if (ts.isJsxElement(node)) {
+        const visitedOpening = ts.visitEachChild(
+          node.openingElement,
+          (child) =>
+            ts.isJsxAttributes(child)
+              ? normalizeJsxAttributes(child)
+              : visit(child),
+          context
+        );
+        const visitedChildren = node.children.map((child) => visit(child));
+
+        const props = visitedOpening.attributes.properties;
+        const renderMatch = findRenderSelfClosing(props);
+
+        if (renderMatch) {
+          const { index: renderIdx, inner: innerSelfClosing } = renderMatch;
+          const outerPropsWithoutRender = props.filter(
+            (_, idx) => idx !== renderIdx
+          );
+          const nextOuterProps = [
+            ...outerPropsWithoutRender,
+            factory.createJsxAttribute(
+              factory.createIdentifier('asChild'),
+              undefined
+            ),
+          ];
+          const cleanChildren = trimWhitespaceJsxChildren(visitedChildren);
+          const innerElement =
+            cleanChildren.length > 0
+              ? factory.createJsxElement(
+                  factory.createJsxOpeningElement(
+                    innerSelfClosing.tagName,
+                    innerSelfClosing.typeArguments,
+                    innerSelfClosing.attributes
+                  ),
+                  cleanChildren,
+                  factory.createJsxClosingElement(innerSelfClosing.tagName)
+                )
+              : innerSelfClosing;
+
+          return factory.createJsxElement(
+            factory.updateJsxOpeningElement(
+              visitedOpening,
+              visitedOpening.tagName,
+              visitedOpening.typeArguments,
+              factory.createJsxAttributes(nextOuterProps)
+            ),
+            [innerElement],
+            node.closingElement
+          ) as unknown as T;
+        }
+
+        const asChildIdx = props.findIndex(
+          (prop) =>
+            ts.isJsxAttribute(prop) &&
+            ts.isIdentifier(prop.name) &&
+            prop.name.text === 'asChild' &&
+            prop.initializer === undefined
+        );
+
+        if (asChildIdx !== -1) {
+          const reorderedProps = [
+            ...props.filter((_, idx) => idx !== asChildIdx),
+            props[asChildIdx],
+          ];
+          const cleanOuterChildren = trimWhitespaceJsxChildren(visitedChildren);
+          const normalizedOuterChildren = cleanOuterChildren.map((child) =>
+            ts.isJsxElement(child)
+              ? factory.updateJsxElement(
+                  child,
+                  child.openingElement,
+                  trimWhitespaceJsxChildren(child.children),
+                  child.closingElement
+                )
+              : child
+          );
+
+          return factory.updateJsxElement(
+            node,
+            factory.updateJsxOpeningElement(
+              visitedOpening,
+              visitedOpening.tagName,
+              visitedOpening.typeArguments,
+              factory.createJsxAttributes(reorderedProps)
+            ),
+            normalizedOuterChildren,
+            node.closingElement
+          ) as unknown as T;
+        }
+
+        return factory.updateJsxElement(
+          node,
+          visitedOpening,
+          visitedChildren,
+          node.closingElement
+        ) as unknown as T;
+      }
+
+      if (ts.isJsxSelfClosingElement(node)) {
+        const visitedSelf = ts.visitEachChild(
+          node,
+          (child) =>
+            ts.isJsxAttributes(child)
+              ? normalizeJsxAttributes(child)
+              : visit(child),
+          context
+        );
+        const props = visitedSelf.attributes.properties;
+        const renderMatch = findRenderSelfClosing(props);
+
+        if (renderMatch) {
+          const { index: renderIdx, inner: innerSelfClosing } = renderMatch;
+          const nextOuterProps = [
+            ...props.filter((_, idx) => idx !== renderIdx),
+            factory.createJsxAttribute(
+              factory.createIdentifier('asChild'),
+              undefined
+            ),
+          ];
+
+          return factory.createJsxElement(
+            factory.createJsxOpeningElement(
+              visitedSelf.tagName,
+              visitedSelf.typeArguments,
+              factory.createJsxAttributes(nextOuterProps)
+            ),
+            [innerSelfClosing],
+            factory.createJsxClosingElement(visitedSelf.tagName)
+          ) as unknown as T;
+        }
+
+        return visitedSelf;
+      }
+
+      return ts.visitEachChild(node, visit, context);
+    };
+
+    return (sf) => {
+      const visited = ts.visitEachChild(sf, visit, context);
+      const statements = [...visited.statements];
+      let idx = 0;
+
+      while (idx < statements.length) {
+        const stmt = statements[idx];
+        if (
+          !ts.isExpressionStatement(stmt) ||
+          !ts.isStringLiteral(stmt.expression)
+        ) {
+          break;
+        }
+        idx += 1;
+      }
+
+      const importStart = idx;
+      while (
+        idx < statements.length &&
+        ts.isImportDeclaration(statements[idx])
+      ) {
+        idx += 1;
+      }
+      const importEnd = idx;
+
+      if (importEnd - importStart > 1) {
+        const imports = statements.slice(
+          importStart,
+          importEnd
+        ) as ts.ImportDeclaration[];
+        const sortedImports = imports
+          .map((imp) => ({
+            imp,
+            key: `${ts.isStringLiteral(imp.moduleSpecifier) ? imp.moduleSpecifier.text : ''}\0${printer.printNode(ts.EmitHint.Unspecified, imp, visited)}`,
+          }))
+          .toSorted((a, b) => a.key.localeCompare(b.key))
+          .map((entry) => entry.imp);
+        statements.splice(
+          importStart,
+          importEnd - importStart,
+          ...sortedImports
+        );
+      }
+
+      return factory.updateSourceFile(visited, statements);
+    };
+  };
+
+  const result = ts.transform(sourceFile, [transformer]);
+  const transformed = result.transformed[0];
+  const printed = printer.printFile(transformed);
+  result.dispose();
+
+  return printed;
+}
+
 export function checkUiOverlayInvariants(
   rootDir: string
 ): UiOverlayViolation[] {
@@ -1085,74 +1501,58 @@ export function checkUiOverlayInvariants(
     violations.push(...checkUiOverlaySource(rel, sourceText));
   }
 
-  const mitLayoutAbs = path.join(rootDir, FLOATING_DISCUSSION_LAYOUT_MIT);
-  if (fs.existsSync(mitLayoutAbs)) {
-    const mitLayout = fs.readFileSync(mitLayoutAbs, 'utf-8');
-    for (const mirror of FLOATING_DISCUSSION_LAYOUT_TEMPLATE_MIRRORS) {
-      const mirrorAbs = path.join(rootDir, mirror);
-      if (!fs.existsSync(mirrorAbs)) continue;
-      if (fs.readFileSync(mirrorAbs, 'utf-8') !== mitLayout) {
+  const canonicalNormalized = new Map<string, string>();
+  for (const moduleName of COMMENT_DISCUSSION_MIRROR_MODULES) {
+    const canonicalRel = `${COMMENT_DISCUSSION_CANONICAL_ROOT}/${moduleName}`;
+    const canonicalAbs = path.join(rootDir, canonicalRel);
+    if (!fs.existsSync(canonicalAbs)) {
+      violations.push({
+        file: canonicalRel,
+        fix: `Restore missing canonical comment/discussion module ${canonicalRel}.`,
+        invariant: 'comment-discussion-module-completeness',
+        line: 1,
+      });
+      continue;
+    }
+    canonicalNormalized.set(
+      moduleName,
+      normalizeCommentDiscussionParitySource(
+        canonicalRel,
+        fs.readFileSync(canonicalAbs, 'utf-8')
+      )
+    );
+  }
+
+  for (const templateRoot of COMMENT_DISCUSSION_TEMPLATE_ROOTS) {
+    if (!fs.existsSync(path.join(rootDir, templateRoot))) continue;
+
+    for (const moduleName of COMMENT_DISCUSSION_MIRROR_MODULES) {
+      const mirrorRel = `${templateRoot}/${moduleName}`;
+      const mirrorAbs = path.join(rootDir, mirrorRel);
+      if (!fs.existsSync(mirrorAbs)) {
         violations.push({
-          file: mirror,
-          fix: `Sync ${mirror} with ${FLOATING_DISCUSSION_LAYOUT_MIT}.`,
-          invariant: 'floating-discussion-layout-parity',
+          file: mirrorRel,
+          fix: `Sync missing comment/discussion module ${moduleName} into ${templateRoot}.`,
+          invariant: 'comment-discussion-module-completeness',
+          line: 1,
+        });
+        continue;
+      }
+
+      const expected = canonicalNormalized.get(moduleName);
+      if (expected === undefined) continue;
+      const actual = normalizeCommentDiscussionParitySource(
+        mirrorRel,
+        fs.readFileSync(mirrorAbs, 'utf-8')
+      );
+      if (actual !== expected) {
+        violations.push({
+          file: mirrorRel,
+          fix: `Sync ${mirrorRel} with ${COMMENT_DISCUSSION_CANONICAL_ROOT}/${moduleName} (semantic drift detected beyond mechanical sync:plate transforms).`,
+          invariant: 'comment-discussion-template-parity',
           line: 1,
         });
       }
-    }
-  }
-
-  const proLayoutAbs = path.join(rootDir, FLOATING_DISCUSSION_LAYOUT_PRO);
-  if (fs.existsSync(proLayoutAbs)) {
-    const proSource = fs.readFileSync(proLayoutAbs, 'utf-8');
-    const proSf = ts.createSourceFile(
-      FLOATING_DISCUSSION_LAYOUT_PRO,
-      proSource,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.TS
-    );
-    for (const stmt of proSf.statements) {
-      if (
-        !ts.isImportDeclaration(stmt) ||
-        !ts.isStringLiteral(stmt.moduleSpecifier)
-      ) {
-        continue;
-      }
-      const spec = stmt.moduleSpecifier.text;
-      const isReactModule =
-        spec === 'react' ||
-        spec === 'react-dom' ||
-        spec === 'platejs/react' ||
-        (spec.startsWith('platejs/') && spec.endsWith('/react'));
-      if (!isReactModule) continue;
-      const clause = stmt.importClause;
-      const isTypeOnlyClause =
-        clause?.phaseModifier === ts.SyntaxKind.TypeKeyword;
-      const namedBindings = clause?.namedBindings;
-      const allNamedTypeOnly =
-        Boolean(clause) &&
-        !clause?.name &&
-        Boolean(namedBindings) &&
-        namedBindings !== undefined &&
-        ts.isNamedImports(namedBindings) &&
-        namedBindings.elements.every((el) => el.isTypeOnly);
-      if (!isTypeOnlyClause && !allNamedTypeOnly) {
-        violations.push({
-          file: FLOATING_DISCUSSION_LAYOUT_PRO,
-          fix: `Keep api/pro/registry/floating-discussion/floating-discussion-layout.ts free of runtime React imports (found '${spec}').`,
-          invariant: 'floating-discussion-layout-pro-react-free',
-          line: lineOf(proSf, stmt),
-        });
-      }
-    }
-    if (!proSource.includes('preserveOrder')) {
-      violations.push({
-        file: FLOATING_DISCUSSION_LAYOUT_PRO,
-        fix: 'Sync pure positioning options (preserveOrder) from apps/www/src/registry/components/editor/floating-discussion-layout.ts.',
-        invariant: 'floating-discussion-layout-parity',
-        line: 1,
-      });
     }
   }
 

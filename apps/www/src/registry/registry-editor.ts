@@ -286,6 +286,23 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Shared emoji reaction pills and picker options for comment threads and editor comments.',
+    files: [
+      {
+        path: 'components/editor/comment-reactions.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/comment' }],
+      examples: ['comment-demo'],
+    },
+    name: 'comment-reactions',
+    title: 'Comment Reactions',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Single embeddable comment thread with resolve status, reactions, inline edit and delete, mention highlights, attachment chips, and a composer slot.',
     files: [
       {

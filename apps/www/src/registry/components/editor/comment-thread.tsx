@@ -20,6 +20,11 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  CommentReactionPickerOptions,
+  CommentReactionPills,
+  DEFAULT_COMMENT_REACTIONS,
+} from '@/registry/components/editor/comment-reactions';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 export type CommentThreadReaction = Readonly<{
@@ -68,7 +73,7 @@ export type CommentThreadProps = Omit<
 };
 
 const QUICK_REACTIONS = ['👍', '✅', '👀', '🔥'] as const;
-const MORE_REACTIONS = ['👍', '❤️', '👀', '🎉', '😂', '🚀', '✅', '🔥'];
+const MORE_REACTIONS = [...DEFAULT_COMMENT_REACTIONS, '✅', '🔥'] as const;
 
 const AVATAR_PALETTE = [
   'bg-violet-600',
@@ -236,25 +241,16 @@ function MessageActions({
             <SmilePlusIcon className="size-4" />
           </button>
         </PopoverTrigger>
-        <PopoverContent
-          align="end"
-          className="flex w-auto flex-wrap gap-px p-1"
-          sideOffset={6}
-        >
-          {MORE_REACTIONS.map((emoji) => (
-            <button
-              key={emoji}
-              aria-label={`React with ${emoji}`}
-              className={ACTION}
-              type="button"
-              onClick={() => {
-                onReact(emoji);
-                setPickerOpen(false);
-              }}
-            >
-              {emoji}
-            </button>
-          ))}
+        <PopoverContent align="end" className="w-auto p-1" sideOffset={6}>
+          <CommentReactionPickerOptions
+            className="flex-wrap gap-px"
+            emojis={MORE_REACTIONS}
+            itemClassName={ACTION}
+            onSelect={(emoji) => {
+              onReact(emoji);
+              setPickerOpen(false);
+            }}
+          />
         </PopoverContent>
       </Popover>
       {mine && (
@@ -289,32 +285,17 @@ function ReactionPills({
   reactions: readonly CommentThreadReaction[];
   onReact: (emoji: string) => void;
 }) {
-  if (reactions.length === 0) return null;
-
   return (
-    <div
-      className="mt-1 flex flex-wrap items-center gap-1"
-      data-slot="comment-thread-reactions"
-    >
-      {reactions.map((reaction) => (
-        <button
-          key={reaction.emoji}
-          aria-label={`${reaction.emoji} ${reaction.count}`}
-          aria-pressed={reaction.mine}
-          className={cn(
-            'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-xs leading-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-            reaction.mine
-              ? 'border-sky-500/50 bg-sky-500/10 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200'
-              : 'border-transparent bg-muted text-muted-foreground hover:border-border hover:bg-background'
-          )}
-          type="button"
-          onClick={() => onReact(reaction.emoji)}
-        >
-          <span className="text-[13px]">{reaction.emoji}</span>
-          <span className="font-medium tabular-nums">{reaction.count}</span>
-        </button>
-      ))}
-    </div>
+    <CommentReactionPills
+      activeClassName="border-sky-500/50 bg-sky-500/10 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200"
+      className="mt-1"
+      dataSlot="comment-thread-reactions"
+      getAriaLabel={(reaction) => `${reaction.emoji} ${reaction.count}`}
+      inactiveClassName="border-transparent bg-muted text-muted-foreground hover:border-border hover:bg-background"
+      onToggle={onReact}
+      pillClassName="h-6 px-2 [&>span:first-child]:text-[13px] [&>span:last-child]:font-medium"
+      reactions={reactions}
+    />
   );
 }
 

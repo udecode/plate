@@ -818,6 +818,10 @@ export const registryFeatures: Registry['items'] = [
         path: 'components/editor/comment.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/comment-composer.tsx',
+        type: 'registry:component',
+      },
     ],
     name: 'comment',
     description:

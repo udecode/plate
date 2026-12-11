@@ -1,0 +1,941 @@
+'use client';
+
+import { cn } from 'cn';
+import {
+  ArrowUpIcon,
+  AtSignIcon,
+  CheckIcon,
+  Loader2Icon,
+  PaperclipIcon,
+  XIcon,
+} from 'lucide-react';
+import {
+  getEditorRuntimeOwner,
+  getLinkHref,
+  LinkRules,
+  NodeApi,
+  TextApi,
+  type Value,
+} from 'platejs';
+import {
+  type CommentInvalidReason,
+  type CommentMutationResult,
+  fitCommentBody,
+} from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments/react';
+import { isComposingKeyEvent } from 'platejs/dom';
+import {
+  EditorElement,
+  type EditorElementProps,
+  EditorRoot,
+  LinkPlugin,
+  useCreateEditor,
+  useEditor,
+  useEditorReadOnly,
+  useIsomorphicLayoutEffect,
+} from 'platejs/react';
+import * as React from 'react';
+
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
+
+import { Editor, EditorContainer } from './editor';
+import { getUserInitials, useUser, useUserDirectory } from './user-directory';
+
+function CommentLinkElement(props: EditorElementProps<typeof LinkPlugin>) {
+  const href = getLinkHref(props.element.url);
+
+  return (
+    <EditorElement
+      {...props}
+      as="a"
+      attributes={{
+        ...props.attributes,
+        ...(href
+          ? { href, rel: 'noopener noreferrer', target: '_blank' }
+          : undefined),
+      }}
+      className="font-medium text-primary underline decoration-primary/50 underline-offset-4 transition-colors hover:decoration-primary"
+    >
+      {props.children}
+    </EditorElement>
+  );
+}
+
+const CommentComposerPlugins = [
+  ...BasicMarksKit,
+  LinkPlugin.configure({
+    component: CommentLinkElement,
+    inputRules: [
+      LinkRules.markdown(),
+      LinkRules.autolink({ variant: 'paste' }),
+      LinkRules.autolink({ variant: 'space' }),
+      LinkRules.autolink({ variant: 'break' }),
+    ],
+  }),
+];
+
+export const createCommentValue = (text = ''): Value => [
+  { children: [{ text }], type: 'paragraph' },
+];
+
+export const getCommentText = (body: Value) =>
+  body.map((node) => NodeApi.string(node)).join('\n');
+
+const normalizeBody = (body: Value): Value | null =>
+  getCommentText(body).trim() ? body : null;
+
+const pendingDraftKey = (pendingId: string) => `pending:${pendingId}`;
+const replyDraftKey = (threadId: string) => `reply:${threadId}`;
+
+type DraftStoreEntry = {
+  drafts: Map<string, Value>;
+  listeners: Set<() => void>;
+  pendingPruneEditor?: object;
+  unsubscribePending?: () => void;
+  unsubscribeThreads?: () => void;
+};
+
+const commentDraftsByOwner = new WeakMap<object, DraftStoreEntry>();
+
+const getDraftOwner = (editor: ReturnType<typeof useEditor>): object => {
+  try {
+    return getEditorRuntimeOwner(editor);
+  } catch {
+    return editor;
+  }
+};
+
+const getOrCreateDraftEntry = (owner: object): DraftStoreEntry => {
+  let entry = commentDraftsByOwner.get(owner);
+  if (!entry) {
+    entry = {
+      drafts: new Map(),
+      listeners: new Set(),
+    };
+    commentDraftsByOwner.set(owner, entry);
+  }
+  return entry;
+};
+
+const notifyDraftEntry = (entry: DraftStoreEntry) => {
+  for (const listener of [...entry.listeners]) {
+    listener();
+  }
+};
+
+const cleanupDraftEntryIfEmpty = (owner: object, entry: DraftStoreEntry) => {
+  if (entry.drafts.size > 0 || entry.listeners.size > 0) return;
+  entry.unsubscribeThreads?.();
+  entry.unsubscribePending?.();
+  entry.pendingPruneEditor = undefined;
+  entry.unsubscribeThreads = undefined;
+  entry.unsubscribePending = undefined;
+  commentDraftsByOwner.delete(owner);
+};
+
+const ensureThreadDraftPruning = (
+  editor: ReturnType<typeof useEditor>,
+  owner: object,
+  entry: DraftStoreEntry
+) => {
+  if (entry.unsubscribeThreads) return;
+  const portal = editor.plugin(CommentsPlugin);
+  if (!portal.installed) return;
+  const comments = portal.api;
+  entry.unsubscribeThreads = comments.subscribeSnapshot(() => {
+    const existingIds = new Set(comments.getSnapshot().threadIds);
+    let changed = false;
+    for (const key of [...entry.drafts.keys()]) {
+      if (!key.startsWith('reply:')) continue;
+      const threadId = key.slice('reply:'.length);
+      if (!existingIds.has(threadId)) {
+        entry.drafts.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) {
+      notifyDraftEntry(entry);
+      cleanupDraftEntryIfEmpty(owner, entry);
+    }
+  });
+};
+
+const ensurePendingDraftPruning = (
+  editor: ReturnType<typeof useEditor>,
+  owner: object,
+  entry: DraftStoreEntry,
+  pendingId: string
+) => {
+  if (entry.unsubscribePending && entry.pendingPruneEditor === editor) return;
+  const portal = editor.plugin(CommentsPlugin);
+  if (!portal.installed) return;
+  const comments = portal.api;
+  // Only bind pending pruning to an unmasked view observing this pending ID.
+  if (comments.getSnapshot().pending?.id !== pendingId) return;
+  entry.unsubscribePending?.();
+  entry.pendingPruneEditor = editor;
+  entry.unsubscribePending = comments.subscribeSnapshot(() => {
+    const activePendingId = comments.getSnapshot().pending?.id ?? null;
+    let changed = false;
+    for (const key of [...entry.drafts.keys()]) {
+      if (!key.startsWith('pending:')) continue;
+      const id = key.slice('pending:'.length);
+      if (id !== activePendingId) {
+        entry.drafts.delete(key);
+        changed = true;
+      }
+    }
+    if (activePendingId === null) {
+      entry.unsubscribePending?.();
+      entry.unsubscribePending = undefined;
+      entry.pendingPruneEditor = undefined;
+    }
+    if (changed) {
+      notifyDraftEntry(entry);
+      cleanupDraftEntryIfEmpty(owner, entry);
+    }
+  });
+};
+
+export const getReplyDraft = (
+  editor: ReturnType<typeof useEditor>,
+  threadId: string
+): Value | undefined =>
+  commentDraftsByOwner
+    .get(getDraftOwner(editor))
+    ?.drafts.get(replyDraftKey(threadId));
+
+export const setReplyDraft = (
+  editor: ReturnType<typeof useEditor>,
+  threadId: string,
+  body: Value | null
+) => {
+  const owner = getDraftOwner(editor);
+  const key = replyDraftKey(threadId);
+  const portal = editor.plugin(CommentsPlugin);
+  if (body && portal.installed && !portal.api.getThread(threadId)) {
+    const existing = commentDraftsByOwner.get(owner);
+    if (existing?.drafts.delete(key)) {
+      notifyDraftEntry(existing);
+      cleanupDraftEntryIfEmpty(owner, existing);
+    }
+    return;
+  }
+  if (!body) {
+    const entry = commentDraftsByOwner.get(owner);
+    if (!entry) return;
+    if (entry.drafts.delete(key)) {
+      notifyDraftEntry(entry);
+    }
+    cleanupDraftEntryIfEmpty(owner, entry);
+    return;
+  }
+  const entry = getOrCreateDraftEntry(owner);
+  ensureThreadDraftPruning(editor, owner, entry);
+  const previous = entry.drafts.get(key);
+  entry.drafts.set(key, body);
+  if (previous !== body) {
+    notifyDraftEntry(entry);
+  }
+};
+
+export const useHasReplyDraft = (
+  editor: ReturnType<typeof useEditor>,
+  threadId: string
+): boolean => {
+  const owner = getDraftOwner(editor);
+  const key = replyDraftKey(threadId);
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      const entry = getOrCreateDraftEntry(owner);
+      entry.listeners.add(listener);
+      return () => {
+        entry.listeners.delete(listener);
+        cleanupDraftEntryIfEmpty(owner, entry);
+      };
+    },
+    [owner]
+  );
+  const getSnapshot = React.useCallback(
+    () => Boolean(commentDraftsByOwner.get(owner)?.drafts.has(key)),
+    [key, owner]
+  );
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, () => false);
+};
+
+export const getPendingCommentDraft = (
+  editor: ReturnType<typeof useEditor>,
+  pendingId: string
+): Value | undefined =>
+  commentDraftsByOwner
+    .get(getDraftOwner(editor))
+    ?.drafts.get(pendingDraftKey(pendingId));
+
+export const setPendingCommentDraft = (
+  editor: ReturnType<typeof useEditor>,
+  pendingId: string,
+  body: Value | null
+) => {
+  const owner = getDraftOwner(editor);
+  const key = pendingDraftKey(pendingId);
+  const portal = editor.plugin(CommentsPlugin);
+  if (
+    body &&
+    portal.installed &&
+    portal.api.getSnapshot().pending?.id !== pendingId
+  ) {
+    const existing = commentDraftsByOwner.get(owner);
+    if (existing?.drafts.delete(key)) {
+      notifyDraftEntry(existing);
+      cleanupDraftEntryIfEmpty(owner, existing);
+    }
+    return;
+  }
+  if (!body) {
+    const entry = commentDraftsByOwner.get(owner);
+    if (!entry) return;
+    if (entry.drafts.delete(key)) {
+      notifyDraftEntry(entry);
+    }
+    cleanupDraftEntryIfEmpty(owner, entry);
+    return;
+  }
+  const entry = getOrCreateDraftEntry(owner);
+  ensurePendingDraftPruning(editor, owner, entry, pendingId);
+  const previous = entry.drafts.get(key);
+  entry.drafts.set(key, body);
+  if (previous !== body) {
+    notifyDraftEntry(entry);
+  }
+};
+
+const COMMENT_INVALID_REASONS: Record<CommentInvalidReason, string> = {
+  'ambiguous-quote': 'The quoted text appears more than once.',
+  'anchor-unavailable': 'The commented text is no longer in the document.',
+  'document-view': 'Comments cannot change in this document view.',
+  'duplicate-id': 'A comment with this ID already exists.',
+  'element-not-found': 'The commented block is no longer in the document.',
+  'empty-body': 'The comment is empty.',
+  'empty-range': 'Select some text to comment on.',
+  'invalid-data': 'The comment data is invalid.',
+  'invalid-id': 'The comment ID is invalid.',
+  'invalid-occurrence': 'The quoted text match is invalid.',
+  'invalid-projection': 'Comments cannot be placed in this view.',
+  'invalid-range': 'The selected range is invalid.',
+  'invalid-target': 'The comment target is invalid.',
+  'message-not-found': 'This comment no longer exists.',
+  'no-pending-comment': 'There is no pending comment to save.',
+  'not-resolved': 'This thread is already open.',
+  'occurrence-out-of-range': 'The quoted text is no longer in the document.',
+  'quote-not-found': 'The quoted text is no longer in the document.',
+  'root-not-found': 'The commented section is no longer in the document.',
+  'thread-not-found': 'This thread no longer exists.',
+  'thread-resolved': 'This thread is resolved. Reopen it first.',
+  'wrong-root': 'The comment belongs to another part of the document.',
+};
+
+export const describeCommentFailure = (
+  failure: Exclude<CommentMutationResult<unknown>, { status: 'applied' }>
+) =>
+  failure.status === 'invalid'
+    ? COMMENT_INVALID_REASONS[failure.reason]
+    : failure.status === 'rejected'
+      ? failure.code
+        ? `The comment service refused the change (${failure.code}).`
+        : 'The comment service refused the change.'
+      : failure.status === 'stale'
+        ? 'The thread changed elsewhere. Try again.'
+        : 'The request was cancelled.';
+
+export const describeCommentError = (error: unknown) =>
+  error instanceof Error && error.message
+    ? error.message
+    : 'Something went wrong. Try again.';
+
+export function CommentError({ message }: { message: string }) {
+  return (
+    <p className="text-xs text-destructive" role="alert">
+      Could not save comment. {message}
+    </p>
+  );
+}
+
+export function CommentComposer(props: {
+  ariaLabel: string;
+  onSubmit: (body: Value) => Promise<CommentMutationResult<string | undefined>>;
+  placeholder: string;
+  autoFocus?: boolean;
+  className?: string;
+  focusRef?: React.RefObject<(() => void) | null>;
+  initialBody?: Value;
+  onAttach?: (files: File[]) => void;
+  onCancel?: () => void;
+  onDraftChange?: (body: Value | null) => void;
+  onInteractionChange?: (blocked: boolean) => void;
+  /** `card` draws its own floating card; `inline` sits flush inside a host card. */
+  variant?: 'card' | 'inline';
+}) {
+  return <CommentInput {...props} showAvatar />;
+}
+
+export const isFocusLostOrOnAncestor = (
+  container: HTMLElement | null,
+  active: Element | null
+) => {
+  const doc = container?.ownerDocument ?? document;
+
+  return (
+    !active ||
+    active === doc.body ||
+    active === doc.documentElement ||
+    !active.isConnected ||
+    (container !== null &&
+      active !== container &&
+      container.ownerDocument === active.ownerDocument &&
+      active.contains(container))
+  );
+};
+
+const shouldRestoreComposerFocus = (
+  form: HTMLFormElement | null,
+  active: Element | null
+) =>
+  isFocusLostOrOnAncestor(form, active) ||
+  Boolean(form && active && form.contains(active));
+
+function CommentFocusRestorer({
+  focusRef,
+  formRef,
+  restoreTick,
+}: {
+  focusRef?: React.RefObject<(() => void) | null>;
+  formRef: React.RefObject<HTMLFormElement | null>;
+  restoreTick: number;
+}) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const handledTickRef = React.useRef(0);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!focusRef) return undefined;
+    focusRef.current = () => {
+      if (!editor.read.view.isReadOnly()) {
+        editor.api.dom.focus();
+      }
+    };
+    return () => {
+      focusRef.current = null;
+    };
+  }, [editor, focusRef]);
+
+  React.useEffect(() => {
+    if (readOnly || restoreTick === handledTickRef.current) return;
+    handledTickRef.current = restoreTick;
+
+    if (shouldRestoreComposerFocus(formRef.current, document.activeElement)) {
+      editor.api.dom.focus();
+    }
+  }, [editor, formRef, readOnly, restoreTick]);
+
+  return null;
+}
+
+export function CommentInput({
+  ariaLabel,
+  autoFocus = false,
+  className,
+  focusRef,
+  initialBody,
+  onAttach,
+  onCancel,
+  onDraftChange,
+  onInteractionChange,
+  onSubmit,
+  placeholder,
+  showAvatar,
+  skipUnchangedSubmit = false,
+  variant = 'card',
+}: {
+  ariaLabel: string;
+  onSubmit: (body: Value) => Promise<CommentMutationResult<string | undefined>>;
+  placeholder: string;
+  showAvatar: boolean;
+  autoFocus?: boolean;
+  className?: string;
+  focusRef?: React.RefObject<(() => void) | null>;
+  initialBody?: Value;
+  onAttach?: (files: File[]) => void;
+  onCancel?: () => void;
+  onDraftChange?: (body: Value | null) => void;
+  onInteractionChange?: (blocked: boolean) => void;
+  skipUnchangedSubmit?: boolean;
+  variant?: 'card' | 'inline';
+}) {
+  const hostEditor = useEditor();
+  const currentUser = useUser(hostEditor.userId);
+  const userDirectory = useUserDirectory();
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const commentEditor = useCreateEditor(
+    {
+      plugins: CommentComposerPlugins,
+      initialValue: ({ editor: target }) =>
+        fitCommentBody(initialBody ?? createCommentValue(), {
+          from: hostEditor,
+          to: target,
+        }),
+    },
+    []
+  );
+  const [canSubmit, setCanSubmit] = React.useState(() =>
+    Boolean(normalizeBody(commentEditor.read.value().children))
+  );
+  const [saving, setSaving] = React.useState(false);
+  const [failure, setFailure] = React.useState<string | null>(null);
+  const submitting = React.useRef(false);
+  const resetting = React.useRef(false);
+  const dirtyRef = React.useRef(false);
+  const unmountedRef = React.useRef(false);
+  const draftChangeRef = React.useRef(onDraftChange);
+  const interactionChangeRef = React.useRef(onInteractionChange);
+  const formRef = React.useRef<HTMLFormElement>(null);
+  const [focusRestoreTick, setFocusRestoreTick] = React.useState(0);
+  const [focused, setFocused] = React.useState(autoFocus);
+  const [mentionMenuOpen, setMentionMenuOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    draftChangeRef.current = onDraftChange;
+  }, [onDraftChange]);
+
+  React.useEffect(() => {
+    interactionChangeRef.current = onInteractionChange;
+  }, [onInteractionChange]);
+
+  React.useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      interactionChangeRef.current?.(false);
+    };
+  }, []);
+
+  const reportInteraction = React.useCallback((blocked: boolean) => {
+    if (unmountedRef.current) return;
+    interactionChangeRef.current?.(blocked);
+  }, []);
+
+  const cancel = () => {
+    draftChangeRef.current?.(null);
+    reportInteraction(false);
+    onCancel?.();
+  };
+  const insertText = (text: string) => {
+    if (submitting.current) return;
+    commentEditor.update((tx) => {
+      // A composer opened by a button press has no caret yet; write at its end.
+      const { children } = commentEditor.read.value();
+      const lastBlock = children.length - 1;
+      if (!commentEditor.read.selection() && lastBlock >= 0) {
+        const [leaf, path] = NodeApi.last(children[lastBlock], []);
+        const end = {
+          offset: TextApi.isText(leaf) ? leaf.text.length : 0,
+          path: [lastBlock, ...path],
+        };
+        tx.selection.set({ anchor: end, focus: end });
+      }
+      tx.text.insert(text);
+    });
+    commentEditor.api.dom.focus();
+  };
+  const mentionUsers = Object.values(userDirectory.getUsers()).filter(
+    (user) => user.id !== hostEditor.userId
+  );
+  const submit = async () => {
+    if (submitting.current) return;
+    if (skipUnchangedSubmit && !dirtyRef.current) {
+      cancel();
+      return;
+    }
+    const nextBody = normalizeBody(commentEditor.read.value().children);
+    if (!nextBody) return;
+    const shouldRestoreFocus = shouldRestoreComposerFocus(
+      formRef.current,
+      document.activeElement
+    );
+    if (shouldRestoreFocus) {
+      formRef.current?.focus({ preventScroll: true });
+    }
+    submitting.current = true;
+    setSaving(true);
+    setFailure(null);
+    reportInteraction(true);
+    let applied = false;
+    try {
+      const saved = await onSubmit(nextBody);
+      if (saved.status !== 'applied') {
+        setFailure(describeCommentFailure(saved));
+        return;
+      }
+      applied = true;
+      dirtyRef.current = false;
+      draftChangeRef.current?.(null);
+      setCanSubmit(false);
+      if (!unmountedRef.current) {
+        resetting.current = true;
+        try {
+          commentEditor.update({ history: 'skip' }).value.replace({
+            children: createCommentValue(),
+            selection: null,
+          });
+        } finally {
+          resetting.current = false;
+        }
+      }
+    } catch (error) {
+      setFailure(describeCommentError(error));
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+      if (shouldRestoreFocus && !unmountedRef.current) {
+        setFocusRestoreTick((tick) => tick + 1);
+      }
+      reportInteraction(
+        applied
+          ? false
+          : Boolean(normalizeBody(commentEditor.read.value().children))
+      );
+    }
+  };
+  const showToolbar =
+    variant !== 'inline' ||
+    focused ||
+    canSubmit ||
+    saving ||
+    Boolean(failure) ||
+    mentionMenuOpen ||
+    Boolean(onCancel);
+  const editorField = (
+    <Editor
+      aria-keyshortcuts={onCancel ? 'Escape' : undefined}
+      aria-label={ariaLabel}
+      autoComplete="off"
+      autoFocus={autoFocus}
+      enterKeyHint="send"
+      className={cn(
+        'placeholder:text-muted-foreground **:data-editor-placeholder:text-muted-foreground',
+        showAvatar
+          ? 'min-h-[24px] w-full py-0.5 leading-5'
+          : 'min-h-[24px] min-w-0 grow basis-0 py-0.5 leading-5',
+        saving &&
+          '**:data-editor-inactive-selection-caret:hidden **:data-editor-inactive-selection:bg-transparent'
+      )}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && onCancel && !submitting.current) {
+          event.preventDefault();
+          cancel();
+          return true;
+        }
+        if (
+          event.key === 'Enter' &&
+          !event.shiftKey &&
+          !isComposingKeyEvent(event)
+        ) {
+          event.preventDefault();
+          void submit();
+          return true;
+        }
+        return undefined;
+      }}
+      placeholder={placeholder}
+      variant="comment"
+    />
+  );
+
+  return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Keyboard shortcut container: Escape cancels from any control inside the composer, not only the editor.
+    <form
+      ref={formRef}
+      aria-busy={saving}
+      className={cn(
+        'flex w-full items-center gap-2 outline-none',
+        !showAvatar &&
+          'rounded-lg border border-border/80 bg-muted/30 px-2.5 py-1.5 transition-colors focus-within:border-foreground/20',
+        showAvatar &&
+          variant === 'card' &&
+          'rounded-xl border border-border bg-popover px-3 py-2 shadow-sm transition-colors focus-within:border-foreground/25 focus-within:ring-1 focus-within:ring-ring/20',
+        showAvatar && variant === 'inline' && 'bg-transparent',
+        className
+      )}
+      data-editor-keep-selection-visible
+      data-expanded={
+        showAvatar && variant === 'inline'
+          ? showToolbar
+            ? 'true'
+            : 'false'
+          : undefined
+      }
+      data-saving={saving ? '' : undefined}
+      data-slot="comment-composer"
+      data-variant={showAvatar ? variant : 'edit'}
+      tabIndex={-1}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setFocused(false);
+        }
+      }}
+      onFocus={() => setFocused(true)}
+      onKeyDown={(event) => {
+        if (
+          event.key !== 'Escape' ||
+          event.defaultPrevented ||
+          !onCancel ||
+          submitting.current ||
+          !(event.target instanceof Node) ||
+          !event.currentTarget.contains(event.target)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        cancel();
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="relative flex min-w-0 grow flex-col gap-1">
+        <EditorRoot
+          editor={commentEditor}
+          readOnly={saving}
+          onValueChange={({ value }) => {
+            if (resetting.current || unmountedRef.current) return;
+            dirtyRef.current = true;
+            const nextBody = normalizeBody(value.children);
+            const nextCanSubmit = Boolean(nextBody);
+            setCanSubmit(nextCanSubmit);
+            draftChangeRef.current?.(nextBody);
+            reportInteraction(nextCanSubmit || submitting.current);
+          }}
+        >
+          <CommentFocusRestorer
+            focusRef={focusRef}
+            formRef={formRef}
+            restoreTick={focusRestoreTick}
+          />
+          {showAvatar ? (
+            <div className="flex items-start gap-2">
+              <Avatar
+                className={cn(
+                  'mt-0.5 shrink-0',
+                  variant === 'inline' ? 'size-5' : 'size-6'
+                )}
+              >
+                <AvatarImage
+                  alt={currentUser?.name}
+                  src={currentUser?.avatarUrl}
+                />
+                <AvatarFallback className="text-xs font-medium">
+                  {getUserInitials(currentUser?.name)}
+                </AvatarFallback>
+              </Avatar>
+              <EditorContainer
+                className={cn(
+                  'min-w-0 flex-1 p-0 transition-opacity',
+                  saving && 'opacity-65'
+                )}
+                variant="comment"
+              >
+                {editorField}
+              </EditorContainer>
+            </div>
+          ) : (
+            <EditorContainer
+              className={cn('transition-opacity', saving && 'opacity-65')}
+              variant="comment"
+            >
+              {editorField}
+
+              {onCancel && (
+                <div className="flex shrink-0 items-center gap-1 self-end">
+                  <Button
+                    aria-label="Cancel comment"
+                    className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
+                    data-ink-passthrough=""
+                    disabled={saving}
+                    onClick={cancel}
+                    size="icon"
+                    title="Cancel (Esc)"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <XIcon className="size-3.5 stroke-[2.5]" />
+                  </Button>
+                  <Button
+                    aria-label="Send comment"
+                    className={cn(
+                      'extend-touch-target size-6 rounded-full disabled:opacity-100',
+                      saving
+                        ? 'cursor-default bg-primary/80 text-primary-foreground'
+                        : canSubmit
+                          ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                          : 'bg-muted text-muted-foreground'
+                    )}
+                    data-ink-passthrough=""
+                    disabled={!canSubmit || saving}
+                    size="icon"
+                    type="submit"
+                    variant="ghost"
+                  >
+                    {saving ? (
+                      <Loader2Icon className="size-3.5 animate-spin" />
+                    ) : (
+                      <CheckIcon className="size-3.5 stroke-[2.5]" />
+                    )}
+                  </Button>
+                </div>
+              )}
+            </EditorContainer>
+          )}
+
+          {showAvatar && showToolbar && (
+            <div
+              className={cn(
+                'mt-0.5 flex items-center justify-between gap-1',
+                variant === 'inline' ? 'ps-7' : 'ps-8'
+              )}
+            >
+              <div
+                className={cn(
+                  'flex items-center gap-0.5 transition-opacity',
+                  saving && 'pointer-events-none opacity-40'
+                )}
+              >
+                <input
+                  aria-hidden="true"
+                  className="hidden"
+                  multiple
+                  onChange={(event) => {
+                    const files = [...(event.currentTarget.files ?? [])];
+                    event.currentTarget.value = '';
+                    if (files.length === 0) return;
+                    if (onAttach) onAttach(files);
+                    else {
+                      insertText(
+                        files.map((file) => `[${file.name}] `).join('')
+                      );
+                    }
+                  }}
+                  ref={fileInputRef}
+                  tabIndex={-1}
+                  type="file"
+                />
+                <Button
+                  aria-label="Attach file"
+                  className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
+                  data-ink-passthrough=""
+                  disabled={saving}
+                  onClick={() => fileInputRef.current?.click()}
+                  size="icon"
+                  title="Attach file"
+                  type="button"
+                  variant="ghost"
+                >
+                  <PaperclipIcon className="size-3.5" />
+                </Button>
+                {mentionUsers.length > 0 ? (
+                  <DropdownMenu
+                    modal={false}
+                    open={mentionMenuOpen}
+                    onOpenChange={setMentionMenuOpen}
+                  >
+                    <DropdownMenuTrigger>
+                      <Button
+                        aria-label="Mention someone"
+                        className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
+                        data-ink-passthrough=""
+                        disabled={saving}
+                        size="icon"
+                        title="Mention someone"
+                        type="button"
+                        variant="ghost"
+                      >
+                        <AtSignIcon className="size-3.5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-48">
+                      <DropdownMenuGroup>
+                        {mentionUsers.map((user) => (
+                          <DropdownMenuItem
+                            key={user.id}
+                            onClick={() => insertText(`@${user.name} `)}
+                          >
+                            <Avatar className="size-5">
+                              <AvatarImage
+                                alt={user.name}
+                                src={user.avatarUrl}
+                              />
+                              <AvatarFallback className="text-xs font-medium">
+                                {getUserInitials(user.name)}
+                              </AvatarFallback>
+                            </Avatar>
+                            <span className="truncate">{user.name}</span>
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : (
+                  <Button
+                    aria-label="Mention someone"
+                    className="extend-touch-target size-6 text-muted-foreground hover:text-foreground"
+                    data-ink-passthrough=""
+                    disabled={saving}
+                    onClick={() => insertText('@')}
+                    size="icon"
+                    title="Mention someone"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <AtSignIcon className="size-3.5" />
+                  </Button>
+                )}
+              </div>
+              <Button
+                aria-label="Send comment"
+                className={cn(
+                  'extend-touch-target size-6 rounded-full disabled:opacity-100',
+                  saving
+                    ? 'cursor-default bg-primary/80 text-primary-foreground'
+                    : canSubmit
+                      ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                      : 'bg-muted text-muted-foreground'
+                )}
+                data-ink-passthrough=""
+                disabled={!canSubmit || saving}
+                size="icon"
+                type="submit"
+                variant="ghost"
+              >
+                {saving ? (
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                ) : (
+                  <ArrowUpIcon className="size-3.5 stroke-[2.5]" />
+                )}
+              </Button>
+            </div>
+          )}
+        </EditorRoot>
+        {failure && <CommentError message={failure} />}
+      </div>
+    </form>
+  );
+}

@@ -301,7 +301,10 @@
     },
     {
       "name": "comment",
-      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/comment-composer.tsx",
+        "apps/www/src/registry/components/editor/comment.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },
