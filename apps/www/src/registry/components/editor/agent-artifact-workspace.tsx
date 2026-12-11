@@ -38,7 +38,9 @@ import {
   createEditorView,
   type EditorApplicationSchema,
   type EditorDocumentValue,
+  ElementApi,
   type PluginReference,
+  type Value,
 } from 'platejs';
 import { decideChange, writeProposal } from 'platejs/ai';
 import {
@@ -54,15 +56,18 @@ import {
   type ArtifactTurnStatus,
   type ArtifactTurnStopReason,
   appendArtifactCheckpoint,
+  buildArtifactTargetLabelMap,
   buildLocalArtifactFork,
   canonicalizeWorkspaceJson,
   computeStreamedWordDiff,
   countArtifactWords,
+  describeDocumentTarget,
   describeTarget,
   diffArtifactDesignRecords,
   diffWords,
   formatArtifactTurnStopMessage,
   formatReviewCommentChip,
+  humanizeArtifactBlockIds,
   listTargets,
   permissionTierRank,
   permissionTierToAgentAccess,
@@ -111,13 +116,17 @@ import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { CodeBlockKit } from '@/registry/components/editor/code-block';
 import { DocumentDiff } from '@/registry/components/editor/diff';
 import { EditorContainer } from '@/registry/components/editor/editor';
+import { EditorStatic } from '@/registry/components/editor/editor-static';
 import {
   escapeHtml,
   printHtmlDocument,
   readAppStyles,
   stripDarkClass,
 } from '@/registry/components/editor/export-document-shell';
+import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
+import { PromptMessageContent } from '@/registry/components/editor/prompt-cite';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import {
@@ -404,6 +413,8 @@ const DIFF_PLUGINS = [
   ArtifactDesignPlugin,
 ];
 
+const CHAT_MARKDOWN_PLUGINS = [...BaseEditorKit, InertRemoteMediaPlugin];
+
 // The design inspector styles one frame around the artifact content.
 const FRAME_ID = 'artifact-frame';
 
@@ -488,19 +499,13 @@ const toastOutcome = (
   }
 };
 
-// Renders through the static kit, loaded on demand so the workspace bundle
-// stays light. Print always uses white paper; HTML matches the app theme.
+// Print always uses white paper; HTML matches the app theme.
 const buildArtifactPage = async (
   editor: Editor,
   title: string,
   print: boolean
 ) => {
-  const [{ renderStaticHtml }, { BaseEditorKit }, { EditorStatic }] =
-    await Promise.all([
-      import('platejs/static'),
-      import('@/registry/components/editor/plugins-static'),
-      import('@/registry/components/editor/editor-static'),
-    ]);
+  const { renderStaticHtml } = await import('platejs/static');
   const result = await renderStaticHtml(editor, {
     component: EditorStatic,
     presentation: BaseEditorKit,
@@ -880,6 +885,7 @@ export function AgentArtifactWorkspace({
   const [activeExtraTabId, setActiveExtraTabId] = React.useState<string | null>(
     () => extraTabs?.find((item) => item.id === defaultTabId)?.id ?? null
   );
+  const markdownEditor = useCreateEditor({ plugins: CHAT_MARKDOWN_PLUGINS });
   const [extraHeaderTarget, setExtraHeaderTarget] =
     React.useState<HTMLDivElement | null>(null);
   const [layout, setLayout] = React.useState(defaultLayout);
@@ -1156,11 +1162,32 @@ export function AgentArtifactWorkspace({
     };
   }, [resolveShare]);
 
-  const allArtifacts = forks.length > 0 ? [...artifacts, ...forks] : artifacts;
+  const allArtifacts = React.useMemo(
+    () => (forks.length > 0 ? [...artifacts, ...forks] : artifacts),
+    [artifacts, forks]
+  );
+  const targetLabels = React.useMemo(() => {
+    const merged: Record<string, string> = {};
+
+    for (const item of allArtifacts) {
+      Object.assign(
+        merged,
+        buildArtifactTargetLabelMap(docs[item.id] ?? item.document, {
+          artifactTitle: item.title,
+        })
+      );
+    }
+
+    return merged;
+  }, [allArtifacts, docs]);
   const active =
     allArtifacts.find((item) => item.id === activeId) ?? allArtifacts[0];
 
   if (!active) return null;
+
+  const fallbackTargetLabel = active.title
+    ? `${active.title} paragraph`
+    : 'target paragraph';
 
   const activeExtraTab =
     extraTabs?.find((item) => item.id === activeExtraTabId) ?? null;
@@ -1552,14 +1579,19 @@ export function AgentArtifactWorkspace({
 
   const commentOnCaret = (editor: Editor) => {
     const selection = editor.read.selection();
+    const docValue = editor.read.value();
     const target = selection
-      ? targetAtPath(editor.read.value(), selection.anchor.path)
+      ? targetAtPath(docValue, selection.anchor.path)
       : null;
 
     if (!target) {
       setNotice('Click into a block, then comment on it.');
       return;
     }
+    const targetLabel =
+      describeDocumentTarget(docValue, target.id, {
+        artifactTitle: active.title,
+      }) ?? undefined;
     attachComment({
       artifactId: active.id,
       authorId: userId,
@@ -1570,6 +1602,7 @@ export function AgentArtifactWorkspace({
       lineEnd: target.line,
       lineStart: target.line,
       quote: target.text,
+      ...(targetLabel ? { targetLabel } : {}),
     });
   };
 
@@ -1618,19 +1651,29 @@ export function AgentArtifactWorkspace({
       });
     }
 
+    const currentDoc = editor.read.value();
     const before =
-      listTargets(editor.read.value()).find((item) => item.id === target.id)
-        ?.text ?? target.text;
+      listTargets(currentDoc).find((item) => item.id === target.id)?.text ??
+      target.text;
     const turnIndex = nextTurnIndex(artifact.id);
+    const humanTargetLabel =
+      describeDocumentTarget(currentDoc, target.id, {
+        artifactTitle: artifact.title,
+      }) ?? undefined;
     const sent = attached.map((item) => ({
       ...item,
       body: item.body || prompt || 'Rewrite this block.',
+      ...(item.targetLabel || humanTargetLabel
+        ? { targetLabel: item.targetLabel ?? humanTargetLabel }
+        : {}),
     }));
     const chips = sent.map((item) => formatReviewCommentChip(item));
     const changeId = nextId(`agent-${artifact.id}`);
     const userMessageId = nextId('message');
     const messageId = nextId('message');
-    const label = describeTarget(target, { style: 'quote' });
+    const label = humanTargetLabel
+      ? `the ${humanTargetLabel}`
+      : describeTarget(target, { style: 'quote' });
 
     setMessages((list) => [
       ...(list.length > 0 ? list : initialMessages),
@@ -1703,6 +1746,7 @@ export function AgentArtifactWorkspace({
         chips,
         prompt,
         signal: turn.controller.signal,
+        ...(humanTargetLabel ? { targetLabel: humanTargetLabel } : {}),
         text: [...chips.map((chip) => chip.safeText), prompt]
           .filter(Boolean)
           .join('\n'),
@@ -2543,40 +2587,57 @@ export function AgentArtifactWorkspace({
                       )}
                     >
                       {(messages.length > 0 ? messages : initialMessages).map(
-                        (message) => (
-                          <WorkspaceMessage
-                            key={message.id}
-                            actions={renderMessageActions?.(message)}
-                            activeArtifactId={active.id}
-                            body={renderMessageBody?.(message)}
-                            checkpoint={
-                              message.checkpointId
-                                ? history.checkpoints.find(
-                                    (item) => item.id === message.checkpointId
-                                  )
-                                : undefined
-                            }
-                            liveCheckpointId={
-                              message.turn
-                                ? history.checkpoints.findLast(
-                                    (item) =>
-                                      item.artifactId ===
-                                      message.turn?.artifactId
-                                  )?.id
-                                : undefined
-                            }
-                            message={message}
-                            onDecide={(action) =>
-                              decideTurn(editor, message, action)
-                            }
-                            onOpen={(artifactId) => selectArtifact(artifactId)}
-                            onPreview={previewVersion}
-                            onRetry={retryTurn(editor, message)}
-                            onToggleBookmark={toggleBookmark}
-                            previewId={activePreview?.checkpointId ?? null}
-                            titles={titles}
-                          />
-                        )
+                        (message) => {
+                          const displayMessage =
+                            message.role === 'agent'
+                              ? {
+                                  ...message,
+                                  text: humanizeArtifactBlockIds(
+                                    message.text,
+                                    targetLabels,
+                                    fallbackTargetLabel
+                                  ),
+                                }
+                              : message;
+
+                          return (
+                            <WorkspaceMessage
+                              key={message.id}
+                              actions={renderMessageActions?.(displayMessage)}
+                              activeArtifactId={active.id}
+                              body={renderMessageBody?.(displayMessage)}
+                              checkpoint={
+                                message.checkpointId
+                                  ? history.checkpoints.find(
+                                      (item) => item.id === message.checkpointId
+                                    )
+                                  : undefined
+                              }
+                              liveCheckpointId={
+                                message.turn
+                                  ? history.checkpoints.findLast(
+                                      (item) =>
+                                        item.artifactId ===
+                                        message.turn?.artifactId
+                                    )?.id
+                                  : undefined
+                              }
+                              markdownEditor={markdownEditor}
+                              message={displayMessage}
+                              onDecide={(action) =>
+                                decideTurn(editor, message, action)
+                              }
+                              onOpen={(artifactId) =>
+                                selectArtifact(artifactId)
+                              }
+                              onPreview={previewVersion}
+                              onRetry={retryTurn(editor, message)}
+                              onToggleBookmark={toggleBookmark}
+                              previewId={activePreview?.checkpointId ?? null}
+                              titles={titles}
+                            />
+                          );
+                        }
                       )}
                       {renderSlot(chatExtras, api)}
                       {layout === 'inline' ? (
@@ -3391,12 +3452,60 @@ function ReviewCommentButton({
   );
 }
 
+/**
+ * Renders assistant Markdown through Plate's static editor with inert remote
+ * media so bold, inline code, lists, and blockquotes format cleanly in chat.
+ */
+function WorkspaceMarkdown({
+  editor,
+  markdown,
+  messageId,
+}: {
+  editor: ReturnType<typeof useCreateEditor>;
+  markdown: string;
+  messageId: string;
+}) {
+  const fragment = React.useMemo<Value | undefined>(() => {
+    const parsed = parseMarkdown(markdown, {
+      lossPolicy: 'allow',
+      plugins: CHAT_MARKDOWN_PLUGINS,
+    });
+
+    if (!parsed.ok || !ElementApi.isElementList(parsed.document.children)) {
+      return undefined;
+    }
+
+    return parsed.document.children;
+  }, [markdown]);
+
+  return (
+    <div
+      className="min-w-0"
+      data-cite-kind="assistant"
+      data-cite-source={messageId}
+      data-slot="agent-workspace-markdown"
+    >
+      {fragment ? (
+        <EditorStatic
+          className="text-sm leading-6 [&_[data-editor-node=element]:first-child]:mt-0 [&_[data-editor-node=element]:first-child]:pt-0 [&_[data-editor-node=element]:last-child]:mb-0 [&_[data-editor-node=element]:last-child]:pb-0 [&_[data-slot=editor-content]]:p-0 [&_code]:text-[0.85em] [&_h1]:mt-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-1.5 [&_h3]:text-sm [&_h3]:font-semibold [&_strong]:font-semibold"
+          editor={editor}
+          fragment={fragment}
+          variant="none"
+        />
+      ) : (
+        <p className="whitespace-pre-wrap">{markdown}</p>
+      )}
+    </div>
+  );
+}
+
 function WorkspaceMessage({
   actions,
   activeArtifactId,
   body,
   checkpoint,
   liveCheckpointId,
+  markdownEditor,
   message,
   onDecide,
   onOpen,
@@ -3411,6 +3520,7 @@ function WorkspaceMessage({
   body?: React.ReactNode;
   checkpoint?: ArtifactCheckpoint;
   liveCheckpointId?: string;
+  markdownEditor: ReturnType<typeof useCreateEditor>;
   message: AgentWorkspaceMessage;
   onDecide: (action: 'accept' | 'reject') => void;
   onOpen: (artifactId: string) => void;
@@ -3446,7 +3556,7 @@ function WorkspaceMessage({
         ))}
         {message.text ? (
           <div className="rounded-2xl rounded-ee-sm bg-secondary px-3.5 py-2 text-sm leading-6 text-secondary-foreground">
-            {body ?? message.text}
+            {body ?? <PromptMessageContent text={message.text} />}
           </div>
         ) : null}
       </div>
@@ -3471,7 +3581,13 @@ function WorkspaceMessage({
           actions && 'pe-7'
         )}
       >
-        {body ?? <p>{message.text}</p>}
+        {body ?? (
+          <WorkspaceMarkdown
+            editor={markdownEditor}
+            markdown={message.text}
+            messageId={message.id}
+          />
+        )}
         {actions}
         {turn || checkpoint ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

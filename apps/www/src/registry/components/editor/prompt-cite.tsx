@@ -1,7 +1,15 @@
 'use client';
 
 import { cn } from 'cn';
-import { FileTextIcon, GlobeIcon, QuoteIcon } from 'lucide-react';
+import {
+  ChevronDownIcon,
+  FileCodeIcon,
+  FileTextIcon,
+  GlobeIcon,
+  ImageIcon,
+  PinIcon,
+  QuoteIcon,
+} from 'lucide-react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
@@ -14,14 +22,17 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from './floating-popover';
+import { MiddleTruncate } from './middle-truncate';
 import {
   createPromptCiteSelector,
   findPromptCiteText,
   parsePromptMessage,
+  parsePromptTurnMetadata,
   PROMPT_CITE_MAX_COMMENT_LENGTH,
   PROMPT_CITE_MAX_TEXT_LENGTH,
   type PromptCite,
   type PromptCiteSource,
+  type PromptMessageAttachment,
   promptCiteLabel,
 } from './prompt-message';
 
@@ -1013,7 +1024,40 @@ export function PromptCiteEmbed({
   );
 }
 
-/** Renders a sent prompt string with inline mentions and clickable `PromptCiteEmbed` cards. */
+const ATTACHMENT_CODE_FILE_RE =
+  /\.(?:md|mdx|json|jsonc|csv|tsv|ya?ml|toml|xml|html?|css|scss|[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|sql|graphql)$/i;
+
+const ATTACHMENT_CODE_MIME_RE =
+  /(?:json|csv|markdown|xml|yaml|javascript|typescript|x-sh|sql|html|css)/i;
+
+const META_CHIP_CLASS =
+  'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md border border-border/80 bg-background px-2 text-xs font-medium text-foreground shadow-2xs';
+
+function PromptAttachmentChipIcon({
+  attachment,
+}: {
+  attachment: PromptMessageAttachment;
+}) {
+  const iconClass = 'size-3 shrink-0 text-muted-foreground';
+
+  if (attachment.mimeType?.startsWith('image/')) {
+    return <ImageIcon aria-hidden className={iconClass} />;
+  }
+  if (
+    (attachment.mimeType &&
+      ATTACHMENT_CODE_MIME_RE.test(attachment.mimeType)) ||
+    ATTACHMENT_CODE_FILE_RE.test(attachment.name)
+  ) {
+    return <FileCodeIcon aria-hidden className={iconClass} />;
+  }
+
+  return <FileTextIcon aria-hidden className={iconClass} />;
+}
+
+/**
+ * Renders a sent prompt string with collapsed tool/attachment chips, inline
+ * mentions, and clickable `PromptCiteEmbed` cards.
+ */
 export function PromptMessageContent({
   className,
   mentionClassName,
@@ -1025,42 +1069,187 @@ export function PromptMessageContent({
   text: string;
   onJumpToCite?: (cite: PromptCite) => void;
 }) {
-  const parts = parsePromptMessage(text);
+  const [expandedAttachment, setExpandedAttachment] = React.useState<
+    number | null
+  >(null);
+  const meta = parsePromptTurnMetadata(text);
+  const parts = parsePromptMessage(meta.body);
+  const hasMeta =
+    meta.webSearch ||
+    meta.reviewComment ||
+    meta.skills.length > 0 ||
+    meta.attachments.length > 0;
 
-  if (parts.length === 0) return null;
+  if (!hasMeta && parts.length === 0) return null;
+
+  const activeAttachment =
+    expandedAttachment !== null
+      ? meta.attachments[expandedAttachment]
+      : undefined;
 
   return (
-    <div className={cn('min-w-0 whitespace-pre-wrap', className)}>
-      {parts.map((part, index) => {
-        if (part.type === 'text') {
-          return (
-            <React.Fragment key={`text-${index}`}>{part.text}</React.Fragment>
-          );
-        }
-        if (part.type === 'mention') {
-          return (
-            <span
-              key={`mention-${index}`}
-              className={cn(
-                'mx-0.5 inline-flex rounded-sm bg-background/80 px-1 font-medium text-foreground ring-1 ring-border',
-                mentionClassName
-              )}
-              data-mention-ref={part.ref}
-            >
-              @{part.label}
-            </span>
-          );
-        }
+    <div
+      className={cn(
+        'min-w-0',
+        hasMeta && parts.length > 0 && 'flex flex-col gap-1.5',
+        className
+      )}
+    >
+      {hasMeta ? (
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div
+            className="flex min-w-0 flex-wrap items-center gap-1.5"
+            data-slot="prompt-message-meta"
+          >
+            {meta.webSearch ? (
+              <span
+                className={META_CHIP_CLASS}
+                data-kind="web-search"
+                data-slot="prompt-meta-chip"
+              >
+                <GlobeIcon
+                  aria-hidden
+                  className="size-3 shrink-0 text-muted-foreground"
+                />
+                <span>Web search</span>
+              </span>
+            ) : null}
+            {meta.reviewComment ? (
+              <span
+                className={META_CHIP_CLASS}
+                data-kind="review-comment"
+                data-slot="prompt-meta-chip"
+              >
+                <QuoteIcon
+                  aria-hidden
+                  className="size-3 shrink-0 text-muted-foreground"
+                />
+                <span>Review note</span>
+              </span>
+            ) : null}
+            {meta.skills.map((skill) => (
+              <span
+                key={skill}
+                className={META_CHIP_CLASS}
+                data-kind="skill"
+                data-slot="prompt-meta-chip"
+              >
+                <PinIcon
+                  aria-hidden
+                  className="size-3 shrink-0 text-muted-foreground"
+                />
+                <span className="truncate">${skill}</span>
+              </span>
+            ))}
+            {meta.attachments.map((attachment, index) => {
+              const expandable = Boolean(attachment.body);
+              const expanded = expandedAttachment === index;
+              const content = (
+                <>
+                  <PromptAttachmentChipIcon attachment={attachment} />
+                  <span className="max-w-44 min-w-0">
+                    <MiddleTruncate title="">{attachment.name}</MiddleTruncate>
+                  </span>
+                  {attachment.sizeLabel ? (
+                    <span className="shrink-0 font-normal text-muted-foreground tabular-nums">
+                      {attachment.sizeLabel}
+                    </span>
+                  ) : null}
+                  {expandable ? (
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={cn(
+                        'size-3 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none',
+                        expanded && 'rotate-180'
+                      )}
+                    />
+                  ) : null}
+                </>
+              );
 
-        return (
-          <PromptCiteEmbed
-            // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never reorder.
-            key={`cite-${index}`}
-            cite={part.cite}
-            onJump={onJumpToCite}
-          />
-        );
-      })}
+              return expandable ? (
+                <button
+                  // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's attachments never reorder.
+                  key={`att-${attachment.name}-${index}`}
+                  aria-expanded={expanded}
+                  className={cn(
+                    META_CHIP_CLASS,
+                    'cursor-pointer transition-colors hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none'
+                  )}
+                  data-kind="attachment"
+                  data-slot="prompt-meta-chip"
+                  data-state={expanded ? 'open' : 'closed'}
+                  title={attachment.name}
+                  type="button"
+                  onClick={() =>
+                    setExpandedAttachment((prev) =>
+                      prev === index ? null : index
+                    )
+                  }
+                >
+                  {content}
+                </button>
+              ) : (
+                <span
+                  // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's attachments never reorder.
+                  key={`att-${attachment.name}-${index}`}
+                  className={META_CHIP_CLASS}
+                  data-kind="attachment"
+                  data-slot="prompt-meta-chip"
+                  title={attachment.name}
+                >
+                  {content}
+                </span>
+              );
+            })}
+          </div>
+          {activeAttachment?.body ? (
+            <pre
+              className="max-h-40 overflow-auto rounded-lg border border-border/80 bg-background px-2.5 py-2 text-start font-mono text-xs leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap text-muted-foreground"
+              data-slot="prompt-attachment-preview"
+            >
+              {activeAttachment.body}
+              {activeAttachment.truncated ? '\n…(truncated)' : ''}
+            </pre>
+          ) : null}
+        </div>
+      ) : null}
+      {parts.length > 0 ? (
+        <div className="min-w-0 whitespace-pre-wrap">
+          {parts.map((part, index) => {
+            if (part.type === 'text') {
+              return (
+                <React.Fragment key={`text-${index}`}>
+                  {part.text}
+                </React.Fragment>
+              );
+            }
+            if (part.type === 'mention') {
+              return (
+                <span
+                  key={`mention-${index}`}
+                  className={cn(
+                    'mx-0.5 inline-flex rounded-sm bg-background/80 px-1 font-medium text-foreground ring-1 ring-border',
+                    mentionClassName
+                  )}
+                  data-mention-ref={part.ref}
+                >
+                  @{part.label}
+                </span>
+              );
+            }
+
+            return (
+              <PromptCiteEmbed
+                // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never reorder.
+                key={`cite-${index}`}
+                cite={part.cite}
+                onJump={onJumpToCite}
+              />
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }

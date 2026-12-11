@@ -49,6 +49,7 @@ export type ArtifactReviewComment = Readonly<{
   quote: string;
   resolved?: boolean;
   targetId?: string;
+  targetLabel?: string;
 }>;
 
 /** Prompt chip projection referencing an unresolved artifact review comment. */
@@ -604,12 +605,14 @@ export function formatReviewCommentChip(
   const safeComment = sanitizeRefSegment(comment.id);
   const ref = `artifact-comment:${safeArtifact}:${safeBlock}:${safeComment}`;
 
+  const humanTarget =
+    comment.targetLabel?.trim() || comment.pinLabel?.trim() || '';
   const lineSuffix =
     comment.lineStart !== undefined
       ? comment.lineEnd !== undefined && comment.lineEnd !== comment.lineStart
         ? `L${comment.lineStart}-${comment.lineEnd}`
         : `L${comment.lineStart}`
-      : safeBlock;
+      : humanTarget || safeBlock;
 
   const limit =
     Number.isFinite(maxQuoteChars) && maxQuoteChars > 8
@@ -621,7 +624,11 @@ export function formatReviewCommentChip(
     rawQuote.length > limit ? `${rawQuote.slice(0, limit - 1)}…` : rawQuote;
   const escapedQuote = escapeXmlField(clippedQuote);
   const escapedBody = escapeXmlField(comment.body);
-  const label = escapeXmlField(`Comment ${lineSuffix}`);
+  const label = escapeXmlField(
+    comment.lineStart === undefined && humanTarget
+      ? `Comment on ${humanTarget}`
+      : `Comment ${lineSuffix}`
+  );
   const mentionTag = `<mention ref="${escapeXmlField(ref)}">${label}</mention>`;
   const safeText = escapedQuote
     ? `${mentionTag} "${escapedQuote}" -> ${escapedBody}`

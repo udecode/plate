@@ -64,6 +64,7 @@ export type ArtifactTurnRequest = Readonly<{
   chips: readonly ReviewCommentChip[];
   prompt: string;
   signal: AbortSignal;
+  targetLabel?: string;
   text: string;
   tier: AgentPermissionTier;
   turnIndex: number;
@@ -113,7 +114,14 @@ export type DescribeTargetOptions = Readonly<{
   style?: 'kind' | 'quote';
 }>;
 
+/** Formatting options for `describeDocumentTarget` and `buildArtifactTargetLabelMap`. */
+export type DescribeDocumentTargetOptions = Readonly<{
+  artifactTitle?: string;
+  maxHeadingChars?: number;
+}>;
+
 const DEFAULT_DESCRIBE_QUOTE_CHARS = 40;
+const DEFAULT_HEADING_LABEL_CHARS = 36;
 
 const FINAL_TURN_STATUS: Readonly<
   Record<AgentPermissionTier, 'applied' | 'approval' | 'review'>
@@ -257,6 +265,229 @@ export function describeTarget(
   if (target.type === 'heading') return 'the heading';
 
   return 'the paragraph';
+}
+
+const HEADING_TYPES = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'heading']);
+
+const clipLabel = (text: string, maxChars: number): string => {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+
+  return `${clean.slice(0, maxChars - 1).trimEnd()}…`;
+};
+
+const isHeadingNode = (node: Readonly<Record<string, unknown>>): boolean =>
+  typeof node.type === 'string' && HEADING_TYPES.has(node.type);
+
+const headingLevelOf = (node: Readonly<Record<string, unknown>>): number => {
+  if (typeof node.level === 'number' && Number.isFinite(node.level)) {
+    return node.level;
+  }
+  if (typeof node.type === 'string' && /^h[1-6]$/.test(node.type)) {
+    return Number(node.type.slice(1));
+  }
+
+  return 2;
+};
+
+const blockKindNoun = (node: Readonly<Record<string, unknown>>): string => {
+  const type = typeof node.type === 'string' ? node.type : 'paragraph';
+
+  if (HEADING_TYPES.has(type)) return 'heading';
+  if (type === 'codeBlock' || type === 'code_block') return 'code block';
+  if (type === 'blockquote') return 'quote';
+  if (type === 'table') return 'table';
+  if (type === 'callout') return 'callout';
+  if (type === 'liveBlock') return 'live block';
+  if (
+    type === 'listItem' ||
+    typeof node.listStyleType === 'string' ||
+    typeof node.listType === 'string'
+  ) {
+    return 'list item';
+  }
+
+  return 'paragraph';
+};
+
+/**
+ * Builds a map from top-level block IDs to concise human-readable target labels
+ * using surrounding headings (for example, `"Launch goals paragraph"`).
+ */
+export function buildArtifactTargetLabelMap(
+  document: ArtifactDocumentLike,
+  options?: DescribeDocumentTargetOptions
+): Readonly<Record<string, string>> {
+  const maxHeadingChars =
+    options?.maxHeadingChars !== undefined &&
+    Number.isFinite(options.maxHeadingChars) &&
+    options.maxHeadingChars > 6
+      ? Math.floor(options.maxHeadingChars)
+      : DEFAULT_HEADING_LABEL_CHARS;
+  const fallbackTitle = options?.artifactTitle
+    ? clipLabel(options.artifactTitle, maxHeadingChars)
+    : '';
+  const labels: Record<string, string> = {};
+  let docTitle = '';
+  let sectionHeading = '';
+  let sawFirstContent = false;
+
+  for (let index = 0; index < document.children.length; index += 1) {
+    const node = document.children[index];
+    if (!isPlainNode(node)) continue;
+
+    const text = clipLabel(extractNodeText(node), maxHeadingChars);
+    const id =
+      typeof node.id === 'string' && node.id.length > 0 ? node.id : null;
+
+    if (isHeadingNode(node)) {
+      const level = headingLevelOf(node);
+      if (index === 0 || (level <= 2 && !docTitle && !sawFirstContent)) {
+        docTitle = text;
+        sectionHeading = '';
+      } else if (text) {
+        sectionHeading = text;
+      }
+
+      if (id) {
+        labels[id] = text ? `${text} heading` : 'heading';
+      }
+      continue;
+    }
+
+    const kind = blockKindNoun(node);
+    const isIntro = !sectionHeading && !sawFirstContent;
+    sawFirstContent = true;
+
+    if (!id) continue;
+
+    if (sectionHeading) {
+      labels[id] = `${sectionHeading} ${kind}`;
+    } else if (docTitle && isIntro) {
+      labels[id] = kind === 'paragraph' ? 'Intro paragraph' : `Intro ${kind}`;
+    } else if (fallbackTitle) {
+      labels[id] = `${fallbackTitle} ${kind}`;
+    } else if (docTitle) {
+      labels[id] = `${docTitle} ${kind}`;
+    } else {
+      labels[id] = isIntro ? `opening ${kind}` : `target ${kind}`;
+    }
+  }
+
+  return labels;
+}
+
+/**
+ * Resolves a human-readable target label for one `blockId` inside `document`
+ * (for example, `"Launch goals paragraph"`), or `null` when absent.
+ */
+export function describeDocumentTarget(
+  document: ArtifactDocumentLike,
+  blockId: string,
+  options?: DescribeDocumentTargetOptions
+): string | null {
+  if (!blockId) return null;
+
+  return buildArtifactTargetLabelMap(document, options)[blockId] ?? null;
+}
+
+const SYNTHETIC_SYNC_BLOCK_ID_RE = /^[a-z0-9]{10,16}\.\d+$/;
+const FILL_BLOCK_ID_RE = /^fill\.\d+$/;
+const GENERATED_BLOCK_ID_RE = /^(?:blk|block|node)[_-][a-z0-9._-]{4,}$/i;
+
+/** Returns whether `value` matches an internal generated block ID. */
+export function isInternalBlockId(value: string): boolean {
+  if (FILL_BLOCK_ID_RE.test(value) || GENERATED_BLOCK_ID_RE.test(value)) {
+    return true;
+  }
+  if (SYNTHETIC_SYNC_BLOCK_ID_RE.test(value)) {
+    const prefix = value.slice(0, value.indexOf('.'));
+
+    return /[a-z]/.test(prefix) && /\d/.test(prefix);
+  }
+
+  return false;
+}
+
+const FENCED_CODE_SPLIT_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~)/g;
+const BACKTICK_BLOCK_REF_RE = /(\b(?:the\s+)?block\s+)?`([A-Za-z0-9._:-]+)`/gi;
+const BARE_BLOCK_REF_RE = /\b(the\s+)?block\s+([A-Za-z0-9._:-]+)\b/gi;
+const PRECEDING_DETERMINER_RE = /\b(?:a|an|my|our|that|the|this|your)\s+$/i;
+
+const formatHumanTargetPhrase = (
+  label: string,
+  prefixBeforeMatch: string,
+  absorbedBlockPrefix: boolean
+): string => {
+  if (!absorbedBlockPrefix && PRECEDING_DETERMINER_RE.test(prefixBeforeMatch)) {
+    return label;
+  }
+
+  return /^the\s+/i.test(label) ? label : `the ${label}`;
+};
+
+/**
+ * Replaces leaked internal block IDs (such as `` `vomfipr9td0l.1` `` or
+ * `` `fill.0` ``) in assistant prose with human-readable target labels while
+ * leaving fenced code blocks and unrelated inline code untouched.
+ */
+export function humanizeArtifactBlockIds(
+  text: string,
+  targetLabels?: Readonly<Record<string, string>>,
+  fallbackLabel = 'target paragraph'
+): string {
+  if (!text) return text;
+
+  const lookup = (id: string): string | null => {
+    const mapped = targetLabels?.[id];
+    if (mapped) return mapped;
+    if (isInternalBlockId(id)) return fallbackLabel;
+
+    return null;
+  };
+
+  return text
+    .split(FENCED_CODE_SPLIT_RE)
+    .map((segment, index) => {
+      if (index % 2 === 1) return segment;
+
+      const afterBackticks = segment.replace(
+        BACKTICK_BLOCK_REF_RE,
+        (
+          match,
+          blockPrefix: string | undefined,
+          id: string,
+          offset: number,
+          full: string
+        ) => {
+          const label = lookup(id);
+          if (!label) return match;
+
+          return formatHumanTargetPhrase(
+            label,
+            full.slice(0, offset),
+            Boolean(blockPrefix)
+          );
+        }
+      );
+
+      return afterBackticks.replace(
+        BARE_BLOCK_REF_RE,
+        (
+          match,
+          _thePrefix: string | undefined,
+          id: string,
+          offset: number,
+          full: string
+        ) => {
+          const label = lookup(id);
+          if (!label) return match;
+
+          return formatHumanTargetPhrase(label, full.slice(0, offset), true);
+        }
+      );
+    })
+    .join('');
 }
 
 /**
