@@ -285,6 +285,61 @@ function formatDate(value: string | null, locale: AccountLocale): string {
   });
 }
 
+function SignInConsentNotice({
+  className,
+  locale,
+}: {
+  className?: string;
+  locale: AccountLocale;
+}) {
+  return (
+    <p
+      className={
+        className ??
+        'text-center text-xs leading-relaxed text-balance text-muted-foreground'
+      }
+    >
+      {locale === 'cn' ? (
+        <>
+          登录即表示你同意{' '}
+          <Link
+            className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
+            href="/terms"
+          >
+            服务条款
+          </Link>{' '}
+          和{' '}
+          <Link
+            className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
+            href="/privacy"
+          >
+            隐私政策
+          </Link>
+          。
+        </>
+      ) : (
+        <>
+          By signing in, you agree to our{' '}
+          <Link
+            className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
+            href="/terms"
+          >
+            Terms
+          </Link>{' '}
+          and{' '}
+          <Link
+            className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
+            href="/privacy"
+          >
+            Privacy Policy
+          </Link>
+          .
+        </>
+      )}
+    </p>
+  );
+}
+
 function StatusIndicator({
   active,
   label,
@@ -892,45 +947,7 @@ function AccountPageContent({
                   </p>
                 )}
 
-                <p className="text-center text-xs leading-relaxed text-balance text-muted-foreground">
-                  {locale === 'cn' ? (
-                    <>
-                      登录即表示你同意{' '}
-                      <Link
-                        className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
-                        href="/terms"
-                      >
-                        服务条款
-                      </Link>{' '}
-                      和{' '}
-                      <Link
-                        className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
-                        href="/privacy"
-                      >
-                        隐私政策
-                      </Link>
-                      。
-                    </>
-                  ) : (
-                    <>
-                      By signing in, you agree to our{' '}
-                      <Link
-                        className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
-                        href="/terms"
-                      >
-                        Terms
-                      </Link>{' '}
-                      and{' '}
-                      <Link
-                        className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
-                        href="/privacy"
-                      >
-                        Privacy Policy
-                      </Link>
-                      .
-                    </>
-                  )}
-                </p>
+                <SignInConsentNotice locale={locale} />
               </div>
             </div>
           </div>
@@ -988,6 +1005,10 @@ function AccountPageContent({
                     </Button>
                   )}
                 </div>
+                <SignInConsentNotice
+                  className="mt-3 text-xs leading-relaxed text-muted-foreground"
+                  locale={locale}
+                />
               </div>
             </div>
           </div>
@@ -1036,7 +1057,8 @@ function AccountPageContent({
                       </Button>
                     )}
                   {state.data.entitlement.isFoundingPlus &&
-                    !state.data.entitlement.hasBusinessModules && (
+                    !state.data.entitlement.hasBusinessModules &&
+                    state.data.entitlement.tier !== 'pro' && (
                       <Button asChild size="sm">
                         <a href={getTierCheckoutHref('business')}>
                           {t.upgradeBusinessLoyalty}
