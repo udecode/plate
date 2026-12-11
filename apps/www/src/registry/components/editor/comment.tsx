@@ -692,6 +692,7 @@ function CommentInput({
       autoFocus={autoFocus}
       enterKeyHint="send"
       className={cn(
+        'placeholder:text-muted-foreground **:data-editor-placeholder:text-muted-foreground',
         showAvatar
           ? 'min-h-[24px] w-full py-0.5 leading-5'
           : 'min-h-[24px] min-w-0 grow basis-0 py-0.5 leading-5',
@@ -1340,55 +1341,51 @@ function CommentMessageRow({
       className={cn(index > 0 && 'mt-2.5')}
       data-comment-message={message.id}
     >
-      <div className="flex min-h-6 items-center gap-2">
-        <Avatar className="size-5 shrink-0">
+      <div className="flex min-h-6 items-start gap-2">
+        <Avatar className="mt-0.5 size-5 shrink-0">
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
           <AvatarFallback className="text-xs font-medium">
             {getUserInitials(user?.name)}
           </AvatarFallback>
         </Avatar>
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <h4 className="min-w-0 truncate text-sm leading-none font-semibold">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h4 className="min-w-0 truncate text-sm leading-tight font-semibold">
             {user?.name ?? 'Unknown'}
           </h4>
-          <span className="shrink-0 text-xs leading-none text-muted-foreground/80 tabular-nums">
-            {formatCommentDate(message.editedAt ?? message.createdAt)}
-          </span>
-          {message.editedAt && (
-            <span className="shrink-0 text-xs leading-none text-muted-foreground/80">
-              (edited)
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-none text-muted-foreground">
+            <span className="shrink-0 tabular-nums">
+              {formatCommentDate(message.editedAt ?? message.createdAt)}
             </span>
-          )}
-          {resolved && index === 0 && (
-            <span className="shrink-0 text-xs leading-none text-muted-foreground/80">
-              Resolved
-            </span>
-          )}
-          {kind && (
-            <span
-              className={cn(
-                'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
-                COMMENT_KIND_STYLES[kind]
-              )}
-              data-comment-kind={kind}
-              data-slot="comment-kind"
-            >
-              {COMMENT_KIND_LABELS[kind]}
-            </span>
-          )}
-          {saving && (
-            <span
-              aria-label="Saving"
-              className="inline-flex shrink-0"
-              role="status"
-            >
-              <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
-            </span>
-          )}
+            {message.editedAt && <span className="shrink-0">(edited)</span>}
+            {resolved && index === 0 && (
+              <span className="shrink-0">Resolved</span>
+            )}
+            {kind && (
+              <span
+                className={cn(
+                  'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
+                  COMMENT_KIND_STYLES[kind]
+                )}
+                data-comment-kind={kind}
+                data-slot="comment-kind"
+              >
+                {COMMENT_KIND_LABELS[kind]}
+              </span>
+            )}
+            {saving && (
+              <span
+                aria-label="Saving"
+                className="inline-flex shrink-0"
+                role="status"
+              >
+                <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
+              </span>
+            )}
+          </div>
         </div>
 
         {!editing && (
-          <div className="editor-comment-actions ms-auto -me-1 flex shrink-0 items-center gap-0.5">
+          <div className="editor-comment-actions ms-auto -me-1 -mt-0.5 flex shrink-0 items-center gap-0.5">
             <DropdownMenu
               modal={false}
               open={reactionMenuOpen}

@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-comment-contrast-and-mention-fade",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-comment-contrast-and-mention-fade.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Raise comment card metadata and placeholder contrast to WCAG AA, stack author headers above metadata, and add a bottom scroll fade to mention menus",
+  "targets": [
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mention",
+      "files": ["apps/www/src/registry/components/editor/mention.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-comment-raise-card-metadata-placeholder-c49a391b",
+      "kind": "fix",
+      "summary": "Raise comment card metadata and placeholder contrast to WCAG AA, stack author headers above metadata, and add a bottom scroll fade to mention menus.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment", "mention"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-comment-contrast-and-mention-fade",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

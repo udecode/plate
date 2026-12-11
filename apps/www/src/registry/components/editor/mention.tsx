@@ -517,6 +517,56 @@ export function MentionSubPageProvider({
 
 export const useMentionSubPage = () => React.useContext(MentionSubPageContext);
 
+/** Soft bottom fade inside a scrollable mention menu when more items sit below the fold. */
+export function MentionScrollFade() {
+  const sentinelRef = React.useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = React.useState(false);
+
+  React.useLayoutEffect(() => {
+    const scroller = sentinelRef.current?.parentElement;
+
+    if (!scroller) return undefined;
+
+    const sync = () => {
+      const remaining =
+        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+
+      setVisible(remaining > 2);
+    };
+
+    sync();
+    scroller.addEventListener('scroll', sync, { passive: true });
+
+    const resizeObserver = new ResizeObserver(sync);
+    resizeObserver.observe(scroller);
+
+    const mutationObserver = new MutationObserver(sync);
+    mutationObserver.observe(scroller, {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+
+    return () => {
+      scroller.removeEventListener('scroll', sync);
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
+    };
+  }, []);
+
+  return (
+    <div
+      ref={sentinelRef}
+      aria-hidden="true"
+      className={cn(
+        'pointer-events-none sticky -bottom-1 -mx-1 -mt-6 h-6 rounded-b-xl bg-linear-to-t from-popover via-popover/85 to-transparent transition-opacity duration-150',
+        visible ? 'opacity-100' : 'opacity-0'
+      )}
+      data-slot="mention-scroll-fade"
+    />
+  );
+}
+
 /** `New page` group, shown only when a sub-page creator is available. */
 export function MentionSubPageGroup({
   onCreateSubPage,
@@ -725,6 +775,7 @@ function MentionComboboxContent({
               );
             })}
           </InlineComboboxGroup>
+          <MentionScrollFade />
         </InlineComboboxContent>
       );
     }
@@ -803,6 +854,7 @@ function MentionComboboxContent({
           ))}
         </InlineComboboxGroup>
         <MentionSubPageGroup onCreateSubPage={onCreateSubPage} />
+        <MentionScrollFade />
       </InlineComboboxContent>
     );
   }
@@ -833,6 +885,7 @@ function MentionComboboxContent({
       </InlineComboboxGroup>
 
       <MentionSubPageGroup onCreateSubPage={onCreateSubPage} />
+      <MentionScrollFade />
     </InlineComboboxContent>
   );
 }
