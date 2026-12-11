@@ -199,6 +199,7 @@ export const steps = [
         'tooling/entrypoints/entrypoint-dag.mjs',
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/generate-ui-changelog-entries.mjs',
+        'tooling/scripts/ui-changelog/',
         'tooling/scripts/private-files.mjs'
       )(files) ||
       files.some(

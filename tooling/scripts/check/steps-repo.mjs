@@ -110,7 +110,7 @@ export const steps = [
       'Core package kit exports, contract test reachability, and Plate docs code contracts pass.',
     affected: (files) =>
       source(files) ||
-      touches('content/docs/')(files) ||
+      touches('content/docs/', 'tooling/scripts/doc-contracts/')(files) ||
       files.some((file) => /^packages\/[^/]+\/README\.md$/u.test(file)),
     key: [],
   },
@@ -249,6 +249,7 @@ export const steps = [
       files.some(
         (file) =>
           file === 'tooling/scripts/check-selection-writes.mjs' ||
+          file.startsWith('tooling/scripts/selection-writes/') ||
           /^packages\/(?!test\/)[^/]+\/package\.json$/u.test(file) ||
           (/^packages\/(?!test\/)[^/]+\/src\/.+\.[cm]?[jt]sx?$/u.test(file) &&
             !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file))
@@ -487,7 +488,9 @@ export const steps = [
       '.changeset/',
       'apps/www/src/generated/release-index.json',
       'apps/www/src/registry/',
-      'oxfmt.config.ts'
+      'oxfmt.config.ts',
+      'tooling/scripts/generate-ui-changelog-entries.mjs',
+      'tooling/scripts/ui-changelog/'
     ),
     ignoredReads: [
       'apps/www/src/registry/changelog/components.json',
