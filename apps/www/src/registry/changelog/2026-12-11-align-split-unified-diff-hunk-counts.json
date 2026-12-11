@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-align-split-unified-diff-hunk-counts",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-align-split-unified-diff-hunk-counts.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Merge nested and adjacent inline changes in Split diff hunks so Unified and Split counts match",
+  "targets": [
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-diff-merge-nested-adjacent-inline-e32a7755",
+      "kind": "fix",
+      "summary": "Merge nested and adjacent inline changes in Split diff hunks so Unified and Split counts match",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["diff"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-align-split-unified-diff-hunk-counts",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

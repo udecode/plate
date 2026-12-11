@@ -1757,6 +1757,35 @@ function FoldButtons({
 
 // Hunks follow `comparison.changes`, each holding the outermost painted
 // elements of that change in each pane, so a hunk highlights on both sides.
+const isContainedOrInlineAdjacent = (
+  existing: readonly HTMLElement[],
+  candidate: HTMLElement
+) =>
+  existing.some((el) => {
+    if (el === candidate || el.contains(candidate) || candidate.contains(el)) {
+      return true;
+    }
+    if (
+      el.hasAttribute('data-diff-block-kind') ||
+      candidate.hasAttribute('data-diff-block-kind')
+    ) {
+      return false;
+    }
+    let sibling = el.nextSibling;
+
+    while (sibling && sibling !== candidate && isInlineZeroWidth(sibling)) {
+      sibling = sibling.nextSibling;
+    }
+    if (sibling === candidate) return true;
+
+    let prev = candidate.nextSibling;
+
+    while (prev && prev !== el && isInlineZeroWidth(prev)) {
+      prev = prev.nextSibling;
+    }
+    return prev === el;
+  });
+
 const collectSplitHunks = (container: HTMLElement, comparison: Comparison) => {
   const painted = diffPanes.map((pane) =>
     Array.from(
@@ -1766,7 +1795,7 @@ const collectSplitHunks = (container: HTMLElement, comparison: Comparison) => {
     )
   );
 
-  return comparison.changes
+  const raw = comparison.changes
     .map(({ id }) => ({
       id,
       panes: painted.map((elements) =>
@@ -1786,6 +1815,39 @@ const collectSplitHunks = (container: HTMLElement, comparison: Comparison) => {
       ),
     }))
     .filter(({ panes }) => panes.some((group) => group.length > 0));
+
+  const merged: Array<{ id: string; panes: HTMLElement[][] }> = [];
+
+  for (const hunk of raw) {
+    const owner = merged.find((existing) =>
+      hunk.panes.some((group, paneIndex) =>
+        group.some((element) =>
+          isContainedOrInlineAdjacent(existing.panes[paneIndex], element)
+        )
+      )
+    );
+
+    if (owner) {
+      hunk.panes.forEach((group, paneIndex) => {
+        for (const element of group) {
+          if (
+            !owner.panes[paneIndex].some(
+              (existing) => existing === element || existing.contains(element)
+            )
+          ) {
+            owner.panes[paneIndex].push(element);
+          }
+        }
+      });
+    } else {
+      merged.push({
+        id: hunk.id,
+        panes: hunk.panes.map((group) => [...group]),
+      });
+    }
+  }
+
+  return merged;
 };
 
 const touchesNamedRoot = ({ change, changes }: Comparison) =>
