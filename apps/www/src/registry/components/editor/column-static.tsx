@@ -7,7 +7,7 @@ export function ColumnElementStatic(
 ) {
   return (
     <div
-      className="group/column relative w-full flex-none sm:w-auto sm:min-w-0 sm:flex-(--column-weight)"
+      className="group/column relative min-w-0 flex-(--column-weight)"
       style={
         { '--column-weight': props.element.width ?? 1 } as React.CSSProperties
       }
@@ -26,9 +26,7 @@ export function ColumnGroupElementStatic(
 ) {
   return (
     <EditorElement className="mb-2" {...props}>
-      <div className="flex size-full flex-col gap-4 rounded sm:flex-row">
-        {props.children}
-      </div>
+      <div className="flex size-full gap-4 rounded">{props.children}</div>
     </EditorElement>
   );
 }

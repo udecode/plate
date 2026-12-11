@@ -124,10 +124,7 @@ export function ColumnElement({
 
   return (
     <div
-      className={cn(
-        'group/column relative w-full flex-none hover:[&>.editor-column-drag-handle]:opacity-100',
-        'sm:w-auto sm:min-w-0 sm:flex-(--column-weight)'
-      )}
+      className="group/column relative min-w-0 flex-(--column-weight) hover:[&>.editor-column-drag-handle]:opacity-100"
       data-slot="column"
       style={{ '--column-weight': weightOf(element) } as React.CSSProperties}
     >
@@ -289,7 +286,7 @@ function ColumnDivider({
       aria-valuemin={MIN_PAIR_SHARE * 100}
       aria-valuenow={Math.round((leftWeight / total) * 100)}
       className={cn(
-        'group/divider absolute top-2 bottom-0 -end-3 z-10 hidden w-2 cursor-col-resize touch-none select-none justify-center outline-none sm:flex print:hidden',
+        'group/divider absolute top-2 bottom-0 -end-3 z-10 flex w-2 cursor-col-resize touch-none select-none justify-center outline-none print:hidden',
         // A block drag over the gap must reach the editor's side-drop target.
         '[:root:has([data-editor-dragging])_&]:pointer-events-none'
       )}
@@ -506,9 +503,7 @@ export function ColumnGroupElement(
 ) {
   return (
     <EditorElement className="mb-2" {...props}>
-      <div className="flex size-full flex-col gap-4 rounded sm:flex-row">
-        {props.children}
-      </div>
+      <div className="flex size-full gap-4 rounded">{props.children}</div>
     </EditorElement>
   );
 }

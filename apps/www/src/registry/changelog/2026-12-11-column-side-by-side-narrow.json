@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-column-side-by-side-narrow",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-column-side-by-side-narrow.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep multi-column layouts side by side on narrow viewports",
+  "targets": [
+    {
+      "name": "column",
+      "files": ["apps/www/src/registry/components/editor/column.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "column-static",
+      "files": ["apps/www/src/registry/components/editor/column-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-column-keep-multi-layouts-side-886d1107",
+      "kind": "fix",
+      "summary": "Keep multi-column layouts side by side with flex weights and visible resize dividers on narrow viewports instead of stacking vertically below 640px.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["column", "column-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-column-side-by-side-narrow",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
