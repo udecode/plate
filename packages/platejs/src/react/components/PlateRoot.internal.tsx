@@ -9,12 +9,33 @@ import {
 import { getPlateDecorationSources } from '../../internal/plugin/getPlateDecorationSources';
 import { getPlateEditorInstanceKey } from '../internal/getPlateEditorInstanceKey';
 import {
-  PlateModelRevisionContext,
   PlateMountedView,
-  PlateReadOnlyContext,
+  PlateScopeContext,
   usePlateModel,
+  usePlateRootModelRevision,
+  usePlateRootMultiMainPane,
+  usePlateRootReadOnly,
 } from '../internal/plate-context';
 import { EditorRoot, useEditorContext } from '../internal/plite-components';
+import { useIsomorphicLayoutEffect } from '../internal/react-helpers';
+
+const createPlateRootPaneState = () => {
+  const claimToken = {};
+  let latchedNested = false;
+  let prevReusedOuter = false;
+
+  return {
+    claimToken,
+    commit(reused: boolean) {
+      prevReusedOuter = reused;
+    },
+    isLatchedNested: () => latchedNested,
+    latchNested() {
+      latchedNested = true;
+    },
+    wasReusedOuter: () => prevReusedOuter,
+  };
+};
 
 /**
  * Plite runtime with Plate plugins.
@@ -25,30 +46,93 @@ import { EditorRoot, useEditorContext } from '../internal/plite-components';
 export function PlateRoot({
   children,
   editableRef: providedEditableRef,
+  hasReadOnlyOverride = false,
   readOnly,
+  reusedOuterRef,
   root,
+  viewGeneration = 0,
 }: {
   children: React.ReactNode;
   editableRef?: React.RefObject<HTMLDivElement | null>;
+  hasReadOnlyOverride?: boolean;
   readOnly?: boolean;
+  reusedOuterRef?: React.RefObject<boolean>;
   root?: RootKey;
+  viewGeneration?: number;
 }) {
   const emptyEditableRef = React.useRef<HTMLDivElement | null>(null);
   const editableRef = providedEditableRef ?? emptyEditableRef;
+  const scope = React.use(PlateScopeContext);
+  const { rootStore } = scope;
   const { editor } = usePlateModel();
-  const modelReadOnly = React.use(PlateReadOnlyContext);
+  const modelReadOnly = usePlateRootReadOnly(rootStore);
+  const modelRevision = usePlateRootModelRevision(rootStore);
   const rootView = useEditorContext();
-  const canReuseOuterRoot =
-    root === undefined &&
+  const [paneState] = React.useState(createPlateRootPaneState);
+  const { claimToken } = paneState;
+  const subscribedMultiMainPane = usePlateRootMultiMainPane(rootStore);
+  const isMainRoot = root === undefined;
+  const isMultiMainPane =
+    subscribedMultiMainPane ||
+    (isMainRoot && rootStore
+      ? rootStore.noteMainPaneInRender(claimToken)
+      : false);
+
+  const eligibleForOuterRoot =
+    !paneState.isLatchedNested() &&
+    !hasReadOnlyOverride &&
+    !isMultiMainPane &&
+    viewGeneration === 0 &&
+    isMainRoot &&
+    rootStore != null &&
+    rootView === rootStore.getOuterRootView() &&
     rootView.read.view.root() === undefined &&
     (readOnly === undefined || readOnly === modelReadOnly) &&
     getPlateEditorInstanceKey(rootView) === getPlateEditorInstanceKey(editor);
+
+  const canReuseOuterRoot =
+    eligibleForOuterRoot && rootStore.tryClaimOuterRootInRender(claimToken);
+
+  if (!canReuseOuterRoot) {
+    paneState.latchNested();
+    rootStore?.releaseOuterRootRenderClaim(claimToken);
+  }
+
+  if (
+    paneState.wasReusedOuter() &&
+    !canReuseOuterRoot &&
+    readOnly === false &&
+    modelReadOnly &&
+    rootStore
+  ) {
+    rootStore.markDeferredOuterLock();
+  }
+
+  React.useInsertionEffect(() => {
+    paneState.commit(canReuseOuterRoot);
+    if (reusedOuterRef) reusedOuterRef.current = canReuseOuterRoot;
+    const releaseClaim = rootStore?.commitOuterRootClaim(
+      claimToken,
+      canReuseOuterRoot
+    );
+
+    return () => {
+      if (reusedOuterRef) reusedOuterRef.current = false;
+      releaseClaim?.();
+    };
+  }, [canReuseOuterRoot, claimToken, paneState, reusedOuterRef, rootStore]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!isMainRoot || !rootStore) return undefined;
+
+    return rootStore.commitMainPane(claimToken);
+  }, [claimToken, isMainRoot, rootStore]);
+
   const surfaceEditor = React.useMemo(
     () =>
       canReuseOuterRoot ? rootView : withMountedPresentation(editor, rootView),
     [canReuseOuterRoot, editor, rootView]
   );
-  const modelRevision = React.use(PlateModelRevisionContext);
   const decorations = React.useMemo(() => {
     void modelRevision;
 

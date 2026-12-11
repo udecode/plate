@@ -7,6 +7,7 @@ import type {
   EditorCoreUpdateMethods,
   EditorRead,
   EditorStateView,
+  EditorStateViewApi,
   EditorUpdate,
   EditorUpdateContext,
   EditorUpdateMethods,
@@ -134,7 +135,6 @@ const READ_LAZY_GROUPS = new Set<string>([
   'slice',
   'text',
   'unique',
-  'view',
 ]);
 
 const READ_CALLABLE_GROUPS = new Set<string>([
@@ -152,6 +152,7 @@ export const createEditorReadApi = <
     readNodeRevision?: (id: string) => string | null;
     readRevision?: () => string;
     schemaRead?: RunEditorRead<V, TPlugins>;
+    view?: EditorStateViewApi;
   }>
 ): EditorRead<V, TPlugins> => {
   type RuntimeReadMethods = Omit<EditorCoreStateView<V>, 'key'>;
@@ -252,6 +253,7 @@ export const createEditorReadApi = <
     | 'roots'
     | 'schema'
     | 'value'
+    | 'view'
   > = {
     children: (...args) => read((state) => state.children(...args)),
     getField: (...args) => read((state) => state.getField(...args)),
@@ -269,6 +271,7 @@ export const createEditorReadApi = <
     roots: (...args) => read((state) => state.roots(...args)),
     schema: createGroup('schema', options?.schemaRead ?? read),
     value: (...args) => read((state) => state.value(...args)),
+    view: options?.view ?? createGroup('view'),
   };
 
   const readApi = Object.assign(read, methods);

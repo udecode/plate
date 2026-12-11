@@ -27,12 +27,12 @@ import { PLUGINS } from '../../utils/plate-keys';
 import type { Editor } from '../editor/Editor';
 import {
   PlateCaretSlots,
-  PlateDOMEditabilityFreezeContext,
-  PlateEditorPlaceholderContext,
-  PlateModelRevisionContext,
-  PlateMountedViewContext,
-  PlateReadOnlyContext,
+  PlateScopeContext,
+  usePlateContentStore,
+  usePlateDOMEditabilityFreeze,
   usePlateModel,
+  usePlateRootModelRevision,
+  usePlateRootReadOnly,
 } from '../internal/plate-context';
 import {
   type EditableHandlerResult,
@@ -167,31 +167,46 @@ export function useEditorContentView<TExtra extends object>({
   editable: EditorContentEditable<TExtra>;
   editableExtra: TExtra;
 }) {
+  const scope = React.use(PlateScopeContext);
   const { editor } = usePlateModel();
-  const plateReadOnly = React.use(PlateReadOnlyContext);
-  const mountedView = React.use(PlateMountedViewContext);
+  const plateReadOnly = usePlateRootReadOnly(scope.rootStore);
+  const mountedView = scope.mountedView ?? null;
   const enclosingView = useOptionalEditorContext();
   const editableRef = useRef<HTMLDivElement | null>(null);
   const generationRef = useRef(0);
   const previousElementRef = useRef<{
     element: HTMLDivElement;
     generation: number;
+    view: Editor;
   } | null>(null);
   const [viewGeneration, setViewGeneration] = React.useState(0);
+  const rootStoreRef = useRef(scope.rootStore);
+  const reusedOuterRef = useRef(false);
   React.useInsertionEffect(() => {
     generationRef.current = viewGeneration;
-  }, [viewGeneration]);
-  const bindEditable = React.useCallback((element: HTMLDivElement | null) => {
-    editableRef.current = element;
-    if (!element) return;
-    const generation = generationRef.current;
-    const previous = previousElementRef.current;
-    previousElementRef.current = { element, generation };
-    if (previous?.generation === generation && previous.element !== element) {
-      setViewGeneration((current) => current + 1);
-    }
-  }, []);
-  const combinedRef = useComposedRef(ref, bindEditable);
+    rootStoreRef.current = scope.rootStore;
+  }, [scope.rootStore, viewGeneration]);
+  const onBindEditable = React.useCallback(
+    (element: HTMLDivElement | null, view: Editor) => {
+      editableRef.current = element;
+      if (!element) return;
+      const generation = generationRef.current;
+      const previous = previousElementRef.current;
+      previousElementRef.current = { element, generation, view };
+      if (
+        previous?.generation === generation &&
+        previous.view === view &&
+        previous.element !== element
+      ) {
+        if (reusedOuterRef.current && rootStoreRef.current) {
+          rootStoreRef.current.retireOuterRoot();
+        } else {
+          setViewGeneration((current) => current + 1);
+        }
+      }
+    },
+    []
+  );
 
   const readOnly = getPlateContentReadOnly({
     disabled: props.disabled,
@@ -208,20 +223,26 @@ export function useEditorContentView<TExtra extends object>({
   const followsRootLock =
     readOnlyProp === undefined &&
     (enclosingView === null || mountedView !== enclosingView);
+  const hasReadOnlyOverride =
+    readOnlyProp !== undefined || Boolean(props.disabled);
 
   return (
     <EditorReadOnlyProvider readOnly={followsRootLock ? undefined : readOnly}>
       <PlateRoot
         key={viewGeneration}
         editableRef={editableRef}
+        hasReadOnlyOverride={hasReadOnlyOverride}
         readOnly={readOnly}
+        reusedOuterRef={reusedOuterRef}
         root={props.root}
+        viewGeneration={viewGeneration}
       >
         <EditorContentBranch
           {...props}
-          ref={combinedRef}
+          ref={ref}
           editableRef={editableRef}
           autoFocusOnEditable={autoFocusOnEditable}
+          onBindEditable={onBindEditable}
           plateReadOnly={readOnly}
           readOnly={readOnlyProp}
           editable={editable}
@@ -333,7 +354,7 @@ function PlateEditable<TExtra extends object>({
   virtualized?: EditorContentProps['virtualized'];
 }) {
   const editor = useEditor();
-  const domFrozen = React.use(PlateDOMEditabilityFreezeContext);
+  const domFrozen = usePlateDOMEditabilityFreeze();
   const subscribeInkDraw = React.useCallback(
     (listener: () => void) => subscribeInkDrawOverlayActive(editor, listener),
     [editor]
@@ -381,6 +402,7 @@ function EditorContentBranch<TExtra extends object>({
   editable: Editable,
   editableExtra,
   editableRef,
+  onBindEditable,
   plateReadOnly,
   ref,
   ...props
@@ -388,9 +410,17 @@ function EditorContentBranch<TExtra extends object>({
   editable: EditorContentEditable<TExtra>;
   editableExtra: TExtra;
   editableRef: React.RefObject<HTMLDivElement | null>;
+  onBindEditable: (element: HTMLDivElement | null, view: Editor) => void;
   plateReadOnly: boolean;
 }) {
   const editor = useEditor();
+  const bindEditable = React.useCallback(
+    (element: HTMLDivElement | null) => {
+      onBindEditable(element, editor);
+    },
+    [editor, onBindEditable]
+  );
+  const combinedRef = useComposedRef(ref, bindEditable);
   const {
     disabled,
     renderUnknownElement,
@@ -422,7 +452,7 @@ function EditorContentBranch<TExtra extends object>({
     rawAttributeProps,
     shallowEqualAttributes
   );
-  const modelRevision = React.use(PlateModelRevisionContext);
+  const modelRevision = usePlateRootModelRevision();
   const { pluginCache, shortcutTable } = getPlateRuntime(editor);
   const hasTrailingBlockPlugin = Boolean(
     getCompiledPlatePlugin(editor, PLUGINS.trailingBlock)
@@ -656,6 +686,19 @@ function EditorContentBranch<TExtra extends object>({
       readOnly: plateReadOnly,
     };
   }, [attributeInput, contentAttributes, disabled, pipedProps, plateReadOnly]);
+  const contentStore = usePlateContentStore();
+  const hasEditorPlaceholder = Boolean(editableProps.placeholder);
+
+  contentStore?.prepareEditorPlaceholder(hasEditorPlaceholder);
+  useIsomorphicLayoutEffect(() => {
+    contentStore?.commitEditorPlaceholder(hasEditorPlaceholder);
+  }, [contentStore, hasEditorPlaceholder]);
+  useIsomorphicLayoutEffect(
+    () => () => {
+      contentStore?.commitEditorPlaceholder(false);
+    },
+    [contentStore]
+  );
 
   // Don't render if editor is not ready (e.g., async value still loading)
   if (!editor.read.nodes.get(FIRST_BLOCK_PATH)) {
@@ -720,6 +763,7 @@ function EditorContentBranch<TExtra extends object>({
 
   const hasViewElementAttributes =
     pluginCache.useViewElementAttributes.length > 0;
+
   let content: React.ReactNode = (
     <PlateRenderedAttributeContext value={renderedAttributeStore}>
       <PlateEditable
@@ -727,17 +771,11 @@ function EditorContentBranch<TExtra extends object>({
         editableExtra={editableExtra}
         editableProps={editableProps}
         editableRef={editableRef}
-        ref={ref}
+        ref={combinedRef}
         virtualized={virtualized}
       />
 
-      {hasViewElementAttributes ? (
-        <PlateEditorPlaceholderContext
-          value={Boolean(editableProps.placeholder)}
-        >
-          <EditorRefEffect />
-        </PlateEditorPlaceholderContext>
-      ) : null}
+      {hasViewElementAttributes ? <EditorRefEffect /> : null}
       <TapOrderEffect editableRef={editableRef} />
     </PlateRenderedAttributeContext>
   );

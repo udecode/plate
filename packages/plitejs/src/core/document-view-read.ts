@@ -8,6 +8,7 @@ import {
 const DOCUMENT_VIEWS = new WeakSet<EditorRuntimeCarrier>();
 const DOCUMENT_VIEW_RUNTIMES = new WeakSet<object>();
 const DOCUMENT_VIEW_DOCUMENTS = new WeakMap<object, object>();
+let activeDocumentViewReadCount = 0;
 
 /** Whether a view renders its own document. @internal */
 export const isDocumentView = (view: object) => {
@@ -65,16 +66,22 @@ export const withDocumentViewRead = <T>(
 
   if (currentDepth > 0) return fn();
 
-  return withActiveScopeField(
-    editor,
-    'documentViewReadDepth',
-    currentDepth + 1,
-    fn
-  );
+  activeDocumentViewReadCount += 1;
+  try {
+    return withActiveScopeField(
+      editor,
+      'documentViewReadDepth',
+      currentDepth + 1,
+      fn
+    );
+  } finally {
+    activeDocumentViewReadCount -= 1;
+  }
 };
 
 /** @internal */
 export const isDocumentViewReading = (editor: EditorRuntimeCarrier) =>
+  activeDocumentViewReadCount > 0 &&
   getActiveScopeFrame(editor).documentViewReadDepth > 0;
 
 /** Refuse a source-editor read made while a document view is reading. @internal */

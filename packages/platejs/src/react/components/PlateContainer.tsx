@@ -9,11 +9,10 @@ import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import { getPlateRuntimeOwner } from '../../internal/plugin/plateRuntime';
 import {
   NO_PLATE_MODEL_REVISION,
-  PlateModelContext,
-  PlateModelRevisionContext,
   PlateScopeContext,
   type PlateTarget,
   useAreaScope,
+  usePlateRootModelRevision,
   usePlateScope,
   useScopeTarget,
 } from '../internal/plate-context';
@@ -131,18 +130,20 @@ export const EditorContainer = ({
   children,
   ...props
 }: HTMLAttributes<HTMLDivElement>) => {
-  const area = useAreaScope(usePlateScope());
+  const around = usePlateScope();
+  const area = useAreaScope(around);
   const { containerRef, editor } =
     useScopeTarget(area) ??
     failInvariant('EditorContainer requires an active Plate editor.');
-  const model = React.use(PlateModelContext);
+  const { rootStore } = around;
+  const model = rootStore?.model ?? null;
   const editorRef = React.useRef(editor);
 
   React.useInsertionEffect(() => {
     editorRef.current = editor;
   }, [editor]);
 
-  const contextRevision = React.use(PlateModelRevisionContext);
+  const contextRevision = usePlateRootModelRevision(rootStore);
   const needsOwnModelRevision =
     !model ||
     getPlateRuntimeOwner(model.editor) !== getPlateRuntimeOwner(editor) ||

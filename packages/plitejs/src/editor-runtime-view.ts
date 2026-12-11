@@ -3492,6 +3492,33 @@ export const createEditorViewRuntime = <
           readStoredDocumentRevision(runtimeEditor, viewState.document)
         );
       },
+      view: {
+        isComposing: () => {
+          if (!viewState.document) assertNoDocumentViewRead(runtimeEditor);
+
+          return viewFocus(viewState)?.composing ?? false;
+        },
+        isFocused: () => {
+          if (!viewState.document) assertNoDocumentViewRead(runtimeEditor);
+
+          return viewFocus(viewState)?.focused ?? false;
+        },
+        isReadOnly: () => {
+          if (!viewState.document) assertNoDocumentViewRead(runtimeEditor);
+
+          return isViewReadOnly(viewState);
+        },
+        isViewing: () => {
+          if (!viewState.document) assertNoDocumentViewRead(runtimeEditor);
+
+          return isViewing(viewState);
+        },
+        root: () => {
+          if (!viewState.document) assertNoDocumentViewRead(runtimeEditor);
+
+          return toPublicRoot(viewState.root);
+        },
+      },
     }
   );
   // Shared schema methods delegate through sourceEditor.read.schema so layered

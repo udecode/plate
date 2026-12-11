@@ -12,7 +12,8 @@ import {
   useViewStore,
   type WrapContentProps,
 } from '../../core';
-import { PlateDOMEditabilityFreezeContext } from '../../internal/plate-context';
+import { usePlateContentStore } from '../../internal/plate-context';
+import { useIsomorphicLayoutEffect } from '../../internal/react-helpers';
 import { registerInkLayerHost } from './inkAnchor.internal';
 import { InkHoverCard } from './InkHoverCard.internal';
 import {
@@ -278,12 +279,23 @@ export function InkContent({
     { dependsOn: ['readOnly', 'authored'] }
   );
   const activeTool = tool && !readOnly && !hidden ? tool : null;
+  const contentStore = usePlateContentStore();
+  const freezeDom = activeTool !== null;
+
+  contentStore?.prepareDomFrozen(freezeDom);
+  useIsomorphicLayoutEffect(() => {
+    contentStore?.commitDomFrozen(freezeDom);
+  }, [contentStore, freezeDom]);
+  useIsomorphicLayoutEffect(
+    () => () => {
+      contentStore?.commitDomFrozen(false);
+    },
+    [contentStore]
+  );
 
   return (
     <>
-      <PlateDOMEditabilityFreezeContext value={activeTool !== null}>
-        {children}
-      </PlateDOMEditabilityFreezeContext>
+      {children}
       <InkLayer
         activeTool={activeTool}
         className={className}

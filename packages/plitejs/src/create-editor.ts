@@ -118,6 +118,7 @@ import {
 } from './core/selection-protocol';
 import type { InternalEditorUpdateOptions } from './core/update-policy';
 import { snapshotEditorJsonValue } from './core/value-codec';
+import { getEditorViewState, isModelEditorViewing } from './core/view-state';
 import { ensureTransactionViewRuntimeHostRegistered } from './editor-runtime-view';
 import type {
   AnyEditor,
@@ -895,6 +896,33 @@ const createEditorImplementation = <
       // Schema queries read the shared model, not the document, so views reuse
       // them without the document-view guard.
       schemaRead: readMain,
+      view: {
+        isComposing: () => {
+          assertNoDocumentViewRead(editor);
+
+          return getEditorViewState(editor, 'composing');
+        },
+        isFocused: () => {
+          assertNoDocumentViewRead(editor);
+
+          return getEditorViewState(editor, 'focused');
+        },
+        isReadOnly: () => {
+          assertNoDocumentViewRead(editor);
+
+          return getEditorViewState(editor, 'readOnly');
+        },
+        isViewing: () => {
+          assertNoDocumentViewRead(editor);
+
+          return isModelEditorViewing(editor);
+        },
+        root: () => {
+          assertNoDocumentViewRead(editor);
+
+          return undefined;
+        },
+      },
     }
   );
   const key = ((target: Descendant | Location) => {

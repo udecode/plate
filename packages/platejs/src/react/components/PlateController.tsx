@@ -3,7 +3,6 @@ import React from 'react';
 import {
   createPlateController,
   PlateControllerContext,
-  PlateModelContext,
   PlatePickedContext,
   PlateScopeContext,
   underController,
@@ -26,11 +25,9 @@ export function EditorController({ children }: { children: React.ReactNode }) {
   return (
     <PlateControllerContext value={controller}>
       <PlatePickedContext value={picked}>
-        <PlateModelContext value={null}>
-          <PlateScopeContext value={underController}>
-            {children}
-          </PlateScopeContext>
-        </PlateModelContext>
+        <PlateScopeContext value={underController}>
+          {children}
+        </PlateScopeContext>
       </PlatePickedContext>
     </PlateControllerContext>
   );
