@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.44
+
+### Patch Changes
+
+- [`c8765f7`](https://github.com/udecode/plate/commit/c8765f71878a869334c4930927eac5afcbc98e46) by [@zbeyens](https://github.com/zbeyens) – Support `unknownRecords` tolerance and projection in `assertDocument`, `compare`, `createEditorView`, and `createEditor` so read-only snapshot loading and document diffs handle undeclared non-`authored-*` record sets without failing schema validation.
+
 ## 54.0.0-beta.43
 
 ### Patch Changes

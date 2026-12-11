@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.44
+
+### Patch Changes
+
+- [`8bcce3b`](https://github.com/udecode/plate/commit/8bcce3b53fc2d6337df9414d0ad6e5b0dccd6816) by [@zbeyens](https://github.com/zbeyens) – Strip trailing empty paragraphs and trailing hard breaks from AI draft output before previewing or applying replacements so Accept keeps the caret at the end of the replaced text.
+
+- [`c8765f7`](https://github.com/udecode/plate/commit/c8765f71878a869334c4930927eac5afcbc98e46) by [@zbeyens](https://github.com/zbeyens) – Forward `unknownRecords` in `createEditor` options and re-export Plite unknown-record policy types so minimal diff and read-only snapshot editors can project undeclared non-`authored-*` record sets cleanly.
+
 ## 54.0.0-beta.43
 
 ### Patch Changes
