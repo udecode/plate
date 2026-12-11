@@ -399,7 +399,6 @@ export const steps = [
       'private-apps/paper/src/registry/components/editor/callout-static.tsx',
       'private-apps/paper/src/registry/components/editor/details.tsx',
       'private-apps/paper/src/registry/components/editor/details-static.tsx',
-      'private-apps/paper/src/registry/components/editor/details-toolbar-button.tsx',
       'private-apps/paper/src/registry/components/editor/dnd.tsx',
       'private-apps/agent/src/registry/components/editor/dnd.tsx'
     ),
