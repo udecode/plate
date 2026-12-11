@@ -217,6 +217,65 @@ const PROMPT_CONTRACT_SKILLS: readonly PromptSkill[] = [
   },
 ];
 
+function observePromptPin(chat: HTMLElement) {
+  let pinned = true;
+  let lastScrollTop = 0;
+  let resize: ResizeObserver | null = null;
+  let observed: HTMLElement | null = null;
+
+  const onScroll = () => {
+    if (!observed) return;
+
+    const atBottom =
+      observed.scrollHeight - observed.scrollTop - observed.clientHeight < 12;
+
+    if (atBottom) {
+      pinned = true;
+    } else if (observed.scrollTop < lastScrollTop) {
+      pinned = false;
+    }
+
+    lastScrollTop = observed.scrollTop;
+  };
+
+  const pin = () => {
+    if (!observed || !pinned) return;
+
+    observed.scrollTop = observed.scrollHeight;
+    lastScrollTop = observed.scrollTop;
+  };
+
+  const attach = () => {
+    const messages = chat.querySelector<HTMLElement>(
+      '[data-slot="prompt-messages"]'
+    );
+
+    if (!messages) return false;
+
+    observed = messages;
+    messages.addEventListener('scroll', onScroll, { passive: true });
+    resize = new ResizeObserver(pin);
+    resize.observe(messages);
+    pin();
+
+    return true;
+  };
+
+  const observer = attach()
+    ? null
+    : new MutationObserver(() => {
+        if (attach()) observer?.disconnect();
+      });
+
+  observer?.observe(chat, { childList: true, subtree: true });
+
+  return () => {
+    observer?.disconnect();
+    resize?.disconnect();
+    observed?.removeEventListener('scroll', onScroll);
+  };
+}
+
 export function HomePromptView() {
   const [files] = React.useState(() => [
     new File([HOME_PROMPT_DIFF], HOME_PROMPT.attachment, {
@@ -225,39 +284,21 @@ export function HomePromptView() {
   ]);
   const chatRef = React.useRef<HTMLDivElement>(null);
 
-  // The composer loads lazily; open the conversation on its latest reply.
+  // The composer loads lazily and grows as its draft hydrates; keep the
+  // conversation pinned to its latest reply until the user scrolls up.
   React.useEffect(() => {
     const chat = chatRef.current;
 
     if (!chat) return undefined;
 
-    const pin = () => {
-      const messages = chat.querySelector<HTMLElement>(
-        '[data-slot="prompt-messages"]'
-      );
-
-      if (!messages) return false;
-
-      messages.scrollTop = messages.scrollHeight;
-
-      return true;
-    };
-
-    if (pin()) return undefined;
-
-    const observer = new MutationObserver(() => {
-      if (pin()) observer.disconnect();
-    });
-
-    observer.observe(chat, { childList: true, subtree: true });
-
-    return () => observer.disconnect();
+    return observePromptPin(chat);
   }, []);
 
   return (
     <div
       className={cn(
-        'grid lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem-var(--home-stage-footer,0px)))] lg:grid-cols-[minmax(0,1fr)_21rem] lg:overflow-hidden',
+        HOME_STAGE_BODY_HEIGHT,
+        'grid grid-rows-[minmax(0,1fr)] overflow-hidden lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem-var(--home-stage-footer,0px)))] lg:grid-cols-[minmax(0,1fr)_21rem]',
         CANVAS
       )}
     >
@@ -266,7 +307,7 @@ export function HomePromptView() {
         className="flex min-h-0 min-w-0 flex-col justify-end overflow-hidden px-3 py-3 sm:px-8 sm:py-5"
       >
         <LazyPromptComposer
-          className="flex min-h-0 max-w-[44rem] flex-1 flex-col justify-end [&_[data-slot=prompt-messages]]:min-h-0 [&_[data-slot=prompt-messages]]:overflow-y-auto [&_[data-slot=prompt-messages]]:[mask-image:linear-gradient(to_bottom,transparent,black_1.5rem)] [&_[data-slot=prompt-messages]]:pt-3"
+          className="flex min-h-0 max-w-[44rem] flex-1 flex-col justify-end [&_[data-slot=prompt-messages]]:min-h-0 [&_[data-slot=prompt-messages]]:overflow-y-auto [&_[data-slot=prompt-messages]]:overscroll-contain [&_[data-slot=prompt-messages]]:[mask-image:linear-gradient(to_bottom,transparent,black_1.5rem)] [&_[data-slot=prompt-messages]]:pt-3 [&_[data-slot=prompt-messages]]:pb-1"
           commands={PROMPT_CONTRACT_COMMANDS}
           initialFiles={files}
           initialMessages={HOME_PROMPT_MESSAGES}
@@ -902,7 +943,7 @@ function MsaDocument({
   const pending = redline === 'pending';
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background">
+    <section className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden rounded-xl border bg-background">
       <header className="flex items-center justify-between gap-3 border-b px-5 py-3">
         <div className="min-w-0">
           <p className={cn('truncate text-[15px] font-semibold', LEGAL_SERIF)}>
@@ -916,7 +957,7 @@ function MsaDocument({
           v4 · redline
         </span>
       </header>
-      <div className="max-h-64 min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-5 pt-4 pb-8 lg:max-h-none">
+      <div className="max-h-52 min-h-0 flex-1 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-5 pt-4 pb-8 lg:max-h-none">
         {HOME_MSA_EXCERPT.map((section, sectionIndex) => (
           <div key={section.heading} className="flex flex-col gap-2.5 pb-5">
             <p className="text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase">
@@ -1017,14 +1058,15 @@ export function HomeCommentView() {
   return (
     <div
       className={cn(
-        'grid gap-4 p-3 sm:p-6 lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:overflow-hidden lg:p-8',
+        HOME_STAGE_BODY_HEIGHT,
+        'flex flex-col gap-4 overflow-y-auto overscroll-contain p-3 sm:p-6 lg:grid lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:overflow-hidden lg:p-8',
         CANVAS
       )}
     >
       <MsaDocument redline={redline} resolved={resolved} />
 
       <section
-        className="flex min-h-[28rem] min-w-0 flex-col overflow-hidden rounded-xl border bg-background lg:min-h-0"
+        className="flex min-h-[28rem] min-w-0 shrink-0 flex-col overflow-hidden rounded-xl border bg-background lg:min-h-0"
         data-slot="home-comment-thread"
       >
         <header className="flex items-center gap-2 border-b px-4 py-2.5">
@@ -1184,7 +1226,8 @@ export function HomeBasicView() {
   return (
     <div
       className={cn(
-        'grid gap-4 p-3 sm:p-6 lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))] lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:overflow-hidden lg:p-8',
+        HOME_STAGE_BODY_HEIGHT,
+        'grid grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden p-3 sm:gap-4 sm:p-6 lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))] lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:p-8',
         CANVAS
       )}
     >
@@ -1219,8 +1262,8 @@ export function HomeBasicView() {
         <header className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5">
           <PanelLabel>New matter</PanelLabel>
         </header>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 p-3.5 sm:gap-3 sm:p-4">
-          <dl className="grid grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] gap-2 text-[13px] sm:grid-cols-2 sm:gap-2.5 sm:text-sm xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1.35fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_92%,transparent_100%)] p-3.5 pb-6 sm:gap-3 sm:p-4 lg:overflow-hidden lg:[mask-image:none]">
+          <dl className="grid shrink-0 grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] gap-2 text-[13px] sm:grid-cols-2 sm:gap-2.5 sm:text-sm xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1.35fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
             {INTAKE_FIELDS.map(([label, fieldValue]) => (
               <div key={label} className="min-w-0">
                 <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -1230,7 +1273,7 @@ export function HomeBasicView() {
               </div>
             ))}
           </dl>
-          <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+          <div className="flex shrink-0 flex-col gap-1.5 lg:min-h-0 lg:flex-1 lg:shrink">
             <span className="text-xs text-muted-foreground">Summary</span>
             <LazyBasicEditor
               className="min-h-[260px] flex-1 shadow-none lg:min-h-0 [&_[data-editor=true]]:pb-5 [&_[data-slot=editor-container]]:min-h-[200px] lg:[&_[data-slot=editor-container]]:min-h-0 lg:[&_[data-slot=editor-container]]:[mask-image:linear-gradient(to_bottom,black_94%,transparent_100%)]"
@@ -1243,7 +1286,7 @@ export function HomeBasicView() {
 
       <section
         className={cn(
-          'flex min-h-[340px] min-w-0 flex-col overflow-hidden rounded-xl border bg-background lg:min-h-0',
+          'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background',
           tab === 'form' && 'hidden lg:flex'
         )}
         id={jsonId}

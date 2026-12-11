@@ -28,6 +28,13 @@ import {
 const LARGE_PASTE_CHARS = 2000;
 const LARGE_PASTE_LINES = 20;
 
+let nextMessageSeq = 0;
+
+const createMessageId = (prefix: 'a' | 'u') => {
+  nextMessageSeq += 1;
+  return `${prefix}-${nextMessageSeq}`;
+};
+
 export type PromptChatMessage = Readonly<{
   attachments?: readonly string[];
   id: string;
@@ -227,7 +234,7 @@ export function PromptComposer({
       if (steer) stopRun();
 
       const itemFiles = item.files ?? [];
-      const userId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const userId = createMessageId('u');
 
       setMessages((current) => [
         ...current,
@@ -251,7 +258,7 @@ export function PromptComposer({
             setMessages((current) => [
               ...current,
               {
-                id: `a-${Date.now()}`,
+                id: createMessageId('a'),
                 role: 'assistant',
                 text: reply,
               },
@@ -286,7 +293,7 @@ export function PromptComposer({
         setMessages((current) => [
           ...current,
           {
-            id: `a-${Date.now()}`,
+            id: createMessageId('a'),
             role: 'assistant',
             text: `Queued prompt received${details}. Wire onSubmitPrompt to connect your model endpoint.`,
           },
@@ -397,8 +404,19 @@ export function PromptComposer({
                 className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full border bg-background px-2.5 text-xs font-medium whitespace-nowrap text-foreground shadow-2xs transition-colors hover:bg-muted motion-reduce:transition-none pointer-coarse:h-9 pointer-coarse:px-3"
                 type="button"
                 onClick={() => {
-                  setText(suggestion.prompt);
-                  focus();
+                  if (text.trim().length === 0) {
+                    setText(suggestion.prompt);
+                    focus();
+                  } else if (
+                    !editorRef.current?.insertText(suggestion.prompt, {
+                      focus: true,
+                    })
+                  ) {
+                    setText(
+                      (current) => `${current.trimEnd()} ${suggestion.prompt}`
+                    );
+                    focus();
+                  }
                 }}
               >
                 {suggestion.label}

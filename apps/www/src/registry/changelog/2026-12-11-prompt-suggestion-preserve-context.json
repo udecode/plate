@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-prompt-suggestion-preserve-context",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-prompt-suggestion-preserve-context.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Preserve existing context tokens when clicking PromptComposer suggestion chips",
+  "targets": [
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-editor-prompt-preserve-existing-context-tokens-05e9685b",
+      "kind": "fix",
+      "summary": "Preserve existing context tokens when clicking PromptComposer suggestion chips",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-prompt"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-prompt-suggestion-preserve-context",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
