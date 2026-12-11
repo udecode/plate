@@ -468,7 +468,7 @@ const SEGMENT =
   'inline-flex h-6.5 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs';
 
 const SEGMENT_GROUP =
-  'inline-flex shrink-0 items-center gap-0.5 rounded-lg border bg-muted/40 p-0.5';
+  'inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5';
 
 const HEADER_BUTTON = 'h-7.5 gap-1.5 px-2 text-xs';
 
@@ -3238,6 +3238,9 @@ function TierPicker({
   );
 }
 
+const ARTIFACT_TYPOGRAPHY =
+  'text-[15px] leading-7 [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_p]:mb-2.5';
+
 function ArtifactContent({
   className,
   title,
@@ -3249,8 +3252,8 @@ function ArtifactContent({
     <EditorContent
       aria-label={title}
       className={cn(
-        'min-h-full px-5 py-5 ps-11 text-[15px] leading-7 outline-none sm:px-10 sm:py-8 sm:ps-14',
-        '[&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_p]:mb-2.5',
+        'min-h-full px-5 py-5 ps-11 outline-none sm:px-10 sm:py-8 sm:ps-14',
+        ARTIFACT_TYPOGRAPHY,
         TRACKED_COLORS,
         className
       )}
@@ -3281,6 +3284,7 @@ function TurnDiff({
       afterLabel="After this turn"
       before={before}
       beforeLabel="Before this turn"
+      contentClassName={ARTIFACT_TYPOGRAPHY}
       defaultView="unified"
       identity="reconcile"
       onBackToEdit={onBackToEdit}
@@ -3401,6 +3405,7 @@ function VersionPreviewPane({
                   .document
               }
               beforeLabel={`v${checkpoint.version}`}
+              contentClassName={ARTIFACT_TYPOGRAPHY}
               defaultView="unified"
               identity="reconcile"
               onBackToEdit={onExit}

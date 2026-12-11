@@ -148,6 +148,9 @@ const splitDiffClassName = [
 const activeHunkClassName =
   '[&_[data-diff-active-hunk=true]]:ring-2 [&_[data-diff-active-hunk=true]]:ring-primary [&_[data-diff-active-hunk=true]]:ring-offset-1';
 
+const diffContentClassName =
+  'min-h-28 rounded-md border p-3 text-sm outline-none [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&>:first-child_h4]:mt-0 [&>:first-child_h5]:mt-0 [&>:first-child_h6]:mt-0';
+
 const effectLabels: Record<ComparisonEffect['kind'], string> = {
   delete: 'Deletion',
   insert: 'Insertion',
@@ -1927,6 +1930,7 @@ function SplitDiffView({
   afterLabel,
   beforeLabel,
   comparison,
+  contentClassName,
   contextBlocks,
   editor,
   expanded,
@@ -1937,6 +1941,7 @@ function SplitDiffView({
   afterLabel: string;
   beforeLabel: string;
   comparison: Comparison;
+  contentClassName?: string;
   contextBlocks: number;
   editor: Editor;
   expanded: ReadonlySet<string> | null;
@@ -2058,8 +2063,10 @@ function SplitDiffView({
                 <EditorContent
                   aria-label={`${label} document`}
                   className={cn(
-                    'h-full min-h-28 overflow-x-auto rounded-md border p-3 text-sm outline-none',
-                    splitDiffClassName
+                    'h-full overflow-x-auto',
+                    diffContentClassName,
+                    splitDiffClassName,
+                    contentClassName
                   )}
                 />
               </EditorRoot>
@@ -2110,6 +2117,8 @@ type DocumentDiffProps = (
     className?: string;
     /** Controlled `Changes only` mode; pair it with `onCollapseUnchangedChange`. */
     collapseUnchanged?: boolean;
+    /** Extra classes forwarded to the Unified and Split document content panes. */
+    contentClassName?: string;
     /** Unchanged top-level blocks kept visible around each change. Defaults to 1. */
     contextBlocks?: number;
     /** Initial `Changes only` mode when uncontrolled. Defaults to `false`. */
@@ -2168,6 +2177,7 @@ export function DocumentDiff({
   className,
   collapseUnchanged,
   comparison: providedComparison,
+  contentClassName,
   contextBlocks = 1,
   defaultCollapseUnchanged = false,
   defaultView = 'unified',
@@ -2777,22 +2787,21 @@ export function DocumentDiff({
           <div className="flex flex-wrap items-center gap-2">
             <div
               aria-label="Diff view mode"
-              className="flex items-center gap-0.5 rounded-md border p-0.5"
+              className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
               data-slot="document-diff-view-toggle"
               role="group"
             >
               {(['unified', 'split'] as const).map((mode) => (
-                <Button
+                <button
                   key={mode}
                   aria-pressed={diffView === mode}
+                  className="inline-flex h-6.5 shrink-0 items-center rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
                   data-state={diffView === mode ? 'on' : 'off'}
                   onClick={() => changeView(mode)}
-                  size="xs"
                   type="button"
-                  variant={diffView === mode ? 'secondary' : 'ghost'}
                 >
                   {mode === 'unified' ? 'Unified' : 'Split'}
-                </Button>
+                </button>
               ))}
             </div>
             {comparison &&
@@ -2885,6 +2894,7 @@ export function DocumentDiff({
           afterLabel={afterLabel}
           beforeLabel={beforeLabel}
           comparison={comparison}
+          contentClassName={contentClassName}
           contextBlocks={context}
           editor={committedEditor}
           expanded={expanded}
@@ -2907,8 +2917,9 @@ export function DocumentDiff({
             <EditorContent
               aria-label="Document diff"
               className={cn(
-                'min-h-28 rounded-md border p-3 text-sm outline-none',
-                inlineDiffClassName
+                diffContentClassName,
+                inlineDiffClassName,
+                contentClassName
               )}
             />
           </EditorRoot>
