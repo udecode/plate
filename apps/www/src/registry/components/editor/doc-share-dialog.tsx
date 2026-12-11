@@ -73,6 +73,7 @@ import {
   DOC_SHARE_ROLE_LABELS,
   formatDocShareRelative,
 } from '@/registry/components/editor/doc-share-static';
+import { getUserInitials } from '@/registry/components/editor/user-directory';
 
 export interface DocShareActor {
   actorId: string;
@@ -451,9 +452,9 @@ function ShareMembersSection({
                   aria-hidden
                   className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium"
                 >
-                  {(member.name ?? member.email ?? member.actorId)
-                    .charAt(0)
-                    .toUpperCase()}
+                  {getUserInitials(
+                    member.name ?? member.email ?? member.actorId
+                  )}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm">

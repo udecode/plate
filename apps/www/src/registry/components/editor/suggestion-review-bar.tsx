@@ -5,6 +5,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  MoreHorizontalIcon,
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
@@ -36,6 +37,11 @@ import * as React from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import {
   Select,
   SelectContent,
@@ -312,16 +318,24 @@ const REVIEW_VIEWS = [
 type ReviewView = (typeof REVIEW_VIEWS)[number]['value'];
 
 function ReviewViewToggle({
+  className,
+  fullWidth = false,
   onChange,
   value,
 }: {
+  className?: string;
+  fullWidth?: boolean;
   onChange: (value: ReviewView) => void;
   value: ReviewView;
 }) {
   return (
     <div
       aria-label="Review view"
-      className="flex shrink-0 items-center rounded-md border border-border/80 bg-muted/50 p-0.5"
+      className={cn(
+        'flex shrink-0 items-center rounded-md border border-border/80 bg-muted/50 p-0.5',
+        fullWidth && 'w-full',
+        className
+      )}
       data-slot="suggestion-review-view"
       role="group"
     >
@@ -329,7 +343,10 @@ function ReviewViewToggle({
         <Button
           key={option.value}
           aria-pressed={value === option.value}
-          className="h-5.5 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs dark:hover:bg-transparent dark:data-[state=active]:bg-background"
+          className={cn(
+            'h-5.5 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs dark:hover:bg-transparent dark:data-[state=active]:bg-background',
+            fullWidth && 'flex-auto'
+          )}
           data-slot={
             option.value === 'markup' ? 'suggestion-show-changes' : undefined
           }
@@ -368,18 +385,27 @@ function AuthorOption({
   );
 }
 
-function ActiveAuthorLabel({ authorId }: { authorId: string }) {
+function ActiveAuthorLabel({
+  authorId,
+  className,
+}: {
+  authorId: string;
+  className?: string;
+}) {
   const user = useUser(authorId);
   const name = user?.name ?? authorId;
 
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground"
+      className={cn(
+        'inline-flex min-w-0 shrink items-center gap-1 font-medium text-foreground @[34rem]/bar:shrink-0',
+        className
+      )}
       data-slot="suggestion-review-author"
       title={name}
     >
       {isAIAuthorId(authorId) && (
-        <PlateAiIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+        <PlateAiIcon className="size-3.5 shrink-0 text-muted-foreground" />
       )}
       <span className="max-w-32 truncate">{name}</span>
     </span>
@@ -389,10 +415,12 @@ function ActiveAuthorLabel({ authorId }: { authorId: string }) {
 function AuthorUndoButton({
   authorId,
   authorName,
+  className,
   disabled,
 }: {
   authorId: string;
   authorName: string;
+  className?: string;
   disabled: boolean;
 }) {
   const { canUndo, undo } = useEditorHistory({
@@ -404,6 +432,7 @@ function AuthorUndoButton({
   return (
     <Button
       aria-label={`Undo last edit by ${authorName}`}
+      className={className}
       disabled={disabled}
       onClick={undo}
       size="xs"
@@ -985,12 +1014,31 @@ function SuggestionReviewBarContent({
     relatedIds.length
   );
 
+  const handleAuthorFilterChange = (value: string | null) => {
+    setSelectedAuthor(
+      typeof value === 'string' && value.startsWith(AUTHOR_VALUE_PREFIX)
+        ? value.slice(AUTHOR_VALUE_PREFIX.length)
+        : null
+    );
+    setLastIndex(0);
+    setOutcomeState(null);
+    setActiveId(null);
+  };
+
+  const authorFilterValue = authorFilter
+    ? `${AUTHOR_VALUE_PREFIX}${authorFilter}`
+    : ALL_AUTHORS_VALUE;
+
+  const authorFilterLabel = filterName
+    ? `${filterName} (${groups.length})`
+    : `All authors (${allGroups.length})`;
+
   return (
     <div
       ref={barRef}
       aria-label="Suggestion review queue"
       className={cn(
-        '@container/bar flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-background px-3 py-1.5 text-xs print:hidden',
+        '@container/bar flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1.5 border-b border-border bg-background px-2 py-1.5 text-xs print:hidden @[34rem]/bar:gap-x-2 @[34rem]/bar:px-3',
         // Touch targets: 32px controls on coarse pointers, whatever the bar width.
         'pointer-coarse:py-2 pointer-coarse:[&_[data-slot=button]]:h-8 pointer-coarse:[&_[data-slot=select-trigger]]:h-8',
         className
@@ -999,13 +1047,14 @@ function SuggestionReviewBarContent({
       data-slot="suggestion-review-bar"
       role="region"
     >
-      <div className="-order-2 flex shrink-0 items-center gap-1 @[34rem]/bar:order-none">
+      <div className="flex shrink-0 items-center gap-0.5 @[34rem]/bar:gap-1">
         <span
           aria-hidden="true"
           className="mr-0.5 size-1.5 shrink-0 rounded-full bg-emerald-500"
         />
         <Button
           aria-label="Previous suggestion (Shift+F7)"
+          className="px-1 @[34rem]/bar:px-1.5"
           disabled={
             groups.length === 0 ||
             (groups.length === 1 && activeIndex >= 0) ||
@@ -1025,7 +1074,7 @@ function SuggestionReviewBarContent({
         </Button>
         <span
           aria-live="polite"
-          className="min-w-12 text-center font-medium text-muted-foreground tabular-nums"
+          className="min-w-7 text-center font-medium text-muted-foreground tabular-nums @[34rem]/bar:min-w-12"
           data-slot="suggestion-review-counter"
         >
           {effectiveIndex >= 0
@@ -1034,6 +1083,7 @@ function SuggestionReviewBarContent({
         </span>
         <Button
           aria-label="Next suggestion (F7)"
+          className="px-1 @[34rem]/bar:px-1.5"
           disabled={
             groups.length === 0 ||
             (groups.length === 1 && activeIndex >= 0) ||
@@ -1055,7 +1105,7 @@ function SuggestionReviewBarContent({
 
       {activeGroup && (
         <div
-          className="order-1 flex min-w-36 flex-1 items-center gap-1.5 text-muted-foreground @[48rem]/bar:order-none @[48rem]/bar:min-w-56 @[48rem]/bar:basis-56"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground @[34rem]/bar:order-1 @[34rem]/bar:min-w-44 @[48rem]/bar:order-none @[48rem]/bar:min-w-56 @[48rem]/bar:basis-56"
           data-slot="suggestion-review-meta"
           title={
             summary.reason
@@ -1064,17 +1114,19 @@ function SuggestionReviewBarContent({
           }
         >
           <ActiveAuthorLabel authorId={activeGroup.authorId} />
-          <span className="shrink-0 whitespace-nowrap">· {summary.label}</span>
+          <span className="hidden shrink-0 whitespace-nowrap @[34rem]/bar:inline">
+            · {summary.label}
+          </span>
           {isPreview && !previewEditBlocked && (
             <span
-              className="shrink-0 whitespace-nowrap text-amber-600 dark:text-amber-400"
+              className="hidden shrink-0 whitespace-nowrap text-amber-600 @[34rem]/bar:inline dark:text-amber-400"
               data-slot="suggestion-review-preview-notice"
             >
               · Read-only preview
             </span>
           )}
           {summary.reason && (
-            <span className="@container/reason block min-w-0 flex-1">
+            <span className="@container/reason hidden min-w-0 flex-1 @[34rem]/bar:block">
               <span
                 className="hidden truncate text-foreground/80 @[5.5rem]/reason:block"
                 data-slot="suggestion-review-reason"
@@ -1088,37 +1140,24 @@ function SuggestionReviewBarContent({
       )}
 
       {showViewToggle && (
-        <ReviewViewToggle onChange={setReviewView} value={reviewView} />
+        <ReviewViewToggle
+          className="hidden @[34rem]/bar:flex"
+          onChange={setReviewView}
+          value={reviewView}
+        />
       )}
 
       {authors.length > 1 && (
         <Select
-          onValueChange={(value) => {
-            setSelectedAuthor(
-              typeof value === 'string' && value.startsWith(AUTHOR_VALUE_PREFIX)
-                ? value.slice(AUTHOR_VALUE_PREFIX.length)
-                : null
-            );
-            setLastIndex(0);
-            setOutcomeState(null);
-            setActiveId(null);
-          }}
-          value={
-            authorFilter
-              ? `${AUTHOR_VALUE_PREFIX}${authorFilter}`
-              : ALL_AUTHORS_VALUE
-          }
+          onValueChange={handleAuthorFilterChange}
+          value={authorFilterValue}
         >
           <SelectTrigger
             aria-label="Filter suggestions by author"
-            className="h-7 max-w-full min-w-0 text-xs data-[size=sm]:h-7 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate"
+            className="hidden h-7 max-w-full min-w-0 text-xs data-[size=sm]:h-7 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate @[34rem]/bar:inline-flex"
             size="sm"
           >
-            <SelectValue>
-              {filterName
-                ? `${filterName} (${groups.length})`
-                : `All authors (${allGroups.length})`}
-            </SelectValue>
+            <SelectValue>{authorFilterLabel}</SelectValue>
           </SelectTrigger>
           <SelectContent align="end">
             <SelectItem className="text-xs" value={ALL_AUTHORS_VALUE}>
@@ -1139,14 +1178,15 @@ function SuggestionReviewBarContent({
         <AuthorUndoButton
           authorId={authorFilter}
           authorName={filterName}
+          className="hidden @[34rem]/bar:inline-flex"
           disabled={readOnly || isPreview}
         />
       )}
 
-      <div className="-order-1 ml-auto flex shrink-0 items-center gap-1 @[34rem]/bar:order-none @[48rem]/bar:ml-0">
+      <div className="ml-auto flex shrink-0 items-center gap-1 @[48rem]/bar:ml-0">
         <Button
           aria-label="Accept suggestion (Mod+Shift+Y)"
-          className="hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+          className="px-1.5 hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 @[34rem]/bar:px-2 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
           disabled={!canAccept}
           onClick={() => decideGroup('accept')}
           size="xs"
@@ -1159,7 +1199,7 @@ function SuggestionReviewBarContent({
         </Button>
         <Button
           aria-label="Reject suggestion (Mod+Shift+U)"
-          className="hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/35 dark:hover:bg-destructive/15"
+          className="px-1.5 hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive @[34rem]/bar:px-2 dark:hover:border-destructive/35 dark:hover:bg-destructive/15"
           disabled={!canReject}
           onClick={() => decideGroup('reject')}
           size="xs"
@@ -1170,10 +1210,131 @@ function SuggestionReviewBarContent({
           <XIcon className="size-3.5" />
           Reject
         </Button>
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              aria-label="Review options"
+              className={cn(
+                'px-1.5 @[34rem]/bar:hidden',
+                (isPreview || authorFilter) &&
+                  'border-foreground/30 bg-muted text-foreground'
+              )}
+              data-slot="suggestion-review-more"
+              size="xs"
+              title="Review view, details, and bulk actions"
+              type="button"
+              variant="outline"
+            >
+              <MoreHorizontalIcon className="size-3.5" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="flex w-72 max-w-[calc(100vw-1rem)] flex-col gap-2.5 p-3 text-xs"
+            data-slot="suggestion-review-more-content"
+          >
+            {activeGroup && (
+              <div className="space-y-1 text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <ActiveAuthorLabel
+                    authorId={activeGroup.authorId}
+                    className="shrink-0"
+                  />
+                  <span>· {summary.label}</span>
+                  {isPreview && (
+                    <span className="text-amber-600 dark:text-amber-400">
+                      · Read-only preview
+                    </span>
+                  )}
+                </div>
+                {summary.reason && (
+                  <p className="text-foreground/80">{summary.reason}</p>
+                )}
+              </div>
+            )}
+
+            {showViewToggle && (
+              <ReviewViewToggle
+                fullWidth
+                onChange={setReviewView}
+                value={reviewView}
+              />
+            )}
+
+            {authors.length > 1 && (
+              <Select
+                onValueChange={handleAuthorFilterChange}
+                value={authorFilterValue}
+              >
+                <SelectTrigger
+                  aria-label="Filter suggestions by author"
+                  className="h-8 w-full text-xs *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate"
+                  size="sm"
+                >
+                  <SelectValue>{authorFilterLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectItem className="text-xs" value={ALL_AUTHORS_VALUE}>
+                    {`All authors (${allGroups.length})`}
+                  </SelectItem>
+                  {authors.map((authorId) => (
+                    <AuthorOption
+                      key={authorId}
+                      authorId={authorId}
+                      count={authorCounts.get(authorId) ?? 0}
+                    />
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+
+            {authorFilter && filterName && (
+              <AuthorUndoButton
+                authorId={authorFilter}
+                authorName={filterName}
+                className="justify-start"
+                disabled={readOnly || isPreview}
+              />
+            )}
+
+            {groups.length > 1 && (
+              <div className="flex items-center justify-end gap-1.5 border-t border-border pt-2">
+                <Button
+                  aria-label={`Accept all suggestions${filterName ? ` by ${filterName}` : ''}`}
+                  className="hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+                  disabled={!canDecideAll}
+                  onClick={() => decideAll('accept')}
+                  size="xs"
+                  type="button"
+                  variant="ghost"
+                >
+                  Accept all
+                  {filterName && (
+                    <span className="max-w-24 truncate">by {filterName}</span>
+                  )}
+                </Button>
+                <Button
+                  aria-label={`Reject all suggestions${filterName ? ` by ${filterName}` : ''}`}
+                  className="hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
+                  disabled={!canDecideAll}
+                  onClick={() => decideAll('reject')}
+                  size="xs"
+                  type="button"
+                  variant="ghost"
+                >
+                  Reject all
+                  {filterName && (
+                    <span className="max-w-24 truncate">by {filterName}</span>
+                  )}
+                </Button>
+              </div>
+            )}
+          </PopoverContent>
+        </Popover>
       </div>
 
       {groups.length > 1 && (
-        <div className="order-2 ml-auto flex shrink-0 flex-wrap items-center gap-1 @[34rem]/bar:order-none @[34rem]/bar:ml-0">
+        <div className="hidden shrink-0 flex-wrap items-center gap-1 @[34rem]/bar:order-2 @[34rem]/bar:ml-auto @[34rem]/bar:flex @[48rem]/bar:order-none @[48rem]/bar:ml-0">
           <span
             aria-hidden="true"
             className="mx-0.5 hidden h-4 w-px bg-border @[48rem]/bar:block"
