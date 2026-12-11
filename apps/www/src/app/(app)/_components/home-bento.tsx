@@ -596,7 +596,7 @@ export function HomeBento({
       <div
         className={cn(
           !expanded &&
-            'grid min-h-0 gap-3 md:grid-cols-2 lg:flex-[2.05] lg:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)_minmax(0,1.1fr)]'
+            'grid min-h-0 gap-3 md:grid-cols-2 lg:flex-[2.05] lg:grid-cols-[minmax(0,1.98fr)_minmax(0,1.02fr)_minmax(0,1.05fr)]'
         )}
       >
         {docsTile}

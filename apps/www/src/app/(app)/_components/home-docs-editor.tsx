@@ -336,14 +336,14 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
         // The start padding clears the block gutter, which hangs 22px left of
         // each block and holds the lock on §8.4.
         compact
-          ? 'ps-9 pe-5 pt-4 pb-6 text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
+          ? 'ps-6 pe-5 pt-4 pb-6 text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
           : 'ps-5 pe-4 pt-6 pb-16 sm:ps-[max(2.25rem,calc(50%-470px))] sm:pe-6 sm:pt-8',
         // The margin column is reserved only while it has cards. Clearing the
         // last one eases the text back to full width; a new card reserves the
         // column at once so it never opens as a popover first.
         'group-data-[has-margin-cards=false]/docs-frame:transition-[padding] group-data-[has-margin-cards=false]/docs-frame:duration-300 group-data-[has-margin-cards=false]/docs-frame:ease-out group-data-[has-margin-cards=false]/docs-frame:motion-reduce:transition-none',
         compact
-          ? 'group-data-[has-margin-cards=false]/docs-frame:@min-[560px]:pe-9 group-data-[has-margin-cards=true]/docs-frame:@min-[560px]:pe-[264px]'
+          ? 'group-data-[has-margin-cards=false]/docs-frame:@min-[560px]:pe-9 group-data-[has-margin-cards=true]/docs-frame:@min-[560px]:pe-[296px]'
           : 'group-data-[has-margin-cards=false]/docs-frame:@min-[860px]:ps-[max(2.25rem,calc(50%-340px))] group-data-[has-margin-cards=false]/docs-frame:@min-[860px]:pe-[max(2.25rem,calc(50%-340px))] group-data-[has-margin-cards=true]/docs-frame:@min-[860px]:pe-[max(324px,calc(50%-170px))]'
       )}
       editorVariant="none"
