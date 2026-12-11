@@ -14,9 +14,9 @@ description: Review multi-document agent branches and atomic workspace refactors
 ## What it solves
 
 - Stores multi-document branch review sessions, file dispositions, and cross-document comment threads in Cloudflare D1 with single-row optimistic concurrency checks (`expectedVersion`) and scoped `Idempotency-Key` replay safety.
-- Shares one authorization service across the REST Worker and the Streamable HTTP MCP (`2025-11-25`) endpoint so coding agents (Claude Code, Cursor, T3 Code) submit staged branches, poll structured review feedback, and never self-approve files or resolve another reviewer's comments.
+- Shares one authorization service across the REST Worker and the Streamable HTTP MCP (`2025-11-25`) endpoint. Coding agents such as Claude Code, Cursor, and T3 Code can submit staged branches and poll structured review feedback, but cannot self-approve files or resolve another reviewer's comments.
 - Generates safe environment-variable MCP hook configurations (`buildAgentHookSkillSnippet`) without writing raw tokens to disk.
-- Runs on Cloudflare Workers with zero `platejs` runtime dependency and pairs with `@plate-business/security-kernel` (`kernel.createBusinessBranchReviewGuard()`) for server-authoritative write-set fences, refactor locks, zero-oracle cross-document comment projection, and tamper-evident audit receipts.
+- Runs on Cloudflare Workers with headless `platejs/workspace/branch-inbox` (zero React or DOM editor bundle overhead) and pairs with `@plate-business/security-kernel` (`kernel.createBusinessBranchReviewGuard()`) for server-authoritative write-set fences, refactor locks, redacted cross-document comments, and tamper-evident audit receipts.
 
 ## Quickstart
 
@@ -53,7 +53,7 @@ export default {
 
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/branch-review` or `npx @platejs/cli@beta sync @plate-pro/branch-review` copies `@lib/branch-review/README.md` into your repository with full route specs, D1 schema SQL, and Business guard wiring notes.
+Running `npx shadcn@latest add @plate-pro/branch-review` or `npx @platejs/cli@beta sync @plate-pro/branch-review` copies `@lib/branch-review/README.md` into your repository with the file map, `BRANCH_REVIEW_D1_SCHEMA_SQL` reference, and Business guard wiring notes.
 
 ## Related
 

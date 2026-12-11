@@ -78,7 +78,7 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
 | `--url <url>`, `--selector <css>` | Target a running preview URL and editable CSS selector in `browser-ime` mode. |
 | `--format <fmt>`, `--out <file>` | Write `text`, `json`, or `sarif` output to stdout or a file; `--summary-out <file>` writes a GitHub Step Summary. |
 | `--baseline <path>`, `--init-baseline`, `--update-baseline` | Enforce a monotonic non-growing baseline, seed a new one, or prune resolved entries. |
-| `--seed <int>`, `--cases <int>`, `--steps <int>` | Control deterministic PRNG fuzzing (defaults: seed `1337`, `12` cases, `10` steps). |
+| `--seed <int>`, `--cases <int>`, `--steps <int>` | Control deterministic PRNG fuzzing (defaults: seed `1337`; `12` cases and `10` steps for `editor`, `2` extra cases and `6` steps for `browser-ime`). |
 | `--replay <file>`, `--emit-test <dir>` | Replay one shrunk counterexample JSON locally or emit standalone regression test files. |
 | `--offline`, `--license-jwt <jwt>` | Verify an Ed25519 license JWT locally with zero outbound network calls for air-gapped VPCs. |
 

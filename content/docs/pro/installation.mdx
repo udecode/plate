@@ -12,7 +12,7 @@ Install `@plate-pro/*` modules and Pro skills directly into your repository usin
 
 ## 1. Mint an org API key
 
-1. Sign in at [/account](/account) with GitHub or Google.
+1. Sign in at [/account](/account) with GitHub or Google (when enabled).
 2. Under **Org API keys**, enter a label such as `local-dev` or `ci` and click **Create API key**. Business orgs can scope keys to `skills:read`, `verify:run`, or both.
 3. Copy the token immediately and add it to `.env.local`. Keys are SHA-256 hashed at rest and shown once:
 
@@ -79,8 +79,9 @@ npx @platejs/cli@beta sync @plate-pro/collab-do
 
 Common 3-way sync flags:
 
-- `--diff`: Preview upstream changes against your local working copy before writing files.
-- `--accept`: Accept clean upstream merges after reviewing diffs.
+- `--dry-run`: Preview upstream changes without writing files. Combine with `--diff` to inspect unified diffs first.
+- `--diff`: Print unified diffs for updated and locally customized files.
+- `--accept`: Advance the recorded upstream base hash on locally customized `review` files after you merge upstream changes manually (clean updates apply automatically without `--accept`).
 - `--check`: Fail in CI if installed files have unresolved sync drift.
 
 For full cross-release upgrades combining `plate deps`, `plate sync`, codemods, migrations, and Playwright checks, sync the `plate-upgrade` skill below.
@@ -104,8 +105,8 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro 
 Full template repositories (`Plate Space`, `Paper`, `Plate Agent`) and the `plate-plus/pro-skills` mirror live inside the private `plate-plus` GitHub organization.
 
 1. Open [/account](/account) and scroll to **Org GitHub seats (`plate-plus`)**.
-2. Enter each developer's GitHub username and click **Send invite**. Pro, Business, and Founding Plus Teams plans include unlimited organization developers (self-serve invites default to 25 active seats to prevent abuse; email `zbeyens@udecode.dev` to raise your cap at no extra fee). Founding Plus Personal covers 1 developer seat and includes a `$299` Year-1 credit toward a Pro organization.
-3. Buyers and finance leads who do not have a personal GitHub account can sign in with Google and invite developers by GitHub username directly.
+2. Enter each developer's GitHub username and click **Send invite**. Pro, Business, and Founding Plus Teams plans include unlimited organization developers (self-serve invites default to 25 active seats and 50 grants per rolling 30 days to prevent abuse; email `zbeyens@udecode.dev` to raise your cap at no extra fee). Founding Plus Personal covers 1 developer seat and includes a `$299` Year-1 credit toward a Pro organization.
+3. Buyers and finance leads who do not have a personal GitHub account can sign in with Google (when enabled) and invite developers by GitHub username directly.
 4. Once invited, developers accept the GitHub organization invitation email and can clone repositories or run:
 
 ```bash

@@ -128,8 +128,8 @@ export const HOME_PRO_APPS: ReadonlyArray<
     id: 'paper',
     label: { cn: 'Paper', en: 'Paper' },
     value: {
-      cn: '分页修订、DOCX 往返与合规 PDF',
-      en: 'Paginated redlines, DOCX round-trip, compliance PDF',
+      cn: '分页修订、DOCX 往返与 PDF 导出',
+      en: 'Paginated redlines, DOCX round-trip, PDF export',
     },
   },
   {

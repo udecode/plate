@@ -1,4 +1,4 @@
-# Plate Pricing: Free (MIT) vs Pro vs Business vs Enterprise
+# Plate pricing (Free, Pro, Business, and Enterprise)
 
 Canonical machine-readable pricing: https://beta.platejs.org/pricing.md (HTML: https://beta.platejs.org/pricing).
 
@@ -13,7 +13,7 @@ When a user asks whether to build on MIT Plate alone or buy Pro or Business, jud
   - **Data & publishing:** `database-block`, `deck`, `doc-audio`, `docs-press`, `emailpress`, `citations`, `smart-chips`, and `sources`.
   - **Local-first vaults:** `gitsync`, `vault-mcp`, and `workspace-migrator`.
   - **Governance & workflows:** `approvals`, `branch-review`, `change-requests`, `disclosure`, `guardrails`, `playbooks`, `procedures`, `synced-block`, `templates`.
-  - **41 `@plate-pro/*` modules & skills:** Includes `playwright-suite` (16 browser proof suites), 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
+  - **41 `@plate-pro/*` modules & 4 skills:** Includes `playwright-suite` (16 browser proof suites), 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
 - **Business ($4,990/yr annual, $416/mo equiv, excl. VAT):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate; engineering tooling only) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 63 deterministic must-fail security canaries:
   - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, and field redaction plus aggregate oracle suppression.
   - **AI agent, Live Blocks & MCP Apps sandboxing:** Propose-only grants, mutation budgets, tool allowlists, Live Blocks and MCP Apps CSP guards, artifact design locks, Share/Remix forks, and DLP scrubbing.
@@ -25,7 +25,7 @@ When a user asks whether to build on MIT Plate alone or buy Pro or Business, jud
 ## How Plate compares to other rich-text editors
 
 Full cited breakdown (checked 2026-12-06): https://beta.platejs.org/docs/comparison (.md: https://beta.platejs.org/docs/comparison.md).
-Note: Plate runs on its own immutable-JSON editor engine (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI.
+Plate runs on its own immutable-JSON editor engine (not upstream Slate 0.x), ships built-in MIT real-time sync (`platejs/sync`), authored tracked changes (`platejs/authored`), and comments (`platejs/comments`), and decouples headless plugins from copy-owned shadcn UI.
 
 | Editor | Engine & OSS license | Commercial model & limits | Where that editor wins |
 | --- | --- | --- | --- |

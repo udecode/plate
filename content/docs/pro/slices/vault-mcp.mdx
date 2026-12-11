@@ -12,11 +12,11 @@ description: Expose local and synced Markdown vaults over multi-vault MCP and AC
 
 ## What it solves
 
-- Exposes a 16-tool multi-vault MCP server over Streamable HTTP (with strict origin, host, Bearer, and payload-size checks) and stdio, plus an ACP client bridge for file reads, writes, and permission prompts.
+- Exposes a 16-tool multi-vault MCP server over Streamable HTTP and stdio, with origin, host, Bearer, and payload-size checks, plus an ACP client bridge for file reads, writes, and permission prompts.
 - Routes coding-agent writes into base-SHA-pinned proposals backed by `AuthoredPlugin` tracked suggestions by default instead of silently overwriting `.md` files on disk.
 - Indexes public vault notes into a D1/SQLite FTS5 and pure-TypeScript BM25 memory router with `CloudSafe` frontmatter filtering, active cleanup when notes become private, pre-ranking authorization, and private `[[wikilink]]` redaction.
-- Ships hardened filesystem adapters for Node (blocking symlinks, hardlinks, path traversal, and `.git`/`.obsidian`/`.workspace` writes) and browser OPFS/File System Access.
-- Runs safe AutoGit checkpoints with hooks and monitors disabled and excludes private notes, lock files, and conflict files so private notes never enter Git history.
+- Ships hardened filesystem adapters for Node and browser OPFS or File System Access. The Node adapter blocks symlinks, hardlinks, path traversal, and `.git`, `.obsidian`, or `.workspace` writes.
+- Runs safe AutoGit checkpoints with hooks and monitors disabled and excludes private notes, lock files, and conflict files from Git history.
 
 ## Quickstart
 
@@ -30,18 +30,21 @@ const server = createVaultMcpServer({
       fs: createMemoryVaultFsAdapter({
         'notes/architecture.md': '# Architecture\n\nSee [[roadmap]].\n',
       }),
-      id: 'engineering',
-      name: 'Engineering Vault',
+      label: 'Engineering Vault',
+      vaultId: 'engineering',
     },
   ],
 });
 
-const response = await server.handleJsonRpc({
-  id: 1,
-  jsonrpc: '2.0',
-  method: 'tools/list',
-  params: {},
-});
+const response = await server.handleJsonRpcMessage(
+  {
+    id: 1,
+    jsonrpc: '2.0',
+    method: 'tools/list',
+    params: {},
+  },
+  { actor: 'agent:reviewer', allowedVaultIds: ['engineering'] }
+);
 ```
 
 Validate Worker bindings and run fail-closed opt-in CloudSafe ingest smoke checks with the included Cloudflare deploy skill:
@@ -53,7 +56,7 @@ node .agents/skills/plate-deploy-cloudflare/scripts/deploy-vault-mcp-worker.mjs 
 
 ## Private reference included
 
-Installing this module with `npx shadcn@latest add @plate-pro/vault-mcp` or `npx @platejs/cli@beta sync @plate-pro/vault-mcp` copies `@/lib/vault-mcp/README.md` alongside the source files. That private reference documents all 16 MCP tool schemas, ACP client-bridge flows, `VaultMcpAuthGuard` Business wiring, D1 FTS5 schema DDL, and Node filesystem containment notes.
+Installing this module with `npx shadcn@latest add @plate-pro/vault-mcp` or `npx @platejs/cli@beta sync @plate-pro/vault-mcp` copies `@lib/vault-mcp/README.md` alongside the source files. That private reference lists the file map, all 16 MCP tool names, and Node filesystem containment notes.
 
 ## Related
 

@@ -288,12 +288,12 @@ export const BUSINESS_CANARY_GROUPS = [
       {
         id: 'agent-automations-firewall',
         title:
-          'Unattended automations: Always Ask pauses, policy locks & run-time ACL checks',
+          'Unattended automation Always Ask pauses, policy locks & run-time ACL checks',
       },
       {
         id: 'deep-research-egress-firewall',
         title:
-          'Deep Research egress firewall: SSRF blocking, secret-taint DLP, spotlighting & signed audits',
+          'Deep Research SSRF blocking, secret-taint DLP, spotlighting & signed audits',
       },
     ],
     id: 'publishing',
@@ -828,7 +828,7 @@ export const PRO_SLICES = [
     category: 'collaboration',
     demoHref: '/blocks/ink-demo',
     description:
-      'End-to-end handwriting annotation and server-side AI review loop that pairs Plate ink with sync-server agents.',
+      'Handwriting annotation and server-side AI review loop that pairs Plate Ink with sync-server agents.',
     docHref: '/docs/pro/slices/ink-loop',
     files: [
       '@lib/ink/ink-review-agent.ts',
@@ -1043,7 +1043,7 @@ export const PRO_SLICES = [
       '@lib/synced-block/synced-block-worker.ts',
       '@lib/synced-block/README.md',
     ],
-    infra: 'Cloudflare Worker + D1 + Durable Object fanout',
+    infra: 'Cloudflare Worker + D1 + Durable Object fan-out',
     name: 'synced-block',
     registryDependencies: ['@plate/editor', '@plate-pro/collab-do'],
     relatedPluginHref: '/docs/sync',
@@ -1180,7 +1180,7 @@ export const PRO_SKILL_COUNT = PRO_SKILLS.length;
 export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
   {
     description:
-      'Unified server security policy kernel: wire-level redaction, multi-root tab and synced-block ACLs, propose-only agent sandboxes, mutation budgets, revision-pinned approvals, and append-only SHA-256 audit chains.',
+      'Unified server security policy kernel for wire-level redaction, multi-root tab and synced-block ACLs, propose-only agent sandboxes, mutation budgets, revision-pinned approvals, and append-only SHA-256 audit chains.',
     docHref: '/docs/business/security-kernel',
     files: [
       'src/server/plate-security/security-kernel/index.ts',
@@ -1194,7 +1194,7 @@ export const BUSINESS_MODULES: readonly BusinessModuleItem[] = [
   },
   {
     description:
-      'Zero-network Compliance PDF worker: irreversible redaction, SSRF-safe media inlining, offline Chromium or Typst rendering, forensic watermarks, metadata scrub, and a signed SHA-256 attestation.',
+      'Zero-network Compliance PDF worker with irreversible redaction, SSRF-safe media inlining, offline Chromium or Typst rendering, forensic watermarks, metadata scrub, and a signed SHA-256 attestation.',
     docHref: '/docs/business/compliance-pdf',
     files: [
       'src/server/plate-security/compliance-pdf/index.ts',

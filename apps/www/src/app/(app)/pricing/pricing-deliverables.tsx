@@ -86,7 +86,7 @@ const COPY = {
         },
         verify: {
           description:
-            '在你自己的 CI 中运行 editor、sync-security 与 ai-sandbox 检查套件，把 SARIF 上传到 GitHub Code Scanning，并附带 `plate-security-hardening` 智能体技能。',
+            '在你自己的 CI 中运行 26 个验证套件（默认 3 个：editor、sync-security、ai-sandbox，另加 23 个按需套件），把 SARIF 上传到 GitHub Code Scanning，并附带 `plate-security-hardening` 智能体技能。',
           title: 'plate verify CI 与安全加固技能',
         },
       },
@@ -245,7 +245,7 @@ const COPY = {
         },
         verify: {
           description:
-            'Runs the editor, sync-security, and ai-sandbox suites in your own CI, uploads SARIF to GitHub Code Scanning, and ships the `plate-security-hardening` agent skill.',
+            'Runs 26 verification suites (3 default: editor, sync-security, and ai-sandbox, plus 23 opt-in suites) in your own CI, uploads SARIF to GitHub Code Scanning, and ships the `plate-security-hardening` agent skill.',
           title: 'plate verify CI & hardening skill',
         },
       },

@@ -30,7 +30,7 @@ Older third-party comparisons describe Plate as a single-user Slate 0.x wrapper 
 
 ## Local-first and multi-document workspace
 
-All eight compared editors focus on editing one document at a time, delegating offline persistence, end-to-end encryption, multi-document graphs, search indexes, folder sync, and binary asset storage to application code or third-party packages. Plate ships those six local-first subsystems as MIT modules inside `platejs`:
+All eight compared editors focus on editing one document at a time and leave offline persistence, end-to-end encryption, multi-document graphs, search indexes, folder sync, and binary asset storage to application code or third-party packages. Plate ships those six local-first subsystems as MIT modules inside `platejs`:
 
 <EditorWorkspaceComparison />
 
@@ -65,7 +65,7 @@ For reconnect recovery semantics, 3-way cold merge boundaries, mixed-version wir
 - **TinyMCE:** Pick TinyMCE for drop-in HTML editing in legacy or non-React CMSs where iframe CSS isolation and PowerPaste under one contract matter. Plate has no copyleft license and no editor-load metering, and its UI lives in your design system instead of an iframe.
 - **CKEditor 5:** Pick CKEditor 5 for a mature framework-agnostic WYSIWYG suite backed by vendor LTS and enterprise procurement. Plate avoids GPL-2.0, watermarks, load meters, and per-feature collaboration add-ons.
 - **Quill:** Pick Quill for small framework-agnostic formatted inputs such as comment boxes, tickets, and email forms. Plate targets full product editors and multi-document workspaces with blocks, slash menus, review, and AI.
-- **SuperDoc:** Pick SuperDoc when `.docx` stays the source of truth and edits must mutate OOXML XML in place, keeping shapes, SmartArt, and multi-section headers, with Word layout painted by its proprietary DOCX Engine. Plate covers the rest of the DOCX job under MIT: direct OOXML import and export, supported Word tracked revisions and comments, `retainSource` export of an unchanged supported package byte for byte, and native DOM pages through `PaginationPlugin`.
+- **SuperDoc:** Pick SuperDoc when `.docx` stays the source of truth and edits must mutate OOXML XML in place so shapes, SmartArt, and multi-section headers stay intact, with Word layout painted by its proprietary DOCX Engine. Plate covers the rest of the DOCX job under MIT: direct OOXML import and export, supported Word tracked revisions and comments, `retainSource` export of an unchanged supported package byte for byte, and native DOM pages through `PaginationPlugin`.
 
 For DOCX details, see [DOCX](/docs/docx) and [Pagination](/docs/pagination).
 

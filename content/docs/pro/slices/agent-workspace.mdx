@@ -14,10 +14,10 @@ description: Persist live co-editable agent artifacts, per-turn checkpoints, rew
 
 ## What it solves
 
-- Persists multi-artifact workspaces (`Doc`, `Plan`, `Code`) with atomic Cloudflare D1 concurrency checks so concurrent turn writes and rewinds never split-brain head state, checkpoints, or idempotency replays.
-- Appends immutable per-turn checkpoints and handles history rewind without erasing earlier turns, and re-evaluates server permission caps and section locks before committing.
-- Mints one-time bearer share links backed by hashed digests and pinned immutable snapshots, rejects query-string tokens, and prevents existence oracles on unknown, revoked, expired, cross-tenant, or redacted links.
-- Runs as zero-dependency Web-Standard TypeScript with zero `platejs` Worker bundle overhead.
+- Persists multi-artifact workspaces (`Doc`, `Plan`, `Code`) with atomic Cloudflare D1 concurrency checks so concurrent turn writes, rewinds, and retried requests never diverge.
+- Appends immutable per-turn checkpoints and handles history rewind without erasing earlier turns, re-checking server permission caps and section locks before every commit.
+- Mints one-time bearer share links backed by hashed digests and pinned immutable snapshots. Rejects query-string tokens and returns identical not-found responses for unknown, revoked, expired, cross-tenant, or redacted links.
+- Runs as Web-Standard TypeScript on Cloudflare Workers using headless `platejs/ai/artifacts` with zero React or DOM editor bundle overhead.
 - Pairs with `@plate-business/security-kernel` for server section locks, non-escalatable Managed Policy permission caps, zero-oracle share redaction, and tamper-evident checkpoint and rollback receipts.
 
 ## Quickstart
@@ -46,7 +46,7 @@ export default {
 
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/agent-workspace` or `npx @platejs/cli@beta sync @plate-pro/agent-workspace` also copies `@lib/agent-workspace/README.md` into your repository with full route specs, D1 migration SQL, and Business guard wiring notes.
+Running `npx shadcn@latest add @plate-pro/agent-workspace` or `npx @platejs/cli@beta sync @plate-pro/agent-workspace` also copies `@lib/agent-workspace/README.md` into your repository with the file map, route paths, and the `AGENT_WORKSPACE_D1_SCHEMA_SQL` reference.
 
 ## Related
 

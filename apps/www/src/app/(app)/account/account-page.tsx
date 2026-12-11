@@ -115,7 +115,7 @@ const COPY = {
     inviting: '发送中...',
     keyNameLabel: 'API 密钥名称',
     keyPlaceholder: '密钥名称（例如 CI 或本地开发）',
-    keyScopeAll: '全部 Business（skills:read + verify:run）',
+    keyScopeAll: '全部权限（skills:read + verify:run）',
     keyScopeLabel: '密钥权限范围',
     keyScopeSkills: '仅技能与模块（skills:read）',
     keyScopeVerify: '仅 CI 验证（verify:run）',
@@ -134,14 +134,14 @@ const COPY = {
     orgSeatsHint:
       '邀请单一法人组织内的成员加入私有 GitHub 组织（默认自助防滥用上限 25 席，发邮件至 zbeyens@udecode.dev 可免费提高上限）。',
     orgSeatsRequired:
-      '需要 Pro、Business 或 Founding Plus Team 权限以邀请组织成员。Founding Plus Personal 覆盖 1 个开发者席位；升级至 Pro 即可获得不限组织席位。',
+      '需要 Pro、Business 或 Founding Plus Teams 权限以邀请组织成员。Founding Plus Personal 覆盖 1 个开发者席位；升级至 Pro 即可获得不限组织席位。',
     perpetualNote:
       '即使订阅结束，已安装的 MIT 与复制式代码仍会在你的仓库中永久可用。',
     proCardLabel: 'Pro 模板与技能',
     retry: '重试',
     revoke: '撤销',
     signInBuyerNote:
-      '团队负责人、创始人与财务人员可使用 Google 登录完成订阅、管理账单、签发 API 密钥并邀请开发者的 GitHub 用户名，无需个人 GitHub 账号。',
+      '团队负责人、创始人与财务人员可使用 Google 登录管理账单、签发 API 密钥并邀请开发者的 GitHub 用户名，无需个人 GitHub 账号。',
     signInHeading: '登录 Plate',
     signInLead:
       '已有 Plate Plus 终身买家将自动保留 Founding Plus 终身 Pro 权限（Personal 为 1 个开发者席位，Teams 自动升级为不限组织开发者）。',

@@ -11,7 +11,7 @@ description: Run hibernatable Cloudflare Durable Object collaboration rooms, zer
 - Signs and verifies scoped room tokens for human collaborators and propose-only AI agents, with optional token revocation checks.
 - Flushes debounced document snapshots to your D1 database or storage projection hook without losing edits across hibernation or socket disconnects.
 - Exposes a Streamable HTTP MCP endpoint inside the room so agents connect over Bearer auth with per-actor visibility filtering and tool allowlists.
-- Runs a zero-knowledge end-to-end encrypted `BlindRelayRoom` Durable Object (`BlindRelayRoomHost` from `platejs/sync/cloudflare`) with append-only SQLite envelope storage, causal BeeKEM `KeyEpochRecord` DAG verification, cursor pagination, streaming byte caps, and hibernatable WebSocket fan-out (`blind-relay.2`) without ever holding decryption keys.
+- Runs a zero-knowledge end-to-end encrypted `BlindRelayRoom` Durable Object built on `BlindRelayRoomHost` from `platejs/sync/cloudflare`. It stores append-only encrypted envelopes in SQLite, verifies causal BeeKEM `KeyEpochRecord` chains, enforces cursor pagination and streaming byte caps, and fans out updates over hibernatable `blind-relay.2` WebSockets without holding decryption keys.
 - Wraps `platejs/workspace/server` Shape partial sync in a Cloudflare Worker and Durable Object with fail-closed `canReadDocument` filtering, tenant-scoped cursors, and atomic SQLite batch commits.
 - Keeps Durable Object namespaces, D1 bindings, signing secrets, and authorization policy inside your own Cloudflare Worker.
 

@@ -16,16 +16,16 @@ description: Embed structured table, board, timeline, calendar, gallery, pivot, 
 - Adds typed database and query block schemas for table, board, cards, list, timeline, calendar, gallery, pivot, and chart views inside Plate documents.
 - Evaluates spreadsheet formulas, critical-path timeline dependencies, pivot cross-tabs, and exact-decimal charts free of floating-point drift.
 - Filters, groups, and sorts workspace documents by YAML or TOML frontmatter properties with spreadsheet-safe CSV export and CSP-sandboxed server SVG chart rendering.
-- Publishes one database as role-scoped external portals, approval dashboards, and conditional intake forms with Row Owner wire projection, cell-condition access rules, schema locks, and admin View As simulation (try the [Database Portal demo](/blocks/records-demo)).
-- Imports `.csv`, `.xlsx`, and Airtable bases with column-type inference, primary-key Merge with CSV dry-run diffs, atomic concurrency commits, and multi-sheet styled `.xlsx` workbook exports (try the [Table Import & Export demo](/blocks/records-demo)).
-- Runs reactive BYOK AI Autofill columns, monotonic D1 auto-increment IDs, multi-source Linked Views, 12-column Dashboards, Feed streams, CSP-sandboxed SVG Maps, and Conditional color rules (try the [AI Autofill & Linked Views demo](/blocks/records-demo)).
-- Ships fail-closed Web-Standard HTTP Worker handlers over your own D1, Postgres, or API data layer for authorized queries, row edits, intake forms, automations, scheduled triggers, single-use update links, and workbook exports (try the [Row Automations demo](/blocks/records-demo)).
+- Publishes one database as role-scoped external portals, approval dashboards, and conditional intake forms with Row Owner wire projection, cell-condition access rules, schema locks, and admin View As simulation. See the [Database Portal demo](/blocks/records-demo?tab=portals).
+- Imports `.csv`, `.xlsx`, and Airtable bases with column-type inference, primary-key Merge with CSV dry-run diffs, atomic concurrency commits, and multi-sheet styled `.xlsx` workbook exports. See the [Table Import & Export demo](/blocks/records-demo?tab=io).
+- Runs reactive BYOK AI Autofill columns, monotonic D1 auto-increment IDs, multi-source Linked Views, 12-column Dashboards, Feed streams, CSP-sandboxed SVG Maps, and Conditional color rules. See the [AI Autofill & Linked Views demo](/blocks/records-demo?tab=views).
+- Ships fail-closed Web-Standard HTTP Worker handlers over your own D1, Postgres, or API data layer for authorized queries, row edits, intake forms, automations, scheduled triggers, single-use update links, and workbook exports. See the [Row Automations demo](/blocks/records-demo?tab=automations).
 
 ## MIT foundation vs. Plate Pro
 
-- **Included free in MIT:** `platejs/database` and `platejs/database/react` ship headless schemas, query filtering, column calculations, grid clipboard, undo replay, `createMemoryDatabaseStore`, and `useDatabaseView`, paired with `@plate/database` (`DatabaseKit`) and `@plate/database-static` (`BaseDatabaseKit`).
-- **Edge-safe headless engines in MIT:** `platejs/database/records` and `platejs/database/automations` ship zero-Node formula, multi-view, portal, table import/export, autofill, and row automation engines shared across client, Worker, and server runtimes.
-- **Added by Plate Pro (`@plate-pro/database-block`):** Exact-decimal formulas, timeline/calendar/gallery/pivot/chart/feed/map and dashboard views, frontmatter queries, role-scoped portals and intake forms, CSV/XLSX/Airtable import and export, AI Autofill columns, and Worker handlers.
+- **Included free in MIT.** `platejs/database` and `platejs/database/react` ship headless schemas, query filtering, column calculations, grid clipboard, undo replay, `createMemoryDatabaseStore`, and `useDatabaseView`, paired with `@plate/database` (`DatabaseKit`) and `@plate/database-static` (`BaseDatabaseKit`).
+- **Edge-safe headless engines in MIT.** `platejs/database/records` and `platejs/database/automations` ship zero-Node formula, multi-view, portal, table import/export, autofill, and row automation engines shared across client, Worker, and server runtimes.
+- **Added by Plate Pro (`@plate-pro/database-block`).** Exact-decimal formulas, timeline/calendar/gallery/pivot/chart/feed/map and dashboard views, frontmatter queries, role-scoped portals and intake forms, CSV/XLSX/Airtable import and export, AI Autofill columns, and Worker handlers.
 
 ## Quickstart
 
@@ -47,7 +47,7 @@ export const handleRecordsRequest = createRecordsQueryHandler({
 
 ## Private reference included
 
-Installing with `npx shadcn@latest add @plate-pro/database-block` or updating with `npx @platejs/cli@beta sync @plate-pro/database-block` also copies `README.md` into your repository. That private reference covers every exported plugin, formula contract, HTTP endpoint, and agent integration note.
+Installing with `npx shadcn@latest add @plate-pro/database-block` or updating with `npx @platejs/cli@beta sync @plate-pro/database-block` also copies `@lib/database/README.md` into your repository. That private reference covers every exported plugin, formula contract, HTTP endpoint, and agent integration note.
 
 ## Related
 

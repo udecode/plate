@@ -45,11 +45,11 @@ export function buildGitSyncHandler(
 }
 ```
 
-Use `planVaultBidirectionalSync`, `inspectVaultCloudSafe`, `patchVaultMarkdownPreservingSpans`, and `evaluateVaultAuthorityLock` from `@/lib/gitsync/vault-bridge-sync` to run local vault sync checks or wire the Worker handler, and pair with the included `plate-deploy-cloudflare` skill to validate Worker bindings and run fail-closed CloudSafe smoke checks.
+Use `planVaultBidirectionalSync`, `inspectVaultCloudSafe`, `patchVaultMarkdownPreservingSpans`, and `evaluateVaultAuthorityLock` from `@/lib/gitsync/vault-bridge-sync` to run local vault sync checks or wire the Worker handler. Pair with the `plate-deploy-cloudflare` skill to validate Worker bindings and run fail-closed CloudSafe smoke checks.
 
 ## Private reference included
 
-Installing this module with `npx shadcn@latest add @plate-pro/gitsync` or `npx @platejs/cli@beta sync @plate-pro/gitsync` also copies `@/lib/gitsync/README.md` into your repository. That private reference documents every exported symbol, D1 binding and vault-lock schema, GitHub App and GitLab adapter option, and coding-agent integration note.
+Installing this module with `npx shadcn@latest add @plate-pro/gitsync` or `npx @platejs/cli@beta sync @plate-pro/gitsync` also copies `@lib/gitsync/README.md` into your repository. That private reference documents every exported symbol, D1 binding and vault-lock schema, GitHub App and GitLab adapter option, and coding-agent integration note.
 
 ## Related
 

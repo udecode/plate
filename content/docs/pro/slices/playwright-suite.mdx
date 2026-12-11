@@ -8,7 +8,7 @@ description: Run real-browser Playwright checks for typing, IME input, slash men
 ## What it solves
 
 - Ships 16 runnable Playwright browser proof suites covering typing, IME composition, slash commands, table Tab navigation, Ink strokes, two-tab sync, and narrow mobile viewports.
-- Verifies agent workspaces, MCP Apps, workspace AI, document sharing, Page Chrome, and Format Blocks.
+- Verifies agent workspaces, prompt composer Queue/Steer flows, MCP Apps, workspace AI, supertag types, workspace migration, document sharing, Page Chrome, and Format Blocks.
 - Verifies local-first offline edit persistence across reloads, cold-merge conflict resolution, blind-relay E2EE ciphertext opacity, and post-revocation key-epoch refusal.
 - Checks live FTS5 search latency, incremental delta-query updates, and atomic multi-document branch review merges with locked and private file exclusion.
 - Verifies document audio playback, inline Audio Summary triggers, voice dictation, agent project memory, Incognito mode, and thread branching.
@@ -73,7 +73,7 @@ defineWorkspaceLocalSyncProofSuite({
 
 ## Private reference included
 
-Installing with `npx shadcn@latest add @plate-pro/playwright-suite` or updating with `npx @platejs/cli@beta sync @plate-pro/playwright-suite` also copies `plate-proof-suite.md` beside the test helper in your repository. That private reference documents every proof function, selector override, timeout, and CI integration note.
+Installing with `npx shadcn@latest add @plate-pro/playwright-suite` or updating with `npx @platejs/cli@beta sync @plate-pro/playwright-suite` also copies `~/tests/e2e/plate-proof-suite.md` beside the test helpers in your repository. That private reference documents core proof functions, selector overrides, timeouts, and CI integration notes.
 
 ## Related
 

@@ -22,7 +22,7 @@ description: Give agents project instructions, files, and persistent memory on y
 ## Quickstart
 
 ```ts
-import { createD1AgentMemoryStore } from '@/lib/agent-memory/agent-memory-store';
+import { D1AgentMemoryStore } from '@/lib/agent-memory/agent-memory-store';
 import { createAgentMemoryWorker } from '@/lib/agent-memory/agent-memory-worker';
 
 function buildWorker(env: { DB: D1Database }) {
@@ -31,20 +31,20 @@ function buildWorker(env: { DB: D1Database }) {
     authenticate: async (req) => verifySession(req),
     businessGuard: securityKernel.createBusinessAgentMemoryGuard(),
     requireBusinessGuard: true,
-    store: createD1AgentMemoryStore(env.DB),
+    store: new D1AgentMemoryStore(env.DB),
   });
 }
 
 export default {
   fetch(request: Request, env: { DB: D1Database }) {
-    return buildWorker(env).fetch(request);
+    return buildWorker(env)(request);
   },
 };
 ```
 
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/agent-memory` or `npx @platejs/cli@beta sync @plate-pro/agent-memory` copies `@/lib/agent-memory/README.md` into your repository with D1 and Postgres schema SQL, `plate-deploy-cloudflare` deploy and smoke commands, and Business `MemoryFirewall` guard wiring.
+Running `npx shadcn@latest add @plate-pro/agent-memory` or `npx @platejs/cli@beta sync @plate-pro/agent-memory` copies `@lib/agent-memory/README.md` into your repository with the file map, D1 and Postgres schema constant names (`AGENT_MEMORY_D1_SCHEMA_SQL` and `AGENT_MEMORY_POSTGRES_SCHEMA_SQL` in `agent-memory-store.ts`), and `plate-deploy-cloudflare` check commands.
 
 ## Related
 

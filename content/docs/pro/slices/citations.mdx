@@ -14,9 +14,9 @@ description: Parse BibTeX or CSL-JSON bibliographies and compile cross-reference
 ## What it solves
 
 - Parses BibTeX and CSL-JSON bibliographies into normalized entries with deterministic citation keys, cross-reference labels, and inline cluster formatting across APA, Chicago, IEEE, and Bluebook styles.
-- Compiles one canonical Plate document into three publication targets: Typst markup with optional BibTeX companions, CSP-locked HTML with Tufte margin sidenotes, and Word OOXML with bookmarks and footnote parts.
+- Compiles one canonical Plate document into Typst markup with optional BibTeX companions, CSP-locked HTML with Tufte margin sidenotes, and Word OOXML with bookmarks and footnote parts.
 - Evaluates citation grounding against your document corpus and flags unpinned quotes, numeric drift, and missing source references before publication.
-- Runs as a zero-dependency Cloudflare Worker handler inside your infrastructure, so source documents, bibliographies, and compiled exports never leave your servers.
+- Runs as a Cloudflare Worker handler using headless `platejs/citations` (zero React or DOM editor bundle overhead) inside your infrastructure, so source documents, bibliographies, and compiled exports never leave your servers.
 
 ## Quickstart
 
@@ -42,7 +42,7 @@ export default {
 
 ## Private reference included
 
-Installing this module with `npx shadcn@latest add @plate-pro/citations` or `npx @platejs/cli@beta sync @plate-pro/citations` also copies `@/lib/citations/README.md` into your repository. That private reference documents every exported symbol, HTTP endpoint, input limit, and coding-agent integration note.
+Installing this module with `npx shadcn@latest add @plate-pro/citations` or `npx @platejs/cli@beta sync @plate-pro/citations` also copies `@lib/citations/README.md` into your repository. That private reference documents every exported symbol, HTTP endpoint, input limit, and coding-agent integration note.
 
 ## Related
 

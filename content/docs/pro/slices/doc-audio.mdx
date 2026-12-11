@@ -21,20 +21,20 @@ description: Turn documents into narrated audio, Audio Summaries, and 2-Speaker 
 ## Quickstart
 
 ```ts
-import { createD1DocAudioStore } from '@/lib/doc-audio/doc-audio-store';
-import { createDocAudioWorker } from '@/lib/doc-audio/doc-audio-worker';
+import { D1DocAudioStore } from '@/lib/doc-audio/doc-audio-store';
+import { createDocAudioWorkerHandler } from '@/lib/doc-audio/doc-audio-worker';
 
 function buildWorker(env: { DB: D1Database; AUDIO_BUCKET: R2Bucket }) {
-  return createDocAudioWorker({
+  return createDocAudioWorkerHandler({
     allowedOrigins: ['https://app.example.com'],
-    authenticate: async (req) => verifySession(req),
+    bucket: env.AUDIO_BUCKET,
     businessGuard: securityKernel.createBusinessDocAudioGuard(),
-    loadDocumentSnapshot: async ({ docId, tenantId }) =>
-      loadAuthoritativeSnapshot(tenantId, docId),
-    r2: env.AUDIO_BUCKET,
     requireBusinessGuard: true,
-    store: createD1DocAudioStore(env.DB),
-    synthesizeTts: async (input) => callByokTts(input),
+    resolveCaller: async (req) => verifySession(req),
+    resolveDocument: async ({ caller, docId }) =>
+      loadAuthoritativeSnapshot(caller.tenantId, docId),
+    store: new D1DocAudioStore(env.DB),
+    ttsProvider: byokTtsProvider,
   });
 }
 
@@ -47,7 +47,7 @@ export default {
 
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/doc-audio` or `npx @platejs/cli@beta sync @plate-pro/doc-audio` copies `@/lib/doc-audio/README.md` into your repository with D1 schema SQL, private R2 bucket configuration, `plate-deploy-cloudflare` deploy and smoke commands, and Business guard wiring.
+Running `npx shadcn@latest add @plate-pro/doc-audio` or `npx @platejs/cli@beta sync @plate-pro/doc-audio` copies `@lib/doc-audio/README.md` into your repository with the file map and `plate-deploy-cloudflare` check and smoke commands (D1 schema SQL is exported from `doc-audio-store.ts`).
 
 ## Related
 

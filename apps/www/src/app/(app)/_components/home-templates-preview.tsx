@@ -43,11 +43,10 @@ const COPY = {
         '原生 DOM 分页（PaginationPlugin）',
         '标尺与页边距',
         '多作者修订建议与评论',
-        'DOCX 往返与合规 PDF',
+        'DOCX 往返与 PDF 导出',
       ],
       status: '在线演示',
-      subtitle:
-        '原生 DOM 分页的文档编辑器，支持多作者修订建议与 DOCX/合规 PDF 导出',
+      subtitle: '原生 DOM 分页的文档编辑器，支持多作者修订建议与 DOCX/PDF 导出',
     },
     space: {
       actions: [
@@ -91,11 +90,11 @@ const COPY = {
         'Native DOM pagination (PaginationPlugin)',
         'Ruler & page margins',
         'Multi-author suggestions & comments',
-        'DOCX round-trip & compliance PDF',
+        'DOCX round-trip & PDF export',
       ],
       status: 'Live demo',
       subtitle:
-        'Paginated document editor with native DOM pages, multi-author suggestions, and DOCX/compliance PDF export',
+        'Paginated document editor with native DOM pages, multi-author suggestions, and DOCX/PDF export',
     },
     space: {
       actions: [

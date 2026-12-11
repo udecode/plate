@@ -13,37 +13,38 @@ description: Run zero-knowledge Cloudflare D1 and R2 backup snapshots, blinded S
 
 ## What it solves
 
-- Composes beside `@plate-pro/collab-do` `BlindRelayRoom` with a zero-`platejs` Cloudflare Worker (`createE2eeVaultWorkerHandler`) that stores only ciphertext `.platevault.enc` snapshots in R2 and monotonic `backupSeq` high-water counters in D1.
-- Enforces strict Origin allowlists, `?token=` query-string refusal, streaming byte limits (`64 KiB` control payloads and `16 MiB` archives), zero-plaintext opacity checks, and SHA-256 Bearer-hashed single-use pairing mailboxes.
+- Composes beside `@plate-pro/collab-do` `BlindRelayRoom` with a Cloudflare Worker (`createE2eeVaultWorker`, using headless `platejs/e2ee-vault` with zero React or DOM editor bundle overhead) that stores only ciphertext `.platevault.enc` snapshots in R2 and monotonic `backupSeq` high-water counters in D1.
+- Enforces strict Origin allowlists, `?token=` query-string refusal, `64 KiB` control and `16 MiB` archive streaming limits, zero-plaintext opacity checks, and SHA-256 Bearer-hashed single-use pairing mailboxes.
 - Supports M-of-N GF(256) Shamir trustee-wrapped recovery escrow slots so organizations can recover encrypted rooms without storing plaintext keys on the server.
-- Ships a zero-dependency offline CLI (`e2ee-vault-cli.ts` with `inspect`, `verify`, `decrypt`, and `recover-escrow`) that restores linked Markdown and JSON documents without a live server (`recoveryMode: 'offline-fork-to-new-genesis'`, exclusive `wx` writes, and path-traversal protection).
+- Ships an offline recovery CLI (`e2ee-vault-cli.ts`) with `inspect`, `verify`, `decrypt`, and `recover-escrow` commands. It restores linked Markdown and JSON documents without a live server using `recoveryMode: 'offline-fork-to-new-genesis'`, exclusive `wx` writes, and path-traversal protection.
 - Pairs with `@plate-business/security-kernel` for separation-of-duties non-self-approval on escrow release and revocation, tamper-evident audit receipts, and archive opacity enforcement.
 
 ## Quickstart
 
 ```ts
-import {
-  D1E2eeVaultStore,
-  createE2eeVaultWorkerHandler,
-} from '@/lib/e2ee-vault/e2ee-vault-worker';
+import { createD1R2E2eeVaultStore } from '@/lib/e2ee-vault/e2ee-vault-store';
+import { createE2eeVaultWorker } from '@/lib/e2ee-vault/e2ee-vault-worker';
 
 export default {
   fetch(request: Request, env: { DB: D1Database; VAULT_R2: R2Bucket }) {
-    const store = new D1E2eeVaultStore(env.DB, env.VAULT_R2);
-    const handler = createE2eeVaultWorkerHandler({
+    const store = createD1R2E2eeVaultStore({
+      db: env.DB,
+      r2Bucket: env.VAULT_R2,
+    });
+    const worker = createE2eeVaultWorker({
       allowedOrigins: ['https://app.example.com'],
-      authenticate: async (req) => verifySession(req),
+      authorize: async (req) => verifySession(req),
       store,
     });
 
-    return handler(request);
+    return worker.fetch(request);
   },
 };
 ```
 
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/e2ee-vault` or `npx @platejs/cli@beta sync @plate-pro/e2ee-vault` copies `@lib/e2ee-vault/README.md` into your repository with full route specs, D1 migration notes, R2 lifecycle configuration, `plate-deploy-cloudflare` deploy usage, and Business guard wiring notes.
+Running `npx shadcn@latest add @plate-pro/e2ee-vault` or `npx @platejs/cli@beta sync @plate-pro/e2ee-vault` copies `@lib/e2ee-vault/README.md` into your repository with the file map, D1 schema constant reference, and `plate-deploy-cloudflare` deploy and smoke commands.
 
 ## Related
 

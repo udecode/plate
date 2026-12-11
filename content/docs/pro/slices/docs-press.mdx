@@ -9,7 +9,7 @@ description: Publish agent-ready llms.txt and Markdown endpoints alongside self-
 
 - Compiles a multi-page Plate workspace into `/llms.txt`, `/llms-full.txt`, per-page `.md`, and optional HTML using one consistent document snapshot and authored projection.
 - Negotiates `Accept: text/markdown` requests and exposes alternate Markdown discovery headers so coding agents fetch clean text without scraping rendered HTML.
-- Generates print-ready PDFs inside your own infrastructure via offline Cloudflare Browser Rendering (`@page` margin boxes with repeating table headers), a hardened Gotenberg v9 Docker sidecar, or zero-browser Typst with SHA-256 font pinning for PDF/A and PDF/UA.
+- Generates print-ready PDFs inside your own infrastructure via offline Cloudflare Browser Rendering with `@page` margin boxes and repeating table headers, a hardened Gotenberg v9 Docker sidecar, or zero-browser Typst with SHA-256 font pinning for PDF/A and PDF/UA.
 - Adds `/press/page-chrome/{html,typst,index,pdf}` print routes with pre-compiled HTML and Typst handoff, cover-URL SSRF checks, and optional print-chrome receipt headers for multi-section headers, footers, captions, and cross-references.
 - Pairs with `@plate-pro/playwright-suite` and `plate-deploy-cloudflare` to deploy and smoke-test press routes end to end.
 - Keeps every workspace document, bearer credential, and rendered PDF inside your own infrastructure with zero outbound network access during PDF rendering.
@@ -38,7 +38,7 @@ export async function buildDocsHandler(
 
 ## Private reference included
 
-Installing this module with `npx shadcn@latest add @plate-pro/docs-press` or `npx @platejs/cli@beta sync @plate-pro/docs-press` also copies `@/lib/press/README.md` into your repository. That private reference documents every exported symbol, Page Chrome HTML/Typst/PDF route contracts, `plate-deploy-cloudflare` deploy commands, Cloudflare Browser Rendering or Typst binding setup, and coding-agent integration notes.
+Installing this module with `npx shadcn@latest add @plate-pro/docs-press` or `npx @platejs/cli@beta sync @plate-pro/docs-press` also copies `@lib/press/README.md` into your repository. That private reference documents every exported symbol, Page Chrome HTML/Typst/PDF route contracts, Cloudflare Browser Rendering or Typst binding setup, and coding-agent integration notes.
 
 ## Related
 

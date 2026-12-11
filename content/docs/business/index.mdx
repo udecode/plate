@@ -25,7 +25,7 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 
 | Module | What it enforces | Docs |
 | --- | --- | --- |
-| `@plate-business/security-kernel` | Unified `createPlateSecurity(policy)` kernel: wire-level `projectRead` redaction, multi-root document tab and synced-block ACLs, propose-only AI agent sandboxes, mutation budgets, revision-pinned approvals, signed comparison receipts, append-only SHA-256 audit chains, and `PlateSecurityProfile` export. | [Security Kernel](/docs/business/security-kernel) |
+| `@plate-business/security-kernel` | Unified `createPlateSecurity(policy)` kernel: wire-level `lens` and `projectRead` redaction, multi-root document tab and synced-block ACLs, propose-only AI agent sandboxes, mutation budgets, revision-pinned approvals, signed comparison receipts, append-only SHA-256 audit chains, and `PlateSecurityProfile` export. | [Security Kernel](/docs/business/security-kernel) |
 | `@plate-business/compliance-pdf` | Zero-network `renderCompliancePdf` worker: irreversible AST and byte-level raster image-region redaction, EXIF/metadata stripping before HTML/Typst render, SSRF-hardened media inlining, JS-disabled offline Chromium/Playwright or Typst PDF/A-2b rendering, forensic watermarks, `/Info` and `/ID` metadata scrubbing, and signed SHA-256 attestations. | [Compliance PDF](/docs/business/compliance-pdf) |
 | `@plate-business/security-proof` | All 63 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired into all 26 `plate verify` CI suites. | [Security Proof](/docs/business/security-proof) |
 
@@ -33,9 +33,9 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 
 `SyncServerOptions.lens` enforces single-room wire-level partial-tree and sub-block text redaction for live `read`, `suggest`, and `edit` WebSocket peers with grant-transition token fencing, presence coordinate masking, and server write confinement. `SyncServerOptions.projectRead` covers read-only peers, `server.getDocument`, server-side `createSyncServerAgent`, and Compliance PDF/Markdown exports; `kernel.createSubRoomConfig(...)` remains available when counterparties require separate compartmentalized rooms.
 
-## Five security boundaries proved by 63 must-fail canaries
+## Four canary boundaries and `plate verify` CI
 
-`@plate-business/security-proof` ships 63 deterministic canaries across five buyer security boundaries. Every canary verifies both that your policy blocks the attack and that its negative control trips when the guard is removed.
+`@plate-business/security-proof` ships 63 deterministic must-fail security canaries across four security categories, paired with PR-blocking `plate verify` CI. Every canary verifies both that your policy blocks the attack and that its negative control trips when the guard is removed.
 
 - **Data redaction & ACLs:** Wire-level block, heading section, document tab, comment, portal, Row Owner, and field redaction plus aggregate oracle suppression.
 - **AI agent, Live Blocks & MCP Apps sandboxing:** Propose-only grants, mutation budgets, tool allowlists, Live Blocks and MCP Apps CSP guards, design-token locks, zero-echo DLP, and non-escalation.
@@ -125,7 +125,7 @@ Supported suites and outputs:
 - `--format`: `text`, `json`, or `sarif` (uploads directly to GitHub Code Scanning).
 - `--baseline <path>`, `--init-baseline`, `--update-baseline`: Pin known findings and block regressions on every PR.
 - `--seed <int>`, `--replay <file>`, `--emit-test <dir>`: Deterministically replay shrunk counterexamples and emit regression tests.
-- Exit codes: `0` pass, `1` security or baseline finding, `2` configuration, loader, or license error.
+- **Exit codes:** `0` pass, `1` security or baseline finding, `2` configuration, loader, license, or inconclusive positive-control error.
 
 ### GitHub Actions (`udecode/plate-verify-action@v1`)
 
