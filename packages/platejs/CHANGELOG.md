@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.50
+
+### Patch Changes
+
+- [`c9ecf13`](https://github.com/udecode/plate/commit/c9ecf13759fd64cc24d42c533f26f8aa3208a12d) by [@zbeyens](https://github.com/zbeyens) –
+  - Publish comment anchor, orphan, and CRDT thread updates once per editor commit instead of firing intermediate notifications before reconciliation completes.
+  - Preserve CRDT comment anchor convergence across unresolved hydration, anchor detachment, and failed live re-anchors.
+
 ## 54.0.0-beta.49
 
 ### Patch Changes

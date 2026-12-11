@@ -55,6 +55,7 @@
     "cli-verify-passthrough",
     "comments-crdt-storage",
     "comments-keystroke-anchor-work",
+    "comments-post-commit-transition",
     "comments-react-hooks-and-handoff",
     "comments-resilient-anchors",
     "conversion-boundary-laws",
