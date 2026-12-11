@@ -90,16 +90,23 @@ jobs:
               active_runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=$GITHUB_REF_NAME&per_page=10" | jq --arg id "$GITHUB_RUN_ID" '[.workflow_runs[] | select((.id | tostring) != $id and (.status == "in_progress" or .status == "queued"))] | length' || echo 1)"
               if [[ "$active_runs" == "0" ]]; then
                 base=""
-                run_ids="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=$GITHUB_REF_NAME&status=success&per_page=10" --jq '.workflow_runs[].id' || true)"
-                for run_id in $run_ids; do
-                  candidate="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .name | capture("^Deploy \\((?<sha>[0-9a-f]{40})\\)$") | .sha][0] // empty' || true)"
+                while IFS=$'\t' read -r run_id run_event run_head_sha; do
+                  [[ -n "$run_id" ]] || continue
+                  jobs_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" || true)"
+                  candidate="$(jq --raw-output '[.jobs[]? | select(.conclusion == "success") | .name | capture("^Deploy \\((?<sha>[0-9a-f]{40})\\)$") | .sha][0] // empty' <<< "$jobs_json" || true)"
+                  if [[ -z "$candidate" && "$run_event" == push ]] && jq --exit-status '[.jobs[]? | select(.conclusion == "success" and (.name == "deploy" or .name == "Deploy"))] | length > 0' <<< "$jobs_json" > /dev/null 2>&1; then
+                    candidate="$run_head_sha"
+                  fi
                   if [[ -n "$candidate" ]]; then
                     base="$candidate"
                     break
                   fi
-                done
+                done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=$GITHUB_REF_NAME&status=success&per_page=10" --jq '.workflow_runs[] | "\(.id)\t\(.event)\t\(.head_sha)"' || true)
                 if [[ -n "$base" ]] && { git cat-file -e "${base}^{commit}" 2>/dev/null || git fetch --no-tags origin "$base"; }; then
-                  if git diff --quiet "$base" "$target_sha" -- .github/workflows/deploy.yml; then
+                  if git merge-base --is-ancestor "$target_sha" "$base"; then
+                    build=false
+                    echo "Skipped beta deploy: resolved green commit $target_sha ($green_ref) is already covered by deployed commit $base." >> "$GITHUB_STEP_SUMMARY"
+                  elif git diff --quiet "$base" "$target_sha" -- .github/workflows/deploy.yml; then
                     set +e
                     VERCEL_GIT_COMMIT_MESSAGE="$(git log -1 --format=%B "$target_sha")" VERCEL_GIT_PREVIOUS_SHA="$base" VERCEL_GIT_COMMIT_SHA="$target_sha" node apps/www/scripts/vercel-ignore-build.mjs
                     result=$?
@@ -157,6 +164,7 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           build=true
+          skip_reason="no site changes since live deployed commit."
           if ! { [[ "$GITHUB_REF_NAME" == main && "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || [[ "$GITHUB_REF_NAME" == next && "${INPUT_MODE:-green}" == force ]]; }; then
             if [[ "$GITHUB_REF_NAME" == main ]]; then
               domain=platejs.org
@@ -175,23 +183,29 @@ jobs:
             # Only skip when Vercel confirms the live deployed commit SHA; if
             # the alias lookup fails, keep build=true rather than trusting an
             # older workflow run that could miss a revert behind an active build.
-            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base"; then
-              if git diff --quiet "$base" "$TARGET_SHA" -- .github/workflows/deploy.yml; then
-                set +e
-                VERCEL_GIT_COMMIT_MESSAGE="$(git log -1 --format=%B "$TARGET_SHA")" VERCEL_GIT_PREVIOUS_SHA="$base" VERCEL_GIT_COMMIT_SHA="$TARGET_SHA" node apps/www/scripts/vercel-ignore-build.mjs
-                result=$?
-                set -e
-                case "$result" in
-                  0) build=false ;;
-                  1) build=true ;;
-                  *) exit "$result" ;;
-                esac
+            if [[ -n "$base" ]]; then
+              order="$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$TARGET_SHA" --jq .status || true)"
+              if [[ "$order" == behind || "$order" == identical ]]; then
+                build=false
+                skip_reason="https://$domain already serves $base ($order)."
+              elif git fetch --no-tags --depth=1 origin "$base"; then
+                if git diff --quiet "$base" "$TARGET_SHA" -- .github/workflows/deploy.yml; then
+                  set +e
+                  VERCEL_GIT_COMMIT_MESSAGE="$(git log -1 --format=%B "$TARGET_SHA")" VERCEL_GIT_PREVIOUS_SHA="$base" VERCEL_GIT_COMMIT_SHA="$TARGET_SHA" node apps/www/scripts/vercel-ignore-build.mjs
+                  result=$?
+                  set -e
+                  case "$result" in
+                    0) build=false ;;
+                    1) build=true ;;
+                    *) exit "$result" ;;
+                  esac
+                fi
               fi
             fi
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
           if [[ "$build" != true ]]; then
-            echo "Skipped queued deploy for $TARGET_SHA: no site changes since live deployed commit." >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipped queued deploy for $TARGET_SHA: $skip_reason" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

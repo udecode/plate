@@ -260,12 +260,14 @@ export const maybeDispatchDeployBeta = ({
   // On workflow_dispatch runs, head_sha is next's head at dispatch time rather
   // than the local-ci-green-www commit actually deployed; only trust head_sha
   // on legacy push runs (event dedup handles dispatched workflow_dispatch tips).
-  const latestSuccess = runs.find(
-    (run) => run.status === 'completed' && run.conclusion === 'success'
-  );
   if (
-    latestSuccess?.event === 'push' &&
-    latestSuccess?.head_sha === wwwGreenTip
+    runs.some(
+      (run) =>
+        run.status === 'completed' &&
+        run.conclusion === 'success' &&
+        run.event === 'push' &&
+        isGitAncestor(main, wwwGreenTip, run.head_sha)
+    )
   ) {
     return { action: 'noop', reason: 'already-deployed' };
   }
