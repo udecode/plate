@@ -135,6 +135,7 @@ import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remot
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { PromptMessageContent } from '@/registry/components/editor/prompt-cite';
+import { formatPromptTitle } from '@/registry/components/editor/prompt-message';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import {
@@ -1731,8 +1732,10 @@ export function AgentArtifactWorkspace({
     setNotice(null);
     setActiveExtraTabId(null);
 
-    const reason = truncate(`Turn ${turnIndex}: ${prompt || 'Rewrite'}`, 80);
+    const cleanReason = formatPromptTitle(prompt) || 'Rewrite';
+    const reason = truncate(`Turn ${turnIndex}: ${cleanReason}`, 80);
     let fingerprint = canonicalizeWorkspaceJson(editor.read.value());
+    let editedDocument = false;
 
     const apply = (
       spans: readonly WordDiffSpan[],
@@ -1740,6 +1743,9 @@ export function AgentArtifactWorkspace({
       totalWords: number
     ) => {
       if (turn.controller.signal.aborted) return false;
+      const hasChange = spans.some((span) => span.kind !== 'equal');
+      if (!hasChange && !editedDocument) return true;
+      if (hasChange) editedDocument = true;
       if (canonicalizeWorkspaceJson(editor.read.value()) !== fingerprint) {
         stopTurn('edited');
         return false;
@@ -1853,6 +1859,17 @@ export function AgentArtifactWorkspace({
           })
         );
       }
+      return;
+    }
+
+    if (!editedDocument) {
+      setMessages((list) =>
+        list.map((item) =>
+          item.id === messageId
+            ? { id: item.id, role: item.role, text: reply || item.text }
+            : item
+        )
+      );
       return;
     }
 
@@ -3509,7 +3526,7 @@ function WorkspaceMarkdown({
     >
       {fragment ? (
         <EditorStatic
-          className="text-sm leading-6 [&_[data-editor-node=element]:first-child]:mt-0 [&_[data-editor-node=element]:first-child]:pt-0 [&_[data-editor-node=element]:last-child]:mb-0 [&_[data-editor-node=element]:last-child]:pb-0 [&_[data-slot=editor-content]]:p-0 [&_code]:text-[0.85em] [&_h1]:mt-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-1.5 [&_h3]:text-sm [&_h3]:font-semibold [&_strong]:font-semibold"
+          className="text-sm leading-6 [&_[data-editor-node=element]:first-child]:mt-0 [&_[data-editor-node=element]:first-child]:pt-0 [&_[data-editor-node=element]:last-child]:mb-0 [&_[data-editor-node=element]:last-child]:pb-0 [&_[data-slot=editor-content]]:p-0 [&_code]:mx-0 [&_code]:box-decoration-clone [&_code]:px-[0.3em] [&_code]:py-[0.05em] [&_code]:text-[0.85em] [&_h1]:mt-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-1.5 [&_h3]:text-sm [&_h3]:font-semibold [&_strong]:font-semibold"
           editor={editor}
           fragment={fragment}
           variant="none"
