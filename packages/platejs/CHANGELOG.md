@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.43
+
+### Patch Changes
+
+- [`e76b633`](https://github.com/udecode/plate/commit/e76b633dca235988ef7d5532783666be4ef1db9f) by [@zbeyens](https://github.com/zbeyens) – Add `BaseLockPlugin.api.subscribeRefusals` for normalized lock-refusal subscriptions and a configurable `Mod+Shift+L` toggle shortcut on `LockPlugin`
+
+- [`4975acb`](https://github.com/udecode/plate/commit/4975acb8b9a225563bdf508f53f302d79b2f10c2) by [@zbeyens](https://github.com/zbeyens) – Add reactive `usePageBox` hook and zoom-invariant `PageOverlay` slot to `platejs/pagination/react` so page-anchored overlays track the active page's rendered content box and automatically portal out of ancestor CSS zoom or fixed-containing-block transforms.
+
 ## 54.0.0-beta.42
 
 ### Patch Changes
