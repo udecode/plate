@@ -260,8 +260,8 @@ export const homeDocsComments: SavedComments = {
  */
 export const HOME_DOCS_PRESENCE: readonly string[] = [
   HOME_DOCS_TITLE,
-  ' Dec\u00A018',
   'Go / no-go',
+  'Sign-off',
 ];
 
 const clause = (label: string, value: string) =>

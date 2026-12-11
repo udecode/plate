@@ -22,7 +22,7 @@ import {
   homeDocsValue,
 } from './home-content';
 
-const MAYA_DWELL_MS = 3600;
+const MAYA_DWELL_MS = 6000;
 const MAYA_LABEL_WIDTH = 44;
 
 type Box = Readonly<{
@@ -120,8 +120,12 @@ const useLiveMeasure = <T extends Record<string, unknown>>(
     };
     const resize = new ResizeObserver(schedule);
     const mutation = new MutationObserver(schedule);
+    const editable = container.querySelector<HTMLElement>(
+      '[data-editor="true"]'
+    );
 
     resize.observe(container);
+    if (editable) resize.observe(editable);
     mutation.observe(container, {
       characterData: true,
       childList: true,
@@ -216,7 +220,7 @@ function MayaPresence({
   return createPortal(
     <span
       aria-hidden
-      className="pointer-events-none absolute top-0 left-0 z-10 w-0.5 rounded-full transition-transform duration-500 ease-out motion-reduce:transition-none"
+      className="pointer-events-none absolute top-0 left-0 z-10 w-0.5 rounded-full"
       contentEditable={false}
       data-slot="home-presence-caret"
       style={{

@@ -102,7 +102,7 @@ function TemplateEmbedAttempt({
   const [initialTheme] = React.useState<'dark' | 'light'>(() => activeTheme);
   const [loaded, setLoaded] = React.useState(false);
   const [ready, setReady] = React.useState(false);
-  const [settled, setSettled] = React.useState(false);
+  const [loadTimedOut, setLoadTimedOut] = React.useState(false);
   const [posterLoaded, setPosterLoaded] = React.useState(false);
   const [curtainMounted, setCurtainMounted] = React.useState(true);
   const [timedOut, setTimedOut] = React.useState(false);
@@ -139,7 +139,12 @@ function TemplateEmbedAttempt({
   React.useEffect(() => {
     if (!loaded || ready) return undefined;
 
-    const timeout = window.setTimeout(() => setSettled(true), settleDelayMs);
+    // Browsers still fire iframe load when CSP frame-ancestors blocks framing;
+    // require the app's postMessage handshake before revealing the frame.
+    const timeout = window.setTimeout(
+      () => setLoadTimedOut(true),
+      Math.max(settleDelayMs, 1200)
+    );
 
     return () => window.clearTimeout(timeout);
   }, [loaded, ready, settleDelayMs]);
@@ -153,8 +158,9 @@ function TemplateEmbedAttempt({
     );
   }, [activeTheme, embedOrigin, loaded, ready]);
 
-  const showFallback = failed || (timedOut && !loaded && !ready);
-  const revealed = (ready || settled) && !showFallback;
+  const handshakeFailed = failed || (loaded && loadTimedOut && !ready);
+  const showFallback = handshakeFailed || (timedOut && !ready);
+  const revealed = ready && !showFallback;
 
   React.useEffect(() => {
     if (!revealed) return undefined;
@@ -168,6 +174,7 @@ function TemplateEmbedAttempt({
     <div className={cn('relative size-full bg-background', className)}>
       {curtainMounted && !showFallback && (
         <div
+          aria-hidden={revealed || undefined}
           aria-live="polite"
           className={cn(
             'pointer-events-none absolute inset-0 z-10 overflow-hidden bg-background transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:delay-0 motion-reduce:transition-none',
@@ -218,22 +225,21 @@ function TemplateEmbedAttempt({
           >
             <div className="h-full w-1/2 origin-left animate-[template-embed-progress_1.35s_cubic-bezier(0.23,1,0.32,1)_infinite] bg-gradient-to-r from-transparent via-foreground to-transparent" />
           </div>
-          <div className="absolute inset-0 z-10 flex items-center justify-center p-4">
-            <div
-              className={cn(
-                'inline-flex items-center gap-2.5 rounded-full border border-border/80 bg-background/95 px-3.5 py-2 text-xs font-medium text-foreground shadow-md ring-1 ring-black/[0.04] backdrop-blur-md transition-[opacity,transform] duration-100 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none dark:ring-white/[0.08]',
-                revealed ? 'scale-95 opacity-0' : 'scale-100 opacity-100'
-              )}
-              data-slot="template-embed-status"
-            >
-              {icon}
-              <span>{loadingLabel ?? `Starting ${title}`}</span>
-              <LoaderCircleIcon
-                aria-hidden
-                className="size-3.5 animate-spin text-muted-foreground motion-reduce:hidden"
-              />
+          {!revealed && (
+            <div className="absolute inset-0 z-10 flex items-center justify-center p-4">
+              <div
+                className="inline-flex items-center gap-2.5 rounded-full border border-border/80 bg-background/95 px-3.5 py-2 text-xs font-medium text-foreground shadow-md ring-1 ring-black/[0.04] backdrop-blur-md dark:ring-white/[0.08]"
+                data-slot="template-embed-status"
+              >
+                {icon}
+                <span>{loadingLabel ?? `Starting ${title}`}</span>
+                <LoaderCircleIcon
+                  aria-hidden
+                  className="size-3.5 animate-spin text-muted-foreground motion-reduce:hidden"
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
       {showFallback && (
@@ -244,7 +250,7 @@ function TemplateEmbedAttempt({
         >
           <div className="flex max-w-sm flex-col items-center gap-3 text-center">
             <p className="text-sm font-medium text-foreground">
-              {failed
+              {handshakeFailed
                 ? `The live ${title} preview could not load.`
                 : `The live ${title} preview has not loaded after 8 seconds.`}
             </p>

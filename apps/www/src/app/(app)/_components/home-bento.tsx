@@ -96,7 +96,7 @@ function TileHeader({
         className={cn(
           'min-w-0 flex-1 truncate text-xs text-muted-foreground',
           children && 'max-sm:hidden',
-          pro && 'max-lg:hidden sm:max-lg:hidden'
+          pro && 'sm:max-lg:hidden'
         )}
       >
         {app.brief[locale]}
@@ -104,7 +104,7 @@ function TileHeader({
       {children}
       <ArrowUpRightIcon
         aria-hidden
-        className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/tile:text-foreground motion-reduce:transition-none"
+        className="ml-auto size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/tile:text-foreground motion-reduce:transition-none"
       />
     </div>
   );
