@@ -8,42 +8,25 @@ import {
   PLATE_DEFAULT_REGISTRY_STYLE,
   PLATE_REGISTRY_BASES,
   PLATE_REGISTRY_STYLE_NAMES,
+  type PlateRegistryBase,
   type PlateRegistryStyleName,
 } from '@/lib/plate-registry-styles';
 
 import { loadRegistryStyleMaps } from './registry-style-transform.mts';
 
-const args = process.argv.slice(2);
-const styleIndex = args.indexOf('--style');
-const style =
-  styleIndex !== -1 && args[styleIndex + 1]
-    ? args[styleIndex + 1]
-    : PLATE_DEFAULT_REGISTRY_STYLE;
+const TRANSITION_ALL_PATTERN = /\btransition-all\b(\s+duration-\d+)?/g;
 
-const base = PLATE_REGISTRY_BASES.find((candidate) =>
-  style.startsWith(`${candidate}-`)
-);
-const styleName = base
-  ? (style.slice(base.length + 1) as PlateRegistryStyleName)
-  : undefined;
+const GPU_TRANSITION_BY_FILE: Record<string, string> = {
+  'badge.tsx': 'transition-colors',
+  'button.tsx':
+    'transition-[color,background-color,border-color,box-shadow,transform]',
+  'switch.tsx': 'transition-[color,background-color,border-color,box-shadow]',
+  'tabs.tsx': 'transition-[color,background-color,border-color,box-shadow]',
+  'toggle.tsx': 'transition-colors',
+};
 
-if (!base || !styleName || !PLATE_REGISTRY_STYLE_NAMES.includes(styleName)) {
-  throw new Error(`Unsupported registry style: ${style}`);
-}
-
-const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const uiDir = path.resolve(scriptDir, `../src/registry/bases/${base}/ui`);
-const styleMaps = await loadRegistryStyleMaps();
-const baseStyleMap = styleMaps[styleName];
-// `@ui-sdk/react/command` keeps `CommandEmpty` mounted as an empty live region
-// while items match; hide it while empty so `py-6` does not reserve a blank gap.
-const styleMap =
-  base === 'ui-sdk' && baseStyleMap['cn-command-empty']
-    ? {
-        ...baseStyleMap,
-        'cn-command-empty': `${baseStyleMap['cn-command-empty']} empty:hidden`,
-      }
-    : baseStyleMap;
+const DEFAULT_GPU_TRANSITION =
+  'transition-[color,background-color,border-color,box-shadow]';
 
 // Strip unmapped/install-only `cn-*` markers (like empty Nova hooks or
 // `cn-font-heading`) from string literals after `transformStyle` expands all
@@ -53,24 +36,96 @@ const stripUnmappedMarkers = (source: string) =>
     lead && trail ? ' ' : ''
   );
 
-const dirEntries = await fs.readdir(uiDir);
-const entries = dirEntries.filter((name) => name.endsWith('.tsx')).sort();
+// Vendored shadcn primitives and styles stay byte-exact for provenance checks;
+// replace layout-animating `transition-all` here so template syncs never relapse.
+export function replaceTransitionAllWithGpuTransition(
+  fileName: string,
+  source: string
+) {
+  const transition = GPU_TRANSITION_BY_FILE[fileName] ?? DEFAULT_GPU_TRANSITION;
 
-const compiled: Record<string, string> = {};
-
-for (const fileName of entries) {
-  const source = await fs.readFile(path.join(uiDir, fileName), 'utf-8');
-  let styled = source;
-
-  // Upstream deduplicates a marker within one pass; loop until fixed point.
-  for (let pass = 0; pass < 8; pass += 1) {
-    const next = await transformStyle(styled, { styleMap });
-
-    if (next === styled) break;
-    styled = next;
-  }
-
-  compiled[fileName] = stripUnmappedMarkers(styled);
+  return source.replaceAll(
+    TRANSITION_ALL_PATTERN,
+    (_match, duration: string | undefined) =>
+      duration ? `${transition}${duration}` : `${transition} duration-150`
+  );
 }
 
-process.stdout.write(`${JSON.stringify(compiled)}\n`);
+export function resolveBaseUiStyle(style: string): {
+  base: PlateRegistryBase;
+  styleName: PlateRegistryStyleName;
+} {
+  const base = PLATE_REGISTRY_BASES.find((candidate) =>
+    style.startsWith(`${candidate}-`)
+  );
+  const styleName = base
+    ? (style.slice(base.length + 1) as PlateRegistryStyleName)
+    : undefined;
+
+  if (!base || !styleName || !PLATE_REGISTRY_STYLE_NAMES.includes(styleName)) {
+    throw new Error(`Unsupported registry style: ${style}`);
+  }
+
+  return { base, styleName };
+}
+
+export async function compileBaseUi(
+  style: string = PLATE_DEFAULT_REGISTRY_STYLE
+) {
+  const { base, styleName } = resolveBaseUiStyle(style);
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  const uiDir = path.resolve(scriptDir, `../src/registry/bases/${base}/ui`);
+  const styleMaps = await loadRegistryStyleMaps();
+  const baseStyleMap = styleMaps[styleName];
+  // `@ui-sdk/react/command` keeps `CommandEmpty` mounted as an empty live region
+  // while items match; hide it while empty so `py-6` does not reserve a blank gap.
+  const styleMap =
+    base === 'ui-sdk' && baseStyleMap['cn-command-empty']
+      ? {
+          ...baseStyleMap,
+          'cn-command-empty': `${baseStyleMap['cn-command-empty']} empty:hidden`,
+        }
+      : baseStyleMap;
+
+  const dirEntries = await fs.readdir(uiDir);
+  const entries = dirEntries.filter((name) => name.endsWith('.tsx')).sort();
+
+  const compiled: Record<string, string> = {};
+
+  for (const fileName of entries) {
+    const source = await fs.readFile(path.join(uiDir, fileName), 'utf-8');
+    let styled = source;
+
+    // Upstream deduplicates a marker within one pass; loop until fixed point.
+    for (let pass = 0; pass < 8; pass += 1) {
+      const next = await transformStyle(styled, { styleMap });
+
+      if (next === styled) break;
+      styled = next;
+    }
+
+    compiled[fileName] = replaceTransitionAllWithGpuTransition(
+      fileName,
+      stripUnmappedMarkers(styled)
+    );
+  }
+
+  return compiled;
+}
+
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) ===
+    path.resolve(fileURLToPath(import.meta.url));
+
+if (isMain) {
+  const args = process.argv.slice(2);
+  const styleIndex = args.indexOf('--style');
+  const style =
+    styleIndex !== -1 && args[styleIndex + 1]
+      ? args[styleIndex + 1]
+      : PLATE_DEFAULT_REGISTRY_STYLE;
+  const compiled = await compileBaseUi(style);
+
+  process.stdout.write(`${JSON.stringify(compiled)}\n`);
+}
