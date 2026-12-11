@@ -732,7 +732,7 @@ export function PricingPageClient({
         </section>
 
         <ul
-          className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-xs text-muted-foreground"
+          className="mx-auto mt-4 flex w-fit flex-col items-start gap-y-1.5 text-xs text-muted-foreground sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-center sm:gap-x-5"
           data-slot="pricing-terms-strip"
         >
           {t.terms.map((term) => (
@@ -875,11 +875,14 @@ export function PricingPageClient({
                   })}
                 </tr>
               </thead>
-              {PRICING_MATRIX_GROUPS.map((group) => (
+              {PRICING_MATRIX_GROUPS.map((group, groupIndex) => (
                 <tbody key={group.id}>
                   <tr>
                     <th
-                      className="border-b bg-muted/50 p-0 text-left"
+                      className={cn(
+                        'border-b bg-muted/50 p-0 text-left',
+                        groupIndex > 0 && 'border-t'
+                      )}
                       colSpan={PRICING_TIERS.length + 1}
                       scope="colgroup"
                     >

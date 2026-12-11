@@ -3,10 +3,10 @@ import { cn } from '@/lib/utils';
 function getLabelPillTone(label: string) {
   switch (label) {
     case 'Business': {
-      return 'border-amber-500/30 bg-amber-500/8 text-amber-800 dark:border-amber-400/25 dark:text-amber-300';
+      return 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300';
     }
     case 'Pro': {
-      return 'border-indigo-500/25 bg-indigo-500/8 text-indigo-700 dark:border-indigo-400/25 dark:text-indigo-300';
+      return 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-300';
     }
     default: {
       return 'border-border bg-muted/60 text-muted-foreground';

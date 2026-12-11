@@ -416,6 +416,29 @@ function getModulePath(files: readonly string[]) {
   return first.slice(0, first.lastIndexOf('/') + 1);
 }
 
+function BreakablePath({ text }: { text: string }) {
+  const parts = text.split('/');
+  const segments: Array<{ key: string; label: string; trailing: boolean }> = [];
+  let prefix = '';
+
+  for (let i = 0; i < parts.length; i += 1) {
+    const trailing = i < parts.length - 1;
+    const label = trailing ? `${parts[i]}/` : parts[i];
+
+    if (!label) continue;
+
+    prefix += label;
+    segments.push({ key: prefix, label, trailing });
+  }
+
+  return segments.map((segment) => (
+    <React.Fragment key={segment.key}>
+      <span className="whitespace-nowrap">{segment.label}</span>
+      {segment.trailing && <wbr />}
+    </React.Fragment>
+  ));
+}
+
 function InlineCode({ text }: { text: string }) {
   return text.split('`').map((part, index) =>
     index % 2 === 1 ? (
@@ -668,8 +691,8 @@ function FlagshipCard({
           </p>
           <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs">
             {codes.map((code) => (
-              <code key={code} className="break-all text-foreground">
-                {code}
+              <code key={code} className="break-words text-foreground">
+                <BreakablePath text={code} />
               </code>
             ))}
           </p>
@@ -1034,8 +1057,8 @@ export function BusinessDeliverables({
                         ·
                       </span>
                     )}
-                    <code className="font-mono text-xs break-all text-muted-foreground">
-                      {identifier}
+                    <code className="font-mono text-xs break-words text-muted-foreground">
+                      <BreakablePath text={identifier} />
                     </code>
                   </React.Fragment>
                 ))}
@@ -1051,8 +1074,8 @@ export function BusinessDeliverables({
                   <dt className="w-16 shrink-0 text-muted-foreground">
                     {labels.path}
                   </dt>
-                  <dd className="min-w-0 font-mono break-all text-foreground/90">
-                    {artifact.path}
+                  <dd className="min-w-0 font-mono break-words text-foreground/90">
+                    <BreakablePath text={artifact.path} />
                   </dd>
                 </div>
                 <div className="flex min-w-0 gap-3">
