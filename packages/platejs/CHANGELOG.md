@@ -1,5 +1,25 @@
 # platejs
 
+## 54.0.0-beta.42
+
+### Patch Changes
+
+- [`8ea4b8a`](https://github.com/udecode/plate/commit/8ea4b8aa51cad3435d43b571ec10ec37d8ea6272) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `interpolateExplainerLatex` adding a space after thousands commas in formatted numeric parameters.
+  - Improve inactive node and edge opacity in rendered Mermaid walkthrough diagrams so upcoming steps stay legible.
+
+- [`863fc24`](https://github.com/udecode/plate/commit/863fc24c7329e22c3c2e4222414a72811422dfee) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `createMarkdownSpanSession` to `platejs/markdown` for deterministic block/list ID rebinding and span-preserving Markdown round-trips
+  - Add `exportPagedDocx` to `platejs/docx/export` to refresh caption bookmarks, cross-reference labels, and `layout.page` settings before exporting a `.docx` Blob
+
+- [`8cc5d9b`](https://github.com/udecode/plate/commit/8cc5d9b4bb49838eeafcdfef35b9a8439e71742d) by [@zbeyens](https://github.com/zbeyens) –
+  - Remove zero-caller `createArtifactTurnController` (and its 8 types) plus `extractAIPlainText` from `platejs/ai`, dropping `platejs/workspace` and `platejs/workspace/history` from `platejs/ai`'s entrypoint dependencies.
+  - Re-export `useRangeGeometry` from `platejs/react` and back `useEditorAgentCaretGeometry` on it.
+  - Enforce session-bound `AIPlugin.api.start`, read-only view guards across `AIPlugin` and `decideChange`, and guard-refusal preservation on `discard`/`hide`/`reset`.
+  - Fix Copilot inline footnote plain-text extraction to resolve the configured footnote reference type and read `ref`.
+
 ## 54.0.0-beta.41
 
 ### Patch Changes
