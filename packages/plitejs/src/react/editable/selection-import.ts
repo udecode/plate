@@ -36,6 +36,7 @@ import {
   readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionNodes,
 } from '../../dom/plugin/dom-root-runtime';
+import { readDOMSelectionRecord } from '../../dom/utils/selection-writes';
 import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
 import { isPliteInactiveSelectionVisible } from '../inactive-selection';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
@@ -1039,13 +1040,24 @@ const importDOMSelectionChange = ({
     selectionChangeOrigin === 'programmatic-export' &&
     currentSelectionRange !== null &&
     isFullDocumentSelection(editor, currentSelectionRange);
+  const writeRecord = readDOMSelectionRecord(
+    editorElement.getRootNode() as Document | ShadowRoot
+  );
+  const isExpandedWriteExport =
+    writeRecord?.source === 'write' &&
+    writeRecord.points !== null &&
+    !(
+      writeRecord.points.anchor[0] === writeRecord.points.focus[0] &&
+      writeRecord.points.anchor[1] === writeRecord.points.focus[1]
+    );
   const shouldImportChangedExpandedSelection =
     domSelectionBelongsToEditor &&
     !modelSelectionHasDOMCoverage &&
     !modelSelectionIsFullDocument &&
     !(
       isEditableSelectionExportActive(state) &&
-      selectionChangeOrigin === 'programmatic-export'
+      selectionChangeOrigin === 'programmatic-export' &&
+      isExpandedWriteExport
     ) &&
     shouldImportChangedExpandedDOMSelection({
       currentSelection,

@@ -1733,7 +1733,7 @@ export const applyEditableRepairRequest = ({
 
           const tokenBefore = inputController.state.exportTokenSeq;
 
-          syncDOMSelectionToEditor({ clearDelayMs: 160 });
+          syncDOMSelectionToEditor({ clearDelayMs: 160, forceWrite: true });
 
           const activeExport = inputController.state.activeSelectionExport;
 

@@ -31,6 +31,7 @@ import {
   setEditorDOMRootElement,
 } from '../../dom/internal';
 import { watchFocusSuperseded } from '../../dom/plugin/dom-editor';
+import { readAuthoritativeDOMSelectionPoints } from '../../dom/utils/selection-writes';
 import type {
   EditableDOMBeforeInputHandler,
   EditableKeyDownHandler,
@@ -571,10 +572,16 @@ export const createEditableSurfaceController = ({
           return false;
         }
 
-        const selection = props.readOnly
-          ? getSelection(root.getRootNode() as Document | ShadowRoot)
+        const tree = root.getRootNode() as Document | ShadowRoot;
+        const authoritative = props.readOnly
+          ? readAuthoritativeDOMSelectionPoints(tree)
           : null;
-        const selectionPoints = readEditableDOMSelectionPoints(root, selection);
+        const selectionPoints = authoritative?.hit
+          ? authoritative.points
+          : readEditableDOMSelectionPoints(
+              root,
+              props.readOnly ? getSelection(tree) : null
+            );
 
         if (
           !selectionPoints ||
@@ -585,12 +592,13 @@ export const createEditableSurfaceController = ({
         }
       }
 
-      syncDOMSelectionToEditor({
+      const exported = syncDOMSelectionToEditor({
         forceModelExport: true,
-        preserveScroll: true,
+        preserveScroll: !('overflowAnchor' in root.style),
+        skipScroll: true,
       });
       runtime.renderContract.nominateSelection();
-      return true;
+      return exported ? 'exported' : 'retry';
     },
   });
 

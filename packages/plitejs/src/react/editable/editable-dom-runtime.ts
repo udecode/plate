@@ -82,6 +82,8 @@ import {
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
 import { isDOMNode } from '../../dom/utils/dom';
+import { hasDOMHostQuirk } from '../../dom/utils/environment';
+import { invalidateDOMSelectionRecordLive } from '../../dom/utils/selection-writes';
 import type {
   EditableHandlerContext,
   EditableViewportRuntime,
@@ -840,8 +842,11 @@ export class EditableDOMRuntime {
     evidence: DOMIntegrityRepairEvidence
   ) => void = () => {};
 
-  private selectionExportAfterDOMCommitHandler: () => boolean | void = () =>
-    false;
+  private selectionExportAfterDOMCommitHandler: () =>
+    | 'exported'
+    | 'retry'
+    | boolean
+    | void = () => false;
   private selectionExportHandler:
     | ((options?: DOMRootSelectionExportOptions) => boolean)
     | null = null;
@@ -2039,7 +2044,22 @@ export class EditableDOMRuntime {
           if (!isDeferredWriteReady()) return;
           this.cancelSelectionExportFrameTask?.();
           this.cancelSelectionExportFrameTask = null;
-          if (this.selectionExportAfterDOMCommitHandler() === false) return;
+          const outcome = this.selectionExportAfterDOMCommitHandler();
+
+          if (outcome === false) return;
+
+          const rootTree = this.rootElement?.getRootNode() as
+            | Document
+            | ShadowRoot
+            | undefined;
+          const needsFrameFollowUp =
+            outcome === 'retry' ||
+            this.isAndroidHost ||
+            (rootTree !== undefined &&
+              hasDOMHostQuirk(rootTree, 'unrendered-caret-needs-rewrite'));
+
+          if (!needsFrameFollowUp) return;
+
           this.cancelSelectionExportFrameTask = this.domPhaseScheduler.schedule(
             'selection-repair',
             'node-bind-selection-export-frame',
@@ -2156,7 +2176,11 @@ export class EditableDOMRuntime {
         domRange: DOMRange
       ) => void;
       selectionExport: (options?: DOMRootSelectionExportOptions) => boolean;
-      selectionExportAfterDOMCommit: () => boolean | void;
+      selectionExportAfterDOMCommit: () =>
+        | 'exported'
+        | 'retry'
+        | boolean
+        | void;
     }>
   ) {
     if (handlers.androidBridge) {
@@ -2370,6 +2394,9 @@ export class EditableDOMRuntime {
     }
 
     if (!preserveExpandedViewSelection) {
+      invalidateDOMSelectionRecordLive(
+        root.getRootNode() as Document | ShadowRoot
+      );
       this.requestSelectionExportAfterDOMCommit();
     }
 
@@ -2917,6 +2944,9 @@ export class EditableDOMRuntime {
     // A composition takes the view's caret before the input method writes,
     // because moving the caret after it writes reverts its text.
     const handleCompositionStart = (event: CompositionEvent) => {
+      invalidateDOMSelectionRecordLive(
+        node.getRootNode() as Document | ShadowRoot
+      );
       const { kind } = classifyEditableTarget(
         node,
         getEventTargetInRoot(node, event)
@@ -2946,6 +2976,9 @@ export class EditableDOMRuntime {
       const classified = classifyOwnNativeInput(event);
 
       if (!classified) return;
+      invalidateDOMSelectionRecordLive(
+        node.getRootNode() as Document | ShadowRoot
+      );
       if (
         this.state.isComposing
           ? compositionTookViewCaret
@@ -3041,6 +3074,9 @@ export class EditableDOMRuntime {
         this.unreadPress.pointerDown(readOnlyEditorPress);
       }
       if (inRoot) {
+        invalidateDOMSelectionRecordLive(
+          node.getRootNode() as Document | ShadowRoot
+        );
         if (!isInteractiveTarget) {
           recordEditableUserGesture(this.inputController, this.editorValue);
         }

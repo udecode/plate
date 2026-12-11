@@ -34,7 +34,9 @@ import { getFlatTreeParentElement } from '../../dom/utils/dom';
 import {
   type DOMSelectionPoints,
   getDOMRangeSelectionPoints,
+  invalidateDOMSelectionRecordLive,
   readDOMSelectionRange,
+  willChangeDOMSelection,
 } from '../../dom/utils/selection-writes';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
@@ -89,6 +91,7 @@ export type EditableDOMSelectionSyncOptions = {
   clearDelayMs?: number;
   coverageMode?: 'all' | 'model-only';
   forceModelExport?: boolean;
+  forceWrite?: boolean;
   mode?: 'direct' | 'reconcile';
   onCleanup?: (cleanup: () => void) => void;
   preserveScroll?: boolean;
@@ -201,7 +204,15 @@ const exportDOMCoverageSelection = ({
     selection,
   });
 
+const supportsOverflowAnchor = (element: HTMLElement) =>
+  'overflowAnchor' in element.style;
+
 const preserveScrollAround = (startElement: HTMLElement, write: () => void) => {
+  if (supportsOverflowAnchor(startElement)) {
+    write();
+    return;
+  }
+
   const elements: Array<{
     element: Element;
     scrollLeft: number;
@@ -439,16 +450,13 @@ export const syncEditableDOMSelectionToEditor = ({
       return true;
     }
 
-    if (isReconcile || viewSelection || !isModelOnlySelection(selection)) {
-      runtime.inputController.state.clearedNodeSelectionState = null;
-    }
-
     const preserveScroll =
       options?.preserveScroll || shouldSkipSelectionScroll(editor);
     const skipScroll = preserveScroll || options?.skipScroll;
 
     if (!isReconcile) {
       if (nativeViewSelection) {
+        runtime.inputController.state.clearedNodeSelectionState = null;
         const range = resolveNativeViewSelectionDOMRange(
           editor,
           viewSelection,
@@ -466,7 +474,7 @@ export const syncEditableDOMSelectionToEditor = ({
             writePolicy: requireFocused ? 'focused' : 'editable',
           });
 
-        if (preserveScroll) {
+        if (preserveScroll && willChangeDOMSelection(root, points)) {
           preserveScrollAround(editorElement, writeSelection);
         } else {
           writeSelection();
@@ -474,6 +482,7 @@ export const syncEditableDOMSelectionToEditor = ({
         return true;
       }
       if (collapsedViewSelection) {
+        runtime.inputController.state.clearedNodeSelectionState = null;
         const point = resolveViewBoundaryDOMPoint(editor, viewSelection.focus);
         if (!point) return false;
         exportEditableDOMSelection(
@@ -489,30 +498,25 @@ export const syncEditableDOMSelectionToEditor = ({
         return true;
       }
       if (viewSelection || !projectedSelection) {
-        const isPureNodeSelection =
-          !viewSelection && isModelOnlySelection(selection);
+        const {
+          clearedNodeSelectionState: previousClear,
+          lastUserGesture,
+          selectionChangeSeq,
+        } = runtime.inputController.state;
 
-        if (isPureNodeSelection) {
-          const {
-            clearedNodeSelectionState: previousClear,
-            lastUserGesture,
-            selectionChangeSeq,
-          } = runtime.inputController.state;
-
-          if (
-            previousClear &&
-            previousClear.selectionChangeSeq === selectionChangeSeq &&
-            previousClear.lastUserGesture === lastUserGesture &&
-            !shouldClearEditableDOMSelection(editorElement, editor)
-          ) {
-            return true;
-          }
-
-          runtime.inputController.state.clearedNodeSelectionState = {
-            lastUserGesture,
-            selectionChangeSeq,
-          };
+        if (
+          previousClear &&
+          previousClear.selectionChangeSeq === selectionChangeSeq &&
+          previousClear.lastUserGesture === lastUserGesture &&
+          !shouldClearEditableDOMSelection(editorElement, editor)
+        ) {
+          return true;
         }
+
+        runtime.inputController.state.clearedNodeSelectionState = {
+          lastUserGesture,
+          selectionChangeSeq,
+        };
 
         const label = viewSelection
           ? 'view-selection'
@@ -834,6 +838,9 @@ export const syncEditableDOMSelectionToEditor = ({
           isReconcile &&
           (!selection || isModelOnlySelection(selection) || !projectedSelection)
         ) {
+          if (hasDomSelection) {
+            invalidateDOMSelectionRecordLive(root);
+          }
           exportEditableDOMSelection(state, editorElement, null, {
             editor,
             onExport: onRangeExport,
@@ -900,6 +907,12 @@ export const syncEditableDOMSelectionToEditor = ({
         );
       }
 
+      runtime.inputController.state.clearedNodeSelectionState = null;
+
+      if (isReconcile || forceChange || options?.forceWrite) {
+        invalidateDOMSelectionRecordLive(root);
+      }
+
       const writeSelection = () =>
         exportEditableDOMSelection(state, editorElement, points, {
           editor,
@@ -907,7 +920,11 @@ export const syncEditableDOMSelectionToEditor = ({
           writePolicy,
         });
 
-      if (!isReconcile && preserveScroll) {
+      if (
+        !isReconcile &&
+        preserveScroll &&
+        willChangeDOMSelection(root, points)
+      ) {
         preserveScrollAround(editorElement, writeSelection);
       } else {
         writeSelection();

@@ -21,7 +21,10 @@ import {
   usesAppleDOMHotkeys,
   writeEditableDOMSelection,
 } from '../../../dom/plite-dom.internal';
-import { readShownPreview } from '../../../facade';
+import {
+  readShownPreview,
+  scheduleAfterCommitNotification,
+} from '../../../facade';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,
@@ -983,6 +986,9 @@ function TableSelectionAttributesSync({
       scheduleResync();
     }
 
+    let pendingAfterCommit = false;
+    let pendingStructureOrProps = false;
+
     const stopCommit = view.subscribeCommit((commit) => {
       if (
         appliedRef.current.size === 0 &&
@@ -992,16 +998,28 @@ function TableSelectionAttributesSync({
       ) {
         return;
       }
-      const missingDom = syncSelectionAttributes();
-
-      if (
-        missingDom ||
-        (appliedRef.current.size > 0 &&
-          (commit.changed.has('structure') || commit.changed.has('properties')))
-      ) {
-        pendingPostCommitSyncRef.current = true;
-        scheduleResync();
+      if (commit.changed.has('structure') || commit.changed.has('properties')) {
+        pendingStructureOrProps = true;
       }
+      if (pendingAfterCommit) return;
+      pendingAfterCommit = true;
+      scheduleAfterCommitNotification(view, () => {
+        pendingAfterCommit = false;
+        const hadStructureOrProps = pendingStructureOrProps;
+
+        pendingStructureOrProps = false;
+        if (disposed) return;
+
+        const missingDom = syncSelectionAttributes();
+
+        if (
+          missingDom ||
+          (appliedRef.current.size > 0 && hadStructureOrProps)
+        ) {
+          pendingPostCommitSyncRef.current = true;
+          scheduleResync();
+        }
+      });
     });
     const stopScope = subscribeEditorDOMScope(view, () => {
       if (
