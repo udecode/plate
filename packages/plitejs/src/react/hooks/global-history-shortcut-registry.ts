@@ -10,6 +10,7 @@ import {
   isDOMElement,
   isDOMNode,
 } from '../../dom';
+import { isProposeOnlyView } from '../../editor-runtime-view';
 import { asShadowElement, getShadowRootOf } from '../../internal/shadow-dom';
 import {
   type EditableDOMRuntime,
@@ -178,7 +179,13 @@ const isOwnedByAncestorTarget = (
   reg: ShortcutRegistration,
   candidates: readonly ShortcutRegistration[]
 ): boolean => {
-  if (reg.resolvedTarget || !reg.resolvedEditor) return false;
+  if (
+    reg.resolvedTarget ||
+    !reg.resolvedEditor ||
+    isProposeOnlyView(reg.resolvedEditor)
+  ) {
+    return false;
+  }
 
   const ids = [
     reg.resolvedEditor.id,
@@ -222,28 +229,37 @@ const isOwnedByAncestorTarget = (
   return false;
 };
 
-const pickInnermostRegistration = (
+const collectContainingRegistrations = (
   registrations: readonly ShortcutRegistration[],
   target: Node,
   resolveEl: (reg: ShortcutRegistration) => HTMLElement | null
-): ShortcutRegistration | null => {
-  let winner: ShortcutRegistration | null = null;
-  let winnerEl: HTMLElement | null = null;
+): ShortcutRegistration[] => {
+  const matched: Array<{
+    el: HTMLElement;
+    order: number;
+    reg: ShortcutRegistration;
+  }> = [];
 
-  for (const reg of registrations) {
+  for (let order = 0; order < registrations.length; order += 1) {
+    const reg = registrations[order];
+
     if (reg.optionsRef.current.enabled === false) continue;
     if (isOwnedByAncestorTarget(reg, registrations)) continue;
 
     const el = resolveEl(reg);
 
     if (!el || !containsShadowAware(el, target)) continue;
-    if (!winnerEl || (winnerEl !== el && containsShadowAware(winnerEl, el))) {
-      winner = reg;
-      winnerEl = el;
-    }
+    matched.push({ el, order, reg });
   }
 
-  return winner;
+  matched.sort((a, b) => {
+    if (a.el === b.el) return a.order - b.order;
+    if (containsShadowAware(b.el, a.el)) return -1;
+    if (containsShadowAware(a.el, b.el)) return 1;
+    return a.order - b.order;
+  });
+
+  return matched.map((item) => item.reg);
 };
 
 const promoteMatchingRegistration = (
@@ -257,11 +273,12 @@ const promoteMatchingRegistration = (
 
   if (!isDOMNode(target)) return;
 
-  const winner = pickInnermostRegistration(
-    registry.active.slice().reverse(),
-    target,
-    resolveRegistrationOwnershipElement
-  );
+  const winner =
+    collectContainingRegistrations(
+      registry.active.slice().reverse(),
+      target,
+      resolveRegistrationOwnershipElement
+    )[0] ?? null;
 
   if (!winner) return;
 
@@ -293,27 +310,29 @@ const dispatchRegistryHistoryEvent = (
     targetElement,
   };
   const candidates = registry.active.slice().reverse();
+  const tried = new Set<ShortcutRegistration>();
 
-  // Pass 1: route exclusively to the innermost matching `scope` container
-  // unless an explicit `data-editor-history-editor` targets another editor.
+  // Walk enclosing scopes innermost-to-outermost (LIFO tie-break) unless an
+  // explicit `data-editor-history-editor` targets another owner.
   if (isDOMNode(target) && info.historyEditorId === null) {
-    const scopedWinner = pickInnermostRegistration(candidates, target, (reg) =>
-      resolveScopeElement(reg.optionsRef.current.scope)
+    const scopedCandidates = collectContainingRegistrations(
+      candidates,
+      target,
+      (reg) => resolveScopeElement(reg.optionsRef.current.scope)
     );
 
-    if (scopedWinner) {
-      dispatchCandidate(scopedWinner, info, true);
-      claimedShortcutEvents.add(event);
-
-      return;
+    for (const reg of scopedCandidates) {
+      tried.add(reg);
+      if (dispatchCandidate(reg, info, true) === 'claimed') {
+        claimedShortcutEvents.add(event);
+        return;
+      }
     }
   }
 
-  // Pass 2: target is outside all explicit scopes (document canvas, portaled
-  // panels, or unscoped editors). Walk in priority order (most recently
-  // focused / mounted first) and stop at the first claiming registration.
+  // Fall through to remaining untried candidates in LIFO order.
   for (const reg of candidates) {
-    if (isOwnedByAncestorTarget(reg, candidates)) continue;
+    if (tried.has(reg) || isOwnedByAncestorTarget(reg, candidates)) continue;
 
     if (dispatchCandidate(reg, info, false) === 'claimed') {
       claimedShortcutEvents.add(event);

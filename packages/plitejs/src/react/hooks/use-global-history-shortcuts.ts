@@ -222,7 +222,7 @@ const dispatchGlobalHistoryCandidate = (
     }
   } else {
     if (!registration.resolvedEditor) {
-      return inScope ? 'claimed' : 'unmatched';
+      return 'unmatched';
     }
 
     const active = resolveActiveShortcutTarget(
@@ -239,7 +239,7 @@ const dispatchGlobalHistoryCandidate = (
       !targetRuntime ||
       targetRuntime.rootElement?.ownerDocument !== registration.ownerDocument
     ) {
-      return inScope ? 'claimed' : 'unmatched';
+      return 'unmatched';
     }
 
     if (
@@ -377,17 +377,22 @@ const dispatchGlobalHistoryCandidate = (
     return 'claimed';
   }
 
+  if (!targetEditor || !targetRuntime) {
+    return 'unmatched';
+  }
   if (
-    !targetEditor ||
-    !targetRuntime ||
-    targetEditor.read.view.isReadOnly() ||
-    isProposeOnlyView(targetEditor) ||
     targetEditor.read.view.isComposing() ||
-    targetRuntime.readOnly ||
-    targetRuntime.hasForeignComposing() ||
-    !hasEditorHistoryRuntime(targetEditor)
+    targetRuntime.hasForeignComposing()
   ) {
     return 'claimed';
+  }
+  if (
+    targetEditor.read.view.isReadOnly() ||
+    isProposeOnlyView(targetEditor) ||
+    targetRuntime.readOnly ||
+    !hasEditorHistoryRuntime(targetEditor)
+  ) {
+    return 'unmatched';
   }
 
   const replayOptions: HistoryReplayOptions | undefined = options.filter

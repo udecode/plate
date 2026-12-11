@@ -20,7 +20,6 @@ import {
   normalizeSnapshotDocumentValue,
   withSingleStepHistoryReplay,
 } from '../core/public-state';
-import { getValueRecords, type RecordStore } from '../core/record-store';
 import { isProposeOnlyView } from '../editor-runtime-view';
 import type { HistoryJSON } from './history';
 import { decodeHistoryValue } from './history-codec';
@@ -113,8 +112,7 @@ export const clearEditorHistoryForCoordinator = (
 export const restoreEditorHistoryForCoordinator = (
   editor: Editor,
   json: HistoryJSON,
-  savedDocument: SnapshotInput,
-  savedRecords?: RecordStore
+  savedDocument: SnapshotInput
 ): boolean => {
   breakHistoryAutomaticGroup(editor);
   if (!hasEditorHistoryRuntime(editor)) return false;
@@ -135,7 +133,6 @@ export const restoreEditorHistoryForCoordinator = (
     applied: false,
     history: decoded,
     savedDocument: savedBase,
-    savedRecords: savedRecords ?? getValueRecords(savedBase),
   };
 
   COORDINATOR_RESTORES.set(token, payload);

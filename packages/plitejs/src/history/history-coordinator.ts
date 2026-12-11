@@ -1,6 +1,8 @@
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import {
   documentReplacement,
+  getLastDeliveredCommitVersion,
+  getLastStartedCommit,
   hasEditorHistoryRuntime,
   hasEditorPendingHistoryReplay,
   isEditorHistoryRestore,
@@ -29,6 +31,7 @@ import {
 } from './history-coordinator-bridge';
 import {
   editorCanRun,
+  type EnsureMountedOutcome,
   hasRawHistoryStep,
   isWritable,
   popCoordinatorEditorNode,
@@ -418,7 +421,8 @@ export function createHistoryCoordinator(
     direction: 'redo' | 'undo',
     replayOptions?: HistoryReplayOptions,
     onStarted?: (s: boolean) => void,
-    replayCtx?: ReplayContext | null
+    replayCtx?: ReplayContext | null,
+    startOnHiddenRoot = false
   ): Promise<StepOutcome> =>
     startEditorHistoryReplay({
       clearReplaying: () => {
@@ -436,6 +440,7 @@ export function createHistoryCoordinator(
         replayingKey = target.key;
         replayingRunId = runId;
       },
+      startOnHiddenRoot,
     });
   const runAction = (node: ActionNode, direction: 'redo' | 'undo') =>
     runCoordinatorAction(node.action, direction, notify);
@@ -632,7 +637,8 @@ export function createHistoryCoordinator(
               direction,
               replayOptions,
               notifyStart,
-              replayCtx
+              replayCtx,
+              Boolean(options.ensureMounted)
             ),
             startKeyClear,
           };
@@ -640,87 +646,162 @@ export function createHistoryCoordinator(
         if (picked.kind === 'done') {
           return Object.freeze({ status: picked.status });
         }
+
+        let revealKey: string;
+        let revealNode: EditorNode | null;
+        let revealEntry: HistoryCoordinatorEntry;
+        let mountedPromise: Promise<EnsureMountedOutcome>;
+        let retainedMount: boolean;
+        const { startKeyClear } = picked;
+        const isStale = (node: EditorNode | null) =>
+          activeRunId !== runId ||
+          inFlightRemoved ||
+          mutationEpoch !== startEpoch ||
+          Boolean(node && isCleared(node, startClearAll, startKeyClear));
+
         if (picked.kind === 'retained') {
-          const mounted = await picked.promise;
-          if (destroyed) {
-            return Object.freeze({ status: 'empty' });
-          }
-          if (
-            activeRunId !== runId ||
-            inFlightRemoved ||
-            mutationEpoch !== startEpoch ||
-            isCleared(picked.node, startClearAll, picked.startKeyClear)
-          ) {
+          revealKey = picked.key;
+          revealNode = picked.node;
+          revealEntry = picked.node.entry;
+          mountedPromise = picked.promise;
+          retainedMount = true;
+        } else {
+          const outcome = await picked.promise;
+          if (destroyed) return Object.freeze({ status: 'empty' });
+          if (activeRunId !== runId) {
             return Object.freeze({
-              entry: picked.node.entry,
+              ...(picked.node ? { entry: picked.node.entry } : {}),
               status: 'skipped',
             });
           }
+          if (
+            picked.kind !== 'editor' ||
+            outcome.hiddenRoot === undefined ||
+            !options.ensureMounted
+          ) {
+            const settled = finishSettledStep(
+              runId,
+              direction,
+              picked,
+              outcome,
+              startEpoch,
+              startClearAll,
+              anchor
+            );
+            if (settled !== 'continue') return settled;
+            continue;
+          }
+          if (repeat) return Object.freeze({ status: 'empty' });
+          revealKey = picked.target.key;
+          revealNode = picked.node;
+          revealEntry =
+            picked.node?.entry ?? makeEditorNode(picked.target).entry;
+          if (isStale(revealNode)) {
+            return Object.freeze({ entry: revealEntry, status: 'skipped' });
+          }
+          mountedPromise = runCoordinatorEnsureMounted(
+            options.ensureMounted,
+            revealKey,
+            direction,
+            revealEntry,
+            notify,
+            outcome.hiddenRoot
+          );
+          retainedMount = false;
+        }
+
+        while (true) {
+          const mounted = await mountedPromise;
+          if (destroyed) return Object.freeze({ status: 'empty' });
+          if (isStale(revealNode)) {
+            return Object.freeze({ entry: revealEntry, status: 'skipped' });
+          }
           if (mounted.kind === 'failed') {
-            retention.drop(picked.key, true);
-            return settle(runId, direction, 'failed', picked.node.entry);
+            if (retainedMount) retention.drop(revealKey, true);
+            return settle(runId, direction, 'failed', revealEntry);
           }
           if (mounted.value === 'revealed') {
             pauseRepeatAfterReveal = true;
-            if (attached.has(picked.key)) touchFocus(picked.key);
-            return settle(runId, direction, 'revealed', picked.node.entry);
+            if (attached.has(revealKey)) touchFocus(revealKey);
+            return settle(runId, direction, 'revealed', revealEntry);
           }
           if (!mounted.value) {
-            return settle(runId, direction, 'blocked', picked.node.entry);
+            return settle(runId, direction, 'blocked', revealEntry);
           }
-          const mountedTarget = attached.get(picked.key);
+          const mountedTarget = attached.get(revealKey);
           if (!mountedTarget) {
-            return settle(runId, direction, 'blocked', picked.node.entry);
+            return settle(runId, direction, 'blocked', revealEntry);
           }
           if (hasEditorPendingHistoryReplay(mountedTarget.editor)) {
-            return Object.freeze({
-              entry: picked.node.entry,
-              status: 'busy',
-            });
+            return Object.freeze({ entry: revealEntry, status: 'busy' });
           }
           if (!isWritable(mountedTarget.editor)) {
-            return settle(runId, direction, 'blocked', picked.node.entry);
+            return settle(runId, direction, 'blocked', revealEntry);
           }
-          touchFocus(picked.key);
-          const src = direction === 'undo' ? undos : redos;
-          const headStepId = readLiveEditorHistoryHeadStepId(
-            mountedTarget.editor as Editor,
-            direction
-          );
-          if (
-            !src.includes(picked.node) ||
-            !editorCanRun(mountedTarget.editor, direction, replayOptions) ||
-            (picked.node.stepId !== undefined &&
-              headStepId !== picked.node.stepId)
+          touchFocus(revealKey);
+          if (retainedMount && revealNode) {
+            const src = direction === 'undo' ? undos : redos;
+            const headStepId = readLiveEditorHistoryHeadStepId(
+              mountedTarget.editor as Editor,
+              direction
+            );
+            if (
+              !src.includes(revealNode) ||
+              !editorCanRun(mountedTarget.editor, direction, replayOptions) ||
+              (revealNode.stepId !== undefined &&
+                headStepId !== revealNode.stepId)
+            ) {
+              const idx = src.indexOf(revealNode);
+              if (idx !== -1) src.splice(idx, 1);
+              reconcileLive(mountedTarget);
+              notify();
+              break;
+            }
+          } else if (
+            !editorCanRun(mountedTarget.editor, direction, replayOptions)
           ) {
-            const idx = src.indexOf(picked.node);
-            if (idx !== -1) src.splice(idx, 1);
-            reconcileLive(mountedTarget);
-            notify();
-            continue;
+            return settle(runId, direction, 'blocked', revealEntry);
           }
+          const canChainHiddenRoot =
+            retainedMount && Boolean(options.ensureMounted);
           const outcome = await startEditorReplay(
             runId,
             mountedTarget,
             direction,
             replayOptions,
             undefined,
-            replayCtx
+            replayCtx,
+            canChainHiddenRoot
           );
           if (destroyed) return Object.freeze({ status: 'empty' });
           if (activeRunId !== runId) {
-            return Object.freeze({
-              entry: picked.node.entry,
-              status: 'skipped',
-            });
+            return Object.freeze({ entry: revealEntry, status: 'skipped' });
+          }
+          if (outcome.hiddenRoot !== undefined) {
+            if (!canChainHiddenRoot || !options.ensureMounted) {
+              return settle(runId, direction, 'blocked', revealEntry);
+            }
+            if (isStale(revealNode)) {
+              return Object.freeze({ entry: revealEntry, status: 'skipped' });
+            }
+            retainedMount = false;
+            mountedPromise = runCoordinatorEnsureMounted(
+              options.ensureMounted,
+              revealKey,
+              direction,
+              revealEntry,
+              notify,
+              outcome.hiddenRoot
+            );
+            continue;
           }
           const settled = finishSettledStep(
             runId,
             direction,
             {
               kind: 'editor',
-              node: picked.node,
-              startKeyClear: picked.startKeyClear,
+              node: revealNode,
+              startKeyClear,
               target: mountedTarget,
             },
             outcome,
@@ -729,26 +810,8 @@ export function createHistoryCoordinator(
             anchor
           );
           if (settled !== 'continue') return settled;
-          continue;
+          break;
         }
-        const outcome = await picked.promise;
-        if (destroyed) return Object.freeze({ status: 'empty' });
-        if (activeRunId !== runId) {
-          return Object.freeze({
-            ...(picked.node ? { entry: picked.node.entry } : {}),
-            status: 'skipped',
-          });
-        }
-        const settled = finishSettledStep(
-          runId,
-          direction,
-          picked,
-          outcome,
-          startEpoch,
-          startClearAll,
-          anchor
-        );
-        if (settled !== 'continue') return settled;
       }
     } finally {
       if (clearRun(runId)) notify();
@@ -854,6 +917,7 @@ export function createHistoryCoordinator(
           ? { ...replayOptions, editorId: editor.id }
           : replayOptions;
       item.unregister = registerEditorHistoryCoordinator(editor, {
+        ...(options.ensureMounted ? { canRevealHiddenRoot: true } : {}),
         canRun: (direction, replayOptions) => {
           if (destroyed || busy) return false;
           const target = resolveTarget(
@@ -889,7 +953,15 @@ export function createHistoryCoordinator(
       });
       attached.set(key, item);
       touchFocus(key);
-      notify();
+      const startedCommit = getLastStartedCommit(editor as Editor);
+      if (
+        startedCommit &&
+        startedCommit.version > getLastDeliveredCommitVersion(editor as Editor)
+      ) {
+        handleCommit(item, startedCommit);
+      } else {
+        notify();
+      }
       return createDetachHandle(key, item);
     },
     canRedo: (o) =>

@@ -3,7 +3,6 @@ import {
   hasEditorHistoryRuntime,
   hasEditorPendingHistoryReplay,
 } from '../core/public-state';
-import { getValueRecords, type RecordStore } from '../core/record-store';
 import { areEditorSchemaIdentitiesEqual } from '../core/schema-compiler';
 import type { AnyEditor, Editor, SnapshotInput } from '../interfaces/editor';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
@@ -20,7 +19,6 @@ type RetainedSnapshot = {
   docBytes: number;
   document: SnapshotInput;
   json: HistoryJSON;
-  records: RecordStore;
   schema: EditorSchemaIdentity;
 };
 
@@ -109,7 +107,6 @@ export const createHistoryCoordinatorRetention = ({
           docBytes,
           document: JSON.parse(docJson) as SnapshotInput,
           json,
-          records: getValueRecords(docValue),
           schema: item.editor.read.schema.identity(),
         });
         retainedBytes += bytes;
@@ -184,8 +181,7 @@ export const createHistoryCoordinatorRetention = ({
         const restored = restoreEditorHistoryForCoordinator(
           editor as Editor,
           saved.json,
-          saved.document,
-          saved.records
+          saved.document
         );
         if (!restored) {
           reconcileKey(key);

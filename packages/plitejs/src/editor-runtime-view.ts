@@ -3452,6 +3452,15 @@ export const createEditorViewRuntime = <
   );
 
   VIEW_STATES.set(viewRuntime, viewState);
+  if (
+    viewState.root === MAIN_ROOT_KEY &&
+    viewState.lens === undefined &&
+    viewState.lensSession === undefined &&
+    viewState.document === undefined &&
+    getProposeOnlyCapability(viewState.presentation) === undefined
+  ) {
+    PRIMARY_COORDINATOR_PRESENTATIONS.add(viewState.presentation);
+  }
   const viewRead = createEditorReadApi<V, TPlugins>(
     (fn) =>
       viewRuntime.read((state) => fn(state as EditorStateView<V, TPlugins>)),
@@ -3851,6 +3860,7 @@ export const isProposeOnlyView = (editor: object): boolean =>
   getProposeOnlyViewCapability(editor) !== undefined;
 
 export type EditorHistoryCoordinatorBinding = Readonly<{
+  canRevealHiddenRoot?: boolean;
   canRun: (
     direction: 'redo' | 'undo',
     replayOptions?: HistoryReplayOptions
@@ -3881,6 +3891,7 @@ const EDITOR_COORDINATOR_BINDINGS = new WeakMap<
   EditorHistoryCoordinatorBinding
 >();
 const EDITOR_COORDINATOR_LISTENERS = new WeakMap<object, Set<() => void>>();
+const PRIMARY_COORDINATOR_PRESENTATIONS = new WeakSet<ViewPresentation>();
 
 const notifyEditorHistoryCoordinatorListeners = (owner: object) => {
   const listeners = EDITOR_COORDINATOR_LISTENERS.get(owner);
@@ -3930,20 +3941,82 @@ export const registerEditorHistoryCoordinator = (
   };
 };
 
+const resolveEditorHistoryCoordinatorOwner = (
+  editor: Editor
+): object | null => {
+  if (canBindEditorHistoryCoordinator(editor)) {
+    return getEditorRuntimeOwner(editor);
+  }
+  if (
+    !hasEditorRuntime(editor) ||
+    getEditorViewLens(editor) !== undefined ||
+    isProposeOnlyView(editor)
+  ) {
+    return null;
+  }
+
+  const viewState = VIEW_STATES.get(getEditorRuntime(editor));
+
+  if (
+    !viewState ||
+    viewState.lensSession !== undefined ||
+    viewState.document !== undefined
+  ) {
+    return null;
+  }
+
+  if (PRIMARY_COORDINATOR_PRESENTATIONS.has(viewState.presentation)) {
+    return getEditorRuntimeOwner(editor);
+  }
+
+  if (viewState.mountedIn === undefined) {
+    return null;
+  }
+
+  let parentRuntime: InternalEditorRuntime | undefined = viewState.mountedIn;
+  const visited = new Set<object>();
+
+  while (parentRuntime && !visited.has(parentRuntime)) {
+    visited.add(parentRuntime);
+
+    const parentState = VIEW_STATES.get(parentRuntime);
+
+    if (!parentState) {
+      return getEditorRuntimeOwner(editor);
+    }
+    if (
+      parentState.lens !== undefined ||
+      parentState.lensSession !== undefined ||
+      parentState.document !== undefined ||
+      getProposeOnlyCapability(parentState.presentation) !== undefined
+    ) {
+      return null;
+    }
+    if (parentState.root === MAIN_ROOT_KEY) {
+      return getEditorRuntimeOwner(editor);
+    }
+    parentRuntime = parentState.mountedIn;
+  }
+
+  return null;
+};
+
 export const getEditorHistoryCoordinator = (
   editor: Editor
-): EditorHistoryCoordinatorBinding | null =>
-  canBindEditorHistoryCoordinator(editor)
-    ? (EDITOR_COORDINATOR_BINDINGS.get(getEditorRuntimeOwner(editor)) ?? null)
-    : null;
+): EditorHistoryCoordinatorBinding | null => {
+  const owner = resolveEditorHistoryCoordinatorOwner(editor);
+
+  return owner ? (EDITOR_COORDINATOR_BINDINGS.get(owner) ?? null) : null;
+};
 
 export const subscribeEditorHistoryCoordinator = (
   editor: Editor,
   listener: () => void
 ): (() => void) => {
-  if (!canBindEditorHistoryCoordinator(editor)) return () => {};
+  const owner = resolveEditorHistoryCoordinatorOwner(editor);
 
-  const owner = getEditorRuntimeOwner(editor);
+  if (!owner) return () => {};
+
   let listeners = EDITOR_COORDINATOR_LISTENERS.get(owner);
 
   if (!listeners) {
@@ -4034,6 +4107,9 @@ export const withMountedPresentation: WithMountedPresentation = <
   }
 
   const presentation = getViewPresentation(view);
+  if (canBindEditorHistoryCoordinator(view)) {
+    PRIMARY_COORDINATOR_PRESENTATIONS.add(presentation);
+  }
   const mountedIn = nested ? view : undefined;
   // `createEditorViewRuntime` already inherits `sourceView.lens` from `editor`;
   // only carry `view`'s lens when `editor` itself has none, so mounting never

@@ -1,4 +1,8 @@
-import type { AnyEditor, HistoryReplayOptions } from '../interfaces/editor';
+import type {
+  AnyEditor,
+  HistoryReplayOptions,
+  RootKey,
+} from '../interfaces/editor';
 
 /** Outcome returned by a coordinated external undo or redo callback. */
 export type HistoryCoordinatorActionResult =
@@ -35,10 +39,11 @@ export type HistoryCoordinatorStepEvent = Readonly<{
   entry: HistoryCoordinatorEntry;
   status: 'applied' | 'blocked' | 'failed' | 'revealed' | 'skipped';
 }>;
-/** Context passed to {@link HistoryCoordinatorOptions.ensureMounted} before replaying a retained editor. */
+/** Context passed to {@link HistoryCoordinatorOptions.ensureMounted} before replaying a retained editor or hidden root. */
 export type HistoryCoordinatorEnsureMountedInfo = Readonly<{
   direction: 'redo' | 'undo';
   entry: HistoryCoordinatorEntry;
+  root?: RootKey;
 }>;
 /** Outcome returned by {@link HistoryCoordinatorOptions.ensureMounted}. */
 export type HistoryCoordinatorEnsureMountedResult = boolean | 'revealed';

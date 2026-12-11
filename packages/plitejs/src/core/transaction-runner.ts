@@ -1232,6 +1232,7 @@ export type MountedEditorHistoryOutcome =
   | Readonly<{
       cascade?: false;
       reason?: string;
+      root?: RootKey;
       status: 'skipped' | 'unavailable';
     }>;
 
@@ -1245,6 +1246,7 @@ type MountedEditorHistoryBridge = Readonly<{
       origin: CoordinatorHistoryReplayOrigin;
       replayOptions?: HistoryReplayOptions;
       singleStep?: boolean;
+      startOnHiddenRoot?: boolean;
     }>
   ) => Promise<MountedEditorHistoryOutcome> | null;
   settleInput: (editor: Editor) => boolean;

@@ -1,3 +1,4 @@
+import { MAIN_ROOT_KEY } from '../core/public-root';
 import {
   dispatchMountedEditorHistory,
   hasEditorHistoryRuntime,
@@ -6,7 +7,11 @@ import {
   readEditorHistoryReplayReceipt,
 } from '../core/public-state';
 import { isProposeOnlyView } from '../editor-runtime-view';
-import type { AnyEditor, HistoryReplayOptions } from '../interfaces/editor';
+import type {
+  AnyEditor,
+  HistoryReplayOptions,
+  RootKey,
+} from '../interfaces/editor';
 import { replayEditorHistorySingleStep } from './history-coordinator-bridge';
 import type {
   HistoryCoordinatorAction,
@@ -31,6 +36,7 @@ export type ReplayContext = Readonly<{
 
 export type StepOutcome = Readonly<{
   cascade?: false;
+  hiddenRoot?: RootKey;
   movedStepId?: string;
   status: HistoryCoordinatorResult['status'];
 }>;
@@ -101,10 +107,14 @@ const finishEditorOutcome = (
     };
   }
   if (outcome.status === 'unavailable') {
+    if (outcome.reason === 'hidden') {
+      return {
+        hiddenRoot: outcome.root ?? MAIN_ROOT_KEY,
+        status: 'blocked',
+      };
+    }
     const blocked =
-      outcome.reason === 'composing' ||
-      outcome.reason === 'hidden' ||
-      outcome.reason === 'read-only';
+      outcome.reason === 'composing' || outcome.reason === 'read-only';
     return { status: blocked ? 'blocked' : 'empty' };
   }
   return outcome.status === 'skipped' && outcome.cascade === false
@@ -120,6 +130,7 @@ export const startEditorHistoryReplay = ({
   replayCtx,
   replayOptions,
   setReplaying,
+  startOnHiddenRoot,
 }: Readonly<{
   clearReplaying: () => void;
   direction: 'redo' | 'undo';
@@ -128,6 +139,7 @@ export const startEditorHistoryReplay = ({
   replayCtx?: ReplayContext | null;
   replayOptions?: HistoryReplayOptions;
   setReplaying: () => void;
+  startOnHiddenRoot?: boolean;
 }>): Promise<StepOutcome> => {
   const ctx = replayCtx ??
     readCoordinatorHistoryReplayContext() ?? {
@@ -145,6 +157,7 @@ export const startEditorHistoryReplay = ({
       onStarted,
       replayOptions,
       singleStep: true,
+      ...(startOnHiddenRoot ? { startOnHiddenRoot: true } : {}),
     });
     if (mounted) {
       return mounted.then(
@@ -213,10 +226,15 @@ export const runCoordinatorEnsureMounted = async (
   key: string,
   direction: 'redo' | 'undo',
   entry: HistoryCoordinatorEntry,
-  notify: () => void
+  notify: () => void,
+  root?: RootKey
 ): Promise<EnsureMountedOutcome> => {
   try {
-    const raw = ensureMounted?.(key, { direction, entry });
+    const raw = ensureMounted?.(key, {
+      direction,
+      entry,
+      ...(root !== undefined ? { root } : {}),
+    });
     const isAsync = Boolean(
       raw && typeof (raw as PromiseLike<unknown>).then === 'function'
     );
@@ -281,6 +299,7 @@ export const recordCoordinatorAction = <
   const label = action.label ?? (canMerge ? prevAction.entry.label : undefined);
   const entry = Object.freeze({
     id,
+    ...(action.scopeKey !== undefined ? { key: action.scopeKey } : {}),
     kind: 'action' as const,
     ...(label ? { label } : {}),
     timestamp: now,

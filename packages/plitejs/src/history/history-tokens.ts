@@ -32,7 +32,6 @@ import type {
   EditorHistoryReplayReceipt,
   EditorHistoryStep,
 } from '../core/public-state';
-import type { RecordStore } from '../core/record-store';
 import type { InternalEditorUpdateOptions } from '../core/update-policy';
 import { countCoreWork } from '../core/work';
 import type { Batch, History } from './history';
@@ -447,7 +446,6 @@ export type CoordinatorRestorePayload = {
   applied: boolean;
   readonly history: History;
   readonly savedDocument: EditorDocumentValue;
-  readonly savedRecords: RecordStore;
 };
 export type HistoryCoordinatorControlAction = 'all' | 'redos' | number;
 export const COORDINATOR_RESTORES = new Map<

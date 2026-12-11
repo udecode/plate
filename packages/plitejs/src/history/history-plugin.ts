@@ -520,7 +520,6 @@ const createHistoryPlugin = <
           editor,
           kept,
           savedDoc,
-          savedRecords: staged.savedRecords,
         });
       }
       staged.applied = true;

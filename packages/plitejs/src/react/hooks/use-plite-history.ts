@@ -118,7 +118,11 @@ const openView = (answer: HistoryAnswer | undefined) =>
   answer?.status === 'open' ? (answer.view as ReactRuntimeEditor) : undefined;
 
 const sameGateAnswer = (a: HistoryAnswer, b: HistoryAnswer) =>
-  a === b || (a.status === b.status && openView(a) === openView(b));
+  a === b ||
+  (a.status === b.status &&
+    openView(a) === openView(b) &&
+    (a.status !== 'refused' ||
+      (b.status === 'refused' && a.reason === b.reason)));
 
 const historyGatesEquality = (a: HistoryGates | null, b: HistoryGates | null) =>
   a === b ||
@@ -314,20 +318,21 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
     const coord = getEditorHistoryCoordinator(coordinatorTarget);
     if (!coord) return '';
     const busy = coord.isBusy() ? '1' : '0';
+    const reveal = coord.canRevealHiddenRoot ? '1' : '0';
     const u = coord.canRun('undo', replayOptions) || '0';
     const r = coord.canRun('redo', replayOptions) || '0';
 
-    return `${busy}:${u}:${r}`;
+    return `${busy}:${reveal}:${u}:${r}`;
   }, [coordinatorTarget, replayOptions, usesCoordinator]);
   const coordinatorState = useSyncExternalStore(
     subscribeCoordinator,
     readCoordinatorState,
     readCoordinatorState
   );
-  const [coordBusyFlag, coordUndoRaw, coordRedoRaw] = coordinatorState
-    ? coordinatorState.split(':')
-    : [];
+  const [coordBusyFlag, coordRevealFlag, coordUndoRaw, coordRedoRaw] =
+    coordinatorState ? coordinatorState.split(':') : [];
   const coordBusy = coordBusyFlag === '1';
+  const coordCanRevealHidden = coordRevealFlag === '1';
   const coordUndoKind: 'action' | 'editor' | 'retained' | false | null =
     coordUndoRaw === undefined
       ? null
@@ -342,6 +347,16 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
         : (coordRedoRaw as 'action' | 'editor' | 'retained');
   const undoReady = isReady(gates?.undo);
   const redoReady = isReady(gates?.redo);
+  const undoHiddenRevealable =
+    coordCanRevealHidden &&
+    coordUndoKind === 'editor' &&
+    gates?.undo?.status === 'refused' &&
+    gates.undo.reason === 'hidden';
+  const redoHiddenRevealable =
+    coordCanRevealHidden &&
+    coordRedoKind === 'editor' &&
+    gates?.redo?.status === 'refused' &&
+    gates.redo.reason === 'hidden';
 
   const applyHistory = useCallback(
     (direction: HistoryDirection, repeat = false) => {
@@ -483,14 +498,16 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
 
       if (branchComposing || (!isCoordCrossTarget && branchReadOnly)) return;
 
+      const branchReady =
+        direction === 'undo'
+          ? undoReady || undoHiddenRevealable
+          : redoReady || redoHiddenRevealable;
       const ready =
         coordKind === null
           ? direction === 'undo'
             ? undoReady
             : redoReady
-          : isCoordCrossTarget ||
-            (coordKind === 'editor' &&
-              (direction === 'undo' ? undoReady : redoReady));
+          : isCoordCrossTarget || (coordKind === 'editor' && branchReady);
 
       if (
         !pending &&
@@ -512,10 +529,12 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       pending,
       providedEditor,
       redoComposing,
+      redoHiddenRevealable,
       redoReadOnly,
       redoReady,
       source,
       undoComposing,
+      undoHiddenRevealable,
       undoReadOnly,
       undoReady,
     ]
@@ -530,7 +549,9 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
         !coordBusy &&
         (coordRedoKind === 'action' || coordRedoKind === 'retained'
           ? true
-          : !redoReadOnly && redoReady && coordRedoKind !== false),
+          : !redoReadOnly &&
+            (redoReady || redoHiddenRevealable) &&
+            coordRedoKind !== false),
       canUndo:
         shown &&
         !undoComposing &&
@@ -538,7 +559,9 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
         !coordBusy &&
         (coordUndoKind === 'action' || coordUndoKind === 'retained'
           ? true
-          : !undoReadOnly && undoReady && coordUndoKind !== false),
+          : !undoReadOnly &&
+            (undoReady || undoHiddenRevealable) &&
+            coordUndoKind !== false),
       onKeyDown,
       pending,
       redo,
@@ -553,12 +576,14 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       pending,
       redo,
       redoComposing,
+      redoHiddenRevealable,
       redoReadOnly,
       redoReady,
       revert,
       shown,
       undo,
       undoComposing,
+      undoHiddenRevealable,
       undoReadOnly,
       undoReady,
     ]

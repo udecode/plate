@@ -605,6 +605,25 @@ const getFocusedViewRuntime = (
   );
 };
 
+const resolveCoordinatorHistoryRuntime = (
+  editor: ReactRuntimeEditor
+): EditableDOMRuntime | null => {
+  const exact = getHistoryRuntime(editor);
+  if (exact && exact.connected && !exact.readOnly) return exact;
+
+  if (Object.is(editor, getEditorRuntimeOwner(editor))) {
+    const mounted = getMountedEditableDOMRuntimes(editor);
+    const writable =
+      mounted.find((runtime) => !runtime.readOnly && runtime.lastActive) ??
+      mounted.find((runtime) => !runtime.readOnly);
+    if (writable) return writable;
+    if (exact && exact.connected) return exact;
+    return mounted[0] ?? null;
+  }
+
+  return exact && exact.connected ? exact : null;
+};
+
 let mountedEditorHistoryBridgeRegistered = false;
 
 const ensureMountedEditorHistoryBridgeRegistered = () => {
@@ -612,7 +631,9 @@ const ensureMountedEditorHistoryBridgeRegistered = () => {
   mountedEditorHistoryBridgeRegistered = true;
   registerMountedEditorHistoryBridge({
     dispatch: (editor, direction, opts) => {
-      const runtime = getHistoryRuntime(editor as ReactRuntimeEditor);
+      const runtime = resolveCoordinatorHistoryRuntime(
+        editor as ReactRuntimeEditor
+      );
 
       if (!runtime || !runtime.connected) return null;
 
@@ -622,11 +643,14 @@ const ensureMountedEditorHistoryBridgeRegistered = () => {
         opts.origin,
         opts.replayOptions,
         opts.onStarted,
-        opts.singleStep ?? true
+        opts.singleStep ?? true,
+        opts.startOnHiddenRoot ?? false
       );
     },
     settleInput: (editor) => {
-      const runtime = getHistoryRuntime(editor as ReactRuntimeEditor);
+      const runtime = resolveCoordinatorHistoryRuntime(
+        editor as ReactRuntimeEditor
+      );
 
       return Boolean(runtime && runtime.connected && runtime.settleInput());
     },
@@ -2432,7 +2456,8 @@ export class EditableDOMRuntime {
     origin: HistoryReplayOrigin,
     replayOptions?: HistoryReplayOptions,
     onStarted?: (handled: boolean) => void,
-    singleStep = false
+    singleStep = false,
+    startOnHiddenRoot = false
   ): Promise<EditableHistoryReplayResult> {
     if (singleStep && this.readOnlyValue) {
       onStarted?.(false);
@@ -2534,7 +2559,9 @@ export class EditableDOMRuntime {
           : runReplay();
 
       if (step.kind === 'unavailable') {
-        onStarted?.(false);
+        onStarted?.(
+          Boolean(startOnHiddenRoot && step.outcome.reason === 'hidden')
+        );
         finishWatch();
         return step.outcome;
       }
@@ -2693,7 +2720,8 @@ export class EditableDOMRuntime {
     origin: HistoryReplayOrigin = 'control',
     replayOptions?: HistoryReplayOptions,
     onStarted?: (handled: boolean) => void,
-    singleStep = true
+    singleStep = true,
+    startOnHiddenRoot = false
   ): Promise<MountedEditorHistoryOutcome> {
     const deliver = (result: EditableHistoryReplayResult) => {
       if ((result as { status: string }).status !== 'skipped') {
@@ -2712,7 +2740,8 @@ export class EditableDOMRuntime {
       origin,
       replayOptions,
       onStarted,
-      singleStep
+      singleStep,
+      startOnHiddenRoot
     ).then(deliver, (error: unknown) => {
       reportHistoryReplayError(this.editorValue, direction, 'replay', error);
       const failed: EditableHistoryReplayResult = { status: 'failed' };
