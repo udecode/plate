@@ -1,4 +1,5 @@
 import type { InkBrush, InkSample } from './BaseInkPlugin';
+import { inkWorkMetrics } from './inkDiff.internal';
 
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_RASTER_SIDE = 800;
@@ -20,16 +21,6 @@ const CRC32_TABLE = (() => {
   return table;
 })();
 
-const computeCrc32 = (bytes: Uint8Array): number => {
-  let crc = 0xff_ff_ff_ff;
-
-  for (const byte of bytes) {
-    crc = CRC32_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  }
-
-  return (crc ^ 0xff_ff_ff_ff) >>> 0;
-};
-
 const writeU32BE = (buf: Uint8Array, offset: number, value: number) => {
   buf[offset] = (value >>> 24) & 0xff;
   buf[offset + 1] = (value >>> 16) & 0xff;
@@ -41,16 +32,15 @@ const makeChunk = (type: string, data: Uint8Array): Uint8Array => {
   const out = new Uint8Array(12 + data.length);
 
   writeU32BE(out, 0, data.length);
-  out[4] = type.charCodeAt(0);
-  out[5] = type.charCodeAt(1);
-  out[6] = type.charCodeAt(2);
-  out[7] = type.charCodeAt(3);
+  for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i);
   out.set(data, 8);
-  writeU32BE(
-    out,
-    8 + data.length,
-    computeCrc32(out.subarray(4, 8 + data.length))
-  );
+
+  let crc = 0xff_ff_ff_ff;
+
+  for (let i = 4; i < 8 + data.length; i += 1) {
+    crc = CRC32_TABLE[(crc ^ out[i]) & 0xff] ^ (crc >>> 8);
+  }
+  writeU32BE(out, 8 + data.length, (crc ^ 0xff_ff_ff_ff) >>> 0);
 
   return out;
 };
@@ -66,13 +56,11 @@ const encodeZlibStored = (raw: Uint8Array): Uint8Array => {
 
   for (let i = 0; i < blockCount; i += 1) {
     const len = Math.min(MAX_STORE_BLOCK, raw.length - offset);
-    const isFinal = i === blockCount - 1 ? 1 : 0;
-
-    out[pos] = isFinal;
-    out[pos + 1] = len & 0xff;
-    out[pos + 2] = (len >>> 8) & 0xff;
     const nlen = ~len & 0xff_ff;
 
+    out[pos] = i === blockCount - 1 ? 1 : 0;
+    out[pos + 1] = len & 0xff;
+    out[pos + 2] = (len >>> 8) & 0xff;
     out[pos + 3] = nlen & 0xff;
     out[pos + 4] = (nlen >>> 8) & 0xff;
     pos += 5;
@@ -93,7 +81,6 @@ const encodeZlibStored = (raw: Uint8Array): Uint8Array => {
   return out;
 };
 
-/** Encode an RGBA pixel buffer into a standard passive PNG byte array. */
 const encodeRgbaPng = (
   width: number,
   height: number,
@@ -103,10 +90,7 @@ const encodeRgbaPng = (
   const raw = new Uint8Array(height * (1 + stride));
 
   for (let y = 0; y < height; y += 1) {
-    const rowOut = y * (1 + stride);
-
-    raw[rowOut] = 0;
-    raw.set(rgba.subarray(y * stride, (y + 1) * stride), rowOut + 1);
+    raw.set(rgba.subarray(y * stride, (y + 1) * stride), y * (1 + stride) + 1);
   }
 
   const ihdr = new Uint8Array(13);
@@ -115,28 +99,20 @@ const encodeRgbaPng = (
   writeU32BE(ihdr, 4, height);
   ihdr[8] = 8;
   ihdr[9] = 6;
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
 
-  const ihdrChunk = makeChunk('IHDR', ihdr);
-  const idatChunk = makeChunk('IDAT', encodeZlibStored(raw));
-  const iendChunk = makeChunk('IEND', new Uint8Array(0));
-  const png = new Uint8Array(
-    PNG_SIGNATURE.length +
-      ihdrChunk.length +
-      idatChunk.length +
-      iendChunk.length
-  );
+  const chunks = [
+    PNG_SIGNATURE,
+    makeChunk('IHDR', ihdr),
+    makeChunk('IDAT', encodeZlibStored(raw)),
+    makeChunk('IEND', new Uint8Array(0)),
+  ];
+  const png = new Uint8Array(chunks.reduce((sum, c) => sum + c.length, 0));
   let cursor = 0;
 
-  png.set(PNG_SIGNATURE, cursor);
-  cursor += PNG_SIGNATURE.length;
-  png.set(ihdrChunk, cursor);
-  cursor += ihdrChunk.length;
-  png.set(idatChunk, cursor);
-  cursor += idatChunk.length;
-  png.set(iendChunk, cursor);
+  for (const chunk of chunks) {
+    png.set(chunk, cursor);
+    cursor += chunk.length;
+  }
 
   return png;
 };
@@ -145,26 +121,11 @@ export type InkRasterStroke = Readonly<{
   brush: InkBrush;
   dx: number;
   dy: number;
+  isHighlighter: boolean;
   opacity: number;
   rgb: readonly [number, number, number];
   strokes: ReadonlyArray<readonly InkSample[]>;
 }>;
-
-const blendPixel = (
-  rgba: Uint8Array,
-  idx: number,
-  rgb: readonly [number, number, number],
-  alpha: number
-) => {
-  if (alpha <= 0) return;
-
-  const inv = 1 - alpha;
-
-  rgba[idx] = Math.round(rgb[0] * alpha + rgba[idx] * inv);
-  rgba[idx + 1] = Math.round(rgb[1] * alpha + rgba[idx + 1] * inv);
-  rgba[idx + 2] = Math.round(rgb[2] * alpha + rgba[idx + 2] * inv);
-  rgba[idx + 3] = 255;
-};
 
 const paintCapsule = (
   rgba: Uint8Array,
@@ -176,7 +137,8 @@ const paintCapsule = (
   by: number,
   radius: number,
   rgb: readonly [number, number, number],
-  alpha: number
+  alpha: number,
+  multiply: boolean
 ) => {
   const pad = Math.ceil(radius) + 1;
   const minX = Math.max(0, Math.floor(Math.min(ax, bx) - pad));
@@ -207,8 +169,20 @@ const paintCapsule = (
         dist <= radius - 0.5
           ? 1
           : Math.max(0, Math.min(1, radius + 0.5 - dist));
+      const a = alpha * coverage;
 
-      blendPixel(rgba, (y * width + x) * 4, rgb, alpha * coverage);
+      if (a <= 0) continue;
+
+      const idx = (y * width + x) * 4;
+      const inv = 1 - a;
+
+      for (let c = 0; c < 3; c += 1) {
+        const dst = rgba[idx + c];
+        const src = multiply ? (rgb[c] * dst) / 255 : rgb[c];
+
+        rgba[idx + c] = Math.round(src * a + dst * inv);
+      }
+      rgba[idx + 3] = 255;
     }
   }
 };
@@ -227,6 +201,8 @@ export const rasterizeInkStrokesToPng = ({
   strokes: readonly InkRasterStroke[];
   width: number;
 }>): Readonly<{ bytes: Uint8Array; height: number; width: number }> => {
+  inkWorkMetrics.pngRasterizations += 1;
+
   const scale = Math.min(1, MAX_RASTER_SIDE / Math.max(1, width, height));
   const outW = Math.max(1, Math.round(width * scale));
   const outH = Math.max(1, Math.round(height * scale));
@@ -235,8 +211,8 @@ export const rasterizeInkStrokesToPng = ({
   rgba.fill(255);
 
   const ordered = [
-    ...strokes.filter((s) => s.opacity < 1),
-    ...strokes.filter((s) => s.opacity >= 1),
+    ...strokes.filter((s) => s.isHighlighter),
+    ...strokes.filter((s) => !s.isHighlighter),
   ];
 
   for (const item of ordered) {
@@ -244,42 +220,24 @@ export const rasterizeInkStrokesToPng = ({
 
     for (const polyline of item.strokes) {
       if (polyline.length === 0) continue;
-      if (polyline.length === 1) {
-        const px = (polyline[0][0] + item.dx - originX) * scale;
-        const py = (polyline[0][1] + item.dy - originY) * scale;
+      const count = Math.max(1, polyline.length - 1);
+
+      for (let i = 0; i < count; i += 1) {
+        const a = polyline[i];
+        const b = polyline[Math.min(i + 1, polyline.length - 1)];
 
         paintCapsule(
           rgba,
           outW,
           outH,
-          px,
-          py,
-          px,
-          py,
+          (a[0] + item.dx - originX) * scale,
+          (a[1] + item.dy - originY) * scale,
+          (b[0] + item.dx - originX) * scale,
+          (b[1] + item.dy - originY) * scale,
           radius,
           item.rgb,
-          item.opacity
-        );
-        continue;
-      }
-
-      for (let i = 0; i < polyline.length - 1; i += 1) {
-        const ax = (polyline[i][0] + item.dx - originX) * scale;
-        const ay = (polyline[i][1] + item.dy - originY) * scale;
-        const bx = (polyline[i + 1][0] + item.dx - originX) * scale;
-        const by = (polyline[i + 1][1] + item.dy - originY) * scale;
-
-        paintCapsule(
-          rgba,
-          outW,
-          outH,
-          ax,
-          ay,
-          bx,
-          by,
-          radius,
-          item.rgb,
-          item.opacity
+          item.opacity,
+          item.isHighlighter
         );
       }
     }

@@ -9,6 +9,7 @@ import {
   effectiveInkBrushOpacity,
   inkBrushOutlinePath,
   inkBrushPolygonPoints,
+  isInkHighlighter,
 } from '../../../features/ink/lib/inkBrushStyle.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import type { InkClipRect } from './inkScrollClip.internal';
@@ -20,9 +21,6 @@ export const inkStrokeOutlinesPoints = (
   strokes.flatMap((samples) =>
     inkBrushPolygonPoints(samples, brush, { last: true })
   );
-
-export const inkOutlinePoints = ({ brush, samples }: InkMark) =>
-  inkStrokeOutlinesPoints(brush, [samples])[0] ?? [];
 
 export const inkOutline = (
   samples: readonly InkSample[],
@@ -267,8 +265,8 @@ export const createInkSurface = (
       mark,
       strokes,
     } of hidden ? [] : ink) {
-      const { color, opacity, size } = mark.brush;
-      const isHighlight = opacity < 1;
+      const { color, size } = mark.brush;
+      const isHighlight = isInkHighlighter(mark.brush);
       const targetGroup = isHighlight ? highlightsInto : strokesInto;
       const geometry: object = strokes ?? mark;
       const dimmed = digitized && digitizedMode === 'dim';

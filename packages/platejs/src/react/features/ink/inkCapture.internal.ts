@@ -14,6 +14,10 @@ import {
   type InkTool,
 } from '../../../features/ink/lib';
 import {
+  effectiveInkBrushOpacity,
+  isInkHighlighter,
+} from '../../../features/ink/lib/inkBrushStyle.internal';
+import {
   roundPixel,
   roundSample,
 } from '../../../features/ink/lib/inkCodec.internal';
@@ -327,7 +331,7 @@ export const attachInkCapture = ({
     pendingMarkId = null;
 
     const activePreview =
-      contact.brush.opacity < 1 && highlightPreview
+      isInkHighlighter(contact.brush) && highlightPreview
         ? highlightPreview
         : preview;
     const inactivePreview =
@@ -339,7 +343,10 @@ export const attachInkCapture = ({
 
     inactivePreview?.setAttribute('d', '');
     activePreview.setAttribute('fill', contact.brush.color);
-    activePreview.setAttribute('opacity', String(contact.brush.opacity));
+    activePreview.setAttribute(
+      'opacity',
+      String(effectiveInkBrushOpacity(contact.brush))
+    );
     activePreview.setAttribute(
       'd',
       inkOutline(previewSamples, contact.brush, { last: false })

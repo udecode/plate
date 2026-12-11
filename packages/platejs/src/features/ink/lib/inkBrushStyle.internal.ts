@@ -49,6 +49,8 @@ const shapeForInkBrush = ({
   }
 };
 
+export const isInkHighlighter = ({ opacity }: InkBrush): boolean => opacity < 1;
+
 export const effectiveInkBrushOpacity = ({
   opacity,
   style,

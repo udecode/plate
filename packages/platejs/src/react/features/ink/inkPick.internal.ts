@@ -24,7 +24,7 @@ import {
   inkLayerOriginOf,
   inkPointIn,
 } from './inkMeasure.internal';
-import { inkOutlinePoints, inkStrokeOutlinesPoints } from './inkPaint.internal';
+import { inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import { InkPlugin } from './InkPlugin';
 import {
@@ -307,9 +307,10 @@ export const attachInkPick = ({
     let outline = outlines.get(key);
 
     if (!outline) {
-      const rawPolys = strokes
-        ? inkStrokeOutlinesPoints(mark.brush, strokes)
-        : [inkOutlinePoints(mark)];
+      const rawPolys = inkStrokeOutlinesPoints(
+        mark.brush,
+        strokes ?? [mark.samples]
+      );
       const polygons = rawPolys.map((poly) =>
         poly.map(([x, y]): Point => ({ x, y }))
       );

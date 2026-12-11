@@ -72,12 +72,6 @@ import {
   writeEncodedMark,
 } from './inkCodec.internal';
 import {
-  type InkDocumentSvgOptions,
-  overlayInkOnStaticHtmlFor,
-  renderInkDocumentPassagesFor,
-  renderInkDocumentSvgFor,
-} from './inkDocumentSvg.internal';
-import {
   hasPendingInkLifecycle,
   reconcileInkLifecycle,
   recordInkTransactionChange,
@@ -117,11 +111,15 @@ import {
   isInkStrokeBlobUri,
 } from './inkStrokeText.internal';
 import {
+  type InkDocumentSvgOptions,
   type InkPassageSvg,
   type InkPassageSvgBlockLayout,
   type InkPassageSvgLineBox,
   type InkPassageSvgOptions,
   type InkPassageSvgSuggestion,
+  overlayInkOnStaticHtmlFor,
+  renderInkDocumentPassagesFor,
+  renderInkDocumentSvgFor,
   renderInkPassageSvgFor,
 } from './inkSvg.internal';
 

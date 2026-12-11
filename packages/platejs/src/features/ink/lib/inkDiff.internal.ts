@@ -18,6 +18,7 @@ export const inkWorkMetrics = {
   matchCalls: 0,
   myersSteps: 0,
   pairChecks: 0,
+  pngRasterizations: 0,
   projectionsComputed: 0,
   typoDistanceCalls: 0,
 };
