@@ -183,7 +183,14 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
       throw new Error('applyRemote upserts and deletes must be arrays');
     }
 
-    const preparedUpserts = upsertsInput.map((item) => {
+    const preparedUpserts: Array<
+      Readonly<{
+        anchor?: CommentAnchor;
+        mutationId?: string;
+        thread: CommentThread;
+      }>
+    > = [];
+    for (const item of upsertsInput) {
       if (!record(item)) throw new Error('Invalid remote comment upsert');
       const thread = prepareCommentThread(item.thread);
       const anchor =
@@ -199,10 +206,13 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
       ) {
         throw new Error('Invalid remote comment mutationId');
       }
-      return { anchor, mutationId: item.mutationId, thread };
-    });
+      preparedUpserts.push({ anchor, mutationId: item.mutationId, thread });
+    }
 
-    const preparedDeletes = deletesInput.map((item) => {
+    const preparedDeletes: Array<
+      Readonly<{ id: string; mutationId?: string; version?: number }>
+    > = [];
+    for (const item of deletesInput) {
       if (!record(item) || !isCommentId(item.id)) {
         throw new Error('Invalid remote comment delete');
       }
@@ -215,12 +225,12 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
       ) {
         throw new Error('Invalid remote comment delete mutationId');
       }
-      return {
+      preparedDeletes.push({
         id: item.id,
         mutationId: item.mutationId,
         version: item.version,
-      };
-    });
+      });
+    }
 
     const tx = beginTransition(ctx);
     const streamCache = new Map<string, CommentRootStream | null>();
@@ -451,7 +461,7 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
         decisionVersion?: number;
         deleteVersion?: number;
       }
-    ): boolean => {
+    ): (() => void) | null => {
       const currentExisting = state.threads.get(id);
       const currentTombstone = deletedVersions.get(id);
       const isDelete = canonical === null;
@@ -466,19 +476,19 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
             nextVersion !== undefined &&
             nextVersion < currentTombstone)
         ) {
-          return false;
+          return null;
         }
       } else if (
         !isReplayTombstoneAllowed(id, nextVersion, currentTombstone, fromReplay)
       ) {
-        return false;
+        return null;
       }
 
       if (
         currentExisting?.version !== undefined &&
         (nextVersion === undefined || nextVersion < currentExisting.version)
       ) {
-        return false;
+        return null;
       }
 
       const alreadyPublished =
@@ -497,19 +507,20 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
       const ok = opts.abortedAfterCommit
         ? !inFlight.superseded || higherWins || alreadyPublished
         : !isStale() || (isCurrent() && higherWins) || alreadyPublished;
-      if (!ok) return false;
+      if (!ok) return null;
 
-      if (isDelete) {
-        if (nextVersion !== undefined) {
-          recordTombstone(id, nextVersion);
-          if (fromReplay) localUndoTombstones.set(id, nextVersion);
-          else localUndoTombstones.delete(id);
+      return () => {
+        if (isDelete) {
+          if (nextVersion !== undefined) {
+            recordTombstone(id, nextVersion);
+            if (fromReplay) localUndoTombstones.set(id, nextVersion);
+            else localUndoTombstones.delete(id);
+          }
+        } else if (currentTombstone !== undefined) {
+          deletedVersions.delete(id);
+          localUndoTombstones.delete(id);
         }
-      } else if (currentTombstone !== undefined) {
-        deletedVersions.delete(id);
-        localUndoTombstones.delete(id);
-      }
-      return true;
+      };
     };
 
     const resolveEchoWireAnchor = (
@@ -603,16 +614,15 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
       ): CommentMutationResult => {
         if (state.destroyed) return { status: 'stale' };
         const canonical = echo.kind === 'upsert' ? echo.thread : null;
-        if (
-          !admitCommit(canonical, {
-            abortedAfterCommit: true,
-            allowAlreadyPublished: false,
-            deleteVersion:
-              echo.kind === 'delete'
-                ? (echo.version ?? previous?.version)
-                : undefined,
-          })
-        ) {
+        const applyAdmission = admitCommit(canonical, {
+          abortedAfterCommit: true,
+          allowAlreadyPublished: false,
+          deleteVersion:
+            echo.kind === 'delete'
+              ? (echo.version ?? previous?.version)
+              : undefined,
+        });
+        if (!applyAdmission) {
           return { status: 'stale' };
         }
         const anchorInfo =
@@ -624,9 +634,7 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
                 encodedAnchor
               )
             : { nextEncoded: undefined, nextLocation: undefined };
-        rememberSettledMutationId(id, mutationId);
-        if (canonical === null) lastSettledMutationByThread.delete(id);
-        return commitExternalThread({
+        const result = commitStorage({
           activateHandoff: runAfterWrite ? activateHandoff : undefined,
           afterWrite: runAfterWrite ? afterWrite : undefined,
           anchor: anchorInfo.nextLocation,
@@ -638,20 +646,28 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
           operation,
           previous,
         });
+        if (result.status === 'applied') {
+          applyAdmission();
+          rememberSettledMutationId(id, mutationId);
+          if (canonical === null) lastSettledMutationByThread.delete(id);
+        }
+        return result;
       };
 
       inFlightMutations.set(id, inFlight);
       let decision: CommentMutationDecision;
       try {
-        decision = await host.getMutate()({
-          actorId,
-          ...(encodedAnchor ? { anchor: encodedAnchor } : {}),
-          mutationId,
-          operation,
-          previous,
-          proposed,
-          ...(signal ? { signal } : {}),
-        });
+        decision = await host.getMutate()(
+          Object.freeze({
+            actorId,
+            ...(encodedAnchor ? { anchor: encodedAnchor } : {}),
+            mutationId,
+            operation,
+            previous,
+            proposed,
+            ...(signal ? { signal } : {}),
+          })
+        );
       } catch (error) {
         if (inFlightMutations.get(id) === inFlight) {
           inFlightMutations.delete(id);
@@ -742,14 +758,13 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
       if (state.destroyed) return { status: 'stale' };
 
       const abortedAfterCommit = Boolean(signal?.aborted);
-      if (
-        !admitCommit(canonical, {
-          abortedAfterCommit,
-          allowAlreadyPublished: true,
-          decisionVersion: decision.version,
-          deleteVersion,
-        })
-      ) {
+      const applyAdmission = admitCommit(canonical, {
+        abortedAfterCommit,
+        allowAlreadyPublished: true,
+        decisionVersion: decision.version,
+        deleteVersion,
+      });
+      if (!applyAdmission) {
         return { status: 'stale' };
       }
 
@@ -763,10 +778,7 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
             )
           : { nextEncoded: effectiveEncodedAnchor, nextLocation: undefined };
 
-      rememberSettledMutationId(id, mutationId);
-      if (canonical === null) lastSettledMutationByThread.delete(id);
-
-      return commitStorage({
+      const result = commitStorage({
         activateHandoff: !abortedAfterCommit ? activateHandoff : undefined,
         afterWrite: !abortedAfterCommit ? afterWrite : undefined,
         anchor: resolvedCommitAnchor.nextLocation,
@@ -778,6 +790,12 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
         operation,
         previous,
       });
+      if (result.status === 'applied') {
+        applyAdmission();
+        rememberSettledMutationId(id, mutationId);
+        if (canonical === null) lastSettledMutationByThread.delete(id);
+      }
+      return result;
     } finally {
       if (location && rangesAwaitingMutate.get(id) === location) {
         rangesAwaitingMutate.delete(id);

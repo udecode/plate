@@ -399,6 +399,7 @@ export const resolveIncomingThreadAnchor = (
       }
     }
   } else if (
+    promoteLiveFallback &&
     preservedCollapsedAnchor &&
     preservedCollapsedAnchor !== previousAnchor
   ) {
@@ -482,7 +483,11 @@ export const stageTransitionEntry = (
     if (!state.anchors.has(id) && !state.orphans.has(id)) {
       state.lastLiveRanges.delete(id);
     }
-    if (entry.anchor === null && !state.orphans.has(id)) {
+    if (
+      entry.anchor === null &&
+      !state.orphans.has(id) &&
+      !state.unresolvedAnchors.has(id)
+    ) {
       tx.clearedAnchorIds.add(id);
     }
 
