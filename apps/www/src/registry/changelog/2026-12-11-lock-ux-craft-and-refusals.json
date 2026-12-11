@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-lock-ux-craft-and-refusals",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-lock-ux-craft-and-refusals.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add visual lock refusal feedback, locked table cell indicators, inherited-lock handles, and mobile lock-state fix",
+  "targets": [
+    {
+      "name": "lock",
+      "files": ["apps/www/src/registry/components/editor/lock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-static",
+      "files": ["apps/www/src/registry/components/editor/table-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-chat",
+      "files": ["apps/www/src/registry/components/editor/use-chat.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-lock-kit-refusals-and-styling",
+      "kind": "new",
+      "summary": "Export `createLockKit({ unlockAction? })` alongside `LockKit` to highlight blocking locked blocks on refused writes, show a throttled `sonner` toast with an optional one-click Unlock action (suppressed in read-only and Suggesting views), stamp `data-locked=\"true\"` on locked blocks, and apply calm surface styling.",
+      "details": [],
+      "migrationNotes": [
+        "When you update a copied lock.tsx, add the sonner dependency and mount one <Toaster /> in your app so the refusal toast shows."
+      ],
+      "targets": ["lock"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-lock-ux-craft-and-refusals",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-table-locked-cell-indicator",
+      "kind": "new",
+      "summary": "Emit `data-locked=\"true\"` with a muted background tint and corner padlock icon on locked table cells across editable, passive `domSpec`, and static renders while keeping unlocked cells on frozen passive specs.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table", "table-static"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-lock-ux-craft-and-refusals",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-dnd-inherited-lock-handle",
+      "kind": "behavior",
+      "summary": "Show a muted non-draggable lock handle and Locked by parent, click for actions tooltip when hovering or opening the menu on a block inside a locked parent container.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-lock-ux-craft-and-refusals",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-floating-toolbar-no-dnd-lock-state",
+      "kind": "fix",
+      "summary": "Fix the no-`DndKit` fallback so inherited and descendant locks no longer report as own-locked in the mobile block actions sheet.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-toolbar-buttons"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-lock-ux-craft-and-refusals",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-ai-locked-clause-suggestion-mode",
+      "kind": "fix",
+      "summary": "Keep multi-block AI edits that span locked clauses in `'suggestion'` mode so unlocked runs align around `<Locked ref=\"lN\" />` placeholders instead of returning empty under `'detached'` mode.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["use-chat"],
+      "source": {
+        "line": 30,
+        "row": 5,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-lock-ux-craft-and-refusals",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

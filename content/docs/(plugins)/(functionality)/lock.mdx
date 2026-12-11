@@ -9,8 +9,9 @@ description: Lock chosen blocks against edits, deletion, and drag while keeping 
 
 ## Features
 
-- Lock or unlock any block element via `locked: true` without disabling the rest of the document.
+- Lock or unlock any block element via `locked: true` or the `Mod+Shift+L` shortcut without disabling the rest of the document.
 - Keep text inside locked blocks selectable, copyable, and searchable, while refusing typing, deletion, native Cut, IME commits, wrapping, unwrapping, merging, and in-document drag moves. Option/Alt-drag or dragging into another editor copies locked blocks as unlocked copies.
+- Subscribe to normalized lock refusals via `editor.plugin(BaseLockPlugin).api.subscribeRefusals` so copied UI (`LockKit`) pulses blocking blocks and shows a throttled toast with an optional one-click **Unlock** action.
 - Inherit locks down through nested child blocks and owned content roots.
 - Allow unlocked blocks to edit and drag around locked blocks normally, and insert a new sibling paragraph when pressing `Enter` at the very start or end of a locked block.
 - Keep inline [Field](/docs/field) values fillable inside locked blocks in Author, Suggesting, and `fillRole` modes via `lockWriteExemption`.
@@ -30,7 +31,7 @@ description: Lock chosen blocks against edits, deletion, and drag while keeping 
 
 ### Installation
 
-`LockKit` installs `LockPlugin`. Pair it with `DndKit` and `BlockMenuKit` to get persistent lock handle indicators and **Lock block** / **Unlock block** menu controls.
+`LockKit` installs `LockPlugin` with visual lock styling, refusal highlight pulses, and a throttled refusal toast (`createLockKit({ unlockAction: false })` hides the one-click **Unlock** button in server-governed editors). Pair it with `DndKit` and `BlockMenuKit` to get persistent lock handle indicators and **Lock block** / **Unlock block** menu controls.
 
 <ComponentSource name="lock" />
 
@@ -148,8 +149,8 @@ export const ChecklistWidgetPlugin = definePlugin('checklistWidget', {
 
 Pair `LockKit` with `AIKit`, `MarkdownKit`, and `SuggestionKit` to let AI edit unlocked prose and unlocked table cells around locked clauses without touching locked content.
 
-- **Document rewrites:** Client code serializes the selection with `serializeAIEditContext(editor, { filter })`, binding each selected locked block to a request-local `<Locked ref="lN" />` placeholder (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and read-only context summaries. `AIPlugin` buffers the streaming response, parses placeholders at the Markdown AST stage with `editor.api.markdown.parsePlaceholders`, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `finish()` returns `{ status: 'refused', refusal }` and the UI surfaces the error in `AIPlugin`'s store `error`.
-- **All-locked selections:** `hasEditableAISelection(editor, { filter })` returns `false` before sending a network request when every selected block or table cell is locked or hidden. Summarize and explain (`generate`) requests serialize locked text with `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers: true })` without mutating the editor.
+- **Document rewrites:** Client code serializes the selection with `serializeAIEditContext(editor, { lens })`, binding each selected locked block to a request-local `<Locked ref="lN" />` placeholder (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and read-only context summaries. `AIPlugin` buffers the streaming response, parses placeholders at the Markdown AST stage with `editor.api.markdown.parsePlaceholders`, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `finish()` returns `{ status: 'refused', refusal }` and the UI surfaces the error in `AIPlugin`'s store `error`.
+- **All-locked selections:** `hasEditableAISelection(editor, { lens })` returns `false` before sending a network request when every selected block or table cell is locked or hidden. Summarize and explain (`generate`) requests serialize locked text with `serializeAISelectionMarkdown(editor, { lens, includeSelectionMarkers: true })` without mutating the editor.
 - **Locked table cells:** Multi-cell AI table edits pass a pinned `tableCells` allowlist to `editor.plugin(AIPlugin).api.start(...)` and revalidate cell writability in `pushTableCell`. If a cell is locked or becomes locked in flight, `pushTableCell` returns `{ status: 'refused', refusal }` without modifying the locked cell.
 
 Custom inline AI integrations read and serialize locked selections on the client directly from the active editor:
@@ -162,11 +163,11 @@ import {
   serializeAISelectionMarkdown,
 } from 'platejs/ai';
 
-const filter = 'allow-all';
+const lens = 'allow-all';
 
-if (hasEditableAISelection(editor, { filter })) {
+if (hasEditableAISelection(editor, { lens })) {
   const { lockedContext, markdown, refs } = serializeAIEditContext(editor, {
-    filter,
+    lens,
   });
 
   // `markdown` replaces each locked block with `<Locked ref="lN" />`
@@ -174,7 +175,7 @@ if (hasEditableAISelection(editor, { filter })) {
 }
 
 const selectionMarkdown = serializeAISelectionMarkdown(editor, {
-  filter,
+  lens,
   includeSelectionMarkers: true,
 });
 ```
@@ -201,7 +202,7 @@ const server = createSyncServer({
 
 When `SyncServer` evaluates a peer submit, it tags the room editor admission commit with `'sync-admit'` (alongside `'collaboration'` and `'history-skip'`). `BaseLockPlugin` runs its full admission checks on `'sync-admit'` commits while continuing to accept settled remote collaboration broadcasts that omit `'sync-admit'`.
 
-- **Refused peer writes:** Text edits, property changes, deletes, wraps, unwraps, moves, merges, and authored `decide` commits touching a locked block or locked content root are refused with a non-abuse `'policy'` receipt (`{ status: 'refused', reason: 'policy', code: 'block-locked' }`) reported to `onRefused`. Combining an unlock with a content edit in one peer submit is refused, and `suggest` peers cannot insert a locked pending suggestion or toggle `locked`.
+- **Refused peer writes:** Text edits, property changes, deletes, wraps, unwraps, moves, merges, and authored `decide` commits touching a locked block or locked content root are refused with a non-abuse `'policy'` receipt (`{ status: 'refused', reason: 'policy', code: 'block-locked' }`) reported to `onRefused`. Combining an unlock with an edit to content locked in the pre-commit document in one peer submit is refused, and `suggest` peers cannot insert a locked pending suggestion or toggle `locked`.
 - **Allowed server writes:** Validated `lockWriteExemption` writes (such as `BaseFieldPlugin` inline field fills) inside locked blocks pass peer admission. Standalone `locked` toggles from authorized `edit` peers pass admission when no pending authored insertion sits on the node. Trusted `server.run` turns commit with `source: 'server'` (without `'sync-admit'`), so server code can unlock, edit, and relock a block in one turn.
 - **Per-actor lock authority:** `BaseLockPlugin` does not decide which `edit` peers may lock or unlock blocks. Add role checks for `locked` transitions in `SyncServerOptions.onAdmit` and return `{ allow: false, reason: 'policy', code: 'lock-authority' }` for unauthorized actors.
 
@@ -221,7 +222,7 @@ Headless plugin from `platejs/lock`. Declares the optional boolean `locked` prop
 
 ### `LockPlugin`
 
-React plugin from `platejs/lock/react` wrapping `BaseLockPlugin` for client editors.
+React plugin from `platejs/lock/react` wrapping `BaseLockPlugin` for client editors with a configurable `Mod+Shift+L` toggle shortcut (`shortcuts.toggle`). Pressing `Mod+Shift+L` inside an inherited-locked child refuses without double-locking the child.
 
 ## API Reference
 
@@ -233,7 +234,7 @@ Lock the targeted block or current selection.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `options` | `LockTargetOptions` *(optional)* | Target block location or `NodeKey` (`{ at?: Location \| NodeKey }`). Defaults to the current selection. |
+| `options` | `LockTargetOptions` *(optional)* | Target block location, `NodeSelection`, or `NodeKey` (`{ at?: Location \| NodeKey \| NodeSelection }`). Defaults to the current selection. |
 
 ### `tx.plugin(BaseLockPlugin).unlock(options?)`
 
@@ -243,7 +244,7 @@ Unlock the targeted block or current selection.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `options` | `LockTargetOptions` *(optional)* | Target block location or `NodeKey` (`{ at?: Location \| NodeKey }`). Defaults to the current selection. |
+| `options` | `LockTargetOptions` *(optional)* | Target block location, `NodeSelection`, or `NodeKey` (`{ at?: Location \| NodeKey \| NodeSelection }`). Defaults to the current selection. |
 
 ### `tx.plugin(BaseLockPlugin).toggle(options?)`
 
@@ -253,7 +254,7 @@ Toggle `locked` on the targeted block or current selection.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `options` | `LockTargetOptions` *(optional)* | Target block location or `NodeKey` (`{ at?: Location \| NodeKey }`). Defaults to the current selection. |
+| `options` | `LockTargetOptions` *(optional)* | Target block location, `NodeSelection`, or `NodeKey` (`{ at?: Location \| NodeKey \| NodeSelection }`). Defaults to the current selection. |
 
 ### `editor.plugin(BaseLockPlugin).read.isLocked(at?)`
 
@@ -279,6 +280,10 @@ React hook from `platejs/lock/react` returning the own-lock state for `at` or th
 
 Plugin point from `platejs/lock` accepting `(input: LockWriteExemptionInput) => boolean` predicates that approve validated element-property writes inside locked blocks.
 
+### `editor.plugin(BaseLockPlugin).api.subscribeRefusals(listener)`
+
+Subscribe to normalized `LockRefusal` payloads (`{ blockingKeys?: readonly string[]; reason: 'block-locked' }`) emitted after local writes, native Cut/IME/drag denials, structural vetoes, or inherited-lock shortcut refusals are declined. Returns an unsubscribe callback. Server `SyncServer` `'sync-admit'` commits report `'policy'` / `'block-locked'` receipts through `SyncServer`'s `onRefused` callback instead of `subscribeRefusals`.
+
 ### `isLockRefusal(value)`
 
 Type guard from `platejs/lock` returning `true` when a refusal payload from `editor.update.result()` or `onRefusal` is a `LockRefusal` (`reason === 'block-locked'`).
@@ -291,11 +296,11 @@ Method on `MarkdownApi` (`platejs/markdown`) that parses a Markdown response int
 
 Helper from `platejs/ai` returning `true` when the active selection includes at least one writable block or table cell.
 
-### `serializeAIEditContext(editor, options?)`
+### `serializeAIEditContext(editor, options)`
 
 Helper from `platejs/ai` that serializes the selected blocks for multi-block AI edits, replacing each non-writable block with `<Locked ref="lN" />` and returning read-only `lockedContext` lines alongside the Markdown prompt and `refs`.
 
-### `serializeAISelectionMarkdown(editor, options?)`
+### `serializeAISelectionMarkdown(editor, options)`
 
 Helper from `platejs/ai` that serializes the active selection to Markdown without mutating the editor, splicing `<Selection>` markers into a cloned JSON copy when `includeSelectionMarkers` is `true`.
 

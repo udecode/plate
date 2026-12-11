@@ -12,12 +12,18 @@ import { SelectionApi } from '../interfaces/selection';
 import { readNamedRootChildren } from '../internal/root-location';
 import { editorReads } from './editor-reads';
 import { getEditorRuntimeRoot, getEditorSchema } from './editor-runtime';
-import { hasNonWritableAt, hasReadOnlyAncestorOrOwner } from './non-writable';
+import {
+  createNonWritableRefusal,
+  findNonWritableBlockingKeys,
+  hasNonWritableAt,
+  hasReadOnlyAncestorOrOwner,
+} from './non-writable';
 import { definePluginPoint } from './plugin-point';
 import {
   getCompiledEditorSchema,
   getPluginContributions,
 } from './plugin-registry';
+import { MAIN_ROOT_KEY } from './public-root';
 import { executeEditorRead } from './read-registry';
 import { containsEndMatter } from './slice-end-matter';
 import type {
@@ -39,24 +45,28 @@ export const transferVeto = definePluginPoint<TransferVeto>('transfer.veto');
 
 export class TransferRefusalError extends Error {
   readonly reason: TransferRefusalReason;
+  readonly refusal?: unknown;
   readonly veto?: Readonly<{ path: Path; root: RootKey }>;
 
   constructor(
     reason: TransferRefusalReason,
-    veto?: Readonly<{ path: Path; root: RootKey }>
+    veto?: Readonly<{ path: Path; root: RootKey }>,
+    refusal?: unknown
   ) {
     super(`Transfer refused: ${reason}`);
     this.name = 'TransferRefusalError';
     this.reason = reason;
     this.veto = veto;
+    this.refusal = refusal;
   }
 }
 
 export const refuse = (
   reason: TransferRefusalReason,
-  veto?: Readonly<{ path: Path; root: RootKey }>
+  veto?: Readonly<{ path: Path; root: RootKey }>,
+  refusal?: unknown
 ): never => {
-  throw new TransferRefusalError(reason, veto);
+  throw new TransferRefusalError(reason, veto, refusal);
 };
 
 export type JsonValue = Readonly<{
@@ -393,7 +403,14 @@ export const judgeLanding = (
   const parentPath = path.slice(0, -1);
 
   if (hasNonWritableAt(editor, parentPath, { includeReadOnly: false })) {
-    refuse('policy');
+    refuse(
+      'policy',
+      undefined,
+      createNonWritableRefusal(editor, parentPath, {
+        includeReadOnly: false,
+        root: getEditorRuntimeRoot(editor),
+      })
+    );
   }
   if (
     hasReadOnlyAncestorOrOwner(editor, parentPath, getEditorRuntimeRoot(editor))
@@ -579,18 +596,38 @@ export const landBeside = (
 
   const anchorParentPath = anchorPath.slice(0, -1);
 
-  if (
-    hasNonWritableAt(editor, anchorParentPath, {
-      includeReadOnly: false,
-    }) ||
-    (replaced &&
-      hasNonWritableAt(
-        editor,
-        SelectionApi.nodes([targetPath], { mode: 'block' }),
-        { includeReadOnly: false }
-      ))
-  ) {
-    refuse('policy');
+  const replacedSelection = replaced
+    ? SelectionApi.nodes([targetPath], { mode: 'block' })
+    : null;
+  const anchorParentNonWritable = hasNonWritableAt(editor, anchorParentPath, {
+    includeReadOnly: false,
+  });
+  const replacedNonWritable =
+    replacedSelection !== null &&
+    hasNonWritableAt(editor, replacedSelection, { includeReadOnly: false });
+
+  if (anchorParentNonWritable || replacedNonWritable) {
+    const runtimeRoot = getEditorRuntimeRoot(editor);
+    const blockingKeys = [
+      ...new Set([
+        ...(anchorParentNonWritable
+          ? findNonWritableBlockingKeys(editor, anchorParentPath, {
+              includeReadOnly: false,
+            })
+          : []),
+        ...(replacedNonWritable && replacedSelection
+          ? findNonWritableBlockingKeys(editor, replacedSelection, {
+              includeReadOnly: false,
+            })
+          : []),
+      ]),
+    ];
+
+    refuse('policy', undefined, {
+      blockingKeys,
+      reason: 'non-writable',
+      ...(runtimeRoot !== MAIN_ROOT_KEY ? { root: runtimeRoot } : {}),
+    });
   }
 
   const runtimeRoot = getEditorRuntimeRoot(editor);

@@ -191,6 +191,7 @@ export function TableCellElementStatic(
   const isStriped =
     striped && !isHeader && bodyRowIndex >= 0 && bodyRowIndex % 2 === 1;
   const isFrozen = stickyColumn && info?.col === 0;
+  const isLocked = (element as { locked?: boolean }).locked === true;
   const { verticalAlign } = element;
 
   return (
@@ -212,7 +213,11 @@ export function TableCellElementStatic(
               ? isFrozen
                 ? 'bg-[color-mix(in_oklab,var(--muted)_30%,var(--background))]'
                 : 'bg-muted/30'
-              : 'bg-background',
+              : isLocked
+                ? 'bg-muted/30'
+                : 'bg-background',
+        isLocked &&
+          'bg-[length:11px_11px] bg-[position:right_4px_top_4px] rtl:bg-[position:left_4px_top_4px] bg-no-repeat',
         isHeader && 'text-start font-medium *:m-0',
         verticalAlign === 'top' && 'align-top',
         verticalAlign === 'middle' && 'align-middle',
@@ -227,11 +232,18 @@ export function TableCellElementStatic(
       style={
         {
           '--cellBackground': element.backgroundColor,
+          ...(isLocked
+            ? {
+                backgroundImage:
+                  "url(\"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%2371717a'%20stroke-opacity='0.72'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='18'%20height='11'%20x='3'%20y='11'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M7%2011V7a5%205%200%200%201%2010%200v4'/%3E%3C/svg%3E\")",
+              }
+            : {}),
         } as React.CSSProperties
       }
       attributes={{
         ...props.attributes,
         colSpan: info?.colSpan ?? element.colSpan ?? 1,
+        'data-locked': isLocked ? 'true' : undefined,
         'data-table-col': isFrozen ? '0' : undefined,
         rowSpan: info?.rowSpan ?? element.rowSpan ?? 1,
       }}

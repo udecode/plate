@@ -1,9 +1,177 @@
-import { ElementApi, type Location, type NodeKey } from '../../../core';
+import {
+  ElementApi,
+  RangeApi,
+  SelectionApi,
+  type Element,
+  type Location,
+  type NodeKey,
+} from '../../../core';
+import { EditorRefusalError } from '../../../facade';
 import { BaseLockPlugin } from '../../../features/lock/lib';
-import { toReactPlugin, useEditor, useEditorSelector } from '../../core';
+import {
+  type Editor,
+  toReactPlugin,
+  useEditor,
+  useEditorSelector,
+} from '../../core';
 
-/** React plugin for client-side per-block locking. */
-export const LockPlugin = toReactPlugin(BaseLockPlugin);
+const resolveShortcutTargetKeys = (editor: Editor): readonly NodeKey[] =>
+  editor.read((state) => {
+    const selection = state.selection();
+
+    if (!selection) return [];
+
+    const keys = new Set<NodeKey>();
+    const addBlock = (at: Location) => {
+      const entry = state.nodes.above({
+        at,
+        match: (node): node is Element =>
+          ElementApi.isElement(node) && state.schema.isBlock(node),
+        mode: 'lowest',
+      });
+
+      if (entry) {
+        const key = state.key(entry[0]);
+
+        if (key) keys.add(key);
+      }
+    };
+
+    const selectedNodes = state.selection.nodes();
+
+    if (selectedNodes.length > 0) {
+      for (const [node, path] of selectedNodes) {
+        if (ElementApi.isElement(node) && state.schema.isBlock(node)) {
+          const key = state.key(node);
+
+          if (key) keys.add(key);
+        } else {
+          addBlock(path);
+        }
+      }
+
+      return [...keys];
+    }
+
+    const addRangeBlocks = (range: Location) => {
+      if (RangeApi.isRange(range) && RangeApi.isExpanded(range)) {
+        for (const [node] of state.nodes.blocks({
+          at: range,
+          mode: 'lowest',
+        })) {
+          const key = state.key(node);
+
+          if (key) keys.add(key);
+        }
+      } else {
+        addBlock(range);
+      }
+    };
+
+    if (SelectionApi.isMultiRange(selection)) {
+      for (const range of selection.ranges) {
+        addRangeBlocks(range);
+      }
+
+      return [...keys];
+    }
+
+    if (RangeApi.isRange(selection)) {
+      addRangeBlocks(selection);
+    }
+
+    return [...keys];
+  });
+
+const findLockingAncestorKeys = (
+  editor: Editor,
+  targetKeys: readonly NodeKey[]
+): readonly string[] =>
+  editor.read((state) => {
+    const ancestors = new Set<string>();
+
+    for (const key of targetKeys) {
+      const ancestor = state.nodes.above({
+        at: key,
+        match: (node): node is Element =>
+          ElementApi.isElement(node) &&
+          (node as { locked?: boolean }).locked === true,
+        mode: 'highest',
+      });
+
+      if (ancestor) {
+        const ancestorKey = state.key(ancestor[0]);
+
+        if (ancestorKey) ancestors.add(ancestorKey);
+      }
+    }
+
+    return [...ancestors];
+  });
+
+/** React plugin for per-block locking with `Mod+Shift+L` toggle shortcut. */
+export const LockPlugin = toReactPlugin(BaseLockPlugin).extend({
+  shortcuts: {
+    toggle: {
+      keys: 'mod+shift+l',
+      handler: ({ editor }) => {
+        if (editor.read.view.isReadOnly()) return false;
+
+        const lock = editor.plugin(BaseLockPlugin);
+
+        if (!lock.installed) return false;
+
+        const targetKeys = resolveShortcutTargetKeys(editor);
+
+        if (targetKeys.length === 0) return false;
+
+        const eligibleKeys: NodeKey[] = [];
+        const inheritedKeys: NodeKey[] = [];
+
+        for (const key of targetKeys) {
+          const ownLocked = lock.read.isOwnLocked(key);
+
+          if (ownLocked || !lock.read.isLocked(key)) {
+            eligibleKeys.push(key);
+          } else {
+            inheritedKeys.push(key);
+          }
+        }
+
+        if (eligibleKeys.length === 0) {
+          const blockingKeys = findLockingAncestorKeys(editor, inheritedKeys);
+
+          editor.update(() => {
+            throw new EditorRefusalError(
+              { blockingKeys, reason: 'block-locked' },
+              'This block is locked by a parent block.'
+            );
+          });
+
+          return true;
+        }
+
+        const shouldLock = !eligibleKeys.every((key) =>
+          lock.read.isOwnLocked(key)
+        );
+
+        editor.update((tx) => {
+          const lockTx = tx.plugin(BaseLockPlugin);
+
+          for (const key of eligibleKeys) {
+            if (shouldLock) {
+              lockTx.lock({ at: key });
+            } else {
+              lockTx.unlock({ at: key });
+            }
+          }
+        });
+
+        return true;
+      },
+    },
+  },
+});
 
 const UNINSTALLED_LOCK_DEPENDENCIES = ['configuration'] as const;
 const SELECTION_LOCK_DEPENDENCIES = [

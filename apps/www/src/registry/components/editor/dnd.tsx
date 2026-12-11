@@ -1772,6 +1772,7 @@ const preventGutterCopyFlash = (event: React.DragEvent<HTMLDivElement>) => {
 function DndBlockGutterOverlay({
   activeMenu,
   editableRef,
+  inheritedLocked,
   isHovered,
   isNodeSelected,
   nodeKey,
@@ -1784,6 +1785,7 @@ function DndBlockGutterOverlay({
 }: {
   activeMenu: DndActiveMenu | null;
   editableRef: React.RefObject<HTMLDivElement | null>;
+  inheritedLocked: boolean;
   isHovered: boolean;
   isNodeSelected: boolean;
   nodeKey: NodeKey;
@@ -1972,19 +1974,27 @@ function DndBlockGutterOverlay({
 
   if (!element || !path) return null;
 
+  const showLockHandle = ownLocked || inheritedLocked;
   const handleButton = (
     <button
       ref={handleRef}
       aria-expanded={actionsOpen}
       aria-haspopup="menu"
-      aria-label={ownLocked ? 'Locked block actions' : 'Drag block'}
+      aria-label={
+        ownLocked
+          ? 'Locked block actions'
+          : inheritedLocked
+            ? 'Locked by parent actions'
+            : 'Drag block'
+      }
       className={cn(
-        'flex h-6 w-4.5 cursor-grab items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground in-data-dnd-inside-cell:w-3',
-        ownLocked && 'text-muted-foreground/70 [&_svg]:size-3.5'
+        'flex h-6 w-4.5 items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground in-data-dnd-inside-cell:w-3',
+        inheritedLocked ? 'cursor-pointer' : 'cursor-grab',
+        showLockHandle && 'text-muted-foreground/70 [&_svg]:size-3.5'
       )}
       data-editor-prevent-deselect
       data-editor-selectable
-      draggable
+      draggable={!inheritedLocked}
       type="button"
       onClick={(event) => {
         openMenu(event, editor, element, nodeKey, menuExtension);
@@ -2014,14 +2024,18 @@ function DndBlockGutterOverlay({
           event.preventDefault();
         }
       }}
-      onDragStart={(event) => {
-        setTooltipOpen(false);
-        onMenuOpenChange(false);
-        onGutterButtonActive(nodeKey, false);
-        startBlockDrag(editor, event, element);
-      }}
+      onDragStart={
+        inheritedLocked
+          ? undefined
+          : (event) => {
+              setTooltipOpen(false);
+              onMenuOpenChange(false);
+              onGutterButtonActive(nodeKey, false);
+              startBlockDrag(editor, event, element);
+            }
+      }
     >
-      {ownLocked ? LOCK_HANDLE_ICON : DRAG_HANDLE_ICON}
+      {showLockHandle ? LOCK_HANDLE_ICON : DRAG_HANDLE_ICON}
     </button>
   );
 
@@ -2056,24 +2070,28 @@ function DndBlockGutterOverlay({
         onPointerEnter={() => onGutterButtonActive(nodeKey, true)}
         onPointerLeave={() => onGutterButtonActive(nodeKey, false)}
       >
-        {topLevel && (!ownLocked || isHovered || actionsOpen) && (
-          <button
-            aria-label="Add block below"
-            className="flex h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground"
-            data-editor-prevent-deselect
-            data-editor-selectable
-            type="button"
-            onClick={() => addBlockBelow(editor, element)}
-          >
-            {ADD_BLOCK_ICON}
-          </button>
-        )}
+        {topLevel &&
+          !inheritedLocked &&
+          (!ownLocked || isHovered || actionsOpen) && (
+            <button
+              aria-label="Add block below"
+              className="flex h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground"
+              data-editor-prevent-deselect
+              data-editor-selectable
+              type="button"
+              onClick={() => addBlockBelow(editor, element)}
+            >
+              {ADD_BLOCK_ICON}
+            </button>
+          )}
         <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
           <TooltipTrigger asChild>{handleButton}</TooltipTrigger>
           <TooltipContent>
             {ownLocked
               ? 'Locked block, Option/Alt-drag to copy, click for actions'
-              : 'Drag to move, click for actions'}
+              : inheritedLocked
+                ? 'Locked by parent, click for actions'
+                : 'Drag to move, click for actions'}
           </TooltipContent>
         </Tooltip>
       </div>
@@ -2420,28 +2438,6 @@ function ActiveDndOverlayController({
       }
     };
   }, [editableRef, nodeSelectedKeys]);
-
-  React.useLayoutEffect(() => {
-    const editable = editableRef.current;
-
-    if (!editable || lockedKeys.length === 0) return undefined;
-
-    const marked: HTMLElement[] = [];
-
-    for (const key of lockedKeys) {
-      const targetEl = findBlockElement(editable, key);
-
-      if (!targetEl) continue;
-      targetEl.setAttribute('data-locked', 'true');
-      marked.push(targetEl);
-    }
-
-    return () => {
-      for (const el of marked) {
-        el.removeAttribute('data-locked');
-      }
-    };
-  }, [editableRef, lockedKeys]);
 
   React.useLayoutEffect(() => {
     const blockEl = activeMenu?.blockEl;
@@ -3199,6 +3195,55 @@ function DndAfterEditableActive({
     overlayState && overlayState.nodeSelectedKeys.length > 0
       ? new Set(overlayState.nodeSelectedKeys)
       : null;
+  const checkInheritedKeys: NodeKey[] = [];
+  const pushCheckInherited = (key: NodeKey | null | undefined) => {
+    if (key && !lockedSet?.has(key) && !checkInheritedKeys.includes(key)) {
+      checkInheritedKeys.push(key);
+    }
+  };
+
+  pushCheckInherited(overlayState?.activeMenu?.nodeKey);
+  pushCheckInherited(overlayState?.hoveredKey);
+  if (overlayState) {
+    for (const key of overlayState.nodeSelectedKeys) {
+      pushCheckInherited(key);
+    }
+  }
+
+  const inheritedLockedKeys = useEditorSelector(
+    editor,
+    (currentEditor) => {
+      if (checkInheritedKeys.length === 0) return [];
+
+      const lock = currentEditor.plugin(BaseLockPlugin);
+
+      if (!lock.installed) return [];
+
+      const matched: NodeKey[] = [];
+
+      for (const key of checkInheritedKeys) {
+        if (lock.read.isLocked(key) && !lock.read.isOwnLocked(key)) {
+          matched.push(key);
+        }
+      }
+
+      return matched;
+    },
+    {
+      dependsOn:
+        checkInheritedKeys.length > 0
+          ? (['configuration', 'properties', 'structure', 'replace'] as const)
+          : (['configuration'] as const),
+      equalityFn: (left, right) => {
+        if (left === right) return true;
+        if (left.length !== right.length) return false;
+
+        return left.every((key, index) => key === right[index]);
+      },
+    }
+  );
+  const inheritedLockedSet =
+    inheritedLockedKeys.length > 0 ? new Set(inheritedLockedKeys) : null;
 
   if (
     overlayState &&
@@ -3232,6 +3277,7 @@ function DndAfterEditableActive({
             key={nodeKey}
             activeMenu={overlayState.activeMenu}
             editableRef={overlayState.editableRef}
+            inheritedLocked={inheritedLockedSet?.has(nodeKey) ?? false}
             isHovered={overlayState.hoveredKey === nodeKey}
             isNodeSelected={nodeSelectedSet?.has(nodeKey) ?? false}
             nodeKey={nodeKey}

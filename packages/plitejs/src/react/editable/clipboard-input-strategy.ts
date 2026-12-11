@@ -1,6 +1,7 @@
 import type { ClipboardEvent, DragEvent } from 'react';
 
 import {
+  type Path,
   type TransferOutcome,
   NodeApi,
   PathApi,
@@ -9,9 +10,15 @@ import {
   SelectionApi,
   TextApi,
 } from '../..';
+import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { resolveFragmentDeletedRange } from '../../core/fragment-deleted-range';
 import { endCutSession } from '../../core/moved-anchors';
-import { hasNonWritableAt } from '../../core/non-writable';
+import {
+  findNonWritableBlockingKeys,
+  hasNonWritableAt,
+  publishNonWritableRefusal,
+} from '../../core/non-writable';
+import { publishEditorRefusal } from '../../core/refusal';
 import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   checkTransfer,
@@ -468,6 +475,9 @@ export const applyEditableCut = ({
           includeReadOnly: false,
         })
       ) {
+        publishNonWritableRefusal(editor, readRuntimeSelection(editor), {
+          includeReadOnly: false,
+        });
         return clipboardResult({ command: null });
       } else if (
         writeProjectedViewSelectionClipboardData(editor, clipboardData)
@@ -509,11 +519,11 @@ export const applyEditableCut = ({
             : rawSelection
         : rawSelection;
 
-    if (
-      !selection ||
-      hasExcludedCopyBoundary(editor, selection) ||
-      hasNonWritableAt(editor, selection, { includeReadOnly: false })
-    ) {
+    if (!selection || hasExcludedCopyBoundary(editor, selection)) {
+      return clipboardResult({ command: null });
+    }
+    if (hasNonWritableAt(editor, selection, { includeReadOnly: false })) {
+      publishNonWritableRefusal(editor, selection, { includeReadOnly: false });
       return clipboardResult({ command: null });
     }
 
@@ -1128,6 +1138,40 @@ const applySessionDrop = ({
       : null;
 
   if (!to) {
+    if (
+      !copy &&
+      session.source.kind === 'nodes' &&
+      getEditorRuntimeOwner(from) === getEditorRuntimeOwner(editor) &&
+      !from.read.view.isReadOnly()
+    ) {
+      const sourcePaths: Path[] = [];
+
+      for (const key of session.source.keys) {
+        const entry = from.read.nodes.get(key);
+
+        if (entry) sourcePaths.push(entry[1]);
+      }
+
+      if (sourcePaths.length > 0) {
+        const nodeSelection = SelectionApi.nodes(
+          sourcePaths as [Path, ...Path[]],
+          { mode: 'block' }
+        );
+
+        if (hasNonWritableAt(from, nodeSelection, { includeReadOnly: false })) {
+          const found = findNonWritableBlockingKeys(from, nodeSelection, {
+            includeReadOnly: false,
+          });
+          const fromRoot = from.read.view.root();
+
+          publishEditorRefusal(from, {
+            blockingKeys: found.length > 0 ? found : session.source.keys,
+            reason: 'non-writable',
+            ...(fromRoot && fromRoot !== 'main' ? { root: fromRoot } : {}),
+          });
+        }
+      }
+    }
     reportDrop({ reason: 'policy', status: 'refused' });
 
     return clipboardResult({ command: null });
@@ -1232,6 +1276,7 @@ export const applyEditableDrop = ({
 
     if (!range) return clipboardResult({ command: null });
     if (hasNonWritableAt(editor, range, { includeReadOnly: false })) {
+      publishNonWritableRefusal(editor, range, { includeReadOnly: false });
       return clipboardResult({ command: null });
     }
 

@@ -3655,13 +3655,20 @@ TableRowElement.domSpec = ({
   };
 };
 
+const LOCKED_CELL_ICON_IMAGE =
+  "url(\"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%2371717a'%20stroke-opacity='0.72'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='18'%20height='11'%20x='3'%20y='11'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M7%2011V7a5%205%200%200%201%2010%200v4'/%3E%3C/svg%3E\")";
+
+const LOCKED_CELL_ICON_CLASS =
+  'bg-[length:11px_11px] bg-[position:right_4px_top_4px] rtl:bg-[position:left_4px_top_4px] bg-no-repeat';
+
 function buildPassiveCellClassName(
   element: EditorElementProps<typeof TableCellPlugin>['element']
 ) {
   const isHeader = element.header === true;
+  const isLocked = (element as { locked?: boolean }).locked === true;
   const { backgroundColor, borders, verticalAlign } = element;
 
-  if (!backgroundColor && !verticalAlign && !borders) {
+  if (!backgroundColor && !verticalAlign && !borders && !isLocked) {
     return isHeader ? CELL_PASSIVE_HEADER_CLASS : CELL_PASSIVE_NORMAL_CLASS;
   }
 
@@ -3676,7 +3683,10 @@ function buildPassiveCellClassName(
       ? 'bg-(--cellBackground)'
       : isHeader
         ? 'bg-muted/50'
-        : 'bg-background',
+        : isLocked
+          ? 'bg-muted/30'
+          : 'bg-background',
+    isLocked && LOCKED_CELL_ICON_CLASS,
     isHeader && 'text-start font-medium *:m-0',
     verticalAlign === 'middle'
       ? 'align-middle'
@@ -3711,6 +3721,7 @@ export function TableCellElement(
 ) {
   const { element } = props;
   const isHeader = element.header === true;
+  const isLocked = (element as { locked?: boolean }).locked === true;
   const { backgroundColor, colSpan, rowSpan } = element;
   const baseClassName = buildPassiveCellClassName(element);
 
@@ -3722,13 +3733,19 @@ export function TableCellElement(
         ...props.attributes,
         ...(colSpan && colSpan > 1 ? { colSpan } : {}),
         ...(rowSpan && rowSpan > 1 ? { rowSpan } : {}),
+        ...(isLocked ? { 'data-locked': 'true' } : {}),
       }}
       className={
         props.className ? cn(baseClassName, props.className) : baseClassName
       }
       style={
-        backgroundColor
-          ? ({ '--cellBackground': backgroundColor } as React.CSSProperties)
+        backgroundColor || isLocked
+          ? {
+              ...(backgroundColor
+                ? { '--cellBackground': backgroundColor }
+                : {}),
+              ...(isLocked ? { backgroundImage: LOCKED_CELL_ICON_IMAGE } : {}),
+            }
           : undefined
       }
     >
@@ -3753,6 +3770,7 @@ TableCellElement.domSpec = ({
   element: EditorElementProps<typeof TableCellPlugin>['element'];
 }) => {
   const isHeader = element.header === true;
+  const isLocked = (element as { locked?: boolean }).locked === true;
   const { backgroundColor, borders, colSpan, rowSpan, verticalAlign } = element;
   const hasColSpan = Boolean(colSpan && colSpan > 1);
   const hasRowSpan = Boolean(rowSpan && rowSpan > 1);
@@ -3762,7 +3780,8 @@ TableCellElement.domSpec = ({
     !verticalAlign &&
     !borders &&
     !hasColSpan &&
-    !hasRowSpan
+    !hasRowSpan &&
+    !isLocked
   ) {
     return isHeader
       ? PASSIVE_CELL_HEADER_DOM_SPEC
@@ -3771,16 +3790,21 @@ TableCellElement.domSpec = ({
 
   return {
     attrs:
-      hasColSpan || hasRowSpan
+      hasColSpan || hasRowSpan || isLocked
         ? {
             ...(hasColSpan ? { colSpan } : {}),
             ...(hasRowSpan ? { rowSpan } : {}),
+            ...(isLocked ? { 'data-locked': 'true' } : {}),
           }
         : undefined,
     className: buildPassiveCellClassName(element),
-    style: backgroundColor
-      ? { '--cellBackground': backgroundColor }
-      : undefined,
+    style:
+      backgroundColor || isLocked
+        ? {
+            ...(backgroundColor ? { '--cellBackground': backgroundColor } : {}),
+            ...(isLocked ? { backgroundImage: LOCKED_CELL_ICON_IMAGE } : {}),
+          }
+        : undefined,
     tag: isHeader ? 'th' : 'td',
   };
 };

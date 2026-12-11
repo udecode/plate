@@ -22,6 +22,7 @@ description: Enforce server-side redaction, propose-only AI agent sandboxes, mut
 - **Propose-only AI agent sandboxes:** Confines agent grants to reviewable suggestions with server-enforced skill and tool allowlists, context-chip ACLs, zero-echo DLP, and child-agent non-escalation.
 - **Mutation budgets & frame limits:** Caps ops per commit, change bytes, delete ratios, touched blocks, per-actor rates, and raw WebSocket frame sizes before JSON parsing.
 - **Revision-pinned approvals & signed receipts:** Mints and verifies single-use signed receipts for formal approvals, comparisons, voting quorums, signing packets, ink review gates, workspace checkpoints, and Git/MDX sync gates.
+- **Server-enforced block and clause lock authority:** Pairs with `BaseLockPlugin` (`SyncServerOptions.onAdmit`) to enforce per-actor lock and unlock authority, boilerplate protection, and approved-section immutability with `'policy'` / `'block-locked'` receipts.
 - **Deep Research egress firewall:** Enforces domain allowlists, per-hop SSRF and DNS-rebinding refusal, secret-taint credential DLP, untrusted-web spotlighting, snippet-verified citations, and suggest-only admission.
 - **Tamper-evident audit chains:** Seals admitted commits, refusals, governance sign-offs, and exports into SHA-256 hash chains backed by PostgreSQL or Cloudflare D1, with crash recovery and compaction vetoes before archival.
 - **Scoped-writer single-room lens redaction:** Wires grant-bound single-room lens redaction for live `read`, `suggest`, and `edit` peers with partial-tree and text masking, silent hidden commits, presence masking, and write confinement. Use separate sub-rooms when counterparties require strict isolation.
@@ -58,6 +59,7 @@ Running `npx @platejs/cli@beta sync @plate-business/security-kernel` also copies
 
 ## Related
 
+- [Block Lock](/docs/lock)
 - [Plate Business](/docs/business)
 - [Compliance PDF](/docs/business/compliance-pdf)
 - [Security Proof](/docs/business/security-proof)

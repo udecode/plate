@@ -31,6 +31,7 @@ import {
   withEditorRootChildren,
   withEditorViewRead,
 } from './public-state';
+import { publishEditorRefusal } from './refusal';
 import { readRootEntries } from './root-entries';
 
 export type NonWritableContentPredicate = (
@@ -144,29 +145,34 @@ const hasNonWritableElementInAncestors = (
   path: Path,
   root: RootKey,
   includeReadOnly: boolean,
-  includeContributors = true
+  includeContributors = true,
+  state?: Pick<AnyEditor['read'], 'key'>,
+  out?: Set<NodeKey>
 ): boolean => {
   if (path.length === 0) return false;
 
   let node: unknown = rootNodesOf(roots, root).at(path[0]);
 
-  if (!ElementApi.isElement(node)) return false;
-  if (
-    isElementNonWritable(editor, node, { includeContributors, includeReadOnly })
-  ) {
-    return true;
-  }
-
-  for (let index = 1; index < path.length; index += 1) {
-    node = node.children[path[index]];
+  for (let index = 0; index < path.length; index += 1) {
     if (!ElementApi.isElement(node)) return false;
+
     if (
       isElementNonWritable(editor, node, {
         includeContributors,
         includeReadOnly,
       })
     ) {
+      if (out && state) {
+        const key = state.key(node);
+
+        if (key) out.add(key);
+      }
+
       return true;
+    }
+
+    if (index + 1 < path.length) {
+      node = node.children[path[index + 1]];
     }
   }
 
@@ -384,6 +390,305 @@ const getNodeInRoot = (
   return current;
 };
 
+const collectNonWritableDescendants = (
+  editor: AnyEditor,
+  node: Element,
+  includeReadOnly: boolean,
+  roots: DocumentRoots,
+  state: Pick<AnyEditor['read'], 'key'>,
+  out: Set<NodeKey>,
+  visited = new Set<RootKey>()
+): void => {
+  if (
+    isElementNonWritable(editor, node, { includeReadOnly }) ||
+    hasNonWritableChildRoots(editor, node, includeReadOnly, roots, visited)
+  ) {
+    const key = state.key(node);
+
+    if (key) out.add(key);
+    return;
+  }
+
+  for (const child of node.children) {
+    if (ElementApi.isElement(child)) {
+      collectNonWritableDescendants(
+        editor,
+        child,
+        includeReadOnly,
+        roots,
+        state,
+        out,
+        visited
+      );
+    }
+  }
+};
+
+const scanNonWritableAt = (
+  editor: AnyEditor,
+  at: EditorSelection | Location | NodeKey | null | undefined,
+  includeReadOnly: boolean,
+  root: RootKey | undefined,
+  out?: Set<NodeKey>
+): boolean => {
+  if (at == null) return false;
+  if (!includeReadOnly && !hasNonWritableContributors(editor)) return false;
+
+  const evaluate = (
+    target: EditorSelection | Location | NodeKey,
+    targetRoot: RootKey | undefined,
+    state: Pick<AnyEditor['read'], 'key' | 'nodes'>
+  ): boolean => {
+    if (SelectionApi.isMultiRange(target)) {
+      const multiRoot = targetRoot ?? SelectionApi.root(target);
+      let found = false;
+
+      for (const range of target.ranges) {
+        if (evaluate(range, multiRoot, state)) {
+          if (!out) return true;
+          found = true;
+        }
+      }
+
+      return found;
+    }
+
+    const roots = getEditorDocumentRoots(editor);
+    const defaultRoot = targetRoot ?? resolveLocationRoot(editor, target);
+    const scanAncestor = (path: Path, r: RootKey) =>
+      hasNonWritableElementInAncestors(
+        editor,
+        roots,
+        path,
+        r,
+        includeReadOnly,
+        true,
+        state,
+        out
+      );
+    const checkPathWithDescendants = (
+      paths: readonly Path[],
+      checkContributors: boolean
+    ): boolean => {
+      let found = false;
+
+      for (const path of paths) {
+        if (scanAncestor(path, defaultRoot)) {
+          if (!out) return true;
+          found = true;
+          continue;
+        }
+
+        if (checkContributors) {
+          const node = getNodeInRoot(roots, defaultRoot, path);
+
+          if (node) {
+            if (out) {
+              const beforeSize = out.size;
+
+              collectNonWritableDescendants(
+                editor,
+                node,
+                false,
+                roots,
+                state,
+                out
+              );
+              if (out.size > beforeSize) found = true;
+            } else if (hasNonWritableDescendant(editor, node, false, roots)) {
+              return true;
+            }
+          }
+        }
+      }
+
+      return found;
+    };
+
+    if (RangeApi.isRange(target)) {
+      const anchorRoot = target.anchor.root ?? defaultRoot;
+      const focusRoot = target.focus.root ?? defaultRoot;
+      let found = false;
+
+      if (
+        !out &&
+        (hasNonWritableOwnerRoot(editor, roots, anchorRoot, includeReadOnly) ||
+          (focusRoot !== anchorRoot &&
+            hasNonWritableOwnerRoot(editor, roots, focusRoot, includeReadOnly)))
+      ) {
+        return true;
+      }
+
+      if (scanAncestor(target.anchor.path, anchorRoot)) {
+        if (!out) return true;
+        found = true;
+      }
+
+      if (scanAncestor(target.focus.path, focusRoot)) {
+        if (!out) return true;
+        found = true;
+      }
+
+      if (anchorRoot === focusRoot && hasNonWritableContributors(editor)) {
+        const visited = new Set<RootKey>();
+        const [start] = RangeApi.edges(target);
+        const schema = getEditorSchema(editor);
+
+        if (RangeApi.isCollapsed(target)) {
+          for (let depth = start.path.length; depth >= 1; depth -= 1) {
+            const candidate = getNodeInRoot(
+              roots,
+              anchorRoot,
+              start.path.slice(0, depth)
+            );
+
+            if (
+              candidate &&
+              schema.isVoid(candidate) &&
+              hasNonWritableChildRoots(editor, candidate, false, roots, visited)
+            ) {
+              if (out) {
+                const key = state.key(candidate);
+
+                if (key) out.add(key);
+              }
+
+              return true;
+            }
+          }
+
+          return found;
+        }
+
+        const scan = () => {
+          let hit = false;
+
+          for (const [node, path] of state.nodes.entries({
+            at: target,
+            voids: true,
+          })) {
+            if (!NodeApi.isElement(node)) continue;
+
+            if (
+              isElementNonWritable(editor, node, { includeReadOnly: false })
+            ) {
+              if (!out) return true;
+              const key = state.key(node);
+
+              if (key) out.add(key);
+              hit = true;
+              continue;
+            }
+
+            if (!schema.isVoid(node) && PathApi.isAncestor(path, start.path)) {
+              continue;
+            }
+
+            if (hasNonWritableChildRoots(editor, node, false, roots, visited)) {
+              if (!out) return true;
+              const key = state.key(node);
+
+              if (key) out.add(key);
+              hit = true;
+            }
+          }
+
+          return hit;
+        };
+
+        if (withEditorRootChildren(editor, anchorRoot, scan)) {
+          return true;
+        }
+      }
+
+      return found;
+    }
+
+    if (
+      !out &&
+      hasNonWritableOwnerRoot(editor, roots, defaultRoot, includeReadOnly)
+    ) {
+      return true;
+    }
+
+    if (typeof target === 'string') {
+      const entry = state.nodes.get(target);
+
+      if (!entry) return false;
+
+      if (scanAncestor(entry[1], defaultRoot)) {
+        return true;
+      }
+
+      if (out && ElementApi.isElement(entry[0])) {
+        const beforeSize = out.size;
+
+        collectNonWritableDescendants(
+          editor,
+          entry[0],
+          includeReadOnly,
+          roots,
+          state,
+          out
+        );
+
+        return out.size > beforeSize;
+      }
+
+      return false;
+    }
+
+    if (SelectionApi.isGrid(target)) {
+      const schema = getCompiledEditorSchema(getEditorRuntimeOwner(editor));
+      const resolved = schema
+        ? resolveGridSelectionInValue(
+            schema,
+            target,
+            getEditorDocumentValue(editor),
+            defaultRoot
+          )
+        : null;
+
+      return checkPathWithDescendants(
+        resolved
+          ? resolved.cellPaths
+          : [target.anchorCellPath, target.focusCellPath],
+        hasNonWritableContributors(editor)
+      );
+    }
+
+    if (SelectionApi.isNode(target)) {
+      return checkPathWithDescendants(
+        target.paths,
+        hasNonWritableContributors(editor)
+      );
+    }
+
+    if (PathApi.isPath(target)) return scanAncestor(target, defaultRoot);
+    if (PointApi.isPoint(target)) return scanAncestor(target.path, defaultRoot);
+
+    return false;
+  };
+
+  const activeTransaction = getActiveEditorTransaction(editor);
+
+  if (activeTransaction) {
+    return evaluate(at, root, activeTransaction);
+  }
+
+  const owner = getEditorRuntimeOwner(editor);
+
+  if (getReadProjection(owner) || getEditorReadDepth(owner) > 0) {
+    return withEditorViewRead(editor, () =>
+      evaluate(at, root, getEditorStateView(editor))
+    );
+  }
+
+  return editor.read((state) =>
+    withEditorViewRead(editor, () => evaluate(at, root, state))
+  );
+};
+
 /**
  * Return `true` when `at` (a `Location`, `NodeSelection`, or `NodeKey`) lies
  * inside or spans any non-writable element or non-writable owned root.
@@ -397,235 +702,63 @@ export const hasNonWritableAt = (
     includeReadOnly = true,
     root,
   }: Readonly<{ includeReadOnly?: boolean; root?: RootKey }> = {}
-): boolean => {
-  if (at == null) return false;
-  if (!includeReadOnly && !hasNonWritableContributors(editor)) return false;
+): boolean => scanNonWritableAt(editor, at, includeReadOnly, root);
 
-  if (SelectionApi.isMultiRange(at)) {
-    const multiRoot = root ?? SelectionApi.root(at);
+/**
+ * Collect the node keys of non-writable elements blocking writes at `at`.
+ *
+ * @internal
+ */
+export const findNonWritableBlockingKeys = (
+  editor: AnyEditor,
+  at: EditorSelection | Location | NodeKey | null | undefined,
+  {
+    includeReadOnly = true,
+    root,
+  }: Readonly<{ includeReadOnly?: boolean; root?: RootKey }> = {}
+): readonly NodeKey[] => {
+  const keys = new Set<NodeKey>();
 
-    return at.ranges.some((range) =>
-      hasNonWritableAt(editor, range, { includeReadOnly, root: multiRoot })
-    );
-  }
+  scanNonWritableAt(editor, at, includeReadOnly, root, keys);
 
-  const evaluate = (state: Pick<AnyEditor['read'], 'nodes'>): boolean => {
-    const roots = getEditorDocumentRoots(editor);
-    const defaultRoot = root ?? resolveLocationRoot(editor, at);
+  return [...keys];
+};
 
-    if (RangeApi.isRange(at)) {
-      const anchorRoot = at.anchor.root ?? defaultRoot;
-      const focusRoot = at.focus.root ?? defaultRoot;
+/** @internal */
+export const createNonWritableRefusal = (
+  editor: AnyEditor,
+  at: EditorSelection | Location | NodeKey | null | undefined,
+  options?: Readonly<{ includeReadOnly?: boolean; root?: RootKey }>
+) => {
+  const resolvedRoot =
+    options?.root ??
+    (at && RangeApi.isRange(at)
+      ? at.anchor.root
+      : at && PointApi.isPoint(at)
+        ? at.root
+        : at && SelectionApi.isMultiRange(at)
+          ? at.ranges[0]?.anchor.root
+          : undefined) ??
+    editor.read.view.root() ??
+    MAIN_ROOT_KEY;
 
-      if (
-        hasNonWritableOwnerRoot(editor, roots, anchorRoot, includeReadOnly) ||
-        (focusRoot !== anchorRoot &&
-          hasNonWritableOwnerRoot(editor, roots, focusRoot, includeReadOnly)) ||
-        hasNonWritableElementInAncestors(
-          editor,
-          roots,
-          at.anchor.path,
-          anchorRoot,
-          includeReadOnly
-        ) ||
-        hasNonWritableElementInAncestors(
-          editor,
-          roots,
-          at.focus.path,
-          focusRoot,
-          includeReadOnly
-        )
-      ) {
-        return true;
-      }
-
-      if (anchorRoot === focusRoot && hasNonWritableContributors(editor)) {
-        const visited = new Set<RootKey>();
-        const [start] = RangeApi.edges(at);
-        const schema = getEditorSchema(editor);
-
-        if (RangeApi.isCollapsed(at)) {
-          for (let depth = start.path.length; depth >= 1; depth -= 1) {
-            const candidate = getNodeInRoot(
-              roots,
-              anchorRoot,
-              start.path.slice(0, depth)
-            );
-
-            if (
-              candidate &&
-              schema.isVoid(candidate) &&
-              hasNonWritableChildRoots(editor, candidate, false, roots, visited)
-            ) {
-              return true;
-            }
-          }
-
-          return false;
-        }
-
-        const scan = () =>
-          state.nodes.some({
-            at,
-            match: (node, path) => {
-              if (!NodeApi.isElement(node)) return false;
-              if (
-                isElementNonWritable(editor, node, { includeReadOnly: false })
-              ) {
-                return true;
-              }
-
-              // A range edit keeps non-void ancestors of its start edge intact,
-              // whereas any void ancestor or later block may be removed with
-              // its owned childRoots.
-              if (
-                !schema.isVoid(node) &&
-                PathApi.isAncestor(path, start.path)
-              ) {
-                return false;
-              }
-
-              return hasNonWritableChildRoots(
-                editor,
-                node,
-                false,
-                roots,
-                visited
-              );
-            },
-            voids: true,
-          });
-
-        return withEditorRootChildren(editor, anchorRoot, scan);
-      }
-
-      return false;
-    }
-
-    if (hasNonWritableOwnerRoot(editor, roots, defaultRoot, includeReadOnly)) {
-      return true;
-    }
-
-    if (typeof at === 'string') {
-      const entry = state.nodes.get(at);
-
-      if (!entry) return false;
-
-      return hasNonWritableElementInAncestors(
-        editor,
-        roots,
-        entry[1],
-        defaultRoot,
-        includeReadOnly
-      );
-    }
-
-    if (SelectionApi.isGrid(at)) {
-      const checkContributors = hasNonWritableContributors(editor);
-      const schema = getCompiledEditorSchema(getEditorRuntimeOwner(editor));
-      const resolved = schema
-        ? resolveGridSelectionInValue(
-            schema,
-            at,
-            getEditorDocumentValue(editor),
-            defaultRoot
-          )
-        : null;
-      const paths = resolved
-        ? resolved.cellPaths
-        : [at.anchorCellPath, at.focusCellPath];
-
-      for (const path of paths) {
-        if (
-          hasNonWritableElementInAncestors(
-            editor,
-            roots,
-            path,
-            defaultRoot,
-            includeReadOnly
-          )
-        ) {
-          return true;
-        }
-
-        if (checkContributors) {
-          const node = getNodeInRoot(roots, defaultRoot, path);
-
-          if (node && hasNonWritableDescendant(editor, node, false, roots)) {
-            return true;
-          }
-        }
-      }
-
-      return false;
-    }
-
-    if (SelectionApi.isNode(at)) {
-      const checkContributors = hasNonWritableContributors(editor);
-
-      for (const path of at.paths) {
-        if (
-          hasNonWritableElementInAncestors(
-            editor,
-            roots,
-            path,
-            defaultRoot,
-            includeReadOnly
-          )
-        ) {
-          return true;
-        }
-
-        if (checkContributors) {
-          const node = getNodeInRoot(roots, defaultRoot, path);
-
-          if (node && hasNonWritableDescendant(editor, node, false, roots)) {
-            return true;
-          }
-        }
-      }
-
-      return false;
-    }
-
-    if (PathApi.isPath(at)) {
-      return hasNonWritableElementInAncestors(
-        editor,
-        roots,
-        at,
-        defaultRoot,
-        includeReadOnly
-      );
-    }
-
-    if (PointApi.isPoint(at)) {
-      return hasNonWritableElementInAncestors(
-        editor,
-        roots,
-        at.path,
-        defaultRoot,
-        includeReadOnly
-      );
-    }
-
-    return false;
+  return {
+    blockingKeys: findNonWritableBlockingKeys(editor, at, options),
+    reason: 'non-writable' as const,
+    ...(resolvedRoot !== MAIN_ROOT_KEY ? { root: resolvedRoot } : {}),
   };
+};
 
-  const activeTransaction = getActiveEditorTransaction(editor);
-
-  if (activeTransaction) {
-    return evaluate(activeTransaction);
-  }
-
-  const owner = getEditorRuntimeOwner(editor);
-
-  if (getReadProjection(owner) || getEditorReadDepth(owner) > 0) {
-    return withEditorViewRead(editor, () =>
-      evaluate(getEditorStateView(editor))
-    );
-  }
-
-  return editor.read((state) =>
-    withEditorViewRead(editor, () => evaluate(state))
-  );
+/**
+ * Publish a neutral `non-writable` refusal payload with any blocking keys
+ * found at `at`.
+ *
+ * @internal
+ */
+export const publishNonWritableRefusal = (
+  editor: AnyEditor,
+  at: EditorSelection | Location | NodeKey | null | undefined,
+  options?: Readonly<{ includeReadOnly?: boolean; root?: RootKey }>
+): void => {
+  publishEditorRefusal(editor, createNonWritableRefusal(editor, at, options));
 };

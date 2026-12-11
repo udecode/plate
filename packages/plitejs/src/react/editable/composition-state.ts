@@ -11,7 +11,10 @@ import {
   TextApi,
 } from '../..';
 import { withCompositionStamp } from '../../core/composition-stamp';
-import { hasNonWritableAt } from '../../core/non-writable';
+import {
+  hasNonWritableAt,
+  publishNonWritableRefusal,
+} from '../../core/non-writable';
 import { getSelection, isDOMElement, isDOMText } from '../../dom';
 import {
   EDITOR_TO_PENDING_INSERTION_MARKS,
@@ -302,14 +305,14 @@ const preventNoneditableComposition = ({
 
   const { target } = resolveEditableEventTarget(event);
 
-  if (
-    !ReactEditor.hasEditableTarget(editor, target) ||
-    !(
-      dropsNativeEdits(editor, readOnly) ||
-      sealsComposition(editor, inputController, phase) ||
-      nonWritable
-    )
-  ) {
+  if (!ReactEditor.hasEditableTarget(editor, target)) {
+    return false;
+  }
+
+  const dropped = dropsNativeEdits(editor, readOnly);
+  const sealed = !dropped && sealsComposition(editor, inputController, phase);
+
+  if (!dropped && !sealed && !nonWritable) {
     return false;
   }
 
@@ -323,10 +326,19 @@ const preventNoneditableComposition = ({
     : false;
   const runtimeMarks = captureEditableCompositionRuntimeMarks(editor);
 
+  const nonWritableOnly = nonWritable && !dropped && !sealed;
+
   failures.attempt(() => {
     // native-override: cancel native IME composition on read-only, preview, sealed, or non-writable targets
     event.preventDefault();
   });
+  if (
+    nonWritableOnly &&
+    (phase === 'start' || phase === 'end') &&
+    hasNonWritableAt(editor, selection, { includeReadOnly: false })
+  ) {
+    publishNonWritableRefusal(editor, selection, { includeReadOnly: false });
+  }
   failures.attempt(() => {
     event.stopPropagation();
   });

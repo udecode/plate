@@ -192,6 +192,14 @@ const readMobileBlockActions = (
   const keys = editor.read.transfer.nodes({ node: primary });
   const selection = readBlockSelection(editor);
   const locked = lock.installed && lock.read.containsLocked(keys);
+  const lockState: 'inherited' | 'none' | 'own' =
+    !lock.installed || keys.length === 0
+      ? 'none'
+      : keys.every((key) => lock.read.isLocked(key))
+        ? keys.some((key) => lock.read.isOwnLocked(key))
+          ? 'own'
+          : 'inherited'
+        : 'none';
 
   return {
     canDuplicate: Boolean(selection),
@@ -208,7 +216,7 @@ const readMobileBlockActions = (
     keys,
     label,
     lockInstalled: lock.installed,
-    lockState: locked ? 'own' : 'none',
+    lockState,
     selection,
   };
 };

@@ -371,9 +371,9 @@ const buildInlineRequest = (
           ...withRecordRefs,
         },
         lockedBlocks: edit.refs,
-        // The edit streams as a preview off the document; nothing reaches the
-        // document or the sync outbox until the reader accepts or suggests it.
-        mode: 'detached',
+        // Locked-clause edits align unlocked runs around immutable placeholders
+        // inside one reviewable suggestion; ordinary edits preview detached.
+        mode: edit.refs.length > 0 ? 'suggestion' : 'detached',
         ok: true,
       };
     }

@@ -63,6 +63,17 @@ const LOCK_ANNOUNCEMENT_COOLDOWN_MS = 800;
 const LOCK_ANNOUNCEMENT_TEXT =
   'This block is locked. Unlock it to make changes.';
 
+type LockRefusalListener = (refusal: LockRefusal) => void;
+
+type RecordedTransferVeto = Readonly<{
+  blockingKeys: readonly string[];
+  targetPath: Path;
+  targetRoot: RootKey;
+}>;
+
+const REFUSAL_LISTENERS = new WeakMap<object, Set<LockRefusalListener>>();
+const LAST_TRANSFER_VETO = new WeakMap<object, RecordedTransferVeto>();
+
 const hasAuthoredPendingInsertion = (element: object): boolean => {
   const raw = (element as Record<string, unknown>).authored;
 
@@ -835,27 +846,288 @@ const resolveBlockEntries = (
   return above ? [above] : [];
 };
 
-const isTransferRefusalFromLock = (
-  editor: AnyEditor,
-  refusal: Readonly<{ path: Path; root: RootKey }>
-): boolean => {
-  const value = readLockDocumentValue(editor);
+const findOwnLockedAncestorPath = (
+  value: EditorDocumentValue,
+  root: RootKey,
+  path: Path
+): Path | null => {
+  if (path.length === 0) return null;
 
-  if (isRootLocked(editor, refusal.root, value)) return true;
-  if (hasLockedElementAtOrAbovePath(value, refusal.root, refusal.path)) {
-    return true;
-  }
+  let siblings = rootChildrenOf(value, root);
 
-  let siblings = rootChildrenOf(value, refusal.root);
-  let node: Descendant | undefined;
+  for (let depth = 0; depth < path.length; depth += 1) {
+    const node = siblings[path[depth]];
 
-  for (const index of refusal.path) {
-    node = siblings[index];
-    if (!ElementApi.isElement(node)) return false;
+    if (!ElementApi.isElement(node)) return null;
+    if (node.locked === true) return path.slice(0, depth + 1);
     siblings = node.children;
   }
 
-  return ElementApi.isElement(node) && hasLockedDescendant(node, value);
+  return null;
+};
+
+const getElementAtPath = (
+  value: EditorDocumentValue,
+  root: RootKey,
+  path: Path
+): Element | null => {
+  if (path.length === 0) return null;
+
+  let siblings = rootChildrenOf(value, root);
+  let node: Descendant | undefined;
+
+  for (const index of path) {
+    node = siblings[index];
+    if (!ElementApi.isElement(node)) return null;
+    siblings = node.children;
+  }
+
+  return ElementApi.isElement(node) ? node : null;
+};
+
+const readNodeKeyInRoot = (
+  editor: AnyEditor,
+  value: EditorDocumentValue,
+  root: RootKey,
+  path: Path
+): NodeKey | null => {
+  const element = getElementAtPath(value, root, path);
+
+  if (!element) return null;
+
+  return editor.read.key(element);
+};
+
+const collectLockedDescendantKeys = (
+  editor: AnyEditor,
+  node: Element,
+  out: Set<string>,
+  value?: EditorDocumentValue,
+  visited = new Set<RootKey>()
+): void => {
+  if (node.locked === true) {
+    const key = editor.read.key(node);
+
+    if (key) out.add(key);
+    return;
+  }
+
+  for (const child of node.children) {
+    if (ElementApi.isElement(child)) {
+      collectLockedDescendantKeys(editor, child, out, value, visited);
+    }
+  }
+
+  const { childRoots } = node as Element & {
+    childRoots?: Readonly<Record<string, RootKey>>;
+  };
+
+  if (childRoots && value) {
+    for (const root of Object.values(childRoots)) {
+      if (visited.has(root)) continue;
+      visited.add(root);
+
+      for (const child of rootChildrenOf(value, root)) {
+        if (ElementApi.isElement(child)) {
+          collectLockedDescendantKeys(editor, child, out, value, visited);
+        }
+      }
+    }
+  }
+};
+
+const normalizeBlockingKeys = (
+  editor: AnyEditor,
+  rawKeys: readonly string[] | undefined,
+  value: EditorDocumentValue
+): readonly string[] => {
+  if (!rawKeys || rawKeys.length === 0) return [];
+
+  const normalized = new Set<string>();
+
+  for (const key of rawKeys) {
+    const nodeKey = key as NodeKey;
+    const entry = editor.read.nodes.get(nodeKey);
+
+    if (entry) {
+      const root = resolveLocationRoot(editor, nodeKey);
+      const ancestorPath = findOwnLockedAncestorPath(value, root, entry[1]);
+
+      if (ancestorPath) {
+        const ancestorKey = readNodeKeyInRoot(
+          editor,
+          value,
+          root,
+          ancestorPath
+        );
+
+        if (ancestorKey) {
+          normalized.add(ancestorKey);
+          continue;
+        }
+      }
+    }
+
+    normalized.add(key);
+  }
+
+  return [...normalized];
+};
+
+const classifyLockRefusal = (
+  editor: AnyEditor,
+  refusal: unknown
+): LockRefusal | null => {
+  if (typeof refusal !== 'object' || refusal === null) return null;
+
+  const owner = getInternalEditorRuntimeOwner(editor);
+  const record = refusal as Record<string, unknown>;
+  const value = readLockDocumentValue(editor);
+
+  if (record.reason !== 'transfer-veto') {
+    LAST_TRANSFER_VETO.delete(owner);
+  }
+
+  if (record.reason === 'block-locked') {
+    const rawKeys = Array.isArray(record.blockingKeys)
+      ? record.blockingKeys.filter(
+          (key): key is string => typeof key === 'string'
+        )
+      : undefined;
+    const blockingKeys = normalizeBlockingKeys(editor, rawKeys, value);
+
+    return { blockingKeys, reason: 'block-locked' };
+  }
+
+  if (record.reason === 'non-writable') {
+    const rawKeys = Array.isArray(record.blockingKeys)
+      ? record.blockingKeys.filter(
+          (key): key is string => typeof key === 'string'
+        )
+      : [];
+    const matched = new Set<string>();
+    let anyFromLock = false;
+
+    for (const key of rawKeys) {
+      const nodeKey = key as NodeKey;
+      const root = resolveLocationRoot(editor, nodeKey);
+
+      if (isRootLocked(editor, root, value)) {
+        anyFromLock = true;
+        matched.add(key);
+        continue;
+      }
+
+      const entry = editor.read.nodes.get(nodeKey);
+
+      if (!entry) continue;
+
+      const ancestorPath = findOwnLockedAncestorPath(value, root, entry[1]);
+
+      if (ancestorPath) {
+        anyFromLock = true;
+        const ancestorKey = readNodeKeyInRoot(
+          editor,
+          value,
+          root,
+          ancestorPath
+        );
+
+        matched.add(ancestorKey ?? key);
+        continue;
+      }
+
+      if (
+        ElementApi.isElement(entry[0]) &&
+        hasLockedDescendant(entry[0], value)
+      ) {
+        anyFromLock = true;
+        collectLockedDescendantKeys(editor, entry[0], matched, value);
+      }
+    }
+
+    if (!anyFromLock && rawKeys.length === 0) {
+      const refusalRoot =
+        typeof record.root === 'string'
+          ? record.root
+          : (editor.read.view.root() ?? MAIN_ROOT_KEY);
+
+      if (isRootLocked(editor, refusalRoot, value)) {
+        anyFromLock = true;
+      }
+    }
+
+    return anyFromLock
+      ? { blockingKeys: [...matched], reason: 'block-locked' }
+      : null;
+  }
+
+  if (
+    record.reason === 'node-write-veto' &&
+    Array.isArray(record.path) &&
+    typeof record.root === 'string'
+  ) {
+    const path = record.path as Path;
+    const { root } = record;
+    const kind = typeof record.kind === 'string' ? record.kind : undefined;
+    const node = getElementAtPath(value, root, path);
+
+    if (isRootLocked(editor, root, value)) {
+      const key = node ? editor.read.key(node) : null;
+
+      return {
+        blockingKeys: key ? [key] : [],
+        reason: 'block-locked',
+      };
+    }
+
+    const ancestorPath = findOwnLockedAncestorPath(value, root, path);
+
+    if (ancestorPath) {
+      const ancestorKey = readNodeKeyInRoot(editor, value, root, ancestorPath);
+
+      return {
+        blockingKeys: ancestorKey ? [ancestorKey] : [],
+        reason: 'block-locked',
+      };
+    }
+
+    if (kind === 'unwrap' && node && hasLockedDescendant(node, value)) {
+      const descendantKeys = new Set<string>();
+
+      collectLockedDescendantKeys(editor, node, descendantKeys, value);
+
+      return {
+        blockingKeys: [...descendantKeys],
+        reason: 'block-locked',
+      };
+    }
+
+    return null;
+  }
+
+  if (
+    record.reason === 'transfer-veto' &&
+    Array.isArray(record.path) &&
+    typeof record.root === 'string'
+  ) {
+    const recorded = LAST_TRANSFER_VETO.get(owner);
+
+    LAST_TRANSFER_VETO.delete(owner);
+
+    if (
+      recorded &&
+      recorded.targetRoot === record.root &&
+      PathApi.equals(recorded.targetPath, record.path as Path)
+    ) {
+      return {
+        blockingKeys: recorded.blockingKeys,
+        reason: 'block-locked',
+      };
+    }
+  }
+
+  return null;
 };
 
 /**
@@ -870,6 +1142,7 @@ const isTransferRefusalFromLock = (
  */
 export const BaseLockPlugin = definePlugin('lock', {
   activate: ({ editor, onCleanup }) => {
+    const owner = getInternalEditorRuntimeOwner(editor);
     let lastAnnouncedAt = 0;
     let announcing = false;
 
@@ -902,6 +1175,8 @@ export const BaseLockPlugin = definePlugin('lock', {
                 LOCK_ANNOUNCEMENT_TEXT
               );
             });
+          } catch {
+            // Ignore disposed or read-only editors during deferred retry.
           } finally {
             announcing = false;
           }
@@ -913,53 +1188,22 @@ export const BaseLockPlugin = definePlugin('lock', {
 
     onCleanup(
       subscribeEditorRefusals(editor, (refusal) => {
-        if (typeof refusal !== 'object' || refusal === null) return;
+        const normalized = classifyLockRefusal(editor, refusal);
 
-        const record = refusal as Record<string, unknown>;
+        if (!normalized) return;
 
-        if (record.reason === 'block-locked') {
-          announceLockRefusal();
-          return;
-        }
+        announceLockRefusal();
 
-        if (
-          record.reason === 'non-writable' &&
-          Array.isArray(record.blockingKeys) &&
-          record.blockingKeys.some((key) => {
-            if (typeof key !== 'string') return false;
+        const listeners = REFUSAL_LISTENERS.get(owner);
 
-            const nodeKey = key as NodeKey;
-            const root = resolveLocationRoot(editor, nodeKey);
+        if (!listeners || listeners.size === 0) return;
 
-            if (isRootLocked(editor, root)) return true;
-
-            const entry = editor.read.nodes.get(nodeKey);
-
-            return (
-              !!entry &&
-              hasLockedElementAtOrAbovePath(
-                readLockDocumentValue(editor),
-                root,
-                entry[1]
-              )
-            );
-          })
-        ) {
-          announceLockRefusal();
-          return;
-        }
-
-        if (
-          (record.reason === 'node-write-veto' ||
-            record.reason === 'transfer-veto') &&
-          Array.isArray(record.path) &&
-          typeof record.root === 'string' &&
-          isTransferRefusalFromLock(editor, {
-            path: record.path as Path,
-            root: record.root,
-          })
-        ) {
-          announceLockRefusal();
+        for (const listener of [...listeners]) {
+          try {
+            listener(normalized);
+          } catch {
+            // Isolate subscriber faults so other refusal listeners still run.
+          }
         }
       })
     );
@@ -1008,7 +1252,6 @@ export const BaseLockPlugin = definePlugin('lock', {
           const isBeforeRootLocked = (root: RootKey) => {
             if (root === MAIN_ROOT_KEY) return false;
             if (!beforeLockedRoots) {
-              const owner = getInternalEditorRuntimeOwner(editor);
               const ownerCached = OWNER_COMMITTED_LOCK_CACHE.get(owner);
 
               beforeLockedRoots =
@@ -1097,7 +1340,24 @@ export const BaseLockPlugin = definePlugin('lock', {
                   rootLocked ||
                   hasLockedProperAncestor(before, root, targetPath)
                 ) {
-                  refuse('Cannot modify text marks inside a locked block.');
+                  const beforeSnap = getEditorCommitSnapshot(
+                    commit,
+                    root,
+                    'before'
+                  );
+                  const ancestorPath = findOwnLockedAncestorPath(
+                    before,
+                    root,
+                    targetPath
+                  );
+                  const ancestorKey = ancestorPath
+                    ? beforeSnap.index.keyAt(ancestorPath)
+                    : null;
+
+                  refuse(
+                    'Cannot modify text marks inside a locked block.',
+                    ancestorKey
+                  );
                 }
                 return;
               }
@@ -1157,7 +1417,19 @@ export const BaseLockPlugin = definePlugin('lock', {
               );
 
               if (!exempted) {
-                refuse('Cannot edit properties of a locked block.', nodeKey);
+                const ancestorPath = findOwnLockedAncestorPath(
+                  before,
+                  root,
+                  targetPath
+                );
+                const blockingKey = ancestorPath
+                  ? beforeSnap.index.keyAt(ancestorPath)
+                  : nodeKey;
+
+                refuse(
+                  'Cannot edit properties of a locked block.',
+                  blockingKey ?? nodeKey
+                );
               }
 
               return;
@@ -1273,9 +1545,20 @@ export const BaseLockPlugin = definePlugin('lock', {
                       afterIndex.elementsOpeningIn(
                         section.toB,
                         opening.to,
-                        (childNode) => {
+                        (childNode, childFrom) => {
                           if (isOwnLockedElement(childNode)) {
-                            refuse('Cannot wrap a locked block.');
+                            const childInfo =
+                              afterIndex.nodeStartingAt(childFrom);
+                            const afterSnap = getEditorCommitSnapshot(
+                              commit,
+                              root,
+                              'after'
+                            );
+                            const childKey = childInfo
+                              ? afterSnap.index.keyAt(childInfo.path)
+                              : null;
+
+                            refuse('Cannot wrap a locked block.', childKey);
                           }
                         }
                       );
@@ -1297,41 +1580,74 @@ export const BaseLockPlugin = definePlugin('lock', {
               );
 
             if (docDeltas.length > 0) {
-              const lockedElementIds = new Set<string>();
+              const lockedElementKeys = new Map<string, NodeKey | null>();
               const collectLockedIds = (
+                rootKey: RootKey,
                 nodes: readonly Descendant[],
-                ancestorLocked: boolean
+                pathPrefix: readonly number[],
+                ownLockedPath: Path | null,
+                rootLocked: boolean
               ) => {
-                for (const node of nodes) {
+                for (let index = 0; index < nodes.length; index += 1) {
+                  const node = nodes[index];
+
                   if (!ElementApi.isElement(node)) continue;
-                  const lockedHere = ancestorLocked || isOwnLockedElement(node);
+
+                  const path = [...pathPrefix, index];
+                  const effectiveOwnLockedPath =
+                    ownLockedPath ?? (isOwnLockedElement(node) ? path : null);
+                  const lockedHere =
+                    rootLocked || effectiveOwnLockedPath !== null;
 
                   if (
                     lockedHere &&
                     typeof node.id === 'string' &&
-                    node.id.length > 0
+                    node.id.length > 0 &&
+                    !lockedElementKeys.has(node.id)
                   ) {
-                    lockedElementIds.add(node.id);
+                    const beforeSnap = getEditorCommitSnapshot(
+                      commit,
+                      rootKey,
+                      'before'
+                    );
+                    const blockingKey = beforeSnap.index.keyAt(
+                      effectiveOwnLockedPath ?? path
+                    );
+
+                    lockedElementKeys.set(node.id, blockingKey);
                   }
                   if (node.children.length > 0) {
-                    collectLockedIds(node.children, lockedHere);
+                    collectLockedIds(
+                      rootKey,
+                      node.children,
+                      path,
+                      effectiveOwnLockedPath,
+                      rootLocked
+                    );
                   }
                 }
               };
 
-              collectLockedIds(before.children, false);
+              collectLockedIds(MAIN_ROOT_KEY, before.children, [], null, false);
               if (before.roots) {
                 for (const [rootKey, rootNodes] of Object.entries(
                   before.roots
                 )) {
-                  collectLockedIds(rootNodes, isBeforeRootLocked(rootKey));
+                  collectLockedIds(
+                    rootKey,
+                    rootNodes,
+                    [],
+                    null,
+                    isBeforeRootLocked(rootKey)
+                  );
                 }
               }
 
               for (const delta of docDeltas) {
-                if (lockedElementIds.has(delta.id)) {
+                if (lockedElementKeys.has(delta.id)) {
                   refuse(
-                    `Cannot modify record "${delta.id}" in "${delta.recordSet}" while block "${delta.id}" is locked.`
+                    `Cannot modify record "${delta.id}" in "${delta.recordSet}" while block "${delta.id}" is locked.`,
+                    lockedElementKeys.get(delta.id)
                   );
                 }
               }
@@ -1345,6 +1661,8 @@ export const BaseLockPlugin = definePlugin('lock', {
       registerEditorTransactionGuard(
         editor,
         ({ after, before, change, commit }) => {
+          LAST_TRANSFER_VETO.delete(owner);
+
           const isHistoryReplay =
             commit.tags.includes('historic') || claimsHistoryReplay(commit);
 
@@ -1364,7 +1682,6 @@ export const BaseLockPlugin = definePlugin('lock', {
             }
           }
 
-          const owner = getInternalEditorRuntimeOwner(editor);
           const ownerCached = OWNER_COMMITTED_LOCK_CACHE.get(owner);
           const beforeLockedRoots =
             LOCK_ROOT_CACHE.get(before) ??
@@ -1386,6 +1703,27 @@ export const BaseLockPlugin = definePlugin('lock', {
       )
     );
   },
+  api: ({ editor }) => ({
+    /**
+     * Subscribe to normalized lock refusals emitted after local writes,
+     * native Cut/IME/drag denials, structural vetoes, or shortcut guards are
+     * declined. Returns an unsubscribe callback.
+     */
+    subscribeRefusals: (listener: LockRefusalListener) => {
+      const owner = getInternalEditorRuntimeOwner(editor);
+      const listeners = REFUSAL_LISTENERS.get(owner) ?? new Set();
+
+      listeners.add(listener);
+      REFUSAL_LISTENERS.set(owner, listeners);
+
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          REFUSAL_LISTENERS.delete(owner);
+        }
+      };
+    },
+  }),
   contributions: [
     nonWritableContent.of((node) => node.locked === true),
     nonWritableRoot.of((root, editor) => isRootLocked(editor, root)),
@@ -1413,25 +1751,63 @@ export const BaseLockPlugin = definePlugin('lock', {
       return false;
     }),
     transferVeto.of((input, editor) => {
+      const owner = getInternalEditorRuntimeOwner(editor);
       const value = readLockDocumentValue(editor);
       const targetRoot = editor.read.view.root() ?? MAIN_ROOT_KEY;
+      const [targetNode, targetPath] = input.target;
+      const recordAndRefuse = (blockingKeys: readonly string[]): true => {
+        if (!isEditorDryRun(editor)) {
+          LAST_TRANSFER_VETO.set(owner, {
+            blockingKeys,
+            targetPath,
+            targetRoot,
+          });
+        }
 
-      if (isRootLocked(editor, targetRoot, value)) return true;
+        return true;
+      };
+
+      if (!isEditorDryRun(editor)) {
+        LAST_TRANSFER_VETO.delete(owner);
+      }
+
+      if (isRootLocked(editor, targetRoot, value)) {
+        const targetKey = editor.read.key(targetNode);
+
+        return recordAndRefuse(targetKey ? [targetKey] : []);
+      }
 
       if (input.intent === 'move' && input.payload.kind === 'nodes') {
         const sourceValue = readLockDocumentValue(input.from);
         const sourceRoot = input.from.read.view.root() ?? MAIN_ROOT_KEY;
 
-        if (isRootLocked(input.from, sourceRoot, sourceValue)) return true;
+        if (isRootLocked(input.from, sourceRoot, sourceValue)) {
+          const sourceKeys = input.payload.nodes
+            .map((node) => input.from.read.key(node))
+            .filter((key): key is NodeKey => key !== null);
 
-        if (
-          input.payload.nodes.some(
-            (node) =>
-              ElementApi.isElement(node) &&
-              (node.locked === true || hasLockedDescendant(node, sourceValue))
-          )
-        ) {
-          return true;
+          return recordAndRefuse(sourceKeys);
+        }
+
+        const lockedSourceKeys = new Set<string>();
+        let hasLockedSource = false;
+
+        for (const node of input.payload.nodes) {
+          if (!ElementApi.isElement(node)) continue;
+
+          if (node.locked === true || hasLockedDescendant(node, sourceValue)) {
+            hasLockedSource = true;
+            collectLockedDescendantKeys(
+              input.from,
+              node,
+              lockedSourceKeys,
+              sourceValue
+            );
+          }
+        }
+
+        if (hasLockedSource) {
+          return recordAndRefuse([...lockedSourceKeys]);
         }
 
         for (const parentKey of input.payload.parentKeys) {
@@ -1440,31 +1816,64 @@ export const BaseLockPlugin = definePlugin('lock', {
           const parentEntry = input.from.read.nodes.get(parentKey);
           const parentRoot = resolveLocationRoot(input.from, parentKey);
 
+          if (isRootLocked(input.from, parentRoot, sourceValue)) {
+            return recordAndRefuse([parentKey]);
+          }
+
           if (
-            isRootLocked(input.from, parentRoot, sourceValue) ||
-            (parentEntry &&
-              hasLockedElementAtOrAbovePath(
-                sourceValue,
-                parentRoot,
-                parentEntry[1]
-              ))
+            parentEntry &&
+            hasLockedElementAtOrAbovePath(
+              sourceValue,
+              parentRoot,
+              parentEntry[1]
+            )
           ) {
-            return true;
+            const ancestorPath = findOwnLockedAncestorPath(
+              sourceValue,
+              parentRoot,
+              parentEntry[1]
+            );
+            const ancestorKey = ancestorPath
+              ? readNodeKeyInRoot(
+                  input.from,
+                  sourceValue,
+                  parentRoot,
+                  ancestorPath
+                )
+              : null;
+
+            return recordAndRefuse(ancestorKey ? [ancestorKey] : [parentKey]);
           }
         }
       }
 
-      const [targetNode, targetPath] = input.target;
-
       if (hasLockedProperAncestor(value, targetRoot, targetPath)) {
-        return true;
+        const ancestorPath = findOwnLockedAncestorPath(
+          value,
+          targetRoot,
+          targetPath
+        );
+        const ancestorKey = ancestorPath
+          ? readNodeKeyInRoot(editor, value, targetRoot, ancestorPath)
+          : null;
+
+        return recordAndRefuse(ancestorKey ? [ancestorKey] : []);
       }
 
       if (
         input.wrap &&
         (targetNode.locked === true || hasLockedDescendant(targetNode, value))
       ) {
-        return true;
+        const targetLockedKeys = new Set<string>();
+
+        collectLockedDescendantKeys(
+          editor,
+          targetNode,
+          targetLockedKeys,
+          value
+        );
+
+        return recordAndRefuse([...targetLockedKeys]);
       }
 
       return false;

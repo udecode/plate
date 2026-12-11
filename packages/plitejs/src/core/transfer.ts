@@ -49,7 +49,12 @@ import {
   transferVeto,
 } from './landing';
 import { collectMovedAnchors, placeMovedAnchors } from './moved-anchors';
-import { hasNonWritableAt, hasReadOnlyAncestorOrOwner } from './non-writable';
+import {
+  createNonWritableRefusal,
+  hasNonWritableAt,
+  hasReadOnlyAncestorOrOwner,
+} from './non-writable';
+import { getOwnerStore } from './owner-store';
 import { definePlugin } from './plugin';
 import {
   getCompiledEditorSchema,
@@ -362,7 +367,14 @@ const checkTextLanding = (
   const state = getEditorStateView(editor);
 
   if (hasNonWritableAt(editor, point, { includeReadOnly: false })) {
-    refuse('policy');
+    refuse(
+      'policy',
+      undefined,
+      createNonWritableRefusal(editor, point, {
+        includeReadOnly: false,
+        root: point.root ?? getEditorRuntimeRoot(editor),
+      })
+    );
   }
 
   const effectivePoint = landTextWrite(
@@ -472,6 +484,8 @@ const resolveStep = (
   const payload = new Set(source.entries.map(([node]) => node));
   let path = anchorKey ? editor.read.nodes.path(anchorKey) : undefined;
   let reason: TransferRefusalReason = 'no-op';
+  let lastVeto: TransferRefusalError['veto'];
+  let lastRefusal: unknown;
 
   while (path) {
     path = next
@@ -505,13 +519,15 @@ const resolveStep = (
           : { adopted, edge: resolved.edge };
       }
       reason = 'policy';
+      lastVeto = undefined;
+      lastRefusal = undefined;
     } catch (error) {
       if (!(error instanceof TransferRefusalError)) throw error;
-      ({ reason } = error);
+      ({ reason, refusal: lastRefusal, veto: lastVeto } = error);
     }
   }
 
-  return refuse(reason);
+  return refuse(reason, lastVeto, lastRefusal);
 };
 
 const sameKey = (left: readonly unknown[], right: readonly unknown[]) =>
@@ -571,21 +587,36 @@ const admit = (
     if (!deleted) refuse('lossy');
     else if (RangeApi.isCollapsed(deleted)) refuse('no-op');
     else if (hasNonWritableAt(from, deleted, { includeReadOnly: false })) {
-      refuse('policy');
+      refuse(
+        'policy',
+        undefined,
+        createNonWritableRefusal(from, deleted, {
+          includeReadOnly: false,
+          root: deleted.anchor.root ?? getEditorRuntimeRoot(from),
+        })
+      );
     }
-  } else if (
-    source.kind === 'nodes' &&
-    intent === 'move' &&
-    hasNonWritableAt(
-      from,
-      SelectionApi.nodes(
-        source.entries.map(([, path]) => path) as [Path, ...Path[]],
-        { mode: 'block' }
-      ),
-      { includeReadOnly: false, root: source.root }
-    )
-  ) {
-    refuse('policy');
+  } else if (source.kind === 'nodes' && intent === 'move') {
+    const sourceSelection = SelectionApi.nodes(
+      source.entries.map(([, path]) => path) as [Path, ...Path[]],
+      { mode: 'block' }
+    );
+
+    if (
+      hasNonWritableAt(from, sourceSelection, {
+        includeReadOnly: false,
+        root: source.root,
+      })
+    ) {
+      refuse(
+        'policy',
+        undefined,
+        createNonWritableRefusal(from, sourceSelection, {
+          includeReadOnly: false,
+          root: source.root,
+        })
+      );
+    }
   }
 
   const slice =
@@ -692,6 +723,8 @@ const runTransfer = (
           root: error.veto.root,
           transferReason: error.reason,
         });
+      } else if (error.refusal !== undefined) {
+        publishEditorRefusal(editor, error.refusal);
       }
       return { reason: error.reason, status: 'refused' };
     }
@@ -1240,6 +1273,8 @@ const runTransfer = (
           root: error.veto.root,
           transferReason: error.reason,
         });
+      } else if (error.refusal !== undefined) {
+        publishEditorRefusal(editor, error.refusal);
       }
       return { reason: error.reason, status: 'refused' };
     }
@@ -1386,7 +1421,13 @@ export const checkTransfer = (
   if (known) return known;
 
   let check: TransferCheck;
+  const store = getOwnerStore(editor);
+  const fromStore =
+    input.from && input.from !== editor ? getOwnerStore(input.from) : null;
+  const distinctFromStore = fromStore && fromStore !== store ? fromStore : null;
 
+  store.dryRunDepth += 1;
+  if (distinctFromStore) distinctFromStore.dryRunDepth += 1;
   try {
     check = {
       admitted: true,
@@ -1395,6 +1436,9 @@ export const checkTransfer = (
   } catch (error) {
     if (!(error instanceof TransferRefusalError)) throw error;
     check = { admitted: false, reason: error.reason };
+  } finally {
+    store.dryRunDepth -= 1;
+    if (distinctFromStore) distinctFromStore.dryRunDepth -= 1;
   }
 
   cached.checks.set(to, check);
@@ -1409,6 +1453,9 @@ export const checkFilesLanding = (
   fit: readonly Element[],
   to: TransferEdge
 ): TransferCheck => {
+  const store = getOwnerStore(editor);
+
+  store.dryRunDepth += 1;
   try {
     if (editor.read.view.isReadOnly()) refuse('read-only-target');
 
@@ -1431,6 +1478,8 @@ export const checkFilesLanding = (
     if (!(error instanceof TransferRefusalError)) throw error;
 
     return { admitted: false, reason: error.reason };
+  } finally {
+    store.dryRunDepth -= 1;
   }
 };
 
@@ -1439,6 +1488,9 @@ export const checkInsertLanding = (
   fit: readonly Element[],
   to: TransferEdge
 ): TransferCheck => {
+  const store = getOwnerStore(editor);
+
+  store.dryRunDepth += 1;
   try {
     if (editor.read.view.isReadOnly()) refuse('read-only-target');
 
@@ -1465,6 +1517,8 @@ export const checkInsertLanding = (
     if (!(error instanceof TransferRefusalError)) throw error;
 
     return { admitted: false, reason: error.reason };
+  } finally {
+    store.dryRunDepth -= 1;
   }
 };
 
