@@ -125,6 +125,7 @@ import type {
   DescendantIn,
   Descendant,
   Editor,
+  EditorCreateUnknownRecordsPolicy,
   EditorKeyApi,
   EditorCommit,
   PluginInput,
@@ -251,6 +252,7 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
     initialValue?: () => SnapshotInput<ValueOf<TEditor>>;
     selectionOverride?: Readonly<{ selection: PersistedSelection }>;
     trustedSharedSource?: AnyEditor;
+    unknownRecords?: EditorCreateUnknownRecordsPolicy;
   }> = {},
   compiledEntries = false
 ) => {
@@ -268,25 +270,33 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
           ? {
               initialPublication: true,
               initializeDocument: false,
+              ...(options.unknownRecords !== undefined
+                ? { unknownRecords: options.unknownRecords }
+                : {}),
               validateDocument: false,
             }
           : {
               initialPublication: true,
               initializeDocument: !explicitInitialDocument,
+              ...(options.unknownRecords !== undefined
+                ? { unknownRecords: options.unknownRecords }
+                : {}),
             }
       )
     : prepareInitialPluginPublication(
         editor,
         input as PluginInput,
         !explicitInitialDocument && !hasTrustedSharedSource,
-        !hasTrustedSharedSource
+        !hasTrustedSharedSource,
+        options.unknownRecords
       );
   const restoreDocument = saveEditorSchemaDocument(editor);
   const restoreSelection = saveEditorSchemaSelection(editor);
   const preparedDocumentValidated =
     publication.configurationChanged &&
     explicitInitialDocument &&
-    publication.documentChange.empty;
+    publication.documentChange.empty &&
+    options.unknownRecords !== 'reject';
   const validatePublishedDocument = (
     requireExplicitDocument = explicitInitialDocument,
     validateDocument = true
@@ -314,7 +324,12 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
     } else if (validateDocument) {
       const schema: InternalEditorSchemaApi = getEditorSchema(editor);
 
-      schema.assertDocument(publishedDocument);
+      schema.assertDocument(
+        publishedDocument,
+        options.unknownRecords === 'reject'
+          ? { unknownRecords: 'reject' }
+          : undefined
+      );
     }
   };
 
@@ -346,7 +361,8 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
         const snapshotResult = initializeEditorSchemaSnapshot(
           editor,
           resolvedSnapshot,
-          options.selectionOverride
+          options.selectionOverride,
+          options.unknownRecords
         );
         validatePublishedDocument(
           !isEnvelopeInput(resolvedSnapshot),
@@ -666,6 +682,7 @@ export const initializePluginEntries = <TEditor extends AnyEditor>(
     initialSelection?: PersistedSelection;
     initialValue?: () => SnapshotInput<ValueOf<TEditor>>;
     trustedSharedSource?: AnyEditor;
+    unknownRecords?: EditorCreateUnknownRecordsPolicy;
   }> = {}
 ) => {
   if (options.descriptorAliases) {
@@ -999,6 +1016,16 @@ const createEditorImplementation = <
 
   armSchemaBootstrap(editor);
 
+  if (
+    resolved.unknownRecords !== undefined &&
+    resolved.unknownRecords !== 'omit' &&
+    resolved.unknownRecords !== 'reject'
+  ) {
+    throw new TypeError(
+      `Unsupported unknownRecords "${String(resolved.unknownRecords)}".`
+    );
+  }
+
   if (resolved.plugins) {
     getOwnerStore(editor).branchPluginInputs = [
       resolved.plugins as PluginInput,
@@ -1026,6 +1053,9 @@ const createEditorImplementation = <
         ...(!trustedSharedSource && deferredEdgeSelection
           ? { initialSelection: deferredEdgeSelection }
           : {}),
+        ...(resolved.unknownRecords !== undefined
+          ? { unknownRecords: resolved.unknownRecords }
+          : {}),
       }
     );
   } else if (trustedSharedSource) {
@@ -1049,7 +1079,8 @@ const createEditorImplementation = <
     initializeEditorSchemaSnapshot(
       editor,
       initialEnvelope,
-      initialSelectionOverride
+      initialSelectionOverride,
+      resolved.unknownRecords
     );
     const publishedDocument = getEditorDocumentValue(editor);
 
@@ -1061,10 +1092,15 @@ const createEditorImplementation = <
     );
     const editorSchema: InternalEditorSchemaApi = getEditorSchema(editor);
 
-    editorSchema.assertDocument(publishedDocument);
+    editorSchema.assertDocument(
+      publishedDocument,
+      resolved.unknownRecords === 'reject'
+        ? { unknownRecords: 'reject' }
+        : undefined
+    );
     seedUniqueMaps(editor);
   } else {
-    loadOpenedRecords(editor, undefined);
+    loadOpenedRecords(editor, undefined, resolved.unknownRecords);
     const initialDocument = getEditorDocumentValue(editor);
 
     if (initialState.explicit && initialDocument.children.length === 0) {
@@ -1127,7 +1163,12 @@ const createEditorImplementation = <
                 : canonicalChange,
             null
           );
-    editorSchema.assertDocument(getEditorDocumentValue(editor));
+    editorSchema.assertDocument(
+      getEditorDocumentValue(editor),
+      resolved.unknownRecords === 'reject'
+        ? { unknownRecords: 'reject' }
+        : undefined
+    );
     seedUniqueMaps(editor);
     if (deferredEdgeSelection) {
       initializeEditorSchemaSelection(

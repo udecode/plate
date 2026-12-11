@@ -1940,7 +1940,10 @@ export type EditorStateSchemaApi<V extends Value = Value> = {
    * Throws `EditorSchemaValidationError` with immutable root/path/property
    * diagnostics on failure.
    */
-  assertDocument(value: unknown): asserts value is EditorDocumentValue<V>;
+  assertDocument(
+    value: unknown,
+    options?: EditorSchemaAssertDocumentOptions
+  ): asserts value is EditorDocumentValue<V>;
   /**
    * Validate an external fragment against the compiled schema.
    *
@@ -1951,6 +1954,29 @@ export type EditorStateSchemaApi<V extends Value = Value> = {
     children: unknown
   ): asserts children is ReadonlyArray<DescendantIn<V>>;
 };
+
+/** Policy for persisted record sets not declared in the editor schema. */
+export type EditorSchemaUnknownRecordsPolicy = 'preserve' | 'reject';
+
+/** Options for `EditorStateSchemaApi.assertDocument`. */
+export type EditorSchemaAssertDocumentOptions = Readonly<{
+  /**
+   * How to handle persisted record sets not declared in this schema.
+   * - `'reject'`: fail closed on undeclared sets (even under `unknown: 'preserve'`).
+   * - `'preserve'`: tolerate undeclared non-`authored-*` record sets while
+   *   still enforcing JSON validity, internal record sets (`shared-state`,
+   *   `record-meta`), declared record sets, session-scope bans, and fail-closed
+   *   `authored-*` sets.
+   * Omit to follow the compiled schema's own policy.
+   */
+  unknownRecords?: EditorSchemaUnknownRecordsPolicy;
+}>;
+
+/** Policy for undeclared persisted record sets when opening a read-only document view. */
+export type EditorSnapshotUnknownRecordsPolicy = 'omit' | 'preserve' | 'reject';
+
+/** Policy for undeclared persisted record sets when initializing an editor from a snapshot. */
+export type EditorCreateUnknownRecordsPolicy = 'omit' | 'reject';
 
 /** Immutable open document content carried across host and insertion boundaries. */
 export type ContentSlice<V extends Value = Value> = Readonly<{
@@ -2619,6 +2645,13 @@ export type EditorViewOptions<TRoot extends RootKey = RootKey> = {
   /** Named secondary root. Omit for the primary document. */
   root?: NamedRootKey<TRoot>;
   /**
+   * How to handle undeclared non-`authored-*` persisted record sets on
+   * `{ document }`: `'reject'` fails closed, `'preserve'` keeps them on the
+   * read-only view, and `'omit'` validates then projects them out so
+   * `view.read.value()` satisfies the editor schema strictly.
+   */
+  unknownRecords?: EditorSnapshotUnknownRecordsPolicy;
+  /**
    * Confine this headless view to recording suggestions for its pinned author
    * out of human undo, blocking direct writes, history mutations, and mounting
    * in a DOM/React surface. Inherited monotonically by derived views.
@@ -2669,6 +2702,13 @@ export type CreateEditorOptions<
   lifecycleErrorSink?: EditorLifecycleErrorSink<Editor<V, TPlugins>>;
   maxLength?: number;
   readOnly?: boolean;
+  /**
+   * How to handle undeclared non-`authored-*` persisted record sets on
+   * `initialValue`: `'reject'` fails closed, and `'omit'` validates then
+   * projects them out so the initialized editor holds a strictly schema-valid
+   * document.
+   */
+  unknownRecords?: EditorCreateUnknownRecordsPolicy;
 };
 
 /** Default document value inferred from complete installed schema plugins. */

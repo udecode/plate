@@ -40,6 +40,7 @@ export const EDITOR_OPTION_KEYS = {
   maxLength: true,
   plugins: true,
   readOnly: true,
+  unknownRecords: true,
 } satisfies Record<keyof CreateEditorOptions, true>;
 
 // Read once, so a property added to Object.prototype later cannot widen the

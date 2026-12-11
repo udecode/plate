@@ -312,6 +312,64 @@ export const assertRecordMetaSet = (
   }
 };
 
+const keepsRecordSetInProjection = (
+  set: string,
+  declaredRecordSets: ReadonlyMap<string, unknown> | undefined
+) =>
+  set === V4_REGISTER_SET ||
+  set === V4_RECORD_META_SET ||
+  set.startsWith('authored-') ||
+  declaredRecordSets?.has(set) === true;
+
+/**
+ * Project `records` down to declared, internal (`shared-state`, `record-meta`),
+ * and fail-closed `authored-*` record sets, validating `record-meta` first and
+ * pruning any `record-meta` entries whose owning record set is omitted.
+ */
+export const omitUndeclaredRecordSets = (
+  records: RecordStore,
+  declaredRecordSets: ReadonlyMap<string, unknown> | undefined
+): RecordStore => {
+  assertRecordMetaSet(records);
+
+  const setNames = Object.keys(records);
+
+  if (setNames.length === 0) return records;
+
+  const ops = new Map<string, Map<string, string | null>>();
+
+  for (const set of setNames) {
+    if (keepsRecordSetInProjection(set, declaredRecordSets)) continue;
+
+    const drops = new Map<string, string | null>();
+
+    for (const id of getRecordIds(records, set)) {
+      drops.set(id, null);
+    }
+    if (drops.size > 0) ops.set(set, drops);
+  }
+
+  const metaVersion = getRecordSetVersion(records, V4_RECORD_META_SET);
+
+  if (metaVersion !== null) {
+    const metaDrops = new Map<string, string | null>();
+
+    for (const key of getRecordIds(records, V4_RECORD_META_SET)) {
+      const parsed = parseRecordMetaKey(key);
+
+      if (
+        parsed &&
+        !keepsRecordSetInProjection(parsed.recordSet, declaredRecordSets)
+      ) {
+        metaDrops.set(key, null);
+      }
+    }
+    if (metaDrops.size > 0) ops.set(V4_RECORD_META_SET, metaDrops);
+  }
+
+  return ops.size === 0 ? records : applyRecordOps(records, ops);
+};
+
 const writeRawRecord = (
   records: RecordStore,
   set: string,

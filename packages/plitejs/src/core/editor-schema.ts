@@ -5,9 +5,11 @@ import type {
   AnyEditor as Editor,
   EditorDocumentValue,
   EditorElementBehavior,
+  EditorSchemaAssertDocumentOptions,
   EditorSchemaElement,
   EditorSchemaProperty,
   EditorSchemaPropertyQuery,
+  EditorSchemaUnknownRecordsPolicy,
   EditorSchemaVocabulary,
   EditorStateSchemaApi,
   Element,
@@ -1547,22 +1549,34 @@ export const createEditorSchema = <V extends Value = Value>(
 
     return registry.compiled;
   };
+  const allowsUndeclaredRecordSet = (
+    set: string,
+    schema: CompiledEditorSchema,
+    unknownRecords?: EditorSchemaUnknownRecordsPolicy
+  ) =>
+    !set.startsWith('authored-') &&
+    (unknownRecords === 'preserve' ||
+      (unknownRecords === undefined && schema.closedLocalWrites));
   const assertDeclaredRecordSets = (
     sets: Iterable<string>,
-    schema: CompiledEditorSchema
+    schema: CompiledEditorSchema,
+    unknownRecords?: EditorSchemaUnknownRecordsPolicy
   ) => {
+    let toleratedUndeclared = false;
+
     for (const set of sets) {
       if (set === V4_REGISTER_SET || set === V4_RECORD_META_SET) continue;
       const spec = schema.recordSets.get(set);
 
       if (!spec) {
-        if (!schema.closedLocalWrites || set.startsWith('authored-')) {
+        if (!allowsUndeclaredRecordSet(set, schema, unknownRecords)) {
           throw createEditorSchemaValidationError(
             'invalid-document',
             `Undeclared record set "${set}" in editor schema.`,
             toSchemaValidationLocation('main', [])
           );
         }
+        if (!schema.closedLocalWrites) toleratedUndeclared = true;
         continue;
       }
       if (spec.scope === 'session') {
@@ -1573,6 +1587,8 @@ export const createEditorSchema = <V extends Value = Value>(
         );
       }
     }
+
+    return toleratedUndeclared;
   };
   const assertRecordChangeValid = (
     after: EditorDocumentValue,
@@ -6917,12 +6933,26 @@ export const createEditorSchema = <V extends Value = Value>(
   };
 
   const assertDocument: EditorStateSchemaApi<V>['assertDocument'] = (
-    input: unknown
+    input: unknown,
+    options?: EditorSchemaAssertDocumentOptions
   ): asserts input is EditorDocumentValue<V> => {
+    const unknownRecords = options?.unknownRecords;
+
+    if (
+      unknownRecords !== undefined &&
+      unknownRecords !== 'preserve' &&
+      unknownRecords !== 'reject'
+    ) {
+      throw new TypeError(
+        `assertDocument({ unknownRecords }) must be "preserve" or "reject".`
+      );
+    }
+
     const validationAuthority = getValidationAuthority();
-    const canReuseValidatedOwnedDocument = !schemaHasCustomValidator(
-      getDeclarativeSchema()
-    );
+    const declarativeForCache = getDeclarativeSchema();
+    const canReuseValidatedOwnedDocument =
+      !schemaHasCustomValidator(declarativeForCache) &&
+      !(unknownRecords === 'reject' && declarativeForCache?.closedLocalWrites);
 
     if (
       canReuseValidatedOwnedDocument &&
@@ -6973,11 +7003,16 @@ export const createEditorSchema = <V extends Value = Value>(
       });
 
       const declarative = getDeclarativeSchema();
+      let toleratedUndeclaredRecords = false;
 
       if (declarative) {
         const valueRecords = getValueRecords(value);
 
-        assertDeclaredRecordSets(Object.keys(valueRecords), declarative);
+        toleratedUndeclaredRecords = assertDeclaredRecordSets(
+          Object.keys(valueRecords),
+          declarative,
+          unknownRecords
+        );
         for (const [setName, spec] of declarative.recordSets) {
           if (spec.scope === 'session') continue;
           if (
@@ -7048,9 +7083,11 @@ export const createEditorSchema = <V extends Value = Value>(
         }
       }
 
-      rememberValidatedDocumentRoots(value);
-      if (canReuseValidatedOwnedDocument && isOwnedJsonValue(value)) {
-        validationSetFor(validationAuthority, true)?.add(value);
+      if (!toleratedUndeclaredRecords) {
+        rememberValidatedDocumentRoots(value);
+        if (canReuseValidatedOwnedDocument && isOwnedJsonValue(value)) {
+          validationSetFor(validationAuthority, true)?.add(value);
+        }
       }
     });
   };

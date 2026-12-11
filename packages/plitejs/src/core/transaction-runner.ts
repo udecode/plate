@@ -172,6 +172,7 @@ import {
 } from './change/tokens';
 import {
   assertRecordMetaSet,
+  omitUndeclaredRecordSets,
   parseRecordMetaKey,
   readRecordMeta,
   recordMetaKey,
@@ -9260,7 +9261,8 @@ const resolveSnapshotPoint = (editor: Editor, point: Point): Point | null => {
 export const initializeEditorSchemaSnapshot = (
   editor: Editor,
   input: SnapshotInput,
-  selectionOverride?: Readonly<{ selection: PersistedSelection }>
+  selectionOverride?: Readonly<{ selection: PersistedSelection }>,
+  unknownRecords?: 'omit' | 'reject'
 ) => {
   const { compatibleSchemaMismatch, input: snapshotInput } =
     readDirectSnapshotInput(editor, input);
@@ -9340,7 +9342,7 @@ export const initializeEditorSchemaSnapshot = (
   }
 
   const compiled = getCompiledEditorSchema(editor);
-  const collectedRecords = collectValueRecords(
+  const rawCollectedRecords = collectValueRecords(
     snapshotInput,
     compiled?.recordSets ?? new Map()
   );
@@ -9348,10 +9350,15 @@ export const initializeEditorSchemaSnapshot = (
   if (compatibleSchemaMismatch) {
     assertNoDroppedInputRecords(
       snapshotInput,
-      collectedRecords,
+      rawCollectedRecords,
       compatibleSchemaMismatch
     );
   }
+
+  const collectedRecords =
+    unknownRecords === 'omit'
+      ? omitUndeclaredRecordSets(rawCollectedRecords, compiled?.recordSets)
+      : rawCollectedRecords;
 
   const document = withValueRecords(
     {
@@ -9382,7 +9389,10 @@ export const initializeEditorSchemaSnapshot = (
       collectedRecords
     );
     try {
-      editorSchema.assertDocument(admitted.document);
+      editorSchema.assertDocument(
+        admitted.document,
+        unknownRecords === 'reject' ? { unknownRecords: 'reject' } : undefined
+      );
     } catch (error) {
       throw createSchemaMismatchError(
         compatibleSchemaMismatch.source,

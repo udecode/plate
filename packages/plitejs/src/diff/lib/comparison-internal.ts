@@ -1,6 +1,7 @@
 import type {
   Editor,
   EditorDocumentValue,
+  EditorSchemaAssertDocumentOptions,
   EditorStateSchemaApi,
   Value,
 } from '../..';
@@ -129,11 +130,12 @@ export const detachComparisonEnvelope = (input: unknown): string | null => {
 
 export const detachComparisonDocument = <V extends Value>(
   input: unknown,
-  schema: EditorStateSchemaApi<V>
+  schema: EditorStateSchemaApi<V>,
+  options?: EditorSchemaAssertDocumentOptions
 ): ComparisonDocument<V> => {
   const candidate = Array.isArray(input) ? { children: input } : input;
 
-  schema.assertDocument(candidate);
+  schema.assertDocument(candidate, options);
 
   const document = snapshotEditorJsonValue(
     {

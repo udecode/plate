@@ -14,6 +14,7 @@ import {
   EDITOR_DOCUMENT_FIELDS,
   type EditorBranchFactoryInput,
   type EditorCoreStateView,
+  type EditorCreateUnknownRecordsPolicy,
   type EditorDocumentValue,
   type EditorRecordIssue,
   type EditorSchemaContract,
@@ -1266,6 +1267,7 @@ const installPlateRuntimePlugins = (
     initialSelection?: PersistedSelection;
     initialValue?: () => SnapshotInput;
     trustedSharedSource?: Editor;
+    unknownRecords?: EditorCreateUnknownRecordsPolicy;
   }>,
   schema?: EditorApplicationSchema,
   sourcePluginsKey?: object
@@ -1295,6 +1297,9 @@ const installPlateRuntimePlugins = (
           trustedSharedSource: initialization?.trustedSharedSource as
             | RuntimeEditor<any, any>
             | undefined,
+          ...(initialization?.unknownRecords !== undefined
+            ? { unknownRecords: initialization.unknownRecords }
+            : {}),
         }
       );
     });
@@ -1338,6 +1343,13 @@ export type EditorOptions<
   readOnly?: boolean;
   /** Application-owned schema policy and optional persisted lineage. */
   schema?: EditorApplicationSchema;
+  /**
+   * How to handle undeclared non-`authored-*` persisted record sets on
+   * `initialValue`: `'reject'` fails closed, and `'omit'` validates then
+   * projects them out so the initialized editor holds a strictly schema-valid
+   * document.
+   */
+  unknownRecords?: EditorCreateUnknownRecordsPolicy;
   /**
    * Where the caret starts: a selection, the document's `'start'` or `'end'`,
    * or `null` for no caret. When omitted, the editor starts at the caret a
@@ -1503,6 +1515,7 @@ export const buildEditor = <TEditor extends Editor = Editor>(
     readOnly,
     schema,
     trustedSharedSource,
+    unknownRecords,
     userId,
   } = options;
   const editorUserId = resolveEditorUserId(userId);
@@ -1513,6 +1526,7 @@ export const buildEditor = <TEditor extends Editor = Editor>(
       | undefined,
     maxLength,
     readOnly,
+    ...(unknownRecords !== undefined ? { unknownRecords } : {}),
   };
   const editor = (dormant === 'branch'
     ? createBranchEditor(runtimeOptions)
@@ -1554,9 +1568,14 @@ export const buildEditor = <TEditor extends Editor = Editor>(
               trustedSharedSource,
             }
           : initialValue === undefined
-            ? initialSelection === undefined
+            ? initialSelection === undefined && unknownRecords === undefined
               ? undefined
-              : { initialSelection }
+              : {
+                  ...(initialSelection !== undefined
+                    ? { initialSelection }
+                    : {}),
+                  ...(unknownRecords !== undefined ? { unknownRecords } : {}),
+                }
             : {
                 initialValue: () =>
                   resolveBaseInitialValue(editor, {
@@ -1566,6 +1585,7 @@ export const buildEditor = <TEditor extends Editor = Editor>(
                         ? () => initialValue({ editor: editor as TEditor })
                         : initialValue,
                   }),
+                ...(unknownRecords !== undefined ? { unknownRecords } : {}),
               },
         schema,
         sourcePluginsKey
@@ -2085,6 +2105,7 @@ export const EDITOR_OPTION_KEYS = {
   plugins: true,
   readOnly: true,
   schema: true,
+  unknownRecords: true,
   userId: true,
 } satisfies Record<keyof CreateEditorOptions, true>;
 

@@ -8,6 +8,7 @@ import type {
   PluginPoint,
   PluginReadContext,
   EditorDocumentValue,
+  EditorCreateUnknownRecordsPolicy,
   EditorSchemaDocumentValue,
   EditorTransactionChangeHandler,
   PluginInput,
@@ -448,6 +449,7 @@ type PluginPublicationOptions = PluginReconfigureOptions &
     /** Initial construction publishes the fitted candidate document. */
     initializeDocument?: boolean;
     initialPublication?: boolean;
+    unknownRecords?: EditorCreateUnknownRecordsPolicy;
     validateDocument?: boolean;
   }>;
 
@@ -1052,7 +1054,11 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
         getCandidateSchema();
 
       if (loadsInitialValue(options)) {
-        loadOpenedRecords(editor, mergedCandidate.schemaContributions.compiled);
+        loadOpenedRecords(
+          editor,
+          mergedCandidate.schemaContributions.compiled,
+          options.unknownRecords
+        );
         const loaded = getEditorDocumentValue(editor);
         const { compiled } = mergedCandidate.schemaContributions;
         const admission = onlyDocumentAdmission(
@@ -1330,12 +1336,17 @@ const createNoopPublication = (
   let preparedDocument: EditorDocumentValue | undefined;
 
   if (loadsInitialValue(options) && options.validateDocument !== false) {
-    loadOpenedRecords(editor, schema);
+    loadOpenedRecords(editor, schema, options.unknownRecords);
     const loaded = getEditorDocumentValue(editor);
 
     const editorSchema: InternalEditorSchemaApi = getEditorSchema(editor);
 
-    editorSchema.assertDocument(loaded);
+    editorSchema.assertDocument(
+      loaded,
+      options.unknownRecords === 'reject'
+        ? { unknownRecords: 'reject' }
+        : undefined
+    );
     const omitChange = getLiveSelection(editor) === null;
     const repair = repairLoadedDocument(
       null,
@@ -1536,7 +1547,12 @@ const prepareRecordPublication = <TEditor extends Editor>(
     validateCandidateDocument = (value) => {
       const nextSchema: ReturnType<typeof getNextSchema> = getNextSchema();
 
-      nextSchema.assertDocument(value);
+      nextSchema.assertDocument(
+        value,
+        options.unknownRecords === 'reject'
+          ? { unknownRecords: 'reject' }
+          : undefined
+      );
     };
   });
   const previousFactoryApis = new Map<PluginRecord, PluginApiMap | null>();
@@ -2611,7 +2627,8 @@ export const prepareInitialPluginPublication = (
   editor: Editor,
   input: PluginInput,
   initializeDocument: boolean,
-  validateDocument = true
+  validateDocument = true,
+  unknownRecords?: EditorCreateUnknownRecordsPolicy
 ): PreparedPluginPublication =>
   prepareScopedPluginPublication(
     editor,
@@ -2621,6 +2638,7 @@ export const prepareInitialPluginPublication = (
     {
       initialPublication: true,
       initializeDocument,
+      ...(unknownRecords !== undefined ? { unknownRecords } : {}),
       validateDocument,
     }
   );

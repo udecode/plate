@@ -99,6 +99,7 @@ import { coversContent } from './change/range-content';
 import { PROPERTY_SECTION_LENGTH } from './change/tokens';
 import type { PropertyModification } from './change/transform';
 import { registerValueIdLookup } from './change/v4/lower';
+import { omitUndeclaredRecordSets } from './change/v4/record-steps';
 import { isInternalRecordSet } from './change/v4/types';
 import {
   cloneFrozen,
@@ -4887,7 +4888,8 @@ export const initializePublicState = <
 /** @internal */
 export const loadOpenedRecords = (
   editor: Editor,
-  schema: CompiledEditorSchema | undefined
+  schema: CompiledEditorSchema | undefined,
+  unknownRecords?: 'omit' | 'reject'
 ) => {
   const store = peekOwnerStore(editor);
 
@@ -4896,10 +4898,15 @@ export const loadOpenedRecords = (
 
   if (savedStore !== undefined) {
     store.unloadedRecordStore = undefined;
-    store.records = collectLiveStore(
+    const loaded = collectLiveStore(
       savedStore,
       schema?.recordSets ?? new Map()
     );
+
+    store.records =
+      unknownRecords === 'omit'
+        ? omitUndeclaredRecordSets(loaded, schema?.recordSets)
+        : loaded;
     clearSnapshotCache(editor);
     return;
   }
@@ -4909,7 +4916,12 @@ export const loadOpenedRecords = (
 
   store.unloadedRecords = undefined;
   store.hasUnloadedRecords = false;
-  store.records = collectRecordStore(json, schema?.recordSets ?? new Map());
+  const loaded = collectRecordStore(json, schema?.recordSets ?? new Map());
+
+  store.records =
+    unknownRecords === 'omit'
+      ? omitUndeclaredRecordSets(loaded, schema?.recordSets)
+      : loaded;
   clearSnapshotCache(editor);
 };
 

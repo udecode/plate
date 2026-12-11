@@ -10,6 +10,8 @@ import {
   withAuthoredViewRead,
 } from './core/authored-runtime';
 import { copyFields } from './core/change/lazy-root';
+import { omitUndeclaredRecordSets } from './core/change/v4/record-steps';
+import { V4_RECORD_META_SET, V4_REGISTER_SET } from './core/change/v4/types';
 import { freezeOwnedJsonValue, isOwnedJsonValue } from './core/clone';
 import { createCommandDispatch } from './core/command-registry';
 import { getEditorCommitSnapshot } from './core/commit';
@@ -138,6 +140,9 @@ import {
   getValueRecords,
   preserveValueRecords,
   type RecordStore,
+  showsValueRecords,
+  showValueRecords,
+  withValueRecords,
 } from './core/record-store';
 import { EditorReadOnlyError } from './core/refusal';
 import { withElementIdMint } from './core/reserved-element-id';
@@ -180,6 +185,7 @@ import type {
   EditorKeyApi,
   EditorSelectionBlockOptions,
   EditorSnapshot,
+  EditorSnapshotUnknownRecordsPolicy,
   EditorCommit,
   EditorCommitListener,
   EditorStateNodesApi,
@@ -268,10 +274,17 @@ const VALIDATED_FRAGMENTS = new WeakMap<object, WeakSet<EditorDocumentValue>>();
 
 const readViewDocument = (
   editor: Editor,
-  input: EditorDocumentValue
+  input: EditorDocumentValue,
+  unknownRecords?: EditorSnapshotUnknownRecordsPolicy
 ): EditorDocumentValue => {
+  const assertOptions =
+    unknownRecords === 'omit' || unknownRecords === 'preserve'
+      ? { unknownRecords: 'preserve' as const }
+      : unknownRecords === 'reject'
+        ? { unknownRecords: 'reject' as const }
+        : undefined;
   const refuseAsAssertDocument = (): never => {
-    editor.read.schema.assertDocument(input);
+    editor.read.schema.assertDocument(input, assertOptions);
     throw new TypeError(getEditorDocumentShapeIssueMessage({ kind: 'json' }));
   };
 
@@ -321,14 +334,32 @@ const readViewDocument = (
   return preserveValueRecords(adopted, freezeOwnedJsonValue(next));
 };
 
-const assertViewDocument = (editor: Editor, document: EditorDocumentValue) => {
+const assertViewDocument = (
+  editor: Editor,
+  document: EditorDocumentValue,
+  unknownRecords?: EditorSnapshotUnknownRecordsPolicy
+) => {
   const schema = getCompiledEditorSchema(editor);
-  const cacheable = !schemaHasCustomValidator(schema);
+  const assertPolicy = unknownRecords === 'omit' ? 'preserve' : unknownRecords;
+  const bypassCache =
+    (assertPolicy === 'reject' && schema.closedLocalWrites) ||
+    (assertPolicy === 'preserve' &&
+      !schema.closedLocalWrites &&
+      Object.keys(getValueRecords(document)).some(
+        (set) =>
+          set !== V4_REGISTER_SET &&
+          set !== V4_RECORD_META_SET &&
+          !schema.recordSets.has(set)
+      ));
+  const cacheable = !schemaHasCustomValidator(schema) && !bypassCache;
   let documents = cacheable ? VALIDATED_DOCUMENTS.get(schema) : undefined;
 
   if (documents?.has(document)) return;
 
-  editor.read.schema.assertDocument(document);
+  editor.read.schema.assertDocument(
+    document,
+    assertPolicy !== undefined ? { unknownRecords: assertPolicy } : undefined
+  );
 
   // A caller's document can change after validation; validation registers a
   // frozen document of owned values as owned, and only that one is cached.
@@ -338,6 +369,26 @@ const assertViewDocument = (editor: Editor, document: EditorDocumentValue) => {
     VALIDATED_DOCUMENTS.set(schema, documents);
   }
   documents.add(document);
+};
+
+const projectViewDocumentRecords = <TDocument extends EditorDocumentValue>(
+  editor: Editor,
+  document: TDocument
+): TDocument => {
+  const currentStore = getValueRecords(document);
+  const projectedStore = omitUndeclaredRecordSets(
+    currentStore,
+    getCompiledEditorSchema(editor).recordSets
+  );
+
+  if (projectedStore === currentStore) return document;
+
+  const base = copyFields({}, document, ['records']);
+  const projected = showsValueRecords(document)
+    ? showValueRecords(base, projectedStore)
+    : withValueRecords(base, projectedStore);
+
+  return freezeOwnedJsonValue(projected) as TDocument;
 };
 
 const readViewFragment = (
@@ -3169,12 +3220,33 @@ export const createEditorViewRuntime = <
       'projectEditorView cannot receive both document and fragment.'
     );
   }
+  if (options.unknownRecords !== undefined) {
+    if (
+      options.unknownRecords !== 'omit' &&
+      options.unknownRecords !== 'preserve' &&
+      options.unknownRecords !== 'reject'
+    ) {
+      throw new TypeError(
+        `Unsupported unknownRecords "${String(options.unknownRecords)}".`
+      );
+    }
+    if (options.document === undefined) {
+      throw new Error(
+        'createEditorView({ unknownRecords }) requires { document }.'
+      );
+    }
+  }
   const isFragmentInput = options.fragment !== undefined;
   const viewInput =
     options.fragment !== undefined
       ? readViewFragment(sourceEditor, options.fragment)
-      : options.document && readViewDocument(sourceEditor, options.document);
-  const document = viewInput
+      : options.document &&
+        readViewDocument(
+          sourceEditor,
+          options.document,
+          options.unknownRecords
+        );
+  let document = viewInput
     ? admitEditorDocument(
         getEditorRuntimeOwner(sourceEditor),
         viewInput,
@@ -3213,7 +3285,10 @@ export const createEditorViewRuntime = <
       if (isFragmentInput) {
         assertViewFragment(sourceEditor, document);
       } else {
-        assertViewDocument(sourceEditor, document);
+        assertViewDocument(sourceEditor, document, options.unknownRecords);
+        if (options.unknownRecords === 'omit') {
+          document = projectViewDocumentRecords(sourceEditor, document);
+        }
       }
       registerDeferredProjectionDocument(runtimeEditor, document, 'document');
     }

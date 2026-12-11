@@ -1,4 +1,8 @@
-import type { EditorStateSchemaApi, Value } from '../..';
+import type {
+  EditorSchemaUnknownRecordsPolicy,
+  EditorStateSchemaApi,
+  Value,
+} from '../..';
 import { createComparisonIndex } from './comparison-index';
 import {
   assertComparisonActive,
@@ -42,6 +46,12 @@ type CompareInput<V extends Value> = Readonly<{
   identity?: 'authoritative' | 'reconcile';
   schema: EditorStateSchemaApi<V>;
   signal?: AbortSignal;
+  /**
+   * How to validate undeclared non-`authored-*` record sets on `before` and
+   * `after`. Defaults to `'preserve'` because `compare()` diffs only `children`
+   * and `roots` while fingerprinting the raw envelope separately.
+   */
+  unknownRecords?: EditorSchemaUnknownRecordsPolicy;
 }>;
 
 const allRootSpans = (
@@ -123,10 +133,21 @@ export async function compare<V extends Value>(
   input: CompareInput<V>
 ): Promise<Comparison<V>> {
   assertComparisonActive(input.signal);
+  const unknownRecords = input.unknownRecords ?? 'preserve';
+
+  if (unknownRecords !== 'preserve' && unknownRecords !== 'reject') {
+    throw new TypeError(
+      'compare({ unknownRecords }) must be "preserve" or "reject".'
+    );
+  }
   const beforeEnvelopeFingerprint = detachComparisonEnvelope(input.before);
   const afterEnvelopeFingerprint = detachComparisonEnvelope(input.after);
-  const beforeDocument = detachComparisonDocument(input.before, input.schema);
-  const rawAfterDocument = detachComparisonDocument(input.after, input.schema);
+  const beforeDocument = detachComparisonDocument(input.before, input.schema, {
+    unknownRecords,
+  });
+  const rawAfterDocument = detachComparisonDocument(input.after, input.schema, {
+    unknownRecords,
+  });
   const beforeIdCoverage = comparisonElementIdCoverage(beforeDocument);
   const afterIdCoverage = comparisonElementIdCoverage(rawAfterDocument);
   const authoritativeIds =

@@ -119,6 +119,10 @@ export {
   validateMutationBudget,
 } from 'plitejs';
 export type {
+  EditorCreateUnknownRecordsPolicy,
+  EditorSchemaAssertDocumentOptions,
+  EditorSchemaUnknownRecordsPolicy,
+  EditorSnapshotUnknownRecordsPolicy,
   MeasureMutationBudgetOptions,
   MutationBudget,
   MutationBudgetLimit,
