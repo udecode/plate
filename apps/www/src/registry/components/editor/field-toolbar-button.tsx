@@ -23,15 +23,17 @@ const KINDS = [
   { kind: 'signature', label: 'Signature' },
 ] as const;
 
-export function FieldToolbarButton() {
+export function FieldToolbarButton({
+  label,
+}: { label?: React.ReactNode } = {}) {
   const editor = useEditor();
 
   if (!editor.plugin(BaseFieldPlugin).installed) return null;
 
-  return <FieldToolbarButtonInner />;
+  return <FieldToolbarButtonInner label={label} />;
 }
 
-function FieldToolbarButtonInner() {
+function FieldToolbarButtonInner({ label }: { label?: React.ReactNode }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const filling = usePluginStore(
@@ -51,6 +53,7 @@ function FieldToolbarButtonInner() {
           isDropdown
         >
           <BracesIcon />
+          {label && <span className="text-xs font-medium">{label}</span>}
         </ToolbarButton>
       </DropdownMenuTrigger>
 
@@ -62,7 +65,7 @@ function FieldToolbarButtonInner() {
           editor.api.dom.focus();
         }}
       >
-        {KINDS.map(({ kind, label }) => (
+        {KINDS.map(({ kind, label: kindLabel }) => (
           <DropdownMenuItem
             key={kind}
             className="min-w-[180px]"
@@ -74,13 +77,13 @@ function FieldToolbarButtonInner() {
 
               editor.update((tx) => {
                 tx.plugin(BaseFieldPlugin).insert(
-                  { kind, label, role },
+                  { kind, label: kindLabel, role },
                   { select: true }
                 );
               });
             }}
           >
-            {label}
+            {kindLabel}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

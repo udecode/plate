@@ -1,58 +1,76 @@
 'use client';
 
+import { FieldPlugin } from 'platejs/field/react';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
-
+import { useLocale } from '@/hooks/useLocale';
+import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { DateKit } from '@/registry/components/editor/date';
 import {
-  FieldAuthoringTab,
-  FieldFillTab,
-  FieldSerializationTab,
-  FieldSubmitTab,
-} from './field-demo-tabs';
+  FieldElement,
+  type FieldElementProps,
+} from '@/registry/components/editor/field';
+import { MarkdownKit } from '@/registry/components/editor/markdown';
+import { MentionKit } from '@/registry/components/editor/mention';
+import { TableKit } from '@/registry/components/editor/table';
 
-type FieldDemoTab = 'authoring' | 'fill' | 'submit' | 'serialization';
+import { type FieldDemoTab, FieldWorkspace } from './field-demo-tabs';
+import { submitLease as submitLeaseCn } from './values/cn/field-submit-value';
+import {
+  formatFieldDisplayValue,
+  submitLease,
+} from './values/field-submit-value';
 
-const TABS: ReadonlyArray<{ id: FieldDemoTab; label: string }> = [
-  { id: 'authoring', label: 'Authoring' },
-  { id: 'fill', label: 'Fill' },
-  { id: 'submit', label: 'Submit' },
-  { id: 'serialization', label: 'Serialization' },
-];
+function LeaseFieldEn(props: FieldElementProps) {
+  return (
+    <FieldElement
+      {...props}
+      formatValue={(el) => formatFieldDisplayValue(el, submitLease)}
+    />
+  );
+}
+
+function LeaseFieldCn(props: FieldElementProps) {
+  return (
+    <FieldElement
+      {...props}
+      formatValue={(el) => formatFieldDisplayValue(el, submitLeaseCn)}
+    />
+  );
+}
 
 export default function FieldDemo({
-  defaultTab = 'authoring',
+  defaultTab = 'fill',
 }: {
   defaultTab?: FieldDemoTab;
 }) {
-  const [activeTab, setActiveTab] = React.useState<FieldDemoTab>(defaultTab);
+  const isCn = useLocale() === 'cn';
+  const lease = isCn ? submitLeaseCn : submitLease;
+  const editor = useCreateEditor({
+    initialValue: lease.value,
+    plugins: [
+      ...BasicBlocksKit,
+      ...BasicMarksKit,
+      ...TableKit,
+      ...DateKit,
+      ...MentionKit,
+      FieldPlugin.configure({
+        component: isCn ? LeaseFieldCn : LeaseFieldEn,
+        initialState: {
+          fillRole: defaultTab === 'authoring' ? null : lease.tenant,
+        },
+      }),
+      ...MarkdownKit,
+    ],
+  });
 
   return (
-    <div className="flex w-full flex-col" data-slot="field-demo">
-      <div
-        aria-label="Field demo views"
-        className="flex flex-wrap items-center gap-1 border-b bg-muted/30 px-2.5 py-1.5"
-        role="tablist"
-      >
-        {TABS.map((tab) => (
-          <Button
-            key={tab.id}
-            aria-selected={activeTab === tab.id}
-            className="h-7 px-2.5 text-xs"
-            role="tab"
-            size="sm"
-            type="button"
-            variant={activeTab === tab.id ? 'secondary' : 'ghost'}
-            onClick={() => setActiveTab(tab.id)}
-          >
-            {tab.label}
-          </Button>
-        ))}
-      </div>
-      {activeTab === 'authoring' && <FieldAuthoringTab />}
-      {activeTab === 'fill' && <FieldFillTab />}
-      {activeTab === 'submit' && <FieldSubmitTab />}
-      {activeTab === 'serialization' && <FieldSerializationTab />}
+    <div className="mx-auto w-full max-w-4xl p-3 sm:p-4" data-slot="field-demo">
+      <EditorRoot editor={editor}>
+        <FieldWorkspace defaultTab={defaultTab} lease={lease} />
+      </EditorRoot>
     </div>
   );
 }

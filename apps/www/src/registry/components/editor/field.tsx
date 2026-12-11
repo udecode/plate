@@ -535,7 +535,13 @@ function WordFieldElement({
   );
 }
 
-export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
+export type FieldElementProps = EditorElementProps<typeof FieldPlugin> & {
+  formatValue?: (
+    element: EditorElementProps<typeof FieldPlugin>['element']
+  ) => string | undefined;
+};
+
+export function FieldElement(props: FieldElementProps) {
   const wordInstruction = props.element.wordInstruction?.trim();
 
   if (wordInstruction) {
@@ -545,7 +551,7 @@ export function FieldElement(props: EditorElementProps<typeof FieldPlugin>) {
   return <FormFieldElement {...props} />;
 }
 
-function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
+function FormFieldElement(props: FieldElementProps) {
   const { element } = props;
   const editor = useEditor();
   const modelEditor = useModelEditor();
@@ -577,13 +583,15 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
     setRefusedToggle(null);
   }
 
-  const answer = Array.isArray(element.value)
-    ? element.value
-        .map((entry) => labelForOption(element.options, entry) ?? entry)
-        .join(', ')
-    : String(
-        labelForOption(element.options, element.value) ?? element.value ?? ''
-      );
+  const answer =
+    props.formatValue?.(element) ??
+    (Array.isArray(element.value)
+      ? element.value
+          .map((entry) => labelForOption(element.options, entry) ?? entry)
+          .join(', ')
+      : String(
+          labelForOption(element.options, element.value) ?? element.value ?? ''
+        ));
   const beforeClose = React.useRef<() => 'refused' | 'written'>(null);
   const chipRef = React.useRef<HTMLButtonElement>(null);
   const formKind: 'answer' | 'settings' | null =
@@ -713,8 +721,8 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
 
   const showAnswer = filling || locked;
   const shownAnswer = showAnswer && element.kind !== 'checkbox' ? answer : '';
-  const nonTabbableInFill =
-    filling && (!fills || (skipped && !fillsField(element, element.value)));
+  const answered = fillsField(element, element.value);
+  const nonTabbableInFill = filling && (!fills || (skipped && !answered));
   const chipTitle = element.label
     ? `${element.label} (${element.role})`
     : element.role;
@@ -802,11 +810,12 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
       ) : (
         element.label
       )}
-      {element.required && (
-        <span className="text-destructive [[data-editor-authored-change]>*>&]:text-current">
-          *
-        </span>
-      )}
+      {element.required &&
+        (!filling || (ownField && !skipped && !answered)) && (
+          <span className="text-destructive [[data-editor-authored-change]>*>&]:text-current">
+            *
+          </span>
+        )}
       <span className={CHIP_NOTE}>{element.role}</span>
       {skipped && <span className={CHIP_NOTE}>skipped</span>}
       {waitsForReview && <span className={CHIP_NOTE}>waits for review</span>}
@@ -929,7 +938,7 @@ function FieldAnswerForm({
     }
   }
   const hint = countHint(element);
-  const { hasNext, hasPrev, mirroredCount, navIndex, navTotal } =
+  const { hasNext, hasPrev, mirroredCount, requiredIndex, requiredTotal } =
     useEditorSelector(
       (innerEditor) => {
         const all = innerEditor.plugin(FieldPlugin).read.fields();
@@ -940,6 +949,24 @@ function FieldAnswerForm({
                 (entry) => entry.node.role === role && entry.node.name === name
               ).length;
         const ids = filling ? fillableFieldIdsFrom(modelEditor, all) : [];
+        const requiredKeys: string[] = [];
+
+        if (filling) {
+          for (const entry of all) {
+            if (
+              entry.node.role !== role ||
+              !entry.node.required ||
+              entry.applies !== true
+            ) {
+              continue;
+            }
+            const key = entry.node.name ?? entry.fieldId;
+
+            if (!requiredKeys.includes(key)) requiredKeys.push(key);
+          }
+        }
+
+        const ownKey = name ?? fieldId;
 
         return {
           hasNext:
@@ -947,8 +974,8 @@ function FieldAnswerForm({
           hasPrev:
             filling && adjacentFillFieldIdFrom(all, ids, fieldId, -1) !== null,
           mirroredCount: count,
-          navIndex: ids.indexOf(fieldId),
-          navTotal: ids.length,
+          requiredIndex: element.required ? requiredKeys.indexOf(ownKey) : -1,
+          requiredTotal: requiredKeys.length,
         };
       },
       { dependsOn: 'document' }
@@ -988,14 +1015,21 @@ function FieldAnswerForm({
   return (
     <div className="flex flex-col gap-1">
       {label && (
-        <p
-          aria-hidden="true"
-          className="truncate text-xs font-medium text-muted-foreground"
-          data-slot="field-answer-label"
-        >
-          {label}
-          {element.required && <span className="text-destructive"> *</span>}
-        </p>
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <p
+            aria-hidden="true"
+            className="truncate font-medium"
+            data-slot="field-answer-label"
+          >
+            {label}
+            {element.required && <span className="text-destructive"> *</span>}
+          </p>
+          {requiredIndex !== -1 && requiredTotal > 0 && (
+            <span className="shrink-0 tabular-nums">
+              Required {requiredIndex + 1} of {requiredTotal}
+            </span>
+          )}
+        </div>
       )}
       <div
         className={cn(
@@ -1096,11 +1130,6 @@ function FieldAnswerForm({
           </span>
           {showNav && (
             <div className="flex shrink-0 items-center gap-0.5">
-              {navIndex !== -1 && (
-                <span className="pe-1 tabular-nums">
-                  {navIndex + 1}/{navTotal}
-                </span>
-              )}
               <Button
                 aria-label="Previous field"
                 className="size-6"

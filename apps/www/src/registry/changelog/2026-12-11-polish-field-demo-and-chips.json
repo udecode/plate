@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-polish-field-demo-and-chips",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-polish-field-demo-and-chips.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish Field demo workspace, fill-mode required asterisks, and insert button label",
+  "targets": [
+    {
+      "name": "field",
+      "files": ["apps/www/src/registry/components/editor/field.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/field-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-demo",
+      "files": [
+        "apps/www/src/registry/examples/field-demo-tabs.tsx",
+        "apps/www/src/registry/examples/field-demo.tsx",
+        "apps/www/src/registry/examples/values/cn/field-submit-value.ts",
+        "apps/www/src/registry/examples/values/field-submit-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-polish-field-demo-and-chips-1",
+      "kind": "behavior",
+      "summary": "Add optional `formatValue` prop on `FieldElement`, show fill-mode required asterisks only on unfilled applicable fields for the active role, and display required step position in `FieldAnswerForm`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["field"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-polish-field-demo-and-chips",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-polish-field-demo-and-chips-2",
+      "kind": "behavior",
+      "summary": "Add optional `label` prop to `FieldToolbarButton` for labeled toolbar buttons.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["field-toolbar-button"],
+      "source": {
+        "line": 13,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-polish-field-demo-and-chips",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-polish-field-demo-and-chips-3",
+      "kind": "fix",
+      "summary": "Unify `Fill`, `Author`, and `Export` tabs on one pre-seeded Residential Lease editor, fix container collapse on narrow and flex layouts, add in-place print preview and inline validation rows, and format HTML and Word export previews.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["field-demo"],
+      "source": {
+        "line": 14,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-polish-field-demo-and-chips",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
