@@ -570,6 +570,8 @@ function CommentInput({
   const interactionChangeRef = React.useRef(onInteractionChange);
   const formRef = React.useRef<HTMLFormElement>(null);
   const [focusRestoreTick, setFocusRestoreTick] = React.useState(0);
+  const [focused, setFocused] = React.useState(autoFocus);
+  const [mentionMenuOpen, setMentionMenuOpen] = React.useState(false);
 
   React.useEffect(() => {
     draftChangeRef.current = onDraftChange;
@@ -674,6 +676,14 @@ function CommentInput({
       );
     }
   };
+  const showToolbar =
+    variant !== 'inline' ||
+    focused ||
+    canSubmit ||
+    saving ||
+    Boolean(failure) ||
+    mentionMenuOpen ||
+    Boolean(onCancel);
   const editorField = (
     <Editor
       aria-keyshortcuts={onCancel ? 'Escape' : undefined}
@@ -726,10 +736,23 @@ function CommentInput({
         className
       )}
       data-editor-keep-selection-visible
+      data-expanded={
+        showAvatar && variant === 'inline'
+          ? showToolbar
+            ? 'true'
+            : 'false'
+          : undefined
+      }
       data-saving={saving ? '' : undefined}
       data-slot="comment-composer"
       data-variant={showAvatar ? variant : 'edit'}
       tabIndex={-1}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setFocused(false);
+        }
+      }}
+      onFocus={() => setFocused(true)}
       onKeyDown={(event) => {
         if (
           event.key !== 'Escape' ||
@@ -770,7 +793,12 @@ function CommentInput({
           />
           {showAvatar ? (
             <div className="flex items-start gap-2">
-              <Avatar className="mt-0.5 size-6 shrink-0">
+              <Avatar
+                className={cn(
+                  'mt-0.5 shrink-0',
+                  variant === 'inline' ? 'size-5' : 'size-6'
+                )}
+              >
                 <AvatarImage
                   alt={currentUser?.name}
                   src={currentUser?.avatarUrl}
@@ -838,8 +866,13 @@ function CommentInput({
             </EditorContainer>
           )}
 
-          {showAvatar && (
-            <div className="mt-0.5 flex items-center justify-between gap-1 ps-8">
+          {showAvatar && showToolbar && (
+            <div
+              className={cn(
+                'mt-0.5 flex items-center justify-between gap-1',
+                variant === 'inline' ? 'ps-7' : 'ps-8'
+              )}
+            >
               <div
                 className={cn(
                   'flex items-center gap-0.5 transition-opacity',
@@ -879,7 +912,11 @@ function CommentInput({
                   <PaperclipIcon className="size-3.5" />
                 </Button>
                 {mentionUsers.length > 0 ? (
-                  <DropdownMenu modal={false}>
+                  <DropdownMenu
+                    modal={false}
+                    open={mentionMenuOpen}
+                    onOpenChange={setMentionMenuOpen}
+                  >
                     <DropdownMenuTrigger>
                       <Button
                         aria-label="Mention someone"
@@ -983,7 +1020,7 @@ function CommentBody({ body }: { body: Value }) {
 
   return (
     <EditorView
-      className="min-h-0 w-auto grow px-1 py-1.5 text-sm"
+      className="min-h-0 w-auto grow px-0 py-1 text-sm"
       document={document}
       editor={getCommentBodyEditor()}
       variant="comment"
@@ -1299,48 +1336,50 @@ function CommentMessageRow({
 
   return (
     <div aria-busy={saving} data-comment-message={message.id}>
-      <div className="flex items-start gap-2">
-        <Avatar className="mt-0.5 size-5 shrink-0">
+      <div className="flex min-h-6 items-center gap-2">
+        <Avatar className="size-5 shrink-0">
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
           <AvatarFallback className="text-xs font-medium">
             {getUserInitials(user?.name)}
           </AvatarFallback>
         </Avatar>
-        <div className="min-w-0 flex-1">
-          <div className="flex min-h-6 min-w-0 items-center gap-2">
-            <h4 className="min-w-0 truncate text-sm leading-none font-semibold">
-              {user?.name ?? 'Unknown'}
-            </h4>
-            <span className="shrink-0 text-xs leading-none text-muted-foreground/80 tabular-nums">
-              {formatCommentDate(message.editedAt ?? message.createdAt)}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <h4 className="min-w-0 truncate text-sm leading-none font-semibold">
+            {user?.name ?? 'Unknown'}
+          </h4>
+          <span className="shrink-0 text-xs leading-none text-muted-foreground/80 tabular-nums">
+            {formatCommentDate(message.editedAt ?? message.createdAt)}
+          </span>
+          {message.editedAt && (
+            <span className="shrink-0 text-xs leading-none text-muted-foreground/80">
+              (edited)
             </span>
-            {saving && (
-              <span
-                aria-label="Saving"
-                className="inline-flex shrink-0"
-                role="status"
-              >
-                <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
-              </span>
-            )}
-          </div>
-          {(kind || message.editedAt || (resolved && index === 0)) && (
-            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs leading-none text-muted-foreground/80">
-              {kind && (
-                <span
-                  className={cn(
-                    'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
-                    COMMENT_KIND_STYLES[kind]
-                  )}
-                  data-comment-kind={kind}
-                  data-slot="comment-kind"
-                >
-                  {COMMENT_KIND_LABELS[kind]}
-                </span>
+          )}
+          {resolved && index === 0 && (
+            <span className="shrink-0 text-xs leading-none text-muted-foreground/80">
+              Resolved
+            </span>
+          )}
+          {kind && (
+            <span
+              className={cn(
+                'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
+                COMMENT_KIND_STYLES[kind]
               )}
-              {message.editedAt && <span>(edited)</span>}
-              {resolved && index === 0 && <span>Resolved</span>}
-            </div>
+              data-comment-kind={kind}
+              data-slot="comment-kind"
+            >
+              {COMMENT_KIND_LABELS[kind]}
+            </span>
+          )}
+          {saving && (
+            <span
+              aria-label="Saving"
+              className="inline-flex shrink-0"
+              role="status"
+            >
+              <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
+            </span>
           )}
         </div>
 
@@ -1458,11 +1497,11 @@ function CommentMessageRow({
 
       {showExcerpt && (
         <div
-          className="text-subtle-foreground relative mt-1 flex ps-[32px] text-sm"
+          className="text-subtle-foreground relative mt-1 flex ps-7 text-sm"
           data-comment-excerpt=""
         >
           {threadLength > 1 && (
-            <div className="absolute start-3 top-[5px] h-full w-0.5 shrink-0 bg-muted" />
+            <div className="absolute start-[9px] top-[5px] h-full w-0.5 shrink-0 bg-muted" />
           )}
           <div className="my-px w-[3px] shrink-0 rounded-full bg-highlight/75 dark:bg-highlight/60" />
           {excerpt && (
@@ -1473,16 +1512,16 @@ function CommentMessageRow({
 
       {question && (
         <p
-          className="relative mt-1 ps-[30px] text-xs text-muted-foreground italic"
+          className="relative mt-1 ps-7 text-xs text-muted-foreground italic"
           data-slot="comment-question"
         >
           {question}
         </p>
       )}
 
-      <div className="relative my-1 ps-[26px]">
+      <div className="relative my-1 ps-7">
         {!isLast && (
-          <div className="absolute start-3 top-0 h-full w-0.5 shrink-0 bg-muted" />
+          <div className="absolute start-[9px] top-0 h-full w-0.5 shrink-0 bg-muted" />
         )}
         {editing ? (
           <CommentInput

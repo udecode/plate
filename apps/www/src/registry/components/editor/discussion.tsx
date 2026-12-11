@@ -1074,7 +1074,7 @@ export function SuggestionDiscussionCard({
       className="relative flex flex-col"
       data-suggestion-review={group.id}
     >
-      <header className="relative flex min-h-6 items-center gap-2 pe-14">
+      <header className="flex min-h-6 items-center gap-2">
         {isAIAuthorId(group.authorId) && !user?.avatarUrl ? (
           <PlateAiIcon
             blink
@@ -1089,16 +1089,18 @@ export function SuggestionDiscussionCard({
             </AvatarFallback>
           </Avatar>
         )}
-        <span className="min-w-0 truncate text-sm leading-none font-semibold">
-          {user?.name ?? group.authorId}
-        </span>
-        <span className="shrink-0 text-xs leading-none text-muted-foreground/80 tabular-nums">
-          {formatCommentDate(createdAt)}
-        </span>
-        <span className="editor-suggestion-actions absolute end-0 top-0 flex gap-1">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="min-w-0 truncate text-sm leading-none font-semibold">
+            {user?.name ?? group.authorId}
+          </span>
+          <span className="shrink-0 text-xs leading-none text-muted-foreground/80 tabular-nums">
+            {formatCommentDate(createdAt)}
+          </span>
+        </div>
+        <div className="editor-suggestion-actions ms-auto -me-1 flex shrink-0 items-center gap-0.5">
           <Button
             aria-label="Accept suggestion"
-            className="size-6 p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:text-emerald-400"
+            className="extend-touch-target size-6 p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:text-emerald-400"
             data-ink-passthrough=""
             disabled={!canAccept}
             onClick={() => decide('accept')}
@@ -1109,7 +1111,7 @@ export function SuggestionDiscussionCard({
           </Button>
           <Button
             aria-label="Reject suggestion"
-            className="size-6 p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            className="extend-touch-target size-6 p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             data-ink-passthrough=""
             disabled={!canReject}
             onClick={() => decide('reject')}
@@ -1118,10 +1120,10 @@ export function SuggestionDiscussionCard({
           >
             <XIcon className="size-4" />
           </Button>
-        </span>
+        </div>
       </header>
 
-      <div className="relative mt-1 mb-4 flex flex-col gap-2 ps-[32px] text-sm">
+      <div className="relative mt-1 mb-1 flex flex-col gap-1.5 ps-7 text-sm">
         {descriptions.map((description, index) => (
           <p className="text-muted-foreground" key={`${index}:${description}`}>
             {description}
@@ -2866,6 +2868,10 @@ export function DiscussionPanelSuggestion({
 
   const handleActivate = () => {
     setActiveId(group.id);
+    const comments = editor.plugin(CommentsPlugin);
+    if (comments.installed && comments.api.activeIds().length > 0) {
+      comments.api.setActive([]);
+    }
     const authored = editor.plugin(AuthoredPlugin);
     if (!authored.installed) return;
 
@@ -2893,9 +2899,11 @@ export function DiscussionPanelSuggestion({
     <div
       className={cn(
         'px-4 py-3.5 transition-colors hover:bg-accent/40',
-        active && 'bg-accent/40 ring-1 ring-ring/40 ring-inset',
+        active &&
+          'bg-accent/55 ring-1 ring-foreground/25 ring-inset hover:bg-accent/55 dark:ring-foreground/30',
         className
       )}
+      data-active={active ? 'true' : undefined}
       onFocusCapture={handleActivate}
       onPointerDownCapture={handleActivate}
       ref={containerRef}

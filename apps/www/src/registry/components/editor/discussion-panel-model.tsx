@@ -9,14 +9,14 @@ import {
   RangeApi,
 } from 'platejs';
 import { type AuthoredChangeGroup, AuthoredPlugin } from 'platejs/authored';
-import { AuthoredReactPlugin } from 'platejs/authored/react';
+import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import type { CommentAttachment, CommentThread } from 'platejs/comments';
 import {
   CommentsPlugin,
   useCommentThread,
   usePendingComment,
 } from 'platejs/comments/react';
-import { useEditor } from 'platejs/react';
+import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -566,16 +566,45 @@ export function DiscussionPanelPendingComposer({
   );
 }
 
-export function DiscussionPanelThread({
-  className,
-  id,
-  isActive,
-  isPageComment = false,
-}: {
+export function DiscussionPanelThread(props: {
   className?: string;
   id: string;
   isActive: boolean;
   isPageComment?: boolean;
+}) {
+  const suggestionsInstalled = useEditorSelector(
+    (current) => current.plugin(AuthoredReactPlugin).installed,
+    { dependsOn: 'configuration' }
+  );
+
+  return suggestionsInstalled ? (
+    <SuggestionAwareDiscussionPanelThread {...props} />
+  ) : (
+    <DiscussionPanelThreadCard {...props} />
+  );
+}
+
+function SuggestionAwareDiscussionPanelThread(
+  props: React.ComponentProps<typeof DiscussionPanelThread>
+) {
+  const { setActiveId } = useActiveAuthored();
+
+  return (
+    <DiscussionPanelThreadCard
+      {...props}
+      onActivate={() => setActiveId(null)}
+    />
+  );
+}
+
+function DiscussionPanelThreadCard({
+  className,
+  id,
+  isActive,
+  isPageComment = false,
+  onActivate,
+}: React.ComponentProps<typeof DiscussionPanelThread> & {
+  onActivate?: () => void;
 }) {
   const editor = useEditor();
   const thread = useCommentThread(id);
@@ -583,17 +612,39 @@ export function DiscussionPanelThread({
   if (!thread) return null;
 
   const isResolved = thread.resolution !== null;
+  const handleActivate = () => {
+    onActivate?.();
+    const comments = editor.plugin(CommentsPlugin);
+    if (!comments.installed) return;
+
+    const activeIds = comments.api.activeIds();
+    if (activeIds.length !== 1 || activeIds[0] !== id) {
+      comments.api.setActive([id]);
+    }
+    const attachment = comments.api.attachment(id);
+    if (attachment?.type === 'range' && attachment.status === 'attached') {
+      editor.api.dom.scrollIntoView(attachment.range, {
+        block: 'nearest',
+        scrollMargin: 72,
+        scrollMode: 'if-needed',
+      });
+    }
+  };
 
   return (
     <div
       className={cn(
         'px-4 py-3.5 transition-colors hover:bg-accent/40',
-        isActive && 'bg-accent/40 ring-1 ring-ring/40 ring-inset',
+        isActive &&
+          'bg-accent/55 ring-1 ring-foreground/25 ring-inset hover:bg-accent/55 dark:ring-foreground/30',
         isResolved && 'opacity-75 hover:opacity-100',
         isPageComment && '[&_[data-comment-excerpt]]:hidden',
         className
       )}
+      data-active={isActive ? 'true' : undefined}
       data-page-comment={isPageComment ? '' : undefined}
+      onFocusCapture={handleActivate}
+      onPointerDownCapture={handleActivate}
     >
       {isPageComment && (
         <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
