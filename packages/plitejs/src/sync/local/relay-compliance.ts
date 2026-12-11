@@ -341,6 +341,7 @@ export const createRelayComplianceMethods = (
           ? new Set(shredOptions.bucketIds)
           : null;
 
+        const lingeringChunks: Array<(typeof dekChunks)[number]> = [];
         const matchingChunks: Array<
           Readonly<{
             chunk: (typeof dekChunks)[number];
@@ -353,8 +354,6 @@ export const createRelayComplianceMethods = (
           const parsed = decodeJsonBytes(chunk.data);
 
           if (!isShreddableDekSlot(parsed)) continue;
-          // Sweep any lingering DEK slots already covered by a durable ErasureCertificate
-          // from an earlier interrupted shred without re-issuing duplicate certificates.
           if (
             isRelayTargetShreddedInLedger(
               entries,
@@ -363,7 +362,7 @@ export const createRelayComplianceMethods = (
               parsed.dekId
             )
           ) {
-            await storage.remove(chunk.key);
+            lingeringChunks.push(chunk);
             continue;
           }
           if (targetEpochs && !targetEpochs.has(parsed.epochId)) continue;
@@ -376,7 +375,7 @@ export const createRelayComplianceMethods = (
 
         const holdCheck = evaluateDualClockLegalHolds(
           entries,
-          { docId, epochIds: [...candidateEpochIds] },
+          { docId, epochIds: [...candidateEpochIds], workspaceId: spaceId },
           { now: callerNow }
         );
         const now = holdCheck.effectiveNow;
@@ -386,6 +385,12 @@ export const createRelayComplianceMethods = (
             'legal-hold-active',
             `Cannot shred relay DEKs for doc "${docId}" while active WORM legal hold(s) [${holdCheck.blockingHoldIds.join(', ')}] are in effect.`
           );
+        }
+
+        // Sweep any lingering DEK slots already covered by a durable ErasureCertificate
+        // from an earlier interrupted shred only after confirming no active legal hold blocks us.
+        for (const chunk of lingeringChunks) {
+          await storage.remove(chunk.key);
         }
 
         const destroyedKeyDigests: string[] = [];
@@ -570,10 +575,23 @@ export const createRelayComplianceMethods = (
           slot.retentionBucket,
           slot.dekId,
         ] as const;
+        const encodedSlot = encodeJsonBytes(slot);
         const existing = await storage.load(slotKey);
 
-        if (!existing) {
-          await storage.save(slotKey, encodeJsonBytes(slot));
+        if (existing) {
+          const identical =
+            existing.byteLength === encodedSlot.byteLength &&
+            existing.every((byte, idx) => byte === encodedSlot[idx]);
+
+          if (!identical) {
+            return Object.freeze({
+              message: `Conflicting DEK slot already exists for "${slot.dekId}".`,
+              ok: false,
+              reason: 'unauthorized' as const,
+            });
+          }
+        } else {
+          await storage.save(slotKey, encodedSlot);
         }
 
         return Object.freeze({ dekId: slot.dekId, ok: true });

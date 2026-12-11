@@ -35,4 +35,5 @@ export type RoomState = {
     pair?: Readonly<{ request: string; response: string }>
   ): void;
   readonly storage: RoomStorage;
+  waitUntil?(promise: Promise<unknown>): void;
 };

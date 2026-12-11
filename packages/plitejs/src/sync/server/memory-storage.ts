@@ -3,6 +3,7 @@ import type { SyncWireContract } from '../../core/sync-wire-schema';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import { readLeaseReservation } from '../wire/presence';
 import { type SyncClock, systemClock, uuidForClock } from '../wire/transport';
+import { validateComplianceAppendEntry } from './sql-storage-codecs';
 import {
   type ChangeOwner,
   type Checkpoint,
@@ -15,7 +16,6 @@ import {
   type DeletedIdRecord,
   deletedIdRecordBytes,
   hasConflictingReservationForBlocks,
-  materializeHoldStates,
   OUTBOX_DEAD_LETTER_MAX_BYTES,
   OUTBOX_DEAD_LETTER_MAX_ROWS,
   OUTBOX_MAX_BYTES,
@@ -46,7 +46,6 @@ import {
   type SyncStorageExpected,
   type SyncStorageInit,
   type SyncStorageLimits,
-  validateHoldTransition,
   type WriterMark,
 } from './storage';
 import {
@@ -1432,32 +1431,19 @@ export const createMemoryStorageWithClock = (
         name,
         async (): Promise<SyncComplianceAppendResult> => {
           const entries = complianceOf(name);
+          const rejected = await validateComplianceAppendEntry(
+            entries,
+            input,
+            options
+          );
+
+          if (rejected) return rejected;
+
           const prevHigh = complianceHighWaterByRoom.get(name) ?? 0;
           const recordedAt = Math.max(
             prevHigh,
             complianceEntryTimestamp(input)
           );
-
-          if (input.kind !== 'erasure-certificate') {
-            const holds = materializeHoldStates(entries);
-            const checked = await validateHoldTransition(
-              holds.get(input.holdId),
-              input,
-              {
-                ...(options?.trustRoots
-                  ? { trustRoots: options.trustRoots }
-                  : {}),
-              }
-            );
-
-            if (!checked.ok) {
-              return Object.freeze({
-                message: checked.reason,
-                ok: false,
-                reason: 'worm-violation' as const,
-              });
-            }
-          }
 
           entries.push(input);
           complianceHighWaterByRoom.set(name, recordedAt);
@@ -1473,8 +1459,8 @@ export const createMemoryStorageWithClock = (
       asStorageCall(() =>
         Object.freeze([...(complianceByRoom.get(name) ?? [])])
       ),
-    reset: (name, create, expected) =>
-      asStorageCall((): SyncRoomUpdateResult => {
+    reset: (name, create, expected) => {
+      const execute = (): SyncRoomUpdateResult => {
         const holdCheck = evaluateRoomHolds(
           name,
           create.holdEvalAt ?? create.checkpoint.at,
@@ -1523,7 +1509,12 @@ export const createMemoryStorageWithClock = (
         }
 
         return { ok: true, room: stored(room) };
-      }),
+      };
+
+      return create.complianceEntry
+        ? enqueueComplianceAppend(name, () => asStorageCall(execute))
+        : asStorageCall(execute);
+    },
     scopes: (name, scopeNames) =>
       asStorageCall(() => {
         const { scopes } = roomOf(name);
@@ -1817,11 +1808,12 @@ export const createMemoryStorageWithClock = (
                   ? undefined
                   : (readLeaseReservation(remap.reservation) ?? undefined);
               const { reservation: _prev, ...basePresence } = existing.presence;
+              const { reservation: _prevLease, ...baseLease } = existing;
 
               roomLeases.set(
                 remap.peer,
                 Object.freeze({
-                  ...existing,
+                  ...baseLease,
                   presence: Object.freeze({
                     ...basePresence,
                     ...(nextReservation === undefined

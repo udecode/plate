@@ -1,5 +1,6 @@
 import type { SyncGrant } from '../server/grant';
 import type { SyncConnectionSnapshot } from '../server/server';
+import { isPlainObject } from '../wire/json';
 import {
   readPresencePeerState,
   type SyncPresencePeerState,
@@ -118,24 +119,50 @@ const snapshotFromRow = (
 ): SyncConnectionSnapshot | null => {
   if (typeof row.state !== 'string') return null;
 
-  let core: CoreStateJson;
+  let parsed: unknown;
 
   try {
-    core = JSON.parse(row.state) as CoreStateJson;
+    parsed = JSON.parse(row.state);
   } catch {
     return null;
   }
 
-  if (core.kind === 'pending') {
+  if (!isPlainObject(parsed)) return null;
+
+  if (parsed.kind === 'pending') {
+    if (
+      typeof parsed.peer !== 'string' ||
+      parsed.peer.length === 0 ||
+      typeof parsed.since !== 'number' ||
+      !Number.isFinite(parsed.since)
+    ) {
+      return null;
+    }
+
     return {
-      ...(core.capabilitiesRequested
+      ...(parsed.capabilitiesRequested === true
         ? { capabilitiesRequested: true as const }
         : {}),
       kind: 'pending',
-      peer: core.peer,
-      since: core.since,
+      peer: parsed.peer,
+      since: parsed.since,
     };
   }
+
+  if (
+    parsed.kind !== 'joined' ||
+    typeof parsed.peer !== 'string' ||
+    parsed.peer.length === 0 ||
+    typeof parsed.epoch !== 'string' ||
+    typeof parsed.schema !== 'string' ||
+    typeof parsed.refused !== 'number' ||
+    !Number.isFinite(parsed.refused) ||
+    !isPlainObject(parsed.grant)
+  ) {
+    return null;
+  }
+
+  const core = parsed as unknown as Extract<CoreStateJson, { kind: 'joined' }>;
 
   let presence: SyncPresencePeerState | null = null;
 

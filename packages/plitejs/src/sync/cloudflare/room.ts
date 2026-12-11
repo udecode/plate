@@ -15,13 +15,18 @@ import {
 } from '../server/websocket';
 import type { SyncPresencePeerState } from '../wire/presence';
 import { SYNC_CLOSE, SYNC_PING, SYNC_PONG } from '../wire/protocol';
+import { type AlarmScheduler, createAlarmScheduler } from './alarm';
 import {
   type ConnectionStore,
   coreStateJsonOf,
   createConnectionStore,
 } from './connections';
 import type { RoomSocket, RoomState } from './platform';
-import { sqliteStorage } from './storage';
+import {
+  hasSqliteWakeWork,
+  readSqliteOutboxPending,
+  sqliteStorage,
+} from './storage';
 
 declare const WebSocketPair: new () => { 0: unknown; 1: RoomSocket };
 declare const WebSocketRequestResponsePair:
@@ -33,7 +38,6 @@ declare const WebSocketRequestResponsePair:
 
 const PRESENCE_FLUSH_MS = 2000;
 const META_SYNC_ALARM = 'sync_alarm';
-const META_EXTERNAL_ALARM = 'external_alarm';
 
 type Attachment = Readonly<{
   peer: string;
@@ -72,7 +76,7 @@ export class SyncRoomHost<
   /** Authoritative room server for calling `broadcast`, `listPeers`, `setPresence`, `listActorLeases`, `claimOutbox`, `ackOutbox`, `readProjectionDelta`, `commitProjectionCursor`, `updateGrant`, `disconnect`, `run`, `update`, and `resetEpoch`. */
   readonly server: TServer;
 
-  #alarmChain: Promise<void> = Promise.resolve();
+  readonly #alarms: AlarmScheduler;
   readonly #byPeer = new Map<string, RoomSocket>();
   readonly #connections: ConnectionStore;
   readonly #coreStateByPeer = new Map<string, string>();
@@ -99,21 +103,28 @@ export class SyncRoomHost<
   ) {
     this.#state = state;
     this.#connections = createConnectionStore(state.storage);
+    this.#alarms = createAlarmScheduler(
+      state.storage,
+      this.#connections,
+      META_SYNC_ALARM
+    );
     this.#onOutboxPending = hostOptions?.onOutboxPending;
 
     if (typeof serverOrFactory === 'function') {
       const created = serverOrFactory({
         onLeaseDeadline: (_room, deadline) => {
-          void this.#ensureAlarm(deadline);
+          void this.#alarms.ensureAlarm(deadline);
         },
         onOutboxDeadline: (_room, deadline) =>
-          this.#onOutboxPending ? this.#ensureAlarm(deadline) : undefined,
+          this.#onOutboxPending
+            ? this.#alarms.ensureAlarm(deadline)
+            : undefined,
         onOutboxPending: () => {
           if (!this.#onOutboxPending) return undefined;
           this.#outboxConsecutiveStalls = 0;
           this.#outboxDirty = true;
 
-          return this.#ensureAlarm(Date.now());
+          return this.#alarms.ensureAlarm(Date.now());
         },
         registerPruner: (prune) => {
           this.#pruneLeases = prune;
@@ -139,40 +150,32 @@ export class SyncRoomHost<
     const room = state.id.name;
     const now = Date.now();
     const sockets = state.getWebSockets();
-    const hasWakeWork = () => {
-      try {
-        const leaseRows = state.storage.sql
-          .exec('SELECT 1 FROM actor_leases LIMIT 1')
-          .toArray();
+    const scheduleWakeReconcile = () => {
+      const nextConnectionDeadline =
+        sockets.length > 0 ? this.#connections.nextDeadline() : null;
+      const needsStorageWake =
+        Boolean(room && this.#storage) && hasSqliteWakeWork(state.storage);
 
-        if (leaseRows.length > 0) return true;
-        if (this.#onOutboxPending) {
-          const outboxRows = state.storage.sql
-            .exec(
-              'SELECT 1 FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL LIMIT 1'
-            )
-            .toArray();
+      if (!needsStorageWake && nextConnectionDeadline === null) return;
 
-          if (outboxRows.length > 0) return true;
-        }
-      } catch {
-        // Tables not created yet on a cold room.
+      const reconcile = () =>
+        this.#reconcileOnWake(
+          room,
+          now,
+          needsStorageWake,
+          nextConnectionDeadline
+        );
+
+      if (state.blockConcurrencyWhile) {
+        void state.blockConcurrencyWhile(reconcile);
+      } else {
+        void reconcile();
       }
-
-      return false;
     };
 
     if (sockets.length === 0) {
       this.#connections.clearAll();
-      if (room && this.#storage && hasWakeWork()) {
-        const reconcile = () => this.#reconcileStorageOnWake(room, now);
-
-        if (state.blockConcurrencyWhile) {
-          void state.blockConcurrencyWhile(reconcile);
-        } else {
-          void reconcile();
-        }
-      }
+      scheduleWakeReconcile();
 
       return;
     }
@@ -191,25 +194,39 @@ export class SyncRoomHost<
         const restored = saved.get(attachment.peer);
 
         if (restored && restored.kind !== 'closed') {
-          livePeers.add(attachment.peer);
+          const displaced = this.#byPeer.get(attachment.peer);
+
+          if (displaced && displaced !== socket) {
+            const displacedHeld = this.#held.get(displaced);
+
+            if (displacedHeld) {
+              this.#removeHeld(displaced, displacedHeld);
+              // Keep the shared `sync_connections` row intact for the surviving socket.
+              displacedHeld.peer = null;
+              displacedHeld.dropped = true;
+              try {
+                displacedHeld.connection?.close();
+              } catch {
+                // Ignore close errors during displacement.
+              }
+            }
+            try {
+              displaced.close(1011, 'Superseded connection.');
+            } catch {
+              // Ignore already-closed sockets.
+            }
+          }
           this.#coreStateByPeer.set(attachment.peer, coreStateJsonOf(restored));
           this.#coreSnapshotByPeer.set(attachment.peer, restored);
           this.#hold(socket, room, restored, attachment.peer);
+          if (this.#byPeer.get(attachment.peer) === socket) {
+            livePeers.add(attachment.peer);
+          }
         } else {
           socket.close(1011, 'The room lost this connection.');
         }
       } else {
         socket.close(1011, 'The room lost this connection.');
-      }
-    }
-
-    if (room && this.#storage && hasWakeWork()) {
-      const reconcile = () => this.#reconcileStorageOnWake(room, now);
-
-      if (state.blockConcurrencyWhile) {
-        void state.blockConcurrencyWhile(reconcile);
-      } else {
-        void reconcile();
       }
     }
 
@@ -221,6 +238,8 @@ export class SyncRoomHost<
     if (stalePeers.length > 0) {
       this.#connections.removeMany(stalePeers);
     }
+
+    scheduleWakeReconcile();
   }
 
   /**
@@ -230,6 +249,8 @@ export class SyncRoomHost<
    * the next sync alarm without clobbering an earlier subclass alarm.
    */
   async alarm(): Promise<void> {
+    const scanStartEpoch = this.#alarms.epoch();
+
     this.#flushDirtyPresence();
 
     const now = Date.now();
@@ -275,29 +296,39 @@ export class SyncRoomHost<
         }
 
         if (this.#onOutboxPending && this.#storage) {
-          const before = this.#outboxPendingSnapshot(now);
+          // Quarantine expired exhausted leases before counting claimable work.
+          await this.#storage.claimOutbox(room, {
+            consumer: 'sync-room-alarm-quarantine',
+            limit: 1,
+            now,
+            topics: [],
+          });
 
-          if (before.claimable > 0) {
+          const before = readSqliteOutboxPending(this.#state.storage, now);
+
+          if (before && before.claimable > 0) {
             outboxRan = true;
             this.#outboxDirty = false;
             await this.#onOutboxPending({ room, server: this.server });
-            let after = this.#outboxPendingSnapshot(Date.now());
+            const afterNow = Date.now();
+            let after = readSqliteOutboxPending(this.#state.storage, afterNow);
 
-            if (after.claimable > 0) {
-              // Ensure expired exhausted leases are quarantined even if the callback was topic-filtered.
+            if (after && after.claimable > 0) {
               await this.#storage.claimOutbox(room, {
                 consumer: 'sync-room-alarm-quarantine',
                 limit: 1,
-                now: Date.now(),
+                now: afterNow,
                 topics: [],
               });
-              after = this.#outboxPendingSnapshot(Date.now());
+              after = readSqliteOutboxPending(this.#state.storage, Date.now());
             }
 
+            const afterClaimable = after?.claimable ?? 0;
+
             outboxMadeProgress =
-              after.claimable < before.claimable ||
-              after.firstSeq !== before.firstSeq;
-            if (outboxMadeProgress || after.claimable === 0) {
+              afterClaimable < before.claimable ||
+              (after?.oldestDueAt ?? null) !== before.oldestDueAt;
+            if (outboxMadeProgress || afterClaimable === 0) {
               this.#outboxConsecutiveStalls = 0;
             }
           }
@@ -307,15 +338,31 @@ export class SyncRoomHost<
       alarmErrored = true;
       throw error;
     } finally {
-      await this.#rearmAfterAlarm(now, {
-        alarmErrored,
-        outboxMadeProgress,
-        outboxRan,
-      });
+      await this.#alarms.rearmAfterAlarm(
+        now,
+        async () => {
+          const nextConnection = this.#connections.nextDeadline();
+          const nextLease =
+            room && this.#storage
+              ? await this.#storage.nextLeaseDeadline(room)
+              : null;
+          const nextOutbox = await this.#nextOutboxAlarmDeadline(
+            room,
+            Date.now(),
+            { alarmErrored, outboxMadeProgress, outboxRan }
+          );
+          const candidates = [nextConnection, nextLease, nextOutbox].filter(
+            (value): value is number => value !== null
+          );
+
+          return candidates.length === 0 ? null : Math.min(...candidates);
+        },
+        scanStartEpoch
+      );
     }
   }
 
-  fetch(request: Request): Response {
+  fetch(request: Request): Response | Promise<Response> {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return answer(426);
     }
@@ -365,9 +412,18 @@ export class SyncRoomHost<
     this.#drop(socket);
   }
 
-  async #reconcileStorageOnWake(room: string, now: number): Promise<void> {
-    if (!this.#storage) return;
+  async #reconcileOnWake(
+    room: string | undefined,
+    now: number,
+    needsStorageWake: boolean,
+    nextConnectionDeadline: number | null
+  ): Promise<void> {
     try {
+      if (nextConnectionDeadline !== null) {
+        await this.#alarms.ensureAlarm(nextConnectionDeadline);
+      }
+      if (!needsStorageWake || !room || !this.#storage) return;
+
       if (this.#pruneLeases) {
         await this.#pruneLeases(room, now);
       } else {
@@ -376,13 +432,13 @@ export class SyncRoomHost<
       const nextLease = await this.#storage.nextLeaseDeadline(room);
 
       if (nextLease !== null) {
-        await this.#ensureAlarm(nextLease);
+        await this.#alarms.ensureAlarm(nextLease);
       }
       if (this.#onOutboxPending) {
-        const nextOutbox = this.#nextOutboxAlarmDeadline(now);
+        const nextOutbox = await this.#nextOutboxAlarmDeadline(room, now);
 
         if (nextOutbox !== null) {
-          await this.#ensureAlarm(nextOutbox);
+          await this.#alarms.ensureAlarm(nextOutbox);
         }
       }
     } catch {
@@ -451,8 +507,6 @@ export class SyncRoomHost<
     code?: number,
     reason?: string
   ) {
-    const { peer } = held;
-
     this.#removeHeld(socket, held);
     held.dropped = true;
     try {
@@ -465,8 +519,9 @@ export class SyncRoomHost<
     } catch {
       // Ignore already-closed sockets.
     }
-    if (peer !== null) {
-      this.#connections.remove(peer);
+    if (held.peer !== null) {
+      this.#connections.remove(held.peer);
+      held.peer = null;
     }
   }
 
@@ -474,13 +529,13 @@ export class SyncRoomHost<
     const held = this.#held.get(socket);
 
     if (!held) return;
-    const { peer } = held;
 
     held.dropped = true;
     this.#removeHeld(socket, held);
     held.connection?.close();
-    if (peer !== null) {
-      this.#connections.remove(peer);
+    if (held.peer !== null) {
+      this.#connections.remove(held.peer);
+      held.peer = null;
     }
   }
 
@@ -493,6 +548,10 @@ export class SyncRoomHost<
       if (held.peer !== null) {
         const { peer } = held;
 
+        held.peer = null;
+        if (this.#byPeer.get(peer) === socket) {
+          this.#byPeer.delete(peer);
+        }
         this.#dirtyPresence.delete(peer);
         this.#coreStateByPeer.delete(peer);
         this.#coreSnapshotByPeer.delete(peer);
@@ -505,10 +564,17 @@ export class SyncRoomHost<
     const { peer } = snapshot;
 
     if (held.peer !== peer) {
-      if (held.peer !== null && this.#byPeer.get(held.peer) === socket) {
-        this.#byPeer.delete(held.peer);
+      if (held.peer !== null) {
+        if (this.#byPeer.get(held.peer) === socket) {
+          this.#byPeer.delete(held.peer);
+        }
+        this.#coreStateByPeer.delete(held.peer);
+        this.#coreSnapshotByPeer.delete(held.peer);
+        this.#dirtyPresence.delete(held.peer);
+        this.#connections.remove(held.peer);
       }
       held.peer = peer;
+      held.attached = false;
       this.#byPeer.set(peer, socket);
     }
 
@@ -565,7 +631,7 @@ export class SyncRoomHost<
         this.#dirtyPresence.delete(peer);
 
         if (deadline !== null) {
-          void this.#ensureAlarm(deadline);
+          void this.#alarms.ensureAlarm(deadline);
         }
 
         return;
@@ -574,11 +640,10 @@ export class SyncRoomHost<
       this.#coreSnapshotByPeer.set(peer, snapshot);
     }
 
+    if (snapshot.kind !== 'joined') return;
+
     // Core grant/state is unchanged: trail presence-only updates by 2 s in one transaction.
-    this.#dirtyPresence.set(
-      peer,
-      snapshot.kind === 'joined' ? snapshot.presence : null
-    );
+    this.#dirtyPresence.set(peer, snapshot.presence);
     this.#schedulePresenceFlush();
   }
 
@@ -603,109 +668,27 @@ export class SyncRoomHost<
     this.#connections.putPresenceBatch(batch);
   }
 
-  #runAlarmStep(step: () => Promise<void>): Promise<void> {
-    const next = this.#alarmChain.then(step, step);
-
-    this.#alarmChain = next.catch(() => {});
-
-    return next;
-  }
-
-  #ensureAlarm(deadline: number): Promise<void> {
-    if (typeof this.#state.storage.setAlarm !== 'function') {
-      return Promise.resolve();
-    }
-
-    return this.#runAlarmStep(async () => {
-      try {
-        const current = await this.#state.storage.getAlarm?.();
-        const lastSyncAlarm = this.#connections.getMeta(META_SYNC_ALARM);
-
-        if (
-          current !== null &&
-          current !== undefined &&
-          current !== lastSyncAlarm
-        ) {
-          // A subclass calling `setAlarm()` replaces its own previous alarm slot.
-          this.#connections.setMeta(META_EXTERNAL_ALARM, current);
-        }
-        if (current === null || current === undefined || deadline < current) {
-          await this.#state.storage.setAlarm?.(deadline);
-          this.#connections.setMeta(META_SYNC_ALARM, deadline);
-        }
-      } catch {
-        // Best-effort alarm scheduling; never crash a socket message turn.
-      }
-    });
-  }
-
-  #outboxPendingSnapshot(now: number): Readonly<{
-    claimable: number;
-    firstSeq: number | null;
-    nextDeadline: number | null;
-  }> {
-    try {
-      const [claimableRow] = this.#state.storage.sql
-        .exec(
-          'SELECT COUNT(*) AS count, MIN(seq) AS first_seq FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL AND ((claim_expires_at IS NOT NULL AND claim_expires_at <= ?) OR (claim_expires_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= ?)))',
-          now,
-          now
-        )
-        .toArray();
-      const [futureRow] = this.#state.storage.sql
-        .exec(
-          'SELECT MIN(CASE WHEN claim_expires_at IS NOT NULL AND claim_expires_at > ? THEN claim_expires_at END) AS min_claim, MIN(CASE WHEN claim_expires_at IS NULL AND next_attempt_at IS NOT NULL AND next_attempt_at > ? THEN next_attempt_at END) AS min_retry FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL',
-          now,
-          now
-        )
-        .toArray();
-      const minClaim =
-        futureRow?.min_claim === null || futureRow?.min_claim === undefined
-          ? null
-          : Number(futureRow.min_claim);
-      const minRetry =
-        futureRow?.min_retry === null || futureRow?.min_retry === undefined
-          ? null
-          : Number(futureRow.min_retry);
-      const nextDeadline =
-        minClaim === null
-          ? minRetry
-          : minRetry === null
-            ? minClaim
-            : Math.min(minClaim, minRetry);
-
-      return {
-        claimable: Number(claimableRow?.count ?? 0),
-        firstSeq:
-          claimableRow?.first_seq === null ||
-          claimableRow?.first_seq === undefined
-            ? null
-            : Number(claimableRow.first_seq),
-        nextDeadline,
-      };
-    } catch {
-      return { claimable: 0, firstSeq: null, nextDeadline: null };
-    }
-  }
-
-  #nextOutboxAlarmDeadline(
+  async #nextOutboxAlarmDeadline(
+    room: string | undefined,
     now: number,
     alarmInfo?: Readonly<{
       alarmErrored: boolean;
       outboxMadeProgress: boolean;
       outboxRan: boolean;
     }>
-  ): number | null {
-    if (!this.#onOutboxPending || !this.#storage) return null;
+  ): Promise<number | null> {
+    if (!room || !this.#onOutboxPending || !this.#storage) return null;
 
     const dirty = this.#outboxDirty;
 
     this.#outboxDirty = false;
 
-    const snap = this.#outboxPendingSnapshot(now);
-    let next: number | null = snap.nextDeadline;
+    const snap = readSqliteOutboxPending(this.#state.storage, now);
+    const futureDeadline = await this.#storage.nextOutboxDeadline(room, now);
+    let next: number | null =
+      futureDeadline !== null && futureDeadline > now ? futureDeadline : null;
 
-    if (snap.claimable > 0) {
+    if (snap && snap.claimable > 0) {
       let retryAt = now;
 
       if (!dirty && (alarmInfo?.outboxRan || alarmInfo?.alarmErrored)) {
@@ -728,70 +711,6 @@ export class SyncRoomHost<
 
     return next;
   }
-
-  #rearmAfterAlarm(
-    now: number,
-    alarmInfo?: Readonly<{
-      alarmErrored: boolean;
-      outboxMadeProgress: boolean;
-      outboxRan: boolean;
-    }>
-  ): Promise<void> {
-    if (typeof this.#state.storage.setAlarm !== 'function') {
-      return Promise.resolve();
-    }
-
-    return this.#runAlarmStep(async () => {
-      try {
-        const room = this.#state.id.name;
-        const nextConnection = this.#connections.nextDeadline();
-        const nextLease =
-          room && this.#storage
-            ? await this.#storage.nextLeaseDeadline(room)
-            : null;
-        const nextOutbox = this.#nextOutboxAlarmDeadline(Date.now(), alarmInfo);
-        const candidates = [nextConnection, nextLease, nextOutbox].filter(
-          (value): value is number => value !== null
-        );
-        const nextSync =
-          candidates.length === 0 ? null : Math.min(...candidates);
-        const lastSyncAlarm = this.#connections.getMeta(META_SYNC_ALARM);
-        const savedExternal = this.#connections.getMeta(META_EXTERNAL_ALARM);
-        const current = await this.#state.storage.getAlarm?.();
-        let futureExternal: number | null = null;
-
-        if (savedExternal !== null && savedExternal > now) {
-          futureExternal = savedExternal;
-        }
-        if (
-          current !== null &&
-          current !== undefined &&
-          current > now &&
-          current !== lastSyncAlarm
-        ) {
-          futureExternal = current;
-        }
-
-        if (
-          nextSync !== null &&
-          (futureExternal === null || nextSync <= futureExternal)
-        ) {
-          this.#connections.setMeta(META_EXTERNAL_ALARM, futureExternal);
-          await this.#state.storage.setAlarm?.(nextSync);
-          this.#connections.setMeta(META_SYNC_ALARM, nextSync);
-        } else if (futureExternal !== null) {
-          await this.#state.storage.setAlarm?.(futureExternal);
-          this.#connections.setMeta(META_EXTERNAL_ALARM, null);
-          this.#connections.setMeta(META_SYNC_ALARM, null);
-        } else {
-          this.#connections.setMeta(META_EXTERNAL_ALARM, null);
-          this.#connections.setMeta(META_SYNC_ALARM, null);
-        }
-      } catch {
-        // Best-effort alarm scheduling; never crash an alarm turn.
-      }
-    });
-  }
 }
 
 export type InternalSyncRoomOptions<
@@ -800,13 +719,13 @@ export type InternalSyncRoomOptions<
   TEditor extends AnyEditor = Editor<V, TPlugins>,
 > = Omit<
   InternalSyncServerOptions<V, TPlugins, TEditor>,
-  'hostHooks' | 'storage' | 'unload'
+  'storage' | 'unload'
 > &
   SyncRoomHostOptions<SyncServer<TEditor>>;
 
 /**
- * A Durable Object class that holds one sync room, named by the object's
- * name, in the object's SQLite storage.
+ * Creates a Cloudflare Durable Object class backed by SQLite storage and
+ * hibernatable WebSockets for one collaborative sync room.
  */
 export const syncRoom = <
   V extends Value = Value,
@@ -814,25 +733,31 @@ export const syncRoom = <
   TEditor extends AnyEditor = Editor<V, TPlugins>,
 >(
   options: InternalSyncRoomOptions<V, TPlugins, TEditor>
-): new (state: RoomState, env: unknown) => SyncRoomHost<SyncServer<TEditor>> =>
-  class SyncRoom extends SyncRoomHost<SyncServer<TEditor>> {
-    constructor(state: RoomState, _env: unknown) {
-      const { onOutboxPending, ...serverOptions } = options;
+): new (
+  state: RoomState,
+  env: unknown
+) => SyncRoomHost<SyncServer<TEditor>> => {
+  const { onOutboxPending, ...serverOptions } = options;
 
+  return class SyncRoom extends SyncRoomHost<SyncServer<TEditor>> {
+    constructor(state: RoomState) {
       super(
         state,
-        (hooks) => {
-          const roomStorage = sqliteStorage(state.id.name ?? '', state.storage);
-          const server = createSyncServer({
-            ...serverOptions,
-            hostHooks: hooks,
-            storage: roomStorage,
-            unload: 'host',
-          });
+        (hostHooks) => {
+          const storage = sqliteStorage(state.id.name ?? '', state.storage);
 
-          return { server, storage: roomStorage };
+          return {
+            server: createSyncServer({
+              ...serverOptions,
+              hostHooks,
+              storage,
+              unload: 'host',
+            }),
+            storage,
+          };
         },
         onOutboxPending ? { onOutboxPending } : undefined
       );
     }
   };
+};
