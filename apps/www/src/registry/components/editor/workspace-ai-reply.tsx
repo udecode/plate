@@ -18,6 +18,7 @@ import {
   SquareIcon,
 } from 'lucide-react';
 import {
+  BaseCodeBlockPlugin,
   BaseLinkPlugin,
   ElementApi,
   NodeApi,
@@ -26,6 +27,7 @@ import {
 } from 'platejs';
 import type { AgentMemoryEntry } from 'platejs/ai/memory';
 import { projectDeck } from 'platejs/deck';
+import { renderMermaidFlowchartSvg, svgToSafeDataUrl } from 'platejs/explainer';
 import { type MarkdownStream, MarkdownPlugin } from 'platejs/markdown';
 import { type Editor, createEditor, type useCreateEditor } from 'platejs/react';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
@@ -37,6 +39,8 @@ import remarkMath from 'remark-math';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { mermaidRenderer } from '@/registry/components/editor/code-block-diagram-mermaid';
+import { CodeBlockElementStatic } from '@/registry/components/editor/code-block-static';
 import {
   type DeckLayoutPlan,
   compileSlidePlanToPlateBlocks,
@@ -76,6 +80,133 @@ export const ReplyCitationsContext = React.createContext<ReplyCitations | null>(
   null
 );
 
+const ReplyStreamingContext = React.createContext(false);
+
+const MAX_REPLY_MERMAID_CACHE = 64;
+const replyMermaidCache = new Map<string, string>();
+
+const cacheReplyMermaidUrl = (source: string, url: string) => {
+  if (replyMermaidCache.size >= MAX_REPLY_MERMAID_CACHE) {
+    const oldest = replyMermaidCache.keys().next().value;
+
+    if (oldest !== undefined) replyMermaidCache.delete(oldest);
+  }
+  replyMermaidCache.set(source, url);
+};
+
+const toSafeReplyMermaidUrl = (svg: string): string | null => {
+  if (!/<svg[\s>]/i.test(svg)) return null;
+
+  const safe = svgToSafeDataUrl(svg, {
+    maxBytes: 512 * 1024,
+    maxNodes: 8000,
+  });
+
+  return safe.ok ? safe.url : null;
+};
+
+function ReplyMermaidDiagram({
+  props,
+  source,
+}: {
+  props: EditorElementProps<typeof BaseCodeBlockPlugin>;
+  source: string;
+}) {
+  const cachedUrl = replyMermaidCache.get(source) ?? null;
+  const [result, setResult] = React.useState<Readonly<{
+    failed: boolean;
+    source: string;
+    url: string | null;
+  }> | null>(null);
+  const current = result?.source === source ? result : null;
+  const url = cachedUrl ?? current?.url ?? null;
+  const failed = !url && current?.failed === true;
+
+  React.useEffect(() => {
+    if (cachedUrl) return undefined;
+
+    const controller = new AbortController();
+
+    void Promise.resolve()
+      .then(() => mermaidRenderer.render(source, { signal: controller.signal }))
+      .then(toSafeReplyMermaidUrl)
+      .catch(() => null)
+      .then((renderedUrl) => {
+        if (renderedUrl) return renderedUrl;
+
+        const fallback = renderMermaidFlowchartSvg(source);
+
+        return fallback.ok ? fallback.url : null;
+      })
+      .then((resolvedUrl) => {
+        if (controller.signal.aborted) return;
+
+        if (resolvedUrl) {
+          cacheReplyMermaidUrl(source, resolvedUrl);
+          setResult({ failed: false, source, url: resolvedUrl });
+        } else {
+          setResult({ failed: true, source, url: null });
+        }
+      });
+
+    return () => controller.abort();
+  }, [cachedUrl, source]);
+
+  if (failed) return <CodeBlockElementStatic {...props} />;
+
+  return (
+    <EditorElement
+      {...props}
+      attributes={{ ...props.attributes, dir: 'ltr' }}
+      className="my-2"
+    >
+      {url ? (
+        <figure
+          className="mx-auto flex w-fit max-w-full justify-center rounded-sm bg-white p-3 ring-1 ring-border/60 dark:bg-zinc-100"
+          contentEditable={false}
+          data-slot="code-block-diagram"
+          data-state="ready"
+        >
+          {/* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] Sanitized SVG travels only as a data: URL in <img>, never inline markup. */}
+          <img
+            alt="Mermaid diagram"
+            className="max-h-96 max-w-full"
+            draggable={false}
+            src={url}
+          />
+        </figure>
+      ) : (
+        <div
+          className="rounded-md border border-border/60 bg-muted/30 px-4 py-6 text-center text-xs text-muted-foreground"
+          contentEditable={false}
+          data-slot="code-block-diagram"
+          data-state="loading"
+        >
+          Drawing…
+        </div>
+      )}
+    </EditorElement>
+  );
+}
+
+/** Draws Mermaid code blocks as sanitized diagrams once finished streaming. */
+export function ReplyCodeBlockStatic(
+  props: EditorElementProps<typeof BaseCodeBlockPlugin>
+) {
+  const streaming = React.useContext(ReplyStreamingContext);
+  const language = (props.element.language ?? '').trim().toLowerCase();
+
+  if (streaming || (language !== 'mermaid' && language !== 'mmd')) {
+    return <CodeBlockElementStatic {...props} />;
+  }
+
+  const source = NodeApi.string(props.element);
+
+  if (!source.trim()) return <CodeBlockElementStatic {...props} />;
+
+  return <ReplyMermaidDiagram props={props} source={source} />;
+}
+
 /** Draws `prompt-cite-ref://<n>` links as citation chips, other links as usual. */
 export function ReplyLinkStatic(
   props: EditorElementProps<typeof BaseLinkPlugin>
@@ -104,16 +235,23 @@ export const REPLY_LINK_SCHEMES = [
   'prompt-cite-ref',
 ];
 
-/** The static kit for replies, whose links also take inline citation chips. */
+/** The static kit for replies, with inline citation chips and Mermaid diagrams. */
 export const REPLY_MARKDOWN_PLUGINS = [
-  ...BaseEditorKit.map((plugin) =>
-    plugin.name === BaseLinkPlugin.name
-      ? BaseLinkPlugin.configure({
-          component: ReplyLinkStatic,
-          initialState: { allowedSchemes: REPLY_LINK_SCHEMES },
-        })
-      : plugin
-  ),
+  ...BaseEditorKit.map((plugin) => {
+    if (plugin.name === BaseLinkPlugin.name) {
+      return BaseLinkPlugin.configure({
+        component: ReplyLinkStatic,
+        initialState: { allowedSchemes: REPLY_LINK_SCHEMES },
+      });
+    }
+    if (plugin.name === BaseCodeBlockPlugin.name) {
+      return BaseCodeBlockPlugin.configure({
+        component: ReplyCodeBlockStatic,
+      });
+    }
+
+    return plugin;
+  }),
   // Disable single-dollar inline math so currency values ($18, $432) never parse as LaTeX.
   MarkdownPlugin.configure({
     initialState: {
@@ -232,41 +370,43 @@ export function WorkspaceAiMarkdown({
   const endWithoutText = streaming && lastPathKey === null;
 
   return (
-    <ReplyCitationsContext value={replyCitations}>
-      <div
-        className="min-w-0 text-foreground"
-        data-slot="workspace-ai-markdown"
-        data-state={streaming ? 'streaming' : 'done'}
-        ref={wrapperRef}
-      >
-        {fragment ? (
-          <EditorStatic
-            className={cn(
-              'text-sm leading-relaxed break-words [&_[data-slot=editor-content]]:p-0',
-              '[&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4):first-child]:mt-0 [&_:is(h3,h4)]:text-sm [&_h1]:text-base [&_h2]:text-[0.9375rem]',
-              '[&_:is(ul,ol)]:my-1 [&_blockquote]:my-1.5 [&_blockquote]:py-0 [&_code]:mx-0 [&_code]:box-decoration-clone [&_code]:px-[0.3em] [&_code]:py-[0.05em] [&_code]:text-[0.85em] [&_p]:my-0 [&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-xs',
-              streaming &&
-                '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-1.5 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-foreground/60 [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
-            )}
-            editor={editor}
-            fragment={fragment}
-            variant="none"
-          />
-        ) : (
-          <p className="leading-relaxed break-words whitespace-pre-wrap">
-            {markdown}
-          </p>
-        )}
-        {/* Stays mounted so the preview's `:last-child` styles never shift. */}
-        <span
-          className={cn(
-            'size-1.5 animate-pulse rounded-full bg-foreground/60 align-middle',
-            endWithoutText ? 'inline-block' : 'hidden'
+    <ReplyStreamingContext value={streaming}>
+      <ReplyCitationsContext value={replyCitations}>
+        <div
+          className="min-w-0 text-foreground"
+          data-slot="workspace-ai-markdown"
+          data-state={streaming ? 'streaming' : 'done'}
+          ref={wrapperRef}
+        >
+          {fragment ? (
+            <EditorStatic
+              className={cn(
+                'text-sm leading-relaxed break-words [&_[data-slot=editor-content]]:p-0',
+                '[&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4):first-child]:mt-0 [&_:is(h3,h4)]:text-sm [&_h1]:text-base [&_h2]:text-[0.9375rem]',
+                '[&_:is(ul,ol)]:my-1 [&_blockquote]:my-1.5 [&_blockquote]:py-0 [&_code]:mx-0 [&_code]:box-decoration-clone [&_code]:px-[0.3em] [&_code]:py-[0.05em] [&_code]:text-[0.85em] [&_p]:my-0 [&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-xs',
+                streaming &&
+                  '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-1.5 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-foreground/60 [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
+              )}
+              editor={editor}
+              fragment={fragment}
+              variant="none"
+            />
+          ) : (
+            <p className="leading-relaxed break-words whitespace-pre-wrap">
+              {markdown}
+            </p>
           )}
-          data-editor-streaming-end={endWithoutText ? '' : undefined}
-        />
-      </div>
-    </ReplyCitationsContext>
+          {/* Stays mounted so the preview's `:last-child` styles never shift. */}
+          <span
+            className={cn(
+              'size-1.5 animate-pulse rounded-full bg-foreground/60 align-middle',
+              endWithoutText ? 'inline-block' : 'hidden'
+            )}
+            data-editor-streaming-end={endWithoutText ? '' : undefined}
+          />
+        </div>
+      </ReplyCitationsContext>
+    </ReplyStreamingContext>
   );
 }
 
@@ -428,6 +568,7 @@ export function DeckPreviewCard({
               '[&_strong]:font-semibold [&_strong]:text-foreground',
               '[&_table]:my-1.5 [&_table]:w-full [&_table]:text-[11px] [&_td]:px-2 [&_td]:py-1 [&_th]:px-2 [&_th]:py-1',
               '[&_pre]:my-1 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:p-2 [&_pre]:text-[11px]',
+              '[&_[data-slot=code-block-diagram]]:my-1 [&_[data-slot=code-block-diagram]]:p-2 [&_[data-slot=code-block-diagram]_img]:max-h-28',
               '[&_[data-editor-node=element][role=listitem]]:my-0.5'
             )}
             editor={markdownEditor}
