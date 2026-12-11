@@ -30,6 +30,10 @@ import { type MarkdownStream, MarkdownPlugin } from 'platejs/markdown';
 import { type Editor, createEditor, type useCreateEditor } from 'platejs/react';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
+import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
+import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -110,6 +114,17 @@ export const REPLY_MARKDOWN_PLUGINS = [
         })
       : plugin
   ),
+  // Disable single-dollar inline math so currency values ($18, $432) never parse as LaTeX.
+  MarkdownPlugin.configure({
+    initialState: {
+      remarkPlugins: [
+        [remarkMath, { singleDollarTextMath: false }],
+        remarkGfm,
+        remarkCjkFriendly,
+        remarkCjkFriendlyGfmStrikethrough,
+      ],
+    },
+  }),
   InertRemoteMediaPlugin,
 ];
 
@@ -229,7 +244,7 @@ export function WorkspaceAiMarkdown({
             className={cn(
               'text-sm leading-relaxed break-words [&_[data-slot=editor-content]]:p-0',
               '[&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4):first-child]:mt-0 [&_:is(h3,h4)]:text-sm [&_h1]:text-base [&_h2]:text-[0.9375rem]',
-              '[&_:is(ul,ol)]:my-1 [&_blockquote]:my-1.5 [&_blockquote]:py-0 [&_p]:my-0 [&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-xs',
+              '[&_:is(ul,ol)]:my-1 [&_blockquote]:my-1.5 [&_blockquote]:py-0 [&_code]:mx-0 [&_code]:box-decoration-clone [&_code]:px-[0.3em] [&_code]:py-[0.05em] [&_code]:text-[0.85em] [&_p]:my-0 [&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-xs',
               streaming &&
                 '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-1.5 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-foreground/60 [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
             )}
