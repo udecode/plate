@@ -58,6 +58,7 @@ import {
 import { isSyncRefusal } from 'platejs/sync';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -91,6 +92,7 @@ import {
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { useOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
 import {
   getUserInitials,
   isAIAuthorId,
@@ -1634,6 +1636,157 @@ const useMarginAnchor = (
   return enabled ? state : { margin: false, reserve: false };
 };
 
+const NARROW_VIEWPORT_QUERY = '(max-width: 639px)';
+
+const matchNarrowViewport = (view: Window | null) =>
+  view && 'matchMedia' in view ? view.matchMedia(NARROW_VIEWPORT_QUERY) : null;
+
+/** Phone-width windows show discussions in a bottom sheet, not a popover. */
+const useNarrowViewport = (view: Window | null) => {
+  const subscribe = React.useCallback(
+    (onChange: () => void) => {
+      const query = matchNarrowViewport(view);
+
+      query?.addEventListener('change', onChange);
+
+      return () => query?.removeEventListener('change', onChange);
+    },
+    [view]
+  );
+
+  return React.useSyncExternalStore(
+    subscribe,
+    () => matchNarrowViewport(view)?.matches ?? false,
+    () => false
+  );
+};
+
+const CHILD_LAYER_SELECTOR =
+  '[role="menu"], [role="listbox"], [role="alertdialog"]';
+
+/**
+ * A modal bottom sheet for phone-width windows. The native dialog traps focus,
+ * keeps the page inert behind its backdrop and gives focus back on close.
+ */
+function DiscussionSheet({
+  children,
+  container,
+  onDismiss,
+  onFocus,
+  onOpen,
+  ref,
+  title,
+}: {
+  children: React.ReactNode;
+  container: Element | DocumentFragment;
+  onDismiss: () => void;
+  onFocus: React.FocusEventHandler<HTMLDivElement>;
+  onOpen: () => void;
+  ref: React.RefObject<HTMLDivElement | null>;
+  title: string;
+}) {
+  const titleId = React.useId();
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
+  const dismissRef = React.useRef(onDismiss);
+  const openRef = React.useRef(onOpen);
+
+  useIsomorphicLayoutEffect(() => {
+    dismissRef.current = onDismiss;
+    openRef.current = onOpen;
+  });
+
+  // Closing before React removes the node lets the browser restore focus.
+  useIsomorphicLayoutEffect(() => {
+    const dialog = dialogRef.current;
+
+    if (!dialog) return undefined;
+
+    try {
+      if (!dialog.open) dialog.showModal();
+    } catch {
+      dialog.setAttribute('open', '');
+    }
+    ref.current?.focus({ preventScroll: true });
+    openRef.current();
+
+    // The panel fills the dialog, so only a backdrop tap targets the dialog.
+    // Escape is the keyboard path, through `cancel`.
+    const onBackdropClick = (event: MouseEvent) => {
+      if (event.target === dialog) dismissRef.current();
+    };
+
+    dialog.addEventListener('click', onBackdropClick);
+
+    return () => {
+      dialog.removeEventListener('click', onBackdropClick);
+      if (dialog.open) dialog.close();
+    };
+  }, [ref]);
+
+  return createPortal(
+    <dialog
+      aria-labelledby={titleId}
+      className="fixed inset-x-0 top-auto bottom-0 m-0 hidden max-h-[min(72dvh,calc(100dvh-4.5rem))] w-full max-w-none animate-in flex-col overflow-hidden overscroll-contain rounded-t-2xl border-0 bg-popover p-0 pb-[env(safe-area-inset-bottom)] text-popover-foreground shadow-xl ring-1 ring-border fade-in-0 outline-none [animation-duration:200ms] [animation-timing-function:cubic-bezier(0.32,0.72,0,1)] slide-in-from-bottom-4 backdrop:bg-black/25 open:flex motion-reduce:animate-none"
+      data-discussion-popover=""
+      data-discussion-sheet=""
+      data-editor-keep-selection-visible
+      onCancel={(event) => {
+        // Escape closes an open menu first, and the sheet decides itself.
+        event.preventDefault();
+        if (
+          !event.currentTarget.ownerDocument.querySelector(CHILD_LAYER_SELECTOR)
+        ) {
+          onDismiss();
+        }
+      }}
+      ref={dialogRef}
+    >
+      <div
+        className="flex min-h-0 flex-1 flex-col outline-none"
+        onFocus={onFocus}
+        ref={ref}
+        tabIndex={-1}
+      >
+        <div
+          aria-hidden
+          className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-muted-foreground/25"
+        />
+        <div className="flex shrink-0 touch-none items-center justify-between border-b border-border/60 px-4 py-2.5">
+          <h2 className="text-sm font-semibold" id={titleId}>
+            {title}
+          </h2>
+          <Button
+            aria-label="Close discussion"
+            className="extend-touch-target -me-2 text-muted-foreground"
+            onClick={onDismiss}
+            size="icon-sm"
+            variant="ghost"
+          >
+            <XIcon />
+          </Button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {children}
+        </div>
+      </div>
+    </dialog>,
+    container
+  );
+}
+
+const sheetTitleOf = (items: readonly DiscussionItem[]) => {
+  const plural = items.length > 1;
+
+  if (items.every((item) => item.kind === 'suggestion')) {
+    return plural ? 'Suggestions' : 'Suggestion';
+  }
+  if (items.every((item) => item.kind === 'comment')) {
+    return plural ? 'Comments' : 'Comment';
+  }
+
+  return 'Comments & suggestions';
+};
+
 function DiscussionPopover({
   activeSuggestionId,
   editableRef,
@@ -2364,6 +2517,205 @@ function DiscussionPopover({
     (element: Element) => store.isBlockTrigger(element),
     [store]
   );
+  const narrow = useNarrowViewport(
+    editableElement?.ownerDocument.defaultView ?? null
+  );
+  const sheetContainer = useOverlayPortalContainer(editableElement);
+  const dismiss = () => {
+    if (blockedInteractionsRef.current.size > 0) return;
+
+    setSubmitHandoff(null);
+    setPlacedAnchor(null);
+    store.clearTarget();
+    if (effectivePending) comments.cancel();
+    if (!commentsPanel.open && activeItems.length > 0) {
+      comments.setActive([]);
+    }
+    setActiveSuggestionId?.(null);
+  };
+  const handleFocus = (event: React.FocusEvent<HTMLDivElement>) => {
+    const onControl = event.target !== event.currentTarget;
+
+    focusedControlRef.current = onControl ? event.target : null;
+    if (onControl && effectivePending) {
+      releasedPendingRef.current = effectivePending;
+    }
+    if (onControl && !effectivePending && submitHandoff?.focusPending) {
+      setSubmitHandoff((previous) =>
+        previous ? { ...previous, focusPending: false } : null
+      );
+    }
+  };
+  const content =
+    effectivePending && pendingId !== null ? (
+      <NewComment
+        autoFocus={placedAnchor === anchorElement}
+        focusEditor={focusEditor}
+        key={pendingId}
+        onCreated={(threadId, token) => {
+          setSubmitHandoff((previous) => {
+            if (!previous || previous.token !== token) return previous;
+            if (!comments.activeIds().includes(threadId)) return null;
+            return {
+              ...previous,
+              threadId,
+            };
+          });
+        }}
+        onInteractionChange={(blocked) => {
+          const key = `pending:${pendingId}`;
+          setInteractionBlocked(
+            key,
+            blocked && pendingIdRef.current === pendingId
+          );
+        }}
+        onSubmitFailed={(token) => {
+          setSubmitHandoff((previous) => {
+            if (!previous) return null;
+            if (token === -1) return null;
+            if (previous.token !== token) return previous;
+            // Keep handoff alive if a remote-first upsert already opened and locked the new thread.
+            if (
+              previous.threadId !== null &&
+              comments.activeIds().includes(previous.threadId)
+            ) {
+              return previous;
+            }
+            return null;
+          });
+        }}
+        onSubmitStart={() => {
+          submitTokenRef.current += 1;
+          const token = submitTokenRef.current;
+          setSubmitHandoff({
+            focusPending: true,
+            keepMargin: marginAnchor,
+            knownThreadIds: new Set(comments.getSnapshot().threadIds),
+            pending: effectivePending,
+            threadId: null,
+            token,
+          });
+          return token;
+        }}
+        pending={effectivePending}
+        pendingRoot={
+          effectivePendingRange
+            ? RangeApi.start(effectivePendingRange).root
+            : undefined
+        }
+      />
+    ) : (
+      <>
+        {shownItems.map((item, index) => (
+          <React.Fragment key={`${item.kind}-${item.id}`}>
+            <div className="p-4">
+              <DiscussionCard
+                autoFocusReply={
+                  item.kind === 'comment' && item.id === autoFocusThreadId
+                }
+                item={item}
+                onInteractionChange={(blocked) =>
+                  setInteractionBlocked(`${item.kind}-${item.id}`, blocked)
+                }
+                onDecisionApplied={() => {
+                  if (item.kind === 'suggestion') {
+                    const remainingActiveIds = comments
+                      .activeIds()
+                      .filter((id) => {
+                        const attachment = comments.attachment(id);
+
+                        if (attachment?.type === 'range') {
+                          return attachment.status === 'attached';
+                        }
+                        if (attachment?.type === 'change' && suggestions) {
+                          return attachment.status === 'pending';
+                        }
+
+                        return false;
+                      });
+
+                    comments.setActive(remainingActiveIds);
+
+                    const activeGroupStillPending =
+                      activeSuggestionId !== null &&
+                      Boolean(
+                        editor
+                          .plugin(AuthoredPlugin)
+                          .read.groupOf(activeSuggestionId)
+                      );
+
+                    if (!activeGroupStillPending) {
+                      setActiveSuggestionId?.(null);
+                    }
+
+                    if (
+                      !snapshot.target &&
+                      remainingActiveIds.length === 0 &&
+                      !activeGroupStillPending
+                    ) {
+                      focusEditor();
+                      return;
+                    }
+
+                    requestAnimationFrame(() => {
+                      popoverRef.current?.focus();
+                    });
+                    return;
+                  }
+                  popoverRef.current?.focus();
+                }}
+                onThreadAction={restoreFocusAfterThreadAction}
+              />
+            </div>
+            {(index < shownItems.length - 1 ||
+              (visibleActiveItems.length === 0 &&
+                shownItems.length < visibleTargetItems.length)) && (
+              <Separator data-discussion-separator="" />
+            )}
+          </React.Fragment>
+        ))}
+        {visibleActiveItems.length === 0 &&
+          shownItems.length < visibleTargetItems.length && (
+            <div className="p-3">
+              <Button
+                className="w-full"
+                onClick={() =>
+                  setPagination({
+                    count: Math.min(
+                      visibleCount + DISCUSSION_PAGE_SIZE,
+                      visibleTargetItems.length
+                    ),
+                    targetKey,
+                  })
+                }
+                size="sm"
+                variant="ghost"
+              >
+                Show more discussion items
+              </Button>
+            </div>
+          )}
+      </>
+    );
+
+  if (narrow) {
+    return (
+      <div data-discussion-root="">
+        {open && sheetContainer && (
+          <DiscussionSheet
+            container={sheetContainer}
+            onDismiss={dismiss}
+            onFocus={handleFocus}
+            onOpen={() => setPlacedAnchor(anchorElement)}
+            ref={popoverRef}
+            title={effectivePending ? 'New comment' : sheetTitleOf(shownItems)}
+          >
+            {effectivePending ? <div className="p-2">{content}</div> : content}
+          </DiscussionSheet>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -2382,17 +2734,7 @@ function DiscussionPopover({
         modal={false}
         open={open}
         onOpenChange={(nextOpen) => {
-          if (nextOpen) return;
-          if (blockedInteractionsRef.current.size > 0) return;
-
-          setSubmitHandoff(null);
-          setPlacedAnchor(null);
-          store.clearTarget();
-          if (effectivePending) comments.cancel();
-          if (!commentsPanel.open && activeItems.length > 0) {
-            comments.setActive([]);
-          }
-          setActiveSuggestionId?.(null);
+          if (!nextOpen) dismiss();
         }}
       >
         {anchorElement && <FloatingPopoverAnchor element={anchorElement} />}
@@ -2425,19 +2767,7 @@ function DiscussionPopover({
               focusEditor();
             }
           }}
-          onFocus={(event) => {
-            const onControl = event.target !== event.currentTarget;
-
-            focusedControlRef.current = onControl ? event.target : null;
-            if (onControl && effectivePending) {
-              releasedPendingRef.current = effectivePending;
-            }
-            if (onControl && !effectivePending && submitHandoff?.focusPending) {
-              setSubmitHandoff((previous) =>
-                previous ? { ...previous, focusPending: false } : null
-              );
-            }
-          }}
+          onFocus={handleFocus}
           onInitialFocus={(event) => event.preventDefault()}
           onPointerDown={(event) => {
             const release = new AbortController();
@@ -2460,162 +2790,7 @@ function DiscussionPopover({
           side={marginAnchor ? 'right' : 'bottom'}
           sideOffset={marginAnchor ? 0 : undefined}
         >
-          {effectivePending && pendingId !== null ? (
-            <NewComment
-              autoFocus={placedAnchor === anchorElement}
-              focusEditor={focusEditor}
-              key={pendingId}
-              onCreated={(threadId, token) => {
-                setSubmitHandoff((previous) => {
-                  if (!previous || previous.token !== token) return previous;
-                  if (!comments.activeIds().includes(threadId)) return null;
-                  return {
-                    ...previous,
-                    threadId,
-                  };
-                });
-              }}
-              onInteractionChange={(blocked) => {
-                const key = `pending:${pendingId}`;
-                setInteractionBlocked(
-                  key,
-                  blocked && pendingIdRef.current === pendingId
-                );
-              }}
-              onSubmitFailed={(token) => {
-                setSubmitHandoff((previous) => {
-                  if (!previous) return null;
-                  if (token === -1) return null;
-                  if (previous.token !== token) return previous;
-                  // Keep handoff alive if a remote-first upsert already opened and locked the new thread.
-                  if (
-                    previous.threadId !== null &&
-                    comments.activeIds().includes(previous.threadId)
-                  ) {
-                    return previous;
-                  }
-                  return null;
-                });
-              }}
-              onSubmitStart={() => {
-                submitTokenRef.current += 1;
-                const token = submitTokenRef.current;
-                setSubmitHandoff({
-                  focusPending: true,
-                  keepMargin: marginAnchor,
-                  knownThreadIds: new Set(comments.getSnapshot().threadIds),
-                  pending: effectivePending,
-                  threadId: null,
-                  token,
-                });
-                return token;
-              }}
-              pending={effectivePending}
-              pendingRoot={
-                effectivePendingRange
-                  ? RangeApi.start(effectivePendingRange).root
-                  : undefined
-              }
-            />
-          ) : (
-            <>
-              {shownItems.map((item, index) => (
-                <React.Fragment key={`${item.kind}-${item.id}`}>
-                  <div className="p-4">
-                    <DiscussionCard
-                      autoFocusReply={
-                        item.kind === 'comment' && item.id === autoFocusThreadId
-                      }
-                      item={item}
-                      onInteractionChange={(blocked) =>
-                        setInteractionBlocked(
-                          `${item.kind}-${item.id}`,
-                          blocked
-                        )
-                      }
-                      onDecisionApplied={() => {
-                        if (item.kind === 'suggestion') {
-                          const remainingActiveIds = comments
-                            .activeIds()
-                            .filter((id) => {
-                              const attachment = comments.attachment(id);
-
-                              if (attachment?.type === 'range') {
-                                return attachment.status === 'attached';
-                              }
-                              if (
-                                attachment?.type === 'change' &&
-                                suggestions
-                              ) {
-                                return attachment.status === 'pending';
-                              }
-
-                              return false;
-                            });
-
-                          comments.setActive(remainingActiveIds);
-
-                          const activeGroupStillPending =
-                            activeSuggestionId !== null &&
-                            Boolean(
-                              editor
-                                .plugin(AuthoredPlugin)
-                                .read.groupOf(activeSuggestionId)
-                            );
-
-                          if (!activeGroupStillPending) {
-                            setActiveSuggestionId?.(null);
-                          }
-
-                          if (
-                            !snapshot.target &&
-                            remainingActiveIds.length === 0 &&
-                            !activeGroupStillPending
-                          ) {
-                            focusEditor();
-                            return;
-                          }
-
-                          requestAnimationFrame(() => {
-                            popoverRef.current?.focus();
-                          });
-                          return;
-                        }
-                        popoverRef.current?.focus();
-                      }}
-                      onThreadAction={restoreFocusAfterThreadAction}
-                    />
-                  </div>
-                  {(index < shownItems.length - 1 ||
-                    (visibleActiveItems.length === 0 &&
-                      shownItems.length < visibleTargetItems.length)) && (
-                    <Separator data-discussion-separator="" />
-                  )}
-                </React.Fragment>
-              ))}
-              {visibleActiveItems.length === 0 &&
-                shownItems.length < visibleTargetItems.length && (
-                  <div className="p-3">
-                    <Button
-                      className="w-full"
-                      onClick={() =>
-                        setPagination({
-                          count: Math.min(
-                            visibleCount + DISCUSSION_PAGE_SIZE,
-                            visibleTargetItems.length
-                          ),
-                          targetKey,
-                        })
-                      }
-                      size="sm"
-                      variant="ghost"
-                    >
-                      Show more discussion items
-                    </Button>
-                  </div>
-                )}
-            </>
-          )}
+          {content}
         </FloatingPopoverContent>
       </FloatingPopover>
     </div>

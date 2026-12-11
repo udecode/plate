@@ -1,49 +1,28 @@
 'use client';
 
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseCommentsPlugin } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
 import { BaseLintPlugin, type LintRule } from 'platejs/lint';
-import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
+import { useEditor } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
 import { cn } from '@/lib/utils';
-import { CopilotKit } from '@/registry/components/editor/copilot';
-import {
-  Editor,
-  EditorContainer,
-  EditorFrame,
-} from '@/registry/components/editor/editor';
-import {
-  FloatingDiscussionKit,
-  FloatingDiscussionSlots,
-} from '@/registry/components/editor/floating-discussion';
-import { readFloatingDiscussionItems } from '@/registry/components/editor/floating-discussion-layout';
+import { RichTextEditor } from '@/registry/blocks/editor-ai/components/editor/rich-text-editor';
 import {
   commaSpacing,
   fillerWords,
   isProse,
   LintKit,
 } from '@/registry/components/editor/lint';
-import { LockKit } from '@/registry/components/editor/lock';
-import { EditorKit } from '@/registry/components/editor/plugins';
-import { TooltipProvider } from '@/registry/components/editor/tooltip';
-import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import { HOME_MAYA_COLOR } from './home-apps';
 import {
   HOME_DOCS_PRESENCE,
-  HOME_DOCS_THREAD,
   HOME_USERS,
   homeDocsComments,
   homeDocsValue,
 } from './home-content';
 
 const MAYA_DWELL_MS = 3600;
-
-// The margin column for discussion cards appears from this container width.
-const MARGIN_COLUMN_MIN = 560;
 const MAYA_LABEL_WIDTH = 44;
 
 type Box = Readonly<{
@@ -329,161 +308,65 @@ const HOME_DOCS_LINT_RULES: readonly LintRule[] = [
   commaSpacing,
 ];
 
-/**
- * Opens the seeded thread with its reply box, without taking page focus. A
- * narrow editor shows the open thread as a sheet over the text, so it stays
- * closed there.
- */
-function OpenThread({
-  compact,
-  container,
-}: {
-  compact: boolean;
-  container: HTMLElement | null;
-}) {
+/** Runs the home page's compliance and style rules once the editor mounts. */
+function RunDocsLint() {
   const editor = useEditor();
 
   React.useEffect(() => {
-    const minWidth = compact ? MARGIN_COLUMN_MIN : 860;
-
-    if (!container || container.clientWidth < minWidth) return;
-
-    editor.plugin(CommentsPlugin).api.setActive([HOME_DOCS_THREAD]);
-  }, [compact, container, editor]);
+    editor.plugin(BaseLintPlugin).api.run(HOME_DOCS_LINT_RULES);
+  }, [editor]);
 
   return null;
 }
-
-const hasMarginCards = (editor: ReturnType<typeof useCreateEditor>) =>
-  readFloatingDiscussionItems(editor, {
-    authoredPlugin: AuthoredPlugin,
-    commentsPlugin: BaseCommentsPlugin,
-    includeSuggestions: true,
-  }).length > 0;
-
-/**
- * Whether any open comment, pending suggestion or draft comment needs the
- * margin column, read from the same stores the column reads.
- */
-const useHasMarginCards = (editor: ReturnType<typeof useCreateEditor>) => {
-  const [cards, setCards] = React.useState(() => hasMarginCards(editor));
-
-  React.useEffect(() => {
-    let frame = 0;
-    const schedule = () => {
-      if (frame) return;
-
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        setCards(hasMarginCards(editor));
-      });
-    };
-    const { api: comments } = editor.plugin(CommentsPlugin);
-    const unsubscribes = [
-      comments.subscribeThreads(schedule),
-      comments.subscribeAttachments(schedule),
-      comments.subscribeSnapshot(schedule),
-      editor.subscribeCommit((commit) => {
-        if (commit.changed.hasAny('document')) schedule();
-      }),
-      editor.plugin(AuthoredPlugin).api.subscribeChanges(schedule),
-    ];
-
-    schedule();
-
-    return () => {
-      cancelAnimationFrame(frame);
-      for (const unsubscribe of unsubscribes) unsubscribe();
-    };
-  }, [editor]);
-
-  return cards;
-};
-
-const DOCS_PLUGINS = [
-  ...EditorKit,
-  ...CopilotKit,
-  ...FloatingDiscussionKit,
-  ...LintKit,
-  ...LockKit,
-  CommentsPlugin.configure({
-    initialState: { initialComments: homeDocsComments },
-    slots: FloatingDiscussionSlots,
-  }),
-];
 
 /**
  * The one live editor on the home page. `compact` is the bento tile: no fixed
  * toolbar and tighter type. The same instance grows into the full stage.
  */
 export function HomeDocsEditor({ compact }: { compact: boolean }) {
-  const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
-  const editor = useCreateEditor({
-    initialValue: homeDocsValue,
-    plugins: DOCS_PLUGINS,
-    userId: 'user',
-  });
-  const cards = useHasMarginCards(editor);
-
-  React.useEffect(() => {
-    editor.plugin(BaseLintPlugin).api.run(HOME_DOCS_LINT_RULES);
-  }, [editor]);
-
   return (
-    <TooltipProvider>
-      <UserDirectoryProvider initialUsers={HOME_USERS}>
-        <EditorRoot editor={editor} authored={{ intent: 'edit' }}>
-          <EditorFrame
-            className={cn(
-              // Accept, Reject and Resolve stay on screen instead of on hover.
-              '@container [&_.editor-comment-actions]:pointer-events-auto [&_.editor-comment-actions]:opacity-100',
-              // The `ai` author hashes to the rust slot, which reads as an
-              // error beside a strikethrough; its edits take the indigo slot.
-              '[&_[data-editor-authored-author=ai]]:[--editor-suggestion-5:var(--editor-suggestion-7)]',
-              // The tile keeps one reply box, on the comment thread.
-              compact &&
-                '[&_[data-comment-excerpt]]:hidden [&_[data-slot=fixed-toolbar]]:hidden [&_[data-suggestion-review]_.mb-4]:mb-0 [&_[data-suggestion-review]_[data-slot=comment-composer]]:hidden',
-              // The tile's margin column is narrow, so the AI card drops its
-              // avatar indent and sets its rationale smaller. On short screens
-              // the thread drops its reply box so both cards fit the tile.
-              compact &&
-                '[&_[data-suggestion-review]>div]:ps-0 [&_[data-slot=suggestion-reason]]:py-1.5 [&_[data-slot=suggestion-reason]]:text-[13px] [@media(max-height:1000px)]:[&_[data-comment-thread]>div:nth-of-type(n+2)]:hidden'
-            )}
-            data-compact={compact ? '' : undefined}
-          >
-            <EditorContainer ref={setContainer}>
-              <Editor
-                aria-label="Docs editor"
-                className={cn(
-                  'min-w-0 [&_h1]:mt-0',
-                  // The start padding clears the block gutter, which hangs
-                  // 22px left of each block and holds the lock on §8.4.
-                  compact
-                    ? 'ps-9 pe-5 pt-4 pb-6 text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
-                    : 'ps-5 pe-4 pt-6 pb-16 sm:ps-[max(2.25rem,calc(50%-470px))] sm:pe-6 sm:pt-8',
-                  // The margin column is reserved only while it has cards.
-                  // Clearing the last one eases the text back to full width;
-                  // a new card reserves the column at once so it never opens
-                  // as a popover first.
-                  cards
-                    ? compact
-                      ? '@min-[560px]:pe-[264px]'
-                      : '@min-[860px]:pe-[max(324px,calc(50%-170px))]'
-                    : [
-                        'transition-[padding] duration-300 ease-out motion-reduce:transition-none',
-                        compact
-                          ? '@min-[560px]:pe-9'
-                          : '@min-[860px]:ps-[max(2.25rem,calc(50%-340px))] @min-[860px]:pe-[max(2.25rem,calc(50%-340px))]',
-                      ]
-                )}
-                variant="none"
-              />
-            </EditorContainer>
-            <MayaPresence compact={compact} container={container} />
-            <OpenThread compact={compact} container={container} />
-          </EditorFrame>
-        </EditorRoot>
-      </UserDirectoryProvider>
-    </TooltipProvider>
+    <RichTextEditor
+      editorAriaLabel="Docs editor"
+      editorClassName={cn(
+        '[&_h1]:mt-0',
+        // The start padding clears the block gutter, which hangs 22px left of
+        // each block and holds the lock on §8.4.
+        compact
+          ? 'ps-9 pe-5 pt-4 pb-6 text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
+          : 'ps-5 pe-4 pt-6 pb-16 sm:ps-[max(2.25rem,calc(50%-470px))] sm:pe-6 sm:pt-8',
+        // The margin column is reserved only while it has cards. Clearing the
+        // last one eases the text back to full width; a new card reserves the
+        // column at once so it never opens as a popover first.
+        'group-data-[has-margin-cards=false]/docs-frame:transition-[padding] group-data-[has-margin-cards=false]/docs-frame:duration-300 group-data-[has-margin-cards=false]/docs-frame:ease-out group-data-[has-margin-cards=false]/docs-frame:motion-reduce:transition-none',
+        compact
+          ? 'group-data-[has-margin-cards=false]/docs-frame:@min-[560px]:pe-9 group-data-[has-margin-cards=true]/docs-frame:@min-[560px]:pe-[264px]'
+          : 'group-data-[has-margin-cards=false]/docs-frame:@min-[860px]:ps-[max(2.25rem,calc(50%-340px))] group-data-[has-margin-cards=false]/docs-frame:@min-[860px]:pe-[max(2.25rem,calc(50%-340px))] group-data-[has-margin-cards=true]/docs-frame:@min-[860px]:pe-[max(324px,calc(50%-170px))]'
+      )}
+      editorVariant="none"
+      enableBlockLock
+      floatingDiscussion
+      frameClassName={cn(
+        // The tile keeps one reply box, on the comment thread.
+        compact &&
+          '[&_[data-comment-excerpt]]:hidden [&_[data-slot=fixed-toolbar]]:hidden [&_[data-suggestion-review]_.mb-4]:mb-0 [&_[data-suggestion-review]_[data-slot=comment-composer]]:hidden',
+        // The tile's margin column is narrow, so the AI card drops its avatar
+        // indent and sets its rationale smaller. On short screens the thread
+        // drops its reply box so both cards fit the tile.
+        compact &&
+          '[&_[data-suggestion-review]>div]:ps-0 [&_[data-slot=suggestion-reason]]:py-1.5 [&_[data-slot=suggestion-reason]]:text-[13px] [@media(max-height:1000px)]:[&_[data-comment-thread]>div:nth-of-type(n+2)]:hidden'
+      )}
+      frameProps={{ 'data-compact': compact ? '' : undefined }}
+      initialComments={homeDocsComments}
+      initialUsers={HOME_USERS}
+      initialValue={homeDocsValue}
+      plugins={LintKit}
+      presenceSlot={({ container }) => (
+        <>
+          <RunDocsLint />
+          <MayaPresence compact={compact} container={container} />
+        </>
+      )}
+      showSettings={false}
+    />
   );
 }

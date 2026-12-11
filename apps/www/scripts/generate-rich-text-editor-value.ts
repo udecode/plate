@@ -36,7 +36,7 @@ const bob = withFixedNow(1_789_665_010_637, () => {
   const current = createEditor({
     plugins,
     initialValue: { children: base },
-    userId: 'bob',
+    userId: 'ai',
   });
   current.update((tx) => {
     const offset = 'Review and refine content seamlessly. Use  or to '.length;
@@ -59,7 +59,7 @@ const charlie = withFixedNow(1_789_665_010_644, () => {
   const current = createEditor({
     plugins,
     initialValue: bob.read.value(),
-    userId: 'charlie',
+    userId: 'user',
   });
   current.update((tx) => {
     overlapChangeId = tx.authored.propose();
@@ -77,7 +77,7 @@ const editor = withFixedNow(1_789_665_010_655, () => {
   const current = createEditor({
     plugins,
     initialValue: charlie.read.value(),
-    userId: 'alice',
+    userId: 'user',
   });
   current.update((tx) => {
     tx.authored.propose();

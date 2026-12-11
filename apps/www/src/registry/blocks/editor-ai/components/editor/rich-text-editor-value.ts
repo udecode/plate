@@ -499,61 +499,65 @@ export const richTextEditorValue: EditorDocumentValue = {
       ],
     },
     {
-      level: 3,
-      type: 'heading',
-      id: 'fill.33',
+      type: 'callout',
+      variant: 'note',
+      locked: true,
+      id: 'locked.callout',
       children: [
         {
-          text: 'How Plate Compares',
+          type: 'paragraph',
+          id: 'locked.callout.p',
+          children: [
+            {
+              bold: true,
+              text: 'This note is locked.',
+            },
+            {
+              text: ' Typing, deleting and dragging are refused here, while the text stays selectable. Unlock it from the block menu.',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      level: 3,
+      type: 'heading',
+      id: 'kits.heading',
+      children: [
+        {
+          text: 'Included Out of the Box',
         },
       ],
     },
     {
       type: 'paragraph',
-      id: 'fill.34',
+      id: 'kits.intro',
       children: [
         {
-          text: 'Plate offers many features out-of-the-box as free, open-source plugins.',
+          text: 'Every feature in this editor ships as open-source MIT code you install and own.',
         },
       ],
     },
     {
       type: 'table',
-      id: 'fill.35',
+      id: 'kits.table',
       children: [
         {
           type: 'tableRow',
-          id: 'fill.36',
+          id: 'kits.row0',
           children: [
             {
               header: true,
               type: 'tableCell',
-              id: 'fill.37',
+              id: 'kits.row0.cell0',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.38',
+                  id: 'kits.row0.cell0.p',
                   children: [
                     {
                       bold: true,
-                      text: 'Feature',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              header: true,
-              type: 'tableCell',
-              id: 'fill.39',
-              children: [
-                {
-                  type: 'paragraph',
-                  id: 'fill.40',
-                  children: [
-                    {
-                      bold: true,
-                      text: 'Plate (Free & OSS)',
+                      text: 'Capability',
                     },
                   ],
                 },
@@ -562,15 +566,32 @@ export const richTextEditorValue: EditorDocumentValue = {
             {
               header: true,
               type: 'tableCell',
-              id: 'fill.41',
+              id: 'kits.row0.cell1',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.42',
+                  id: 'kits.row0.cell1.p',
                   children: [
                     {
                       bold: true,
-                      text: 'Tiptap',
+                      text: 'Kit',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              header: true,
+              type: 'tableCell',
+              id: 'kits.row0.cell2',
+              children: [
+                {
+                  type: 'paragraph',
+                  id: 'kits.row0.cell2.p',
+                  children: [
+                    {
+                      bold: true,
+                      text: 'How to Try',
                     },
                   ],
                 },
@@ -580,18 +601,25 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
-          id: 'fill.43',
+          id: 'kits.row1',
           children: [
             {
               type: 'tableCell',
-              id: 'fill.44',
+              id: 'kits.row1.cell0',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.45',
+                  id: 'kits.row1.cell0.p',
                   children: [
                     {
-                      text: 'AI',
+                      type: 'link',
+                      url: '/docs/ai',
+                      id: 'kits.ai.link',
+                      children: [
+                        {
+                          text: 'AI Assistance',
+                        },
+                      ],
                     },
                   ],
                 },
@@ -599,15 +627,22 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
-              id: 'fill.46',
+              id: 'kits.row1.cell1',
               children: [
                 {
-                  textAlign: 'center',
                   type: 'paragraph',
-                  id: 'fill.47',
+                  id: 'kits.row1.cell1.p',
                   children: [
                     {
-                      text: '✅',
+                      code: true,
+                      text: 'AIKit',
+                    },
+                    {
+                      text: ' + ',
+                    },
+                    {
+                      code: true,
+                      text: 'CopilotKit',
                     },
                   ],
                 },
@@ -615,14 +650,28 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
-              id: 'fill.48',
+              id: 'kits.row1.cell2',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.49',
+                  id: 'kits.row1.cell2.p',
                   children: [
                     {
-                      text: 'Paid Extension',
+                      text: 'Press ',
+                    },
+                    {
+                      kbd: true,
+                      text: '⌘+J',
+                    },
+                    {
+                      text: ', or ',
+                    },
+                    {
+                      kbd: true,
+                      text: 'Space',
+                    },
+                    {
+                      text: ' on an empty line',
                     },
                   ],
                 },
@@ -632,18 +681,25 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
-          id: 'fill.50',
+          id: 'kits.row2',
           children: [
             {
               type: 'tableCell',
-              id: 'fill.51',
+              id: 'kits.row2.cell0',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.52',
+                  id: 'kits.row2.cell0.p',
                   children: [
                     {
-                      text: 'Comments',
+                      type: 'link',
+                      url: '/docs/comment',
+                      id: 'kits.discussion.link',
+                      children: [
+                        {
+                          text: 'Comments & Suggestions',
+                        },
+                      ],
                     },
                   ],
                 },
@@ -651,15 +707,15 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
-              id: 'fill.53',
+              id: 'kits.row2.cell1',
               children: [
                 {
-                  textAlign: 'center',
                   type: 'paragraph',
-                  id: 'fill.54',
+                  id: 'kits.row2.cell1.p',
                   children: [
                     {
-                      text: '✅',
+                      code: true,
+                      text: 'FloatingDiscussionKit',
                     },
                   ],
                 },
@@ -667,14 +723,14 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
-              id: 'fill.55',
+              id: 'kits.row2.cell2',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.56',
+                  id: 'kits.row2.cell2.p',
                   children: [
                     {
-                      text: 'Paid Extension',
+                      text: 'Accept, reject or reply on the cards in the margin',
                     },
                   ],
                 },
@@ -684,18 +740,25 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
-          id: 'fill.57',
+          id: 'kits.row3',
           children: [
             {
               type: 'tableCell',
-              id: 'fill.58',
+              id: 'kits.row3.cell0',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.59',
+                  id: 'kits.row3.cell0.p',
                   children: [
                     {
-                      text: 'Suggestions',
+                      type: 'link',
+                      url: '/docs/lock',
+                      id: 'kits.lock.link',
+                      children: [
+                        {
+                          text: 'Block Locking',
+                        },
+                      ],
                     },
                   ],
                 },
@@ -703,15 +766,15 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
-              id: 'fill.60',
+              id: 'kits.row3.cell1',
               children: [
                 {
-                  textAlign: 'center',
                   type: 'paragraph',
-                  id: 'fill.61',
+                  id: 'kits.row3.cell1.p',
                   children: [
                     {
-                      text: '✅',
+                      code: true,
+                      text: 'LockKit',
                     },
                   ],
                 },
@@ -719,14 +782,14 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
-              id: 'fill.62',
+              id: 'kits.row3.cell2',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.63',
+                  id: 'kits.row3.cell2.p',
                   children: [
                     {
-                      text: 'Paid Add-on',
+                      text: 'Try typing in the locked note above',
                     },
                   ],
                 },
@@ -736,18 +799,25 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
-          id: 'fill.64',
+          id: 'kits.row4',
           children: [
             {
               type: 'tableCell',
-              id: 'fill.65',
+              id: 'kits.row4.cell0',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.66',
+                  id: 'kits.row4.cell0.p',
                   children: [
                     {
-                      text: 'DOCX Import & Export',
+                      type: 'link',
+                      url: '/docs/markdown',
+                      id: 'kits.formats.link',
+                      children: [
+                        {
+                          text: 'DOCX & Markdown',
+                        },
+                      ],
                     },
                   ],
                 },
@@ -755,15 +825,18 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
-              id: 'fill.67',
+              id: 'kits.row4.cell1',
               children: [
                 {
-                  textAlign: 'center',
                   type: 'paragraph',
-                  id: 'fill.68',
+                  id: 'kits.row4.cell1.p',
                   children: [
                     {
-                      text: '✅',
+                      code: true,
+                      text: 'MarkdownKit',
+                    },
+                    {
+                      text: ' + Word paste',
                     },
                   ],
                 },
@@ -771,14 +844,14 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
-              id: 'fill.69',
+              id: 'kits.row4.cell2',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.70',
+                  id: 'kits.row4.cell2.p',
                   children: [
                     {
-                      text: 'Paid Add-on',
+                      text: 'Paste from Word, or paste Markdown',
                     },
                   ],
                 },
@@ -788,18 +861,25 @@ export const richTextEditorValue: EditorDocumentValue = {
         },
         {
           type: 'tableRow',
-          id: 'fill.71',
+          id: 'kits.row5',
           children: [
             {
               type: 'tableCell',
-              id: 'fill.72',
+              id: 'kits.row5.cell0',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.73',
+                  id: 'kits.row5.cell0.p',
                   children: [
                     {
-                      text: 'Page Layout & Pagination',
+                      type: 'link',
+                      url: '/docs/sync',
+                      id: 'kits.sync.link',
+                      children: [
+                        {
+                          text: 'Real-time Sync',
+                        },
+                      ],
                     },
                   ],
                 },
@@ -807,15 +887,15 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
-              id: 'fill.74',
+              id: 'kits.row5.cell1',
               children: [
                 {
-                  textAlign: 'center',
                   type: 'paragraph',
-                  id: 'fill.75',
+                  id: 'kits.row5.cell1.p',
                   children: [
                     {
-                      text: '✅',
+                      code: true,
+                      text: 'platejs/sync',
                     },
                   ],
                 },
@@ -823,118 +903,14 @@ export const richTextEditorValue: EditorDocumentValue = {
             },
             {
               type: 'tableCell',
-              id: 'fill.76',
+              id: 'kits.row5.cell2',
               children: [
                 {
                   type: 'paragraph',
-                  id: 'fill.77',
+                  id: 'kits.row5.cell2.p',
                   children: [
                     {
-                      text: 'Paid ($149+/mo)',
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-        {
-          type: 'tableRow',
-          id: 'fill.78',
-          children: [
-            {
-              type: 'tableCell',
-              id: 'fill.79',
-              children: [
-                {
-                  type: 'paragraph',
-                  id: 'fill.80',
-                  children: [
-                    {
-                      text: 'Offline Oplog & E2EE',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              type: 'tableCell',
-              id: 'fill.81',
-              children: [
-                {
-                  textAlign: 'center',
-                  type: 'paragraph',
-                  id: 'fill.82',
-                  children: [
-                    {
-                      text: '✅',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              type: 'tableCell',
-              id: 'fill.83',
-              children: [
-                {
-                  type: 'paragraph',
-                  id: 'fill.84',
-                  children: [
-                    {
-                      text: 'DIY / Cloud TLS',
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-        {
-          type: 'tableRow',
-          id: 'fill.85',
-          children: [
-            {
-              type: 'tableCell',
-              id: 'fill.86',
-              children: [
-                {
-                  type: 'paragraph',
-                  id: 'fill.87',
-                  children: [
-                    {
-                      text: 'Real-time Collaboration',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              type: 'tableCell',
-              id: 'fill.88',
-              children: [
-                {
-                  textAlign: 'center',
-                  type: 'paragraph',
-                  id: 'fill.89',
-                  children: [
-                    {
-                      text: '✅',
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              type: 'tableCell',
-              id: 'fill.90',
-              children: [
-                {
-                  type: 'paragraph',
-                  id: 'fill.91',
-                  children: [
-                    {
-                      text: 'MIT (Hocuspocus) / Cloud',
+                      text: 'Connect a sync server to edit together',
                     },
                   ],
                 },
