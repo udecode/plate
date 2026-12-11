@@ -230,50 +230,53 @@ function CreateClientInner({
 
   const activeCanvas = config.view === 'sink' ? 'sink' : config.editor;
 
+  const measureSwitcherFade = React.useCallback(() => {
+    const el = switcherRef.current;
+
+    if (!el) return;
+
+    const max = el.scrollWidth - el.clientWidth;
+
+    if (max <= 1) {
+      setSwitcherFade((current) =>
+        current.start || current.end ? { end: false, start: false } : current
+      );
+
+      return;
+    }
+
+    const offset = Math.abs(el.scrollLeft);
+    const start = offset > 1;
+    const end = max - offset > 1;
+
+    setSwitcherFade((current) =>
+      current.start === start && current.end === end ? current : { end, start }
+    );
+  }, []);
+
   React.useEffect(() => {
     const el = switcherRef.current;
 
     if (!el) return undefined;
 
-    const measure = () => {
-      const max = el.scrollWidth - el.clientWidth;
-
-      if (max <= 1) {
-        setSwitcherFade((current) =>
-          current.start || current.end ? { end: false, start: false } : current
-        );
-
-        return;
-      }
-
-      const offset = Math.abs(el.scrollLeft);
-      const start = offset > 1;
-      const end = max - offset > 1;
-
-      setSwitcherFade((current) =>
-        current.start === start && current.end === end
-          ? current
-          : { end, start }
-      );
-    };
-
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(measureSwitcherFade);
 
     observer.observe(el);
-    el.addEventListener('scroll', measure, { passive: true });
-    measure();
+    el.addEventListener('scroll', measureSwitcherFade, { passive: true });
+    measureSwitcherFade();
 
     return () => {
       observer.disconnect();
-      el.removeEventListener('scroll', measure);
+      el.removeEventListener('scroll', measureSwitcherFade);
     };
-  }, []);
+  }, [measureSwitcherFade]);
 
   React.useEffect(() => {
     switcherRef.current
       ?.querySelector<HTMLElement>('[data-active="true"]')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [activeCanvas]);
+    measureSwitcherFade();
+  }, [activeCanvas, measureSwitcherFade]);
 
   const switcherMaskClass =
     switcherFade.start && switcherFade.end
@@ -321,7 +324,7 @@ function CreateClientInner({
               ref={switcherRef}
               aria-label="Preview view"
               className={cn(
-                'no-scrollbar flex items-center justify-start gap-0.5 overflow-x-auto p-1.5 pe-6 md:justify-end md:pe-1.5',
+                'no-scrollbar flex scroll-ps-8 scroll-pe-14 items-center justify-start gap-0.5 overflow-x-auto p-1.5 md:justify-end',
                 switcherMaskClass
               )}
               data-slot="preview-switcher"
