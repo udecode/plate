@@ -7,7 +7,7 @@ export function CodeLeafStatic(props: EditorLeafProps<typeof BaseCodePlugin>) {
     <EditorLeaf
       {...props}
       as="code"
-      className="rounded-md bg-muted px-[0.3em] py-[0.2em] font-mono text-sm whitespace-pre-wrap"
+      className="rounded-md border border-border/60 bg-muted px-[0.25em] py-[0.15em] font-mono text-sm whitespace-pre-wrap"
     >
       {props.children}
     </EditorLeaf>

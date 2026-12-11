@@ -578,14 +578,14 @@ export function CreateSink({ kit }: { kit: CreateSinkKit }) {
                 >
                   <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
                     <div className="flex min-w-0 items-center gap-2">
-                      <AvatarGroup>
-                        <Avatar size="sm">
-                          <AvatarFallback className="bg-primary/15 text-xs font-medium text-primary">
+                      <AvatarGroup className="-space-x-1">
+                        <Avatar className="ring-2 ring-background" size="sm">
+                          <AvatarFallback className="bg-muted text-xs font-medium text-muted-foreground">
                             A
                           </AvatarFallback>
                         </Avatar>
-                        <Avatar size="sm">
-                          <AvatarFallback className="text-xs font-medium">
+                        <Avatar className="ring-2 ring-background" size="sm">
+                          <AvatarFallback className="bg-muted text-xs font-medium text-muted-foreground">
                             B
                           </AvatarFallback>
                         </Avatar>

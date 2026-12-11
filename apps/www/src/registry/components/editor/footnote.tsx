@@ -315,7 +315,7 @@ export function FootnoteReferenceElement(
     <EditorElement
       {...props}
       as="sup"
-      className="group/footnote-ref mx-0.5 align-super"
+      className="group/footnote-ref align-super"
       attributes={{
         ...props.attributes,
         contentEditable: false,
@@ -343,7 +343,7 @@ export function FootnoteReferenceElement(
               data-state={isResolved ? 'resolved' : 'unresolved'}
               title={isResolved ? undefined : 'No definition'}
               className={cn(
-                'cursor-pointer rounded-xs px-0.5 font-medium text-foreground text-xs underline decoration-foreground/40 underline-offset-2 hover:bg-accent hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 group-data-[nav-target=true]/footnote-ref:bg-highlight/30',
+                'cursor-pointer rounded-xs px-px font-medium text-foreground text-xs underline decoration-foreground/40 underline-offset-2 hover:bg-accent hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 group-data-[nav-target=true]/footnote-ref:bg-highlight/30',
                 'data-[state=unresolved]:border data-[state=unresolved]:border-amber-500/60 data-[state=unresolved]:border-dashed data-[state=unresolved]:bg-amber-500/10 data-[state=unresolved]:text-amber-800 dark:data-[state=unresolved]:text-amber-300',
                 'in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/footnote-ref:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/footnote-ref:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=text]/footnote-ref:ring-offset-1 group-data-[editor-selection-mode~=collapsed]/footnote-ref:ring-2 group-data-[editor-selection-mode~=collapsed]/footnote-ref:ring-ring group-data-[editor-selection-mode~=collapsed]/footnote-ref:ring-offset-1'
               )}

@@ -20,7 +20,7 @@ A lossless **CommonMark + GFM** editor with live shortcuts, *inline formatting*,
 - [x] Switch cleanly between Rich and Source views
 - [ ] Connect \`value\` and \`onChange\` to your storage layer
 
-> Type \`# \`, \`> \`, \`- [ ] \`, \`---\` or \`\` \`\`\`ts \`\` directly in Rich mode to format as you write.
+> Type \`#\`, \`>\`, \`- [ ]\`, \`---\`, or \`\` \`\`\`ts \`\` directly in Rich mode to format as you write.
 
 \`\`\`ts
 export function saveDocument(slug: string, markdown: string) {

@@ -68,7 +68,7 @@ export function SinkFixedToolbarButtons({ kit }: { kit: SinkCardKit }) {
   } = kit;
 
   return (
-    <div className="flex w-max min-w-full shrink-0 items-center">
+    <>
       <ToolbarGroup>
         <UndoToolbarButton />
         <RedoToolbarButton />
@@ -141,7 +141,7 @@ export function SinkFixedToolbarButtons({ kit }: { kit: SinkCardKit }) {
       <ToolbarGroup>
         <ModeToolbarButton />
       </ToolbarGroup>
-    </div>
+    </>
   );
 }
 

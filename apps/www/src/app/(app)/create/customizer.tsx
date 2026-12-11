@@ -691,7 +691,7 @@ function GetCode({
           Get Code
         </button>
       </DialogTrigger>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] min-w-0 grid-cols-[minmax(0,1fr)] gap-5 overflow-x-hidden overflow-y-auto p-4 sm:max-w-xl sm:p-6">
+      <DialogContent className="top-[12dvh] max-h-[calc(88dvh-1rem)] min-w-0 translate-y-0 grid-cols-[minmax(0,1fr)] gap-5 overflow-x-hidden overflow-y-auto p-4 sm:top-[18dvh] sm:max-h-[calc(82dvh-1rem)] sm:max-w-xl sm:p-6">
         <DialogHeader>
           <DialogTitle>Get Code</DialogTitle>
           <DialogDescription>

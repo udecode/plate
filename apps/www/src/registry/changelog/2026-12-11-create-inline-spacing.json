@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-create-inline-spacing",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-create-inline-spacing.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Tighten inline code, footnote reference, and Markdown starter spacing",
+  "targets": [
+    {
+      "name": "code",
+      "files": ["apps/www/src/registry/components/editor/code.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-static",
+      "files": ["apps/www/src/registry/components/editor/code-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "footnote",
+      "files": ["apps/www/src/registry/components/editor/footnote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "footnote-static",
+      "files": ["apps/www/src/registry/components/editor/footnote-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-markdown",
+      "files": [
+        "apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx",
+        "apps/www/src/registry/blocks/editor-markdown/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-code-tighten-inline-footnote-reference-fa015a85",
+      "kind": "fix",
+      "summary": "Tighten inline code, footnote reference, and Markdown starter spacing",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "code",
+        "code-static",
+        "footnote",
+        "footnote-static",
+        "editor-markdown"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-create-inline-spacing",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

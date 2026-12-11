@@ -117,6 +117,7 @@ function CreateClientInner({
   );
   const [previewReady, setPreviewReady] = React.useState(false);
   const frameRef = React.useRef<HTMLIFrameElement>(null);
+  const switcherRef = React.useRef<HTMLDivElement>(null);
   const shortcutRef = React.useRef<
     ((action: CreateShortcutAction) => void) | null
   >(null);
@@ -225,6 +226,12 @@ function CreateClientInner({
 
   const activeCanvas = config.view === 'sink' ? 'sink' : config.editor;
 
+  React.useEffect(() => {
+    switcherRef.current
+      ?.querySelector<HTMLElement>('[data-active="true"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeCanvas]);
+
   return (
     <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden section-soft [--customizer-width:--spacing(48)] [--gap:--spacing(4)] md:[--gap:--spacing(6)] 2xl:[--customizer-width:--spacing(56)]">
       <div
@@ -258,8 +265,9 @@ function CreateClientInner({
             />
           </div>
           <div
+            ref={switcherRef}
             aria-label="Preview view"
-            className="relative z-20 no-scrollbar flex shrink-0 items-center justify-center gap-0.5 overflow-x-auto border-t bg-background p-1.5 md:justify-end"
+            className="relative z-20 no-scrollbar flex shrink-0 items-center justify-start gap-0.5 overflow-x-auto border-t bg-background p-1.5 md:justify-end"
             data-slot="preview-switcher"
             role="group"
           >
