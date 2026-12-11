@@ -27,6 +27,7 @@ import {
   type HistorySettlement,
   type Selection,
   SelectionApi,
+  type SnapshotInput,
   type TextSelection,
   type TxDeclaredMethod,
   txLocate,
@@ -50,6 +51,7 @@ import {
 import {
   collapseDocumentElementPropertyWrites,
   collapseHistoryRegisterSteps,
+  documentChangeBetween,
   filterDocumentChangeRegisterKeys,
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
@@ -111,6 +113,7 @@ import {
   isBuildingTransactionSpec,
   isInTransaction,
   isSingleStepHistoryReplay,
+  normalizeSnapshotDocumentValue,
   withSingleStepHistoryReplay,
   type EditorHistoryEntry,
   type EditorHistoryHeadRoots,
@@ -151,13 +154,13 @@ import { countCoreWork } from '../core/work';
 import { isProposeOnlyView } from '../editor-runtime-view';
 import { getSelection } from '../interfaces/editor';
 import { EditorLensError } from '../interfaces/lens';
-import { type Batch, History } from './history';
+import { type Batch, History, type HistoryJSON } from './history';
 import {
   historyCaretViews,
   keyedHistoryCarets,
   mergeHistoryCarets,
 } from './history-carets';
-import { normalizeRestoredHistory } from './history-codec';
+import { decodeHistoryValue, normalizeRestoredHistory } from './history-codec';
 import {
   createEmptyLensHistory,
   isHistoryChangeConfinedToLens,
@@ -258,6 +261,7 @@ import {
   getStore,
   historyFactsOf,
   historyProgramOf,
+  historySelectiveOps,
   historyStepId,
   type HistoryBranch,
   knownHistoryStepId,
@@ -294,7 +298,11 @@ import {
   withHistoryRest,
   withHistoryUnsettle,
 } from './history-step-id';
-import { getHistoryRuntime, peekHistoryRuntime } from './history-store';
+import {
+  type DropSink,
+  getHistoryRuntime,
+  peekHistoryRuntime,
+} from './history-store';
 
 export type {
   HistoryBatchEntry,
@@ -995,7 +1003,12 @@ const SKIPPED_NO_CASCADE_HISTORY_RESULT = Object.freeze({
   cascade: false,
   status: 'skipped',
 }) as unknown as HistorySettlement;
-type HistoryCoordinatorControlAction = 'all' | 'redos';
+type CoordinatorRestorePayload = Readonly<{
+  history: History;
+  savedDocument: EditorDocumentValue;
+}>;
+type HistoryCoordinatorControlAction = 'all' | 'redos' | number;
+const COORDINATOR_RESTORES = new Map<number, CoordinatorRestorePayload>();
 const historyCoordinatorControl =
   defineUpdateAnnotation<HistoryCoordinatorControlAction>({
     combine: (_previous, next) => next,
@@ -1916,6 +1929,50 @@ const createHistoryPlugin = <
     const coordinatorControl = commit.annotations[
       historyCoordinatorControl.key
     ] as HistoryCoordinatorControlAction | undefined;
+
+    if (typeof coordinatorControl === 'number') {
+      const staged = COORDINATOR_RESTORES.get(coordinatorControl);
+
+      if (!staged) {
+        throw new Error(
+          'Coordinator history restore is missing its staged value.'
+        );
+      }
+
+      dropPendingHistoryReplayEntry(editor);
+      const savedDoc = staged.savedDocument;
+      const normalized = normalizeRestoredHistory(
+        editor,
+        staged.history,
+        savedDoc,
+        schema
+      );
+
+      replaceHistoryState(editor, normalized, savedDoc);
+      const diff = documentChangeBetween(savedDoc, after, {
+        isSetValued: historyReplaySchemaOf(editor).isSetValued,
+      });
+
+      if (!diff.empty) {
+        queueHistoryMapping(editor, diff, after, {
+          before: savedDoc,
+          facts: UNKNOWN_FACTS,
+          otherWriter: true,
+        });
+        const ops = historySelectiveOps();
+        const store = ops.getStore(editor);
+        const drops: DropSink = [];
+        const redos = ops.resolveAll(editor, drops, store.redos);
+        const undos = ops.resolveAll(editor, drops, store.undos);
+
+        ops.publish(editor, ops.withDrops(store, drops), {
+          redos: redos.branch,
+          undos: undos.branch,
+        });
+      }
+      runtime.lastAutomaticGroupTime = undefined;
+      return undefined;
+    }
 
     if (coordinatorControl === 'all') {
       const pending = readPendingHistoryReplay(editor);
@@ -4679,7 +4736,9 @@ const createHistoryPlugin = <
           replaceUndoStep: (step, change, matches) =>
             replaceUndoStep(editor, step, change, matches),
           restores: (commit) =>
-            commit.annotations[historyRestore.key] !== undefined,
+            commit.annotations[historyRestore.key] !== undefined ||
+            typeof commit.annotations[historyCoordinatorControl.key] ===
+              'number',
           revertRoots: (target, onMissingParent) =>
             readRevertRoots(editor, target, onMissingParent),
           stepOf: (commit) => commitStepWith(commit, knownHistoryStepId),
@@ -4801,7 +4860,7 @@ const breakHistoryAutomaticGroup = (editor: Editor): void => {
 // Intra-package helpers for history-coordinator.ts; omitted from history/index.ts.
 export const clearEditorHistoryForCoordinator = (
   editor: Editor,
-  mode: HistoryCoordinatorControlAction
+  mode: 'all' | 'redos'
 ): void => {
   breakHistoryAutomaticGroup(editor);
   if (!hasEditorHistoryRuntime(editor)) return;
@@ -4832,6 +4891,48 @@ export const clearEditorHistoryForCoordinator = (
     },
     { ignoreGuardRefusals: true }
   );
+};
+
+export const restoreEditorHistoryForCoordinator = (
+  editor: Editor,
+  json: HistoryJSON,
+  savedDocument: SnapshotInput
+): boolean => {
+  breakHistoryAutomaticGroup(editor);
+  if (!hasEditorHistoryRuntime(editor)) return false;
+
+  const owner = getEditorRuntimeOwner(editor);
+
+  if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
+    return false;
+  }
+
+  const savedBase = normalizeSnapshotDocumentValue(owner, savedDocument);
+  const decoded = decodeHistoryValue(owner, json, {
+    validateAgainst: savedBase,
+  });
+  const token = nextHistoryToken;
+
+  nextHistoryToken += 1;
+  COORDINATOR_RESTORES.set(token, {
+    history: decoded,
+    savedDocument: savedBase,
+  });
+
+  try {
+    getEditorRuntime(owner).update(
+      (tx) => {
+        tx.tags.add('history-skip');
+        tx.tags.add('history-restore');
+        tx.annotations.set(historyCoordinatorControl, token);
+      },
+      { ignoreGuardRefusals: true }
+    );
+  } finally {
+    COORDINATOR_RESTORES.delete(token);
+  }
+
+  return true;
 };
 
 export const readLiveEditorHistoryStepIds = (

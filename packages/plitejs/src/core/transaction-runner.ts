@@ -1169,7 +1169,7 @@ type EditorHistoryCoordinatorBinding = Readonly<{
   canRun: (
     direction: 'redo' | 'undo',
     replayOptions?: HistoryReplayOptions
-  ) => 'action' | 'editor' | false;
+  ) => 'action' | 'editor' | 'retained' | false;
   dispatchControl: (
     direction: 'redo' | 'undo',
     options: Readonly<{

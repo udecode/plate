@@ -7,6 +7,8 @@ export {
   type HistoryCoordinatorAction,
   type HistoryCoordinatorActionResult,
   type HistoryCoordinatorAttachOptions,
+  type HistoryCoordinatorEnsureMountedInfo,
+  type HistoryCoordinatorEnsureMountedResult,
   type HistoryCoordinatorEntry,
   type HistoryCoordinatorOptions,
   type HistoryCoordinatorReplayOptions,

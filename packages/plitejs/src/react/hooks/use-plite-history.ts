@@ -325,18 +325,18 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
     ? coordinatorState.split(':')
     : [];
   const coordBusy = coordBusyFlag === '1';
-  const coordUndoKind: 'action' | 'editor' | false | null =
+  const coordUndoKind: 'action' | 'editor' | 'retained' | false | null =
     coordUndoRaw === undefined
       ? null
       : coordUndoRaw === '0'
         ? false
-        : (coordUndoRaw as 'action' | 'editor');
-  const coordRedoKind: 'action' | 'editor' | false | null =
+        : (coordUndoRaw as 'action' | 'editor' | 'retained');
+  const coordRedoKind: 'action' | 'editor' | 'retained' | false | null =
     coordRedoRaw === undefined
       ? null
       : coordRedoRaw === '0'
         ? false
-        : (coordRedoRaw as 'action' | 'editor');
+        : (coordRedoRaw as 'action' | 'editor' | 'retained');
   const undoReady = isReady(gates?.undo);
   const redoReady = isReady(gates?.redo);
 
@@ -471,18 +471,20 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
       if (!direction) return;
 
       const coordKind = direction === 'undo' ? coordUndoKind : coordRedoKind;
+      const isCoordCrossTarget =
+        coordKind === 'action' || coordKind === 'retained';
       const branchReadOnly = direction === 'undo' ? undoReadOnly : redoReadOnly;
       const branchComposing =
         direction === 'undo' ? undoComposing : redoComposing;
 
-      if (branchComposing || (coordKind !== 'action' && branchReadOnly)) return;
+      if (branchComposing || (!isCoordCrossTarget && branchReadOnly)) return;
 
       const ready =
         coordKind === null
           ? direction === 'undo'
             ? undoReady
             : redoReady
-          : coordKind === 'action' ||
+          : isCoordCrossTarget ||
             (coordKind === 'editor' &&
               (direction === 'undo' ? undoReady : redoReady));
 
@@ -522,7 +524,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
         !redoComposing &&
         pending === null &&
         !coordBusy &&
-        (coordRedoKind === 'action'
+        (coordRedoKind === 'action' || coordRedoKind === 'retained'
           ? true
           : !redoReadOnly && redoReady && coordRedoKind !== false),
       canUndo:
@@ -530,7 +532,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
         !undoComposing &&
         pending === null &&
         !coordBusy &&
-        (coordUndoKind === 'action'
+        (coordUndoKind === 'action' || coordUndoKind === 'retained'
           ? true
           : !undoReadOnly && undoReady && coordUndoKind !== false),
       onKeyDown,

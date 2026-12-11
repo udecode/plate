@@ -2,4 +2,4 @@
 'platejs': patch
 ---
 
-Re-export `createHistoryCoordinator`, `GlobalHistoryTarget`, and updated `useGlobalHistoryShortcuts` and `useEditorHistory` coordinator support from `platejs/history`.
+Re-export `createHistoryCoordinator`, `HistoryCoordinatorEnsureMountedInfo`, `HistoryCoordinatorEnsureMountedResult`, `GlobalHistoryTarget`, and updated `useGlobalHistoryShortcuts` and `useEditorHistory` coordinator support from `platejs/history`.
