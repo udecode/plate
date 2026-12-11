@@ -12,6 +12,7 @@ import type {
   GetInjectNodePropsOptions,
   GetInjectNodePropsReturnType,
 } from '../../lib';
+import { materializePlatePluginContext } from '../../lib/plugin/createPluginContext.internal';
 import type { UnknownObject } from '../../lib/types/UnknownObject';
 import type { Editor } from '../editor';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
@@ -56,7 +57,12 @@ export const getRenderNodeProps = <TProps extends RenderNodePropsInput>({
     ? pluginContext
     : plugin
       ? {
-          ...createPluginContext(editor, plugin),
+          ...materializePlatePluginContext(
+            createPluginContext(editor, plugin) as unknown as Record<
+              string,
+              unknown
+            >
+          ),
           api: editor.api,
         }
       : {

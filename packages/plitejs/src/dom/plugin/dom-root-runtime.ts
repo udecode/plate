@@ -501,22 +501,67 @@ export const markDOMNodeMapDirty = (
   }
 };
 
+const NODE_MAP_CLEAN_LISTENERS = new WeakMap<object, Set<() => void>>();
+
+export const onDOMNodeMapClean = (
+  editor: object,
+  listener: () => void
+): (() => void) => {
+  let listeners = NODE_MAP_CLEAN_LISTENERS.get(editor);
+
+  if (!listeners) {
+    listeners = new Set();
+    NODE_MAP_CLEAN_LISTENERS.set(editor, listeners);
+  }
+  listeners.add(listener);
+
+  return () => {
+    const current = NODE_MAP_CLEAN_LISTENERS.get(editor);
+
+    current?.delete(listener);
+    if (current?.size === 0) NODE_MAP_CLEAN_LISTENERS.delete(editor);
+  };
+};
+
+const flushDOMNodeMapCleanListeners = (editor: object) => {
+  const listeners = NODE_MAP_CLEAN_LISTENERS.get(editor);
+
+  if (!listeners || listeners.size === 0) return;
+  NODE_MAP_CLEAN_LISTENERS.delete(editor);
+  for (const listener of [...listeners]) {
+    listener();
+  }
+};
+
 export const clearDOMNodeMapDirty = (editor: AnyEditor) => {
   IS_NODE_MAP_DIRTY.set(editor, false);
 
   const owner = documentOf(editor);
+  let clearedOwner = false;
 
-  if (owner === editor || !IS_NODE_MAP_DIRTY.get(owner as AnyEditor)) return;
+  if (owner !== editor && IS_NODE_MAP_DIRTY.get(owner as AnyEditor)) {
+    const mounted = MOUNTED_VIEWS_BY_DOCUMENT.get(owner);
+    let anyDirty = false;
 
-  const mounted = MOUNTED_VIEWS_BY_DOCUMENT.get(owner);
+    if (mounted) {
+      for (const view of mounted.views) {
+        if (!isDocumentView(view) && IS_NODE_MAP_DIRTY.get(view)) {
+          anyDirty = true;
+          break;
+        }
+      }
+    }
 
-  if (mounted) {
-    for (const view of mounted.views) {
-      if (!isDocumentView(view) && IS_NODE_MAP_DIRTY.get(view)) return;
+    if (!anyDirty) {
+      IS_NODE_MAP_DIRTY.set(owner as AnyEditor, false);
+      clearedOwner = true;
     }
   }
 
-  IS_NODE_MAP_DIRTY.set(owner as AnyEditor, false);
+  flushDOMNodeMapCleanListeners(editor);
+  if (clearedOwner) {
+    flushDOMNodeMapCleanListeners(owner);
+  }
 };
 
 export const clearUnprojectedDirtyNodeMaps = (

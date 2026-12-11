@@ -170,6 +170,7 @@ import {
   listenEditorDOMScope,
   movedFocusElsewhere,
   notifyEditorDOMScopeListeners,
+  onDOMNodeMapClean,
   readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionNodes,
   readEditableDOMSelectionPoints,
@@ -1919,15 +1920,29 @@ const DOMEditorImpl: DOMEditorInterface = {
     ) {
       const generation = getPlacementGeneration(editor);
       let cancelRetry = () => {};
-      const cancelSchedule = scheduleEditorDOMPhase(
+      let unsubscribeClean = () => {};
+      let cancelSchedule = () => {};
+      let settled = false;
+      const runRetry = () => {
+        if (settled) return;
+        settled = true;
+        unsubscribeClean();
+        cancelSchedule();
+        cancelRetry();
+        if (superseded() || placedSince(editor, generation)) return;
+        DOMEditorImpl.focus(editor, { retries: retries - 1 });
+      };
+      const cleanTarget =
+        dirtyTarget && IS_NODE_MAP_DIRTY.get(dirtyTarget)
+          ? dirtyTarget
+          : editor;
+
+      unsubscribeClean = onDOMNodeMapClean(cleanTarget, runRetry);
+      cancelSchedule = scheduleEditorDOMPhase(
         editor,
         'dom-write',
         'dom-editor-focus-retry',
-        () => {
-          cancelRetry();
-          if (superseded() || placedSince(editor, generation)) return;
-          DOMEditorImpl.focus(editor, { retries: retries - 1 });
-        },
+        runRetry,
         {
           delay: 10,
           key: 'dom-editor-focus-retry',
@@ -1935,7 +1950,11 @@ const DOMEditorImpl: DOMEditorInterface = {
         }
       );
 
-      cancelRetry = registerFocusRetryCancel(editor, cancelSchedule);
+      cancelRetry = registerFocusRetryCancel(editor, () => {
+        settled = true;
+        unsubscribeClean();
+        cancelSchedule();
+      });
       return;
     }
 

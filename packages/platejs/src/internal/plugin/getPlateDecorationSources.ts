@@ -5,7 +5,11 @@ import {
   withDocumentViewRead,
 } from '../../facade';
 import type { Editor } from '../../lib/editor';
-import { createPluginContext } from '../../lib/plugin/createPluginContext.internal';
+import {
+  createPluginContext,
+  extendPluginContext,
+  materializePlatePluginContext,
+} from '../../lib/plugin/createPluginContext.internal';
 import { failInvariant } from '../failInvariant';
 import { mergePlateRenderedAttributes } from '../mergePlateRenderedAttributes';
 import { getCompiledPlatePlugin, getPlateRuntime } from './compilePlateModel';
@@ -61,11 +65,8 @@ export const getPlateDecorationSources = <TWidget = unknown>(
       // resolving lazily through the proxy.
       const context: object =
         runtime === getPlateRuntime(editor)
-          ? Object.fromEntries(
-              Reflect.ownKeys(pluginContext).map((key) => [
-                key,
-                Reflect.get(pluginContext, key),
-              ])
+          ? materializePlatePluginContext(
+              pluginContext as unknown as Record<string, unknown>
             )
           : pluginContext;
 
@@ -88,7 +89,7 @@ export const getPlateDecorationSources = <TWidget = unknown>(
         ? {
             observe: ({ editor: view, refresh }) =>
               Reflect.apply(observe, undefined, [
-                Object.assign(Object.create(contextFor(view)), { refresh }),
+                extendPluginContext(contextFor(view), { refresh }),
               ]),
           }
         : {}),

@@ -19,9 +19,10 @@ import {
   SHARED_HTML_DATA_TRANSFER_FORMAT,
 } from '../../lib/plugins/html/HtmlPlugin';
 import { serializePlatePlainTextSlice } from './compilePlainTextMappings';
-import type {
-  CompiledPlateModel,
-  CompiledModelBinding,
+import {
+  type CompiledPlateModel,
+  type CompiledModelBinding,
+  getPlateModelPublication,
 } from './compilePlateModel';
 import { getPlateRuntimeOwner } from './plateRuntime';
 import { createPluginFormatOperationContext } from './pluginFormatOperation';
@@ -305,9 +306,23 @@ const getSharedFormatContext = (
   operationKey: object
 ) => {
   const activeEditor = getPlateStateViewEditor(state);
-  const resolver = activeEditor
-    ? FORMAT_OPERATION_CONTEXT_BY_EDITOR.get(getPlateRuntimeOwner(activeEditor))
+  const owner = activeEditor ? getPlateRuntimeOwner(activeEditor) : undefined;
+  let resolver = owner
+    ? FORMAT_OPERATION_CONTEXT_BY_EDITOR.get(owner)
     : undefined;
+
+  if (!resolver && owner) {
+    const publication = getPlateModelPublication(owner);
+
+    if (publication) {
+      resolver = createPluginFormatOperationContext(
+        owner,
+        publication.model,
+        publication.pluginList
+      );
+      FORMAT_OPERATION_CONTEXT_BY_EDITOR.set(owner, resolver);
+    }
+  }
 
   if (!resolver) {
     throw new Error(

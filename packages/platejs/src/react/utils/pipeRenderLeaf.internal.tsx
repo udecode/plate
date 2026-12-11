@@ -21,6 +21,7 @@ import {
 import { createTextInjectionMatcher } from '../../internal/plugin/pluginInjectNodeProps';
 import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { EditOnlyConfig } from '../../lib';
+import { withPluginContext } from '../../lib/plugin/createPluginContext.internal';
 import { getDOMLeafHostReactProps } from '../../static/utils/domSpecReact.internal';
 import type { Editor } from '../editor/Editor';
 import { useRedrawWithBlock } from '../internal/block-redraws';
@@ -28,7 +29,6 @@ import { usePlateRenderContext } from '../internal/plate-context';
 import type { RuntimeEditableProps } from '../internal/plite-components';
 import { useEditorReadOnly } from '../plite-react';
 import type { AnyResolvedPlugin } from '../plugin';
-import { createPluginContext } from '../plugin/createPluginContext.internal';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 import {
   HARD_AFFINITY_SPACE,
@@ -303,12 +303,13 @@ export const pipeRenderLeaf = (
       const leafAttributes = plugin.render.mark?.leafAttributes;
       const pluginLeafProps =
         typeof leafAttributes === 'function'
-          ? leafAttributes({
-              ...createPluginContext(editor, plugin),
-              ...props,
-              attributes,
-              children,
-            } as any)
+          ? leafAttributes(
+              withPluginContext(editor, plugin, {
+                ...props,
+                attributes,
+                children,
+              }) as any
+            )
           : leafAttributes;
 
       if (pluginLeafProps) {

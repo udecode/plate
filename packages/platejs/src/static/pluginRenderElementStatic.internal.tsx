@@ -15,7 +15,10 @@ import type {
   Editor,
   RenderElementProps,
 } from '../lib';
-import { createPluginContext } from '../lib/plugin/createPluginContext.internal';
+import {
+  createPluginContext,
+  materializePlatePluginContext,
+} from '../lib/plugin/createPluginContext.internal';
 import { EditorElement } from './components/plite-nodes';
 import {
   getStaticDomSpec,
@@ -67,7 +70,12 @@ export const renderStaticAfterNodeChildren = (editor: Editor, props: object) =>
     const slot = getStaticSlot(editor, innerPlugin, 'afterNodeChildren');
 
     if (!slot) return null;
-    const pluginContext = createPluginContext(editor, innerPlugin);
+    const pluginContext = materializePlatePluginContext(
+      createPluginContext(editor, innerPlugin) as unknown as Record<
+        string,
+        unknown
+      >
+    );
     const slotProps = { ...props, ...pluginContext };
 
     if (typeof slot === 'function') {
@@ -110,7 +118,12 @@ export const pluginRenderElementStatic = (
         const wrapperPlugin =
           getCompiledPlatePlugin(editor, name) ??
           failInvariant('Expected value to be defined');
-        const wrapperContext = createPluginContext(editor, wrapperPlugin);
+        const wrapperContext = materializePlatePluginContext(
+          createPluginContext(editor, wrapperPlugin) as unknown as Record<
+            string,
+            unknown
+          >
+        );
         const renderBelow = getStaticSlot(
           editor,
           wrapperPlugin,
@@ -200,7 +213,12 @@ export const pluginRenderElementStatic = (
       const wrapperPlugin =
         getCompiledPlatePlugin(editor, name) ??
         failInvariant('Expected value to be defined');
-      const wrapperContext = createPluginContext(editor, wrapperPlugin);
+      const wrapperContext = materializePlatePluginContext(
+        createPluginContext(editor, wrapperPlugin) as unknown as Record<
+          string,
+          unknown
+        >
+      );
       const renderAbove = getStaticSlot(editor, wrapperPlugin, 'wrapNode');
       const hoc =
         typeof renderAbove === 'function'

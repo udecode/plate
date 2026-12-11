@@ -55,6 +55,9 @@ export const createPluginApiFactoryContext = <TEditor extends Editor>(
   }) satisfies PluginApiFactoryContext<TEditor>;
 
 const LAZY_PLUGIN_API = Symbol.for('editor.plugin.lazyApi');
+const MULTI_GROUP_API = Symbol.for('editor.plugin.multiGroupApi');
+const FOLDED_KERNEL_MEMBERS = Symbol.for('editor.plugin.foldedMembers');
+const FOLDED_MEMBER = Symbol.for('editor.plugin.foldedMember');
 
 const assertPluginApiObject = (value: unknown, pluginName?: string) => {
   const label = pluginName
@@ -98,6 +101,10 @@ export const resolvePluginApi = <TEditor extends Editor>(
     ),
     plugin.name
   );
+
+  if (Reflect.get(api, MULTI_GROUP_API) === true) {
+    return Object.isFrozen(api) ? api : Object.freeze({ ...api });
+  }
 
   return Object.freeze({
     [plugin.name]: Reflect.get(api, LAZY_PLUGIN_API)
@@ -353,6 +360,21 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
                 );
 
         descriptorApis.set(descriptor, pluginApi);
+        const foldedMembers = Reflect.get(
+          record.definition,
+          FOLDED_KERNEL_MEMBERS
+        );
+
+        if (
+          Array.isArray(foldedMembers) &&
+          Reflect.get(pluginApi, MULTI_GROUP_API) === true
+        ) {
+          for (const member of foldedMembers as ReadonlyArray<{
+            descriptor: PluginReference;
+          }>) {
+            descriptorApis.set(member.descriptor, pluginApi);
+          }
+        }
 
         for (const [name, value] of Object.entries(pluginApi)) {
           const values = apiGroups.get(name) ?? [];
@@ -409,6 +431,17 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
 
     if (record?.createPortal && record.descriptor === requested) {
       return record.createPortal(editor, requested);
+    }
+    const foldedPortal = registered
+      ? (
+          Reflect.get(registered, FOLDED_MEMBER) as
+            | { createPortal?: PluginPortalFactory }
+            | undefined
+        )?.createPortal
+      : undefined;
+
+    if (foldedPortal && registered?.descriptor === requested) {
+      return foldedPortal(editor, requested);
     }
     const authoredPortal = PLUGIN_PORTAL_FACTORIES.get(requested);
 

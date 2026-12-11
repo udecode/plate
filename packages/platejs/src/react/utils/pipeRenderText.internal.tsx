@@ -19,12 +19,12 @@ import {
 import { createTextInjectionMatcher } from '../../internal/plugin/pluginInjectNodeProps';
 import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { AnyBasePlugin, RenderTextProps } from '../../lib';
+import { withPluginContext } from '../../lib/plugin/createPluginContext.internal';
 import type { Editor } from '../editor/Editor';
 import { useRedrawWithBlock } from '../internal/block-redraws';
 import { usePlateRenderContext } from '../internal/plate-context';
 import type { RuntimeEditableProps } from '../internal/plite-components';
 import { useEditorReadOnly } from '../plite-react';
-import { createPluginContext } from '../plugin/createPluginContext.internal';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 import { type RenderText, pluginRenderText } from './pluginRenderText.internal';
 
@@ -210,12 +210,13 @@ export const pipeRenderText = (
         const textAttributes = plugin.render.mark?.textAttributes;
         const pluginTextProps =
           typeof textAttributes === 'function'
-            ? textAttributes({
-                ...createPluginContext(editor, plugin),
-                ...props,
-                attributes,
-                children,
-              } as any)
+            ? textAttributes(
+                withPluginContext(editor, plugin, {
+                  ...props,
+                  attributes,
+                  children,
+                }) as any
+              )
             : textAttributes;
 
         if (pluginTextProps) {

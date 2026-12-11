@@ -12,11 +12,7 @@ import {
   isOpaquePluginSlotKey,
 } from '../utils/mergePlugins';
 import type { CompiledPlateModel } from './compilePlateModel';
-import {
-  getRenderOnlyBasePlugin,
-  getRenderOnlyStaticBaseDescriptor,
-  isStaticResolvedPlugin,
-} from './pluginResolutionCache.internal';
+import { getRenderOnlyStaticBaseDescriptor } from './pluginResolutionCache.internal';
 import { snapshotPluginState } from './pluginStore';
 
 type PluginDescriptorSnapshotContext = Readonly<{
@@ -435,34 +431,23 @@ export const isSnapshotOfPluginDescriptor = (
 
 const publishPlatePluginDescriptors = (
   pluginList: readonly AnyBasePlugin[],
-  model: CompiledPlateModel,
-  preReusedByName?: ReadonlyMap<string, AnyBasePlugin>,
-  referencedNamesByPlugin?: Map<string, ReadonlySet<string>>
+  model: CompiledPlateModel
 ): readonly AnyBasePlugin[] => {
   const publishedByName = new Map<string, AnyBasePlugin>();
-  const reusedNames = new Set<string>();
 
   for (const plugin of pluginList) {
-    const preReused = preReusedByName?.get(plugin.name);
+    const published = brandPluginDescriptor({} as AnyBasePlugin, plugin);
 
-    if (preReused) {
-      publishedByName.set(plugin.name, preReused);
-      reusedNames.add(plugin.name);
-    } else {
-      const published = brandPluginDescriptor({} as AnyBasePlugin, plugin);
-
-      if (isLazyApiSafePlugin(plugin)) {
-        markLazyApiSafePlugin(published);
-      }
-      publishedByName.set(plugin.name, published);
+    if (isLazyApiSafePlugin(plugin)) {
+      markLazyApiSafePlugin(published);
     }
+    publishedByName.set(plugin.name, published);
   }
 
   const resolveTopologyReferences = (
     pluginName: string,
     key: 'conflicts' | 'dependencies',
-    rawValue: unknown,
-    lookup: ReadonlyMap<string, AnyBasePlugin>
+    rawValue: unknown
   ) => {
     const references = Array.isArray(rawValue) ? rawValue : [];
 
@@ -476,7 +461,7 @@ const publishPlatePluginDescriptors = (
             return [reference];
           }
           if (!isNominalPluginDescriptor(reference)) return [];
-          const installed = lookup.get(reference.name);
+          const installed = publishedByName.get(reference.name);
 
           if (installed) return [installed];
           if (key === 'conflicts') return [reference];
@@ -502,28 +487,10 @@ const publishPlatePluginDescriptors = (
   };
 
   pluginList.forEach((plugin) => {
-    if (reusedNames.has(plugin.name)) return;
     const snapshots = new WeakMap<object, unknown>();
     const published =
       publishedByName.get(plugin.name) ??
       failInvariant('Expected value to be defined');
-    const trackedRefs = referencedNamesByPlugin ? new Set<string>() : undefined;
-    const lookup: ReadonlyMap<string, AnyBasePlugin> = trackedRefs
-      ? {
-          [Symbol.iterator]: () => publishedByName[Symbol.iterator](),
-          entries: () => publishedByName.entries(),
-          forEach: (cb, thisArg) => publishedByName.forEach(cb, thisArg),
-          get: (name: string) => {
-            if (name !== plugin.name) trackedRefs.add(name);
-
-            return publishedByName.get(name);
-          },
-          has: (name: string) => publishedByName.has(name),
-          keys: () => publishedByName.keys(),
-          size: publishedByName.size,
-          values: () => publishedByName.values(),
-        }
-      : publishedByName;
 
     for (const key of Reflect.ownKeys(plugin)) {
       const descriptor = Object.getOwnPropertyDescriptor(plugin, key);
@@ -539,12 +506,7 @@ const publishPlatePluginDescriptors = (
       let value: unknown;
 
       if (key === 'dependencies' || key === 'conflicts') {
-        value = resolveTopologyReferences(
-          plugin.name,
-          key,
-          descriptor.value,
-          lookup
-        );
+        value = resolveTopologyReferences(plugin.name, key, descriptor.value);
       } else if (key === 'initialState') {
         value = snapshotPluginState(descriptor.value);
       } else if (key === 'inject') {
@@ -558,7 +520,7 @@ const publishPlatePluginDescriptors = (
                 rawInject,
                 snapshots,
                 { name: plugin.name, path: [key] },
-                lookup
+                publishedByName
               )
         ) as AnyBasePlugin['inject'];
         const propertyKey = model.byName[plugin.name]?.propertyKey;
@@ -587,7 +549,7 @@ const publishPlatePluginDescriptors = (
                 rawValue,
                 snapshots,
                 { name: plugin.name, path: [key] },
-                lookup
+                publishedByName
               );
       }
 
@@ -595,9 +557,6 @@ const publishPlatePluginDescriptors = (
     }
 
     Object.freeze(published);
-    if (trackedRefs && referencedNamesByPlugin) {
-      referencedNamesByPlugin.set(plugin.name, trackedRefs);
-    }
   });
 
   const publishedPluginList = pluginList.map(
@@ -609,138 +568,186 @@ const publishPlatePluginDescriptors = (
   return Object.freeze(publishedPluginList);
 };
 
-export type CachedPublishedDescriptorSnapshot = Readonly<{
-  bindings: CompiledPlateModel['bindings'];
-  publishedByName: ReadonlyMap<string, AnyBasePlugin>;
-  publishedList: readonly AnyBasePlugin[] | null;
-  referencedNamesByPlugin: ReadonlyMap<string, ReadonlySet<string>>;
-  sourcePlugins: ReadonlyArray<AnyBasePlugin | null>;
-}>;
-
-const dropReferencingPlugins = (
-  reusableByName: Map<string, AnyBasePlugin>,
-  excludedNames: Set<string>,
-  referencedNamesByPlugin: ReadonlyMap<string, ReadonlySet<string>>
-): void => {
-  let dropped = true;
-
-  while (dropped) {
-    dropped = false;
-    for (const name of reusableByName.keys()) {
-      const refs = referencedNamesByPlugin.get(name);
-
-      if (!refs) continue;
-      for (const refName of refs) {
-        if (excludedNames.has(refName)) {
-          reusableByName.delete(name);
-          excludedNames.add(name);
-          dropped = true;
-          break;
-        }
-      }
-    }
-  }
-};
-
 export const resolvePublishedPluginList = (
   pluginList: readonly AnyBasePlugin[],
   publishedModel: CompiledPlateModel,
-  existingPublishedPluginList: readonly AnyBasePlugin[] | undefined,
-  blueprint:
-    | { publishedSnapshot?: CachedPublishedDescriptorSnapshot }
-    | undefined
-): readonly AnyBasePlugin[] => {
-  if (existingPublishedPluginList) return existingPublishedPluginList;
+  existingPublishedPluginList?: readonly AnyBasePlugin[]
+): readonly AnyBasePlugin[] =>
+  existingPublishedPluginList ??
+  publishPlatePluginDescriptors(pluginList, publishedModel);
 
-  const cached = blueprint?.publishedSnapshot;
+export const publishDeltaPlatePluginDescriptors = (
+  pluginList: readonly AnyBasePlugin[],
+  model: CompiledPlateModel,
+  basePublishedList: ReadonlyArray<AnyBasePlugin | null>,
+  initialChangedIndices: readonly number[]
+): Readonly<{
+  pluginList: readonly AnyBasePlugin[];
+  plugins: Readonly<Record<string, AnyBasePlugin>>;
+}> => {
+  const changedSet = new Set<number>(initialChangedIndices);
+  const changedNames = new Set<string>();
 
-  if (
-    cached &&
-    cached.bindings === publishedModel.bindings &&
-    cached.sourcePlugins.length === pluginList.length
-  ) {
-    const reusedByName = new Map<string, AnyBasePlugin>();
-    const changedNames = new Set<string>();
+  for (const index of initialChangedIndices) {
+    changedNames.add(pluginList[index].name);
+  }
+  for (let i = 0; i < pluginList.length; i += 1) {
+    if (!basePublishedList[i] && !changedSet.has(i)) {
+      changedSet.add(i);
+      changedNames.add(pluginList[i].name);
+    }
+  }
+  let expanded = true;
 
+  while (expanded) {
+    expanded = false;
     for (let i = 0; i < pluginList.length; i += 1) {
-      const current = pluginList[i];
-      const prior = cached.sourcePlugins[i];
-      const priorPublished =
-        prior && current === prior
-          ? cached.publishedByName.get(current.name)
-          : undefined;
+      if (changedSet.has(i)) continue;
+      const plugin = pluginList[i];
+      const refsChanged =
+        plugin.dependencies.some((ref) => changedNames.has(ref.name)) ||
+        plugin.conflicts.some((ref) => changedNames.has(ref.name));
 
-      if (priorPublished) reusedByName.set(current.name, priorPublished);
-      else changedNames.add(current.name);
+      if (refsChanged) {
+        changedSet.add(i);
+        changedNames.add(plugin.name);
+        expanded = true;
+      }
     }
-
-    if (changedNames.size === 0 && cached.publishedList) {
-      return cached.publishedList;
-    }
-
-    dropReferencingPlugins(
-      reusedByName,
-      changedNames,
-      cached.referencedNamesByPlugin
-    );
-
-    return publishPlatePluginDescriptors(
-      pluginList,
-      publishedModel,
-      reusedByName.size > 0 ? reusedByName : undefined
-    );
   }
 
-  const referencedNamesByPlugin = blueprint
-    ? new Map<string, ReadonlySet<string>>()
-    : undefined;
-  const publishedList = publishPlatePluginDescriptors(
-    pluginList,
-    publishedModel,
-    undefined,
-    referencedNamesByPlugin
-  );
+  const changedIndices = [...changedSet];
+  const publishedByName = new Map<string, AnyBasePlugin>();
+  const nextList = new Array<AnyBasePlugin>(pluginList.length);
 
-  if (blueprint && !blueprint.publishedSnapshot && referencedNamesByPlugin) {
-    const publishedByName = new Map<string, AnyBasePlugin>();
-    const staticSources = new Array<AnyBasePlugin | null>(pluginList.length);
-    const dynamicNames = new Set<string>();
+  for (let i = 0; i < pluginList.length; i += 1) {
+    const plugin = pluginList[i];
+    const reused = !changedSet.has(i) ? basePublishedList[i] : null;
 
-    for (let i = 0; i < pluginList.length; i += 1) {
-      const source = pluginList[i];
+    if (reused) {
+      publishedByName.set(plugin.name, reused);
+      nextList[i] = reused;
+    } else {
+      const published = brandPluginDescriptor({} as AnyBasePlugin, plugin);
 
-      if (isStaticResolvedPlugin(source) && !getRenderOnlyBasePlugin(source)) {
-        staticSources[i] = source;
-        publishedByName.set(source.name, publishedList[i]);
+      if (isLazyApiSafePlugin(plugin)) {
+        markLazyApiSafePlugin(published);
+      }
+      publishedByName.set(plugin.name, published);
+      nextList[i] = published;
+    }
+  }
+
+  for (const index of changedIndices) {
+    const plugin = pluginList[index];
+    const snapshots = new WeakMap<object, unknown>();
+    const published = nextList[index];
+
+    for (const key of Reflect.ownKeys(plugin)) {
+      const descriptor = Object.getOwnPropertyDescriptor(plugin, key);
+
+      if (!descriptor) continue;
+      if (!Object.hasOwn(descriptor, 'value')) {
+        throw createPluginDescriptorAccessorError({
+          name: plugin.name,
+          path: [key],
+        });
+      }
+
+      let value: unknown;
+
+      if (key === 'dependencies' || key === 'conflicts') {
+        const references = Array.isArray(descriptor.value)
+          ? descriptor.value
+          : [];
+
+        value = Object.freeze(
+          references.flatMap<AnyBasePlugin['dependencies'][number]>(
+            (reference: unknown) => {
+              if (
+                isRuntimePlugin(reference) &&
+                !isNominalPluginDescriptor(reference)
+              ) {
+                return [reference];
+              }
+              if (!isNominalPluginDescriptor(reference)) return [];
+              const installed = publishedByName.get(reference.name);
+
+              if (installed) return [installed];
+              if (key === 'conflicts') return [reference];
+              throw new Error(
+                `Plate plugin "${plugin.name}" lost installed dependency "${reference.name}" during publication.`
+              );
+            }
+          )
+        );
+      } else if (key === 'initialState') {
+        value = snapshotPluginState(descriptor.value);
+      } else if (key === 'inject') {
+        const rawInject = descriptor.value;
+        const inject = (
+          !rawInject ||
+          typeof rawInject !== 'object' ||
+          isImmutablePluginData(rawInject)
+            ? rawInject
+            : snapshotPluginDescriptorValue(
+                rawInject,
+                snapshots,
+                { name: plugin.name, path: [key] },
+                publishedByName
+              )
+        ) as AnyBasePlugin['inject'];
+        const propertyKey = model.byName[plugin.name]?.propertyKey;
+
+        value =
+          propertyKey &&
+          inject.nodeProps &&
+          inject.nodeProps.nodeKey === undefined
+            ? Object.freeze({
+                ...inject,
+                nodeProps: Object.freeze({
+                  ...inject.nodeProps,
+                  nodeKey: propertyKey,
+                }),
+              })
+            : inject;
       } else {
-        staticSources[i] = null;
-        dynamicNames.add(source.name);
+        const rawValue = descriptor.value;
+
+        value =
+          !rawValue ||
+          typeof rawValue !== 'object' ||
+          isImmutablePluginData(rawValue)
+            ? rawValue
+            : snapshotPluginDescriptorValue(
+                rawValue,
+                snapshots,
+                { name: plugin.name, path: [key] },
+                publishedByName
+              );
+      }
+
+      if (descriptor.enumerable && key !== '__proto__') {
+        (published as unknown as Record<PropertyKey, unknown>)[key] = value;
+      } else {
+        Object.defineProperty(published, key, {
+          enumerable: descriptor.enumerable,
+          value,
+        });
       }
     }
 
-    if (dynamicNames.size > 0) {
-      dropReferencingPlugins(
-        publishedByName,
-        dynamicNames,
-        referencedNamesByPlugin
-      );
-      for (let i = 0; i < staticSources.length; i += 1) {
-        const source = staticSources[i];
-
-        if (source && !publishedByName.has(source.name)) {
-          staticSources[i] = null;
-        }
-      }
-    }
-
-    blueprint.publishedSnapshot = Object.freeze({
-      bindings: publishedModel.bindings,
-      publishedByName,
-      publishedList: dynamicNames.size > 0 ? null : publishedList,
-      referencedNamesByPlugin,
-      sourcePlugins: Object.freeze(staticSources),
-    });
+    Object.freeze(published);
   }
 
-  return publishedList;
+  const pluginsMap: Record<string, AnyBasePlugin> = Object.create(null);
+
+  for (const p of nextList) {
+    pluginsMap[p.name] = p;
+  }
+
+  return {
+    pluginList: Object.freeze(nextList),
+    plugins: Object.freeze(pluginsMap),
+  };
 };

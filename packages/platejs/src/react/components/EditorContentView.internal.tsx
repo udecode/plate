@@ -22,6 +22,7 @@ import {
   subscribeInkDrawOverlayActive,
 } from '../../internal/plugin/domFreeze.internal';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
+import { withPluginContext } from '../../lib/plugin/createPluginContext.internal';
 import { PLUGINS } from '../../utils/plate-keys';
 import type { Editor } from '../editor/Editor';
 import {
@@ -55,7 +56,6 @@ import {
   tryFocusOrAppendTrailingBlockBelow,
 } from '../internal/trailingBlockClick.internal';
 import { EditorReadOnlyProvider } from '../plite-react';
-import { createPluginContext } from '../plugin/createPluginContext.internal';
 import { useEditor } from '../stores';
 import { dispatchPlateShortcut } from '../utils/dispatchPlateShortcut.internal';
 import {
@@ -542,7 +542,7 @@ function EditorContentBranch<TExtra extends object>({
             }
 
             Reflect.apply(listener, undefined, [
-              { ...createPluginContext(view, plugin), selection: range },
+              withPluginContext(view, plugin, { selection: range }),
             ]);
           });
 

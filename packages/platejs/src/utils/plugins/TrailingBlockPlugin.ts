@@ -104,12 +104,14 @@ export type TrailingBlockPluginState = {
   type: PluginReference;
 };
 
+const DEFAULT_TRAILING_BLOCK_STATE: TrailingBlockPluginState = {
+  match: null,
+  type: BaseParagraphPlugin,
+};
+
 /** Ensures the active document root ends with a trailing block. */
 export const TrailingBlockPlugin = definePlugin(PLUGINS.trailingBlock, {
-  initialState: (): TrailingBlockPluginState => ({
-    match: null,
-    type: BaseParagraphPlugin,
-  }),
+  initialState: DEFAULT_TRAILING_BLOCK_STATE,
   corrections: [
     {
       event: 'children',

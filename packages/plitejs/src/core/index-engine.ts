@@ -2512,18 +2512,24 @@ const createTrackedSchemaView = (
     elementType: (plugin: PluginReference | string) => {
       track();
       const pluginState = getPluginState(owner);
-      const record =
+      const registry = getPluginRegistry(owner);
+      const registered =
         typeof plugin === 'string'
-          ? pluginState.records.get(plugin)
-          : (() => {
-              const reg = resolvePluginByDescriptor(
-                owner,
-                getPluginRegistry(owner),
-                plugin
-              );
-
-              return reg ? pluginState.records.get(reg.name) : undefined;
-            })();
+          ? registry.plugins.get(plugin)
+          : resolvePluginByDescriptor(owner, registry, plugin);
+      const record = registered
+        ? (pluginState.records.get(registered.name) ??
+          (Reflect.get(registered, Symbol.for('editor.plugin.foldedMember')) as
+            | {
+                createPortal?: (
+                  editor: Editor,
+                  descriptor: PluginReference
+                ) => unknown;
+                definition: { schema?: unknown };
+                descriptor: PluginReference;
+              }
+            | undefined))
+        : undefined;
 
       if (!record) return undefined;
 
@@ -2602,14 +2608,16 @@ const createTrackedSchemaView = (
     },
     isInstalled: (plugin: PluginReference | string) => {
       track();
+      const registry = getPluginRegistry(owner);
+
       if (typeof plugin === 'string') {
-        return getPluginState(owner).records.has(plugin);
+        return (
+          getPluginState(owner).records.has(plugin) ||
+          registry.plugins.has(plugin)
+        );
       }
 
-      return (
-        resolvePluginByDescriptor(owner, getPluginRegistry(owner), plugin) !==
-        undefined
-      );
+      return resolvePluginByDescriptor(owner, registry, plugin) !== undefined;
     },
     isIsolating: (...args: Parameters<IndexSchemaView['isIsolating']>) => {
       track();

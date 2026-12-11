@@ -11,6 +11,7 @@ import { getDefaultElementTag } from '../../internal/plugin/defaultElementTag';
 import { isValidDOMElementSpec } from '../../internal/plugin/domSpec.internal';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import type { RenderElementProps } from '../../lib';
+import { materializePlatePluginContext } from '../../lib/plugin/createPluginContext.internal';
 import { applyDOMElementSpecToReact } from '../../static/utils/domSpecReact.internal';
 import { renderFallbackContentRoots } from '../../static/utils/fallbackContentRoots.internal';
 import { type EditorNodeProps, EditorElement } from '../components';
@@ -44,7 +45,7 @@ export const materializePluginContext = (
 
   if (cached) return cached;
 
-  const plain = { ...pluginContext };
+  const plain = materializePlatePluginContext(pluginContext);
 
   PLAIN_PLUGIN_CONTEXT_CACHE.set(pluginContext, plain);
   PLAIN_PLUGIN_CONTEXT_CACHE.set(plain, plain);

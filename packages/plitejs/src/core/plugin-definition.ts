@@ -115,10 +115,29 @@ export const allocatePluginRecordStamp = () => (nextPluginRecordStamp += 1);
 export const isPlugin = (value: unknown): value is PluginReference =>
   typeof value === 'object' && value !== null && CANONICAL_PLUGINS.has(value);
 
+const FOLDED_KERNEL_MEMBERS = Symbol.for('editor.plugin.foldedMembers');
+
 export const getPluginLookupReferences = (record: {
+  definition?: PluginRuntimeDefinition;
   descriptor: PluginReference;
   sources: readonly PluginReference[];
-}) => [record.descriptor, ...record.sources];
+}) => {
+  const refs = [record.descriptor, ...record.sources];
+  const foldedMembers = record.definition
+    ? Reflect.get(record.definition, FOLDED_KERNEL_MEMBERS)
+    : undefined;
+
+  if (Array.isArray(foldedMembers)) {
+    for (const member of foldedMembers as ReadonlyArray<{
+      descriptor: PluginReference;
+      sources: readonly PluginReference[];
+    }>) {
+      refs.push(member.descriptor, ...member.sources);
+    }
+  }
+
+  return refs;
+};
 
 export const reportPluginLifecycleError = (
   editor: Editor,
@@ -711,7 +730,8 @@ export const getInstalledPlugin = (
   editor: Editor,
   name: string
 ): PluginReference | undefined =>
-  getPluginState(getEditorRuntimeOwner(editor)).records.get(name)?.descriptor;
+  getPluginState(getEditorRuntimeOwner(editor)).records.get(name)?.descriptor ??
+  getPluginRegistry(editor).plugins.get(name)?.descriptor;
 
 export const assertNoUnsupportedSlots = (
   definition: PluginRuntimeDefinition

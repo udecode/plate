@@ -113,18 +113,19 @@ const getEditorHtmlFormatContext = (editor: Editor) => {
 
   if (cached) return cached;
 
-  const model =
-    getPlateModelPublication(editor)?.model ?? getCompiledPlateModel(editor);
+  const publication = getPlateModelPublication(editor);
+  const model = publication?.model ?? getCompiledPlateModel(editor);
   const pending = PENDING_PLATE_HTML.get(model.revision);
+  const plugins = pending?.plugins ?? publication?.pluginList;
 
-  if (!pending) {
+  if (!plugins) {
     throw new Error('Plate HTML format is not compiled for this editor.');
   }
 
   const getFormatContext = createPluginFormatOperationContext(
-    pending.editor,
+    pending?.editor ?? owner,
     model,
-    pending.plugins
+    plugins
   );
 
   HTML_FORMAT_CONTEXT_BY_EDITOR.set(owner, getFormatContext);
@@ -324,7 +325,7 @@ export const decodeHtmlDataTransfer = (context: DataTransferDecodeContext) => {
   );
 };
 
-type CompiledHtmlPlan = Readonly<{
+export type CompiledHtmlPlan = Readonly<{
   matcherIndex: ReturnType<typeof compileMatcherIndex>;
   prepareDocument: readonly CompiledHtmlRule[];
   rules: readonly CompiledHtmlRule[];
@@ -500,6 +501,8 @@ const resolveHtmlPlanTrieNode = (
   return { allStatic: true, node };
 };
 
+const SHAREABLE_HTML_PLANS = new WeakSet<CompiledHtmlPlan>();
+
 const resolveCompiledHtmlPlan = (
   editor: Editor,
   model: CompiledPlateModel,
@@ -529,6 +532,7 @@ const resolveCompiledHtmlPlan = (
   );
 
   if (!built.planIsEditorBound) {
+    SHAREABLE_HTML_PLANS.add(built.plan);
     const { node } = resolveHtmlPlanTrieNode(
       blueprintPlans,
       model.bindings,
@@ -589,11 +593,20 @@ export const compilePlateHtmlFormat = (
   );
 };
 
+export const bindValidatedPlateHtmlFormat = (
+  revision: object,
+  plan: CompiledHtmlPlan
+): void => {
+  COMPILED_PLATE_HTML.set(revision, plan);
+};
+
 export const validateCompiledPlateHtmlFormat = (
   editor: Editor,
   schemaApi?: EditorStateSchemaApi
-): void => {
-  ensureCompiledPlateHtml(editor, schemaApi);
+): CompiledHtmlPlan | undefined => {
+  const plan = ensureCompiledPlateHtml(editor, schemaApi);
+
+  return plan && SHAREABLE_HTML_PLANS.has(plan) ? plan : undefined;
 };
 
 export const SHARED_HTML_DATA_TRANSFER_FORMAT: DataTransferFormat =

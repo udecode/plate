@@ -54,10 +54,7 @@ import {
   withPluginPortalCandidates,
 } from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
-import {
-  type CompiledPlateFormatBlueprint,
-  compilePlateFormats,
-} from '../../internal/plugin/compilePlateFormats';
+import { compilePlateFormats } from '../../internal/plugin/compilePlateFormats';
 import {
   type CompiledModelBinding,
   attachPlateModelPublication,
@@ -76,29 +73,32 @@ import {
   withCompiledPlatePluginCandidate,
   withPlateModelPublicationSchema,
 } from '../../internal/plugin/compilePlateModel';
+import { createMutableResolvedInputRulesMeta } from '../../internal/plugin/compilePluginInputMaps';
 import {
   FORMAT_PROJECTION_REQUIRED_MESSAGE,
   resolveFormatProjection,
 } from '../../internal/plugin/conversionLaws';
-import type { CompiledPlatePublicationBlueprint } from '../../internal/plugin/createPlateModelPublication';
 import {
-  compilePlateRuntimePluginEntry,
-  resolvePlateApiPublication,
-} from '../../internal/plugin/createPlateRuntimePlugins';
-import { inspectPluginUpdateMethods } from '../../internal/plugin/inspectPluginUpdateMethods.internal';
+  instantiateStructuralWarmPlateModelPublication,
+  instantiateWarmPlateModelPublication,
+  type PlatePublicationCore,
+} from '../../internal/plugin/createPlateModelPublication';
 import {
   clearPlateRuntimeCandidate,
   getPlateRuntimeOwner,
+  type PlateRuntime,
+  setPlateRuntimeCandidate,
 } from '../../internal/plugin/plateRuntime';
 import {
-  collectRenderOnlyDescriptorAliases,
   getRenderOnlyBasePlugin,
   getRenderOnlyStaticBaseDescriptor,
   isStaticPluginDescriptor,
+  isStaticResolvedPlugin,
 } from '../../internal/plugin/pluginResolutionCache.internal';
 import {
   clearPluginStores,
   copyPluginStores,
+  setLazyPluginStoreMap,
 } from '../../internal/plugin/pluginStore';
 import {
   collectPlatePluginSourceCandidates,
@@ -120,7 +120,11 @@ import type { InferEnabled, PluginReference } from '../plugin/PluginDefinition';
 import type { InternalPluginDefinitionOf } from '../plugin/pluginDefinitionLookup.internal';
 import { setPlateClipboardFormatKey } from '../plugins/dom/clipboardFormatKey.internal';
 import { getCorePlugins } from '../plugins/getCorePlugins.internal';
-import { validateCompiledPlateHtmlFormat } from '../plugins/html/HtmlPlugin';
+import {
+  bindValidatedPlateHtmlFormat,
+  type CompiledHtmlPlan,
+  validateCompiledPlateHtmlFormat,
+} from '../plugins/html/HtmlPlugin';
 import type { BasePluginInput, Editor } from './Editor';
 import {
   type EditorApplicationSchema,
@@ -295,63 +299,108 @@ const assertPlateOwnedElementTypes = (
   }
 };
 
-type CachedBlueprintPluginKey =
-  | Readonly<{ family: object | null; kind: 'dynamic'; name: string }>
-  | Readonly<{ kind: 'static'; plugin: AnyBasePlugin }>;
-
-type BlueprintTargetPluginSnapshot =
-  | string
-  | Readonly<{
-      family: object | undefined;
-      name: string;
-    }>;
-
-type CompiledPlateBlueprintEntry = {
-  applicationSchema?: ReturnType<typeof compileEditorApplicationSchema>;
-  applicationSchemaPlugin?: RuntimePluginReference;
-  cachedDynamicHasUpdate?: boolean;
-  cachedDynamicIndices?: readonly number[];
-  cachedFormatPlugins?: readonly RuntimePluginReference[];
-  cachedRuntimeEntryOffset?: number;
-  cachedStaticEntries?: ReadonlyArray<
-    InternalPluginPublicationEntry | undefined
-  >;
-  cachedStaticFallbackApi?: ReadonlyMap<
-    string,
-    Readonly<Record<string, unknown>>
-  >;
-  cachedStaticPluginKeys?: readonly CachedBlueprintPluginKey[];
-  cachedStaticUpdateMethods?: ReturnType<
-    typeof createPlateRuntimePlugins
-  >['updateMethods'];
-  formats: CompiledPlateFormatBlueprint;
-  hasCompletePluginSchema: boolean;
-  identityId?: string;
-  identityVersion?: number;
-  model: ReturnType<typeof compilePlateModel>;
-  pluginSnapshots: ReadonlyArray<
-    Readonly<{
-      initialState: unknown;
-      name: string;
-      schema: unknown;
-      targetPlugins: readonly BlueprintTargetPluginSnapshot[] | undefined;
-    }>
-  >;
-  publication: CompiledPlatePublicationBlueprint;
-  schema?: EditorApplicationSchema;
-  schemaFoundation?: RuntimePluginReference;
-};
-
 type PlatePortalCandidatesMap = ReadonlyMap<
   RuntimePluginReference,
   typeof createPlatePluginPortal
 >;
 
+type PlateKernelBlueprint = Readonly<{
+  baseCore: readonly AnyBasePlugin[];
+  candidateRuntime: PlateRuntime;
+  compiledSchemaElements: object;
+  descriptorAliases?: ReadonlyMap<
+    RuntimePluginReference,
+    RuntimePluginReference
+  >;
+  entries: readonly InternalPluginPublicationEntry[];
+  fallbackApiByPlugin: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  hasCompletePluginSchema: boolean;
+  identityId?: string;
+  identityVersion?: number;
+  model: ReturnType<typeof compilePlateModel>;
+  portalCandidatesMap: PlatePortalCandidatesMap;
+  publicationCore: PlatePublicationCore;
+  rawUserPlugins: readonly BasePluginInput[];
+  schema?: EditorApplicationSchema;
+  sourceCandidates: readonly AnyBasePlugin[];
+  userPlugins: readonly AnyBasePlugin[];
+  validatedHtmlPlan: CompiledHtmlPlan;
+}>;
+
+type StructuralPluginSlot =
+  | Readonly<{
+      family: object | null;
+      hasDecorate: boolean;
+      hasUpdate: boolean;
+      kind: 'dynamic';
+      name: string;
+    }>
+  | Readonly<{
+      kind: 'renderOnly';
+      name: string;
+      renderBase: AnyBasePlugin;
+    }>
+  | Readonly<{
+      kind: 'static';
+      name: string;
+      plugin: AnyBasePlugin;
+    }>;
+
+type PlateStructuralBlueprint = Readonly<{
+  applicationSchemaPlugin?: RuntimePluginReference;
+  baseCore: readonly AnyBasePlugin[];
+  basePublishedList: ReadonlyArray<AnyBasePlugin | null>;
+  compiledSchemaElements: object;
+  formatPlugins: readonly RuntimePluginReference[];
+  hasCompletePluginSchema: boolean;
+  identityId?: string;
+  identityVersion?: number;
+  model: ReturnType<typeof compilePlateModel>;
+  publicationCore: PlatePublicationCore;
+  schema?: EditorApplicationSchema;
+  schemaFoundation?: RuntimePluginReference;
+  slots: readonly StructuralPluginSlot[];
+  updateMethods: Readonly<Record<string, readonly string[]>>;
+  validatedHtmlPlan: CompiledHtmlPlan;
+}>;
+
+type PlateKernelBlueprintDraft = Readonly<{
+  applicationSchemaPlugin?: RuntimePluginReference;
+  baseCore: readonly AnyBasePlugin[];
+  bucket: PlateTupleBlueprintBucket;
+  canCacheExactWarm: boolean;
+  descriptorAliases?: ReadonlyMap<
+    RuntimePluginReference,
+    RuntimePluginReference
+  >;
+  entries: readonly InternalPluginPublicationEntry[];
+  exactWarmBucket?: PlateKernelBlueprint[];
+  fallbackApiByPlugin: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  formatPlugins: readonly RuntimePluginReference[];
+  hasCompletePluginSchema: boolean;
+  identityId?: string;
+  identityVersion?: number;
+  model: ReturnType<typeof compilePlateModel>;
+  portalCandidatesMap: PlatePortalCandidatesMap;
+  rawUserPlugins: readonly BasePluginInput[];
+  schema?: EditorApplicationSchema;
+  schemaFoundation?: RuntimePluginReference;
+  slots?: readonly StructuralPluginSlot[];
+  sourceCandidates: readonly AnyBasePlugin[];
+  updateMethods: Readonly<Record<string, readonly string[]>>;
+  userPlugins: readonly AnyBasePlugin[];
+}>;
+
 type PlateTupleBlueprintBucket = {
-  blueprints: CompiledPlateBlueprintEntry[];
   lastPortalCandidatesMap?: PlatePortalCandidatesMap;
   lastSourceCandidates?: readonly AnyBasePlugin[];
   lastUserSources?: readonly AnyBasePlugin[];
+  structuralBlueprints: PlateStructuralBlueprint[];
+};
+
+type ExactPluginTupleTrieNode = {
+  children: WeakMap<object, ExactPluginTupleTrieNode>;
+  warmBlueprints?: PlateKernelBlueprint[];
 };
 
 type PluginTupleTrieNode = {
@@ -359,7 +408,11 @@ type PluginTupleTrieNode = {
   token?: object;
 };
 
-const PLUGIN_TUPLE_TRIE_ROOT: PluginTupleTrieNode = {
+const EXACT_PLUGIN_TUPLE_TRIE_ROOT: ExactPluginTupleTrieNode = {
+  children: new WeakMap(),
+};
+
+const STRUCTURAL_PLUGIN_TUPLE_TRIE_ROOT: PluginTupleTrieNode = {
   children: new WeakMap(),
 };
 
@@ -375,51 +428,41 @@ const samePluginIdentityArray = (
   return true;
 };
 
-const normalizeStaticRuntimePluginKey = (
-  plugin: AnyBasePlugin
-): AnyBasePlugin => {
-  const renderBase = getRenderOnlyBasePlugin(plugin);
+const getExactWarmBlueprintBucket = (
+  plugins: readonly BasePluginInput[]
+): PlateKernelBlueprint[] => {
+  let node = EXACT_PLUGIN_TUPLE_TRIE_ROOT;
 
-  return renderBase && plugin.on === renderBase.on ? renderBase : plugin;
-};
+  for (const key of plugins) {
+    let next = node.children.get(key);
 
-const matchesCachedStaticPluginKeys = (
-  cachedKeys: readonly CachedBlueprintPluginKey[] | undefined,
-  pluginList: readonly AnyBasePlugin[]
-): boolean => {
-  if (!cachedKeys || cachedKeys.length !== pluginList.length) return false;
-
-  for (let i = 0; i < pluginList.length; i += 1) {
-    const plugin = pluginList[i];
-    const cached = cachedKeys[i];
-
-    if (cached.kind === 'dynamic') {
-      if (
-        plugin.name !== cached.name ||
-        getPluginSchemaFamily(plugin) !== cached.family
-      ) {
-        return false;
-      }
-      continue;
+    if (!next) {
+      next = { children: new WeakMap() };
+      node.children.set(key, next);
     }
-
-    if (normalizeStaticRuntimePluginKey(plugin) !== cached.plugin) return false;
+    node = next;
   }
 
-  return true;
+  node.warmBlueprints ??= [];
+
+  return node.warmBlueprints;
 };
 
-const getPluginTupleKey = (plugins: readonly BasePluginInput[]): object => {
-  let node = PLUGIN_TUPLE_TRIE_ROOT;
+const getStructuralPluginTupleKey = (
+  plugins: readonly BasePluginInput[]
+): object => {
+  let node = STRUCTURAL_PLUGIN_TUPLE_TRIE_ROOT;
 
   for (const plugin of plugins) {
     const descriptor = isNominalPluginDescriptor(plugin)
       ? (plugin as AnyBasePlugin)
       : undefined;
-    const key =
-      descriptor &&
-      (!isStaticPluginDescriptor(descriptor) ||
-        getRenderOnlyStaticBaseDescriptor(descriptor) !== undefined)
+    const renderBase = descriptor
+      ? getRenderOnlyStaticBaseDescriptor(descriptor)
+      : undefined;
+    const key = renderBase
+      ? renderBase
+      : descriptor && !isStaticPluginDescriptor(descriptor)
         ? (getPluginSchemaFamily(descriptor) ?? descriptor)
         : plugin;
     let next = node.children.get(key);
@@ -447,11 +490,309 @@ const getPlateTupleBlueprintBucket = (
   let bucket = COMPILED_PLATE_BLUEPRINTS.get(key);
 
   if (!bucket) {
-    bucket = { blueprints: [] };
+    bucket = { structuralBlueprints: [] };
     COMPILED_PLATE_BLUEPRINTS.set(key, bucket);
   }
 
   return bucket;
+};
+
+const findWarmPlateKernelBlueprint = (
+  warmBlueprints: readonly PlateKernelBlueprint[],
+  baseCore: readonly AnyBasePlugin[],
+  rawUserPlugins: readonly BasePluginInput[],
+  schema: EditorApplicationSchema | undefined,
+  identity: EditorSchemaIdentity | undefined
+): PlateKernelBlueprint | undefined => {
+  const identityId = identity?.id;
+  const identityVersion = identity?.version;
+
+  for (const entry of warmBlueprints) {
+    if (
+      entry.schema === schema &&
+      entry.identityId === identityId &&
+      entry.identityVersion === identityVersion &&
+      samePluginIdentityArray(entry.rawUserPlugins, rawUserPlugins) &&
+      samePluginIdentityArray(entry.baseCore, baseCore)
+    ) {
+      return entry;
+    }
+  }
+
+  return undefined;
+};
+
+const hasNoOwnKeys = (value: unknown): boolean =>
+  !value || (typeof value === 'object' && Reflect.ownKeys(value).length === 0);
+
+const isMinimalStructuralDynamicPlugin = (plugin: AnyBasePlugin): boolean =>
+  plugin.schema == null &&
+  plugin.dependencies.length === 0 &&
+  plugin.conflicts.length === 0 &&
+  plugin.targetPlugins.length === 0 &&
+  (!plugin.dataTransferFormats ||
+    (Array.isArray(plugin.dataTransferFormats) &&
+      plugin.dataTransferFormats.length === 0)) &&
+  (!plugin.inputRules || plugin.inputRules.length === 0) &&
+  hasNoOwnKeys(plugin.shortcuts) &&
+  hasNoOwnKeys(plugin.slots) &&
+  hasNoOwnKeys(plugin.rules) &&
+  hasNoOwnKeys(plugin.on) &&
+  !plugin.inject.nodeProps &&
+  plugin.render.contentAttributes == null &&
+  !plugin.render.mark &&
+  !plugin.render.useViewElementAttributes;
+
+const isSameRenderCoreMetadata = (
+  plugin: AnyBasePlugin,
+  base: AnyBasePlugin
+): boolean =>
+  plugin === base ||
+  (plugin.name === base.name &&
+    plugin.render.contentAttributes === base.render.contentAttributes &&
+    (plugin.render.mark?.placement ?? 'leaf') ===
+      (base.render.mark?.placement ?? 'leaf') &&
+    plugin.render.mark?.leafComponent === base.render.mark?.leafComponent &&
+    plugin.render.mark?.leafAttributes === base.render.mark?.leafAttributes &&
+    plugin.render.mark?.textAttributes === base.render.mark?.textAttributes &&
+    plugin.slots === base.slots &&
+    Boolean(plugin.decorate) === Boolean(base.decorate) &&
+    plugin.render.useViewElementAttributes ===
+      base.render.useViewElementAttributes &&
+    plugin.shortcuts === base.shortcuts &&
+    plugin.inputRules === base.inputRules &&
+    plugin.rules === base.rules &&
+    plugin.on === base.on &&
+    plugin.inject === base.inject &&
+    plugin.editOnly === base.editOnly &&
+    plugin.targetPlugins.length === base.targetPlugins.length);
+
+const buildStructuralPluginSlots = (
+  pluginList: readonly AnyBasePlugin[]
+): readonly StructuralPluginSlot[] | undefined => {
+  const slots: StructuralPluginSlot[] = new Array(pluginList.length);
+
+  for (let i = 0; i < pluginList.length; i += 1) {
+    const plugin = pluginList[i];
+
+    if (isStaticResolvedPlugin(plugin)) {
+      if (
+        typeof plugin.schema === 'function' &&
+        !isPureBlueprintData(plugin.initialState)
+      ) {
+        return undefined;
+      }
+      const renderBase = getRenderOnlyBasePlugin(plugin);
+
+      if (renderBase) {
+        if (!isSameRenderCoreMetadata(plugin, renderBase)) {
+          return undefined;
+        }
+        slots[i] = Object.freeze({
+          kind: 'renderOnly' as const,
+          name: plugin.name,
+          renderBase,
+        });
+        continue;
+      }
+      slots[i] = Object.freeze({
+        kind: 'static' as const,
+        name: plugin.name,
+        plugin,
+      });
+      continue;
+    }
+
+    if (!isMinimalStructuralDynamicPlugin(plugin)) {
+      return undefined;
+    }
+
+    slots[i] = Object.freeze({
+      family: getPluginSchemaFamily(plugin),
+      hasDecorate: Boolean(plugin.decorate),
+      hasUpdate: typeof plugin.update === 'function',
+      kind: 'dynamic' as const,
+      name: plugin.name,
+    });
+  }
+
+  return Object.freeze(slots);
+};
+
+const matchStructuralBlueprint = (
+  entry: PlateStructuralBlueprint,
+  pluginList: readonly AnyBasePlugin[]
+): Readonly<{ changedIndices: number[]; dynamicHasUpdate: boolean }> | null => {
+  if (entry.slots.length !== pluginList.length) return null;
+  const changedIndices: number[] = [];
+  let dynamicHasUpdate = false;
+
+  for (let i = 0; i < pluginList.length; i += 1) {
+    const slot = entry.slots[i];
+    const plugin = pluginList[i];
+
+    if (slot.kind === 'static') {
+      if (plugin === slot.plugin) continue;
+      if (!isStaticResolvedPlugin(plugin)) return null;
+      if (
+        getRenderOnlyBasePlugin(plugin) !== slot.plugin ||
+        !isSameRenderCoreMetadata(plugin, slot.plugin)
+      ) {
+        return null;
+      }
+      changedIndices.push(i);
+      continue;
+    }
+
+    if (slot.kind === 'renderOnly') {
+      if (!isStaticResolvedPlugin(plugin)) return null;
+      if (
+        plugin !== slot.renderBase &&
+        (getRenderOnlyBasePlugin(plugin) !== slot.renderBase ||
+          !isSameRenderCoreMetadata(plugin, slot.renderBase))
+      ) {
+        return null;
+      }
+      changedIndices.push(i);
+      continue;
+    }
+
+    if (
+      isStaticResolvedPlugin(plugin) ||
+      plugin.name !== slot.name ||
+      getPluginSchemaFamily(plugin) !== slot.family ||
+      Boolean(plugin.decorate) !== slot.hasDecorate ||
+      !isMinimalStructuralDynamicPlugin(plugin)
+    ) {
+      return null;
+    }
+    if (slot.hasUpdate || typeof plugin.update === 'function') {
+      dynamicHasUpdate = true;
+    }
+    changedIndices.push(i);
+  }
+
+  return { changedIndices, dynamicHasUpdate };
+};
+
+const findStructuralPlateKernelBlueprint = (
+  bucket: PlateTupleBlueprintBucket,
+  baseCore: readonly AnyBasePlugin[],
+  pluginList: readonly AnyBasePlugin[],
+  schema: EditorApplicationSchema | undefined,
+  identity: EditorSchemaIdentity | undefined,
+  hasCompletePluginSchema: boolean
+):
+  | Readonly<{
+      blueprint: PlateStructuralBlueprint;
+      changedIndices: number[];
+      dynamicHasUpdate: boolean;
+    }>
+  | undefined => {
+  const identityId = identity?.id;
+  const identityVersion = identity?.version;
+
+  for (const entry of bucket.structuralBlueprints) {
+    if (
+      entry.schema !== schema ||
+      entry.identityId !== identityId ||
+      entry.identityVersion !== identityVersion ||
+      entry.hasCompletePluginSchema !== hasCompletePluginSchema ||
+      !samePluginIdentityArray(entry.baseCore, baseCore)
+    ) {
+      continue;
+    }
+    const matched = matchStructuralBlueprint(entry, pluginList);
+
+    if (matched) {
+      return {
+        blueprint: entry,
+        changedIndices: matched.changedIndices,
+        dynamicHasUpdate: matched.dynamicHasUpdate,
+      };
+    }
+  }
+
+  return undefined;
+};
+
+const referencesAnyPluginTarget = (
+  root: AnyBasePlugin,
+  targets: ReadonlySet<AnyBasePlugin>
+): boolean => {
+  const seen = new Set<unknown>();
+  const stack: unknown[] = [];
+
+  for (const key of Reflect.ownKeys(root)) {
+    const descriptor = Object.getOwnPropertyDescriptor(root, key);
+
+    if (descriptor && Object.hasOwn(descriptor, 'value')) {
+      stack.push(descriptor.value);
+    }
+  }
+
+  while (stack.length > 0) {
+    const value = stack.pop();
+
+    if (!value || typeof value !== 'object' || seen.has(value)) continue;
+    seen.add(value);
+    if (targets.has(value as AnyBasePlugin)) return true;
+    if (isNominalPluginDescriptor(value)) continue;
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        stack.push(item);
+      }
+      continue;
+    }
+
+    const proto = Object.getPrototypeOf(value);
+
+    if (proto !== Object.prototype && proto !== null) continue;
+    for (const key of Reflect.ownKeys(value)) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+
+      if (descriptor && Object.hasOwn(descriptor, 'value')) {
+        stack.push(descriptor.value);
+      }
+    }
+  }
+
+  return false;
+};
+
+const buildSanitizedBasePublishedList = (
+  slots: readonly StructuralPluginSlot[],
+  publishedList: readonly AnyBasePlugin[]
+): ReadonlyArray<AnyBasePlugin | null> => {
+  const volatileTargets = new Set<AnyBasePlugin>();
+
+  for (let i = 0; i < slots.length; i += 1) {
+    if (slots[i].kind !== 'static') {
+      volatileTargets.add(publishedList[i]);
+    }
+  }
+
+  if (volatileTargets.size === 0) {
+    return Object.freeze([...publishedList]);
+  }
+
+  let expanded = true;
+
+  while (expanded) {
+    expanded = false;
+    for (const candidate of publishedList) {
+      if (volatileTargets.has(candidate)) continue;
+      if (referencesAnyPluginTarget(candidate, volatileTargets)) {
+        volatileTargets.add(candidate);
+        expanded = true;
+      }
+    }
+  }
+
+  return Object.freeze(
+    publishedList.map((plugin) => (volatileTargets.has(plugin) ? null : plugin))
+  );
 };
 
 const isPureBlueprintData = (value: unknown, depth = 0): boolean => {
@@ -492,157 +833,33 @@ const isPureBlueprintData = (value: unknown, depth = 0): boolean => {
   return true;
 };
 
-const snapshotTargetPlugins = (
-  targetPlugins: unknown
-): readonly BlueprintTargetPluginSnapshot[] | null | undefined => {
-  if (targetPlugins === undefined) return undefined;
-  if (!Array.isArray(targetPlugins)) return null;
+const collectBlockedFoldNames = (
+  runtimePlugins: readonly RuntimePluginReference[]
+): ReadonlySet<string> | undefined => {
+  if (runtimePlugins.length === 0) return undefined;
+  const blocked = new Set<string>();
 
-  const snapshots: BlueprintTargetPluginSnapshot[] = [];
+  for (const rp of runtimePlugins) {
+    blocked.add(rp.name);
+    const deps = (rp as { dependencies?: ReadonlyArray<{ name?: string }> })
+      .dependencies;
+    const { conflicts } = rp as {
+      conflicts?: ReadonlyArray<{ name?: string }>;
+    };
 
-  for (const item of targetPlugins) {
-    if (typeof item === 'string') {
-      snapshots.push(item);
-      continue;
+    if (Array.isArray(deps)) {
+      for (const dep of deps) {
+        if (dep?.name) blocked.add(dep.name);
+      }
     }
-    if (
-      item &&
-      typeof item === 'object' &&
-      'name' in item &&
-      typeof (item as { name?: unknown }).name === 'string'
-    ) {
-      const family =
-        (isNominalPluginDescriptor(item)
-          ? getPluginSchemaFamily(item)
-          : undefined) ?? undefined;
-
-      snapshots.push(
-        Object.freeze({
-          family,
-          name: (item as { name: string }).name,
-        })
-      );
-      continue;
-    }
-
-    return null;
-  }
-
-  return snapshots;
-};
-
-const matchesTargetPluginsSnapshot = (
-  snapTargets: readonly BlueprintTargetPluginSnapshot[] | undefined,
-  pluginTargets: unknown
-): boolean => {
-  if (snapTargets === undefined) return pluginTargets === undefined;
-  if (
-    !Array.isArray(pluginTargets) ||
-    snapTargets.length !== pluginTargets.length
-  ) {
-    return false;
-  }
-
-  for (let i = 0; i < snapTargets.length; i += 1) {
-    const snap = snapTargets[i];
-    const right = pluginTargets[i];
-
-    if (typeof snap === 'string') {
-      if (snap !== right) return false;
-      continue;
-    }
-    if (
-      !right ||
-      typeof right !== 'object' ||
-      !('name' in right) ||
-      (right as { name?: unknown }).name !== snap.name
-    ) {
-      return false;
-    }
-    const rightFamily =
-      (isNominalPluginDescriptor(right)
-        ? getPluginSchemaFamily(right)
-        : undefined) ?? undefined;
-
-    if (snap.family !== rightFamily) return false;
-  }
-
-  return true;
-};
-
-const sameBlueprintState = (a: unknown, b: unknown, depth = 0): boolean => {
-  if (Object.is(a, b)) return true;
-  if (depth > 6 || !a || !b || typeof a !== 'object' || typeof b !== 'object') {
-    return false;
-  }
-
-  const aIsArray = Array.isArray(a);
-  const bIsArray = Array.isArray(b);
-
-  if (aIsArray || bIsArray) {
-    if (!aIsArray || !bIsArray || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i += 1) {
-      if (!sameBlueprintState(a[i], b[i], depth + 1)) return false;
-    }
-
-    return true;
-  }
-
-  const protoA = Object.getPrototypeOf(a);
-  const protoB = Object.getPrototypeOf(b);
-
-  if (
-    (protoA !== Object.prototype && protoA !== null) ||
-    (protoB !== Object.prototype && protoB !== null) ||
-    protoA !== protoB ||
-    Object.getOwnPropertySymbols(a).length > 0 ||
-    Object.getOwnPropertySymbols(b).length > 0
-  ) {
-    return false;
-  }
-
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-
-  if (keysA.length !== keysB.length) return false;
-  for (const key of keysA) {
-    if (
-      !Object.hasOwn(b, key) ||
-      !sameBlueprintState(
-        (a as Record<string, unknown>)[key],
-        (b as Record<string, unknown>)[key],
-        depth + 1
-      )
-    ) {
-      return false;
+    if (Array.isArray(conflicts)) {
+      for (const conflict of conflicts) {
+        if (conflict?.name) blocked.add(conflict.name);
+      }
     }
   }
 
-  return true;
-};
-
-const matchesBlueprintPluginList = (
-  snapshots: CompiledPlateBlueprintEntry['pluginSnapshots'],
-  pluginList: readonly AnyBasePlugin[]
-): boolean => {
-  if (snapshots.length !== pluginList.length) return false;
-
-  for (let i = 0; i < pluginList.length; i++) {
-    const snap = snapshots[i];
-    const plugin = pluginList[i];
-
-    if (
-      snap.name !== plugin.name ||
-      snap.schema !== plugin.schema ||
-      !matchesTargetPluginsSnapshot(snap.targetPlugins, plugin.targetPlugins) ||
-      (typeof plugin.schema === 'function' &&
-        !sameBlueprintState(snap.initialState, plugin.initialState))
-    ) {
-      return false;
-    }
-  }
-
-  return true;
+  return blocked;
 };
 
 const createPlateSchemaPlugins = (
@@ -655,7 +872,16 @@ const createPlateSchemaPlugins = (
   pluginInputs: readonly RuntimePluginReference[],
   applicationSchema?: ReturnType<typeof compileEditorApplicationSchema>,
   applicationName?: string,
-  cachedBlueprint?: CompiledPlateBlueprintEntry
+  cacheContext?: Readonly<{
+    baseCore: readonly AnyBasePlugin[];
+    bucket: PlateTupleBlueprintBucket;
+    canCacheExactWarm: boolean;
+    exactWarmBucket?: PlateKernelBlueprint[];
+    portalCandidatesMap: PlatePortalCandidatesMap;
+    rawUserPlugins: readonly BasePluginInput[];
+    sourceCandidates: readonly AnyBasePlugin[];
+    userPlugins: readonly AnyBasePlugin[];
+  }>
 ): Readonly<{
   descriptorAliases?: ReadonlyMap<
     RuntimePluginReference,
@@ -663,134 +889,33 @@ const createPlateSchemaPlugins = (
   >;
   entries: readonly InternalPluginPublicationEntry[];
 }> => {
-  const hasCompletePluginSchema =
-    cachedBlueprint?.hasCompletePluginSchema ??
-    containsCompleteEditorSchema(runtimePlugins);
+  const hasCompletePluginSchema = containsCompleteEditorSchema(runtimePlugins);
+  const schemaFoundation = hasCompletePluginSchema
+    ? undefined
+    : (() => {
+        const resolvedUnknown =
+          publicationSchema?.unknown ??
+          (identityOptions ? 'preserve' : undefined);
+        const definition = {
+          groups: model.contribution.groups ?? {},
+          root:
+            applicationSchema?.root ??
+            createPlateBlockContent({
+              default: { type: 'paragraph' },
+              min: 1,
+            }),
+          ...(resolvedUnknown ? { unknown: resolvedUnknown } : {}),
+        };
 
-  if (
-    runtimePlugins.length === 0 &&
-    cachedBlueprint?.cachedStaticEntries &&
-    cachedBlueprint.cachedStaticFallbackApi &&
-    cachedBlueprint.cachedStaticPluginKeys &&
-    cachedBlueprint.cachedStaticUpdateMethods &&
-    cachedBlueprint.cachedDynamicIndices &&
-    cachedBlueprint.cachedFormatPlugins &&
-    cachedBlueprint.cachedRuntimeEntryOffset !== undefined &&
-    matchesCachedStaticPluginKeys(
-      cachedBlueprint.cachedStaticPluginKeys,
-      pluginList
-    )
-  ) {
-    const formatPlugins = withCompiledPlateModelCandidate(editor, model, () =>
-      compilePlateFormats(editor, model, pluginList, cachedBlueprint.formats)
-    );
-
-    if (
-      samePluginIdentityArray(
-        cachedBlueprint.cachedFormatPlugins,
-        formatPlugins
-      )
-    ) {
-      const dynamicIndices = cachedBlueprint.cachedDynamicIndices;
-      const offset = cachedBlueprint.cachedRuntimeEntryOffset;
-      const cachedEntries = cachedBlueprint.cachedStaticEntries;
-      let entries: readonly InternalPluginPublicationEntry[];
-      let fallbackApi = cachedBlueprint.cachedStaticFallbackApi;
-      let updateMethods = cachedBlueprint.cachedStaticUpdateMethods;
-
-      if (dynamicIndices.length > 0) {
-        const nextEntries = [...cachedEntries];
-        const nextFallbackApi = new Map(fallbackApi);
-        const lowerNodeType = (type: unknown) =>
-          lowerPlateNodeType(editor, type);
-        const includeSchema = !hasCompletePluginSchema;
-
-        withCompiledPlateModelCandidate(editor, model, () => {
-          for (const i of dynamicIndices) {
-            const plugin = pluginList[i];
-            const compiled = compilePlateRuntimePluginEntry(
-              editor,
-              plugin,
-              model,
-              lowerNodeType,
-              includeSchema
-            );
-
-            nextEntries[offset + i] = compiled.entry;
-            nextFallbackApi.set(plugin.name, compiled.frozenPluginApi);
-          }
-          if (
-            cachedBlueprint.cachedDynamicHasUpdate ||
-            dynamicIndices.some(
-              (index) => pluginList[index]?.update !== undefined
-            )
-          ) {
-            updateMethods = inspectPluginUpdateMethods(
-              editor,
-              pluginList,
-              model
-            );
-          }
-        });
-        entries = Object.freeze(
-          nextEntries as InternalPluginPublicationEntry[]
-        );
-        fallbackApi = nextFallbackApi;
-      } else {
-        entries = cachedEntries as readonly InternalPluginPublicationEntry[];
-      }
-
-      PENDING_PLATE_MODEL_PUBLICATION.set(editor, {
-        blueprint: cachedBlueprint.publication,
-        hasCompletePluginSchema,
-        identityOptions,
-        model,
-        pluginInputs,
-        pluginList,
-        publicationSchema,
-        publishedPluginList: undefined,
-        resolveApiPublication: () =>
-          resolvePlateApiPublication(editor, pluginList, fallbackApi),
-        updateMethods,
-      });
-
-      return {
-        descriptorAliases: collectRenderOnlyDescriptorAliases(
-          pluginList,
-          dynamicIndices
-        ),
-        entries,
-      };
-    }
-  }
-
-  const schemaFoundation = cachedBlueprint
-    ? cachedBlueprint.schemaFoundation
-    : hasCompletePluginSchema
-      ? undefined
-      : (() => {
-          const resolvedUnknown =
-            publicationSchema?.unknown ??
-            (identityOptions ? 'preserve' : undefined);
-          const definition = {
-            groups: model.contribution.groups ?? {},
-            root:
-              applicationSchema?.root ??
-              createPlateBlockContent({
-                default: { type: 'paragraph' },
-                min: 1,
-              }),
-            ...(resolvedUnknown ? { unknown: resolvedUnknown } : {}),
-          };
-
-          return identityOptions
-            ? defineEditorSchema(`schema:${identityOptions.id}`, {
-                ...definition,
-                id: identityOptions.id,
-                version: identityOptions.version,
-              })
-            : defineEditorSchema('schema:derived', definition);
-        })();
+        return identityOptions
+          ? defineEditorSchema(`schema:${identityOptions.id}`, {
+              ...definition,
+              id: identityOptions.id,
+              version: identityOptions.version,
+            })
+          : defineEditorSchema('schema:derived', definition);
+      })();
+  const blockedFoldNames = collectBlockedFoldNames(runtimePlugins);
   const { formatPlugins, runtime } = withCompiledPlateModelCandidate(
     editor,
     model,
@@ -800,32 +925,79 @@ const createPlateSchemaPlugins = (
         pluginList,
         model,
         (type) => lowerPlateNodeType(editor, type),
-        { includeSchemaContributions: !hasCompletePluginSchema }
+        {
+          blockedFoldNames,
+          includeSchemaContributions: !hasCompletePluginSchema,
+        }
       );
 
       return {
-        formatPlugins: compilePlateFormats(
-          editor,
-          model,
-          pluginList,
-          cachedBlueprint?.formats
-        ),
+        formatPlugins: compilePlateFormats(editor, model, pluginList),
         runtime: innerRuntime,
       };
     }
   );
-  const applicationSchemaPlugin = cachedBlueprint
-    ? cachedBlueprint.applicationSchemaPlugin
-    : applicationSchema
-      ? defineRuntimePlugin(
-          `schema:application:${applicationName ?? 'editor'}`,
-          {
-            schema: applicationSchema.contribution,
-          }
-        )
+  const applicationSchemaPlugin = applicationSchema
+    ? defineRuntimePlugin(`schema:application:${applicationName ?? 'editor'}`, {
+        schema: applicationSchema.contribution,
+      })
+    : undefined;
+  const result = Object.freeze([
+    ...(schemaFoundation ? [{ plugin: schemaFoundation }] : []),
+    ...runtime.entries,
+    ...runtimePlugins.map((plugin) => ({ plugin })),
+    ...(applicationSchemaPlugin ? [{ plugin: applicationSchemaPlugin }] : []),
+    { plugin: PLATE_CORE_MODEL_PLUGIN },
+    ...formatPlugins.map((plugin) => ({ plugin })),
+  ]);
+
+  const canCommitExactWarm = Boolean(
+    cacheContext?.canCacheExactWarm &&
+    runtimePlugins.length === 0 &&
+    !runtime.hasPerEditorEntries &&
+    pluginList.every(
+      (plugin) =>
+        isStaticResolvedPlugin(plugin) &&
+        (typeof plugin.schema !== 'function' ||
+          isPureBlueprintData(plugin.initialState))
+    )
+  );
+  const structuralSlots =
+    cacheContext && runtimePlugins.length === 0
+      ? buildStructuralPluginSlots(pluginList)
       : undefined;
+  const blueprintDraft: PlateKernelBlueprintDraft | undefined =
+    cacheContext && (canCommitExactWarm || structuralSlots)
+      ? {
+          applicationSchemaPlugin,
+          baseCore: cacheContext.baseCore,
+          bucket: cacheContext.bucket,
+          canCacheExactWarm: canCommitExactWarm,
+          descriptorAliases: runtime.descriptorAliases,
+          entries: result,
+          exactWarmBucket: cacheContext.exactWarmBucket,
+          fallbackApiByPlugin: runtime.fallbackApiByPlugin,
+          formatPlugins,
+          hasCompletePluginSchema,
+          identityId: identityOptions?.id,
+          identityVersion: identityOptions?.version,
+          model: Object.freeze({
+            ...model,
+            revision: Object.freeze({}),
+          }),
+          portalCandidatesMap: cacheContext.portalCandidatesMap,
+          rawUserPlugins: cacheContext.rawUserPlugins,
+          schema: publicationSchema,
+          schemaFoundation,
+          slots: structuralSlots,
+          sourceCandidates: cacheContext.sourceCandidates,
+          updateMethods: runtime.updateMethods,
+          userPlugins: cacheContext.userPlugins,
+        }
+      : undefined;
+
   PENDING_PLATE_MODEL_PUBLICATION.set(editor, {
-    blueprint: cachedBlueprint?.publication,
+    blueprintDraft,
     hasCompletePluginSchema,
     identityOptions,
     model,
@@ -837,88 +1009,57 @@ const createPlateSchemaPlugins = (
     updateMethods: runtime.updateMethods,
   });
 
-  const result = Object.freeze([
-    ...(schemaFoundation ? [{ plugin: schemaFoundation }] : []),
-    ...runtime.entries,
-    ...runtimePlugins.map((plugin) => ({ plugin })),
-    ...(applicationSchemaPlugin ? [{ plugin: applicationSchemaPlugin }] : []),
-    { plugin: PLATE_CORE_MODEL_PLUGIN },
-    ...formatPlugins.map((plugin) => ({ plugin })),
-  ]);
-
-  if (cachedBlueprint && runtimePlugins.length === 0) {
-    const offset = schemaFoundation ? 1 : 0;
-    const dynamicSet = new Set(runtime.dynamicIndices);
-    let sanitizedEntries: ReadonlyArray<
-      InternalPluginPublicationEntry | undefined
-    > = result;
-    let sanitizedFallbackApi = runtime.fallbackApiByPlugin;
-
-    if (dynamicSet.size > 0) {
-      sanitizedEntries = Object.freeze(
-        result.map((entry, entryIndex) =>
-          dynamicSet.has(entryIndex - offset) ? undefined : entry
-        )
-      );
-      const filtered = new Map(runtime.fallbackApiByPlugin);
-
-      for (const index of dynamicSet) filtered.delete(pluginList[index].name);
-      sanitizedFallbackApi = filtered;
-    }
-
-    cachedBlueprint.cachedDynamicHasUpdate = runtime.dynamicIndices.some(
-      (index) => pluginList[index]?.update !== undefined
-    );
-    cachedBlueprint.cachedDynamicIndices = runtime.dynamicIndices;
-    cachedBlueprint.cachedFormatPlugins = formatPlugins;
-    cachedBlueprint.cachedRuntimeEntryOffset = offset;
-    cachedBlueprint.cachedStaticEntries = sanitizedEntries;
-    cachedBlueprint.cachedStaticFallbackApi = sanitizedFallbackApi;
-    cachedBlueprint.cachedStaticPluginKeys = Object.freeze(
-      pluginList.map((plugin, index): CachedBlueprintPluginKey =>
-        dynamicSet.has(index)
-          ? Object.freeze({
-              family: getPluginSchemaFamily(plugin),
-              kind: 'dynamic' as const,
-              name: plugin.name,
-            })
-          : Object.freeze({
-              kind: 'static' as const,
-              plugin: normalizeStaticRuntimePluginKey(plugin),
-            })
-      )
-    );
-    cachedBlueprint.cachedStaticUpdateMethods = runtime.updateMethods;
-  }
-
   return {
-    descriptorAliases: collectRenderOnlyDescriptorAliases(
-      pluginList,
-      runtime.dynamicIndices
-    ),
+    descriptorAliases: runtime.descriptorAliases,
     entries: result,
   };
 };
 
-type PendingPlateModelPublication = {
-  blueprint: CompiledPlatePublicationBlueprint | undefined;
-  hasCompletePluginSchema: boolean;
-  identityOptions: EditorSchemaIdentity | undefined;
-  model: ReturnType<typeof compilePlateModel>;
-  pluginInputs: readonly RuntimePluginReference[];
-  pluginList: readonly AnyBasePlugin[];
-  publicationSchema: EditorApplicationSchema | undefined;
-  publishedPluginList: readonly AnyBasePlugin[] | undefined;
-  resolveApiPublication: ReturnType<
-    typeof createPlateRuntimePlugins
-  >['resolveApiPublication'];
-  updateMethods: ReturnType<typeof createPlateRuntimePlugins>['updateMethods'];
-};
+type PendingPlateModelPublication =
+  | {
+      blueprintDraft?: PlateKernelBlueprintDraft;
+      hasCompletePluginSchema: boolean;
+      identityOptions: EditorSchemaIdentity | undefined;
+      model: ReturnType<typeof compilePlateModel>;
+      pluginInputs: readonly RuntimePluginReference[];
+      pluginList: readonly AnyBasePlugin[];
+      publicationSchema: EditorApplicationSchema | undefined;
+      publishedPluginList: readonly AnyBasePlugin[] | undefined;
+      resolveApiPublication: ReturnType<
+        typeof createPlateRuntimePlugins
+      >['resolveApiPublication'];
+      structuralBlueprint?: undefined;
+      updateMethods: ReturnType<
+        typeof createPlateRuntimePlugins
+      >['updateMethods'];
+      warmBlueprint?: undefined;
+    }
+  | {
+      changedIndices: readonly number[];
+      fallbackApiByPlugin: ReadonlyMap<
+        string,
+        Readonly<Record<string, unknown>>
+      >;
+      modelRevision: object;
+      pluginInputs: readonly RuntimePluginReference[];
+      pluginList: readonly AnyBasePlugin[];
+      structuralBlueprint: PlateStructuralBlueprint;
+      updateMethods: Readonly<Record<string, readonly string[]>>;
+      warmBlueprint?: undefined;
+    }
+  | {
+      modelRevision: object;
+      structuralBlueprint?: undefined;
+      warmBlueprint: PlateKernelBlueprint;
+    };
 
 const PENDING_PLATE_MODEL_PUBLICATION = new WeakMap<
   object,
   PendingPlateModelPublication
 >();
+
+const EMPTY_SHORTCUT_TABLE = Object.freeze([]);
+const EMPTY_SHORTCUTS = Object.freeze(Object.create(null));
 
 const PLATE_CORE_MODEL_PLUGIN = defineRuntimePlugin('coreModel', {
   validate: ({ editor: activeEditor, schema: schemaApi }) => {
@@ -933,13 +1074,79 @@ const PLATE_CORE_MODEL_PLUGIN = defineRuntimePlugin('coreModel', {
         'Generated editor validation requires a compiled schema.'
       );
     }
+    if (getPlateModelPublication(editor, compiledSchema)) return;
+
+    if (pending.warmBlueprint) {
+      const { modelRevision, warmBlueprint } = pending;
+
+      if (
+        compiledSchema.elements !== warmBlueprint.compiledSchemaElements &&
+        !warmBlueprint.hasCompletePluginSchema
+      ) {
+        assertPlateOwnedElementTypes(warmBlueprint.model, compiledSchema);
+      }
+      const publication = instantiateWarmPlateModelPublication(
+        editor,
+        warmBlueprint.publicationCore,
+        modelRevision,
+        warmBlueprint.fallbackApiByPlugin
+      );
+
+      attachPlateModelPublication(editor, compiledSchema, publication);
+      bindValidatedPlateHtmlFormat(
+        modelRevision,
+        warmBlueprint.validatedHtmlPlan
+      );
+
+      return;
+    }
+
+    if (pending.structuralBlueprint) {
+      const {
+        changedIndices,
+        fallbackApiByPlugin,
+        modelRevision,
+        pluginInputs,
+        pluginList,
+        structuralBlueprint,
+        updateMethods,
+      } = pending;
+
+      if (
+        compiledSchema.elements !==
+          structuralBlueprint.compiledSchemaElements &&
+        !structuralBlueprint.hasCompletePluginSchema
+      ) {
+        assertPlateOwnedElementTypes(structuralBlueprint.model, compiledSchema);
+      }
+      const publication = instantiateStructuralWarmPlateModelPublication(
+        editor,
+        structuralBlueprint.publicationCore,
+        modelRevision,
+        pluginList,
+        structuralBlueprint.basePublishedList,
+        changedIndices,
+        pluginInputs,
+        fallbackApiByPlugin,
+        updateMethods
+      );
+
+      attachPlateModelPublication(editor, compiledSchema, publication);
+      bindValidatedPlateHtmlFormat(
+        modelRevision,
+        structuralBlueprint.validatedHtmlPlan
+      );
+
+      return;
+    }
+
     if (!pending.hasCompletePluginSchema) {
       assertPlateOwnedElementTypes(pending.model, compiledSchema);
     }
-    if (getPlateModelPublication(editor, compiledSchema)) return;
 
     const { apiByPlugin, shortcutApiByPlugin } =
       pending.resolveApiPublication();
+    let createdCore: PlatePublicationCore | undefined;
     const publication = createPlateModelPublication(
       editor,
       pending.identityOptions ?? null,
@@ -952,12 +1159,120 @@ const PLATE_CORE_MODEL_PLUGIN = defineRuntimePlugin('coreModel', {
       shortcutApiByPlugin,
       pending.updateMethods,
       pending.publishedPluginList,
-      pending.blueprint
+      (core) => {
+        createdCore = core;
+      }
     );
 
     pending.publishedPluginList ??= publication.pluginList;
     attachPlateModelPublication(editor, compiledSchema, publication);
-    validateCompiledPlateHtmlFormat(editor, schemaApi);
+    const shareableHtmlPlan = validateCompiledPlateHtmlFormat(
+      editor,
+      schemaApi
+    );
+
+    if (pending.blueprintDraft && createdCore && shareableHtmlPlan) {
+      const draft = pending.blueprintDraft;
+      const draftIdentity =
+        draft.identityId !== undefined && draft.identityVersion !== undefined
+          ? { id: draft.identityId, version: draft.identityVersion }
+          : undefined;
+
+      if (
+        draft.canCacheExactWarm &&
+        draft.exactWarmBucket &&
+        draft.exactWarmBucket.length < 8 &&
+        !findWarmPlateKernelBlueprint(
+          draft.exactWarmBucket,
+          draft.baseCore,
+          draft.rawUserPlugins,
+          draft.schema,
+          draftIdentity
+        )
+      ) {
+        const candidateRuntime: PlateRuntime = Object.freeze({
+          genericElementToggles: createdCore.genericElementToggles,
+          inputRules: createMutableResolvedInputRulesMeta(),
+          pluginCache: createdCore.pluginCache,
+          pluginList: createdCore.pluginList,
+          plugins: createdCore.plugins,
+          shortcutTable: EMPTY_SHORTCUT_TABLE,
+          shortcuts: EMPTY_SHORTCUTS,
+          updateMethods: createdCore.updateMethods,
+        });
+
+        draft.exactWarmBucket.push(
+          Object.freeze({
+            baseCore: draft.baseCore,
+            candidateRuntime,
+            compiledSchemaElements: compiledSchema.elements,
+            descriptorAliases: draft.descriptorAliases,
+            entries: draft.entries,
+            fallbackApiByPlugin: draft.fallbackApiByPlugin,
+            hasCompletePluginSchema: draft.hasCompletePluginSchema,
+            identityId: draft.identityId,
+            identityVersion: draft.identityVersion,
+            model: draft.model,
+            portalCandidatesMap: draft.portalCandidatesMap,
+            publicationCore: createdCore,
+            rawUserPlugins: draft.rawUserPlugins,
+            schema: draft.schema,
+            sourceCandidates: draft.sourceCandidates,
+            userPlugins: draft.userPlugins,
+            validatedHtmlPlan: shareableHtmlPlan,
+          })
+        );
+      }
+
+      if (
+        draft.slots &&
+        draft.bucket.structuralBlueprints.length < 8 &&
+        !findStructuralPlateKernelBlueprint(
+          draft.bucket,
+          draft.baseCore,
+          pending.pluginList,
+          draft.schema,
+          draftIdentity,
+          draft.hasCompletePluginSchema
+        )
+      ) {
+        const basePublishedList = buildSanitizedBasePublishedList(
+          draft.slots,
+          createdCore.pluginList
+        );
+        const hasVolatileSlots = basePublishedList.some(
+          (entry) => entry === null
+        );
+        const sanitizedCore: PlatePublicationCore = hasVolatileSlots
+          ? {
+              ...createdCore,
+              pluginInputs: Object.freeze([]),
+              pluginList: Object.freeze([]),
+              plugins: Object.freeze(Object.create(null)),
+            }
+          : createdCore;
+
+        draft.bucket.structuralBlueprints.push(
+          Object.freeze({
+            applicationSchemaPlugin: draft.applicationSchemaPlugin,
+            baseCore: draft.baseCore,
+            basePublishedList,
+            compiledSchemaElements: compiledSchema.elements,
+            formatPlugins: draft.formatPlugins,
+            hasCompletePluginSchema: draft.hasCompletePluginSchema,
+            identityId: draft.identityId,
+            identityVersion: draft.identityVersion,
+            model: draft.model,
+            publicationCore: sanitizedCore,
+            schema: draft.schema,
+            schemaFoundation: draft.schemaFoundation,
+            slots: draft.slots,
+            updateMethods: draft.updateMethods,
+            validatedHtmlPlan: shareableHtmlPlan,
+          })
+        );
+      }
+    }
   },
 });
 
@@ -966,147 +1281,112 @@ const createPlateConfiguration = (
   identity: EditorSchemaIdentity | undefined,
   pluginList: readonly AnyBasePlugin[],
   plugins: readonly RuntimePluginReference[],
-  userPlugins: readonly BasePluginInput[],
+  userPlugins: readonly AnyBasePlugin[],
   schema?: EditorApplicationSchema,
-  sourcePluginsKey?: object
-) =>
-  withCompiledPlatePluginCandidate(editor, pluginList, () => {
-    const hasCompletePluginSchema = containsCompleteEditorSchema(plugins);
-    const identityId = identity?.id;
-    const identityVersion = identity?.version;
-    let blueprint: CompiledPlateBlueprintEntry | undefined;
+  warmBlueprint?: PlateKernelBlueprint,
+  cacheContext?: Readonly<{
+    baseCore: readonly AnyBasePlugin[];
+    bucket: PlateTupleBlueprintBucket;
+    canCacheExactWarm: boolean;
+    exactWarmBucket?: PlateKernelBlueprint[];
+    portalCandidatesMap: PlatePortalCandidatesMap;
+    rawUserPlugins: readonly BasePluginInput[];
+    sourceCandidates: readonly AnyBasePlugin[];
+    userPlugins: readonly AnyBasePlugin[];
+  }>
+) => {
+  if (warmBlueprint && plugins.length === 0) {
+    const modelRevision = Object.freeze({});
+    const model = Object.freeze({
+      ...warmBlueprint.model,
+      revision: modelRevision,
+    });
 
-    if (sourcePluginsKey) {
-      const entries =
-        COMPILED_PLATE_BLUEPRINTS.get(sourcePluginsKey)?.blueprints;
+    PENDING_PLATE_MODEL_PUBLICATION.set(editor, {
+      modelRevision,
+      warmBlueprint,
+    });
 
-      if (entries) {
-        for (const entry of entries) {
-          if (
-            entry.schema === schema &&
-            entry.hasCompletePluginSchema === hasCompletePluginSchema &&
-            entry.identityId === identityId &&
-            entry.identityVersion === identityVersion &&
-            matchesBlueprintPluginList(entry.pluginSnapshots, pluginList)
-          ) {
-            blueprint = entry;
-            break;
-          }
-        }
-      }
-    }
+    return Object.freeze({
+      descriptorAliases: warmBlueprint.descriptorAliases,
+      entries: warmBlueprint.entries,
+      model,
+    });
+  }
 
-    let model: ReturnType<typeof compilePlateModel>;
-    let applicationSchema: ReturnType<typeof compileEditorApplicationSchema>;
+  if (cacheContext && plugins.length === 0) {
+    const structuralMatch = findStructuralPlateKernelBlueprint(
+      cacheContext.bucket,
+      cacheContext.baseCore,
+      pluginList,
+      schema,
+      identity,
+      false
+    );
 
-    if (blueprint) {
-      ({ applicationSchema } = blueprint);
-      // Each editor keeps a distinct revision token so caches keyed on
-      // model.revision (such as Markdown format contexts) stay isolated.
-      model = Object.freeze({
+    if (structuralMatch) {
+      const { blueprint, changedIndices, dynamicHasUpdate } = structuralMatch;
+      const modelRevision = Object.freeze({});
+      const model = Object.freeze({
         ...blueprint.model,
-        revision: Object.freeze({}),
+        revision: modelRevision,
       });
-    } else {
-      const authoredModel = compilePlateModel(editor);
-      applicationSchema = compileEditorApplicationSchema(authoredModel, schema);
-      model = applyEditorApplicationSchema(
-        authoredModel,
-        applicationSchema?.contribution
+      const runtime = withCompiledPlatePluginCandidate(editor, pluginList, () =>
+        withCompiledPlateModelCandidate(editor, model, () =>
+          createPlateRuntimePlugins(
+            editor,
+            pluginList,
+            model,
+            (type) => lowerPlateNodeType(editor, type),
+            {
+              includeSchemaContributions: !blueprint.hasCompletePluginSchema,
+              precomputedUpdateMethods: dynamicHasUpdate
+                ? undefined
+                : blueprint.updateMethods,
+            }
+          )
+        )
       );
+      const entries = Object.freeze([
+        ...(blueprint.schemaFoundation
+          ? [{ plugin: blueprint.schemaFoundation }]
+          : []),
+        ...runtime.entries,
+        ...(blueprint.applicationSchemaPlugin
+          ? [{ plugin: blueprint.applicationSchemaPlugin }]
+          : []),
+        { plugin: PLATE_CORE_MODEL_PLUGIN },
+        ...blueprint.formatPlugins.map((plugin) => ({ plugin })),
+      ]);
 
-      if (sourcePluginsKey) {
-        const schemaFoundation = hasCompletePluginSchema
-          ? undefined
-          : (() => {
-              const resolvedUnknown =
-                schema?.unknown ?? (identity ? 'preserve' : undefined);
-              const definition = {
-                groups: model.contribution.groups ?? {},
-                root:
-                  applicationSchema?.root ??
-                  createPlateBlockContent({
-                    default: { type: 'paragraph' },
-                    min: 1,
-                  }),
-                ...(resolvedUnknown ? { unknown: resolvedUnknown } : {}),
-              };
+      PENDING_PLATE_MODEL_PUBLICATION.set(editor, {
+        changedIndices,
+        fallbackApiByPlugin: runtime.fallbackApiByPlugin,
+        modelRevision,
+        pluginInputs: Object.freeze([...userPlugins]),
+        pluginList,
+        structuralBlueprint: blueprint,
+        updateMethods: runtime.updateMethods,
+      });
 
-              return identity
-                ? defineEditorSchema(`schema:${identity.id}`, {
-                    ...definition,
-                    id: identity.id,
-                    version: identity.version,
-                  })
-                : defineEditorSchema('schema:derived', definition);
-            })();
-        const applicationSchemaPlugin = applicationSchema
-          ? defineRuntimePlugin(
-              `schema:application:${schema?.id ?? 'editor'}`,
-              {
-                schema: applicationSchema.contribution,
-              }
-            )
-          : undefined;
-        // Keep a separate detached revision token on the cached blueprint so
-        // per-editor WeakMaps keyed on model.revision (such as COMPILED_PLATE_HTML)
-        // never retain the first editor instance through the blueprint cache.
-        const cachedModel = Object.freeze({
-          ...model,
-          revision: Object.freeze({}),
-        });
-        const pluginSnapshots: Array<
-          CompiledPlateBlueprintEntry['pluginSnapshots'][number]
-        > = [];
-        let canCacheBlueprint = true;
-
-        for (const plugin of pluginList) {
-          const isFactorySchema = typeof plugin.schema === 'function';
-
-          if (isFactorySchema && !isPureBlueprintData(plugin.initialState)) {
-            canCacheBlueprint = false;
-            break;
-          }
-
-          const targetPlugins = snapshotTargetPlugins(plugin.targetPlugins);
-
-          if (targetPlugins === null) {
-            canCacheBlueprint = false;
-            break;
-          }
-
-          pluginSnapshots.push({
-            initialState: isFactorySchema ? plugin.initialState : undefined,
-            name: plugin.name,
-            schema: plugin.schema,
-            targetPlugins,
-          });
-        }
-
-        if (canCacheBlueprint) {
-          const created: CompiledPlateBlueprintEntry = {
-            applicationSchema,
-            applicationSchemaPlugin,
-            formats: {},
-            hasCompletePluginSchema,
-            identityId,
-            identityVersion,
-            model: cachedModel,
-            pluginSnapshots,
-            publication: {},
-            schema,
-            schemaFoundation,
-          };
-          const bucket = getPlateTupleBlueprintBucket(sourcePluginsKey);
-
-          if (bucket.blueprints.length < 8) {
-            bucket.blueprints.push(created);
-          }
-          blueprint = created;
-        }
-      }
+      return Object.freeze({
+        descriptorAliases: runtime.descriptorAliases,
+        entries,
+        model,
+      });
     }
+  }
 
+  return withCompiledPlatePluginCandidate(editor, pluginList, () => {
+    const authoredModel = compilePlateModel(editor);
+    const applicationSchema = compileEditorApplicationSchema(
+      authoredModel,
+      schema
+    );
+    const model = applyEditorApplicationSchema(
+      authoredModel,
+      applicationSchema?.contribution
+    );
     const modelPlugins = createPlateSchemaPlugins(
       editor,
       identity,
@@ -1117,14 +1397,16 @@ const createPlateConfiguration = (
       Object.freeze([...userPlugins, ...plugins]),
       applicationSchema,
       schema?.id,
-      blueprint
+      cacheContext
     );
+
     return Object.freeze({
       descriptorAliases: modelPlugins.descriptorAliases,
       entries: modelPlugins.entries,
       model,
     });
   });
+};
 
 const installPlateModelAccessors = (editor: Editor) => {
   const previousSchemaDescriptor = Object.getOwnPropertyDescriptor(
@@ -1262,7 +1544,7 @@ const installPlateRuntimePlugins = (
   editor: Editor,
   identity: EditorSchemaIdentity | undefined,
   plugins: readonly RuntimePluginReference[],
-  userPlugins: readonly BasePluginInput[],
+  userPlugins: readonly AnyBasePlugin[],
   initialization?: Readonly<{
     initialSelection?: PersistedSelection;
     initialValue?: () => SnapshotInput;
@@ -1270,7 +1552,17 @@ const installPlateRuntimePlugins = (
     unknownRecords?: EditorCreateUnknownRecordsPolicy;
   }>,
   schema?: EditorApplicationSchema,
-  sourcePluginsKey?: object
+  warmBlueprint?: PlateKernelBlueprint,
+  cacheContext?: Readonly<{
+    baseCore: readonly AnyBasePlugin[];
+    bucket: PlateTupleBlueprintBucket;
+    canCacheExactWarm: boolean;
+    exactWarmBucket?: PlateKernelBlueprint[];
+    portalCandidatesMap: PlatePortalCandidatesMap;
+    rawUserPlugins: readonly BasePluginInput[];
+    sourceCandidates: readonly AnyBasePlugin[];
+    userPlugins: readonly AnyBasePlugin[];
+  }>
 ) => {
   let restoreModelAccessors: (() => void) | undefined;
 
@@ -1282,7 +1574,8 @@ const installPlateRuntimePlugins = (
       plugins,
       userPlugins,
       schema,
-      sourcePluginsKey
+      warmBlueprint,
+      cacheContext
     );
 
     withCompiledPlateModelCandidate(editor, configuration.model, () => {
@@ -1420,21 +1713,30 @@ const partitionPluginInputs = (
 const prepareInitialPlatePlugins = (
   editor: Editor,
   {
+    hasRuntimePlugins = false,
     plugins = [],
     schema,
   }: Pick<EditorOptions<readonly BasePluginInput[]>, 'schema'> & {
+    hasRuntimePlugins?: boolean;
     plugins?: readonly BasePluginInput[];
   }
 ) => {
   const identity = getEditorSchemaIdentity(schema);
-  const sourcePluginsKey = getPluginTupleKey(plugins);
-  const sourcePlugins = snapshotPlatePluginSources({
-    baseCore: getCorePlugins(),
-    user: plugins,
-  });
-  const bucket = getPlateTupleBlueprintBucket(sourcePluginsKey);
-  const { portalCandidatesMap, sourceCandidates } =
-    getPlateSourceCandidatesAndPortalMap(sourcePlugins, bucket);
+  const canCacheExactWarm =
+    !hasRuntimePlugins &&
+    plugins.every(
+      (plugin) =>
+        Object.isFrozen(plugin) &&
+        isNominalPluginDescriptor(plugin) &&
+        isStaticPluginDescriptor(plugin as AnyBasePlugin) &&
+        getRenderOnlyStaticBaseDescriptor(plugin as AnyBasePlugin) === undefined
+    );
+  const exactWarmBucket = canCacheExactWarm
+    ? getExactWarmBlueprintBucket(plugins)
+    : undefined;
+  const structuralTupleKey = getStructuralPluginTupleKey(plugins);
+  const bucket = getPlateTupleBlueprintBucket(structuralTupleKey);
+  const baseCore = getCorePlugins();
   const applicationPolicy = schema;
   let restoreStateViewTransform: (() => void) | undefined;
 
@@ -1443,6 +1745,63 @@ const prepareInitialPlatePlugins = (
     clearPlateModelPublication(editor);
     clearPluginStores(editor);
   };
+
+  const warmBlueprint = exactWarmBucket
+    ? findWarmPlateKernelBlueprint(
+        exactWarmBucket,
+        baseCore,
+        plugins,
+        schema,
+        identity
+      )
+    : undefined;
+
+  if (warmBlueprint) {
+    try {
+      setPlateRuntimeCandidate(editor, warmBlueprint.candidateRuntime);
+      setLazyPluginStoreMap(editor, warmBlueprint.publicationCore.plugins);
+      restoreStateViewTransform = setEditorStateViewTransform(
+        editor,
+        (state) => {
+          registerPlateStateViewEditor(state, editor);
+          if (typeof state.schema === 'object' && state.schema !== null) {
+            registerPlateStateViewEditor(state.schema, editor);
+          }
+        },
+        (type) => lowerPlateNodeType(editor, type)
+      );
+
+      return {
+        cacheContext: undefined,
+        identity,
+        restore,
+        userPlugins: warmBlueprint.userPlugins,
+        warmBlueprint,
+        withSchemaCandidate: <T>(run: () => T): T =>
+          withPluginPortalCandidates(
+            editor,
+            warmBlueprint.portalCandidatesMap,
+            () =>
+              withEditorApplicationSchemaCandidate(
+                editor,
+                applicationPolicy,
+                warmBlueprint.sourceCandidates,
+                run
+              )
+          ),
+      };
+    } catch (error) {
+      restore();
+      throw error;
+    }
+  }
+
+  const sourcePlugins = snapshotPlatePluginSources({
+    baseCore,
+    user: plugins,
+  });
+  const { portalCandidatesMap, sourceCandidates } =
+    getPlateSourceCandidatesAndPortalMap(sourcePlugins, bucket);
 
   try {
     withPluginPortalCandidates(editor, portalCandidatesMap, () =>
@@ -1463,12 +1822,24 @@ const prepareInitialPlatePlugins = (
       },
       (type) => lowerPlateNodeType(editor, type)
     );
+
     return {
+      cacheContext: !hasRuntimePlugins
+        ? {
+            baseCore,
+            bucket,
+            canCacheExactWarm,
+            exactWarmBucket,
+            portalCandidatesMap,
+            rawUserPlugins: Object.freeze([...plugins]),
+            sourceCandidates,
+            userPlugins: sourcePlugins.user,
+          }
+        : undefined,
       identity,
       restore,
-      sourcePlugins,
-      sourcePluginsKey,
       userPlugins: sourcePlugins.user,
+      warmBlueprint: undefined,
       withSchemaCandidate: <T>(run: () => T): T =>
         withPluginPortalCandidates(editor, portalCandidatesMap, () =>
           withEditorApplicationSchemaCandidate(
@@ -1546,10 +1917,11 @@ export const buildEditor = <TEditor extends Editor = Editor>(
 
   try {
     prepared = prepareInitialPlatePlugins(editor, {
+      hasRuntimePlugins: pluginInputs.runtime.length > 0,
       plugins: pluginInputs.plate,
       schema,
     });
-    const { identity, sourcePluginsKey, userPlugins } = prepared;
+    const { cacheContext, identity, userPlugins, warmBlueprint } = prepared;
 
     prepared.withSchemaCandidate(() => {
       installPlateRuntimePlugins(
@@ -1588,7 +1960,8 @@ export const buildEditor = <TEditor extends Editor = Editor>(
                 ...(unknownRecords !== undefined ? { unknownRecords } : {}),
               },
         schema,
-        sourcePluginsKey
+        warmBlueprint,
+        cacheContext
       );
     });
 
@@ -1677,6 +2050,7 @@ const withPlateEditorTargetCompilation = <T>(
 
   try {
     const current = prepareInitialPlatePlugins(editor, {
+      hasRuntimePlugins: pluginInputs.runtime.length > 0,
       plugins: pluginInputs.plate,
       schema: options.schema,
     });
@@ -1691,7 +2065,8 @@ const withPlateEditorTargetCompilation = <T>(
         pluginInputs.runtime,
         current.userPlugins,
         options.schema,
-        current.sourcePluginsKey
+        current.warmBlueprint,
+        current.cacheContext
       );
       return withCompiledPlateModelCandidate(editor, configuration.model, () =>
         withCompiledEditorSchemaCapabilityEntries(

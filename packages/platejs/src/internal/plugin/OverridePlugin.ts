@@ -19,7 +19,7 @@ import {
 } from '../../facade';
 import type { Editor } from '../../lib/editor';
 import type { AnyBasePlugin } from '../../lib/plugin/BasePlugin';
-import { createPluginContext } from '../../lib/plugin/createPluginContext.internal';
+import { withPluginContext } from '../../lib/plugin/createPluginContext.internal';
 import { definePlugin } from '../../lib/plugin/definePlugin';
 import type { StructuralRuleState } from '../../lib/plugin/PluginDefinition';
 import { failInvariant } from '../failInvariant';
@@ -126,12 +126,11 @@ const resolveOverrideStructuralRule = <TKey extends StructuralRuleKey>(
       if (typeof decision !== 'function') continue;
 
       const value = Reflect.apply(decision, undefined, [
-        {
-          ...createPluginContext(ruleEditor, plugin),
+        withPluginContext(ruleEditor, plugin, {
           node,
           path,
           state,
-        },
+        }),
       ]) as StructuralRuleValue[TKey] | undefined;
 
       if (value !== undefined) return value;
@@ -146,12 +145,11 @@ const resolveOverrideStructuralRule = <TKey extends StructuralRuleKey>(
     }
 
     return Reflect.apply(fallback, undefined, [
-      {
-        ...createPluginContext(ruleEditor, typePlugin),
+      withPluginContext(ruleEditor, typePlugin, {
         node,
         path,
         state,
-      },
+      }),
     ]) as StructuralRuleValue[TKey] | undefined;
   };
 

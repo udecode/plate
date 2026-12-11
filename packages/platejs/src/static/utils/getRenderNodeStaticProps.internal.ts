@@ -17,7 +17,10 @@ import type {
   AnyBasePluginContext,
   BasePluginContext,
 } from '../../lib/plugin/BasePlugin';
-import { createPluginContext } from '../../lib/plugin/createPluginContext.internal';
+import {
+  createPluginContext,
+  materializePlatePluginContext,
+} from '../../lib/plugin/createPluginContext.internal';
 import type { BasePluginDefinition } from '../../lib/plugin/PluginDefinition';
 import type { UnknownObject } from '../../lib/types/UnknownObject';
 
@@ -53,7 +56,7 @@ export const getRenderNodeStaticProps = <TProps extends StaticNodePropsInput>({
   const contextProps = {
     ...props,
     ...(plugin
-      ? createPluginContext(editor, plugin.name)
+      ? materializePlatePluginContext(createPluginContext(editor, plugin.name))
       : {
           api: editor.api,
           editor,

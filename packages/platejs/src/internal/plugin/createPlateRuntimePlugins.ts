@@ -11,6 +11,7 @@ import type {
 } from '../../facade';
 import {
   compilePluginInput,
+  defineRuntimePlugin,
   locateAt,
   schema as schemaDefinition,
   txLocate,
@@ -23,12 +24,15 @@ import type {
 import {
   createPlatePluginPortal,
   createPluginContext,
+  extendPluginContext,
+  materializePlatePluginContext,
   withPluginViewStore,
 } from '../../lib/plugin/createPluginContext.internal';
 import { failInvariant } from '../failInvariant';
 import {
   getPluginSourceReferences,
   isLazyApiSafePlugin,
+  isNominalPluginDescriptor,
 } from '../utils/mergePlugins';
 import { snapshotApiValue } from '../utils/snapshotApiValue';
 import {
@@ -45,6 +49,12 @@ import { getCaretInline, selectAfterInline } from './inlineInsertion';
 import { inspectPluginUpdateMethods } from './inspectPluginUpdateMethods.internal';
 import { mergePluginCapabilities } from './mergePluginCapabilities';
 import {
+  FOLDED_KERNEL_MEMBERS,
+  MULTI_GROUP_API,
+  getPluginHookUsage,
+  isPluginKernelFoldable,
+} from './pluginHookUsage';
+import {
   getRenderOnlyBasePlugin,
   isStaticResolvedPlugin,
   getResolvedPluginCapabilities,
@@ -56,9 +66,13 @@ export type ShortcutApiOwner = Readonly<{
 }>;
 
 export type PlateRuntimePluginsResult = Readonly<{
-  dynamicIndices: readonly number[];
+  descriptorAliases?: ReadonlyMap<
+    RuntimePluginReference,
+    RuntimePluginReference
+  >;
   entries: readonly InternalCompiledPluginPublicationEntry[];
   fallbackApiByPlugin: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  hasPerEditorEntries: boolean;
   resolveApiPublication: () => Readonly<{
     apiByPlugin: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
     shortcutApiByPlugin: Readonly<Record<string, ShortcutApiOwner>>;
@@ -182,7 +196,7 @@ const resolvePluginCapability = (
     Reflect.apply(factory, undefined, [
       innerKind === 'native'
         ? context
-        : Object.assign(Object.create(pluginContext), context),
+        : extendPluginContext(pluginContext, context),
     ])
   );
 
@@ -204,8 +218,8 @@ const createPluginLifecycleHandlers = (plugin: AnyBasePlugin) => {
         getCompiledPlatePlugin(activeEditor, plugin.name) ?? plugin;
 
       return Reflect.apply(handler, undefined, [
-        Object.assign(
-          Object.create(createPluginContext(activeEditor, activePlugin)),
+        extendPluginContext(
+          createPluginContext(activeEditor, activePlugin),
           context
         ),
       ]);
@@ -224,7 +238,12 @@ const createPluginLifecycleHandlers = (plugin: AnyBasePlugin) => {
 
       return Reflect.apply(handler, undefined, [
         {
-          ...createPluginContext(activeEditor, activePlugin),
+          ...materializePlatePluginContext(
+            createPluginContext(
+              activeEditor,
+              activePlugin
+            ) as unknown as Record<string, unknown>
+          ),
           ...context,
           editor: activeEditor,
           plugin: activePlugin,
@@ -236,7 +255,14 @@ const createPluginLifecycleHandlers = (plugin: AnyBasePlugin) => {
   return handlers;
 };
 
+type CompiledPluginApiSpec = Readonly<{
+  canLazyBuildApi: boolean;
+  compute: (context: { editor: Editor }) => Record<PropertyKey, unknown>;
+  hasContributions: boolean;
+}>;
+
 type CachedCompiledRuntimeEntry = Readonly<{
+  apiSpec?: CompiledPluginApiSpec;
   definition: RuntimePluginDefinitionInput<Editor>;
   entry: InternalCompiledPluginPublicationEntry;
   frozenPluginApi: Readonly<Record<string, unknown>>;
@@ -382,7 +408,7 @@ const buildPlateRuntimePluginRecord = (
                 )
               : typeof compilationSource.read === 'function'
                 ? Reflect.apply(compilationSource.read, undefined, [
-                    Object.assign(Object.create(activePluginContext), context),
+                    extendPluginContext(activePluginContext, context),
                   ])
                 : {};
 
@@ -455,10 +481,7 @@ const buildPlateRuntimePluginRecord = (
                   )
                 : typeof compilationSource.update === 'function'
                   ? Reflect.apply(compilationSource.update, undefined, [
-                      Object.assign(
-                        Object.create(activePluginContext),
-                        context
-                      ),
+                      extendPluginContext(activePluginContext, context),
                     ])
                   : {};
 
@@ -743,25 +766,41 @@ const buildPlateRuntimePluginRecord = (
     sources: sharedSources,
   });
 
+  const apiSpec: CompiledPluginApiSpec | undefined = exposesApi
+    ? Object.freeze({
+        canLazyBuildApi,
+        compute: computePluginApi,
+        hasContributions: apiContributions.length > 0,
+      })
+    : undefined;
+
   return Object.freeze({
+    ...(apiSpec ? { apiSpec } : {}),
     definition,
     entry: sharedEntry,
     frozenPluginApi,
   });
 };
 
-export const compilePlateRuntimePluginEntry = (
+type CompiledRuntimePluginSpec = Readonly<{
+  apiSpec?: CompiledPluginApiSpec;
+  boundEditor?: Editor;
+  canCacheEntry: boolean;
+  compilationSource: AnyBasePlugin;
+  entry: InternalCompiledPluginPublicationEntry;
+  frozenPluginApi: Readonly<Record<string, unknown>>;
+  plugin: AnyBasePlugin;
+  usage: number;
+}>;
+
+const compilePlateRuntimePluginSpec = (
   editor: Editor,
   plugin: AnyBasePlugin,
   model: CompiledPlateModel,
   lowerNodeType: (type: unknown) => unknown,
   includeSchema: boolean,
   apiSnapshots = new WeakMap<object, unknown>()
-): Readonly<{
-  canCacheEntry: boolean;
-  entry: InternalCompiledPluginPublicationEntry;
-  frozenPluginApi: Readonly<Record<string, unknown>>;
-}> => {
+): CompiledRuntimePluginSpec => {
   if (plugin.api !== undefined && !isApiRecord(plugin.api)) {
     throw new Error(
       `Plate plugin "${plugin.name}" API must resolve to an object before lowering.`
@@ -776,6 +815,7 @@ export const compilePlateRuntimePluginEntry = (
     (c) => c.kind === 'definition' && c.value !== undefined
   );
   const binding = model.byName[plugin.name];
+  const usage = getPluginHookUsage(plugin, binding);
   const cacheSchemaKey = includeSchema
     ? (model.contributions[plugin.name] ?? binding ?? NO_BINDING_KEY)
     : (binding ?? NO_BINDING_KEY);
@@ -803,25 +843,30 @@ export const compilePlateRuntimePluginEntry = (
     canCacheEntry && renderBase && plugin.on === renderBase.on
       ? renderBase
       : plugin;
+  const compilationSource = canCacheEntry ? runtimeOwner : plugin;
 
   if (canCacheEntry) {
     const cached = entryCacheRoot.get(runtimeOwner)?.get(cacheSchemaKey);
 
     if (cached) {
       return {
+        apiSpec: cached.apiSpec,
         canCacheEntry: true,
+        compilationSource,
         entry: cached.entry,
         frozenPluginApi: cached.frozenPluginApi,
+        plugin,
+        usage,
       };
     }
   }
 
-  const compilationSource = canCacheEntry ? runtimeOwner : plugin;
   const sharedSources = buildSharedSourceReferences(
     plugin,
     runtimeOwner,
     capabilities.nativeSources
   );
+  const boundEditor = canCacheEntry ? undefined : editor;
   const cachedRecord = buildPlateRuntimePluginRecord(
     compilationSource,
     capabilities,
@@ -830,7 +875,7 @@ export const compilePlateRuntimePluginEntry = (
     canCacheEntry,
     hasEagerDefinitionApi,
     sharedSources,
-    canCacheEntry ? undefined : editor,
+    boundEditor,
     canCacheEntry ? undefined : lowerNodeType,
     canCacheEntry ? undefined : apiSnapshots
   );
@@ -846,37 +891,268 @@ export const compilePlateRuntimePluginEntry = (
   }
 
   return {
+    apiSpec: cachedRecord.apiSpec,
+    boundEditor,
     canCacheEntry,
+    compilationSource,
     entry: cachedRecord.entry,
     frozenPluginApi: cachedRecord.frozenPluginApi,
+    plugin,
+    usage,
   };
 };
 
+type FoldedKernelWaveTrieNode = {
+  byIndex?: Map<number, FoldedKernelWaveTrieNode>;
+  children?: WeakMap<object, FoldedKernelWaveTrieNode>;
+  value?: Readonly<{
+    descriptor: RuntimePluginReference;
+    entry: InternalCompiledPluginPublicationEntry;
+  }>;
+};
+
+const FOLDED_KERNEL_WAVE_TRIE_ROOT: FoldedKernelWaveTrieNode = {};
+const WAVE_DEPS_SEPARATOR = Object.freeze({});
+
+const buildFoldedKernelWaveEntry = (
+  waveIndex: number,
+  run: readonly CompiledRuntimePluginSpec[],
+  ownerDescriptorByRef: ReadonlyMap<unknown, RuntimePluginReference>
+): Readonly<{
+  descriptor: RuntimePluginReference;
+  entry: InternalCompiledPluginPublicationEntry;
+}> => {
+  const runMemberRefs = new Set<unknown>();
+
+  for (const spec of run) {
+    runMemberRefs.add(spec.plugin);
+    runMemberRefs.add(spec.entry.descriptor);
+    for (const source of spec.entry.sources) runMemberRefs.add(source);
+  }
+
+  const waveDepsSet = new Set<RuntimePluginReference>();
+
+  for (const spec of run) {
+    for (const dep of spec.entry.definition.dependencies ?? []) {
+      if (runMemberRefs.has(dep)) continue;
+      const owner = ownerDescriptorByRef.get(dep);
+
+      if (owner) {
+        waveDepsSet.add(owner);
+      }
+    }
+  }
+
+  const waveDeps = [...waveDepsSet];
+  let trieNode = FOLDED_KERNEL_WAVE_TRIE_ROOT;
+  const stepWeak = (key: object) => {
+    let { children } = trieNode;
+
+    if (!children) {
+      children = new WeakMap();
+      trieNode.children = children;
+    }
+    let next = children.get(key);
+
+    if (!next) {
+      next = {};
+      children.set(key, next);
+    }
+    trieNode = next;
+  };
+  let { byIndex } = trieNode;
+
+  if (!byIndex) {
+    byIndex = new Map();
+    trieNode.byIndex = byIndex;
+  }
+  let indexNode = byIndex.get(waveIndex);
+
+  if (!indexNode) {
+    indexNode = {};
+    byIndex.set(waveIndex, indexNode);
+  }
+  trieNode = indexNode;
+
+  for (const spec of run) stepWeak(spec.entry);
+  stepWeak(WAVE_DEPS_SEPARATOR);
+  for (const dep of waveDeps) stepWeak(dep);
+
+  if (trieNode.value) return trieNode.value;
+
+  const waveName = waveIndex === 0 ? 'core:kernel' : `core:kernel:${waveIndex}`;
+  const waveDescriptor = defineRuntimePlugin(waveName, {});
+
+  const foldedMembers = Object.freeze(
+    run.map((spec) =>
+      Object.freeze({
+        createPortal: spec.entry.createPortal,
+        definition: spec.entry.definition,
+        descriptor: spec.entry.descriptor,
+        sources: spec.entry.sources,
+      })
+    )
+  );
+
+  const apiMembers: Array<
+    CompiledRuntimePluginSpec & {
+      apiSpec: NonNullable<CompiledRuntimePluginSpec['apiSpec']>;
+    }
+  > = [];
+  let hasDynamicApiMembers = false;
+
+  for (const spec of run) {
+    if (!spec.apiSpec) continue;
+    apiMembers.push(
+      spec as CompiledRuntimePluginSpec & {
+        apiSpec: NonNullable<CompiledRuntimePluginSpec['apiSpec']>;
+      }
+    );
+    if (spec.apiSpec.hasContributions) {
+      hasDynamicApiMembers = true;
+    }
+  }
+
+  let kernelApi:
+    | ((context: { editor: Editor }) => Record<PropertyKey, unknown>)
+    | undefined;
+
+  if (apiMembers.length > 0) {
+    if (!hasDynamicApiMembers) {
+      const staticGroup: Record<PropertyKey, unknown> = {
+        [MULTI_GROUP_API]: true,
+      };
+
+      for (const spec of apiMembers) {
+        staticGroup[spec.compilationSource.name] = spec.frozenPluginApi;
+      }
+      const frozenGroup = Object.freeze(staticGroup);
+
+      kernelApi = () => frozenGroup;
+    } else {
+      const frozenApiMembers = Object.freeze(
+        apiMembers.map((spec) =>
+          Object.freeze({
+            apiSpec: spec.apiSpec,
+            frozenPluginApi: spec.frozenPluginApi,
+            name: spec.compilationSource.name,
+          })
+        )
+      );
+
+      kernelApi = (context) => {
+        const group: Record<PropertyKey, unknown> = {
+          [MULTI_GROUP_API]: true,
+        };
+
+        for (const member of frozenApiMembers) {
+          const { apiSpec, name } = member;
+
+          group[name] = !apiSpec.hasContributions
+            ? member.frozenPluginApi
+            : apiSpec.canLazyBuildApi
+              ? createLazyPluginApi(name, () => apiSpec.compute(context))
+              : apiSpec.compute(context);
+        }
+
+        return Object.freeze(group);
+      };
+    }
+  }
+
+  const kernelDefinition: RuntimePluginDefinitionInput<Editor> = {
+    ...(waveDeps.length > 0
+      ? {
+          dependencies: Object.freeze(waveDeps),
+        }
+      : {}),
+    ...(kernelApi ? { api: kernelApi } : {}),
+    [FOLDED_KERNEL_MEMBERS]: foldedMembers,
+  } as RuntimePluginDefinitionInput<Editor>;
+
+  const built = Object.freeze({
+    descriptor: waveDescriptor,
+    entry: compilePluginInput(waveDescriptor, kernelDefinition),
+  });
+
+  trieNode.value = built;
+
+  return built;
+};
+
+const rewriteUnfoldedEntryDependencies = (
+  spec: CompiledRuntimePluginSpec,
+  foldedWaveByRef: ReadonlyMap<unknown, RuntimePluginReference>
+): InternalCompiledPluginPublicationEntry => {
+  const deps = spec.entry.definition.dependencies;
+
+  if (!deps || deps.length === 0 || foldedWaveByRef.size === 0) {
+    return spec.entry;
+  }
+
+  let changed = false;
+  const seen = new Set<RuntimePluginReference>();
+  const rewritten: RuntimePluginReference[] = [];
+
+  for (const dep of deps) {
+    const mapped = foldedWaveByRef.get(dep);
+    const target = mapped ?? dep;
+
+    if (mapped) changed = true;
+    if (!seen.has(target)) {
+      seen.add(target);
+      rewritten.push(target);
+    }
+  }
+
+  if (!changed) return spec.entry;
+
+  return compilePluginInput(
+    spec.entry.descriptor,
+    {
+      ...spec.entry.definition,
+      dependencies: Object.freeze(rewritten),
+    },
+    {
+      createPortal: spec.entry.createPortal,
+      ...(spec.boundEditor ? { editor: spec.boundEditor } : {}),
+      sources: spec.entry.sources,
+    }
+  );
+};
+
 /**
- * Lower every resolved Plate plugin to one runtime plugin.
- *
- * Plate-only schema/render/store fields stay in the Plate publication. Native
- * behavior and the plugin-owned api/read/update namespaces install directly.
+ * Compile resolved plugins into folded runtime kernel wave(s) plus any
+ * lifecycle or per-editor unfolded entries.
  */
 export const createPlateRuntimePlugins = (
   editor: Editor,
   pluginList: readonly AnyBasePlugin[],
   model: CompiledPlateModel,
   lowerNodeType: (type: unknown) => unknown,
-  options: Readonly<{ includeSchemaContributions?: boolean }> = {}
+  options: Readonly<{
+    blockedFoldNames?: ReadonlySet<string>;
+    includeSchemaContributions?: boolean;
+    precomputedUpdateMethods?: Readonly<Record<string, readonly string[]>>;
+  }> = {}
 ): PlateRuntimePluginsResult => {
   const apiSnapshots = new WeakMap<object, unknown>();
-  const entries: InternalCompiledPluginPublicationEntry[] = [];
-  const dynamicIndices: number[] = [];
+  const includeSchema = options.includeSchemaContributions !== false;
+  const { blockedFoldNames } = options;
   const fallbackApiByPlugin = new Map<
     string,
     Readonly<Record<string, unknown>>
   >();
-  const includeSchema = options.includeSchemaContributions !== false;
+  const specs: CompiledRuntimePluginSpec[] = new Array(pluginList.length);
+  const installedNames = new Set<string>();
+  let hasPerEditorEntries = false;
+  let descriptorAliases:
+    | Map<RuntimePluginReference, RuntimePluginReference>
+    | undefined;
 
   for (let index = 0; index < pluginList.length; index += 1) {
     const plugin = pluginList[index];
-    const compiled = compilePlateRuntimePluginEntry(
+    const spec = compilePlateRuntimePluginSpec(
       editor,
       plugin,
       model,
@@ -885,18 +1161,135 @@ export const createPlateRuntimePlugins = (
       apiSnapshots
     );
 
-    if (!compiled.canCacheEntry) {
-      dynamicIndices.push(index);
+    specs[index] = spec;
+    installedNames.add(plugin.name);
+    fallbackApiByPlugin.set(plugin.name, spec.frozenPluginApi);
+    if (!spec.canCacheEntry) hasPerEditorEntries = true;
+    if (spec.compilationSource !== plugin) {
+      descriptorAliases ??= new Map();
+      descriptorAliases.set(plugin, spec.compilationSource);
+      const entrySources = new Set<unknown>(spec.entry.sources);
+
+      for (const source of getPluginSourceReferences(plugin)) {
+        if (source === spec.compilationSource || entrySources.has(source)) {
+          continue;
+        }
+        descriptorAliases.set(source, spec.compilationSource);
+      }
     }
-    entries.push(compiled.entry);
-    fallbackApiByPlugin.set(plugin.name, compiled.frozenPluginApi);
   }
-  const updateMethods = inspectPluginUpdateMethods(editor, pluginList, model);
+
+  const entries: InternalCompiledPluginPublicationEntry[] = [];
+  const ownerDescriptorByRef = new Map<unknown, RuntimePluginReference>();
+  const foldedWaveByRef = new Map<unknown, RuntimePluginReference>();
+  const pendingRunRefs = new Set<unknown>();
+  let waveCount = 0;
+
+  const registerSpecRefs = (
+    spec: CompiledRuntimePluginSpec,
+    target: RuntimePluginReference,
+    isFolded: boolean
+  ) => {
+    ownerDescriptorByRef.set(spec.plugin, target);
+    ownerDescriptorByRef.set(spec.entry.descriptor, target);
+    for (const source of spec.entry.sources) {
+      ownerDescriptorByRef.set(source, target);
+    }
+    if (spec.compilationSource !== spec.plugin) {
+      for (const source of getPluginSourceReferences(spec.plugin)) {
+        ownerDescriptorByRef.set(source, target);
+      }
+    }
+    if (isFolded) {
+      foldedWaveByRef.set(spec.plugin, target);
+      foldedWaveByRef.set(spec.entry.descriptor, target);
+      for (const source of spec.entry.sources) {
+        foldedWaveByRef.set(source, target);
+      }
+      if (spec.compilationSource !== spec.plugin) {
+        for (const source of getPluginSourceReferences(spec.plugin)) {
+          foldedWaveByRef.set(source, target);
+        }
+      }
+    }
+  };
+
+  let pendingRun: CompiledRuntimePluginSpec[] = [];
+  const flushRun = () => {
+    if (pendingRun.length === 0) return;
+    if (pendingRun.length === 1) {
+      const single = pendingRun[0];
+
+      entries.push(rewriteUnfoldedEntryDependencies(single, foldedWaveByRef));
+      registerSpecRefs(single, single.entry.descriptor, false);
+      pendingRun = [];
+      pendingRunRefs.clear();
+
+      return;
+    }
+
+    const wave = buildFoldedKernelWaveEntry(
+      waveCount,
+      pendingRun,
+      ownerDescriptorByRef
+    );
+
+    waveCount += 1;
+    entries.push(wave.entry);
+    for (const spec of pendingRun) {
+      registerSpecRefs(spec, wave.descriptor, true);
+    }
+    pendingRun = [];
+    pendingRunRefs.clear();
+  };
+
+  const canFoldSpec = (spec: CompiledRuntimePluginSpec): boolean => {
+    if (
+      !spec.canCacheEntry ||
+      !isPluginKernelFoldable(spec.plugin, spec.usage, blockedFoldNames)
+    ) {
+      return false;
+    }
+    for (const dep of spec.plugin.dependencies) {
+      if (!isNominalPluginDescriptor(dep) || !installedNames.has(dep.name)) {
+        return false;
+      }
+      if (!ownerDescriptorByRef.has(dep) && !pendingRunRefs.has(dep)) {
+        return false;
+      }
+    }
+
+    return true;
+  };
+
+  for (const spec of specs) {
+    if (canFoldSpec(spec)) {
+      pendingRun.push(spec);
+      pendingRunRefs.add(spec.plugin);
+      pendingRunRefs.add(spec.entry.descriptor);
+      for (const source of spec.entry.sources) pendingRunRefs.add(source);
+      if (spec.compilationSource !== spec.plugin) {
+        for (const source of getPluginSourceReferences(spec.plugin)) {
+          pendingRunRefs.add(source);
+        }
+      }
+    } else {
+      flushRun();
+      entries.push(rewriteUnfoldedEntryDependencies(spec, foldedWaveByRef));
+      registerSpecRefs(spec, spec.entry.descriptor, false);
+    }
+  }
+  flushRun();
+
+  const updateMethods =
+    options.precomputedUpdateMethods ??
+    inspectPluginUpdateMethods(editor, pluginList, model);
 
   return Object.freeze({
-    dynamicIndices: Object.freeze(dynamicIndices),
+    ...(descriptorAliases ? { descriptorAliases } : {}),
     entries: Object.freeze(entries),
     fallbackApiByPlugin,
+    hasPerEditorEntries,
     resolveApiPublication: () =>
       resolvePlateApiPublication(editor, pluginList, fallbackApiByPlugin),
     updateMethods,

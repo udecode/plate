@@ -21,7 +21,7 @@ import type {
   GetInjectNodePropsReturnType,
   StaticRenderLeafProps as RenderLeafProps,
 } from '../lib';
-import { createPluginContext } from '../lib/plugin/createPluginContext.internal';
+import { withPluginContext } from '../lib/plugin/createPluginContext.internal';
 import type { RenderTextProps } from '../lib/types/RenderTextProps';
 import { EditorLeaf, EditorText } from './components';
 import {
@@ -214,12 +214,13 @@ const pipeRenderMarkStatic = (
           : plugin.render.mark?.textAttributes;
       const pluginMarkProps =
         typeof markAttributes === 'function'
-          ? markAttributes({
-              ...createPluginContext(editor, plugin),
-              ...props,
-              attributes,
-              children,
-            })
+          ? markAttributes(
+              withPluginContext(editor, plugin, {
+                ...props,
+                attributes,
+                children,
+              })
+            )
           : markAttributes;
 
       if (pluginMarkProps) {

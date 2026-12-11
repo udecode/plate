@@ -5,7 +5,10 @@ import type {
   GetInjectNodePropsReturnType,
 } from '../../lib/plugin';
 import type { AnyBasePlugin } from '../../lib/plugin/BasePlugin';
-import { createPluginContext } from '../../lib/plugin/createPluginContext.internal';
+import {
+  createPluginContext,
+  materializePlatePluginContext,
+} from '../../lib/plugin/createPluginContext.internal';
 import { isSafeStyleValue } from '../../lib/plugins/html/cssSafety.internal';
 import { isDefined } from '../../lib/utils/isDefined';
 import { failInvariant } from '../failInvariant';
@@ -178,12 +181,12 @@ const getPlainInjectPluginContext = (
     return cached.context;
   }
 
-  const context = {
-    ...(createPluginContext(editor, pluginName) as unknown as Record<
+  const context = materializePlatePluginContext(
+    createPluginContext(editor, pluginName) as unknown as Record<
       string,
       unknown
-    >),
-  };
+    >
+  );
 
   byPlugin.set(pluginName, { context, runtime });
 

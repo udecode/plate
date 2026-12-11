@@ -285,20 +285,45 @@ const SHARED_READ_CONTEXT: PluginReadContext<any> = Object.freeze({
   around: (read, handler) => createReadRegistration(read, handler),
 });
 
+const FOLDED_KERNEL_MEMBERS = Symbol.for('editor.plugin.foldedMembers');
+const MULTI_GROUP_API = Symbol.for('editor.plugin.multiGroupApi');
+const FOLDED_MEMBER = Symbol.for('editor.plugin.foldedMember');
+const EMPTY_FROZEN_DESCRIPTOR_SET = Object.freeze(new Set<PluginReference>());
+
+type FoldedKernelMember = Readonly<{
+  createPortal?: InternalCompiledPluginPublicationEntry['createPortal'];
+  definition: PluginRuntimeDefinition;
+  descriptor: PluginReference;
+  sources: readonly PluginReference[];
+}>;
+
+const getFoldedKernelMembers = (
+  definition: PluginRuntimeDefinition
+): readonly FoldedKernelMember[] | undefined => {
+  const members = Reflect.get(definition, FOLDED_KERNEL_MEMBERS);
+
+  return Array.isArray(members)
+    ? (members as readonly FoldedKernelMember[])
+    : undefined;
+};
+
 const registerPluginSlots = <TEditor extends Editor>(
   boundEditor: TEditor | null,
   plugin: PluginRuntimeDefinition,
   registry: PluginRegistry<TEditor>
 ) => {
   const cleanups: Array<() => void> = [];
-  const registerSlots = (slots: PluginDefinitionInput<TEditor>) => {
-    assertNoUnsupportedSlots(plugin);
+  const registerSlots = (
+    owner: PluginRuntimeDefinition,
+    slots: PluginDefinitionInput<TEditor>
+  ) => {
+    assertNoUnsupportedSlots(owner);
 
     for (const registration of slots.commands?.(
       SHARED_COMMAND_CONTEXT as unknown as PluginCommandContext<TEditor>
     ) ?? []) {
       cleanups.push(
-        registerCommandInRegistry(registry.commands, registration, plugin.name)
+        registerCommandInRegistry(registry.commands, registration, owner.name)
       );
     }
 
@@ -316,7 +341,7 @@ const registerPluginSlots = <TEditor extends Editor>(
           registry,
           contribution.point,
           Object.freeze({
-            owner: plugin,
+            owner,
             sourceIndex,
             value: getPluginContributionValue(contribution),
           })
@@ -326,24 +351,24 @@ const registerPluginSlots = <TEditor extends Editor>(
 
     for (const field of slots.stateFields ?? []) {
       cleanups.push(
-        registerStateFieldDescriptorInRegistry(registry, plugin.name, field)
+        registerStateFieldDescriptorInRegistry(registry, owner.name, field)
       );
     }
 
     for (const type of slots.effectTypes ?? []) {
-      cleanups.push(registerEffectTypeInRegistry(registry, plugin.name, type));
+      cleanups.push(registerEffectTypeInRegistry(registry, owner.name, type));
     }
 
     if (slots.schema) {
       if (typeof slots.schema === 'function') {
         throw new Error(
-          `Editor plugin "${plugin.name}" schema factory was not normalized.`
+          `Editor plugin "${owner.name}" schema factory was not normalized.`
         );
       }
       cleanups.push(
         registerSchemaContribution(
           registry.schemaContributions,
-          plugin.name,
+          owner.name,
           slots.schema
         )
       );
@@ -353,7 +378,7 @@ const registerPluginSlots = <TEditor extends Editor>(
       cleanups.push(
         registerCorrectionInRegistry(
           registry,
-          getPluginSlotId(plugin.name, `corrections.${index}`),
+          getPluginSlotId(owner.name, `corrections.${index}`),
           correction
         )
       );
@@ -363,7 +388,7 @@ const registerPluginSlots = <TEditor extends Editor>(
       cleanups.push(
         registerCommitListenerInRegistry(
           registry,
-          createCommitListener(slots.on.commit, plugin.name, boundEditor)
+          createCommitListener(slots.on.commit, owner.name, boundEditor)
         )
       );
     }
@@ -375,7 +400,7 @@ const registerPluginSlots = <TEditor extends Editor>(
           createContextObserverListener(
             'node-change-listener',
             slots.on.nodeChange,
-            plugin.name,
+            owner.name,
             boundEditor
           ) as PluginNodeChangeListener<TEditor>
         )
@@ -389,7 +414,7 @@ const registerPluginSlots = <TEditor extends Editor>(
           createContextObserverListener(
             'text-change-listener',
             slots.on.textChange,
-            plugin.name,
+            owner.name,
             boundEditor
           ) as PluginTextChangeListener<TEditor>
         )
@@ -412,8 +437,8 @@ const registerPluginSlots = <TEditor extends Editor>(
       cleanups.push(
         registerStateGroupInRegistry(
           registry,
-          plugin.name,
-          plugin.name,
+          owner.name,
+          owner.name,
           createReadGroupFactory(slots.read)
         )
       );
@@ -423,8 +448,8 @@ const registerPluginSlots = <TEditor extends Editor>(
       cleanups.push(
         registerTxGroupInRegistry(
           registry,
-          plugin.name,
-          plugin.name,
+          owner.name,
+          owner.name,
           createTxGroupFactory(slots.update)
         )
       );
@@ -432,7 +457,17 @@ const registerPluginSlots = <TEditor extends Editor>(
   };
 
   try {
-    registerSlots(plugin as unknown as PluginDefinitionInput<TEditor>);
+    const foldedMembers = getFoldedKernelMembers(plugin);
+
+    if (foldedMembers) {
+      for (const member of foldedMembers) {
+        registerSlots(
+          member.definition,
+          member.definition as unknown as PluginDefinitionInput<TEditor>
+        );
+      }
+    }
+    registerSlots(plugin, plugin as unknown as PluginDefinitionInput<TEditor>);
   } catch (error) {
     for (const cleanup of cleanups.slice().reverse()) {
       cleanup();
@@ -538,6 +573,7 @@ const hasAnyNonSchemaRegistrySlots = (
   );
 
 const getSlotBlueprintKey = (definition: PluginRuntimeDefinition): object => {
+  if (getFoldedKernelMembers(definition)) return definition;
   const slots = definition as unknown as PluginDefinitionInput<any>;
 
   if (hasAnyNonSchemaRegistrySlots(slots)) return definition;
@@ -612,19 +648,46 @@ const registerPluginDescriptor = (
   const registered = getRegisteredPlugin(record, nextRecords);
 
   plugins.set(record.descriptor.name, registered);
-  const registerReference = (reference: PluginReference) => {
+  const registerReferenceFor = (
+    target: ReturnType<typeof getRegisteredPlugin>,
+    reference: PluginReference
+  ) => {
     const known = pluginsByDescriptor.get(reference);
 
-    if (known && known.descriptor !== registered.descriptor) {
+    if (known && known.descriptor !== target.descriptor) {
       throw new Error(
         `Editor plugin source reference "${reference.name}" resolves to multiple installed descriptors.`
       );
     }
-    pluginsByDescriptor.set(reference, registered);
+    pluginsByDescriptor.set(reference, target);
   };
 
-  registerReference(record.descriptor);
-  for (const source of record.sources) registerReference(source);
+  registerReferenceFor(registered, record.descriptor);
+  for (const source of record.sources) registerReferenceFor(registered, source);
+
+  const foldedMembers = getFoldedKernelMembers(record.definition);
+
+  if (foldedMembers) {
+    for (const member of foldedMembers) {
+      const memberRegistered = Object.freeze({
+        conflicts: Object.freeze([...(member.definition.conflicts ?? [])]),
+        dependencies: Object.freeze([
+          ...(member.definition.dependencies ?? []),
+        ]),
+        descriptor: member.descriptor,
+        name: member.descriptor.name,
+        order: record.order,
+        requiredBy: EMPTY_FROZEN_DESCRIPTOR_SET,
+        [FOLDED_MEMBER]: member,
+      }) as ReturnType<typeof getRegisteredPlugin>;
+
+      plugins.set(member.descriptor.name, memberRegistered);
+      registerReferenceFor(memberRegistered, member.descriptor);
+      for (const source of member.sources) {
+        registerReferenceFor(memberRegistered, source);
+      }
+    }
+  }
 
   return registered;
 };
@@ -1032,6 +1095,16 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       }
       candidateApis.set(record.descriptor, api);
       for (const source of record.sources) candidateApis.set(source, api);
+      const foldedMembers = getFoldedKernelMembers(record.definition);
+
+      if (foldedMembers && Reflect.get(api, MULTI_GROUP_API) === true) {
+        for (const member of foldedMembers) {
+          candidateApis.set(member.descriptor, api);
+          for (const source of member.sources) {
+            candidateApis.set(source, api);
+          }
+        }
+      }
       for (const key of Object.keys(api)) {
         if (!candidateApiValues.has(key)) {
           candidateApiValues.set(key, Reflect.get(api, key));
@@ -1590,6 +1663,16 @@ const prepareRecordPublication = <TEditor extends Editor>(
 
       candidateApis.set(record.descriptor, api);
       for (const source of record.sources) candidateApis.set(source, api);
+      const foldedMembers = getFoldedKernelMembers(record.definition);
+
+      if (foldedMembers && Reflect.get(api, MULTI_GROUP_API) === true) {
+        for (const member of foldedMembers) {
+          candidateApis.set(member.descriptor, api);
+          for (const source of member.sources) {
+            candidateApis.set(source, api);
+          }
+        }
+      }
       for (const key of Object.keys(api)) {
         if (!candidateApiValues.has(key)) {
           candidateApiValues.set(key, api[key]);

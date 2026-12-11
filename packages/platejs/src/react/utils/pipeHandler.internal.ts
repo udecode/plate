@@ -11,6 +11,7 @@ import {
   getDOMHandlerName,
 } from '../../internal/plugin/domHandlers';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
+import { withPluginContext } from '../../lib/plugin/createPluginContext.internal';
 import type {
   Editor,
   InternalReactEditorWithInstalledPlugins,
@@ -20,7 +21,6 @@ import {
   getHandlerView,
 } from '../internal/plite-components';
 import type { AnyResolvedPlugin } from '../plugin';
-import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { DOMHandlers } from '../plugin/DOMHandlers';
 
 type DOMHandlerEvent<K extends DOMHandlerProp> = K extends 'onDOMBeforeInput'
@@ -223,10 +223,11 @@ export function pipeHandler<K extends DOMHandlerProp>(
         handledEvent,
         includePropagation
       );
-      const shouldTreatEventAsHandled = pluginHandler({
-        ...createPluginContext(view, plugin),
-        event: handledEvent,
-      });
+      const shouldTreatEventAsHandled = pluginHandler(
+        withPluginContext(view, plugin, {
+          event: handledEvent,
+        })
+      );
 
       if (shouldTreatEventAsHandled != null) {
         if (!shouldTreatEventAsHandled) {

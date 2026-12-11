@@ -8,6 +8,7 @@ import { assertNoPrepareDocument } from '../../lib/plugin/assertNoPrepareDocumen
 import type { AnyBasePlugin } from '../../lib/plugin/BasePlugin';
 import {
   createPluginContext,
+  extendPluginContext,
   withPluginViewStore,
 } from '../../lib/plugin/createPluginContext.internal';
 import { pluginFormatMapDeclaration } from '../../lib/plugin/pluginAuthoringContext';
@@ -186,7 +187,7 @@ const mergeFactory =
         context.editor !== undefined &&
         context.editor !== pluginContext.editor)
         ? context
-        : Object.assign(Object.create(pluginContext), context);
+        : extendPluginContext(pluginContext, context);
     const contribution = Reflect.apply(next, undefined, [nextContext]);
 
     if (!isObjectRecord(contribution)) {
