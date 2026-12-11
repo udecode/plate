@@ -309,13 +309,6 @@ export function useDiscussionPanelEntries(options?: {
           authored.read
         ).filter((groupId) => activeGroupIds.has(groupId));
 
-        if (matchedGroupIds.length === 0) {
-          const candidate = authored.read.groupOf(thread.target.id)?.id;
-          if (candidate && activeGroupIds.has(candidate)) {
-            matchedGroupIds.push(candidate);
-          }
-        }
-
         if (matchedGroupIds.length > 0) {
           for (const groupId of matchedGroupIds) {
             let bucket = threadsByGroupId.get(groupId);
