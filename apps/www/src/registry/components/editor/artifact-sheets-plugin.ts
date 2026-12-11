@@ -136,7 +136,7 @@ export function createInitialSheetDocument(): Value {
           '=line_total * 12'
         ),
       ],
-      columnWidths: [124, 96, 96, 108, 108],
+      columnWidths: [104, 88, 92, 114, 106],
       type: 'table',
     },
     {

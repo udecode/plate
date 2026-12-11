@@ -1310,7 +1310,10 @@ function LedgerViewsPanel({
     >
       <div
         aria-label="Ledger views"
-        className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-border px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className={cn(
+          'flex flex-nowrap items-center justify-between gap-2 overflow-x-auto px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          view === 'table' ? 'pt-2 pb-0' : 'border-b border-border py-2'
+        )}
         role="group"
       >
         <div className="flex flex-nowrap items-center gap-1">
@@ -1506,7 +1509,7 @@ export function LedgerTableElement(
       <TableElement
         {...props}
         className={cn(
-          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:pe-0 [&>[data-editor-root-chrome-ignore]]:ps-0 [&_[data-table-wrapper]]:overflow-x-auto [&_[data-table-wrapper]]:ps-0 [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2.5 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-3 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground [&_tr:first-child_:is(th,td)]:before:border-t-0 [&_tr:last-child_:is(th,td)]:before:border-b-0 [&_:is(th,td):first-child]:before:border-s-0 [&_:is(th,td):last-child]:before:border-e-0',
+          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:pe-0 [&>[data-editor-root-chrome-ignore]]:ps-0 [&_[data-table-scroll-frame]]:after:top-3.5 [&_[data-table-scroll-frame]]:after:bottom-0 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll]]:pt-3.5 [&_[data-table-scroll]]:pb-0 [&_[data-table-wrapper]]:min-w-full [&_[data-table-wrapper]]:ps-5 [&_[data-table-row-handle-slot]]:start-0.5 [&_[data-table-extend-bar]]:hidden [&_table]:min-w-full [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground [&_tr:last-child_:is(th,td)]:before:border-b-0 [&_:is(th,td):last-child]:before:border-e-0',
           evaluation.colCount <= 4 && 'max-sm:[&_:is(td,th)]:px-1.5'
         )}
         tableMinWidth={
@@ -1585,9 +1588,9 @@ export function LedgerTableElement(
                   <td
                     key={summary.col}
                     className={cn(
-                      'overflow-hidden border-t border-e border-border bg-muted/40 px-1.5 py-2 align-middle last:border-e-0 sm:px-3',
+                      'overflow-hidden border-t border-e border-border bg-muted/40 px-2 py-2 align-middle first:border-s last:border-e-0 sm:px-2.5',
                       isNumericSummary &&
-                        'min-w-24 text-right whitespace-nowrap'
+                        'min-w-22 text-right whitespace-nowrap'
                     )}
                   >
                     <div

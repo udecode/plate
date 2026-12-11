@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-table-scroll-fade-gutter",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-table-scroll-fade-gutter.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add horizontal scroll fade cues to table and ledger scroll containers and move hover handles into a dedicated gutter",
+  "targets": [
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-sheets",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sheets-plugin.ts",
+        "apps/www/src/registry/components/editor/artifact-sheets.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-table-horizontal-scroll-fade-cues-8ad8bbe4",
+      "kind": "fix",
+      "summary": "Add horizontal scroll fade cues to table and ledger scroll containers and move hover handles into a dedicated gutter",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table", "records", "artifact-sheets"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-table-scroll-fade-gutter",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

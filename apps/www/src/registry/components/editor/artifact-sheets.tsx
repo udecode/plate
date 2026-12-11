@@ -16,6 +16,7 @@ import {
   EditorRoot,
   useCreateEditor,
   useEditor,
+  useEditorReadOnly,
   useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
@@ -502,15 +503,16 @@ function RowPeekDrawer({
 
 function SeedLocalSheet({ enabled }: { enabled: boolean }) {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
 
   React.useEffect(() => {
-    if (!enabled || readSheetDatabaseFromEditor(editor)) return;
+    if (!enabled || readOnly || readSheetDatabaseFromEditor(editor)) return;
     editor.update((tx) => {
       if (!readSheetDatabase(tx.records)) {
         seedSheetDatabaseRecords(tx, createInitialSheetDatabaseState());
       }
     });
-  }, [editor, enabled]);
+  }, [editor, enabled, readOnly]);
 
   return null;
 }
@@ -551,7 +553,7 @@ function SheetsCanvasViewport({
       cardClassName="m-4 sm:m-5"
       connectingLabel="Connecting sheet…"
       connectingSlot="sheets-connecting-state"
-      contentClassName="mx-auto min-h-full w-full max-w-5xl min-w-0 px-5 py-5 ps-11 text-[15px] leading-7 outline-none sm:px-10 sm:py-8 sm:ps-14 [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground"
+      contentClassName="mx-auto min-h-full w-full max-w-5xl min-w-0 px-4 py-5 text-[15px] leading-7 outline-none sm:px-8 sm:py-7 [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground"
       hasContent={hasSheetContent}
       messages={SHEET_STOP_MESSAGES}
       pausedTitle="Sheet sync paused"

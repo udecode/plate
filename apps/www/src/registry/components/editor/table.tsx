@@ -173,7 +173,13 @@ const CELL_PASSIVE_NORMAL_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-backg
 const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 
 const TABLE_PASSIVE_CONTAINER_BASE_CLASS =
-  'overflow-x-auto -ms-4 pe-0 pt-5 pb-7 md:pe-7 data-[table-density=compact]:[&_:is(td,th)]:px-2.5 data-[table-density=compact]:[&_:is(td,th)]:py-1 data-[table-density=compact]:[&_:is(td,th)]:text-[13px] data-[table-striped=true]:[&_tbody_tr:not([data-editor-page-gap-row=true]):nth-child(even)_td:not([style*="--cellBackground"])]:bg-muted/30 data-[table-sticky-header=true]:max-h-[480px] data-[table-sticky-header=true]:overflow-y-auto data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:max-h-none data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:overflow-y-visible data-[table-sticky-header=true]:print:max-h-none data-[table-sticky-header=true]:print:overflow-y-visible data-[table-sticky-header=true]:[&_th]:sticky data-[table-sticky-header=true]:[&_th]:top-0 data-[table-sticky-header=true]:[&_th]:z-30 data-[table-sticky-header=true]:[&_th]:bg-muted data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_th]:static data-[table-sticky-header=true]:print:[&_th]:static data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:sticky data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:start-0 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:z-25 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_-1px_0_0_var(--border)] data-[table-sticky-column=true]:rtl:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_1px_0_0_var(--border)] data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>td:first-child:not([style*="--cellBackground"])]:bg-background data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>th:first-child:not([style*="--cellBackground"])]:bg-muted data-[table-border-style=none]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-border/40 data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-dashed data-[table-border-style=horizontal]:[&_:is(td,th)]:before:border-x-transparent data-[table-border-style=outer]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=outer]:[&_table]:border data-[table-border-style=outer]:[&_table]:border-border data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[table-expanded-selection=true]:[&_*::selection]:bg-transparent data-[multi-row-selection=true]:[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden';
+  '-ms-4 pe-0 md:pe-7 data-[table-density=compact]:[&_:is(td,th)]:px-2.5 data-[table-density=compact]:[&_:is(td,th)]:py-1 data-[table-density=compact]:[&_:is(td,th)]:text-[13px] data-[table-striped=true]:[&_tbody_tr:not([data-editor-page-gap-row=true]):nth-child(even)_td:not([style*="--cellBackground"])]:bg-muted/30 data-[table-sticky-header=true]:[&_[data-table-scroll]]:max-h-[480px] data-[table-sticky-header=true]:[&_[data-table-scroll]]:overflow-y-auto data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_[data-table-scroll]]:max-h-none data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_[data-table-scroll]]:overflow-y-visible data-[table-sticky-header=true]:print:[&_[data-table-scroll]]:max-h-none data-[table-sticky-header=true]:print:[&_[data-table-scroll]]:overflow-y-visible data-[table-sticky-header=true]:[&_th]:sticky data-[table-sticky-header=true]:[&_th]:top-0 data-[table-sticky-header=true]:[&_th]:z-30 data-[table-sticky-header=true]:[&_th]:bg-muted data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_th]:static data-[table-sticky-header=true]:print:[&_th]:static data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:sticky data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:start-0 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:z-25 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_-1px_0_0_var(--border)] data-[table-sticky-column=true]:rtl:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_1px_0_0_var(--border)] data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>td:first-child:not([style*="--cellBackground"])]:bg-background data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>th:first-child:not([style*="--cellBackground"])]:bg-muted data-[table-border-style=none]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-border/40 data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-dashed data-[table-border-style=horizontal]:[&_:is(td,th)]:before:border-x-transparent data-[table-border-style=outer]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=outer]:[&_table]:border data-[table-border-style=outer]:[&_table]:border-border data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[table-expanded-selection=true]:[&_*::selection]:bg-transparent data-[multi-row-selection=true]:[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden';
+
+const TABLE_PASSIVE_SCROLL_FRAME_CLASS =
+  "relative min-w-0 after:pointer-events-none after:absolute after:top-5 after:bottom-7 after:end-0 after:z-30 after:w-8 after:bg-gradient-to-l after:from-background after:via-background/80 after:to-transparent after:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.12)] dark:after:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.4)] rtl:after:bg-gradient-to-r rtl:after:shadow-[inset_8px_0_10px_-8px_rgb(0_0_0/0.12)] after:opacity-0 after:transition-opacity after:duration-150 after:content-[''] data-[table-scroll-end=true]:after:opacity-100";
+
+const TABLE_PASSIVE_SCROLL_CLASS =
+  'w-full max-w-full overflow-x-auto pt-5 pb-7';
 
 const TABLE_PASSIVE_WRAPPER_CLASS =
   'group/table relative w-full data-[table-fit-width=true]:w-fit ps-4 [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])_[data-table-extend-bar]]:opacity-100 [&:is(:hover,[data-table-hovered])_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100';
@@ -1233,38 +1239,45 @@ export function TableElement(
         ? 'md:-ms-20 md:-me-16 lg:-ms-32 lg:-me-28'
         : undefined;
   const tableWrapper = (
-    <div className={TABLE_PASSIVE_WRAPPER_CLASS} data-table-wrapper="true">
-      <table
-        ref={(tableEl) => {
-          bindPassiveTableElement(props.editor, props.element, tableEl);
-        }}
-        className={cn(
-          'me-0 table h-px w-full table-fixed border-collapse',
-          props.tableMinWidth !== undefined && 'min-w-(--table-min-width)'
-        )}
-        data-editor-repeat-header-rows={
-          pinnedHeaderCount > 0 ? String(pinnedHeaderCount) : undefined
-        }
-        data-table-passive="true"
-        style={
-          props.tableMinWidth === undefined
-            ? undefined
-            : ({
-                '--table-min-width': `${props.tableMinWidth}px`,
-              } as React.CSSProperties)
-        }
-      >
-        {splitChildren ? (
-          <>
-            <thead className="min-w-full print:table-header-group">
-              {splitChildren.header}
-            </thead>
-            <tbody className="min-w-full">{splitChildren.body}</tbody>
-          </>
-        ) : (
-          <tbody className="min-w-full">{props.children}</tbody>
-        )}
-      </table>
+    <div
+      className={TABLE_PASSIVE_SCROLL_FRAME_CLASS}
+      data-table-scroll-frame="true"
+    >
+      <div className={TABLE_PASSIVE_SCROLL_CLASS} data-table-scroll="true">
+        <div className={TABLE_PASSIVE_WRAPPER_CLASS} data-table-wrapper="true">
+          <table
+            ref={(tableEl) => {
+              bindPassiveTableElement(props.editor, props.element, tableEl);
+            }}
+            className={cn(
+              'me-0 table h-px w-full table-fixed border-collapse',
+              props.tableMinWidth !== undefined && 'min-w-(--table-min-width)'
+            )}
+            data-editor-repeat-header-rows={
+              pinnedHeaderCount > 0 ? String(pinnedHeaderCount) : undefined
+            }
+            data-table-passive="true"
+            style={
+              props.tableMinWidth === undefined
+                ? undefined
+                : ({
+                    '--table-min-width': `${props.tableMinWidth}px`,
+                  } as React.CSSProperties)
+            }
+          >
+            {splitChildren ? (
+              <>
+                <thead className="min-w-full print:table-header-group">
+                  {splitChildren.header}
+                </thead>
+                <tbody className="min-w-full">{splitChildren.body}</tbody>
+              </>
+            ) : (
+              <tbody className="min-w-full">{props.children}</tbody>
+            )}
+          </table>
+        </div>
+      </div>
     </div>
   );
 
@@ -1318,6 +1331,16 @@ export function TableElement(
 }
 
 const PASSIVE_TABLE_WRAPPERS = Object.freeze([
+  Object.freeze({
+    attrs: Object.freeze({ 'data-table-scroll-frame': 'true' }),
+    className: TABLE_PASSIVE_SCROLL_FRAME_CLASS,
+    tag: 'div' as const,
+  }),
+  Object.freeze({
+    attrs: Object.freeze({ 'data-table-scroll': 'true' }),
+    className: TABLE_PASSIVE_SCROLL_CLASS,
+    tag: 'div' as const,
+  }),
   Object.freeze({
     attrs: Object.freeze({ 'data-table-wrapper': 'true' }),
     className: TABLE_PASSIVE_WRAPPER_CLASS,
@@ -1791,7 +1814,7 @@ function ActiveTableSurfaceView({
                 {...controls.getInsertButtonProps('column')}
                 aria-label="Insert column"
                 className={cn(
-                  'pointer-events-auto absolute z-45 hidden size-4 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs',
+                  'pointer-events-auto absolute z-45 hidden size-4 -translate-x-1/2 -translate-y-2/3 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs',
                   'opacity-0 transition-[opacity,color,background-color,border-color] duration-100 hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100'
                 )}
                 title="Insert column"
@@ -1803,7 +1826,7 @@ function ActiveTableSurfaceView({
                 {...controls.getInsertButtonProps('row')}
                 aria-label="Insert row"
                 className={cn(
-                  'pointer-events-auto absolute z-55 hidden size-4 -translate-y-1/2 rtl:-translate-x-full cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs',
+                  'pointer-events-auto absolute z-55 hidden size-4 -translate-x-full -translate-y-1/2 rtl:translate-x-0 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs',
                   'opacity-0 transition-[opacity,color,background-color,border-color] duration-100 hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100'
                 )}
                 title="Insert row"
@@ -1823,7 +1846,7 @@ function ActiveTableSurfaceView({
           )}
           <div
             {...controls.columnHandleContainerProps}
-            className="group/col-handle pointer-events-auto absolute top-0 hidden h-4 w-6 -translate-x-1/2 -translate-y-1/2"
+            className="group/col-handle pointer-events-auto absolute top-0 hidden h-4 w-6 -translate-x-1/2 -translate-y-2/3"
           >
             <button
               {...controls.columnHandleProps}
@@ -2256,7 +2279,97 @@ export function TableActiveOverlay() {
   return <ActiveTableOverlay />;
 }
 
+function useTableScrollIndicators(editor: Editor) {
+  // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- scrollers are observed lazily; cleanup disconnects the shared ResizeObserver
+  React.useEffect(() => {
+    const root = editor.api.dom.root();
+
+    if (!root) return undefined;
+    const resizeObserver = new ResizeObserver(() => sync());
+    const observed = new Set<Element>();
+    let frame = 0;
+
+    const syncScroller = (frameEl: HTMLElement, scroller: HTMLElement) => {
+      const maxScroll = scroller.scrollWidth - scroller.clientWidth;
+      const scrollEnd =
+        maxScroll > 2 && maxScroll - Math.abs(scroller.scrollLeft) > 2;
+
+      if (scrollEnd !== frameEl.hasAttribute('data-table-scroll-end')) {
+        if (scrollEnd) frameEl.setAttribute('data-table-scroll-end', 'true');
+        else frameEl.removeAttribute('data-table-scroll-end');
+      }
+    };
+    const sync = () => {
+      for (const el of observed) {
+        if (el.isConnected) continue;
+        observed.delete(el);
+        resizeObserver.unobserve(el);
+      }
+      for (const frameEl of root.querySelectorAll<HTMLElement>(
+        '[data-table-scroll-frame="true"]'
+      )) {
+        const scroller = frameEl.querySelector<HTMLElement>(
+          ':scope > [data-table-scroll="true"]'
+        );
+
+        if (!scroller) continue;
+        for (const el of [
+          scroller,
+          scroller.querySelector(':scope > [data-table-wrapper="true"]'),
+        ]) {
+          if (el && !observed.has(el)) {
+            observed.add(el);
+            resizeObserver.observe(el);
+          }
+        }
+        syncScroller(frameEl, scroller);
+      }
+    };
+    const scheduleSync = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        sync();
+      });
+    };
+    const onScroll = (event: Event) => {
+      const { target } = event;
+
+      if (
+        target instanceof HTMLElement &&
+        target.getAttribute('data-table-scroll') === 'true'
+      ) {
+        const frameEl = target.parentElement;
+
+        if (frameEl?.getAttribute('data-table-scroll-frame') === 'true') {
+          syncScroller(frameEl, target);
+        }
+      }
+    };
+    const mutationObserver = new MutationObserver(scheduleSync);
+
+    mutationObserver.observe(root, {
+      attributeFilter: ['style', 'data-table-fit-width'],
+      attributes: true,
+      childList: true,
+      subtree: true,
+    });
+    root.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    sync();
+    scheduleSync();
+
+    return () => {
+      cancelAnimationFrame(frame);
+      mutationObserver.disconnect();
+      resizeObserver.disconnect();
+      root.removeEventListener('scroll', onScroll, { capture: true });
+    };
+  }, [editor]);
+}
+
 function ActiveTableOverlay() {
+  const editor = useEditor();
+  useTableScrollIndicators(editor);
   const {
     active,
     authoredPreview,
