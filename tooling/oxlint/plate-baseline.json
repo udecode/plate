@@ -322,12 +322,6 @@
     "packages/platejs/src/features/board/lib/boardShape.internal.ts": [
       "reader: Parameters<typeof boardShapesRootOf>[0],"
     ],
-    "packages/platejs/src/features/ink/lib/BaseInkPlugin.ts": [
-      "editor: Parameters<typeof readAuthoredChangeBridge>[0],",
-      "editor: Parameters<typeof readEditorAuthor>[0]",
-      "editor: Parameters<typeof readEditorAuthor>[0],",
-      "value: () => Parameters<typeof getValueRecords>[0];"
-    ],
     "packages/platejs/src/internal/plugin/blockInsertion.ts": [
       "editor: Parameters<typeof getPlateModelPublication>[0];"
     ],
