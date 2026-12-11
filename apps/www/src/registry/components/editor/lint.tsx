@@ -212,6 +212,11 @@ export function LintPopover({
     setHoveredIds(null);
   }, []);
 
+  const dismissHover = React.useCallback(() => {
+    clearTimer(hoverTimerRef, hoverTimerKindRef);
+    setHoveredIds(null);
+  }, []);
+
   const scheduleHoverClose = React.useCallback(() => {
     restartTimer(
       hoverTimerRef,
@@ -272,12 +277,25 @@ export function LintPopover({
       return [];
     }
 
+    const closedIds =
+      closed !== null
+        ? new Set(caretFindings.map((finding) => finding.id))
+        : null;
     const byId = new Map(allFindings.map((finding) => [finding.id, finding]));
 
     return hoveredIds
+      .filter((id) => !closedIds?.has(id))
       .map((id) => byId.get(id))
       .filter((finding): finding is LintFinding => finding !== undefined);
-  }, [allFindings, caretOpen, hoveredIds, manualRange, readOnly]);
+  }, [
+    allFindings,
+    caretFindings,
+    caretOpen,
+    closed,
+    hoveredIds,
+    manualRange,
+    readOnly,
+  ]);
 
   const isHoverMode = !caretOpen && hoveredFindings.length > 0;
   const findings = caretOpen ? caretFindings : hoveredFindings;
@@ -400,8 +418,19 @@ export function LintPopover({
       queueClose();
     };
 
-    const offCommit = editor.subscribeCommit(() => {
-      if (lint.api.at().length > 0) resetHover();
+    const offCommit = editor.subscribeCommit((commit) => {
+      if (commit.changed.has('document') || lint.api.at().length > 0) {
+        resetHover();
+        return;
+      }
+      const selection = editor.read.selection();
+      if (
+        selection !== null &&
+        RangeApi.isRange(selection) &&
+        !RangeApi.isCollapsed(selection)
+      ) {
+        resetHover();
+      }
     });
 
     editable.addEventListener('pointerdown', resetHover);
@@ -413,7 +442,7 @@ export function LintPopover({
       editable.removeEventListener('pointerdown', resetHover);
       editable.removeEventListener('pointermove', onPointerMove);
       editable.removeEventListener('pointerleave', onPointerLeave);
-      clearTimer(hoverTimerRef, hoverTimerKindRef);
+      resetHover();
     };
   }, [editableElement, editableRef, editor, lint, readOnly]);
 
@@ -422,15 +451,13 @@ export function LintPopover({
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      clearTimer(hoverTimerRef, hoverTimerKindRef);
-      hoveredSpanRef.current = null;
-      setHoveredIds(null);
+      dismissHover();
     };
 
     document.addEventListener('keydown', onKeyDown);
 
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [isHoverMode]);
+  }, [dismissHover, isHoverMode]);
 
   React.useEffect(() => {
     if (!closed) return undefined;
@@ -476,8 +503,11 @@ export function LintPopover({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'F8') setClosed(null);
     };
-    const onFocusOut = () => setClosed(null);
-    const editable = editableRef.current;
+    const onFocusOut = () => {
+      dismissHover();
+      setClosed(null);
+    };
+    const editable = editableElement ?? editableRef.current;
     const offStore = lint.store.subscribe(onStore);
     const offCommit = editor.subscribeCommit(onCommit);
 
@@ -490,7 +520,7 @@ export function LintPopover({
       editable?.removeEventListener('keydown', onKeyDown);
       editable?.removeEventListener('focusout', onFocusOut);
     };
-  }, [closed, editableRef, editor, lint]);
+  }, [closed, dismissHover, editableElement, editableRef, editor, lint]);
 
   const isOpen = primary !== undefined && (caretOpen || isHoverMode);
 
@@ -533,6 +563,8 @@ export function LintPopover({
               }
             }
 
+            if (isHoverMode) return [];
+
             const selection = editor.read.selection();
             const caretUntilPainted =
               selection && editor.api.dom.resolveDOMRange(selection);
@@ -541,7 +573,7 @@ export function LintPopover({
               ? [caretUntilPainted.getBoundingClientRect()]
               : [];
           },
-    [editor, isOpen, layoutTick, lint, primaryId, version]
+    [editor, isHoverMode, isOpen, layoutTick, lint, primaryId, version]
   );
   const { anchor, hidden } = useVisibleAnchor({ editableRef, measure });
 
@@ -563,11 +595,10 @@ export function LintPopover({
         data-severity={primary.severity}
         data-slot="lint-popover"
         onEscapeKeyDown={() => {
-          if (isHoverMode) {
-            closeHover();
-            return;
+          dismissHover();
+          if (!isHoverMode) {
+            setClosed({ id: primary.id, ruleId: primary.ruleId });
           }
-          setClosed({ id: primary.id, ruleId: primary.ruleId });
         }}
         onFinalFocus={(event) => event.preventDefault()}
         onInitialFocus={(event) => event.preventDefault()}
@@ -652,6 +683,7 @@ export function LintPopover({
                       if (lint.update.fix(finding.id)) {
                         if (isHoverMode) closeHover();
                         lint.update.move(1);
+                        editor.api.dom.focus();
                       }
                     }}
                     size="sm"

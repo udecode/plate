@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-guardrails-popover-hover-diff",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-guardrails-popover-hover-diff.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Restore hover inspection, inline diff previews, FloatingToolbar yield, and lazy Alt+Enter fixes in GuardrailsPopover",
+  "targets": [
+    {
+      "name": "guardrails",
+      "files": ["apps/www/src/registry/components/editor/guardrails.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lint",
+      "files": ["apps/www/src/registry/components/editor/lint.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-guardrails-restore-hover-inspection-inline-0af1ec1b",
+      "kind": "fix",
+      "summary": "Restore hover inspection, inline diff previews, FloatingToolbar yield, and lazy Alt+Enter fixes in GuardrailsPopover, and fix hover Fix-and-next focus and Escape hover-reopen across lint and guardrails popovers",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["guardrails", "lint"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-guardrails-popover-hover-diff",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

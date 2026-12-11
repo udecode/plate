@@ -8,7 +8,7 @@ description: Run zero-PII formal editor, sync-security, AI-sandbox, and Chromium
 ## What it checks
 
 - **`editor` suite:** Generates deterministic documents and stateful edit histories from your compiled editor schema to verify crash freedom, schema validity, undo/redo restoration, and Markdown round-trips.
-- **`sync-security` suite:** Spawns in-memory multi-peer sync rooms against your configured policy to check read projection isolation, expired token refusal, forged wire-submit blocking, and `suggest`-only confinement.
+- **`sync-security` suite:** Spawns in-memory multi-peer sync rooms against your configured policy to check read projection isolation, expired token refusal, forged wire-submit blocking, `suggest`-only confinement, and compliance guardrail evasion and pre-export leak gates.
 - **`ai-sandbox` suite:** Runs deterministic, zero-LLM-cost confinement checks verifying hidden/locked block isolation, propose-only writes, stale-revision refusal, ink review gates, media URL allowlists, context-chip ACLs, and composer/starter trust boundaries.
 - **`agent-workspace` suite (opt-in):** Checks Managed Workspace Policy enforcement across context ACLs, secret-taint egress denial, skill and MCP allowlists, child-agent non-escalation, and signed audit receipts.
 - **`live-blocks` suite (opt-in):** Checks Live Block server admission, URL and formula rejection, propose-only agent confinement, wire redaction across live blocks and state records, and signed action receipts.

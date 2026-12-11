@@ -750,6 +750,43 @@ const SEVERITY_DOT: Record<'error' | 'hint' | 'info' | 'warning', string> = {
   warning: 'bg-amber-600 dark:bg-amber-400',
 };
 
+const SEVERITY_ORDER: Record<Diagnostic['severity'], number> = {
+  error: 4,
+  hint: 1,
+  info: 2,
+  warning: 3,
+};
+
+const HOVER_OPEN_DELAY_MS = 140;
+const HOVER_CLOSE_DELAY_MS = 180;
+
+const clearHoverTimer = (
+  ref: React.RefObject<number | null>,
+  kindRef: React.RefObject<'close' | 'open' | null>
+) => {
+  if (ref.current !== null) {
+    window.clearTimeout(ref.current);
+    ref.current = null;
+  }
+  kindRef.current = null;
+};
+
+const restartHoverTimer = (
+  ref: React.RefObject<number | null>,
+  kindRef: React.RefObject<'close' | 'open' | null>,
+  kind: 'close' | 'open',
+  delayMs: number,
+  callback: () => void
+) => {
+  clearHoverTimer(ref, kindRef);
+  kindRef.current = kind;
+  ref.current = window.setTimeout(() => {
+    ref.current = null;
+    kindRef.current = null;
+    callback();
+  }, delayMs);
+};
+
 /** Live guardrail diagnostics subscribed directly to the `DiagnosticStore`. */
 export function useGuardrailDiagnostics(): readonly Diagnostic[] {
   const editor = useEditor();
@@ -804,27 +841,68 @@ export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
 export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
   const guardrails = editor.plugin(BaseGuardrailsPlugin);
-  const diagnostics = useGuardrailDiagnosticsAt();
+  const caretDiagnostics = useGuardrailDiagnosticsAt();
+  const allDiagnostics = useGuardrailDiagnostics();
   const version = usePluginStore(BaseGuardrailsPlugin, 'version');
   const activeRulepack = usePluginStore(BaseGuardrailsPlugin, 'rulepack');
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const editableElement = useEditorEditableElement(editor);
-  const primary = diagnostics[0];
-  const primaryId = primary?.id;
 
-  const { locked, manualRange } = useEditorSelector(
+  const [closed, setClosed] = React.useState<Readonly<{
+    code: string | undefined;
+    id: string;
+  }> | null>(null);
+  const [hoveredIds, setHoveredIds] = React.useState<readonly string[] | null>(
+    null
+  );
+  const [layoutTick, setLayoutTick] = React.useState(0);
+  const [resolvedActionsById, setResolvedActionsById] = React.useState<
+    Readonly<Record<string, readonly DiagnosticAction[]>>
+  >({});
+  const hoverTimerRef = React.useRef<number | null>(null);
+  const hoverTimerKindRef = React.useRef<'close' | 'open' | null>(null);
+  const hoveredSpanRef = React.useRef<HTMLElement | null>(null);
+
+  const closeHover = React.useCallback(() => {
+    clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
+    hoveredSpanRef.current = null;
+    setHoveredIds(null);
+  }, []);
+
+  const dismissHover = React.useCallback(() => {
+    clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
+    setHoveredIds(null);
+  }, []);
+
+  const scheduleHoverClose = React.useCallback(() => {
+    restartHoverTimer(
+      hoverTimerRef,
+      hoverTimerKindRef,
+      'close',
+      HOVER_CLOSE_DELAY_MS,
+      () => {
+        hoveredSpanRef.current = null;
+        setHoveredIds(null);
+      }
+    );
+  }, []);
+
+  const cancelHoverClose = React.useCallback(() => {
+    if (hoverTimerKindRef.current === 'close') {
+      clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
+    }
+  }, []);
+
+  const { manualRange, matchesDiagnostic } = useEditorSelector(
     (current) => {
       const selection = current.read.selection();
       const currentGuardrails = current.plugin(BaseGuardrailsPlugin);
-      const range =
-        primaryId === undefined ? null : currentGuardrails.api.range(primaryId);
-      const lock = current.plugin(BaseLockPlugin);
       const expanded =
         selection !== null &&
         RangeApi.isRange(selection) &&
         !RangeApi.isCollapsed(selection);
-      const matchesDiagnostic =
+      const matched =
         expanded &&
         currentGuardrails.api.at().some((item) => {
           const itemRange = currentGuardrails.api.range(item.id);
@@ -833,56 +911,282 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
         });
 
       return {
-        locked: Boolean(lock.installed && range && lock.read.isLocked(range)),
-        manualRange: expanded && !matchesDiagnostic,
+        manualRange: expanded && !matched,
+        matchesDiagnostic: matched,
       };
     },
     {
       equalityFn: (a, b) =>
-        a.locked === b.locked && a.manualRange === b.manualRange,
+        a.manualRange === b.manualRange &&
+        a.matchesDiagnostic === b.matchesDiagnostic,
     }
   );
 
-  const [dismissedId, setDismissedId] = React.useState<string | null>(null);
-  const [layoutTick, setLayoutTick] = React.useState(0);
-  const [resolvedActionsById, setResolvedActionsById] = React.useState<
-    Readonly<Record<string, readonly DiagnosticAction[]>>
-  >({});
+  const caretPrimary = caretDiagnostics[0];
+  const caretOpen =
+    caretPrimary !== undefined &&
+    focused &&
+    !readOnly &&
+    !manualRange &&
+    closed === null;
+
+  const hoveredDiagnostics = React.useMemo(() => {
+    if (caretOpen || readOnly || manualRange || !hoveredIds?.length) {
+      return [];
+    }
+
+    const closedIds =
+      closed !== null ? new Set(caretDiagnostics.map((diag) => diag.id)) : null;
+    const byId = new Map(allDiagnostics.map((diag) => [diag.id, diag]));
+
+    return hoveredIds
+      .filter((id) => !closedIds?.has(id))
+      .map((id) => byId.get(id))
+      .filter((diag): diag is Diagnostic => diag !== undefined);
+  }, [
+    allDiagnostics,
+    caretDiagnostics,
+    caretOpen,
+    closed,
+    hoveredIds,
+    manualRange,
+    readOnly,
+  ]);
+
+  const isHoverMode = !caretOpen && hoveredDiagnostics.length > 0;
+  const diagnostics = caretOpen ? caretDiagnostics : hoveredDiagnostics;
+  const primary = diagnostics[0];
+  const primaryId = primary?.id;
+  const firstFixableIndex = diagnostics.findIndex((diagnostic) => {
+    const diagnosticActions =
+      resolvedActionsById[diagnostic.id] ?? diagnostic.actions;
+
+    return diagnosticActions.length > 0;
+  });
+
+  const locked = useEditorSelector(
+    (current) => {
+      if (primaryId === undefined) return false;
+      const range = current.plugin(BaseGuardrailsPlugin).api.range(primaryId);
+      const lock = current.plugin(BaseLockPlugin);
+
+      return Boolean(lock.installed && range && lock.read.isLocked(range));
+    },
+    { equalityFn: Object.is }
+  );
 
   React.useEffect(() => {
-    if (!dismissedId) return undefined;
+    const editable = editableElement ?? editableRef.current;
 
-    const editable = editableRef.current;
-    const reset = () => setDismissedId(null);
-    const reconcile = () => {
-      if (guardrails.api.at()[0]?.id !== dismissedId) setDismissedId(null);
+    if (!editable || readOnly) return undefined;
+
+    const resolveSpanDiagnostics = (span: HTMLElement): readonly string[] => {
+      const spanRange = document.createRange();
+
+      if (span.firstChild?.nodeType === Node.TEXT_NODE) {
+        spanRange.setStart(span.firstChild, 0);
+        spanRange.setEnd(
+          span.firstChild,
+          span.firstChild.textContent?.length ?? 0
+        );
+      } else {
+        spanRange.selectNodeContents(span);
+      }
+
+      const matched: Diagnostic[] = [];
+
+      for (const diagnostic of guardrails.api.diagnostics()) {
+        const range = guardrails.api.range(diagnostic.id);
+        const diagnosticDom = range && editor.api.dom.resolveDOMRange(range);
+
+        if (!diagnosticDom) continue;
+        if (
+          diagnosticDom.compareBoundaryPoints(
+            globalThis.Range.START_TO_END,
+            spanRange
+          ) > 0 &&
+          diagnosticDom.compareBoundaryPoints(
+            globalThis.Range.END_TO_START,
+            spanRange
+          ) < 0
+        ) {
+          matched.push(diagnostic);
+        }
+      }
+
+      matched.sort(
+        (a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity]
+      );
+
+      return matched.map((diagnostic) => diagnostic.id);
+    };
+
+    const resetHover = () => {
+      clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
+      hoveredSpanRef.current = null;
+      setHoveredIds(null);
+    };
+
+    const queueClose = () => {
+      restartHoverTimer(
+        hoverTimerRef,
+        hoverTimerKindRef,
+        'close',
+        HOVER_CLOSE_DELAY_MS,
+        () => {
+          hoveredSpanRef.current = null;
+          setHoveredIds(null);
+        }
+      );
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const span =
+        target?.closest<HTMLElement>(
+          `[data-diagnostic-owner="${GUARDRAILS_DIAGNOSTIC_OWNER}"][data-diagnostic-severity]`
+        ) ?? null;
+
+      if (!span || !editable.contains(span)) {
+        if (hoveredSpanRef.current !== null) {
+          hoveredSpanRef.current = null;
+          queueClose();
+        }
+        return;
+      }
+
+      if (span === hoveredSpanRef.current) {
+        if (hoverTimerKindRef.current === 'close') {
+          clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
+        }
+        return;
+      }
+
+      hoveredSpanRef.current = span;
+      restartHoverTimer(
+        hoverTimerRef,
+        hoverTimerKindRef,
+        'open',
+        HOVER_OPEN_DELAY_MS,
+        () => {
+          if (!span.isConnected) return;
+          const ids = resolveSpanDiagnostics(span);
+
+          setHoveredIds(ids.length > 0 ? ids : null);
+        }
+      );
+    };
+
+    const onPointerLeave = () => {
+      hoveredSpanRef.current = null;
+      queueClose();
+    };
+
+    const offCommit = editor.subscribeCommit((commit) => {
+      if (commit.changed.has('document') || guardrails.api.at().length > 0) {
+        resetHover();
+        return;
+      }
+      const selection = editor.read.selection();
+      if (
+        selection !== null &&
+        RangeApi.isRange(selection) &&
+        !RangeApi.isCollapsed(selection)
+      ) {
+        resetHover();
+      }
+    });
+
+    editable.addEventListener('pointerdown', resetHover);
+    editable.addEventListener('pointermove', onPointerMove);
+    editable.addEventListener('pointerleave', onPointerLeave);
+
+    return () => {
+      offCommit();
+      editable.removeEventListener('pointerdown', resetHover);
+      editable.removeEventListener('pointermove', onPointerMove);
+      editable.removeEventListener('pointerleave', onPointerLeave);
+      resetHover();
+    };
+  }, [editableElement, editableRef, editor, guardrails, readOnly]);
+
+  React.useEffect(() => {
+    if (!isHoverMode) return undefined;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      dismissHover();
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [dismissHover, isHoverMode]);
+
+  React.useEffect(() => {
+    if (!closed) return undefined;
+
+    const reconcileEdited = (current: ReturnType<typeof guardrails.api.at>) => {
+      if (current.length === 0) {
+        setClosed(null);
+        return;
+      }
+      if (current.some((diag) => diag.id === closed.id)) return;
+      if (guardrails.api.range(closed.id) === null) {
+        const sameCode = current.find((diag) => diag.code === closed.code);
+
+        setClosed(sameCode ? { code: sameCode.code, id: sameCode.id } : null);
+        return;
+      }
+      setClosed(null);
+    };
+    const onStore = () => reconcileEdited(guardrails.api.at());
+    const onCommit = (
+      commit: Readonly<{
+        changed: Readonly<{ has: (kind: 'document') => boolean }>;
+      }>
+    ) => {
+      const current = guardrails.api.at();
+
+      if (current.length === 0) {
+        setClosed(null);
+        return;
+      }
+      if (commit.changed.has('document')) {
+        reconcileEdited(current);
+        return;
+      }
+      if (current[0].id !== closed.id) {
+        setClosed(null);
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'F8') setDismissedId(null);
+      if (event.key === 'F8') setClosed(null);
     };
-    const offStore = guardrails.store.subscribe(reconcile);
-    const offCommit = editor.subscribeCommit(reconcile);
+    const onFocusOut = () => {
+      dismissHover();
+      setClosed(null);
+    };
+    const editable = editableElement ?? editableRef.current;
+    const offStore = guardrails.store.subscribe(onStore);
+    const offCommit = editor.subscribeCommit(onCommit);
 
     editable?.addEventListener('keydown', onKeyDown);
-    editable?.addEventListener('focusout', reset);
+    editable?.addEventListener('focusout', onFocusOut);
 
     return () => {
       offStore();
       offCommit();
       editable?.removeEventListener('keydown', onKeyDown);
-      editable?.removeEventListener('focusout', reset);
+      editable?.removeEventListener('focusout', onFocusOut);
     };
-  }, [dismissedId, editableRef, editor, guardrails]);
+  }, [closed, dismissHover, editableElement, editableRef, editor, guardrails]);
 
-  const isOpen =
-    primary !== undefined &&
-    focused &&
-    !readOnly &&
-    !manualRange &&
-    dismissedId !== primary.id;
+  const isOpen = primary !== undefined && (caretOpen || isHoverMode);
 
-  useYieldFloatingToolbar(isOpen, {
-    dismissOnClose: true,
+  useYieldFloatingToolbar(caretOpen, {
+    dismissOnClose: matchesDiagnostic,
     mode: 'desktop',
   });
 
@@ -900,7 +1204,9 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
         async (diag) =>
           [
             diag.id,
-            await store.resolveActions(diag, { editor, signal: ac.signal }),
+            await store
+              .resolveActions(diag, { editor, signal: ac.signal })
+              .catch(() => diag.actions),
           ] as const
       )
     ).then((entries) => {
@@ -940,13 +1246,15 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
               if (bounding.width > 0 && bounding.height > 0) return [bounding];
             }
 
+            if (isHoverMode) return [];
+
             const selection = editor.read.selection();
             const caretRange =
               selection && editor.api.dom.resolveDOMRange(selection);
 
             return caretRange ? [caretRange.getBoundingClientRect()] : [];
           },
-    [editor, guardrails, isOpen, layoutTick, primaryId, version]
+    [editor, guardrails, isHoverMode, isOpen, layoutTick, primaryId, version]
   );
   const { anchor, hidden } = useVisibleAnchor({ editableRef, measure });
 
@@ -964,17 +1272,35 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
         anchorHidden={hidden}
         boundary={editableElement}
         className="flex w-auto max-w-80 flex-col gap-2 divide-y p-3"
+        data-mode={isHoverMode ? 'hover' : 'caret'}
         data-severity={primary.severity}
         data-slot="guardrails-popover"
-        onEscapeKeyDown={() => setDismissedId(primary.id)}
+        onEscapeKeyDown={() => {
+          dismissHover();
+          if (!isHoverMode) {
+            setClosed({ code: primary.code, id: primary.id });
+          }
+        }}
         onFinalFocus={(event) => event.preventDefault()}
         onInitialFocus={(event) => event.preventDefault()}
         onMouseDown={(event) => event.preventDefault()}
+        onPointerEnter={isHoverMode ? cancelHoverClose : undefined}
+        onPointerLeave={isHoverMode ? scheduleHoverClose : undefined}
         side="bottom"
       >
         {diagnostics.map((diagnostic, index) => {
           const actions =
             resolvedActionsById[diagnostic.id] ?? diagnostic.actions;
+          const primaryAction = actions[0];
+          const beforeText = (diagnostic.matchedText ?? '').trim();
+          const afterText =
+            primaryAction?.edit.kind === 'replace-text'
+              ? primaryAction.edit.text.trim()
+              : null;
+          const showDiff =
+            afterText !== null &&
+            beforeText.length > 0 &&
+            beforeText !== afterText;
           const nonDismissable =
             (diagnostic.code !== undefined &&
               activeRulepack.nonDismissableRuleIds.has(diagnostic.code)) ||
@@ -995,15 +1321,46 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
                 />
                 <p className="text-sm">{diagnostic.message}</p>
               </div>
+              {showDiff && (
+                <div
+                  className="flex flex-wrap items-center gap-1.5 rounded bg-muted/60 px-2 py-1 text-xs"
+                  data-slot="guardrails-diff-preview"
+                >
+                  <span className="text-muted-foreground line-through">
+                    {beforeText}
+                  </span>
+                  {afterText.length > 0 && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="text-muted-foreground"
+                      >
+                        →
+                      </span>
+                      <span className="font-medium text-foreground">
+                        {afterText}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap gap-1">
                 {!locked &&
                   actions.map((action, actionIndex) => (
                     <Button
                       key={action.id}
-                      onClick={() =>
-                        guardrails.api.applyAction(diagnostic.id, action)
-                      }
+                      onClick={() => {
+                        guardrails.api.applyAction(diagnostic.id, action);
+                        if (isHoverMode) closeHover();
+                      }}
                       size="sm"
+                      title={
+                        !isHoverMode &&
+                        index === firstFixableIndex &&
+                        actionIndex === 0
+                          ? 'Apply fix (Alt+Enter)'
+                          : undefined
+                      }
                       variant={actionIndex === 0 ? 'default' : 'secondary'}
                     >
                       {action.title}
@@ -1016,7 +1373,9 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
                         guardrails.api.applyAction(diagnostic.id, actions[0])
                           .status === 'applied'
                       ) {
+                        if (isHoverMode) closeHover();
                         guardrails.update.move(1);
+                        editor.api.dom.focus();
                       }
                     }}
                     size="sm"
@@ -1034,7 +1393,10 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
                   </span>
                 ) : (
                   <Button
-                    onClick={() => guardrails.api.dismiss(diagnostic.id)}
+                    onClick={() => {
+                      guardrails.api.dismiss(diagnostic.id);
+                      if (isHoverMode) closeHover();
+                    }}
                     size="sm"
                     variant="ghost"
                   >
@@ -1050,6 +1412,88 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
   );
 }
 
+const pendingPrimaryFixSeq = new WeakMap<Editor, number>();
+
+const nextPrimaryFixSeq = (editor: Editor): number => {
+  const next = (pendingPrimaryFixSeq.get(editor) ?? 0) + 1;
+  pendingPrimaryFixSeq.set(editor, next);
+
+  return next;
+};
+
+const applyLazyPrimaryGuardrailFix = async (
+  editor: Editor,
+  candidates: readonly Diagnostic[],
+  seq: number
+): Promise<boolean> => {
+  const guardrails = editor.plugin(BaseGuardrailsPlugin);
+  const store = guardrails.api.store();
+
+  for (const candidate of candidates) {
+    if (pendingPrimaryFixSeq.get(editor) !== seq) return false;
+    if (!guardrails.api.at().some((diag) => diag.id === candidate.id)) {
+      continue;
+    }
+
+    if (candidate.actions.length > 0) {
+      return (
+        guardrails.api.applyAction(candidate.id, candidate.actions[0])
+          .status === 'applied'
+      );
+    }
+
+    if (!candidate.hasLazyActions) continue;
+
+    let resolved: readonly DiagnosticAction[];
+    try {
+      resolved = await store.resolveActions(candidate, { editor });
+    } catch {
+      continue;
+    }
+
+    if (pendingPrimaryFixSeq.get(editor) !== seq) return false;
+    if (!guardrails.api.at().some((diag) => diag.id === candidate.id)) {
+      return false;
+    }
+
+    if (resolved[0]) {
+      return (
+        guardrails.api.applyAction(candidate.id, resolved[0]).status ===
+        'applied'
+      );
+    }
+  }
+
+  return false;
+};
+
+/** Apply the primary eager or lazy guardrail action at the caret. */
+export async function applyPrimaryGuardrailFix(
+  editor: Editor
+): Promise<boolean> {
+  const guardrails = editor.plugin(BaseGuardrailsPlugin);
+
+  if (!guardrails.installed) return false;
+
+  const candidates = guardrails.api
+    .at()
+    .filter((diag) => diag.actions.length > 0 || diag.hasLazyActions);
+
+  if (candidates.length === 0) return false;
+
+  const seq = nextPrimaryFixSeq(editor);
+  const first = candidates[0];
+
+  if (first.actions.length > 0) {
+    return (
+      guardrails.api.applyAction(first.id, first.actions[0]).status ===
+      'applied'
+    );
+  }
+
+  return applyLazyPrimaryGuardrailFix(editor, candidates, seq);
+}
+
 /**
  * React plugin wiring `platejs/diagnostics` (`DiagnosticStore`, dirty-block
  * incremental analysis, `#22` resilient quote anchors, lazy quick-fixes, and
@@ -1061,12 +1505,30 @@ export const GuardrailsPlugin = toReactPlugin(BaseGuardrailsPlugin).extend({
     fix: {
       handler: ({ editor }) => {
         const guardrails = editor.plugin(BaseGuardrailsPlugin);
-        const primary = guardrails.api
-          .at()
-          .find((diag) => diag.actions.length > 0);
 
-        if (!primary) return;
-        guardrails.api.applyAction(primary.id, primary.actions[0]);
+        if (!guardrails.installed) return false;
+
+        const candidates = guardrails.api
+          .at()
+          .filter((diag) => diag.actions.length > 0 || diag.hasLazyActions);
+
+        if (candidates.length === 0) return false;
+
+        const seq = nextPrimaryFixSeq(editor);
+        const first = candidates[0];
+
+        if (first.actions.length > 0) {
+          return (
+            guardrails.api.applyAction(first.id, first.actions[0]).status ===
+            'applied'
+          );
+        }
+
+        void applyLazyPrimaryGuardrailFix(editor, candidates, seq).catch(
+          () => undefined
+        );
+
+        return true;
       },
       keys: 'alt+enter',
     },
@@ -1459,14 +1921,24 @@ export function GuardrailsPanel({
                 {matchingDiag && (
                   <Button
                     className="h-7 self-start text-xs"
-                    onClick={() =>
-                      primaryAction
-                        ? guardrails.api.applyAction(
-                            matchingDiag.id,
-                            primaryAction
-                          )
-                        : guardrails.update.select(matchingDiag.id)
-                    }
+                    onClick={() => {
+                      if (primaryAction) {
+                        guardrails.api.applyAction(
+                          matchingDiag.id,
+                          primaryAction
+                        );
+                        return;
+                      }
+                      const range = guardrails.api.range(matchingDiag.id);
+
+                      guardrails.update.select(matchingDiag.id);
+                      if (range) {
+                        editor.api.dom.scrollIntoView(range, {
+                          scrollMode: 'if-needed',
+                        });
+                      }
+                      editor.api.dom.focus();
+                    }}
                     onMouseDown={(event) => event.preventDefault()}
                     size="sm"
                     variant={primaryAction ? 'default' : 'outline'}
