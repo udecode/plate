@@ -416,18 +416,27 @@ export const steps = [
     fix: 'node tooling/scripts/check-demo-craft.mjs',
     invariant:
       'Registry and preview demos tell a product story without QA-harness controls, synthetic copy, visible JSON dumps, >300-line bloat, ignored iframeHeight metadata, or hardcoded heights exceeding their /blocks frame.',
-    affected: touches(
-      'apps/www/src/components/',
-      'apps/www/src/registry/examples/',
-      'apps/www/src/previews/',
-      'apps/www/src/app/(app)/blocks/blocks-catalog.ts',
-      'apps/www/src/app/(app)/blocks/block-preview-frame.tsx',
-      'apps/www/src/lib/block-frame-height.ts',
-      'apps/www/src/registry/registry-examples.ts',
-      'tooling/scripts/check-demo-craft.mjs',
-      'tooling/scripts/check-demo-craft-baseline.json',
-      'tooling/scripts/finding-baseline.mjs'
-    ),
+    affected: (files) =>
+      touches(
+        'apps/www/src/components/',
+        'apps/www/src/registry/examples/',
+        'apps/www/src/previews/',
+        'apps/www/src/app/(app)/account/account-catalog.ts',
+        'apps/www/src/app/(app)/blocks/blocks-catalog.ts',
+        'apps/www/src/app/(app)/blocks/block-preview-frame.tsx',
+        'apps/www/src/lib/block-frame-height.ts',
+        'apps/www/src/registry/registry-blocks.ts',
+        'apps/www/src/registry/registry-examples.ts',
+        'tooling/scripts/check-demo-craft.mjs',
+        'tooling/scripts/check-demo-craft-baseline.json',
+        'tooling/scripts/finding-baseline.mjs'
+      )(files) ||
+      files.some(
+        (file) =>
+          file.startsWith('content/docs/') &&
+          file.endsWith('.mdx') &&
+          !file.endsWith('.cn.mdx')
+      ),
     key: [],
   },
   {
@@ -442,6 +451,7 @@ export const steps = [
       'apps/www/src/app/(app)/_components/',
       'apps/www/src/app/(app)/pricing',
       'apps/www/src/app/(app)/account',
+      'apps/www/src/app/(app)/blocks/',
       'apps/www/src/app/(app)/terms/',
       'apps/www/src/app/(app)/privacy/',
       'apps/www/src/app/(view)/create-preview/',
@@ -547,7 +557,9 @@ export const steps = [
     affected: (files) =>
       touches(
         '.agents/skills/prod-guard/',
+        '.gitignore',
         '.prod-guard.json',
+        '.github/actions/',
         '.github/workflows/',
         'README.md',
         'SECURITY.md',
@@ -559,13 +571,13 @@ export const steps = [
         'apps/www/src/app/robots.ts',
         'apps/www/vercel.json',
         'apps/www/wrangler.',
-        'business/package.json',
-        'business/scripts/',
-        'business/skills/',
-        'business/src/registry/',
+        'business/',
         'content/docs/license.mdx',
         'packages/plitejs/THIRD_PARTY_NOTICES.md',
-        'plate-verify/package.json',
+        'packages/plitejs/src/core/preserve-remote-guard.ts',
+        'packages/plitejs/src/sync/cloudflare/blind-relay-storage.ts',
+        'packages/plitejs/src/sync/wire/protocol.ts',
+        'plate-verify/',
         'private-apps/',
         'tooling/scripts/ceo/go-live-sensors.mjs',
         'tooling/scripts/check-prod-guard.mjs',
@@ -605,15 +617,16 @@ export const steps = [
         '.claude/settings.json',
         '.codex/hooks.json',
         'api/wrangler.jsonc',
+        'apps/www/scripts/',
+        'apps/www/source.config.ts',
         'apps/www/src/app/(app)/account/account-catalog.ts',
+        'apps/www/src/app/api/',
         'apps/www/src/lib/pricing.ts',
         'content/docs/',
         'docs/development/agent-skills.md',
         'docs/development/formal-checks.md',
         'docs/development/plate-workflow.md',
         'docs/plans/topics/ceo-queue.json',
-        'private-apps/paper/src/registry/',
-        'private-apps/space/src/registry/',
         'skills/plate/',
         'tooling/scripts/ceo/',
         'tooling/scripts/check-agent-contracts',
@@ -630,7 +643,9 @@ export const steps = [
       files.some(
         (file) =>
           /^docs\/plans\/topics\/[^/]+-parity\.md$/u.test(file) ||
-          /^private-apps\/(?:paper|space)\/src\/.*-app\.tsx?$/u.test(file)
+          /^private-apps\/(?:agent|paper|space)\/src\/.*\.(?:css|tsx?)$/u.test(
+            file
+          )
       ),
     key: [],
   },
