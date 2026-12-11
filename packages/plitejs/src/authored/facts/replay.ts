@@ -1,5 +1,5 @@
 import {
-  attachHeuristicV4Steps,
+  attachV4Steps,
   createInternalDocumentChange,
   type DocumentChange,
   getAttachedV4Steps,
@@ -553,7 +553,7 @@ export const decideForReplay = (
     )
   ) {
     try {
-      attachHeuristicV4Steps(
+      attachV4Steps(
         result.change,
         extractV4Between(value, result.value, {
           isSetValued: schemaSetValuedResolver(schema),
@@ -1037,7 +1037,7 @@ export const keepingGapSpares = (
     !(getAttachedV4Steps(result) ?? getAuthoritativeV4Steps(result))
   ) {
     try {
-      attachHeuristicV4Steps(
+      attachV4Steps(
         result,
         extractV4Between(head, result.apply(head), {
           isSetValued: isAuthoredSetValued,

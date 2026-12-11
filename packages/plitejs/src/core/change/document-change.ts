@@ -493,18 +493,7 @@ type V4StepTree =
   | Readonly<{ inner: V4StepTree; registerSteps: readonly V4RecordStep[] }>
   | Readonly<{ left: V4StepTree; right: V4StepTree }>;
 
-type V4Carrier =
-  | Readonly<{ kind: 'none' }>
-  | Readonly<{
-      fromLoweredV4?: boolean;
-      kind: 'authoritative';
-      steps: readonly V4Step[];
-    }>
-  | Readonly<{
-      fromLoweredV4?: boolean;
-      kind: 'heuristic';
-      steps: readonly V4Step[];
-    }>
+type LazyV4Source =
   | Readonly<{
       after: JsonEditorValue;
       before: JsonEditorValue;
@@ -514,51 +503,18 @@ type V4Carrier =
     }>
   | Readonly<{
       attached?: boolean;
-      authoritative: boolean;
       before?: JsonEditorValue;
       compute: (authoritativeOnly?: boolean) => readonly V4Step[] | null;
       fallback?: LazyV4SnapshotFallback;
-      fromLoweredV4?: boolean;
       keepOnDowngrade?: boolean;
       kind: 'compute';
-      resolveAuthoritative?: () => boolean;
     }>
   | Readonly<{
       attached?: boolean;
-      authoritative: boolean;
-      fromLoweredV4?: boolean;
+      before?: undefined;
       kind: 'compose';
       tree: V4StepTree;
     }>;
-
-type RegisterCarrier =
-  | Readonly<{ kind: 'none' }>
-  | Readonly<{ kind: 'cached'; steps: readonly V4RecordStep[] }>
-  | Readonly<{ kind: 'override'; steps: readonly V4RecordStep[] }>;
-
-const NONE_V4_CARRIER: V4Carrier = Object.freeze({ kind: 'none' });
-const NONE_REGISTER_CARRIER: RegisterCarrier = Object.freeze({ kind: 'none' });
-const EMPTY_REGISTER_STEPS: readonly V4RecordStep[] = Object.freeze([]);
-
-const materializedV4StepsOf = (v4: V4Carrier): readonly V4Step[] | null =>
-  v4.kind === 'authoritative' || v4.kind === 'heuristic' ? v4.steps : null;
-
-const isAuthoritativeV4Carrier = (v4: V4Carrier): boolean =>
-  v4.kind === 'authoritative' ||
-  ((v4.kind === 'compute' || v4.kind === 'compose') && v4.authoritative);
-
-const isLoweredV4Carrier = (v4: V4Carrier): boolean =>
-  v4.kind !== 'none' && v4.kind !== 'snapshot' && v4.fromLoweredV4 === true;
-
-const createMaterializedV4Carrier = (
-  steps: readonly V4Step[],
-  authoritative: boolean,
-  fromLoweredV4?: boolean
-): V4Carrier => ({
-  ...(fromLoweredV4 ? { fromLoweredV4: true } : {}),
-  kind: authoritative ? 'authoritative' : 'heuristic',
-  steps,
-});
 
 type LazyInverseSource = Readonly<{
   after: JsonEditorValue;
@@ -573,13 +529,17 @@ type LazyInverseSource = Readonly<{
 }>;
 
 type DocumentChangeState = {
+  authoritative: boolean;
+  fromLoweredV4: boolean;
   lazyInverse: LazyInverseSource | null;
+  lazySteps: LazyV4Source | null;
   primaryClassification: DocumentChangeRootClassification | null;
   projection: PositionProjection | null;
   records: RecordOps;
-  registers: RegisterCarrier;
+  registerOverride?: boolean;
+  registerSteps: readonly V4RecordStep[] | null;
   rootClassifications: ReadonlyMap<string, DocumentChangeRootClassification>;
-  v4: V4Carrier;
+  steps: readonly V4Step[] | null;
 };
 
 type DocumentChangeRootState = Readonly<{
@@ -613,8 +573,17 @@ const ensureMaterializedState = (
 
   if (!lazy) return state;
   const built = lazy.materialize(lazy.forward, lazy.before, lazy.beforeIndexAt);
+  const builtState = requireDocumentChangeState(built);
 
-  Object.assign(state, requireDocumentChangeState(built));
+  state.authoritative = builtState.authoritative;
+  state.fromLoweredV4 = builtState.fromLoweredV4;
+  state.lazySteps = builtState.lazySteps;
+  state.primaryClassification = builtState.primaryClassification;
+  state.projection = builtState.projection;
+  state.records = builtState.records;
+  state.registerSteps = builtState.registerSteps;
+  state.rootClassifications = builtState.rootClassifications;
+  state.steps = builtState.steps;
   state.lazyInverse = null;
 
   return state;
@@ -633,7 +602,7 @@ export const createLazyInverseDocumentChange = (
   const state = peekDocumentChangeState(change);
 
   state.lazyInverse = source;
-  state.registers = { kind: 'cached', steps: EMPTY_REGISTER_STEPS };
+  state.registerSteps = Object.freeze([]);
 
   return change;
 };
@@ -823,15 +792,10 @@ const preserveExistingRecordSteps = (
   change: DocumentChange,
   state: DocumentChangeState
 ) => {
-  if (
-    state.registers.kind === 'none' &&
-    materializedV4StepsOf(state.v4) !== null
-  ) {
+  if (state.registerSteps === null && state.steps !== null) {
     const preserved = getV4RecordSteps(change);
 
-    if (preserved.length > 0) {
-      state.registers = { kind: 'cached', steps: preserved };
-    }
+    if (preserved.length > 0) state.registerSteps = preserved;
   }
 };
 
@@ -842,47 +806,17 @@ export const attachV4Steps = (
   options?: Readonly<{ fromLoweredV4?: boolean; mergeRegisters?: boolean }>
 ): DocumentChange => {
   const state = requireDocumentChangeState(change);
-  const fromLoweredV4 =
-    options?.fromLoweredV4 === true || isLoweredV4Carrier(state.v4);
 
   if (options?.mergeRegisters === true) {
     preserveExistingRecordSteps(change, state);
-    commitResolvedV4Steps(state, steps, true, fromLoweredV4);
+    commitResolvedV4Steps(state, steps);
   } else {
-    state.v4 = createMaterializedV4Carrier(
-      Object.freeze([...steps]),
-      true,
-      fromLoweredV4
-    );
+    state.steps = Object.freeze([...steps]);
+    state.lazySteps = null;
   }
-
-  return change;
-};
-
-/**
- * Attach non-authoritative snapshot-extracted V4 steps without stamping them
- * authoritative.
- *
- * @internal
- */
-export const attachHeuristicV4Steps = (
-  change: DocumentChange,
-  steps: readonly V4Step[],
-  options?: Readonly<{ fromLoweredV4?: boolean; mergeRegisters?: boolean }>
-): DocumentChange => {
-  const state = requireDocumentChangeState(change);
-  const fromLoweredV4 =
-    options?.fromLoweredV4 === true || isLoweredV4Carrier(state.v4);
-
-  if (options?.mergeRegisters === true) {
-    preserveExistingRecordSteps(change, state);
-    commitResolvedV4Steps(state, steps, false, fromLoweredV4);
-  } else {
-    state.v4 = createMaterializedV4Carrier(
-      Object.freeze([...steps]),
-      false,
-      fromLoweredV4
-    );
+  state.authoritative = true;
+  if (options?.fromLoweredV4) {
+    state.fromLoweredV4 = true;
   }
 
   return change;
@@ -901,15 +835,20 @@ export const attachLazyV4Steps = (
 ): DocumentChange => {
   const state = requireDocumentChangeState(change);
 
-  if (options.overwrite === true || state.v4.kind === 'none') {
+  if (
+    options.overwrite === true ||
+    (state.steps === null && state.lazySteps === null)
+  ) {
     preserveExistingRecordSteps(change, state);
-    state.v4 = {
+    state.steps = null;
+    state.lazySteps = {
       after,
       before,
       fromBuilder: options.fromBuilder,
       isSetValued: options.isSetValued,
       kind: 'snapshot',
     };
+    state.authoritative = false;
   }
 
   return change;
@@ -918,8 +857,7 @@ export const attachLazyV4Steps = (
 /** @internal */
 export const getAttachedV4Steps = (
   change: DocumentChange
-): readonly V4Step[] | null =>
-  materializedV4StepsOf(requireDocumentChangeState(change).v4);
+): readonly V4Step[] | null => requireDocumentChangeState(change).steps;
 
 /** @internal */
 export const hasV4StepsSource = (change: DocumentChange): boolean => {
@@ -930,16 +868,18 @@ export const hasV4StepsSource = (change: DocumentChange): boolean => {
     return hasV4StepsSource(peek.lazyInverse.forward);
   }
 
-  return peek.v4.kind !== 'none';
+  return peek.steps !== null || peek.lazySteps !== null;
 };
 
 /** @internal */
 export const hasAttachedV4Steps = (change: DocumentChange): boolean => {
-  const { v4 } = requireDocumentChangeState(change);
+  const state = requireDocumentChangeState(change);
 
   return (
-    materializedV4StepsOf(v4) !== null ||
-    ((v4.kind === 'compute' || v4.kind === 'compose') && v4.attached === true)
+    state.steps !== null ||
+    ((state.lazySteps?.kind === 'compute' ||
+      state.lazySteps?.kind === 'compose') &&
+      state.lazySteps.attached === true)
   );
 };
 
@@ -958,22 +898,22 @@ export const attachLazyV4Compute = (
 
   if (
     !change.empty &&
-    (options?.overwrite === true || state.v4.kind === 'none')
+    (options?.overwrite === true ||
+      (state.steps === null && state.lazySteps === null))
   ) {
     const authoritative = options?.authoritative !== false;
-    const fromLoweredV4 = isLoweredV4Carrier(state.v4);
 
     preserveExistingRecordSteps(change, state);
-    state.v4 = {
+    state.steps = null;
+    state.lazySteps = {
       ...(authoritative && options?.attached !== false
         ? { attached: true }
         : {}),
-      authoritative,
       ...(fallback ? { before: fallback.before, fallback } : {}),
       compute,
-      ...(fromLoweredV4 ? { fromLoweredV4: true } : {}),
       kind: 'compute',
     };
+    state.authoritative = authoritative;
   }
 
   return change;
@@ -985,13 +925,11 @@ export const getV4RecordSteps = (
 ): readonly V4RecordStep[] => {
   const state = peekDocumentChangeState(change);
 
-  if (state.lazyInverse !== null) return EMPTY_REGISTER_STEPS;
-  if (state.registers.kind !== 'none') return state.registers.steps;
-  const steps = materializedV4StepsOf(state.v4);
+  if (state.lazyInverse !== null) return [];
+  if (state.registerSteps !== null) return state.registerSteps;
+  if (state.steps === null) return [];
 
-  if (steps === null) return EMPTY_REGISTER_STEPS;
-
-  return steps.filter(
+  return state.steps.filter(
     (step): step is V4RecordStep => step.op === 'patch_record'
   );
 };
@@ -1000,13 +938,9 @@ export const getV4RecordSteps = (
 export const hasV4RecordSteps = (change: DocumentChange): boolean => {
   const state = requireDocumentChangeState(change);
 
-  if (state.registers.kind !== 'none') return state.registers.steps.length > 0;
+  if (state.registerSteps !== null) return state.registerSteps.length > 0;
 
-  return (
-    materializedV4StepsOf(state.v4)?.some(
-      (step) => step.op === 'patch_record'
-    ) ?? false
-  );
+  return state.steps?.some((step) => step.op === 'patch_record') ?? false;
 };
 
 const cloneWithUpdatedRecordSteps = (
@@ -1018,7 +952,7 @@ const cloneWithUpdatedRecordSteps = (
 ): DocumentChange => {
   if (state.projection === null) {
     return createV4DocumentChange(nextSteps ?? [], {
-      authoritative: isAuthoritativeV4Carrier(state.v4),
+      authoritative: state.authoritative,
       records: state.records,
     });
   }
@@ -1037,17 +971,15 @@ const cloneWithUpdatedRecordSteps = (
   const nextState = requireDocumentChangeState(next);
 
   if (nextSteps) {
-    nextState.v4 = createMaterializedV4Carrier(
-      Object.freeze(nextSteps),
-      isAuthoritativeV4Carrier(state.v4),
-      isLoweredV4Carrier(state.v4)
-    );
+    nextState.steps = Object.freeze(nextSteps);
+    nextState.authoritative = state.authoritative;
     if (!omitEmptyReg || nextReg.length > 0) {
-      nextState.registers = { kind: 'cached', steps: Object.freeze(nextReg) };
+      nextState.registerSteps = Object.freeze(nextReg);
     }
   } else {
     copyV4StepsMetadata(change, next);
-    nextState.registers = { kind: 'override', steps: Object.freeze(nextReg) };
+    nextState.registerOverride = true;
+    nextState.registerSteps = Object.freeze(nextReg);
   }
 
   return next;
@@ -1074,9 +1006,8 @@ export const mapDocumentChangeRecordSteps = (
   if (!changed) return change;
 
   const state = requireDocumentChangeState(change);
-  const existingSteps = materializedV4StepsOf(state.v4);
-  const mappedSteps = existingSteps
-    ? existingSteps.map((step) =>
+  const mappedSteps = state.steps
+    ? state.steps.map((step) =>
         step.op === 'patch_record' ? mapStep(step) : step
       )
     : null;
@@ -1100,9 +1031,8 @@ export const filterDocumentChangeRegisterKeys = (
   if (keptReg.length === existingReg.length) return change;
 
   const state = requireDocumentChangeState(change);
-  const existingSteps = materializedV4StepsOf(state.v4);
-  const filteredSteps = existingSteps
-    ? existingSteps.filter(
+  const filteredSteps = state.steps
+    ? state.steps.filter(
         (step) =>
           step.op !== 'patch_record' ||
           step.recordSet !== V4_REGISTER_SET ||
@@ -1145,9 +1075,8 @@ export const collapseHistoryRegisterSteps = (
   }
 
   const state = requireDocumentChangeState(change);
-  const existingSteps = materializedV4StepsOf(state.v4);
-  const collapsedSteps = existingSteps
-    ? collapseHistoryRecordSteps(existingSteps)
+  const collapsedSteps = state.steps
+    ? collapseHistoryRecordSteps(state.steps)
     : null;
 
   return cloneWithUpdatedRecordSteps(
@@ -1166,39 +1095,58 @@ export const copyV4StepsMetadata = (
   const fromState = requireDocumentChangeState(from);
   const toState = requireDocumentChangeState(to);
 
+  if (fromState.fromLoweredV4) {
+    toState.fromLoweredV4 = true;
+  }
+
   const stepFirstAt = getInternalDocumentChangeStepFirstAt(from);
 
   if (stepFirstAt) {
     withInternalDocumentChangeStepFirstAt(to, stepFirstAt);
   }
 
-  if (fromState.registers.kind !== 'none') {
-    toState.registers = fromState.registers;
+  if (fromState.registerSteps !== null) {
+    toState.registerSteps = fromState.registerSteps;
   }
-  if (fromState.v4.kind !== 'none') {
-    toState.v4 = fromState.v4;
+  if (fromState.registerOverride) {
+    toState.registerOverride = true;
+  }
+
+  if (fromState.steps !== null) {
+    toState.steps = fromState.steps;
+    toState.lazySteps = null;
+    toState.authoritative = fromState.authoritative;
+    return;
+  }
+
+  if (fromState.lazySteps !== null) {
+    toState.lazySteps = fromState.lazySteps;
+    toState.authoritative = fromState.authoritative;
   }
 };
 
 const commitResolvedV4Steps = (
   state: DocumentChangeState,
-  computed: readonly V4Step[],
-  authoritative: boolean,
-  fromLoweredV4?: boolean
+  computed: readonly V4Step[]
 ): readonly V4Step[] => {
   const frozen = Object.freeze(
-    state.registers.kind === 'none'
+    state.registerSteps === null
       ? [...computed]
       : [
           ...computed.filter((step) => step.op !== 'patch_record'),
-          ...state.registers.steps,
+          ...state.registerSteps,
         ]
   );
 
-  state.v4 = createMaterializedV4Carrier(frozen, authoritative, fromLoweredV4);
+  state.steps = frozen;
+  state.lazySteps = null;
 
   return frozen;
 };
+
+const detachLazyV4 = <T extends Readonly<{ attached?: boolean }>>(
+  lazy: T
+): T => (lazy.attached ? { ...lazy, attached: false } : lazy);
 
 type ComposeResolveFrame =
   | V4StepTree
@@ -1209,12 +1157,12 @@ type ComposeResolveFrame =
 
 const resolveLazyV4Compose = (
   state: DocumentChangeState,
-  lazy: Extract<V4Carrier, { kind: 'compose' }>,
+  lazy: Extract<LazyV4Source, { kind: 'compose' }>,
   authoritativeOnly: boolean
 ): readonly V4Step[] | null => {
   const flat: V4Step[] = [];
   const stack: ComposeResolveFrame[] = [lazy.tree];
-  let allAuthoritative = lazy.authoritative;
+  let allAuthoritative = state.authoritative;
 
   while (stack.length > 0) {
     const current = getDefined(stack.pop());
@@ -1222,13 +1170,12 @@ const resolveLazyV4Compose = (
     if (current instanceof DocumentChange) {
       const steps = readV4Steps(current, authoritativeOnly);
 
-      if (!isAuthoritativeV4Carrier(requireDocumentChangeState(current).v4)) {
+      if (!requireDocumentChangeState(current).authoritative) {
         allAuthoritative = false;
       }
       if (!steps || (authoritativeOnly && !allAuthoritative)) {
-        state.v4 = authoritativeOnly
-          ? { ...lazy, attached: false, authoritative: false }
-          : NONE_V4_CARRIER;
+        state.authoritative = false;
+        state.lazySteps = authoritativeOnly ? detachLazyV4(lazy) : null;
         return null;
       }
       for (const step of steps) flat.push(step);
@@ -1260,12 +1207,9 @@ const resolveLazyV4Compose = (
     }
   }
 
-  return commitResolvedV4Steps(
-    state,
-    flat,
-    allAuthoritative,
-    lazy.fromLoweredV4
-  );
+  state.authoritative = allAuthoritative;
+
+  return commitResolvedV4Steps(state, flat);
 };
 
 const extractComposedV4Tree = (
@@ -1273,19 +1217,20 @@ const extractComposedV4Tree = (
   state: DocumentChangeState
 ): V4StepTree | null => {
   if (change.empty) return [];
-  const materialized = materializedV4StepsOf(state.v4);
+  if (state.steps !== null) return state.steps;
 
-  if (materialized !== null) return materialized;
-  if (state.v4.kind === 'none') return null;
-  if (state.v4.kind === 'compose') {
-    return state.registers.kind === 'override'
-      ? { inner: state.v4.tree, registerSteps: state.registers.steps }
-      : state.v4.tree;
+  const lazy = state.lazySteps;
+
+  if (!lazy) return null;
+  if (lazy.kind === 'compose') {
+    return state.registerOverride && state.registerSteps !== null
+      ? { inner: lazy.tree, registerSteps: state.registerSteps }
+      : lazy.tree;
   }
   if (
-    state.v4.kind === 'compute' &&
-    state.v4.authoritative &&
-    (state.v4.attached || state.v4.keepOnDowngrade)
+    lazy.kind === 'compute' &&
+    state.authoritative &&
+    (lazy.attached || lazy.keepOnDowngrade)
   ) {
     // Resolve authoritative deferred builder/inverse ops without snapshot
     // fallback so grouped history merges release intermediate snapshots while
@@ -1293,7 +1238,7 @@ const extractComposedV4Tree = (
     const steps = readV4Steps(change, true);
 
     if (steps !== null) return steps;
-    if (requireDocumentChangeState(change).v4.kind === 'none') return null;
+    if (state.lazySteps === null) return null;
   }
 
   return change;
@@ -1301,44 +1246,26 @@ const extractComposedV4Tree = (
 
 const resolveLazyV4Compute = (
   state: DocumentChangeState,
-  lazy: Extract<V4Carrier, { kind: 'compute' }>,
+  lazy: Extract<LazyV4Source, { kind: 'compute' }>,
   downgradeToSnapshot: boolean
 ): readonly V4Step[] | null => {
-  state.v4 = NONE_V4_CARRIER;
+  state.lazySteps = null;
   try {
     const computed = lazy.compute(downgradeToSnapshot);
 
-    if (computed) {
-      const nextAuthoritative =
-        lazy.authoritative && (lazy.resolveAuthoritative?.() ?? true);
-
-      if (downgradeToSnapshot && !nextAuthoritative) {
-        state.v4 = lazy.keepOnDowngrade
-          ? { ...lazy, attached: false, authoritative: false }
-          : lazy.fallback
-            ? { ...lazy.fallback, kind: 'snapshot' }
-            : NONE_V4_CARRIER;
-        return null;
-      }
-
-      return commitResolvedV4Steps(
-        state,
-        computed,
-        nextAuthoritative,
-        lazy.fromLoweredV4
-      );
-    }
+    if (computed) return commitResolvedV4Steps(state, computed);
   } catch {
     // Fall through to non-authoritative downgrade or snapshot fallback.
   }
 
+  state.authoritative = false;
   if (downgradeToSnapshot && lazy.keepOnDowngrade) {
-    state.v4 = { ...lazy, attached: false, authoritative: false };
+    state.lazySteps = detachLazyV4(lazy);
     return null;
   }
   if (!lazy.fallback) return null;
   if (downgradeToSnapshot) {
-    state.v4 = { ...lazy.fallback, kind: 'snapshot' };
+    state.lazySteps = { ...lazy.fallback, kind: 'snapshot' };
     return null;
   }
 
@@ -1355,8 +1282,7 @@ const extractLazySnapshotSteps = (
       state,
       extractV4Between(snapshot.before, snapshot.after, {
         isSetValued: snapshot.isSetValued,
-      }),
-      false
+      })
     );
   } catch {
     return null;
@@ -1368,22 +1294,21 @@ const readV4Steps = (
   authoritativeOnly: boolean
 ): readonly V4Step[] | null => {
   const state = requireDocumentChangeState(change);
-  const { v4 } = state;
 
-  if (authoritativeOnly && !isAuthoritativeV4Carrier(v4)) return null;
-  if (v4.kind === 'authoritative' || v4.kind === 'heuristic') return v4.steps;
-  if (v4.kind === 'none') return null;
+  if (authoritativeOnly && !state.authoritative) return null;
+  if (state.steps !== null) return state.steps;
 
+  const lazy = state.lazySteps;
+
+  if (!lazy) return null;
   const steps =
-    v4.kind === 'compose'
-      ? resolveLazyV4Compose(state, v4, authoritativeOnly)
-      : v4.kind === 'compute'
-        ? resolveLazyV4Compute(state, v4, authoritativeOnly)
-        : extractLazySnapshotSteps(state, v4);
+    lazy.kind === 'compose'
+      ? resolveLazyV4Compose(state, lazy, authoritativeOnly)
+      : lazy.kind === 'compute'
+        ? resolveLazyV4Compute(state, lazy, authoritativeOnly)
+        : extractLazySnapshotSteps(state, lazy);
 
-  return !authoritativeOnly || isAuthoritativeV4Carrier(state.v4)
-    ? steps
-    : null;
+  return !authoritativeOnly || state.authoritative ? steps : null;
 };
 
 const loweredRootsForBase = (
@@ -1399,18 +1324,16 @@ const loweredRootsForBase = (
         `DocumentChange.${method} requires options.base for an unbound v4 change.`
       );
     }
-    return lowerV4Steps(materializedV4StepsOf(state.v4) ?? [], base, change)
-      .roots;
+    return lowerV4Steps(state.steps ?? [], base, change).roots;
   }
   if (
     base !== undefined &&
     (!skipProjectionBase || !isDocumentChangeProjectionBase(base, change))
   ) {
-    const materialized = materializedV4StepsOf(state.v4);
     const steps =
-      state.v4.kind === 'snapshot' && state.v4.before === base
-        ? null
-        : (materialized ?? getV4Steps(change));
+      state.lazySteps?.kind === 'snapshot' && state.lazySteps.before === base
+        ? state.steps
+        : (state.steps ?? getV4Steps(change));
 
     if (steps) return lowerV4Steps(steps, base, change).roots;
   }
@@ -1426,13 +1349,8 @@ export const getAuthoritativeV4Steps = (
 /** @internal */
 export const getDocumentChangeLazyBefore = (
   change: DocumentChange
-): JsonEditorValue | undefined => {
-  const { v4 } = requireDocumentChangeState(change);
-
-  return v4.kind === 'snapshot' || v4.kind === 'compute'
-    ? v4.before
-    : undefined;
-};
+): JsonEditorValue | undefined =>
+  requireDocumentChangeState(change).lazySteps?.before;
 
 /** @internal */
 export const getV4Steps = (change: DocumentChange): readonly V4Step[] | null =>
@@ -1467,8 +1385,9 @@ export const createRegisterDocumentChange = (
   const change = createInternalDocumentChange(new Map());
   const state = requireDocumentChangeState(change);
 
-  state.registers = { kind: 'cached', steps: frozen };
-  state.v4 = { kind: 'authoritative', steps: frozen };
+  state.registerSteps = frozen;
+  state.steps = frozen;
+  state.authoritative = true;
 
   return change;
 };
@@ -1482,9 +1401,7 @@ export const bindV4DocumentChange = (
   const state = requireDocumentChangeState(change);
   const previousAfter =
     state.projection !== null && options?.rebind ? change.apply(base) : null;
-  const steps = options?.rebind
-    ? getV4Steps(change)
-    : materializedV4StepsOf(state.v4);
+  const steps = options?.rebind ? getV4Steps(change) : state.steps;
 
   if (state.projection !== null && (!options?.rebind || steps === null)) {
     return change;
@@ -1500,21 +1417,16 @@ export const bindV4DocumentChange = (
   });
   const boundState = requireDocumentChangeState(bound);
 
-  boundState.v4 = createMaterializedV4Carrier(
-    resolvedSteps,
-    isAuthoritativeV4Carrier(state.v4),
-    true
-  );
+  boundState.steps = resolvedSteps;
+  boundState.authoritative = state.authoritative;
+  boundState.fromLoweredV4 = true;
 
   const registerSteps = resolvedSteps.filter(
     (step): step is V4RecordStep => step.op === 'patch_record'
   );
 
   if (registerSteps.length > 0) {
-    boundState.registers = {
-      kind: 'cached',
-      steps: Object.freeze(registerSteps),
-    };
+    boundState.registerSteps = Object.freeze(registerSteps);
   }
 
   const stepFirstAt = getInternalDocumentChangeStepFirstAt(change);
@@ -1957,8 +1869,7 @@ export const peekBoundDocumentChangeEntries = (
  */
 export const peekAttachedV4Steps = (
   change: DocumentChange
-): readonly V4Step[] | null =>
-  materializedV4StepsOf(requireDocumentChangeState(change).v4);
+): readonly V4Step[] | null => requireDocumentChangeState(change).steps;
 
 /**
  * Iterate classifications through the private primary-root sentinel.
@@ -2052,8 +1963,8 @@ export const withDocumentChangeRecords = (
 
   const state = ensureMaterializedState(peek);
   if (state.projection === null) {
-    return createV4DocumentChange(materializedV4StepsOf(state.v4) ?? [], {
-      authoritative: isAuthoritativeV4Carrier(state.v4),
+    return createV4DocumentChange(state.steps ?? [], {
+      authoritative: state.authoritative,
       records,
     });
   }
@@ -2098,20 +2009,46 @@ export const filterDocumentChangeRecordSets = (
   if (keptRecordSteps.length === existingRecordSteps.length) return filteredRaw;
 
   const state = requireDocumentChangeState(filteredRaw);
-  const existingSteps = materializedV4StepsOf(state.v4);
+  const existingSteps = state.steps;
   const filteredSteps = existingSteps
     ? existingSteps.filter(
         (step) => step.op !== 'patch_record' || keepStep(step)
       )
     : null;
 
-  return cloneWithUpdatedRecordSteps(
-    filteredRaw,
-    state,
-    filteredSteps,
-    keptRecordSteps,
-    true
+  if (state.projection === null) {
+    return createV4DocumentChange(filteredSteps ?? [], {
+      authoritative: state.authoritative,
+      records: state.records,
+    });
+  }
+
+  const next = createInternalDocumentChange(
+    new Map(getInternalDocumentChangeEntries(filteredRaw)),
+    {
+      classifications: new Map(
+        getInternalDocumentChangeClassificationEntries(filteredRaw)
+      ),
+      createRoots: filteredRaw.createRoots,
+      deleteRoots: filteredRaw.deleteRoots,
+      records: state.records,
+    }
   );
+  const nextState = requireDocumentChangeState(next);
+
+  if (filteredSteps) {
+    nextState.steps = Object.freeze(filteredSteps);
+    nextState.authoritative = state.authoritative;
+    if (keptRecordSteps.length > 0) {
+      nextState.registerSteps = Object.freeze(keptRecordSteps);
+    }
+  } else {
+    copyV4StepsMetadata(filteredRaw, next);
+    nextState.registerSteps = Object.freeze(keptRecordSteps);
+    nextState.registerOverride = true;
+  }
+
+  return next;
 };
 
 /** @internal */
@@ -2459,19 +2396,16 @@ export class DocumentChange {
     const initialSteps = input.steps ?? null;
 
     this.#state = {
+      authoritative: input.authoritative ?? initialSteps !== null,
+      fromLoweredV4: false,
       lazyInverse: null,
+      lazySteps: null,
       primaryClassification,
       projection: input.unbound ? null : Object.freeze({ primary, roots }),
       records: records.size === 0 ? NO_RECORD_OPS : records,
-      registers: NONE_REGISTER_CARRIER,
+      registerSteps: null,
       rootClassifications,
-      v4:
-        initialSteps !== null
-          ? createMaterializedV4Carrier(
-              initialSteps,
-              input.authoritative ?? true
-            )
-          : NONE_V4_CARRIER,
+      steps: initialSteps,
     };
     Object.freeze(this);
   }
@@ -2494,7 +2428,7 @@ export class DocumentChange {
     }
 
     if (state.projection === null) {
-      const steps = materializedV4StepsOf(state.v4) ?? [];
+      const steps = state.steps ?? [];
 
       return steps.length === 0 && state.records.size === 0;
     }
@@ -2618,8 +2552,7 @@ export class DocumentChange {
       const leftSteps = getV4Steps(this);
       const rightSteps = getV4Steps(other);
       const bothAuthoritative =
-        isAuthoritativeV4Carrier(this.#state.v4) &&
-        isAuthoritativeV4Carrier(otherState.v4);
+        this.#state.authoritative && otherState.authoritative;
 
       if (leftSteps !== null && rightSteps !== null) {
         const compacted = compactV4Steps([...leftSteps, ...rightSteps]);
@@ -2632,10 +2565,12 @@ export class DocumentChange {
           return DocumentChange.empty;
         }
 
-        return createV4DocumentChange(compacted, {
-          authoritative: bothAuthoritative,
+        const result = createV4DocumentChange(compacted, {
           records: composedRecords,
         });
+
+        requireDocumentChangeState(result).authoritative = bothAuthoritative;
+        return result;
       }
       if (!value) {
         throw new Error(
@@ -2762,10 +2697,7 @@ export class DocumentChange {
     const composedState = requireDocumentChangeState(composed);
 
     if (combinedRegisters.length > 0) {
-      composedState.registers = {
-        kind: 'cached',
-        steps: Object.freeze(combinedRegisters),
-      };
+      composedState.registerSteps = Object.freeze(combinedRegisters);
     }
     if (hasV4StepsSource(this) && hasV4StepsSource(other)) {
       const left = extractComposedV4Tree(this, this.#state);
@@ -2775,19 +2707,17 @@ export class DocumentChange {
         const composedAttached =
           (this.empty || hasAttachedV4Steps(this)) &&
           (other.empty || hasAttachedV4Steps(other));
-        const composedLowered =
-          isLoweredV4Carrier(this.#state.v4) &&
-          isLoweredV4Carrier(otherState.v4);
 
-        composedState.v4 = {
+        composedState.lazySteps = {
           ...(composedAttached ? { attached: true } : {}),
-          authoritative:
-            (this.empty || isAuthoritativeV4Carrier(this.#state.v4)) &&
-            (other.empty || isAuthoritativeV4Carrier(otherState.v4)),
-          ...(composedLowered ? { fromLoweredV4: true } : {}),
           kind: 'compose',
           tree: { left, right },
         };
+        composedState.authoritative =
+          (this.empty || this.#state.authoritative) &&
+          (other.empty || otherState.authoritative);
+        composedState.fromLoweredV4 =
+          this.#state.fromLoweredV4 && otherState.fromLoweredV4;
       }
     }
 
@@ -2871,7 +2801,7 @@ export class DocumentChange {
     ensureMaterializedState(this.#state);
 
     if (this.#state.projection === null) {
-      const steps = materializedV4StepsOf(this.#state.v4) ?? [];
+      const steps = this.#state.steps ?? [];
       const recordOps = this.#state.records;
       const hasRegisterSteps = steps.some((step) => step.op === 'patch_record');
       const bound = bindV4DocumentChange(this, value);
@@ -2981,12 +2911,12 @@ export const invertDocumentChangeWithMint = (
   const changeState = requireDocumentChangeState(change);
 
   if (changeState.projection === null) {
-    const steps = materializedV4StepsOf(changeState.v4) ?? [];
+    const steps = changeState.steps ?? [];
 
     return createV4DocumentChange(
       invertV4Steps(value, steps, { mintWriteId }),
       {
-        authoritative: isAuthoritativeV4Carrier(changeState.v4),
+        authoritative: changeState.authoritative,
         records: invertRecordOps(getValueRecords(value), changeState.records),
       }
     );
@@ -3054,30 +2984,28 @@ export const invertDocumentChangeWithMint = (
   const invertedState = requireDocumentChangeState(inverted);
 
   if (invertedRegisters && invertedRegisters.length > 0) {
-    invertedState.registers = { kind: 'cached', steps: invertedRegisters };
+    invertedState.registerSteps = invertedRegisters;
   }
 
-  const sourceV4 = changeState.v4;
+  const { steps } = changeState;
 
   if (
-    sourceV4.kind === 'authoritative' ||
-    sourceV4.kind === 'heuristic' ||
-    sourceV4.kind === 'compute' ||
-    sourceV4.kind === 'compose'
+    steps ||
+    changeState.lazySteps?.kind === 'compute' ||
+    changeState.lazySteps?.kind === 'compose'
   ) {
-    const sourceAuthoritative = isAuthoritativeV4Carrier(sourceV4);
-    const sourceLowered = isLoweredV4Carrier(sourceV4);
-
-    invertedState.v4 = {
-      ...(sourceAuthoritative ? { attached: true } : {}),
-      authoritative: sourceAuthoritative,
+    invertedState.authoritative = changeState.authoritative;
+    invertedState.fromLoweredV4 = changeState.fromLoweredV4;
+    invertedState.lazySteps = {
+      ...(changeState.authoritative ? { attached: true } : {}),
       compute: (authoritativeOnly = false) => {
         const resolvedSteps = authoritativeOnly
           ? getAuthoritativeV4Steps(change)
           : getV4Steps(change);
 
-        if (authoritativeOnly && !isAuthoritativeV4Carrier(changeState.v4)) {
-          return null;
+        if (!changeState.authoritative) {
+          invertedState.authoritative = false;
+          if (authoritativeOnly) return null;
         }
         if (!resolvedSteps) return null;
 
@@ -3145,51 +3073,55 @@ export const invertDocumentChangeWithMint = (
           lookup: boundLookup,
         });
       },
-      ...(sourceLowered ? { fromLoweredV4: true } : {}),
       keepOnDowngrade: true,
       kind: 'compute',
-      resolveAuthoritative: () => isAuthoritativeV4Carrier(changeState.v4),
     };
-  } else if (sourceV4.kind === 'snapshot') {
-    // Invert through `invertV4Steps(value, getV4Steps(change))` so live
-    // `change.invert(value)` and `DocumentChange.fromJSON(change.toJSON()).invert(value)`
-    // produce identical V4 step order, falling back to the reverse snapshot diff
-    // only when `value` cannot invert the forward steps directly.
-    invertedState.v4 = {
-      authoritative: false,
-      before: sourceV4.after,
-      compute: () => {
-        const forwardSteps = getV4Steps(change);
+  } else {
+    const lazy =
+      changeState.lazySteps?.kind === 'snapshot' ? changeState.lazySteps : null;
 
-        if (forwardSteps) {
-          const docOnlySteps = forwardSteps.filter(
-            (step) => step.op !== 'patch_record'
-          );
+    if (lazy) {
+      // Invert through `invertV4Steps(value, getV4Steps(change))` so live
+      // `change.invert(value)` and `DocumentChange.fromJSON(change.toJSON()).invert(value)`
+      // produce identical V4 step order, falling back to the reverse snapshot diff
+      // only when `value` cannot invert the forward steps directly.
+      invertedState.authoritative = false;
+      invertedState.lazySteps = {
+        before: lazy.after,
+        compute: () => {
+          const forwardSteps = getV4Steps(change);
 
-          if (docOnlySteps.length === 0) {
-            return invertedRegisters ?? [];
+          if (forwardSteps) {
+            const docOnlySteps = forwardSteps.filter(
+              (step) => step.op !== 'patch_record'
+            );
+
+            if (docOnlySteps.length === 0) {
+              return invertedRegisters ?? [];
+            }
+
+            try {
+              return invertV4Steps(value, docOnlySteps);
+            } catch {
+              // Fall back to snapshot diff below when `value` lacks targets.
+            }
           }
 
-          try {
-            return invertV4Steps(value, docOnlySteps);
-          } catch {
-            // Fall back to snapshot diff below when `value` lacks targets.
-          }
-        }
-
-        return extractV4Between(sourceV4.after, sourceV4.before, {
-          isSetValued: sourceV4.isSetValued,
-        });
-      },
-      kind: 'compute',
-    };
-  } else if (
-    invertedRegisters &&
-    changes.size === 0 &&
-    createRoots.length === 0 &&
-    deleteRoots.size === 0
-  ) {
-    invertedState.v4 = { kind: 'authoritative', steps: invertedRegisters };
+          return extractV4Between(lazy.after, lazy.before, {
+            isSetValued: lazy.isSetValued,
+          });
+        },
+        kind: 'compute',
+      };
+    } else if (
+      invertedRegisters &&
+      changes.size === 0 &&
+      createRoots.length === 0 &&
+      deleteRoots.size === 0
+    ) {
+      invertedState.steps = invertedRegisters;
+      invertedState.authoritative = true;
+    }
   }
 
   return inverted;
@@ -3356,21 +3288,20 @@ export const documentChangeBetween = (
   const createdState = requireDocumentChangeState(created);
 
   if (registerSteps.length > 0) {
-    const frozenRegisters = Object.freeze(registerSteps);
-
-    createdState.registers = { kind: 'cached', steps: frozenRegisters };
+    createdState.registerSteps = Object.freeze(registerSteps);
     if (
       changes.size === 0 &&
       createRoots.size === 0 &&
       deleteRoots.size === 0
     ) {
-      createdState.v4 = { kind: 'authoritative', steps: frozenRegisters };
+      createdState.steps = createdState.registerSteps;
+      createdState.authoritative = true;
 
       return created;
     }
   }
 
-  createdState.v4 = {
+  createdState.lazySteps = {
     after,
     before,
     isSetValued: options.isSetValued,
@@ -3523,12 +3454,11 @@ const hasUnresolvedV4NodeId = (steps: readonly V4Step[]): boolean =>
   );
 
 export const isLoweredV4DocumentChange = (change: DocumentChange): boolean =>
-  isLoweredV4Carrier(requireDocumentChangeState(change).v4);
+  requireDocumentChangeState(change).fromLoweredV4;
 
 /** @internal */
 export const hasAuthoritativeV4Source = (change: DocumentChange): boolean =>
-  change.empty ||
-  isAuthoritativeV4Carrier(requireDocumentChangeState(change).v4);
+  change.empty || requireDocumentChangeState(change).authoritative;
 
 const tryReplayV4StepsOf = (
   change: DocumentChange,
@@ -3630,7 +3560,7 @@ const touchesRoot = (
   const state = requireDocumentChangeState(change);
 
   if (state.projection === null) {
-    const steps = materializedV4StepsOf(state.v4) ?? [];
+    const steps = state.steps ?? [];
 
     for (const step of steps) {
       if (
@@ -3882,28 +3812,28 @@ const rebasedPair = (
 
       if (nextAReg.length > 0) {
         const rebasedAState = requireDocumentChangeState(rebasedA);
-        const frozenAReg = Object.freeze(nextAReg);
 
-        rebasedAState.registers = { kind: 'cached', steps: frozenAReg };
+        rebasedAState.registerSteps = Object.freeze(nextAReg);
         if (
           aChanges.size === 0 &&
           a.createRoots.size === 0 &&
           a.deleteRoots.size === 0
         ) {
-          rebasedAState.v4 = { kind: 'authoritative', steps: frozenAReg };
+          rebasedAState.steps = rebasedAState.registerSteps;
+          rebasedAState.authoritative = true;
         }
       }
       if (nextBReg.length > 0) {
         const rebasedBState = requireDocumentChangeState(rebasedB);
-        const frozenBReg = Object.freeze(nextBReg);
 
-        rebasedBState.registers = { kind: 'cached', steps: frozenBReg };
+        rebasedBState.registerSteps = Object.freeze(nextBReg);
         if (
           bChanges.size === 0 &&
           b.createRoots.size === 0 &&
           b.deleteRoots.size === 0
         ) {
-          rebasedBState.v4 = { kind: 'authoritative', steps: frozenBReg };
+          rebasedBState.steps = rebasedBState.registerSteps;
+          rebasedBState.authoritative = true;
         }
       }
     }
@@ -4055,8 +3985,8 @@ const mayRebaseV4ForReplay = (
 
   const aState = requireDocumentChangeState(a);
   const bState = requireDocumentChangeState(b);
-  const cachedA = materializedV4StepsOf(aState.v4) ?? undefined;
-  const cachedB = materializedV4StepsOf(bState.v4) ?? undefined;
+  const cachedA = aState.steps ?? undefined;
+  const cachedB = bState.steps ?? undefined;
 
   if (cachedA && cachedB && !hasV4ReplayCandidateSteps(cachedA, cachedB)) {
     return null;
@@ -4365,10 +4295,8 @@ const tryRebaseV4ForReplay = (
         );
         attachV4Steps(aPrime, aPrimeSteps);
         if (nextARegisters.length > 0) {
-          requireDocumentChangeState(aPrime).registers = {
-            kind: 'cached',
-            steps: Object.freeze(nextARegisters),
-          };
+          requireDocumentChangeState(aPrime).registerSteps =
+            Object.freeze(nextARegisters);
         }
       }
 
@@ -4378,10 +4306,8 @@ const tryRebaseV4ForReplay = (
 
       attachV4Steps(bPrime, nextBRegisters);
       if (nextBRegisters.length > 0) {
-        requireDocumentChangeState(bPrime).registers = {
-          kind: 'cached',
-          steps: Object.freeze(nextBRegisters),
-        };
+        requireDocumentChangeState(bPrime).registerSteps =
+          Object.freeze(nextBRegisters);
       }
       propagateDocumentStepFirstAt(a, b, aPrime);
 

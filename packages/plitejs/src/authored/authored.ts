@@ -10,7 +10,6 @@ import { getBranchTrustedSource } from '../core/branch-host';
 import { type DraftStep, UNSCOPED_ORIGINS } from '../core/change/builder';
 import {
   applyDocumentChangeValue,
-  attachHeuristicV4Steps,
   attachV4Steps,
   createInternalDocumentChange,
   createRegisterDocumentChange,
@@ -5468,7 +5467,7 @@ export const createAuthoredPlugin = (
                         ...ownRegisterSteps,
                       ];
 
-                      attachHeuristicV4Steps(finalChange, [
+                      attachV4Steps(finalChange, [
                         ...partialSteps,
                         ...registerSteps,
                       ]);

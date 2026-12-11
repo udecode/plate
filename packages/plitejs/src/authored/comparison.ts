@@ -1,7 +1,7 @@
 import { isAuthoredPreview } from '../core/authored-runtime';
 import {
-  attachHeuristicV4Steps,
   attachLazyV4Steps,
+  attachV4Steps,
   bindV4DocumentChange,
   createInternalDocumentChange,
   DocumentChange,
@@ -284,7 +284,7 @@ const buildUnitChange = (
       const steps = extractV4Between(before, target, v4Options);
 
       if (jsonEqual(applyV4Steps(before, steps), target)) {
-        return attachHeuristicV4Steps(selected, steps, { fromLoweredV4: true });
+        return attachV4Steps(selected, steps, { fromLoweredV4: true });
       }
     } catch {
       // Unextractable shapes fall back to lazy V4 steps.
@@ -1298,7 +1298,7 @@ const rebaseDisjointChange = (
       const steps = extractV4Between(accValue, target, v4Options);
 
       if (jsonEqual(applyV4Steps(accValue, steps), target)) {
-        return attachHeuristicV4Steps(rebased, steps, { fromLoweredV4: true });
+        return attachV4Steps(rebased, steps, { fromLoweredV4: true });
       }
     } catch {
       // Unextractable shapes fall back to lazy V4 steps.
