@@ -145,8 +145,16 @@ const splitDiffClassName = [
   '[&_[data-diff-side=after][data-diff-block-kind=insert]]:bg-editor-insert/10',
 ].join(' ');
 
-const activeHunkClassName =
-  '[&_[data-diff-active-hunk=true]]:ring-2 [&_[data-diff-active-hunk=true]]:ring-primary [&_[data-diff-active-hunk=true]]:ring-offset-1';
+const activeHunkClassName = [
+  '[&_[data-diff-active-hunk=true]]:ring-2',
+  '[&_[data-diff-active-hunk=true]]:ring-primary',
+  '[&_[data-diff-active-hunk=true]]:ring-inset',
+  '[&_[data-diff-active-hunk=true]]:box-decoration-clone',
+  '[&_[data-editor-node=text][data-diff-active-hunk=true]]:mx-0.5',
+  '[&_[data-editor-node=text][data-diff-active-hunk=true]]:px-1',
+  '[&_[data-diff-kind][data-diff-active-hunk=true]]:mx-0.5',
+  '[&_[data-diff-kind][data-diff-active-hunk=true]]:px-1',
+].join(' ');
 
 const diffContentClassName =
   'min-h-28 rounded-md border p-3 text-sm outline-none [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&>:first-child_h4]:mt-0 [&>:first-child_h5]:mt-0 [&>:first-child_h6]:mt-0';
