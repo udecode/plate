@@ -35,6 +35,7 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
   type AccountResponse,
   type AuthProviders,
+  ensureAccountSession,
   fetchAccountSession,
   getAccountSessionDataForRevision,
   markAccountSessionSignedOut,
@@ -460,7 +461,7 @@ function AccountPageContent({
     ): Promise<
       | { kind: 'network-error' }
       | { kind: 'response'; ok: boolean; payload: T; status: number }
-      | { kind: 'stale' }
+      | { kind: 'stale'; ok?: boolean; status?: number }
     > => {
       try {
         const response = await fetch(`${PLATE_API_URL}${path}`, {
@@ -476,11 +477,19 @@ function AccountPageContent({
           method: options.method,
         });
         if (!isMountedRef.current) {
-          return { kind: 'stale' };
+          return {
+            kind: 'stale',
+            ok: response.ok,
+            status: response.status,
+          };
         }
         const payload = (await response.json().catch(() => ({}))) as T;
         if (!isMountedRef.current) {
-          return { kind: 'stale' };
+          return {
+            kind: 'stale',
+            ok: response.ok,
+            status: response.status,
+          };
         }
         if (response.status === 401) {
           setCreatedToken(null);
@@ -591,7 +600,15 @@ function AccountPageContent({
         body: {},
         method: 'POST',
       });
-      if (result.kind === 'stale') return;
+      if (result.kind === 'stale') {
+        if (result.ok || result.status === 401) {
+          const markedSignedOut = markAccountSessionSignedOut(sessionRevision);
+          if (!markedSignedOut && result.ok) {
+            void ensureAccountSession({ force: true });
+          }
+        }
+        return;
+      }
       if (result.kind === 'network-error') {
         setSignOutError(t.errApiReach);
         return;
@@ -607,7 +624,10 @@ function AccountPageContent({
         );
         return;
       }
-      markAccountSessionSignedOut(sessionRevision);
+      const markedSignedOut = markAccountSessionSignedOut(sessionRevision);
+      if (!markedSignedOut) {
+        void ensureAccountSession({ force: true });
+      }
     } finally {
       setIsSigningOut(false);
     }

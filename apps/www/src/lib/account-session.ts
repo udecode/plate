@@ -91,6 +91,7 @@ export type AccountSessionSnapshot = Readonly<{
 type StoredSessionHint = {
   authenticated: boolean;
   updatedAt: number;
+  userId?: string;
 };
 
 type RawSessionOutcome =
@@ -108,6 +109,7 @@ export const ACCOUNT_SESSION_STORAGE_KEY = 'plate.account.session.v1';
 const SESSION_CACHE_TTL_MS = 60_000;
 const ERROR_COOLDOWN_MS = 60_000;
 const STORAGE_HINT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const STORAGE_HINT_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
 const DEFAULT_AUTH_PROVIDERS: AuthProviders = Object.freeze({
   github: true,
@@ -150,6 +152,8 @@ let inFlightSession: {
   promise: Promise<RawSessionOutcome>;
 } | null = null;
 let sessionEpoch = 0;
+let latestSessionRequestId = 0;
+let lastPublishedSessionRequestId = 0;
 let hasHydratedStorageHint = false;
 let windowListenersAttached = false;
 
@@ -234,9 +238,14 @@ function parseStoredSessionHint(raw: string | null): StoredSessionHint | null {
     if (Date.now() - parsed.updatedAt > STORAGE_HINT_MAX_AGE_MS) {
       return null;
     }
+    const userId =
+      typeof parsed.userId === 'string' && parsed.userId.length > 0
+        ? parsed.userId
+        : undefined;
     return {
       authenticated: parsed.authenticated,
       updatedAt: parsed.updatedAt,
+      ...(parsed.authenticated && userId ? { userId } : {}),
     };
   } catch {
     return null;
@@ -254,10 +263,26 @@ function readStoredSessionHint(): StoredSessionHint | null {
   }
 }
 
-function writeStoredSessionHint(authenticated: boolean, now: number) {
+function writeStoredSessionHint(
+  authenticated: boolean,
+  now: number,
+  userId: string | null
+) {
   if (typeof window === 'undefined') return;
   try {
-    const payload: StoredSessionHint = { authenticated, updatedAt: now };
+    const normalizedUserId = authenticated && userId ? userId : undefined;
+    const existing = readStoredSessionHint();
+    if (
+      existing &&
+      existing.authenticated === authenticated &&
+      existing.userId === normalizedUserId &&
+      Math.abs(now - existing.updatedAt) < STORAGE_HINT_REFRESH_INTERVAL_MS
+    ) {
+      return;
+    }
+    const payload: StoredSessionHint = normalizedUserId
+      ? { authenticated, updatedAt: now, userId: normalizedUserId }
+      : { authenticated, updatedAt: now };
     window.localStorage.setItem(
       ACCOUNT_SESSION_STORAGE_KEY,
       JSON.stringify(payload)
@@ -339,7 +364,7 @@ function publishSessionState(
   hasHydratedStorageHint = true;
 
   if (options?.persist !== false) {
-    writeStoredSessionHint(authenticated, now);
+    writeStoredSessionHint(authenticated, now, currentUserId);
   }
 
   setSnapshot(
@@ -393,6 +418,19 @@ function handleStorageEvent(event: StorageEvent) {
   if (event.key !== ACCOUNT_SESSION_STORAGE_KEY) return;
   const hint = parseStoredSessionHint(event.newValue);
   if (hint?.authenticated) {
+    if (currentSnapshot.status === 'signed-in') {
+      if (hint.userId && currentUserId === hint.userId) {
+        lastVerifiedAt = Math.max(
+          lastVerifiedAt,
+          Math.min(hint.updatedAt, Date.now())
+        );
+        return;
+      }
+      if (!hint.userId) {
+        void ensureAccountSession({ force: true, persist: false });
+        return;
+      }
+    }
     currentUserId = null;
     publishSessionState(true, {
       bumpRevision: true,
@@ -400,6 +438,9 @@ function handleStorageEvent(event: StorageEvent) {
       verifiedAt: hint.updatedAt,
     });
   } else {
+    if (currentSnapshot.status === 'signed-out' && !inFlightSession) {
+      return;
+    }
     publishSessionState(false, {
       bumpRevision: true,
       persist: false,
@@ -463,8 +504,12 @@ function getServerAccountSessionSnapshot(): AccountSessionSnapshot {
   return UNKNOWN_SNAPSHOT;
 }
 
-async function runRawSessionRequest(): Promise<RawSessionOutcome> {
+async function runRawSessionRequest(options?: {
+  persist?: boolean;
+}): Promise<RawSessionOutcome> {
   const requestEpoch = sessionEpoch;
+  latestSessionRequestId += 1;
+  const requestId = latestSessionRequestId;
   try {
     const response = await fetch(`${PLATE_API_URL}/session`, {
       credentials: 'include',
@@ -474,8 +519,16 @@ async function runRawSessionRequest(): Promise<RawSessionOutcome> {
         providers?: unknown;
       };
       const providers = normalizeAuthProviders(payload.providers);
-      if (requestEpoch === sessionEpoch) {
-        publishSessionState(false, { providers, userId: null });
+      if (
+        requestEpoch === sessionEpoch &&
+        requestId > lastPublishedSessionRequestId
+      ) {
+        lastPublishedSessionRequestId = requestId;
+        publishSessionState(false, {
+          persist: options?.persist,
+          providers,
+          userId: null,
+        });
       }
       return {
         kind: 'signed-out',
@@ -483,7 +536,10 @@ async function runRawSessionRequest(): Promise<RawSessionOutcome> {
       };
     }
     if (!response.ok) {
-      if (requestEpoch === sessionEpoch) {
+      if (
+        requestEpoch === sessionEpoch &&
+        requestId === latestSessionRequestId
+      ) {
         lastErrorAt = Date.now();
       }
       return { kind: 'http-error', status: response.status };
@@ -492,8 +548,16 @@ async function runRawSessionRequest(): Promise<RawSessionOutcome> {
     const payload = (await response.json()) as AccountSessionResponse;
     if (!payload.authenticated || !payload.user) {
       const providers = normalizeAuthProviders(payload.providers);
-      if (requestEpoch === sessionEpoch) {
-        publishSessionState(false, { providers, userId: null });
+      if (
+        requestEpoch === sessionEpoch &&
+        requestId > lastPublishedSessionRequestId
+      ) {
+        lastPublishedSessionRequestId = requestId;
+        publishSessionState(false, {
+          persist: options?.persist,
+          providers,
+          userId: null,
+        });
       }
       return {
         kind: 'signed-out',
@@ -502,16 +566,21 @@ async function runRawSessionRequest(): Promise<RawSessionOutcome> {
     }
 
     const providers = normalizeAuthProviders(payload.providers);
-    if (requestEpoch === sessionEpoch) {
+    if (
+      requestEpoch === sessionEpoch &&
+      requestId > lastPublishedSessionRequestId
+    ) {
+      lastPublishedSessionRequestId = requestId;
       publishSessionState(true, {
         accountData: payload,
+        persist: options?.persist,
         providers,
         userId: payload.user.id,
       });
     }
     return { data: payload, kind: 'signed-in' };
   } catch {
-    if (requestEpoch === sessionEpoch) {
+    if (requestEpoch === sessionEpoch && requestId === latestSessionRequestId) {
       lastErrorAt = Date.now();
     }
     return { kind: 'network-error' };
@@ -520,13 +589,14 @@ async function runRawSessionRequest(): Promise<RawSessionOutcome> {
 
 function requestRawSession(options?: {
   force?: boolean;
+  persist?: boolean;
 }): Promise<RawSessionOutcome> {
   if (!options?.force && inFlightSession?.epoch === sessionEpoch) {
     return inFlightSession.promise;
   }
 
   const epoch = sessionEpoch;
-  const promise = runRawSessionRequest().finally(() => {
+  const promise = runRawSessionRequest(options).finally(() => {
     if (inFlightSession?.promise === promise) {
       inFlightSession = null;
     }
@@ -569,6 +639,7 @@ export async function fetchAccountSession(
 
 export async function ensureAccountSession(options?: {
   force?: boolean;
+  persist?: boolean;
 }): Promise<AccountSessionSnapshot> {
   if (typeof window === 'undefined') {
     return UNKNOWN_SNAPSHOT;
@@ -610,11 +681,14 @@ export function getAccountSessionDataForRevision(
   return cachedAccount.data;
 }
 
-export function markAccountSessionSignedOut(expectedRevision?: number) {
+export function markAccountSessionSignedOut(
+  expectedRevision?: number
+): boolean {
   if (expectedRevision !== undefined && expectedRevision !== sessionEpoch) {
-    return;
+    return false;
   }
   publishSessionState(false, { bumpRevision: true, userId: null });
+  return true;
 }
 
 export function useAccountSession(): AccountSessionSnapshot {
