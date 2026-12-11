@@ -233,6 +233,39 @@ export type TableBorderStates = Readonly<
   Record<BorderDirection | 'none' | 'outer', TableBorderState>
 >;
 
+/** Options for reading per-command lock state via `read.lockState`. */
+export type TableLockStateOptions = Readonly<{
+  at?: TableNodeTarget | null;
+}>;
+
+/**
+ * Per-command lock availability flags for a table and its current selection,
+ * matching `BaseLockPlugin` and `BaseTablePlugin` write-target rules.
+ */
+export type TableLockState = Readonly<{
+  borderBottomLocked: boolean;
+  borderLeftLocked: boolean;
+  borderNoneLocked: boolean;
+  borderOuterLocked: boolean;
+  borderRightLocked: boolean;
+  borderTopLocked: boolean;
+  cellFormatLocked: boolean;
+  columnDeleteLocked: boolean;
+  columnInsertAfterLocked: boolean;
+  columnInsertBeforeLocked: boolean;
+  columnInsertLocked: boolean;
+  rowDeleteLocked: boolean;
+  rowInsertAfterLocked: boolean;
+  rowInsertBeforeLocked: boolean;
+  selectionContentLocked: boolean;
+  sortLocked: boolean;
+  splitCellColumnsLocked: boolean;
+  splitCellRowsLocked: boolean;
+  tableContainsLocked: boolean;
+  tableLocked: boolean;
+  unmergeLocked: boolean;
+}>;
+
 /** The boundary being resized; row height and fluid column widths are measured by the host surface. */
 export type TableResizeTarget =
   | {

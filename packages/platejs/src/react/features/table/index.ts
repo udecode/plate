@@ -3,5 +3,8 @@
  */
 
 export * from './TablePlugin';
+export * from './useTableActiveOverlay';
 export * from './useTableControls';
 export * from './useTableResize';
+export * from './useTableSurface';
+export * from './useTableToolbar';

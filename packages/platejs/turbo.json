@@ -6475,6 +6475,7 @@
     "test:partition:table-react": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:lock",
         "source-hash:partition:table-react",
         "source-hash:partition:testing",
         "source-hash:test-harness"

@@ -23,9 +23,8 @@ import {
   Ungroup,
   XIcon,
 } from 'lucide-react';
-import { AuthoredPlugin } from 'platejs/authored';
-import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
-import { TablePlugin } from 'platejs/table/react';
+import { useEditor } from 'platejs/react';
+import { TablePlugin, useTableToolbarState } from 'platejs/table/react';
 import * as React from 'react';
 
 import {
@@ -44,177 +43,54 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { MenuRootContext } from '@/registry/components/editor/menu-close-focus';
-import {
-  readTableLockState,
-  tableLockStateEqual,
-  TableSplitCellPicker,
-} from '@/registry/components/editor/table';
+import { TableSplitCellPicker } from '@/registry/components/editor/table';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
 
 export function TableToolbarButton() {
   const editor = useEditor();
-  const readOnly = useEditorReadOnly();
-  const authoredPreview = useEditorSelector(
-    (current) => {
-      const authored = current.plugin(AuthoredPlugin);
-      const view = authored.installed ? authored.read.view() : null;
-
-      return view !== null && 'preview' in view;
-    },
-    { dependsOn: 'authored' }
-  );
-  const { installed } = editor.plugin(TablePlugin);
-  const tableSelected = useEditorSelector(
-    (current) => {
-      const table = current.plugin(TablePlugin);
-
-      return table.installed && table.read.selection() !== null;
-    },
-    { dependsOn: ['document', 'selection'] }
-  );
-  const tableGridLocked = useEditorSelector(
-    (current) => {
-      const table = current.plugin(TablePlugin);
-      const authored = current.plugin(AuthoredPlugin);
-
-      if (!table.installed || !authored.installed) return false;
-      const selectedTable = table.read.selection()?.table[0];
-
-      return Boolean(selectedTable && authored.read.gridLocked(selectedTable));
-    },
-    { dependsOn: ['document', 'selection', 'authored'] }
-  );
-  const canMergeSelection = useEditorSelector(
-    (current) => {
-      const table = current.plugin(TablePlugin);
-
-      return table.installed && table.read.canMerge();
-    },
-    { dependsOn: ['document', 'selection', 'authored'] }
-  );
-  const canUnmergeSelection = useEditorSelector(
-    (current) => {
-      const table = current.plugin(TablePlugin);
-
-      return table.installed && table.read.canSplit();
-    },
-    { dependsOn: ['document', 'selection', 'authored'] }
-  );
-  const canSubdivideSelection = useEditorSelector(
-    (current) => {
-      const table = current.plugin(TablePlugin);
-
-      return table.installed && table.read.canSplit({ columns: 2 });
-    },
-    { dependsOn: ['document', 'selection', 'authored'] }
-  );
-
-  const selectedTable = useEditorSelector(
-    (current) => {
-      const table = current.plugin(TablePlugin);
-
-      return table.installed
-        ? (table.read.selection()?.table[0] ?? null)
-        : null;
-    },
-    { dependsOn: ['document', 'selection'] }
-  );
-  const canSortSelection = useEditorSelector(
-    (current) => {
-      const table = current.plugin(TablePlugin);
-
-      return table.installed && table.read.canSortColumn();
-    },
-    { dependsOn: ['document', 'selection', 'authored'] }
-  );
-  const lockState = useEditorSelector(
-    (current) => readTableLockState(current),
-    {
-      dependsOn: ['document', 'selection'],
-      equalityFn: tableLockStateEqual,
-    }
-  );
-
+  const toolbar = useTableToolbarState();
   const [open, setOpen] = React.useState(false);
-  const [tableRtl, setTableRtl] = React.useState(false);
-  const [copied, setCopied] = React.useState(false);
-  const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
-  const isDisabled = readOnly || authoredPreview;
-  const canMutateTable = tableSelected && !tableGridLocked && !isDisabled;
-  const canStyleTable = canMutateTable && !lockState.tableLocked;
-  const canAlignCell = canMutateTable && !lockState.cellFormatLocked;
-  const canMerge =
-    canMutateTable && canMergeSelection && !lockState.selectionContentLocked;
-  const canUnmerge =
-    canMutateTable && canUnmergeSelection && !lockState.unmergeLocked;
-  const canSplitRows =
-    canMutateTable && canSubdivideSelection && !lockState.splitCellRowsLocked;
-  const canSplitColumns =
-    canMutateTable &&
-    canSubdivideSelection &&
-    !lockState.splitCellColumnsLocked;
-  const canSplitCell = canSplitRows || canSplitColumns;
+
+  if (!toolbar.installed) return null;
+
+  const {
+    canAlignCell,
+    canDeleteCol,
+    canDeleteRow,
+    canDeleteTable,
+    canInsertColAfter,
+    canInsertColBefore,
+    canInsertRowAfter,
+    canInsertRowBefore,
+    canMerge,
+    canSort,
+    canSplitCell,
+    canSplitColumns,
+    canSplitRows,
+    canStyleTable,
+    canUnmerge,
+    copied,
+    copy,
+    element: selectedTable,
+    isDisabled,
+    refreshRtl,
+    rtl: tableRtl,
+    tableSelected,
+  } = toolbar;
   const canMutateCellMenu =
     canMerge || canUnmerge || canSplitCell || canAlignCell;
-  const canInsertRowBefore = canMutateTable && !lockState.rowInsertBeforeLocked;
-  const canInsertRowAfter = canMutateTable && !lockState.rowInsertAfterLocked;
-  const canDeleteRow = canMutateTable && !lockState.rowDeleteLocked;
   const canMutateRowMenu =
     canInsertRowBefore || canInsertRowAfter || canDeleteRow;
-  const canInsertColBefore =
-    canMutateTable && !lockState.columnInsertBeforeLocked;
-  const canInsertColAfter =
-    canMutateTable && !lockState.columnInsertAfterLocked;
-  const canDeleteCol = canMutateTable && !lockState.columnDeleteLocked;
-  const canSort = canMutateTable && canSortSelection && !lockState.sortLocked;
   const canMutateColMenu =
     canInsertColBefore || canInsertColAfter || canDeleteCol || canSort;
-  const canDeleteTable = canMutateTable && !lockState.tableContainsLocked;
-
-  React.useEffect(
-    () => () => {
-      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-    },
-    []
-  );
-
-  if (!installed) return null;
-
-  const copy = (format: 'csv' | 'markdown') => {
-    const text = editor.plugin(TablePlugin).read.serialize({ format });
-
-    if (text === null || !navigator.clipboard) return;
-    void navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        setCopied(true);
-        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-        copiedTimerRef.current = setTimeout(() => {
-          copiedTimerRef.current = null;
-          setCopied(false);
-        }, 1500);
-      })
-      .catch(() => {});
-  };
 
   return (
     <DropdownMenu
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
-        if (!nextOpen) return;
-
-        const table = editor.plugin(TablePlugin).read.selection()?.table[0];
-        const tableNode = table && editor.api.dom.resolveDOMNode(table);
-
-        setTableRtl(
-          !!tableNode &&
-            getOwnerWindow(tableNode)?.getComputedStyle(tableNode).direction ===
-              'rtl'
-        );
+        if (nextOpen) refreshRtl();
       }}
       modal={false}
     >

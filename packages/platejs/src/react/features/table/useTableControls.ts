@@ -27,6 +27,7 @@ import {
   usePluginStore,
 } from '../../core';
 import { TablePlugin } from './TablePlugin';
+import { isTableAxisLocked } from './tableViewHelpers.internal';
 import { type TableResizeHandle, useTableResize } from './useTableResize';
 
 const TABLE_RESIZE_EDGE = 8;
@@ -444,19 +445,25 @@ export const useTableControls = ({
     },
     []
   );
+  const defaultIsAxisLocked = React.useCallback(
+    (axis: 'column' | 'row', index: number) =>
+      isTableAxisLocked(editor, element, tableNodeKey, axis, index),
+    [editor, element, tableNodeKey]
+  );
+  const resolvedIsAxisLocked = isAxisLocked ?? defaultIsAxisLocked;
   const callbacksRef = React.useRef({
-    isAxisLocked,
+    isAxisLocked: resolvedIsAxisLocked,
     onColumnHandleClick,
     onResizeStart,
   });
 
   React.useLayoutEffect(() => {
     callbacksRef.current = {
-      isAxisLocked,
+      isAxisLocked: resolvedIsAxisLocked,
       onColumnHandleClick,
       onResizeStart,
     };
-  }, [isAxisLocked, onColumnHandleClick, onResizeStart]);
+  }, [onColumnHandleClick, onResizeStart, resolvedIsAxisLocked]);
 
   React.useEffect(
     () => () => {

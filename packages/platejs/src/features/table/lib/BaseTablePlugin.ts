@@ -94,6 +94,10 @@ import {
   type TableGridAnchor,
 } from './internal/grid';
 import {
+  computeTableLockState,
+  countSafeLeadingHeaderRows,
+} from './internal/lockState';
+import {
   resolveDomTable,
   resolveMeasuredTableColumnWidths,
 } from './internal/measureTableColumnWidths';
@@ -170,6 +174,8 @@ import type {
   TableDistributeColumnsOptions,
   TableHeaderOptions,
   TableLayout,
+  TableLockState,
+  TableLockStateOptions,
   TableNodeTarget,
   TableResizeOptions,
   TableResizeTarget,
@@ -2006,6 +2012,14 @@ const isGridLockedTableElement = (editor: Editor, table: Element) =>
 const blocksImplicitTableCellPaste = (editor: Editor, table: Element) =>
   isAuthoredTableProposeOrPreview() || isGridLockedTableElement(editor, table);
 
+/**
+ * Counts contiguous leading header rows that do not span across the boundary
+ * into body rows, safe to group in `<thead>` for sticky and repeated print
+ * headers.
+ */
+export const countTableLeadingHeaderRows = (table: TableElement): number =>
+  countSafeLeadingHeaderRows(table.children);
+
 export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
   api: ({ editor, store }) => ({
     columnWidths: (table: TableElement) =>
@@ -2351,6 +2365,31 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
             state,
             options
           ) !== null,
+        lockState: (options: TableLockStateOptions = {}): TableLockState => {
+          const selection = selectionView();
+          let targetTable: TableElement | null = null;
+
+          if (options.at != null) {
+            const direct = state.nodes.get(options.at, {
+              match: ElementApi.isElement,
+            });
+
+            if (direct?.[0].type === type) {
+              targetTable = direct[0] as TableElement;
+            } else {
+              const above = state.nodes.above({ at: options.at, type });
+
+              targetTable = (above?.[0] as TableElement | undefined) ?? null;
+            }
+          }
+
+          return computeTableLockState({
+            editor: viewEditor,
+            selection,
+            state,
+            table: targetTable,
+          });
+        },
         selection: (options: TableTargetOptions = {}) => {
           const view = selectionView(options);
 

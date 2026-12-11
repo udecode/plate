@@ -322,9 +322,10 @@ In the reference below, `table` is `editor.plugin(TablePlugin)`. Public table ty
 | `table.read.canMoveColumn(options)` | `boolean` | Whether moving logical column `from` (or the selected single column) to `to` is valid without crossing `colSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
 | `table.read.canMoveRow(options)` | `boolean` | Whether moving logical row `from` (or the selected single row) to `to` is valid without crossing `rowSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
 | `table.read.canSortColumn(options?)` | `boolean` | Whether sorting body rows by column `colIndex` (or the selected single column) is valid without crossing `rowSpan > 1`, overlapping `colSpan > 1`, or authored restrictions. |
+| `table.read.lockState(options?)` | `TableLockState` | Per-command lock availability flags matching `BaseLockPlugin` and `BaseTablePlugin` write-target rules; returns an O(1) unlocked constant when no lock exists. |
 | `table.read.serialize(options)` | `string \| null` | Serialize the target table or rectangular multi-cell selection as `'csv'` (RFC 4180), `'markdown'` (GFM pipe table), or `'tsv'`; returns `null` outside a table or on nonrectangular selections. |
 
-Read options are `TableTargetOptions`, except `cell` (`TableCellReadOptions`), `header` (`TableHeaderOptions`), `canSplit` (`TableSplitOptions`), `canMoveColumn` / `canMoveRow` (`TableAxisMoveOptions`), `canSortColumn` (`TableSortColumnTargetOptions`), and `serialize` (`TableSerializeOptions`).
+Read options are `TableTargetOptions`, except `cell` (`TableCellReadOptions`), `header` (`TableHeaderOptions`), `canSplit` (`TableSplitOptions`), `canMoveColumn` / `canMoveRow` (`TableAxisMoveOptions`), `canSortColumn` (`TableSortColumnTargetOptions`), `lockState` (`TableLockStateOptions`), and `serialize` (`TableSerializeOptions`). `countTableLeadingHeaderRows(table)` counts contiguous leading header rows that do not span into body rows.
 
 `TableSelection` contains `table`, `tableKey`, `cells`, `anchor`, `focus`, `bounds`, `rectangular`, and optional `root`. `table` and `cells` are live element entries; `tableKey`, `anchor`, and `focus` are `NodeKey` values. `rectangular` indicates complete rectangular span coverage.
 
@@ -377,7 +378,15 @@ Sizing updates accept `at?: TableNodeTarget`. Inside an `editor.update` callback
 
 Import `useTableControls` from `platejs/table/react` to drive custom table chrome without copying geometry or pointer logic. Pass `{ element, tableRef, wrapperRef, onResize, onResizeEnd, onResizeStart?, controlColumnWidth?, deferColumnResize?, isAxisLocked?, onColumnHandleClick? }`.
 
-The hook returns ref-carrying prop getters (`wrapperProps`, `overlayProps`, `columnResizeProps`, `rowResizeProps`, `columnHandleContainerProps`, `columnHandleProps`, `dragIndicatorProps`, `hoverIndicatorProps`, `getExtendBarProps`, `getInsertButtonProps`), `extendAxis`, live `extendPreview`, `resolveAxisIndex`, and column target helpers. It measures rendered DOM column widths on fluid tables before the first resize drag, auto-fits a column on `columnResizeProps` double-click using offscreen unwrapped width measurement, positions hover `+` insert buttons between rows and columns, supports 6 px touch edge hit-testing, anchors column drags by `NodeKey`, and accepts an optional `isAxisLocked` callback so lock rules stay outside the table package.
+The hook returns ref-carrying prop getters (`wrapperProps`, `overlayProps`, `columnResizeProps`, `rowResizeProps`, `columnHandleContainerProps`, `columnHandleProps`, `dragIndicatorProps`, `hoverIndicatorProps`, `getExtendBarProps`, `getInsertButtonProps`), `extendAxis`, live `extendPreview`, `resolveAxisIndex`, and column target helpers. It measures rendered DOM column widths on fluid tables before the first resize drag, auto-fits a column on `columnResizeProps` double-click using offscreen unwrapped width measurement, positions hover `+` insert buttons between rows and columns, supports 6 px touch edge hit-testing, anchors column drags by `NodeKey`, and defaults `isAxisLocked` to `BaseLockPlugin` when installed while allowing a custom override.
+
+### `useTableActiveOverlay` and `useTableSurface`
+
+Import `useHasTables`, `useTableActiveOverlay`, `bindPassiveTableElement`, `schedulePassiveTableSync`, and `useTableSurface` from `platejs/table/react` to drive zero-hook passive `TableElement` renderers with one editor-level overlay. Call `bindPassiveTableElement(editor, element, tableEl)` from the `<table>` ref and `schedulePassiveTableSync(editor)` from `TableElement.domSpec`. Gate mounting on `useHasTables()`, read the active/hovered target and `<colgroup>` synchronization from `useTableActiveOverlay()`, and wire resize previews, pagination slices, row-handle hover positioning, and lock-aware row/column menu state and actions with `useTableSurface`.
+
+### `useTableToolbarState`, `useTableFloatingToolbar`, and `useTableSplitCell`
+
+Import `useTableToolbarDismissal`, `useTableFloatingToolbar`, `useTableToolbarState`, and `useTableSplitCell` from `platejs/table/react` to drive floating and fixed table toolbars without duplicating selection, lock, or stepper logic. `useTableToolbarDismissal` and `useTableFloatingToolbar` manage outside-click dismissal, keyboard re-entry, immediate single-cell teardown on multi-cell expansion, and the expanded-selection delay. `useTableToolbarState` derives lock-aware merge, unmerge, split, sort, border, row/column, RTL, and clipboard copy helpers in one selector. `useTableSplitCell` manages preset and bounded custom row/column split steppers.
 
 ### `useTableResize`
 

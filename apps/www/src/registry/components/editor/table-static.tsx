@@ -1,53 +1,12 @@
 import { cn } from 'cn';
-import { ElementApi } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,
   BaseTableRowPlugin,
+  countTableLeadingHeaderRows,
 } from 'platejs/table';
 import * as React from 'react';
-
-function countLeadingHeaderRows(children: readonly unknown[]): number {
-  const firstBodyRow = children.findIndex(
-    (row) =>
-      !ElementApi.isElement(row) ||
-      !row.children.some((cell) => ElementApi.isElement(cell)) ||
-      row.children.some(
-        (cell) => ElementApi.isElement(cell) && cell.header !== true
-      )
-  );
-
-  let count = firstBodyRow === -1 ? children.length : firstBodyRow;
-
-  while (count > 0) {
-    let crossesBoundary = false;
-
-    for (let rowIndex = 0; rowIndex < count; rowIndex += 1) {
-      const row = children[rowIndex];
-
-      if (!ElementApi.isElement(row)) continue;
-      for (const cell of row.children) {
-        if (!ElementApi.isElement(cell)) continue;
-        const rowSpan =
-          typeof cell.rowSpan === 'number' && cell.rowSpan > 1
-            ? Math.floor(cell.rowSpan)
-            : 1;
-
-        if (rowIndex + rowSpan > count) {
-          crossesBoundary = true;
-          break;
-        }
-      }
-      if (crossesBoundary) break;
-    }
-
-    if (!crossesBoundary) break;
-    count -= 1;
-  }
-
-  return count;
-}
 
 export function TableElementStatic({
   children,
@@ -79,7 +38,7 @@ export function TableElementStatic({
       : null;
   const expanded = element.layout === 'wide' || element.layout === 'full';
   // Print engines repeat `<thead>` rows on every page a table spans.
-  const headerRowCount = countLeadingHeaderRows(element.children);
+  const headerRowCount = countTableLeadingHeaderRows(element);
   const childRows = headerRowCount > 0 ? React.Children.toArray(children) : [];
   const headerRows =
     headerRowCount > 0 ? childRows.slice(0, headerRowCount) : [];
@@ -179,7 +138,7 @@ export function TableCellElementStatic(
   const striped = tableElement?.striped === true;
   const stickyColumn = tableElement?.stickyColumn === true;
   const leadingHeaderRows = tableElement
-    ? countLeadingHeaderRows(tableElement.children)
+    ? countTableLeadingHeaderRows(tableElement)
     : 0;
 
   const info = table.read.cell({ at: path });
