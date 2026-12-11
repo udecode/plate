@@ -376,7 +376,9 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
       <div className="flex-1 border-y border-neutral-800 bg-neutral-950 px-3 py-2.5 font-mono text-xs leading-5 text-neutral-400">
         <p className="truncate">
           <span className="text-neutral-400">$ </span>
-          <span className="text-neutral-200">npx plate verify --sarif</span>
+          <span className="text-neutral-200">
+            npx @platejs/cli@beta verify --format sarif
+          </span>
         </p>
         <ul className="mt-1.5">
           {VERIFY_CHECK_IDS.map((id) => {

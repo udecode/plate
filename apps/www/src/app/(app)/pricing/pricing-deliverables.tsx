@@ -374,7 +374,7 @@ const COPY = {
       },
       skillsDescription:
         'Agent playbooks for deploys and upgrades, synced with your org key.',
-      skillsLink: 'Setup in Pro Installation',
+      skillsLink: 'Set up in Pro Installation',
       skillsTitle: 'Coding-agent skills',
       sliceGroups: {
         collaboration: 'Collaboration',

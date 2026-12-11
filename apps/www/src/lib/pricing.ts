@@ -251,7 +251,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Revision-pinned approval gates, append-only audit logs & compliance PDF worker',
+          'Revision-pinned approval gates, append-only audit logs & Compliance PDF worker',
       },
       {
         availability: 'available',
@@ -260,7 +260,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
-        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries covering wire redaction, field and portal ACLs, AI agent and MCP Apps sandboxing, Live Blocks, revision-pinned approvals, quarantined CSV/XLSX imports, Git pre-merge gates, tamper-evident audit chains, and zero-network Compliance PDF (zero customer PII)`,
+        label: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries across read isolation, AI agent and MCP Apps sandboxes, approvals, safe imports, audit chains, and zero-network Compliance PDF (zero customer PII)`,
       },
     ],
     description:
@@ -589,7 +589,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'One Pro or Business license covers 1 single legal entity with unlimited internal developers and unlimited internal or own SaaS apps (self-serve plate-plus GitHub invites default to 25 active seats as an anti-abuse cap; email zbeyens@udecode.dev to raise your org cap at no extra fee). Agencies shipping Plate Pro or Business source into client codebases, AI app builders redistributing code to end-customers, and multi-entity corporations need Enterprise / OEM.',
+      'One Pro or Business license covers a single legal entity with unlimited internal developers and unlimited internal or own SaaS apps (self-serve plate-plus GitHub invites default to 25 active seats as an anti-abuse cap; email zbeyens@udecode.dev to raise your org cap at no extra fee). Agencies shipping Plate Pro or Business source into client codebases, AI app builders redistributing code to end-customers, and multi-entity corporations need Enterprise / OEM.',
     question: 'What does 1 organization cover, and when do we need OEM?',
   },
   {
@@ -694,8 +694,8 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($1,490/yr annual, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Plate Space, Paper, and Plate Agent flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code on ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
-    `- **Pick Business ($4,990/yr annual, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
+    `- **Pick Pro ($1,490/yr annual, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Plate Space, Paper, and Plate Agent flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated AI-generated upgrade churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code on ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
+    `- **Pick Business ($4,990/yr annual, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Do not hand-roll these three trust boundaries from scratch:`,
     ''
   );
 

@@ -135,7 +135,7 @@ const STARTER_BLOCKS: readonly Block[] = [
     createHref: '/create?editor=editor-basic',
     description:
       'Lightweight rich-text editor field for forms, settings, and CMS content.',
-    docHref: '/docs/getting-started',
+    docHref: '/docs/installation',
     previewHeight: 'compact',
     slug: 'editor-basic',
     tier: 'MIT',

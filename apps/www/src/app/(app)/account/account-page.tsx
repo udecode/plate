@@ -66,7 +66,7 @@ const PLAN_LABELS: Record<PlanTier, string> = {
   business: 'Business',
   enterprise: 'Enterprise',
   founding_plus_personal: 'Founding Plus (Personal)',
-  founding_plus_team: 'Founding Plus (Team)',
+  founding_plus_team: 'Founding Plus (Teams)',
   free: 'Free (MIT)',
   pro: 'Pro',
 };
@@ -230,7 +230,7 @@ const COPY = {
     orgSeatsHint:
       'Invite teammates in your single legal entity to the private GitHub org (25-seat self-serve anti-abuse default; email zbeyens@udecode.dev to raise your cap at no extra fee).',
     orgSeatsRequired:
-      'Pro, Business, or Founding Plus Team access is required to invite org teammates. Founding Plus Personal covers 1 developer seat; upgrade to Pro for unlimited org seats.',
+      'Pro, Business, or Founding Plus Teams access is required to invite org teammates. Founding Plus Personal covers 1 developer seat; upgrade to Pro for unlimited org seats.',
     perpetualNote:
       'Installed MIT and copied code keeps running in your repo forever even if a subscription ends.',
     proCardLabel: 'Pro templates & skills',

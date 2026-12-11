@@ -8,10 +8,11 @@ description: Run real-browser Playwright checks for typing, IME input, slash men
 ## What it solves
 
 - Ships 16 runnable Playwright browser proof suites covering typing, IME composition, slash commands, table Tab navigation, Ink strokes, two-tab sync, and narrow mobile viewports.
-- Verifies agent workspaces, MCP Apps, workspace AI, document sharing, Page Chrome, and Format Blocks (`format-blocks-proof-suite.ts`).
+- Verifies agent workspaces, MCP Apps, workspace AI, document sharing, Page Chrome, and Format Blocks.
 - Verifies local-first offline edit persistence across reloads, cold-merge conflict resolution, blind-relay E2EE ciphertext opacity, and post-revocation key-epoch refusal.
 - Checks live FTS5 search latency, incremental delta-query updates, and atomic multi-document branch review merges with locked and private file exclusion.
-- Verifies document audio playback, inline Audio Summary triggers, voice dictation (`doc-audio-proof-suite.ts`), agent project memory, Incognito mode, thread branching (`agent-memory-proof-suite.ts`), scheduled agent automations with Always Ask argument diff approvals (`agent-automations-proof-suite.ts`), and deep research plans with verified citations (`deep-research-proof-suite.ts`).
+- Verifies document audio playback, inline Audio Summary triggers, voice dictation, agent project memory, Incognito mode, and thread branching.
+- Verifies scheduled agent automations with Always Ask argument diff approvals and deep research plans with verified citations.
 - Accepts standard Playwright `Page` and `APIRequestContext` instances with configurable routes and selectors so it drops straight into your existing test runner.
 - Runs locally and in your own CI pipelines without sending app builds or traffic to external hosts.
 

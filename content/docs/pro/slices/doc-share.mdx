@@ -15,7 +15,7 @@ description: Run a self-hosted Cloudflare Worker with D1 and Durable Object room
 - Runs a standalone Cloudflare Worker (`createDocShareWorker`) over tenant-scoped D1 tables (`createD1DocShareStore`) with optimistic revision-checked updates and atomic guest-link redemption tracking.
 - Mints 256-bit random guest share links, stores only SHA-256 token digests, rejects `?token=` query strings (`400`), enforces strict `Origin` allowlists (`403`), and issues short-lived HMAC-SHA256 room tokens capped by link expiry.
 - Enforces server-side export blocks, authoritative comment-task validation that preserves sibling thread metadata, auto-grouped Named Version History checkpoints, permission-scoped Two-Doc Compare ACL checks, and live Durable Object session eviction on link revocation.
-- Ships a generic client adapter (`createDocShareClient`) ready for Paper, Plate Space, or custom Cloudflare apps, paired with `deploy-doc-share-worker.mjs` in `plate-deploy-cloudflare` (`v1.38.0+`) and `doc-share-proof-suite.ts` in `@plate-pro/playwright-suite`.
+- Ships a generic client adapter (`createDocShareClient`) ready for Paper, Plate Space, or custom Cloudflare apps, paired with `plate-deploy-cloudflare` and `@plate-pro/playwright-suite`.
 - Pairs directly with `@plate-business/security-kernel` and `plate verify --suite doc-share` CI for stale-grant Commenter suggest-only fencing, signed append-only audit receipts, and 63-canary security verification.
 
 ## Quickstart
@@ -44,7 +44,7 @@ export default {
 
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/doc-share` or `npx @platejs/cli@beta sync @plate-pro/doc-share` copies `@/lib/doc-share/README.md` into your repository with D1 schema SQL, room-token verification helpers, `plate-deploy-cloudflare` (`v1.38.0+`) deploy and smoke commands, and Business guard wiring.
+Running `npx shadcn@latest add @plate-pro/doc-share` or `npx @platejs/cli@beta sync @plate-pro/doc-share` copies `@/lib/doc-share/README.md` into your repository with D1 schema SQL, room-token verification helpers, `plate-deploy-cloudflare` deploy and smoke commands, and Business guard wiring.
 
 ## Related
 

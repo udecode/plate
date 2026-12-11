@@ -13,11 +13,11 @@ description: Run a self-hosted Cloudflare Worker with D1 and Cron for docked wor
 
 ## What it solves
 
-- Runs a standalone Cloudflare Worker (`createWorkspaceAiWorker`) exposing both `fetch` and `scheduled` handlers over tenant-scoped D1 tables (`createD1WorkspaceAiStore`, `WORKSPACE_AI_D1_SCHEMA_SQL`) with optimistic `expectedRevision` compare-and-swap updates and payload-hashed idempotency.
-- Compiles active-page context, Page-as-Instructions pages, and Workspace Skills pages through `platejs/ai/workspace` with fail-closed per-page access checks, zero-oracle omitted counts, surrogate-pair-safe truncation, and XML-escaped Spotlighting envelopes.
-- Pairs with MIT `WorkspaceAiDrawer` controlled persistence hooks (`onSkillsChange`, `onTasksChange`, `onToolOverridesChange`, `automations.toolOverrides`) plus `createDefaultWorkspaceAutomations` and `buildWorkspaceAiSystemInstructions` so memories, skills, tool rules, and scheduled tasks survive reloads.
-- Executes pure UTC 5-field Vixie Cron scheduled AI tasks inside Cloudflare Cron Triggers with atomic single-batch daily-cap reservation, `leaseToken` fencing, single-run missed-slot coalescing, and pinned instruction/skill revision digests that block or clamp on drift.
-- Ships a generic Space-ready Worker client adapter (`createWorkspaceAiClient`) alongside `createSpacePageAiActions` for `<PageAiMenu>`, SSRF-hardened server-only BYOK LLM egress (`validateByokEndpointUrl`, `allowedByokHosts`), strict `Origin` allowlists, `?token=` rejection (`400`), and streaming byte caps (`413`).
+- Runs a standalone Cloudflare Worker with `fetch` and `scheduled` handlers over tenant-scoped D1 storage, conflict-safe revision checks, and idempotent retries.
+- Compiles active-page context, Page-as-Instructions pages, and Workspace Skills pages through `platejs/ai/workspace` with fail-closed per-page access checks, zero-oracle omitted counts, and untrusted-data framing.
+- Pairs with MIT `WorkspaceAiDrawer` persistence hooks so saved memories, skills, tool rules, and scheduled tasks survive reloads.
+- Runs UTC 5-field Cron scheduled AI tasks inside Cloudflare Cron Triggers with atomic daily caps, single-run missed-slot coalescing, and pinned instruction revision checks that block or clamp on drift.
+- Ships a Space-ready Worker client adapter for `<PageAiMenu>`, SSRF-hardened server-only BYOK LLM egress, strict origin allowlists, query-token rejection, and streaming byte caps.
 - Runs scheduled `AI Block` refresh, prompt-approval, and proposal-delivery endpoints backed by `platejs/ai/blocks` for prompt-injection-guarded proposals and revision-pinned approvals.
 - Pairs directly with `@plate-business/security-kernel` for Share-modal settings-update and grantor ACL enforcement, server-side sync admission per-page grant checks, signed append-only receipts, and `plate verify --suite workspace-ai,ai-blocks` CI.
 
@@ -54,7 +54,7 @@ export default {
 
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/workspace-ai` or `npx @platejs/cli@beta sync @plate-pro/workspace-ai` copies `@lib/workspace-ai/README.md` into your repository with D1 schema SQL, Wrangler Cron trigger setup, `plate-deploy-cloudflare` (`v1.37.0+`) deploy and smoke commands, and Business guard wiring.
+Running `npx shadcn@latest add @plate-pro/workspace-ai` or `npx @platejs/cli@beta sync @plate-pro/workspace-ai` copies `@lib/workspace-ai/README.md` into your repository with D1 schema SQL, Wrangler Cron trigger setup, `plate-deploy-cloudflare` deploy and smoke commands, and Business guard wiring.
 
 ## Related
 
