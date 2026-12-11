@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import {
   PathApi,
@@ -213,9 +213,17 @@ export const createPliteViewSelectionDecorationSource = <V extends Value>(
   });
 };
 
-export const usePliteViewSelectionPresence = (editor: object) =>
-  useSyncExternalStore(
-    (listener) => subscribePliteViewSelection(editor, listener),
-    () => readPliteViewSelection(editor) !== null,
-    () => false
+const getNoViewSelection = () => false;
+
+export const usePliteViewSelectionPresence = (editor: object) => {
+  const subscribe = useCallback(
+    (listener: () => void) => subscribePliteViewSelection(editor, listener),
+    [editor]
   );
+  const getSnapshot = useCallback(
+    () => readPliteViewSelection(editor) !== null,
+    [editor]
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getNoViewSelection);
+};

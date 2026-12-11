@@ -52,6 +52,7 @@ export const PLATE_FACADE_DIFFS = {
       'usePath',
       'useRangeAnchorGeometry',
       'useRangeAnchorGeometryFrame',
+      'useRangeGeometry',
       'useRegisterAnchor',
       'useRootEditor',
       'useSetStateField',

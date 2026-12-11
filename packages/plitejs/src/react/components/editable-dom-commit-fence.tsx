@@ -39,6 +39,10 @@ export class EditableDOMHostCommitFence extends Component<
     if (!this.props.activeOnly) this.props.runtime.completeReactCommit();
   }
 
+  componentWillUnmount() {
+    this.props.runtime.restorePrunedLineBeforeUnbind();
+  }
+
   getSnapshotBeforeUpdate(prevProps: {
     activeOnly?: boolean;
     runtime: EditableDOMRuntime;

@@ -15,7 +15,7 @@ import { useDecorationManager } from '../decoration-context';
 import type { VirtualizedFlowItemRole } from '../editable/aria-roles';
 import {
   EditableDOMRuntimeContext,
-  useClaimEditableDOMCommit,
+  useClaimEditableDOMInsertionCommit,
 } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
 import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
@@ -108,7 +108,6 @@ export const EditableBlockFlow = ({
 }>) => {
   const editor = useEditorContext();
   const editableRuntime = useContext(EditableDOMRuntimeContext);
-  useClaimEditableDOMCommit();
   const decorationStore = useDecorationManager();
   const selectorContext = useRequiredEditorSelectorContext();
 
@@ -126,6 +125,17 @@ export const EditableBlockFlow = ({
   const [widgetPortals, setWidgetPortals] = React.useState<
     RootBlockWidgetPortal[]
   >([]);
+  const hasIslands =
+    rootIslands.length > 0 ||
+    nestedIslands.length > 0 ||
+    textPortals.length > 0 ||
+    widgetPortals.length > 0;
+  const [everHadIslands, setEverHadIslands] = React.useState(false);
+
+  useClaimEditableDOMInsertionCommit(hasIslands || everHadIslands);
+  useIsomorphicLayoutEffect(() => {
+    if (hasIslands && !everHadIslands) setEverHadIslands(true);
+  }, [everHadIslands, hasIslands]);
 
   const renderersRef = React.useRef({
     domSpec,
@@ -141,53 +151,8 @@ export const EditableBlockFlow = ({
   const placeholderActiveRef = React.useRef(placeholderActive);
   const hostBridgeRef = React.useRef<BlockFlowHostBridge | null>(null);
   const rootBlockWidgetsRef = React.useRef(rootBlockWidgets);
-
-  useIsomorphicLayoutEffect(() => {
-    const prev = renderersRef.current;
-    const rendererChanged =
-      prev.domSpec !== domSpec ||
-      prev.renderElement !== renderElement ||
-      prev.renderLeaf !== renderLeaf ||
-      prev.renderText !== renderText;
-
-    renderersRef.current = {
-      domSpec,
-      onFallbackToReact,
-      renderElement,
-      renderLeaf,
-      renderReactBlock,
-      renderText,
-    };
-    if (rendererChanged) hostBridgeRef.current?.reconcileFresh();
-  }, [
-    domSpec,
-    onFallbackToReact,
-    renderElement,
-    renderLeaf,
-    renderReactBlock,
-    renderText,
-  ]);
-
-  useIsomorphicLayoutEffect(() => {
-    const prevPlaceholder = placeholderActiveRef.current;
-
-    placeholderActiveRef.current = placeholderActive;
-    if (placeholderActive && !prevPlaceholder) {
-      hostBridgeRef.current?.reconcilePlaceholder();
-    }
-  }, [placeholderActive]);
-
-  useIsomorphicLayoutEffect(() => {
-    rootBlockWidgetsRef.current = rootBlockWidgets;
-    hostBridgeRef.current?.syncWidgets(rootBlockWidgets);
-  }, [rootBlockWidgets]);
-
-  useIsomorphicLayoutEffect(() => {
-    viewportPlanRef.current = viewportPlan;
-    foldedKeysRef.current = foldedContinuationKeys;
-    itemRoleRef.current = itemRole;
-    hostBridgeRef.current?.syncViewport();
-  }, [foldedContinuationKeys, itemRole, viewportPlan]);
+  const lastSyncedCommitTickRef = React.useRef(0);
+  const lastSyncedIslandTickRef = React.useRef(0);
 
   useIsomorphicLayoutEffect(() => {
     let activeRoot: HTMLDivElement | null = null;
@@ -941,11 +906,52 @@ export const EditableBlockFlow = ({
   ]);
 
   useIsomorphicLayoutEffect(() => {
-    if (commitTick > 0) hostBridgeRef.current?.reconcile();
-  }, [commitTick]);
-  useIsomorphicLayoutEffect(() => {
-    if (islandSyncTick > 0) hostBridgeRef.current?.syncIslands();
-  }, [islandSyncTick]);
+    const bridge = hostBridgeRef.current;
+    const prev = renderersRef.current;
+    const rendererChanged =
+      prev.domSpec !== domSpec ||
+      prev.renderElement !== renderElement ||
+      prev.renderLeaf !== renderLeaf ||
+      prev.renderText !== renderText;
+
+    renderersRef.current = {
+      domSpec,
+      onFallbackToReact,
+      renderElement,
+      renderLeaf,
+      renderReactBlock,
+      renderText,
+    };
+    if (rendererChanged) bridge?.reconcileFresh();
+    const prevPlaceholderActive = placeholderActiveRef.current;
+
+    placeholderActiveRef.current = placeholderActive;
+    if (placeholderActive && !prevPlaceholderActive) {
+      bridge?.reconcilePlaceholder();
+    }
+    if (rootBlockWidgetsRef.current !== rootBlockWidgets) {
+      rootBlockWidgetsRef.current = rootBlockWidgets;
+      bridge?.syncWidgets(rootBlockWidgets);
+    }
+    if (
+      viewportPlanRef.current !== viewportPlan ||
+      foldedKeysRef.current !== foldedContinuationKeys ||
+      itemRoleRef.current !== itemRole
+    ) {
+      viewportPlanRef.current = viewportPlan;
+      foldedKeysRef.current = foldedContinuationKeys;
+      itemRoleRef.current = itemRole;
+      bridge?.syncViewport();
+    }
+    if (commitTick !== lastSyncedCommitTickRef.current) {
+      lastSyncedCommitTickRef.current = commitTick;
+      if (commitTick > 0) bridge?.reconcile();
+    }
+    if (islandSyncTick !== lastSyncedIslandTickRef.current) {
+      lastSyncedIslandTickRef.current = islandSyncTick;
+      if (islandSyncTick > 0) bridge?.syncIslands();
+    }
+  });
 
   if (
     !rootIslands.length &&

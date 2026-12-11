@@ -9,6 +9,7 @@ import React, {
 
 import { ElementContext } from '../context';
 import {
+  isPliteNodeRefCallback,
   usePliteNodeKeyDOMValue,
   usePliteNodeRef,
 } from '../hooks/use-plite-node-ref';
@@ -35,38 +36,54 @@ const assignRef = (
   }
 };
 
-/**
- * Render a Plite element DOM shell bound to the current element runtime.
- *
- * Use this primitive when building custom element shells that still need Plite
- * DOM attributes, path/runtime metadata, and node-ref binding.
- */
-export const EditorElement = ({
-  as = 'div',
-  children,
-  className,
-  id,
-  isInline = false,
-  isVoid = false,
-  ref,
-  style,
-  ...domProps
-}: Omit<HTMLAttributes<HTMLElement>, 'children'> & {
+type EditorElementProps = Omit<HTMLAttributes<HTMLElement>, 'children'> & {
   as?: IntrinsicTag;
   children?: ReactNode;
   isInline?: boolean;
   isVoid?: boolean;
   ref?: Ref<HTMLElement>;
+};
+
+const EditorElementShell = ({
+  as = 'div',
+  children,
+  id,
+  isInline = false,
+  isVoid = false,
+  nodeKey,
+  nodeKeyDOMValue,
+  ref,
+  ...domProps
+}: EditorElementProps & {
+  nodeKey?: string | null;
+  nodeKeyDOMValue?: string;
 }) => {
   const Component = as as ElementType<PliteElementComponentProps>;
-  const element = useContext(ElementContext);
-  const editorNode = element?.element ?? null;
-  const nodeKey = element?.nodeKey ?? null;
-  const nodeKeyDOMValue = usePliteNodeKeyDOMValue(nodeKey);
-  const boundRef = usePliteNodeRef(nodeKey, { editorNode });
 
   recordPliteReactRender({ id, kind: 'element', nodeKey });
 
+  return (
+    <Component
+      {...domProps}
+      {...(nodeKeyDOMValue !== undefined
+        ? { 'data-editor-node-key': nodeKeyDOMValue }
+        : undefined)}
+      {...getPliteElementShellAttributes({ isInline, isVoid })}
+      id={id}
+      ref={ref}
+    >
+      {children}
+    </Component>
+  );
+};
+
+const EditorElementStandalone = ({ ref, ...props }: EditorElementProps) => {
+  const element = useContext(ElementContext);
+  const nodeKey = element?.nodeKey ?? null;
+  const nodeKeyDOMValue = usePliteNodeKeyDOMValue(nodeKey);
+  const boundRef = usePliteNodeRef(nodeKey, {
+    editorNode: element?.element ?? null,
+  });
   const combinedRef = useCallback(
     (node: HTMLElement | null) => {
       boundRef(node);
@@ -76,16 +93,34 @@ export const EditorElement = ({
   );
 
   return (
-    <Component
-      {...domProps}
-      className={className}
-      data-editor-node-key={nodeKeyDOMValue}
-      {...getPliteElementShellAttributes({ isInline, isVoid })}
-      id={id}
-      ref={combinedRef}
-      style={style}
-    >
-      {children}
-    </Component>
+    <EditorElementShell
+      {...props}
+      nodeKey={nodeKey}
+      nodeKeyDOMValue={nodeKeyDOMValue}
+      ref={ref ? combinedRef : boundRef}
+    />
   );
 };
+
+/**
+ * Render a Plite element DOM shell bound to the current element runtime.
+ *
+ * Use this primitive when building custom element shells that still need Plite
+ * DOM attributes, path/runtime metadata, and node-ref binding.
+ */
+export const EditorElement = ({ ref, ...rest }: EditorElementProps) =>
+  // oxlint-disable-next-line react/refs -- [P0 behavior-boundary] WeakSet identity check on a callback ref never reads .current.
+  typeof ref === 'function' && isPliteNodeRefCallback(ref) ? (
+    <EditorElementShell
+      {...rest}
+      nodeKey={
+        (rest as Record<string, unknown>)['data-editor-node-key'] as
+          | string
+          | null
+          | undefined
+      }
+      ref={ref}
+    />
+  ) : (
+    <EditorElementStandalone {...rest} ref={ref} />
+  );

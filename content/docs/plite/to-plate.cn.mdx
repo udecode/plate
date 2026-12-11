@@ -310,7 +310,7 @@ const editor = useCreateEditor({
 | `useStateFieldValue(field, options)`、`useSetStateField(field)` | 同名 | 绑定到 Plate 的 `useEditor()`，支持被动 `EditorProvider` 目标。 |
 | `useSpeculativeLanes(editor?)`、`useSpeculativeLane(id, editor?)` | 同名 | 绑定到 Plate 的 `useOptionalEditor()`，从上下文或显式传入的编辑器视图读取可见的推测通道。 |
 | `useAnchorGeometry(target, options?)`、`useAnchorGeometryFrame(target, onGeometry, options?)`、`useRegisterAnchor(id, editor?)` | 同名 | 绑定到 Plate 的 `useOptionalEditor()` 与当前 `editableRef`，在 `EditorRoot` 或 `EditorProvider` 下测量布局稳定的节点与命名工具栏锚点几何。 |
-| `useRangeAnchorGeometry(target, options?)`、`useRangeAnchorGeometryFrame(target, onGeometry, options?)`、`useLineBoxAnchors(target, options?)`、`useLineBoxAnchorsFrame(target, onLines, options?)` | 同名 | 绑定到 Plate 的 `useOptionalEditor()` 与当前 `editableRef`，在 `EditorRoot` 或 `EditorProvider` 下按单帧批处理测量范围、文本引用与视觉行盒锚点几何。 |
+| `useRangeAnchorGeometry(target, options?)`、`useRangeAnchorGeometryFrame(target, onGeometry, options?)`、`useRangeGeometry(source, options)`、`useLineBoxAnchors(target, options?)`、`useLineBoxAnchorsFrame(target, onLines, options?)` | 同名 | 绑定到 Plate 的 `useOptionalEditor()` 与当前 `editableRef`，在 `EditorRoot` 或 `EditorProvider` 下按单帧批处理测量范围、文本引用与视觉行盒锚点几何。 |
 | `useEditorHistory(options)` | `useEditorHistory(options)` | 选项相同。 |
 | `useGlobalHistoryShortcuts(options?)` | `useGlobalHistoryShortcuts(options?)` | 绑定到 Plate 的 `useOptionalEditor()` 与阻塞浮层检查，其余选项相同。 |
 | `useElement()` | `useElement(MyPlugin)` | 不带参数的 `useElement()` 返回最近的元素并在元素组件之外抛出错误；传入插件可推断精确元素类型。 |

@@ -75,7 +75,6 @@
     "packages/plitejs/src/react/components/editable-rendered-element.tsx": [
       "isPliteReactDevelopmentEnvironment"
     ],
-    "packages/plitejs/src/react/components/editable-text.tsx": ["EditableText"],
     "packages/plitejs/src/react/components/editable.tsx": [
       "defaultScrollSelectionIntoView"
     ],
@@ -110,9 +109,6 @@
     ],
     "packages/plitejs/src/react/hooks/use-editable-clip.tsx": [
       "createEditableClip"
-    ],
-    "packages/plitejs/src/react/hooks/use-node-selector.tsx": [
-      "useNodeSelector"
     ],
     "packages/plitejs/src/sync/client/presence.ts": [
       "mapWireSelectionThroughChange"

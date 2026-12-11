@@ -44,7 +44,16 @@ import {
 import type { EditorSelectorContextValue } from '../hooks/use-editor-selector';
 import { bumpDOMTextRenderRevision } from '../hooks/use-plite-node-ref';
 import type { PliteRuntimeContextValue } from '../hooks/use-plite-runtime';
+import {
+  createPliteInactiveSelectionDecorationSource,
+  type PliteInactiveSelectionStore,
+  registerPliteInactiveSelectionFocus,
+} from '../inactive-selection';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
+import {
+  createPliteGridSelectionDecorationSource,
+  createPliteMultiRangeSelectionDecorationSource,
+} from '../selection-decorations';
 import type { PliteViewBoundaryOwner } from '../view-boundary-graph';
 import { syncPendingInsertionMarks } from './composition-state';
 import {
@@ -81,6 +90,7 @@ import {
   guardForeignSurfaceEvents,
   isOwnEditableTarget,
   markCopyChainUsed,
+  registerEnclosingEditableRuntime,
   resolveEditableEventTarget,
 } from './interaction-owner';
 import { createRootInteractionController } from './root-interaction-controller';
@@ -166,8 +176,13 @@ export type EditableSurfaceLiveProps = {
   decorationStore: PliteDecorationStore | null;
   deferNativeTextInputRepair: boolean;
   editorRoot: RootKey;
+  enclosingRuntime?: EditableDOMRuntime | null;
   forwardedRef?: ForwardedRef<HTMLDivElement>;
   ignoreBlankEditableRootClicks: boolean;
+  inactiveSelection?: {
+    sourceId: string;
+    store: PliteInactiveSelectionStore;
+  } | null;
   nestedHost: NestedEditorHostBinding | null | undefined;
   nodeSelectionFocus?: NodeSelectionFocus;
   onComposingChange?: (composing: boolean) => void;
@@ -177,6 +192,7 @@ export type EditableSurfaceLiveProps = {
   onKeyDown?: EditableKeyDownHandler;
   onPasteResult?: (result: EditablePasteResult) => void;
   onPointerSelectionEnd?: EditablePointerSelectionEndHandler;
+  onSyncLayout?: () => void;
   readOnly: boolean;
   readOnlyProp: boolean;
   runtimeContext: PliteRuntimeContextValue | null;
@@ -185,6 +201,7 @@ export type EditableSurfaceLiveProps = {
     domRange: DOMRange
   ) => void;
   selectorContext: EditorSelectorContextValue;
+  shouldClearExplicitViewportSelection?: boolean;
   usesNativeBlockFlow: boolean;
   viewportBackedSelection: boolean;
   viewportRuntime: EditableViewportRuntime | null;
@@ -229,6 +246,9 @@ export const createEditableSurfaceController = ({
   let cancelPendingInsertionMarks: (() => void) | undefined;
   let lastPendingMarksCheckKey: unknown;
   let lastHasPendingMarks = false;
+  let boundEnclosingRuntime: EditableDOMRuntime | null = null;
+  let stopEnclosingRuntime: (() => void) | null = null;
+  let insertionMounted = false;
 
   const holder = createDetachedSafeRootRefHolder();
   let handlerAttached = false;
@@ -836,15 +856,42 @@ export const createEditableSurfaceController = ({
     }
   };
 
+  const syncEnclosingRuntime = (nextEnclosing: EditableDOMRuntime | null) => {
+    if (boundEnclosingRuntime === nextEnclosing && stopEnclosingRuntime) return;
+    stopEnclosingRuntime?.();
+    boundEnclosingRuntime = nextEnclosing;
+    stopEnclosingRuntime = registerEnclosingEditableRuntime(
+      runtime,
+      nextEnclosing
+    );
+  };
+
+  const mountInsertion = () => {
+    insertionMounted = true;
+    syncEnclosingRuntime(props.enclosingRuntime ?? null);
+
+    return () => {
+      insertionMounted = false;
+      stopEnclosingRuntime?.();
+      stopEnclosingRuntime = null;
+      boundEnclosingRuntime = null;
+    };
+  };
+
   const syncProps = (nextProps: EditableSurfaceLiveProps) => {
     props = nextProps;
     lastForwardedRef = nextProps.forwardedRef;
     runtime.historyScope = nextProps.runtimeContext?.historyScope ?? null;
     lifecycleGen += 1;
+    if (insertionMounted) {
+      syncEnclosingRuntime(nextProps.enclosingRuntime ?? null);
+    }
     if (!handlerAttached) attachRootHandler();
   };
 
   const syncLayout = () => {
+    props.selectorContext.flushDeferred();
+    runtime.flushPendingNodeRefSyncs();
     syncForwardedRef();
     runtime.importUnreadPressCaret();
     syncRuntimeConfig();
@@ -854,6 +901,10 @@ export const createEditableSurfaceController = ({
     lastReconcileCleanup = reconciler.reconcileAfterRender();
     repair.flushAfterRender();
     schedulePendingInsertionMarksSync();
+    if (props.shouldClearExplicitViewportSelection) {
+      setExplicitViewportBackedSelection(false);
+    }
+    props.onSyncLayout?.();
   };
 
   const connect = () => {
@@ -925,7 +976,60 @@ export const createEditableSurfaceController = ({
         const suite = ensureEventSuite();
         const stopInput = suite.input.connect();
         const stopClipboard = suite.clipboard.connectOutsideClipboard();
+        const inactiveCleanups: Array<() => void> = [];
+        const inactive = props.inactiveSelection;
+
+        if (inactive) {
+          const { sourceId, store } = inactive;
+          const decoStore = props.decorationStore;
+
+          if (decoStore) {
+            for (const source of [
+              createPliteInactiveSelectionDecorationSource(
+                editor,
+                store,
+                `core:inactive-selection:${sourceId}`
+              ),
+              createPliteGridSelectionDecorationSource(
+                editor,
+                `core:grid-selection:${sourceId}`
+              ),
+              createPliteMultiRangeSelectionDecorationSource(
+                editor,
+                `core:multi-range-selection:${sourceId}`
+              ),
+            ]) {
+              inactiveCleanups.push(decoStore.registerSource(source));
+            }
+          }
+          let boundDoc: Document | null = null;
+          let stopFocus: (() => void) | null = null;
+          const bindFocusDoc = () => {
+            const doc =
+              (runtime.rootElement ?? mountedRootRef.current)?.ownerDocument ??
+              globalThis.document;
+
+            if (!doc || doc === boundDoc) return;
+            stopFocus?.();
+            boundDoc = doc;
+            stopFocus = registerPliteInactiveSelectionFocus(doc, store);
+          };
+
+          bindFocusDoc();
+          inactiveCleanups.push(
+            runtime.subscribeHostFacts(bindFocusDoc),
+            () => {
+              stopFocus?.();
+              stopFocus = null;
+              boundDoc = null;
+            }
+          );
+        }
+
         return () => {
+          for (let i = inactiveCleanups.length - 1; i >= 0; i -= 1) {
+            inactiveCleanups[i]?.();
+          }
           stopClipboard();
           stopInput();
         };
@@ -982,8 +1086,10 @@ export const createEditableSurfaceController = ({
   return {
     activateCopyChain,
     connect,
+    mountInsertion,
     ownedEventBindings,
     rootRefCallback: holder.callback,
+    runtime,
     syncLayout,
     syncProps,
   };

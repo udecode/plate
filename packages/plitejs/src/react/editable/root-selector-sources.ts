@@ -328,20 +328,26 @@ export const useDescendantCaretOwnerPaths = (
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 };
 
+export const readPlaceholderValue = (
+  editor: ReactRuntimeEditor,
+  placeholder?: ReactNode
+): ReactNode =>
+  placeholder &&
+  editor.read(
+    (state) =>
+      state.nodes.children().length === 1 &&
+      Array.from(NodeApi.texts(editor)).length === 1 &&
+      NodeApi.string(editor) === ''
+  )
+    ? placeholder
+    : undefined;
+
 export const usePlaceholderValue = (placeholder?: ReactNode) => {
   const editor = useEditorContext();
   const root = toInternalRoot(editor.read((state) => state.view.root()));
   const selector = useCallback(
     (innerEditor5: ReactRuntimeEditor) =>
-      innerEditor5.read(
-        (state) =>
-          placeholder &&
-          state.nodes.children().length === 1 &&
-          Array.from(NodeApi.texts(innerEditor5)).length === 1 &&
-          NodeApi.string(innerEditor5) === ''
-      )
-        ? placeholder
-        : undefined,
+      readPlaceholderValue(innerEditor5, placeholder),
     [placeholder]
   );
 

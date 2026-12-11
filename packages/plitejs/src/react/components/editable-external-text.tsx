@@ -228,6 +228,8 @@ export const EditableExternalText = <TConfig,>({
 }) => {
   const editor = useEditorContext();
   const runtime = useEditableDOMRuntime();
+  useClaimEditableDOMCommit();
+  runtime?.externalText.markHasExternalProjection();
   const hasAuthored = hasAuthoredRuntime(editor);
   const dependsOn = useMemo(
     () =>

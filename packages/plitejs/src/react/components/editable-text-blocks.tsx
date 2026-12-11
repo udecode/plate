@@ -54,6 +54,7 @@ import {
 } from '../decoration-context';
 import {
   type ContainerBlockDecorations,
+  EMPTY_CONTAINER_BLOCK_DECORATIONS,
   ROOT_CONTAINER_KEY,
   type ResolvedBlockFold,
 } from '../decoration-source';
@@ -79,6 +80,7 @@ import {
 } from '../editable/interaction-owner';
 import { useRootInteractionController } from '../editable/root-interaction-controller';
 import {
+  readPlaceholderValue,
   useDescendantCaretOwnerPaths,
   usePlaceholderValue,
   useRootNodeKeys,
@@ -102,17 +104,16 @@ import {
   useEditorVirtualization,
 } from '../editable/use-editor-virtualization';
 import type { ExternalTextOptions } from '../external-text';
-import {
-  useEditableDOMRuntime,
-  useClaimEditableDOMCommit,
-} from '../hooks/use-claim-editable-dom-commit';
+import { useEditableDOMRuntime } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
 import { useEditorFocused } from '../hooks/use-editor-focused';
-import { useInheritedReadOnly } from '../hooks/use-editor-read-only';
+import {
+  ReadOnlyScopeContext,
+  useInheritedReadOnly,
+} from '../hooks/use-editor-read-only';
 import {
   callShouldUpdate,
   useEditorSelector,
-  useRequiredEditorSelectorContext,
 } from '../hooks/use-editor-selector';
 import { useOptionalEditorViewState } from '../hooks/use-editor-view-state';
 import { usePath } from '../hooks/use-element-path';
@@ -128,9 +129,7 @@ import {
 import { useRequiredPliteRuntimeContext } from '../hooks/use-plite-runtime';
 import { useSelectionGeometry } from '../hooks/use-selection-geometry';
 import {
-  createPliteInactiveSelectionDecorationSource,
   createPliteInactiveSelectionStore,
-  registerPliteInactiveSelectionFocus,
   resolvePliteInactiveSelectionBlur,
   setPliteInactiveSelectionVisible,
 } from '../inactive-selection';
@@ -141,10 +140,7 @@ import {
   type ViewportRect,
   useRangeGeometryOwner,
 } from '../range-geometry';
-import {
-  createPliteGridSelectionDecorationSource,
-  createPliteMultiRangeSelectionDecorationSource,
-} from '../selection-decorations';
+import { recordPliteReactRender } from '../render-profiler';
 import {
   buildContentRootInstanceKey,
   createContentRootSlotKey,
@@ -193,7 +189,7 @@ import {
   useEditableElementBoundaryGuards,
 } from './editable-rendered-element';
 import {
-  DecoratedEditableText,
+  EditableText,
   type RenderLeafProps,
   type RenderPlaceholderProps,
   type RenderTextProps,
@@ -205,7 +201,6 @@ import {
   type EditableTextFlowEntry,
 } from './editable-text-flow';
 import { SurfaceRoot } from './plite';
-import { EditorElement } from './plite-element';
 import { EditorSpacer } from './plite-spacer';
 import { InlineVoidShell, VoidShell } from './plite-void-shell';
 
@@ -474,6 +469,9 @@ const createEditableElementSlots = <TElement extends ElementNode = ElementNode>(
       if (!ariaLabel.trim()) {
         throw new Error('externalText requires a nonempty ariaLabel.');
       }
+      getMountedEditableDOMRuntime(
+        editor
+      )?.externalText.markHasExternalProjection();
       return (
         <EditableExternalText
           adapter={adapter}
@@ -483,7 +481,7 @@ const createEditableElementSlots = <TElement extends ElementNode = ElementNode>(
           fallback={fallback}
           renderFallbackChildren={(childKeys) =>
             childKeys.map((childKey) => (
-              <EditableDescendantNode
+              <MemoEditableDescendantNodeFast
                 key={childKey}
                 nodeKey={childKey}
                 renderElement={props.renderElement}
@@ -902,6 +900,7 @@ function EditableContentRootWindow({
     <EditableInner
       {...props}
       onComposingTopLevelKeyChange={setComposingNodeKey}
+      topLevelNodeKeys={topLevelNodeKeys}
       viewportPlan={viewportPlan}
     />
   );
@@ -1122,275 +1121,168 @@ const EMPTY_CONTAINER_BLOCK_INDEX = Object.freeze({
 
 const subscribeNoStructural = () => () => {};
 const getNoStructural = () => false;
-const getZeroSnapshot = () => 0;
-
-const EditableBlockEnvProvider = ({
-  children,
-  domSpecElement,
-}: {
-  children: ReactNode;
-  domSpecElement?: EditorDOMSpec<any>['element'];
-}) => {
-  const editor = useEditorContext();
-  const selectorContext = useRequiredEditorSelectorContext();
-  const editableRuntime = useEditableDOMRuntime();
-  const decorationStore = useDecorationManager();
-  const hydrated = useRootHydrated();
-  const canRenderImperativeTextFlow = useImperativeTextFlow();
-  const subscribeStructural = React.useCallback(
-    (listener: () => void) =>
-      decorationStore
-        ? decorationStore.subscribeStructuralPresence(listener)
-        : subscribeNoStructural(),
-    [decorationStore]
-  );
-  const getStructural = React.useCallback(
-    () => decorationStore?.hasStructuralDecorations() ?? false,
-    [decorationStore]
-  );
-  const hasStructuralDecorations = React.useSyncExternalStore(
-    decorationStore ? subscribeStructural : subscribeNoStructural,
-    decorationStore ? getStructural : getNoStructural,
-    decorationStore ? getStructural : getNoStructural
-  );
-  const env = React.useMemo<EditableBlockEnv>(
-    () => ({
-      canRenderImperativeTextFlow,
-      decorationStore,
-      domSpecElement,
-      editableRuntime,
-      editor,
-      hasStructuralDecorations,
-      hydrated,
-      selectorContext,
-    }),
-    [
-      canRenderImperativeTextFlow,
-      decorationStore,
-      domSpecElement,
-      editableRuntime,
-      editor,
-      hasStructuralDecorations,
-      hydrated,
-      selectorContext,
-    ]
-  );
-
-  return (
-    <EditableBlockEnvContext value={env}>{children}</EditableBlockEnvContext>
-  );
-};
 
 type DescendantBindingResult = ReturnType<typeof readEditableDescendantBinding>;
-
-type DescendantBindingSlot = {
-  commit: (
-    renderSnapshot: number,
-    binding: DescendantBindingResult,
-    editor: EditableBlockEnv['editor'],
-    editableRuntime: EditableBlockEnv['editableRuntime'],
-    nodeKey: NodeKey,
-    renderLeaf: ((props: RenderLeafProps) => ReactNode) | undefined,
-    renderText: ((props: RenderTextProps) => ReactNode) | undefined,
-    commitVersion: number
-  ) => void;
-  getCommittedCommitVersion: () => number;
-  getSnapshot: () => number;
-  read: (
-    editor: EditableBlockEnv['editor'],
-    editableRuntime: EditableBlockEnv['editableRuntime'],
-    nodeKey: NodeKey,
-    renderLeaf: ((props: RenderLeafProps) => ReactNode) | undefined,
-    renderText: ((props: RenderTextProps) => ReactNode) | undefined,
-    renderSnapshot: number
-  ) => DescendantBindingResult;
-  subscribe: (listener: () => void) => () => void;
-  update: () => void;
-};
-
-const createDescendantBindingSlot = (
-  initialEditor: EditableBlockEnv['editor'],
-  initialRuntime: EditableBlockEnv['editableRuntime'],
-  initialNodeKey: NodeKey,
-  initialRenderLeaf: ((props: RenderLeafProps) => ReactNode) | undefined,
-  initialRenderText: ((props: RenderTextProps) => ReactNode) | undefined
-): DescendantBindingSlot => {
+const createDescendantBindingSlot = () => {
+  let addEventListener!: EditableBlockEnv['selectorContext']['addEventListener'];
   let committedBinding: DescendantBindingResult | null = null;
   let committedVersion = -1;
   let committedCommitVersion = -1;
+  let editor!: EditableBlockEnv['editor'];
+  let editableRuntime: EditableBlockEnv['editableRuntime'] = null;
   let evaluatedCommitVersion = -1;
-  let editor = initialEditor;
-  let editableRuntime = initialRuntime;
-  let nodeKey = initialNodeKey;
-  let renderLeaf = initialRenderLeaf;
-  let renderText = initialRenderText;
   let listener: (() => void) | null = null;
+  let nodeKey!: NodeKey;
+  let renderLeaf: ((props: RenderLeafProps) => ReactNode) | undefined;
+  let renderText: ((props: RenderTextProps) => ReactNode) | undefined;
   let version = 0;
 
-  const evaluate = (
-    curEditor: EditableBlockEnv['editor'],
-    curRuntime: EditableBlockEnv['editableRuntime'],
-    curNodeKey: NodeKey,
-    curRenderLeaf: ((props: RenderLeafProps) => ReactNode) | undefined,
-    curRenderText: ((props: RenderTextProps) => ReactNode) | undefined
-  ): DescendantBindingResult => {
-    const { node, path } = readNodeByKey(curEditor, curNodeKey);
+  const evaluate = (): DescendantBindingResult => {
+    const { node, path } = readNodeByKey(editor, nodeKey);
 
     return readEditableDescendantBinding({
-      editor: curEditor,
-      held: curRuntime?.compositionLease?.heldChildren(curNodeKey) ?? null,
+      editor,
+      held: editableRuntime?.compositionLease?.heldChildren(nodeKey) ?? null,
       node,
       path,
-      renderLeaf: curRenderLeaf,
-      renderText: curRenderText,
+      renderLeaf,
+      renderText,
     });
   };
 
   const sameWithLease = (
-    curRuntime: EditableBlockEnv['editableRuntime'],
-    curNodeKey: NodeKey,
     drawn: DescendantBindingResult | null,
     next: DescendantBindingResult
   ) =>
     (drawn !== null &&
-      !!curRuntime?.compositionLease?.keepsDrawn(curNodeKey) &&
+      !!editableRuntime?.compositionLease?.keepsDrawn(nodeKey) &&
       (next.node === null ||
         (drawn.ownRenderRevision === next.ownRenderRevision &&
           sameNodeKeys(drawn.childNodeKeys, next.childNodeKeys)))) ||
     sameDescendantBinding(drawn, next);
 
+  const update = () => {
+    if (!committedBinding) return;
+    countCoreWork('selectorVisits');
+    const next = evaluate();
+
+    if (sameWithLease(committedBinding, next)) return;
+    editableRuntime?.restorePrunedLineBeforeUnbind();
+    committedBinding = next;
+    evaluatedCommitVersion = getLastDeliveredCommitVersion(
+      getEditorRuntimeOwner(editor)
+    );
+    committedCommitVersion = evaluatedCommitVersion;
+    version += 1;
+    listener?.();
+  };
+
   return {
-    commit: (
-      renderSnapshot,
-      binding,
-      nextEditor,
-      nextRuntime,
-      nextNodeKey,
-      nextRenderLeaf,
-      nextRenderText,
-      nextCommitVersion
-    ) => {
-      if (version !== renderSnapshot) {
-        return;
-      }
-      committedBinding = binding;
-      committedVersion = version;
-      committedCommitVersion = nextCommitVersion;
+    getSnapshot: () => version,
+    read(
+      nextAdd: EditableBlockEnv['selectorContext']['addEventListener'],
+      nextEditor: EditableBlockEnv['editor'],
+      nextRuntime: EditableBlockEnv['editableRuntime'],
+      nextKey: NodeKey,
+      nextLeaf: ((props: RenderLeafProps) => ReactNode) | undefined,
+      nextText: ((props: RenderTextProps) => ReactNode) | undefined,
+      renderSnapshot: number
+    ) {
+      const inputsChanged =
+        editor !== nextEditor ||
+        editableRuntime !== nextRuntime ||
+        nodeKey !== nextKey ||
+        renderLeaf !== nextLeaf ||
+        renderText !== nextText;
+      const currentCommitVersion = getLastDeliveredCommitVersion(
+        getEditorRuntimeOwner(nextEditor)
+      );
+
+      addEventListener = nextAdd;
       editor = nextEditor;
       editableRuntime = nextRuntime;
-      nodeKey = nextNodeKey;
-      renderLeaf = nextRenderLeaf;
-      renderText = nextRenderText;
-    },
-    getCommittedCommitVersion: () => committedCommitVersion,
-    getSnapshot: () => version,
-    read: (
-      curEditor,
-      curRuntime,
-      curNodeKey,
-      curRenderLeaf,
-      curRenderText,
-      renderSnapshot
-    ) => {
-      const inputsChanged =
-        editor !== curEditor ||
-        editableRuntime !== curRuntime ||
-        nodeKey !== curNodeKey ||
-        renderLeaf !== curRenderLeaf ||
-        renderText !== curRenderText;
+      nodeKey = nextKey;
+      renderLeaf = nextLeaf;
+      renderText = nextText;
 
       if (
         committedBinding !== null &&
         !inputsChanged &&
         renderSnapshot !== committedVersion &&
         renderSnapshot === version &&
-        evaluatedCommitVersion ===
-          getLastDeliveredCommitVersion(getEditorRuntimeOwner(curEditor))
+        evaluatedCommitVersion === currentCommitVersion
       ) {
+        committedVersion = version;
         return committedBinding;
       }
 
-      const next = evaluate(
-        curEditor,
-        curRuntime,
-        curNodeKey,
-        curRenderLeaf,
-        curRenderText
-      );
-      evaluatedCommitVersion = getLastDeliveredCommitVersion(
-        getEditorRuntimeOwner(curEditor)
-      );
+      const next = evaluate();
 
-      return committedBinding !== null &&
-        sameWithLease(curRuntime, curNodeKey, committedBinding, next)
-        ? committedBinding
-        : next;
+      committedBinding =
+        committedBinding !== null && sameWithLease(committedBinding, next)
+          ? committedBinding
+          : next;
+      committedVersion = version;
+      evaluatedCommitVersion = currentCommitVersion;
+      committedCommitVersion = currentCommitVersion;
+
+      return committedBinding;
     },
-    subscribe: (nextListener: () => void) => {
+    subscribe(nextListener: () => void) {
+      const boundEditor = editor;
+      const boundKey = nodeKey;
+
       listener = nextListener;
+      const unsubscribe = addEventListener(update, {
+        nodeKey: boundKey,
+        profileId: 'runtime-node',
+        runtimeEventSource: 'render',
+        shouldUpdate: (change) =>
+          callShouldUpdate(
+            boundEditor,
+            (c) => shouldUpdateMountedNodeRender(boundEditor, boundKey, c),
+            change
+          ),
+      });
+
+      if (
+        getLastDeliveredCommitVersion(getEditorRuntimeOwner(boundEditor)) !==
+        committedCommitVersion
+      ) {
+        update();
+      }
 
       return () => {
-        if (listener === nextListener) {
-          listener = null;
-        }
+        if (listener === nextListener) listener = null;
+        unsubscribe();
       };
-    },
-    update: () => {
-      const drawn = committedBinding;
-
-      if (!drawn) return;
-      countCoreWork('selectorVisits');
-      const next = evaluate(
-        editor,
-        editableRuntime,
-        nodeKey,
-        renderLeaf,
-        renderText
-      );
-
-      if (sameWithLease(editableRuntime, nodeKey, drawn, next)) return;
-      committedBinding = next;
-      evaluatedCommitVersion = getLastDeliveredCommitVersion(
-        getEditorRuntimeOwner(editor)
-      );
-      version += 1;
-      listener?.();
     },
   };
 };
 
-const useFastDescendantBinding = ({
-  editableRuntime,
-  editor,
-  nodeKey,
-  renderLeaf,
-  renderText,
-  selectorContext,
-}: {
-  editableRuntime: EditableBlockEnv['editableRuntime'];
-  editor: EditableBlockEnv['editor'];
-  nodeKey: NodeKey;
-  renderLeaf: ((props: RenderLeafProps) => ReactNode) | undefined;
-  renderText: ((props: RenderTextProps) => ReactNode) | undefined;
-  selectorContext: EditableBlockEnv['selectorContext'];
-}) => {
-  const [slot] = React.useState<DescendantBindingSlot>(() =>
-    createDescendantBindingSlot(
-      editor,
-      editableRuntime,
-      nodeKey,
-      renderLeaf,
-      renderText
-    )
+const useFastDescendantBinding = (
+  editor: EditableBlockEnv['editor'],
+  editableRuntime: EditableBlockEnv['editableRuntime'],
+  nodeKey: NodeKey,
+  renderLeaf: ((props: RenderLeafProps) => ReactNode) | undefined,
+  renderText: ((props: RenderTextProps) => ReactNode) | undefined,
+  selectorContext: EditableBlockEnv['selectorContext']
+) => {
+  const [slot] = React.useState(createDescendantBindingSlot);
+  const { addEventListener } = selectorContext;
+  const subscribe = React.useCallback(
+    (listener: () => void) => slot.subscribe(listener),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Resubscribe whenever selector source, editor, or nodeKey changes.
+    [addEventListener, editor, nodeKey, slot]
   );
-
   const renderSnapshot = React.useSyncExternalStore(
-    slot.subscribe,
+    subscribe,
     slot.getSnapshot,
     slot.getSnapshot
   );
 
-  const binding = slot.read(
+  return slot.read(
+    addEventListener,
     editor,
     editableRuntime,
     nodeKey,
@@ -1398,51 +1290,6 @@ const useFastDescendantBinding = ({
     renderText,
     renderSnapshot
   );
-
-  const renderedCommitVersion = getLastDeliveredCommitVersion(
-    getEditorRuntimeOwner(editor)
-  );
-
-  useIsomorphicLayoutEffect(() => {
-    slot.commit(
-      renderSnapshot,
-      binding,
-      editor,
-      editableRuntime,
-      nodeKey,
-      renderLeaf,
-      renderText,
-      renderedCommitVersion
-    );
-  });
-
-  const { addEventListener } = selectorContext;
-
-  useIsomorphicLayoutEffect(() => {
-    const unsubscribe = addEventListener(slot.update, {
-      nodeKey,
-      profileId: 'runtime-node',
-      runtimeEventSource: 'render',
-      shouldUpdate: (change) =>
-        callShouldUpdate(
-          editor,
-          (innerChange) =>
-            shouldUpdateMountedNodeRender(editor, nodeKey, innerChange),
-          change
-        ),
-    });
-
-    if (
-      getLastDeliveredCommitVersion(getEditorRuntimeOwner(editor)) !==
-      slot.getCommittedCommitVersion()
-    ) {
-      slot.update();
-    }
-
-    return unsubscribe;
-  }, [addEventListener, editor, nodeKey, slot]);
-
-  return binding;
 };
 
 type EditableDescendantNodeProps<TElement extends ElementNode> = {
@@ -1498,46 +1345,35 @@ const EditableFallbackElementContext = ({
   );
 };
 
-const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
-  bindNodeRef,
-  binding,
-  canRenderImperativeTextFlow,
-  containerBlockIndex,
-  coverage,
-  editor,
-  env,
-  hasChildTextStructural,
-  hasParentElementContext = false,
-  lease,
-  nodeKey,
-  nodeKeyDOMValue,
-  placeholder,
-  placeholderRef,
-  renderChildrenOverride,
-  renderElement,
-  renderLeaf,
-  renderPlaceholder,
-  renderText,
-  renderUnknownElement,
-  renderVoid,
-  topLevelIndex,
-  usesElementFactory,
-}: EditableDescendantNodeProps<TElement> & {
-  bindNodeRef: React.RefCallback<HTMLElement>;
-  binding: DescendantBindingResult;
-  canRenderImperativeTextFlow: boolean;
-  containerBlockIndex: ReturnType<typeof indexContainerBlockDecorations>;
-  coverage: DOMCoverageSession | undefined;
-  editor: EditableBlockEnv['editor'];
-  env?: EditableBlockEnv;
-  hasChildTextStructural: boolean;
-  lease:
-    | NonNullable<EditableBlockEnv['editableRuntime']>['compositionLease']
-    | undefined;
-  nodeKeyDOMValue: string | undefined;
-  renderUnknownElement: RenderUnknownElementRenderer<TElement> | undefined;
-  usesElementFactory: boolean;
-}) => {
+const renderEditableDescendantNodeBody = <TElement extends ElementNode>(
+  props: EditableDescendantNodeProps<TElement>,
+  env: EditableBlockEnv,
+  binding: DescendantBindingResult,
+  structural: FastStructuralState,
+  bindNodeRef: React.RefCallback<HTMLElement>,
+  nodeKeyDOMValue: string | undefined,
+  renderUnknownElement: RenderUnknownElementRenderer<TElement> | undefined,
+  usesElementFactory: boolean
+) => {
+  const {
+    hasParentElementContext = false,
+    nodeKey,
+    placeholder,
+    placeholderRef,
+    renderChildrenOverride,
+    renderElement,
+    renderLeaf,
+    renderPlaceholder,
+    renderText,
+    renderVoid,
+    topLevelIndex,
+  } = props;
+  const { editor, editableRuntime } = env;
+  const coverage = editableRuntime?.domCoverage;
+  const lease = editableRuntime?.compositionLease;
+  const { containerBlockIndex, hasChildTextStructural } = structural;
+  const canRenderImperativeTextFlow =
+    env.canRenderImperativeTextFlow && !renderChildrenOverride;
   const {
     childNodeKeys,
     direction,
@@ -1560,31 +1396,52 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     IS_NODE_MAP_DIRTY.set(editor, false);
   }
 
-  if (isEditableTextNode(node)) {
-    const { text: _text, ...marks } = node;
-    const parent = readRuntimeNode(editor, path.slice(0, -1));
-    const parentChildren =
-      parent && NodeApi.isElement(parent) ? parent.children : null;
-    const isLast =
-      parentChildren != null && path.at(-1) === parentChildren.length - 1;
+  const renderTextElement = (
+    textKey: NodeKey,
+    textNode: TextNode,
+    textPath: Path,
+    isLast: boolean,
+    rev: number
+  ) => {
+    const { text: _text, ...marks } = textNode;
 
-    const content = (
-      <DecoratedEditableText
+    return (
+      <EditableText
+        editorNode={textNode}
         isLast={isLast}
-        key={`${nodeKey}:${renderRevision}`}
+        key={`${textKey}:${rev}`}
         marks={marks}
-        path={path}
+        nodeKey={textKey}
+        path={textPath}
         placeholder={placeholder}
         placeholderRef={placeholderRef}
         renderLeaf={renderLeaf}
         renderPlaceholder={renderPlaceholder}
         renderText={renderText}
-        nodeKey={nodeKey}
-        editorNode={node}
-        text={node.text}
-        zeroWidth={resolveTextZeroWidth({ editor, node, path })}
+        text={textNode.text}
+        zeroWidth={resolveTextZeroWidth({
+          editor,
+          node: textNode,
+          path: textPath,
+        })}
       />
     );
+  };
+
+  if (isEditableTextNode(node)) {
+    const parent = readRuntimeNode(editor, path.slice(0, -1));
+    const parentChildren =
+      parent && NodeApi.isElement(parent) ? parent.children : null;
+    const isLast =
+      parentChildren != null && path.at(-1) === parentChildren.length - 1;
+    const content = renderTextElement(
+      nodeKey,
+      node,
+      path,
+      isLast,
+      renderRevision
+    );
+
     if (hasParentElementContext) {
       return content;
     }
@@ -1623,39 +1480,22 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     child: Descendant | undefined,
     index: number
   ) => {
-    if (!child || !isEditableTextNode(child) || renderLeaf || renderText) {
+    if (!child || !isEditableTextNode(child)) {
       return null;
     }
 
     const childPath = childPathAt(childNodeKey, index);
-    const { text: _text, ...marks } = child;
 
     if (isModelChildAt(child, index)) {
       IS_NODE_MAP_DIRTY.set(editor, false);
     }
 
-    return (
-      <DecoratedEditableText
-        isLast={index === drawnChildren.length - 1}
-        key={`${childNodeKey}:${getDOMTextRenderRevision(editor, [
-          childNodeKey,
-        ])}`}
-        marks={marks}
-        path={childPath}
-        placeholder={placeholder}
-        placeholderRef={placeholderRef}
-        renderLeaf={renderLeaf}
-        renderPlaceholder={renderPlaceholder}
-        renderText={renderText}
-        nodeKey={childNodeKey}
-        editorNode={child}
-        text={child.text}
-        zeroWidth={resolveTextZeroWidth({
-          editor,
-          node: child,
-          path: childPath,
-        })}
-      />
+    return renderTextElement(
+      childNodeKey,
+      child,
+      childPath,
+      index === drawnChildren.length - 1,
+      getDOMTextRenderRevision(editor, [childNodeKey])
     );
   };
   const renderChild = (childNodeKey: NodeKey, index: number) => {
@@ -1664,26 +1504,11 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
       drawnChildren[index],
       index
     );
-    return directText ? (
-      <EditableDirectTextNode key={childNodeKey}>
-        {directText}
-      </EditableDirectTextNode>
-    ) : env ? (
+
+    if (directText) return directText;
+
+    return (
       <MemoEditableDescendantNodeFast
-        env={env}
-        hasParentElementContext
-        key={childNodeKey}
-        placeholder={placeholder}
-        placeholderRef={placeholderRef}
-        renderElement={renderElement}
-        renderLeaf={renderLeaf}
-        renderPlaceholder={renderPlaceholder}
-        renderText={renderText}
-        renderVoid={renderVoid}
-        nodeKey={childNodeKey}
-      />
-    ) : (
-      <EditableDescendantNode
         hasParentElementContext
         key={childNodeKey}
         placeholder={placeholder}
@@ -1958,15 +1783,16 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     );
   }
 
+  recordPliteReactRender({ kind: 'element', nodeKey });
+
   return wrapElementContext(
-    <EditorElement
-      style={inline ? undefined : { position: 'relative' }}
-      as={inline ? 'span' : 'div'}
-      dir={direction}
-      isInline={inline}
-    >
-      {renderChildren()}
-    </EditorElement>
+    inline ? (
+      <span {...attributes}>{renderChildren()}</span>
+    ) : (
+      <div {...attributes} style={{ position: 'relative' }}>
+        {renderChildren()}
+      </div>
+    )
   );
 };
 
@@ -1980,140 +1806,138 @@ const EMPTY_FAST_STRUCTURAL_STATE: FastStructuralState = Object.freeze({
   hasChildTextStructural: false,
 });
 
-const createFastStructuralTracker = () => {
-  let cachedContainerDecorations: ContainerBlockDecorations<ReactNode> | null =
-    null;
-  let cachedContainerIndex: ReturnType<typeof indexContainerBlockDecorations> =
-    EMPTY_CONTAINER_BLOCK_INDEX;
-  let cachedState: FastStructuralState = EMPTY_FAST_STRUCTURAL_STATE;
-  let pinnedHasChildTextStructural = false;
-  let boundStore: EditableBlockEnv['decorationStore'] = null;
-  let boundKey: NodeKey | null = null;
-  let cachedSubscribe: ((listener: () => void) => () => void) | null = null;
-  let version = 0;
+const readBlockStructuralSnapshot = (
+  decorationStore: EditableBlockEnv['decorationStore'],
+  nodeKey: NodeKey,
+  childNodeKeys: readonly NodeKey[]
+): FastStructuralState => {
+  if (!decorationStore) return EMPTY_FAST_STRUCTURAL_STATE;
+  const raw = decorationStore.getBlockDecorationsSnapshot(nodeKey);
+  const containerBlockIndex =
+    raw.folds.length === 0 && raw.widgetsByTargetKey.size === 0
+      ? EMPTY_CONTAINER_BLOCK_INDEX
+      : indexContainerBlockDecorations(raw);
+  const hasChildTextStructural = childNodeKeys.some((key) =>
+    decorationStore.hasTextStructuralDecoration(key)
+  );
 
-  return {
-    getSnapshot: () => version,
-    getSubscribe: (
-      decorationStore: EditableBlockEnv['decorationStore'],
-      hasStructuralDecorations: boolean,
-      nodeKey: NodeKey
-    ): ((listener: () => void) => () => void) => {
-      if (!hasStructuralDecorations || !decorationStore) {
-        return subscribeNoStructural;
-      }
-      if (
-        cachedSubscribe &&
-        boundStore === decorationStore &&
-        boundKey === nodeKey
-      ) {
-        return cachedSubscribe;
-      }
-      boundStore = decorationStore;
-      boundKey = nodeKey;
-      cachedSubscribe = (onStoreChange: () => void) => {
-        const handleChange = () => {
-          version += 1;
-          onStoreChange();
-        };
-        const unsubscribeContainer = decorationStore.subscribeBlockContainer(
-          nodeKey,
-          handleChange
-        );
-        const unsubscribeStructural =
-          decorationStore.subscribeStructural(handleChange);
-        const unsubscribePresence =
-          decorationStore.subscribeStructuralPresence(handleChange);
+  return containerBlockIndex === EMPTY_CONTAINER_BLOCK_INDEX &&
+    !hasChildTextStructural
+    ? EMPTY_FAST_STRUCTURAL_STATE
+    : { containerBlockIndex, hasChildTextStructural };
+};
 
-        return () => {
-          unsubscribeContainer();
-          unsubscribeStructural();
-          unsubscribePresence();
-        };
-      };
+const ElementFactoryBoundaryGuard = ({
+  element,
+  path,
+  renderRevision,
+}: {
+  element: ElementNode;
+  path: Path;
+  renderRevision: number;
+}) => {
+  useEditableElementBoundaryGuards(element, path, renderRevision);
 
-      return cachedSubscribe;
-    },
-    read: (
-      decorationStore: EditableBlockEnv['decorationStore'],
-      hasStructuralDecorations: boolean,
-      editableRuntime: EditableBlockEnv['editableRuntime'],
-      nodeKey: NodeKey,
-      childNodeKeys: readonly NodeKey[],
-      _version: number
-    ): {
-      compositionPinsFlow: boolean;
-      rawHasChildTextStructural: boolean;
+  return null;
+};
+
+const EditableBlockStructuralBridge = ({
+  childNodeKeys,
+  decorationStore,
+  editableRuntime,
+  hasStructuralDecorations,
+  nodeKey,
+  onChange,
+}: {
+  childNodeKeys: readonly NodeKey[];
+  decorationStore: EditableBlockEnv['decorationStore'];
+  editableRuntime: EditableBlockEnv['editableRuntime'];
+  hasStructuralDecorations: boolean;
+  nodeKey: NodeKey;
+  onChange: React.Dispatch<
+    React.SetStateAction<{
+      pinnedActive: boolean;
       state: FastStructuralState;
-    } => {
-      if (!hasStructuralDecorations || !decorationStore) {
-        pinnedHasChildTextStructural = false;
-        cachedContainerDecorations = null;
-        cachedContainerIndex = EMPTY_CONTAINER_BLOCK_INDEX;
-        cachedState = EMPTY_FAST_STRUCTURAL_STATE;
-        return {
-          compositionPinsFlow: false,
-          rawHasChildTextStructural: false,
-          state: EMPTY_FAST_STRUCTURAL_STATE,
-        };
+    } | null>
+  >;
+}) => {
+  const pinnedRef = React.useRef(false);
+  const [tick, setTick] = React.useState(0);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!hasStructuralDecorations || !decorationStore) return undefined;
+    const bump = () => setTick((n) => n + 1);
+    const u1 = decorationStore.subscribeBlockContainer(nodeKey, bump);
+    const u2 = decorationStore.subscribeStructural(bump);
+    const u3 = decorationStore.subscribeStructuralPresence(bump);
+
+    return () => {
+      u3();
+      u2();
+      u1();
+    };
+  }, [decorationStore, hasStructuralDecorations, nodeKey]);
+
+  useIsomorphicLayoutEffect(() => {
+    const raw = hasStructuralDecorations
+      ? readBlockStructuralSnapshot(decorationStore, nodeKey, childNodeKeys)
+      : EMPTY_FAST_STRUCTURAL_STATE;
+    const lease = editableRuntime?.compositionLease;
+    const compositionPinsFlow = Boolean(
+      lease?.keepsDrawn(nodeKey) || editableRuntime?.state.isComposing
+    );
+
+    if (!compositionPinsFlow) pinnedRef.current = raw.hasChildTextStructural;
+    const hasChildTextStructural = compositionPinsFlow
+      ? pinnedRef.current
+      : raw.hasChildTextStructural;
+    const state =
+      hasChildTextStructural === raw.hasChildTextStructural
+        ? raw
+        : {
+            containerBlockIndex: raw.containerBlockIndex,
+            hasChildTextStructural,
+          };
+    const pinnedActive =
+      compositionPinsFlow &&
+      (hasChildTextStructural ||
+        raw.hasChildTextStructural !== hasChildTextStructural);
+
+    onChange((prev) =>
+      prev &&
+      prev.pinnedActive === pinnedActive &&
+      prev.state.containerBlockIndex === state.containerBlockIndex &&
+      prev.state.hasChildTextStructural === state.hasChildTextStructural
+        ? prev
+        : { pinnedActive, state }
+    );
+
+    if (
+      !compositionPinsFlow ||
+      raw.hasChildTextStructural === hasChildTextStructural ||
+      !editableRuntime
+    ) {
+      return undefined;
+    }
+
+    return editableRuntime.subscribeCompositionEnd(() => {
+      if (!lease?.keepsDrawn(nodeKey)) {
+        pinnedRef.current = raw.hasChildTextStructural;
+        setTick((n) => n + 1);
       }
+    });
+  }, [
+    childNodeKeys,
+    decorationStore,
+    editableRuntime,
+    hasStructuralDecorations,
+    nodeKey,
+    onChange,
+    tick,
+  ]);
+  useIsomorphicLayoutEffect(() => () => onChange(null), [onChange]);
 
-      const rawContainer = decorationStore.getBlockDecorationsSnapshot(nodeKey);
-
-      if (rawContainer !== cachedContainerDecorations) {
-        cachedContainerDecorations = rawContainer;
-        cachedContainerIndex =
-          rawContainer.folds.length === 0 &&
-          rawContainer.widgetsByTargetKey.size === 0
-            ? EMPTY_CONTAINER_BLOCK_INDEX
-            : indexContainerBlockDecorations(rawContainer);
-      }
-
-      let rawHasChildTextStructural = false;
-
-      for (const childKey of childNodeKeys) {
-        if (decorationStore.hasTextStructuralDecoration(childKey)) {
-          rawHasChildTextStructural = true;
-          break;
-        }
-      }
-
-      const compositionPinsFlow = Boolean(
-        editableRuntime?.compositionLease?.keepsDrawn(nodeKey) ||
-        editableRuntime?.state.isComposing
-      );
-
-      if (!compositionPinsFlow) {
-        pinnedHasChildTextStructural = rawHasChildTextStructural;
-      }
-
-      const hasChildTextStructural = compositionPinsFlow
-        ? pinnedHasChildTextStructural
-        : rawHasChildTextStructural;
-
-      if (
-        cachedState.containerBlockIndex !== cachedContainerIndex ||
-        cachedState.hasChildTextStructural !== hasChildTextStructural
-      ) {
-        cachedState = {
-          containerBlockIndex: cachedContainerIndex,
-          hasChildTextStructural,
-        };
-      }
-
-      return {
-        compositionPinsFlow,
-        rawHasChildTextStructural,
-        state: cachedState,
-      };
-    },
-    releaseCompositionPin: (nextRaw: boolean) => {
-      if (pinnedHasChildTextStructural !== nextRaw) {
-        pinnedHasChildTextStructural = nextRaw;
-        version += 1;
-      }
-    },
-  };
+  return null;
 };
 
 const useEditableDescendantNodeFast = <TElement extends ElementNode>(
@@ -2121,16 +1945,12 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
   env: EditableBlockEnv
 ) => {
   const {
+    measureElement,
     nodeKey,
-    placeholder,
-    placeholderRef,
-    renderChildrenOverride,
     renderElement,
     renderLeaf,
-    renderPlaceholder,
     renderText,
     renderUnknownElement,
-    renderVoid,
   } = props;
   const {
     decorationStore,
@@ -2141,102 +1961,32 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
     selectorContext,
   } = env;
 
-  useIsomorphicLayoutEffect(() => {
-    editableRuntime?.claimReactCommit();
-  }, [
-    editableRuntime,
-    nodeKey,
-    placeholder,
-    placeholderRef,
-    renderChildrenOverride,
-    renderElement,
-    renderLeaf,
-    renderPlaceholder,
-    renderText,
-    renderUnknownElement,
-    renderVoid,
-  ]);
-
-  const coverage = editableRuntime?.domCoverage;
-  const lease = editableRuntime?.compositionLease;
   const nodeKeyDOMValue = hydrated ? nodeKey : getNodeKeyDOMValue(nodeKey);
 
-  const binding = useFastDescendantBinding({
-    editableRuntime,
+  const binding = useFastDescendantBinding(
     editor,
+    editableRuntime,
     nodeKey,
     renderLeaf,
     renderText,
-    selectorContext,
-  });
+    selectorContext
+  );
 
   const { childNodeKeys, isUnknownElement, node, ownRenderRevision, path } =
     binding;
   const usesElementFactory = isElementFactoryRenderer(renderElement);
 
-  useEditableElementBoundaryGuards(
-    usesElementFactory && node && !isEditableTextNode(node) && !isUnknownElement
-      ? node
-      : null,
-    usesElementFactory && path && !isUnknownElement ? path : null,
-    ownRenderRevision
-  );
+  const [structuralState, setStructuralState] = React.useState<{
+    pinnedActive: boolean;
+    state: FastStructuralState;
+  } | null>(null);
+  const keepStructuralBridge =
+    hasStructuralDecorations || Boolean(structuralState?.pinnedActive);
+  const structural = keepStructuralBridge
+    ? (structuralState?.state ??
+      readBlockStructuralSnapshot(decorationStore, nodeKey, childNodeKeys))
+    : EMPTY_FAST_STRUCTURAL_STATE;
 
-  const [structuralTracker] = React.useState(createFastStructuralTracker);
-  const [compositionPinVersion, setCompositionPinVersion] = React.useState(0);
-
-  const structuralVersion = React.useSyncExternalStore(
-    structuralTracker.getSubscribe(
-      decorationStore,
-      hasStructuralDecorations,
-      nodeKey
-    ),
-    hasStructuralDecorations ? structuralTracker.getSnapshot : getZeroSnapshot,
-    getZeroSnapshot
-  );
-
-  const {
-    compositionPinsFlow,
-    rawHasChildTextStructural,
-    state: structural,
-  } = structuralTracker.read(
-    decorationStore,
-    hasStructuralDecorations,
-    editableRuntime,
-    nodeKey,
-    childNodeKeys,
-    structuralVersion + compositionPinVersion
-  );
-
-  useIsomorphicLayoutEffect(() => {
-    if (
-      !hasStructuralDecorations ||
-      !compositionPinsFlow ||
-      rawHasChildTextStructural === structural.hasChildTextStructural ||
-      !editableRuntime
-    ) {
-      return undefined;
-    }
-
-    return editableRuntime.subscribeCompositionEnd(() => {
-      if (!lease?.keepsDrawn(nodeKey)) {
-        structuralTracker.releaseCompositionPin(rawHasChildTextStructural);
-        setCompositionPinVersion((value) => value + 1);
-      }
-    });
-  }, [
-    compositionPinsFlow,
-    editableRuntime,
-    hasStructuralDecorations,
-    lease,
-    nodeKey,
-    rawHasChildTextStructural,
-    structural.hasChildTextStructural,
-    structuralTracker,
-  ]);
-
-  const canRenderImperativeTextFlow =
-    env.canRenderImperativeTextFlow && !renderChildrenOverride;
   const bindNodeRef = usePliteNodeRefWithEnv(
     editor,
     editableRuntime,
@@ -2245,7 +1995,6 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
     node,
     null
   );
-  const { measureElement } = props;
   const combinedNodeRef = React.useCallback(
     (el: HTMLElement | null) => {
       bindNodeRef(el);
@@ -2258,68 +2007,57 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
     PliteUnknownElementRendererContext
   ) as RenderUnknownElementRenderer<TElement> | undefined;
 
-  return renderEditableDescendantNodeBody({
-    ...props,
-    bindNodeRef: measureElement ? combinedNodeRef : bindNodeRef,
-    binding,
-    canRenderImperativeTextFlow,
-    containerBlockIndex: structural.containerBlockIndex,
-    coverage,
-    editor,
+  const body = renderEditableDescendantNodeBody(
+    props,
     env,
-    hasChildTextStructural: structural.hasChildTextStructural,
-    lease,
+    binding,
+    structural,
+    measureElement ? combinedNodeRef : bindNodeRef,
     nodeKeyDOMValue,
-    renderUnknownElement: renderUnknownElement ?? contextRenderUnknownElement,
-    usesElementFactory,
-  });
-};
+    renderUnknownElement ?? contextRenderUnknownElement,
+    usesElementFactory
+  );
 
-const EditableDescendantNodeFast = <TElement extends ElementNode>(
-  props: EditableDescendantNodeProps<TElement> & { env: EditableBlockEnv }
-) => useEditableDescendantNodeFast(props, props.env);
+  const factoryElement =
+    usesElementFactory && node && !isEditableTextNode(node) && !isUnknownElement
+      ? node
+      : null;
+
+  return (
+    <>
+      {factoryElement && path ? (
+        <ElementFactoryBoundaryGuard
+          element={factoryElement}
+          path={path}
+          renderRevision={ownRenderRevision}
+        />
+      ) : null}
+      {keepStructuralBridge ? (
+        <EditableBlockStructuralBridge
+          childNodeKeys={childNodeKeys}
+          decorationStore={decorationStore}
+          editableRuntime={editableRuntime}
+          hasStructuralDecorations={hasStructuralDecorations}
+          nodeKey={nodeKey}
+          onChange={setStructuralState}
+        />
+      ) : null}
+      {body}
+    </>
+  );
+};
 
 const MemoEditableDescendantNodeFast = React.memo(
-  EditableDescendantNodeFast
-) as typeof EditableDescendantNodeFast;
-
-const EditableDescendantNodeInEnvInner = <TElement extends ElementNode>(
+  <TElement extends ElementNode>(
+    props: EditableDescendantNodeProps<TElement>
+  ) =>
+    useEditableDescendantNodeFast(
+      props,
+      React.useContext(EditableBlockEnvContext) as EditableBlockEnv
+    )
+) as <TElement extends ElementNode>(
   props: EditableDescendantNodeProps<TElement>
-) => {
-  const env = React.useContext(EditableBlockEnvContext);
-
-  return useEditableDescendantNodeFast(props, env as EditableBlockEnv);
-};
-
-const EditableDescendantNodeInEnv = React.memo(
-  EditableDescendantNodeInEnvInner
-) as typeof EditableDescendantNodeInEnvInner;
-
-const EditableDescendantNodeInner = <TElement extends ElementNode>(
-  props: EditableDescendantNodeProps<TElement>
-) => {
-  const env = React.useContext(EditableBlockEnvContext);
-
-  if (!env) {
-    return (
-      <EditableBlockEnvProvider>
-        <EditableDescendantNodeInEnv {...props} />
-      </EditableBlockEnvProvider>
-    );
-  }
-
-  return <EditableDescendantNodeFast {...props} env={env} />;
-};
-
-const EditableDirectTextNode = ({ children }: { children: ReactNode }) => {
-  useClaimEditableDOMCommit();
-
-  return children;
-};
-
-const EditableDescendantNode = React.memo(
-  EditableDescendantNodeInner
-) as typeof EditableDescendantNodeInner;
+) => ReactNode;
 
 const EditableViewportEffects = ({
   editor,
@@ -2431,6 +2169,7 @@ type EditableInnerVirtualizationBridgeProps<
   contentProps: EditorContentProps<TElement> & {
     nodeSelectionFocus?: NodeSelectionFocus;
     onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
+    topLevelNodeKeys?: readonly NodeKey[];
     viewportPlan?: EditableViewportPlan | null;
   };
   editor: EditorContextValue;
@@ -2544,95 +2283,132 @@ const EditableInnerVirtualizedBridge = <
   );
 };
 
-const EditableInner = <TElement extends ElementNode = ElementNode>(
-  props: EditorContentProps<TElement> & {
-    nodeSelectionFocus?: NodeSelectionFocus;
-    onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
-    viewportPlan?: EditableViewportPlan | null;
+const EMPTY_FOLDED_INTERVALS: readonly HeightMapFoldedInterval[] =
+  Object.freeze([]);
+const EMPTY_FOLD_HEIGHTS: ReadonlyMap<NodeKey, number> = new Map();
+const EMPTY_ROOT_DECORATIONS =
+  EMPTY_CONTAINER_BLOCK_DECORATIONS as ContainerBlockDecorations<ReactNode>;
+
+const computeEffectiveFoldedIntervals = (
+  editor: ReturnType<typeof useEditorContext>,
+  rootBlockFolds: ReadonlyArray<ResolvedBlockFold<ReactNode>>,
+  foldPlaceholderHeights: ReadonlyMap<NodeKey, number>,
+  hasActiveCompositionLease: boolean
+): readonly HeightMapFoldedInterval[] => {
+  if (rootBlockFolds.length === 0) return EMPTY_FOLDED_INTERVALS;
+  const rootLease = hasActiveCompositionLease
+    ? getMountedEditableDOMRuntime(editor)?.compositionLease
+    : undefined;
+  const out: HeightMapFoldedInterval[] = [];
+
+  for (const fold of rootBlockFolds) {
+    const placeholderHeight = fold.render
+      ? (foldPlaceholderHeights.get(fold.fromNodeKey) ?? 24)
+      : 0;
+    const foldHasComposing = Boolean(
+      rootLease?.held &&
+      fold.coveredNodeKeys.some((k) => rootLease.keepsDrawn(k))
+    );
+
+    if (!foldHasComposing) {
+      out.push(
+        Object.freeze({
+          endIndex: fold.toIndex,
+          placeholderHeight,
+          startIndex: fold.fromIndex,
+        })
+      );
+      continue;
+    }
+
+    let segStart = -1;
+
+    for (let i = 0; i < fold.coveredNodeKeys.length; i += 1) {
+      const idx = fold.fromIndex + i;
+      const drawn =
+        i === 0 || Boolean(rootLease?.keepsDrawn(fold.coveredNodeKeys[i]));
+
+      if (drawn) {
+        if (segStart !== -1) {
+          out.push(
+            Object.freeze({
+              endIndex: idx - 1,
+              placeholderHeight: 0,
+              startIndex: segStart,
+            })
+          );
+          segStart = -1;
+        }
+      } else if (segStart === -1) {
+        segStart = idx;
+      }
+    }
+    if (segStart !== -1) {
+      out.push(
+        Object.freeze({
+          endIndex: fold.toIndex,
+          placeholderHeight: 0,
+          startIndex: segStart,
+        })
+      );
+    }
   }
-) => {
-  const {
-    onComposingTopLevelKeyChange: onComposingTopLevelKeyChangeProp,
-    viewportPlan: viewportPlanProp,
-    virtualized = false,
-  } = props;
-  const editor = useEditorContext();
-  const editableRoot = toInternalRoot(
-    editor.read((state) => state.view.root())
-  );
-  const inactiveSelectionEditableRef = React.useRef<HTMLDivElement | null>(
-    null
-  );
+
+  return out;
+};
+
+type EditableRootStructuralSnapshot = Readonly<{
+  decorations: ContainerBlockDecorations<ReactNode>;
+  foldPlaceholderHeights: ReadonlyMap<NodeKey, number>;
+  measureFoldHost: (element: HTMLElement | null) => void;
+}>;
+
+const EditableRootStructuralBridge = ({
+  editor,
+  onChange,
+}: {
+  editor: ReturnType<typeof useEditorContext>;
+  onChange: React.Dispatch<
+    React.SetStateAction<EditableRootStructuralSnapshot | null>
+  >;
+}) => {
   const rootBlockDecorations =
     usePliteContainerBlockDecorations(ROOT_CONTAINER_KEY);
-  const rootBlockIndex = React.useMemo(
-    () => indexContainerBlockDecorations(rootBlockDecorations),
-    [rootBlockDecorations]
-  );
-  const activeRootLease =
-    getMountedEditableDOMRuntime(editor)?.compositionLease;
-  const hasActiveCompositionLease = Boolean(activeRootLease?.held);
-  const [foldPlaceholderHeights, setFoldPlaceholderHeights] = React.useState<
-    ReadonlyMap<NodeKey, number>
-  >(() => new Map());
-  const rootBlockFolds = rootBlockDecorations.folds;
-  const rootBlockFoldsRef = React.useRef(rootBlockFolds);
-
-  useIsomorphicLayoutEffect(() => {
-    rootBlockFoldsRef.current = rootBlockFolds;
-  }, [rootBlockFolds]);
+  const [foldPlaceholderHeights, setFoldPlaceholderHeights] =
+    React.useState<ReadonlyMap<NodeKey, number>>(EMPTY_FOLD_HEIGHTS);
+  const rootBlockFoldsRef = React.useRef(rootBlockDecorations.folds);
+  const foldHostResizeObserverRef = React.useRef<ResizeObserver | null>(null);
+  const observedFoldHostsRef = React.useRef<Set<HTMLElement>>(new Set());
 
   const measureFoldHostElement = React.useCallback((element: HTMLElement) => {
-    const fromNodeKey = element.dataset.editorFoldHostKey as
-      | NodeKey
-      | undefined;
+    const key = element.dataset.editorFoldHostKey as NodeKey | undefined;
+    const height = key
+      ? Math.max(0, element.getBoundingClientRect().height)
+      : Number.NaN;
 
-    if (!fromNodeKey) return;
-    const measuredHeight = Math.max(0, element.getBoundingClientRect().height);
-
-    if (!Number.isFinite(measuredHeight)) return;
+    if (!key || !Number.isFinite(height)) return;
     setFoldPlaceholderHeights((prev) => {
-      const activeKeys = new Set(
+      const active = new Set(
         rootBlockFoldsRef.current.map((f) => f.fromNodeKey)
       );
-      const existing = prev.get(fromNodeKey);
-      let hasStale = false;
+      const cur = prev.get(key);
 
-      for (const k of prev.keys()) {
-        if (!activeKeys.has(k)) {
-          hasStale = true;
-          break;
-        }
-      }
       if (
-        !hasStale &&
-        existing !== undefined &&
-        Math.abs(existing - measuredHeight) < 0.5
+        cur !== undefined &&
+        Math.abs(cur - height) < 0.5 &&
+        ![...prev.keys()].some((k) => !active.has(k))
       ) {
         return prev;
       }
       const next = new Map<NodeKey, number>();
 
       for (const [k, h] of prev) {
-        if (activeKeys.has(k)) next.set(k, h);
+        if (active.has(k)) next.set(k, h);
       }
-      next.set(fromNodeKey, measuredHeight);
+      next.set(key, height);
 
       return next;
     });
-  }, []);
-
-  const foldHostResizeObserverRef = React.useRef<ResizeObserver | null>(null);
-  const observedFoldHostsRef = React.useRef<Set<HTMLElement>>(new Set());
-
-  React.useEffect(() => {
-    const observed = observedFoldHostsRef.current;
-
-    return () => {
-      foldHostResizeObserverRef.current?.disconnect();
-      foldHostResizeObserverRef.current = null;
-      observed.clear();
-    };
   }, []);
 
   const measureFoldHost = React.useCallback(
@@ -2643,15 +2419,13 @@ const EditableInner = <TElement extends ElementNode = ElementNode>(
         typeof ResizeObserver === 'function' &&
         !observedFoldHostsRef.current.has(element)
       ) {
-        if (!foldHostResizeObserverRef.current) {
-          foldHostResizeObserverRef.current = new ResizeObserver((entries) => {
-            for (const entry of entries) {
-              if (entry.target instanceof HTMLElement) {
-                measureFoldHostElement(entry.target);
-              }
+        foldHostResizeObserverRef.current ??= new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.target instanceof HTMLElement) {
+              measureFoldHostElement(entry.target);
             }
-          });
-        }
+          }
+        });
         observedFoldHostsRef.current.add(element);
         foldHostResizeObserverRef.current.observe(element);
       }
@@ -2660,140 +2434,258 @@ const EditableInner = <TElement extends ElementNode = ElementNode>(
   );
 
   React.useEffect(() => {
+    const observed = observedFoldHostsRef.current;
     const registerReveal = editor.api?.dom?.registerRevealHandler;
+    const stopReveal =
+      typeof registerReveal === 'function'
+        ? registerReveal((range, options) => {
+            if (
+              options?.reasons !== undefined &&
+              !options.reasons.includes('app-collapse')
+            ) {
+              return false;
+            }
+            const folds = rootBlockFoldsRef.current;
 
-    if (typeof registerReveal !== 'function') return undefined;
+            if (folds.length === 0) return false;
+            const viewRoot = editor.read.view.root() ?? 'main';
 
-    return registerReveal((range, options) => {
-      if (
-        options?.reasons !== undefined &&
-        !options.reasons.includes('app-collapse')
-      ) {
-        return false;
-      }
-      const folds = rootBlockFoldsRef.current;
+            if (
+              (range.anchor.root ?? 'main') !== viewRoot ||
+              (range.focus.root ?? 'main') !== viewRoot
+            ) {
+              return false;
+            }
+            const aIdx = range.anchor.path[0];
+            const fIdx = range.focus.path[0];
 
-      if (folds.length === 0) return false;
-      const viewRoot = editor.read.view.root() ?? 'main';
-      const anchorRoot = range.anchor.root ?? 'main';
-      const focusRoot = range.focus.root ?? 'main';
+            if (aIdx === undefined || fIdx === undefined) return false;
+            const minIdx = Math.min(aIdx, fIdx);
+            const maxIdx = Math.max(aIdx, fIdx);
+            const coverage = getMountedEditableDOMRuntime(editor)?.domCoverage;
+            let revealedAny = false;
 
-      if (anchorRoot !== viewRoot || focusRoot !== viewRoot) return false;
+            for (const fold of folds) {
+              if (fold.toIndex < minIdx) continue;
+              if (fold.fromIndex > maxIdx) break;
+              if (
+                !fold.onMaterialize ||
+                coverage?.getBoundary(fold.boundaryId)
+              ) {
+                continue;
+              }
+              fold.onMaterialize({
+                range,
+                reason: options?.reason ?? 'programmatic',
+              });
+              revealedAny = true;
+            }
 
-      const aIdx = range.anchor.path[0];
-      const fIdx = range.focus.path[0];
+            return revealedAny;
+          })
+        : undefined;
 
-      if (aIdx === undefined || fIdx === undefined) return false;
-      const minIdx = Math.min(aIdx, fIdx);
-      const maxIdx = Math.max(aIdx, fIdx);
-      const coverage = getMountedEditableDOMRuntime(editor)?.domCoverage;
-      let revealedAny = false;
-
-      for (const fold of folds) {
-        if (fold.toIndex < minIdx) continue;
-        if (fold.fromIndex > maxIdx) break;
-        if (!fold.onMaterialize) continue;
-        // Skip folds already mounted in DOMCoverage so revealRange materializes them once.
-        if (coverage?.getBoundary(fold.boundaryId)) continue;
-        fold.onMaterialize({
-          range,
-          reason: options?.reason ?? 'programmatic',
-        });
-        revealedAny = true;
-      }
-
-      return revealedAny;
-    });
+    return () => {
+      stopReveal?.();
+      foldHostResizeObserverRef.current?.disconnect();
+      foldHostResizeObserverRef.current = null;
+      observed.clear();
+    };
   }, [editor]);
 
-  const effectiveFoldedIntervals =
-    React.useMemo((): readonly HeightMapFoldedInterval[] => {
-      const folds = rootBlockFolds;
-
-      if (folds.length === 0) return [];
-      const rootLease = getMountedEditableDOMRuntime(editor)?.compositionLease;
-      const out: HeightMapFoldedInterval[] = [];
-
-      for (const fold of folds) {
-        const placeholderHeight = fold.render
-          ? (foldPlaceholderHeights.get(fold.fromNodeKey) ?? 24)
-          : 0;
-
-        if (!hasActiveCompositionLease || !rootLease?.held) {
-          out.push(
-            Object.freeze({
-              endIndex: fold.toIndex,
-              placeholderHeight,
-              startIndex: fold.fromIndex,
-            })
-          );
-          continue;
-        }
-
-        const foldHasComposing = fold.coveredNodeKeys.some((coveredKey) =>
-          rootLease.keepsDrawn(coveredKey)
-        );
-
-        if (!foldHasComposing) {
-          out.push(
-            Object.freeze({
-              endIndex: fold.toIndex,
-              placeholderHeight,
-              startIndex: fold.fromIndex,
-            })
-          );
-          continue;
-        }
-
-        // Hole-punch actively composing keys plus the unmasked carrier block `i === 0`.
-        let segStart = -1;
-
-        for (let i = 0; i < fold.coveredNodeKeys.length; i += 1) {
-          const idx = fold.fromIndex + i;
-          const drawn =
-            i === 0 || Boolean(rootLease.keepsDrawn(fold.coveredNodeKeys[i]));
-
-          if (drawn) {
-            if (segStart !== -1) {
-              out.push(
-                Object.freeze({
-                  endIndex: idx - 1,
-                  placeholderHeight: 0,
-                  startIndex: segStart,
-                })
-              );
-              segStart = -1;
-            }
-          } else if (segStart === -1) {
-            segStart = idx;
+  useIsomorphicLayoutEffect(() => {
+    rootBlockFoldsRef.current = rootBlockDecorations.folds;
+    onChange((prev) =>
+      prev &&
+      prev.decorations === rootBlockDecorations &&
+      prev.foldPlaceholderHeights === foldPlaceholderHeights &&
+      prev.measureFoldHost === measureFoldHost
+        ? prev
+        : {
+            decorations: rootBlockDecorations,
+            foldPlaceholderHeights,
+            measureFoldHost,
           }
-        }
-        if (segStart !== -1) {
-          out.push(
-            Object.freeze({
-              endIndex: fold.toIndex,
-              placeholderHeight: 0,
-              startIndex: segStart,
-            })
-          );
-        }
+    );
+  }, [foldPlaceholderHeights, measureFoldHost, onChange, rootBlockDecorations]);
+  useIsomorphicLayoutEffect(() => () => onChange(null), [onChange]);
+
+  return null;
+};
+
+const EditablePlaceholderBridge = ({
+  onValueChange,
+  placeholder,
+}: {
+  onValueChange: React.Dispatch<
+    React.SetStateAction<{ placeholder: ReactNode; value: ReactNode } | null>
+  >;
+  placeholder: ReactNode;
+}) => {
+  const value = usePlaceholderValue(placeholder);
+
+  useIsomorphicLayoutEffect(() => {
+    onValueChange((prev) =>
+      prev && prev.placeholder === placeholder && prev.value === value
+        ? prev
+        : { placeholder, value }
+    );
+  }, [onValueChange, placeholder, value]);
+  useIsomorphicLayoutEffect(() => () => onValueChange(null), [onValueChange]);
+
+  return null;
+};
+
+const EditableReactTopLevelBlocks = ({
+  activeRootLease,
+  descendant,
+  foldedContinuationTotal,
+  renderRootNodeUnitItems,
+  rootBlockIndex,
+  semanticPosInSetForRawIndex,
+  topLevelNodeKeys: providedTopLevelNodeKeys,
+  virtualizedFlowItemRole,
+}: {
+  activeRootLease:
+    | NonNullable<
+        ReturnType<typeof getMountedEditableDOMRuntime>
+      >['compositionLease']
+    | undefined;
+  descendant: (
+    nodeKey: NodeKey,
+    topLevelIndex?: number,
+    measureElement?: (element: HTMLElement | null) => void
+  ) => ReactNode;
+  foldedContinuationTotal: number;
+  renderRootNodeUnitItems: (
+    nodeKey: NodeKey,
+    topLevelIndex?: number,
+    measureElement?: (element: HTMLElement | null) => void
+  ) => ReactNode[];
+  rootBlockIndex: ReturnType<typeof indexContainerBlockDecorations>;
+  semanticPosInSetForRawIndex: (rawIndex: number) => number;
+  topLevelNodeKeys?: readonly NodeKey[];
+  virtualizedFlowItemRole: ReturnType<typeof resolveVirtualizedFlowItemRole>;
+}) => {
+  const ownKeys = useRootNodeKeys(providedTopLevelNodeKeys === undefined);
+  const topLevelNodeKeys = providedTopLevelNodeKeys ?? ownKeys;
+  const totalTopLevelCount = Math.max(
+    0,
+    topLevelNodeKeys.length - foldedContinuationTotal
+  );
+
+  if (virtualizedFlowItemRole !== null) {
+    return topLevelNodeKeys.flatMap((nodeKey, index) => {
+      if (
+        rootBlockIndex.foldedContinuationKeys.has(nodeKey) &&
+        !activeRootLease?.keepsDrawn(nodeKey)
+      ) {
+        return [];
       }
 
-      return out;
-    }, [
+      return [
+        <div
+          aria-posinset={semanticPosInSetForRawIndex(index)}
+          aria-setsize={totalTopLevelCount}
+          data-editor-virtualized-item-key={nodeKey}
+          key={nodeKey}
+          role={virtualizedFlowItemRole}
+        >
+          {renderRootNodeUnitItems(nodeKey)}
+        </div>,
+      ];
+    });
+  }
+
+  return rootBlockIndex.hasAny
+    ? topLevelNodeKeys.flatMap((nodeKey) => renderRootNodeUnitItems(nodeKey))
+    : topLevelNodeKeys.map((nodeKey) => descendant(nodeKey));
+};
+
+const EditableInner = <TElement extends ElementNode = ElementNode>(
+  props: EditorContentProps<TElement> & {
+    nodeSelectionFocus?: NodeSelectionFocus;
+    onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
+    topLevelNodeKeys?: readonly NodeKey[];
+    viewportPlan?: EditableViewportPlan | null;
+  }
+) => {
+  const {
+    onComposingTopLevelKeyChange: onComposingTopLevelKeyChangeProp,
+    topLevelNodeKeys: topLevelNodeKeysProp,
+    viewportPlan: viewportPlanProp,
+    virtualized = false,
+  } = props;
+  const editor = useEditorContext();
+  const decorationStore = useDecorationManager();
+  const editableRoot = toInternalRoot(
+    editor.read((state) => state.view.root())
+  );
+  const inactiveSelectionEditableRef = React.useRef<HTMLDivElement | null>(
+    null
+  );
+  const subscribeStructuralPresence = React.useCallback(
+    (listener: () => void) =>
+      decorationStore
+        ? decorationStore.subscribeStructuralPresence(listener)
+        : subscribeNoStructural(),
+    [decorationStore]
+  );
+  const getAnyStructuralSnapshot = React.useCallback(
+    () => decorationStore?.hasStructuralDecorations() ?? false,
+    [decorationStore]
+  );
+  const hasAnyStructural = React.useSyncExternalStore(
+    decorationStore ? subscribeStructuralPresence : subscribeNoStructural,
+    decorationStore ? getAnyStructuralSnapshot : getNoStructural,
+    decorationStore ? getAnyStructuralSnapshot : getNoStructural
+  );
+  const [structuralSnapshot, setStructuralSnapshot] =
+    React.useState<EditableRootStructuralSnapshot | null>(null);
+  const rootBlockDecorations = hasAnyStructural
+    ? (structuralSnapshot?.decorations ??
+      decorationStore?.getBlockDecorationsSnapshot(ROOT_CONTAINER_KEY) ??
+      EMPTY_ROOT_DECORATIONS)
+    : EMPTY_ROOT_DECORATIONS;
+  const rootBlockIndex = React.useMemo(
+    () =>
+      rootBlockDecorations.folds.length === 0 &&
+      rootBlockDecorations.widgetsByTargetKey.size === 0
+        ? EMPTY_CONTAINER_BLOCK_INDEX
+        : indexContainerBlockDecorations(rootBlockDecorations),
+    [rootBlockDecorations]
+  );
+  const activeRootLease =
+    getMountedEditableDOMRuntime(editor)?.compositionLease;
+  const hasActiveCompositionLease = Boolean(activeRootLease?.held);
+  const foldPlaceholderHeights =
+    hasAnyStructural && structuralSnapshot
+      ? structuralSnapshot.foldPlaceholderHeights
+      : EMPTY_FOLD_HEIGHTS;
+  const effectiveFoldedIntervals = React.useMemo(
+    () =>
+      computeEffectiveFoldedIntervals(
+        editor,
+        rootBlockDecorations.folds,
+        foldPlaceholderHeights,
+        hasActiveCompositionLease
+      ),
+    [
       editor,
       foldPlaceholderHeights,
       hasActiveCompositionLease,
-      rootBlockFolds,
-    ]);
+      rootBlockDecorations.folds,
+    ]
+  );
 
-  const shared = {
+  const shared: EditableInnerShared = {
     activeRootLease,
     editableRoot,
     effectiveFoldedIntervals,
     hasActiveCompositionLease,
+    hasAnyStructural,
     inactiveSelectionEditableRef,
-    measureFoldHost,
+    measureFoldHost: structuralSnapshot?.measureFoldHost,
     rootBlockDecorations,
     rootBlockIndex,
   };
@@ -2804,21 +2696,32 @@ const EditableInner = <TElement extends ElementNode = ElementNode>(
   const [siblingVirtualization, setSiblingVirtualization] =
     React.useState<EditableInnerResolved | null>(null);
 
+  const structuralBridge = hasAnyStructural ? (
+    <EditableRootStructuralBridge
+      editor={editor}
+      onChange={setStructuralSnapshot}
+    />
+  ) : null;
+
   if (mountedVirtualized) {
     return (
-      <EditableInnerVirtualizedBridge
-        contentProps={props}
-        editor={editor}
-        onComposingTopLevelKeyChangeProp={onComposingTopLevelKeyChangeProp}
-        shared={shared}
-        viewportPlanProp={viewportPlanProp}
-        virtualized={virtualized}
-      />
+      <>
+        {structuralBridge}
+        <EditableInnerVirtualizedBridge
+          contentProps={props}
+          editor={editor}
+          onComposingTopLevelKeyChangeProp={onComposingTopLevelKeyChangeProp}
+          shared={shared}
+          viewportPlanProp={viewportPlanProp}
+          virtualized={virtualized}
+        />
+      </>
     );
   }
 
   return (
     <>
+      {structuralBridge}
       {needsVirtualization ? (
         <EditableInnerVirtualizedBridge
           editor={editor}
@@ -2835,6 +2738,7 @@ const EditableInner = <TElement extends ElementNode = ElementNode>(
             ? siblingVirtualization
             : {
                 onComposingTopLevelKeyChange: onComposingTopLevelKeyChangeProp,
+                topLevelNodeKeys: topLevelNodeKeysProp,
                 viewportPlan: viewportPlanProp ?? null,
               }
         }
@@ -2853,8 +2757,9 @@ type EditableInnerShared = {
   editableRoot: string;
   effectiveFoldedIntervals: readonly HeightMapFoldedInterval[];
   hasActiveCompositionLease: boolean;
+  hasAnyStructural: boolean;
   inactiveSelectionEditableRef: React.RefObject<HTMLDivElement | null>;
-  measureFoldHost: (element: HTMLElement | null) => void;
+  measureFoldHost?: (element: HTMLElement | null) => void;
   rootBlockDecorations: ReturnType<typeof usePliteContainerBlockDecorations>;
   rootBlockIndex: ReturnType<typeof indexContainerBlockDecorations>;
 };
@@ -2867,6 +2772,7 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
   contentProps: EditorContentProps<TElement> & {
     nodeSelectionFocus?: NodeSelectionFocus;
     onComposingTopLevelKeyChange?: (nodeKey: NodeKey | null) => void;
+    topLevelNodeKeys?: readonly NodeKey[];
     viewportPlan?: EditableViewportPlan | null;
   };
   resolved: {
@@ -2878,13 +2784,8 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
   shared: EditableInnerShared;
 }) => {
   const {
-    autoFocus,
-    className,
     disableDefaultStyles = false,
     domSpec,
-    id,
-    ignoreBlankEditableRootClicks = false,
-    nodeSelectionFocus,
     onComposingTopLevelKeyChange: _onComposingTopLevelKeyChangeProp,
     onDropResult,
     onHistoryReplay,
@@ -2899,9 +2800,8 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
     renderText,
     renderUnknownElement,
     renderVoid,
-    scrollSelectionIntoView,
-    spellCheck,
     style,
+    topLevelNodeKeys: _topLevelNodeKeysProp,
     viewportPlan: viewportPlanProp,
     virtualized = false,
     ...callerProps
@@ -2911,6 +2811,7 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
     editableRoot,
     effectiveFoldedIntervals,
     hasActiveCompositionLease,
+    hasAnyStructural,
     inactiveSelectionEditableRef,
     measureFoldHost,
     rootBlockDecorations,
@@ -2923,30 +2824,16 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
     viewportPlan,
   } = resolved;
   const editor = useEditorContext();
+  const readOnlyScope = React.useContext(ReadOnlyScopeContext);
+  const hasViewSelection = Boolean(readOnlyScope.hasViewSelection);
   const hydrated = useRootHydrated();
   const canRenderImperativeTextFlow = useImperativeTextFlow();
   const decorationStore = useDecorationManager();
-  const subscribeStructuralPresence = React.useCallback(
-    (listener: () => void) =>
-      decorationStore
-        ? decorationStore.subscribeStructuralPresence(listener)
-        : subscribeNoStructural(),
-    [decorationStore]
-  );
-  const getStructuralPresenceSnapshot = React.useCallback(
-    () =>
-      decorationStore?.hasNonRootWidgetStructuralDecorations?.({
+  const hasBlockingStructuralDecorations = hasAnyStructural
+    ? (decorationStore?.hasNonRootWidgetStructuralDecorations?.({
         allowTextStructural: true,
-      }) ??
-      decorationStore?.hasStructuralDecorations() ??
-      false,
-    [decorationStore]
-  );
-  const hasStructuralDecorations = React.useSyncExternalStore(
-    decorationStore ? subscribeStructuralPresence : subscribeNoStructural,
-    decorationStore ? getStructuralPresenceSnapshot : getNoStructural,
-    decorationStore ? getStructuralPresenceSnapshot : getNoStructural
-  );
+      }) ?? true)
+    : false;
   // Keep SSR-hydrated block nodes mounted so hydration never detaches live
   // element refs before switching to client-only imperative block flow.
   const [mountedFromSSR] = React.useState(() => !hydrated);
@@ -2972,21 +2859,12 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
   const eligibleNativeBlockFlowWithoutViewport =
     baseCanUseNativeBlockFlow &&
     rootBlockIndex.foldByStartKey.size === 0 &&
-    !hasStructuralDecorations;
+    !hasBlockingStructuralDecorations;
   const [activeNativeMode, setActiveNativeMode] = React.useState<boolean>(
     eligibleNativeBlockFlowWithoutViewport
   );
-  const skipRootNodeKeys =
-    resolvedTopLevelNodeKeys !== undefined ||
-    (!virtualized &&
-      viewportPlanProp === undefined &&
-      (hasActiveCompositionLease
-        ? activeNativeMode && baseCanUseNativeBlockFlow
-        : eligibleNativeBlockFlowWithoutViewport));
-  const ownTopLevelNodeKeys = useRootNodeKeys(!skipRootNodeKeys);
-  const topLevelNodeKeys = resolvedTopLevelNodeKeys ?? ownTopLevelNodeKeys;
-  const inheritedReadOnly = useInheritedReadOnly();
-  const effectiveReadOnly = readOnly || inheritedReadOnly;
+  const topLevelNodeKeys = resolvedTopLevelNodeKeys;
+  const effectiveReadOnly = readOnly || (readOnlyScope.readOnly ?? false);
 
   const inactiveSelectionStore = React.useMemo(
     () => createPliteInactiveSelectionStore(editor),
@@ -2999,13 +2877,9 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
     [editor]
   );
   const {
-    onBeforeInput,
     onBlurCapture,
     onCompositionStartCapture,
-    onDOMBeforeInput,
     onFocusCapture,
-    onKeyDown,
-    onPaste,
     ...attributes
   } = bindViewHandlers(callerProps);
   const composingTopLevelKeyRef = React.useRef<NodeKey | null>(null);
@@ -3133,7 +3007,16 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
       EDITOR_TO_PLACEHOLDER_ELEMENT.delete(attachment.editor);
     }
   }, []);
-  const placeholderValue = usePlaceholderValue(placeholder);
+  const [placeholderState, setPlaceholderState] = React.useState<{
+    placeholder: ReactNode;
+    value: ReactNode;
+  } | null>(null);
+  const placeholderValue =
+    placeholder === undefined
+      ? undefined
+      : placeholderState && placeholderState.placeholder === placeholder
+        ? placeholderState.value
+        : readPlaceholderValue(editor, placeholder);
   const placeholderRef = React.useCallback(
     (placeholderElement: HTMLElement | null) => {
       detachPlaceholderAttachment();
@@ -3181,13 +3064,6 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
       placeholderValue,
     ]
   );
-
-  React.useEffect(
-    () => () => {
-      detachPlaceholderAttachment();
-    },
-    [detachPlaceholderAttachment]
-  );
   const handleBlurCapture = React.useCallback<
     React.FocusEventHandler<HTMLDivElement>
   >(
@@ -3222,24 +3098,35 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
         : renderLeaf,
     [domSpecLeaf, renderLeaf]
   );
-  const descendant = (
-    nodeKey: NodeKey,
-    topLevelIndex?: number,
-    measureElement?: (element: HTMLElement | null) => void
-  ) => (
-    <EditableDescendantNodeInEnv
-      key={nodeKey}
-      measureElement={measureElement}
-      nodeKey={nodeKey}
-      placeholder={placeholderValue}
-      placeholderRef={placeholderRef}
-      renderElement={renderElement}
-      renderLeaf={effectiveRenderLeaf}
-      renderPlaceholder={renderPlaceholder}
-      renderText={renderText}
-      renderVoid={renderVoid}
-      topLevelIndex={topLevelIndex}
-    />
+  const descendant = React.useCallback(
+    (
+      nodeKey: NodeKey,
+      topLevelIndex?: number,
+      measureElement?: (element: HTMLElement | null) => void
+    ) => (
+      <MemoEditableDescendantNodeFast
+        key={nodeKey}
+        measureElement={measureElement}
+        nodeKey={nodeKey}
+        placeholder={placeholderValue}
+        placeholderRef={placeholderRef}
+        renderElement={renderElement}
+        renderLeaf={effectiveRenderLeaf}
+        renderPlaceholder={renderPlaceholder}
+        renderText={renderText}
+        renderVoid={renderVoid}
+        topLevelIndex={topLevelIndex}
+      />
+    ),
+    [
+      effectiveRenderLeaf,
+      placeholderRef,
+      placeholderValue,
+      renderElement,
+      renderPlaceholder,
+      renderText,
+      renderVoid,
+    ]
   );
   const renderRootNodeUnitItems = (
     nodeKey: NodeKey,
@@ -3296,16 +3183,6 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
 
     return items;
   };
-  const missingBoundaries = viewportPlan?.missingRanges.map((range) => (
-    <EditableViewportBoundary
-      anchorNodeKey={range.anchorNodeKey}
-      boundaryId={range.boundaryId}
-      endIndex={range.endIndex}
-      focusNodeKey={range.focusNodeKey}
-      key={range.boundaryId}
-      startIndex={range.startIndex}
-    />
-  ));
   const offscreenLeadingFolds =
     viewportPlan && rootBlockDecorations.folds.length > 0
       ? rootBlockDecorations.folds.filter((fold) => {
@@ -3329,8 +3206,7 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
   const useNativeBlockFlow = hasActiveCompositionLease
     ? activeNativeMode && baseCanUseNativeBlockFlow && supportsBlockFlowViewport
     : eligibleNativeBlockFlow;
-
-  useIsomorphicLayoutEffect(() => {
+  const syncNativeMode = React.useCallback(() => {
     setActiveNativeMode((prev) =>
       prev === useNativeBlockFlow ? prev : useNativeBlockFlow
     );
@@ -3349,7 +3225,7 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
   }, [effectiveFoldedIntervals]);
   const totalTopLevelCount = Math.max(
     0,
-    topLevelNodeKeys.length - foldedContinuationTotal
+    (topLevelNodeKeys?.length ?? 0) - foldedContinuationTotal
   );
   const semanticPosInSetForRawIndex = (rawIndex: number): number => {
     if (effectiveFoldedIntervals.length === 0) return rawIndex + 1;
@@ -3369,28 +3245,8 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
     return rawIndex - skipped + 1;
   };
   const renderReactBlock = React.useCallback(
-    (nodeKey: NodeKey) => (
-      <EditableDescendantNodeInEnv
-        key={nodeKey}
-        nodeKey={nodeKey}
-        placeholder={placeholderValue}
-        placeholderRef={placeholderRef}
-        renderElement={renderElement}
-        renderLeaf={effectiveRenderLeaf}
-        renderPlaceholder={renderPlaceholder}
-        renderText={renderText}
-        renderVoid={renderVoid}
-      />
-    ),
-    [
-      effectiveRenderLeaf,
-      placeholderRef,
-      placeholderValue,
-      renderElement,
-      renderPlaceholder,
-      renderText,
-      renderVoid,
-    ]
+    (nodeKey: NodeKey) => descendant(nodeKey),
+    [descendant]
   );
 
   const renderedNodes = useNativeBlockFlow ? (
@@ -3492,7 +3348,16 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
       })()
     ) : (
       <>
-        {missingBoundaries}
+        {viewportPlan.missingRanges.map((range) => (
+          <EditableViewportBoundary
+            anchorNodeKey={range.anchorNodeKey}
+            boundaryId={range.boundaryId}
+            endIndex={range.endIndex}
+            focusNodeKey={range.focusNodeKey}
+            key={range.boundaryId}
+            startIndex={range.startIndex}
+          />
+        ))}
         {offscreenLeadingFolds.map((fold) => (
           <BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />
         ))}
@@ -3501,31 +3366,17 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
         )}
       </>
     )
-  ) : virtualizedFlowItemRole !== null ? (
-    topLevelNodeKeys.flatMap((nodeKey, index) => {
-      if (
-        rootBlockIndex.foldedContinuationKeys.has(nodeKey) &&
-        !activeRootLease?.keepsDrawn(nodeKey)
-      ) {
-        return [];
-      }
-
-      return [
-        <div
-          aria-posinset={semanticPosInSetForRawIndex(index)}
-          aria-setsize={totalTopLevelCount}
-          data-editor-virtualized-item-key={nodeKey}
-          key={nodeKey}
-          role={virtualizedFlowItemRole}
-        >
-          {renderRootNodeUnitItems(nodeKey)}
-        </div>,
-      ];
-    })
-  ) : rootBlockIndex.hasAny ? (
-    topLevelNodeKeys.flatMap((nodeKey) => renderRootNodeUnitItems(nodeKey))
   ) : (
-    topLevelNodeKeys.map((nodeKey) => descendant(nodeKey))
+    <EditableReactTopLevelBlocks
+      activeRootLease={activeRootLease}
+      descendant={descendant}
+      foldedContinuationTotal={foldedContinuationTotal}
+      renderRootNodeUnitItems={renderRootNodeUnitItems}
+      rootBlockIndex={rootBlockIndex}
+      semanticPosInSetForRawIndex={semanticPosInSetForRawIndex}
+      topLevelNodeKeys={topLevelNodeKeys}
+      virtualizedFlowItemRole={virtualizedFlowItemRole}
+    />
   );
 
   const viewportRuntime = React.useMemo(
@@ -3552,24 +3403,35 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
   const effectiveRenderUnknownElement =
     renderUnknownElement ?? inheritedRenderUnknownElement;
 
+  const inactiveSelection = React.useMemo(
+    () => ({
+      sourceId: inactiveSelectionSourceId,
+      store: inactiveSelectionStore,
+    }),
+    [inactiveSelectionSourceId, inactiveSelectionStore]
+  );
+
   return (
     <PliteUnknownElementRendererContext value={effectiveRenderUnknownElement}>
       <OwnerHandlersContext value={ownerHandlers}>
         <PliteEditingAreaContext value={true}>
           <PliteEditableRootContext value={editableRoot}>
+            {placeholder !== undefined ? (
+              <EditablePlaceholderBridge
+                onValueChange={setPlaceholderState}
+                placeholder={placeholder}
+              />
+            ) : null}
             <EditableDOMRoot
-              autoFocus={autoFocus}
               {...attributes}
-              className={className}
               deferNativeTextInputRepair={viewportPlan != null}
               disableDefaultStyles={disableDefaultStyles}
+              domSpecElement={domSpec?.element}
               effectiveRole={effectiveRole}
+              hasStructuralDecorations={hasAnyStructural}
+              inactiveSelection={inactiveSelection}
               isFlowVirtualized={viewportPlan?.coordinateSpace === 'flow'}
               viewportRuntime={viewportRuntime}
-              id={id}
-              ignoreBlankEditableRootClicks={ignoreBlankEditableRootClicks}
-              nodeSelectionFocus={nodeSelectionFocus}
-              onBeforeInput={onBeforeInput}
               onBlurCapture={handleBlurCapture}
               onComposingChange={
                 effectiveOnComposingTopLevelKeyChange
@@ -3577,33 +3439,26 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
                   : undefined
               }
               onCompositionStartCapture={handleCompositionStartCapture}
-              onDOMBeforeInput={onDOMBeforeInput}
               onFocusCapture={handleFocusCapture}
               onHistoryReplay={onHistoryReplay}
-              onKeyDown={onKeyDown}
-              onPaste={onPaste}
               onDropResult={onDropResult}
               onPasteResult={onPasteResult}
               onPointerSelectionEnd={onPointerSelectionEnd}
+              onSyncLayout={syncNativeMode}
+              onUnmountCleanup={detachPlaceholderAttachment}
               readOnly={effectiveReadOnly}
               ref={editableRootRef}
-              scrollSelectionIntoView={scrollSelectionIntoView}
-              spellCheck={spellCheck}
               style={editableRootStyle}
               usesNativeBlockFlow={useNativeBlockFlow}
             >
               <PaginationViewportBridgeContext value={null}>
-                <EditableBlockEnvProvider domSpecElement={domSpec?.element}>
-                  {renderedNodes}
-                </EditableBlockEnvProvider>
+                {renderedNodes}
               </PaginationViewportBridgeContext>
               <InactiveSelectionCaret
                 editableRef={inactiveSelectionEditableRef}
-                editor={editor}
-                sourceId={inactiveSelectionSourceId}
                 store={inactiveSelectionStore}
               />
-              {!effectiveReadOnly && (
+              {hasViewSelection && !effectiveReadOnly && (
                 <ViewSelectionCaret
                   editableRef={inactiveSelectionEditableRef}
                 />
@@ -3613,7 +3468,7 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
             {viewportPlan && (
               <EditableViewportEffects
                 editor={editor}
-                keys={topLevelNodeKeys}
+                keys={topLevelNodeKeys ?? []}
                 plan={viewportPlan}
                 rootRef={inactiveSelectionEditableRef}
                 scroll={scrollViewportPathIntoView}
@@ -3628,78 +3483,11 @@ const EditableInnerBody = <TElement extends ElementNode = ElementNode>({
 
 const InactiveSelectionCaret = ({
   editableRef,
-  editor,
-  sourceId,
   store,
 }: {
   editableRef: React.RefObject<HTMLDivElement | null>;
-  editor: ReactRuntimeEditor;
-  sourceId: string;
   store: ReturnType<typeof createPliteInactiveSelectionStore>;
 }) => {
-  const runtime = useEditableDOMRuntime();
-  const decorationStore = useDecorationManager();
-
-  useIsomorphicLayoutEffect(() => {
-    const activate = () => {
-      const cleanups: Array<() => void> = [];
-
-      if (decorationStore) {
-        cleanups.push(
-          decorationStore.registerSource(
-            createPliteInactiveSelectionDecorationSource(
-              editor,
-              store,
-              `core:inactive-selection:${sourceId}`
-            )
-          ),
-          decorationStore.registerSource(
-            createPliteGridSelectionDecorationSource(
-              editor,
-              `core:grid-selection:${sourceId}`
-            )
-          ),
-          decorationStore.registerSource(
-            createPliteMultiRangeSelectionDecorationSource(
-              editor,
-              `core:multi-range-selection:${sourceId}`
-            )
-          )
-        );
-      }
-      let boundDoc: Document | null = null;
-      let stopFocus: (() => void) | null = null;
-      const bindFocusDoc = () => {
-        const doc =
-          (runtime?.rootElement ?? editableRef.current)?.ownerDocument ??
-          globalThis.document;
-
-        if (!doc || doc === boundDoc) return;
-        stopFocus?.();
-        boundDoc = doc;
-        stopFocus = registerPliteInactiveSelectionFocus(doc, store);
-      };
-
-      bindFocusDoc();
-      if (runtime) {
-        cleanups.push(runtime.subscribeHostFacts(bindFocusDoc));
-      }
-      cleanups.push(() => {
-        stopFocus?.();
-        stopFocus = null;
-        boundDoc = null;
-      });
-
-      return () => {
-        for (let i = cleanups.length - 1; i >= 0; i -= 1) {
-          cleanups[i]?.();
-        }
-      };
-    };
-
-    return runtime ? runtime.onInteractive(activate) : activate();
-  }, [decorationStore, editableRef, editor, runtime, sourceId, store]);
-
   const visible = React.useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,

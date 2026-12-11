@@ -3,16 +3,17 @@ import React, {
   type ReactNode,
   type Ref,
   useCallback,
+  useContext,
   useInsertionEffect,
   useRef,
+  useState,
+  useSyncExternalStore,
 } from 'react';
 
 import type { Path, NodeKey, Text as TextNode } from '../..';
+import { countCoreWork } from '../../core/work';
 import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
-import {
-  usePliteDecorationEntries,
-  usePliteTextStructuralDecorations,
-} from '../decoration-context';
+import type { PliteDecorationStore } from '../decoration-context';
 import {
   type CompiledInlineWidget,
   type DecorationSlice,
@@ -25,34 +26,32 @@ import {
   getDOMTextSyncCapability,
 } from '../dom-text-sync';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
-import { getNodeKey as editorGetNodeKey } from '../editable/runtime-editor-api';
 import { readTextByKey } from '../editable/runtime-live-state';
+import { useEditableDOMRuntime } from '../hooks/use-claim-editable-dom-commit';
+import type { useEditorContext } from '../hooks/use-editor-context';
 import {
-  useClaimEditableDOMCommit,
-  useEditableDOMRuntime,
-} from '../hooks/use-claim-editable-dom-commit';
-import { useEditorContext } from '../hooks/use-editor-context';
+  callShouldUpdate,
+  type useRequiredEditorSelectorContext,
+} from '../hooks/use-editor-selector';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
-import {
-  type EditorTextSelectorContext,
-  useMountedTextRenderSelector,
-  useTextSelector,
-} from '../hooks/use-node-selector';
+import { shouldUpdateRuntimeNode } from '../hooks/use-node-selector';
 import {
   getDOMTextRenderRevision,
   usePliteNodeKeyDOMValue,
-  usePliteNodeRef,
+  usePliteNodeRefWithEnv,
 } from '../hooks/use-plite-node-ref';
+import { useOptionalPliteViewContext } from '../view-context';
 import { InlineReplaceHost, InlineWidgetHost } from './decoration-widget-host';
-import { compileTextFlowSegments } from './editable-text-flow';
+import {
+  compileTextFlowSegments,
+  EditableBlockEnvContext,
+} from './editable-text-flow';
 import {
   type EditableTextPart,
   RenderCallback,
   renderEmptyTextLeaf,
   renderTextLeaf,
   sameMarks,
-  samePath,
-  sameZeroWidth,
   toTextLeaves,
   type ZeroWidthOptions,
 } from './editable-text-leaves';
@@ -362,75 +361,6 @@ const renderInlineStructuralContent = ({
 const EMPTY_STRUCTURAL =
   EMPTY_TEXT_STRUCTURAL_DECORATIONS as TextStructuralDecorations<ReactNode>;
 const EMPTY_MARKS: Omit<TextNode, 'text'> = {};
-const EMPTY_BOUND_TEXT = Object.freeze({
-  marks: EMPTY_MARKS,
-  path: null,
-  nodeKey: null,
-  editorNode: null,
-  renderRevision: 0,
-  text: '',
-}) as {
-  marks: Omit<TextNode, 'text'>;
-  path: Path | null;
-  nodeKey: NodeKey | null;
-  editorNode: TextNode | null;
-  renderRevision: number;
-  text: string;
-};
-
-const samePathOrRuntimeStable = ({
-  leftPath,
-  leftNodeKey,
-  leftEditorNode,
-  rightPath,
-  rightNodeKey,
-  rightEditorNode,
-}: {
-  leftPath: Path | null;
-  leftNodeKey: NodeKey | null | undefined;
-  leftEditorNode: TextNode | null | undefined;
-  rightPath: Path | null;
-  rightNodeKey: NodeKey | null | undefined;
-  rightEditorNode: TextNode | null | undefined;
-}) =>
-  samePath(leftPath, rightPath) ||
-  (leftNodeKey != null &&
-    leftNodeKey === rightNodeKey &&
-    leftEditorNode != null &&
-    leftEditorNode === rightEditorNode);
-
-const sameBoundText = (
-  left: {
-    marks: Omit<TextNode, 'text'>;
-    path: Path | null;
-    nodeKey: NodeKey | null;
-    editorNode: TextNode | null;
-    renderRevision: number;
-    text: string;
-  } | null,
-  right: {
-    marks: Omit<TextNode, 'text'>;
-    path: Path | null;
-    nodeKey: NodeKey | null;
-    editorNode: TextNode | null;
-    renderRevision: number;
-    text: string;
-  }
-) =>
-  left != null &&
-  left.editorNode === right.editorNode &&
-  left.nodeKey === right.nodeKey &&
-  left.renderRevision === right.renderRevision &&
-  left.text === right.text &&
-  samePathOrRuntimeStable({
-    leftPath: left.path,
-    leftNodeKey: left.nodeKey,
-    leftEditorNode: left.editorNode,
-    rightPath: right.path,
-    rightNodeKey: right.nodeKey,
-    rightEditorNode: right.editorNode,
-  }) &&
-  sameMarks(left.marks, right.marks);
 
 export type RenderLeafProps = {
   attributes: {
@@ -485,12 +415,9 @@ const splitTextByDecorations = (
     marks,
   }));
 
-const getTextMarks = (node: TextNode | null): Omit<TextNode, 'text'> => {
-  if (!node) {
-    return EMPTY_MARKS;
-  }
-
+const getTextMarks = (node: TextNode): Omit<TextNode, 'text'> => {
   const { text: _text, ...nextMarks } = node;
+
   return nextMarks;
 };
 
@@ -530,6 +457,7 @@ class EditableTextContent extends React.Component<{
   };
 
   private readonly resume = () => {
+    this.props.runtime?.restorePrunedLineBeforeUnbind();
     if (this.element && !this.defer()) this.forceUpdate();
   };
 
@@ -541,22 +469,35 @@ class EditableTextContent extends React.Component<{
   }
 
   shouldComponentUpdate(next: Readonly<EditableTextContent['props']>) {
-    return (
-      next.runtime !== this.props.runtime ||
-      !this.element ||
-      !next.runtime?.isCompositionDOMNodeProtected(this.element)
-    );
+    if (
+      next.runtime === this.props.runtime &&
+      this.element &&
+      next.runtime?.isCompositionDOMNodeProtected(this.element)
+    ) {
+      this.defer();
+      return false;
+    }
+
+    next.runtime?.restorePrunedLineBeforeUnbind();
+
+    return true;
   }
 
   componentDidMount() {
+    this.defer();
     this.props.runtime?.claimReactCommit();
     this.props.runtime?.requestSelectionExportAfterDOMCommit();
   }
 
   componentDidUpdate() {
     this.bindElement(this.element);
+    this.defer();
     this.props.runtime?.claimReactCommit();
     this.props.runtime?.requestSelectionExportAfterDOMCommit();
+  }
+
+  componentWillUnmount() {
+    this.props.runtime?.restorePrunedLineBeforeUnbind();
   }
 
   render() {
@@ -564,9 +505,183 @@ class EditableTextContent extends React.Component<{
   }
 }
 
-type RenderedEditableTextProps = {
-  decorations: readonly DecorationSlice[];
+const NativeProjectionClaimGuard = ({
+  nodeKey,
+  runtime,
+}: {
+  nodeKey: NodeKey;
+  runtime: EditableDOMRuntime;
+}) => {
+  const releaseRef = useRef<(() => void) | null>(null);
+  const claim = () => {
+    releaseRef.current ??= runtime.externalText.claimNativeProjection(nodeKey);
+    return () => {
+      releaseRef.current?.();
+      releaseRef.current = null;
+    };
+  };
+
+  useInsertionEffect(() => {
+    releaseRef.current?.();
+    releaseRef.current = null;
+    return claim();
+  }, [nodeKey, runtime]);
+  useIsomorphicLayoutEffect(claim, [nodeKey, runtime]);
+
+  return null;
+};
+
+const EMPTY_DECORATION_SLICES: readonly DecorationSlice[] = Object.freeze([]);
+const NOOP_UNSUB = () => {};
+
+const createDirectTextSlot = () => {
+  let editor!: ReturnType<typeof useEditorContext>;
+  let editableRuntime: EditableDOMRuntime | null = null;
+  let decorationStore: PliteDecorationStore | null = null;
+  let hasStructural = false;
+  let marks: Omit<TextNode, 'text'> = EMPTY_MARKS;
+  let nodeKey: NodeKey | null = null;
+  let selectorContext!: ReturnType<typeof useRequiredEditorSelectorContext>;
+  let text = '';
+  let version = 0;
+  let listener: (() => void) | null = null;
+  let cached:
+    | [
+        readonly DecorationSlice[],
+        TextNode | null,
+        number,
+        Omit<TextNode, 'text'>,
+        string,
+        TextStructuralDecorations<ReactNode>,
+      ]
+    | null = null;
+
+  const evaluate = (): NonNullable<typeof cached> => {
+    const live = nodeKey ? readTextByKey(editor, nodeKey).text : null;
+
+    return [
+      nodeKey && decorationStore
+        ? decorationStore.getNodeSnapshot(nodeKey)
+        : EMPTY_DECORATION_SLICES,
+      live,
+      nodeKey ? getDOMTextRenderRevision(editor, [nodeKey]) : 0,
+      live ? getTextMarks(live) : marks,
+      live?.text ?? text,
+      nodeKey && decorationStore && hasStructural
+        ? decorationStore.getTextStructuralSnapshot(nodeKey)
+        : EMPTY_STRUCTURAL,
+    ];
+  };
+
+  const same = (a: NonNullable<typeof cached>, b: NonNullable<typeof cached>) =>
+    a[2] === b[2] &&
+    a[4] === b[4] &&
+    a[0] === b[0] &&
+    a[5] === b[5] &&
+    sameMarks(a[3], b[3]);
+
+  const notify = (isCommit: boolean) => {
+    if (!cached) return;
+    if (isCommit) countCoreWork('selectorVisits');
+    const next = evaluate();
+
+    if (same(cached, next)) return;
+    editableRuntime?.restorePrunedLineBeforeUnbind();
+    cached = next;
+    version += 1;
+    listener?.();
+  };
+
+  return {
+    getSnapshot: () => version,
+    read(
+      nextEditor: ReturnType<typeof useEditorContext>,
+      nextRuntime: EditableDOMRuntime | null,
+      nextDeco: PliteDecorationStore | null,
+      nextStruct: boolean,
+      nextMarks: Omit<TextNode, 'text'>,
+      nextKey: NodeKey | null,
+      nextSelector: ReturnType<typeof useRequiredEditorSelectorContext>,
+      nextText: string,
+      _tick: number
+    ) {
+      editor = nextEditor;
+      editableRuntime = nextRuntime;
+      decorationStore = nextDeco;
+      hasStructural = nextStruct;
+      marks = nextMarks;
+      nodeKey = nextKey;
+      selectorContext = nextSelector;
+      text = nextText;
+      const next = evaluate();
+
+      cached =
+        cached && same(cached, next)
+          ? [cached[0], next[1], cached[2], cached[3], cached[4], cached[5]]
+          : next;
+
+      return cached;
+    },
+    subscribe(nextListener: () => void) {
+      if (!nodeKey) return NOOP_UNSUB;
+      const boundEditor = editor;
+      const boundKey = nodeKey;
+
+      listener = nextListener;
+      const onDeco = () => notify(false);
+      const unsubSelector = selectorContext.addEventListener(
+        () => notify(true),
+        {
+          nodeKey: boundKey,
+          profileId: 'runtime-node',
+          runtimeEventSource: 'render',
+          shouldUpdate: (change) =>
+            callShouldUpdate(
+              boundEditor,
+              (c) => shouldUpdateRuntimeNode(boundEditor, boundKey, c),
+              change
+            ),
+        }
+      );
+      const unsubDeco = decorationStore?.subscribeNodeKey(boundKey, onDeco);
+      const unsubStruct =
+        decorationStore && hasStructural
+          ? decorationStore.subscribeTextStructural(boundKey, onDeco)
+          : null;
+
+      notify(false);
+
+      return () => {
+        if (listener === nextListener) listener = null;
+        unsubStruct?.();
+        unsubDeco?.();
+        unsubSelector();
+      };
+    },
+  };
+};
+
+export const EditableText = ({
+  editorNode = null,
+  isLast = false,
+  marks = EMPTY_MARKS,
+  nodeKey = null,
+  path,
+  placeholder,
+  placeholderAs,
+  placeholderDir,
+  placeholderRef,
+  placeholderStyle,
+  ref,
+  renderLeaf,
+  renderPlaceholder,
+  renderText,
+  text = '',
+  zeroWidth,
+}: {
+  editorNode?: TextNode | null;
   isLast?: boolean;
+  marks?: Omit<TextNode, 'text'>;
   nodeKey?: NodeKey | null;
   path?: Path;
   placeholder?: ReactNode;
@@ -577,75 +692,85 @@ type RenderedEditableTextProps = {
   ref?: Ref<HTMLSpanElement>;
   renderLeaf?: (props: RenderLeafProps) => ReactNode;
   renderPlaceholder?: (props: RenderPlaceholderProps) => ReactNode;
-  renderRevision?: number | string;
   renderText?: (props: RenderTextProps) => ReactNode;
-  resolvedMarks: Omit<TextNode, 'text'>;
-  resolvedText: string;
-  structural?: TextStructuralDecorations<ReactNode>;
+  text?: string;
   zeroWidth?: ZeroWidthOptions;
-};
-
-const useRenderedEditableText = ({
-  decorations,
-  isLast = false,
-  placeholder,
-  placeholderAs,
-  placeholderDir,
-  placeholderRef,
-  placeholderStyle,
-  path,
-  ref: textRef,
-  renderRevision = 0,
-  renderLeaf,
-  renderPlaceholder,
-  renderText,
-  resolvedMarks,
-  resolvedText,
-  structural = EMPTY_STRUCTURAL,
-  nodeKey,
-  zeroWidth,
-}: RenderedEditableTextProps) => {
-  useClaimEditableDOMCommit();
-  const runtime = useEditableDOMRuntime();
-  const contentRef = useRef<EditableTextContent>(null);
-  const releaseNativeClaimRef = useRef<(() => void) | null>(null);
-  const shouldPreClaimNative = !!runtime && !!nodeKey && !renderText;
-  useInsertionEffect(() => {
-    if (!shouldPreClaimNative) return undefined;
-    releaseNativeClaimRef.current?.();
-    releaseNativeClaimRef.current =
-      runtime.externalText.claimNativeProjection(nodeKey);
-
-    return () => {
-      releaseNativeClaimRef.current?.();
-      releaseNativeClaimRef.current = null;
-    };
-  }, [nodeKey, runtime, shouldPreClaimNative]);
-  useIsomorphicLayoutEffect(() => {
-    if (!shouldPreClaimNative) return undefined;
-    if (!releaseNativeClaimRef.current) {
-      releaseNativeClaimRef.current =
-        runtime.externalText.claimNativeProjection(nodeKey);
-    }
-
-    return () => {
-      releaseNativeClaimRef.current?.();
-      releaseNativeClaimRef.current = null;
-    };
-  }, [nodeKey, runtime, shouldPreClaimNative]);
-  useIsomorphicLayoutEffect(() => {
-    contentRef.current?.defer();
-  });
-  const nodeKeyDOMValue = usePliteNodeKeyDOMValue(nodeKey ?? null);
+}) => {
+  const env = useContext(EditableBlockEnvContext);
+  const viewContext = useOptionalPliteViewContext();
+  const contextRuntime = useEditableDOMRuntime();
+  const editor = (env?.editor ?? viewContext?.editor) as ReturnType<
+    typeof useEditorContext
+  >;
+  const selectorContext = (env?.selectorContext ??
+    viewContext?.selectorContext) as ReturnType<
+    typeof useRequiredEditorSelectorContext
+  >;
+  const runtime = env ? env.editableRuntime : contextRuntime;
+  const decorationStore = env
+    ? env.decorationStore
+    : (viewContext?.decorationManager ?? null);
+  const hasStructuralFlag = env
+    ? env.hasStructuralDecorations
+    : (decorationStore?.hasStructuralDecorations() ?? false);
+  const [slot] = useState(createDirectTextSlot);
+  const subscribeSlot = useCallback(
+    (listener: () => void) => slot.subscribe(listener),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Resubscribe whenever binding identity or structural mode changes.
+    [decorationStore, editor, hasStructuralFlag, nodeKey, selectorContext, slot]
+  );
+  const renderSnapshot = useSyncExternalStore(
+    subscribeSlot,
+    slot.getSnapshot,
+    slot.getSnapshot
+  );
+  const [
+    decorations,
+    liveEditorNode,
+    renderRevision,
+    resolvedMarks,
+    resolvedText,
+    structural,
+  ] = slot.read(
+    editor,
+    runtime,
+    decorationStore,
+    hasStructuralFlag,
+    marks,
+    nodeKey,
+    selectorContext,
+    text,
+    renderSnapshot
+  );
+  const needsExternalGuard = Boolean(
+    runtime?.externalText.hasAnyExternalProjection && !renderText
+  );
+  const boundRef = usePliteNodeRefWithEnv(
+    editor,
+    runtime,
+    decorationStore,
+    nodeKey,
+    liveEditorNode ?? editorNode,
+    null,
+    needsExternalGuard
+  );
+  const combinedRef = useCallback(
+    (node: HTMLSpanElement | null) => {
+      boundRef(node);
+      assignRef(ref, node);
+    },
+    [boundRef, ref]
+  );
+  const nodeKeyDOMValue = usePliteNodeKeyDOMValue(nodeKey);
   const hasStructural =
     structural.hasAtomic ||
     structural.widgets.length > 0 ||
     structural.replaces.length > 0;
   const domTextSync = getDOMTextSyncCapability({
+    decorations,
     hasStructural,
     hasText: resolvedText.length > 0,
     marks: resolvedMarks,
-    decorations,
     renderLeaf,
     renderText,
   });
@@ -656,20 +781,19 @@ const useRenderedEditableText = ({
       ? splitTextByDecorations(resolvedText, decorations, resolvedMarks)
       : [];
   const readRef = runtime?.importUnreadPressBeforeUnmount;
-  const empty = {
-    placeholder,
-    placeholderAs,
-    placeholderDir,
-    placeholderRef,
-    placeholderStyle,
-    zeroWidth,
-  };
 
   let content: ReactNode;
 
   if (resolvedText.length === 0) {
     const emptyLeaf = renderEmptyTextLeaf({
-      empty,
+      empty: {
+        placeholder,
+        placeholderAs,
+        placeholderDir,
+        placeholderRef,
+        placeholderStyle,
+        zeroWidth,
+      },
       path,
       renderLeaf,
       renderPlaceholder,
@@ -725,315 +849,50 @@ const useRenderedEditableText = ({
   }
 
   return (
-    <EditableTextContent ref={contentRef} runtime={runtime} textRef={textRef}>
-      {(bindTextRef) => {
-        if (renderText) {
-          const textProps: RenderTextProps = {
-            attributes: {
-              'data-editor-dom-sync': domTextSync.enabled
-                ? (true as const)
-                : undefined,
-              'data-editor-dom-sync-reason': domTextSync.reason ?? undefined,
-              'data-editor-node': 'text' as const,
-              'data-editor-node-key': nodeKeyDOMValue,
-              ref: bindTextRef,
-            },
-            children: content,
-            text: { text: resolvedText, ...resolvedMarks },
-          };
+    <>
+      {needsExternalGuard && nodeKey && runtime ? (
+        <NativeProjectionClaimGuard nodeKey={nodeKey} runtime={runtime} />
+      ) : null}
+      <EditableTextContent
+        runtime={runtime}
+        textRef={ref ? combinedRef : boundRef}
+      >
+        {(bindTextRef) => {
+          if (renderText) {
+            const textProps: RenderTextProps = {
+              attributes: {
+                'data-editor-dom-sync': domTextSync.enabled
+                  ? (true as const)
+                  : undefined,
+                'data-editor-dom-sync-reason': domTextSync.reason ?? undefined,
+                'data-editor-node': 'text' as const,
+                'data-editor-node-key': nodeKeyDOMValue,
+                ref: bindTextRef,
+              },
+              children: content,
+              text: { text: resolvedText, ...resolvedMarks },
+            };
 
-          return isElementFactoryRenderer(renderText) ? (
-            renderText(textProps)
-          ) : (
-            <RenderCallback props={textProps} render={renderText} />
+            return isElementFactoryRenderer(renderText) ? (
+              renderText(textProps)
+            ) : (
+              <RenderCallback props={textProps} render={renderText} />
+            );
+          }
+
+          return (
+            <EditorText
+              domSync={domTextSync.enabled}
+              domSyncReason={domTextSync.reason}
+              path={path}
+              ref={bindTextRef}
+              nodeKey={nodeKey}
+            >
+              {content}
+            </EditorText>
           );
-        }
-
-        return (
-          <EditorText
-            domSync={domTextSync.enabled}
-            domSyncReason={domTextSync.reason}
-            path={path}
-            ref={bindTextRef}
-            nodeKey={nodeKey}
-          >
-            {content}
-          </EditorText>
-        );
-      }}
-    </EditableTextContent>
+        }}
+      </EditableTextContent>
+    </>
   );
 };
-
-const StaticEditableText = (props: RenderedEditableTextProps) =>
-  useRenderedEditableText(props);
-
-const BoundEditableText = ({
-  marks,
-  path,
-  ref,
-  nodeKey = null,
-  text,
-  ...props
-}: {
-  isLast?: boolean;
-  marks?: Omit<TextNode, 'text'>;
-  nodeKey?: NodeKey | null;
-  path?: Path;
-  placeholder?: ReactNode;
-  placeholderAs?: PlaceholderIntrinsicTag;
-  placeholderDir?: 'rtl';
-  placeholderRef?: React.RefCallback<HTMLElement>;
-  placeholderStyle?: CSSProperties;
-  editorNode?: TextNode | null;
-  ref?: Ref<HTMLSpanElement>;
-  renderLeaf?: (props: RenderLeafProps) => ReactNode;
-  renderPlaceholder?: (props: RenderPlaceholderProps) => ReactNode;
-  renderText?: (props: RenderTextProps) => ReactNode;
-  text?: string;
-  zeroWidth?: ZeroWidthOptions;
-}) => {
-  const editor = useEditorContext();
-  const selectorNodeKey = path ? editorGetNodeKey(editor, path) : nodeKey;
-  const selectBoundText = useCallback(
-    ({
-      path: selectorPath,
-      nodeKey: resolvedNodeKey,
-      text: node,
-    }: EditorTextSelectorContext) => {
-      if (!path && !nodeKey) {
-        return EMPTY_BOUND_TEXT;
-      }
-
-      const resolvedPath = path ?? selectorPath;
-
-      return {
-        marks: marks ?? getTextMarks(node),
-        path: resolvedPath,
-        nodeKey: resolvedNodeKey,
-        editorNode: node,
-        renderRevision: resolvedNodeKey
-          ? getDOMTextRenderRevision(editor, [resolvedNodeKey])
-          : 0,
-        text: text ?? node?.text ?? '',
-      };
-    },
-    [editor, marks, path, nodeKey, text]
-  );
-  const boundText = useMountedTextRenderSelector(
-    selectBoundText,
-    sameBoundText,
-    {
-      nodeKey: selectorNodeKey,
-    }
-  );
-  const resolvedNodeKey = boundText.nodeKey;
-  const boundRef = usePliteNodeRef(resolvedNodeKey, {
-    editorNode: boundText.editorNode,
-    skipNativeClaim: !props.renderText,
-  });
-  const decorations = usePliteDecorationEntries(resolvedNodeKey);
-  const structural = usePliteTextStructuralDecorations(resolvedNodeKey);
-
-  const combinedRef = useCallback(
-    (node: HTMLSpanElement | null) => {
-      boundRef(node);
-      assignRef(ref, node);
-    },
-    [boundRef, ref]
-  );
-
-  return useRenderedEditableText({
-    ...props,
-    decorations,
-    nodeKey: resolvedNodeKey,
-    path: boundText.path ?? undefined,
-    ref: combinedRef,
-    renderRevision: boundText.renderRevision,
-    resolvedMarks: boundText.marks,
-    resolvedText: boundText.text,
-    structural,
-  });
-};
-
-export const DecoratedEditableText = ({
-  marks = EMPTY_MARKS,
-  path,
-  ref,
-  nodeKey = null,
-  editorNode = null,
-  text = '',
-  ...props
-}: {
-  isLast?: boolean;
-  marks?: Omit<TextNode, 'text'>;
-  nodeKey?: NodeKey | null;
-  path?: Path;
-  placeholder?: ReactNode;
-  placeholderAs?: PlaceholderIntrinsicTag;
-  placeholderDir?: 'rtl';
-  placeholderRef?: React.RefCallback<HTMLElement>;
-  placeholderStyle?: CSSProperties;
-  editorNode?: TextNode | null;
-  ref?: Ref<HTMLSpanElement>;
-  renderLeaf?: (props: RenderLeafProps) => ReactNode;
-  renderPlaceholder?: (props: RenderPlaceholderProps) => ReactNode;
-  renderText?: (props: RenderTextProps) => ReactNode;
-  text?: string;
-  zeroWidth?: ZeroWidthOptions;
-}) => {
-  const editor = useEditorContext();
-  const boundRef = usePliteNodeRef(nodeKey, {
-    editorNode,
-    skipNativeClaim: !props.renderText,
-  });
-  const decorations = usePliteDecorationEntries(nodeKey);
-  const structural = usePliteTextStructuralDecorations(nodeKey);
-  const { text: initialText } = readTextByKey(editor, nodeKey);
-  const fallbackMarks = initialText ? getTextMarks(initialText) : marks;
-  const fallbackText = initialText?.text ?? text;
-
-  const combinedRef = useCallback(
-    (node: HTMLSpanElement | null) => {
-      boundRef(node);
-      assignRef(ref, node);
-    },
-    [boundRef, ref]
-  );
-
-  const selectDecoratedText = useCallback(
-    ({ text: selectedText }: EditorTextSelectorContext) => {
-      const renderRevision = nodeKey
-        ? getDOMTextRenderRevision(editor, [nodeKey])
-        : 0;
-
-      return {
-        renderRevision,
-        resolvedMarks: selectedText
-          ? getTextMarks(selectedText)
-          : fallbackMarks,
-        resolvedText: selectedText?.text ?? fallbackText,
-      };
-    },
-    [editor, fallbackMarks, fallbackText, nodeKey]
-  );
-  const decoratedText = useTextSelector(
-    selectDecoratedText,
-    (left, right) =>
-      left != null &&
-      left.renderRevision === right.renderRevision &&
-      left.resolvedText === right.resolvedText &&
-      sameMarks(left.resolvedMarks, right.resolvedMarks),
-    { nodeKey }
-  );
-  const { text: currentText } = readTextByKey(editor, nodeKey);
-  const resolvedMarks = currentText
-    ? getTextMarks(currentText)
-    : decoratedText.resolvedMarks;
-  const resolvedText = currentText?.text ?? decoratedText.resolvedText;
-
-  return useRenderedEditableText({
-    ...props,
-    decorations,
-    nodeKey,
-    path,
-    ref: combinedRef,
-    renderRevision: decoratedText.renderRevision,
-    resolvedMarks,
-    resolvedText,
-    structural,
-  });
-};
-
-const EditableTextInner = ({
-  path,
-  ref,
-  nodeKey,
-  ...props
-}: {
-  isLast?: boolean;
-  marks?: Omit<TextNode, 'text'>;
-  nodeKey?: NodeKey | null;
-  path?: Path;
-  placeholder?: ReactNode;
-  placeholderAs?: PlaceholderIntrinsicTag;
-  placeholderDir?: 'rtl';
-  placeholderRef?: React.RefCallback<HTMLElement>;
-  placeholderStyle?: CSSProperties;
-  editorNode?: TextNode | null;
-  ref?: Ref<HTMLSpanElement>;
-  renderLeaf?: (props: RenderLeafProps) => ReactNode;
-  renderPlaceholder?: (props: RenderPlaceholderProps) => ReactNode;
-  renderText?: (props: RenderTextProps) => ReactNode;
-  text?: string;
-  zeroWidth?: ZeroWidthOptions;
-}) => {
-  if (nodeKey && props.text !== undefined && props.marks !== undefined) {
-    return (
-      <DecoratedEditableText
-        {...props}
-        path={path}
-        ref={ref}
-        nodeKey={nodeKey}
-      />
-    );
-  }
-
-  if (
-    path ||
-    (nodeKey && (props.text === undefined || props.marks === undefined))
-  ) {
-    return (
-      <BoundEditableText {...props} path={path} ref={ref} nodeKey={nodeKey} />
-    );
-  }
-
-  if (nodeKey) {
-    return <DecoratedEditableText {...props} ref={ref} nodeKey={nodeKey} />;
-  }
-
-  return (
-    <StaticEditableText
-      {...props}
-      decorations={[]}
-      ref={ref}
-      resolvedMarks={props.marks ?? {}}
-      resolvedText={props.text ?? ''}
-    />
-  );
-};
-
-const sameEditableTextProps = (
-  left: Parameters<typeof EditableTextInner>[0],
-  right: Parameters<typeof EditableTextInner>[0]
-) =>
-  left.isLast === right.isLast &&
-  left.placeholder === right.placeholder &&
-  left.placeholderAs === right.placeholderAs &&
-  left.placeholderDir === right.placeholderDir &&
-  left.placeholderRef === right.placeholderRef &&
-  left.placeholderStyle === right.placeholderStyle &&
-  left.ref === right.ref &&
-  left.renderLeaf === right.renderLeaf &&
-  left.renderPlaceholder === right.renderPlaceholder &&
-  left.renderText === right.renderText &&
-  left.nodeKey === right.nodeKey &&
-  left.editorNode === right.editorNode &&
-  left.text === right.text &&
-  sameMarks(left.marks ?? EMPTY_MARKS, right.marks ?? EMPTY_MARKS) &&
-  samePathOrRuntimeStable({
-    leftPath: left.path ?? null,
-    leftNodeKey: left.nodeKey,
-    leftEditorNode: left.editorNode,
-    rightPath: right.path ?? null,
-    rightNodeKey: right.nodeKey,
-    rightEditorNode: right.editorNode,
-  }) &&
-  sameZeroWidth(left.zeroWidth, right.zeroWidth);
-
-export const EditableText =
-  /* @__PURE__ */
-  React.memo(
-    EditableTextInner,
-    sameEditableTextProps
-  ) as typeof EditableTextInner;

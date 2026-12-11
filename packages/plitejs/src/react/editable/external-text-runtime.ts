@@ -152,6 +152,15 @@ export class ExternalTextRuntime {
   private readonly externalFallbackClaims = new Map<NodeKey, Set<symbol>>();
   private readonly externalTextClaims = new Map<NodeKey, Set<symbol>>();
   private readonly nativeClaims = new Map<NodeKey, number>();
+  private hasExternalProjectionValue = false;
+
+  get hasAnyExternalProjection() {
+    return this.hasExternalProjectionValue;
+  }
+
+  markHasExternalProjection() {
+    this.hasExternalProjectionValue = true;
+  }
   private decorations: PliteDecorationStore | null = null;
   private blurEpoch = 0;
   private focused: Entry | null = null;

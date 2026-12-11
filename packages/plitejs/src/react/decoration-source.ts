@@ -912,6 +912,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   let viewStateEpoch = 0;
   let ownerSources: readonly ExactSource[] | null =
     initialSources.length > 0 ? initialSources : null;
+  let hasNotifiedOwnerSources = false;
+  let lastNotifiedOwnerSources: readonly ExactSource[] | null = ownerSources;
   let providerSources = initialSources;
   const registeredSources = new Map<symbol, ExactSource>();
   let sourceStates: Array<DecorationSourceState<E, TWidget>> = [];
@@ -3211,7 +3213,15 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       };
     },
     notifyOwnerSources() {
-      if (destroyed || ownerSourcesListeners.size === 0) return;
+      if (destroyed) return;
+      if (!hasNotifiedOwnerSources) {
+        hasNotifiedOwnerSources = true;
+        lastNotifiedOwnerSources = ownerSources;
+        return;
+      }
+      if (lastNotifiedOwnerSources === ownerSources) return;
+      lastNotifiedOwnerSources = ownerSources;
+      if (ownerSourcesListeners.size === 0) return;
 
       for (const listener of [...ownerSourcesListeners]) {
         listener();
@@ -3247,7 +3257,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       ownerSources = nextSources;
     },
     setSources(nextSources) {
-      if (destroyed) return;
+      if (destroyed || providerSources === nextSources) return;
       providerSources = nextSources;
       reconcileAllSources();
     },

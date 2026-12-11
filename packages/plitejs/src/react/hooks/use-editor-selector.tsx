@@ -719,8 +719,3 @@ export function useEditorSelectorContext() {
 
   return { selectorContext, onChange };
 }
-
-export function useFlushDeferredSelectorsOnRender() {
-  const { flushDeferred } = useRequiredEditorSelectorContext();
-  useIsomorphicLayoutEffect(flushDeferred);
-}

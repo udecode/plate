@@ -582,7 +582,7 @@ export const createBlockFlowHostController = ({
     );
 
     const unsubscribeViewState = subscribeEditorViewState(editor, (change) => {
-      if (!isActive()) return;
+      if (!isActive() || change === 'focused') return;
       const isCompositionChange =
         change === 'composing' || change === 'composition';
 

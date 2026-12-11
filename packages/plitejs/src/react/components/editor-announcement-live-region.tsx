@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useCallback, useRef } from 'react';
 
 import type { Editor, Value } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
@@ -13,7 +13,6 @@ import {
   pageOf,
 } from '../../dom/utils/dom';
 import { getMountedEditableDOMRuntimes } from '../editable/editable-dom-runtime';
-import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 
 const VISUALLY_HIDDEN_CSS =
@@ -523,29 +522,30 @@ export const EditorAnnouncementLiveRegion = <
 }: {
   editor: Editor<V, TPlugins>;
 }) => {
-  const anchorRef = useRef<HTMLSpanElement>(null);
+  const owner = getEditorRuntimeOwner(editor);
+  const releaseRef = useRef<(() => void) | null>(null);
+  const bindAnchor = useCallback(
+    (anchor: HTMLSpanElement | null) => {
+      releaseRef.current?.();
+      releaseRef.current = null;
+      if (!anchor) return;
+      let announcer = ANNOUNCERS.get(owner);
 
-  useIsomorphicLayoutEffect(() => {
-    const anchor = anchorRef.current;
-
-    if (!anchor) return undefined;
-    const owner = getEditorRuntimeOwner(editor);
-    let announcer = ANNOUNCERS.get(owner);
-
-    if (!announcer) {
-      announcer = createAnnouncer(owner);
-      ANNOUNCERS.set(owner, announcer);
-    }
-
-    return announcer.registerAnchor(anchor);
-  }, [editor]);
+      if (!announcer) {
+        announcer = createAnnouncer(owner);
+        ANNOUNCERS.set(owner, announcer);
+      }
+      releaseRef.current = announcer.registerAnchor(anchor);
+    },
+    [owner]
+  );
 
   return (
     <span
       data-editor-live-region-anchor=""
       data-editor-root-chrome-ignore="true"
       hidden
-      ref={anchorRef}
+      ref={bindAnchor}
     />
   );
 };

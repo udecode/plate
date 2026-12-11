@@ -85,26 +85,6 @@ export const sameMarks = (
   );
 };
 
-export const samePath = (left: Path | null, right: Path | null) =>
-  left === right ||
-  (left != null &&
-    right != null &&
-    left.length === right.length &&
-    left.every((part, index) => part === right[index]));
-
-export const sameZeroWidth = (
-  left: ZeroWidthOptions | undefined,
-  right: ZeroWidthOptions | undefined
-) =>
-  left === right ||
-  (left != null &&
-    right != null &&
-    left.includeSentinel === right.includeSentinel &&
-    left.isLineBreak === right.isLineBreak &&
-    left.isMarkPlaceholder === right.isMarkPlaceholder &&
-    left.isVoid === right.isVoid &&
-    left.length === right.length);
-
 export const RenderCallback = <TProps,>({
   props,
   render,

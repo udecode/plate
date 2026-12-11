@@ -1,7 +1,6 @@
 import React, {
   Component,
   use,
-  useCallback,
   useContext,
   useInsertionEffect,
   useMemo,
@@ -32,9 +31,11 @@ import {
   readShownPreview,
 } from '../../core/authored-runtime';
 import { isRootSelectionChanged } from '../../core/commit';
+import { subscribePublishedCommits } from '../../core/commit-publication';
 import { isDocumentView } from '../../core/document-view-read';
 import { startOwnedEditor } from '../../core/editor-owner';
 import { getEditorRuntimeRoot } from '../../core/editor-runtime';
+import { runCleanupsLifo } from '../../core/editor-view-lifetime';
 import { composeLenses } from '../../core/lens';
 import { getEditorViewLens, isEditorLensView } from '../../core/lens-host';
 import { runEditorObserver } from '../../core/lifecycle-error';
@@ -46,6 +47,7 @@ import {
   getLastDeliveredCommitVersion,
   runWithObserverDrainGuard,
 } from '../../core/public-state';
+import { registerSlotCarryHost } from '../../core/root-target';
 import {
   retainPresentation,
   type ViewPresentation,
@@ -78,6 +80,7 @@ import {
   createPliteDecorationManager,
   type DecorationSource,
 } from '../decoration-source';
+import { clearHistoryFocusWait } from '../editable/history-focus';
 import {
   failInvariant,
   getEditorRuntime,
@@ -108,7 +111,6 @@ import {
   PliteRuntimeContext,
   type PliteRuntimeContextValue,
   type PliteRuntimeProviderValue,
-  RuntimeModelCommitSubscriber,
   useEditorRuntimeProviderState,
   useOptionalPliteRuntimeContext,
   useSurfaceRuntimeScopeValue,
@@ -141,17 +143,8 @@ type PliteChangeCallbacks<E extends ReactEditorType<any, any>> = {
   onValueChange?: (context: ValueChangeContext<E>) => void;
 };
 
-const useCommittedChangeCallbackCell = <E extends ReactEditorType<any, any>>(
-  callbacks: PliteChangeCallbacks<E>
-) => {
-  const cell = useRef(callbacks);
-
-  useInsertionEffect(() => {
-    cell.current = callbacks;
-  }, [callbacks, cell]);
-
-  return cell;
-};
+const NOOP_UNSUB = () => {};
+const subscribeNoop = () => NOOP_UNSUB;
 
 /** Canonical commit payload observed by a Plite React provider. */
 export type CommitContext<
@@ -386,24 +379,26 @@ const usePreparedEditorRootViewProps = <
     editor !== owner
       ? editor
       : undefined;
-  const subscribeUncontrolledReadOnly = useCallback(
-    (onStoreChange: () => void) => {
-      if (!uncontrolledReadOnlySource) return () => {};
-      const stopShared = subscribeSharedEditorViewState(
-        uncontrolledReadOnlySource,
-        'readOnly',
-        onStoreChange
-      );
-      const stopOwn = subscribeOwnViewReadOnlyChange(
-        uncontrolledReadOnlySource,
-        onStoreChange
-      );
+  const subscribeUncontrolledReadOnly = useMemo(
+    () =>
+      uncontrolledReadOnlySource
+        ? (onStoreChange: () => void) => {
+            const stopShared = subscribeSharedEditorViewState(
+              uncontrolledReadOnlySource,
+              'readOnly',
+              onStoreChange
+            );
+            const stopOwn = subscribeOwnViewReadOnlyChange(
+              uncontrolledReadOnlySource,
+              onStoreChange
+            );
 
-      return () => {
-        stopOwn();
-        stopShared();
-      };
-    },
+            return () => {
+              stopOwn();
+              stopShared();
+            };
+          }
+        : subscribeNoop,
     [uncontrolledReadOnlySource]
   );
   const readUncontrolledReadOnly = () =>
@@ -466,22 +461,21 @@ const OwnedEditorRootContent = <
   }
 ) => {
   const { owner, viewInput } = usePreparedEditorRootViewProps(props);
-  const { defaultScope, handleSelectorChange, provider } =
+  const { defaultScope, handleSelectorChange, provider, providerHost } =
     useEditorRuntimeProviderState(owner);
   const viewTree = useEditorRuntimeViewRender(
     viewInput,
     defaultScope,
     provider,
-    true
+    true,
+    owner,
+    handleSelectorChange,
+    providerHost
   );
 
   return (
     <>
       <EditorAnnouncementLiveRegion editor={owner} />
-      <RuntimeModelCommitSubscriber
-        editor={owner}
-        onChange={handleSelectorChange}
-      />
       {viewTree}
     </>
   );
@@ -511,7 +505,12 @@ const useEditorRuntimeViewRender = <
   }: EditorRuntimeViewProps<E>,
   runtimeContext: PliteRuntimeContextValue,
   providerOverride?: PliteRuntimeProviderValue,
-  isOwnedRoot = false
+  isOwnedRoot = false,
+  providerOwner?: E,
+  onProviderChange?: ReturnType<typeof useEditorSelectorContext>['onChange'],
+  providerHost?: ReturnType<
+    typeof useEditorRuntimeProviderState
+  >['providerHost']
 ) => {
   const {
     getView,
@@ -592,85 +591,6 @@ const useEditorRuntimeViewRender = <
       },
     [ownSlotInstance, paneKey, runtimeOwner, viewRoot]
   );
-  const viewInstanceRef = useRef(descendantInstanceContext);
-
-  // Insertion effects survive StrictMode replays and Activity hides, so a
-  // surface keeps its resting carets until it really unmounts.
-  useInsertionEffect(() => {
-    const releasePresentation = retainPresentation(viewPresentation);
-    const leaveLockScope = joinViewLockScope(lockScope, reactEditor);
-
-    return () => {
-      leaveLockScope();
-      linkViewLockScope(lockScope, undefined);
-      setEditorReadOnly(reactEditor, true);
-      releasePresentation();
-    };
-  }, [lockScope, reactEditor, viewPresentation]);
-  useInsertionEffect(() => {
-    setViewLockScopeLocked(lockScope, readOnly);
-    setEditorReadOnly(reactEditor, readOnly);
-    linkViewLockScope(lockScope, lockLink);
-    viewInstanceRef.current = descendantInstanceContext;
-  }, [descendantInstanceContext, lockLink, lockScope, reactEditor, readOnly]);
-  useInsertionEffect(
-    () => registerHistoryStepView(reactEditor, viewRoot),
-    [reactEditor, registerHistoryStepView, viewRoot]
-  );
-  useIsomorphicLayoutEffect(() => {
-    const stopSelection = mountPliteViewSelection(reactEditor);
-    const stopRegister = registerViewEditor(
-      reactEditor,
-      viewRoot,
-      viewInstanceRef.current
-    );
-
-    return () => {
-      stopRegister();
-      stopSelection();
-    };
-  }, [reactEditor, registerViewEditor, viewRoot]);
-  useIsomorphicLayoutEffect(() => {
-    if (authored) requestAuthoredView(reactEditor, authored);
-    // Equivalent inline props must preserve a mode changed by view commands.
-  }, [
-    authored &&
-      (authored.intent !== undefined ? authored.intent : authored.preview),
-    reactEditor,
-  ]);
-  useIsomorphicLayoutEffect(() => {
-    if (!authoredSource) return undefined;
-
-    let lastKey = readAuthoredViewKey(authoredSource);
-    const initial = readAuthoredView(authoredSource);
-
-    if (initial && readAuthoredViewKey(reactEditor) !== lastKey) {
-      requestAuthoredView(reactEditor, initial);
-    }
-
-    return subscribeSharedEditorViewState(authoredSource, 'authored', () => {
-      const next = readAuthoredView(authoredSource);
-      const nextKey = readAuthoredViewKey(authoredSource);
-
-      if (!next || nextKey === lastKey) return;
-      lastKey = nextKey;
-      requestAuthoredView(reactEditor, next);
-    });
-  }, [authoredSource, reactEditor]);
-  // An insertion effect may not schedule updates, so the lock's notice goes
-  // out here, before the commit that wrote it ends.
-  useIsomorphicLayoutEffect(() => {
-    updateViewInstance(reactEditor, descendantInstanceContext);
-    flushEditorViewState(reactEditor);
-    flushViewLockScope(lockScope);
-  }, [
-    descendantInstanceContext,
-    lockLink,
-    lockScope,
-    reactEditor,
-    readOnly,
-    updateViewInstance,
-  ]);
   const ownContentRootOwner =
     contentRootOwner &&
     ownSlotInstance &&
@@ -701,11 +621,199 @@ const useEditorRuntimeViewRender = <
         : (decorations ?? EMPTY_DECORATIONS),
     [decorations, hasViewSelection, viewSelectionDecoration]
   );
-  const decorationManager = usePliteDecorationManager(
-    reactEditor,
-    allDecorations,
-    decorations
+  const decorationManager = useMemo(
+    () => createPliteDecorationManager(reactEditor, allDecorations),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Sources reconcile through setSources; manager lifetime follows only the editor runtime.
+    [reactEditor]
   );
+  // Keep ownerSources readable synchronously during render for nested content roots.
+  decorationManager.setOwnerSources(decorations);
+
+  const viewInstanceRef = useRef(descendantInstanceContext);
+  const changeCallbacksRef = useRef<PliteChangeCallbacks<E>>({
+    onCommit,
+    onSelectionChange,
+    onValueChange,
+  });
+  const insertionHostRef = useRef({
+    lifecycleVersion: 0,
+    manager: decorationManager,
+  });
+  const [layoutSync] = useState(() => {
+    let prevAuthoredEditor: E | undefined;
+    let prevAuthoredKey: unknown;
+    let prevAuthoredSource: AnyEditor | undefined;
+    let prevAuthoredSourceEditor: E | undefined;
+    let stopAuthoredSource: (() => void) | null = null;
+
+    return {
+      reset() {
+        stopAuthoredSource?.();
+        stopAuthoredSource = null;
+        prevAuthoredSource = undefined;
+        prevAuthoredSourceEditor = undefined;
+      },
+      syncAuthored(
+        nextEditor: E,
+        nextAuthored: typeof authored,
+        nextAuthoredKey: unknown,
+        nextAuthoredSource: AnyEditor | undefined
+      ) {
+        if (
+          prevAuthoredKey !== nextAuthoredKey ||
+          prevAuthoredEditor !== nextEditor
+        ) {
+          prevAuthoredKey = nextAuthoredKey;
+          prevAuthoredEditor = nextEditor;
+          if (nextAuthored) requestAuthoredView(nextEditor, nextAuthored);
+        }
+
+        if (
+          prevAuthoredSource !== nextAuthoredSource ||
+          prevAuthoredSourceEditor !== nextEditor
+        ) {
+          stopAuthoredSource?.();
+          stopAuthoredSource = null;
+          prevAuthoredSource = nextAuthoredSource;
+          prevAuthoredSourceEditor = nextEditor;
+          if (nextAuthoredSource) {
+            let lastKey = readAuthoredViewKey(nextAuthoredSource);
+            const initial = readAuthoredView(nextAuthoredSource);
+
+            if (initial && readAuthoredViewKey(nextEditor) !== lastKey) {
+              requestAuthoredView(nextEditor, initial);
+            }
+            stopAuthoredSource = subscribeSharedEditorViewState(
+              nextAuthoredSource,
+              'authored',
+              () => {
+                const next = readAuthoredView(nextAuthoredSource);
+                const nextKey = readAuthoredViewKey(nextAuthoredSource);
+
+                if (!next || nextKey === lastKey) return;
+                lastKey = nextKey;
+                requestAuthoredView(nextEditor, next);
+              }
+            );
+          }
+        }
+      },
+    };
+  });
+
+  // Phase 1 (insertion): registrations that survive StrictMode replays and
+  // Activity hides, torn down in one LIFO chain on real unmount.
+  useInsertionEffect(() => {
+    insertionHostRef.current.manager = decorationManager;
+    insertionHostRef.current.lifecycleVersion += 1;
+    const { lifecycleVersion } = insertionHostRef.current;
+    const stopHistory = providerHost?.historyStepViews.subscribe();
+    const stopCarryHost = providerHost
+      ? registerSlotCarryHost(
+          providerHost.runtime,
+          providerHost.slotArrivalHost
+        )
+      : undefined;
+    const stopCommit = providerHost
+      ? providerHost.runtime.subscribeCommit(
+          providerHost.slotArrivalHost.onCommit
+        )
+      : undefined;
+    const releasePresentation = retainPresentation(viewPresentation);
+    const leaveLockScope = joinViewLockScope(lockScope, reactEditor);
+    registerHistoryStepView(reactEditor, viewRoot);
+    const unmountDecorations = decorationManager.mount();
+
+    return () => {
+      runCleanupsLifo(
+        [
+          releasePresentation,
+          () => {
+            setEditorReadOnly(reactEditor, true);
+            linkViewLockScope(lockScope, undefined);
+            leaveLockScope();
+          },
+          () => {
+            unmountDecorations();
+            queueMicrotask(() => {
+              if (
+                insertionHostRef.current.manager !== decorationManager ||
+                insertionHostRef.current.lifecycleVersion === lifecycleVersion
+              ) {
+                decorationManager.destroy();
+              }
+            });
+          },
+        ],
+        'EditorRootInsertion'
+      );
+      if (providerHost) {
+        stopCommit?.();
+        stopCarryHost?.();
+        providerHost.slotArrivalHost.clear();
+        clearHistoryFocusWait(providerHost.historyStepViews);
+        stopHistory?.();
+      }
+    };
+  }, [
+    decorationManager,
+    lockScope,
+    providerHost,
+    reactEditor,
+    registerHistoryStepView,
+    viewPresentation,
+    viewRoot,
+  ]);
+  useInsertionEffect(() => {
+    setViewLockScopeLocked(lockScope, readOnly);
+    setEditorReadOnly(reactEditor, readOnly);
+    linkViewLockScope(lockScope, lockLink);
+    viewInstanceRef.current = descendantInstanceContext;
+    changeCallbacksRef.current = {
+      onCommit,
+      onSelectionChange,
+      onValueChange,
+    };
+  }, [
+    descendantInstanceContext,
+    lockLink,
+    lockScope,
+    onCommit,
+    onSelectionChange,
+    onValueChange,
+    reactEditor,
+    readOnly,
+  ]);
+
+  // Phase 2 (layout): view registrations and reactive sync that clean up on
+  // Activity hide and reconnect on reveal.
+  useIsomorphicLayoutEffect(() => {
+    const stopSelection = mountPliteViewSelection(reactEditor);
+    const stopRegister = registerViewEditor(
+      reactEditor,
+      viewRoot,
+      viewInstanceRef.current
+    );
+
+    return () => {
+      layoutSync.reset();
+      stopRegister();
+      stopSelection();
+    };
+  }, [layoutSync, reactEditor, registerViewEditor, viewRoot]);
+
+  const authoredKey =
+    authored &&
+    (authored.intent !== undefined ? authored.intent : authored.preview);
+
+  useIsomorphicLayoutEffect(() => {
+    layoutSync.syncAuthored(reactEditor, authored, authoredKey, authoredSource);
+    decorationManager.setSources(allDecorations);
+    decorationManager.notifyOwnerSources();
+    updateViewInstance(reactEditor, descendantInstanceContext);
+    flushEditorViewState(reactEditor);
+    flushViewLockScope(lockScope);
+  });
   const activeProvider =
     providerOverride ??
     parentViewContext?.provider ??
@@ -721,10 +829,11 @@ const useEditorRuntimeViewRender = <
   const readOnlyScope = useMemo<ReadOnlyScope>(
     () => ({
       explicitOverride: nextExplicitReadOnly,
+      hasViewSelection,
       readOnly,
       viewLockScope: lockScope,
     }),
-    [lockScope, nextExplicitReadOnly, readOnly]
+    [hasViewSelection, lockScope, nextExplicitReadOnly, readOnly]
   );
   const contentRootContextValue = useMemo(
     () => ({
@@ -806,11 +915,11 @@ const useEditorRuntimeViewRender = <
         scope={lockScope}
       />
       <FirstChildViewStart
+        changeCallbacksRef={changeCallbacksRef}
         editor={reactEditor}
         onChange={onChange}
-        onCommit={onCommit}
-        onSelectionChange={onSelectionChange}
-        onValueChange={onValueChange}
+        onProviderChange={onProviderChange}
+        providerOwner={providerOwner}
         root={viewRoot}
       />
       <PliteRuntimeContext value={surfaceRuntimeScope}>
@@ -862,26 +971,6 @@ class ViewReadOnlyLock extends Component<{
   }
 }
 
-type ChangeCallbacksInput<E extends ReactEditorType<any, any>> = {
-  editor: E;
-  onChange: ReturnType<typeof useEditorSelectorContext>['onChange'];
-  onCommit?: (context: CommitContext<E>) => void;
-  onSelectionChange?: (context: SelectionChangeContext<E>) => void;
-  onValueChange?: (context: ValueChangeContext<E>) => void;
-  root: RootKey;
-};
-
-const FirstChildViewStart = <E extends ReactEditorType<any, any>>(
-  props: ChangeCallbacksInput<E>
-) => {
-  usePliteChangeCallbacks(props);
-  useIsomorphicLayoutEffect(() => {
-    startOwnedEditor(props.editor);
-  }, [props.editor]);
-
-  return null;
-};
-
 const readFastLastCommit = (target: AnyEditor): EditorCommit | null => {
   if (isDocumentView(target)) return null;
   if (isEditorLensView(target)) return target.read.lastCommit();
@@ -890,35 +979,36 @@ const readFastLastCommit = (target: AnyEditor): EditorCommit | null => {
   return commit ? getAuthoredViewCommit(target, commit) : null;
 };
 
-const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
+const FirstChildViewStart = <E extends ReactEditorType<any, any>>({
+  changeCallbacksRef,
   editor,
   onChange,
-  onCommit,
-  onSelectionChange,
-  onValueChange,
+  onProviderChange,
+  providerOwner,
   root,
-}: ChangeCallbacksInput<E>) => {
-  const changeCallbacks = useMemo(
-    () => ({ onCommit, onSelectionChange, onValueChange }),
-    [onCommit, onSelectionChange, onValueChange]
-  );
-  const changeCallbacksCell = useCommittedChangeCallbackCell(changeCallbacks);
+}: {
+  changeCallbacksRef: React.RefObject<PliteChangeCallbacks<E>>;
+  editor: E;
+  onChange: ReturnType<typeof useEditorSelectorContext>['onChange'];
+  onProviderChange?: ReturnType<typeof useEditorSelectorContext>['onChange'];
+  providerOwner?: E;
+  root: RootKey;
+}) => {
   const editorBaseline = useMemo(
     () => ({
       commitVersion: readFastLastCommit(editor)?.version ?? 0,
+      providerVersion: providerOwner
+        ? (getLastCommit(providerOwner)?.version ?? 0)
+        : 0,
       snapshot: editorGetSnapshot(editor),
     }),
-    [editor]
+    [editor, providerOwner]
   );
-  const [lastSnapshotRef] = useState(() => ({
-    current: editorBaseline.snapshot,
-  }));
-  const [lastVersionRef] = useState(() => ({
-    current: editorBaseline.commitVersion,
-  }));
-  const [queueBaselineRef] = useState<{
-    current: typeof editorBaseline | null;
-  }>(() => ({ current: null }));
+  const lastSnapshotRef = useRef(editorBaseline.snapshot);
+  const lastVersionRef = useRef(editorBaseline.commitVersion);
+  const lastProviderVersionRef = useRef(editorBaseline.providerVersion);
+  const queueBaselineRef = useRef<typeof editorBaseline | null>(null);
+  const startedEditorRef = useRef<E | null>(null);
 
   useIsomorphicLayoutEffect(() => {
     // Strict Mode and Activity reconnect this effect; a commit it already
@@ -927,7 +1017,24 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
       queueBaselineRef.current = editorBaseline;
       lastSnapshotRef.current = editorBaseline.snapshot;
       lastVersionRef.current = editorBaseline.commitVersion;
+      lastProviderVersionRef.current = editorBaseline.providerVersion;
     }
+
+    const unsubscribeProvider =
+      providerOwner && onProviderChange
+        ? subscribePublishedCommits(
+            providerOwner,
+            (commit) => {
+              if (commit.version <= lastProviderVersionRef.current) return;
+              lastProviderVersionRef.current = commit.version;
+              onProviderChange(
+                commit,
+                getSchemaInvalidatedNodeKeys(providerOwner, commit)
+              );
+            },
+            { catchUpFromVersion: lastProviderVersionRef.current }
+          )
+        : null;
 
     const publishContextChange = (
       commit: EditorCommit,
@@ -955,56 +1062,26 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
         !SelectionApi.equals(previousSnapshot.selection, snapshot.selection);
       lastSnapshotRef.current = snapshot;
 
-      const context = {
-        commit,
-        editor,
-        snapshot,
-      } as CommitContext<E>;
+      const notify = (fn: (() => void) | undefined) => {
+        if (fn) runEditorObserver(editor, 'commit-listener', fn, 'EditorRoot');
+      };
+      const context = { commit, editor, snapshot } as CommitContext<E>;
       const {
         onCommit: innerOnCommit,
         onSelectionChange: innerOnSelectionChange,
         onValueChange: innerOnValueChange,
-      } = changeCallbacksCell.current;
+      } = changeCallbacksRef.current;
 
-      if (innerOnCommit) {
-        runEditorObserver(
-          editor,
-          'commit-listener',
-          () => {
-            innerOnCommit(context);
-          },
-          'EditorRoot'
-        );
-      }
-
+      notify(innerOnCommit ? () => innerOnCommit(context) : undefined);
       if (valueChanged && innerOnValueChange) {
         const value = (getCommitDocumentValue(commit) ??
           editor.read.value()) as EditorDocumentValue<ReadValue<ValueOf<E>>>;
 
-        runEditorObserver(
-          editor,
-          'commit-listener',
-          () => {
-            innerOnValueChange({
-              ...context,
-              value,
-            });
-          },
-          'EditorRoot'
-        );
+        notify(() => innerOnValueChange({ ...context, value }));
       }
-
       if (selectionChanged && innerOnSelectionChange) {
-        runEditorObserver(
-          editor,
-          'commit-listener',
-          () => {
-            innerOnSelectionChange({
-              ...context,
-              selection: snapshot.selection,
-            });
-          },
-          'EditorRoot'
+        notify(() =>
+          innerOnSelectionChange({ ...context, selection: snapshot.selection })
         );
       }
     };
@@ -1048,63 +1125,25 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
       });
     }
 
+    if (startedEditorRef.current !== editor) {
+      startedEditorRef.current = editor;
+      startOwnedEditor(editor);
+    }
+
     return () => {
-      unsubscribe();
       unsubscribeView();
+      unsubscribe();
+      unsubscribeProvider?.();
     };
   }, [
-    changeCallbacksCell,
-    lastVersionRef,
-    onChange,
+    changeCallbacksRef,
     editor,
     editorBaseline,
+    onChange,
+    onProviderChange,
+    providerOwner,
     root,
   ]);
-};
 
-const usePliteDecorationManager = <E,>(
-  editor: E,
-  sources: ReadonlyArray<DecorationSource<E, React.ReactNode>> | null,
-  ownerSources: ReadonlyArray<DecorationSource<E, React.ReactNode>> | null
-) => {
-  const manager = useMemo(
-    () => createPliteDecorationManager(editor, sources ?? []),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Sources reconcile through setSources; manager lifetime follows only the editor runtime.
-    [editor]
-  );
-  // Keep ownerSources readable synchronously during render for nested content roots.
-  manager.setOwnerSources(ownerSources);
-  const lastOwnerSourcesRef = useRef(ownerSources);
-  const lifecycleVersionRef = useRef(0);
-  const currentManagerRef = useRef(manager);
-
-  useIsomorphicLayoutEffect(() => {
-    manager.setSources(sources ?? []);
-  }, [manager, sources]);
-  useIsomorphicLayoutEffect(() => {
-    if (lastOwnerSourcesRef.current !== ownerSources) {
-      lastOwnerSourcesRef.current = ownerSources;
-      manager.notifyOwnerSources();
-    }
-  }, [manager, ownerSources]);
-  useInsertionEffect(() => {
-    currentManagerRef.current = manager;
-    lifecycleVersionRef.current += 1;
-    const lifecycleVersion = lifecycleVersionRef.current;
-    const unmount = manager.mount();
-
-    return () => {
-      unmount();
-      queueMicrotask(() => {
-        if (
-          currentManagerRef.current !== manager ||
-          lifecycleVersionRef.current === lifecycleVersion
-        ) {
-          manager.destroy();
-        }
-      });
-    };
-  }, [manager]);
-
-  return manager;
+  return null;
 };

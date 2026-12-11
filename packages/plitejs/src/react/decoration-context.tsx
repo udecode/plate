@@ -8,7 +8,6 @@ import {
   type DecorationSlice,
   type DecorationSource,
   EMPTY_CONTAINER_BLOCK_DECORATIONS,
-  EMPTY_TEXT_STRUCTURAL_DECORATIONS,
   type ResolvedAtomicInterval,
   type ResolvedBlockFold,
   type TextStructuralDecorations,
@@ -70,11 +69,7 @@ export type PliteDecorationStore = Readonly<{
 export const useDecorationManager = (): PliteDecorationStore | null =>
   useOptionalPliteViewContext()?.decorationManager ?? null;
 
-const EMPTY_DECORATIONS = Object.freeze([]) as readonly DecorationSlice[];
 const subscribeEmpty = () => () => {};
-const getEmptySnapshot = () => EMPTY_DECORATIONS;
-const getEmptyTextStructural = () =>
-  EMPTY_TEXT_STRUCTURAL_DECORATIONS as TextStructuralDecorations<ReactNode>;
 const getEmptyBlockDecorations = () =>
   EMPTY_CONTAINER_BLOCK_DECORATIONS as ContainerBlockDecorations<ReactNode>;
 const getNull = () => null;
@@ -97,52 +92,6 @@ export const useOwnerDecorationSources = (): ReadonlyArray<
     manager ? subscribe : subscribeEmpty,
     manager ? getSnapshot : getNull,
     manager ? getSnapshot : getNull
-  );
-};
-
-export const usePliteDecorationEntries = (nodeKey: NodeKey | null) => {
-  const manager = useDecorationManager();
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      nodeKey && manager
-        ? manager.subscribeNodeKey(nodeKey, listener)
-        : subscribeEmpty(),
-    [manager, nodeKey]
-  );
-  const getSnapshot = useCallback(
-    () =>
-      nodeKey && manager ? manager.getNodeSnapshot(nodeKey) : EMPTY_DECORATIONS,
-    [manager, nodeKey]
-  );
-
-  return useSyncExternalStore(
-    manager ? subscribe : subscribeEmpty,
-    manager ? getSnapshot : getEmptySnapshot,
-    manager ? getSnapshot : getEmptySnapshot
-  );
-};
-
-export const usePliteTextStructuralDecorations = (nodeKey: NodeKey | null) => {
-  const manager = useDecorationManager();
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      nodeKey && manager
-        ? manager.subscribeTextStructural(nodeKey, listener)
-        : subscribeEmpty(),
-    [manager, nodeKey]
-  );
-  const getSnapshot = useCallback(
-    () =>
-      nodeKey && manager
-        ? manager.getTextStructuralSnapshot(nodeKey)
-        : getEmptyTextStructural(),
-    [manager, nodeKey]
-  );
-
-  return useSyncExternalStore(
-    manager ? subscribe : subscribeEmpty,
-    manager ? getSnapshot : getEmptyTextStructural,
-    manager ? getSnapshot : getEmptyTextStructural
   );
 };
 

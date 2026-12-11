@@ -26,6 +26,7 @@ import { useOptionalPliteRuntimeContext } from './use-plite-runtime';
 
 export type ReadOnlyScope = Readonly<{
   explicitOverride: boolean | undefined;
+  hasViewSelection?: boolean;
   readOnly: boolean | undefined;
   viewLockScope: ViewLockScope | undefined;
 }>;
@@ -71,11 +72,12 @@ export const EditorReadOnlyProvider = ({
   const nextScope = useMemo<ReadOnlyScope>(
     () => ({
       explicitOverride: readOnly,
+      hasViewSelection: inheritedScope.hasViewSelection,
       readOnly,
       viewLockScope:
         readOnly === undefined ? inheritedScope.viewLockScope : undefined,
     }),
-    [inheritedScope.viewLockScope, readOnly]
+    [inheritedScope.hasViewSelection, inheritedScope.viewLockScope, readOnly]
   );
 
   return createElement(

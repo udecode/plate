@@ -1,7 +1,6 @@
 import React, {
   useCallback,
   useContext,
-  useEffect,
   useInsertionEffect,
   useMemo,
   useReducer,
@@ -39,10 +38,7 @@ import type {
   EditableRepairRequest,
   InputIntent,
 } from '../editable/input-controller';
-import {
-  guardForeignSurfaceEvents,
-  registerEnclosingEditableRuntime,
-} from '../editable/interaction-owner';
+import { guardForeignSurfaceEvents } from '../editable/interaction-owner';
 import {
   getSelectionDOMRange,
   subscribeSharedEditorViewState,
@@ -62,26 +58,28 @@ import {
   ReadOnlyScopeContext,
   type ReadOnlyScope,
 } from '../hooks/use-editor-read-only';
-import {
-  useFlushDeferredSelectorsOnRender,
-  useRequiredEditorSelectorContext,
-} from '../hooks/use-editor-selector';
-import { useHydrated } from '../hooks/use-hydrated';
+import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
+import { useImperativeTextFlow, useRootHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
   PliteRuntimeContext,
   useEditingAreaRuntimeContextValue,
   useOptionalPliteRuntimeContext,
 } from '../hooks/use-plite-runtime';
+import type { PliteInactiveSelectionStore } from '../inactive-selection';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
 import { useOptionalPliteViewContext } from '../view-context';
-import { usePliteViewSelectionPresence } from '../view-selection-decoration';
 import type { MountedTopLevelRange } from '../viewport-commands';
+import type { EditorDOMSpec } from './editable-block-flow-spec';
 import {
   EditableDOMCommitFence,
   EditableDOMHostCommitFence,
 } from './editable-dom-commit-fence';
+import {
+  type EditableBlockEnv,
+  EditableBlockEnvContext,
+} from './editable-text-flow';
 
 export type EditableViewportScrollAlign = 'auto' | 'center' | 'end' | 'start';
 
@@ -154,7 +152,13 @@ export const EditableDOMRoot = (
   props: {
     children?: React.ReactNode;
     deferNativeTextInputRepair?: boolean;
+    domSpecElement?: EditorDOMSpec<any>['element'];
     effectiveRole?: string | null;
+    hasStructuralDecorations?: boolean;
+    inactiveSelection?: {
+      sourceId: string;
+      store: PliteInactiveSelectionStore;
+    } | null;
     isFlowVirtualized?: boolean;
     viewportRuntime?: EditableViewportRuntime | null;
     ignoreBlankEditableRootClicks?: boolean;
@@ -166,6 +170,8 @@ export const EditableDOMRoot = (
     onDropResult?: (result: EditableDropResult) => void;
     onPasteResult?: (result: EditablePasteResult) => void;
     onPointerSelectionEnd?: EditablePointerSelectionEndHandler;
+    onSyncLayout?: () => void;
+    onUnmountCleanup?: () => void;
     readOnly?: boolean;
     scrollSelectionIntoView?: (
       editor: ReactRuntimeEditor,
@@ -183,18 +189,23 @@ export const EditableDOMRoot = (
     autoFocus,
     children: customChildren,
     deferNativeTextInputRepair = false,
+    domSpecElement,
     effectiveRole: precomputedEffectiveRole,
+    hasStructuralDecorations,
+    inactiveSelection = null,
     isFlowVirtualized = false,
     viewportRuntime = null,
     ignoreBlankEditableRootClicks = false,
     nodeSelectionFocus,
     onComposingChange,
-    onKeyDown: propsOnKeyDown,
-    onDOMBeforeInput: propsOnDOMBeforeInput,
+    onKeyDown,
+    onDOMBeforeInput,
     onHistoryReplay,
     onDropResult,
     onPasteResult,
     onPointerSelectionEnd,
+    onSyncLayout,
+    onUnmountCleanup,
     readOnly: readOnlyProp = false,
     scrollSelectionIntoView = defaultScrollSelectionIntoView,
     style: userStyle = {},
@@ -213,9 +224,9 @@ export const EditableDOMRoot = (
   const viewContext = useOptionalPliteViewContext();
   const editingAreaRuntime = useEditingAreaRuntimeContextValue();
   const inheritedReadOnlyScope = useContext(ReadOnlyScopeContext);
-
-  useFlushDeferredSelectorsOnRender();
-  const hasViewSelection = usePliteViewSelectionPresence(editor);
+  const hydrated = useRootHydrated();
+  const canRenderImperativeTextFlow = useImperativeTextFlow();
+  const hasViewSelection = Boolean(inheritedReadOnlyScope.hasViewSelection);
 
   const readOnlyPropRef = useRef(readOnlyProp);
   const committedReadOnlyRef = useRef<boolean | null>(null);
@@ -254,13 +265,8 @@ export const EditableDOMRoot = (
     });
   const viewportBackedSelection =
     explicitViewportBackedSelection || modelViewportBackedSelection;
-
-  useEffect(() => {
-    if (explicitViewportBackedSelection && !modelViewportBackedSelection) {
-      // oxlint-disable-next-line react-doctor/no-adjust-state-on-prop-change -- [P0 behavior-boundary] The explicit partial-selection flag is external runtime state; clear it only after the editor model catches up.
-      setExplicitViewportBackedSelection(false);
-    }
-  }, [explicitViewportBackedSelection, modelViewportBackedSelection]);
+  const shouldClearExplicitViewportSelection =
+    explicitViewportBackedSelection && !modelViewportBackedSelection;
 
   const liveProps: EditableSurfaceLiveProps = {
     autoFocus,
@@ -269,22 +275,26 @@ export const EditableDOMRoot = (
     decorationStore,
     deferNativeTextInputRepair,
     editorRoot,
+    enclosingRuntime,
     forwardedRef,
     ignoreBlankEditableRootClicks,
+    inactiveSelection,
     nestedHost: viewContext?.nestedHost,
     nodeSelectionFocus,
     onComposingChange,
-    onDOMBeforeInput: propsOnDOMBeforeInput,
+    onDOMBeforeInput,
     onDropResult,
     onHistoryReplay,
-    onKeyDown: propsOnKeyDown,
+    onKeyDown,
     onPasteResult,
     onPointerSelectionEnd,
+    onSyncLayout,
     readOnly,
     readOnlyProp,
     runtimeContext: pliteRuntimeContext,
     scrollSelectionIntoView,
     selectorContext,
+    shouldClearExplicitViewportSelection,
     usesNativeBlockFlow,
     viewportBackedSelection,
     viewportRuntime,
@@ -292,45 +302,93 @@ export const EditableDOMRoot = (
 
   const mountedRootRef = useRef<HTMLDivElement | null>(null);
 
-  const { controller, runtime } = useMemo(() => {
-    const nextRuntime = new EditableDOMRuntime({ editor });
-    const nextController = createEditableSurfaceController({
-      forceRender,
-      initialProps: liveProps,
-      mountedRootRef,
-      runtime: nextRuntime,
-      setComposing: setIsComposing,
-      setExplicitViewportBackedSelection,
-    });
-
-    return { controller: nextController, runtime: nextRuntime };
+  const controller = useMemo(
+    () =>
+      createEditableSurfaceController({
+        forceRender,
+        initialProps: liveProps,
+        mountedRootRef,
+        runtime: new EditableDOMRuntime({ editor }),
+        setComposing: setIsComposing,
+        setExplicitViewportBackedSelection,
+      }),
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- [P0 behavior-boundary] Editor identity owns the runtime and imperative surface controller; syncProps/syncLayout keep live props updated without recreating them.
-  }, [editor]);
+    [editor]
+  );
+  const { runtime } = controller;
 
+  const onUnmountCleanupRef = useRef(onUnmountCleanup);
+  const activeControllerRef = useRef<{
+    controller: typeof controller;
+    disconnect: (() => void) | null;
+  }>({ controller, disconnect: null });
+
+  // Phase 1 (insertion): Activity-surviving enclosing runtime & live prop sync.
+  useInsertionEffect(() => controller.mountInsertion(), [controller]);
   useInsertionEffect(() => {
     readOnlyPropRef.current = readOnlyProp;
     committedReadOnlyRef.current = readOnly;
+    onUnmountCleanupRef.current = onUnmountCleanup;
     controller.syncProps(liveProps);
-
-    return registerEnclosingEditableRuntime(runtime, enclosingRuntime);
   });
 
-  useIsomorphicLayoutEffect(() => controller.connect(), [controller]);
+  // Phase 2 (layout): mount-lifetime focus guard + controller LIFO chain.
   useIsomorphicLayoutEffect(() => {
+    const releaseUnmountFocus = connectEditableUnmountFocus(mountedRootRef);
+    const active = activeControllerRef.current;
+
+    active.disconnect = active.controller.connect();
+
+    return () => {
+      active.controller.runtime.restorePrunedLineBeforeUnbind();
+      active.disconnect?.();
+      active.disconnect = null;
+      onUnmountCleanupRef.current?.();
+      releaseUnmountFocus();
+    };
+  }, []);
+  useIsomorphicLayoutEffect(() => {
+    const active = activeControllerRef.current;
+
+    if (active.controller !== controller) {
+      active.disconnect?.();
+      active.controller = controller;
+      active.disconnect = controller.connect();
+    }
     controller.syncLayout();
   });
-  useIsomorphicLayoutEffect(
-    () => connectEditableUnmountFocus(mountedRootRef),
-    []
-  );
 
   const supportsBeforeInput = useSyncExternalStore(
     runtime.subscribeHostFacts,
     () => runtime.supportsBeforeInput,
     () => true
   );
-  const hydrated = useHydrated();
   const replacementInputFeaturesAllowed = !hydrated || supportsBeforeInput;
+  const blockEnv = useMemo<EditableBlockEnv | null>(
+    () =>
+      hasStructuralDecorations !== undefined
+        ? {
+            canRenderImperativeTextFlow,
+            decorationStore,
+            domSpecElement,
+            editableRuntime: runtime,
+            editor,
+            hasStructuralDecorations,
+            hydrated,
+            selectorContext,
+          }
+        : null,
+    [
+      canRenderImperativeTextFlow,
+      decorationStore,
+      domSpecElement,
+      editor,
+      hasStructuralDecorations,
+      hydrated,
+      runtime,
+      selectorContext,
+    ]
+  );
 
   const guardedAttributes = guardForeignSurfaceEvents(
     attributes,
@@ -360,11 +418,13 @@ export const EditableDOMRoot = (
   const editableReadOnlyScope = useMemo<ReadOnlyScope>(
     () => ({
       explicitOverride: inheritedReadOnlyScope.explicitOverride,
+      hasViewSelection: inheritedReadOnlyScope.hasViewSelection,
       readOnly,
       viewLockScope: inheritedReadOnlyScope.viewLockScope,
     }),
     [
       inheritedReadOnlyScope.explicitOverride,
+      inheritedReadOnlyScope.hasViewSelection,
       inheritedReadOnlyScope.viewLockScope,
       readOnly,
     ]
@@ -374,6 +434,14 @@ export const EditableDOMRoot = (
     !readOnly &&
     guardedAttributes.contentEditable !== false &&
     guardedAttributes.contentEditable !== 'false';
+
+  const wrappedChildren = blockEnv ? (
+    <EditableBlockEnvContext value={blockEnv}>
+      {customChildren}
+    </EditableBlockEnvContext>
+  ) : (
+    customChildren
+  );
 
   const surfaceElement = (
     <Component
@@ -427,10 +495,10 @@ export const EditableDOMRoot = (
     >
       <PliteRuntimeContext value={editingAreaRuntime}>
         {usesNativeBlockFlow ? (
-          customChildren
+          wrappedChildren
         ) : (
           <EditableDOMCommitFence runtime={runtime}>
-            {customChildren}
+            {wrappedChildren}
           </EditableDOMCommitFence>
         )}
       </PliteRuntimeContext>

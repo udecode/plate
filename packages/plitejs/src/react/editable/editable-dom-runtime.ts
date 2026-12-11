@@ -782,6 +782,7 @@ const teardownInteractiveRegistrations = (
 export class EditableDOMRuntime {
   readonly externalText = new ExternalTextRuntime(this);
   readonly historyStepPage = Symbol('history step page');
+  private readonly pendingNodeRefSyncs = new Set<() => void>();
   private renderContractValue: RenderContractMonitor | null = null;
   readonly androidInputManagerRef: MutableCell<
     AndroidInputManager | null | undefined
@@ -1600,7 +1601,9 @@ export class EditableDOMRuntime {
           }
         }
         if (ready.length > 0) {
+          this.claimReactCommit();
           runAllRuntimeSteps(ready);
+          this.flushPendingNodeRefSyncs();
         }
       },
       { key: 'composition-deferred-dom-write' }
@@ -1861,6 +1864,7 @@ export class EditableDOMRuntime {
   }
 
   prepareReactCommit(activeOnly = false): boolean {
+    this.restorePrunedLineBeforeUnbind();
     this.importUnreadPressCaret();
 
     return this.rootRuntime.prepareHostCommit(activeOnly);
@@ -1890,7 +1894,25 @@ export class EditableDOMRuntime {
     });
   }
 
+  enqueueNodeRefSync(sync: () => void) {
+    const shouldSchedule = this.pendingNodeRefSyncs.size === 0;
+
+    this.pendingNodeRefSyncs.add(sync);
+    if (shouldSchedule) {
+      queueMicrotask(() => this.flushPendingNodeRefSyncs());
+    }
+  }
+
+  flushPendingNodeRefSyncs() {
+    if (this.pendingNodeRefSyncs.size === 0) return;
+    const queued = [...this.pendingNodeRefSyncs];
+
+    this.pendingNodeRefSyncs.clear();
+    for (const sync of queued) sync();
+  }
+
   completeReactCommit(surfaceOnly = false) {
+    this.flushPendingNodeRefSyncs();
     if (!surfaceOnly) this.compositionLease.completeRender();
     this.rootRuntime.completeHostCommit();
     if (!surfaceOnly) IS_NODE_MAP_DIRTY.set(this.editorValue, false);
@@ -1910,6 +1932,7 @@ export class EditableDOMRuntime {
   }
 
   claimReactCommit() {
+    this.restorePrunedLineBeforeUnbind();
     this.rootRuntime.claimHostCommit();
   }
 

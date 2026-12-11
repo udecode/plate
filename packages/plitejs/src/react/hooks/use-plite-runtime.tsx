@@ -3,12 +3,10 @@ import React, {
   useCallback,
   useContext,
   useMemo,
-  useInsertionEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
-import ReactDOM from 'react-dom';
 
 import {
   type CompatibleEditorCommand,
@@ -25,7 +23,6 @@ import {
   type ValueOf,
 } from '../..';
 import { getAuthoredViewCommit } from '../../core/authored-runtime';
-import { subscribePublishedCommits } from '../../core/commit-publication';
 import { isDocumentView } from '../../core/document-view-read';
 import { assertEditorNotDestroyed } from '../../core/editor-lifetime';
 import {
@@ -63,7 +60,6 @@ import {
   readRootTarget,
   readRootViewContentUse,
   readRootViewUse,
-  registerSlotCarryHost,
   subscribeRootTarget,
   subscribeRootViewPresentation,
 } from '../../core/root-target';
@@ -90,10 +86,7 @@ import {
   type EditableHistoryReplay,
   getMountedEditableDOMRuntime,
 } from '../editable/editable-dom-runtime';
-import {
-  clearHistoryFocusWait,
-  completeHistoryFocus,
-} from '../editable/history-focus';
+import { completeHistoryFocus } from '../editable/history-focus';
 import type { HistoryGateScope } from '../editable/mutation-history';
 import {
   getEditorRuntime,
@@ -102,9 +95,7 @@ import {
   dispatchCommand,
   failInvariant,
   setEditorRuntime,
-  getLastCommit as editorGetLastCommit,
 } from '../editable/runtime-editor-api';
-import { getSchemaInvalidatedNodeKeys } from '../editable/schema-runtime-invalidation';
 import { subscribeTypedText } from '../editable/typed-text';
 import {
   createHistoryStepViews,
@@ -121,7 +112,6 @@ import type {
 } from '../plugin/with-react';
 import { MAIN_ROOT_KEY, toPublicRootOption } from '../root-key';
 import { createSlotArrivalHost, type ViewInstanceInfo } from '../slot-arrival';
-import { REACT_MAJOR_VERSION } from '../utils/environment';
 import {
   getPliteViewBoundaryOwnerKey,
   type PliteViewBoundaryOwner,
@@ -133,7 +123,6 @@ import {
   type EditorSelectorContextValue,
   useEditorSelectorContext,
 } from './use-editor-selector';
-import { useIsomorphicLayoutEffect } from './use-isomorphic-layout-effect';
 
 const selectActiveRoot = (state: ReactEditorState): RootKey => {
   const selection = state.selection();
@@ -642,58 +631,6 @@ export function useRequiredPliteRuntimeContext(): PliteRuntimeContextValue {
   return context;
 }
 
-export function RuntimeModelCommitSubscriber({
-  editor: runtime,
-  onChange: handleSelectorChange,
-}: {
-  editor: ReactEditorType;
-  onChange: ReturnType<typeof useEditorSelectorContext>['onChange'];
-}) {
-  const baseline = useMemo(
-    () => ({ version: editorGetLastCommit(runtime)?.version ?? 0 }),
-    [runtime]
-  );
-  const baselineRef = useRef<typeof baseline | null>(null);
-  const lastVersionRef = useRef(baseline.version);
-
-  useIsomorphicLayoutEffect(() => {
-    if (baselineRef.current !== baseline) {
-      baselineRef.current = baseline;
-      lastVersionRef.current = baseline.version;
-    }
-
-    const maybeBatchUpdates =
-      REACT_MAJOR_VERSION < 18
-        ? ReactDOM.unstable_batchedUpdates
-        : (callback: () => void) => {
-            callback();
-          };
-
-    const deliverCommit = (
-      commit: NonNullable<ReturnType<typeof editorGetLastCommit>>
-    ) => {
-      if (commit.version <= lastVersionRef.current) return;
-      lastVersionRef.current = commit.version;
-      maybeBatchUpdates(() => {
-        handleSelectorChange(
-          commit,
-          getSchemaInvalidatedNodeKeys(runtime, commit)
-        );
-      });
-    };
-
-    return subscribePublishedCommits(
-      runtime,
-      (commit) => {
-        deliverCommit(commit);
-      },
-      { catchUpFromVersion: lastVersionRef.current }
-    );
-  }, [baseline, handleSelectorChange, runtime]);
-
-  return null;
-}
-
 export function useEditorRuntimeProviderState(runtime: ReactEditorType) {
   const { selectorContext, onChange: handleSelectorChange } =
     useEditorSelectorContext();
@@ -865,21 +802,10 @@ export function useEditorRuntimeProviderState(runtime: ReactEditorType) {
     },
     []
   );
-  // Insertion effects survive StrictMode replays and Activity hides, so the
-  // recorder and slot arrival host stay subscribed until the provider unmounts.
-  useInsertionEffect(() => {
-    const stopHistory = historyStepViews.subscribe();
-    const stopCarryHost = registerSlotCarryHost(runtime, slotArrivalHost);
-    const stopCommit = runtime.subscribeCommit(slotArrivalHost.onCommit);
-
-    return () => {
-      stopCommit();
-      stopCarryHost();
-      slotArrivalHost.clear();
-      clearHistoryFocusWait(historyStepViews);
-      stopHistory();
-    };
-  }, [historyStepViews, runtime, slotArrivalHost]);
+  const providerHost = useMemo(
+    () => ({ historyStepViews, runtime, slotArrivalHost }),
+    [historyStepViews, runtime, slotArrivalHost]
+  );
   const getContentRootOwnerViewEditor = useCallback(
     (owner: PliteViewBoundaryOwner, presentation: ViewPresentation | null) => {
       const key = getPliteViewBoundaryOwnerKey(owner);
@@ -950,7 +876,12 @@ export function useEditorRuntimeProviderState(runtime: ReactEditorType) {
 
   const defaultScope = useSurfaceRuntimeScopeValue(null, null, provider);
 
-  return { defaultScope, handleSelectorChange, provider };
+  return {
+    defaultScope,
+    handleSelectorChange,
+    provider,
+    providerHost,
+  };
 }
 
 type ReactEditorState = EditorStateView<
