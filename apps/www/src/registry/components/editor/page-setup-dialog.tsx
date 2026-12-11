@@ -523,7 +523,7 @@ export function PageSetupDialogContent({
             }
           }}
         >
-          <TabsList className="grid h-9 w-full grid-cols-2 p-0.5">
+          <TabsList className="grid h-9 w-full grid-cols-2 p-[3px]">
             <TabsTrigger value="paged">Pages</TabsTrigger>
             <TabsTrigger value="pageless">Pageless</TabsTrigger>
           </TabsList>
@@ -532,7 +532,11 @@ export function PageSetupDialogContent({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Orientation</Label>
-                <div className="grid h-8 grid-cols-2 items-center rounded-lg bg-muted p-[3px] text-muted-foreground">
+                <div
+                  aria-label="Orientation"
+                  className="grid h-8 grid-cols-2 items-center rounded-lg bg-muted p-[3px] text-muted-foreground"
+                  role="group"
+                >
                   {ORIENTATION_OPTIONS.map((option) => {
                     const active = form.orientation === option.value;
 

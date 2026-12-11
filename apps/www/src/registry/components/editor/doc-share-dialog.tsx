@@ -71,7 +71,6 @@ import { Switch } from '@/components/ui/switch';
 import { DocumentDiff } from '@/registry/components/editor/diff';
 import {
   DOC_SHARE_ROLE_LABELS,
-  describeExportPosture,
   formatDocShareRelative,
 } from '@/registry/components/editor/doc-share-static';
 
@@ -135,6 +134,20 @@ const TTL_PRESETS = [
 ] as const;
 
 const isManager = (role: DocShareRole) => role === 'owner' || role === 'editor';
+
+const describeShareAccess = (role: DocShareRole) => {
+  if (isManager(role)) {
+    return 'Invite people, create guest links, and manage sharing settings.';
+  }
+  if (role === 'commenter') {
+    return 'You can view and comment on this document.';
+  }
+  if (role === 'viewer') {
+    return 'You can view this document.';
+  }
+
+  return 'Manage access and sharing settings for this document.';
+};
 
 function RefusalText({ children }: { children: React.ReactNode }) {
   if (!children) return null;
@@ -226,8 +239,7 @@ export function DocumentShareDialog({
         <DialogHeader>
           <DialogTitle>Share “{docTitle}”</DialogTitle>
           <DialogDescription>
-            You are {DOC_SHARE_ROLE_LABELS[actor.role].toLowerCase()} on this
-            document. Export: {describeExportPosture(policy)}.
+            {describeShareAccess(actor.role)}
           </DialogDescription>
         </DialogHeader>
         <ShareMembersSection
@@ -755,16 +767,18 @@ function ShareLinksSection({
               value={maxUses}
             />
           </div>
-          <Label className="text-xs font-normal">
+          <Label className="justify-between text-sm font-normal">
+            <span>
+              Disable download, copy, and print
+              {exportLocked && (
+                <span className="ml-1 text-muted-foreground">(required)</span>
+              )}
+            </span>
             <Switch
               checked={exportLocked || blockExport}
               disabled={exportLocked}
               onCheckedChange={setBlockExport}
             />
-            Disable download, copy, and print
-            {exportLocked && (
-              <span className="text-muted-foreground">(required)</span>
-            )}
           </Label>
           <Button
             className="self-start"
@@ -1398,7 +1412,7 @@ export function NamedVersionHistoryPanel({
       className={cn('flex flex-col gap-3', className)}
       data-slot="named-version-history-panel"
     >
-      <Label className="justify-between text-xs font-normal">
+      <Label className="justify-between text-sm font-normal">
         Named versions only
         <Switch checked={namedOnly} onCheckedChange={setNamedOnly} />
       </Label>
