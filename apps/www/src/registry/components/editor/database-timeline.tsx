@@ -99,11 +99,16 @@ export function DatabaseTimeline({
     [];
   const months: Array<{ endDay: number; label: string; startDay: number }> = [];
 
+  const todayX = (today - start) * dayWidth + dayWidth / 2;
+  const todayDayLabel = String(dayFromNumber(today).getUTCDate());
+
   for (let day = start; day <= end; day += 1) {
     const date = dayFromNumber(day);
     const isMonthStart = date.getUTCDate() === 1;
     const showDay =
       scale === 'week' || (scale === 'month' && date.getUTCDay() === 1);
+    const hiddenByToday =
+      scale === 'month' && Math.abs((day - start) * dayWidth - todayX) < 26;
 
     if (isMonthStart || months.length === 0) {
       months.push({
@@ -120,7 +125,7 @@ export function DatabaseTimeline({
     if (isMonthStart || showDay) {
       ticks.push({
         day,
-        label: showDay ? String(date.getUTCDate()) : null,
+        label: showDay && !hiddenByToday ? String(date.getUTCDate()) : null,
         month: isMonthStart,
       });
     }
@@ -236,41 +241,61 @@ export function DatabaseTimeline({
                     </div>
                   ))}
                 </div>
-                {ticks.map((tick) => (
-                  <div
-                    className="pointer-events-none absolute top-0 h-full"
-                    key={tick.day}
-                    style={{ left: (tick.day - start) * dayWidth }}
-                  >
-                    {tick.label && (
-                      <span
-                        className="absolute bottom-1 text-center text-xs whitespace-nowrap text-muted-foreground tabular-nums"
-                        style={{
-                          left: scale === 'week' ? 0 : -12,
-                          width: scale === 'week' ? dayWidth : 24,
-                        }}
-                      >
-                        {tick.label}
-                      </span>
-                    )}
-                    <span
-                      className={cn(
-                        'absolute bottom-0 h-2 w-px',
-                        tick.month ? 'h-full bg-border' : 'bg-border/70'
+                {ticks.map((tick) => {
+                  const isTodayTick = scale === 'week' && tick.day === today;
+
+                  return (
+                    <div
+                      className="pointer-events-none absolute top-0 h-full"
+                      key={tick.day}
+                      style={{ left: (tick.day - start) * dayWidth }}
+                    >
+                      {tick.label && (
+                        <span
+                          className="absolute bottom-1 flex items-center justify-center text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+                          style={{
+                            left: scale === 'week' ? 0 : -12,
+                            width: scale === 'week' ? dayWidth : 24,
+                          }}
+                        >
+                          {isTodayTick ? (
+                            <span
+                              className="inline-flex h-4 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs leading-4 font-medium text-primary-foreground"
+                              data-timeline-today=""
+                              title="Today"
+                            >
+                              {tick.label}
+                            </span>
+                          ) : (
+                            tick.label
+                          )}
+                        </span>
                       )}
-                    />
-                  </div>
-                ))}
+                      <span
+                        className={cn(
+                          'absolute bottom-0 h-2 w-px',
+                          tick.month ? 'h-full bg-border' : 'bg-border/70'
+                        )}
+                      />
+                    </div>
+                  );
+                })}
+                {scale !== 'week' && (
+                  <span
+                    className="pointer-events-none absolute bottom-1 z-10 inline-flex h-4 min-w-5 -translate-x-1/2 items-center justify-center rounded-full bg-primary px-1.5 text-xs leading-4 font-medium whitespace-nowrap text-primary-foreground tabular-nums"
+                    data-timeline-today=""
+                    style={{ left: todayX }}
+                    title="Today"
+                  >
+                    {scale === 'quarter' ? 'Today' : todayDayLabel}
+                  </span>
+                )}
               </div>
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-primary/70"
-                style={{ left: (today - start) * dayWidth + dayWidth / 2 }}
-              >
-                <span className="absolute top-6 left-1 rounded bg-primary px-1.5 text-xs leading-4 font-medium whitespace-nowrap text-primary-foreground">
-                  Today
-                </span>
-              </div>
+                className="pointer-events-none absolute top-12 bottom-0 z-10 w-px bg-primary/70"
+                style={{ left: todayX }}
+              />
               {dated.map(({ day, row }) => {
                 const accent = rowAccent(database.properties, row);
                 const left = (day - start) * dayWidth;

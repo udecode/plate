@@ -417,17 +417,23 @@ export function AgentAccessSettingsPanel({
       </div>
       <section className="flex flex-col gap-3 border-t border-border/60 py-3">
         <div className="flex items-center justify-between gap-3">
-          <label className="min-w-0 flex-1" htmlFor={grantorSelectId}>
-            <span className="block">Who can grant access</span>
-            <span className="block text-xs text-muted-foreground">
+          <div className="min-w-0 flex-1">
+            <span className="block" id={`${grantorSelectId}-label`}>
+              Who can grant access
+            </span>
+            <span
+              className="block text-xs text-muted-foreground"
+              id={`${grantorSelectId}-description`}
+            >
               Members allowed to give {agentName} page access.
             </span>
-          </label>
+          </div>
           <div className="w-44 shrink-0">
             <MenuSelect
+              aria-describedby={`${grantorSelectId}-description`}
+              aria-labelledby={`${grantorSelectId}-label`}
               data-workspace-ai-grantor-policy=""
               disabled={disabled}
-              id={grantorSelectId}
               labels={GRANTOR_POLICY_LABELS}
               onValueChange={(grantorPolicy) => update({ grantorPolicy })}
               options={[
@@ -441,17 +447,23 @@ export function AgentAccessSettingsPanel({
           </div>
         </div>
         <div className="flex items-center justify-between gap-3">
-          <label className="min-w-0 flex-1" htmlFor={maxAccessSelectId}>
-            <span className="block">Max access</span>
-            <span className="block text-xs text-muted-foreground">
+          <div className="min-w-0 flex-1">
+            <span className="block" id={`${maxAccessSelectId}-label`}>
+              Max access
+            </span>
+            <span
+              className="block text-xs text-muted-foreground"
+              id={`${maxAccessSelectId}-description`}
+            >
               The most any grant can allow here.
             </span>
-          </label>
+          </div>
           <div className="w-44 shrink-0">
             <MenuSelect
+              aria-describedby={`${maxAccessSelectId}-description`}
+              aria-labelledby={`${maxAccessSelectId}-label`}
               data-workspace-ai-max-access=""
               disabled={disabled}
-              id={maxAccessSelectId}
               labels={ACCESS_LABELS}
               onValueChange={(maxAccess) => update({ maxAccess })}
               options={GRANT_LEVELS}

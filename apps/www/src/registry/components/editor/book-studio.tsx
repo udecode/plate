@@ -53,7 +53,7 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   Popover,
@@ -1843,6 +1843,11 @@ function Bookplate({
   onRewrite?: () => void;
   pending?: boolean;
 }) {
+  const rewriteClass =
+    'rounded-full bg-(--book-ink) px-4 text-(--book-paper) hover:bg-(--book-ink)/90 has-[>svg]:px-4';
+  const darcyClass =
+    'rounded-full text-(--book-muted) hover:bg-(--book-ink)/8 hover:text-(--book-ink) dark:hover:bg-(--book-ink)/8';
+
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center bg-(--book-paper) px-12 text-center [font-family:var(--book-serif)] text-(--book-ink)">
       <SpineShade pageIndex={1} />
@@ -1877,7 +1882,7 @@ function Bookplate({
               </span>
             ) : (
               <Button
-                className="rounded-full bg-(--book-ink) px-4 text-(--book-paper) hover:bg-(--book-ink)/90"
+                className={rewriteClass}
                 size="sm"
                 onClick={onRewrite}
                 onMouseDown={(event) => event.preventDefault()}
@@ -1886,7 +1891,7 @@ function Bookplate({
               </Button>
             )}
             <Button
-              className="rounded-full text-(--book-muted) hover:bg-(--book-ink)/8 hover:text-(--book-ink)"
+              className={darcyClass}
               disabled={loading}
               size="sm"
               variant="ghost"
@@ -1902,11 +1907,18 @@ function Bookplate({
                 Review rewrite on Page 1 →
               </span>
             ) : (
-              <span className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-(--book-ink) px-4 text-xs font-medium text-(--book-paper) [&_svg]:size-4">
+              <span
+                className={cn(buttonVariants({ size: 'sm' }), rewriteClass)}
+              >
                 <PlateAiIcon /> Rewrite Page 1 & watch reflow
               </span>
             )}
-            <span className="inline-flex h-8 items-center justify-center rounded-full px-3 text-xs font-medium text-(--book-muted)">
+            <span
+              className={cn(
+                buttonVariants({ size: 'sm', variant: 'ghost' }),
+                darcyClass
+              )}
+            >
               Jump to Darcy’s Letter (Ch. XXXV)
             </span>
           </>

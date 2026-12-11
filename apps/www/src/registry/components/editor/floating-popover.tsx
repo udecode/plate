@@ -246,6 +246,7 @@ export function FloatingPopover({
   const wasOpenRef = React.useRef(false);
   const previousFocusRef = React.useRef<HTMLElement | null>(null);
   const livePropsRef = React.useRef({
+    anchor,
     insideElement,
     isInside,
     onBeforeClose,
@@ -254,6 +255,7 @@ export function FloatingPopover({
 
   React.useInsertionEffect(() => {
     livePropsRef.current = {
+      anchor,
       insideElement,
       isInside,
       onBeforeClose,
@@ -527,20 +529,31 @@ export function FloatingPopover({
       // only when our React tree or another interactive overlay handled it.
       if (event.defaultPrevented) {
         const targetElement = resolveTargetElement(event.target);
+        const childLayerSelector =
+          '[role="menu"], [role="listbox"], [role="alertdialog"]';
+        const targetChildLayer = targetElement?.closest(childLayerSelector);
+        const targetDialog = targetElement?.closest('[role="dialog"]');
+        const anchorElement = resolveAnchorElement(
+          livePropsRef.current.anchor,
+          hostRef.current
+        );
+        const isAncestorOverlay = (overlay: Element) =>
+          !!anchorElement && isNodeContained(overlay, anchorElement);
         const inChildLayer =
-          !!targetElement?.closest(
-            '[role="menu"], [role="listbox"], [role="alertdialog"]'
-          ) ||
-          (!!targetElement?.closest('[role="dialog"]') &&
-            !isNodeContained(floatingRef.current, targetElement));
+          (!!targetChildLayer && targetChildLayer !== floatingRef.current) ||
+          (!!targetDialog &&
+            !isNodeContained(floatingRef.current, targetElement) &&
+            !isAncestorOverlay(targetDialog));
         const otherOverlayOpen =
-          !!doc.querySelector(
-            '[role="menu"], [role="listbox"], [role="alertdialog"]'
+          Array.from(doc.querySelectorAll(childLayerSelector)).some(
+            (layer) =>
+              layer !== floatingRef.current && !isAncestorOverlay(layer)
           ) ||
           Array.from(doc.querySelectorAll('[role="dialog"]')).some(
             (dialog) =>
               dialog !== floatingRef.current &&
-              !isNodeContained(floatingRef.current, dialog)
+              !isNodeContained(floatingRef.current, dialog) &&
+              !isAncestorOverlay(dialog)
           );
 
         if (preventedInReactTree || inChildLayer || otherOverlayOpen) return;
@@ -636,12 +649,32 @@ export function FloatingPopover({
         focusWasInsideReactTreeRef.current = true;
       },
       onKeyDown: (event) => {
+        if (event.key !== 'Escape') return;
+
         if (
-          event.key === 'Escape' &&
           event.defaultPrevented &&
           !escapePreventedBeforeReactTreeRef.current
         ) {
           escapePreventedInReactTreeRef.current = true;
+
+          return;
+        }
+
+        // Handle Escape in React bubble phase (after child inputs, before
+        // document-level ancestor overlays such as @ui-sdk popovers).
+        if (
+          !event.defaultPrevented &&
+          !isComposingKeyEvent(event.nativeEvent) &&
+          !handledEscapeEvents.has(event.nativeEvent) &&
+          getAnchorOverlayLayer(
+            resolveAnchorElement(livePropsRef.current.anchor, hostRef.current)
+          ) !== 'none'
+        ) {
+          escapeHandlerRef.current?.(event.nativeEvent);
+
+          if (handledEscapeEvents.has(event.nativeEvent)) {
+            event.nativeEvent.stopPropagation();
+          }
         }
       },
       onKeyDownCapture: (event) => {
@@ -792,6 +825,22 @@ const getAnchorToken = (target: object): number => {
 };
 
 const SOFT_KEYBOARD_REVEAL_DELAY_MS = 200;
+
+function getAnchorOverlayLayer(
+  element: Element | null
+): 'none' | 'popover' | 'top-layer' {
+  if (!element) return 'none';
+
+  try {
+    if (element.closest(':popover-open')) return 'top-layer';
+  } catch {
+    // Ignore engines without :popover-open selector support.
+  }
+
+  if (element.closest('[data-slot="popover-content"]')) return 'popover';
+
+  return 'none';
+}
 
 function resolveAnchorElement(
   anchor: FloatingAnchorTarget,
@@ -945,7 +994,10 @@ export function FloatingPopoverContent({
     whileElementsMounted: autoUpdate,
   });
   const [placedSide, placedAlign = 'center'] = placement.split('-');
-  const floatingRef = useComposedRef(refs.setFloating);
+  const [floatingNode, setFloatingNode] = React.useState<HTMLElement | null>(
+    null
+  );
+  const floatingRef = useComposedRef(refs.setFloating, setFloatingNode);
   const contentRef = useComposedRef(ref, setFloatingElement);
   const clampedDeltaY =
     (
@@ -1041,10 +1093,47 @@ export function FloatingPopoverContent({
   const [hostRoot, setHostRoot] = React.useState<
     Element | DocumentFragment | null
   >(null);
+  const [hostLayer, setHostLayer] = React.useState<
+    'none' | 'popover' | 'top-layer'
+  >('none');
 
   React.useLayoutEffect(() => {
     setHostRoot(resolveOverlayPortalContainer(hostRef.current));
+    setHostLayer(
+      getAnchorOverlayLayer(resolveAnchorElement(anchor, hostRef.current))
+    );
   }, [anchor, hostRef, open]);
+
+  const anchorLayer = getAnchorOverlayLayer(resolveAnchorElement(anchor, null));
+  const overlayLayer = anchorLayer !== 'none' ? anchorLayer : hostLayer;
+  const useTopLayer = overlayLayer === 'top-layer';
+
+  // Anchors inside a native top-layer popover (e.g. @ui-sdk PopoverContent)
+  // paint above document-layer z-index values, so promote this popover too.
+  React.useLayoutEffect(() => {
+    if (!open || !anchor || !useTopLayer || !floatingNode) return undefined;
+    if (typeof floatingNode.showPopover !== 'function') return undefined;
+
+    try {
+      if (!floatingNode.matches(':popover-open')) {
+        floatingNode.showPopover();
+      }
+    } catch {
+      return undefined;
+    }
+
+    update();
+
+    return () => {
+      try {
+        if (floatingNode.matches(':popover-open')) {
+          floatingNode.hidePopover();
+        }
+      } catch {
+        // Already closed or detached.
+      }
+    };
+  }, [anchor, floatingNode, open, update, useTopLayer]);
 
   if (!open || !anchor) return null;
 
@@ -1058,8 +1147,14 @@ export function FloatingPopoverContent({
   const popoverNode = (
     <div
       ref={floatingRef}
-      className="isolate z-50 print:hidden"
+      className={cn(
+        'isolate print:hidden',
+        overlayLayer === 'popover' ? 'z-[60]' : 'z-50',
+        useTopLayer &&
+          'inset-auto m-0 overflow-visible border-0 bg-transparent p-0'
+      )}
       data-slot="floating-popover"
+      popover={useTopLayer ? 'manual' : undefined}
       {...reactTreeHandlers}
       style={{
         ...floatingStyles,
