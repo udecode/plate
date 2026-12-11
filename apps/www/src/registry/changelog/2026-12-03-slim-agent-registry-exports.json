@@ -34,6 +34,7 @@
       "files": [
         "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
         "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
         "apps/www/src/registry/components/editor/export-document-shell.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],

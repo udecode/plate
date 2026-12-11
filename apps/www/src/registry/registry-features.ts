@@ -1769,6 +1769,10 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/agent-chat-thread.tsx',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/export-document-shell.ts',
         type: 'registry:component',
       },

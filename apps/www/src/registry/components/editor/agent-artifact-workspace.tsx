@@ -110,6 +110,11 @@ import {
 } from '@/components/ui/popover';
 import { AgentArtifactWorkspaceStatic } from '@/registry/components/editor/agent-artifact-workspace-static';
 import {
+  AgentChatComposerCard,
+  AgentChatMessageList,
+  AgentChatMessageRow,
+} from '@/registry/components/editor/agent-chat-thread';
+import {
   applyArtifactDesignRecordUpdate,
   ArtifactDesignInspector,
   ArtifactDesignPlugin,
@@ -132,9 +137,7 @@ import {
   stripDarkClass,
 } from '@/registry/components/editor/export-document-shell';
 import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
-import { PromptMessageContent } from '@/registry/components/editor/prompt-cite';
 import { formatPromptTitle } from '@/registry/components/editor/prompt-message';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
@@ -2618,100 +2621,90 @@ export function AgentArtifactWorkspace({
                       onModeChange={changePanelMode}
                     />
                   ) : null}
-                  <div
+                  <AgentChatMessageList
                     ref={messagesContainerRef}
-                    className={cn(
-                      'flex min-h-0 flex-1 flex-col-reverse overflow-y-auto overscroll-contain px-3 py-3.5 sm:px-4',
-                      layout === 'split' &&
-                        resolvedPanelMode === 'sidebar' &&
-                        'max-h-72 md:max-h-none'
-                    )}
-                    data-slot="agent-workspace-messages"
+                    centered={centered}
+                    className={
+                      layout === 'split' && resolvedPanelMode === 'sidebar'
+                        ? 'max-h-72 md:max-h-none'
+                        : undefined
+                    }
                   >
-                    <div
-                      className={cn(
-                        'mb-auto flex w-full flex-col gap-3.5',
-                        centered && 'mx-auto max-w-3xl'
-                      )}
-                    >
-                      {(messages.length > 0 ? messages : initialMessages).map(
-                        (message) => {
-                          const displayMessage =
-                            message.role === 'agent'
-                              ? {
-                                  ...message,
-                                  text: humanizeArtifactBlockIds(
-                                    message.text,
-                                    targetLabels,
-                                    fallbackTargetLabel
-                                  ),
-                                }
-                              : message;
+                    {(messages.length > 0 ? messages : initialMessages).map(
+                      (message) => {
+                        const displayMessage =
+                          message.role === 'agent'
+                            ? {
+                                ...message,
+                                text: humanizeArtifactBlockIds(
+                                  message.text,
+                                  targetLabels,
+                                  fallbackTargetLabel
+                                ),
+                              }
+                            : message;
 
-                          return (
-                            <WorkspaceMessage
-                              key={message.id}
-                              actions={renderMessageActions?.(displayMessage)}
-                              activeArtifactId={active.id}
-                              body={renderMessageBody?.(displayMessage)}
-                              checkpoint={
-                                message.checkpointId
-                                  ? history.checkpoints.find(
-                                      (item) => item.id === message.checkpointId
-                                    )
-                                  : undefined
-                              }
-                              liveCheckpointId={
-                                message.turn
-                                  ? history.checkpoints.findLast(
-                                      (item) =>
-                                        item.artifactId ===
-                                        message.turn?.artifactId
-                                    )?.id
-                                  : undefined
-                              }
-                              markdownEditor={markdownEditor}
-                              message={displayMessage}
-                              onDecide={(action) =>
-                                decideTurn(editor, message, action)
-                              }
-                              onOpen={(artifactId) =>
-                                selectArtifact(artifactId)
-                              }
-                              onPreview={previewVersion}
-                              onRetry={retryTurn(editor, message)}
-                              onToggleBookmark={toggleBookmark}
-                              previewId={activePreview?.checkpointId ?? null}
-                              titles={titles}
-                            />
-                          );
-                        }
-                      )}
-                      {renderSlot(chatExtras, api)}
-                      {layout === 'inline' ? (
-                        <div
-                          className="overflow-hidden rounded-xl border bg-background shadow-xs"
-                          data-slot="agent-artifact-card"
-                        >
-                          {activeExtraTab ? (
-                            <div
-                              className="max-h-80 overflow-y-auto"
-                              data-slot="agent-artifact-extra-pane"
-                            >
-                              {activeExtraTab.render({ appendPrompt })}
+                        return (
+                          <WorkspaceMessage
+                            key={message.id}
+                            actions={renderMessageActions?.(displayMessage)}
+                            activeArtifactId={active.id}
+                            body={renderMessageBody?.(displayMessage)}
+                            checkpoint={
+                              message.checkpointId
+                                ? history.checkpoints.find(
+                                    (item) => item.id === message.checkpointId
+                                  )
+                                : undefined
+                            }
+                            liveCheckpointId={
+                              message.turn
+                                ? history.checkpoints.findLast(
+                                    (item) =>
+                                      item.artifactId ===
+                                      message.turn?.artifactId
+                                  )?.id
+                                : undefined
+                            }
+                            markdownEditor={markdownEditor}
+                            message={displayMessage}
+                            onDecide={(action) =>
+                              decideTurn(editor, message, action)
+                            }
+                            onOpen={(artifactId) => selectArtifact(artifactId)}
+                            onPreview={previewVersion}
+                            onRetry={retryTurn(editor, message)}
+                            onToggleBookmark={toggleBookmark}
+                            previewId={activePreview?.checkpointId ?? null}
+                            titles={titles}
+                          />
+                        );
+                      }
+                    )}
+                    {renderSlot(chatExtras, api)}
+                    {layout === 'inline' ? (
+                      <div
+                        className="overflow-hidden rounded-xl border bg-background shadow-xs"
+                        data-slot="agent-artifact-card"
+                      >
+                        {activeExtraTab ? (
+                          <div
+                            className="max-h-80 overflow-y-auto"
+                            data-slot="agent-artifact-extra-pane"
+                          >
+                            {activeExtraTab.render({ appendPrompt })}
+                          </div>
+                        ) : (
+                          <>
+                            <SuggestionReviewBar showViewToggle={false} />
+                            <div className="max-h-80 overflow-y-auto">
+                              {content}
                             </div>
-                          ) : (
-                            <>
-                              <SuggestionReviewBar showViewToggle={false} />
-                              <div className="max-h-80 overflow-y-auto">
-                                {content}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
+                          </>
+                        )}
+                      </div>
+                    ) : null}
+                  </AgentChatMessageList>
 
                   <form
                     className={cn(
@@ -2756,30 +2749,44 @@ export function AgentArtifactWorkspace({
                         ))}
                       </div>
                     ) : null}
-                    <div
+                    <AgentChatComposerCard
                       ref={composerRef}
-                      className="flex min-w-0 flex-col gap-1.5 rounded-xl border bg-background p-2.5 shadow-xs transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
-                      data-slot="agent-prompt-composer"
+                      footerLeft={
+                        <>
+                          {tools}
+                          {tierPicker}
+                        </>
+                      }
+                      footerRight={
+                        <>
+                          {renderSlot(composerControls, api)}
+                          {sendButton}
+                        </>
+                      }
+                      top={
+                        <>
+                          {renderSlot(composerTop, api)}
+                          {composer.comments.length > 0 ? (
+                            <div className="flex min-w-0 flex-wrap gap-1.5">
+                              {composer.comments.map((comment) => (
+                                <CommentChip
+                                  key={comment.id}
+                                  comment={comment}
+                                  onRemove={() =>
+                                    setComposer((prev) => ({
+                                      ...prev,
+                                      comments: prev.comments.filter(
+                                        (item) => item.id !== comment.id
+                                      ),
+                                    }))
+                                  }
+                                />
+                              ))}
+                            </div>
+                          ) : null}
+                        </>
+                      }
                     >
-                      {renderSlot(composerTop, api)}
-                      {composer.comments.length > 0 ? (
-                        <div className="flex min-w-0 flex-wrap gap-1.5">
-                          {composer.comments.map((comment) => (
-                            <CommentChip
-                              key={comment.id}
-                              comment={comment}
-                              onRemove={() =>
-                                setComposer((prev) => ({
-                                  ...prev,
-                                  comments: prev.comments.filter(
-                                    (item) => item.id !== comment.id
-                                  ),
-                                }))
-                              }
-                            />
-                          ))}
-                        </div>
-                      ) : null}
                       {renderComposerInput ? (
                         renderComposerInput(api)
                       ) : (
@@ -2807,20 +2814,7 @@ export function AgentArtifactWorkspace({
                           value={composer.prompt}
                         />
                       )}
-                      <div
-                        className="flex min-w-0 items-center gap-1"
-                        data-slot="agent-composer-footer"
-                      >
-                        <div className="flex min-w-0 flex-1 items-center gap-1">
-                          {tools}
-                          {tierPicker}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {renderSlot(composerControls, api)}
-                          {sendButton}
-                        </div>
-                      </div>
-                    </div>
+                    </AgentChatComposerCard>
                   </form>
                 </section>
 
@@ -3589,65 +3583,38 @@ function WorkspaceMessage({
   titles: Readonly<Record<string, string>>;
 }) {
   if (message.role === 'event') {
-    return (
-      <div
-        className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground"
-        data-role="event"
-        data-slot="agent-workspace-message"
-        role="note"
-      >
-        <RotateCcwIcon className="size-3 shrink-0" />
-        {message.text}
-      </div>
-    );
+    return <AgentChatMessageRow kind="event" text={message.text} />;
   }
 
   if (message.role === 'user') {
     return (
-      <div
-        className="flex max-w-[88%] min-w-0 flex-col items-end gap-1.5 self-end"
-        data-role="user"
-        data-slot="agent-workspace-message"
-      >
-        {message.comments?.map((comment) => (
+      <AgentChatMessageRow
+        beforeBody={message.comments?.map((comment) => (
           <CommentChip key={comment.id} comment={comment} />
         ))}
-        {message.text ? (
-          <div className="rounded-2xl rounded-ee-sm bg-secondary px-3.5 py-2 text-sm leading-6 text-secondary-foreground">
-            {body ?? <PromptMessageContent text={message.text} />}
-          </div>
-        ) : null}
-      </div>
+        body={message.text ? body : undefined}
+        kind="user"
+        text={message.text}
+      />
     );
   }
 
   const { turn } = message;
 
   return (
-    <div
-      className="group/cite-source flex gap-2.5"
-      data-role="agent"
-      data-slot="agent-workspace-message"
-      data-state={turn?.status}
-    >
-      <div className="flex size-6 shrink-0 items-center justify-center text-foreground">
-        <PlateAiIcon className="size-5" />
-      </div>
-      <div
-        className={cn(
-          'relative min-w-0 flex-1 pt-0.5 text-sm leading-6',
-          actions && 'pe-7'
-        )}
-      >
-        {body ?? (
+    <AgentChatMessageRow
+      actions={actions}
+      body={
+        body ?? (
           <WorkspaceMarkdown
             editor={markdownEditor}
             markdown={message.text}
             messageId={message.id}
           />
-        )}
-        {actions}
-        {turn || checkpoint ? (
+        )
+      }
+      footer={
+        turn || checkpoint ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {turn ? (
               <TurnStatus
@@ -3669,9 +3636,11 @@ function WorkspaceMessage({
               />
             ) : null}
           </div>
-        ) : null}
-      </div>
-    </div>
+        ) : null
+      }
+      kind="agent"
+      state={turn?.status}
+    />
   );
 }
 
