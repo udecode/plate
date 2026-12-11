@@ -20,15 +20,19 @@ toolbars, sidebars, and any component that needs editor state.
 ## Props
 
 ```typescript
-type EditorRootProps = {
-  editor: Editor;
-  root?: string;
+type EditorRootProps<E = Editor> = {
+  editor: E;
   children: React.ReactNode;
-  decorations?: readonly DecorationSource[] | null;
-  onCommit?: (context: CommitContext) => void;
-  onSelectionChange?: (context: SelectionChangeContext) => void;
-  onValueChange?: (context: ValueChangeContext) => void;
+  authored?: { intent: "edit" | "propose" } | { preview: "accepted" | "proposed" };
+  decorations?: ReadonlyArray<DecorationSource<E, React.ReactNode>> | null;
+  lens?: EditorLens;
+  nested?: NestedEditorOptions;
+  onCommit?: (context: CommitContext<E>) => void;
+  onSelectionChange?: (context: SelectionChangeContext<E>) => void;
+  onValueChange?: (context: ValueChangeContext<E>) => void;
   readOnly?: boolean;
+  renderUnknownElement?: RenderUnknownElementRenderer<any>;
+  root?: NamedRootKey;
 };
 
 type CommitContext<E = Editor> = {
@@ -46,14 +50,17 @@ type ValueChangeContext<E = Editor> = CommitContext<E> & {
 };
 ```
 
-All three callbacks receive the same canonical commit context. `onValueChange`
-fires for commits that change any document root or any persisted state field and
-passes the commit-scoped `EditorDocumentValue` (`children`, optional `roots`,
-`meta`, and `records`). `onSelectionChange` adds the provider-root selection
-only for commits that changed selection in that root.
+All three callbacks receive the same canonical commit context in order:
+`onCommit`, `onValueChange`, then `onSelectionChange`. `onValueChange` fires
+for commits that change any document root, any document-scoped record set, or
+any persisted state field and passes the commit-scoped `EditorDocumentValue`
+(`children`, optional `roots`, `meta`, and `records`). `onSelectionChange` adds
+the provider-root selection only for commits that changed selection in that
+root.
 
-Pass `editor` to every provider. Add `root` when the provider should bind its
-callbacks and context to a named secondary root; omit it for the primary root.
+Pass `editor` to every provider. Omit `root` for the primary document; passing
+`root="main"` throws. Add `root` to bind callbacks and context to a named
+secondary root. Passing a `writePolicy: "propose-only"` view throws.
 
 ### `editor`
 
@@ -67,9 +74,15 @@ const MyEditor = () => {
 };
 ```
 
-`EditorRoot` binds one editor runtime for its mounted lifetime. Passing a
-different editor remounts everything below it, so it needs no `key`. A
-named-root change keeps the same runtime.
+`EditorRoot` binds one editor runtime for its mounted lifetime. Passing an
+editor with a different runtime remounts everything below it, so it needs no
+`key`. Changing `root` or passing another view of the same runtime keeps the
+runtime mounted.
+
+Nesting `<EditorRoot>` with the same runtime shares the enclosing runtime
+context with a scoped view (`root`, `lens`, `authored`, or `readOnly`). Nesting
+`<EditorRoot>` with an independent editor inside an outer `<EditorContent>`
+attaches it as a nested editor host governed by `nested`.
 
 Seed the editor with `initialValue` when the editor is created. `<EditorRoot>` does
 not take an `initialValue` prop.
@@ -79,6 +92,21 @@ component. It is live when it returns, and `editor.destroy()` ends it.
 
 Use editor APIs for later document replacement. `initialValue` is not a
 controlled value prop.
+
+### View policy and fallback props
+
+- `readOnly`: renders the provider's view as read-only without mutating the
+  underlying editor instance.
+- `root`: binds the provider to a named secondary root. Omit it for the primary
+  document.
+- `lens`: projects the editor through an `EditorLens` for filtered or hoisted
+  views.
+- `authored`: sets authored editing intent (`"edit"` or `"propose"`) or preview
+  mode (`"accepted"` or `"proposed"`) when the editor has authored capability.
+- `nested`: configures focus exit, event handoff, and undo routing when an
+  independent `<EditorRoot>` mounts inside a parent `<EditorContent>`.
+- `renderUnknownElement`: renders preserved unknown elements under schema-skew
+  policies.
 
 ### `children`
 
@@ -102,7 +130,7 @@ the subscription for its full lifetime, so the callback works even when no
   editor={editor}
   onCommit={({ commit, editor, snapshot }) => {
     if (
-      commit.changed.has("document") ||
+      commit.changed.hasAny("document") ||
       commit.dirtyStateKeys.length > 0
     ) {
       saveDocument(editor.read.value());
@@ -114,6 +142,11 @@ the subscription for its full lifetime, so the callback works even when no
   <EditorContent />
 </EditorRoot>
 ```
+
+`commit.changed.hasAny("document")` covers every document root and
+document-scoped record set, whereas `commit.changed.has("document")` checks
+only the primary root. `commit.dirtyStateKeys` includes ephemeral local state
+fields too; prefer `onValueChange` when you only want persisted changes.
 
 Use `editor.subscribeCommit(...)` for infrastructure outside React provider
 ownership, such as sync adapters, canonical change export, and instrumentation.
@@ -218,13 +251,15 @@ const searchDecorations = useMemo(
 
 <EditorRoot decorations={[searchDecorations]} editor={editor}>
   <EditorContent />
-</EditorRoot>;
+</EditorRoot>
 ```
 
 `read` runs once per indexed node when the source is installed and only for
-affected input node keys after document edits. Every decoration needs a stable
-key, a range, and render-safe attributes. Plite merges overlapping sources and
-wakes only text nodes whose merged attributes changed.
+affected input node keys after document edits. Each source needs a unique,
+non-empty `id`, and every decoration needs a stable `key`, a range, and
+render-safe attributes. Use `ReactDecorationSource` when a source also emits
+React widget or replace decorations. Plite merges overlapping sources and wakes
+only text nodes whose merged attributes changed.
 
 Use `observe` when an external store can name the affected node keys.
 
@@ -256,7 +291,7 @@ const anchor = editor.anchor(range, {
 <EditorRoot decorations={[commentDecorations]} editor={editor}>
   <EditorContent />
   <CommentsSidebar comments={comments} />
-</EditorRoot>;
+</EditorRoot>
 ```
 
 

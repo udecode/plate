@@ -326,10 +326,10 @@ color, opacity, and text decoration.
 
 ## Event props
 
-Use `onKeyDown` for UI hotkeys on one `EditorContent` instance. In a content root's
-editable, the undo and redo keys never reach it, and neither does Shift with an
-arrow key outside a set root, as
-[Event Handling](./event-handling#editor-aware-handlers) says.
+Use `onKeyDown` for UI hotkeys on one `EditorContent` instance. Handlers
+forward to nested writable content roots and run once on that content root's
+view before built-in history and selection shortcuts; read-only editables skip
+`onKeyDown`, as [Event Handling](./event-handling#editor-aware-handlers) says.
 
 ```tsx
 <EditorContent

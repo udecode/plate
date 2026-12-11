@@ -18,10 +18,21 @@ belongs in transactions or a typed plugin command handler instead of one
 
 Handler return values control whether Plite continues with its own handling:
 
-- Return `true` to mark the event handled and skip Plite's default handler.
+- Return `true` to mark the event handled and skip Plite's default handler. On
+  `onKeyDown` and `onDOMBeforeInput`, returning `true` also calls
+  `event.preventDefault()`. On other DOM handlers (`onClick`, `onPaste`,
+  `onDrop`, `onDragStart`), returning `true` skips Plite's default handler
+  without calling `event.preventDefault()`.
 - Return `false` to force Plite's default handler to run.
-- Return nothing to let Plite continue unless the event is default-prevented or
-  propagation-stopped.
+- Return nothing to let Plite continue unless the event is default-prevented.
+  Calling `event.stopPropagation()` alone does not skip Plite's default
+  handler.
+
+In the example below, `onClick` lets Plite's default click handler run unless
+the event is default-prevented, `onDrop` claims app-owned drops and delegates
+other drops to Plite, and `onDragStart` annotates the drag payload while
+keeping Plite's default drag behavior. During Plite's own internal block drag
+session, `onDrop` is skipped.
 
 ```tsx
 import type { DragEvent, MouseEvent } from "react";
@@ -30,9 +41,6 @@ import { EditorContent } from "plitejs/react";
 const MyEditor = () => {
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     trackEditorClick(event);
-
-    // Plite runs its click handler unless this handler prevents default,
-    // stops propagation, or returns true.
   };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -58,9 +66,9 @@ const MyEditor = () => {
 ## Editor-aware handlers
 
 Every handler gets an `EditableHandlerContext` after its event, whose `editor`
-is the view whose editable runs it, such as a content root's. The context of
-`onDOMBeforeInput` also carries the input's `inputType`, `data` and target
-`selection`:
+is the view whose editable runs it, such as a content root's. The
+`EditableDOMBeforeInputContext` passed to `onDOMBeforeInput` also carries
+`event`, `inputType`, `data`, `intent`, `native`, and target `selection`:
 
 ```tsx
 <EditorContent
@@ -83,9 +91,17 @@ is the view whose editable runs it, such as a content root's. The context of
 />
 ```
 
-In a content root's editable, the platform's undo and redo keys (Mod+Z and
-Mod+Shift+Z, and Ctrl+Y outside Apple platforms) never reach `onKeyDown`,
-because the editor replays history first. Shift with an arrow key skips it too,
-because the editor extends the selection first, unless the root's structure is
-a set, as a board's is. Every other key reaches `onKeyDown` as it does in the
-main editable.
+DOM event handlers passed to an outer `EditorContent` forward into nested
+writable content roots and run once on that content root's view. In a writable
+content root's editable, `onKeyDown` runs before built-in history replay and
+cross-root `Shift+Arrow` selection extension. Read-only editables skip
+`onKeyDown`, and when focus sits inside a read-only nested view, platform undo
+and redo keys route to a writable enclosing editable.
+
+## Result callbacks and global shortcuts
+
+Use `onHistoryReplay`, `onPasteResult`, `onDropResult`, and
+`onPointerSelectionEnd` on `EditorContent` to observe completed history,
+clipboard, drop, and pointer-selection outcomes without intercepting raw DOM
+events. Use `useGlobalHistoryShortcuts` from `plitejs/react` to bind document
+or ShadowRoot undo and redo shortcuts when focus is outside an editable.

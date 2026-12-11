@@ -18,11 +18,15 @@ const nextValue = commit ? commit.changes.apply(previousValue) : previousValue;
 anchors, corrections, and view invalidation:
 
 - `apply(value)`
-- `compose(other)`
+- `compose(other, value?)`
 - `invert(value)`
 - `mapPosition(position, { base, root, association, track })`
 - `iterChangedRanges(visit, { base })`
 - `toJSON()` and `DocumentChange.fromJSON(json)`
+
+Pass `value` to `compose(other, value)` when composing overlapping root
+lifecycle transitions or composing a decoded v4 change with a bound change that
+has no v4 steps.
 
 The compact per-root position representation is private. Omit `root` when mapping a
 primary-document position. Explicit root strings always address named
@@ -48,7 +52,8 @@ const mappedDecoded = decoded.mapPosition(position, {
 ```
 
 `toJSON()` writes version 4 with optional `steps` (ID-addressed block, text,
-inline-wrap, root-lifecycle, and register operations) and `records` fields.
+inline-wrap, root-lifecycle, and record or register operations) and `records`
+fields.
 
 `iterChangedRanges` reports `root: null` for the primary document and a string
 for a named root. Pass `{ base }` when calling it on a decoded v4 change.
@@ -82,23 +87,27 @@ const unsubscribe = editor.subscribeCommit((commit) => {
 
 `commit.changed.has(kind)` and `nodeKeys(kind)` query the primary document.
 Pass a named `root` for one secondary document. Use `hasAny(kind)` and
-`nodeKeysAll(kind)` only when a consumer intentionally spans every root. The
-queries derive their answers from `DocumentChange` plus the retained before and
-after snapshot indexes.
+`nodeKeysAll(kind)` only when a consumer intentionally spans every root;
+`hasAny("document")` and `hasAny("snapshot")` also return `true` for
+document-scoped record writes. Use `paths(root?)` for changed paths in one root
+and `records(set?)` for changed record sets. The queries derive their answers
+from `DocumentChange` plus the retained before and after snapshot indexes.
 
 Choose the change kind your consumer needs. `nodeKeys("presence")` returns
 identities added to or removed from a document root. Moving a node within that
 root changes its path, not its presence. Use `"node"` for changed node values,
-`"path"` for path changes, and `"decoration"` for transient range-paint impact.
+`"text"` for changed text leaves, `"path"` for path changes, `"selection"` for
+selection impact, and `"decoration"` for transient range-paint impact.
 Presence queries inspect changed ranges without enumerating shifted paths.
 Whole-value replacement compares the replaced roots.
 
 Aggregate key lists are immutable and reused within a commit.
 `hasNodeKey(key, kind, root)` asks about one document root; pass `undefined`
-for the primary document. A root whose children the commit did not change
-answers `false` without reading any index. A key that left the root, or whose
-root the commit deleted, reports `"presence"` there, not `"path"`, so a view
-that rereads a moved key checks both kinds.
+for the primary document. For `"path"`, `"presence"`, `"node"`, and `"text"`, a
+root whose children the commit did not change answers `false` without reading
+any index. A key that left the root, or whose root the commit deleted, reports
+`"presence"` there, not `"path"`, so a view that rereads a moved key checks
+both kinds.
 
 `commit.changed.anchors()` returns the persistent anchors whose stored value
 the commit changed, including undo and redo restores, except anchors released

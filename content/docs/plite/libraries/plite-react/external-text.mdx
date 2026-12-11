@@ -31,13 +31,13 @@ const sourceSchema = defineEditorSchema("sourceSchema", {
 ```
 
 Newlines stay in the block's Text. Whole-Text properties survive offset edits.
-The adapter mounts whenever the live block holds one plain Text outside
+The adapter mounts whenever the live block holds one Text leaf outside
 Suggesting mode and has no pending authored changes (or in authored previews,
 where it mounts read-only). When the live block holds multiple Text leaves,
 partial marks, or pending authored changes, or when the view enters Suggesting
 mode, `slots.externalText` falls back to native Plite rendering through
-`fallback` and remounts the adapter once the block returns to a single plain
-Text. Invalid block schemas fail before mounting an adapter.
+`fallback` and remounts the adapter once the block returns to a single Text
+leaf. Invalid block schemas fail before mounting an adapter.
 
 ## Render slot
 
@@ -86,7 +86,7 @@ DOM and returns an `ExternalTextView<TConfig>`:
 
 `state` contains `text`, `version`, `selection`, `readOnly`, `decorations`, and
 `config`. Retain the canonical text reference; do not diff whole strings to
-discover outbound Plite edits. Decorations are keyed `{ start, end, attributes }`
+discover outbound Plite edits. Decorations are keyed `{ key, start, end, attributes }`
 slices in this Text's offsets. The adapter owns their visual representation.
 
 `changes` has three meanings:
@@ -118,13 +118,14 @@ invalid, and read-only edits without changing the document.
 | `navigateOut({ baseVersion, direction, extend?, x? })` | Ask Plite to move into neighboring document content, optionally extending selection. For ArrowUp or ArrowDown, pass the caret's goal client `x` so Plite keeps the column; omit it for other keys. |
 | `deleteOut({ baseVersion, direction })` | Delete across a block edge when the canonical caret is collapsed at that edge. |
 | `composition("start" \| "end")` | Join and finish Plite's composition epoch. Submit composition edits with `intent: "composition"`. |
-| `history("undo" \| "redo")` | Use the installed Plite history plugin. Returns `false` when no history action applies. |
+| `history("undo" \| "redo")` | Delegate to the installed Plite history plugin; adapters must disable local history. Returns `false` when the call is rejected (invalid direction, stale or inactive state, or read-only). |
 | `yieldKey(event)` | Offer a keydown the view declined to the `EditorContent`'s `onKeyDown`. Call it from the view's own keydown listener, after every local handler passed on the key. Plite drops the key when something prevents its default or stops its propagation before the editor root. It refuses keys a text input uses natively: composing and modifier keys, typing, Enter without Ctrl or Meta, Tab, navigation and deletion keys, select-all, clipboard, undo and redo, and on Apple hosts Control with a letter, the quote key or Enter. It also refuses every key while the editor or the element is read-only, during an authored preview, or while any part of the selection is outside this Text. |
 
 `dispatch`, `select`, `navigateOut`, and `deleteOut` return `void`. Plite owns
-canonical rollback: when a mutating action (`dispatch` or `deleteOut`) or a
-read-only `composition("start")` is stale, read-only, or refused, or when the
-block turns read-only during composition, Plite synchronously calls
+canonical rollback: when a mutating action (`dispatch` or `deleteOut`), a stale
+or invalid action (`select`, `navigateOut`, or `composition("start")`), or a
+read-only `composition("start")` is rejected, or when the block turns read-only
+during composition, Plite synchronously calls
 `view.update({ changes: null, state })` before returning (except for non-reentrant
 calls from `offsetAt` or another lifecycle callback). Adapters do not perform
 their own fallback reset, disable independent undo stacks, and never dispatch
@@ -133,10 +134,11 @@ callbacks.
 
 When the view held focus as a yielded key arrived, focus follows the selection
 once React commits the handler's change, so after a shortcut that moves the
-caret out of the view, the next keystroke types there. Focus stays where the
-handler put it when the handler moved focus out of the view or blurred it while
-the view stayed mounted, and Plite leaves focus alone when the handler
-unmounted the `EditorContent`.
+caret out of the view, the next keystroke types there. Focus stays put when the
+view did not hold focus as the key arrived, when the handler unmounted the
+`EditorContent`, when the handler moved focus out of the view or blurred it
+while the view stayed mounted, or when focus sits outside the view (other than
+on the page body) once React commits.
 
 ## Selection and native features
 

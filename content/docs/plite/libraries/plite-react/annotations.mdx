@@ -4,8 +4,8 @@ description: "Attach durable range identities to editor text with anchors and re
 ---
 
 Annotations attach durable ranges to editor text and publish them to sidebars
-and other React UI.
-Use [Decorations, annotations, and widgets](../../concepts/18-decorations-annotations-widgets) for the
+and other React overlays.
+Use [Decorations and Widgets](../../concepts/18-decorations-annotations-widgets) for the
 broader choice between decorations, retained anchors, and projected text
 rendering.
 
@@ -59,7 +59,7 @@ visual states converts resolved ranges into keyed decoration attributes.
 <EditorRoot decorations={[commentDecorations]} editor={editor}>
   <EditorContent />
   <CommentsSidebar />
-</EditorRoot>;
+</EditorRoot>
 ```
 
 Release anchors when the app removes the annotation.
@@ -97,7 +97,7 @@ A read-only reviewer can select text, create a comment anchor, and update a
 thread without document-write permission. The feature resolves the anchor
 against the current document snapshot for rendering.
 
-The `comment-mode` example renders this as two panes:
+The [`comment-mode`](/examples/plite/comment-mode) example renders this as two panes:
 
 - edit mode on the left, editable document channel
 - comment mode on the right, read-only document with writable comments
@@ -112,7 +112,8 @@ document.
 Render app-owned UI from resolved anchor ranges in the target view (for example,
 via `useEditorSelector((view) => anchor.resolve(view))`).
 Use `useSelectionGeometry({ editableRef })` for selection-positioned UI in one
-exact `EditorContent`.
+exact `EditorContent`, or `useRangeAnchorGeometry` and `useAnchorGeometry` for
+batched range-anchor and node-anchor placement.
 
 ## External anchor adapter
 

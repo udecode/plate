@@ -11,18 +11,23 @@ the editor lifetime.
 ```tsx
 import { EditorRoot, useCreateEditor } from "plitejs/react";
 
-const MyEditor = () => {
-  const editor = useCreateEditor({
-    initialValue: [{ type: "paragraph", children: [{ text: "" }] }],
-  });
+const MyEditor = ({ docId }: { docId: string }) => {
+  const editor = useCreateEditor(
+    {
+      id: docId,
+      initialValue: [{ type: "paragraph", children: [{ text: "" }] }],
+    },
+    [docId]
+  );
 
   return <EditorRoot editor={editor}>...</EditorRoot>;
 };
 ```
 
-`useCreateEditor` creates one editor for the component lifetime and installs
-React, DOM, and clipboard capabilities. Install the `history()` plugin when
-undo and redo are needed. The editor exposes host APIs through `editor.api`.
+`useCreateEditor(options?, deps?)` creates one editor for the component
+lifetime and installs React, DOM (including clipboard), and `transfer()`
+capabilities. Install the `history()` plugin when undo and redo are needed. The
+editor exposes host APIs through `editor.api`.
 
 ```typescript
 editor.api.dom.focus();
@@ -31,8 +36,8 @@ editor.api.react.isComposing();
 ```
 
 Its plugins take outside resources, such as a sync room connection, when React
-commits the component, and give them back when it unmounts or its `deps`
-replace the editor.
+commits the component, and release them when it unmounts or when `options.id` or
+`deps` replaces the editor.
 
 Use `createEditor` when the editor is created outside a component. It is
 live when it returns, and `editor.destroy()` ends it.
@@ -48,8 +53,8 @@ const editor = createEditor({
 ```
 
 Use the lower-level `react({ dom })` plugin only when composing plugins
-through `createEditor`. Pass the exact DOM descriptor that React installs as a
-dependency.
+through core `createEditor` from `plitejs`. Pass the exact DOM descriptor that
+React installs as a dependency.
 
 ## react
 
@@ -66,7 +71,10 @@ const editor = createCoreEditor({
 });
 ```
 
-Configure the internal Plite clipboard payload with `clipboardFormatKey`.
+Configure the internal Plite clipboard payload with `clipboardFormatKey` on
+`useCreateEditor`, `createEditor` from `plitejs/react`, or `dom({ clipboardFormatKey })`
+when composing manually. Plite writes the payload under the
+`application/${clipboardFormatKey}` MIME type.
 
 ```typescript
 import { createEditor } from "plitejs/react";

@@ -53,7 +53,7 @@ commits (outside an `EditorContent`, it re-renders only when the caret moves to
 another root), and `useEditorSelector()` with `dependsOn` for derived
 editor-level or selection-aware toolbar state. Inside rendered editor content,
 prefer target-scoped hooks such as `useElementSelected()`, `usePath()`,
-and `useEditorSelector()` scoped with `{ nodeKey }`. For
+and `useEditorSelector()` scoped with `{ dependsOn: { nodeKey } }`. For
 durable anchored ranges, filter `editor.subscribeCommit` updates through
 `commit.changed.anchors()`.
 

@@ -52,9 +52,12 @@ const MyEditor = () => {
 ```
 
 Always spread `props.attributes` on the top-level DOM element returned by the
-custom renderer, and always render `props.children`. The attributes connect the
-DOM node to Plite's DOM helpers. The children render text leaves, inline
-elements, void anchors, and nested editable content.
+custom renderer, and render `props.children` on standard editable elements. The
+attributes connect the DOM node to Plite's DOM helpers, and `props.children`
+renders text leaves, inline elements, void anchors, and nested editable
+content. For void elements, prefer `renderVoid`; for external text views or
+hidden DOM coverage, render `slots.externalText` or `slots.contentBoundary`
+instead of `props.children`.
 
 ## Leaves
 
@@ -105,11 +108,8 @@ Use text-level formatting and element-level formatting for different jobs:
 ## Texts
 
 `renderLeaf` customizes persisted mark presentation. Use `renderText` when you
-need one wrapper around the entire text node, regardless of Decoration
-boundaries.
-
-This is where `renderText` comes in. It lets you render a component that wraps
-all the leaves generated for a single `Text` node.
+need one wrapper around all leaves generated for a single `Text` node,
+regardless of Decoration boundaries.
 
 ```tsx
 const TextNode = ({ attributes, children, text }) => {
@@ -138,26 +138,36 @@ renders the container around every segment.
 
 ## Decorations
 
-Decorations are transient range attributes. Configure ordered sources on
-`<EditorRoot decorations={sources}>`; each source returns keyed ranges with
-`className`, `style`, `aria-*`, or `data-*` attributes. `EditorContent` applies those
-attributes automatically. Decorations never become text properties or leaf
-renderer inputs.
+Decorations are transient range attributes, node attributes, widgets, or
+replacements. Configure ordered sources on `<EditorRoot decorations={sources}>`;
+mark decoration sources return keyed ranges with `className`, `style`, `aria-*`,
+or `data-*` attributes. `EditorContent` applies those attributes automatically.
+Decorations never become text properties or leaf renderer inputs.
 
 Use Decorations for search results, syntax highlighting, and external
 diagnostics. Use marks for persisted text formatting. See
-[Decorations and annotations](./18-decorations-annotations-widgets)
+[Decorations and Widgets](./18-decorations-annotations-widgets)
 for source observation and refresh.
 
 ## Toolbars, menus, overlays, and more!
 
-In addition to controlling the rendering of nodes inside Plite, descendants can retrieve the active editor with `useEditor()`, or the nearest mounted view's editor with `useEditor()`.
+Descendants inside `EditorRoot` can retrieve the active editor with
+`useEditor()`, or the nearest `EditorRoot`'s editor without following the caret
+across roots with `useEditorContext()`.
 
-Use editor-level hooks for shell UI such as toolbars. Keep broad editor subscriptions out of rendered document nodes.
+Use editor-level hooks for shell UI such as toolbars. Keep broad editor
+subscriptions out of rendered document nodes.
 
-A common use case for this is rendering a toolbar with formatting buttons that are highlighted based on the current selection:
+For a toolbar with formatting buttons highlighted from the current selection:
 
 ```tsx
+import {
+  EditorContent,
+  EditorRoot,
+  useCreateEditor,
+  useEditorSelector,
+} from "plitejs/react";
+
 const MyEditor = () => {
   const editor = useCreateEditor({ initialValue });
 
@@ -169,8 +179,6 @@ const MyEditor = () => {
   );
 };
 
-import { useEditorSelector } from "plitejs/react";
-
 const Toolbar = () => {
   const isBold = useEditorSelector((editor) => {
     return editor.read.marks()?.bold === true;
@@ -178,14 +186,21 @@ const Toolbar = () => {
 
   return (
     <div>
-      <button type="button" aria-pressed={isBold}>B</button>
+      <button type="button" aria-pressed={isBold}>
+        B
+      </button>
       <button type="button">I</button>
     </div>
   );
 };
 ```
 
-Because the toolbar draws editor-level state, `useEditorSelector` is the right level of subscription. It runs the selector inside `editor.read` and re-renders only when the selected result changes. Element renderers should prefer target-scoped hooks such as `useElementSelected()`, `useElementSelected({ mode: 'collapsed' })`, `usePath()`, or `useEditorSelector` scoped with `{ nodeKey }`.
+Because the toolbar draws editor-level state, `useEditorSelector` is the right
+level of subscription. It runs the selector inside `editor.read` and re-renders
+only when the selected result changes. Element renderers should prefer
+target-scoped hooks such as `useElementSelected()`,
+`useElementSelected({ mode: "collapsed" })`, `usePath()`, or `useEditorSelector`
+scoped with `{ dependsOn: { nodeKey } }`.
 
 ## Editor styling
 
