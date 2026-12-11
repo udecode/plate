@@ -124,7 +124,7 @@ import {
   touchedRecordDeltaKeys,
 } from './change/v4/record-delta';
 import { isInternalRecordSet, type V4RecordPropDelta } from './change/v4/types';
-import { cloneValue, freezeInDev } from './clone';
+import { cloneValue } from './clone';
 import { ContentSlice } from './content-slice';
 import { namesContentRoot } from './content-slice-roots';
 import {
@@ -620,30 +620,20 @@ export const hasLazyUpdateGroups = (view: object) =>
 const defineLazyUpdateGroup = (
   record: Record<string, unknown>,
   name: string,
-  build: (read: unknown) => unknown,
-  getCurrentToken?: () => TransactionToken | null
+  build: (read: unknown) => unknown
 ) => {
   const read = record[name];
   let group: unknown;
-  let builtToken: TransactionToken | null | undefined;
   let state: 'building' | 'built' | 'unbuilt' = 'unbuilt';
 
   Object.defineProperty(record, name, {
     enumerable: true,
     get: () => {
-      const currentToken = getCurrentToken?.();
-
-      if (
-        state === 'built' &&
-        (getCurrentToken === undefined || builtToken === currentToken)
-      ) {
-        return group;
-      }
+      if (state === 'built') return group;
       if (state === 'building') return read;
       state = 'building';
       try {
         group = build(read);
-        builtToken = currentToken;
         state = 'built';
       } catch (error) {
         state = 'unbuilt';
@@ -856,23 +846,6 @@ const guardTransactionValue = (
   return guarded;
 };
 
-const assertReusableTransactionActive = (editor: Editor) => {
-  const store = peekOwnerStore(editor);
-
-  if (store?.draft.preparingCommit) {
-    throw new Error('Cannot write through a finalized editor transaction.');
-  }
-  const currentContext = store?.draft.specContexts.at(-1);
-
-  if (
-    !currentContext ||
-    !currentContext.snapshot.token.active ||
-    currentContext.depth <= 0
-  ) {
-    throw new Error('editor transaction is no longer active');
-  }
-};
-
 const resolveImplicitTransactionTarget = (editor: Editor): Selection => {
   const snapshot = getTransactionSnapshot(editor);
 
@@ -894,18 +867,6 @@ const resolveImplicitTransactionTarget = (editor: Editor): Selection => {
   return target;
 };
 
-type CachedUpdateViewEntry = {
-  binding: {
-    editor: Editor;
-    snapshot: TransactionSnapshot;
-    token: TransactionToken;
-  };
-  registry: ReturnType<typeof getPluginRegistry>;
-  state: unknown;
-  view: object;
-};
-
-const CACHED_UPDATE_VIEWS = new WeakMap<Editor, CachedUpdateViewEntry>();
 const CACHED_TRANSACTION_VIEWS = new WeakMap<Editor, EditorTransaction>();
 
 export const getUpdateView = <
@@ -930,35 +891,9 @@ export const getUpdateView = <
 
   const state = getStateView(editor);
   const pluginRegistry = getPluginRegistry(editor as Editor);
-  const ownerStore = peekOwnerStore(editor);
-  const isOwnerEditor = ownerStore?.owner === (editor as Editor);
-  const reusable =
-    specContext?.kind === 'update' &&
-    (ownerStore?.dryRunDepth ?? 0) === 0 &&
-    !shouldStripTxOnly(specContext) &&
-    !pluginRegistry.txGroups.has('plugin');
-
-  if (reusable) {
-    const cached = isOwnerEditor
-      ? (ownerStore?.cachedUpdateView as CachedUpdateViewEntry | undefined)
-      : CACHED_UPDATE_VIEWS.get(editor as Editor);
-
-    if (
-      cached &&
-      cached.registry === pluginRegistry &&
-      cached.state === state
-    ) {
-      cached.binding.snapshot = transactionSnapshot;
-      cached.binding.token = token;
-      specContext.updateView = { token, view: cached.view };
-
-      return cached.view as unknown as EditorUpdateTransaction<V, TPlugins>;
-    }
-  }
-
-  const assertActive = reusable
-    ? () => assertReusableTransactionActive(editor as Editor)
-    : () => assertActiveTransaction(editor, token);
+  const assertActive = () => {
+    assertActiveTransaction(editor, token);
+  };
   const runActive = <T>(fn: () => T): T => {
     assertActive();
 
@@ -2008,7 +1943,7 @@ export const getUpdateView = <
         assertPublicRootKey(options?.root);
         const anchor = createAnchor(editor, value, options);
 
-        getTransactionSnapshot(editor)?.scopedAnchors.add(anchor);
+        transactionSnapshot.scopedAnchors.add(anchor);
 
         return Object.freeze({
           resolve: () => {
@@ -3668,10 +3603,6 @@ export const getUpdateView = <
       );
   }
 
-  const getCurrentToken = reusable
-    ? () => getTransactionSnapshot(editor)?.token ?? null
-    : undefined;
-
   for (const [groupName] of pluginRegistry.stateGroups) {
     if (pluginRegistry.txGroups.has(groupName)) continue;
 
@@ -3708,7 +3639,7 @@ export const getUpdateView = <
     if (groupName === 'plugin') {
       txPluginRecord.plugin = build(txPluginRecord.plugin);
     } else {
-      defineLazyUpdateGroup(txPluginRecord, groupName, build, getCurrentToken);
+      defineLazyUpdateGroup(txPluginRecord, groupName, build);
     }
   }
 
@@ -3719,33 +3650,17 @@ export const getUpdateView = <
     txPluginRecord.plugin
   );
 
-  const view = freezeInDev(txRecord);
+  const view = Object.freeze(txRecord);
   LAZY_UPDATE_GROUP_VIEWS.add(view);
   if (!specContext) {
     throw new Error('Missing editor transaction draft.');
   }
-  const binding = {
+  UPDATE_VIEW_BINDINGS.set(view, {
     editor: editor as Editor,
     snapshot: specContext.snapshot,
     token,
-  };
-
-  UPDATE_VIEW_BINDINGS.set(view, binding);
+  });
   specContext.updateView = { token, view };
-  if (reusable) {
-    const entry: CachedUpdateViewEntry = {
-      binding,
-      registry: pluginRegistry,
-      state,
-      view,
-    };
-
-    if (isOwnerEditor && ownerStore) {
-      ownerStore.cachedUpdateView = entry;
-    } else {
-      CACHED_UPDATE_VIEWS.set(editor as Editor, entry);
-    }
-  }
   return view;
 };
 
@@ -3855,7 +3770,7 @@ export const getTransactionView = (editor: Editor): EditorTransaction => {
     : CACHED_TRANSACTION_VIEWS.get(editor);
 
   if (!transaction) {
-    transaction = freezeInDev({
+    transaction = Object.freeze({
       get children() {
         return getChildren(editor);
       },

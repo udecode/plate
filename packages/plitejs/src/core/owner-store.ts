@@ -562,7 +562,6 @@ export interface EditorOwnerStore {
   branchRefs: Set<WeakRef<object>> | undefined;
   branchTail: BranchCommitNode | undefined;
   cachedTransactionView: EditorTransaction | undefined;
-  cachedUpdateView: unknown;
   caretTargetWatch: CaretTargetWatch | undefined;
   children: ChildrenSource | undefined;
   commitListeners: Set<EditorCommitListener> | undefined;
@@ -632,7 +631,6 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   branchRefs: undefined,
   branchTail: undefined,
   cachedTransactionView: undefined,
-  cachedUpdateView: undefined,
   caretTargetWatch: undefined,
   children: undefined,
   commitListeners: undefined,

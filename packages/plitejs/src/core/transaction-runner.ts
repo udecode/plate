@@ -6207,25 +6207,44 @@ const notifyListeners = (
 
     const notifySnapshotListeners = (
       listeners: ReturnType<typeof getCommitListeners> | undefined,
-      phase: 'commit-listener' | 'snapshot-listener'
+      phase: 'commit-listener' | 'snapshot-listener',
+      profileId: string
     ) => {
-      if (!listeners || listeners.size === 0) return;
-      notifyObservers(editor, listeners, phase, (listener) => {
-        countCoreWork('subscriberVisits');
-        listener(change, getSnapshotForListeners());
-      });
+      if (
+        phase === 'snapshot-listener' &&
+        (!listeners || listeners.size === 0)
+      ) {
+        return;
+      }
+      const run = () => {
+        notifyObservers(editor, listeners, phase, (listener) => {
+          countCoreWork('subscriberVisits');
+          listener(change, getSnapshotForListeners());
+        });
+      };
+
+      if (isCoreProfilingActive()) {
+        profileCoreDuration(profileId, run);
+      } else {
+        run();
+      }
     };
 
-    if (isCoreProfilingActive()) {
-      profileCoreDuration('notify-commit-listeners', () =>
-        notifySnapshotListeners(getCommitListeners(editor), 'commit-listener')
-      );
-    } else {
-      notifySnapshotListeners(getCommitListeners(editor), 'commit-listener');
-    }
-
-    notifySnapshotListeners(runtimeListeners, 'snapshot-listener');
-    notifySnapshotListeners(fenceListeners, 'snapshot-listener');
+    notifySnapshotListeners(
+      getCommitListeners(editor),
+      'commit-listener',
+      'notify-commit-listeners'
+    );
+    notifySnapshotListeners(
+      runtimeListeners,
+      'snapshot-listener',
+      'notify-runtime-listeners'
+    );
+    notifySnapshotListeners(
+      fenceListeners,
+      'snapshot-listener',
+      'notify-fence-listeners'
+    );
 
     publishCaretTarget(editor);
     publishActiveCaretRoot(editor);
@@ -6788,7 +6807,7 @@ const runTransactionCorrections = (editor: Editor) => {
   for (const root of changedRoots) {
     if (activeChange.deleteRoots.has(root)) continue;
 
-    const correct = () => {
+    const runCorrect = () => {
       const framed = runInEditorCommandFrame(
         editor,
         (place) => {
@@ -6813,6 +6832,9 @@ const runTransactionCorrections = (editor: Editor) => {
         });
       }
     };
+    const correct = isCoreProfilingActive()
+      ? () => profileCoreDuration('transaction-correct', runCorrect)
+      : runCorrect;
 
     withEditorUpdateRoot(editor, root, () => {
       withEditorUpdateRootChildren(editor, root, correct);
@@ -7514,8 +7536,12 @@ const runEditorTransactionBody = <R>(
                 directory: snapshot.rootDirectory,
               }
             );
-            anchorPublication?.publish();
-            anchorsPublished = true;
+            if (anchorPublication) {
+              anchorPublication.publish();
+              anchorsPublished = true;
+            } else {
+              clearStagedAnchorHistory(editor);
+            }
             if ((postInterest & TX_INTEREST.BRANCHES) !== 0) {
               recordBranchParentCommit(
                 store,
@@ -7660,7 +7686,7 @@ const runEditorTransactionBody = <R>(
 
             if (
               !authoredNotified &&
-              (postInterest & TX_INTEREST.AUTHORED) !== 0
+              (store.txInterestMask & TX_INTEREST.AUTHORED) !== 0
             ) {
               recordSynchronousStep(() => notifyAuthoredCommit(owner, change));
             }

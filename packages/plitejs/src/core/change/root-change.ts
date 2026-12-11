@@ -11,11 +11,7 @@ import * as storedIds from '../stored-element-id';
 import { assertEditorJsonValue } from '../value-codec';
 import { countCoreWork } from '../work';
 import { type ChildRun, normalizeChildRuns } from './child-runs';
-import {
-  type ChangedOutputRange,
-  decodeNodes,
-  DocumentIndex,
-} from './document-index';
+import { decodeNodes, DocumentIndex } from './document-index';
 import {
   enclosureApplied,
   type PieceProps,
@@ -5886,20 +5882,22 @@ export class RootChange {
         continue;
       }
 
+      const decodeLocalNodes = (
+        slice: PreparedTokenSlice,
+        options?: { reuseUnpreparedSources?: boolean }
+      ) =>
+        isCoreProfilingActive()
+          ? profileCoreDuration(
+              'change-set-local-decode',
+              () => decodeNodes(slice, [], options).nodes
+            )
+          : decodeNodes(slice, [], options).nodes;
       let insertedNodes: readonly JsonNode[] | null = null;
 
       try {
-        insertedNodes = isCoreProfilingActive()
-          ? profileCoreDuration(
-              'change-set-local-decode',
-              () =>
-                decodeNodes(replacement.insert, [], {
-                  reuseUnpreparedSources: false,
-                }).nodes
-            )
-          : decodeNodes(replacement.insert, [], {
-              reuseUnpreparedSources: false,
-            }).nodes;
+        insertedNodes = decodeLocalNodes(replacement.insert, {
+          reuseUnpreparedSources: false,
+        });
       } catch {
         // An open structural fragment may only decode with its local ancestor.
       }
@@ -5990,13 +5988,7 @@ export class RootChange {
             position = to - ancestor.from;
           }
           pieces.push(ancestorSlice.slice(position));
-          const local = PreparedTokenSlice.concat(pieces);
-          const nodes = isCoreProfilingActive()
-            ? profileCoreDuration(
-                'change-set-local-decode',
-                () => decodeNodes(local).nodes
-              )
-            : decodeNodes(local).nodes;
+          const nodes = decodeLocalNodes(PreparedTokenSlice.concat(pieces));
           const index = getDefined(ancestor.path.at(-1));
 
           if (!recordLocality(ancestor.path, batch.length)) return null;
@@ -6037,17 +6029,13 @@ export class RootChange {
           replacement.to <= lastRange.to
         ) {
           try {
-            const local = PreparedTokenSlice.concat([
-              current.slice(firstRange.from, replacement.from),
-              replacement.insert,
-              current.slice(replacement.to, lastRange.to),
-            ]);
-            const nodes = isCoreProfilingActive()
-              ? profileCoreDuration(
-                  'change-set-local-decode',
-                  () => decodeNodes(local).nodes
-                )
-              : decodeNodes(local).nodes;
+            const nodes = decodeLocalNodes(
+              PreparedTokenSlice.concat([
+                current.slice(firstRange.from, replacement.from),
+                replacement.insert,
+                current.slice(replacement.to, lastRange.to),
+              ])
+            );
 
             if (!recordLocality([])) return null;
             current = current.withDecodedSplicedNodes(
@@ -6251,51 +6239,52 @@ export class RootChange {
       return indexed;
     }
 
-    const outputTokens: JsonToken[] = [];
-    let position = 0;
+    const runFallback = () => {
+      const outputTokens: JsonToken[] = [];
+      let position = 0;
 
-    const append = (slice: PreparedTokenSlice) => {
-      for (const token of slice.tokens) outputTokens.push(token);
+      for (let index = 0, dataIndex = 0; index < this.sections.length;) {
+        const length = this.sections[index];
+        const inserted = this.sections[index + 1];
+        const value = this.data[dataIndex];
+
+        index += 2;
+        dataIndex += 1;
+
+        const source = document.slice(position, position + length);
+        const slice =
+          inserted === -1
+            ? source
+            : inserted === PROPERTY_SECTION_LENGTH
+              ? applyPropertyModificationsToSlice(
+                  source,
+                  value as readonly PropertyModification[]
+                )
+              : ((value ?? PreparedTokenSlice.empty) as PreparedTokenSlice);
+
+        for (const token of slice.tokens) outputTokens.push(token);
+        position += length;
+      }
+
+      if (position !== document.length) {
+        throw new Error('RootChange does not cover the source document.');
+      }
+
+      recordStats(true);
+
+      return DocumentIndex.fromChangedTokens(
+        PreparedTokenSlice.fromTokens(outputTokens),
+        changedRanges.map(({ fromAfter, toAfter }) => [fromAfter, toAfter])
+      );
     };
 
-    for (let index = 0, dataIndex = 0; index < this.sections.length;) {
-      const length = this.sections[index];
-      const inserted = this.sections[index + 1];
-      const value = this.data[dataIndex];
-
-      index += 2;
-      dataIndex += 1;
-
-      const source = document.slice(position, position + length);
-
-      append(
-        inserted === -1
-          ? source
-          : inserted === PROPERTY_SECTION_LENGTH
-            ? applyPropertyModificationsToSlice(
-                source,
-                value as readonly PropertyModification[]
-              )
-            : ((value ?? PreparedTokenSlice.empty) as PreparedTokenSlice)
-      );
-      position += length;
-    }
-
-    if (position !== document.length) {
-      throw new Error('RootChange does not cover the source document.');
-    }
-
-    const outputRanges: ChangedOutputRange[] = [];
-
-    for (const { fromAfter, toAfter } of changedRanges) {
-      outputRanges.push([fromAfter, toAfter]);
-    }
-    recordStats(true);
-
-    return DocumentIndex.fromChangedTokens(
-      PreparedTokenSlice.fromTokens(outputTokens),
-      outputRanges
+    if (!isCoreProfilingActive()) return runFallback();
+    profileCoreDuration(
+      `change-set-apply-token-fallback:${work.fallbackReason ?? 'unknown'}`,
+      () => undefined
     );
+
+    return profileCoreDuration('change-set-apply-token-fallback', runFallback);
   }
 
   compose(other: RootChange) {

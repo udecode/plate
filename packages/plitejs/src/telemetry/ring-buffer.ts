@@ -440,13 +440,7 @@ export const createTelemetrySink = (
 let ambientSink: InternalTelemetrySink | null = null;
 let activeSink: InternalTelemetrySink | null = null;
 let attachedSinkCount = 0;
-let telemetryAnyActive = false;
 let suppressedDepth = 0;
-
-const refreshTelemetryAnyActive = (): void => {
-  telemetryAnyActive =
-    ambientSink !== null || activeSink !== null || attachedSinkCount > 0;
-};
 
 export const getActiveTelemetrySink = (): InternalTelemetrySink | null =>
   suppressedDepth > 0 ? null : activeSink;
@@ -454,8 +448,9 @@ export const getActiveTelemetrySink = (): InternalTelemetrySink | null =>
 export const isTelemetryActive = (): boolean =>
   suppressedDepth === 0 && activeSink !== null;
 
-/** Fast single-boolean gate: false when no ambient, active, or attached telemetry sink exists. */
-export const isAnyTelemetryActive = (): boolean => telemetryAnyActive;
+/** Fast gate: false when no ambient, active, or attached telemetry sink exists. */
+export const isAnyTelemetryActive = (): boolean =>
+  ambientSink !== null || activeSink !== null || attachedSinkCount > 0;
 
 /** Used by `withoutCountingWork` so suppressed internal rebuilds never bill `activeSink`. */
 export const pushTelemetrySuppression = (): void => {
@@ -486,7 +481,6 @@ export const withTelemetry = <T>(sink: TelemetrySink, fn: () => T): T => {
 
   ambientSink = internal;
   activeSink = internal;
-  telemetryAnyActive = true;
 
   try {
     const result = fn();
@@ -501,7 +495,6 @@ export const withTelemetry = <T>(sink: TelemetrySink, fn: () => T): T => {
   } finally {
     ambientSink = prevAmbient;
     activeSink = prevActive;
-    refreshTelemetryAnyActive();
   }
 };
 
@@ -694,7 +687,6 @@ export const attachTelemetry = (
   ATTACHED_SINKS.set(owner, internal);
   if (!hadExisting) {
     attachedSinkCount += 1;
-    telemetryAnyActive = true;
   }
   binding.onSinkChange?.(internal);
 
@@ -702,7 +694,6 @@ export const attachTelemetry = (
     if (ATTACHED_SINKS.get(owner) === internal) {
       ATTACHED_SINKS.delete(owner);
       attachedSinkCount -= 1;
-      refreshTelemetryAnyActive();
       binding.onSinkChange?.(null);
     }
   };

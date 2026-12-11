@@ -96,16 +96,26 @@ type MutableActiveScopeFrame = {
   -readonly [K in keyof ActiveScopeFrame]: ActiveScopeFrame[K];
 };
 
+type ScopeEntry = {
+  keys: string[];
+  prevs: unknown[];
+  restored: boolean;
+};
+
 type ScopeSlot = {
   count: number;
+  entries: ScopeEntry[] | undefined;
   frame: MutableActiveScopeFrame;
+  pushedCount: number;
 };
 
 const FALLBACK_ACTIVE_SCOPES = new WeakMap<Editor, ScopeSlot>();
 
 const createScopeSlot = (): ScopeSlot => ({
   count: 0,
+  entries: undefined,
   frame: { ...EMPTY_ACTIVE_SCOPE_FRAME },
+  pushedCount: 0,
 });
 
 const resolveOwnerSlot = (
@@ -144,6 +154,86 @@ const getOrCreateScopeSlot = (editor: EditorRuntimeCarrier): ScopeSlot => {
   return scope;
 };
 
+const restoreKeyUnderEntries = (
+  scope: ScopeSlot,
+  key: string,
+  prev: unknown,
+  startIndex: number
+) => {
+  const { entries } = scope;
+
+  if (entries) {
+    for (let j = startIndex; j < entries.length; j += 1) {
+      const kIdx = entries[j].keys.indexOf(key);
+
+      if (kIdx !== -1) {
+        entries[j].prevs[kIdx] = prev;
+
+        return;
+      }
+    }
+  }
+  (scope.frame as Record<string, unknown>)[key] = prev;
+};
+
+const releaseTrackedEntry = (
+  scope: ScopeSlot,
+  entry: ScopeEntry,
+  isPushed: boolean
+) => {
+  if (entry.restored) return;
+  entry.restored = true;
+  if (isPushed) scope.pushedCount -= 1;
+  scope.count -= 1;
+
+  const { entries } = scope;
+  const frame = scope.frame as Record<string, unknown>;
+
+  if (!entries) {
+    for (let i = 0; i < entry.keys.length; i += 1) {
+      frame[entry.keys[i]] = entry.prevs[i];
+    }
+
+    return;
+  }
+
+  const lastIndex = entries.length - 1;
+
+  if (lastIndex >= 0 && entries[lastIndex] === entry) {
+    entries.pop();
+    for (let i = 0; i < entry.keys.length; i += 1) {
+      frame[entry.keys[i]] = entry.prevs[i];
+    }
+
+    return;
+  }
+
+  const idx = entries.lastIndexOf(entry);
+
+  if (idx === -1) return;
+  entries.splice(idx, 1);
+  for (let i = 0; i < entry.keys.length; i += 1) {
+    restoreKeyUnderEntries(scope, entry.keys[i], entry.prevs[i], idx);
+  }
+};
+
+const withTrackedScopeEntry = <T>(
+  scope: ScopeSlot,
+  keys: string[],
+  prevs: unknown[],
+  fn: () => T
+): T => {
+  const entry: ScopeEntry = { keys, prevs, restored: false };
+
+  (scope.entries ??= []).push(entry);
+  scope.count += 1;
+  try {
+    return fn();
+  } finally {
+    releaseTrackedEntry(scope, entry, false);
+  }
+};
+
 /** Read the innermost dynamic scope frame active on `editor`'s runtime owner. */
 export const getActiveScopeFrame = (
   editor: EditorRuntimeCarrier
@@ -161,21 +251,29 @@ export const withActiveScopeField = <K extends keyof ActiveScopeFrame, T>(
   fn: () => T
 ): T => {
   const existing = readScopeSlot(editor);
-  const previous = existing
-    ? existing.frame[key]
-    : EMPTY_ACTIVE_SCOPE_FRAME[key];
+  const previous =
+    existing && existing.count > 0
+      ? existing.frame[key]
+      : EMPTY_ACTIVE_SCOPE_FRAME[key];
 
   if (Object.is(previous, value)) return fn();
 
   const scope = existing ?? getOrCreateScopeSlot(editor);
 
   scope.frame[key] = value;
-  scope.count += 1;
+  if (scope.pushedCount > 0) {
+    return withTrackedScopeEntry(scope, [key], [previous], fn);
+  }
 
+  scope.count += 1;
   try {
     return fn();
   } finally {
-    scope.frame[key] = previous;
+    if (scope.pushedCount === 0) {
+      scope.frame[key] = previous;
+    } else {
+      restoreKeyUnderEntries(scope, key, previous, 0);
+    }
     scope.count -= 1;
   }
 };
@@ -188,6 +286,7 @@ export const pushActiveScopeFrame = (
   patch: Partial<ActiveScopeFrame>
 ): (() => void) => {
   const scope = getOrCreateScopeSlot(editor);
+  const base = scope.count > 0 ? scope.frame : EMPTY_ACTIVE_SCOPE_FRAME;
   const frame = scope.frame as Record<string, unknown>;
   const keys: string[] = [];
   const prevs: unknown[] = [];
@@ -195,23 +294,24 @@ export const pushActiveScopeFrame = (
   for (const key in patch) {
     if (!Object.hasOwn(patch, key)) continue;
     const next = patch[key as keyof ActiveScopeFrame];
+    const prev = base[key as keyof ActiveScopeFrame];
 
-    if (!Object.is(frame[key], next)) {
+    if (!Object.is(prev, next)) {
       keys.push(key);
-      prevs.push(frame[key]);
+      prevs.push(prev);
       frame[key] = next;
     }
   }
   if (keys.length === 0) return NOOP_RESTORE;
 
+  const entry: ScopeEntry = { keys, prevs, restored: false };
+
+  (scope.entries ??= []).push(entry);
   scope.count += 1;
-  let restored = false;
+  scope.pushedCount += 1;
 
   return () => {
-    if (restored) return;
-    restored = true;
-    for (let i = 0; i < keys.length; i += 1) frame[keys[i]] = prevs[i];
-    scope.count -= 1;
+    releaseTrackedEntry(scope, entry, true);
   };
 };
 
@@ -222,7 +322,8 @@ export const withActiveScopeFrame = <T>(
   fn: () => T
 ): T => {
   const existing = readScopeSlot(editor);
-  const base = existing ? existing.frame : EMPTY_ACTIVE_SCOPE_FRAME;
+  const base =
+    existing && existing.count > 0 ? existing.frame : EMPTY_ACTIVE_SCOPE_FRAME;
   let firstKey: string | undefined;
   let firstPrev: unknown;
   let extraKeys: string[] | undefined;
@@ -252,14 +353,30 @@ export const withActiveScopeFrame = <T>(
       frame[key] = patch[key as keyof ActiveScopeFrame];
     }
   }
+  if (scope.pushedCount > 0) {
+    const keys = extraKeys ? [firstKey, ...extraKeys] : [firstKey];
+    const prevs = extraPrevs ? [firstPrev, ...extraPrevs] : [firstPrev];
+
+    return withTrackedScopeEntry(scope, keys, prevs, fn);
+  }
+
   scope.count += 1;
   try {
     return fn();
   } finally {
-    frame[firstKey] = firstPrev;
-    if (extraKeys && extraPrevs) {
-      for (let i = 0; i < extraKeys.length; i += 1) {
-        frame[extraKeys[i]] = extraPrevs[i];
+    if (scope.pushedCount === 0) {
+      frame[firstKey] = firstPrev;
+      if (extraKeys && extraPrevs) {
+        for (let i = 0; i < extraKeys.length; i += 1) {
+          frame[extraKeys[i]] = extraPrevs[i];
+        }
+      }
+    } else {
+      restoreKeyUnderEntries(scope, firstKey, firstPrev, 0);
+      if (extraKeys && extraPrevs) {
+        for (let i = 0; i < extraKeys.length; i += 1) {
+          restoreKeyUnderEntries(scope, extraKeys[i], extraPrevs[i], 0);
+        }
       }
     }
     scope.count -= 1;

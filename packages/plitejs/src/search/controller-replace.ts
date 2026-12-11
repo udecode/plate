@@ -1,7 +1,6 @@
 import {
   afterActiveTransactionEnds,
   getActiveEditorTransaction,
-  getActiveEditorUpdateId,
   isEditorDryRun,
   withEditorUpdateRootScope,
   withTransactionSpecDraftRead,
@@ -282,9 +281,8 @@ export const createReplaceOps = (host: ControllerReplaceHost) => {
 
   const activeDraftOrCommitted = () => {
     const activeTx = getActiveEditorTransaction(editor);
-    const activeId = getActiveEditorUpdateId(editor) ?? activeTx;
 
-    return activeId && slots.txDraft && slots.txDraft.tx === activeId
+    return activeTx && slots.txDraft && slots.txDraft.tx === activeTx
       ? {
           activeIndex: slots.txDraft.activeIndex,
           activeTx,
@@ -309,15 +307,14 @@ export const createReplaceOps = (host: ControllerReplaceHost) => {
       return null;
     }
     const activeTx = getActiveEditorTransaction(editor);
-    const activeId = getActiveEditorUpdateId(editor) ?? activeTx;
     const consumeReplaceAfter = opts?.consumeReplaceAfter ?? true;
 
-    if (slots.txDraft && slots.txDraft.tx !== activeId) slots.txDraft = null;
+    if (slots.txDraft && slots.txDraft.tx !== activeTx) slots.txDraft = null;
 
     let replaceAfterPoint: Point | null = null;
 
     if (slots.pendingReplaceAfter) {
-      if (activeId && slots.pendingReplaceAfter.tx === activeId) {
+      if (activeTx && slots.pendingReplaceAfter.tx === activeTx) {
         replaceAfterPoint = slots.pendingReplaceAfter.anchor.resolve();
         if (consumeReplaceAfter) host.releasePendingReplaceAfter();
       } else {
@@ -365,7 +362,7 @@ export const createReplaceOps = (host: ControllerReplaceHost) => {
           host.readDraftChildren(root) !== host.readCommittedChildren(root)
       );
 
-    if (activeId && (replaceAfterPoint !== null || hasDraftChanges)) {
+    if (activeTx && (replaceAfterPoint !== null || hasDraftChanges)) {
       const built = buildFullSearchState(
         editor,
         baseSearch.query,
@@ -377,7 +374,7 @@ export const createReplaceOps = (host: ControllerReplaceHost) => {
 
       if (built.error) return null;
       if (built.state.count === 0) {
-        slots.txDraft = { activeIndex: -1, search: built.state, tx: activeId };
+        slots.txDraft = { activeIndex: -1, search: built.state, tx: activeTx };
 
         return null;
       }
@@ -404,7 +401,7 @@ export const createReplaceOps = (host: ControllerReplaceHost) => {
       slots.txDraft = {
         activeIndex: nextActiveIndex,
         search: built.state,
-        tx: activeId,
+        tx: activeTx,
       };
 
       return { activeIndex: nextActiveIndex, search: built.state };
@@ -505,7 +502,6 @@ export const createReplaceOps = (host: ControllerReplaceHost) => {
 
     if (!entry) return false;
     const activeTx = getActiveEditorTransaction(editor) ?? tx;
-    const activeId = getActiveEditorUpdateId(editor) ?? activeTx;
 
     const advanceSkipped = () => {
       if (resolved.search.count <= 1) return;
@@ -516,7 +512,7 @@ export const createReplaceOps = (host: ControllerReplaceHost) => {
       slots.txDraft = {
         activeIndex: nextIndex,
         search: resolved.search,
-        tx: activeId,
+        tx: activeTx,
       };
       host.releasePendingSkipAdvance();
       nextSkipToken += 1;
@@ -613,7 +609,7 @@ export const createReplaceOps = (host: ControllerReplaceHost) => {
         anchor: afterAnchor,
         root: entry.root,
         token: nextReplaceToken,
-        tx: activeId,
+        tx: activeTx,
       };
 
       return true;
