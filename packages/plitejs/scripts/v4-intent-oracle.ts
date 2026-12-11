@@ -3,12 +3,18 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { ChangeDraft } from '../src/core/change/builder';
 import {
+  attachHeuristicV4Steps,
   bindV4DocumentChange,
+  createLazyInverseDocumentChange,
+  createRegisterDocumentChange,
   createV4DocumentChange,
   DocumentChange,
+  filterDocumentChangeRegisterKeys,
   getAuthoritativeV4Steps,
   getDocumentChangeLazyBefore,
+  getV4RecordSteps,
   getV4Steps,
+  hasAuthoritativeV4Source,
   withDocumentChangeRecords,
 } from '../src/core/change/document-change';
 import {
@@ -22,6 +28,7 @@ import {
   elementStreamLength,
   isTextBearingElement,
 } from '../src/core/change/v4/apply';
+import { extractV4Between } from '../src/core/change/v4/extract';
 import { invertV4Steps } from '../src/core/change/v4/invert';
 import { registerRootSourceIdLookup } from '../src/core/change/v4/lower';
 import {
@@ -37,6 +44,8 @@ import {
   applyPropDeltaToRecord,
   assertV4Step,
   invertPropDelta,
+  readV4BuilderFallbackDiffs,
+  resetV4BuilderFallbackDiffs,
   V4_REGISTER_SET,
   type V4PropDelta,
   type V4RecordPropDelta,
@@ -3297,10 +3306,625 @@ const checkRelapseInvariants = () => {
       'draft-track must invalidate when resume(checkpoint) rewrites draft history'
     );
   }
+
+  // 13. Cut 1 regression guards: V4Carrier, RegisterCarrier, 5 live cracks.
+  {
+    // Crack #1: recordSetNode filling pending ID (id-only, id+props, nested).
+    resetV4BuilderFallbackDiffs();
+    const guardBase: JsonEditorValue = { children: [p('p1', 'hello')] };
+    const draft = new ChangeDraft(guardBase, { preparationAuthority: {} });
+
+    draft.insertNode('main', [1], { children: [{ text: 'world' }], type: 'p' });
+    draft.setNode('main', [1], { id: 'p2' }, {});
+    draft.insertNode('main', [2], { children: [{ text: 'two' }], type: 'p' });
+    draft.setNode('main', [2], { align: 'center', id: 'p3' }, {});
+    draft.insertNode('main', [3], {
+      children: [{ children: [{ text: 'nested' }], type: 'p' }],
+      type: 'blockquote',
+    });
+    draft.setNode('main', [3], { id: 'bq1' }, {});
+    draft.setNode('main', [3, 0], { id: 'p4' }, {});
+
+    const steps = getAuthoritativeV4Steps(draft.change);
+
+    assert.ok(
+      steps !== null,
+      'pending-ID setNode fills must stay authoritative'
+    );
+    assert.equal(readV4BuilderFallbackDiffs(), 0);
+    assert.deepEqual(applyV4Steps(guardBase, steps), draft.value);
+
+    // Crack #3: ensureMaterializedState must preserve RegisterCarrier override.
+    const lazyForward = createRegisterDocumentChange([
+      {
+        action: 'put',
+        id: 'k1',
+        op: 'patch_record',
+        record: { value: 'v1' },
+        recordSet: V4_REGISTER_SET,
+        writeId: 'w1',
+      },
+      {
+        action: 'put',
+        id: 'k2',
+        op: 'patch_record',
+        record: { value: 'v2' },
+        recordSet: V4_REGISTER_SET,
+        writeId: 'w2',
+      },
+    ]);
+    const lazyInv = createLazyInverseDocumentChange({
+      after: guardBase,
+      before: guardBase,
+      forward: lazyForward,
+      materialize: () => {
+        const d = new ChangeDraft(guardBase);
+
+        d.insertText('main', [0, 0], 0, 'Z');
+        const withRegs = d.change.compose(lazyForward, guardBase);
+
+        return filterDocumentChangeRegisterKeys(
+          withRegs,
+          (key) => key === 'k1'
+        );
+      },
+    });
+    // Force ensureMaterializedState on the lazy inverse, then verify the
+    // RegisterCarrier override survives materialization and subsequent compose.
+    const materializedAfter = lazyInv.apply(guardBase);
+    const regSteps = getV4RecordSteps(lazyInv);
+
+    assert.equal(regSteps.length, 1);
+    assert.equal(regSteps[0]?.id, 'k1');
+    const composedSteps = getV4Steps(
+      lazyInv.compose(
+        createV4DocumentChange([
+          { offset: 0, op: 'insert_text', target: 'p1', text: '!' },
+        ]),
+        materializedAfter
+      )
+    );
+
+    assert.ok(composedSteps !== null);
+    assert.deepEqual(
+      composedSteps.filter((s) => s.op === 'patch_record').map((s) => s.id),
+      ['k1']
+    );
+
+    // Crack #4: attachHeuristicV4Steps must never stamp authoritative.
+    const heurTarget = DocumentChange.between(guardBase, {
+      children: [p('p1', 'hello!')],
+    });
+    const extracted = extractV4Between(guardBase, {
+      children: [p('p1', 'hello!')],
+    });
+
+    attachHeuristicV4Steps(heurTarget, extracted);
+    assert.equal(hasAuthoritativeV4Source(heurTarget), false);
+    assert.equal(getAuthoritativeV4Steps(heurTarget), null);
+    assert.deepEqual(getV4Steps(heurTarget), extracted);
+
+    // Crack #5a: >256-unit paragraph must not align existing text onto authored:insert.
+    const repeated = 'abcd '.repeat(64);
+    const longBefore: JsonEditorValue = {
+      children: [{ children: [{ text: repeated }], id: 'lp1', type: 'p' }],
+    };
+    const authoredIns = [{ id: 'sug1', kind: 'insert' }];
+    const longAfter: JsonEditorValue = {
+      children: [
+        {
+          children: [
+            { authored: authoredIns, text: 'abcd '.repeat(30) },
+            { text: repeated },
+          ],
+          id: 'lp1',
+          type: 'p',
+        },
+      ],
+    };
+    const longSteps = extractV4Between(longBefore, longAfter);
+
+    assert.deepEqual(applyV4Steps(longBefore, longSteps), longAfter);
+    assert.equal(
+      longSteps.some(
+        (step) =>
+          step.op === 'format_text' &&
+          (step.set?.authored !== undefined || step.add?.authored !== undefined)
+      ),
+      false,
+      '>256-unit extract must not align existing text onto authored:insert via format_text'
+    );
+
+    // Crack #5b: D > 1024 edit on >256-unit paragraph must preserve format_text.
+    const bigPre = 'alpha beta gamma '.repeat(40);
+    const bigSpan = 'delta epsilon zeta '.repeat(20);
+    const bigSuf = 'theta iota kappa '.repeat(40);
+    const hugePaste = 'INSERTED_PAYLOAD_'.repeat(90);
+    const bigBefore: JsonEditorValue = {
+      children: [
+        {
+          children: [{ text: bigPre + bigSpan + bigSuf }],
+          id: 'bp1',
+          type: 'p',
+        },
+      ],
+    };
+    const bigAfter: JsonEditorValue = {
+      children: [
+        {
+          children: [
+            { text: bigPre + hugePaste },
+            { bold: true, text: bigSpan },
+            { text: bigSuf },
+          ],
+          id: 'bp1',
+          type: 'p',
+        },
+      ],
+    };
+    const bigSteps = extractV4Between(bigBefore, bigAfter);
+
+    assert.deepEqual(applyV4Steps(bigBefore, bigSteps), bigAfter);
+    assert.equal(
+      bigSteps.some(
+        (step) => step.op === 'format_text' && step.set?.bold === true
+      ),
+      true,
+      'D > 1024 edit must still emit format_text on surviving formatted span'
+    );
+  }
+};
+
+const allElementsHaveIds = (nodes: readonly JsonNode[]): boolean =>
+  nodes.every(
+    (node) =>
+      !isElementNode(node) ||
+      (typeof node.id === 'string' &&
+        node.id.length > 0 &&
+        allElementsHaveIds(node.children))
+  );
+
+const coalesceAdjacentTextLeaves = (
+  nodes: readonly JsonNode[]
+): readonly JsonNode[] => {
+  const out: JsonNode[] = [];
+
+  for (const node of nodes) {
+    if (isElementNode(node)) {
+      out.push({
+        ...node,
+        children: coalesceAdjacentTextLeaves(node.children),
+      });
+      continue;
+    }
+    const prev = out.at(-1);
+
+    if (prev && !isElementNode(prev)) {
+      const { text: prevText, ...prevMarks } = prev;
+      const { text: curText, ...curMarks } = node;
+
+      if (isDeepStrictEqual(prevMarks, curMarks)) {
+        out[out.length - 1] = { ...prevMarks, text: prevText + curText };
+        continue;
+      }
+    }
+    out.push(node);
+  }
+
+  return out;
+};
+
+const stepHasUnresolvedPendingId = (step: V4Step): boolean =>
+  JSON.stringify(step).includes('\0v4-pending:') ||
+  (step.op === 'split_node' && step.newId.length === 0) ||
+  ((step.op === 'insert_node' || step.op === 'wrap_inline') &&
+    (typeof step.node.id !== 'string' || step.node.id.length === 0));
+
+const runChangeDraftV4ParityFuzz = (
+  seeds: number
+): Readonly<{ checked: number; opsApplied: number }> => {
+  let opsApplied = 0;
+
+  for (let seed = 1; seed <= seeds; seed += 1) {
+    let rng = (seed * 0x9e_37_79_b9) >>> 0;
+    const nextInt = (max: number) => {
+      rng = (Math.imul(rng, 1_664_525) + 1_013_904_223) >>> 0;
+      return rng % max;
+    };
+
+    let idCounter = 0;
+    const mintId = (prefix: string) => `${prefix}_${seed}_${(idCounter += 1)}`;
+    const base: JsonEditorValue = {
+      children: [
+        p(mintId('p'), 'alpha beta'),
+        p(mintId('p'), 'gamma delta'),
+        p(mintId('p'), 'epsilon'),
+      ],
+    };
+    let draft = new ChangeDraft(base, { preparationAuthority: {} });
+    const totalOps = 6 + nextInt(9);
+
+    const mergeAdjacentIdenticalLeaves = (
+      targetDraft: ChangeDraft,
+      blockIdx: number
+    ) => {
+      for (;;) {
+        const block = targetDraft.value.children[blockIdx];
+
+        if (!block || !isElementNode(block)) return;
+        let merged = false;
+
+        for (let i = 1; i < block.children.length; i += 1) {
+          const prev = block.children[i - 1] as Record<string, unknown>;
+          const cur = block.children[i] as Record<string, unknown>;
+
+          if (
+            typeof prev.text === 'string' &&
+            typeof cur.text === 'string' &&
+            Boolean(prev.bold) === Boolean(cur.bold) &&
+            Boolean(prev.italic) === Boolean(cur.italic)
+          ) {
+            targetDraft.mergeNode('main', [blockIdx, i]);
+            merged = true;
+            break;
+          }
+        }
+        if (!merged) return;
+      }
+    };
+
+    const applyRandomOp = (targetDraft: ChangeDraft) => {
+      const blocks = targetDraft.value.children;
+      const topParagraphs: number[] = [];
+      const topContainers: number[] = [];
+
+      for (let i = 0; i < blocks.length; i += 1) {
+        const block = blocks[i];
+
+        if (!isElementNode(block)) continue;
+        if (block.type === 'paragraph') topParagraphs.push(i);
+        else if (block.type === 'blockquote') topContainers.push(i);
+      }
+
+      const choice = nextInt(11);
+
+      if (choice === 0 && topParagraphs.length > 0) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+        const block = blocks[idx] as JsonElementNode;
+        const leafIdx = nextInt(block.children.length);
+        const leaf = block.children[leafIdx] as { text: string };
+        const offset = nextInt(leaf.text.length + 1);
+
+        targetDraft.insertText('main', [idx, leafIdx], offset, 'xy');
+        return;
+      }
+      if (choice === 1 && topParagraphs.length > 0) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+        const block = blocks[idx] as JsonElementNode;
+        const leafIdx = nextInt(block.children.length);
+        const leaf = block.children[leafIdx] as { text: string };
+
+        if (leaf.text.length > 0) {
+          const start = nextInt(leaf.text.length);
+          const len = 1 + nextInt(Math.min(3, leaf.text.length - start));
+
+          if (block.children.length > 1 && len === leaf.text.length) {
+            targetDraft.removeNode('main', [idx, leafIdx]);
+            mergeAdjacentIdenticalLeaves(targetDraft, idx);
+          } else {
+            targetDraft.removeText(
+              'main',
+              [idx, leafIdx],
+              start,
+              leaf.text.slice(start, start + len)
+            );
+          }
+          return;
+        }
+      }
+      if (choice === 2 && topParagraphs.length > 0) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+        const block = blocks[idx] as JsonElementNode;
+        const leafIdx = nextInt(block.children.length);
+        const leaf = block.children[leafIdx] as {
+          bold?: boolean;
+          italic?: boolean;
+          text: string;
+        };
+
+        if (leaf.text.length > 0) {
+          const start = nextInt(leaf.text.length);
+          const end = start + 1 + nextInt(leaf.text.length - start);
+          const markKey = nextInt(2) === 0 ? 'bold' : 'italic';
+          const prevVal = leaf[markKey];
+
+          targetDraft.splitAndSetTextMarks(
+            'main',
+            [idx, leafIdx],
+            start,
+            end,
+            prevVal ? { [markKey]: undefined } : { [markKey]: true },
+            prevVal ? { [markKey]: prevVal } : {}
+          );
+          mergeAdjacentIdenticalLeaves(targetDraft, idx);
+          return;
+        }
+      }
+      if (choice === 3) {
+        // Pending-ID insert + setNode ID fill (both id-only and id+prop).
+        const at = nextInt(blocks.length + 1);
+        const nested = nextInt(3) === 0;
+
+        if (nested) {
+          targetDraft.insertNode('main', [at], {
+            children: [{ children: [{ text: 'nest' }], type: 'paragraph' }],
+            type: 'blockquote',
+          });
+          targetDraft.setNode('main', [at], { id: mintId('bq') }, {});
+          targetDraft.setNode(
+            'main',
+            [at, 0],
+            { align: 'right', id: mintId('np') },
+            {}
+          );
+        } else {
+          targetDraft.insertNode('main', [at], {
+            children: [{ text: 'pend' }],
+            type: 'paragraph',
+          });
+          const fillProps =
+            nextInt(2) === 0
+              ? { id: mintId('pp') }
+              : { align: 'center', id: mintId('pp') };
+
+          targetDraft.setNode('main', [at], fillProps, {});
+        }
+        return;
+      }
+      if (choice === 4 && topParagraphs.length > 0) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+        const block = blocks[idx] as JsonElementNode;
+        const leafIdx = nextInt(block.children.length);
+        const leaf = block.children[leafIdx] as { text: string };
+        const minOff = leafIdx > 0 ? 1 : 0;
+        const maxOff =
+          leafIdx < block.children.length - 1
+            ? leaf.text.length - 1
+            : leaf.text.length;
+
+        if (minOff <= maxOff) {
+          const splitOffset = minOff + nextInt(maxOff - minOff + 1);
+          const pendingSplit = nextInt(2) === 0;
+          const { text: _leafText, ...leafMarks } = leaf as Record<
+            string,
+            unknown
+          >;
+
+          targetDraft.splitChain('main', [
+            {
+              path: [idx, leafIdx],
+              position: splitOffset,
+              properties: leafMarks,
+            },
+            {
+              path: [idx],
+              position: leafIdx + 1,
+              properties: pendingSplit ? {} : { id: mintId('sp') },
+            },
+          ]);
+          if (pendingSplit) {
+            targetDraft.setNode('main', [idx + 1], { id: mintId('sp') }, {});
+          }
+          return;
+        }
+      }
+      if (choice === 5 && blocks.length >= 2) {
+        for (let i = 1; i < blocks.length; i += 1) {
+          const prev = blocks[i - 1];
+          const cur = blocks[i];
+
+          if (
+            isElementNode(prev) &&
+            isElementNode(cur) &&
+            prev.type === 'paragraph' &&
+            cur.type === 'paragraph'
+          ) {
+            const prevLast = prev.children.at(-1) as
+              | { bold?: boolean; italic?: boolean; text: string }
+              | undefined;
+            const curFirst = cur.children[0] as
+              | { bold?: boolean; italic?: boolean; text: string }
+              | undefined;
+
+            if (
+              prevLast &&
+              curFirst &&
+              prevLast.text.length > 0 &&
+              curFirst.text.length > 0 &&
+              Boolean(prevLast.bold) === Boolean(curFirst.bold) &&
+              Boolean(prevLast.italic) === Boolean(curFirst.italic)
+            ) {
+              continue;
+            }
+            if (
+              prevLast &&
+              curFirst &&
+              prevLast.text.length > 0 &&
+              curFirst.text.length > 0
+            ) {
+              targetDraft.mergeNode('main', [i]);
+              return;
+            }
+          }
+        }
+      }
+      if (choice === 6 && blocks.length >= 2) {
+        const from = nextInt(blocks.length);
+        let to = nextInt(blocks.length);
+
+        if (to === from) to = (from + 1) % blocks.length;
+        targetDraft.moveNode('main', [from], [to]);
+        return;
+      }
+      if (choice === 7 && topParagraphs.length > 0 && blocks.length < 10) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+
+        targetDraft.wrapChildren('main', [], idx, 1, {
+          id: mintId('w'),
+          type: 'blockquote',
+        });
+        return;
+      }
+      if (choice === 8 && topContainers.length > 0) {
+        const idx = topContainers[nextInt(topContainers.length)];
+
+        targetDraft.unwrapNode('main', [idx]);
+        return;
+      }
+      if (choice === 9 && blocks.length > 2) {
+        const idx = nextInt(blocks.length);
+
+        targetDraft.removeNode('main', [idx]);
+        return;
+      }
+      if (topParagraphs.length > 0) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+        const block = blocks[idx] as JsonElementNode;
+        const prevAlign = block.align;
+
+        targetDraft.setNode(
+          'main',
+          [idx],
+          prevAlign === 'left' ? { align: 'center' } : { align: 'left' },
+          prevAlign !== undefined ? { align: prevAlign } : {}
+        );
+        return;
+      }
+      targetDraft.insertNode('main', [blocks.length], p(mintId('fb'), 'ok'));
+    };
+
+    for (let stepIdx = 0; stepIdx < totalOps; stepIdx += 1) {
+      if (stepIdx === 3 && seed % 3 === 0) {
+        const cp = draft.checkpoint();
+        const resumed = new ChangeDraft(base, { preparationAuthority: {} });
+
+        resumed.resume(cp);
+        draft = resumed;
+      } else if (stepIdx === 4 && seed % 4 === 0) {
+        const forked = draft.fork();
+
+        applyRandomOp(forked);
+        applyRandomOp(forked);
+        forked.finalize();
+        if (!forked.change.empty) {
+          assert.ok(
+            draft.adopt(forked.prepare()) !== null,
+            `ChangeDraft parity seed=${seed}: adopt(forked.prepare()) failed`
+          );
+          opsApplied += 2;
+        }
+        continue;
+      }
+      applyRandomOp(draft);
+      opsApplied += 1;
+    }
+
+    resetV4BuilderFallbackDiffs();
+    const { change } = draft;
+    const after = draft.value;
+
+    if (change.empty) {
+      assert.deepEqual(after, base);
+      continue;
+    }
+
+    const steps = getAuthoritativeV4Steps(change);
+
+    assert.ok(
+      steps !== null,
+      `ChangeDraft parity seed=${seed}: expected authoritative V4 steps`
+    );
+    assert.equal(
+      readV4BuilderFallbackDiffs(),
+      0,
+      `ChangeDraft parity seed=${seed}: unexpected snapshot-diff fallback`
+    );
+    assert.equal(
+      steps.some(stepHasUnresolvedPendingId),
+      false,
+      `ChangeDraft parity seed=${seed}: leaked unresolved pending ID`
+    );
+    assert.deepEqual(
+      applyV4Steps(base, steps),
+      after,
+      `ChangeDraft parity seed=${seed}: applyV4Steps(base, steps) !== after`
+    );
+    assert.deepEqual(
+      applyV4Steps(after, invertV4Steps(base, steps)),
+      base,
+      `ChangeDraft parity seed=${seed}: invertV4Steps roundtrip mismatch`
+    );
+
+    // Also verify slice replay across step changes (tests incremental slice cache).
+    let stepCursor = base;
+
+    for (const stepChange of draft.steps) {
+      if (stepChange.empty) continue;
+      const stepAfter = stepChange.apply(stepCursor);
+      const bothHaveIds =
+        allElementsHaveIds(stepCursor.children) &&
+        allElementsHaveIds(stepAfter.children);
+
+      if (bothHaveIds) {
+        resetV4BuilderFallbackDiffs();
+        const stepV4 = getAuthoritativeV4Steps(stepChange);
+
+        assert.ok(
+          stepV4 !== null,
+          `ChangeDraft parity seed=${seed}: step missing authoritative V4 steps`
+        );
+        assert.equal(
+          readV4BuilderFallbackDiffs(),
+          0,
+          `ChangeDraft parity seed=${seed}: unexpected step slice fallback diff`
+        );
+        assert.equal(
+          stepV4.some(stepHasUnresolvedPendingId),
+          false,
+          `ChangeDraft parity seed=${seed}: step slice leaked unresolved pending ID`
+        );
+        const appliedStep = applyV4Steps(stepCursor, stepV4);
+
+        assert.deepEqual(
+          {
+            ...appliedStep,
+            children: coalesceAdjacentTextLeaves(appliedStep.children),
+          },
+          {
+            ...stepAfter,
+            children: coalesceAdjacentTextLeaves(stepAfter.children),
+          },
+          `ChangeDraft parity seed=${seed}: step slice V4 parity mismatch`
+        );
+      } else {
+        const stepV4 = getV4Steps(stepChange);
+
+        assert.equal(
+          stepV4?.some(stepHasUnresolvedPendingId) ?? false,
+          false,
+          `ChangeDraft parity seed=${seed}: pending step leaked unresolved placeholder`
+        );
+      }
+      stepCursor = stepAfter;
+    }
+  }
+
+  return { checked: seeds, opsApplied };
 };
 
 const roomFuzzCount = light ? 20 : 60;
 const editorFuzzCount = light ? 50 : 200;
+const draftFuzzCount = light ? 80 : 250;
 
 const t0 = performance.now();
 
@@ -3308,10 +3932,11 @@ checkPinnedInvariants();
 checkRelapseInvariants();
 const matrix = checkExhaustive14x14Matrix();
 const fuzz = runFuzz(seedCount);
+const draftParity = runChangeDraftV4ParityFuzz(draftFuzzCount);
 const roomTakeBack = runShippedRoomTakeBackOracle(roomFuzzCount);
 const editorUndo = runShippedEditorUndoOracle(editorFuzzCount);
 const elapsedMs = Math.round(performance.now() - t0);
 
 console.log(
-  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=25 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
+  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=25 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | draftParity=${draftParity.checked} (${draftParity.opsApplied} ops) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
 );
