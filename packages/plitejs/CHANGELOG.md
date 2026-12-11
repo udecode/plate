@@ -1,5 +1,13 @@
 # plite
 
+## 54.0.0-beta.48
+
+### Patch Changes
+
+- [`2f2449e`](https://github.com/udecode/plate/commit/2f2449eaa0fa4138536fda6664093696792269a6) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix long-paragraph text diffs (>256 units) so existing characters never align onto `authored: insert` marks or collapse past edit distance 1024
+  - Fix pending element ID fills in `setNode`, lazy inverse register overrides, and deferred V4 replay slice resolution
+
 ## 54.0.0-beta.47
 
 ### Patch Changes
