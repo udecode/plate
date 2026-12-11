@@ -2260,9 +2260,11 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                 return;
               }
               try {
+                // Clear before awaiting so commits arriving while storage.save()
+                // is in flight re-arm the dirty flag for the next queued task.
+                localFlushDirty = false;
                 await activeOplog.flush();
                 await clearHeldLocalDraft();
-                localFlushDirty = false;
                 flushRetryDelayMs = 25;
                 clearFlushRetryTimer();
                 await publishFlushedDeltas(activeOplog);
