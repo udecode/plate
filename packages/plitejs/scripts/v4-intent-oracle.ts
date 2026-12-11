@@ -35,16 +35,21 @@ import {
 } from '../src/core/change/v4/builder-recorder';
 import { extractV4Between } from '../src/core/change/v4/extract';
 import { invertV4Steps } from '../src/core/change/v4/invert';
-import { registerRootSourceIdLookup } from '../src/core/change/v4/lower';
+import {
+  registerRootSourceIdLookup,
+  registerValueIdLookup,
+} from '../src/core/change/v4/lower';
 import {
   rebaseDocFreeV4Steps,
   rebaseV4Changes,
+  rebaseV4ForReplay,
   type V4RebaseResult,
 } from '../src/core/change/v4/rebase';
 import {
   applyRecordPropDelta,
   composeRecordPropDeltas,
 } from '../src/core/change/v4/record-delta';
+import type { V4RebaseOptions } from '../src/core/change/v4/text-ot';
 import {
   applyPropDeltaToRecord,
   assertV4Step,
@@ -1383,6 +1388,254 @@ const runFuzz = (count: number) => {
   }
 
   return { converged, escalated };
+};
+
+const indexValueForOracleScope = (value: JsonEditorValue) => {
+  const locs = new Map<string, { path: readonly number[]; root: string }>();
+  const walk = (root: string, nodes: readonly JsonNode[], prefix: number[]) => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+
+      if (!node || !isElementNode(node)) continue;
+      const path = [...prefix, i];
+
+      if (typeof node.id === 'string' && node.id.length > 0) {
+        locs.set(node.id, { path, root });
+      }
+      walk(root, node.children, path);
+    }
+  };
+
+  walk('main', value.children, []);
+  if (value.roots) {
+    for (const [root, nodes] of Object.entries(value.roots)) {
+      if (Array.isArray(nodes)) walk(root, nodes, []);
+    }
+  }
+  registerValueIdLookup(value, (id) => locs.get(id) ?? null);
+};
+
+const runHistoryReplayFlagFuzz = (count: number) => {
+  let checked = 0;
+  let converged = 0;
+  let escalated = 0;
+  const matrixBase = makeMatrixBase();
+  const plainBase: JsonEditorValue = {
+    children: [
+      ...matrixBase.children,
+      { children: [{ text: '' }], id: 'p_empty', type: 'paragraph' },
+    ],
+    ...(matrixBase.roots ? { roots: matrixBase.roots } : {}),
+  };
+  const paddedBase: JsonEditorValue = {
+    children: [
+      { children: [{ text: 'pad-pre-0' }], id: 'pad_pre_0', type: 'paragraph' },
+      { children: [{ text: 'pad-pre-1' }], id: 'pad_pre_1', type: 'paragraph' },
+      ...plainBase.children,
+      ...Array.from({ length: 24 }, (_, idx) => ({
+        children: [{ text: `pad-post-${idx}` }],
+        id: `pad_post_${idx}`,
+        type: 'paragraph',
+      })),
+    ],
+    ...(plainBase.roots ? { roots: plainBase.roots } : {}),
+  };
+
+  indexValueForOracleScope(paddedBase);
+
+  const shiftMainSteps = (steps: readonly V4Step[], delta: number): V4Step[] =>
+    steps.map((step) =>
+      (step.op === 'insert_node' || step.op === 'move_node') &&
+      'root' in step.to &&
+      step.to.root === 'main'
+        ? { ...step, to: { ...step.to, index: step.to.index + delta } }
+        : step
+    );
+
+  const verifyProfile = (
+    label: string,
+    base: JsonEditorValue,
+    aSteps: readonly V4Step[],
+    bSteps: readonly V4Step[],
+    afterA: JsonEditorValue,
+    afterB: JsonEditorValue,
+    opts: Omit<V4RebaseOptions, 'computeAfter'>
+  ) => {
+    checked += 1;
+    const res = rebaseV4Changes(base, aSteps, bSteps, opts);
+    const noAfter = rebaseV4Changes(base, aSteps, bSteps, {
+      ...opts,
+      computeAfter: false,
+    });
+
+    assert.equal(
+      noAfter.ok,
+      res.ok,
+      `[${label}] computeAfter:false ok mismatch`
+    );
+    if (!res.ok) {
+      escalated += 1;
+      assert.equal(
+        !noAfter.ok ? noAfter.reason : null,
+        res.reason,
+        `[${label}] computeAfter:false reason mismatch`
+      );
+      return;
+    }
+
+    assert.ok(noAfter.ok);
+    assert.deepEqual(
+      noAfter.aPrime,
+      res.aPrime,
+      `[${label}] computeAfter:false aPrime mismatch`
+    );
+    assert.deepEqual(
+      noAfter.bPrime,
+      res.bPrime,
+      `[${label}] computeAfter:false bPrime mismatch`
+    );
+
+    converged += 1;
+    const viaA = applyV4Steps(afterA, res.bPrime);
+    const viaB = applyV4Steps(afterB, res.aPrime);
+
+    if (!docsEqualWithIds(viaA, viaB) || !docsEqualWithIds(viaA, res.after)) {
+      throw new Error(
+        `[${label}] TP-1 DIVERGENCE!\nA=${JSON.stringify(aSteps)}\nB=${JSON.stringify(bSteps)}\nbPrime=${JSON.stringify(res.bPrime)}\naPrime=${JSON.stringify(res.aPrime)}\nviaA=${JSON.stringify(viaA)}\nviaB=${JSON.stringify(viaB)}`
+      );
+    }
+  };
+
+  for (let seed = 1; seed <= count; seed += 1) {
+    const rng = makeRng(seed * 1_597_334_677 + 17);
+    let seqA = 0;
+    let seqB = 0;
+    const batchA = generateBatch(
+      rng,
+      plainBase,
+      () => {
+        const id = `hra${seed}_${seqA}`;
+
+        seqA += 1;
+        return id;
+      },
+      3
+    );
+    const batchB = generateBatch(
+      rng,
+      plainBase,
+      () => {
+        const id = `hrb${seed}_${seqB}`;
+
+        seqB += 1;
+        return id;
+      },
+      3
+    );
+
+    if (batchA.length === 0 || batchB.length === 0) continue;
+
+    const bRemovedIds = new Set<string>();
+    const bInsertedIds = new Set<string>();
+    const bJoinSourceIds = new Set<string>();
+
+    for (const step of batchB) {
+      if (step.op === 'remove_node') bRemovedIds.add(step.id);
+      else if (
+        step.op === 'insert_node' &&
+        !('offset' in step.to) &&
+        isElementNode(step.node) &&
+        typeof step.node.id === 'string' &&
+        step.node.id.length > 0
+      ) {
+        bInsertedIds.add(step.node.id);
+      } else if (step.op === 'join_nodes') {
+        bJoinSourceIds.add(step.source);
+      }
+    }
+
+    const usePadded = seed % 2 === 0;
+    const base = usePadded ? paddedBase : plainBase;
+    const rawASteps = usePadded ? shiftMainSteps(batchA, 2) : batchA;
+    const aSteps =
+      usePadded && seed % 4 === 0
+        ? [
+            ...rawASteps,
+            {
+              node: {
+                children: [{ text: 'far' }],
+                id: `far_${seed}`,
+                type: 'paragraph',
+              },
+              op: 'insert_node' as const,
+              to: { index: 25, root: 'main' },
+            },
+          ]
+        : rawASteps;
+    const bSteps = usePadded ? shiftMainSteps(batchB, 2) : batchB;
+    const afterA = applyV4Steps(base, aSteps);
+    const afterB = applyV4Steps(base, bSteps);
+
+    const profiles: Array<
+      readonly [string, Omit<V4RebaseOptions, 'computeAfter'>]
+    > = [
+      [
+        `replay-flags seed=${seed} padded=${usePadded}`,
+        {
+          deduplicateEqualInserts: true,
+          dropBOnTargetDeleted: true,
+          insertTieBreak: 'b',
+          splitOverlappingInlineWrap: {},
+        },
+      ],
+      [
+        `history-flags seed=${seed} padded=${usePadded}`,
+        {
+          deduplicateEqualRestores: true,
+          dropBOnTargetDeleted: true,
+          formatConflictWinner: 'a',
+          historyInsertedIds: bInsertedIds,
+          historyJoinSourceIds: bJoinSourceIds,
+          historyRejoinOnMove: true,
+          historyRemovedIds: bRemovedIds,
+          historyRemoveOverMove: true,
+          insertTieBreak: seed % 4 < 2 ? 'a' : 'b',
+          preservePeerTextInRemoved: true,
+          satisfyEmptyJoinRemove: true,
+        },
+      ],
+    ];
+
+    for (const [label, opts] of profiles) {
+      verifyProfile(label, base, aSteps, bSteps, afterA, afterB, opts);
+    }
+
+    const replayRes = rebaseV4ForReplay(
+      base,
+      aSteps,
+      bSteps,
+      new Set(['main', 'aside']),
+      {
+        anchor: seed % 3 === 0,
+        aStepsAuthoritative: true,
+      }
+    );
+
+    if (replayRes && replayRes.kind === 'steps') {
+      checked += 1;
+      converged += 1;
+      const viaA = applyV4Steps(afterA, replayRes.bPrime);
+      const viaB = applyV4Steps(afterB, replayRes.aPrime);
+
+      if (!docsEqualWithIds(viaA, viaB)) {
+        throw new Error(
+          `[rebaseV4ForReplay seed=${seed} padded=${usePadded}] TP-1 DIVERGENCE!\nA=${JSON.stringify(aSteps)}\nB=${JSON.stringify(bSteps)}\nbPrime=${JSON.stringify(replayRes.bPrime)}\naPrime=${JSON.stringify(replayRes.aPrime)}\nviaA=${JSON.stringify(viaA)}\nviaB=${JSON.stringify(viaB)}`
+        );
+      }
+    }
+  }
+
+  return { checked, converged, escalated };
 };
 
 const OracleEditorSchema = defineEditorSchema('schema:v4-intent-oracle', {
@@ -4281,6 +4534,7 @@ const runChangeDraftV4ParityFuzz = (
 const roomFuzzCount = light ? 20 : 60;
 const editorFuzzCount = light ? 50 : 200;
 const draftFuzzCount = light ? 80 : 250;
+const flagFuzzCount = light ? 500 : 2000;
 
 const t0 = performance.now();
 
@@ -4288,11 +4542,12 @@ checkPinnedInvariants();
 checkRelapseInvariants();
 const matrix = checkExhaustive14x14Matrix();
 const fuzz = runFuzz(seedCount);
+const flagFuzz = runHistoryReplayFlagFuzz(flagFuzzCount);
 const draftParity = runChangeDraftV4ParityFuzz(draftFuzzCount);
 const roomTakeBack = runShippedRoomTakeBackOracle(roomFuzzCount);
 const editorUndo = runShippedEditorUndoOracle(editorFuzzCount);
 const elapsedMs = Math.round(performance.now() - t0);
 
 console.log(
-  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=25 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | draftParity=${draftParity.checked} (${draftParity.opsApplied} ops) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
+  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=25 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | flagFuzz=${flagFuzz.checked} (${flagFuzz.converged} converged, ${flagFuzz.escalated} escalated) | draftParity=${draftParity.checked} (${draftParity.opsApplied} ops) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
 );

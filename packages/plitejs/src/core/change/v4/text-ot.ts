@@ -60,6 +60,12 @@ export type V4RebaseOptions = Readonly<{
   splitOverlappingInlineWrap?: Readonly<{
     canContain?: (parent: JsonNode, child: JsonNode) => boolean;
     hasIdInDoc?: (id: string) => boolean;
+    pieceProps?: (
+      element: JsonNode,
+      parent: readonly number[],
+      root: string,
+      nodes: readonly JsonNode[]
+    ) => JsonRecord;
   }>;
 }>;
 
