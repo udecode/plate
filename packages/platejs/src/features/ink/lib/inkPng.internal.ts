@@ -127,30 +127,31 @@ export type InkRasterStroke = Readonly<{
   strokes: ReadonlyArray<readonly InkSample[]>;
 }>;
 
-const paintCapsule = (
-  rgba: Uint8Array,
+const stampCapsuleMask = (
+  mask: Float32Array,
   width: number,
   height: number,
   ax: number,
   ay: number,
   bx: number,
   by: number,
-  radius: number,
-  rgb: readonly [number, number, number],
-  alpha: number,
-  multiply: boolean
-) => {
+  radius: number
+): readonly [minX: number, minY: number, maxX: number, maxY: number] | null => {
   const pad = Math.ceil(radius) + 1;
   const minX = Math.max(0, Math.floor(Math.min(ax, bx) - pad));
   const maxX = Math.min(width - 1, Math.ceil(Math.max(ax, bx) + pad));
   const minY = Math.max(0, Math.floor(Math.min(ay, by) - pad));
   const maxY = Math.min(height - 1, Math.ceil(Math.max(ay, by) + pad));
+
+  if (minX > maxX || minY > maxY) return null;
+
   const abx = bx - ax;
   const aby = by - ay;
   const abLenSq = abx * abx + aby * aby;
 
   for (let y = minY; y <= maxY; y += 1) {
     const py = y + 0.5;
+    const row = y * width;
 
     for (let x = minX; x <= maxX; x += 1) {
       const px = x + 0.5;
@@ -169,22 +170,13 @@ const paintCapsule = (
         dist <= radius - 0.5
           ? 1
           : Math.max(0, Math.min(1, radius + 0.5 - dist));
-      const a = alpha * coverage;
+      const at = row + x;
 
-      if (a <= 0) continue;
-
-      const idx = (y * width + x) * 4;
-      const inv = 1 - a;
-
-      for (let c = 0; c < 3; c += 1) {
-        const dst = rgba[idx + c];
-        const src = multiply ? (rgb[c] * dst) / 255 : rgb[c];
-
-        rgba[idx + c] = Math.round(src * a + dst * inv);
-      }
-      rgba[idx + 3] = 255;
+      if (coverage > mask[at]) mask[at] = coverage;
     }
   }
+
+  return [minX, minY, maxX, maxY];
 };
 
 /** Rasterize placed ink strokes into a white-backed passive PNG without DOM or Canvas. */
@@ -207,6 +199,7 @@ export const rasterizeInkStrokesToPng = ({
   const outW = Math.max(1, Math.round(width * scale));
   const outH = Math.max(1, Math.round(height * scale));
   const rgba = new Uint8Array(outW * outH * 4);
+  const mask = new Float32Array(outW * outH);
 
   rgba.fill(255);
 
@@ -217,6 +210,10 @@ export const rasterizeInkStrokesToPng = ({
 
   for (const item of ordered) {
     const radius = Math.max(0.75, (item.brush.size * scale) / 2);
+    let dirtyMinX = outW;
+    let dirtyMinY = outH;
+    let dirtyMaxX = -1;
+    let dirtyMaxY = -1;
 
     for (const polyline of item.strokes) {
       if (polyline.length === 0) continue;
@@ -225,20 +222,53 @@ export const rasterizeInkStrokesToPng = ({
       for (let i = 0; i < count; i += 1) {
         const a = polyline[i];
         const b = polyline[Math.min(i + 1, polyline.length - 1)];
-
-        paintCapsule(
-          rgba,
+        const bounds = stampCapsuleMask(
+          mask,
           outW,
           outH,
           (a[0] + item.dx - originX) * scale,
           (a[1] + item.dy - originY) * scale,
           (b[0] + item.dx - originX) * scale,
           (b[1] + item.dy - originY) * scale,
-          radius,
-          item.rgb,
-          item.opacity,
-          item.isHighlighter
+          radius
         );
+
+        if (!bounds) continue;
+        if (bounds[0] < dirtyMinX) dirtyMinX = bounds[0];
+        if (bounds[1] < dirtyMinY) dirtyMinY = bounds[1];
+        if (bounds[2] > dirtyMaxX) dirtyMaxX = bounds[2];
+        if (bounds[3] > dirtyMaxY) dirtyMaxY = bounds[3];
+      }
+    }
+
+    if (dirtyMinX > dirtyMaxX || dirtyMinY > dirtyMaxY) continue;
+
+    for (let y = dirtyMinY; y <= dirtyMaxY; y += 1) {
+      const row = y * outW;
+
+      for (let x = dirtyMinX; x <= dirtyMaxX; x += 1) {
+        const at = row + x;
+        const cov = mask[at];
+
+        if (cov <= 0) continue;
+        mask[at] = 0;
+
+        const a = item.opacity * cov;
+
+        if (a <= 0) continue;
+
+        const idx = at * 4;
+        const inv = 1 - a;
+
+        for (let c = 0; c < 3; c += 1) {
+          const dst = rgba[idx + c];
+          const src = item.isHighlighter
+            ? (item.rgb[c] * dst) / 255
+            : item.rgb[c];
+
+          rgba[idx + c] = Math.round(src * a + dst * inv);
+        }
+        rgba[idx + 3] = 255;
       }
     }
   }

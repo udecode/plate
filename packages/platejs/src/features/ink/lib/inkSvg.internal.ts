@@ -364,6 +364,7 @@ const resolveHeadlessBlock = ({
   originLeft = 0,
   originTop = 0,
   savedCopy,
+  sibling = false,
 }: Readonly<{
   direction: 'ltr' | 'rtl';
   editor: Editor;
@@ -373,6 +374,7 @@ const resolveHeadlessBlock = ({
   originLeft?: number;
   originTop?: number;
   savedCopy?: InkCopy;
+  sibling?: boolean;
 }>): Readonly<{
   allExactSingleCopy: boolean;
   isVoidBlock: boolean;
@@ -407,17 +409,19 @@ const resolveHeadlessBlock = ({
   }
 
   const measured = measuredLinesOf(layout, now.text);
-  const allExactSingleCopy =
+  const savedLinesHold =
     !measured &&
     savedCopy !== undefined &&
     savedCopy.lines.length > 0 &&
     inkHolds(savedCopy, now) &&
-    marks.every((m) => m.blocks.every((b) => b.copy === savedCopy.id)) &&
     savedCopyGeometryHolds(savedCopy, marks);
+  const allExactSingleCopy =
+    savedLinesHold &&
+    marks.every((m) => m.blocks.every((b) => b.copy === savedCopy.id));
   const metrics = deriveBlockMetrics(savedCopy, marks, now.text);
   const lines = measured
     ? measured.lines
-    : allExactSingleCopy
+    : savedCopy && (sibling ? savedLinesHold : allExactSingleCopy)
       ? savedCopy.lines
       : synthesizeLines(now.text, metrics);
 
@@ -667,7 +671,9 @@ function prepareHeadlessPassage(
   options?: InkPassageSvgOptions
 ): PreparedHeadlessPassage | null {
   const holder = readShownElementById(editor, passage.block);
-  const resolvedMarks = holder ? resolvePassageMarks(passage.marks, ink) : [];
+  const resolvedMarks = holder
+    ? resolvePassageMarks(passage.marks, ink, passage.block)
+    : [];
 
   if (!holder || resolvedMarks.length === 0) return null;
 
@@ -753,6 +759,7 @@ function prepareHeadlessPassage(
               ? sibEntry.top - blockEntry.top
               : 0,
         savedCopy: c,
+        sibling: true,
       })?.live;
     },
   });

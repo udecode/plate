@@ -200,7 +200,8 @@ export const formatVoidMeta = (
 
 export const resolvePassageMarks = (
   passageMarks: ReadonlyArray<Readonly<{ id: string }>>,
-  ink: InkPassageReader
+  ink: InkPassageReader,
+  blockId: string
 ): ResolvedPassageMark[] =>
   passageMarks.flatMap((entry) => {
     const mark = ink.mark(entry.id);
@@ -212,7 +213,10 @@ export const resolvePassageMarks = (
       return copy ? [copy] : [];
     });
 
-    return copies.length === mark.blocks.length ? [{ copies, mark }] : [];
+    return copies.length === mark.blocks.length &&
+      copies.some((copy) => copy.block === blockId)
+      ? [{ copies, mark }]
+      : [];
   });
 
 const finalizePassageMarks = (
@@ -280,9 +284,10 @@ export const preparePassageMarks = ({
   for (const { copies, mark } of marks) {
     const primaryIndex = copies.findIndex((copy) => copy.block === blockId);
 
+    if (primaryIndex === -1) continue;
+
     if (fastPath) {
-      const primaryBlock =
-        primaryIndex !== -1 ? mark.blocks[primaryIndex] : undefined;
+      const primaryBlock = mark.blocks[primaryIndex];
 
       if (primaryBlock) {
         placed.push({

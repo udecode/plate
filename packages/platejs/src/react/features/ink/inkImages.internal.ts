@@ -462,7 +462,7 @@ const capturePassage = (
   const blockOrigin = element ? inkLayerOriginOf(element) : null;
   const resolvedMarks =
     holder && element && blockOrigin
-      ? resolvePassageMarks(passage.marks, read)
+      ? resolvePassageMarks(passage.marks, read, blockId)
       : [];
 
   if (!holder || !element || !blockOrigin || resolvedMarks.length === 0) {
