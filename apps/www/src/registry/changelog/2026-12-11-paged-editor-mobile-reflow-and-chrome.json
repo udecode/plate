@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-paged-editor-mobile-reflow-and-chrome",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-paged-editor-mobile-reflow-and-chrome.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add built-in menubar, status bar, Print layout switch, floating selection toolbar, and optional serif typography to PagedEditor",
+  "targets": [
+    {
+      "name": "editor-paged",
+      "files": [
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx",
+        "apps/www/src/registry/blocks/editor-paged/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-editor-paged-built-menubar-status-bar-64d7fedf",
+      "kind": "new",
+      "summary": "Add built-in menubar, status bar, Print layout switch, floating selection toolbar, and optional serif typography to PagedEditor",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-paged"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-paged-editor-mobile-reflow-and-chrome",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
