@@ -16,7 +16,7 @@ import type {
   NamedRootKey,
   RootKey,
 } from '../..';
-import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import { getEditorViewLens } from '../../core/lens-host';
 import {
   getEditorHistoryCoordinator,
   hasEditorHistorySessionFlushOwners,
@@ -300,7 +300,8 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   const usesCoordinator =
     !fixedRoot &&
     (!providedEditor ||
-      providedEditor === getEditorRuntimeOwner(providedEditor));
+      (providedEditor.read.view.root() === undefined &&
+        getEditorViewLens(providedEditor) === undefined));
   const subscribeCoordinator = useCallback(
     (listener: () => void) =>
       usesCoordinator ? subscribeEditorCoordinator(source, listener) : () => {},
