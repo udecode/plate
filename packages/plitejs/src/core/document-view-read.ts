@@ -1,4 +1,4 @@
-import { getActiveScopeFrame, withActiveScopeFrame } from './active-scope';
+import { getActiveScopeFrame, withActiveScopeField } from './active-scope';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntime,
@@ -65,11 +65,10 @@ export const withDocumentViewRead = <T>(
 
   if (currentDepth > 0) return fn();
 
-  return withActiveScopeFrame(
+  return withActiveScopeField(
     editor,
-    {
-      documentViewReadDepth: currentDepth + 1,
-    },
+    'documentViewReadDepth',
+    currentDepth + 1,
     fn
   );
 };

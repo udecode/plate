@@ -47,7 +47,7 @@ import {
   type Node as PliteNode,
 } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
-import { type Point, PointApi } from '../interfaces/point';
+import type { Point } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import { type EditorSelection, SelectionApi } from '../interfaces/selection';
@@ -61,6 +61,7 @@ import {
 } from '../internal/root-location';
 import {
   getAttachedTelemetrySink,
+  isAnyTelemetryActive,
   isTelemetryActive,
   runTelemetrySyncSpan,
   runWithTelemetryHostScope,
@@ -176,7 +177,7 @@ import {
   recordMetaKey,
 } from './change/v4/record-steps';
 import { V4_REGISTER_SET } from './change/v4/types';
-import { cloneFrozen, cloneValue } from './clone';
+import { cloneFrozen, cloneValue, isStructurallyImmutable } from './clone';
 import type { ImplicitTargetCrossingPolicy } from './command-definition';
 import { unplacedIn } from './command-document';
 import { isInCommandFrame, runInEditorCommandFrame } from './command-frame';
@@ -197,6 +198,7 @@ import {
   isolateEditorTransactionDraftGuards,
   getActiveHistoryReplayOrigin,
   getEditorDocumentRecorder,
+  hasEditorDraftGuards,
   ignoreEditorDraftGuardRefusals,
   isEditorDraftView,
   type PositionMap,
@@ -233,6 +235,9 @@ import {
   type InternalEditorCanOptions,
   type InternalEditorRuntime,
   type InternalPluginPublicationEntry,
+  setEditorTxInterestBit,
+  SLOW_TX_MASK,
+  TX_INTEREST,
 } from './editor-runtime';
 import type { InternalEditorSchemaApi } from './editor-schema';
 import { keepElementIds, loadElementIds } from './element-id';
@@ -329,7 +334,7 @@ import {
   hasChangeListeners as hasPluginChangeListeners,
 } from './plugin-registry';
 import { runPreserveRemoteGuard } from './preserve-remote-hook';
-import { profileCoreDuration } from './profiling';
+import { isCoreProfilingActive, profileCoreDuration } from './profiling';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import {
   EditorRecordConstraintError,
@@ -602,7 +607,7 @@ export type TransactionRunnerHost = Readonly<{
   ) => T;
 }>;
 
-export type TransactionAuthority = 'explicit' | 'replace' | 'update';
+type TransactionAuthority = 'explicit' | 'replace' | 'update';
 
 const requireCommittedTransactionSnapshot = (
   snapshot: TransactionSnapshot | undefined
@@ -1490,14 +1495,7 @@ const drainCommitObservers = (owner: Editor) => {
         if (!firstError) {
           firstError = { value: error };
         } else {
-          reportEditorLifecycleError(
-            Object.freeze({
-              cause: error,
-              editor: owner,
-              phase: 'after-commit',
-              pluginName: '$editor',
-            })
-          );
+          reportAfterCommitError(owner, error);
         }
       }
     }
@@ -1534,14 +1532,7 @@ export const runWithObserverDrainGuard = (editor: Editor, fn: () => void) => {
       drainCommitObservers(owner);
     } catch (drainError) {
       if (fnThrew) {
-        reportEditorLifecycleError(
-          Object.freeze({
-            cause: drainError,
-            editor: owner,
-            phase: 'after-commit',
-            pluginName: '$editor',
-          })
-        );
+        reportAfterCommitError(owner, drainError);
       } else {
         pendingDrainError = { value: drainError };
       }
@@ -1621,14 +1612,7 @@ export const runWithCohortObserverGuard = <T>(
         drainCommitObservers(owner);
       } catch (drainError) {
         if (fnThrew || pendingDrainError !== null) {
-          reportEditorLifecycleError(
-            Object.freeze({
-              cause: drainError,
-              editor: owner,
-              phase: 'after-commit',
-              pluginName: '$editor',
-            })
-          );
+          reportAfterCommitError(owner, drainError);
         } else {
           pendingDrainError = { value: drainError };
         }
@@ -1675,14 +1659,7 @@ const flushPostCommitNotificationQueue = (editor: Editor) => {
       if (!firstError) {
         firstError = { value: error };
       } else {
-        reportEditorLifecycleError(
-          Object.freeze({
-            cause: error,
-            editor,
-            phase: 'after-commit',
-            pluginName: '$editor',
-          })
-        );
+        reportAfterCommitError(editor, error);
       }
     }
   }
@@ -1695,6 +1672,33 @@ const flushPostCommitNotificationQueue = (editor: Editor) => {
 export const getEditorReadDepth = (editor: Editor) =>
   peekOwnerStore(editor)?.readDepth ?? 0;
 
+type OwnerStore = ReturnType<typeof getOwnerStore>;
+
+const registerOwnerStoreSetEntry = <T>(
+  editor: Editor,
+  ensureSet: (store: OwnerStore) => Set<T>,
+  clearSet: (store: OwnerStore) => void,
+  bit: number,
+  entry: T
+): (() => void) => {
+  const store = getOwnerStore(editor);
+  const set = ensureSet(store);
+
+  set.add(entry);
+  setEditorTxInterestBit(store.owner, bit, true);
+  let active = true;
+
+  return () => {
+    if (!active) return;
+    active = false;
+    set.delete(entry);
+    if (set.size === 0) {
+      clearSet(store);
+      setEditorTxInterestBit(store.owner, bit, false);
+    }
+  };
+};
+
 /**
  * Register a pure admission check that runs before a draft publishes and
  * during side-effect-free `editor.can` dry runs.
@@ -1702,51 +1706,31 @@ export const getEditorReadDepth = (editor: Editor) =>
 export const registerEditorAdmissionCheck = (
   editor: Editor,
   check: EditorAdmissionCheck
-) => {
-  const store = getOwnerStore(editor);
-  let { admissionChecks } = store;
-
-  if (!admissionChecks) {
-    admissionChecks = new Set();
-    store.admissionChecks = admissionChecks;
-  }
-
-  admissionChecks.add(check);
-  let active = true;
-
-  return () => {
-    if (!active) return;
-
-    active = false;
-    admissionChecks.delete(check);
-    if (admissionChecks.size === 0) store.admissionChecks = undefined;
-  };
-};
+) =>
+  registerOwnerStoreSetEntry(
+    editor,
+    (s) => (s.admissionChecks ??= new Set()),
+    (s) => {
+      s.admissionChecks = undefined;
+    },
+    TX_INTEREST.ADMISSION_CHECKS,
+    check
+  );
 
 /** Register an internal acceptance guard that runs before a draft publishes. */
 export const registerEditorTransactionGuard = (
   editor: Editor,
   guard: EditorTransactionGuard
-) => {
-  const store = getOwnerStore(editor);
-  let { guards } = store;
-
-  if (!guards) {
-    guards = new Set();
-    store.guards = guards;
-  }
-
-  guards.add(guard);
-  let active = true;
-
-  return () => {
-    if (!active) return;
-
-    active = false;
-    guards.delete(guard);
-    if (guards.size === 0) store.guards = undefined;
-  };
-};
+) =>
+  registerOwnerStoreSetEntry(
+    editor,
+    (s) => (s.guards ??= new Set()),
+    (s) => {
+      s.guards = undefined;
+    },
+    TX_INTEREST.GUARDS,
+    guard
+  );
 
 /**
  * Register an internal pre-commit record-lifecycle hook that runs once at the
@@ -1758,26 +1742,20 @@ export const registerEditorTransactionGuard = (
 export const registerEditorRecordCommitHook = (
   editor: Editor,
   hook: EditorRecordCommitHook
-): (() => void) => {
-  const store = getOwnerStore(editor);
-  let { recordCommitHooks } = store;
+): (() => void) =>
+  registerOwnerStoreSetEntry(
+    editor,
+    (s) => (s.recordCommitHooks ??= new Set()),
+    (s) => {
+      s.recordCommitHooks = undefined;
+    },
+    TX_INTEREST.RECORD_COMMIT_HOOKS,
+    hook
+  );
 
-  if (!recordCommitHooks) {
-    recordCommitHooks = new Set();
-    store.recordCommitHooks = recordCommitHooks;
-  }
-
-  recordCommitHooks.add(hook);
-  let active = true;
-
-  return () => {
-    if (!active) return;
-
-    active = false;
-    recordCommitHooks.delete(hook);
-    if (recordCommitHooks.size === 0) store.recordCommitHooks = undefined;
-  };
-};
+const EMPTY_COMMIT_ANNOTATIONS: Readonly<Record<string, unknown>> =
+  Object.freeze({});
+const EMPTY_COMMIT_LIST: readonly never[] = Object.freeze([]);
 
 const buildCommonCommitFields = (
   editor: Editor,
@@ -1815,17 +1793,24 @@ const buildCommonCommitFields = (
           snapshot.baseRuntimeIndexes.get(root)?.())
         : undefined,
     afterValue,
-    annotations: Object.fromEntries(
-      [...snapshot.annotations].map(([key, entry]) => [key, entry.value])
-    ),
+    annotations:
+      snapshot.annotations.size === 0
+        ? EMPTY_COMMIT_ANNOTATIONS
+        : Object.fromEntries(
+            [...snapshot.annotations].map(([key, entry]) => [key, entry.value])
+          ),
     ...(snapshot.author !== undefined ? { author: snapshot.author } : {}),
     before,
     beforeIndexAt,
     beforeValue,
     changes,
-    dirtyStateKeys: [...snapshot.dirtyStateKeys],
+    dirtyStateKeys:
+      snapshot.dirtyStateKeys.size === 0
+        ? EMPTY_COMMIT_LIST
+        : [...snapshot.dirtyStateKeys],
     editor,
-    effects: [...snapshot.effects],
+    effects:
+      snapshot.effects.length === 0 ? EMPTY_COMMIT_LIST : [...snapshot.effects],
     reboundNodeKeys:
       snapshot.reboundNodeKeys === 'all'
         ? ('all' as const)
@@ -1845,7 +1830,7 @@ const buildCommonCommitFields = (
       snapshot.selectionRoot !== draftContext.caret.root,
     sessionRecordsAfter: snapshot.sessionRecords,
     sessionRecordsBefore: snapshot.sessionRecordsBefore,
-    tags: [...snapshot.tags],
+    tags: snapshot.tags.size === 0 ? EMPTY_COMMIT_LIST : [...snapshot.tags],
   };
 };
 
@@ -3058,17 +3043,6 @@ const enterEditorRootChildren = (
     getTransactionRunnerHost().getStoredChildrenSource(owner);
   const previousRoots =
     getTransactionRunnerHost().getEditorDocumentRoots(owner);
-  const enterViewOverride = () => {
-    if (editor === owner) return () => {};
-    const depth = VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.get(editor) ?? 0;
-
-    VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.set(editor, depth + 1);
-
-    return () => {
-      if (depth === 0) VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.delete(editor);
-      else VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.set(editor, depth);
-    };
-  };
 
   if (
     previousRoot === targetRoot &&
@@ -3076,8 +3050,9 @@ const enterEditorRootChildren = (
     rootSourceOf(previousRoots, previousRoot) === previousChildren
   ) {
     if (editor === owner) return undefined;
+    const depth = VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.get(editor) ?? 0;
 
-    const restoreViewOverride = enterViewOverride();
+    VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.set(editor, depth + 1);
     const restoreScope =
       getActiveScopeFrame(owner).activeChildrenRoot !== targetRoot
         ? pushActiveScopeFrame(owner, { activeChildrenRoot: targetRoot })
@@ -3085,7 +3060,8 @@ const enterEditorRootChildren = (
 
     return () => {
       restoreScope?.();
-      restoreViewOverride();
+      if (depth === 0) VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.delete(editor);
+      else VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.set(editor, depth);
     };
   }
 
@@ -3095,7 +3071,14 @@ const enterEditorRootChildren = (
   store.roots = previousRoots;
   store.children = rootSourceOf(previousRoots, targetRoot);
   store.currentChildrenRoot = targetRoot;
-  const restoreViewOverride = enterViewOverride();
+  const viewDepth =
+    editor === owner
+      ? -1
+      : (VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.get(editor) ?? 0);
+
+  if (viewDepth >= 0) {
+    VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.set(editor, viewDepth + 1);
+  }
   const restoreScope = pushActiveScopeFrame(owner, {
     activeChildrenRoot: targetRoot,
   });
@@ -3110,7 +3093,10 @@ const enterEditorRootChildren = (
     store.roots = nextRoots;
     store.currentChildrenRoot = previousRoot;
     restoreScope();
-    restoreViewOverride();
+    if (viewDepth === 0) VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.delete(editor);
+    else if (viewDepth > 0) {
+      VIEW_ROOT_CHILDREN_OVERRIDE_DEPTH.set(editor, viewDepth);
+    }
   };
 };
 
@@ -3852,20 +3838,20 @@ const moveImplicitTarget = (
   return moved ? { target: frame.toFrame(moved.target) } : null;
 };
 
-const withSelectionRoot = (
+const mapSelectionRoot = (
   selection: Exclude<Selection, null>,
-  root: string
+  root: string | undefined
 ): Exclude<Selection, null> => {
-  if (root === MAIN_ROOT_KEY || SelectionApi.root(selection) !== undefined) {
-    return selection;
-  }
+  const mapPoint = (point: Point) =>
+    root !== undefined ? { ...point, root } : stripLocationRoots(point);
+
   switch (selection.kind) {
     case 'node': {
       return SelectionApi.nodes(selection.paths, {
         anchorPath: selection.anchorPath,
         focusPath: selection.focusPath,
         mode: selection.mode,
-        root,
+        ...(root !== undefined ? { root } : {}),
       });
     }
 
@@ -3873,7 +3859,7 @@ const withSelectionRoot = (
       return SelectionApi.grid({
         anchorCellPath: selection.anchorCellPath,
         focusCellPath: selection.focusCellPath,
-        root,
+        ...(root !== undefined ? { root } : {}),
       });
     }
 
@@ -3883,8 +3869,8 @@ const withSelectionRoot = (
         ranges: Object.freeze(
           selection.ranges.map((range) =>
             Object.freeze({
-              anchor: { ...range.anchor, root },
-              focus: { ...range.focus, root },
+              anchor: mapPoint(range.anchor),
+              focus: mapPoint(range.focus),
             })
           )
         ) as typeof selection.ranges,
@@ -3898,8 +3884,8 @@ const withSelectionRoot = (
     case 'text': {
       return {
         ...selection,
-        anchor: { ...selection.anchor, root },
-        focus: { ...selection.focus, root },
+        anchor: mapPoint(selection.anchor),
+        focus: mapPoint(selection.focus),
       };
     }
 
@@ -3910,6 +3896,14 @@ const withSelectionRoot = (
     }
   }
 };
+
+const withSelectionRoot = (
+  selection: Exclude<Selection, null>,
+  root: string
+): Exclude<Selection, null> =>
+  root === MAIN_ROOT_KEY || SelectionApi.root(selection) !== undefined
+    ? selection
+    : mapSelectionRoot(selection, root);
 
 const sameTargetPlacement = (
   left: Selection,
@@ -3924,14 +3918,10 @@ const sameTargetPlacement = (
   }
 
   return (
-    PointApi.equals(
-      { offset: left.anchor.offset, path: left.anchor.path },
-      { offset: right.anchor.offset, path: right.anchor.path }
-    ) &&
-    PointApi.equals(
-      { offset: left.focus.offset, path: left.focus.path },
-      { offset: right.focus.offset, path: right.focus.path }
-    )
+    left.anchor.offset === right.anchor.offset &&
+    left.focus.offset === right.focus.offset &&
+    PathApi.equals(left.anchor.path, right.anchor.path) &&
+    PathApi.equals(left.focus.path, right.focus.path)
   );
 };
 
@@ -4449,17 +4439,15 @@ export const createEditorDocumentChangeBuilder = (
             indexedBefore,
           }) => {
             assertRevision();
-            profileCoreDuration('schema-validation-incremental', () => {
-              schema.validateDocumentChange({
-                after: after as EditorDocumentValue,
-                ...(options.allowUnknownRecords?.()
-                  ? { allowUnknownRecords: true }
-                  : {}),
-                before: before as EditorDocumentValue,
-                change,
-                indexedAfter,
-                indexedBefore,
-              });
+            schema.validateDocumentChange({
+              after: after as EditorDocumentValue,
+              ...(options.allowUnknownRecords?.()
+                ? { allowUnknownRecords: true }
+                : {}),
+              before: before as EditorDocumentValue,
+              change,
+              indexedAfter,
+              indexedBefore,
             });
           },
           checkConstructed: ({ after, before, ...input }) => {
@@ -4546,9 +4534,7 @@ export const applyBuiltDocumentChange = (
     }> = {}
 ) => {
   const root = getActiveUpdateRoot(editor) ?? MAIN_ROOT_KEY;
-  const step = profileCoreDuration('document-change-build', () =>
-    build(getActiveDocumentChangeBuilder(editor), root)
-  );
+  const step = build(getActiveDocumentChangeBuilder(editor), root);
   const { hasKeyRebinds, nodeKeyTransfers, storedCopies, ...applyOptions } =
     options;
 
@@ -4852,18 +4838,15 @@ const inheritDocumentChangeStepNodeKeys = (
       ? 'proposed'
       : 'stored';
     const getSourceIndex = () =>
-      (sourceIndex ??= profileCoreDuration(
-        'transaction-runtime-source-index',
-        () =>
-          currentIndex ??
-          baseIndex?.() ??
-          previousIndex ??
-          snapshotIndexOf(
-            owner,
-            getDocumentRootChildren(step.before, root),
-            lane
-          )
-      ));
+      (sourceIndex ??=
+        currentIndex ??
+        baseIndex?.() ??
+        previousIndex ??
+        snapshotIndexOf(
+          owner,
+          getDocumentRootChildren(step.before, root),
+          lane
+        ));
     const mapIndex = () => {
       inProgressRoots.add(root);
       try {
@@ -4923,37 +4906,35 @@ const inheritDocumentChangeStepNodeKeys = (
 
         const stepCandidates = step.runtimeCandidates.get(root);
 
-        return profileCoreDuration('transaction-runtime-map-index', () =>
-          pathStable
-            ? advancePathStableSnapshotIndex(
-                before,
-                after,
-                rootChange,
-                source,
-                owner,
-                stepCandidates,
-                publishNodeKeys ? 'publish' : 'inherited',
-                property === 'reroot',
-                lane,
-                (stepCandidates?.length ?? 0) > 0,
-                makeIsKeyLiveInOtherRoot(root, lane),
-                markKeyRebind
-              )
-            : mapSnapshotIndexThroughChange(
-                before,
-                after,
-                rootChange,
-                source,
-                owner,
-                snapshot.discardedNodeKeys,
-                stepCandidates,
-                publishNodeKeys ? 'publish' : 'inherited',
-                lane,
-                makeIsKeyLiveInOtherRoot(root, lane),
-                hasMultipleChangedRoots,
-                markKeyRebind
-              )
-        );
+        return pathStable
+          ? advancePathStableSnapshotIndex(
+              before,
+              after,
+              rootChange,
+              source,
+              owner,
+              stepCandidates,
+              publishNodeKeys ? 'publish' : 'inherited',
+              property === 'reroot',
+              lane,
+              (stepCandidates?.length ?? 0) > 0,
+              makeIsKeyLiveInOtherRoot(root, lane),
+              markKeyRebind
+            )
+          : mapSnapshotIndexThroughChange(
+              before,
+              after,
+              rootChange,
+              source,
+              owner,
+              snapshot.discardedNodeKeys,
+              stepCandidates,
+              publishNodeKeys ? 'publish' : 'inherited',
+              lane,
+              makeIsKeyLiveInOtherRoot(root, lane),
+              hasMultipleChangedRoots,
+              markKeyRebind
+            );
       } finally {
         inProgressRoots.delete(root);
       }
@@ -5545,23 +5526,31 @@ export const applyTransactionSpecDocumentChangeStep = (
     !options.carried &&
     options.selectionMapping !== 'representation';
 
-  const runtimeIndexes = profileCoreDuration(
-    specContext.kind === 'spec'
-      ? 'transaction-draft-runtime-paths'
-      : 'transaction-node-keys',
-    () =>
-      inheritDocumentChangeStepNodeKeys(editor, snapshot, step, {
-        defer:
-          specContext.kind === 'spec' &&
-          explicitSelection !== undefined &&
-          !changedRoots.some(([root]) => hasBookmarksIn(carets.book, root))
-            ? specContext.id
-            : undefined,
-        ...(options.preparedRootIndexes
-          ? { preparedRootIndexes: options.preparedRootIndexes }
-          : {}),
-      })
-  );
+  const inheritOptions = {
+    defer:
+      specContext.kind === 'spec' &&
+      explicitSelection !== undefined &&
+      !changedRoots.some(([root]) => hasBookmarksIn(carets.book, root))
+        ? specContext.id
+        : undefined,
+    ...(options.preparedRootIndexes
+      ? { preparedRootIndexes: options.preparedRootIndexes }
+      : {}),
+  };
+  const runtimeIndexes = isCoreProfilingActive()
+    ? profileCoreDuration(
+        specContext.kind === 'spec'
+          ? 'transaction-draft-runtime-paths'
+          : 'transaction-node-keys',
+        () =>
+          inheritDocumentChangeStepNodeKeys(
+            editor,
+            snapshot,
+            step,
+            inheritOptions
+          )
+      )
+    : inheritDocumentChangeStepNodeKeys(editor, snapshot, step, inheritOptions);
   const selectionRuntimeIndexes = runtimeIndexes.get(selectionRoot);
   specContext.currentChildrenRoot = nextRoot;
 
@@ -6186,9 +6175,11 @@ const notifyListeners = (
 
     let snapshot: EditorSnapshot | null = null;
     const getSnapshotForListeners = () => {
-      snapshot ??= profileCoreDuration('listener-snapshot', () =>
-        getTransactionRunnerHost().getListenerSnapshot(editor, change)
-      );
+      snapshot ??= isCoreProfilingActive()
+        ? profileCoreDuration('listener-snapshot', () =>
+            getTransactionRunnerHost().getListenerSnapshot(editor, change)
+          )
+        : getTransactionRunnerHost().getListenerSnapshot(editor, change);
 
       return snapshot;
     };
@@ -6197,18 +6188,16 @@ const notifyListeners = (
       store.lastCommit = change;
     }
 
-    profileCoreDuration('notify-plugin-commit-listeners', () => {
-      for (const listener of pluginCommitListeners) {
-        if (
-          registry !== liveRegistry &&
-          !liveRegistry.commitListeners.has(listener)
-        ) {
-          continue;
-        }
-        countCoreWork('subscriberVisits');
-        listener(change, editor);
+    for (const listener of pluginCommitListeners) {
+      if (
+        registry !== liveRegistry &&
+        !liveRegistry.commitListeners.has(listener)
+      ) {
+        continue;
       }
-    });
+      countCoreWork('subscriberVisits');
+      listener(change, editor);
+    }
 
     if (
       (store.commits.lastCommitListenersStarted?.version ?? 0) < change.version
@@ -6216,45 +6205,27 @@ const notifyListeners = (
       store.commits.lastCommitListenersStarted = change;
     }
 
-    profileCoreDuration('notify-commit-listeners', () => {
-      notifyObservers(
-        editor,
-        getCommitListeners(editor),
-        'commit-listener',
-        (listener) => {
-          countCoreWork('subscriberVisits');
-          listener(change, getSnapshotForListeners());
-        }
+    const notifySnapshotListeners = (
+      listeners: ReturnType<typeof getCommitListeners> | undefined,
+      phase: 'commit-listener' | 'snapshot-listener'
+    ) => {
+      if (!listeners || listeners.size === 0) return;
+      notifyObservers(editor, listeners, phase, (listener) => {
+        countCoreWork('subscriberVisits');
+        listener(change, getSnapshotForListeners());
+      });
+    };
+
+    if (isCoreProfilingActive()) {
+      profileCoreDuration('notify-commit-listeners', () =>
+        notifySnapshotListeners(getCommitListeners(editor), 'commit-listener')
       );
-    });
-
-    if (runtimeListeners && runtimeListeners.size > 0) {
-      profileCoreDuration('notify-runtime-listeners', () => {
-        notifyObservers(
-          editor,
-          runtimeListeners,
-          'snapshot-listener',
-          (listener) => {
-            countCoreWork('subscriberVisits');
-            listener(change, getSnapshotForListeners());
-          }
-        );
-      });
+    } else {
+      notifySnapshotListeners(getCommitListeners(editor), 'commit-listener');
     }
 
-    if (fenceListeners && fenceListeners.size > 0) {
-      profileCoreDuration('notify-fence-listeners', () => {
-        notifyObservers(
-          editor,
-          fenceListeners,
-          'snapshot-listener',
-          (listener) => {
-            countCoreWork('subscriberVisits');
-            listener(change, getSnapshotForListeners());
-          }
-        );
-      });
-    }
+    notifySnapshotListeners(runtimeListeners, 'snapshot-listener');
+    notifySnapshotListeners(fenceListeners, 'snapshot-listener');
 
     publishCaretTarget(editor);
     publishActiveCaretRoot(editor);
@@ -6333,22 +6304,16 @@ const createEditorUpdateDraftContext = (
   const childrenRoot = getCurrentChildrenRoot(editor);
   const previousSnapshot =
     getCachedSnapshot(editor, childrenRoot) ??
-    profileCoreDuration('transaction-previous-snapshot', () =>
-      getTransactionRunnerHost().getSnapshot(editor)
-    );
+    getTransactionRunnerHost().getSnapshot(editor);
   const roots = getTransactionRunnerHost().getEditorDocumentRoots(editor);
-  const transactionRoots = profileCoreDuration(
-    'transaction-roots-snapshot',
-    () =>
-      childrenRoot === MAIN_ROOT_KEY || Object.hasOwn(roots, childrenRoot)
-        ? withRoot(
-            roots,
-            childrenRoot,
-            lazyRootOf(previousSnapshot, 'children') ??
-              previousSnapshot.children
-          )
-        : withRoot(roots, MAIN_ROOT_KEY, rootSourceOf(roots, MAIN_ROOT_KEY))
-  );
+  const transactionRoots =
+    childrenRoot === MAIN_ROOT_KEY || Object.hasOwn(roots, childrenRoot)
+      ? withRoot(
+          roots,
+          childrenRoot,
+          lazyRootOf(previousSnapshot, 'children') ?? previousSnapshot.children
+        )
+      : withRoot(roots, MAIN_ROOT_KEY, rootSourceOf(roots, MAIN_ROOT_KEY));
   const ownerStore = getOwnerStore(editor);
   const { records } = ownerStore;
   const sessionRecords = getEditorSessionRecords(editor);
@@ -6525,10 +6490,294 @@ const withPluginPublicationRollback = <T>(
   }
 };
 
-const runTransactionCorrections = (editor: Editor) => {
-  const activeChange = profileCoreDuration('transaction-active-change', () =>
-    getActiveTransactionDocumentChange(editor)
+const runCommitPreserveRemoteGuard = (
+  editor: Editor,
+  compiledSchema: CompiledEditorSchema | null,
+  snapshot: TransactionSnapshot,
+  beforeValue: EditorDocumentValue,
+  afterValue: EditorDocumentValue,
+  canonicalChanges: DocumentChange
+) => {
+  runPreserveRemoteGuard(compiledSchema, {
+    acceptsPropertyValue: getEditorSchema(editor).acceptsPropertyValue,
+    after: afterValue,
+    before: beforeValue,
+    change: canonicalChanges,
+    internalSync:
+      snapshot.annotations.get(branchInternalSync.key)?.value === true ||
+      snapshot.annotations.get(syncInternalConverge.key)?.value === true,
+    origin: snapshot.origin,
+    replace: snapshot.reason === 'replace',
+    tags: snapshot.tags,
+  });
+};
+
+const resolveCommitMainContext = (
+  editor: Editor,
+  snapshot: TransactionSnapshot & { previousSnapshot: EditorSnapshot },
+  canonicalChanges: DocumentChange
+) => ({
+  beforeSnapshot:
+    snapshot.childrenRoot === MAIN_ROOT_KEY
+      ? snapshot.previousSnapshot
+      : getTransactionRunnerHost().getTransactionBeforeRootSnapshot(
+          editor,
+          snapshot,
+          MAIN_ROOT_KEY
+        ),
+  mainRootChanged:
+    Boolean(getInternalDocumentRootChange(canonicalChanges, MAIN_ROOT_KEY)) ||
+    canonicalChanges.createRoots.has(MAIN_ROOT_KEY) ||
+    canonicalChanges.deleteRoots.has(MAIN_ROOT_KEY),
+});
+
+const drainCommitObserversSafely = (owner: Editor, editor: Editor) => {
+  try {
+    drainCommitObservers(owner);
+  } catch (error) {
+    reportAfterCommitError(editor, error);
+  }
+};
+
+const rollbackRuntimeIndexes = (snapshot: TransactionSnapshot) => {
+  for (const restore of snapshot.runtimeIndexRollbacks.values()) restore();
+};
+
+const runCapturedAfterCommitStep = (
+  editor: Editor,
+  firstError: { current: Readonly<{ value: unknown }> | null },
+  step: () => void
+) => {
+  try {
+    withoutUpdateTagContext(editor, step);
+  } catch (error) {
+    if (!firstError.current) firstError.current = { value: error };
+    else reportAfterCommitError(editor, error);
+  }
+};
+
+const reportAfterCommitError = (editor: Editor, cause: unknown) => {
+  reportEditorLifecycleError(
+    Object.freeze({
+      cause,
+      editor,
+      phase: 'after-commit',
+      pluginName: '$editor',
+    })
   );
+};
+
+const finalizeTransactionDraftCorrections = (
+  editor: Editor,
+  store: OwnerStore,
+  snapshot: TransactionSnapshot | undefined,
+  draftContext: TransactionSpecContext | undefined,
+  skipCorrections?: boolean
+) => {
+  const interest = store.txInterestMask;
+  const keepReplacement =
+    snapshot !== undefined &&
+    snapshot.annotations.size > 0 &&
+    snapshot.annotations.get(documentReplacement.key)?.value === true;
+
+  if (keepReplacement) store.draft.inDocumentReplacement = true;
+  try {
+    if (snapshot && snapshot.stagedSharedFields.size > 0) {
+      reconcileStagedSharedFields(editor, snapshot);
+    }
+    finalizeWithoutOrphanedRoots(editor);
+
+    const changeAfterFirstFinalize = snapshot?.activeChange.change;
+    const hasDocumentChange = !(snapshot?.activeChange.change.empty ?? true);
+
+    if (
+      (interest & TX_INTEREST.RECORD_COMMIT_HOOKS) !== 0 &&
+      snapshot &&
+      draftContext?.changed &&
+      hasDocumentChange
+    ) {
+      runEditorRecordCommitHooks(
+        editor,
+        snapshot,
+        getTransactionRunnerHost().getUpdateView(editor),
+        skipCorrections
+      );
+    }
+
+    if (
+      (interest & TX_INTEREST.CORRECTIONS) !== 0 &&
+      draftContext?.changed &&
+      !(skipCorrections || snapshot?.skipCorrections) &&
+      hasDocumentChange
+    ) {
+      runTransactionCorrections(editor);
+    }
+
+    if (snapshot && snapshot.stagedSharedFields.size > 0) {
+      reconcileStagedSharedFields(editor, snapshot);
+    }
+    if (
+      !snapshot ||
+      snapshot.activeChange.change !== changeAfterFirstFinalize ||
+      snapshot.contentSliceRoots.size > 0
+    ) {
+      finalizeWithoutOrphanedRoots(editor);
+    }
+  } finally {
+    if (keepReplacement) store.draft.inDocumentReplacement = false;
+  }
+};
+
+const enforceAndVerifyBeforeCommit = (
+  editor: Editor,
+  store: OwnerStore,
+  snapshot: TransactionSnapshot,
+  draftContext: TransactionSpecContext | undefined,
+  ignoreGuardRefusals: boolean
+) => {
+  const interest = store.txInterestMask;
+  const keepBeforeCommit =
+    snapshot.annotations.size > 0 &&
+    snapshot.annotations.get(documentReplacement.key)?.value === true;
+
+  if (keepBeforeCommit) store.draft.inDocumentReplacement = true;
+  try {
+    if (
+      (interest & TX_INTEREST.RECORD_SETS) !== 0 ||
+      snapshot.records !== EMPTY_RECORD_STORE ||
+      getValueRecords(snapshot.builder.value) !== EMPTY_RECORD_STORE
+    ) {
+      runRecordConstraintCommitEnforcement(
+        editor,
+        snapshot,
+        ignoreGuardRefusals
+      );
+      const confined = activeProposeOnly(editor);
+
+      if (confined) {
+        assertProposeOnlyRecordChanges(
+          snapshot.builder.change,
+          snapshot.records,
+          getValueRecords(snapshot.builder.value),
+          confined.authorId,
+          getCompiledEditorSchema(editor)
+        );
+      }
+    }
+    runEditorDocumentRecorder(editor);
+    admitTransactionDraft(editor);
+    if (snapshot.stagedSharedFields.size > 0) {
+      reconcileStagedSharedFields(editor, snapshot, {
+        notifyTransactionListeners: false,
+      });
+    }
+    syncDirtySharedStateKeys(
+      snapshot,
+      snapshot.records,
+      getValueRecords(snapshot.builder.value)
+    );
+  } finally {
+    if (keepBeforeCommit) store.draft.inDocumentReplacement = false;
+  }
+
+  const activeLensDraft = store.draft.activeLensDraft as
+    | ActiveLensDraftScope
+    | undefined;
+  const hasRecordedGuards = hasEditorDraftGuards(editor, 'recorded');
+
+  if (hasRecordedGuards || activeLensDraft) {
+    store.draft.preparingCommit = true;
+    try {
+      if (hasRecordedGuards) {
+        runEditorDraftGuards(
+          editor,
+          'recorded',
+          snapshot.builder.value as EditorDocumentValue,
+          undefined,
+          {
+            before: getChangeValue(
+              snapshot.roots,
+              snapshot.records
+            ) as EditorDocumentValue,
+            change: snapshot.builder.change,
+            replayOrigin: getActiveHistoryReplayOrigin(editor),
+          }
+        );
+      }
+
+      if (activeLensDraft) {
+        activeLensDraft.session.verifyCanonicalTransition(
+          activeLensDraft.beforeDoc,
+          snapshot.builder.value as EditorDocumentValue,
+          activeLensDraft.beforeSessionRecords,
+          getEditorSessionRecords(editor),
+          snapshot.builder.change,
+          {
+            afterMeta: draftContext?.documentState,
+            authorizedRecordCreates: activeLensDraft.authorizedRecordCreates,
+            authorizedRecordDrops: activeLensDraft.authorizedRecordDrops,
+            beforeMeta: snapshot.documentState,
+            beforeSnapshot: activeLensDraft.beforeSnapshot,
+          }
+        );
+      }
+    } finally {
+      store.draft.preparingCommit = false;
+    }
+  }
+};
+
+const reconcileSpeculativeCaret = (
+  editor: Editor,
+  snapshot: TransactionSnapshot,
+  draftContext: TransactionSpecContext,
+  dryRun: boolean
+) => {
+  const { speculativeCaret } = draftContext;
+
+  if (!speculativeCaret) return;
+
+  const hasSelectionOrDocumentMutation =
+    !snapshot.activeChange.change.empty ||
+    draftContext.selectionWritten ||
+    draftContext.caret !== speculativeCaret.writtenCaret;
+  const hasRealMutation =
+    hasSelectionOrDocumentMutation ||
+    snapshot.effects.length > 0 ||
+    snapshot.annotations.size > 0 ||
+    snapshot.pluginReconfigurations.size > 0 ||
+    snapshot.dirtyStateKeys.size > 0;
+  const keepSpeculativeCaret = speculativeCaret.requiresDocumentChange
+    ? hasSelectionOrDocumentMutation
+    : hasRealMutation;
+
+  if (!keepSpeculativeCaret) {
+    draftContext.caret = speculativeCaret.caret;
+    if (!hasRealMutation) {
+      draftContext.changed = speculativeCaret.changed;
+    }
+    if (!dryRun && speculativeCaret.mintedGeneration !== undefined) {
+      discardPlacement(editor, speculativeCaret.mintedGeneration);
+    }
+    if (speculativeCaret.hadTypedRecord) {
+      DRAFT_TYPED_MARKS.set(draftContext, speculativeCaret.typedRecord);
+    } else {
+      DRAFT_TYPED_MARKS.delete(draftContext);
+    }
+  } else if (
+    !dryRun &&
+    draftContext.mutationVersion === speculativeCaret.baseMutationVersion
+  ) {
+    bumpMutationVersion(editor);
+  }
+};
+
+const runTransactionCorrections = (editor: Editor) => {
+  const activeChange = isCoreProfilingActive()
+    ? profileCoreDuration('transaction-active-change', () =>
+        getActiveTransactionDocumentChange(editor)
+      )
+    : getActiveTransactionDocumentChange(editor);
   const changedRoots = new Set([
     ...[...getInternalDocumentChangeEntries(activeChange)].map(
       ([root]) => root
@@ -6540,31 +6789,29 @@ const runTransactionCorrections = (editor: Editor) => {
     if (activeChange.deleteRoots.has(root)) continue;
 
     const correct = () => {
-      profileCoreDuration('transaction-correct', () => {
-        const framed = runInEditorCommandFrame(
-          editor,
-          (place) => {
-            const seed = {
-              change: activeChange,
-              place: (path: Path) => place.location(path),
-            };
+      const framed = runInEditorCommandFrame(
+        editor,
+        (place) => {
+          const seed = {
+            change: activeChange,
+            place: (path: Path) => place.location(path),
+          };
 
-            return () => {
-              correctDocument(editor, { force: false, root, seed });
+          return () => {
+            correctDocument(editor, { force: false, root, seed });
 
-              return true;
-            };
-          },
-          { ignoresSelection: true, refusesStruckTargets: false }
-        );
+            return true;
+          };
+        },
+        { ignoresSelection: true, refusesStruckTargets: false }
+      );
 
-        if (framed === null) {
-          correctDocument(editor, {
-            force: false,
-            root,
-          });
-        }
-      });
+      if (framed === null) {
+        correctDocument(editor, {
+          force: false,
+          root,
+        });
+      }
     };
 
     withEditorUpdateRoot(editor, root, () => {
@@ -6573,23 +6820,32 @@ const runTransactionCorrections = (editor: Editor) => {
   }
 };
 
+type RunEditorTransactionOptions = {
+  author?: string;
+  authority?: TransactionAuthority;
+  ignoreGuardRefusals?: boolean;
+  onAdmission?: (admission: AdmittedRepair | null) => void;
+  onRefusal?: (refusal: unknown) => void;
+  origin?: string;
+  outcome?: UpdateOutcome;
+  placement?: ViewPresentation;
+  skipCorrections?: boolean;
+  speculative?: SpeculativeUpdate;
+};
+
 export const runEditorTransaction = <R>(
   editor: Editor,
   fn: (transaction: EditorTransaction) => R,
-  options: {
-    author?: string;
-    authority?: TransactionAuthority;
-    ignoreGuardRefusals?: boolean;
-    onAdmission?: (admission: AdmittedRepair | null) => void;
-    onRefusal?: (refusal: unknown) => void;
-    origin?: string;
-    outcome?: UpdateOutcome;
-    placement?: ViewPresentation;
-    skipCorrections?: boolean;
-    speculative?: SpeculativeUpdate;
-  } = {}
+  options: RunEditorTransactionOptions = {}
 ): R | undefined => {
   const store = getOwnerStore(editor);
+
+  if (
+    !isAnyTelemetryActive() &&
+    (store.txInterestMask & TX_INTEREST.OMITTED_REQUIRED_RECORDS) === 0
+  ) {
+    return runEditorTransactionBody(editor, store, fn, options);
+  }
 
   const owner = getEditorRuntimeOwner(editor);
   const hostSink = getAttachedTelemetrySink(owner);
@@ -6614,20 +6870,9 @@ export const runEditorTransaction = <R>(
 
 const runEditorTransactionBody = <R>(
   editor: Editor,
-  store: ReturnType<typeof getOwnerStore>,
+  store: OwnerStore,
   fn: (transaction: EditorTransaction) => R,
-  options: {
-    author?: string;
-    authority?: TransactionAuthority;
-    ignoreGuardRefusals?: boolean;
-    onAdmission?: (admission: AdmittedRepair | null) => void;
-    onRefusal?: (refusal: unknown) => void;
-    origin?: string;
-    outcome?: UpdateOutcome;
-    placement?: ViewPresentation;
-    skipCorrections?: boolean;
-    speculative?: SpeculativeUpdate;
-  }
+  options: RunEditorTransactionOptions
 ): R | undefined => {
   if (store.draft.preparingCommit) {
     throw new Error('Cannot reenter a finalized editor transaction.');
@@ -6638,11 +6883,11 @@ const runEditorTransactionBody = <R>(
     incrementEditorTransactionDepth(editor, depth);
 
     try {
-      const run = () =>
-        fn(getTransactionRunnerHost().getTransactionView(editor));
       const answer = options.placement
-        ? withPlacement(editor, options.placement, run)
-        : run();
+        ? withPlacement(editor, options.placement, () =>
+            fn(getTransactionRunnerHost().getTransactionView(editor))
+          )
+        : fn(getTransactionRunnerHost().getTransactionView(editor));
 
       assertSynchronousTransactionAuthorResult(answer);
 
@@ -6677,7 +6922,9 @@ const runEditorTransactionBody = <R>(
 
   try {
     const transaction = getTransactionRunnerHost().getTransactionView(editor);
-    answer = profileCoreDuration('transaction-callback', () => fn(transaction));
+    answer = isCoreProfilingActive()
+      ? profileCoreDuration('transaction-callback', () => fn(transaction))
+      : fn(transaction);
 
     assertSynchronousTransactionAuthorResult(answer);
 
@@ -6698,46 +6945,13 @@ const runEditorTransactionBody = <R>(
       }
       if (options.origin !== undefined) snapshot.origin = options.origin;
     }
-    const keepReplacementAnnotation =
-      snapshot?.annotations.get(documentReplacement.key)?.value === true;
-
-    if (keepReplacementAnnotation) store.draft.inDocumentReplacement = true;
-    try {
-      if (snapshot) reconcileStagedSharedFields(editor, snapshot);
-      finalizeWithoutOrphanedRoots(editor);
-
-      const changeAfterFirstFinalize = snapshot?.activeChange.change;
-      const hasDocumentChange = !(snapshot?.activeChange.change.empty ?? true);
-
-      if (snapshot && draftContext?.changed && hasDocumentChange) {
-        runEditorRecordCommitHooks(
-          editor,
-          snapshot,
-          getTransactionRunnerHost().getUpdateView(editor),
-          options.skipCorrections
-        );
-      }
-
-      if (
-        draftContext?.changed &&
-        !(options.skipCorrections || snapshot?.skipCorrections) &&
-        hasDocumentChange &&
-        getPluginRegistry(editor).corrections.size > 0
-      ) {
-        runTransactionCorrections(editor);
-      }
-
-      if (snapshot) reconcileStagedSharedFields(editor, snapshot);
-      if (
-        !snapshot ||
-        snapshot.activeChange.change !== changeAfterFirstFinalize ||
-        snapshot.contentSliceRoots.size > 0
-      ) {
-        finalizeWithoutOrphanedRoots(editor);
-      }
-    } finally {
-      if (keepReplacementAnnotation) store.draft.inDocumentReplacement = false;
-    }
+    finalizeTransactionDraftCorrections(
+      editor,
+      store,
+      snapshot,
+      draftContext,
+      options.skipCorrections
+    );
 
     if (snapshot) {
       snapshot.token.active = false;
@@ -6812,82 +7026,13 @@ const runEditorTransactionBody = <R>(
       pluginPublication?.validateDocument(getEditorDocumentValue(editor));
     }
     if (snapshot) {
-      const keepBeforeCommit =
-        snapshot.annotations.get(documentReplacement.key)?.value === true;
-
-      if (keepBeforeCommit) store.draft.inDocumentReplacement = true;
-      try {
-        runRecordConstraintCommitEnforcement(
-          editor,
-          snapshot,
-          options.ignoreGuardRefusals === true
-        );
-        const confined = activeProposeOnly(editor);
-
-        if (confined) {
-          assertProposeOnlyRecordChanges(
-            snapshot.builder.change,
-            snapshot.records,
-            getValueRecords(snapshot.builder.value),
-            confined.authorId,
-            getCompiledEditorSchema(editor)
-          );
-        }
-        runEditorDocumentRecorder(editor);
-        admitTransactionDraft(editor);
-        reconcileStagedSharedFields(editor, snapshot, {
-          notifyTransactionListeners: false,
-        });
-        syncDirtySharedStateKeys(
-          snapshot,
-          snapshot.records,
-          getValueRecords(snapshot.builder.value)
-        );
-      } finally {
-        if (keepBeforeCommit) store.draft.inDocumentReplacement = false;
-      }
-      store.draft.preparingCommit = true;
-      try {
-        const beforeDoc = getChangeValue(
-          snapshot.roots,
-          snapshot.records
-        ) as EditorDocumentValue;
-
-        runEditorDraftGuards(
-          editor,
-          'recorded',
-          snapshot.builder.value as EditorDocumentValue,
-          undefined,
-          {
-            before: beforeDoc,
-            change: snapshot.builder.change,
-            replayOrigin: getActiveHistoryReplayOrigin(editor),
-          }
-        );
-
-        const activeLensDraft = store.draft.activeLensDraft as
-          | ActiveLensDraftScope
-          | undefined;
-
-        if (activeLensDraft) {
-          activeLensDraft.session.verifyCanonicalTransition(
-            activeLensDraft.beforeDoc,
-            snapshot.builder.value as EditorDocumentValue,
-            activeLensDraft.beforeSessionRecords,
-            getEditorSessionRecords(editor),
-            snapshot.builder.change,
-            {
-              afterMeta: draftContext?.documentState,
-              authorizedRecordCreates: activeLensDraft.authorizedRecordCreates,
-              authorizedRecordDrops: activeLensDraft.authorizedRecordDrops,
-              beforeMeta: snapshot.documentState,
-              beforeSnapshot: activeLensDraft.beforeSnapshot,
-            }
-          );
-        }
-      } finally {
-        store.draft.preparingCommit = false;
-      }
+      enforceAndVerifyBeforeCommit(
+        editor,
+        store,
+        snapshot,
+        draftContext,
+        options.ignoreGuardRefusals === true
+      );
     }
   } catch (error) {
     transactionFailed = true;
@@ -6910,9 +7055,7 @@ const runEditorTransactionBody = <R>(
 
       if (transactionFailed) {
         clearStagedAnchorHistory(editor);
-        for (const restore of snapshot.runtimeIndexRollbacks.values()) {
-          restore();
-        }
+        rollbackRuntimeIndexes(snapshot);
         disposeTransactionSpecContext(editor, draftContext);
       } else {
         const admitted = snapshot.admissionRepair
@@ -6921,56 +7064,15 @@ const runEditorTransactionBody = <R>(
               repair: snapshot.admissionRepair,
             })
           : null;
-        const { speculativeCaret } = draftContext;
-
-        if (speculativeCaret) {
-          const hasSelectionOrDocumentMutation =
-            !snapshot.activeChange.change.empty ||
-            draftContext.selectionWritten ||
-            draftContext.caret !== speculativeCaret.writtenCaret;
-          const hasRealMutation =
-            hasSelectionOrDocumentMutation ||
-            snapshot.effects.length > 0 ||
-            snapshot.annotations.size > 0 ||
-            snapshot.pluginReconfigurations.size > 0 ||
-            snapshot.dirtyStateKeys.size > 0;
-          const keepSpeculativeCaret = speculativeCaret.requiresDocumentChange
-            ? hasSelectionOrDocumentMutation
-            : hasRealMutation;
-
-          if (!keepSpeculativeCaret) {
-            draftContext.caret = speculativeCaret.caret;
-            if (!hasRealMutation) {
-              draftContext.changed = speculativeCaret.changed;
-            }
-            if (speculativeCaret.mintedGeneration !== undefined) {
-              discardPlacement(editor, speculativeCaret.mintedGeneration);
-            }
-            if (speculativeCaret.hadTypedRecord) {
-              DRAFT_TYPED_MARKS.set(draftContext, speculativeCaret.typedRecord);
-            } else {
-              DRAFT_TYPED_MARKS.delete(draftContext);
-            }
-          } else if (
-            draftContext.mutationVersion ===
-            speculativeCaret.baseMutationVersion
-          ) {
-            bumpMutationVersion(editor);
-          }
-        }
+        reconcileSpeculativeCaret(editor, snapshot, draftContext, false);
 
         const changed =
-          draftContext.changed &&
-          profileCoreDuration('transaction-has-net-changes', () =>
-            hasTransactionNetChanges(editor, snapshot)
-          );
+          draftContext.changed && hasTransactionNetChanges(editor, snapshot);
 
         if (!changed) {
           clearStagedAnchorHistory(editor);
           pluginPublication?.rollback();
-          for (const restore of snapshot.runtimeIndexRollbacks.values()) {
-            restore();
-          }
+          rollbackRuntimeIndexes(snapshot);
           const survivingDraftAnchors = disposeTransactionSpecContext(
             editor,
             draftContext,
@@ -6998,12 +7100,14 @@ const runEditorTransactionBody = <R>(
           let noCommitAdmissionError: Readonly<{ value: unknown }> | null =
             null;
 
-          try {
-            withoutUpdateTagContext(editor, () =>
-              options.onAdmission?.(admitted)
-            );
-          } catch (error) {
-            noCommitAdmissionError = { value: error };
+          if (options.onAdmission) {
+            try {
+              withoutUpdateTagContext(editor, () =>
+                options.onAdmission?.(admitted)
+              );
+            } catch (error) {
+              noCommitAdmissionError = { value: error };
+            }
           }
           // An update whose only change is a placement still commits it, so a
           // spec built before it goes stale.
@@ -7014,46 +7118,43 @@ const runEditorTransactionBody = <R>(
             commitCarets(editor, draftContext.caret);
             store.mutationVersion = draftContext.mutationVersion;
           }
-          const runNoCommitEnded = () => {
-            withoutUpdateTagContext(editor, () => {
-              runEndedHandlers(editor, snapshot.afterCommitHandlers);
-            });
-          };
+          if (snapshot.afterCommitHandlers.length > 0) {
+            const runNoCommitEnded = () => {
+              withoutUpdateTagContext(editor, () => {
+                runEndedHandlers(editor, snapshot.afterCommitHandlers);
+              });
+            };
 
-          if (
-            store.commits.drainingObservers ||
-            store.commits.publishingCommits > 0
-          ) {
-            enqueueReadyCommitObserver(store, runNoCommitEnded);
-          } else if (noCommitAdmissionError) {
-            try {
+            if (
+              store.commits.drainingObservers ||
+              store.commits.publishingCommits > 0
+            ) {
+              enqueueReadyCommitObserver(store, runNoCommitEnded);
+            } else if (noCommitAdmissionError) {
+              try {
+                runNoCommitEnded();
+              } catch (error) {
+                reportAfterCommitError(editor, error);
+              }
+            } else {
               runNoCommitEnded();
-            } catch (error) {
-              reportEditorLifecycleError(
-                Object.freeze({
-                  cause: error,
-                  editor,
-                  phase: 'after-commit',
-                  pluginName: '$editor',
-                })
-              );
             }
-          } else {
-            runNoCommitEnded();
           }
           if (noCommitAdmissionError) {
             throw noCommitAdmissionError.value;
           }
         } else {
           let prepared;
-          let anchorPublication;
+          let anchorPublication:
+            | ReturnType<typeof prepareAnchorPublication>
+            | undefined;
           store.draft.preparingCommit = true;
           incrementEditorTransactionDepth(editor, depth);
           try {
             const draftValue = snapshot.builder.value as EditorDocumentValue;
             const builderChange = snapshot.builder.change;
             const draftRoots =
-              Object.isFrozen(snapshot.roots) &&
+              isStructurallyImmutable(snapshot.roots) &&
               snapshot.reason !== 'replace' &&
               snapshot.deletedRoots.size === 0 &&
               snapshot.rootIndexes.size === 0 &&
@@ -7088,39 +7189,21 @@ const runEditorTransactionBody = <R>(
             const canonicalIndexes =
               snapshot.builder.indexedAfter(canonicalChanges);
 
-            const { previousSnapshot } = snapshot;
-            const beforeSnapshot =
-              snapshot.childrenRoot === MAIN_ROOT_KEY
-                ? previousSnapshot
-                : getTransactionRunnerHost().getTransactionBeforeRootSnapshot(
-                    editor,
-                    snapshot,
-                    MAIN_ROOT_KEY
-                  );
-            const mainRootChanged =
-              !!getInternalDocumentRootChange(
-                canonicalChanges,
-                MAIN_ROOT_KEY
-              ) ||
-              canonicalChanges.createRoots.has(MAIN_ROOT_KEY) ||
-              canonicalChanges.deleteRoots.has(MAIN_ROOT_KEY);
-            const afterSnapshot = profileCoreDuration(
-              'transaction-after-snapshot',
-              () =>
-                mainRootChanged
-                  ? getTransactionRunnerHost().getCurrentRootSnapshot(
-                      editor,
-                      MAIN_ROOT_KEY,
-                      beforeSnapshot,
-                      snapshot.rootIndexes.get(MAIN_ROOT_KEY),
-                      snapshot.previousVersion + 1
-                    )
-                  : getTransactionRunnerHost().getSelectionOnlySnapshot(
-                      editor,
-                      beforeSnapshot,
-                      snapshot.previousVersion + 1
-                    )
-            );
+            const { beforeSnapshot, mainRootChanged } =
+              resolveCommitMainContext(editor, snapshot, canonicalChanges);
+            const afterSnapshot = mainRootChanged
+              ? getTransactionRunnerHost().getCurrentRootSnapshot(
+                  editor,
+                  MAIN_ROOT_KEY,
+                  beforeSnapshot,
+                  snapshot.rootIndexes.get(MAIN_ROOT_KEY),
+                  snapshot.previousVersion + 1
+                )
+              : getTransactionRunnerHost().getSelectionOnlySnapshot(
+                  editor,
+                  beforeSnapshot,
+                  snapshot.previousVersion + 1
+                );
 
             if (snapshot.stepFirstAt) {
               withInternalDocumentChangeStepFirstAt(
@@ -7128,45 +7211,43 @@ const runEditorTransactionBody = <R>(
                 snapshot.stepFirstAt
               );
             }
-            const change = profileCoreDuration('build-change', () =>
-              createEditorCommit(
-                {
-                  ...buildCommonCommitFields(
-                    editor,
-                    snapshot,
-                    draftContext,
-                    beforeSnapshot,
-                    afterSnapshot,
-                    beforeValue,
-                    afterValue,
-                    canonicalChanges
-                  ),
-                  admission: admitted,
-                  carried:
-                    canonicalChanges === snapshot.builder.change
-                      ? snapshot.builder.carriedRuns()
-                      : [],
-                  completedTextDeletion,
-                  configurationChanged: Boolean(
-                    pluginPublication?.configurationChanged
-                  ),
-                  facts: snapshot.publishesUnknownFacts
-                    ? UNKNOWN_FACTS
-                    : snapshot.builder.factsFor(canonicalChanges),
-                  groupingIntent: snapshot.groupingIntent ?? null,
-                  schemas: pluginPublication?.schemas ?? {
-                    after: getCompiledEditorSchema(editor),
-                    before: getCompiledEditorSchema(editor),
-                  },
-                  settlement: snapshot.settlement,
-                  split: committedSettlementSplit(editor, snapshot, afterValue),
+            const change = createEditorCommit(
+              {
+                ...buildCommonCommitFields(
+                  editor,
+                  snapshot,
+                  draftContext,
+                  beforeSnapshot,
+                  afterSnapshot,
+                  beforeValue,
+                  afterValue,
+                  canonicalChanges
+                ),
+                admission: admitted,
+                carried:
+                  canonicalChanges === snapshot.builder.change
+                    ? snapshot.builder.carriedRuns()
+                    : [],
+                completedTextDeletion,
+                configurationChanged: Boolean(
+                  pluginPublication?.configurationChanged
+                ),
+                facts: snapshot.publishesUnknownFacts
+                  ? UNKNOWN_FACTS
+                  : snapshot.builder.factsFor(canonicalChanges),
+                groupingIntent: snapshot.groupingIntent ?? null,
+                schemas: pluginPublication?.schemas ?? {
+                  after: getCompiledEditorSchema(editor),
+                  before: getCompiledEditorSchema(editor),
                 },
-                {
-                  previousVersion: snapshot.previousVersion,
-                  startedAt: transactionStartedAt,
-                  version: snapshot.previousVersion + 1,
-                }
-              )
+                settlement: snapshot.settlement,
+                split: committedSettlementSplit(editor, snapshot, afterValue),
+              },
+              {
+                previousVersion: snapshot.previousVersion,
+                startedAt: transactionStartedAt,
+                version: snapshot.previousVersion + 1,
+              }
             );
 
             recordCommitCarets(
@@ -7181,74 +7262,108 @@ const runEditorTransactionBody = <R>(
                 forks: snapshot.slotForks,
               });
             }
-            anchorPublication = prepareAnchorPublication(editor, change, () => {
-              profileCoreDuration('transaction-publish-anchors', () => {
-                beginAnchorTransaction(editor);
-                if (!canonicalChanges.empty) {
-                  notifyAnchorChanges(
-                    editor,
-                    canonicalChanges,
-                    canonicalIndexes,
-                    {
-                      commit: change,
-                      replace: snapshot.reason === 'replace',
-                    }
-                  );
-                }
-                commitAnchorTransaction(editor, undefined, change);
-              });
-            });
-            const admissionChecks = [...(store.admissionChecks ?? [])];
-            const transactionGuards = [...(store.guards ?? [])];
-            const schemaIdentity =
-              pluginSchemaIdentity ?? getEditorSchema(editor).identity();
-            const branchSchemaChanged =
-              Boolean(pluginPublication) &&
-              !jsonEqual(getEditorSchema(editor).identity(), schemaIdentity);
-            const runGuards = () => {
-              runPreserveRemoteGuard(
-                pluginPublication?.schemas.after ??
-                  getCompiledEditorSchema(editor),
-                {
-                  acceptsPropertyValue:
-                    getEditorSchema(editor).acceptsPropertyValue,
-                  after: afterValue,
-                  before: beforeValue,
-                  change: canonicalChanges,
-                  internalSync:
-                    snapshot.annotations.get(branchInternalSync.key)?.value ===
-                      true ||
-                    snapshot.annotations.get(syncInternalConverge.key)
-                      ?.value === true,
-                  origin: snapshot.origin,
-                  replace: snapshot.reason === 'replace',
-                  tags: snapshot.tags,
-                }
-              );
+            const commitInterest = store.txInterestMask;
+            let branchSchemaChanged = false;
+            let publications: ReadonlyArray<() => void> = EMPTY_COMMIT_LIST;
 
-              return runEditorCommitChecks(
-                admissionChecks,
-                transactionGuards,
-                {
-                  after: afterValue,
-                  before: beforeValue,
-                  change: canonicalChanges,
-                  commit: change,
-                  effects: snapshot.effects,
-                  replace: snapshot.reason === 'replace',
-                  schema: schemaIdentity,
-                },
-                options.ignoreGuardRefusals === true
-              );
-            };
-            const publications = pluginPublication
-              ? pluginPublication.withCandidateRegistry(runGuards)
-              : runGuards();
-            withPluginPublicationRollback(pluginPublication, () =>
-              pluginPublication?.commit()
-            );
+            if (
+              (commitInterest & SLOW_TX_MASK) !== 0 ||
+              pluginPublication ||
+              snapshot.scopedAnchors.size > 0
+            ) {
+              if (
+                pluginPublication ||
+                (commitInterest & TX_INTEREST.ANCHORS) !== 0 ||
+                snapshot.scopedAnchors.size > 0
+              ) {
+                anchorPublication = prepareAnchorPublication(
+                  editor,
+                  change,
+                  () => {
+                    beginAnchorTransaction(editor);
+                    if (!canonicalChanges.empty) {
+                      notifyAnchorChanges(
+                        editor,
+                        canonicalChanges,
+                        canonicalIndexes,
+                        {
+                          commit: change,
+                          replace: snapshot.reason === 'replace',
+                        }
+                      );
+                    }
+                    commitAnchorTransaction(editor, undefined, change);
+                  }
+                );
+              }
+              if (
+                pluginPublication ||
+                (commitInterest &
+                  (TX_INTEREST.PRESERVE_REMOTE |
+                    TX_INTEREST.ADMISSION_CHECKS |
+                    TX_INTEREST.GUARDS)) !==
+                  0
+              ) {
+                const admissionChecks = store.admissionChecks
+                  ? [...store.admissionChecks]
+                  : EMPTY_COMMIT_LIST;
+                const transactionGuards = store.guards
+                  ? [...store.guards]
+                  : EMPTY_COMMIT_LIST;
+                const schemaIdentity =
+                  pluginSchemaIdentity ?? getEditorSchema(editor).identity();
+
+                branchSchemaChanged =
+                  Boolean(pluginPublication) &&
+                  !jsonEqual(
+                    getEditorSchema(editor).identity(),
+                    schemaIdentity
+                  );
+                const runGuards = () => {
+                  if (
+                    pluginPublication ||
+                    (commitInterest & TX_INTEREST.PRESERVE_REMOTE) !== 0
+                  ) {
+                    runCommitPreserveRemoteGuard(
+                      editor,
+                      pluginPublication?.schemas.after ??
+                        getCompiledEditorSchema(editor),
+                      snapshot,
+                      beforeValue,
+                      afterValue,
+                      canonicalChanges
+                    );
+                  }
+
+                  return admissionChecks.length > 0 ||
+                    transactionGuards.length > 0
+                    ? runEditorCommitChecks(
+                        admissionChecks,
+                        transactionGuards,
+                        {
+                          after: afterValue,
+                          before: beforeValue,
+                          change: canonicalChanges,
+                          commit: change,
+                          effects: snapshot.effects,
+                          replace: snapshot.reason === 'replace',
+                          schema: schemaIdentity,
+                        },
+                        options.ignoreGuardRefusals === true
+                      )
+                    : EMPTY_COMMIT_LIST;
+                };
+
+                publications = pluginPublication
+                  ? pluginPublication.withCandidateRegistry(runGuards)
+                  : runGuards();
+              }
+            }
             if (pluginPublication) {
-              anchorPublication.initialize(
+              withPluginPublicationRollback(pluginPublication, () =>
+                pluginPublication?.commit()
+              );
+              anchorPublication?.initialize(
                 afterValue,
                 pluginPublication.beforePublish
               );
@@ -7273,9 +7388,7 @@ const runEditorTransactionBody = <R>(
             decrementEditorTransactionDepth(editor);
             pluginPublication?.rollback();
             pluginPublication = undefined;
-            for (const restore of snapshot.runtimeIndexRollbacks.values()) {
-              restore();
-            }
+            rollbackRuntimeIndexes(snapshot);
             disposeTransactionSpecContext(editor, draftContext);
             throw error;
           }
@@ -7307,21 +7420,22 @@ const runEditorTransactionBody = <R>(
 
           const { owner } = store;
           let anchorsPublished = false;
+          const postInterest = store.txInterestMask;
           try {
-            withPluginPublicationRollback(pluginPublication, () => {
-              profileCoreDuration('transaction-publish-draft', () =>
+            if (pluginPublication) {
+              withPluginPublicationRollback(pluginPublication, () =>
                 publishTransactionDraft(editor, draftContext, draftRoots)
               );
-            });
+            } else {
+              publishTransactionDraft(editor, draftContext, draftRoots);
+            }
             if (draftContext.specKeyOverlay) {
               promoteSpecNodeKeyOverlay(
                 store.owner,
                 draftContext.specKeyOverlay
               );
             }
-            profileCoreDuration('set-version', () => {
-              setVersion(editor, snapshot.previousVersion + 1);
-            });
+            setVersion(editor, snapshot.previousVersion + 1);
             if ((store.lastCommit?.version ?? -1) < change.version) {
               store.lastCommit = change;
             }
@@ -7329,8 +7443,13 @@ const runEditorTransactionBody = <R>(
               store.editedVersion = snapshot.previousVersion + 1;
             }
 
-            profileCoreDuration('transaction-commit-snapshot', () => {
-              setCachedSnapshot(editor, afterSnapshot, MAIN_ROOT_KEY);
+            setCachedSnapshot(editor, afterSnapshot, MAIN_ROOT_KEY);
+            if (
+              snapshot.baseSnapshots.size > 1 ||
+              snapshot.rootIndexes.size > 1 ||
+              (snapshot.rootIndexes.size === 1 &&
+                !snapshot.rootIndexes.has(MAIN_ROOT_KEY))
+            ) {
               const retainedRoots = new Set([
                 ...visitRootNames(snapshot.baseSnapshots),
                 ...visitRootNames(snapshot.rootIndexes),
@@ -7355,18 +7474,18 @@ const runEditorTransactionBody = <R>(
 
                 setCachedSnapshot(editor, rootSnapshot, root);
               }
-              const committedMain =
-                lazyRootOf(afterSnapshot, 'children') ?? afterSnapshot.children;
+            }
+            const committedMain =
+              lazyRootOf(afterSnapshot, 'children') ?? afterSnapshot.children;
 
-              store.roots = withRoot(
-                getTransactionRunnerHost().getEditorDocumentRoots(editor),
-                MAIN_ROOT_KEY,
-                committedMain
-              );
-              if (getCurrentChildrenRoot(editor) === MAIN_ROOT_KEY) {
-                store.children = committedMain;
-              }
-            });
+            store.roots = withRoot(
+              getTransactionRunnerHost().getEditorDocumentRoots(editor),
+              MAIN_ROOT_KEY,
+              committedMain
+            );
+            if (getCurrentChildrenRoot(editor) === MAIN_ROOT_KEY) {
+              store.children = committedMain;
+            }
 
             const committedRoots =
               getTransactionRunnerHost().getEditorDocumentRoots(editor);
@@ -7397,15 +7516,17 @@ const runEditorTransactionBody = <R>(
             );
             anchorPublication?.publish();
             anchorsPublished = true;
-            recordBranchParentCommit(
-              store,
-              change,
-              () => getEditorDocumentValue(editor),
-              snapshot.reason === 'replace' &&
-                snapshot.annotations.get(branchInternalSync.key)?.value !==
-                  true,
-              branchSchemaChanged
-            );
+            if ((postInterest & TX_INTEREST.BRANCHES) !== 0) {
+              recordBranchParentCommit(
+                store,
+                change,
+                () => getEditorDocumentValue(editor),
+                snapshot.reason === 'replace' &&
+                  snapshot.annotations.get(branchInternalSync.key)?.value !==
+                    true,
+                branchSchemaChanged
+              );
+            }
           } catch (error) {
             if (!anchorsPublished) anchorPublication?.rollback();
             throw error;
@@ -7420,52 +7541,33 @@ const runEditorTransactionBody = <R>(
             if (!publishError.current) {
               publishError.current = { value: error };
             } else {
-              reportEditorLifecycleError(
-                Object.freeze({
-                  cause: error,
-                  editor,
-                  phase: 'after-commit',
-                  pluginName: '$editor',
-                })
-              );
+              reportAfterCommitError(editor, error);
             }
           };
+          const syncError: { current: Readonly<{ value: unknown }> | null } = {
+            current: null,
+          };
+          const recordSynchronousStep = (step: () => void) =>
+            runCapturedAfterCommitStep(editor, syncError, step);
           try {
             let authoredNotified = false;
-            let synchronousNotificationError: Readonly<{
-              value: unknown;
-            }> | null = null;
-            const recordSynchronousStep = (step: () => void) => {
-              try {
-                step();
-              } catch (error) {
-                if (!synchronousNotificationError) {
-                  synchronousNotificationError = { value: error };
-                } else {
-                  reportEditorLifecycleError(
-                    Object.freeze({
-                      cause: error,
-                      editor,
-                      phase: 'after-commit',
-                      pluginName: '$editor',
-                    })
-                  );
-                }
-              }
-            };
 
-            if (!pluginPublication) {
-              authoredNotified = true;
-              recordSynchronousStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  notifyAuthoredCommit(owner, change);
-                });
-              });
-            }
-            let flushSpeculativeCommitNotifications: (() => void) | undefined;
-            if (store.speculativeRuntime) {
-              recordSynchronousStep(() => {
-                withoutUpdateTagContext(editor, () => {
+            if ((postInterest & SLOW_TX_MASK) !== 0) {
+              if (
+                !pluginPublication &&
+                (postInterest & TX_INTEREST.AUTHORED) !== 0
+              ) {
+                authoredNotified = true;
+                recordSynchronousStep(() =>
+                  notifyAuthoredCommit(owner, change)
+                );
+              }
+              let flushSpeculativeCommitNotifications: (() => void) | undefined;
+              if (
+                (postInterest & TX_INTEREST.SPECULATIVE) !== 0 &&
+                store.speculativeRuntime
+              ) {
+                recordSynchronousStep(() => {
                   flushSpeculativeCommitNotifications =
                     store.speculativeRuntime?.onCommit(
                       change,
@@ -7474,80 +7576,73 @@ const runEditorTransactionBody = <R>(
                       afterValue
                     );
                 });
-              });
-            }
-            if (store.indexRuntime) {
-              recordSynchronousStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  store.indexRuntime?.onCommit(change);
-                });
-              });
-            }
-            if (flushSpeculativeCommitNotifications) {
-              const runSpeculativeNotifications =
-                flushSpeculativeCommitNotifications;
-              recordSynchronousStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  runSpeculativeNotifications();
-                });
-              });
-            }
-
-            store.commits.publishingCommits += 1;
-            try {
-              let publishFailed = false;
-
-              try {
-                withoutUpdateTagContext(editor, () =>
-                  options.onAdmission?.(admitted)
+              }
+              if (
+                (postInterest & TX_INTEREST.INDEX_RUNTIME) !== 0 &&
+                store.indexRuntime
+              ) {
+                recordSynchronousStep(() =>
+                  store.indexRuntime?.onCommit(change)
                 );
-              } catch (error) {
-                publishFailed = true;
-                recordPublishError(error);
               }
-
-              for (const publishPrepared of publications) {
-                if (
-                  publishFailed &&
-                  store.editedVersion > snapshot.previousVersion + 1
-                ) {
-                  break;
-                }
-                try {
-                  withoutUpdateTagContext(editor, publishPrepared);
-                } catch (error) {
-                  publishFailed = true;
-                  recordPublishError(error);
-                }
+              if (flushSpeculativeCommitNotifications) {
+                recordSynchronousStep(flushSpeculativeCommitNotifications);
               }
-            } finally {
-              store.commits.publishingCommits -= 1;
             }
-            const finalizePluginPublication = () => {
-              pluginPublication?.finalize();
-              if (pluginPublication) {
+
+            if (options.onAdmission || publications.length > 0) {
+              store.commits.publishingCommits += 1;
+              try {
+                let publishFailed = false;
+
+                if (options.onAdmission) {
+                  try {
+                    withoutUpdateTagContext(editor, () =>
+                      options.onAdmission?.(admitted)
+                    );
+                  } catch (error) {
+                    publishFailed = true;
+                    recordPublishError(error);
+                  }
+                }
+
+                for (const publishPrepared of publications) {
+                  if (
+                    publishFailed &&
+                    store.editedVersion > snapshot.previousVersion + 1
+                  ) {
+                    break;
+                  }
+                  try {
+                    withoutUpdateTagContext(editor, publishPrepared);
+                  } catch (error) {
+                    publishFailed = true;
+                    recordPublishError(error);
+                  }
+                }
+              } finally {
+                store.commits.publishingCommits -= 1;
+              }
+            }
+            if (pluginPublication) {
+              const pub = pluginPublication;
+              const finishPlugin = () => {
+                pub.finalize();
                 seedUniqueMaps(editor);
-                pluginPublication.handUninstalls([
+                pub.handUninstalls([
                   ...snapshot.pluginReconfigurations.values(),
                 ]);
-              }
-            };
+              };
 
-            if (publishError.current) {
-              try {
-                finalizePluginPublication();
-              } catch (error) {
-                reportEditorLifecycleError(
-                  Object.freeze({
-                    cause: error,
-                    editor,
-                    phase: 'after-commit',
-                    pluginName: '$editor',
-                  })
-                );
+              if (publishError.current) {
+                try {
+                  finishPlugin();
+                } catch (error) {
+                  reportAfterCommitError(editor, error);
+                }
+              } else {
+                finishPlugin();
               }
-            } else {
-              finalizePluginPublication();
             }
             if (lawCheckEnabled()) {
               const roots =
@@ -7563,123 +7658,89 @@ const runEditorTransactionBody = <R>(
               assertRootDirectory(owner, named, store.rootDirectory);
             }
 
-            if (!authoredNotified) {
-              recordSynchronousStep(() => {
-                withoutUpdateTagContext(editor, () => {
-                  notifyAuthoredCommit(owner, change);
-                });
-              });
+            if (
+              !authoredNotified &&
+              (postInterest & TX_INTEREST.AUTHORED) !== 0
+            ) {
+              recordSynchronousStep(() => notifyAuthoredCommit(owner, change));
             }
             const registered = snapshot.afterCommitHandlers;
             let afterCommitHandlers: readonly MaterializedAfterCommitHandler[] =
-              [];
+              EMPTY_COMMIT_LIST;
 
-            recordSynchronousStep(() => {
-              afterCommitHandlers = materializeAfterCommitHandlers(
-                editor,
-                change,
-                registered
-              );
-            });
+            if (registered.length > 0) {
+              recordSynchronousStep(() => {
+                afterCommitHandlers = materializeAfterCommitHandlers(
+                  editor,
+                  change,
+                  registered
+                );
+              });
+            }
 
-            const commitNotificationError = synchronousNotificationError;
+            const commitNotificationError = syncError.current;
             const failedPublish = publishError.current !== null;
 
             observerSlot.run = () => {
               const notificationError: {
                 current: Readonly<{ value: unknown }> | null;
               } = { current: commitNotificationError };
-              const runPostCommitStep = (step: () => void) => {
-                try {
-                  step();
-                } catch (error) {
-                  if (!notificationError.current) {
-                    notificationError.current = { value: error };
-                  } else {
-                    reportEditorLifecycleError(
-                      Object.freeze({
-                        cause: error,
-                        editor,
-                        phase: 'after-commit',
-                        pluginName: '$editor',
-                      })
-                    );
-                  }
-                }
-              };
+              const runPostCommitStep = (step: () => void) =>
+                runCapturedAfterCommitStep(editor, notificationError, step);
 
               if (failedPublish) {
                 store.commits.drainingFailedPublish += 1;
               }
               try {
-                runPostCommitStep(() => {
-                  withoutUpdateTagContext(editor, () => {
-                    runEndedHandlers(editor, registered, 'before');
-                  });
-                });
-                runPostCommitStep(() => {
-                  withoutUpdateTagContext(editor, () => {
-                    anchorPublication?.notify();
-                  });
-                });
-                runPostCommitStep(() => {
-                  withoutUpdateTagContext(editor, () => {
-                    if (
-                      commitRegistry.nodeChangeListeners.size > 0 ||
-                      commitRegistry.textChangeListeners.size > 0 ||
-                      hasPluginChangeListeners(editor)
-                    ) {
-                      profileCoreDuration(
-                        'notify-plugin-change-listeners',
-                        () => {
-                          notifyEditorChangeListeners(
-                            editor,
-                            change,
-                            beforeValue,
-                            afterValue,
-                            commitRegistry
-                          );
-                        }
-                      );
-                    }
-                  });
-                });
-                runPostCommitStep(() => {
-                  withoutUpdateTagContext(editor, () => {
-                    anchorPublication?.freezeAnchors();
-                  });
-                });
-                runPostCommitStep(() => {
-                  withoutUpdateTagContext(editor, () => {
-                    profileCoreDuration('notify-listeners', () => {
-                      notifyListeners(editor, change, commitRegistry);
-                    });
-                  });
-                });
-                runPostCommitStep(() => {
-                  withoutUpdateTagContext(editor, () => {
-                    profileCoreDuration('run-after-commit-handlers', () => {
-                      runAfterCommitHandlers(afterCommitHandlers);
-                      runEndedHandlers(editor, registered, 'after');
-                    });
-                  });
-                });
-                runPostCommitStep(() => {
-                  withoutUpdateTagContext(editor, () => {
-                    profileCoreDuration('transaction-flush-post-commit', () => {
-                      flushPostCommitNotificationQueue(editor);
-                    });
-                  });
-                });
-                runPostCommitStep(() => {
-                  withoutUpdateTagContext(editor, () => {
-                    pluginPublication?.afterPublish();
-                  });
-                });
-              } finally {
-                if (failedPublish) {
-                  store.commits.drainingFailedPublish -= 1;
+                if (registered.length > 0) {
+                  runPostCommitStep(() =>
+                    runEndedHandlers(editor, registered, 'before')
+                  );
                 }
+                if (anchorPublication) {
+                  runPostCommitStep(() => anchorPublication.notify());
+                }
+                if (
+                  commitRegistry.nodeChangeListeners.size > 0 ||
+                  commitRegistry.textChangeListeners.size > 0 ||
+                  hasPluginChangeListeners(editor)
+                ) {
+                  runPostCommitStep(() =>
+                    notifyEditorChangeListeners(
+                      editor,
+                      change,
+                      beforeValue,
+                      afterValue,
+                      commitRegistry
+                    )
+                  );
+                }
+                if (anchorPublication) {
+                  runPostCommitStep(() => anchorPublication.freezeAnchors());
+                }
+                runPostCommitStep(() =>
+                  isCoreProfilingActive()
+                    ? profileCoreDuration('notify-listeners', () =>
+                        notifyListeners(editor, change, commitRegistry)
+                      )
+                    : notifyListeners(editor, change, commitRegistry)
+                );
+                if (afterCommitHandlers.length > 0 || registered.length > 0) {
+                  runPostCommitStep(() => {
+                    runAfterCommitHandlers(afterCommitHandlers);
+                    runEndedHandlers(editor, registered, 'after');
+                  });
+                }
+                if (store.commits.postCommitNotificationQueue.length > 0) {
+                  runPostCommitStep(() =>
+                    flushPostCommitNotificationQueue(editor)
+                  );
+                }
+                if (pluginPublication) {
+                  runPostCommitStep(() => pluginPublication?.afterPublish());
+                }
+              } finally {
+                if (failedPublish) store.commits.drainingFailedPublish -= 1;
               }
               if (notificationError.current) {
                 throw notificationError.current.value;
@@ -7689,33 +7750,11 @@ const runEditorTransactionBody = <R>(
           } finally {
             if (!observerSlot.ready) {
               observerSlot.cancelled = true;
-              try {
-                drainCommitObservers(owner);
-              } catch (error) {
-                reportEditorLifecycleError(
-                  Object.freeze({
-                    cause: error,
-                    editor,
-                    phase: 'after-commit',
-                    pluginName: '$editor',
-                  })
-                );
-              }
+              drainCommitObserversSafely(owner, editor);
             }
           }
           if (publishError.current) {
-            try {
-              drainCommitObservers(owner);
-            } catch (error) {
-              reportEditorLifecycleError(
-                Object.freeze({
-                  cause: error,
-                  editor,
-                  phase: 'after-commit',
-                  pluginName: '$editor',
-                })
-              );
-            }
+            drainCommitObserversSafely(owner, editor);
             throw publishError.current.value;
           }
           drainCommitObservers(owner);
@@ -7774,14 +7813,7 @@ const runEditorTransactionBody = <R>(
       return undefined;
     }
     if (drainError) {
-      reportEditorLifecycleError(
-        Object.freeze({
-          cause: drainError.value,
-          editor,
-          phase: 'after-commit',
-          pluginName: '$editor',
-        })
-      );
+      reportAfterCommitError(editor, drainError.value);
     }
 
     throw transactionError.value;
@@ -7851,19 +7883,11 @@ const buildDryRunCommit = (
     getChangeValue(draftRoots, getValueRecords(draftValue))
   ) as EditorDocumentValue;
   const canonicalChanges = snapshot.activeChange.change;
-  const { previousSnapshot } = snapshot;
-  const beforeSnapshot =
-    snapshot.childrenRoot === MAIN_ROOT_KEY
-      ? previousSnapshot
-      : getTransactionRunnerHost().getTransactionBeforeRootSnapshot(
-          owner,
-          snapshot,
-          MAIN_ROOT_KEY
-        );
-  const mainRootChanged =
-    !!getInternalDocumentRootChange(canonicalChanges, MAIN_ROOT_KEY) ||
-    canonicalChanges.createRoots.has(MAIN_ROOT_KEY) ||
-    canonicalChanges.deleteRoots.has(MAIN_ROOT_KEY);
+  const { beforeSnapshot, mainRootChanged } = resolveCommitMainContext(
+    owner,
+    snapshot,
+    canonicalChanges
+  );
   const afterSnapshot = createDryRunRootSnapshot(
     owner,
     afterValue,
@@ -7945,27 +7969,20 @@ export const runEditorCan = <
 
   const store = getOwnerStore(owner);
   const targetRoot = options.root ?? MAIN_ROOT_KEY;
-  const savedDraft = {
-    depth: store.draft.depth,
-    inCommandFrame: store.draft.inCommandFrame,
-    inDocumentReplacement: store.draft.inDocumentReplacement,
-    movingSelection: store.draft.movingSelection,
-    placements: store.draft.placements,
-    preparingCommit: store.draft.preparingCommit,
-    specContexts: store.draft.specContexts,
-    specDraftReadDepth: store.draft.specDraftReadDepth,
-  };
+  const savedDraft = { ...store.draft };
   const savedAfterOpenDrafts = store.commits.afterOpenDrafts;
   const savedAfterOpenDraftsLength = savedAfterOpenDrafts.length;
 
-  store.draft.depth = 0;
-  store.draft.inCommandFrame = false;
-  store.draft.inDocumentReplacement = false;
-  store.draft.movingSelection = false;
-  store.draft.placements = undefined;
-  store.draft.preparingCommit = false;
-  store.draft.specContexts = [];
-  store.draft.specDraftReadDepth = 0;
+  Object.assign(store.draft, {
+    depth: 0,
+    inCommandFrame: false,
+    inDocumentReplacement: false,
+    movingSelection: false,
+    placements: undefined,
+    preparingCommit: false,
+    specContexts: [],
+    specDraftReadDepth: 0,
+  });
   store.dryRunDepth += 1;
   syncActiveSpecKeyOverlay(owner);
 
@@ -8020,167 +8037,26 @@ export const runEditorCan = <
                           return false;
                         }
 
-                        const keepReplacementAnnotation =
-                          snapshot.annotations.get(documentReplacement.key)
-                            ?.value === true;
-
-                        if (keepReplacementAnnotation) {
-                          store.draft.inDocumentReplacement = true;
-                        }
-                        try {
-                          reconcileStagedSharedFields(owner, snapshot);
-                          finalizeWithoutOrphanedRoots(owner);
-
-                          const hasDocumentChange =
-                            !snapshot.activeChange.change.empty;
-
-                          if (draftContext.changed && hasDocumentChange) {
-                            runEditorRecordCommitHooks(
-                              owner,
-                              snapshot,
-                              getTransactionRunnerHost().getUpdateView(owner)
-                            );
-                          }
-
-                          if (
-                            draftContext.changed &&
-                            !snapshot.skipCorrections &&
-                            hasDocumentChange &&
-                            getPluginRegistry(owner).corrections.size > 0
-                          ) {
-                            runTransactionCorrections(owner);
-                          }
-
-                          reconcileStagedSharedFields(owner, snapshot);
-                          finalizeWithoutOrphanedRoots(owner);
-                        } finally {
-                          if (keepReplacementAnnotation) {
-                            store.draft.inDocumentReplacement = false;
-                          }
-                        }
-
+                        finalizeTransactionDraftCorrections(
+                          owner,
+                          store,
+                          snapshot,
+                          draftContext
+                        );
                         snapshot.token.active = false;
-
-                        const keepBeforeCommit =
-                          snapshot.annotations.get(documentReplacement.key)
-                            ?.value === true;
-
-                        if (keepBeforeCommit) {
-                          store.draft.inDocumentReplacement = true;
-                        }
-                        try {
-                          runRecordConstraintCommitEnforcement(
-                            owner,
-                            snapshot,
-                            false
-                          );
-                          const confined = activeProposeOnly(owner);
-
-                          if (confined) {
-                            assertProposeOnlyRecordChanges(
-                              snapshot.builder.change,
-                              snapshot.records,
-                              getValueRecords(snapshot.builder.value),
-                              confined.authorId,
-                              getCompiledEditorSchema(owner)
-                            );
-                          }
-                          runEditorDocumentRecorder(owner);
-                          admitTransactionDraft(owner);
-                          reconcileStagedSharedFields(owner, snapshot, {
-                            notifyTransactionListeners: false,
-                          });
-                          syncDirtySharedStateKeys(
-                            snapshot,
-                            snapshot.records,
-                            getValueRecords(snapshot.builder.value)
-                          );
-                        } finally {
-                          if (keepBeforeCommit) {
-                            store.draft.inDocumentReplacement = false;
-                          }
-                        }
-
-                        store.draft.preparingCommit = true;
-                        try {
-                          const beforeDoc = getChangeValue(
-                            snapshot.roots,
-                            snapshot.records
-                          ) as EditorDocumentValue;
-
-                          runEditorDraftGuards(
-                            owner,
-                            'recorded',
-                            snapshot.builder.value as EditorDocumentValue,
-                            undefined,
-                            {
-                              before: beforeDoc,
-                              change: snapshot.builder.change,
-                              replayOrigin: getActiveHistoryReplayOrigin(owner),
-                            }
-                          );
-
-                          const activeLensDraft = store.draft
-                            .activeLensDraft as
-                            | ActiveLensDraftScope
-                            | undefined;
-
-                          if (activeLensDraft) {
-                            activeLensDraft.session.verifyCanonicalTransition(
-                              activeLensDraft.beforeDoc,
-                              snapshot.builder.value as EditorDocumentValue,
-                              activeLensDraft.beforeSessionRecords,
-                              getEditorSessionRecords(owner),
-                              snapshot.builder.change,
-                              {
-                                afterMeta: draftContext.documentState,
-                                authorizedRecordCreates:
-                                  activeLensDraft.authorizedRecordCreates,
-                                authorizedRecordDrops:
-                                  activeLensDraft.authorizedRecordDrops,
-                                beforeMeta: snapshot.documentState,
-                                beforeSnapshot: activeLensDraft.beforeSnapshot,
-                              }
-                            );
-                          }
-                        } finally {
-                          store.draft.preparingCommit = false;
-                        }
-
-                        const { speculativeCaret } = draftContext;
-
-                        if (speculativeCaret) {
-                          const hasSelectionOrDocumentMutation =
-                            !snapshot.activeChange.change.empty ||
-                            draftContext.selectionWritten ||
-                            draftContext.caret !==
-                              speculativeCaret.writtenCaret;
-                          const hasRealMutation =
-                            hasSelectionOrDocumentMutation ||
-                            snapshot.effects.length > 0 ||
-                            snapshot.annotations.size > 0 ||
-                            snapshot.pluginReconfigurations.size > 0 ||
-                            snapshot.dirtyStateKeys.size > 0;
-                          const keepSpeculativeCaret =
-                            speculativeCaret.requiresDocumentChange
-                              ? hasSelectionOrDocumentMutation
-                              : hasRealMutation;
-
-                          if (!keepSpeculativeCaret) {
-                            draftContext.caret = speculativeCaret.caret;
-                            if (!hasRealMutation) {
-                              draftContext.changed = speculativeCaret.changed;
-                            }
-                            if (speculativeCaret.hadTypedRecord) {
-                              DRAFT_TYPED_MARKS.set(
-                                draftContext,
-                                speculativeCaret.typedRecord
-                              );
-                            } else {
-                              DRAFT_TYPED_MARKS.delete(draftContext);
-                            }
-                          }
-                        }
+                        enforceAndVerifyBeforeCommit(
+                          owner,
+                          store,
+                          snapshot,
+                          draftContext,
+                          false
+                        );
+                        reconcileSpeculativeCaret(
+                          owner,
+                          snapshot,
+                          draftContext,
+                          true
+                        );
 
                         const changed =
                           draftContext.changed &&
@@ -8212,22 +8088,14 @@ export const runEditorCan = <
                               snapshot,
                               draftContext
                             );
-                            runPreserveRemoteGuard(compiledSchema, {
-                              acceptsPropertyValue:
-                                getEditorSchema(owner).acceptsPropertyValue,
-                              after: afterValue,
-                              before: beforeValue,
-                              change: canonicalChanges,
-                              internalSync:
-                                snapshot.annotations.get(branchInternalSync.key)
-                                  ?.value === true ||
-                                snapshot.annotations.get(
-                                  syncInternalConverge.key
-                                )?.value === true,
-                              origin: snapshot.origin,
-                              replace: snapshot.reason === 'replace',
-                              tags: snapshot.tags,
-                            });
+                            runCommitPreserveRemoteGuard(
+                              owner,
+                              compiledSchema,
+                              snapshot,
+                              beforeValue,
+                              afterValue,
+                              canonicalChanges
+                            );
                             if (admissionChecks.length > 0) {
                               runEditorCommitChecks(
                                 admissionChecks,
@@ -8263,9 +8131,7 @@ export const runEditorCan = <
                         endEditorTransactionDraftGuards(owner);
                         decrementEditorTransactionDepth(owner);
                         clearStagedAnchorHistory(owner);
-                        for (const restore of snapshot.runtimeIndexRollbacks.values()) {
-                          restore();
-                        }
+                        rollbackRuntimeIndexes(snapshot);
                         disposeTransactionSpecContext(owner, draftContext);
                       }
                     })
@@ -8278,20 +8144,9 @@ export const runEditorCan = <
     );
   } finally {
     store.dryRunDepth -= 1;
-    store.draft.depth = savedDraft.depth;
-    store.draft.inCommandFrame = savedDraft.inCommandFrame;
-    store.draft.inDocumentReplacement = savedDraft.inDocumentReplacement;
-    store.draft.movingSelection = savedDraft.movingSelection;
-    store.draft.placements = savedDraft.placements;
-    store.draft.preparingCommit = savedDraft.preparingCommit;
-    store.draft.specContexts = savedDraft.specContexts;
-    store.draft.specDraftReadDepth = savedDraft.specDraftReadDepth;
-    if (store.commits.afterOpenDrafts === savedAfterOpenDrafts) {
-      store.commits.afterOpenDrafts.splice(savedAfterOpenDraftsLength);
-    } else {
-      store.commits.afterOpenDrafts = savedAfterOpenDrafts;
-      savedAfterOpenDrafts.splice(savedAfterOpenDraftsLength);
-    }
+    Object.assign(store.draft, savedDraft);
+    store.commits.afterOpenDrafts = savedAfterOpenDrafts;
+    savedAfterOpenDrafts.splice(savedAfterOpenDraftsLength);
     syncActiveSpecKeyOverlay(owner);
   }
 };
@@ -8395,56 +8250,7 @@ const readSnapshotRecord = (input: unknown) => {
 
 const stripExplicitSelectionRoot = (
   selection: EditorSelection
-): EditorSelection => {
-  switch (selection.kind) {
-    case 'node': {
-      return SelectionApi.nodes(selection.paths, {
-        anchorPath: selection.anchorPath,
-        focusPath: selection.focusPath,
-        mode: selection.mode,
-      });
-    }
-
-    case 'grid': {
-      return SelectionApi.grid({
-        anchorCellPath: selection.anchorCellPath,
-        focusCellPath: selection.focusCellPath,
-      });
-    }
-
-    case 'multi-range': {
-      return Object.freeze({
-        ...selection,
-        ranges: Object.freeze(
-          selection.ranges.map((range) =>
-            Object.freeze({
-              anchor: stripLocationRoots(range.anchor),
-              focus: stripLocationRoots(range.focus),
-            })
-          )
-        ) as typeof selection.ranges,
-      });
-    }
-
-    case 'record': {
-      return selection;
-    }
-
-    case 'text': {
-      return {
-        ...selection,
-        anchor: stripLocationRoots(selection.anchor),
-        focus: stripLocationRoots(selection.focus),
-      };
-    }
-
-    default: {
-      const _exhaustive: never = selection;
-
-      return _exhaustive;
-    }
-  }
-};
+): EditorSelection => mapSelectionRoot(selection, undefined);
 
 const readDirectSnapshotInput = (
   editor: Editor,

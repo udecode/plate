@@ -38,6 +38,7 @@ import {
   getActiveTelemetrySink,
   getAttachedMemoryGovernor,
   getAttachedTelemetrySink,
+  isAnyTelemetryActive,
   runTelemetrySyncSpan,
   TELEMETRY_WORK_COUNTER_INDEX,
 } from '../telemetry/internal';
@@ -64,6 +65,8 @@ import {
   getEditorRuntimeOwner,
   getEditorSchema,
   setEditorMemoryGovernorAttacher,
+  setEditorTxInterestBit,
+  TX_INTEREST,
 } from './editor-runtime';
 import { compareFractionalKeys } from './fractional-index';
 import {
@@ -2351,6 +2354,7 @@ const getOrCreateLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
   const created = createLiveIndexRuntime(owner);
 
   store.indexRuntime = created;
+  setEditorTxInterestBit(owner, TX_INTEREST.INDEX_RUNTIME, true);
 
   return created;
 };
@@ -4418,6 +4422,10 @@ export const readEditorIndex = (
   key?: string | number
 ): unknown => {
   const owner = getEditorRuntimeOwner(editor);
+
+  if (!isAnyTelemetryActive()) {
+    return readEditorIndexInner(editor, owner, handle, key);
+  }
 
   return runTelemetrySyncSpan(
     getAttachedTelemetrySink(owner),

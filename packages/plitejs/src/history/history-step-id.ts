@@ -8,6 +8,7 @@ import type { CarriedRun } from '../core/change/carried-run';
 import type { CarryProgram } from '../core/change/carry-program';
 import type { ChangeFacts } from '../core/change/record';
 import { MAIN_ROOT_KEY } from '../core/public-root';
+import { fillRandomBytes } from '../core/reserved-element-id';
 import { isDocumentRootKey } from '../internal/root-location';
 import type { Batch } from './history';
 import type { FirstWrite } from './history-first-write';
@@ -136,11 +137,25 @@ const ensureBatchMeta = (batch: Batch): BatchMeta => {
   return meta;
 };
 
-const mintStepId = () =>
-  btoa(String.fromCodePoint(...crypto.getRandomValues(new Uint8Array(16))))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replaceAll('=', '');
+let stepIdPrefix: string | undefined;
+let stepIdCounter = 0;
+
+const mintStepId = () => {
+  if (stepIdPrefix === undefined) {
+    const bytes = new Uint8Array(12);
+
+    fillRandomBytes(bytes);
+    stepIdPrefix = btoa(String.fromCodePoint(...bytes))
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
+      .replaceAll('=', '');
+  }
+  const seq = stepIdCounter;
+
+  stepIdCounter += 1;
+
+  return `${stepIdPrefix}_${seq.toString(36)}`;
+};
 
 export const knownHistoryStepId = (step: object) =>
   STEP_IDENTITY_META.get(step)?.id;

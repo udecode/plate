@@ -1,3 +1,5 @@
+import { IS_PRODUCTION } from './is-production';
+
 const OWNED_JSON_VALUES = new WeakSet<object>();
 const DOCUMENT_NODES = new WeakSet<object>();
 // JavaScriptCore takes O(length) to freeze an array and to run Object.isFrozen
@@ -387,9 +389,13 @@ export const ownJsonValue = (value: object) => {
   OWNED_JSON_VALUES.add(value);
 };
 
+/** Freeze internal wrapper objects only outside production. */
+export const freezeInDev = <T extends object>(value: T): T =>
+  IS_PRODUCTION ? value : Object.freeze(value);
+
 /** Register a detached immutable value whose JSON reads are stable. */
 export const freezeOwnedJsonValue = <T extends object>(value: T): T => {
-  Object.freeze(value);
+  if (!IS_PRODUCTION) Object.freeze(value);
   OWNED_JSON_VALUES.add(value);
 
   return value;

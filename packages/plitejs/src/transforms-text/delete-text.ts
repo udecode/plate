@@ -15,7 +15,6 @@ import {
   getCurrentSelection,
   getEditorUpdateRoot,
   getSetSite,
-  profileCoreDuration,
   runEditorTransaction,
   withEditorUpdateRoot,
   withEditorUpdateRootChildren,
@@ -2229,9 +2228,7 @@ const prepareAt = (
   writes: boolean
 ): PreparedRemoval | null => {
   refuseMemberCrossing(editor, at);
-  const target = profileCoreDuration('delete-resolve-target', () =>
-    resolveDeleteTarget(editor, options, at)
-  );
+  const target = resolveDeleteTarget(editor, options, at);
 
   if (!target) return null;
   if (target.kind === 'range') {
@@ -2241,14 +2238,10 @@ const prepareAt = (
     return { kind: 'ordinary', options, target, wholeBlocks: null };
   }
 
-  const plan = profileCoreDuration('delete-grid-plan', () =>
-    planGridRemoval(editor, target.effectiveRange)
-  );
+  const plan = planGridRemoval(editor, target.effectiveRange);
   const shortcut = plan?.keepsGrid
     ? null
-    : profileCoreDuration('delete-whole-range-plan', () =>
-        getWholeTopLevelBlockRange(editor, target)
-      );
+    : getWholeTopLevelBlockRange(editor, target);
   const wholeBlocks =
     writes && shortcut && !isWritablePoint(editor, shortcut.landing)
       ? null
@@ -2277,8 +2270,9 @@ const applyAt = (
     return { kind: 'ordinary', landing: null };
   }
 
-  const deletedMarks = profileCoreDuration('delete-range-text-marks', () =>
-    getConsistentRangeTextMarks(editor, target.effectiveRange)
+  const deletedMarks = getConsistentRangeTextMarks(
+    editor,
+    target.effectiveRange
   );
   const setDeletedMarks = () => {
     const caret = getCurrentSelection(editor);

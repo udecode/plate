@@ -92,7 +92,7 @@ import {
   type TransactionSpecContext,
   withHistoryTextInsertIntent,
 } from './owner-store';
-import { profileCoreDuration } from './profiling';
+import { isCoreProfilingActive, profileCoreDuration } from './profiling';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import {
   applyRecordOps,
@@ -901,9 +901,7 @@ export const finalizeTransactionRepresentation = (
     throw new Error('Missing transaction draft for canonical construction.');
   }
 
-  const step = profileCoreDuration('transaction-finalize-representation', () =>
-    snapshot.builder.finalize(undefined, options)
-  );
+  const step = snapshot.builder.finalize(undefined, options);
 
   if (step) {
     getTransactionSpecHost().applyTransactionSpecDocumentChangeStep(
@@ -1317,9 +1315,7 @@ const applyPreparedTransactionSpecChange = (
     return false;
   }
 
-  const step = profileCoreDuration('transaction-spec-adopt', () =>
-    snapshot.builder.adopt(prepared.document)
-  );
+  const step = snapshot.builder.adopt(prepared.document);
 
   if (!step) return false;
 
@@ -1657,27 +1653,25 @@ export const buildTransactionSpec = <
   if (resolvedBaseSpec) assertTransactionSpecBase(editor, resolvedBaseSpec);
 
   return countingSpecPlacements(editor, () => {
-    const context = profileCoreDuration('transaction-spec-context', () =>
-      createTransactionSpecContext(editor, options)
-    );
+    const context = isCoreProfilingActive()
+      ? profileCoreDuration('transaction-spec-context', () =>
+          createTransactionSpecContext(editor, options)
+        )
+      : createTransactionSpecContext(editor, options);
 
     try {
       if (resolvedBaseSpec) {
         applyTransactionSpecContents(editor, resolvedBaseSpec);
       }
-      profileCoreDuration('transaction-spec-callback', () => {
-        const author: (
-          transaction: EditorTransactionSpecBuilder<V, TPlugins>
-        ) => unknown = fn;
+      const author: (
+        transaction: EditorTransactionSpecBuilder<V, TPlugins>
+      ) => unknown = fn;
 
-        assertSynchronousTransactionAuthorResult(
-          author(getTransactionSpecHost().getUpdateView(editor))
-        );
-      });
-
-      const spec = profileCoreDuration('transaction-spec-finalize', () =>
-        finalizeTransactionSpecContext(editor, context)
+      assertSynchronousTransactionAuthorResult(
+        author(getTransactionSpecHost().getUpdateView(editor))
       );
+
+      const spec = finalizeTransactionSpecContext(editor, context);
 
       if (resolvedBaseSpec) TRANSACTION_SPEC_PARENT.set(spec, resolvedBaseSpec);
 

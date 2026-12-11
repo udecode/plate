@@ -20,7 +20,11 @@ import type {
 } from '../interfaces/editor';
 import { isDocumentView } from './document-view-read';
 import { assertEditorNotDestroyed } from './editor-lifetime';
-import { getEditorRuntimeOwner } from './editor-runtime';
+import {
+  getEditorRuntimeOwner,
+  setEditorTxInterestBit,
+  TX_INTEREST,
+} from './editor-runtime';
 import {
   freezeMap as freezeImmutableMap,
   freezeSet as freezeImmutableSet,
@@ -944,6 +948,26 @@ export const validateConfiguredPluginRegistry = <TEditor extends Editor>(
     options
   ) as PluginRegistry<TEditor>;
 
+const syncRegistryTxInterest = (editor: Editor, registry: PluginRegistry) => {
+  const { compiled } = registry.schemaContributions;
+
+  setEditorTxInterestBit(
+    editor,
+    TX_INTEREST.CORRECTIONS,
+    registry.corrections.size > 0
+  );
+  setEditorTxInterestBit(
+    editor,
+    TX_INTEREST.PRESERVE_REMOTE,
+    Boolean(compiled.closedLocalWrites)
+  );
+  setEditorTxInterestBit(
+    editor,
+    TX_INTEREST.RECORD_SETS,
+    compiled.recordSets.size > 0
+  );
+};
+
 export const initializeBasePluginRegistry = <TEditor extends Editor>(
   editor: TEditor,
   registry: PluginRegistry<TEditor>
@@ -963,6 +987,7 @@ export const initializeBasePluginRegistry = <TEditor extends Editor>(
     store.configured === getEmptyFinalizedPluginRegistry()
       ? (registry as PluginRegistry)
       : mergeRegistries(store.configured, store.base);
+  syncRegistryTxInterest(editor, store.current);
 };
 
 export const runWithPluginPublicationGuard = <T>(
@@ -1021,12 +1046,14 @@ export const publishConfiguredPluginRegistry = <TEditor extends Editor>(
   try {
     store.configured = configured;
     store.current = current;
+    syncRegistryTxInterest(editor, current);
     afterPublish();
     publishedConfigured = store.configured;
     publishedCurrent = store.current;
   } catch (error) {
     store.configured = previousConfigured;
     store.current = previousCurrent;
+    syncRegistryTxInterest(editor, previousCurrent);
     throw error;
   } finally {
     store.publishing = false;
@@ -1068,6 +1095,7 @@ export const publishConfiguredPluginRegistry = <TEditor extends Editor>(
       } finally {
         store.configured = previousConfigured;
         store.current = previousCurrent;
+        syncRegistryTxInterest(editor, previousCurrent);
         store.publishing = false;
         active = false;
       }

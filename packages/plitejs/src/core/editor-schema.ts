@@ -7442,10 +7442,7 @@ export const createEditorSchema = <V extends Value = Value>(
         )
       );
 
-      const moved = profileCoreDuration(
-        'schema-validation-move-detection',
-        () => rootChange?.movedNode(beforeDocument)
-      );
+      const moved = rootChange?.movedNode(beforeDocument);
 
       if (moved) {
         recursivePaths.set(pathId(moved.targetPath), moved.targetPath);

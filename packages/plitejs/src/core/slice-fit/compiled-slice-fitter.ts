@@ -22,7 +22,6 @@ import {
   PreparedTokenSliceStructureError,
   encodeNodes,
   getPreparedDocumentSlice,
-  type JsonNode,
 } from '../change/tokens';
 import { cloneFrozen } from '../clone';
 import {
@@ -156,9 +155,7 @@ const compileSliceFitter = <V extends Value>(
     options: InternalSliceFitOptions
   ): boolean => {
     const value = options.builder.value as EditorDocumentValue;
-    const sourceSlice = profileCoreDuration('slice-fit-input', () =>
-      ContentSliceValue.fromJSON(slice)
-    );
+    const sourceSlice = ContentSliceValue.fromJSON(slice);
     const rootPathProvenance =
       options.target.kind === 'root'
         ? (options.target.report?.provenance ??
@@ -194,9 +191,7 @@ const compileSliceFitter = <V extends Value>(
     }
 
     try {
-      profileCoreDuration('slice-fit-vocabulary-validation', () => {
-        validateSliceVocabulary(sourceSlice.content);
-      });
+      validateSliceVocabulary(sourceSlice.content);
     } catch (error) {
       if (error instanceof EditorSchemaValidationError) return false;
 
@@ -221,15 +216,13 @@ const compileSliceFitter = <V extends Value>(
     const preparedInput =
       options.target.kind === 'root'
         ? null
-        : profileCoreDuration('slice-fit-canonical-preparation', () =>
-            prepareCanonicalFitSlice(
-              getEditor(),
-              declarative,
-              grammarFittedInput,
-              getDeclarativeSchema,
-              root,
-              api
-            )
+        : prepareCanonicalFitSlice(
+            getEditor(),
+            declarative,
+            grammarFittedInput,
+            getDeclarativeSchema,
+            root,
+            api
           );
     let inputSlice = preparedInput?.slice ?? grammarFittedInput;
     const targetRootProgram = declarative
@@ -269,9 +262,7 @@ const compileSliceFitter = <V extends Value>(
     }
 
     const rootChildren = getDocumentRoot(value, root);
-    const document = profileCoreDuration('slice-fit-target-index', () =>
-      DocumentIndex.fromValue(rootChildren as readonly JsonNode[])
-    );
+    const document = DocumentIndex.fromValue(rootChildren);
     const rootPoint: Point = {
       offset: 0,
       path: [],
@@ -381,17 +372,15 @@ const compileSliceFitter = <V extends Value>(
     const boundaries =
       options.target.kind === 'root'
         ? []
-        : profileCoreDuration('slice-fit-boundaries', () =>
-            getBoundaryCandidates(
-              at,
-              rootChildren,
-              document,
-              inputSlice,
-              targetRootProgram,
-              rangeTarget?.contentBounds,
-              exactBounds,
-              emptyCaretBlockPath
-            )
+        : getBoundaryCandidates(
+            at,
+            rootChildren,
+            document,
+            inputSlice,
+            targetRootProgram,
+            rangeTarget?.contentBounds,
+            exactBounds,
+            emptyCaretBlockPath
           );
     let variantFamilies: readonly SliceVariantFamily[] | undefined;
     const getTargetVariantFamilies = () =>
@@ -438,21 +427,19 @@ const compileSliceFitter = <V extends Value>(
     };
     const openTokenAt = new WeakMap<FitOpenToken, number>();
     const getOpenContext = (position: number): FitOpenToken[] =>
-      profileCoreDuration('slice-fit-open-context', () =>
-        document
-          .openContextAt(position)
-          .filter(({ from, to }) => from < position && position < to)
-          .map(({ from, path }) => {
-            const token = encodeNodes([document.node(path)]).slice.tokens[0];
+      document
+        .openContextAt(position)
+        .filter(({ from, to }) => from < position && position < to)
+        .map(({ from, path }) => {
+          const token = encodeNodes([document.node(path)]).slice.tokens[0];
 
-            if (token?.kind !== 'open') {
-              throw new Error(`Missing open token at document path [${path}].`);
-            }
-            openTokenAt.set(token, from);
+          if (token?.kind !== 'open') {
+            throw new Error(`Missing open token at document path [${path}].`);
+          }
+          openTokenAt.set(token, from);
 
-            return token;
-          })
-      );
+          return token;
+        });
     const openContextsMatch = (left: FitOpenToken, right: FitOpenToken) => {
       const leftNode = openTokenNode(left);
       const rightNode = openTokenNode(right);
@@ -737,23 +724,19 @@ const compileSliceFitter = <V extends Value>(
                     return [];
                   }
                   if (state.kind === 'local') {
-                    const candidate = profileCoreDuration(
-                      'slice-fit-local-candidates',
-                      () =>
-                        createLocalTextCandidate(
-                          localContext,
-                          variant.slice,
-                          state.cost,
-                          {
-                            allowAsymmetricOpen:
-                              state.family.priority < 0 ||
-                              (inputSlice.openStart === 0 &&
-                                inputSlice.openEnd === 0 &&
-                                (state.family.maxOpenStart === 0) !==
-                                  (state.family.maxOpenEnd === 0)),
-                            allowSyncSkip: state.family.priority < 0,
-                          }
-                        )
+                    const candidate = createLocalTextCandidate(
+                      localContext,
+                      variant.slice,
+                      state.cost,
+                      {
+                        allowAsymmetricOpen:
+                          state.family.priority < 0 ||
+                          (inputSlice.openStart === 0 &&
+                            inputSlice.openEnd === 0 &&
+                            (state.family.maxOpenStart === 0) !==
+                              (state.family.maxOpenEnd === 0)),
+                        allowSyncSkip: state.family.priority < 0,
+                      }
                     );
 
                     if (
@@ -778,14 +761,10 @@ const compileSliceFitter = <V extends Value>(
                     return [];
                   }
 
-                  const candidates = profileCoreDuration(
-                    'slice-fit-structural-candidates',
-                    () =>
-                      createStructuralCandidates(
-                        state.boundary as SliceBoundaryCandidate,
-                        variant,
-                        state.cost
-                      )
+                  const candidates = createStructuralCandidates(
+                    state.boundary as SliceBoundaryCandidate,
+                    variant,
+                    state.cost
                   );
 
                   const structurallyApplicable = candidates.filter(
@@ -811,28 +790,21 @@ const compileSliceFitter = <V extends Value>(
 
     if (!selectedCandidate) return false;
     const isPreparedCandidate = 'preparedOpenBlock' in selectedCandidate;
-    const edgeApplied = profileCoreDuration(
-      'slice-fit-candidate-materialize',
-      () => {
-        const materialized = materializeCandidate(selectedCandidate);
-
-        if (isPreparedCandidate || !edgePlan) {
-          return {
+    const materialized = materializeCandidate(selectedCandidate);
+    const edgeApplied =
+      isPreparedCandidate || !edgePlan
+        ? {
             candidate: materialized,
             edgeOnlySections: null,
             propertyWrites: [],
-          };
-        }
-
-        return applyPasteEdgePlan({
-          candidate: materialized,
-          declarative: getDeclarativeSchema(),
-          document,
-          edgePlan,
-          exactTo,
-        });
-      }
-    );
+          }
+        : applyPasteEdgePlan({
+            candidate: materialized,
+            declarative: getDeclarativeSchema(),
+            document,
+            edgePlan,
+            exactTo,
+          });
     const fittedCandidate = edgeApplied.candidate;
     const edgePropertySections = keptPropertySections(
       edgeApplied.propertyWrites
@@ -881,25 +853,19 @@ const compileSliceFitter = <V extends Value>(
         })
       : materializedCandidate;
 
-    const canonicalRootChange = profileCoreDuration(
-      'slice-fit-changeset-build',
-      () =>
-        options.target.kind === 'root' &&
-        candidate.from === 0 &&
-        candidate.to === document.length
-          ? reconcileRootChangeWithoutIdMutation(
-              document,
-              inputSlice.content as readonly JsonNode[]
-            )
-          : RootChange.create(document, [
-              ...plain.properties,
-              ...plain.changes.map(({ from, insert, to }) => ({
-                from,
-                insert,
-                to,
-              })),
-            ])
-    );
+    const canonicalRootChange =
+      options.target.kind === 'root' &&
+      candidate.from === 0 &&
+      candidate.to === document.length
+        ? reconcileRootChangeWithoutIdMutation(document, inputSlice.content)
+        : RootChange.create(document, [
+            ...plain.properties,
+            ...plain.changes.map(({ from, insert, to }) => ({
+              from,
+              insert,
+              to,
+            })),
+          ]);
     const rootChange = sections
       ? RootChange.create(document, sections)
       : candidate.semanticChange
@@ -1033,25 +999,21 @@ const compileSliceFitter = <V extends Value>(
       rawIndexes.get(root) ?? rootFitProvenance?.rawDocument ?? null;
     const canonicalIndex = canonicalIndexes.get(root) ?? rawIndex;
 
-    const point =
-      options.target.kind === 'range'
-        ? profileCoreDuration('slice-fit-selection-map', () => {
-            if (!rawIndex || !canonicalIndex) {
-              throw new Error('Fitted range did not retain its root indexes.');
-            }
-            const rawSelectionPosition =
-              candidate.from + candidate.selectionOffset;
+    let point: Point | null = null;
 
-            return mapFittedSelectionPoint(
-              rawIndex,
-              canonicalIndex,
-              constructionChange,
-              root,
-              rawSelectionPosition,
-              candidate.selectionAssociation
-            );
-          })
-        : null;
+    if (options.target.kind === 'range') {
+      if (!rawIndex || !canonicalIndex) {
+        throw new Error('Fitted range did not retain its root indexes.');
+      }
+      point = mapFittedSelectionPoint(
+        rawIndex,
+        canonicalIndex,
+        constructionChange,
+        root,
+        candidate.from + candidate.selectionOffset,
+        candidate.selectionAssociation
+      );
+    }
 
     if (options.target.kind === 'range' && canonicalIndex) {
       // Construction merges text leaves, so a text parent's child count is

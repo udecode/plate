@@ -307,6 +307,13 @@ export const registerEditorDraftGuard = (
   return release;
 };
 
+/** @internal */
+export const hasEditorDraftGuards = (
+  editor: Editor,
+  phase: EditorDraftGuardPhase
+): boolean =>
+  (DRAFT_GUARDS.get(getEditorRuntimeOwner(editor))?.[phase].size ?? 0) > 0;
+
 const REFUSALS_IGNORED = new WeakSet<Editor>();
 
 /** @internal */
@@ -373,7 +380,10 @@ export const endEditorTransactionDraftGuards = (editor: Editor) => {
 
   ACTIVE_REPLAY_ORIGIN.delete(owner);
   REFUSALS_IGNORED.delete(owner);
-  for (const release of [...(DRAFT_GUARDS.get(owner)?.transaction ?? [])]) {
+  const guards = DRAFT_GUARDS.get(owner);
+
+  if (!guards || guards.transaction.size === 0) return;
+  for (const release of [...guards.transaction]) {
     release();
   }
 };
@@ -386,15 +396,18 @@ export const runEditorDraftGuards = (
   frame?: DraftGuardFrame,
   update?: DraftGuardUpdate
 ) => {
-  for (const guard of [
-    ...(DRAFT_GUARDS.get(getEditorRuntimeOwner(editor))?.[phase] ?? []),
-  ]) {
+  const owner = getEditorRuntimeOwner(editor);
+  const phaseGuards = DRAFT_GUARDS.get(owner)?.[phase];
+
+  if (!phaseGuards || phaseGuards.size === 0) return;
+
+  for (const guard of [...phaseGuards]) {
     try {
       guard(written, frame, update);
     } catch (error) {
       if (
         !(error instanceof EditorRefusalError) ||
-        !REFUSALS_IGNORED.has(getEditorRuntimeOwner(editor))
+        !REFUSALS_IGNORED.has(owner)
       ) {
         throw error;
       }

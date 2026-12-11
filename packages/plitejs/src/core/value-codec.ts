@@ -11,8 +11,8 @@ import type { EditorJsonValue } from '../interfaces/json';
 import { lazyRootOf } from './change/lazy-root';
 import {
   freezeOwnedJsonValue,
-  isOwnedArray,
   isOwnedJsonValue,
+  isStructurallyImmutable,
   ownJsonValue,
 } from './clone';
 import { createEditorEffect, getEffectTypeRuntime } from './state-handles';
@@ -209,7 +209,7 @@ export const isEditorJsonValue = (
             return false;
           }
 
-          let allOwned = isOwnedArray(value) || Object.isFrozen(value);
+          let allOwned = isStructurallyImmutable(value);
 
           for (let index = 0; index < len; index += 1) {
             const descriptor = Object.getOwnPropertyDescriptor(value, index);
@@ -242,7 +242,7 @@ export const isEditorJsonValue = (
 
         if (!isObjectPrototype(Object.getPrototypeOf(value))) return false;
         const keys = Reflect.ownKeys(value);
-        let allOwned = Object.isFrozen(value);
+        let allOwned = isStructurallyImmutable(value);
         const lazyFields = LAZY_JSON_FIELDS.get(value);
 
         for (const key of keys) {

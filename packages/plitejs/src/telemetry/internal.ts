@@ -11,6 +11,7 @@ export {
   getAttachedTelemetrySink,
   internCoreProfileDetailId,
   type InternalTelemetrySink,
+  isAnyTelemetryActive,
   isTelemetryActive,
   popTelemetrySuppression,
   pushTelemetrySuppression,

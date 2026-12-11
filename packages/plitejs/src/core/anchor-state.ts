@@ -33,6 +33,7 @@ import {
   resolveStreamOffsetInHost,
 } from './change/v4/map-point';
 import type { V4Step } from './change/v4/types';
+import { setEditorTxInterestBit, TX_INTEREST } from './editor-runtime';
 import { reportEditorLifecycleError } from './lifecycle-error';
 import { toPublicRoot } from './public-root';
 import { getValueRecords, withValueRecords } from './record-store';
@@ -235,10 +236,17 @@ export const observeAnchorStateWork = (
   observer: (work: AnchorStateWork) => void
 ) => {
   ANCHOR_STATE_WORK_OBSERVERS.set(editor, observer);
+  setEditorTxInterestBit(editor, TX_INTEREST.ANCHORS, true);
 
   return () => {
     if (ANCHOR_STATE_WORK_OBSERVERS.get(editor) === observer) {
       ANCHOR_STATE_WORK_OBSERVERS.delete(editor);
+      if (
+        !ACTIVE_ANCHORS.has(editor) &&
+        !(ANCHOR_SCOPES.get(editor)?.length ?? 0)
+      ) {
+        setEditorTxInterestBit(editor, TX_INTEREST.ANCHORS, false);
+      }
     }
   };
 };
@@ -1304,6 +1312,7 @@ export const promoteDraftAnchorScope = (
   draftScope.kind = 'published';
   if (publishedState.listeners.size > 0) {
     ACTIVE_ANCHORS.set(editor, publishedState);
+    setEditorTxInterestBit(editor, TX_INTEREST.ANCHORS, true);
   }
 };
 
@@ -1330,6 +1339,7 @@ export const subscribeAnchorState = (
 
   addAnchorListener(state, listener, runtimeId);
   if (!scoped) ACTIVE_ANCHORS.set(editor, state);
+  setEditorTxInterestBit(editor, TX_INTEREST.ANCHORS, true);
   const subscription = scoped ?? { kind: 'published' as const, state };
 
   return {
@@ -1348,6 +1358,12 @@ export const subscribeAnchorState = (
         subscription.state.listeners.size === 0
       ) {
         ACTIVE_ANCHORS.delete(editor);
+        if (
+          !(ANCHOR_SCOPES.get(editor)?.length ?? 0) &&
+          !ANCHOR_STATE_WORK_OBSERVERS.has(editor)
+        ) {
+          setEditorTxInterestBit(editor, TX_INTEREST.ANCHORS, false);
+        }
       }
     },
     value: state.value,
@@ -1953,6 +1969,7 @@ export const prepareAnchorPublication = (
           additions.kind = 'published';
           if (additions.state.listeners.size > 0) {
             ACTIVE_ANCHORS.set(editor, additions.state);
+            setEditorTxInterestBit(editor, TX_INTEREST.ANCHORS, true);
           }
         }
         if (adoptedDraft) {

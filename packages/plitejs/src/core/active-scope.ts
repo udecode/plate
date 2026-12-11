@@ -92,108 +92,126 @@ const EMPTY_ACTIVE_SCOPE_FRAME: ActiveScopeFrame = Object.freeze({
   viewReadRoot: undefined,
 });
 
-type ActiveScopeStackEntry = {
-  frame: ActiveScopeFrame;
-  patch: Partial<ActiveScopeFrame>;
+type MutableActiveScopeFrame = {
+  -readonly [K in keyof ActiveScopeFrame]: ActiveScopeFrame[K];
 };
 
-const ACTIVE_SCOPE_STACK = new WeakMap<Editor, ActiveScopeStackEntry[]>();
+type ScopeSlot = {
+  count: number;
+  frame: MutableActiveScopeFrame;
+};
+
+const FALLBACK_ACTIVE_SCOPES = new WeakMap<Editor, ScopeSlot>();
+
+const createScopeSlot = (): ScopeSlot => ({
+  count: 0,
+  frame: { ...EMPTY_ACTIVE_SCOPE_FRAME },
+});
 
 const resolveOwnerSlot = (
   editor: EditorRuntimeCarrier
-): EditorRuntimeSlot | undefined =>
-  getEditorRuntimeSlot(editor)?.ownerSlot ??
-  getEditorRuntimeSlot(getEditorRuntimeOwner(editor));
+): EditorRuntimeSlot | undefined => {
+  const slot = getEditorRuntimeSlot(editor);
 
-const readActiveScopeStack = (
-  editor: EditorRuntimeCarrier
-): ActiveScopeStackEntry[] | undefined => {
-  const ownerSlot = resolveOwnerSlot(editor);
-
-  if (ownerSlot) {
-    return ownerSlot.activeScopeStack as ActiveScopeStackEntry[] | undefined;
-  }
-
-  return ACTIVE_SCOPE_STACK.get(getEditorRuntimeOwner(editor));
+  return slot
+    ? (slot.ownerSlot ?? getEditorRuntimeSlot(slot.owner))
+    : getEditorRuntimeSlot(getEditorRuntimeOwner(editor));
 };
 
-const getOrCreateActiveScopeStack = (
-  editor: EditorRuntimeCarrier
-): ActiveScopeStackEntry[] => {
+const readScopeSlot = (editor: EditorRuntimeCarrier): ScopeSlot | undefined => {
+  const ownerSlot = resolveOwnerSlot(editor);
+
+  return ownerSlot
+    ? (ownerSlot.activeScope as ScopeSlot | undefined)
+    : FALLBACK_ACTIVE_SCOPES.get(getEditorRuntimeOwner(editor));
+};
+
+const getOrCreateScopeSlot = (editor: EditorRuntimeCarrier): ScopeSlot => {
   const ownerSlot = resolveOwnerSlot(editor);
 
   if (ownerSlot) {
-    let stack = ownerSlot.activeScopeStack as
-      | ActiveScopeStackEntry[]
-      | undefined;
-
-    if (!stack) {
-      stack = [];
-      ownerSlot.activeScopeStack = stack;
-    }
-
-    return stack;
+    return (ownerSlot.activeScope ??= createScopeSlot()) as ScopeSlot;
   }
 
   const owner = getEditorRuntimeOwner(editor);
-  let stack = ACTIVE_SCOPE_STACK.get(owner);
+  let scope = FALLBACK_ACTIVE_SCOPES.get(owner);
 
-  if (!stack) {
-    stack = [];
-    ACTIVE_SCOPE_STACK.set(owner, stack);
+  if (!scope) {
+    scope = createScopeSlot();
+    FALLBACK_ACTIVE_SCOPES.set(owner, scope);
   }
 
-  return stack;
+  return scope;
 };
 
 /** Read the innermost dynamic scope frame active on `editor`'s runtime owner. */
 export const getActiveScopeFrame = (
   editor: EditorRuntimeCarrier
-): ActiveScopeFrame =>
-  readActiveScopeStack(editor)?.at(-1)?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
+): ActiveScopeFrame => {
+  const scope = readScopeSlot(editor);
+
+  return scope && scope.count > 0 ? scope.frame : EMPTY_ACTIVE_SCOPE_FRAME;
+};
+
+/** Run `fn` with a single dynamic scope field overridden on `editor`'s runtime owner. */
+export const withActiveScopeField = <K extends keyof ActiveScopeFrame, T>(
+  editor: EditorRuntimeCarrier,
+  key: K,
+  value: ActiveScopeFrame[K],
+  fn: () => T
+): T => {
+  const existing = readScopeSlot(editor);
+  const previous = existing
+    ? existing.frame[key]
+    : EMPTY_ACTIVE_SCOPE_FRAME[key];
+
+  if (Object.is(previous, value)) return fn();
+
+  const scope = existing ?? getOrCreateScopeSlot(editor);
+
+  scope.frame[key] = value;
+  scope.count += 1;
+
+  try {
+    return fn();
+  } finally {
+    scope.frame[key] = previous;
+    scope.count -= 1;
+  }
+};
+
+const NOOP_RESTORE = () => {};
 
 /** Push a derived dynamic scope frame and return a LIFO restore callback. */
 export const pushActiveScopeFrame = (
   editor: EditorRuntimeCarrier,
   patch: Partial<ActiveScopeFrame>
 ): (() => void) => {
-  const stack = getOrCreateActiveScopeStack(editor);
-  const previous = stack.at(-1)?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
-  const entry: ActiveScopeStackEntry = {
-    frame: {
-      ...previous,
-      ...patch,
-    },
-    patch,
-  };
+  const scope = getOrCreateScopeSlot(editor);
+  const frame = scope.frame as Record<string, unknown>;
+  const keys: string[] = [];
+  const prevs: unknown[] = [];
 
-  stack.push(entry);
+  for (const key in patch) {
+    if (!Object.hasOwn(patch, key)) continue;
+    const next = patch[key as keyof ActiveScopeFrame];
 
+    if (!Object.is(frame[key], next)) {
+      keys.push(key);
+      prevs.push(frame[key]);
+      frame[key] = next;
+    }
+  }
+  if (keys.length === 0) return NOOP_RESTORE;
+
+  scope.count += 1;
   let restored = false;
 
   return () => {
     if (restored) return;
     restored = true;
-
-    if (stack.at(-1) === entry) {
-      stack.pop();
-    } else {
-      const index = stack.lastIndexOf(entry);
-
-      if (index !== -1) {
-        stack.splice(index, 1);
-        for (let i = index; i < stack.length; i += 1) {
-          const base = stack[i - 1]?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
-          const current = stack[i];
-
-          if (!current) continue;
-          current.frame = {
-            ...base,
-            ...current.patch,
-          };
-        }
-      }
-    }
+    for (let i = 0; i < keys.length; i += 1) frame[keys[i]] = prevs[i];
+    scope.count -= 1;
   };
 };
 
@@ -203,30 +221,47 @@ export const withActiveScopeFrame = <T>(
   patch: Partial<ActiveScopeFrame>,
   fn: () => T
 ): T => {
-  const stack = readActiveScopeStack(editor);
-  const previous = stack?.at(-1)?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
-  let changed = false;
+  const existing = readScopeSlot(editor);
+  const base = existing ? existing.frame : EMPTY_ACTIVE_SCOPE_FRAME;
+  let firstKey: string | undefined;
+  let firstPrev: unknown;
+  let extraKeys: string[] | undefined;
+  let extraPrevs: unknown[] | undefined;
 
   for (const key in patch) {
-    if (
-      !Object.is(
-        previous[key as keyof ActiveScopeFrame],
-        patch[key as keyof ActiveScopeFrame]
-      )
-    ) {
-      changed = true;
-      break;
+    if (!Object.hasOwn(patch, key)) continue;
+    const prev = base[key as keyof ActiveScopeFrame];
+
+    if (Object.is(prev, patch[key as keyof ActiveScopeFrame])) continue;
+    if (firstKey === undefined) {
+      firstKey = key;
+      firstPrev = prev;
+    } else {
+      (extraKeys ??= []).push(key);
+      (extraPrevs ??= []).push(prev);
     }
   }
-  if (!changed) {
-    return fn();
+  if (firstKey === undefined) return fn();
+
+  const scope = existing ?? getOrCreateScopeSlot(editor);
+  const frame = scope.frame as Record<string, unknown>;
+
+  frame[firstKey] = patch[firstKey as keyof ActiveScopeFrame];
+  if (extraKeys) {
+    for (const key of extraKeys) {
+      frame[key] = patch[key as keyof ActiveScopeFrame];
+    }
   }
-
-  const restore = pushActiveScopeFrame(editor, patch);
-
+  scope.count += 1;
   try {
     return fn();
   } finally {
-    restore();
+    frame[firstKey] = firstPrev;
+    if (extraKeys && extraPrevs) {
+      for (let i = 0; i < extraKeys.length; i += 1) {
+        frame[extraKeys[i]] = extraPrevs[i];
+      }
+    }
+    scope.count -= 1;
   }
 };

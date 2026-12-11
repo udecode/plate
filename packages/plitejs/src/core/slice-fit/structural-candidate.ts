@@ -16,7 +16,6 @@ import {
   type JsonNode,
 } from '../change/tokens';
 import { encodeContentSlice } from '../content-slice';
-import { profileCoreDuration } from '../profiling';
 import type {
   CompiledEditorSchema,
   CompiledSchemaContentProgram,
@@ -685,67 +684,64 @@ export const createStructuralHelpers = <V extends Value>(
     });
   };
 
-  const createSeeds = () =>
-    profileCoreDuration('slice-fit-candidate-scoring', () => {
-      const result: SliceFitSeed[] = [];
-      const skipHalfClosedLocal =
-        (inputSlice.openStart === 0) !== (inputSlice.openEnd === 0) &&
-        start.path.length <= 2 &&
-        sameTextPath &&
-        !targetHasInlineAncestor;
-      const endLeaf =
-        !sameTextPath && start.offset === 0 && end.path.length > 0
-          ? document.node(end.path)
-          : null;
-      const wholeBlockCrossTextRange =
-        endLeaf !== null &&
-        NodeApi.isText(endLeaf) &&
-        end.offset === endLeaf.text.length;
+  const createSeeds = () => {
+    const result: SliceFitSeed[] = [];
+    const skipHalfClosedLocal =
+      (inputSlice.openStart === 0) !== (inputSlice.openEnd === 0) &&
+      start.path.length <= 2 &&
+      sameTextPath &&
+      !targetHasInlineAncestor;
+    const endLeaf =
+      !sameTextPath && start.offset === 0 && end.path.length > 0
+        ? document.node(end.path)
+        : null;
+    const wholeBlockCrossTextRange =
+      endLeaf !== null &&
+      NodeApi.isText(endLeaf) &&
+      end.offset === endLeaf.text.length;
 
-      for (const family of getTargetVariantFamilies()) {
-        if (
-          !exactBounds &&
-          !skipHalfClosedLocal &&
-          inputSlice.content.length > 0
-        ) {
-          const deferAfterStructural =
-            wholeBlockCrossTextRange &&
-            family.source.content.some(
-              (node) =>
-                ElementApi.isElement(node) && !getElementBehavior(node).inline
-            );
+    for (const family of getTargetVariantFamilies()) {
+      if (
+        !exactBounds &&
+        !skipHalfClosedLocal &&
+        inputSlice.content.length > 0
+      ) {
+        const deferAfterStructural =
+          wholeBlockCrossTextRange &&
+          family.source.content.some(
+            (node) =>
+              ElementApi.isElement(node) && !getElementBehavior(node).inline
+          );
 
-          result.push({
-            boundary: null,
-            boundaryIndex: -1,
-            costOffset:
-              preserveClosedStructuralBoundary && family.priority === 0 ? 4 : 0,
-            deferAfterStructural,
-            family,
-            kind: 'local',
-            openEnd: preferOpenVariants
-              ? family.maxOpenEnd
-              : family.baseOpenEnd,
-            openStart: preferOpenVariants
-              ? family.maxOpenStart
-              : family.baseOpenStart,
-          });
-        }
-
-        boundaries.forEach((boundary, boundaryIndex) => {
-          result.push({
-            boundary,
-            boundaryIndex,
-            family,
-            kind: 'structural',
-            openEnd: family.baseOpenEnd,
-            openStart: family.baseOpenStart,
-          });
+        result.push({
+          boundary: null,
+          boundaryIndex: -1,
+          costOffset:
+            preserveClosedStructuralBoundary && family.priority === 0 ? 4 : 0,
+          deferAfterStructural,
+          family,
+          kind: 'local',
+          openEnd: preferOpenVariants ? family.maxOpenEnd : family.baseOpenEnd,
+          openStart: preferOpenVariants
+            ? family.maxOpenStart
+            : family.baseOpenStart,
         });
       }
 
-      return result;
-    });
+      boundaries.forEach((boundary, boundaryIndex) => {
+        result.push({
+          boundary,
+          boundaryIndex,
+          family,
+          kind: 'structural',
+          openEnd: family.baseOpenEnd,
+          openStart: family.baseOpenStart,
+        });
+      });
+    }
+
+    return result;
+  };
 
   const createStructuralCandidates = (
     boundary: SliceBoundaryCandidate,

@@ -2283,68 +2283,65 @@ export const constructCanonicalDocumentChange = (
     if (localBlockMove) {
       profileCoreDuration('representation-move-locality-hit', () => undefined);
     } else if (rootChange) {
-      profileCoreDuration('representation-window-discovery', () => {
-        rootChange.iterChangedRanges(
-          (_fromBefore, _toBefore, fromAfter, toAfter) => {
-            for (const position of [fromAfter, toAfter]) {
-              const boundary = document.childBoundaryAt(position);
+      rootChange.iterChangedRanges(
+        (_fromBefore, _toBefore, fromAfter, toAfter) => {
+          for (const position of [fromAfter, toAfter]) {
+            const boundary = document.childBoundaryAt(position);
 
-              if (boundary) {
-                addChildWindow(
-                  windows,
-                  boundary.parentPath,
-                  boundary.index,
-                  boundary.index
-                );
-              }
-            }
-
-            const rootTrustedFitNodes =
-              trustedFitNodes &&
-              (fitPreparation?.root === undefined ||
-                fitPreparation.root === root)
-                ? trustedFitNodes
-                : undefined;
-            const touching = document.nodeRangesTouching(
-              fromAfter,
-              toAfter,
-              rootTrustedFitNodes
-            );
-            const seenPaths = new Set<string>();
-
-            for (const { from, path, to } of touching) {
-              const pathId = path.join('.');
-
-              if (seenPaths.has(pathId)) continue;
-              seenPaths.add(pathId);
-
-              const index = path.at(-1);
-
-              if (index === undefined) continue;
-
-              const node = document.node(path);
-
-              if (
-                !textOnlyRepresentationChange ||
-                TextApi.isText(node) ||
-                (ElementApi.isElement(node) && schema.isInline(node))
-              ) {
-                addChildWindow(windows, path.slice(0, -1), index, index + 1);
-              }
-
-              if (rootTrustedFitNodes?.has(node)) continue;
-
-              if (
-                ElementApi.isElement(node) &&
-                from >= fromAfter &&
-                to <= toAfter
-              ) {
-                addChildWindow(windows, path, 0, node.children.length);
-              }
+            if (boundary) {
+              addChildWindow(
+                windows,
+                boundary.parentPath,
+                boundary.index,
+                boundary.index
+              );
             }
           }
-        );
-      });
+
+          const rootTrustedFitNodes =
+            trustedFitNodes &&
+            (fitPreparation?.root === undefined || fitPreparation.root === root)
+              ? trustedFitNodes
+              : undefined;
+          const touching = document.nodeRangesTouching(
+            fromAfter,
+            toAfter,
+            rootTrustedFitNodes
+          );
+          const seenPaths = new Set<string>();
+
+          for (const { from, path, to } of touching) {
+            const pathId = path.join('.');
+
+            if (seenPaths.has(pathId)) continue;
+            seenPaths.add(pathId);
+
+            const index = path.at(-1);
+
+            if (index === undefined) continue;
+
+            const node = document.node(path);
+
+            if (
+              !textOnlyRepresentationChange ||
+              TextApi.isText(node) ||
+              (ElementApi.isElement(node) && schema.isInline(node))
+            ) {
+              addChildWindow(windows, path.slice(0, -1), index, index + 1);
+            }
+
+            if (rootTrustedFitNodes?.has(node)) continue;
+
+            if (
+              ElementApi.isElement(node) &&
+              from >= fromAfter &&
+              to <= toAfter
+            ) {
+              addChildWindow(windows, path, 0, node.children.length);
+            }
+          }
+        }
+      );
     }
 
     const rootSpec = schema.getRootContent(
@@ -2356,63 +2353,60 @@ export const constructCanonicalDocumentChange = (
       addChildWindow(windows, [], document.size, document.size);
     }
 
-    profileCoreDuration('representation-window-apply', () => {
-      const sortedWindows = [
-        ...(localBlockMove ?? []),
-        ...windows.values(),
-      ].sort((left, right) => comparePathsDeepestFirst(left.path, right.path));
-      const canonicalizedChildren = new Set<object>();
-      const rootCarried = carriedFor(root);
-      const windowOptions = {
-        carried: rootCarried,
-        displacement: options.displacement,
-        displacedFrom,
-        document: after as EditorDocumentValue,
-        orderedPrefixEvents: options.orderedPrefixEvents?.get(root),
-        preserveInlineSpacersAdjacentTo: protectedInlineSpacersFor(root),
-      };
-      let currentDepth = -1;
-      let depthPaths: Array<readonly number[]> = [];
+    const sortedWindows = [...(localBlockMove ?? []), ...windows.values()].sort(
+      (left, right) => comparePathsDeepestFirst(left.path, right.path)
+    );
+    const canonicalizedChildren = new Set<object>();
+    const rootCarried = carriedFor(root);
+    const windowOptions = {
+      carried: rootCarried,
+      displacement: options.displacement,
+      displacedFrom,
+      document: after as EditorDocumentValue,
+      orderedPrefixEvents: options.orderedPrefixEvents?.get(root),
+      preserveInlineSpacersAdjacentTo: protectedInlineSpacersFor(root),
+    };
+    let currentDepth = -1;
+    let depthPaths: Array<readonly number[]> = [];
 
-      const finishDepth = () => {
-        flushDraftPropertyUpdates(draft);
-        if (!rootCarried && depthPaths.length > 0) {
-          for (const donePath of depthPaths) {
-            if (donePath.length === 0) continue;
-            const doneNode = draft.document.find(donePath);
+    const finishDepth = () => {
+      flushDraftPropertyUpdates(draft);
+      if (!rootCarried && depthPaths.length > 0) {
+        for (const donePath of depthPaths) {
+          if (donePath.length === 0) continue;
+          const doneNode = draft.document.find(donePath);
 
-            if (doneNode && ElementApi.isElement(doneNode)) {
-              canonicalizedChildren.add(doneNode);
-            }
+          if (doneNode && ElementApi.isElement(doneNode)) {
+            canonicalizedChildren.add(doneNode);
           }
-          depthPaths = [];
         }
-      };
-
-      for (const { path, window } of sortedWindows) {
-        if (currentDepth !== -1 && path.length !== currentDepth) {
-          finishDepth();
-        }
-        currentDepth = path.length;
-        replaceCanonicalChildWindow(
-          draft,
-          editor,
-          schema,
-          root,
-          rootSpec,
-          path,
-          window,
-          beforeDocument,
-          rootChange,
-          windowOptions,
-          canonicalizedChildren.size > 0 ? canonicalizedChildren : undefined
-        );
-        if (!rootCarried && path.length > 0) {
-          depthPaths.push(path);
-        }
+        depthPaths = [];
       }
-      finishDepth();
-    });
+    };
+
+    for (const { path, window } of sortedWindows) {
+      if (currentDepth !== -1 && path.length !== currentDepth) {
+        finishDepth();
+      }
+      currentDepth = path.length;
+      replaceCanonicalChildWindow(
+        draft,
+        editor,
+        schema,
+        root,
+        rootSpec,
+        path,
+        window,
+        beforeDocument,
+        rootChange,
+        windowOptions,
+        canonicalizedChildren.size > 0 ? canonicalizedChildren : undefined
+      );
+      if (!rootCarried && path.length > 0) {
+        depthPaths.push(path);
+      }
+    }
+    finishDepth();
 
     const canonical = draftChange(draft);
 

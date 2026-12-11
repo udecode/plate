@@ -8,7 +8,6 @@ import {
   getActiveDocumentChangeBuilder,
   getActiveUpdateRoot,
   getCurrentSelection,
-  profileCoreDuration,
   runEditorTransaction,
 } from '../core/public-state';
 import { mapCanonicalRepresentationPoint } from '../core/representation';
@@ -281,372 +280,344 @@ const runSplitNodes = (
   keepType: boolean
 ) => {
   runEditorTransaction(editor, (tx) => {
-    profileCoreDuration('split-nodes-transaction', () => {
-      const { mode = 'lowest', voids = false } = options;
-      let { height = 0, always = false } = options;
-      const hasExplicitSelector = options.match != null || options.type != null;
-      let match = normalizeNodeMatch(options.type, options.match);
-      let at = profileCoreDuration('split-nodes-resolve-target', () =>
-        tx.resolveTarget({ at: options.at })
-      );
+    const { mode = 'lowest', voids = false } = options;
+    let { height = 0, always = false } = options;
+    const hasExplicitSelector = options.match != null || options.type != null;
+    let match = normalizeNodeMatch(options.type, options.match);
+    let at = tx.resolveTarget({ at: options.at });
 
+    if (!at) {
+      return;
+    }
+    if (SelectionApi.isNode(at)) return;
+
+    if (
+      !hasExplicitSelector &&
+      (LocationApi.isPoint(at) || LocationApi.isRange(at))
+    ) {
+      const point = LocationApi.isRange(at) ? RangeApi.start(at) : at;
+      const [block] = getNodes(editor, {
+        at: point,
+        match: (node) => NodeApi.isElement(node) && editorIsBlock(editor, node),
+        mode: 'lowest',
+        voids: true,
+      });
+
+      if (block && getEditorSchema(editor).isObject(block[0])) return;
+    }
+    if (!hasExplicitSelector && dividesTextCell(editor, at, options)) return;
+
+    if (match == null) {
+      match = (n) => NodeApi.isElement(n) && editorIsBlock(editor, n);
+    }
+
+    if (LocationApi.isRange(at)) {
+      at = deleteRange(editor, at);
       if (!at) {
         return;
       }
-      if (SelectionApi.isNode(at)) return;
+    }
 
-      if (
-        !hasExplicitSelector &&
-        (LocationApi.isPoint(at) || LocationApi.isRange(at))
-      ) {
-        const point = LocationApi.isRange(at) ? RangeApi.start(at) : at;
-        const [block] = getNodes(editor, {
-          at: point,
-          match: (node) =>
-            NodeApi.isElement(node) && editorIsBlock(editor, node),
-          mode: 'lowest',
-          voids: true,
-        });
+    let targetWasPath = false;
 
-        if (block && getEditorSchema(editor).isObject(block[0])) return;
-      }
-      if (!hasExplicitSelector && dividesTextCell(editor, at, options)) return;
+    if (LocationApi.isPath(at)) {
+      targetWasPath = true;
 
-      if (match == null) {
-        match = (n) => NodeApi.isElement(n) && editorIsBlock(editor, n);
+      if (at.length === 0) {
+        throw new Error('Cannot split the editor root.');
       }
 
-      if (LocationApi.isRange(at)) {
-        at = deleteRange(editor, at);
-        if (!at) {
+      if (options.position != null) {
+        const path = at;
+        const [node] = getNode(editor, path);
+
+        if (!hasExplicitSelector || match(node, path)) {
+          applyBuiltDocumentChange(editor, (builder, root) =>
+            builder.splitNode(
+              root,
+              path,
+              getDefined(options.position),
+              getSplitProperties(editor, node, path, root, keepType)
+            )
+          );
+
           return;
         }
-      }
 
-      let targetWasPath = false;
+        always = true;
+        at = NodeApi.isText(node)
+          ? { path, offset: options.position }
+          : NodeApi.isElement(node)
+            ? editorPoint(
+                editor,
+                options.position < node.children.length
+                  ? path.concat(options.position)
+                  : path,
+                {
+                  edge:
+                    options.position < node.children.length ? 'start' : 'end',
+                }
+              )
+            : null;
+
+        if (!at) return;
+      }
 
       if (LocationApi.isPath(at)) {
-        targetWasPath = true;
+        const path = at;
+        const point = editorPoint(editor, path);
+        const [parent] = (
+          editorParent as (editor: unknown, at: Location) => NodeEntry<Ancestor>
+        )(editor, path);
 
-        if (at.length === 0) {
-          throw new Error('Cannot split the editor root.');
-        }
-
-        if (options.position != null) {
-          const path = at;
-          const [node] = getNode(editor, path);
-
-          if (!hasExplicitSelector || match(node, path)) {
-            applyBuiltDocumentChange(editor, (builder, root) =>
-              builder.splitNode(
-                root,
-                path,
-                getDefined(options.position),
-                getSplitProperties(editor, node, path, root, keepType)
-              )
-            );
-
-            return;
-          }
-
-          always = true;
-          at = NodeApi.isText(node)
-            ? { path, offset: options.position }
-            : NodeApi.isElement(node)
-              ? editorPoint(
-                  editor,
-                  options.position < node.children.length
-                    ? path.concat(options.position)
-                    : path,
-                  {
-                    edge:
-                      options.position < node.children.length ? 'start' : 'end',
-                  }
-                )
-              : null;
-
-          if (!at) return;
-        }
-
-        if (LocationApi.isPath(at)) {
-          const path = at;
-          const point = profileCoreDuration('split-nodes-path-point', () =>
-            editorPoint(editor, path)
-          );
-          const [parent] = profileCoreDuration('split-nodes-path-parent', () =>
-            (
-              editorParent as (
-                editor: unknown,
-                at: Location
-              ) => NodeEntry<Ancestor>
-            )(editor, path)
-          );
-
-          if (!hasExplicitSelector) match = (n) => n === parent;
-          height = point.path.length - path.length + 1;
-          at = point;
-          always = true;
-        }
+        if (!hasExplicitSelector) match = (n) => n === parent;
+        height = point.path.length - path.length + 1;
+        at = point;
+        always = true;
       }
+    }
 
-      if (!LocationApi.isPoint(at)) {
+    if (!LocationApi.isPoint(at)) {
+      return;
+    }
+
+    let splitPoint: Point = at;
+    const beforeAnchor = createScopedAnchor(editor, splitPoint, {
+      association: 'backward',
+      deletion: 'nearest',
+    });
+    let afterAnchor: Anchor<Point> | undefined;
+
+    try {
+      const [highest] = getNodes(editor, {
+        at: splitPoint,
+        match,
+        mode,
+        voids,
+      });
+
+      if (!highest) {
         return;
       }
 
-      let splitPoint: Point = at;
-      const beforeAnchor = profileCoreDuration(
-        'split-nodes-before-anchor',
-        () =>
-          createScopedAnchor(editor, splitPoint, {
-            association: 'backward',
-            deletion: 'nearest',
-          })
-      );
-      let afterAnchor: Anchor<Point> | undefined;
+      const voidMatch = editorVoid(editor, {
+        at: splitPoint,
+        mode: 'highest',
+      });
 
-      try {
-        const [highest] = profileCoreDuration('split-nodes-find-highest', () =>
-          getNodes(editor, {
-            at: splitPoint,
-            match,
-            mode,
-            voids,
-          })
-        );
+      if (!voids && voidMatch) {
+        const [voidNode, voidPath] = voidMatch;
 
-        if (!highest) {
-          return;
-        }
+        if (getEditorSchema(editor).isInline(voidNode)) {
+          let after = editorAfter(editor, voidPath);
 
-        const voidMatch = profileCoreDuration('split-nodes-void-match', () =>
-          editorVoid(editor, {
-            at: splitPoint,
-            mode: 'highest',
-          })
-        );
-
-        if (!voids && voidMatch) {
-          const [voidNode, voidPath] = voidMatch;
-
-          if (getEditorSchema(editor).isInline(voidNode)) {
-            let after = editorAfter(editor, voidPath);
-
-            if (!after) {
-              const text = { text: '' };
-              const afterPath = PathApi.next(voidPath);
-              insertNodes(editor, text, { at: afterPath, voids });
-              after = getDefined(editorPoint(editor, afterPath));
-            }
-
-            splitPoint = after;
-            always = true;
+          if (!after) {
+            const text = { text: '' };
+            const afterPath = PathApi.next(voidPath);
+            insertNodes(editor, text, { at: afterPath, voids });
+            after = getDefined(editorPoint(editor, afterPath));
           }
 
-          const siblingHeight = splitPoint.path.length - voidPath.length;
-          height = siblingHeight + 1;
+          splitPoint = after;
           always = true;
         }
 
-        const depth = splitPoint.path.length - height;
-        const [, highestPath] = highest;
-        const [splitText] = getNode(editor, splitPoint.path);
-        const preserveLeftPoint =
-          !always &&
-          NodeApi.isText(splitText) &&
-          splitPoint.offset === splitText.text.length;
-        const textEndForwardPoint = always
-          ? profileCoreDuration('split-nodes-text-end-forward-point', () =>
-              getTextEndForwardPoint(editor, splitPoint, highestPath)
-            )
-          : null;
-        afterAnchor = profileCoreDuration('split-nodes-after-anchor', () =>
-          createScopedAnchor(editor, textEndForwardPoint ?? splitPoint, {
-            association: 'forward',
-            deletion: 'nearest',
-          })
+        const siblingHeight = splitPoint.path.length - voidPath.length;
+        height = siblingHeight + 1;
+        always = true;
+      }
+
+      const depth = splitPoint.path.length - height;
+      const [, highestPath] = highest;
+      const [splitText] = getNode(editor, splitPoint.path);
+      const preserveLeftPoint =
+        !always &&
+        NodeApi.isText(splitText) &&
+        splitPoint.offset === splitText.text.length;
+      const textEndForwardPoint = always
+        ? getTextEndForwardPoint(editor, splitPoint, highestPath)
+        : null;
+      afterAnchor = createScopedAnchor(
+        editor,
+        textEndForwardPoint ?? splitPoint,
+        {
+          association: 'forward',
+          deletion: 'nearest',
+        }
+      );
+      const lowestPath = splitPoint.path.slice(0, depth);
+      let rightHighestPath: Path | null = null;
+      let position = height === 0 ? splitPoint.offset : splitPoint.path[depth];
+      let didSplitDescendant = false;
+      let preservedStartTextProps: Record<string, unknown> | null = null;
+
+      const plannedSplits: SplitChainLevel[] = [];
+      const flushPlannedSplits = () => {
+        if (plannedSplits.length === 0) return;
+        const batch = plannedSplits.splice(0);
+
+        applyBuiltDocumentChange(editor, (builder, root) =>
+          builder.splitChain(root, batch)
         );
-        const lowestPath = splitPoint.path.slice(0, depth);
-        let rightHighestPath: Path | null = null;
-        let position =
-          height === 0 ? splitPoint.offset : splitPoint.path[depth];
-        let didSplitDescendant = false;
-        let preservedStartTextProps: Record<string, unknown> | null = null;
+      };
 
-        const plannedSplits: SplitChainLevel[] = [];
-        const flushPlannedSplits = () => {
-          if (plannedSplits.length === 0) return;
-          const batch = plannedSplits.splice(0);
+      const activeRoot = getActiveUpdateRoot(editor) ?? 'main';
+      const point = getDefined(beforeAnchor.resolve());
 
-          applyBuiltDocumentChange(editor, (builder, root) =>
-            builder.splitChain(root, batch)
-          );
-        };
+      for (const [node, path] of editorLevels(editor, {
+        at: lowestPath,
+        reverse: true,
+        voids,
+      })) {
+        let split = false;
 
-        profileCoreDuration('split-nodes-levels-loop', () => {
-          const activeRoot = getActiveUpdateRoot(editor) ?? 'main';
-          const point = getDefined(beforeAnchor.resolve());
+        if (
+          path.length < highestPath.length ||
+          path.length === 0 ||
+          (NodeApi.isElement(node) &&
+            (getEditorSchema(editor).isObject(node) ||
+              (!voids && editorIsVoid(editor, node))))
+        ) {
+          break;
+        }
 
-          for (const [node, path] of editorLevels(editor, {
-            at: lowestPath,
-            reverse: true,
-            voids,
-          })) {
-            let split = false;
+        const isEnd = !didSplitDescendant && editorIsEnd(editor, point, path);
 
-            if (
-              path.length < highestPath.length ||
-              path.length === 0 ||
-              (NodeApi.isElement(node) &&
-                (getEditorSchema(editor).isObject(node) ||
-                  (!voids && editorIsVoid(editor, node))))
-            ) {
-              break;
+        const textStart =
+          always &&
+          isTextStartSplit(editor, node, splitPoint, path, highestPath);
+
+        if (
+          (textEndForwardPoint && PathApi.equals(path, splitPoint.path)) ||
+          textStart ||
+          (always &&
+            !targetWasPath &&
+            isInlineStartSplit(editor, node, splitPoint, path))
+        ) {
+          if (textStart && NodeApi.isText(node)) {
+            const preserved = getEditorSchema(editor).textPropertiesForSplitAt(
+              node,
+              path,
+              activeRoot
+            );
+
+            if (Object.keys(preserved).length > 0) {
+              preservedStartTextProps = preserved;
             }
+          }
+          flushPlannedSplits();
+          split = false;
+        } else if (
+          didSplitDescendant ||
+          always ||
+          !editorIsEdge(editor, point, path)
+        ) {
+          split = true;
+          const startsParentNewHalf = path.length > highestPath.length;
 
-            const isEnd =
-              !didSplitDescendant && editorIsEnd(editor, point, path);
+          if (keepType && !startsParentNewHalf && NodeApi.isElement(node)) {
+            const placed = getEditorSchema(editor).placeElementAt(node, {
+              at: PathApi.next(path),
+              root: activeRoot,
+            });
 
-            const textStart =
-              always &&
-              isTextStartSplit(editor, node, splitPoint, path, highestPath);
-
-            if (
-              (textEndForwardPoint && PathApi.equals(path, splitPoint.path)) ||
-              textStart ||
-              (always &&
-                !targetWasPath &&
-                isInlineStartSplit(editor, node, splitPoint, path))
-            ) {
-              if (textStart && NodeApi.isText(node)) {
-                const preserved = getEditorSchema(
-                  editor
-                ).textPropertiesForSplitAt(node, path, activeRoot);
-
-                if (Object.keys(preserved).length > 0) {
-                  preservedStartTextProps = preserved;
-                }
-              }
-              flushPlannedSplits();
-              split = false;
-            } else if (
-              didSplitDescendant ||
-              always ||
-              !editorIsEdge(editor, point, path)
-            ) {
-              split = true;
-              const startsParentNewHalf = path.length > highestPath.length;
-
-              if (keepType && !startsParentNewHalf && NodeApi.isElement(node)) {
-                const placed = getEditorSchema(editor).placeElementAt(node, {
-                  at: PathApi.next(path),
-                  root: activeRoot,
-                });
-
-                if (placed && placed.type !== node.type) {
-                  throw new Error(
-                    `Split destination cannot contain "${node.type}" without changing its type.`
-                  );
-                }
-              }
-
-              const isContainerSplit =
-                NodeApi.isElement(node) &&
-                node.children.length > 0 &&
-                !node.children.some(NodeApi.isText);
-
-              if (isContainerSplit) flushPlannedSplits();
-              plannedSplits.push({
-                path,
-                position,
-                properties: getSplitProperties(
-                  editor,
-                  node,
-                  path,
-                  activeRoot,
-                  keepType || startsParentNewHalf
-                ),
-              });
-              if (isContainerSplit) flushPlannedSplits();
-
-              if (
-                preservedStartTextProps &&
-                position === 0 &&
-                NodeApi.isElement(node)
-              ) {
-                flushPlannedSplits();
-                const emptyText = { ...preservedStartTextProps, text: '' };
-
-                if (
-                  getEditorSchema(editor).canContain(node, emptyText) &&
-                  getEditorSchema(editor).canPlaceAtPath(
-                    [...path, 0],
-                    [emptyText],
-                    { root: activeRoot }
-                  )
-                ) {
-                  applyBuiltDocumentChange(editor, (builder, root) =>
-                    builder.insertNode(root, [...path, 0], emptyText)
-                  );
-                }
-                preservedStartTextProps = null;
-              }
-              didSplitDescendant = true;
-              rightHighestPath = PathApi.next(path);
-            } else {
-              flushPlannedSplits();
+            if (placed && placed.type !== node.type) {
+              throw new Error(
+                `Split destination cannot contain "${node.type}" without changing its type.`
+              );
             }
-
-            position = getDefined(path.at(-1)) + (split || isEnd ? 1 : 0);
           }
 
-          flushPlannedSplits();
-        });
+          const isContainerSplit =
+            NodeApi.isElement(node) &&
+            node.children.length > 0 &&
+            !node.children.some(NodeApi.isText);
 
-        if (options.at == null) {
-          profileCoreDuration('split-nodes-select-after', () => {
-            const rawResultPoint = preserveLeftPoint
-              ? editorPoint(editor, highestPath, { edge: 'end' })
-              : rightHighestPath
-                ? ensureStartPointAfterHighestSplit(editor, rightHighestPath)
-                : null;
-            const representationStep =
-              finalizeTransactionRepresentation(editor);
-            const root = getActiveUpdateRoot(editor) ?? 'main';
-            const representationBefore =
-              representationStep?.indexedBefore.get(root);
-            const representationAfter =
-              representationStep?.indexedAfter.get(root);
-            const mappedResultPoint =
-              rawResultPoint &&
-              representationStep &&
-              representationBefore &&
-              representationAfter
-                ? mapCanonicalRepresentationPoint(
-                    editor,
-                    representationBefore,
-                    representationAfter,
-                    representationStep.change,
-                    root,
-                    rawResultPoint,
-                    preserveLeftPoint ? -1 : 1
-                  )
-                : rawResultPoint;
-            const point =
-              mappedResultPoint ||
-              afterAnchor?.resolve() ||
-              beforeAnchor.resolve() ||
-              editorPoint(editor, [], { edge: 'end' });
-
-            select(editor, point);
+          if (isContainerSplit) flushPlannedSplits();
+          plannedSplits.push({
+            path,
+            position,
+            properties: getSplitProperties(
+              editor,
+              node,
+              path,
+              activeRoot,
+              keepType || startsParentNewHalf
+            ),
           });
+          if (isContainerSplit) flushPlannedSplits();
+
+          if (
+            preservedStartTextProps &&
+            position === 0 &&
+            NodeApi.isElement(node)
+          ) {
+            flushPlannedSplits();
+            const emptyText = { ...preservedStartTextProps, text: '' };
+
+            if (
+              getEditorSchema(editor).canContain(node, emptyText) &&
+              getEditorSchema(editor).canPlaceAtPath(
+                [...path, 0],
+                [emptyText],
+                { root: activeRoot }
+              )
+            ) {
+              applyBuiltDocumentChange(editor, (builder, root) =>
+                builder.insertNode(root, [...path, 0], emptyText)
+              );
+            }
+            preservedStartTextProps = null;
+          }
+          didSplitDescendant = true;
+          rightHighestPath = PathApi.next(path);
+        } else {
+          flushPlannedSplits();
         }
-      } finally {
-        profileCoreDuration('split-nodes-release-anchors', () => {
-          beforeAnchor.release();
-          afterAnchor?.release();
-        });
+
+        position = getDefined(path.at(-1)) + (split || isEnd ? 1 : 0);
       }
-    });
+
+      flushPlannedSplits();
+
+      if (options.at == null) {
+        const rawResultPoint = preserveLeftPoint
+          ? editorPoint(editor, highestPath, { edge: 'end' })
+          : rightHighestPath
+            ? ensureStartPointAfterHighestSplit(editor, rightHighestPath)
+            : null;
+        const representationStep = finalizeTransactionRepresentation(editor);
+        const root = getActiveUpdateRoot(editor) ?? 'main';
+        const representationBefore =
+          representationStep?.indexedBefore.get(root);
+        const representationAfter = representationStep?.indexedAfter.get(root);
+        const mappedResultPoint =
+          rawResultPoint &&
+          representationStep &&
+          representationBefore &&
+          representationAfter
+            ? mapCanonicalRepresentationPoint(
+                editor,
+                representationBefore,
+                representationAfter,
+                representationStep.change,
+                root,
+                rawResultPoint,
+                preserveLeftPoint ? -1 : 1
+              )
+            : rawResultPoint;
+        const selectPoint =
+          mappedResultPoint ||
+          afterAnchor?.resolve() ||
+          beforeAnchor.resolve() ||
+          editorPoint(editor, [], { edge: 'end' });
+
+        select(editor, selectPoint);
+      }
+    } finally {
+      beforeAnchor.release();
+      afterAnchor?.release();
+    }
   });
 };
 

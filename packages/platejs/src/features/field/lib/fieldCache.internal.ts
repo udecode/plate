@@ -49,11 +49,14 @@ export const sharedFieldLinks = (editor: RuntimeAnyEditor) => {
 
   if (shown) return linksOf(shown);
 
-  const active = getActiveEditorTransaction(editor);
+  const updateId = getActiveEditorUpdateId(editor);
   const owner = getInternalEditorRuntimeOwner(editor);
 
-  if (active) return linksOf(active, getMutationVersion(owner));
-  if (getActiveEditorUpdateId(editor)) return fieldLinks();
+  if (updateId) {
+    return getActiveEditorTransaction(editor)
+      ? linksOf(updateId, getMutationVersion(owner))
+      : fieldLinks();
+  }
 
   return linksOf(owner, getSnapshotVersion(owner));
 };

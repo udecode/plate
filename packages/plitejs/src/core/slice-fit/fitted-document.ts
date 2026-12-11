@@ -345,10 +345,7 @@ export const createFittedDocumentHelpers = <V extends Value>(
     const facts = diffsWholeValue ? undefined : fittedFacts(builder, rawChange);
 
     if (trustedCanonical) {
-      const indexedAfter = profileCoreDuration(
-        'slice-fit-changeset-apply',
-        trustedCanonical.createIndexes
-      );
+      const indexedAfter = trustedCanonical.createIndexes();
       const runtimeCandidates = new Map(
         [...trustedCanonical.runtimeCandidatePaths].map(([root, paths]) => {
           const index = indexedAfter.get(root);
@@ -391,15 +388,13 @@ export const createFittedDocumentHelpers = <V extends Value>(
       };
     }
 
-    const rawStep = profileCoreDuration('slice-fit-changeset-apply', () =>
-      builder.apply(rawChange, {
-        classify: false,
-        facts,
-        fit: stepFit,
-        origin: 'slice',
-        ...landedMove(builder, rawChange, fitLanding),
-      })
-    );
+    const rawStep = builder.apply(rawChange, {
+      classify: false,
+      facts,
+      fit: stepFit,
+      origin: 'slice',
+      ...landedMove(builder, rawChange, fitLanding),
+    });
     const constructionStep = profileCoreDuration(
       'slice-fit-canonical-change-finalize',
       () => builder.finalize(fitPreparation, { classify: false })

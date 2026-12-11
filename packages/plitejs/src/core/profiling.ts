@@ -26,6 +26,11 @@ export const isCoreProfilingActive = (): boolean =>
 export const profileCoreDuration = <T>(id: string, callback: () => T): T => {
   const sink = getActiveTelemetrySink();
   const profiler = getLegacyProfiler();
+
+  if (sink === null && profiler === undefined) {
+    return callback();
+  }
+
   const recordLegacy =
     profiler !== undefined && profiler.acceptsCoreDuration?.(id) !== false;
 

@@ -6,7 +6,7 @@ import {
   freezeInternalPathList,
   freezeInternalRecordList,
 } from '../freeze-collections';
-import { profileCoreDuration } from '../profiling';
+import { isCoreProfilingActive, profileCoreDuration } from '../profiling';
 import * as storedIds from '../stored-element-id';
 import { assertEditorJsonValue } from '../value-codec';
 import { countCoreWork } from '../work';
@@ -5830,14 +5830,17 @@ export class RootChange {
         claimPreparedNodeSlice(preparedNodes.nodes)
       ) {
         if (!recordLocality(fromBoundary.parentPath)) return null;
-        current = profileCoreDuration('change-set-local-splice', () =>
+        const applyPreparedSplice = () =>
           current.withPreparedSplicedNodes(
             fromBoundary.parentPath,
             fromBoundary.index,
             toBoundary.index - fromBoundary.index,
             preparedNodes
-          )
-        );
+          );
+
+        current = isCoreProfilingActive()
+          ? profileCoreDuration('change-set-local-splice', applyPreparedSplice)
+          : applyPreparedSplice();
         continue;
       }
 
@@ -5886,13 +5889,17 @@ export class RootChange {
       let insertedNodes: readonly JsonNode[] | null = null;
 
       try {
-        insertedNodes = profileCoreDuration(
-          'change-set-local-decode',
-          () =>
-            decodeNodes(replacement.insert, [], {
+        insertedNodes = isCoreProfilingActive()
+          ? profileCoreDuration(
+              'change-set-local-decode',
+              () =>
+                decodeNodes(replacement.insert, [], {
+                  reuseUnpreparedSources: false,
+                }).nodes
+            )
+          : decodeNodes(replacement.insert, [], {
               reuseUnpreparedSources: false,
-            }).nodes
-        );
+            }).nodes;
       } catch {
         // An open structural fragment may only decode with its local ancestor.
       }
@@ -5904,13 +5911,11 @@ export class RootChange {
         pathKey(fromBoundary.parentPath) === pathKey(toBoundary.parentPath)
       ) {
         if (!recordLocality(fromBoundary.parentPath)) return null;
-        current = profileCoreDuration('change-set-local-splice', () =>
-          current.withDecodedSplicedNodes(
-            fromBoundary.parentPath,
-            fromBoundary.index,
-            toBoundary.index - fromBoundary.index,
-            insertedNodes
-          )
+        current = current.withDecodedSplicedNodes(
+          fromBoundary.parentPath,
+          fromBoundary.index,
+          toBoundary.index - fromBoundary.index,
+          insertedNodes
         );
         continue;
       }
@@ -5920,8 +5925,11 @@ export class RootChange {
         const parentPath = nodeEntry.path.slice(0, -1);
 
         if (!recordLocality(parentPath)) return null;
-        current = profileCoreDuration('change-set-local-splice', () =>
-          current.withDecodedSplicedNodes(parentPath, index, 1, insertedNodes)
+        current = current.withDecodedSplicedNodes(
+          parentPath,
+          index,
+          1,
+          insertedNodes
         );
         continue;
       }
@@ -5935,13 +5943,11 @@ export class RootChange {
 
         if (boundary) {
           if (!recordLocality(boundary.parentPath)) return null;
-          current = profileCoreDuration('change-set-local-splice', () =>
-            current.withDecodedSplicedNodes(
-              boundary.parentPath,
-              boundary.index,
-              0,
-              insertedNodes
-            )
+          current = current.withDecodedSplicedNodes(
+            boundary.parentPath,
+            boundary.index,
+            0,
+            insertedNodes
           );
           continue;
         }
@@ -5985,20 +5991,20 @@ export class RootChange {
           }
           pieces.push(ancestorSlice.slice(position));
           const local = PreparedTokenSlice.concat(pieces);
-          const nodes = profileCoreDuration(
-            'change-set-local-decode',
-            () => decodeNodes(local).nodes
-          );
+          const nodes = isCoreProfilingActive()
+            ? profileCoreDuration(
+                'change-set-local-decode',
+                () => decodeNodes(local).nodes
+              )
+            : decodeNodes(local).nodes;
           const index = getDefined(ancestor.path.at(-1));
 
           if (!recordLocality(ancestor.path, batch.length)) return null;
-          current = profileCoreDuration('change-set-local-splice', () =>
-            current.withDecodedSplicedNodes(
-              ancestor.path.slice(0, -1),
-              index,
-              1,
-              nodes
-            )
+          current = current.withDecodedSplicedNodes(
+            ancestor.path.slice(0, -1),
+            index,
+            1,
+            nodes
           );
           unapplied.length = first;
           localized = true;
@@ -6036,21 +6042,19 @@ export class RootChange {
               replacement.insert,
               current.slice(replacement.to, lastRange.to),
             ]);
-            const nodes = profileCoreDuration(
-              'change-set-local-root-window-decode',
-              () => decodeNodes(local).nodes
-            );
+            const nodes = isCoreProfilingActive()
+              ? profileCoreDuration(
+                  'change-set-local-decode',
+                  () => decodeNodes(local).nodes
+                )
+              : decodeNodes(local).nodes;
 
             if (!recordLocality([])) return null;
-            current = profileCoreDuration(
-              'change-set-local-root-window-splice',
-              () =>
-                current.withDecodedSplicedNodes(
-                  [],
-                  firstTopLevelIndex,
-                  lastTopLevelIndex - firstTopLevelIndex + 1,
-                  nodes
-                )
+            current = current.withDecodedSplicedNodes(
+              [],
+              firstTopLevelIndex,
+              lastTopLevelIndex - firstTopLevelIndex + 1,
+              nodes
             );
             continue;
           } catch {
@@ -6181,9 +6185,7 @@ export class RootChange {
   }
 
   apply(document: DocumentIndex) {
-    return profileCoreDuration('change-set-apply', () =>
-      this.applyInternal(document)
-    );
+    return this.applyInternal(document);
   }
 
   private applyInternal(document: DocumentIndex) {
@@ -6227,24 +6229,21 @@ export class RootChange {
         })
       );
     };
-    const indexed = profileCoreDuration('change-set-apply-indexed', () => {
-      if (propertyChanges.length === 0 || replacements.length === 0) {
-        return this.applyIndexed(document, replacements, propertyChanges, work);
-      }
+    const indexed =
+      propertyChanges.length === 0 || replacements.length === 0
+        ? this.applyIndexed(document, replacements, propertyChanges, work)
+        : (() => {
+            const withProperties = this.applyIndexed(
+              document,
+              [],
+              propertyChanges,
+              work
+            );
 
-      // A property edit keeps every token position, so the properties apply
-      // first and the replacements then apply at their own positions.
-      const withProperties = this.applyIndexed(
-        document,
-        [],
-        propertyChanges,
-        work
-      );
-
-      return withProperties
-        ? this.applyIndexed(withProperties, replacements, [], work)
-        : null;
-    });
+            return withProperties
+              ? this.applyIndexed(withProperties, replacements, [], work)
+              : null;
+          })();
 
     if (indexed) {
       recordStats(false);
@@ -6252,58 +6251,51 @@ export class RootChange {
       return indexed;
     }
 
-    profileCoreDuration(
-      `change-set-apply-token-fallback:${work.fallbackReason ?? 'unknown'}`,
-      () => undefined
-    );
+    const outputTokens: JsonToken[] = [];
+    let position = 0;
 
-    return profileCoreDuration('change-set-apply-token-fallback', () => {
-      const outputTokens: JsonToken[] = [];
-      let position = 0;
+    const append = (slice: PreparedTokenSlice) => {
+      for (const token of slice.tokens) outputTokens.push(token);
+    };
 
-      const append = (slice: PreparedTokenSlice) => {
-        for (const token of slice.tokens) outputTokens.push(token);
-      };
+    for (let index = 0, dataIndex = 0; index < this.sections.length;) {
+      const length = this.sections[index];
+      const inserted = this.sections[index + 1];
+      const value = this.data[dataIndex];
 
-      for (let index = 0, dataIndex = 0; index < this.sections.length;) {
-        const length = this.sections[index];
-        const inserted = this.sections[index + 1];
-        const value = this.data[dataIndex];
+      index += 2;
+      dataIndex += 1;
 
-        index += 2;
-        dataIndex += 1;
+      const source = document.slice(position, position + length);
 
-        const source = document.slice(position, position + length);
-
-        append(
-          inserted === -1
-            ? source
-            : inserted === PROPERTY_SECTION_LENGTH
-              ? applyPropertyModificationsToSlice(
-                  source,
-                  value as readonly PropertyModification[]
-                )
-              : ((value ?? PreparedTokenSlice.empty) as PreparedTokenSlice)
-        );
-        position += length;
-      }
-
-      if (position !== document.length) {
-        throw new Error('RootChange does not cover the source document.');
-      }
-
-      const outputRanges: ChangedOutputRange[] = [];
-
-      for (const { fromAfter, toAfter } of changedRanges) {
-        outputRanges.push([fromAfter, toAfter]);
-      }
-      recordStats(true);
-
-      return DocumentIndex.fromChangedTokens(
-        PreparedTokenSlice.fromTokens(outputTokens),
-        outputRanges
+      append(
+        inserted === -1
+          ? source
+          : inserted === PROPERTY_SECTION_LENGTH
+            ? applyPropertyModificationsToSlice(
+                source,
+                value as readonly PropertyModification[]
+              )
+            : ((value ?? PreparedTokenSlice.empty) as PreparedTokenSlice)
       );
-    });
+      position += length;
+    }
+
+    if (position !== document.length) {
+      throw new Error('RootChange does not cover the source document.');
+    }
+
+    const outputRanges: ChangedOutputRange[] = [];
+
+    for (const { fromAfter, toAfter } of changedRanges) {
+      outputRanges.push([fromAfter, toAfter]);
+    }
+    recordStats(true);
+
+    return DocumentIndex.fromChangedTokens(
+      PreparedTokenSlice.fromTokens(outputTokens),
+      outputRanges
+    );
   }
 
   compose(other: RootChange) {

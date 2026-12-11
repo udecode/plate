@@ -68,6 +68,8 @@ import {
   getEditorRuntimeRoot,
   getEditorSchema,
   hasEditorRuntime,
+  setEditorTxInterestBit,
+  TX_INTEREST,
 } from './editor-runtime';
 import { getViewLensSession } from './lens-host';
 import { reportEditorLifecycleError } from './lifecycle-error';
@@ -1201,6 +1203,7 @@ const maybeTeardownRegistryHooks = (registry: SpeculativeRegistry): void => {
     registry.paintListeners.size === 0
   ) {
     ownerStore.speculativeRuntime = undefined;
+    setEditorTxInterestBit(ownerStore.owner, TX_INTEREST.SPECULATIVE, false);
   }
 };
 
@@ -1903,6 +1906,7 @@ const ensureRegistry = (owner: Editor): SpeculativeRegistry => {
 
   if (!ownerStore.speculativeRuntime) {
     const reg = registry;
+    setEditorTxInterestBit(ownerStore.owner, TX_INTEREST.SPECULATIVE, true);
     ownerStore.speculativeRuntime = {
       destroy: () => destroyRegistry(reg),
       onCommit: (commit, snapshot, beforeValue, afterValue) =>

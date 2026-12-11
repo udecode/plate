@@ -6,7 +6,6 @@ import {
   getChildList,
   getEditorUpdateRoot,
   getSetSite,
-  profileCoreDuration,
 } from '../core/public-state';
 import { canReplaceChildrenWithText } from '../core/writable-text';
 import { isStructuralEdge, readTextEdge } from '../editor/point';
@@ -64,12 +63,9 @@ export const getWholeTopLevelBlockRange = (
     return null;
   }
 
-  const coversWholeEdgeRange = profileCoreDuration(
-    'delete-whole-range-edge-check',
-    () =>
-      isStructuralEdge(startNode, [startIndex], plan.start, 'start') &&
-      isStructuralEdge(endNode, [endIndex], plan.end, 'end')
-  );
+  const coversWholeEdgeRange =
+    isStructuralEdge(startNode, [startIndex], plan.start, 'start') &&
+    isStructuralEdge(endNode, [endIndex], plan.end, 'end');
 
   if (
     !coversWholeEdgeRange ||
@@ -78,23 +74,12 @@ export const getWholeTopLevelBlockRange = (
     return null;
   }
 
-  const containsOnlyBlocks = profileCoreDuration(
-    'delete-whole-range-block-scan',
-    () => {
-      for (let index = startIndex; index <= endIndex; index += 1) {
-        const node = editorChildren.at(index);
+  for (let index = startIndex; index <= endIndex; index += 1) {
+    const node = editorChildren.at(index);
 
-        if (!NodeApi.isElement(node) || !editorIsBlock(editor, node)) {
-          return false;
-        }
-      }
-
-      return true;
+    if (!NodeApi.isElement(node) || !editorIsBlock(editor, node)) {
+      return null;
     }
-  );
-
-  if (!containsOnlyBlocks) {
-    return null;
   }
 
   if (startIndex === 0 && endIndex === editorChildren.length - 1) {
@@ -174,34 +159,26 @@ export const deleteWholeTopLevelBlockRange = (
         }
       : landing);
 
-  profileCoreDuration('delete-whole-range-apply', () => {
-    const replacements: readonly JsonNode[] =
-      wholeDocument && NodeApi.isElement(startBlock)
-        ? [{ ...startBlock, children: [{ text: '' }] }]
-        : requiredRemainder
-          ? [requiredRemainder]
-          : [];
+  const replacements: readonly JsonNode[] =
+    wholeDocument && NodeApi.isElement(startBlock)
+      ? [{ ...startBlock, children: [{ text: '' }] }]
+      : requiredRemainder
+        ? [requiredRemainder]
+        : [];
 
-    applyBuiltDocumentChange(
-      editor,
-      (builder) =>
-        builder.replaceChildren(
-          root,
-          [],
-          startIndex,
-          removedCount,
-          replacements
-        ),
-      select
-        ? {
-            selection: {
-              root,
-              value: SelectionApi.text({ anchor: caret, focus: caret }),
-            },
-          }
-        : undefined
-    );
-  });
+  applyBuiltDocumentChange(
+    editor,
+    (builder) =>
+      builder.replaceChildren(root, [], startIndex, removedCount, replacements),
+    select
+      ? {
+          selection: {
+            root,
+            value: SelectionApi.text({ anchor: caret, focus: caret }),
+          },
+        }
+      : undefined
+  );
 
   return caret;
 };

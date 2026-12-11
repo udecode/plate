@@ -1,3 +1,4 @@
+import { isStructurallyImmutable } from '../clone';
 import { countCoreWork } from '../work';
 import type { DocumentIndex } from './document-index';
 
@@ -19,8 +20,8 @@ export const visitRootNames = (
 
 /** @internal */
 export const isFrozenWithRoots = (value: Readonly<{ roots?: object }>) =>
-  Object.isFrozen(value) &&
-  (value.roots === undefined || Object.isFrozen(value.roots));
+  isStructurallyImmutable(value) &&
+  (value.roots === undefined || isStructurallyImmutable(value.roots));
 
 /** @internal */
 export const hasRootNames = (

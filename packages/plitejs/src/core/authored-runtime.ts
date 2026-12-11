@@ -12,11 +12,15 @@ import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import { type Selection, SelectionApi } from '../interfaces/selection';
-import { getActiveScopeFrame, withActiveScopeFrame } from './active-scope';
+import { getActiveScopeFrame, withActiveScopeField } from './active-scope';
 import type { DocumentChange } from './change/document-change';
 import type { JsonEditorValue } from './change/tokens';
 import { getDocumentViewDocument, isDocumentView } from './document-view-read';
-import { getEditorRuntimeOwner } from './editor-runtime';
+import {
+  getEditorRuntimeOwner,
+  setEditorTxInterestBit,
+  TX_INTEREST,
+} from './editor-runtime';
 import {
   fromLensViewRange,
   getViewLensSession,
@@ -735,7 +739,7 @@ export const withAuthoredUpdateView = <T>(
   source: Editor,
   view: Editor,
   update: () => T
-): T => withActiveScopeFrame(source, { authoredUpdateView: view }, update);
+): T => withActiveScopeField(source, 'authoredUpdateView', view, update);
 
 export const getAuthoredUpdateView = (editor: Editor) =>
   getActiveScopeFrame(editor).authoredUpdateView ?? editor;
@@ -749,8 +753,7 @@ export const getAuthoredUpdateView = (editor: Editor) =>
 export const withAuthoredPreLiftedProposal = <T>(
   editor: Editor,
   update: () => T
-): T =>
-  withActiveScopeFrame(editor, { authoredPreLiftedProposal: true }, update);
+): T => withActiveScopeField(editor, 'authoredPreLiftedProposal', true, update);
 
 /** @internal */
 export const isAuthoredPreLiftedProposal = (editor: Editor): boolean =>
@@ -786,10 +789,12 @@ export const registerAuthoredRuntime = (
   const owner = getEditorRuntimeOwner(editor);
 
   AUTHORED_RUNTIMES.set(owner, runtime);
+  setEditorTxInterestBit(owner, TX_INTEREST.AUTHORED, true);
 
   return () => {
     if (AUTHORED_RUNTIMES.get(owner) === runtime) {
       AUTHORED_RUNTIMES.delete(owner);
+      setEditorTxInterestBit(owner, TX_INTEREST.AUTHORED, false);
     }
   };
 };

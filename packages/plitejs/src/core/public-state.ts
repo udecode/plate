@@ -185,7 +185,6 @@ export type {
   EditorHistoryStep,
   TransactionSpecContext,
 } from './owner-store';
-export { profileCoreDuration } from './profiling';
 export {
   getTargetRuntime,
   setTargetRuntime,

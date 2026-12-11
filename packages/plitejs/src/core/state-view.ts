@@ -77,7 +77,11 @@ import {
   withSpecNodeKeyOverlay,
 } from '../utils/node-keys';
 import { normalizeNodeMatch } from '../utils/node-match';
-import { getActiveScopeFrame, withActiveScopeFrame } from './active-scope';
+import {
+  getActiveScopeFrame,
+  withActiveScopeField,
+  withActiveScopeFrame,
+} from './active-scope';
 import {
   assertDocumentRootKey,
   documentChangeWritesOnlyElementProperties,
@@ -558,7 +562,7 @@ export const createEditorDocumentValue = <V extends Value>({
 
   registerDocumentValueRoots(documentValue, roots);
 
-  if (Object.isFrozen(roots)) {
+  if (isStructurallyImmutable(roots)) {
     const owner = getEditorRuntimeOwner(editor);
     const lane = getReadProjectionLane(owner);
 
@@ -1479,15 +1483,13 @@ export const runWithMutationRoot = <T>(
   root: string | undefined,
   fn: () => T
 ): T =>
-  profileCoreDuration('mutation-root', () =>
-    root
-      ? withRoutedCallerScope(editor, () =>
-          withEditorUpdateRoot(editor, root, () =>
-            withEditorUpdateRootChildren(editor, root, fn)
-          )
+  root
+    ? withRoutedCallerScope(editor, () =>
+        withEditorUpdateRoot(editor, root, () =>
+          withEditorUpdateRootChildren(editor, root, fn)
         )
-      : fn()
-  );
+      )
+    : fn();
 
 export const runInTargetRoot = <T>(
   editor: Editor,
@@ -1639,7 +1641,7 @@ export const inCallerScope =
 
     if (isSameRootScope(caller, routed)) return fn(...args);
 
-    return withActiveScopeFrame(owner, { routedCallerScope: undefined }, () => {
+    return withActiveScopeField(owner, 'routedCallerScope', undefined, () => {
       Object.assign(context, caller);
       try {
         return fn(...args);
@@ -4997,10 +4999,10 @@ export const withActiveReadViewScope = <T>(
   editor: Editor,
   wrap: (<R>(fn: () => R) => R) | undefined,
   read: () => T
-): T => withActiveScopeFrame(editor, { activeReadViewWrapper: wrap }, read);
+): T => withActiveScopeField(editor, 'activeReadViewWrapper', wrap, read);
 
 export const withEditorViewSelectionRead = <T>(
   editor: Editor,
   root: string | undefined,
   read: () => T
-): T => withActiveScopeFrame(editor, { viewReadRoot: root }, read);
+): T => withActiveScopeField(editor, 'viewReadRoot', root, read);

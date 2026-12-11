@@ -83,6 +83,8 @@ import {
   getEditorRuntime,
   getEditorRuntimeOwner,
   hasEditorRuntime,
+  setEditorTxInterestBit,
+  TX_INTEREST,
 } from './editor-runtime';
 import { getViewLensSession, isEditorLensView } from './lens-host';
 import { getEditorLifecycleErrorSink } from './lifecycle-error';
@@ -209,6 +211,7 @@ const registerParentBranchRef = (
   const ref = new WeakRef(branchObj);
 
   refs.add(ref);
+  setEditorTxInterestBit(parentStore.owner, TX_INTEREST.BRANCHES, true);
 
   if (!parentStore.branchTail) {
     parentStore.branchTail = {
@@ -668,6 +671,11 @@ const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
   if (hasOmittedFields) {
     branchStore.omittedRequiredRecordFields = isFieldOmittedByLens;
+    setEditorTxInterestBit(
+      branchStore.owner,
+      TX_INTEREST.OMITTED_REQUIRED_RECORDS,
+      true
+    );
   }
   let base: EditorDocumentValue = trustedSharedSource
     ? initialDocument
@@ -778,6 +786,7 @@ const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
     const previousBranchCapture = branchStore.branchPublishCapture;
     let capturedSync = false;
 
+    setEditorTxInterestBit(branchStore.owner, TX_INTEREST.BRANCHES, true);
     branchStore.branchPublishCapture = (capture) => {
       if (!capturedSync) {
         capturedSync = true;
@@ -805,6 +814,9 @@ const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       );
     } finally {
       branchStore.branchPublishCapture = previousBranchCapture;
+      if (!previousBranchCapture && !(branchStore.branchRefs?.size ?? 0)) {
+        setEditorTxInterestBit(branchStore.owner, TX_INTEREST.BRANCHES, false);
+      }
       if (!capturedSync) expectedSyncCommit = null;
     }
 
@@ -1559,6 +1571,7 @@ const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       activeMergeSeq += 1;
       reentrantDuringMerge = [];
 
+      setEditorTxInterestBit(parentStore.owner, TX_INTEREST.BRANCHES, true);
       parentStore.branchPublishCapture = (capture) => {
         if (captured === null) {
           captured = capture;
@@ -1618,6 +1631,13 @@ const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         applyError = error;
       } finally {
         parentStore.branchPublishCapture = previousCapture;
+        if (!previousCapture && !(parentStore.branchRefs?.size ?? 0)) {
+          setEditorTxInterestBit(
+            parentStore.owner,
+            TX_INTEREST.BRANCHES,
+            false
+          );
+        }
         capturingReentrantBranchWrites = false;
         mergeInProgress = false;
       }

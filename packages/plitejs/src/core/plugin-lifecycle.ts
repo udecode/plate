@@ -6,7 +6,11 @@ import type {
 } from '../interfaces/editor';
 import { detachMemoryGovernor } from '../telemetry/internal';
 import { getEditorLifetime, setEditorLifetime } from './editor-lifetime';
-import { getEditorRuntimeRoot } from './editor-runtime';
+import {
+  getEditorRuntimeRoot,
+  setEditorTxInterestBit,
+  TX_INTEREST,
+} from './editor-runtime';
 import { createEditorSchema } from './editor-schema';
 import { peekOwnerStore } from './owner-store';
 import {
@@ -249,6 +253,11 @@ const runEditorTeardown = (editor: Editor, destroy: boolean) => {
         ownerStore.indexRuntime = undefined;
         ownerStore.speculativeRuntime?.destroy();
         ownerStore.speculativeRuntime = undefined;
+        setEditorTxInterestBit(
+          ownerStore.owner,
+          TX_INTEREST.SPECULATIVE,
+          false
+        );
         if (ownerStore.timelineCleanups) {
           const cleanups = [...ownerStore.timelineCleanups];
 

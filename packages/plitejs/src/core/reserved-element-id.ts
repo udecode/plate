@@ -17,30 +17,28 @@ export type ElementIdMint = Readonly<{
   scope: string;
 }>;
 
-const fillRandomBytes = (bytes: Uint8Array<ArrayBuffer>) => {
+export const fillRandomBytes = (bytes: Uint8Array<ArrayBuffer>) => {
   if (typeof globalThis.crypto?.getRandomValues === 'function') {
     globalThis.crypto.getRandomValues(bytes);
-
     return;
   }
-
-  for (let index = 0; index < bytes.length; index += 1) {
-    bytes[index] = Math.floor(Math.random() * 256);
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = Math.floor(Math.random() * 256);
   }
 };
 
-const randomElementIdScope = (): string => {
+const randomElementIdScope = (length = ELEMENT_ID_SCOPE_LENGTH): string => {
   let scope = '';
   const bytes = new Uint8Array(24);
 
-  while (scope.length < ELEMENT_ID_SCOPE_LENGTH) {
+  while (scope.length < length) {
     fillRandomBytes(bytes);
     for (const byte of bytes) {
       if (byte >= ELEMENT_ID_SCOPE_UNIFORM_LIMIT) continue;
       scope += ELEMENT_ID_SCOPE_ALPHABET.charAt(
         byte % ELEMENT_ID_SCOPE_ALPHABET.length
       );
-      if (scope.length === ELEMENT_ID_SCOPE_LENGTH) break;
+      if (scope.length === length) break;
     }
   }
 
@@ -60,6 +58,21 @@ export const withElementIdMint = <T>(mint: ElementIdMint, run: () => T): T => {
   }
 };
 
+let sessionElementIdPrefix: string | undefined;
+let nextElementIdMintSeq = 0;
+
+const nextElementIdScope = (): string => {
+  if (sessionElementIdPrefix === undefined || nextElementIdMintSeq >= 46_656) {
+    sessionElementIdPrefix = randomElementIdScope(9);
+    nextElementIdMintSeq = 0;
+  }
+  const seq = nextElementIdMintSeq;
+
+  nextElementIdMintSeq += 1;
+
+  return `${sessionElementIdPrefix}${seq.toString(36).padStart(3, '0')}`;
+};
+
 // The scope is drawn on first use because every editor compiles a schema,
 // including in a Next.js `cacheComponents` prerender, which fails on
 // `crypto.getRandomValues` and `Math.random()`.
@@ -67,7 +80,7 @@ export const createElementIdMint = (): ElementIdMint => {
   let scope: string | undefined;
   let counter = 0;
   const scopeOf = () => {
-    scope ??= randomElementIdScope();
+    scope ??= nextElementIdScope();
 
     return scope;
   };

@@ -310,6 +310,8 @@ export const syncDirtySharedStateKeys = (
   beforeRecords: RecordStore,
   afterRecords: RecordStore
 ) => {
+  if (beforeRecords === afterRecords) return;
+
   const beforeVer = getRecordSetVersion(beforeRecords, V4_REGISTER_SET);
   const afterVer = getRecordSetVersion(afterRecords, V4_REGISTER_SET);
 

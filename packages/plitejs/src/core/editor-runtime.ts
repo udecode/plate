@@ -245,14 +245,33 @@ export type InternalEditorRuntime<V extends Value = Value> =
       presentation?: ViewPresentation;
     };
 
+/** 32-bit feature interest mask maintained synchronously on each owner editor. */
+export const TX_INTEREST = {
+  ADMISSION_CHECKS: 1 << 0,
+  ANCHORS: 1 << 1,
+  AUTHORED: 1 << 2,
+  BRANCHES: 1 << 3,
+  CORRECTIONS: 1 << 4,
+  GUARDS: 1 << 5,
+  INDEX_RUNTIME: 1 << 6,
+  OMITTED_REQUIRED_RECORDS: 1 << 7,
+  PRESERVE_REMOTE: 1 << 8,
+  RECORD_COMMIT_HOOKS: 1 << 9,
+  RECORD_SETS: 1 << 10,
+  SPECULATIVE: 1 << 11,
+} as const;
+
+export const SLOW_TX_MASK = (1 << 12) - 1;
+
 export type EditorRuntimeSlot = {
-  activeScopeStack?: unknown[];
+  activeScope?: unknown;
   owner: Editor;
   ownerSlot: EditorRuntimeSlot | undefined;
   ownerStore: unknown;
   root: RootKey;
   runtime: InternalEditorRuntime;
   self: Editor;
+  txInterestMask: number;
 };
 
 export const EDITOR_RUNTIME_SLOT = Symbol('editor.runtimeSlot');
@@ -327,6 +346,7 @@ export const setEditorRuntime = <V extends Value>(
       root,
       runtime: runtimeValue,
       self: editor,
+      txInterestMask: 0,
     };
 
     slot.ownerSlot = owner === editor ? slot : resolvedOwnerSlot;
@@ -336,6 +356,29 @@ export const setEditorRuntime = <V extends Value>(
       value: slot,
       writable: false,
     });
+  }
+};
+
+export const setEditorTxInterestBit = (
+  editor: Editor,
+  bit: number,
+  enabled: boolean
+): void => {
+  const slot = getEditorRuntimeSlot(editor);
+  const ownerSlot =
+    slot?.ownerSlot ?? getEditorRuntimeSlot(getEditorRuntimeOwner(editor));
+
+  if (!ownerSlot) return;
+
+  const nextMask = enabled
+    ? ownerSlot.txInterestMask | bit
+    : ownerSlot.txInterestMask & ~bit;
+
+  ownerSlot.txInterestMask = nextMask;
+  const store = ownerSlot.ownerStore as { txInterestMask?: number } | undefined;
+
+  if (store) {
+    store.txInterestMask = nextMask;
   }
 };
 

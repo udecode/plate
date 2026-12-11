@@ -51,7 +51,7 @@ import {
   setActiveSpecNodeKeyOverlay,
   type SpecNodeKeyOverlay,
 } from '../utils/node-keys';
-import { getActiveScopeFrame, withActiveScopeFrame } from './active-scope';
+import { getActiveScopeFrame, withActiveScopeField } from './active-scope';
 import type { AnchorScopeExit } from './anchor-state';
 import type { ChangeDraft } from './change/builder';
 import type { DocumentChange } from './change/document-change';
@@ -75,6 +75,8 @@ import {
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
   getEditorRuntimeSlot,
+  setEditorTxInterestBit,
+  TX_INTEREST,
 } from './editor-runtime';
 import {
   combineHistoryGroupingIntent,
@@ -559,6 +561,8 @@ export interface EditorOwnerStore {
   branchPublishCapture: ((capture: BranchPublishCapture) => void) | undefined;
   branchRefs: Set<WeakRef<object>> | undefined;
   branchTail: BranchCommitNode | undefined;
+  cachedTransactionView: EditorTransaction | undefined;
+  cachedUpdateView: unknown;
   caretTargetWatch: CaretTargetWatch | undefined;
   children: ChildrenSource | undefined;
   commitListeners: Set<EditorCommitListener> | undefined;
@@ -609,6 +613,7 @@ export interface EditorOwnerStore {
   speculativeRuntime: EditorSpeculativeRuntimeHooks | undefined;
   stateViewTransformGeneration: number;
   timelineCleanups: Set<() => void> | undefined;
+  txInterestMask: number;
   typedMarks: TypedMarks | undefined;
   unloadedRecords: unknown;
   unloadedRecordStore: RecordStore | undefined;
@@ -626,6 +631,8 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   branchPublishCapture: undefined,
   branchRefs: undefined,
   branchTail: undefined,
+  cachedTransactionView: undefined,
+  cachedUpdateView: undefined,
   caretTargetWatch: undefined,
   children: undefined,
   commitListeners: undefined,
@@ -689,6 +696,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   speculativeRuntime: undefined,
   stateViewTransformGeneration: 0,
   timelineCleanups: undefined,
+  txInterestMask: getEditorRuntimeSlot(owner)?.txInterestMask ?? 0,
   typedMarks: undefined,
   unloadedRecords: undefined,
   unloadedRecordStore: undefined,
@@ -780,6 +788,9 @@ export const pruneBranchRefs = (store: EditorOwnerStore): boolean => {
   if (!refs || refs.size === 0) {
     store.branchRefs = undefined;
     store.branchTail = undefined;
+    if (!store.branchPublishCapture) {
+      setEditorTxInterestBit(store.owner, TX_INTEREST.BRANCHES, false);
+    }
 
     return false;
   }
@@ -793,6 +804,9 @@ export const pruneBranchRefs = (store: EditorOwnerStore): boolean => {
   if (refs.size === 0) {
     store.branchRefs = undefined;
     store.branchTail = undefined;
+    if (!store.branchPublishCapture) {
+      setEditorTxInterestBit(store.owner, TX_INTEREST.BRANCHES, false);
+    }
 
     return false;
   }
@@ -1144,7 +1158,7 @@ export const withEditorUpdateRoot = <T>(
     }
   }
 
-  return withActiveScopeFrame(editor, { activeUpdateRoot: root }, fn);
+  return withActiveScopeField(editor, 'activeUpdateRoot', root, fn);
 };
 
 export const getEditorUpdateRoot = (editor: Editor): string =>
