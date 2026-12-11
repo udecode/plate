@@ -1,0 +1,15 @@
+---
+id: 2026-12-11-agent-skills-tasks-polish
+date: 2026-12-11
+status: draft
+kind: fix
+summary: 'Polish agent automations approvals, rule locks, and suggestion gutter alignment'
+change: { 'type': 'source', 'date': '2026-12-11', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-11-agent-automations-polish-approvals-rule-locks-4efe48dd","kind":"fix","migrationNotes":[]} -->
+
+- **`agent-automations`**: Align `AutomationModeSwitch` sizes (`sm`/`xs`) with sibling buttons, disable locked rule segments so `SkillPluginStudio` matches effective policy locks, supersede duplicate pending approvals on rerun, disable org-locked `Always allow` in `ToolApprovalCard`, and add `onDismiss` for deferring pending approvals.
+- **`list`**, **`suggestion`**: Align tracked-change gutter bars across headings and indented list items, including narrow mobile viewports.

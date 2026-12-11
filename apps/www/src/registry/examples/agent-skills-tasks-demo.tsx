@@ -1,6 +1,12 @@
 'use client';
 
-import { CalendarIcon, PlayIcon, SlidersHorizontalIcon } from 'lucide-react';
+import {
+  CalendarIcon,
+  ChevronUpIcon,
+  PlayIcon,
+  SlidersHorizontalIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import type { Value } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -17,7 +23,9 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   AGENT_AUTOMATION_AUTHOR_ID,
+  type AgentTaskRunDraft,
   type AgentTaskRunProducer,
+  type AgentToolCall,
   AutomationModeSwitch,
   ScheduledTasksPanel,
   SkillPluginStudio,
@@ -26,10 +34,12 @@ import {
 } from '@/registry/components/editor/agent-automations';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { CalloutKit } from '@/registry/components/editor/callout';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
+import { TableKit } from '@/registry/components/editor/table';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import { createDemoAutomationFixtures } from './values/agent-automations-presets';
@@ -46,84 +56,181 @@ const USERS = {
 const AUTOMATION_PLUGINS = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
+  ...CalloutKit,
   ...ListKit,
+  ...TableKit,
   ...SuggestionKit,
 ];
 
-const p = (text: string, props: Record<string, unknown> = {}) => ({
-  ...props,
-  children: [{ text }],
-  type: 'paragraph',
-});
+type Leaf = Readonly<{ bold?: true; code?: true; text: string }>;
+
+const leaves = (content: string | readonly Leaf[]) =>
+  typeof content === 'string' ? [{ text: content }] : [...content];
+const p = (
+  content: string | readonly Leaf[],
+  props: Record<string, unknown> = {}
+) => ({ ...props, children: leaves(content), type: 'paragraph' });
 const h = (text: string, level = 2) => ({
   children: [{ text }],
   level,
   type: 'heading',
 });
-const li = (text: string) => p(text, { indent: 1, listType: 'bulleted' });
+const li = (content: string | readonly Leaf[]) =>
+  p(content, { indent: 1, listType: 'bulleted' });
+const task = (content: string | readonly Leaf[], checked: boolean) =>
+  p(content, { checked, indent: 1, listType: 'task' });
+const row = (cells: readonly string[], header = false) => ({
+  children: cells.map((text) => ({
+    children: [p(text)],
+    header,
+    type: 'tableCell',
+  })),
+  type: 'tableRow',
+});
 
 const BRIEF_VALUE: Value = [
   h('Release Brief: Editor 52.4', 1),
-  p('Owner Priya Raman. Release candidate cut Monday, ships Thursday.'),
-  h('Highlights'),
-  li('Tables keep column widths when you paste from Sheets.'),
-  li('The review bar steps through suggestions with F7.'),
-  li('Markdown import keeps task list checkboxes.'),
-  h('Risks'),
-  p('Paste from Word still drops nested list numbering on Safari 18.'),
-  h('Rollout'),
-  p('10% of workspaces Wednesday, 100% Thursday after the go/no-go.'),
+  {
+    children: [
+      p([
+        { code: true, text: '$release-digest' },
+        { text: ' runs weekdays 09:00 UTC from ' },
+        { bold: true, text: 'GitHub' },
+        { text: ' and queues ' },
+        { code: true, text: '#releases' },
+        { text: ' in ' },
+        { bold: true, text: 'Slack' },
+        { text: '.' },
+      ]),
+    ],
+    type: 'callout',
+    variant: 'note',
+  },
+  {
+    children: [
+      row(['Rollout', 'When', 'Status'], true),
+      row(['10% teams', 'Wed', 'Scheduled']),
+      row(['100% teams', 'Thu', 'Pending']),
+    ],
+    type: 'table',
+  },
+  h('Go/no-go'),
+  task(
+    [
+      { text: 'Review scheduled changes with ' },
+      { code: true, text: 'F7' },
+      { text: '.' },
+    ],
+    false
+  ),
+  task(
+    [
+      { text: 'Word paste keeps nested lists on ' },
+      { bold: true, text: 'Safari 18' },
+      { text: '.' },
+    ],
+    false
+  ),
 ];
 
-// Stands in for a model call: the brief drafts a section and a Slack post;
-// the KPI run embeds a credential in its args so its approval is refused.
-const produceRun: AgentTaskRunProducer = ({ task }) =>
-  task.id === 'task_weekly_kpi'
-    ? {
-        blocks: [h('Weekly KPIs'), li('Activation 41%, up 2 points.')],
-        toolCalls: [
-          {
-            args: { authorization: 'Bearer tok_8f2c91d04ab7', window: '7d' },
-            connectorId: 'mcp-analytics',
-            toolName: 'mcp.query_metrics',
-          },
-        ],
-      }
-    : {
-        blocks: [
-          h('Merged since yesterday'),
-          li('Comments sidebar no longer jumps when a thread resolves.'),
-          li('Slash menu remembers the last block you inserted.'),
-          li('Large-table paste drops from 3.1s to 0.4s on 5,000 cells.'),
-        ],
-        toolCalls: [
-          {
-            args: { repo: 'acme/editor', state: 'merged' },
-            connectorId: 'github-main',
-            toolName: 'github.list_prs',
-          },
-          {
-            args: {
-              channel: '#releases',
-              text: 'Editor 52.4: 3 fixes merged, rollout starts Wednesday.',
-            },
-            baselineArgs: {
-              channel: '#releases',
-              text: 'Editor 52.4: rollout starts Wednesday.',
-            },
-            connectorId: 'slack-ops',
-            toolName: 'slack.post_message',
-          },
-        ],
-      };
+const releasesPost = (text: string, baseline: string): AgentToolCall => ({
+  args: { channel: '#releases', text },
+  baselineArgs: { channel: '#releases', text: baseline },
+  connectorId: 'slack-ops',
+  toolName: 'slack.post_message',
+});
+const LIST_PRS = {
+  args: { repo: 'acme/editor', state: 'merged' },
+  connectorId: 'github-main',
+  toolName: 'github.list_prs',
+};
+
+// Each brief run drafts the next tracked section and a #releases post diffed
+// against the previous one, so every click shows a fresh update.
+const BRIEF_RUNS: readonly [AgentTaskRunDraft, ...AgentTaskRunDraft[]] = [
+  {
+    blocks: [
+      h('Merged since yesterday'),
+      li('Comments sidebar no longer jumps when a thread resolves.'),
+      li([
+        { text: 'Large-table paste drops from ' },
+        { bold: true, text: '3.1s to 0.4s' },
+        { text: ' on 5,000 cells.' },
+      ]),
+    ],
+    toolCalls: [
+      LIST_PRS,
+      releasesPost(
+        'Editor 52.4: 2 fixes merged, rollout starts Wednesday.',
+        'Editor 52.4: rollout starts Wednesday.'
+      ),
+    ],
+  },
+  {
+    blocks: [
+      h('Merged since 09:00'),
+      li('Mobile toolbar no longer covers the caret on iOS 18.'),
+      li([
+        { text: 'DOCX export keeps ' },
+        { code: true, text: '<thead>' },
+        { text: ' rows on every page.' },
+      ]),
+    ],
+    toolCalls: [
+      LIST_PRS,
+      releasesPost(
+        'Editor 52.4: 4 fixes merged, 10% rollout Wednesday.',
+        'Editor 52.4: 2 fixes merged, rollout starts Wednesday.'
+      ),
+    ],
+  },
+  {
+    blocks: [
+      h('Go/no-go update'),
+      li([
+        { text: 'Safari 18 nested-list fix ' },
+        { bold: true, text: 'verified on staging' },
+        { text: '.' },
+      ]),
+      li('Error rate flat at 0.02% across the 10% cohort.'),
+    ],
+    toolCalls: [
+      LIST_PRS,
+      releasesPost(
+        'Editor 52.4: go for 100% rollout Thursday.',
+        'Editor 52.4: 4 fixes merged, 10% rollout Wednesday.'
+      ),
+    ],
+  },
+];
+
+// The KPI run embeds a credential in its args, so its approval is refused.
+const KPI_RUN: AgentTaskRunDraft = {
+  blocks: [h('Weekly KPIs'), li('Activation 41%, up 2 points.')],
+  toolCalls: [
+    {
+      args: { authorization: 'Bearer tok_8f2c91d04ab7', window: '7d' },
+      connectorId: 'mcp-analytics',
+      toolName: 'mcp.query_metrics',
+    },
+  ],
+};
 
 export function AgentSkillsTasksDemo() {
   const [railOpen, setRailOpen] = React.useState(true);
+  const [mobileApprovalOpen, setMobileApprovalOpen] = React.useState(false);
+  const [briefRuns, setBriefRuns] = React.useState(0);
   const editor = useCreateEditor({
     initialValue: BRIEF_VALUE,
     plugins: AUTOMATION_PLUGINS,
     userId: OWNER_ID,
   });
+  // Stands in for a model call.
+  const produceRun: AgentTaskRunProducer = ({ task: runTask }) => {
+    if (runTask.id === 'task_weekly_kpi') return KPI_RUN;
+    setBriefRuns((count) => count + 1);
+    return BRIEF_RUNS[briefRuns % BRIEF_RUNS.length] ?? BRIEF_RUNS[0];
+  };
   const automations = useAgentAutomations({
     ...FIXTURES,
     editor,
@@ -132,12 +239,26 @@ export function AgentSkillsTasksDemo() {
   const { pending, skills, tasks } = automations;
   const [briefTask] = tasks;
   const [skill] = skills;
+
+  // Open on a completed scheduled run. The ref keeps StrictMode's second
+  // effect pass from drafting a duplicate section and approval.
+  const seeded = React.useRef(false);
+  const runSeed = React.useEffectEvent(() => {
+    if (briefTask) void automations.run(briefTask);
+  });
+  React.useEffect(() => {
+    if (seeded.current) return;
+    seeded.current = true;
+    runSeed();
+  }, []);
+
   if (!briefTask || !skill) return null;
 
   const run = () => {
     void automations.run(briefTask);
     setRailOpen(true);
   };
+  const approval = railOpen ? pending[0] : undefined;
 
   return (
     <UserDirectoryProvider initialUsers={USERS}>
@@ -146,8 +267,8 @@ export function AgentSkillsTasksDemo() {
           className="flex h-full min-h-[640px] flex-col bg-background in-data-[block-preview]:min-h-0"
           data-slot="agent-skills-tasks-demo"
         >
-          <header className="flex h-12 shrink-0 items-center gap-1.5 border-b px-3">
-            <CalendarIcon className="size-4 shrink-0 text-muted-foreground" />
+          <header className="flex h-12 shrink-0 items-center gap-1 border-b px-2.5 sm:gap-1.5 sm:px-3">
+            <CalendarIcon className="hidden size-4 shrink-0 text-muted-foreground sm:block" />
             <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">
               Release Brief
               <span
@@ -229,31 +350,65 @@ export function AgentSkillsTasksDemo() {
             </Sheet>
           </header>
           <SuggestionReviewBar />
-          <div className="relative flex min-h-0 flex-1">
-            <EditorContainer className="flex-1 bg-background">
+          <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+            <EditorContainer className="min-h-0 flex-1 bg-background">
               <Editor
                 aria-label="Release Brief"
-                className="mx-auto max-w-3xl px-6 pt-8 pb-72 text-[16px] leading-[1.7] sm:px-12"
+                className="mx-auto max-w-3xl ps-6 pe-4 pt-1 pb-10 text-[15px] leading-[1.55] sm:px-10 sm:pt-2 sm:pb-14 sm:text-[15.5px] sm:leading-[1.6] [&_div:has(>[data-table-scroll-frame])]:md:pe-0 [&_h1]:mt-2 sm:[&_h1]:mt-4 [&_h2]:mt-4"
                 variant="none"
               />
             </EditorContainer>
-            {railOpen && pending[0] && (
+            {approval && (
               <aside
                 aria-label="Pending approval"
-                className="absolute right-3 bottom-3 left-3 z-10 flex flex-col items-end gap-1 sm:left-auto sm:w-96"
+                className="flex shrink-0 flex-col border-t bg-muted/40 lg:w-96 lg:overflow-y-auto lg:border-t-0 lg:border-l lg:p-4 xl:w-104"
               >
-                <ToolApprovalCard
-                  className="w-full"
-                  onDecide={automations.decide}
-                  request={pending[0]}
-                />
-                <Button
-                  onClick={() => setRailOpen(false)}
-                  size="xs"
-                  variant="ghost"
+                {!mobileApprovalOpen && (
+                  <div className="flex h-12 items-center gap-2 px-3 lg:hidden">
+                    <TriangleAlertIcon
+                      aria-hidden
+                      className="size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                    />
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs font-semibold">
+                      {approval.toolName}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      Approval required
+                    </span>
+                    <Button
+                      onClick={() => setMobileApprovalOpen(true)}
+                      size="xs"
+                      variant="outline"
+                    >
+                      Review
+                      <ChevronUpIcon />
+                    </Button>
+                  </div>
+                )}
+                <div
+                  className={
+                    mobileApprovalOpen
+                      ? 'flex flex-col gap-2 p-3 lg:p-0'
+                      : 'hidden flex-col gap-2 lg:flex'
+                  }
                 >
-                  Decide later in the inbox
-                </Button>
+                  <div className="hidden items-center justify-between text-xs font-medium text-muted-foreground lg:flex">
+                    <span className="tracking-wide uppercase">
+                      Pending approval
+                    </span>
+                    <span className="tabular-nums">
+                      {pending.length} in inbox
+                    </span>
+                  </div>
+                  <ToolApprovalCard
+                    onDecide={automations.decide}
+                    onDismiss={() => {
+                      setMobileApprovalOpen(false);
+                      setRailOpen(false);
+                    }}
+                    request={approval}
+                  />
+                </div>
               </aside>
             )}
           </div>

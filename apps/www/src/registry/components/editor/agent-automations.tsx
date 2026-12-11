@@ -7,6 +7,7 @@ import {
   GitBranchIcon,
   Link2Icon,
   ListTodoIcon,
+  LockIcon,
   MessageSquareIcon,
   PlayIcon,
   RefreshCwIcon,
@@ -431,7 +432,19 @@ export function useAgentAutomations({
   };
 
   const recordRun = (result: AgentAutomationRunResult) => {
-    setApprovals((current) => [...result.approvals, ...current]);
+    setApprovals((current) => {
+      const pendingKey = (item: ToolApprovalRequest) =>
+        `${item.taskId ?? ''}::${item.toolName}::${item.connector?.connectorId ?? ''}`;
+      const superseded = new Set(result.approvals.map(pendingKey));
+
+      return [
+        ...result.approvals,
+        ...current.filter(
+          (item) =>
+            item.status !== 'pending' || !superseded.has(pendingKey(item))
+        ),
+      ];
+    });
     setStatus(result.detail);
   };
   const patchTasks = (
@@ -526,10 +539,13 @@ const DIFF_CLASSES = {
 export function ToolApprovalCard({
   className,
   onDecide,
+  onDismiss,
   request,
 }: Readonly<{
   className?: string;
   onDecide?: (request: ToolApprovalRequest, choice: ToolApprovalChoice) => void;
+  /** Hides the card and leaves the request pending in the inbox. */
+  onDismiss?: () => void;
   request: ToolApprovalRequest;
 }>) {
   const titleId = React.useId();
@@ -639,24 +655,54 @@ export function ToolApprovalCard({
           aria-label="Decision"
         >
           <Button
+            className="px-2.5"
             disabled={secrets.hasSecrets}
             onClick={() => decide('approve-once')}
             size="sm"
           >
             Approve once
           </Button>
+          {isOrgLocked(evaluation) ? (
+            <Button
+              className="gap-1 px-2.5"
+              disabled
+              size="sm"
+              title="Locked by org policy"
+              variant="outline"
+            >
+              <LockIcon aria-hidden className="size-3" />
+              Always allow
+            </Button>
+          ) : (
+            <Button
+              disabled={secrets.hasSecrets}
+              onClick={() => decide('always-ask')}
+              size="sm"
+              title="Approve this call and keep asking on every future call"
+              variant="outline"
+            >
+              Always ask
+            </Button>
+          )}
           <Button
-            disabled={secrets.hasSecrets}
-            onClick={() => decide('always-ask')}
+            className="px-2.5"
+            onClick={() => decide('deny')}
             size="sm"
-            title="Approve this call and keep asking on every future call"
-            variant="outline"
+            variant="ghost"
           >
-            Always ask
-          </Button>
-          <Button onClick={() => decide('deny')} size="sm" variant="ghost">
             Deny
           </Button>
+          {onDismiss && (
+            <Button
+              className="ml-auto px-2 text-muted-foreground"
+              onClick={onDismiss}
+              size="sm"
+              title="Keep this request pending in the inbox"
+              variant="ghost"
+            >
+              Later
+            </Button>
+          )}
         </div>
       ) : (
         <p
@@ -678,34 +724,44 @@ export function ToolApprovalCard({
   );
 }
 
+/** Segments looser than `floor` are disabled; a Deny floor locks the control. */
 function RuleControl({
+  floor,
   label,
   onChange,
   value,
 }: Readonly<{
+  floor: ToolGovernanceDecision;
   label: string;
   onChange: (rule: ToolGovernanceDecision) => void;
   value: ToolGovernanceDecision;
 }>) {
   const name = React.useId();
+  const locked = floor === 'deny';
 
   return (
     <fieldset
-      className="inline-flex shrink-0 rounded-md border p-0.5"
+      className="inline-flex shrink-0 rounded-md border p-0.5 disabled:cursor-not-allowed disabled:opacity-60"
       data-slot="tool-rule-control"
+      data-state={locked ? 'locked' : undefined}
+      disabled={locked}
     >
       <legend className="sr-only">{label}</legend>
       {RULES.map((rule) => (
-        <label key={rule} className="cursor-pointer">
+        <label
+          key={rule}
+          className="cursor-pointer has-disabled:cursor-not-allowed"
+        >
           <input
             checked={value === rule}
             className="peer sr-only"
+            disabled={RULE_RANK[rule] < RULE_RANK[floor]}
             name={name}
             onChange={() => onChange(rule)}
             type="radio"
             value={rule}
           />
-          <span className="block rounded px-1.5 py-0.5 text-xs font-medium text-muted-foreground peer-checked:bg-primary peer-checked:text-primary-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+          <span className="block rounded px-1.5 py-0.5 text-xs font-medium text-muted-foreground peer-checked:bg-primary peer-checked:text-primary-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-disabled:not-peer-checked:opacity-50">
             {AUTOMATION_RULE_LABELS[rule]}
           </span>
         </label>
@@ -779,17 +835,22 @@ function ConnectorCard({
       </dl>
       <ul className="flex flex-col divide-y">
         {connector.tools.map((tool) => {
-          const requested = toolOverrides[tool.name] ?? tool.defaultDecision;
-          const evaluation = evaluateToolGovernance({
-            connector,
-            orgPolicy,
-            skill,
-            taskMode: executionMode,
-            taskOverrides: { [tool.name]: requested },
-            toolName: tool.name,
-            unattended: true,
-          });
-          const clamped = evaluation.effectiveRule !== requested;
+          const evaluate = (requested: ToolGovernanceDecision) =>
+            evaluateToolGovernance({
+              connector,
+              orgPolicy,
+              skill,
+              taskMode: executionMode,
+              taskOverrides: { [tool.name]: requested },
+              toolName: tool.name,
+              unattended: true,
+            });
+          const evaluation = evaluate(
+            toolOverrides[tool.name] ?? tool.defaultDecision
+          );
+          const floor = evaluate('auto').effectiveRule;
+          const atFloor =
+            RULE_RANK[floor] > 0 && evaluation.effectiveRule === floor;
 
           return (
             <li
@@ -806,26 +867,19 @@ function ConnectorCard({
               </span>
               <AutomationRiskPill risk={evaluation.effectiveRisk} />
               <RuleControl
+                floor={floor}
                 label={`${tool.label} approval rule`}
                 onChange={(rule) => onToolOverrideChange(tool.name, rule)}
-                value={requested}
+                value={evaluation.effectiveRule}
               />
-              {clamped && (
+              {atFloor && (
                 <span className="basis-full text-xs text-muted-foreground">
-                  {evaluation.nonLooseningClamped ? (
-                    <OrgPolicyLockBadge
-                      className="mr-1"
-                      title={evaluation.reason}
-                    >
-                      Locked to{' '}
-                      {AUTOMATION_RULE_LABELS[evaluation.effectiveRule]}
-                    </OrgPolicyLockBadge>
-                  ) : (
-                    <>
-                      Runs as {AUTOMATION_RULE_LABELS[evaluation.effectiveRule]}
-                      :{' '}
-                    </>
-                  )}
+                  <OrgPolicyLockBadge
+                    className="mr-1"
+                    title={evaluation.reason}
+                  >
+                    {floor === 'deny' ? 'Locked to Deny' : 'Auto off'}
+                  </OrgPolicyLockBadge>
                   {evaluation.reason}
                 </span>
               )}
@@ -1062,19 +1116,26 @@ export function SkillPluginStudio({
   );
 }
 
+/** `size` matches the `Button` size it sits beside. */
 export function AutomationModeSwitch({
   label,
   onChange,
+  size = 'sm',
   value,
 }: Readonly<{
   label: string;
   onChange: (mode: AutomationExecutionMode) => void;
+  size?: 'sm' | 'xs';
   value: AutomationExecutionMode;
 }>) {
   return (
     <div
       aria-label={label}
-      className="inline-flex shrink-0 rounded-md border p-0.5"
+      className={cn(
+        'inline-flex shrink-0 items-center rounded-md border bg-background p-0.5',
+        size === 'sm' ? 'h-8 shadow-xs' : 'h-6'
+      )}
+      data-size={size}
       data-slot="automation-mode-switch"
       data-state={value}
       role="group"
@@ -1083,7 +1144,10 @@ export function AutomationModeSwitch({
         <button
           key={mode}
           aria-pressed={value === mode}
-          className="rounded px-1.5 py-0.5 text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+          className={cn(
+            'inline-flex h-full items-center rounded-sm text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-primary aria-pressed:text-primary-foreground',
+            size === 'sm' ? 'px-2 sm:px-2.5 sm:text-sm' : 'px-1.5'
+          )}
           onClick={() => onChange(mode)}
           type="button"
         >
@@ -1392,6 +1456,7 @@ export function ScheduledTasksPanel({
                       onChange={(executionMode) =>
                         updateTask(task.id, { executionMode })
                       }
+                      size="xs"
                       value={task.executionMode}
                     />
                     <Button

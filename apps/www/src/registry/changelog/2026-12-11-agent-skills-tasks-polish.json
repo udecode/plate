@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-agent-skills-tasks-polish",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-agent-skills-tasks-polish.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish agent automations approvals, rule locks, and suggestion gutter alignment",
+  "targets": [
+    {
+      "name": "agent-automations",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-automations.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "list",
+      "files": ["apps/www/src/registry/components/editor/list.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion",
+      "files": ["apps/www/src/registry/components/editor/suggestion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-agent-automations-polish-approvals-rule-locks-4efe48dd",
+      "kind": "fix",
+      "summary": "Align `AutomationModeSwitch` sizes (`sm`/`xs`) with sibling buttons, disable locked rule segments so `SkillPluginStudio` matches effective policy locks, supersede duplicate pending approvals on rerun, disable org-locked `Always allow` in `ToolApprovalCard`, and add `onDismiss` for deferring pending approvals.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-automations"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-agent-skills-tasks-polish",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-agent-skills-tasks-polish-2",
+      "kind": "behavior",
+      "summary": "Align tracked-change gutter bars across headings and indented list items, including narrow mobile viewports.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["list", "suggestion"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-agent-skills-tasks-polish",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -35,6 +35,10 @@ export const ListKit = [
           const marker = element
             ? editor.plugin(ListPlugin).read.marker(element)
             : undefined;
+          const indent =
+            typeof element?.indent === 'number' && element.indent > 0
+              ? element.indent
+              : 0;
 
           return {
             ...props,
@@ -42,6 +46,9 @@ export const ListKit = [
             role: 'listitem',
             style: {
               ...props.style,
+              ...(indent > 0 && {
+                '--editor-indent-start': `${indent * 24}px`,
+              }),
               display: 'list-item',
               listStyleType: marker?.cssStyle ?? element?.listStyle,
             },

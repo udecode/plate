@@ -44,7 +44,7 @@ export function createDemoAutomationFixtures(): Readonly<{
     connectorId: 'github-main',
     credentialRevision: 1,
     endpointOrigin: 'https://api.github.com',
-    grantedScopes: ['repo:read', 'pull_requests:write'],
+    grantedScopes: ['repo:read'],
     kind: 'github' as const,
     label: 'GitHub',
     providerAccountId: 'github:acme-org',
