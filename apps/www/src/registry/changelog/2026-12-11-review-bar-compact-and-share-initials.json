@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "fix",
-  "summary": "Neutralize AI icon and compact narrow SuggestionReviewBar; use two-letter initials in DocumentShareDialog",
+  "summary": "Neutralize AI icon and compact narrow SuggestionReviewBar; polish DocumentShareDialog initials, avatar tokens, and mobile invite wrap",
   "targets": [
     {
       "name": "suggestion-review-bar",
@@ -36,7 +36,7 @@
     {
       "id": "2026-12-11-suggestion-review-bar-neutralize-ai-icon-compact-5d3006f0",
       "kind": "fix",
-      "summary": "Neutralize AI icon and compact narrow SuggestionReviewBar; use two-letter initials in DocumentShareDialog",
+      "summary": "Neutralize AI icon and compact narrow SuggestionReviewBar; use two-letter initials with muted bordered avatars and mobile wrapping invite input in DocumentShareDialog",
       "details": [],
       "migrationNotes": [],
       "targets": ["suggestion-review-bar", "doc-share"],

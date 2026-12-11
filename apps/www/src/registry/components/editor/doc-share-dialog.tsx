@@ -396,12 +396,12 @@ function ShareMembersSection({
       <SectionTitle>People with access</SectionTitle>
       {canManage ? (
         <form
-          className="flex items-center gap-2"
+          className="flex flex-wrap items-center gap-2"
           onSubmit={(event) => void invite(event)}
         >
           <Input
             aria-label="Email address"
-            className="h-8 min-w-0 flex-1"
+            className="h-8 min-w-0 flex-1 basis-full sm:basis-auto"
             disabled={pending}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="name@company.com"
@@ -450,7 +450,7 @@ function ShareMembersSection({
               <div className="flex items-center gap-2">
                 <span
                   aria-hidden
-                  className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium"
+                  className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs font-medium text-muted-foreground"
                 >
                   {getUserInitials(
                     member.name ?? member.email ?? member.actorId
