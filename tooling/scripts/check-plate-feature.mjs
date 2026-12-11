@@ -13,6 +13,8 @@ const flowModePattern =
   /^(?:(?:#{2,6}[ \t]+Flow mode(?::[ \t]*|[ \t]*(?=\r?\n))|(?:\*\*)?Flow mode:(?:\*\*)?[ \t]*)(?:\r?\n[ \t]*)*(?:-[ \t]*)?([^\r\n]+))$/m;
 const manifestHeadingPattern =
   /^(?:#{2,6}[ \t]+Feature Manifest:?|(?:\*\*)?Feature Manifest:(?:\*\*)?)[ \t]*$/gm;
+const packageBoundaryHeadingPattern =
+  /^(?:#{2,6}[ \t]+Package boundary contract\b[^\r\n]*|(?:\*\*)?Package boundary contract(?:\*\*)?[^\r\n]*:)[ \t]*$/gim;
 const atxHeadingPattern = /^[ \t]{0,3}#{1,6}[ \t]+\S/;
 const setextUnderlinePattern = /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*$/;
 const legacyLabelPattern =
@@ -26,7 +28,16 @@ const expectedHeaders = [
   'Proof',
   'Status',
 ];
+const expectedPackageBoundaryHeaders = ['Contract', 'Decision', 'Evidence'];
 const scriptPath = fileURLToPath(import.meta.url);
+
+export const requiredPackageBoundaryContracts = [
+  'shared Plate host',
+  'Plite ownership',
+  'external dependency ownership',
+  'entrypoint runtime',
+  'Oxlint coverage',
+];
 
 export const requiredSurfaces = [
   'API',
@@ -232,17 +243,28 @@ const hasExcludedPlaceholder = (value) => {
   return false;
 };
 
-const isExpectedHeader = (cells) =>
+const isExpectedHeader = (cells, headers = expectedHeaders) =>
   cells !== null &&
-  cells.length === expectedHeaders.length &&
-  expectedHeaders.every((name, index) => cells[index] === name);
+  cells.length === headers.length &&
+  headers.every((name, index) => cells[index] === name);
 
 const isHeadingMatch = (text) => /^[ \t]{0,3}#{2,6}[ \t]+/.test(text);
 
-const readTable = (source, label) => {
-  const rawMatches = [...source.matchAll(manifestHeadingPattern)];
+const readTable = (
+  source,
+  label,
+  {
+    headingPattern = manifestHeadingPattern,
+    headers = expectedHeaders,
+    optional = false,
+  } = {}
+) => {
+  const rawMatches = [...source.matchAll(headingPattern)];
 
-  if (rawMatches.length === 0) throw new Error(`Missing ${label}`);
+  if (rawMatches.length === 0) {
+    if (optional) return null;
+    throw new Error(`Missing ${label}`);
+  }
 
   // A `## Feature Manifest` section may wrap `Flow mode:` and a `Feature Manifest:` label before the table.
   const matches = rawMatches.filter((current, idx) => {
@@ -289,10 +311,10 @@ const readTable = (source, label) => {
   if (tableStart === -1) throw new Error(`Missing ${label} table.`);
 
   const headerCells = splitRow(lines[tableStart]);
-  if (!isExpectedHeader(headerCells)) {
+  if (!isExpectedHeader(headerCells, headers)) {
     throw new Error(`Malformed ${label} header: ${lines[tableStart]}`);
   }
-  if (!isSeparatorRow(lines[tableStart + 1], expectedHeaders.length)) {
+  if (!isSeparatorRow(lines[tableStart + 1], headers.length)) {
     throw new Error(`Malformed ${label} separator.`);
   }
 
@@ -300,7 +322,7 @@ const readTable = (source, label) => {
   for (const line of lines.slice(tableStart + 2)) {
     if (!line.trim().startsWith('|')) break;
     const cells = splitRow(line);
-    if (!cells || cells.length !== expectedHeaders.length) {
+    if (!cells || cells.length !== headers.length) {
       throw new Error(`Malformed ${label} row: ${line}`);
     }
     rows.push(cells);
@@ -387,6 +409,60 @@ export const validateFeaturePlan = (source) => {
       if (bySurface.get(surface)?.[1] !== 'no') {
         errors.push(`${flowMode}: ${surface} must be excluded.`);
       }
+    }
+  }
+
+  let boundaryRows = null;
+  try {
+    boundaryRows = readTable(stripped, 'Package boundary contract', {
+      headers: expectedPackageBoundaryHeaders,
+      headingPattern: packageBoundaryHeadingPattern,
+      optional: true,
+    });
+  } catch (error) {
+    errors.push(error.message);
+  }
+
+  if (boundaryRows) {
+    const packageApplies = bySurface.get('Package')?.[1];
+    const byContract = new Map(boundaryRows.map((row) => [row[0], row]));
+    if (byContract.size !== boundaryRows.length) {
+      errors.push('Package boundary contract contains duplicate rows.');
+    }
+    for (const contract of requiredPackageBoundaryContracts) {
+      const row = byContract.get(contract);
+      if (!row) {
+        errors.push(`Missing Package boundary contract row: ${contract}`);
+        continue;
+      }
+      const [, decision, evidence] = row;
+      if (packageApplies === 'yes') {
+        const allowNa = contract === 'Oxlint coverage';
+        const validCell = (value) =>
+          isResolved(value) || (allowNa && isValidNotApplicable(value));
+        if (!validCell(decision) || !validCell(evidence)) {
+          errors.push(
+            `Package boundary contract (${contract}): requires concrete decision and evidence when Package applies.`
+          );
+        }
+      } else if (
+        packageApplies === 'no' &&
+        (!isValidNotApplicable(decision) || !isValidNotApplicable(evidence))
+      ) {
+        errors.push(
+          `Package boundary contract (${contract}): excluded Package requires N/A: <reason> in Decision and Evidence.`
+        );
+      }
+    }
+    const extraContracts = boundaryRows
+      .map(([contract]) => contract)
+      .filter(
+        (contract) => !requiredPackageBoundaryContracts.includes(contract)
+      );
+    if (extraContracts.length > 0) {
+      errors.push(
+        `Unexpected Package boundary contract rows: ${extraContracts.join(', ')}`
+      );
     }
   }
 

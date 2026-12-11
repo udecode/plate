@@ -634,6 +634,7 @@ export const steps = [
         'docs/editor-issue-harvester/',
         'docs/editor-test-harvester/',
         'docs/plans/topics/ceo-queue.json',
+        'docs/plans/topics/product-radar.map.json',
         'docs/sync/shadcn/deltas.json',
         'docs/sync/shadcn/status.json',
         'skills/plate/',
@@ -646,6 +647,7 @@ export const steps = [
         'tooling/scripts/fix-red-first.mjs',
         'tooling/scripts/notify.mjs',
         'tooling/scripts/private-files.mjs',
+        'tooling/scripts/radar/radar.mjs',
         'tooling/scripts/registry-copies.mjs',
         'tooling/scripts/release-channel.mjs'
       )(files) ||
