@@ -52,25 +52,40 @@ export type NodeKind = 'element' | 'text';
 export const PREPARED_SOURCE_TOKEN = Symbol('prepared-source-token');
 export const CLAIMED_PREPARED_SOURCES = new WeakSet<object>();
 
-export const claimPreparedNodeSlice = (nodes: readonly JsonNode[]) => {
-  const claimed: object[] = [];
-  const local = new WeakSet<object>();
+export const claimNodeSubtree = (
+  nodes: readonly JsonNode[],
+  target: WeakSet<object>,
+  reject?: (node: JsonNode) => boolean
+): JsonNode[] | null => {
+  const claimed: JsonNode[] = [];
   const collect = (node: JsonNode): boolean => {
-    if (local.has(node) || CLAIMED_PREPARED_SOURCES.has(node)) return false;
+    if (target.has(node) || reject?.(node)) return false;
 
-    local.add(node);
+    target.add(node);
     claimed.push(node);
 
-    return !isElementNode(node) || node.children.every(collect);
+    if (isElementNode(node)) {
+      for (const child of node.children) {
+        if (!collect(child)) return false;
+      }
+    }
+
+    return true;
   };
 
-  if (!nodes.every(collect)) return false;
-  claimed.forEach((node) => {
-    CLAIMED_PREPARED_SOURCES.add(node);
-  });
+  for (const node of nodes) {
+    if (!collect(node)) {
+      for (const item of claimed) target.delete(item);
 
-  return true;
+      return null;
+    }
+  }
+
+  return claimed;
 };
+
+export const claimPreparedNodeSlice = (nodes: readonly JsonNode[]) =>
+  claimNodeSubtree(nodes, CLAIMED_PREPARED_SOURCES) !== null;
 
 export type OpenToken = {
   // The encoding a prepared token came from. A weak map from each token to
@@ -284,10 +299,8 @@ const normalizeTokens = (tokens: readonly JsonToken[]) => {
           previous.text + token.text
         );
       } else {
-        normalized.push(textToken(token.text));
+        normalized.push(token);
       }
-    } else if (token.kind === 'open') {
-      normalized.push(token);
     } else {
       normalized.push(token);
     }
@@ -313,6 +326,10 @@ const DOCUMENT_SLICE_OFFSETS = new WeakMap<
 export const DOCUMENT_SLICE_PREPARED_NODES = new WeakMap<
   PreparedTokenSlice,
   PreparedNodeSlice
+>();
+const DOCUMENT_SLICE_LAZY_NODES = new WeakMap<
+  PreparedTokenSlice,
+  readonly JsonNode[]
 >();
 export const DOCUMENT_SLICE_DEFERRED_VIEWS = new WeakMap<
   PreparedTokenSlice,
@@ -360,10 +377,12 @@ export const getPreparedDocumentNodeKey = (
 
   for (let depth = 0; depth < path.length; depth++) {
     const index = path[depth];
-    const node = children.at(index);
+    const found = children.atWithStart(index);
 
-    if (!node) return null;
-    position += children.startOf(index);
+    if (!found) return null;
+    const node = found.item;
+
+    position += found.start;
 
     if (depth === path.length - 1) {
       return (
@@ -418,7 +437,11 @@ export class PreparedTokenSlice {
       source: PreparedTokenSlice;
       to: number;
     }>,
-    runtimeNodeKeys?: ReadonlyMap<number, NodeKey>
+    runtimeNodeKeys?: ReadonlyMap<number, NodeKey>,
+    lazyNodes?: Readonly<{
+      length: number;
+      nodes: readonly JsonNode[];
+    }>
   ) {
     const source = normalized ? Object.freeze(tokens) : normalizeTokens(tokens);
     let length = 0;
@@ -426,6 +449,9 @@ export class PreparedTokenSlice {
     if (preparedNodes) {
       length = preparedNodes.index.totalLength;
       DOCUMENT_SLICE_PREPARED_NODES.set(this, preparedNodes);
+    } else if (lazyNodes) {
+      ({ length } = lazyNodes);
+      DOCUMENT_SLICE_LAZY_NODES.set(this, lazyNodes.nodes);
     } else if (deferredView) {
       length = deferredView.to - deferredView.from;
       DOCUMENT_SLICE_DEFERRED_VIEWS.set(this, deferredView);
@@ -433,14 +459,7 @@ export class PreparedTokenSlice {
       DOCUMENT_SLICE_TOKENS.set(this, EMPTY_TOKENS);
       DOCUMENT_SLICE_OFFSETS.set(this, EMPTY_OFFSETS);
     } else {
-      const offsets: number[] = [];
-
-      for (const token of source) {
-        offsets.push(length);
-        length += tokenLength(token);
-      }
-      DOCUMENT_SLICE_TOKENS.set(this, source);
-      DOCUMENT_SLICE_OFFSETS.set(this, Object.freeze(offsets));
+      length = this.storeTokens(source);
     }
 
     if (runtimeNodeKeys && runtimeNodeKeys.size > 0) {
@@ -461,42 +480,41 @@ export class PreparedTokenSlice {
     return this.materializeTokens();
   }
 
+  private storeTokens(tokens: readonly JsonToken[]) {
+    const offsets = new Array<number>(tokens.length);
+    let length = 0;
+
+    for (let i = 0; i < tokens.length; i += 1) {
+      offsets[i] = length;
+      length += tokenLength(tokens[i]);
+    }
+    DOCUMENT_SLICE_TOKENS.set(this, tokens);
+    DOCUMENT_SLICE_OFFSETS.set(this, Object.freeze(offsets));
+
+    return length;
+  }
+
   private materializeTokens() {
     const cached = DOCUMENT_SLICE_TOKENS.get(this);
 
     if (cached) return cached;
     const deferred = DOCUMENT_SLICE_DEFERRED_VIEWS.get(this);
+    let tokens: readonly JsonToken[];
 
     if (deferred) {
-      const { tokens } = deferred.source.sliceMaterialized(
+      ({ tokens } = deferred.source.sliceMaterialized(
         deferred.from,
         deferred.to
-      );
-      const offsets: number[] = [];
-      let length = 0;
+      ));
+    } else {
+      const lazyNodes = DOCUMENT_SLICE_LAZY_NODES.get(this);
+      const sourceNodes =
+        lazyNodes ?? DOCUMENT_SLICE_PREPARED_NODES.get(this)?.nodes;
 
-      for (const token of tokens) {
-        offsets.push(length);
-        length += tokenLength(token);
-      }
-      DOCUMENT_SLICE_TOKENS.set(this, tokens);
-      DOCUMENT_SLICE_OFFSETS.set(this, Object.freeze(offsets));
-
-      return tokens;
+      if (!sourceNodes) return EMPTY_TOKENS;
+      tokens = Object.freeze(encodeTrustedNodes(sourceNodes, !lazyNodes));
     }
-    const prepared = DOCUMENT_SLICE_PREPARED_NODES.get(this);
-
-    if (!prepared) return EMPTY_TOKENS;
-    const tokens = Object.freeze(encodeTrustedNodes(prepared.nodes, true));
-    const offsets: number[] = [];
-    let length = 0;
-
-    for (const token of tokens) {
-      offsets.push(length);
-      length += tokenLength(token);
-    }
-    DOCUMENT_SLICE_TOKENS.set(this, tokens);
-    DOCUMENT_SLICE_OFFSETS.set(this, Object.freeze(offsets));
+    this.storeTokens(tokens);
 
     return tokens;
   }
@@ -504,33 +522,28 @@ export class PreparedTokenSlice {
   static fromJSON(json: readonly JsonTokenData[]) {
     assertEditorJsonValue(json, 'Token slice JSON');
 
-    if (!Array.isArray(json)) {
+    const fail = (): never => {
       throw new Error('Invalid token slice JSON.');
-    }
+    };
+
+    if (!Array.isArray(json)) fail();
 
     const tokens = json.map((token): JsonToken => {
-      if (!isRecord(token)) throw new Error('Invalid token slice JSON.');
-
+      if (!isRecord(token)) fail();
       if (token.kind === 'text' && typeof token.text === 'string') {
         return textToken(token.text);
       }
-
       if (
-        token.kind === 'close' &&
+        (token.kind === 'close' || token.kind === 'open') &&
         (token.nodeKind === 'element' || token.nodeKind === 'text')
       ) {
-        return closeToken(token.nodeKind);
+        if (token.kind === 'close') return closeToken(token.nodeKind);
+        if (isRecord(token.props)) {
+          return openToken(token.nodeKind, token.props);
+        }
       }
 
-      if (
-        token.kind === 'open' &&
-        (token.nodeKind === 'element' || token.nodeKind === 'text') &&
-        isRecord(token.props)
-      ) {
-        return openToken(token.nodeKind, token.props);
-      }
-
-      throw new Error('Invalid token slice JSON.');
+      return fail();
     });
 
     return new PreparedTokenSlice(tokens);
@@ -585,6 +598,21 @@ export class PreparedTokenSlice {
   }
 
   /**
+   * Wrap already detached, frozen nodes with a known token length and defer
+   * token encoding until `.tokens` or `.offsets` is read.
+   *
+   * @internal
+   */
+  static fromLazyNodes(nodes: readonly JsonNode[], length: number) {
+    if (nodes.length === 0 || length === 0) return PreparedTokenSlice.empty;
+
+    return new PreparedTokenSlice([], true, undefined, undefined, undefined, {
+      length,
+      nodes,
+    });
+  }
+
+  /**
    * Encode immutable nodes already owned by an indexed document.
    *
    * @internal
@@ -598,12 +626,15 @@ export class PreparedTokenSlice {
   }
 
   withNodeKeys(nodeKeys: ReadonlyMap<number, NodeKey>) {
+    const lazyNodes = DOCUMENT_SLICE_LAZY_NODES.get(this);
+
     return new PreparedTokenSlice(
       DOCUMENT_SLICE_TOKENS.get(this) ?? [],
       true,
       DOCUMENT_SLICE_PREPARED_NODES.get(this),
       DOCUMENT_SLICE_DEFERRED_VIEWS.get(this),
-      nodeKeys
+      nodeKeys,
+      lazyNodes ? { length: this.length, nodes: lazyNodes } : undefined
     );
   }
 
@@ -627,15 +658,7 @@ export class PreparedTokenSlice {
       for (const [offset, nodeKey] of getDocumentSliceNodeKeys(slice)) {
         runtimeNodeKeys.set(position + offset, nodeKey);
       }
-      for (const token of slice.tokens) {
-        const previous = tokens.at(-1);
-
-        if (previous?.kind === 'text' && token.kind === 'text') {
-          tokens[tokens.length - 1] = textToken(previous.text + token.text);
-        } else {
-          tokens.push(token);
-        }
-      }
+      for (const token of slice.tokens) tokens.push(token);
       position += slice.length;
     }
 
@@ -643,7 +666,7 @@ export class PreparedTokenSlice {
       ? PreparedTokenSlice.empty
       : new PreparedTokenSlice(
           tokens,
-          true,
+          false,
           undefined,
           undefined,
           runtimeNodeKeys
@@ -674,28 +697,15 @@ export class PreparedTokenSlice {
 
     const deferred = DOCUMENT_SLICE_DEFERRED_VIEWS.get(this);
 
-    if (deferred) {
+    if (deferred || DOCUMENT_SLICE_PREPARED_NODES.has(this)) {
       return new PreparedTokenSlice(
         [],
         true,
         undefined,
         {
-          from: deferred.from + from,
-          source: deferred.source,
-          to: deferred.from + to,
-        },
-        runtimeNodeKeys
-      );
-    }
-    if (DOCUMENT_SLICE_PREPARED_NODES.has(this)) {
-      return new PreparedTokenSlice(
-        [],
-        true,
-        undefined,
-        {
-          from,
-          source: this,
-          to,
+          from: (deferred?.from ?? 0) + from,
+          source: deferred?.source ?? this,
+          to: (deferred?.from ?? 0) + to,
         },
         runtimeNodeKeys
       );
@@ -783,17 +793,27 @@ export const nodeProps = (node: JsonNode) => {
   return props;
 };
 
-export const encodeTrustedNodes = (
+const encodeNodeList = (
   nodes: readonly JsonNode[],
-  prepared: boolean
+  prepared: boolean,
+  validate: boolean
 ) => {
+  if (validate) assertEditorJsonValue(nodes, 'Document nodes');
+
   const tokens: JsonToken[] = [];
   let position = 0;
 
-  const encode = (node: JsonNode) => {
+  const encode = (node: JsonNode): boolean => {
+    if (validate) assertJsonNodeShallow(node);
+
     const from = position;
-    const kind: NodeKind = isTextNode(node) ? 'text' : 'element';
+    const isText = isTextNode(node);
+    const kind: NodeKind = isText ? 'text' : 'element';
     const openIndex = tokens.length;
+    let immutable = !validate || isStructurallyImmutable(node);
+    const props = immutable
+      ? Object.freeze(nodeProps(node))
+      : cloneFrozen(nodeProps(node));
     const open: OpenToken = {
       ...(prepared
         ? {
@@ -805,36 +825,49 @@ export const encodeTrustedNodes = (
         : {}),
       kind: 'open',
       nodeKind: kind,
-      props: Object.freeze(nodeProps(node)),
+      props,
     };
 
     tokens.push(open);
     position += 1;
 
-    if (isTextNode(node)) {
+    if (isText) {
       if (node.text.length > 0) {
         tokens.push(textToken(node.text));
         position += node.text.length;
       }
+    } else if (isElementNode(node)) {
+      if (validate) immutable &&= isStructurallyImmutable(node.children);
+      for (const child of node.children) immutable = encode(child) && immutable;
     } else {
-      node.children.forEach(encode);
+      throw new Error('A JSON node must contain either text or children.');
     }
 
     tokens.push(closeToken(kind));
     position += 1;
-    open.sourceLength = position - from;
-    open.sourceNode = node;
-    open.sourceTokenCount = tokens.length - openIndex;
+
+    if (immutable) {
+      open.sourceLength = position - from;
+      open.sourceNode = node;
+      open.sourceTokenCount = tokens.length - openIndex;
+    }
     Object.freeze(open);
+
+    return immutable;
   };
 
-  nodes.forEach(encode);
+  for (const node of nodes) encode(node);
   countCoreWork('encodedTokens', tokens.length);
 
   return tokens;
 };
 
-function assertJsonNodeShallow(node: unknown): asserts node is JsonNode {
+export const encodeTrustedNodes = (
+  nodes: readonly JsonNode[],
+  prepared: boolean
+) => encodeNodeList(nodes, prepared, false);
+
+export function assertJsonNodeShallow(node: unknown): asserts node is JsonNode {
   if (!isRecord(node)) throw new Error('A JSON node must be an object.');
 
   const hasText = Object.hasOwn(node, 'text');
@@ -860,53 +893,6 @@ export function assertJsonNode(node: unknown): asserts node is JsonNode {
   }
 }
 
-export const encodeNodes = (nodes: readonly JsonNode[]) => {
-  assertEditorJsonValue(nodes, 'Document nodes');
-
-  const tokens: JsonToken[] = [];
-  let position = 0;
-
-  const encode = (node: JsonNode): boolean => {
-    assertJsonNodeShallow(node);
-
-    const from = position;
-    const kind: NodeKind = isTextNode(node) ? 'text' : 'element';
-    const openIndex = tokens.length;
-    let immutable = isStructurallyImmutable(node);
-
-    tokens.push(openToken(kind, nodeProps(node)));
-    position += 1;
-
-    if (isTextNode(node)) {
-      if (node.text.length > 0) {
-        tokens.push(textToken(node.text));
-        position += node.text.length;
-      }
-    } else if (isElementNode(node)) {
-      immutable &&= isStructurallyImmutable(node.children);
-      for (const child of node.children) immutable = encode(child) && immutable;
-    } else {
-      throw new Error('A JSON node must contain either text or children.');
-    }
-
-    tokens.push(closeToken(kind));
-    position += 1;
-
-    if (immutable) {
-      tokens[openIndex] = openToken(kind, nodeProps(node), {
-        length: position - from,
-        node,
-        tokenCount: tokens.length - openIndex,
-      });
-    }
-
-    return immutable;
-  };
-
-  nodes.forEach(encode);
-  countCoreWork('encodedTokens', tokens.length);
-
-  return {
-    slice: PreparedTokenSlice.fromTokens(tokens),
-  };
-};
+export const encodeNodes = (nodes: readonly JsonNode[]) => ({
+  slice: PreparedTokenSlice.fromTokens(encodeNodeList(nodes, false, true)),
+});

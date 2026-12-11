@@ -1,4 +1,9 @@
-import { type ChildRun, normalizeChildRuns } from '../core/change/child-runs';
+import {
+  normalizeChildRuns,
+  type PathTrie,
+  pathTrie,
+  TRIE_VALUE,
+} from '../core/change/child-runs';
 import type { JsonNode } from '../core/change/tokens';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { keepElementIds } from '../core/element-id';
@@ -30,6 +35,24 @@ import {
 import type { NodeReplaceChildrenOptions } from '../interfaces/transforms/node';
 import { getNodeKeyForNode, setNodeKey } from '../utils/node-keys';
 
+const mapChanged = <T>(
+  items: readonly T[],
+  fn: (item: T) => T
+): readonly T[] => {
+  let changed: T[] | null = null;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const next = fn(items[i]);
+
+    if (next !== items[i]) {
+      changed ??= items.slice();
+      changed[i] = next;
+    }
+  }
+
+  return changed ?? items;
+};
+
 const mintMissingElementIds = (
   editor: AnyEditor,
   owner: AnyEditor,
@@ -48,24 +71,14 @@ const mintMissingElementIds = (
     if (!NodeApi.isElement(node)) return node;
 
     const needsId = !Object.hasOwn(node, reservedIdKey);
-    let nextChildren: Descendant[] | null = null;
+    const nextChildren = mapChanged(node.children, fill);
 
-    for (let i = 0; i < node.children.length; i += 1) {
-      const child = node.children[i];
-      const nextChild = fill(child);
-
-      if (nextChild !== child) {
-        if (!nextChildren) nextChildren = node.children.slice();
-        nextChildren[i] = nextChild;
-      }
-    }
-
-    if (!needsId && !nextChildren) return node;
+    if (!needsId && nextChildren === node.children) return node;
 
     const nextNode: Descendant = {
       ...node,
       ...(needsId ? { [reservedIdKey]: compiled.elementIdMint.next() } : {}),
-      ...(nextChildren ? { children: nextChildren } : {}),
+      ...(nextChildren !== node.children ? { children: nextChildren } : {}),
     };
     const existingKey = getNodeKeyForNode(node, owner, lane);
 
@@ -76,18 +89,7 @@ const mintMissingElementIds = (
     return nextNode;
   };
 
-  let changed: Descendant[] | null = null;
-
-  for (let i = 0; i < nodes.length; i += 1) {
-    const next = fill(nodes[i]);
-
-    if (next !== nodes[i]) {
-      if (!changed) changed = nodes.slice();
-      changed[i] = next;
-    }
-  }
-
-  return changed ?? nodes;
+  return mapChanged(nodes, fill);
 };
 
 const getParentChildren = <V extends Value>(
@@ -160,9 +162,6 @@ const findNewNodes = (
   return { found, hasExistingKeys };
 };
 
-const pathKeyOf = (path: readonly number[]) =>
-  path.length === 0 ? '' : path.join(',');
-
 const isDisjointSiblingParents = (
   runs: ReadonlyArray<Readonly<{ path: Path }>>
 ): boolean => {
@@ -209,21 +208,20 @@ type SpliceRunMeta = Readonly<{
   delta: number;
   index: number;
   order: number;
-  parentKey: string;
   path: Path;
   removeCount: number;
 }>;
 
 const resolvePostEditSplicePlacement = (
-  runsByParent: ReadonlyMap<string, readonly SpliceRunMeta[]>,
+  runsByParent: PathTrie<SpliceRunMeta[]>,
   target: SpliceRunMeta
 ): Readonly<{ index: number; path: Path }> => {
   let shiftedPath: number[] | null = null;
 
   for (let depth = 0; depth < target.path.length; depth += 1) {
-    const ancestorRuns = runsByParent.get(
-      depth === 0 ? '' : pathKeyOf(target.path.slice(0, depth))
-    );
+    const ancestorRuns = pathTrie(runsByParent, target.path, false, depth)?.get(
+      TRIE_VALUE
+    ) as readonly SpliceRunMeta[] | undefined;
 
     if (!ancestorRuns) continue;
 
@@ -242,7 +240,9 @@ const resolvePostEditSplicePlacement = (
     }
   }
 
-  const sameParentRuns = runsByParent.get(target.parentKey);
+  const sameParentRuns = pathTrie(runsByParent, target.path)?.get(
+    TRIE_VALUE
+  ) as readonly SpliceRunMeta[] | undefined;
   let indexShift = 0;
 
   if (sameParentRuns && sameParentRuns.length > 1) {
@@ -302,33 +302,14 @@ const detachLiveOrDuplicateNodes = (
     seenInserted.add(node);
     if (!ElementApi.isElement(node)) return node;
 
-    let nextChildren: Descendant[] | null = null;
+    const nextChildren = mapChanged(node.children, visit);
 
-    for (let i = 0; i < node.children.length; i += 1) {
-      const child = node.children[i];
-      const nextChild = visit(child);
-
-      if (nextChild !== child) {
-        nextChildren ??= node.children.slice();
-        nextChildren[i] = nextChild;
-      }
-    }
-
-    return nextChildren ? { ...node, children: nextChildren } : node;
+    return nextChildren !== node.children
+      ? { ...node, children: nextChildren }
+      : node;
   };
 
-  let changed: Descendant[] | null = null;
-
-  for (let i = 0; i < nodes.length; i += 1) {
-    const next = visit(nodes[i]);
-
-    if (next !== nodes[i]) {
-      changed ??= nodes.slice();
-      changed[i] = next;
-    }
-  }
-
-  return { hasExistingKeys, nodes: changed ?? nodes };
+  return { hasExistingKeys, nodes: mapChanged(nodes, visit) };
 };
 
 export const replaceChildSplices = <
@@ -448,73 +429,56 @@ export const replaceChildSplices = <
     return;
   }
 
-  const finalRuns: ChildRun[] = normalizedRuns.map((r) => ({
-    children: r.children,
-    index: r.index,
-    path: r.path,
-    removeCount: r.removeCount,
-  }));
   const storedCopies: Array<{ path: Path; source: Descendant }> = [];
   const disjointFinal =
     candidateDisjoint || isDisjointSiblingParents(normalizedRuns);
+  let runsByParent: PathTrie<SpliceRunMeta[]> | null = null;
+  let runMeta: SpliceRunMeta[] | null = null;
 
-  if (disjointFinal) {
-    for (let i = 0; i < normalizedRuns.length; i += 1) {
-      if (finalRuns[i].children.length === 0) continue;
-      const scanned = findNewNodes(
-        owner,
-        normalizedRuns[i].sources,
-        normalizedRuns[i].path,
-        normalizedRuns[i].index
-      );
-
-      if (scanned.hasExistingKeys) hasExistingKeys = true;
-      storedCopies.push(...scanned.found);
-    }
-  } else {
-    const runsByParent = new Map<string, SpliceRunMeta[]>();
-    const runMeta: SpliceRunMeta[] = new Array(finalRuns.length);
-
-    for (let order = 0; order < finalRuns.length; order += 1) {
-      const r = finalRuns[order];
-      const parentKey = pathKeyOf(r.path);
+  if (!disjointFinal) {
+    runsByParent = new Map();
+    runMeta = new Array(normalizedRuns.length);
+    for (let order = 0; order < normalizedRuns.length; order += 1) {
+      const r = normalizedRuns[order];
       const meta: SpliceRunMeta = {
         delta: r.children.length - r.removeCount,
         index: r.index,
         order,
-        parentKey,
         path: r.path,
         removeCount: r.removeCount,
       };
 
       runMeta[order] = meta;
-      const list = runsByParent.get(parentKey);
+      const slot = pathTrie(runsByParent, r.path, true);
+      const list = slot.get(TRIE_VALUE) as SpliceRunMeta[] | undefined;
 
       if (list) list.push(meta);
-      else runsByParent.set(parentKey, [meta]);
+      else slot.set(TRIE_VALUE, [meta]);
     }
+  }
 
-    for (let i = 0; i < normalizedRuns.length; i += 1) {
-      if (finalRuns[i].children.length === 0) continue;
-      const placement = resolvePostEditSplicePlacement(
-        runsByParent,
-        runMeta[i]
-      );
-      const scanned = findNewNodes(
-        owner,
-        normalizedRuns[i].sources,
-        placement.path,
-        placement.index
-      );
+  for (let i = 0; i < normalizedRuns.length; i += 1) {
+    const r = normalizedRuns[i];
 
-      if (scanned.hasExistingKeys) hasExistingKeys = true;
-      storedCopies.push(...scanned.found);
-    }
+    if (r.children.length === 0) continue;
+    const placement =
+      runsByParent && runMeta
+        ? resolvePostEditSplicePlacement(runsByParent, runMeta[i])
+        : r;
+    const scanned = findNewNodes(
+      owner,
+      r.sources,
+      placement.path,
+      placement.index
+    );
+
+    if (scanned.hasExistingKeys) hasExistingKeys = true;
+    storedCopies.push(...scanned.found);
   }
   const apply = () =>
     applyBuiltDocumentChange(
       editor,
-      (builder, root) => builder.replaceChildRuns(root, finalRuns),
+      (builder, root) => builder.replaceChildRuns(root, normalizedRuns, true),
       {
         hasKeyRebinds: hasExistingKeys || undefined,
         storedCopies: storedCopies.length > 0 ? storedCopies : undefined,

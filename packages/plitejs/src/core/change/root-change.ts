@@ -6830,13 +6830,12 @@ export const insertNodeChange = (
   path: readonly number[],
   node: JsonNode
 ) => {
-  const parentPath = path.slice(0, -1);
   const index = path.at(-1);
 
   if (index === undefined) throw new Error('Cannot insert the document root.');
 
   return RootChange.create(document, {
-    from: document.childPosition(parentPath, index),
+    from: document.childPosition(path.slice(0, -1), index),
     insert: PreparedTokenSlice.fromNodes([node]),
   });
 };
@@ -6844,11 +6843,7 @@ export const insertNodeChange = (
 export const removeNodeChange = (
   document: DocumentIndex,
   path: readonly number[]
-) => {
-  const range = document.nodeRange(path);
-
-  return RootChange.create(document, range);
-};
+) => RootChange.create(document, document.nodeRange(path));
 
 /**
  * Build a path-targeted property section for transform adapters.
@@ -7090,22 +7085,17 @@ export const moveNodeChange = (
     throw new Error('Cannot move the document root.');
   }
 
-  const sameParent = pathKey(sourceParent) === pathKey(targetParent);
-  const targetParentChildren =
+  const targetCount =
     targetParent.length === 0
-      ? document.value
-      : (() => {
-          const parent = document.node(targetParent);
+      ? document.size
+      : document.treeEntry(targetParent).children?.size;
 
-          if (!isElementNode(parent)) {
-            throw new Error(`Node at [${targetParent}] is not an element.`);
-          }
-
-          return parent.children;
-        })();
+  if (targetCount === undefined) {
+    throw new Error(`Node at [${targetParent}] is not an element.`);
+  }
   const originTargetIndex =
-    sameParent && sourceIndex < targetIndex
-      ? Math.min(targetIndex + 1, targetParentChildren.length)
+    pathKey(sourceParent) === pathKey(targetParent) && sourceIndex < targetIndex
+      ? Math.min(targetIndex + 1, targetCount)
       : targetIndex;
   const target = document.childPosition(targetParent, originTargetIndex);
 
@@ -7132,21 +7122,27 @@ export const replaceChildrenChange = (
 
 export const replaceChildRunsChange = (
   document: DocumentIndex,
-  runs: readonly ChildRun[]
+  runs: ReadonlyArray<ChildRun & Readonly<{ slice?: PreparedTokenSlice }>>,
+  alreadyNormalized = false
 ) => {
-  const normalized = normalizeChildRuns(document, runs);
+  const list = alreadyNormalized ? runs : normalizeChildRuns(document, runs);
 
-  if (normalized.length === 0) {
-    return RootChange.empty(document.length);
-  }
+  if (list.length === 0) return RootChange.empty(document.length);
 
-  const patches = normalized.map(({ children, index, path, removeCount }) => ({
-    from: document.childPosition(path, index),
-    insert: PreparedTokenSlice.fromNodes(children),
-    to: document.childPosition(path, index + removeCount),
-  }));
+  return RootChange.create(
+    document,
+    list.map(({ children, index, path, removeCount, slice }) => {
+      const from = document.childPosition(path, index);
 
-  return RootChange.create(document, patches);
+      return {
+        from,
+        insert: slice ?? PreparedTokenSlice.fromNodes(children),
+        to: removeCount
+          ? document.childPosition(path, index + removeCount)
+          : from,
+      };
+    })
+  );
 };
 
 export type { ChildRun };

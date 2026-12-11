@@ -1,5 +1,7 @@
 import { getDefined } from '../../internal/get-defined';
-import type { DocumentIndex } from './document-index';
+import { rememberDocumentNode } from '../clone';
+import type { TreeIndexNode } from '../resolved-token-cursor';
+import { type DocumentIndex, makeIndexedElementEntry } from './document-index';
 import type { JsonRecord } from './json';
 import {
   addSection,
@@ -182,28 +184,32 @@ export type SplitChainLevel = Readonly<{
 export const splitChainChange = (
   document: DocumentIndex,
   splits: readonly SplitChainLevel[]
-): Readonly<{ boundary: number; change: RootChange }> => {
+): Readonly<{
+  boundary: number;
+  change: RootChange;
+  indexedAfter: DocumentIndex;
+}> => {
   if (splits.length === 0) {
     throw new Error('Split chain must contain at least one level.');
   }
 
   const first = getDefined(splits[0]);
-  const firstNode = document.node(first.path);
-  const boundary = isTextNode(firstNode)
+  const firstEntry = document.treeEntry(first.path);
+  const boundary = isTextNode(firstEntry.node)
     ? document.positionAt({ path: first.path, offset: first.position })
     : document.childPosition(first.path, first.position);
 
   const closes: JsonToken[] = [];
   const opens: JsonToken[] = [];
+  let leftEntry: TreeIndexNode | undefined;
+  let rightEntry: TreeIndexNode | undefined;
 
   for (let i = 0; i < splits.length; i += 1) {
     const { path, position, properties } = getDefined(splits[i]);
-    const index = path.at(-1);
 
-    if (index === undefined) {
+    if (path.length === 0) {
       throw new Error('Cannot split the document root.');
     }
-
     if (i > 0) {
       const prev = getDefined(splits[i - 1]);
 
@@ -216,40 +222,74 @@ export const splitChainChange = (
       }
     }
 
-    const node = document.node(path);
+    const entry = i === 0 ? firstEntry : document.treeEntry(path);
+    const { node } = entry;
 
     if (isTextNode(node)) {
       if (position < 0 || position > node.text.length) {
         throw new Error(`Cannot split text at offset ${position}.`);
       }
-      closes.push(closeToken('text'));
-      opens.push(openToken('text', nodeProps({ ...properties, text: '' })));
-    } else {
-      const effectiveLimit =
-        i === 0 ? node.children.length : node.children.length + 1;
+      const open = openToken('text', nodeProps({ ...properties, text: '' }));
+      const makeText = (base: JsonRecord, text: string): TreeIndexNode => ({
+        kind: 'text',
+        length: text.length + 2,
+        node: rememberDocumentNode(Object.freeze({ ...base, text })),
+      });
 
-      if (position < 0 || position > effectiveLimit) {
+      closes.push(closeToken('text'));
+      opens.push(open);
+      leftEntry = makeText(node, node.text.slice(0, position));
+      rightEntry = makeText(open.props, node.text.slice(position));
+    } else {
+      if (position < 0 || position > node.children.length + (i === 0 ? 0 : 1)) {
         throw new Error(`Cannot split element at child index ${position}.`);
       }
-
       const type =
         typeof properties.type === 'string'
           ? properties.type
           : typeof node.type === 'string'
             ? node.type
             : undefined;
-      const after: JsonNode = {
-        ...(type !== undefined ? { type } : {}),
-        ...properties,
-        children: [],
-      };
+      const open = openToken(
+        'element',
+        nodeProps({
+          ...(type !== undefined ? { type } : {}),
+          ...properties,
+          children: [],
+        })
+      );
 
       closes.push(closeToken('element'));
-      opens.push(openToken('element', nodeProps(after)));
+      opens.push(open);
+      const childTree = getDefined(entry.children);
+      const cut = i === 0 ? position : position - 1;
+      const leftChildren = node.children.slice(0, cut);
+      const rightChildren = node.children.slice(position);
+      const leftInsert = i === 0 ? [] : [getDefined(leftEntry)];
+      const rightInsert = i === 0 ? [] : [getDefined(rightEntry)];
+
+      if (i > 0) {
+        leftChildren.push(leftInsert[0].node);
+        rightChildren.unshift(rightInsert[0].node);
+      }
+
+      leftEntry = makeIndexedElementEntry(
+        node,
+        childTree.splice(cut, childTree.size - cut, leftInsert),
+        leftChildren
+      );
+      rightEntry = makeIndexedElementEntry(
+        { ...open.props, children: [] },
+        childTree.splice(0, position, rightInsert),
+        rightChildren
+      );
     }
   }
 
   opens.reverse();
+  const outerPath = getDefined(splits.at(-1)).path;
+  const left = getDefined(leftEntry);
+  const right = getDefined(rightEntry);
 
   return {
     boundary,
@@ -257,6 +297,13 @@ export const splitChainChange = (
       from: boundary,
       insert: PreparedTokenSlice.fromTokens([...closes, ...opens]),
     }),
+    indexedAfter: document.withSplicedNodes(
+      outerPath.slice(0, -1),
+      getDefined(outerPath.at(-1)),
+      1,
+      [left.node, right.node],
+      [left, right]
+    ),
   };
 };
 

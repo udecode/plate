@@ -10,6 +10,45 @@ export type ChildRun = Readonly<{
   removeCount: number;
 }>;
 
+export const TRIE_VALUE = Symbol('trieValue');
+
+export type PathTrie<V> = Map<number | typeof TRIE_VALUE, PathTrie<V> | V>;
+
+export function pathTrie<V>(
+  root: PathTrie<V>,
+  path: readonly number[],
+  create: true,
+  depth?: number
+): PathTrie<V>;
+export function pathTrie<V>(
+  root: PathTrie<V>,
+  path: readonly number[],
+  create?: false,
+  depth?: number
+): PathTrie<V> | undefined;
+export function pathTrie<V>(
+  root: PathTrie<V>,
+  path: readonly number[],
+  create = false,
+  depth = path.length
+): PathTrie<V> | undefined {
+  let node: PathTrie<V> | undefined = root;
+
+  for (let i = 0; i < depth; i += 1) {
+    const seg = path[i];
+    let next = node.get(seg) as PathTrie<V> | undefined;
+
+    if (!next) {
+      if (!create) return undefined;
+      next = new Map();
+      node.set(seg, next);
+    }
+    node = next;
+  }
+
+  return node;
+}
+
 export const normalizeChildRuns = <T extends ChildRun>(
   source: DocumentIndex | ((path: readonly number[]) => readonly JsonNode[]),
   runs: readonly T[],
@@ -69,12 +108,18 @@ export const normalizeChildRuns = <T extends ChildRun>(
 
   if (filtered.length <= 1) return filtered;
 
-  const bySlot = new Map<string, number>();
+  const slotTrie: PathTrie<Map<number, number>> = new Map();
   const coalesced: T[] = [];
 
   for (const run of filtered) {
-    const slotKey = `${run.path.join(',')}:${run.index}`;
-    const prevIdx = bySlot.get(slotKey);
+    const slotNode = pathTrie(slotTrie, run.path, true);
+    let slotMap = slotNode.get(TRIE_VALUE) as Map<number, number> | undefined;
+
+    if (!slotMap) {
+      slotMap = new Map();
+      slotNode.set(TRIE_VALUE, slotMap);
+    }
+    const prevIdx = slotMap.get(run.index);
 
     if (prevIdx !== undefined) {
       const prev = getDefined(coalesced[prevIdx]);
@@ -90,7 +135,7 @@ export const normalizeChildRuns = <T extends ChildRun>(
       }
     }
 
-    bySlot.set(slotKey, coalesced.length);
+    slotMap.set(run.index, coalesced.length);
     coalesced.push(run);
   }
 

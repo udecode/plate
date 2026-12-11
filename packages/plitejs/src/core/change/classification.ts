@@ -5,6 +5,8 @@ import type {
   TopLevelRuntimeRange,
 } from '../../interfaces/editor';
 import { freezeInternal } from '../freeze-collections';
+import type { ResolvedTokenNodeEntry } from '../resolved-token-cursor';
+import { type PathTrie, pathTrie, TRIE_VALUE } from './child-runs';
 import type { DocumentIndex, IndexedNodeRange } from './document-index';
 import { jsonEqual } from './json';
 import type { RootChange } from './root-change';
@@ -15,24 +17,29 @@ import {
   PROPERTY_SECTION_LENGTH,
 } from './tokens';
 
-const joinPathKey = (path: readonly number[]): string => {
-  switch (path.length) {
-    case 0: {
-      return '';
-    }
-    case 1: {
-      return `${path[0]}`;
-    }
-    case 2: {
-      return `${path[0]},${path[1]}`;
-    }
-    case 3: {
-      return `${path[0]},${path[1]},${path[2]}`;
-    }
-    default: {
-      return path.join(',');
-    }
+type ClassifyEntry = {
+  flags: number;
+  frozenPath: readonly number[] | null;
+  node: JsonNode | null;
+};
+
+const IN_PATHS = 1;
+const IN_RUNTIME = 2;
+const IN_PROP_TARGETS = 4;
+
+const getClassifyEntry = (
+  trie: PathTrie<ClassifyEntry>,
+  path: readonly number[]
+): ClassifyEntry => {
+  const slot = pathTrie(trie, path, true);
+  let state = slot.get(TRIE_VALUE) as ClassifyEntry | undefined;
+
+  if (!state) {
+    state = { flags: 0, frozenPath: null, node: null };
+    slot.set(TRIE_VALUE, state);
   }
+
+  return state;
 };
 
 const TRUSTED_ROOT_CLASSIFICATIONS =
@@ -59,78 +66,70 @@ export type DocumentChangeRuntimeCandidate = Readonly<{
   path: readonly number[];
 }>;
 
-const hasStructuralBoundaryInRange = (
-  entries: readonly IndexedNodeRange[],
+const rangeEvents = (
+  entries: readonly ResolvedTokenNodeEntry[] | undefined,
   from: number,
   to: number
-): boolean => {
+) => {
+  const events: number[] = [];
+
+  if (!entries || from === to) return events;
   for (const entry of entries) {
-    if (
-      (from <= entry.from && entry.from < to) ||
-      (from <= entry.to - 1 && entry.to - 1 < to)
-    ) {
-      return true;
+    if (entry.from >= to || from >= entry.to) continue;
+    const isText = entry.kind === 'text' ? 1 : 0;
+
+    if (from <= entry.from && entry.from < to) {
+      events.push(entry.from * 4 + isText);
+    }
+    if (from <= entry.to - 1 && entry.to - 1 < to) {
+      events.push((entry.to - 1) * 4 + 2 + isText);
     }
   }
+  if (events.length > 1) events.sort((a, b) => a - b);
 
-  return false;
+  return events;
 };
 
-const classifyDocumentRange = (
-  document: DocumentIndex,
+const rangeMatched = (
+  entries: readonly ResolvedTokenNodeEntry[] | undefined,
   from: number,
   to: number,
-  touchingEntries?: readonly IndexedNodeRange[]
+  textOnly: boolean
 ) => {
-  const entries =
-    from === to
-      ? []
-      : (touchingEntries ?? document.nodeRangesTouching(from, to)).filter(
-          (entry) => entry.from < to && from < entry.to
-        );
-  const structure = entries
-    .flatMap((entry) => [
-      ...(from <= entry.from && entry.from < to
-        ? [
-            {
-              position: entry.from,
-              signature: `open:${entry.kind}`,
-            },
-          ]
-        : []),
-      ...(from <= entry.to - 1 && entry.to - 1 < to
-        ? [
-            {
-              position: entry.to - 1,
-              signature: `close:${entry.kind}`,
-            },
-          ]
-        : []),
-    ])
-    .sort((left, right) => left.position - right.position)
-    .map(({ signature }) => signature);
-  const text = entries
-    .filter((entry) => entry.kind === 'text')
-    .sort((left, right) => left.contentFrom - right.contentFrom)
-    .flatMap((entry) => {
-      const start = Math.max(from, entry.contentFrom);
-      const end = Math.min(to, entry.contentTo);
+  const matched: ResolvedTokenNodeEntry[] = [];
 
-      if (start >= end) return [];
+  if (!entries || from === to) return matched;
+  for (const entry of entries) {
+    if (entry.from >= to || from >= entry.to) continue;
+    if (
+      textOnly
+        ? entry.kind === 'text' &&
+          Math.max(from, entry.contentFrom) < Math.min(to, entry.contentTo)
+        : from <= entry.from && entry.from < to
+    ) {
+      matched.push(entry);
+    }
+  }
+  if (matched.length > 1) {
+    matched.sort((a, b) =>
+      textOnly ? a.contentFrom - b.contentFrom : a.from - b.from
+    );
+  }
 
-      const node = document.node(entry.path);
-
-      return isTextNode(node)
-        ? [node.text.slice(start - entry.contentFrom, end - entry.contentFrom)]
-        : [];
-    });
-  const properties = entries
-    .filter((entry) => from <= entry.from && entry.from < to)
-    .sort((left, right) => left.from - right.from)
-    .map((entry) => nodeProps(document.node(entry.path)));
-
-  return { properties, structure, text };
+  return matched;
 };
+
+const textSliceOf = (
+  entry: ResolvedTokenNodeEntry,
+  from: number,
+  to: number
+) =>
+  isTextNode(entry.node)
+    ? entry.node.text.slice(
+        Math.max(from, entry.contentFrom) - entry.contentFrom,
+        Math.min(to, entry.contentTo) - entry.contentFrom
+      )
+    : '';
 
 export const classifyRootChangeWithRuntimeCandidates = (
   change: RootChange,
@@ -142,30 +141,55 @@ export const classifyRootChangeWithRuntimeCandidates = (
   propertyTargetCandidates: readonly DocumentChangeRuntimeCandidate[];
   runtimeCandidates: readonly DocumentChangeRuntimeCandidate[];
 }> => {
-  const paths = new Map<string, readonly number[]>();
-  const runtimeCandidates = new Map<string, DocumentChangeRuntimeCandidate>();
-  const propertyTargetCandidates = new Map<
-    string,
-    DocumentChangeRuntimeCandidate
-  >();
+  const trie: PathTrie<ClassifyEntry> = new Map();
+  const pathsOut: Array<readonly number[]> = [];
+  const runtimeCandidatesOut: DocumentChangeRuntimeCandidate[] = [];
+  const propertyTargetCandidatesOut: DocumentChangeRuntimeCandidate[] = [];
   const movedNode = change.movedNode(before);
   let nonSectionProperties = false;
   let properties = false;
   let structure = movedNode !== null;
   let text = false;
 
+  const markPath = (
+    state: ClassifyEntry,
+    path: readonly number[],
+    freezeCopy = false
+  ) => {
+    state.frozenPath ??= freezeCopy ? Object.freeze([...path]) : path;
+    if ((state.flags & IN_PATHS) === 0) {
+      state.flags |= IN_PATHS;
+      pathsOut.push(state.frozenPath);
+    }
+  };
+  const pushCandidate = (
+    state: ClassifyEntry,
+    flag: number,
+    out: DocumentChangeRuntimeCandidate[],
+    node: JsonNode
+  ) => {
+    state.node ??= node;
+    if ((state.flags & flag) === 0) {
+      state.flags |= flag;
+      out.push(
+        freezeInternal({
+          node: state.node,
+          path: state.frozenPath as readonly number[],
+        })
+      );
+    }
+  };
+
   if (movedNode) {
-    paths.set(joinPathKey(movedNode.path), Object.freeze([...movedNode.path]));
-    paths.set(
-      joinPathKey(movedNode.targetPath),
-      Object.freeze([...movedNode.targetPath])
-    );
-    runtimeCandidates.set(
-      joinPathKey(movedNode.targetPath),
-      freezeInternal({
-        node: after.node(movedNode.targetPath),
-        path: Object.freeze([...movedNode.targetPath]),
-      })
+    markPath(getClassifyEntry(trie, movedNode.path), movedNode.path, true);
+    const toState = getClassifyEntry(trie, movedNode.targetPath);
+
+    markPath(toState, movedNode.targetPath, true);
+    pushCandidate(
+      toState,
+      IN_RUNTIME,
+      runtimeCandidatesOut,
+      after.node(movedNode.targetPath)
     );
   }
 
@@ -174,11 +198,9 @@ export const classifyRootChangeWithRuntimeCandidates = (
 
   for (let index = 0; index < change.sections.length;) {
     const length = change.sections[index];
+    const inserted = change.sections[index + 1];
 
-    index += 1;
-    const inserted = change.sections[index];
-
-    index += 1;
+    index += 2;
     const fromBefore = positionBefore;
     const toBefore = positionBefore + length;
     const fromAfter = positionAfter;
@@ -192,45 +214,42 @@ export const classifyRootChangeWithRuntimeCandidates = (
     const isPropertySection = inserted === PROPERTY_SECTION_LENGTH;
     const beforeTouching =
       !isPropertySection && fromBefore !== toBefore
-        ? before.nodeRangesTouching(fromBefore, toBefore)
+        ? before.nodeRangesTouching(fromBefore, toBefore, undefined, true)
         : undefined;
 
     if (beforeTouching) {
       for (const entry of beforeTouching) {
-        if (entry.from >= toBefore || fromBefore >= entry.to) continue;
-        const key = joinPathKey(entry.path);
-
-        if (!paths.has(key)) paths.set(key, Object.freeze([...entry.path]));
+        if (entry.from < toBefore && fromBefore < entry.to) {
+          markPath(getClassifyEntry(trie, entry.path), entry.path);
+        }
       }
     }
 
-    const afterTouching = after.nodeRangesTouching(fromAfter, toAfter);
+    const afterTouching = after.nodeRangesTouching(
+      fromAfter,
+      toAfter,
+      undefined,
+      true
+    );
 
     for (const entry of afterTouching) {
-      const key = joinPathKey(entry.path);
-      const frozenPath = paths.get(key) ?? Object.freeze([...entry.path]);
+      const state = getClassifyEntry(trie, entry.path);
 
+      state.frozenPath ??= entry.path;
       if (
         fromAfter !== toAfter &&
         entry.from < toAfter &&
-        fromAfter < entry.to &&
-        !paths.has(key)
+        fromAfter < entry.to
       ) {
-        paths.set(key, frozenPath);
+        markPath(state, entry.path);
       }
-      const existingCandidate = runtimeCandidates.get(key);
-      const candidateNode = existingCandidate?.node ?? after.node(entry.path);
-
-      if (!existingCandidate) {
-        runtimeCandidates.set(
-          key,
-          freezeInternal({ node: candidateNode, path: frozenPath })
-        );
-      }
+      pushCandidate(state, IN_RUNTIME, runtimeCandidatesOut, entry.node);
       if (isPropertySection && entry.from === fromAfter) {
-        propertyTargetCandidates.set(
-          key,
-          freezeInternal({ node: candidateNode, path: frozenPath })
+        pushCandidate(
+          state,
+          IN_PROP_TARGETS,
+          propertyTargetCandidatesOut,
+          entry.node
         );
       }
     }
@@ -240,62 +259,44 @@ export const classifyRootChangeWithRuntimeCandidates = (
       continue;
     }
 
+    const beforeEvents = rangeEvents(beforeTouching, fromBefore, toBefore);
+    const afterEvents = rangeEvents(afterTouching, fromAfter, toAfter);
+
     if (
-      (fromBefore === toBefore &&
-        hasStructuralBoundaryInRange(afterTouching, fromAfter, toAfter)) ||
-      (fromAfter === toAfter &&
-        beforeTouching !== undefined &&
-        hasStructuralBoundaryInRange(beforeTouching, fromBefore, toBefore))
+      beforeEvents.length !== afterEvents.length ||
+      beforeEvents.some((ev, i) => (ev & 3) !== (afterEvents[i] & 3))
     ) {
-      structure = true;
-      continue;
-    }
-
-    const beforeRange = classifyDocumentRange(
-      before,
-      fromBefore,
-      toBefore,
-      beforeTouching
-    );
-    const afterRange = classifyDocumentRange(
-      after,
-      fromAfter,
-      toAfter,
-      afterTouching
-    );
-    const beforeStructure = beforeRange.structure;
-    const afterStructure = afterRange.structure;
-    const rangeStructureChanged =
-      beforeStructure.length !== afterStructure.length ||
-      beforeStructure.some(
-        (signature, innerIndex) => signature !== afterStructure[innerIndex]
-      );
-
-    if (rangeStructureChanged) {
       structure = true;
       continue;
     }
 
     if (movedNode) continue;
 
-    const beforeText = beforeRange.text;
-    const afterText = afterRange.text;
+    if (!text) {
+      const bText = rangeMatched(beforeTouching, fromBefore, toBefore, true);
+      const aText = rangeMatched(afterTouching, fromAfter, toAfter, true);
 
-    if (
-      beforeText.length !== afterText.length ||
-      beforeText.some((value, innerIndex2) => value !== afterText[innerIndex2])
-    ) {
-      text = true;
+      if (
+        bText.length !== aText.length ||
+        bText.some(
+          (entry, i) =>
+            textSliceOf(entry, fromBefore, toBefore) !==
+            textSliceOf(aText[i], fromAfter, toAfter)
+        )
+      ) {
+        text = true;
+      }
     }
 
-    const beforeOpen = beforeRange.properties;
-    const afterOpen = afterRange.properties;
+    const bOpen = rangeMatched(beforeTouching, fromBefore, toBefore, false);
+    const aOpen = rangeMatched(afterTouching, fromAfter, toAfter, false);
 
     if (
-      beforeOpen.length !== afterOpen.length ||
-      beforeOpen.some(
-        (token, innerIndex3) =>
-          !afterOpen[innerIndex3] || !jsonEqual(token, afterOpen[innerIndex3])
+      bOpen.length !== aOpen.length ||
+      bOpen.some(
+        (entry, i) =>
+          entry.node !== aOpen[i].node &&
+          !jsonEqual(nodeProps(entry.node), nodeProps(aOpen[i].node))
       )
     ) {
       nonSectionProperties = true;
@@ -304,7 +305,7 @@ export const classifyRootChangeWithRuntimeCandidates = (
   }
 
   const classification = Object.freeze({
-    paths: Object.freeze([...paths.values()]),
+    paths: Object.freeze(pathsOut),
     properties,
     structure,
     text,
@@ -315,10 +316,8 @@ export const classifyRootChangeWithRuntimeCandidates = (
   return freezeInternal({
     classification,
     nonSectionProperties,
-    propertyTargetCandidates: freezeInternal([
-      ...propertyTargetCandidates.values(),
-    ]),
-    runtimeCandidates: freezeInternal([...runtimeCandidates.values()]),
+    propertyTargetCandidates: freezeInternal(propertyTargetCandidatesOut),
+    runtimeCandidates: freezeInternal(runtimeCandidatesOut),
   });
 };
 
@@ -370,17 +369,21 @@ export const getDocumentChangeAfterPaths = (
   change: RootChange,
   after: DocumentIndex
 ): ReadonlyArray<readonly number[]> => {
-  const paths = new Map<string, readonly number[]>();
+  const seen: PathTrie<true> = new Map();
+  const pathsOut: Array<readonly number[]> = [];
 
   change.iterChangedRanges((_fromBefore, _toBefore, fromAfter, toAfter) => {
-    for (const entry of after.nodeRangesTouching(fromAfter, toAfter)) {
-      const key = joinPathKey(entry.path);
+    for (const { path } of after.nodeRangesTouching(fromAfter, toAfter)) {
+      const slot = pathTrie(seen, path, true);
 
-      if (!paths.has(key)) paths.set(key, freezeInternal([...entry.path]));
+      if (!slot.has(TRIE_VALUE)) {
+        slot.set(TRIE_VALUE, true);
+        pathsOut.push(freezeInternal([...path]));
+      }
     }
   });
 
-  return freezeInternal([...paths.values()]);
+  return freezeInternal(pathsOut);
 };
 
 /**
@@ -419,10 +422,10 @@ export const getDocumentChangeTouchedKeys = (
   const touched = new Map<NodeKey, IndexedNodeRange>();
 
   change.iterChangedRanges((fromBefore, toBefore, fromAfter, toAfter) => {
-    const entries =
-      side === 'before'
-        ? document.nodeRangesTouching(fromBefore, toBefore)
-        : document.nodeRangesTouching(fromAfter, toAfter);
+    const entries = document.nodeRangesTouching(
+      side === 'before' ? fromBefore : fromAfter,
+      side === 'before' ? toBefore : toAfter
+    );
 
     for (const entry of entries) {
       const key = keyAt(entry.path);
@@ -434,7 +437,7 @@ export const getDocumentChangeTouchedKeys = (
   return touched;
 };
 
-type RemovedSlots = Map<string, readonly number[] | null>;
+type RemovedSlots = PathTrie<readonly number[] | null>;
 
 const removedGap = (
   change: RootChange,
@@ -465,7 +468,7 @@ const removedGap = (
     slots
   );
 
-  slots.set(joinPathKey(entry.path), slot);
+  pathTrie(slots, entry.path, true).set(TRIE_VALUE, slot);
 
   return Object.freeze(
     slot ?? [
@@ -496,9 +499,11 @@ const slotAfterKeptPrevious = (
           : null;
       }
 
-      const slot = slots.get(joinPathKey(sibling));
+      const cached = pathTrie(slots, sibling);
 
-      if (slot !== undefined) return slot;
+      if (cached?.has(TRIE_VALUE)) {
+        return cached.get(TRIE_VALUE) as readonly number[] | null;
+      }
     }
   }
 

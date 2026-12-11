@@ -49,7 +49,11 @@ import {
   rootsComposeRebuilds,
   valueRootIndex,
 } from './document-change';
-import { DocumentIndex, rootNodesOf } from './document-index';
+import {
+  DocumentIndex,
+  prepareChildRunSplice,
+  rootNodesOf,
+} from './document-index';
 import { DraftFacts } from './draft-facts';
 import {
   type EnclosureShell,
@@ -77,7 +81,6 @@ import {
   mapRootChangePositionBackward,
   RootChange,
   type DocumentSetPropertyResolver,
-  insertNodeChange,
   insertTextChange,
   mergeNodeChange,
   moveNodeChange,
@@ -2671,13 +2674,23 @@ export class ChangeDraft {
   }
 
   insertNode(root: string, path: readonly number[], node: JsonNode) {
+    const index = path.at(-1);
+
+    if (index === undefined) {
+      throw new Error('Cannot insert the document root.');
+    }
+
     const document = this.getIndex(root);
-    const change = insertNodeChange(document, path, node);
-    const after = document.withInsertedNode(path, node);
+    const { after, change, prepared } = this.prepareSingleRun(document, {
+      children: [node],
+      index,
+      path: path.slice(0, -1),
+      removeCount: 0,
+    });
 
     if (this.v4Ops) {
       const pathCopy = [...path];
-      const inserted = after.node(pathCopy);
+      const inserted = prepared.children[0];
 
       this.v4Ops.push((r) =>
         r.recordInsertNode(document, root, pathCopy, inserted)
@@ -2685,6 +2698,22 @@ export class ChangeDraft {
     }
 
     return this.applyRoot(root, 'insert-node', change, after);
+  }
+
+  private prepareSingleRun(document: DocumentIndex, run: ChildRun) {
+    const prepared = prepareChildRunSplice(run);
+
+    return {
+      after: document.withSplicedNodes(
+        prepared.path,
+        prepared.index,
+        prepared.removeCount,
+        prepared.children,
+        prepared.entries
+      ),
+      change: replaceChildRunsChange(document, [prepared], true),
+      prepared,
+    };
   }
 
   insertText(
@@ -2841,56 +2870,56 @@ export class ChangeDraft {
     children: readonly JsonNode[]
   ) {
     const document = this.getIndex(root);
-    const change = replaceChildrenChange(
+    const normalized = normalizeChildRuns(document, [
+      { children, index, path, removeCount },
+    ]);
+
+    if (normalized.length === 0) {
+      return this.applyRoot(
+        root,
+        'replace',
+        RootChange.empty(document.length),
+        document
+      );
+    }
+
+    const { after, change, prepared } = this.prepareSingleRun(
       document,
-      path,
-      index,
-      removeCount,
-      children
+      normalized[0]
     );
-    const after = document.withSplicedNodes(path, index, removeCount, children);
 
     if (this.v4Ops) {
-      const pathCopy = [...path];
-      const childrenCopy = children.map((_, i) =>
-        after.node([...pathCopy, index + i])
-      );
+      const pathCopy = [...prepared.path];
+      const childrenCopy = prepared.children;
 
       this.v4Ops.push((r) =>
         r.recordReplaceChildren(
           document,
           root,
           pathCopy,
-          index,
-          removeCount,
+          prepared.index,
+          prepared.removeCount,
           childrenCopy
         )
       );
     }
-    if (this.tracksPrefixEvents && removeCount > 0 && children.length === 0) {
-      for (let i = 0; i < removeCount; i += 1) {
-        const childPath = [...path, index + i];
-        const found = document.find(childPath);
-
-        if (found) {
-          this.recordPrefixEvent(root, 'remove', document, childPath);
-        }
-      }
-    }
+    this.recordRemovedPrefixEvents(root, document, [prepared]);
 
     return this.applyRoot(
       root,
       'replace',
       change,
       after,
-      this.recordsRelocations && removeCount > 0 && children.length > 0
+      this.recordsRelocations &&
+        prepared.removeCount > 0 &&
+        prepared.children.length > 0
         ? this.reusedRuns(
             root,
             document,
             after,
-            path,
-            index,
-            removeCount,
+            prepared.path,
+            prepared.index,
+            prepared.removeCount,
             children
           )
         : undefined
@@ -2958,9 +2987,15 @@ export class ChangeDraft {
     return this.applyRoot(root, 'unwrap', change, after);
   }
 
-  replaceChildRuns(root: string, runs: readonly ChildRun[]) {
+  replaceChildRuns(
+    root: string,
+    runs: readonly ChildRun[],
+    alreadyNormalized = false
+  ) {
     const document = this.getIndex(root);
-    const normalized = normalizeChildRuns(document, runs);
+    const normalized = alreadyNormalized
+      ? runs
+      : normalizeChildRuns(document, runs);
 
     if (normalized.length === 0) {
       return this.applyRoot(
@@ -2971,11 +3006,12 @@ export class ChangeDraft {
       );
     }
 
-    const change = replaceChildRunsChange(document, normalized);
+    const preparedRuns = normalized.map(prepareChildRunSplice);
+    const change = replaceChildRunsChange(document, preparedRuns, true);
 
     if (this.v4Ops) {
-      const runsCopy = normalized.map((run) => ({
-        children: cloneFrozen(run.children),
+      const runsCopy = preparedRuns.map((run) => ({
+        children: run.children,
         index: run.index,
         path: [...run.path],
         removeCount: run.removeCount,
@@ -2985,11 +3021,23 @@ export class ChangeDraft {
         r.recordReplaceChildRuns(document, root, runsCopy)
       );
     }
-    for (const run of normalized) {
+    this.recordRemovedPrefixEvents(root, document, preparedRuns);
+
+    const after = document.withSplicedChildRuns(preparedRuns);
+
+    return this.applyRoot(root, 'replace', change, after);
+  }
+
+  private recordRemovedPrefixEvents(
+    root: string,
+    document: DocumentIndex,
+    runs: readonly ChildRun[]
+  ) {
+    if (!this.tracksPrefixEvents) return;
+    for (const run of runs) {
       if (run.removeCount > 0 && run.children.length === 0) {
         for (let i = 0; i < run.removeCount; i += 1) {
           const childPath = [...run.path, run.index + i];
-
           const found = document.find(childPath);
 
           if (found) {
@@ -2998,18 +3046,6 @@ export class ChangeDraft {
         }
       }
     }
-
-    const after =
-      normalized.length === 1
-        ? document.withSplicedNodes(
-            normalized[0].path,
-            normalized[0].index,
-            normalized[0].removeCount,
-            normalized[0].children
-          )
-        : document.withSplicedChildRuns(normalized);
-
-    return this.applyRoot(root, 'replace', change, after);
   }
 
   replaceRoot(root: string, children: readonly JsonNode[]) {
@@ -3214,7 +3250,10 @@ export class ChangeDraft {
 
   splitChain(root: string, splits: readonly SplitChainLevel[]) {
     const document = this.getIndex(root);
-    const { boundary, change } = splitChainChange(document, splits);
+    const { boundary, change, indexedAfter } = splitChainChange(
+      document,
+      splits
+    );
     const count = splits.length;
     const heirs: Heir[] = [];
     const cuts: Cut[] = [];
@@ -3256,7 +3295,7 @@ export class ChangeDraft {
       root,
       'split',
       change,
-      undefined,
+      indexedAfter,
       relocations,
       undefined,
       { carries: [], cuts, heirs, merges: [] }

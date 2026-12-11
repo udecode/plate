@@ -1,5 +1,5 @@
 import { getDefined } from '../internal/get-defined';
-import type { JsonNode } from './change/tokens';
+import { assertJsonNodeShallow, type JsonNode } from './change/tokens';
 import { rememberDocumentNode } from './clone';
 import { MeasuredSequence } from './measured-sequence';
 import { countCoreWork } from './work';
@@ -24,6 +24,10 @@ export type ResolvedTokenEntry = {
   to: number;
 };
 
+export type ResolvedTokenNodeEntry = ResolvedTokenEntry & {
+  node: JsonNode;
+};
+
 type CursorFrame = {
   children: TreeIndexChildren;
   contentFrom: number;
@@ -32,29 +36,8 @@ type CursorFrame = {
 
 const isTextNode = (node: JsonNode) => typeof node.text === 'string';
 
-function assertTreeJsonNode(node: unknown): asserts node is JsonNode {
-  if (typeof node !== 'object' || node === null || Array.isArray(node)) {
-    throw new Error('A JSON node must be an object.');
-  }
-
-  const hasText = Object.hasOwn(node, 'text');
-  const hasChildren = Object.hasOwn(node, 'children');
-
-  if (hasText === hasChildren) {
-    throw new Error('A JSON node must contain either text or children.');
-  }
-
-  if (hasText && typeof (node as { text: unknown }).text !== 'string') {
-    throw new Error('A JSON text node must contain string text.');
-  }
-
-  if (hasChildren && !Array.isArray((node as { children: unknown }).children)) {
-    throw new Error('A JSON element node must contain child nodes.');
-  }
-}
-
 export const createTreeIndexNode = (node: JsonNode): TreeIndexNode => {
-  assertTreeJsonNode(node);
+  assertJsonNodeShallow(node);
   rememberDocumentNode(node);
   if (isTextNode(node)) {
     return { kind: 'text', length: node.text.length + 2, node };
@@ -73,15 +56,29 @@ const childAtPosition = (
   contentFrom: number,
   position: number
 ) => {
-  const index = children.locate(position - contentFrom);
+  const found = children.locateWithStart(position - contentFrom);
 
-  return index < 0
-    ? null
-    : {
-        child: getDefined(children.at(index)),
-        from: contentFrom + children.startOf(index),
-        index,
-      };
+  return found
+    ? {
+        child: found.item,
+        from: contentFrom + found.start,
+        index: found.index,
+      }
+    : null;
+};
+
+const firstIndexTouching = (
+  children: TreeIndexChildren,
+  contentFrom: number,
+  from: number
+) => {
+  const found = children.locateWithStart(from - contentFrom);
+
+  if (!found) return 0;
+
+  return found.index > 0 && contentFrom + found.start === from
+    ? found.index - 1
+    : found.index;
 };
 
 /** Package-private cursor for resolving token positions against a tree index. */
@@ -186,7 +183,7 @@ export class ResolvedTokenCursor {
       if (position < from || to < position) break;
 
       path.push(index);
-      entries.push(this.createEntry(child, from, path));
+      entries.push(this.createEntry(child.node, from, to, child.kind, path));
 
       if (!child.children || position <= from || to <= position) break;
 
@@ -214,17 +211,7 @@ export class ResolvedTokenCursor {
     const path: number[] = [];
 
     const visit = (children: TreeIndexChildren, contentFrom: number) => {
-      let first = Math.max(0, children.locate(from - contentFrom));
-
-      while (first > 0) {
-        const previousStart = contentFrom + children.startOf(first - 1);
-
-        if (previousStart + getDefined(children.at(first - 1)).length < from) {
-          break;
-        }
-
-        first -= 1;
-      }
+      const first = firstIndexTouching(children, contentFrom, from);
 
       children.forEach(first, (child, index, start) => {
         const childFrom = contentFrom + start;
@@ -253,64 +240,56 @@ export class ResolvedTokenCursor {
 
   nodeRangesTouching(
     from: number,
+    to?: number,
+    skipSubtrees?: Readonly<WeakSet<object>>,
+    includeNode?: false
+  ): readonly ResolvedTokenEntry[];
+  nodeRangesTouching(
+    from: number,
+    to: number,
+    skipSubtrees: Readonly<WeakSet<object>> | undefined,
+    includeNode: true
+  ): readonly ResolvedTokenNodeEntry[];
+  nodeRangesTouching(
+    from: number,
+    to: number,
+    skipSubtrees: Readonly<WeakSet<object>> | undefined,
+    includeNode: boolean
+  ): readonly ResolvedTokenEntry[];
+  nodeRangesTouching(
+    from: number,
     to = from,
-    skipSubtrees?: Readonly<WeakSet<object>>
+    skipSubtrees?: Readonly<WeakSet<object>>,
+    includeNode = false
   ): readonly ResolvedTokenEntry[] {
-    if (from < 0 || to < from || to > this.tree.totalLength) {
-      throw new RangeError(`Invalid document range ${from}..${to}.`);
-    }
-
     const byDepth: ResolvedTokenEntry[][] = [];
-    const path: number[] = [];
 
-    const visit = (children: TreeIndexChildren, contentFrom: number) => {
-      let first = Math.max(0, children.locate(from - contentFrom));
+    this.forEachNodeTouching(from, to, (path, nodeFrom, nodeTo, node) => {
+      const depth = path.length - 1;
 
-      while (first > 0) {
-        const previousStart = contentFrom + children.startOf(first - 1);
+      byDepth[depth] ??= [];
+      byDepth[depth].push(
+        this.createEntry(
+          node,
+          nodeFrom,
+          nodeTo,
+          isTextNode(node) ? 'text' : 'element',
+          path,
+          includeNode
+        )
+      );
 
-        if (previousStart + getDefined(children.at(first - 1)).length < from) {
-          break;
-        }
+      return !skipSubtrees?.has(node);
+    });
 
-        first -= 1;
-      }
-
-      children.forEach(first, (child, index, start) => {
-        const childFrom = contentFrom + start;
-
-        countCoreWork('tokenRangeVisits');
-        if (childFrom > to) return false;
-        if (childFrom + child.length < from) return true;
-
-        path.push(index);
-
-        const entry = this.createEntry(child, childFrom, path);
-        const entriesAtDepth = byDepth[path.length - 1] ?? [];
-
-        byDepth[path.length - 1] = entriesAtDepth;
-        entriesAtDepth.push(entry);
-
-        if (child.children && !skipSubtrees?.has(child.node)) {
-          visit(child.children, childFrom + 1);
-        }
-
-        path.pop();
-
-        return true;
-      });
-    };
-
-    visit(this.tree, 0);
-
-    if (byDepth.length === 0) return [];
-    if (byDepth.length === 1) return byDepth[0] ?? [];
+    if (byDepth.length <= 1) return byDepth[0] ?? [];
 
     const out: ResolvedTokenEntry[] = [];
 
     for (const level of byDepth) {
-      if (!level) continue;
-      for (const entry of level) out.push(entry);
+      if (level) {
+        for (const entry of level) out.push(entry);
+      }
     }
 
     return out;
@@ -339,36 +318,22 @@ export class ResolvedTokenCursor {
   }
 
   nodeStartingAt(position: number) {
-    if (position < 0 || position > this.tree.totalLength) return null;
-
-    this.frames.length = 0;
-
-    let children = this.tree;
-    let contentFrom = 0;
-
-    while (true) {
-      const found = childAtPosition(children, contentFrom, position);
-
-      if (!found) return null;
-
-      const { child, from, index } = found;
-
-      this.frames.push({ children, contentFrom, index });
-
-      if (position === from) return this.currentEntry();
-
-      if (child.children && from < position && position < from + child.length) {
-        ({ children } = child);
-        contentFrom = from + 1;
-        continue;
-      }
-
+    if (
+      position < 0 ||
+      position > this.tree.totalLength ||
+      !this.seek(position)
+    ) {
       return null;
     }
+    const entry = this.currentEntry();
+
+    return entry?.from === position ? entry : null;
   }
 
   pointAt(position: number, assoc: -1 | 1 = -1) {
-    this.assertPosition(position);
+    if (position < 0 || position > this.tree.totalLength) {
+      throw new RangeError(`Position ${position} is outside the document.`);
+    }
 
     this.seek(position);
 
@@ -376,33 +341,14 @@ export class ResolvedTokenCursor {
 
     if (containing) return this.pointIn(containing, position);
 
-    const preferred =
-      assoc < 0 ? this.textBefore(position) : this.textAfter(position);
+    let target = this.findText(position, assoc >= 0);
 
-    if (preferred) {
-      return {
-        offset:
-          preferred.contentTo <= position
-            ? preferred.contentTo - preferred.contentFrom
-            : 0,
-        path: [...preferred.path],
-      };
+    if (!target) {
+      this.seek(position);
+      target = this.findText(position, assoc < 0);
     }
 
-    this.seek(position);
-
-    const fallback =
-      assoc < 0 ? this.textAfter(position) : this.textBefore(position);
-
-    if (!fallback) return null;
-
-    return {
-      offset:
-        fallback.contentTo <= position
-          ? fallback.contentTo - fallback.contentFrom
-          : 0,
-      path: [...fallback.path],
-    };
+    return target ? this.pointIn(target, position) : null;
   }
 
   textAt(position: number) {
@@ -413,27 +359,35 @@ export class ResolvedTokenCursor {
     return this.currentTextContaining(position);
   }
 
-  private assertPosition(position: number) {
-    if (position < 0 || position > this.tree.totalLength) {
-      throw new RangeError(`Position ${position} is outside the document.`);
-    }
-  }
-
   private createEntry(
-    node: TreeIndexNode,
+    node: JsonNode,
     from: number,
-    path: readonly number[]
+    to: number,
+    kind: NodeKind,
+    path: readonly number[],
+    includeNode = false
   ): ResolvedTokenEntry {
     countCoreWork('pathComponents', path.length);
-
-    return {
+    const entry: {
+      contentFrom: number;
+      contentTo: number;
+      from: number;
+      kind: NodeKind;
+      node?: JsonNode;
+      path: readonly number[];
+      to: number;
+    } = {
       contentFrom: from + 1,
-      contentTo: from + node.length - 1,
+      contentTo: to - 1,
       from,
-      kind: node.kind,
-      path: [...path],
-      to: from + node.length,
+      kind,
+      path: includeNode ? Object.freeze(path.slice()) : [...path],
+      to,
     };
+
+    if (includeNode) entry.node = node;
+
+    return entry;
   }
 
   private currentEntry() {
@@ -441,13 +395,24 @@ export class ResolvedTokenCursor {
 
     if (!frame) return null;
 
-    const node = getDefined(frame.children.at(frame.index));
-    const from = frame.contentFrom + frame.children.startOf(frame.index);
+    const found = frame.children.atWithStart(frame.index);
+
+    if (!found) return null;
+
+    const path = new Array<number>(this.frames.length);
+
+    for (let i = 0; i < this.frames.length; i += 1) {
+      path[i] = this.frames[i].index;
+    }
+
+    const from = frame.contentFrom + found.start;
 
     return this.createEntry(
-      node,
+      found.item.node,
       from,
-      this.frames.map(({ index }) => index)
+      from + found.item.length,
+      found.item.kind,
+      path
     );
   }
 
@@ -558,37 +523,16 @@ export class ResolvedTokenCursor {
     }
   }
 
-  private textAfter(position: number) {
+  private findText(position: number, after: boolean) {
+    const matches = (entry: ResolvedTokenEntry | null) =>
+      entry?.kind === 'text' &&
+      (after ? entry.contentFrom > position : entry.contentTo < position);
     let entry = this.currentEntry();
 
-    if (entry?.kind === 'text' && entry.contentFrom > position) {
-      return entry;
-    }
-
-    while (this.next()) {
+    if (matches(entry)) return entry;
+    while (after ? this.next() : this.previous()) {
       entry = this.currentEntry();
-
-      if (entry?.kind === 'text' && entry.contentFrom > position) {
-        return entry;
-      }
-    }
-
-    return null;
-  }
-
-  private textBefore(position: number) {
-    let entry = this.currentEntry();
-
-    if (entry?.kind === 'text' && entry.contentTo < position) {
-      return entry;
-    }
-
-    while (this.previous()) {
-      entry = this.currentEntry();
-
-      if (entry?.kind === 'text' && entry.contentTo < position) {
-        return entry;
-      }
+      if (matches(entry)) return entry;
     }
 
     return null;

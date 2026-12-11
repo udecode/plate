@@ -10,6 +10,7 @@ import {
   createTreeIndex,
   createTreeIndexNode,
   ResolvedTokenCursor,
+  type ResolvedTokenNodeEntry,
   type TreeIndexChildren,
   type TreeIndexNode,
 } from '../resolved-token-cursor';
@@ -20,6 +21,7 @@ import { lazyRootOf, type Roots } from './lazy-root';
 import {
   assertJsonNode,
   CLAIMED_PREPARED_SOURCES,
+  claimNodeSubtree,
   PreparedTokenSlice,
   PreparedTokenSliceStructureError,
   encodeNodes,
@@ -31,7 +33,6 @@ import {
   type NodeKind,
   nodeProps,
   openToken,
-  pathKey,
   PREPARED_SOURCE_TOKEN,
   type PreparedNodeSlice,
   tokensEqual,
@@ -90,15 +91,11 @@ export const decodeNodes = (
   let position = 0;
   const claimedSources = new WeakSet<object>();
   let unpreparedSources: WeakSet<object> | null = null;
-  let hasPreparedToken = false;
-
-  for (const tok of tokens) {
-    if (tok.kind === 'open' && tok[PREPARED_SOURCE_TOKEN] !== undefined) {
-      hasPreparedToken = true;
-      break;
-    }
-  }
-  if (hasPreparedToken) {
+  if (
+    tokens.some(
+      (tok) => tok.kind === 'open' && tok[PREPARED_SOURCE_TOKEN] !== undefined
+    )
+  ) {
     const unprepared = new WeakSet<object>();
 
     unpreparedSources = unprepared;
@@ -121,30 +118,20 @@ export const decodeNodes = (
   }
 
   const claimSource = (node: JsonNode, prepared: boolean) => {
-    const nodes: JsonNode[] = [];
-    const local = new WeakSet<object>();
-    const collect = (current: JsonNode): boolean => {
-      if (
-        local.has(current) ||
-        claimedSources.has(current) ||
-        (prepared &&
-          (CLAIMED_PREPARED_SOURCES.has(current) ||
-            unpreparedSources?.has(current) === true))
-      ) {
-        return false;
-      }
+    const claimed = claimNodeSubtree(
+      [node],
+      claimedSources,
+      prepared
+        ? (current) =>
+            CLAIMED_PREPARED_SOURCES.has(current) ||
+            unpreparedSources?.has(current) === true
+        : undefined
+    );
 
-      local.add(current);
-      nodes.push(current);
-
-      return !isElementNode(current) || current.children.every(collect);
-    };
-
-    if (!collect(node)) return false;
-    nodes.forEach((current) => {
-      claimedSources.add(current);
-      if (prepared) CLAIMED_PREPARED_SOURCES.add(current);
-    });
+    if (!claimed) return false;
+    if (prepared) {
+      for (const item of claimed) CLAIMED_PREPARED_SOURCES.add(item);
+    }
 
     return true;
   };
@@ -303,15 +290,16 @@ export const decodeNodes = (
 
 export const nodeAtPath = (
   nodes: readonly JsonNode[],
-  path: readonly number[]
+  path: readonly number[],
+  start = 0
 ): JsonNode => {
   if (path.length === 0) throw new Error('The document root is not a node.');
 
   let children = nodes;
   let node: JsonNode | undefined;
 
-  for (const index of path) {
-    node = children[index];
+  for (let i = start; i < path.length; i += 1) {
+    node = children[path[i]];
     if (!node) throw new Error(`Cannot resolve node at [${path}].`);
 
     children = isElementNode(node) ? node.children : [];
@@ -346,7 +334,7 @@ const freezeElementWithChildren = (
   return rememberDocumentNode(Object.freeze(next));
 };
 
-const elementWithChildren = (
+export const makeIndexedElementEntry = (
   element: JsonNode,
   children: TreeIndexChildren,
   nextChildren?: readonly JsonNode[]
@@ -360,27 +348,69 @@ const elementWithChildren = (
   ),
 });
 
+const elementWithChildren = makeIndexedElementEntry;
+
+const spliceJsonArray = (
+  items: readonly JsonNode[],
+  index: number,
+  removeCount: number,
+  inserted: readonly JsonNode[]
+): JsonNode[] =>
+  items.slice(0, index).concat(inserted, items.slice(index + removeCount));
+
+const updateAtPath = (
+  tree: TreeIndexChildren,
+  path: readonly number[],
+  update: (entry: TreeIndexNode) => TreeIndexNode
+): TreeIndexChildren => {
+  const walk = (
+    current: TreeIndexChildren,
+    depth: number
+  ): Readonly<{ next: TreeIndexNode; tree: TreeIndexChildren }> => {
+    const childIndex = path[depth];
+    const entry = current.at(childIndex);
+
+    if (!entry) throw new Error(`Cannot resolve node at [${path}].`);
+    if (depth === path.length - 1) {
+      const next = update(entry);
+
+      return { next, tree: current.set(childIndex, next) };
+    }
+    if (!entry.children || !isElementNode(entry.node)) {
+      throw new Error(
+        `Cannot resolve element at [${path.slice(0, depth + 1)}].`
+      );
+    }
+    const descended = walk(entry.children, depth + 1);
+    const nextChildren = entry.node.children.slice();
+
+    nextChildren[path[depth + 1]] = descended.next.node;
+    const next = elementWithChildren(entry.node, descended.tree, nextChildren);
+
+    return { next, tree: current.set(childIndex, next) };
+  };
+
+  return walk(tree, 0).tree;
+};
+
 const replaceIndexedChildren = (
   tree: TreeIndexChildren,
   parentPath: readonly number[],
-  replace: (children: TreeIndexChildren) => TreeIndexChildren
+  replace: (
+    children: TreeIndexChildren,
+    nodes?: readonly JsonNode[]
+  ) => Readonly<{ children: TreeIndexChildren; nodes?: readonly JsonNode[] }>
 ): TreeIndexChildren => {
-  if (parentPath.length === 0) return replace(tree);
+  if (parentPath.length === 0) return replace(tree).children;
 
-  const childIndex = parentPath[0];
-  const entry = tree.at(childIndex);
+  return updateAtPath(tree, parentPath, (entry) => {
+    if (!entry.children || !isElementNode(entry.node)) {
+      throw new Error(`Cannot resolve element at [${parentPath}].`);
+    }
+    const next = replace(entry.children, entry.node.children);
 
-  if (!entry?.children || !isElementNode(entry.node)) {
-    throw new Error(`Cannot resolve element at [${parentPath}].`);
-  }
-
-  return tree.set(
-    childIndex,
-    elementWithChildren(
-      entry.node,
-      replaceIndexedChildren(entry.children, parentPath.slice(1), replace)
-    )
-  );
+    return elementWithChildren(entry.node, next.children, next.nodes);
+  });
 };
 
 const spliceIndexedChildren = (
@@ -391,62 +421,41 @@ const spliceIndexedChildren = (
   inserted: readonly JsonNode[],
   cloneInserted = true,
   insertedIndexes?: readonly TreeIndexNode[]
-) =>
-  replaceIndexedChildren(tree, parentPath, (children) =>
-    children.splice(
-      index,
-      deleteCount,
-      insertedIndexes ??
-        (cloneInserted ? inserted.map(cloneFrozen) : inserted).map(
-          createTreeIndexNode
-        )
-    )
-  );
+): TreeIndexChildren => {
+  const cloned = insertedIndexes
+    ? inserted
+    : cloneInserted
+      ? inserted.map(cloneFrozen)
+      : inserted;
+  const entries = insertedIndexes ?? cloned.map(createTreeIndexNode);
+
+  return replaceIndexedChildren(tree, parentPath, (children, nodes) => ({
+    children: children.splice(index, deleteCount, entries),
+    nodes: nodes
+      ? spliceJsonArray(nodes, index, deleteCount, cloned)
+      : undefined,
+  }));
+};
 
 const updateIndexedNode = (
   tree: TreeIndexChildren,
   path: readonly number[],
   update: (node: JsonNode) => JsonNode
 ): TreeIndexChildren => {
-  const index = path.at(-1);
+  if (path.length === 0) throw new Error('Cannot update the document root.');
 
-  if (index === undefined) throw new Error('Cannot update the document root.');
+  return updateAtPath(tree, path, (entry) => {
+    const updatedNode = update(entry.node);
 
-  const updateAt = (
-    current: TreeIndexChildren,
-    depth: number
-  ): Readonly<{ next: TreeIndexNode; tree: TreeIndexChildren }> => {
-    const childIndex = path[depth];
-    const entry = current.at(childIndex);
-
-    if (!entry) throw new Error(`Cannot resolve node at [${path}].`);
-    if (depth === path.length - 1) {
-      const updatedNode = update(entry.node);
-      const nextNode = isElementNode(updatedNode)
-        ? (Object.freeze({
+    return createTreeIndexNode(
+      isElementNode(updatedNode)
+        ? Object.freeze({
             ...cloneFrozen(nodeProps(updatedNode)),
             children: updatedNode.children,
-          }) as JsonNode)
-        : cloneFrozen(updatedNode);
-      const next = createTreeIndexNode(nextNode);
-
-      return { next, tree: current.set(childIndex, next) };
-    }
-    if (!entry.children || !isElementNode(entry.node)) {
-      throw new Error(
-        `Cannot resolve element at [${path.slice(0, depth + 1)}].`
-      );
-    }
-    const descended = updateAt(entry.children, depth + 1);
-    const nextChildren = entry.node.children.slice();
-
-    nextChildren[path[depth + 1]] = descended.next.node;
-    const next = elementWithChildren(entry.node, descended.tree, nextChildren);
-
-    return { next, tree: current.set(childIndex, next) };
-  };
-
-  return updateAt(tree, 0).tree;
+          })
+        : cloneFrozen(updatedNode)
+    );
+  });
 };
 
 type IndexedNodeUpdate = Readonly<{
@@ -534,8 +543,53 @@ type IndexedChildRunSplice = Readonly<{
   removeCount: number;
 }>;
 
+export type PreparedChildRunSplice = Readonly<{
+  children: readonly JsonNode[];
+  entries: readonly TreeIndexNode[];
+  index: number;
+  path: readonly number[];
+  removeCount: number;
+  slice: PreparedTokenSlice;
+}>;
+
+export const prepareChildRunSplice = (
+  run: IndexedChildRunSplice
+): PreparedChildRunSplice => {
+  const len = run.children.length;
+  const cloned = new Array<JsonNode>(len);
+  const entries = new Array<TreeIndexNode>(len);
+  let totalLength = 0;
+
+  for (let i = 0; i < len; i += 1) {
+    const raw = run.children[i];
+
+    if (!isOwnedJsonValue(raw)) {
+      assertEditorJsonValue(raw, 'Document nodes');
+    }
+    const frozen = isStructurallyImmutable(raw) ? raw : cloneFrozen(raw);
+    const entry = createTreeIndexNode(frozen);
+
+    cloned[i] = frozen;
+    entries[i] = entry;
+    totalLength += entry.length;
+  }
+
+  return {
+    children: cloned,
+    entries,
+    index: run.index,
+    path: run.path,
+    removeCount: run.removeCount,
+    slice:
+      len === 0
+        ? PreparedTokenSlice.empty
+        : PreparedTokenSlice.fromLazyNodes(cloned, totalLength),
+  };
+};
+
 type IndexedOrderedSplice = Readonly<{
   children: readonly JsonNode[];
+  entries?: readonly TreeIndexNode[];
   index: number;
   order: number;
   removeCount: number;
@@ -625,18 +679,23 @@ const spliceIndexedChildRunsWithMap = (
       );
 
       if (!ascending) return null;
+
       nextChildren ??= entry.node.children.slice();
       for (let i = ascending.length - 1; i >= 0; i -= 1) {
-        const splice = getDefined(ascending[i]);
-        const cloned = splice.children.map(cloneFrozen);
-        const insertedEntries = cloned.map(createTreeIndexNode);
+        const sp = ascending[i];
+        const cloned = sp.entries ? sp.children : sp.children.map(cloneFrozen);
 
         childTree = childTree.splice(
-          splice.index,
-          splice.removeCount,
-          insertedEntries
+          sp.index,
+          sp.removeCount,
+          sp.entries ?? cloned.map(createTreeIndexNode)
         );
-        nextChildren.splice(splice.index, splice.removeCount, ...cloned);
+        nextChildren = spliceJsonArray(
+          nextChildren,
+          sp.index,
+          sp.removeCount,
+          cloned
+        );
       }
     }
 
@@ -650,11 +709,6 @@ const spliceIndexedChildRunsWithMap = (
 
   return { tree: nextTree, updated };
 };
-
-const updateIndexedNodes = (
-  tree: TreeIndexChildren,
-  branch: IndexedNodeUpdateBranch
-): TreeIndexChildren => updateIndexedNodesWithMap(tree, branch).tree;
 
 /** @internal */
 export const rootIndexOf = <K extends string>(source: Roots<K>, key: K) =>
@@ -743,33 +797,16 @@ export class DocumentIndex {
   }
 
   static fromTokens(tokens: PreparedTokenSlice) {
-    const decoded = decodeNodes(tokens);
-
-    return DocumentIndex.remember(
-      new DocumentIndex(
-        createTreeIndex(decoded.nodes),
-        decoded.tokens,
-        decoded.nodes
-      )
-    );
+    return DocumentIndex.fromChangedTokens(tokens, []);
   }
 
   static fromValue(value: readonly JsonNode[]) {
-    const cached = DocumentIndex.immutableCache.get(value);
-
-    if (cached) {
-      if (cached.lazyFromValue) {
-        cached.lazyFromValue = false;
-        void cached.tokens;
-      }
-
-      return cached;
-    }
-
     const index = DocumentIndex.fromLazyValue(value);
 
-    index.lazyFromValue = false;
-    void index.tokens;
+    if (index.lazyFromValue) {
+      index.lazyFromValue = false;
+      void index.tokens;
+    }
 
     return index;
   }
@@ -851,46 +888,21 @@ export class DocumentIndex {
   }
 
   childPosition(parentPath: readonly number[], index: number) {
-    const count =
-      parentPath.length === 0
-        ? this.tree.size
-        : (() => {
-            const parent = this.node(parentPath);
-
-            if (!isElementNode(parent)) {
-              throw new Error(`Node at [${parentPath}] is not an element.`);
-            }
-
-            return parent.children.length;
-          })();
+    const { children, contentFrom } = this.descendParent(parentPath);
+    const count = children.size;
 
     if (!Number.isInteger(index) || index < 0 || index > count) {
       throw new RangeError(`Invalid child index ${index} at [${parentPath}].`);
     }
 
-    if (index < count) {
-      return this.entry([...parentPath, index]).from;
-    }
-
-    return parentPath.length === 0
-      ? this.length
-      : this.entry(parentPath).contentTo;
+    return (
+      contentFrom +
+      (index < count ? children.startOf(index) : children.totalLength)
+    );
   }
 
   childrenBefore(parentPath: readonly number[], position: number) {
-    let children = this.tree;
-    let contentFrom = 0;
-
-    for (const index of parentPath) {
-      const parent = children.at(index);
-
-      if (!parent?.children) {
-        throw new Error(`Node at [${parentPath}] is not an element.`);
-      }
-
-      contentFrom += children.startOf(index) + 1;
-      ({ children } = parent);
-    }
+    const { children, contentFrom } = this.descendParent(parentPath);
 
     return children.locate(position - contentFrom - 1) + 1;
   }
@@ -901,10 +913,29 @@ export class DocumentIndex {
 
   nodeRangesTouching(
     from: number,
+    to?: number,
+    skipSubtrees?: Readonly<WeakSet<object>>,
+    includeNode?: false
+  ): readonly IndexedNodeRange[];
+  /** @internal */
+  nodeRangesTouching(
+    from: number,
+    to: number,
+    skipSubtrees: Readonly<WeakSet<object>> | undefined,
+    includeNode: true
+  ): readonly ResolvedTokenNodeEntry[];
+  nodeRangesTouching(
+    from: number,
     to = from,
-    skipSubtrees?: Readonly<WeakSet<object>>
+    skipSubtrees?: Readonly<WeakSet<object>>,
+    includeNode = false
   ): readonly IndexedNodeRange[] {
-    return this.cursor().nodeRangesTouching(from, to, skipSubtrees);
+    return this.cursor().nodeRangesTouching(
+      from,
+      to,
+      skipSubtrees,
+      includeNode
+    );
   }
 
   /**
@@ -986,15 +1017,28 @@ export class DocumentIndex {
 
     return path.length === 1
       ? top
-      : nodeAtPath(isElementNode(top) ? top.children : [], path.slice(1));
+      : nodeAtPath(isElementNode(top) ? top.children : [], path, 1);
+  }
+
+  /** @internal */
+  treeEntry(path: readonly number[]): TreeIndexNode {
+    if (path.length === 0) {
+      throw new Error('The document root does not have a tree entry.');
+    }
+    const { children } = this.descendParent(path.slice(0, -1));
+    const entry = children.at(getDefined(path.at(-1)));
+
+    if (!entry) throw new Error(`Cannot resolve node at [${path}].`);
+
+    return entry;
   }
 
   find(path: readonly number[]) {
-    const [top, ...rest] = path;
-    let node = top === undefined ? undefined : this.child(top);
+    if (path.length === 0) return undefined;
+    let node = this.child(path[0]);
 
-    for (const index of rest) {
-      node = node && isElementNode(node) ? node.children[index] : undefined;
+    for (let i = 1; i < path.length && node; i += 1) {
+      node = isElementNode(node) ? node.children[path[i]] : undefined;
     }
 
     return node;
@@ -1071,18 +1115,16 @@ export class DocumentIndex {
       throw new Error('Cannot insert the document root.');
     }
 
-    return DocumentIndex.fromTree(
-      spliceIndexedChildren(this.checkedTree(), path.slice(0, -1), index, 0, [
-        node,
-      ])
-    );
+    return this.withSplicedNodes(path.slice(0, -1), index, 0, [node]);
   }
 
   withSplicedNodes(
     parentPath: readonly number[],
     index: number,
     deleteCount: number,
-    nodes: readonly JsonNode[]
+    nodes: readonly JsonNode[],
+    entries?: readonly TreeIndexNode[],
+    cloneInserted = !entries
   ) {
     return DocumentIndex.fromTree(
       spliceIndexedChildren(
@@ -1090,12 +1132,18 @@ export class DocumentIndex {
         parentPath,
         index,
         deleteCount,
-        nodes
+        nodes,
+        cloneInserted,
+        entries
       )
     );
   }
 
-  withSplicedChildRuns(runs: readonly IndexedChildRunSplice[]) {
+  withSplicedChildRuns(
+    runs: ReadonlyArray<
+      IndexedChildRunSplice & Readonly<{ entries?: readonly TreeIndexNode[] }>
+    >
+  ) {
     if (runs.length === 0) return this;
     if (runs.length === 1) {
       const [run] = runs;
@@ -1104,14 +1152,15 @@ export class DocumentIndex {
         run.path,
         run.index,
         run.removeCount,
-        run.children
+        run.children,
+        run.entries
       );
     }
 
     const root: IndexedSpliceBranch = { children: new Map(), splices: [] };
 
     for (let order = 0; order < runs.length; order += 1) {
-      const run = getDefined(runs[order]);
+      const run = runs[order];
       let branch = root;
 
       for (const index of run.path) {
@@ -1125,6 +1174,7 @@ export class DocumentIndex {
       }
       branch.splices.push({
         children: run.children,
+        entries: run.entries,
         index: run.index,
         order,
         removeCount: run.removeCount,
@@ -1146,15 +1196,12 @@ export class DocumentIndex {
 
       if (!ascending) return undefined;
       for (let i = ascending.length - 1; i >= 0; i -= 1) {
-        const splice = getDefined(ascending[i]);
-        const insertedEntries = splice.children
-          .map(cloneFrozen)
-          .map(createTreeIndexNode);
+        const sp = ascending[i];
 
         nextTree = nextTree.splice(
-          splice.index,
-          splice.removeCount,
-          insertedEntries
+          sp.index,
+          sp.removeCount,
+          sp.entries ?? sp.children.map(cloneFrozen).map(createTreeIndexNode)
         );
       }
     }
@@ -1173,15 +1220,13 @@ export class DocumentIndex {
     deleteCount: number,
     nodes: readonly JsonNode[]
   ) {
-    return DocumentIndex.fromTree(
-      spliceIndexedChildren(
-        this.checkedTree(),
-        parentPath,
-        index,
-        deleteCount,
-        nodes,
-        false
-      )
+    return this.withSplicedNodes(
+      parentPath,
+      index,
+      deleteCount,
+      nodes,
+      undefined,
+      false
     );
   }
 
@@ -1196,16 +1241,12 @@ export class DocumentIndex {
     deleteCount: number,
     prepared: PreparedNodeSlice
   ) {
-    return DocumentIndex.fromTree(
-      spliceIndexedChildren(
-        this.checkedTree(),
-        parentPath,
-        index,
-        deleteCount,
-        prepared.nodes,
-        false,
-        prepared.index.toArray()
-      )
+    return this.withSplicedNodes(
+      parentPath,
+      index,
+      deleteCount,
+      prepared.nodes,
+      prepared.index.toArray()
     );
   }
 
@@ -1238,7 +1279,9 @@ export class DocumentIndex {
       branch.text = update.text;
     }
 
-    return DocumentIndex.fromTree(updateIndexedNodes(this.checkedTree(), root));
+    return DocumentIndex.fromTree(
+      updateIndexedNodesWithMap(this.checkedTree(), root).tree
+    );
   }
 
   withMovedNode(path: readonly number[], newPath: readonly number[]) {
@@ -1252,17 +1295,34 @@ export class DocumentIndex {
     const sourceParent = path.slice(0, -1);
     const targetParent = newPath.slice(0, -1);
 
-    if (pathKey(sourceParent) === pathKey(targetParent)) {
+    if (
+      sourceParent.length === targetParent.length &&
+      sourceParent.every((seg, i) => seg === targetParent[i])
+    ) {
       return DocumentIndex.fromTree(
-        replaceIndexedChildren(this.checkedTree(), sourceParent, (children) => {
-          const moved = children.at(sourceIndex);
+        replaceIndexedChildren(
+          this.checkedTree(),
+          sourceParent,
+          (children, nodes) => {
+            const moved = children.at(sourceIndex);
 
-          if (!moved) throw new Error(`Cannot resolve node at [${path}].`);
+            if (!moved) throw new Error(`Cannot resolve node at [${path}].`);
+            let nextNodes: JsonNode[] | undefined;
 
-          return children
-            .splice(sourceIndex, 1, [])
-            .splice(targetIndex, 0, [moved]);
-        })
+            if (nodes) {
+              nextNodes = nodes.slice();
+              nextNodes.splice(sourceIndex, 1);
+              nextNodes.splice(targetIndex, 0, moved.node);
+            }
+
+            return {
+              children: children
+                .splice(sourceIndex, 1, [])
+                .splice(targetIndex, 0, [moved]),
+              nodes: nextNodes,
+            };
+          }
+        )
       );
     }
 
@@ -1301,9 +1361,7 @@ export class DocumentIndex {
       throw new Error('Cannot remove the document root.');
     }
 
-    return DocumentIndex.fromTree(
-      spliceIndexedChildren(this.checkedTree(), path.slice(0, -1), index, 1, [])
-    );
+    return this.withSplicedNodes(path.slice(0, -1), index, 1, []);
   }
 
   withText(path: readonly number[], from: number, to: number, text: string) {
@@ -1367,44 +1425,40 @@ export class DocumentIndex {
     return this.resolvedTokenCursor;
   }
 
+  private descendParent(parentPath: readonly number[]) {
+    let children = this.tree;
+    let contentFrom = 0;
+
+    for (const seg of parentPath) {
+      const found = children.atWithStart(seg);
+
+      if (!found?.item.children) {
+        throw new Error(`Node at [${parentPath}] is not an element.`);
+      }
+      contentFrom += found.start + 1;
+      ({ children } = found.item);
+    }
+
+    return { children, contentFrom };
+  }
+
   private entry(path: readonly number[]) {
     if (path.length === 0) {
       throw new Error('The document root does not have a node entry.');
     }
+    const { children, contentFrom } = this.descendParent(path.slice(0, -1));
+    const found = children.atWithStart(getDefined(path.at(-1)));
 
-    let children = this.tree;
-    let position = 0;
-    let node: TreeIndexNode | undefined;
-
-    for (let depth = 0; depth < path.length; depth++) {
-      const index = path[depth];
-
-      node = children.at(index);
-      if (!node) throw new Error(`Cannot resolve token range at [${path}].`);
-
-      position += children.startOf(index);
-
-      if (depth < path.length - 1) {
-        if (!node.children) {
-          throw new Error(`Cannot descend through text at [${path}].`);
-        }
-
-        position += 1;
-        ({ children } = node);
-      }
-    }
-
-    const from = position;
-    const contentFrom = from + 1;
-    const contentTo = from + getDefined(node).length - 1;
+    if (!found) throw new Error(`Cannot resolve token range at [${path}].`);
+    const from = contentFrom + found.start;
 
     return {
-      contentFrom,
-      contentTo,
+      contentFrom: from + 1,
+      contentTo: from + found.item.length - 1,
       from,
-      kind: getDefined(node).kind,
+      kind: found.item.kind,
       path,
-      to: from + getDefined(node).length,
+      to: from + found.item.length,
     } satisfies IndexEntry;
   }
 }

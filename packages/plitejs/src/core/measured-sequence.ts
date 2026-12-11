@@ -1,4 +1,3 @@
-import { getDefined } from '../internal/get-defined';
 import {
   countAllocatedNodes,
   countCopiedSlots,
@@ -8,25 +7,19 @@ import {
 /** An item whose `length` the sequence sums, such as a node's token length. */
 export type Measured = { readonly length: number };
 
-const WIDTH = 32;
-// Every list longer than WIDTH has exactly HEIGHT levels and every node of it
-// is WIDTH slots wide, so replacing one item copies the same slots at every
-// length. HEIGHT covers any list a document can hold in memory.
-const HEIGHT = 5;
-const CAPACITY = WIDTH ** HEIGHT;
+const WIDTH = 64;
+const CAPACITY = 32 ** 5;
 const MERGE_BELOW = WIDTH / 4;
 
 type Leaf<T> = Readonly<{
   ends: readonly number[];
-  items: ReadonlyArray<T | undefined>;
-  size: number;
+  items: readonly T[];
 }>;
 
 type Branch<T> = Readonly<{
-  children: ReadonlyArray<SequenceNode<T> | undefined>;
+  children: ReadonlyArray<SequenceNode<T>>;
   counts: readonly number[];
   ends: readonly number[];
-  size: number;
 }>;
 
 type SequenceNode<T> = Branch<T> | Leaf<T>;
@@ -34,92 +27,59 @@ type SequenceNode<T> = Branch<T> | Leaf<T>;
 const isBranch = <T>(node: SequenceNode<T>): node is Branch<T> =>
   'children' in node;
 
-const measureOf = <T>(node: SequenceNode<T>) =>
-  node.size === 0 ? 0 : getDefined(node.ends[node.size - 1]);
+const measureOf = <T>(node: SequenceNode<T>): number => node.ends.at(-1) ?? 0;
 
-const countOf = <T>(node: SequenceNode<T>) =>
-  isBranch(node) && node.size > 0
-    ? getDefined(node.counts[node.size - 1])
-    : node.size;
+const countOf = <T>(node: SequenceNode<T>): number =>
+  isBranch(node) ? (node.counts.at(-1) ?? 0) : node.ends.length;
 
-const firstAboveOrLast = (
-  bounds: readonly number[],
-  size: number,
-  value: number
-) => {
+const firstAboveOrLast = (bounds: readonly number[], value: number) => {
   let low = 0;
-  let high = size - 1;
+  let high = bounds.length - 1;
 
   while (low < high) {
     const middle = (low + high) >>> 1;
 
-    if (getDefined(bounds[middle]) > value) {
-      high = middle;
-    } else {
-      low = middle + 1;
-    }
+    if (bounds[middle] > value) high = middle;
+    else low = middle + 1;
   }
 
   return low;
 };
 
-const leaf = <T extends Measured>(
-  items: readonly T[],
-  padded: boolean
-): Leaf<T> => {
-  const width = padded ? WIDTH : items.length;
-  const slots: Array<T | undefined> = [];
-  const ends: number[] = [];
+const leaf = <T extends Measured>(items: readonly T[]): Leaf<T> => {
+  const len = items.length;
+  const ends = new Array<number>(len);
   let total = 0;
 
-  for (let index = 0; index < width; index += 1) {
-    const item = items[index];
-
-    if (item !== undefined) total += item.length;
-    slots.push(item);
-    ends.push(total);
+  for (let i = 0; i < len; i += 1) {
+    total += items[i].length;
+    ends[i] = total;
   }
   countAllocatedNodes(1);
-  countCopiedSlots(2 * width);
+  countCopiedSlots(2 * len);
 
-  return { ends, items: slots, size: items.length };
+  return { ends, items };
 };
 
 const branch = <T>(children: ReadonlyArray<SequenceNode<T>>): Branch<T> => {
-  const slots: Array<SequenceNode<T> | undefined> = [];
-  const counts: number[] = [];
-  const ends: number[] = [];
+  const len = children.length;
+  const counts = new Array<number>(len);
+  const ends = new Array<number>(len);
   let count = 0;
   let total = 0;
 
-  for (let index = 0; index < WIDTH; index += 1) {
-    const child = children[index];
+  for (let i = 0; i < len; i += 1) {
+    const child = children[i];
 
-    if (child !== undefined) {
-      count += countOf(child);
-      total += measureOf(child);
-    }
-    slots.push(child);
-    counts.push(count);
-    ends.push(total);
+    count += countOf(child);
+    total += measureOf(child);
+    counts[i] = count;
+    ends[i] = total;
   }
   countAllocatedNodes(1);
-  countCopiedSlots(3 * WIDTH);
+  countCopiedSlots(3 * len);
 
-  return { children: slots, counts, ends, size: children.length };
-};
-
-const used = <V>(values: ReadonlyArray<V | undefined>, size: number): V[] => {
-  const result: V[] = [];
-
-  for (let index = 0; index < size; index += 1) {
-    result.push(getDefined(values[index]));
-  }
-  // Count WIDTH, the padded size of the node built from these values, so a
-  // key's count follows its path and not how full that path's nodes are.
-  countCopiedSlots(WIDTH);
-
-  return result;
+  return { children, counts, ends };
 };
 
 const copied = <V>(slots: readonly V[]): V[] => {
@@ -128,101 +88,58 @@ const copied = <V>(slots: readonly V[]): V[] => {
   return slots.slice();
 };
 
-const shifted = (ends: readonly number[], from: number, delta: number) => {
-  if (delta === 0) return ends;
-  const next = copied(ends);
-
-  for (let index = from; index < next.length; index += 1) {
-    next[index] = getDefined(next[index]) + delta;
-  }
-
-  return next;
-};
-
-// Balanced runs of at most WIDTH, so no node starts nearly empty.
 const runs = <V>(values: readonly V[]): V[][] => {
+  if (values.length <= WIDTH) return [values.slice()];
   const count = Math.ceil(values.length / WIDTH);
-  const result: V[][] = [];
+  const result = new Array<V[]>(count);
   let from = 0;
 
   for (let run = 1; run <= count; run += 1) {
     const to = Math.round((run * values.length) / count);
 
-    result.push(values.slice(from, to));
+    result[run - 1] = values.slice(from, to);
     from = to;
   }
-  countCopiedSlots(count * WIDTH);
 
   return result;
 };
 
-const leavesOf = <T extends Measured>(items: readonly T[]) =>
-  runs(items).map((run) => leaf(run, true));
+const leavesOf = <T extends Measured>(items: readonly T[]): Array<Leaf<T>> =>
+  items.length <= WIDTH ? [leaf(items)] : runs(items).map(leaf);
 
-const branchesOf = <T>(children: ReadonlyArray<SequenceNode<T>>) =>
-  runs(children).map((run) => branch(run));
-
-const merge = <T extends Measured>(
-  left: SequenceNode<T>,
-  right: SequenceNode<T>
-): Array<SequenceNode<T>> => {
-  if (isBranch(left) && isBranch(right)) {
-    return branchesOf([
-      ...used(left.children, left.size),
-      ...used(right.children, right.size),
-    ]);
-  }
-  if (!isBranch(left) && !isBranch(right)) {
-    return leavesOf([
-      ...used(left.items, left.size),
-      ...used(right.items, right.size),
-    ]);
-  }
-
-  throw new Error('Sequence siblings must sit at one level.');
-};
+const branchesOf = <T>(
+  children: ReadonlyArray<SequenceNode<T>>
+): Array<Branch<T>> =>
+  children.length <= WIDTH ? [branch(children)] : runs(children).map(branch);
 
 const mergeSmall = <T extends Measured>(
   nodes: Array<SequenceNode<T>>,
   from: number,
   to: number
 ) => {
-  let index = from;
-  let end = to;
+  let index = Math.max(0, from);
+  let end = Math.min(nodes.length, to);
 
   while (index < end && nodes.length > 1) {
-    if (getDefined(nodes[index]).size >= MERGE_BELOW) {
+    if (nodes[index].ends.length >= MERGE_BELOW) {
       index += 1;
       continue;
     }
-    const left = index + 1 < nodes.length ? index : index - 1;
-    const merged = merge(getDefined(nodes[left]), getDefined(nodes[left + 1]));
+    const leftIdx = index + 1 < nodes.length ? index : index - 1;
+    const left = nodes[leftIdx];
+    const right = nodes[leftIdx + 1];
+    const merged: Array<SequenceNode<T>> = isBranch(left)
+      ? branchesOf([...left.children, ...(right as Branch<T>).children])
+      : leavesOf([...left.items, ...(right as Leaf<T>).items]);
 
-    nodes.splice(left, 2, ...merged);
+    nodes.splice(leftIdx, 2, ...merged);
     end += merged.length - 2;
-    index = left + merged.length;
+    index = leftIdx + merged.length;
   }
 };
 
-const spliceArray = <T>(
-  items: readonly T[],
-  index: number,
-  deleteCount: number,
-  inserted: readonly T[]
-): T[] => {
-  const tailStart = index + deleteCount;
-  const tailLen = items.length - tailStart;
-  const next = new Array<T>(index + inserted.length + tailLen);
-
-  for (let i = 0; i < index; i += 1) next[i] = getDefined(items[i]);
-  for (let i = 0; i < inserted.length; i += 1) {
-    next[index + i] = getDefined(inserted[i]);
-  }
-  for (let i = 0; i < tailLen; i += 1) {
-    next[index + inserted.length + i] = getDefined(items[tailStart + i]);
-  }
-
-  return next;
+const pushAll = <T>(target: T[], source: readonly T[]) => {
+  for (const item of source) target.push(item);
 };
 
 const spliceNode = <T extends Measured>(
@@ -232,50 +149,60 @@ const spliceNode = <T extends Measured>(
   inserted: readonly T[]
 ): Array<SequenceNode<T>> => {
   if (!isBranch(node)) {
-    const items = spliceArray(
-      used(node.items, node.size),
-      index,
-      deleteCount,
-      inserted
-    );
+    const next = node.items
+      .slice(0, index)
+      .concat(inserted, node.items.slice(index + deleteCount));
 
-    countCopiedSlots(inserted.length);
-
-    return items.length === 0 ? [] : leavesOf(items);
+    return next.length === 0 ? [] : leavesOf(next);
   }
-  const last = index + deleteCount;
-  const first = firstAboveOrLast(node.counts, node.size, index);
-  const end =
+  const firstChild =
+    index >= countOf(node)
+      ? node.children.length - 1
+      : firstAboveOrLast(node.counts, index);
+  const endOffset = index + deleteCount;
+  const lastChild =
     deleteCount === 0
-      ? first
-      : firstAboveOrLast(node.counts, node.size, last - 1);
-  const before = (child: number) =>
-    child === 0 ? 0 : getDefined(node.counts[child - 1]);
-  const firstChild = getDefined(node.children[first]);
-  const start = index - before(first);
-  const replaced =
-    first === end
-      ? spliceNode(firstChild, start, deleteCount, inserted)
-      : [
-          ...spliceNode(
-            firstChild,
-            start,
-            countOf(firstChild) - start,
-            inserted
-          ),
-          ...spliceNode(
-            getDefined(node.children[end]),
-            0,
-            last - before(end),
-            []
-          ),
-        ];
-  const children = used(node.children, node.size);
+      ? firstChild
+      : firstAboveOrLast(node.counts, endOffset - 1);
+  const firstStart = firstChild === 0 ? 0 : node.counts[firstChild - 1];
+  const out = node.children.slice(0, firstChild);
 
-  children.splice(first, end - first + 1, ...replaced);
-  mergeSmall(children, first, first + replaced.length);
+  if (firstChild === lastChild) {
+    pushAll(
+      out,
+      spliceNode(
+        node.children[firstChild],
+        index - firstStart,
+        deleteCount,
+        inserted
+      )
+    );
+  } else {
+    const lastStart = node.counts[lastChild - 1];
 
-  return children.length === 0 ? [] : branchesOf(children);
+    pushAll(
+      out,
+      spliceNode(
+        node.children[firstChild],
+        index - firstStart,
+        node.counts[firstChild] - index,
+        inserted
+      )
+    );
+    pushAll(
+      out,
+      spliceNode(node.children[lastChild], 0, endOffset - lastStart, [])
+    );
+  }
+
+  const tailStart = out.length;
+
+  for (let i = lastChild + 1; i < node.children.length; i += 1) {
+    out.push(node.children[i]);
+  }
+  if (out.length > 1) mergeSmall(out, firstChild - 1, tailStart + 1);
+
+  return out.length === 0 ? [] : branchesOf(out);
 };
 
 /** `[from, to)` in one list and `[from, to)` in another that hold different items. */
@@ -283,37 +210,22 @@ export type ChangedRange = [number, number, number, number];
 
 const itemsOf = <T>(node: SequenceNode<T>, into: T[]) => {
   if (!isBranch(node)) {
-    for (let local = 0; local < node.size; local += 1) {
-      into.push(getDefined(node.items[local]));
-    }
+    for (const item of node.items) into.push(item);
 
     return into;
   }
-  for (let child = 0; child < node.size; child += 1) {
-    itemsOf(getDefined(node.children[child]), into);
-  }
+  for (const child of node.children) itemsOf(child, into);
 
   return into;
 };
 
-const childrenOf = <T>(nodes: ReadonlyArray<SequenceNode<T>>) => {
-  const children: Array<SequenceNode<T>> = [];
-
-  for (const node of nodes) {
-    if (!isBranch(node)) continue;
-    for (let child = 0; child < node.size; child += 1) {
-      children.push(getDefined(node.children[child]));
-    }
-  }
-
-  return children;
-};
+const childrenOf = <T>(nodes: ReadonlyArray<SequenceNode<T>>) =>
+  nodes.flatMap((node) => (isBranch(node) ? node.children : []));
 
 const differ = <T>(same: (left: T, right: T) => boolean) => {
   const ranges: ChangedRange[] = [];
   const push = (fromA: number, toA: number, fromB: number, toB: number) => {
     if (fromA === toA && fromB === toB) return;
-
     const last = ranges.at(-1);
 
     if (last && last[1] === fromA && last[3] === fromB) {
@@ -334,20 +246,16 @@ const differ = <T>(same: (left: T, right: T) => boolean) => {
     while (
       head < left.length &&
       head < right.length &&
-      same(getDefined(left[head]), getDefined(right[head]))
+      same(left[head], right[head])
     ) {
       head += 1;
     }
-
     let tail = 0;
 
     while (
       tail < left.length - head &&
       tail < right.length - head &&
-      same(
-        getDefined(left[left.length - 1 - tail]),
-        getDefined(right[right.length - 1 - tail])
-      )
+      same(left[left.length - 1 - tail], right[right.length - 1 - tail])
     ) {
       tail += 1;
     }
@@ -359,10 +267,11 @@ const differ = <T>(same: (left: T, right: T) => boolean) => {
     );
   };
   const startsOf = (nodes: ReadonlyArray<SequenceNode<T>>, at: number) => {
-    const starts = [at];
+    const starts = new Array<number>(nodes.length + 1);
 
-    for (const node of nodes) {
-      starts.push(getDefined(starts.at(-1)) + countOf(node));
+    starts[0] = at;
+    for (let i = 0; i < nodes.length; i += 1) {
+      starts[i + 1] = starts[i] + countOf(nodes[i]);
     }
 
     return starts;
@@ -377,7 +286,7 @@ const differ = <T>(same: (left: T, right: T) => boolean) => {
     const startsB = startsOf(right, atB);
     const positions = new Map<SequenceNode<T>, number>();
 
-    right.forEach((child, index) => positions.set(child, index));
+    for (let i = 0; i < right.length; i += 1) positions.set(right[i], i);
 
     let fromA = 0;
     let fromB = 0;
@@ -385,10 +294,10 @@ const differ = <T>(same: (left: T, right: T) => boolean) => {
       if (toA - fromA === toB - fromB) {
         for (let offset = 0; offset < toA - fromA; offset += 1) {
           node(
-            getDefined(left[fromA + offset]),
-            getDefined(right[fromB + offset]),
-            getDefined(startsA[fromA + offset]),
-            getDefined(startsB[fromB + offset])
+            left[fromA + offset],
+            right[fromB + offset],
+            startsA[fromA + offset],
+            startsB[fromB + offset]
           );
         }
 
@@ -397,27 +306,27 @@ const differ = <T>(same: (left: T, right: T) => boolean) => {
 
       const lefts = left.slice(fromA, toA);
       const rights = right.slice(fromB, toB);
-      const atLeft = getDefined(startsA[fromA]);
-      const atRight = getDefined(startsB[fromB]);
 
-      if (
-        lefts.length > 0 &&
-        rights.length > 0 &&
-        isBranch(getDefined(lefts[0]))
-      ) {
-        siblings(childrenOf(lefts), childrenOf(rights), atLeft, atRight);
+      if (lefts.length > 0 && rights.length > 0 && isBranch(lefts[0])) {
+        siblings(
+          childrenOf(lefts),
+          childrenOf(rights),
+          startsA[fromA],
+          startsB[fromB]
+        );
+
         return;
       }
       flat(
         lefts.flatMap((child) => itemsOf(child, [])),
         rights.flatMap((child) => itemsOf(child, [])),
-        atLeft,
-        atRight
+        startsA[fromA],
+        startsB[fromB]
       );
     };
 
     for (let child = 0; child < left.length; child += 1) {
-      const match = positions.get(getDefined(left[child]));
+      const match = positions.get(left[child]);
 
       if (match === undefined || match < fromB) continue;
       gap(child, match);
@@ -435,12 +344,13 @@ const differ = <T>(same: (left: T, right: T) => boolean) => {
     if (left === right) return;
     if (!isBranch(left) || !isBranch(right)) {
       flat(itemsOf(left, []), itemsOf(right, []), atA, atB);
+
       return;
     }
-    siblings(childrenOf([left]), childrenOf([right]), atA, atB);
+    siblings(left.children, right.children, atA, atB);
   };
 
-  return { flat, node, ranges };
+  return { flat, node, ranges, siblings };
 };
 
 const refuseOver = (size: number) => {
@@ -449,6 +359,31 @@ const refuseOver = (size: number) => {
       `A sibling list holds at most ${CAPACITY} nodes; this one would hold ${size}.`
     );
   }
+};
+
+const wrapRoot = <T extends Measured>(
+  nodes: Array<SequenceNode<T>>,
+  height: number
+): Readonly<{ height: number; root: SequenceNode<T> }> => {
+  if (nodes.length === 0) return { height: 1, root: leaf<T>([]) };
+  let level = nodes;
+  let nextHeight = height;
+
+  while (level.length > 1) {
+    level = branchesOf(level);
+    nextHeight += 1;
+  }
+  let root = level[0];
+
+  while (nextHeight > 1 && isBranch(root) && root.children.length === 1) {
+    root = root.children[0];
+    nextHeight -= 1;
+  }
+  if (nextHeight === 2 && isBranch(root) && countOf(root) <= WIDTH) {
+    return { height: 1, root: leaf(itemsOf(root, [])) };
+  }
+
+  return { height: nextHeight, root };
 };
 
 /**
@@ -472,128 +407,182 @@ export class MeasuredSequence<T extends Measured> {
 
   static from<T extends Measured>(items: readonly T[]) {
     refuseOver(items.length);
-    if (items.length <= WIDTH) {
-      return new MeasuredSequence(leaf(items, false), 1);
-    }
+    const { height, root } = wrapRoot(
+      items.length === 0
+        ? []
+        : leavesOf(items.length <= WIDTH ? items.slice() : items),
+      1
+    );
 
-    let level: Array<SequenceNode<T>> = leavesOf(items);
-
-    for (let height = 1; height < HEIGHT; height += 1) {
-      level = branchesOf(level);
-    }
-
-    return new MeasuredSequence(getDefined(level[0]), HEIGHT);
+    return new MeasuredSequence(root, height);
   }
 
   at(index: number): T | undefined {
-    if (!Number.isInteger(index) || index < 0 || index >= this.size) {
-      return undefined;
-    }
-    let node = this.root;
-    let local = index;
-
-    while (isBranch(node)) {
-      const child = firstAboveOrLast(node.counts, node.size, local);
-
-      if (child > 0) local -= getDefined(node.counts[child - 1]);
-      node = getDefined(node.children[child]);
-    }
-
-    return node.items[local];
+    return this.atWithStart(index)?.item;
   }
 
-  startOf(index: number) {
-    if (index >= this.size) return this.totalLength;
+  atWithStart(index: number): Readonly<{ item: T; start: number }> | null {
+    if (!Number.isInteger(index) || index < 0 || index >= this.size) {
+      return null;
+    }
     let node = this.root;
     let local = index;
     let start = 0;
 
     while (isBranch(node)) {
-      const child = firstAboveOrLast(node.counts, node.size, local);
+      const child = firstAboveOrLast(node.counts, local);
 
       if (child > 0) {
-        local -= getDefined(node.counts[child - 1]);
-        start += getDefined(node.ends[child - 1]);
+        local -= node.counts[child - 1];
+        start += node.ends[child - 1];
       }
-      node = getDefined(node.children[child]);
+      node = node.children[child];
     }
+    if (local > 0) start += node.ends[local - 1];
 
-    return local === 0 ? start : start + getDefined(node.ends[local - 1]);
+    return { item: node.items[local], start };
+  }
+
+  startOf(index: number) {
+    return index >= this.size
+      ? this.totalLength
+      : (this.atWithStart(index)?.start ?? 0);
   }
 
   /** The last item that starts at or before `offset`, or -1 for none. */
   locate(offset: number) {
-    if (offset < 0 || this.size === 0) return -1;
+    return this.locateWithStart(offset)?.index ?? -1;
+  }
+
+  locateWithStart(
+    offset: number
+  ): Readonly<{ index: number; item: T; start: number }> | null {
+    if (offset < 0 || this.size === 0) return null;
     let node = this.root;
     let local = offset;
     let index = 0;
+    let start = 0;
 
     while (isBranch(node)) {
-      const child = firstAboveOrLast(node.ends, node.size, local);
+      const child = firstAboveOrLast(node.ends, local);
 
       if (child > 0) {
-        local -= getDefined(node.ends[child - 1]);
-        index += getDefined(node.counts[child - 1]);
+        const prevEnd = node.ends[child - 1];
+
+        local -= prevEnd;
+        start += prevEnd;
+        index += node.counts[child - 1];
       }
-      node = getDefined(node.children[child]);
+      node = node.children[child];
     }
 
-    return index + firstAboveOrLast(node.ends, node.size, local);
+    const leafIndex = firstAboveOrLast(node.ends, local);
+
+    if (leafIndex > 0) start += node.ends[leafIndex - 1];
+
+    return { index: index + leafIndex, item: node.items[leafIndex], start };
   }
 
   set(index: number, item: T): MeasuredSequence<T> {
-    if (!Number.isInteger(index) || index < 0 || index >= this.size) {
-      throw new RangeError(`Invalid sequence index ${index}.`);
+    return this.replaceEntries([[index, item]]);
+  }
+
+  setAll(updated: ReadonlyMap<number, T>): MeasuredSequence<T> {
+    return updated.size === 0
+      ? this
+      : this.replaceEntries([...updated].sort((a, b) => a[0] - b[0]));
+  }
+
+  private replaceEntries(
+    entries: ReadonlyArray<[number, T]>
+  ): MeasuredSequence<T> {
+    for (const [index] of entries) {
+      if (!Number.isInteger(index) || index < 0 || index >= this.size) {
+        throw new RangeError(`Invalid sequence index ${index}.`);
+      }
     }
-    const replace = (node: SequenceNode<T>, local: number): SequenceNode<T> => {
+    const updateEnds = <E>(
+      prev: readonly number[],
+      from: number,
+      items: readonly E[],
+      measure: (item: E) => number
+    ) => {
+      const ends = copied(prev);
+      let total = from === 0 ? 0 : ends[from - 1];
+
+      for (let i = from; i < items.length; i += 1) {
+        total += measure(items[i]);
+        ends[i] = total;
+      }
+
+      return ends;
+    };
+    const replaceMany = (
+      node: SequenceNode<T>,
+      lo: number,
+      hi: number,
+      base: number
+    ): SequenceNode<T> => {
       countAllocatedNodes(1);
       if (!isBranch(node)) {
         const items = copied(node.items);
+        let firstChanged = -1;
 
-        items[local] = item;
+        for (let k = lo; k < hi; k += 1) {
+          const local = entries[k][0] - base;
+
+          if (
+            firstChanged === -1 &&
+            items[local].length !== entries[k][1].length
+          ) {
+            firstChanged = local;
+          }
+          items[local] = entries[k][1];
+        }
 
         return {
-          ends: shifted(
-            node.ends,
-            local,
-            item.length - getDefined(node.items[local]).length
-          ),
+          ends:
+            firstChanged === -1
+              ? node.ends
+              : updateEnds(node.ends, firstChanged, items, (it) => it.length),
           items,
-          size: node.size,
         };
       }
-      const child = firstAboveOrLast(node.counts, node.size, local);
-      const before = getDefined(node.children[child]);
-      const after = replace(
-        before,
-        child === 0 ? local : local - getDefined(node.counts[child - 1])
-      );
-      const children = copied(node.children);
 
-      children[child] = after;
+      const children = copied(node.children);
+      let firstChanged = -1;
+      let k = lo;
+
+      while (k < hi) {
+        const child = firstAboveOrLast(node.counts, entries[k][0] - base);
+        const childStart = child === 0 ? 0 : node.counts[child - 1];
+        const childAbsEnd = base + node.counts[child];
+        let kEnd = k + 1;
+
+        while (kEnd < hi && entries[kEnd][0] < childAbsEnd) kEnd += 1;
+        const before = children[child];
+        const after = replaceMany(before, k, kEnd, base + childStart);
+
+        children[child] = after;
+        if (firstChanged === -1 && measureOf(after) !== measureOf(before)) {
+          firstChanged = child;
+        }
+        k = kEnd;
+      }
 
       return {
         children,
         counts: node.counts,
-        ends: shifted(node.ends, child, measureOf(after) - measureOf(before)),
-        size: node.size,
+        ends:
+          firstChanged === -1
+            ? node.ends
+            : updateEnds(node.ends, firstChanged, children, measureOf),
       };
     };
 
-    return new MeasuredSequence(replace(this.root, index), this.height);
-  }
-
-  setAll(updated: ReadonlyMap<number, T>): MeasuredSequence<T> {
-    // Each set copies one path; past a path per leaf, one rebuild copies less.
-    if (updated.size * WIDTH > this.size) {
-      return MeasuredSequence.from(
-        this.toArray().map((item, index) => updated.get(index) ?? item)
-      );
-    }
-
-    return [...updated].reduce<MeasuredSequence<T>>(
-      (next, [index, item]) => next.set(index, item),
-      this
+    return new MeasuredSequence(
+      replaceMany(this.root, 0, entries.length, 0),
+      this.height
     );
   }
 
@@ -610,6 +599,10 @@ export class MeasuredSequence<T extends Measured> {
 
     if (this.height === other.height) {
       diff.node(this.root, other.root, 0, 0);
+    } else if (this.height === other.height + 1 && isBranch(this.root)) {
+      diff.siblings(this.root.children, [other.root], 0, 0);
+    } else if (other.height === this.height + 1 && isBranch(other.root)) {
+      diff.siblings([this.root], other.root.children, 0, 0);
     } else {
       diff.flat(this.toArray(), other.toArray(), 0, 0);
     }
@@ -633,25 +626,13 @@ export class MeasuredSequence<T extends Measured> {
         `Invalid sequence splice of ${deleteCount} at ${index}.`
       );
     }
-    const size = this.size - deleteCount + inserted.length;
-
-    refuseOver(size);
-    if (this.height === 1 || size <= WIDTH) {
-      return MeasuredSequence.from(
-        spliceArray(this.toArray(), index, deleteCount, inserted)
-      );
-    }
-    const nodes = spliceNode(this.root, index, deleteCount, inserted);
-
-    if (nodes.length === 1) {
-      return new MeasuredSequence(getDefined(nodes[0]), this.height);
-    }
-
-    // The root split. Rebuilding the whole list packed is rare and costs no
-    // more than the list.
-    return MeasuredSequence.from(
-      nodes.flatMap((node) => new MeasuredSequence(node, this.height).toArray())
+    refuseOver(this.size - deleteCount + inserted.length);
+    const wrapped = wrapRoot(
+      spliceNode(this.root, index, deleteCount, inserted),
+      this.height
     );
+
+    return new MeasuredSequence(wrapped.root, wrapped.height);
   }
 
   /**
@@ -662,57 +643,50 @@ export class MeasuredSequence<T extends Measured> {
     from: number,
     visit: (item: T, index: number, start: number) => boolean | void
   ) {
+    if (from < 0 || from >= this.size) return;
     let index = from;
-    let start = this.startOf(from);
-    const walk = (node: SequenceNode<T>, skip: number): boolean => {
+    const walk = (
+      node: SequenceNode<T>,
+      skip: number,
+      baseStart: number
+    ): boolean => {
       if (!isBranch(node)) {
-        for (let local = skip; local < node.size; local += 1) {
-          const item = getDefined(node.items[local]);
+        let pos = skip === 0 ? baseStart : baseStart + node.ends[skip - 1];
+
+        for (let local = skip; local < node.items.length; local += 1) {
+          const item = node.items[local];
 
           countWalkedSlots(1);
-          if (visit(item, index, start) === false) return false;
+          if (visit(item, index, pos) === false) return false;
           index += 1;
-          start += item.length;
+          pos += item.length;
         }
 
         return true;
       }
-      let child = firstAboveOrLast(node.counts, node.size, skip);
-      let local =
-        child === 0 ? skip : skip - getDefined(node.counts[child - 1]);
+      let child = firstAboveOrLast(node.counts, skip);
+      let local = child === 0 ? skip : skip - node.counts[child - 1];
+      let childStart =
+        child === 0 ? baseStart : baseStart + node.ends[child - 1];
 
-      for (; child < node.size; child += 1) {
-        if (!walk(getDefined(node.children[child]), local)) return false;
+      for (; child < node.children.length; child += 1) {
+        if (!walk(node.children[child], local, childStart)) return false;
         local = 0;
+        childStart = baseStart + node.ends[child];
       }
 
       return true;
     };
 
-    if (from >= 0 && from < this.size) walk(this.root, from);
+    walk(this.root, from, 0);
   }
 
   map<U>(transform: (item: T) => U) {
-    const result = new Array<U>(this.size);
-    let index = 0;
-    const collect = (node: SequenceNode<T>) => {
-      if (!isBranch(node)) {
-        for (let local = 0; local < node.size; local += 1) {
-          result[index] = transform(getDefined(node.items[local]));
-          index += 1;
-        }
+    const items = itemsOf(this.root, []);
 
-        return;
-      }
-      for (let child = 0; child < node.size; child += 1) {
-        collect(getDefined(node.children[child]));
-      }
-    };
+    countCopiedSlots(items.length);
 
-    collect(this.root);
-    countCopiedSlots(result.length);
-
-    return result;
+    return items.map(transform);
   }
 
   slice(from = 0, to = this.size) {
@@ -731,6 +705,10 @@ export class MeasuredSequence<T extends Measured> {
   }
 
   toArray() {
-    return this.map((item) => item);
+    const items = itemsOf(this.root, []);
+
+    countCopiedSlots(items.length);
+
+    return items;
   }
 }
