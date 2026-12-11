@@ -33,6 +33,18 @@ const FORBIDDEN_NON_LENS_MODULES = [
   'lens-elements',
 ];
 
+const FORBIDDEN_BROWSER_HTML_MODULES = ['htmlAstBackend', 'parse5', 'entities'];
+const BROWSER_IMPORT_CONDITIONS = ['browser', 'import', 'default'];
+const SOURCE_RESOLVE_EXTS = [
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.mjs',
+  '.cjs',
+];
+
 const round1 = (value) => Math.round(value * 10) / 10;
 
 const sha256Short = (data) =>
@@ -211,6 +223,37 @@ export function detectStaleDist(
   return stale;
 }
 
+function resolveConditionTarget(value, conditionOrder) {
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  for (const key of conditionOrder) {
+    if (key in value) {
+      const resolved = resolveConditionTarget(value[key], conditionOrder);
+      if (resolved) return resolved;
+    }
+  }
+  return null;
+}
+
+function mapPackageTargetToSource(pkgDir, targetRel) {
+  if (typeof targetRel !== 'string' || targetRel.includes('*')) return null;
+  const normalized = targetRel.replace(/^\.\//u, '');
+  if (normalized.startsWith('src/')) {
+    const direct = path.resolve(pkgDir, normalized);
+    return existsSync(direct) ? direct : null;
+  }
+  if (!normalized.startsWith('dist/')) return null;
+  const stem = `src/${normalized.slice('dist/'.length)}`.replace(
+    /\.[cm]?js$/u,
+    ''
+  );
+  for (const ext of SOURCE_RESOLVE_EXTS) {
+    const candidate = path.resolve(pkgDir, `${stem}${ext}`);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 function buildSourceTsconfig(resolvedRoot) {
   const plateTsPath = path.join(resolvedRoot, 'packages/platejs/tsconfig.json');
   const paths = {};
@@ -223,6 +266,25 @@ function buildSourceTsconfig(resolvedRoot) {
       paths[key] = values.map((entry) =>
         path.resolve(resolvedRoot, 'packages/platejs', entry)
       );
+    }
+  }
+  // Override tsconfig paths for conditional package #imports (e.g. #html-parser)
+  // with their browser-condition source files so --from-source matches --target=browser dist.
+  for (const pkgRel of ['packages/plitejs', 'packages/platejs']) {
+    const pkgDir = path.join(resolvedRoot, pkgRel);
+    const pkgJsonPath = path.join(pkgDir, 'package.json');
+    if (!existsSync(pkgJsonPath)) continue;
+    const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf-8'));
+    for (const [subpath, target] of Object.entries(pkgJson.imports ?? {})) {
+      if (!subpath.startsWith('#') || subpath.includes('*')) continue;
+      const browserTarget = resolveConditionTarget(
+        target,
+        BROWSER_IMPORT_CONDITIONS
+      );
+      const sourceTarget = mapPackageTargetToSource(pkgDir, browserTarget);
+      if (sourceTarget) {
+        paths[subpath] = [sourceTarget];
+      }
     }
   }
   return {
@@ -461,12 +523,14 @@ export function measureConsumerEntry({
       forbiddenModules.length > 0
         ? inputFiles
             .filter((input) => {
-              const base = path.basename(input.replaceAll('\\', '/'));
+              const normalized = input.replaceAll('\\', '/');
+              const base = path.basename(normalized);
               return forbiddenModules.some(
                 (stem) =>
                   base === stem ||
                   base.startsWith(`${stem}.`) ||
-                  base.startsWith(`${stem}-`)
+                  base.startsWith(`${stem}-`) ||
+                  normalized.includes(`/node_modules/${stem}/`)
               );
             })
             .sort((a, b) => a.localeCompare(b))
@@ -553,7 +617,10 @@ export async function collectConsumerBundleMetrics(
   const plateReact = existsSync(plateReactIndex)
     ? measureConsumerEntry({
         entryCode: `import { createEditor, EditorRoot, EditorContent } from ${JSON.stringify(plateReactIndex)};\nconsole.log(createEditor, EditorRoot, EditorContent);\n`,
-        forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
+        forbiddenModules: [
+          ...FORBIDDEN_NON_LENS_MODULES,
+          ...FORBIDDEN_BROWSER_HTML_MODULES,
+        ],
         name: 'plate-react',
         repoRoot: resolvedRoot,
         tsconfig,
@@ -573,7 +640,10 @@ export async function collectConsumerBundleMetrics(
   const plateStatic = existsSync(plateStaticIndex)
     ? measureConsumerEntry({
         entryCode: `import { EditorStatic } from ${JSON.stringify(plateStaticIndex)};\nconsole.log(EditorStatic);\n`,
-        forbiddenModules: FORBIDDEN_NON_LENS_MODULES,
+        forbiddenModules: [
+          ...FORBIDDEN_NON_LENS_MODULES,
+          ...FORBIDDEN_BROWSER_HTML_MODULES,
+        ],
         name: 'plate-static',
         repoRoot: resolvedRoot,
         tsconfig,
@@ -599,6 +669,7 @@ export async function collectConsumerBundleMetrics(
     { data: pliteCore, entry: 'pliteCore' },
     { data: pliteReact, entry: 'pliteReact' },
     { data: plateReact, entry: 'plateReact' },
+    { data: plateStatic, entry: 'plateStatic' },
     { data: pliteOutlineFold, entry: 'pliteOutlineFold' },
   ]
     .filter(({ data }) => (data?.forbiddenImports?.length ?? 0) > 0)
@@ -817,7 +888,7 @@ async function main() {
     }
     if (result.details.forbiddenImports.length > 0) {
       console.error(
-        'Refusing --write: non-lens consumer bundle pulls forbidden lens runtime modules:'
+        'Refusing --write: browser consumer bundle pulls forbidden modules:'
       );
       for (const item of result.details.forbiddenImports) {
         console.error(`  LEAK ${item.entry}: ${item.modules.join(', ')}`);
@@ -915,7 +986,7 @@ async function main() {
         }
         for (const item of budget.forbiddenImports ?? []) {
           console.error(
-            `  FORBIDDEN LENS LEAK ${item.entry}: ${item.modules.join(', ')}`
+            `  FORBIDDEN MODULE LEAK ${item.entry}: ${item.modules.join(', ')}`
           );
         }
         for (const item of budget.vendorChunkCycles ?? []) {
