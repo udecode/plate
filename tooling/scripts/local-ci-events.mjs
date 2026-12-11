@@ -112,6 +112,62 @@ export const isGitAncestor = (cwd, ancestor, descendant, gitArgs = []) => {
   );
 };
 
+// Moves a shared last-green ref forward only, so a run on an older tip
+// never takes it back.
+export const pushGreenRef = (root, ref, tip) => {
+  if (!root || !ref || !tip) return false;
+  const runGit = (args) =>
+    spawnSync('git', args, {
+      cwd: root,
+      encoding: 'utf-8',
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      maxBuffer: 64 << 20,
+      timeout: 30_000,
+    });
+  const lsRemote = runGit(['ls-remote', 'origin', ref]);
+  if (lsRemote.status !== 0) {
+    const detail = (lsRemote.stderr || lsRemote.stdout || '')
+      .trim()
+      .split('\n')[0];
+    console.error(
+      `[local-ci] failed to read ${ref}: ${detail || `exit ${lsRemote.status}`}`
+    );
+    return false;
+  }
+  const remote = lsRemote.stdout.split('\t')[0]?.trim() || '';
+  if (remote === tip) return true;
+  if (remote) {
+    const fetched = runGit(['fetch', '--quiet', 'origin', ref]);
+    if (fetched.status !== 0) {
+      const detail = (fetched.stderr || fetched.stdout || '')
+        .trim()
+        .split('\n')[0];
+      console.error(
+        `[local-ci] failed to fetch ${ref}: ${detail || `exit ${fetched.status}`}`
+      );
+      return false;
+    }
+    if (runGit(['merge-base', '--is-ancestor', remote, tip]).status !== 0) {
+      return false;
+    }
+  }
+  const pushed = runGit([
+    'push',
+    '--quiet',
+    `--force-with-lease=${ref}:${remote}`,
+    'origin',
+    `${tip}:${ref}`,
+  ]);
+  if (pushed.status !== 0) {
+    const detail = (pushed.stderr || pushed.stdout || '').trim().split('\n')[0];
+    console.error(
+      `[local-ci] failed to push ${ref} (${tip.slice(0, 10)}): ${detail || `exit ${pushed.status}`}`
+    );
+    return false;
+  }
+  return true;
+};
+
 const DEPLOY_HISTORY_LIMIT = 80;
 
 export const readLocalCiDeployState = (gitCommonDir) => {
@@ -128,6 +184,12 @@ export const readLocalCiDeployState = (gitCommonDir) => {
     history: Array.isArray(dedicated.history) ? [...dedicated.history] : [],
     lastRunAt:
       typeof dedicated.lastRunAt === 'string' ? dedicated.lastRunAt : null,
+    wwwCheckedTip:
+      typeof dedicated.wwwCheckedTip === 'string'
+        ? dedicated.wwwCheckedTip
+        : null,
+    wwwGreenTip:
+      typeof dedicated.wwwGreenTip === 'string' ? dedicated.wwwGreenTip : null,
   };
 };
 
@@ -156,6 +218,12 @@ export const recordDeployAttempt = (prevState, entry) => {
     deployedPublic,
     history,
     lastRunAt: entry.at,
+    wwwCheckedTip:
+      typeof prevState?.wwwCheckedTip === 'string'
+        ? prevState.wwwCheckedTip
+        : null,
+    wwwGreenTip:
+      typeof prevState?.wwwGreenTip === 'string' ? prevState.wwwGreenTip : null,
   };
 };
 

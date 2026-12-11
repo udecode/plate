@@ -1,29 +1,36 @@
 // Zero-dependency per-lane classifier for Local CI green refs so a red step
-// in one blast radius (e.g., www browser or a tooling test) never starves
-// unrelated lanes (packages beta releases or Cloudflare Worker deploys).
+// in one blast radius (e.g., www browser, lint hygiene, or private app checks)
+// never starves unrelated lanes (packages beta releases or beta.platejs.org).
 
 export const LEGACY_GREEN_REF = 'refs/pstack/local-ci-green';
 
-export const GREEN_LANES = ['packages', 'www', 'apps'];
+export const GREEN_LANES = ['packages', 'www'];
 
 export const GREEN_LANE_REFS = {
-  apps: 'refs/pstack/local-ci-green-apps',
   packages: 'refs/pstack/local-ci-green-packages',
   www: 'refs/pstack/local-ci-green-www',
 };
 
-const SHARED_STEPS = new Set([
-  'lint',
-  'lint-baseline',
-  'lint-type-aware',
-  'manifests',
-  'private',
-  'private-imports',
+export const WWW_FAST_DEPLOY_STEPS = [
   'prod-guard',
-  'public-types',
-  'test',
-  'typecheck',
-]);
+  'www',
+  'www-docs',
+  'www-registry-source',
+  'www-registry',
+  'www-editor-schema',
+];
+
+export const WWW_WATCH_PATHS = [
+  'apps/www',
+  'content',
+  'packages/platejs',
+  'packages/plitejs',
+  'packages/cli',
+  'skills/plate',
+  '.github/workflows/deploy.yml',
+];
+
+const SHARED_STEPS = new Set(['prod-guard', 'typecheck']);
 
 const NON_GATING_STEPS = new Set([
   'agent-contracts',
@@ -31,13 +38,29 @@ const NON_GATING_STEPS = new Set([
   'autoformat-rules-full',
   'bench-targets',
   'browser-test-imports',
+  'consumer-bundle-budget',
   'create-options',
   'cross-editor-perf-gate',
   'ga-preflight',
+  'lint',
+  'lint-baseline',
+  'lint-type-aware',
   'markdown-round-trip',
+  'private',
+  'private-agent',
+  'private-api',
+  'private-api-manifests',
+  'private-business-tests',
+  'private-imports',
+  'private-paper',
+  'private-plate-verify',
+  'private-space',
+  'private-templates-typecheck',
   'removed-api-teaching',
   'skill-mirrors',
   'step-reads',
+  'template-schema-compat',
+  'test',
   'test-slow-benchmarks',
   'test-slow-tooling-core',
   'test-slow-tooling-ops',
@@ -74,19 +97,6 @@ const WWW_STEPS = new Set([
   'www-registry',
   'www-registry-source',
   'www-tokens-browser',
-]);
-
-const APPS_STEPS = new Set([
-  'consumer-bundle-budget',
-  'private-agent',
-  'private-api',
-  'private-api-manifests',
-  'private-business-tests',
-  'private-paper',
-  'private-plate-verify',
-  'private-space',
-  'private-templates-typecheck',
-  'template-schema-compat',
 ]);
 
 const PACKAGES_STEPS = new Set([
@@ -142,6 +152,7 @@ const PACKAGES_STEPS = new Set([
   'link-invariants',
   'list-invariants',
   'local-sync-invariants',
+  'manifests',
   'markdown-bridge-invariants',
   'mathml-tex-symbols',
   'mesh-sync-invariants',
@@ -162,6 +173,7 @@ const PACKAGES_STEPS = new Set([
   'plugin-invariants',
   'position-inference',
   'provenance-capabilities-invariants',
+  'public-types',
   'react-invariants',
   'relational-pivot-invariants',
   'release-artifacts',
@@ -214,7 +226,6 @@ export const isClassifiedStep = (stepName) =>
   (SHARED_STEPS.has(stepName) ||
     NON_GATING_STEPS.has(stepName) ||
     WWW_STEPS.has(stepName) ||
-    APPS_STEPS.has(stepName) ||
     isPackagesStep(stepName));
 
 export const stepLanes = (stepName) => {
@@ -222,7 +233,6 @@ export const stepLanes = (stepName) => {
   if (NON_GATING_STEPS.has(stepName)) return [];
   if (SHARED_STEPS.has(stepName)) return [...GREEN_LANES];
   if (WWW_STEPS.has(stepName)) return ['www'];
-  if (APPS_STEPS.has(stepName)) return ['apps'];
   if (isPackagesStep(stepName)) return ['packages'];
   return [...GREEN_LANES];
 };
