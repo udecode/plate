@@ -56,47 +56,58 @@ export const normalizeChildRuns = <T extends ChildRun>(
 ): readonly T[] => {
   if (runs.length === 0) return runs;
 
+  const siblingsAt = (
+    path: readonly number[]
+  ): {
+    readonly length: number;
+    at?: (index: number) => JsonNode | undefined;
+    readonly [index: number]: JsonNode | undefined;
+  } => {
+    if (typeof source === 'function') return source(path);
+    const parent = path.length === 0 ? null : source.node(path);
+
+    if (parent && !isElementNode(parent)) {
+      throw new Error(`Node at [${path}] is not an element.`);
+    }
+
+    return parent ? parent.children : source.nodes;
+  };
+  const isNoOpRun = (
+    siblings: ReturnType<typeof siblingsAt>,
+    index: number,
+    removeCount: number,
+    children: readonly JsonNode[]
+  ) => {
+    if (
+      index < 0 ||
+      index > siblings.length ||
+      removeCount !== children.length
+    ) {
+      return false;
+    }
+    for (let i = 0; i < removeCount; i += 1) {
+      const sibling = Array.isArray(siblings)
+        ? siblings[index + i]
+        : siblings.at?.(index + i);
+
+      if (!jsonEqual(sibling, children[i])) return false;
+    }
+
+    return true;
+  };
+
   const filtered: T[] = [];
 
   for (const run of runs) {
-    let siblings: {
-      readonly length: number;
-      at?: (index: number) => JsonNode | undefined;
-      readonly [index: number]: JsonNode | undefined;
-    };
-
-    if (typeof source === 'function') {
-      siblings = source(run.path);
-    } else {
-      const parent = run.path.length === 0 ? null : source.node(run.path);
-
-      if (parent && !isElementNode(parent)) {
-        throw new Error(`Node at [${run.path}] is not an element.`);
-      }
-      siblings = parent ? parent.children : source.nodes;
-    }
-
+    const siblings = siblingsAt(run.path);
     const totalLength = siblings.length;
     const inBounds = run.index >= 0 && run.index <= totalLength;
     const effectiveRemove = inBounds
       ? Math.max(0, Math.min(run.removeCount, totalLength - run.index))
       : Math.max(0, run.removeCount);
 
-    if (inBounds && effectiveRemove === run.children.length) {
-      if (effectiveRemove === 0) continue;
-      let allEqual = true;
-
-      for (let i = 0; i < effectiveRemove; i += 1) {
-        const sibling = Array.isArray(siblings)
-          ? siblings[run.index + i]
-          : siblings.at?.(run.index + i);
-
-        if (!jsonEqual(sibling, run.children[i])) {
-          allEqual = false;
-          break;
-        }
-      }
-      if (allEqual) continue;
+    if (isNoOpRun(siblings, run.index, effectiveRemove, run.children)) {
+      continue;
     }
 
     filtered.push(
@@ -110,6 +121,7 @@ export const normalizeChildRuns = <T extends ChildRun>(
 
   const slotTrie: PathTrie<Map<number, number>> = new Map();
   const coalesced: T[] = [];
+  let coalescedAny = false;
 
   for (const run of filtered) {
     const slotNode = pathTrie(slotTrie, run.path, true);
@@ -125,6 +137,7 @@ export const normalizeChildRuns = <T extends ChildRun>(
       const prev = getDefined(coalesced[prevIdx]);
 
       if (prev.removeCount === 0 || run.removeCount === 0) {
+        coalescedAny = true;
         coalesced[prevIdx] = {
           ...prev,
           ...(mergeMeta ? mergeMeta(prev, run) : {}),
@@ -139,5 +152,15 @@ export const normalizeChildRuns = <T extends ChildRun>(
     coalesced.push(run);
   }
 
-  return coalesced;
+  return coalescedAny
+    ? coalesced.filter(
+        (run) =>
+          !isNoOpRun(
+            siblingsAt(run.path),
+            run.index,
+            run.removeCount,
+            run.children
+          )
+      )
+    : coalesced;
 };

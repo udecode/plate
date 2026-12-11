@@ -566,13 +566,15 @@ export const prepareChildRunSplice = (
     if (!isOwnedJsonValue(raw)) {
       assertEditorJsonValue(raw, 'Document nodes');
     }
-    const frozen = isStructurallyImmutable(raw) ? raw : cloneFrozen(raw);
+    const frozen = cloneFrozen(raw);
     const entry = createTreeIndexNode(frozen);
 
     cloned[i] = frozen;
     entries[i] = entry;
     totalLength += entry.length;
   }
+
+  Object.freeze(cloned);
 
   return {
     children: cloned,
@@ -680,23 +682,37 @@ const spliceIndexedChildRunsWithMap = (
 
       if (!ascending) return null;
 
-      nextChildren ??= entry.node.children.slice();
-      for (let i = ascending.length - 1; i >= 0; i -= 1) {
+      const baseChildren = nextChildren ?? entry.node.children;
+      const spliced: JsonNode[] = [];
+      const clonedRuns = new Array<readonly JsonNode[]>(ascending.length);
+      let read = 0;
+
+      for (let i = 0; i < ascending.length; i += 1) {
         const sp = ascending[i];
         const cloned = sp.entries ? sp.children : sp.children.map(cloneFrozen);
+
+        clonedRuns[i] = cloned;
+        while (read < sp.index) {
+          spliced.push(baseChildren[read]);
+          read += 1;
+        }
+        for (const child of cloned) spliced.push(child);
+        read = sp.index + sp.removeCount;
+      }
+      while (read < baseChildren.length) {
+        spliced.push(baseChildren[read]);
+        read += 1;
+      }
+      for (let i = ascending.length - 1; i >= 0; i -= 1) {
+        const sp = ascending[i];
 
         childTree = childTree.splice(
           sp.index,
           sp.removeCount,
-          sp.entries ?? cloned.map(createTreeIndexNode)
-        );
-        nextChildren = spliceJsonArray(
-          nextChildren,
-          sp.index,
-          sp.removeCount,
-          cloned
+          sp.entries ?? clonedRuns[i].map(createTreeIndexNode)
         );
       }
+      nextChildren = spliced;
     }
 
     updated.set(

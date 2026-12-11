@@ -5,7 +5,7 @@ import {
   type PreparedNodeKeyRange,
   reservePreparedNodeKeyRange,
 } from '../../utils/node-keys';
-import { isStructurallyImmutable } from '../clone';
+import { isOwnedJsonValue, isStructurallyImmutable } from '../clone';
 import {
   createTreeIndex,
   type TreeIndexChildren,
@@ -793,6 +793,34 @@ export const nodeProps = (node: JsonNode) => {
   return props;
 };
 
+const isDeeplyImmutableValue = (value: unknown): boolean => {
+  if (value === null || typeof value !== 'object') return true;
+  const obj: unknown = value;
+
+  if (isOwnedJsonValue(obj)) return true;
+  if (!Object.isFrozen(value)) return false;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (!isDeeplyImmutableValue(item)) return false;
+    }
+
+    return true;
+  }
+  for (const key of Object.keys(value)) {
+    if (!isDeeplyImmutableValue((value as JsonRecord)[key])) return false;
+  }
+
+  return true;
+};
+
+const arePropsDeeplyImmutable = (props: JsonRecord): boolean => {
+  for (const key of Object.keys(props)) {
+    if (!isDeeplyImmutableValue(props[key])) return false;
+  }
+
+  return true;
+};
+
 const encodeNodeList = (
   nodes: readonly JsonNode[],
   prepared: boolean,
@@ -810,10 +838,12 @@ const encodeNodeList = (
     const isText = isTextNode(node);
     const kind: NodeKind = isText ? 'text' : 'element';
     const openIndex = tokens.length;
-    let immutable = !validate || isStructurallyImmutable(node);
-    const props = immutable
-      ? Object.freeze(nodeProps(node))
-      : cloneFrozen(nodeProps(node));
+    const rawProps = nodeProps(node);
+    const props = validate ? cloneFrozen(rawProps) : Object.freeze(rawProps);
+    let immutable =
+      !validate ||
+      isOwnedJsonValue(node) ||
+      (Object.isFrozen(node) && arePropsDeeplyImmutable(rawProps));
     const open: OpenToken = {
       ...(prepared
         ? {
