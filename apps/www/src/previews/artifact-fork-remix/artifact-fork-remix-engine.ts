@@ -116,7 +116,7 @@ const V3_TEXT = {
   intro:
     'Realtime Sync keeps every document live across tabs, devices and teammates. It reaches all paid workspaces in Q3 with a 99.95% SLA and a self-hosted option that guarantees zero PII leaves your network.',
   pricing:
-    'Pro includes Realtime Sync for up to 25 editors per document. Business adds unlimited editors, audit history and SSO. Free workspaces get a 14-day trial on three shared documents.',
+    'Realtime Sync is included in Pro for up to 25 editors per document, and in Business with unlimited editors, audit history, and SSO. Free workspaces get a 14-day trial on three shared documents.',
 };
 
 /** Maya's three shared revisions, oldest first. */
@@ -208,7 +208,10 @@ export const defaultDiffBase = (
 
 export const countWords = (text: string) => text.match(/\S+/gu)?.length ?? 0;
 
-const tokenize = (text: string) => text.match(/\s+|\S+/gu) ?? [];
+const tokenize = (text: string) =>
+  text.match(
+    /\s+|[\p{L}\p{N}]+(?:[.'’%-][\p{L}\p{N}]+)*%?|[^\s\p{L}\p{N}]+/gu
+  ) ?? [];
 
 /** Deterministic LCS diff over words and whitespace runs, adjacent spans merged. */
 export const diffWords = (before: string, after: string): WordDiffSpan[] => {

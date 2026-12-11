@@ -37,6 +37,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
@@ -135,25 +136,33 @@ const SEED_CHAT: readonly ChatEntry[] = [
 ];
 
 const SEGMENT =
-  'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground tabular-nums transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs';
+  'inline-flex h-full shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 sm:px-2 text-xs font-medium text-muted-foreground tabular-nums transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:border-zinc-500 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs dark:data-[state=on]:border-zinc-400';
 
 // Insertions read green and deletions red regardless of the author color.
 const TRACKED_COLORS = [
   '[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-700)]!',
   '[&_[data-editor-authored-kind~=insert]]:[--suggestion-bg:color-mix(in_oklab,var(--color-emerald-500)_16%,transparent)]!',
   '[&_[data-editor-authored-kind~=insert]]:[--suggestion-hover:color-mix(in_oklab,var(--color-emerald-500)_24%,transparent)]!',
-  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--color-rose-700)]!',
-  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-bg:color-mix(in_oklab,var(--color-rose-500)_12%,transparent)]!',
-  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-hover:color-mix(in_oklab,var(--color-rose-500)_20%,transparent)]!',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:whitespace-normal!',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs!',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-rose-500/12!',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:px-0.5!',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-rose-700!',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-rose-700/75!',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]:hover]:bg-rose-500/20!',
   'dark:[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-300)]!',
-  'dark:[&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--color-rose-300)]!',
+  'dark:[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-rose-300!',
+  'dark:[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-rose-300/75!',
 ].join(' ');
 
-const INTERNAL_NOTE_STYLE = [
-  '[&_blockquote]:my-6 [&_blockquote]:rounded-s-none [&_blockquote]:rounded-e-md [&_blockquote]:border-s-2 [&_blockquote]:border-amber-500/70 [&_blockquote]:bg-amber-500/8 [&_blockquote]:py-2.5 [&_blockquote]:ps-4 [&_blockquote]:pe-3 [&_blockquote]:text-sm [&_blockquote]:leading-6 [&_blockquote]:not-italic [&_blockquote]:text-amber-900 dark:[&_blockquote]:text-amber-200',
-  "[&_blockquote]:before:mb-0.5 [&_blockquote]:before:block [&_blockquote]:before:text-[10px] [&_blockquote]:before:font-semibold [&_blockquote]:before:tracking-wider [&_blockquote]:before:text-amber-700 [&_blockquote]:before:uppercase [&_blockquote]:before:content-['Internal_·_author_only'] dark:[&_blockquote]:before:text-amber-300",
-  '[&_blockquote_p]:mb-0!',
-].join(' ');
+const INTERNAL_NOTE_BASE =
+  '[&_blockquote]:my-6 [&_blockquote]:rounded-s-none [&_blockquote]:rounded-e-md [&_blockquote]:border-s-2 [&_blockquote]:py-2.5 [&_blockquote]:ps-4 [&_blockquote]:pe-3 [&_blockquote]:text-sm [&_blockquote]:leading-6 [&_blockquote]:not-italic [&_blockquote]:transition-[opacity,border-color,background-color,color] [&_blockquote]:duration-200 [&_blockquote]:before:mb-0.5 [&_blockquote]:before:block [&_blockquote]:before:text-[10px] [&_blockquote]:before:font-semibold [&_blockquote]:before:tracking-wider [&_blockquote]:before:uppercase [&_blockquote_p]:mb-0!';
+
+const INTERNAL_NOTE_ACTIVE =
+  "[&_blockquote]:border-amber-500/70 [&_blockquote]:bg-amber-500/8 [&_blockquote]:text-amber-900 [&_blockquote]:before:text-amber-700 [&_blockquote]:before:content-['Internal_·_workspace_only'] dark:[&_blockquote]:text-amber-200 dark:[&_blockquote]:before:text-amber-300";
+
+const INTERNAL_NOTE_REDACTED =
+  "[&_blockquote]:border-dashed [&_blockquote]:border-emerald-600/50 [&_blockquote]:bg-muted/50 [&_blockquote]:text-muted-foreground [&_blockquote]:before:text-emerald-700 [&_blockquote]:before:content-['Internal_·_hidden_from_shared_link'] [&_blockquote_p]:line-through [&_blockquote_p]:decoration-muted-foreground/60 dark:[&_blockquote]:border-emerald-400/40 dark:[&_blockquote]:before:text-emerald-300";
 
 const subscribeToHash = (onChange: () => void) => {
   window.addEventListener('hashchange', onChange);
@@ -227,45 +236,129 @@ const pointIn = (
   return last;
 };
 
+const splitEdgeSpace = (text: string) => {
+  const lead = /^\s*/u.exec(text)?.[0] ?? '';
+  const rest = text.slice(lead.length);
+  const trail = /\s*$/u.exec(rest)?.[0] ?? '';
+  const core = rest.slice(0, rest.length - trail.length);
+
+  return { core, lead, trail };
+};
+
 /** Writes a base → target revision diff into the editor as one tracked proposal. */
 const proposeDiff = (editor: Editor, diff: RevisionDiff) => {
-  createEditorView(editor, { authorId: ARTIFACT_AUTHOR_ID }).update((tx) => {
-    tx.history.skip();
-    tx.plugin(AuthoredPlugin).propose({
-      changeId: 'revision-diff',
-      data: { reason: 'Revision diff' },
+  const view = createEditorView(editor, { authorId: ARTIFACT_AUTHOR_ID });
+  const insertAt = (
+    blockId: string,
+    offset: number,
+    text: string,
+    proposed: boolean
+  ) => {
+    view.update((tx) => {
+      tx.history.skip();
+      if (proposed) {
+        tx.plugin(AuthoredPlugin).propose({
+          changeId: 'revision-diff',
+          data: { reason: 'Revision diff' },
+        });
+      }
+      const current = tx.nodes.byId(blockId);
+      const at = current ? pointIn(current.node, current.path, offset) : null;
+
+      if (at) tx.text.insert(text, { at });
     });
+  };
+  const deleteRange = (
+    blockId: string,
+    start: number,
+    end: number,
+    proposed: boolean
+  ) => {
+    view.update((tx) => {
+      tx.history.skip();
+      if (proposed) {
+        tx.plugin(AuthoredPlugin).propose({
+          changeId: 'revision-diff',
+          data: { reason: 'Revision diff' },
+        });
+      }
+      const current = tx.nodes.byId(blockId);
+      const anchor = current
+        ? pointIn(current.node, current.path, start)
+        : null;
+      const focus = current ? pointIn(current.node, current.path, end) : null;
 
-    let previousId: string | null = null;
+      if (anchor && focus) tx.text.delete({ at: { anchor, focus } });
+    });
+  };
 
-    diff.blocks.forEach((item, index) => {
-      const entry = tx.nodes.byId(item.block.id);
+  let previousId: string | null = null;
 
-      if (item.status === 'added') {
+  diff.blocks.forEach((item, index) => {
+    if (item.status === 'added') {
+      view.update((tx) => {
+        tx.history.skip();
+        tx.plugin(AuthoredPlugin).propose({
+          changeId: 'revision-diff',
+          data: { reason: 'Revision diff' },
+        });
         const previous = previousId ? tx.nodes.byId(previousId) : null;
 
         tx.nodes.insert(toNode(item.block, index), {
           at: [previous ? (previous.path[0] ?? -1) + 1 : 0],
         });
-      } else if (item.status === 'removed' && entry) {
-        tx.nodes.remove({ at: entry.path });
-      } else if (entry && ElementApi.isElement(entry.node)) {
-        // End to start, so earlier offsets stay valid.
-        for (const hunk of item.hunks.toReversed()) {
-          const current = tx.nodes.byId(item.block.id);
+      });
+    } else if (item.status === 'removed') {
+      view.update((tx) => {
+        tx.history.skip();
+        tx.plugin(AuthoredPlugin).propose({
+          changeId: 'revision-diff',
+          data: { reason: 'Revision diff' },
+        });
+        const entry = tx.nodes.byId(item.block.id);
 
-          if (!current) break;
+        if (entry) tx.nodes.remove({ at: entry.path });
+      });
+    } else if (item.status === 'changed') {
+      // End to start, so earlier offsets stay valid.
+      for (const hunk of item.hunks.toReversed()) {
+        if (!hunk.deleteText && hunk.insertText) {
+          const { core, lead, trail } = splitEdgeSpace(hunk.insertText);
 
-          const anchor = pointIn(current.node, current.path, hunk.start);
-          const focus = pointIn(current.node, current.path, hunk.end);
+          if (trail) insertAt(item.block.id, hunk.start, trail, false);
+          if (core) insertAt(item.block.id, hunk.start, core, true);
+          if (lead) insertAt(item.block.id, hunk.start, lead, false);
+        } else if (hunk.deleteText && !hunk.insertText) {
+          const { core, lead, trail } = splitEdgeSpace(hunk.deleteText);
+          const coreStart = hunk.start + lead.length;
+          const coreEnd = hunk.end - trail.length;
 
-          if (!anchor || !focus) continue;
-          if (hunk.deleteText) tx.text.delete({ at: { anchor, focus } });
-          if (hunk.insertText) tx.text.insert(hunk.insertText, { at: anchor });
+          if (trail) deleteRange(item.block.id, coreEnd, hunk.end, false);
+          if (core) deleteRange(item.block.id, coreStart, coreEnd, true);
+        } else {
+          view.update((tx) => {
+            tx.history.skip();
+            tx.plugin(AuthoredPlugin).propose({
+              changeId: 'revision-diff',
+              data: { reason: 'Revision diff' },
+            });
+            const current = tx.nodes.byId(item.block.id);
+
+            if (!current || !ElementApi.isElement(current.node)) return;
+
+            const anchor = pointIn(current.node, current.path, hunk.start);
+            const focus = pointIn(current.node, current.path, hunk.end);
+
+            if (!anchor || !focus) return;
+            if (hunk.deleteText) tx.text.delete({ at: { anchor, focus } });
+            if (hunk.insertText) {
+              tx.text.insert(hunk.insertText, { at: anchor });
+            }
+          });
         }
       }
-      previousId = item.block.id;
-    });
+    }
+    previousId = item.block.id;
   });
 };
 
@@ -275,12 +368,14 @@ function ArtifactEditor({
   editable,
   label,
   onValueChange,
+  redacting,
 }: {
   blocks: readonly ForkBlock[];
   diff?: RevisionDiff;
   editable: boolean;
   label: string;
   onValueChange?: (value: EditorDocumentValue) => void;
+  redacting?: boolean;
 }) {
   const editor = useCreateEditor({
     initialValue: toDocument(blocks),
@@ -307,7 +402,8 @@ function ArtifactEditor({
           'min-h-full px-6 py-6 text-[15px] leading-7 outline-none sm:px-12 sm:py-10',
           '[&_h2]:mb-4 [&_h2]:text-[28px] [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-7 [&_h3]:mb-1.5 [&_h3]:text-[13px] [&_h3]:font-semibold [&_h3]:tracking-wide [&_h3]:text-muted-foreground [&_h3]:uppercase [&_p]:mb-2.5',
           TRACKED_COLORS,
-          INTERNAL_NOTE_STYLE
+          INTERNAL_NOTE_BASE,
+          redacting ? INTERNAL_NOTE_REDACTED : INTERNAL_NOTE_ACTIVE
         )}
         readOnly={!editable}
       />
@@ -349,14 +445,16 @@ function BookmarkStar({
 function VersionCard({
   active,
   bookmarked,
+  icon,
   onScrub,
   onToggleBookmark,
   revision,
 }: {
   active: boolean;
   bookmarked: boolean;
+  icon?: React.ReactNode;
   onScrub: () => void;
-  onToggleBookmark: () => void;
+  onToggleBookmark?: () => void;
   revision: ForkRevision;
 }) {
   return (
@@ -371,7 +469,7 @@ function VersionCard({
         type="button"
       >
         <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground group-data-[state=active]/version:bg-primary group-data-[state=active]/version:text-primary-foreground">
-          <FileTextIcon className="size-3.5" />
+          {icon ?? <FileTextIcon className="size-3.5" />}
         </span>
         <span className="min-w-0">
           <span className="block truncate text-[13px] font-medium text-foreground">
@@ -382,11 +480,13 @@ function VersionCard({
           </span>
         </span>
       </button>
-      <BookmarkStar
-        bookmarked={bookmarked}
-        label={revision.label}
-        onToggle={onToggleBookmark}
-      />
+      {onToggleBookmark ? (
+        <BookmarkStar
+          bookmarked={bookmarked}
+          label={revision.label}
+          onToggle={onToggleBookmark}
+        />
+      ) : null}
     </div>
   );
 }
@@ -406,12 +506,12 @@ export function ArtifactForkRemixWorkspace({
   const [bookmarks, setBookmarks] = React.useState(DEFAULT_BOOKMARKS);
   const [ownChat, setChat] = React.useState(SEED_CHAT);
   const [fork, setFork] = React.useState<ForkSession | null>(null);
-  const [diffOn, setDiffOn] = React.useState(false);
+  const [diffOn, setDiffOn] = React.useState(true);
   const [diffBaseId, setDiffBaseId] = React.useState<string | null>(null);
   const [stripInternal, setStripInternal] = React.useState(true);
+  const [shareOpen, setShareOpen] = React.useState(false);
   const [previewShared, setPreviewShared] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
-  const [flash, setFlash] = React.useState(false);
   const [prompt, setPrompt] = React.useState('');
   const [pane, setPane] = React.useState<'artifact' | 'chat'>('artifact');
   const ids = React.useId();
@@ -457,14 +557,6 @@ export function ArtifactForkRemixWorkspace({
     : ownChat;
 
   React.useEffect(() => {
-    if (!flash) return undefined;
-
-    const timer = window.setTimeout(() => setFlash(false), 900);
-
-    return () => window.clearTimeout(timer);
-  }, [flash]);
-
-  React.useEffect(() => {
     if (!copied) return undefined;
 
     const timer = window.setTimeout(() => setCopied(false), 1600);
@@ -472,9 +564,11 @@ export function ArtifactForkRemixWorkspace({
     return () => window.clearTimeout(timer);
   }, [copied]);
 
+  const hasFork = fork !== null;
+
   React.useEffect(() => {
     chatEnd.current?.scrollIntoView({ block: 'end' });
-  }, [chat.length]);
+  }, [chat.length, hasFork]);
 
   const onDraft = viewId === DRAFT_ID && fork !== null;
   const revision =
@@ -529,7 +623,6 @@ export function ArtifactForkRemixWorkspace({
 
   const remix = () => {
     startFork(revision.blocks, revision.id);
-    setFlash(true);
     setPane('artifact');
   };
 
@@ -639,7 +732,7 @@ export function ArtifactForkRemixWorkspace({
         data-slot="artifact-fork-remix"
       >
         <div className="flex shrink-0 items-center gap-1 border-b p-2 md:hidden">
-          <div className="inline-flex w-full rounded-lg border bg-muted/40 p-1">
+          <div className="inline-flex h-8 w-full rounded-lg border bg-muted p-0.5">
             {(['chat', 'artifact'] as const).map((item) => (
               <button
                 key={item}
@@ -661,7 +754,7 @@ export function ArtifactForkRemixWorkspace({
           )}
           data-slot="artifact-fork-chat"
         >
-          <header className="flex items-center gap-2.5 border-b px-3.5 py-2.5">
+          <header className="flex min-h-14 items-center gap-2.5 border-b px-3.5 py-2">
             <span className="flex size-8 items-center justify-center rounded-full bg-violet-500/15 text-xs font-semibold text-violet-700 dark:text-violet-300">
               MC
             </span>
@@ -709,7 +802,7 @@ export function ArtifactForkRemixWorkspace({
                 return (
                   <Message key={entry.id}>
                     <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center text-foreground">
-                      <PlateAiIcon className="size-5" />
+                      <PlateAiIcon className="size-6" />
                     </span>
                     <MessageContent className="gap-2">
                       <p className="text-sm leading-relaxed text-foreground">
@@ -734,6 +827,29 @@ export function ArtifactForkRemixWorkspace({
                 </Message>
               );
             })}
+            {fork ? (
+              <div
+                className="flex flex-col items-start gap-1.5 ps-8"
+                data-slot="artifact-fork-remix-entry"
+              >
+                <VersionCard
+                  active={onDraft}
+                  bookmarked={false}
+                  icon={<GitBranchIcon className="size-3.5" />}
+                  onScrub={() => scrub(DRAFT_ID)}
+                  revision={{
+                    authorId: VIEWER_ID,
+                    blocks: toBlocks(fork.value),
+                    id: DRAFT_ID,
+                    label: 'Your remix',
+                    parentId: fork.sourceId,
+                    summary: source
+                      ? `Forked from ${source.label}`
+                      : 'Editable copy',
+                  }}
+                />
+              </div>
+            ) : null}
             <div ref={chatEnd} />
           </div>
 
@@ -786,7 +902,7 @@ export function ArtifactForkRemixWorkspace({
           data-slot="artifact-fork-canvas"
         >
           <div
-            className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 sm:px-4"
+            className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2.5 py-2 sm:gap-2 sm:px-4 md:min-h-14"
             data-slot="artifact-fork-toolbar"
           >
             <FileTextIcon className="hidden size-4 shrink-0 text-muted-foreground sm:block" />
@@ -795,7 +911,7 @@ export function ArtifactForkRemixWorkspace({
             </span>
             <div
               aria-label="Revisions"
-              className="inline-flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg border bg-muted/40 p-1"
+              className="inline-flex h-8 min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg border bg-muted p-0.5"
               data-slot="artifact-fork-scrubber"
               onKeyDown={(event) => {
                 if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
@@ -850,6 +966,7 @@ export function ArtifactForkRemixWorkspace({
             {onDraft ? null : (
               <BookmarkStar
                 bookmarked={isBookmarked(revision.id)}
+                className="size-8"
                 label={revision.label}
                 onToggle={() =>
                   setBookmarks((list) => toggleBookmark(list, revision.id))
@@ -857,124 +974,155 @@ export function ArtifactForkRemixWorkspace({
               />
             )}
 
-            <div className="ms-auto flex items-center gap-1.5">
-              <Button
-                aria-pressed={diffOn}
-                data-state={diffOn ? 'on' : 'off'}
-                disabled={!base}
-                onClick={() => {
-                  setDiffOn((on) => !on);
-                  setPreviewShared(false);
-                }}
-                size="sm"
-                variant={diffOn ? 'secondary' : 'ghost'}
-              >
-                <DiffIcon />
-                Diff
-              </Button>
-
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button size="sm" variant="ghost">
-                    <LinkIcon />
-                    Share
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent
-                  align="end"
-                  className="w-80 space-y-3 p-3"
-                  data-slot="artifact-fork-share"
-                >
-                  <div>
-                    <div className="text-sm font-medium">Share {viewLabel}</div>
-                    <p className="text-xs text-muted-foreground">
-                      Anyone with the link opens a read-only copy they can
-                      remix.
-                    </p>
-                  </div>
-                  <label
-                    className="flex items-center justify-between gap-3 text-sm"
-                    htmlFor={`${ids}-strip`}
-                  >
-                    Strip internal note
-                    <Switch
-                      checked={stripInternal}
-                      id={`${ids}-strip`}
-                      onCheckedChange={setStripInternal}
-                    />
-                  </label>
-                  <div
+            <Popover onOpenChange={setShareOpen} open={shareOpen}>
+              <PopoverAnchor asChild>
+                <div className="ms-auto flex items-center gap-1 sm:gap-1.5">
+                  <Button
+                    aria-pressed={diffOn}
                     className={cn(
-                      'flex items-center gap-2 rounded-md px-2.5 py-2 text-xs',
-                      stripInternal
-                        ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-                        : 'bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                      'max-sm:px-2',
+                      diffOn &&
+                        'border-emerald-700 bg-emerald-50 text-emerald-900 shadow-xs hover:bg-emerald-100/80 hover:text-emerald-950 dark:border-emerald-400 dark:bg-emerald-500/15 dark:text-emerald-200 dark:hover:bg-emerald-500/25'
                     )}
-                    data-slot="artifact-fork-redaction"
-                    data-state={stripInternal ? 'stripped' : 'included'}
+                    data-state={diffOn ? 'on' : 'off'}
+                    disabled={!base}
+                    onClick={() => {
+                      setDiffOn((on) => !on);
+                      setPreviewShared(false);
+                    }}
+                    size="sm"
+                    variant={diffOn ? 'outline' : 'ghost'}
                   >
-                    {stripInternal ? (
-                      <LockIcon className="size-3.5 shrink-0" />
-                    ) : (
-                      <TriangleAlertIcon className="size-3.5 shrink-0" />
-                    )}
-                    <span className="flex-1">
-                      {stripInternal
-                        ? `Zero-oracle · ${shared.strippedCount} internal ${shared.strippedCount === 1 ? 'note' : 'notes'} stripped`
-                        : internalCount > 0
-                          ? 'Includes internal note'
-                          : 'No internal notes in this revision'}
-                    </span>
-                    <span className="font-mono tabular-nums">
-                      {shared.internalBytes} internal bytes
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <code className="min-w-0 flex-1 truncate rounded-md border bg-muted/40 px-2 py-1.5 font-mono text-xs text-muted-foreground">
-                      {hash}
-                    </code>
-                    <Button onClick={copyLink} size="sm" variant="outline">
-                      {copied ? <CheckIcon /> : <CopyIcon />}
-                      {copied ? 'Copied' : 'Copy link'}
-                    </Button>
-                  </div>
-                  <label
-                    className="flex items-center justify-between gap-3 border-t pt-3 text-sm"
-                    htmlFor={`${ids}-preview`}
-                  >
-                    Preview shared view
-                    <Switch
-                      checked={previewShared}
-                      id={`${ids}-preview`}
-                      onCheckedChange={(checked) => {
-                        setPreviewShared(checked);
-                        if (checked) setDiffOn(false);
-                      }}
-                    />
-                  </label>
-                </PopoverContent>
-              </Popover>
+                    <DiffIcon />
+                    Diff
+                  </Button>
 
-              <Button disabled={onDraft} onClick={remix} size="sm">
-                {onDraft ? <CheckIcon /> : <GitBranchIcon />}
-                {onDraft ? 'Remixed' : 'Remix'}
-              </Button>
-            </div>
+                  <PopoverTrigger asChild>
+                    <Button
+                      aria-label="Share"
+                      className={cn(
+                        'max-sm:size-8 max-sm:px-0',
+                        shareOpen &&
+                          'border-zinc-500 bg-background text-foreground shadow-xs hover:bg-muted/50 dark:border-zinc-400'
+                      )}
+                      size="sm"
+                      variant={shareOpen ? 'outline' : 'ghost'}
+                    >
+                      <LinkIcon />
+                      <span className="hidden sm:inline">Share</span>
+                    </Button>
+                  </PopoverTrigger>
+
+                  {onDraft ? (
+                    <span
+                      className="inline-flex h-8 min-w-26 items-center justify-center gap-1.5 rounded-md bg-emerald-700 px-3 text-sm font-medium text-white dark:bg-emerald-600"
+                      data-slot="artifact-fork-remixed"
+                      role="status"
+                    >
+                      <CheckIcon className="size-4" />
+                      Remixed
+                    </span>
+                  ) : (
+                    <Button
+                      className="min-w-26 justify-center"
+                      onClick={remix}
+                      size="sm"
+                      variant="default"
+                    >
+                      <GitBranchIcon />
+                      Remix
+                    </Button>
+                  )}
+                </div>
+              </PopoverAnchor>
+              <PopoverContent
+                align="end"
+                className="w-80 space-y-3 p-3"
+                data-slot="artifact-fork-share"
+              >
+                <div>
+                  <div className="text-sm font-medium">
+                    Share {onDraft ? 'your remix' : revision.label}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Anyone with the link opens a read-only copy they can remix.
+                  </p>
+                </div>
+                <label
+                  className="flex items-center justify-between gap-3 text-sm"
+                  htmlFor={`${ids}-strip`}
+                >
+                  Strip internal note
+                  <Switch
+                    checked={stripInternal}
+                    className="border-zinc-500 data-[state=unchecked]:bg-zinc-500 dark:border-zinc-400 dark:data-[state=unchecked]:bg-zinc-500"
+                    id={`${ids}-strip`}
+                    onCheckedChange={setStripInternal}
+                  />
+                </label>
+                <div
+                  className={cn(
+                    'flex items-center gap-2 rounded-md px-2.5 py-2 text-xs',
+                    stripInternal
+                      ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                  )}
+                  data-slot="artifact-fork-redaction"
+                  data-state={stripInternal ? 'stripped' : 'included'}
+                >
+                  {stripInternal ? (
+                    <LockIcon className="size-3.5 shrink-0" />
+                  ) : (
+                    <TriangleAlertIcon className="size-3.5 shrink-0" />
+                  )}
+                  <span className="flex-1">
+                    {stripInternal
+                      ? shared.strippedCount > 0
+                        ? `${shared.strippedCount === 1 ? 'Internal note' : `${shared.strippedCount} internal notes`} removed from shared link`
+                        : 'No internal notes in this revision'
+                      : internalCount > 0
+                        ? `${internalCount === 1 ? 'Includes internal note' : `Includes ${internalCount} internal notes`} in shared link`
+                        : 'No internal notes in this revision'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <code className="min-w-0 flex-1 truncate rounded-md border bg-muted/40 px-2 py-1.5 font-mono text-xs text-muted-foreground">
+                    {`plate.app/s/q3-${hash.slice(6, 10).toLowerCase()}`}
+                  </code>
+                  <Button onClick={copyLink} size="sm" variant="outline">
+                    {copied ? <CheckIcon /> : <CopyIcon />}
+                    {copied ? 'Copied' : 'Copy link'}
+                  </Button>
+                </div>
+                <label
+                  className="flex items-center justify-between gap-3 border-t pt-3 text-sm"
+                  htmlFor={`${ids}-preview`}
+                >
+                  Preview shared view
+                  <Switch
+                    checked={previewShared}
+                    className="border-zinc-500 data-[state=unchecked]:bg-zinc-500 dark:border-zinc-400 dark:data-[state=unchecked]:bg-zinc-500"
+                    id={`${ids}-preview`}
+                    onCheckedChange={(checked) => {
+                      setPreviewShared(checked);
+                      if (checked) setDiffOn(false);
+                    }}
+                  />
+                </label>
+              </PopoverContent>
+            </Popover>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto bg-muted/30 px-3 py-4 sm:px-6 sm:py-8">
             <article
-              className={cn(
-                'mx-auto flex max-w-3xl flex-col rounded-xl border bg-background shadow-sm ring-0 ring-emerald-500/50 transition-[box-shadow] duration-700',
-                flash && 'ring-4 duration-150'
-              )}
+              className="mx-auto flex max-w-3xl flex-col rounded-xl border bg-background shadow-sm transition-colors duration-200 data-[state=remixed]:border-emerald-500/40"
               data-slot="artifact-fork-card"
               data-state={status.state}
             >
-              <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5 text-xs sm:px-6">
+              <div className="flex min-h-11 flex-wrap items-center gap-2 border-b px-4 py-2 text-xs sm:px-6">
                 <span
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium',
+                    'inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 font-medium',
                     status.state === 'remixed'
                       ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                       : 'bg-muted text-muted-foreground'
@@ -986,7 +1134,7 @@ export function ArtifactForkRemixWorkspace({
                 </span>
                 {onDraft && source ? (
                   <span
-                    className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-muted-foreground"
+                    className="inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-muted-foreground"
                     data-slot="artifact-fork-lineage"
                   >
                     <GitBranchIcon className="size-3" />
@@ -995,7 +1143,7 @@ export function ArtifactForkRemixWorkspace({
                 ) : null}
                 {onDraft && fork?.dirty && !previewShared ? (
                   <button
-                    className="inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 font-medium text-primary-foreground transition-opacity outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring/50"
+                    className="inline-flex h-6 items-center gap-1 rounded-full bg-primary px-2.5 font-medium text-primary-foreground transition-opacity outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring/50"
                     data-slot="artifact-fork-save"
                     onClick={saveSnapshot}
                     type="button"
@@ -1010,40 +1158,80 @@ export function ArtifactForkRemixWorkspace({
                 </span>
               </div>
 
-              {diff && base && !previewShared ? (
-                <div
-                  className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-4 py-2 text-xs sm:px-6"
-                  data-slot="artifact-fork-diff-ribbon"
-                >
-                  <span className="font-medium">
-                    Comparing {star(base.id, base.label)} →{' '}
-                    {onDraft ? 'your remix' : star(revision.id, revision.label)}
-                  </span>
-                  <span className="tabular-nums">
-                    <span className="text-emerald-700 dark:text-emerald-300">
-                      +{diff.added}
+              <div
+                className="flex min-h-10 flex-wrap items-center gap-2 border-b bg-muted/30 px-4 py-1.5 text-xs sm:px-6"
+                data-slot="artifact-fork-diff-ribbon"
+              >
+                {previewShared ? (
+                  <>
+                    <span className="text-muted-foreground">
+                      Shared link preview ·{' '}
+                      {stripInternal && shared.strippedCount > 0
+                        ? 'Internal note stripped'
+                        : 'Matches link output'}
                     </span>
-                    {' / '}
-                    <span className="text-rose-700 dark:text-rose-300">
-                      −{diff.removed}
-                    </span>{' '}
-                    words
-                  </span>
-                  <div className="ms-auto flex flex-wrap gap-1">
-                    {bases.map((item) => (
+                    <button
+                      className="ms-auto rounded-full border bg-background px-2 py-0.5 text-foreground transition-colors outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+                      onClick={() => setPreviewShared(false)}
+                      type="button"
+                    >
+                      Exit preview
+                    </button>
+                  </>
+                ) : diff && base ? (
+                  <>
+                    <span className="font-medium">
+                      <span className="hidden sm:inline">Comparing </span>
+                      {star(base.id, base.label)} →{' '}
+                      {onDraft
+                        ? 'your remix'
+                        : star(revision.id, revision.label)}
+                    </span>
+                    <span className="tabular-nums">
+                      <span className="text-emerald-700 dark:text-emerald-300">
+                        +{diff.added}
+                      </span>
+                      {' / '}
+                      <span className="text-rose-700 dark:text-rose-300">
+                        −{diff.removed}
+                      </span>
+                      <span className="hidden sm:inline"> words</span>
+                    </span>
+                    <div className="ms-auto flex flex-wrap gap-1">
+                      {bases.map((item) => (
+                        <button
+                          key={item.id}
+                          className="rounded-full border px-2 py-0.5 text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:border-zinc-500 data-[state=on]:bg-background data-[state=on]:text-foreground dark:data-[state=on]:border-zinc-400"
+                          data-state={item.id === base.id ? 'on' : 'off'}
+                          onClick={() => setDiffBaseId(item.id)}
+                          type="button"
+                        >
+                          vs {star(item.id, item.label)}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-muted-foreground">
+                      {onDraft
+                        ? fork?.dirty
+                          ? 'Editing your remix · Unsaved edits'
+                          : 'Editing your remix · Click anywhere to edit'
+                        : `Showing ${star(revision.id, revision.label)} · Diff off`}
+                    </span>
+                    {base ? (
                       <button
-                        key={item.id}
-                        className="rounded-full border px-2 py-0.5 text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:border-foreground/30 data-[state=on]:bg-background data-[state=on]:text-foreground"
-                        data-state={item.id === base.id ? 'on' : 'off'}
-                        onClick={() => setDiffBaseId(item.id)}
+                        className="ms-auto rounded-full border px-2 py-0.5 text-muted-foreground transition-colors outline-none hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                        onClick={() => setDiffOn(true)}
                         type="button"
                       >
-                        vs {star(item.id, item.label)}
+                        Compare vs {star(base.id, base.label)}
                       </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
+                    ) : null}
+                  </>
+                )}
+              </div>
 
               <ArtifactEditor
                 key={editorKey}
@@ -1065,6 +1253,7 @@ export function ArtifactForkRemixWorkspace({
                         )
                     : undefined
                 }
+                redacting={shareOpen && stripInternal && !previewShared}
               />
             </article>
           </div>
