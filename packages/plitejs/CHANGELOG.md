@@ -1,5 +1,16 @@
 # plite
 
+## 54.0.0-beta.47
+
+### Patch Changes
+
+- [`e389259`](https://github.com/udecode/plate/commit/e389259de3b964cc1d4e12be6183a67e0fe7f882) by [@felixfeng33](https://github.com/felixfeng33) – Fix block drop indicator jumping to outer table or column group edges when dragging across table cell or column horizontal padding
+
+- [`da6ce85`](https://github.com/udecode/plate/commit/da6ce85770bcae300ca8669ef81a22f0639c9ff5) by [@zbeyens](https://github.com/zbeyens) –
+  - Enforce coordinator view confinement across sensitivity lenses, named-root views, propose-only views, and frozen snapshots in both `<EditorRoot>` context and editable keyboard dispatch.
+  - Reference-count duplicate `HistoryCoordinator.attach` handles symmetrically and cancel queued or in-flight `scopeKey` actions on `clear(key)`.
+  - Filter retained record sets in `settledParts` when `rest` is absent and preserve carry metadata during selective replay.
+
 ## 54.0.0-beta.46
 
 ## 54.0.0-beta.45
