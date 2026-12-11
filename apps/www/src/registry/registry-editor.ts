@@ -298,6 +298,19 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Passive GFM table, row, cell, and image renderers for Markdown-first editors.',
+    files: [
+      {
+        path: 'components/editor/markdown-elements.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'markdown-elements',
+    title: 'Markdown Elements',
+    type: 'registry:component',
+  },
+  {
     dependencies: ['fzf@0.5.2'],
     description: 'An editor to select tags.',
     files: [

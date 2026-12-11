@@ -20,7 +20,7 @@ A lossless **CommonMark + GFM** editor with live shortcuts, *inline formatting*,
 - [x] Switch cleanly between Rich and Source views
 - [ ] Connect \`value\` and \`onChange\` to your storage layer
 
-> Type \`#\`, \`>\`, \`- [ ]\`, \`---\`, or \`\` \`\`\`ts \`\` directly in Rich mode to format as you write.
+> Type \`/\`, \`#\`, \`>\`, \`- [ ]\`, \`---\`, or \`\` \`\`\`ts \`\` directly in Rich mode to format as you write.
 
 \`\`\`ts
 export function saveDocument(slug: string, markdown: string) {
@@ -41,15 +41,19 @@ export function saveDocument(slug: string, markdown: string) {
 ---
 
 1. Edit this document in **Rich** mode.
-2. Switch to **Source** to inspect or edit the exact Markdown string.
+2. Switch to **Split** or **Source** to inspect or edit the exact Markdown string.
 `;
 
 export default function Page() {
   const [markdown, setMarkdown] = React.useState(INITIAL_MARKDOWN);
 
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-4xl flex-col justify-center p-4 sm:p-6 md:p-10">
-      <MarkdownEditor value={markdown} onChange={setMarkdown} />
+    <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col justify-center p-4 sm:p-6 md:p-10">
+      <MarkdownEditor
+        className="h-[min(760px,calc(100dvh-4rem))]"
+        value={markdown}
+        onChange={setMarkdown}
+      />
     </div>
   );
 }

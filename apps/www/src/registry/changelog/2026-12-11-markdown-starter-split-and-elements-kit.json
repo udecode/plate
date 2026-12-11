@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-markdown-starter-split-and-elements-kit",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-markdown-starter-split-and-elements-kit.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add desktop Split mode, Copy .md button, floating selection toolbar, slash menu, 16px mobile Source textarea, and extracted markdown-elements kit to editor-markdown",
+  "targets": [
+    {
+      "name": "markdown-elements",
+      "files": [
+        "apps/www/src/registry/components/editor/markdown-elements.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-markdown",
+      "files": [
+        "apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx",
+        "apps/www/src/registry/blocks/editor-markdown/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-markdown-elements-desktop-split-mode-copy-32355a95",
+      "kind": "new",
+      "summary": "Add desktop Split mode, Copy .md button, floating selection toolbar, slash menu, 16px mobile Source textarea, and extracted markdown-elements kit to editor-markdown",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["markdown-elements", "editor-markdown"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-markdown-starter-split-and-elements-kit",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -3,7 +3,10 @@
 import { cn } from 'cn';
 import {
   BoldIcon,
+  CheckIcon,
+  ClipboardCopyIcon,
   Code2Icon,
+  Columns2Icon,
   Columns3Icon,
   EyeIcon,
   FileCodeIcon,
@@ -30,8 +33,7 @@ import { ImagePlugin } from 'platejs/media/react';
 import {
   BoldPlugin,
   CodePlugin,
-  type EditorElementProps,
-  EditorElement,
+  definePlugin,
   EditorRoot,
   HorizontalRulePlugin,
   ItalicPlugin,
@@ -76,6 +78,7 @@ import {
   FloatingPopoverContent,
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
+import { FloatingToolbar } from '@/registry/components/editor/floating-toolbar';
 import {
   RedoToolbarButton,
   UndoToolbarButton,
@@ -90,6 +93,13 @@ import {
 } from '@/registry/components/editor/list-toolbar-button';
 import { MarkToolbarButton } from '@/registry/components/editor/mark-toolbar-button';
 import {
+  MarkdownImageElement,
+  MarkdownTableCellElement,
+  MarkdownTableElement,
+  MarkdownTableRowElement,
+} from '@/registry/components/editor/markdown-elements';
+import { SlashKit } from '@/registry/components/editor/slash';
+import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
@@ -98,74 +108,124 @@ import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-to
 
 const MARKDOWN_SYNC_TAG = 'markdown-editor-sync';
 
-function MarkdownTableElement(props: EditorElementProps<typeof TablePlugin>) {
+type MarkdownEditorMode = 'rich' | 'source' | 'split';
+
+const MARKDOWN_EDITOR_MODES: ReadonlyArray<{
+  icon: React.ReactNode;
+  id: MarkdownEditorMode;
+  label: string;
+}> = [
+  { icon: <EyeIcon className="size-3.5" />, id: 'rich', label: 'Rich' },
+  { icon: <Columns2Icon className="size-3.5" />, id: 'split', label: 'Split' },
+  {
+    icon: <FileCodeIcon className="size-3.5" />,
+    id: 'source',
+    label: 'Source',
+  },
+];
+
+const pluralRules = new Intl.PluralRules('en');
+
+function renderMarkButtons() {
+  return [
+    <MarkToolbarButton key="bold" plugin={BoldPlugin} tooltip="Bold (⌘+B)">
+      <BoldIcon />
+    </MarkToolbarButton>,
+    <MarkToolbarButton
+      key="italic"
+      plugin={ItalicPlugin}
+      tooltip="Italic (⌘+I)"
+    >
+      <ItalicIcon />
+    </MarkToolbarButton>,
+    <MarkToolbarButton
+      key="strikethrough"
+      plugin={StrikethroughPlugin}
+      tooltip="Strikethrough (⌘+⇧+X)"
+    >
+      <StrikethroughIcon />
+    </MarkToolbarButton>,
+    <MarkToolbarButton
+      key="code"
+      plugin={CodePlugin}
+      tooltip="Inline code (⌘+E)"
+    >
+      <Code2Icon />
+    </MarkToolbarButton>,
+  ];
+}
+
+function MarkdownFloatingToolbar() {
   return (
-    <EditorElement {...props} as="div" className="my-4 overflow-x-auto">
-      <table className="w-full border-collapse border border-border text-sm">
-        <tbody>{props.children}</tbody>
-      </table>
-    </EditorElement>
+    <FloatingToolbar>
+      <ToolbarGroup>{renderMarkButtons()}</ToolbarGroup>
+      <ToolbarGroup>
+        <LinkToolbarButton />
+      </ToolbarGroup>
+    </FloatingToolbar>
   );
 }
 
-function MarkdownTableRowElement(
-  props: EditorElementProps<typeof TableRowPlugin>
-) {
+function MarkdownScrollFade() {
   return (
-    <EditorElement
-      {...props}
-      as="tr"
-      className="border-b border-border last:border-b-0"
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-10 bg-linear-to-t from-(--markdown-pane-bg) via-(--markdown-pane-bg)/80 to-transparent"
+      data-slot="markdown-scroll-fade"
     />
   );
 }
 
-function MarkdownTableCellElement(
-  props: EditorElementProps<typeof TableCellPlugin>
-) {
-  const isHeader = Boolean(props.element.header);
-
-  return (
-    <EditorElement
-      {...props}
-      as={isHeader ? 'th' : 'td'}
-      className={cn(
-        'min-w-24 border-e border-border px-3 py-2 text-start align-top last:border-e-0',
-        isHeader && 'bg-muted/50 font-semibold'
-      )}
-    />
+function MarkdownCopyButton({ markdown }: { markdown: string }) {
+  const [status, setStatus] = React.useState<'copied' | 'failed' | 'idle'>(
+    'idle'
   );
-}
+  const resetRef = React.useRef<ReturnType<typeof setTimeout>>(undefined);
 
-function MarkdownImageElement(props: EditorElementProps<typeof ImagePlugin>) {
-  const { alt, url } = props.element;
+  React.useEffect(() => () => clearTimeout(resetRef.current), []);
+
+  const showStatus = (next: 'copied' | 'failed') => {
+    clearTimeout(resetRef.current);
+    setStatus(next);
+    resetRef.current = setTimeout(() => setStatus('idle'), 1800);
+  };
+
+  const label =
+    status === 'copied'
+      ? 'Copied'
+      : status === 'failed'
+        ? 'Copy failed'
+        : 'Copy .md';
 
   return (
-    <EditorElement {...props} as="figure" className="my-4">
-      <div contentEditable={false} className="select-none">
-        {url ? (
-          // oxlint-disable-next-line next/no-img-element -- Markdown images reference arbitrary user-provided URLs.
-          <img
-            alt={alt ?? ''}
-            className="max-h-[420px] max-w-full rounded-md border bg-muted/30 object-contain"
-            src={url}
-          />
+    <>
+      <Button
+        className="extend-touch-target h-7 text-foreground/80 hover:text-foreground max-sm:w-7 max-sm:px-0 max-sm:has-[>svg]:px-0"
+        data-slot="markdown-copy-button"
+        size="xs"
+        title={status === 'idle' ? 'Copy Markdown' : label}
+        type="button"
+        variant="ghost"
+        onClick={() => {
+          navigator.clipboard.writeText(markdown).then(
+            () => showStatus('copied'),
+            () => showStatus('failed')
+          );
+        }}
+      >
+        {status === 'copied' ? (
+          <CheckIcon className="size-3.5" />
         ) : (
-          <div className="flex h-32 items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
-            Empty image
-          </div>
+          <ClipboardCopyIcon className="size-3.5" />
         )}
-        {alt ? (
-          <figcaption className="mt-1.5 text-xs text-muted-foreground">
-            {alt}
-          </figcaption>
-        ) : null}
-      </div>
-      {props.children}
-    </EditorElement>
+        <span className="max-sm:sr-only">{label}</span>
+      </Button>
+      <span aria-live="polite" className="sr-only" role="status">
+        {status === 'idle' ? '' : label}
+      </span>
+    </>
   );
 }
-
 const MarkdownEditorKit = [
   ...BasicBlocksKit,
   BoldPlugin.configure({
@@ -201,7 +261,11 @@ const MarkdownEditorKit = [
     inputRules: [ImageRules.autoImage({ variant: 'paste' })],
   }),
   ...ExitBreakKit,
+  ...SlashKit,
   TrailingBlockPlugin,
+  definePlugin('markdownFloatingToolbar', {
+    slots: { caret: MarkdownFloatingToolbar },
+  }),
   MarkdownPlugin.configure({
     initialState: {
       remarkPlugins: [
@@ -389,7 +453,7 @@ export function MarkdownEditor({
   value,
 }: {
   className?: string;
-  defaultMode?: 'rich' | 'source';
+  defaultMode?: MarkdownEditorMode;
   defaultValue?: string;
   onChange?: (markdown: string) => void;
   placeholder?: string;
@@ -397,7 +461,7 @@ export function MarkdownEditor({
   value?: string;
 }) {
   const isControlled = value !== undefined;
-  const [mode, setMode] = React.useState<'rich' | 'source'>(defaultMode);
+  const [mode, setMode] = React.useState(defaultMode);
   const [uncontrolledValue, setUncontrolledValue] =
     React.useState(defaultValue);
   const currentMarkdown = isControlled ? value : uncontrolledValue;
@@ -427,14 +491,14 @@ export function MarkdownEditor({
 
   React.useEffect(() => {
     if (currentMarkdown === lastEmittedRef.current) return;
-    if (mode === 'rich') {
+    if (mode !== 'source') {
       syncMarkdownIntoEditor(currentMarkdown);
     }
   }, [currentMarkdown, mode, syncMarkdownIntoEditor]);
 
-  const handleModeChange = (nextMode: 'rich' | 'source') => {
+  const handleModeChange = (nextMode: MarkdownEditorMode) => {
     if (nextMode === mode) return;
-    if (nextMode === 'rich' && currentMarkdown !== lastEmittedRef.current) {
+    if (nextMode !== 'source' && currentMarkdown !== lastEmittedRef.current) {
       syncMarkdownIntoEditor(currentMarkdown);
     }
     setMode(nextMode);
@@ -446,12 +510,14 @@ export function MarkdownEditor({
   };
 
   const isSource = mode === 'source';
+  const isSplit = mode === 'split';
+  const lineCount = currentMarkdown ? currentMarkdown.split('\n').length : 0;
 
   return (
     <TooltipProvider>
       <div
         className={cn(
-          'isolate flex min-h-[480px] w-full flex-col overflow-clip rounded-xl border bg-background shadow-xs',
+          'isolate flex min-h-[480px] w-full flex-col overflow-clip rounded-xl border bg-background shadow-xs [--markdown-pane-bg:var(--background)]',
           className
         )}
         data-slot="markdown-editor"
@@ -482,12 +548,12 @@ export function MarkdownEditor({
           }}
         >
           <div
-            className="flex items-center justify-between gap-2 border-b bg-transparent px-2 py-1.5 print:hidden"
+            className="flex shrink-0 items-center justify-between gap-2 border-b bg-transparent px-2 py-1.5 print:hidden"
             data-editor-keep-selection-visible=""
           >
             <FixedToolbar
               className={cn(
-                'w-auto min-w-0 flex-1 shrink justify-start gap-0.5 rounded-none border-b-0 bg-transparent p-0',
+                'w-auto min-w-0 flex-1 shrink justify-start gap-0.5 rounded-none border-b-0 bg-transparent p-0 [&_[data-slot=fixed-toolbar-overflow]]:ms-0',
                 isSource && 'pointer-events-none opacity-40'
               )}
             >
@@ -498,26 +564,7 @@ export function MarkdownEditor({
               <ToolbarGroup>
                 <TurnIntoToolbarButton />
               </ToolbarGroup>
-              <ToolbarGroup>
-                <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold (⌘+B)">
-                  <BoldIcon />
-                </MarkToolbarButton>
-                <MarkToolbarButton plugin={ItalicPlugin} tooltip="Italic (⌘+I)">
-                  <ItalicIcon />
-                </MarkToolbarButton>
-                <MarkToolbarButton
-                  plugin={StrikethroughPlugin}
-                  tooltip="Strikethrough (⌘+⇧+X)"
-                >
-                  <StrikethroughIcon />
-                </MarkToolbarButton>
-                <MarkToolbarButton
-                  plugin={CodePlugin}
-                  tooltip="Inline code (⌘+E)"
-                >
-                  <Code2Icon />
-                </MarkToolbarButton>
-              </ToolbarGroup>
+              <ToolbarGroup>{renderMarkButtons()}</ToolbarGroup>
               <ToolbarGroup>
                 <BulletedListToolbarButton />
                 <NumberedListToolbarButton />
@@ -530,65 +577,110 @@ export function MarkdownEditor({
                 <MarkdownHorizontalRuleButton disabled={isSource} />
               </ToolbarGroup>
             </FixedToolbar>
-            <div
-              aria-label="Editor mode"
-              className="inline-flex shrink-0 items-center rounded-md border bg-muted/50 p-0.5 text-xs"
-              role="group"
-            >
-              <button
-                aria-pressed={!isSource}
-                className={cn(
-                  'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-sm px-2 font-medium transition-colors',
-                  !isSource
-                    ? 'bg-background text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-                type="button"
-                onClick={() => handleModeChange('rich')}
+            <div className="flex shrink-0 items-center gap-1">
+              <MarkdownCopyButton markdown={currentMarkdown} />
+              <div
+                aria-label="Editor mode"
+                className="inline-flex items-center rounded-md border bg-muted/50 p-0.5 text-xs"
+                data-slot="markdown-mode-switch"
+                role="group"
               >
-                <EyeIcon className="size-3.5" />
-                Rich
-              </button>
-              <button
-                aria-pressed={isSource}
-                className={cn(
-                  'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-sm px-2 font-medium transition-colors',
-                  isSource
-                    ? 'bg-background text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-                type="button"
-                onClick={() => handleModeChange('source')}
-              >
-                <FileCodeIcon className="size-3.5" />
-                Source
-              </button>
+                {MARKDOWN_EDITOR_MODES.map(({ icon, id, label }) => {
+                  const active = mode === id;
+
+                  return (
+                    <button
+                      key={id}
+                      aria-pressed={active}
+                      className={cn(
+                        'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-sm px-2 font-medium transition-colors',
+                        active
+                          ? 'bg-background text-foreground shadow-2xs'
+                          : 'text-muted-foreground hover:text-foreground',
+                        id === 'split' && 'hidden md:inline-flex',
+                        id === 'rich' &&
+                          isSplit &&
+                          'max-md:bg-background max-md:text-foreground max-md:shadow-2xs'
+                      )}
+                      type="button"
+                      onClick={() => handleModeChange(id)}
+                    >
+                      {icon}
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {isSource ? (
-            <textarea
-              aria-label="Markdown source"
-              className="min-h-[420px] w-full flex-1 resize-none bg-background px-6 py-5 font-mono text-sm leading-6 text-foreground outline-none sm:px-10"
-              placeholder={placeholder}
-              readOnly={readOnly}
-              spellCheck={false}
-              value={currentMarkdown}
-              onChange={(event) => {
-                emitMarkdown(event.target.value);
-              }}
-            />
-          ) : (
-            <EditorFrame className="flex-1">
-              <EditorContainer className="h-full min-h-[420px]">
-                <Editor
-                  aria-label="Markdown editor"
-                  className="px-6 py-5 text-base sm:px-10 sm:text-sm"
+          <div
+            className={cn(
+              'grid min-h-0 flex-1 grid-cols-1 grid-rows-1 overflow-hidden',
+              isSplit && 'md:grid-cols-2 md:divide-x'
+            )}
+          >
+            {!isSource && (
+              <EditorFrame data-slot="markdown-rich-pane">
+                <EditorContainer>
+                  <Editor
+                    aria-label="Markdown editor"
+                    className={cn(
+                      'min-h-full w-full pt-5 pb-12 text-base sm:text-sm [&>:first-child]:mt-0',
+                      isSplit
+                        ? 'px-5'
+                        : 'px-5 sm:px-[max(1.5rem,calc(50%-24rem))]'
+                    )}
+                    placeholder={placeholder}
+                    variant="none"
+                  />
+                </EditorContainer>
+                <MarkdownScrollFade />
+              </EditorFrame>
+            )}
+            {mode !== 'rich' && (
+              <div
+                className={cn(
+                  'relative min-h-0 flex-col bg-(--markdown-pane-bg)',
+                  isSplit
+                    ? 'hidden [--markdown-pane-bg:color-mix(in_oklab,var(--muted)_20%,var(--background))] md:flex'
+                    : 'flex'
+                )}
+                data-slot="markdown-source-pane"
+              >
+                {isSplit && (
+                  <div className="flex shrink-0 items-center justify-between border-b border-border/60 bg-muted/30 px-4 py-1.5 text-[11px] font-medium text-muted-foreground">
+                    <span>
+                      Markdown <span className="font-mono">.md</span>
+                    </span>
+                    <span className="tabular-nums">
+                      {lineCount.toLocaleString('en')}{' '}
+                      {pluralRules.select(lineCount) === 'one'
+                        ? 'line'
+                        : 'lines'}
+                    </span>
+                  </div>
+                )}
+                <textarea
+                  aria-label="Markdown source"
+                  className={cn(
+                    'min-h-0 w-full flex-1 resize-none overflow-y-auto bg-transparent pt-5 pb-12 font-mono text-base leading-6 text-foreground outline-none [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none] sm:text-sm',
+                    isSplit
+                      ? 'px-5'
+                      : 'px-5 sm:px-[max(1.5rem,calc(50%-24rem))]'
+                  )}
                   placeholder={placeholder}
+                  readOnly={readOnly}
+                  spellCheck={false}
+                  value={currentMarkdown}
+                  onChange={(event) => {
+                    emitMarkdown(event.target.value);
+                  }}
                 />
-              </EditorContainer>
-            </EditorFrame>
-          )}
+                <MarkdownScrollFade />
+              </div>
+            )}
+          </div>
         </EditorRoot>
       </div>
     </TooltipProvider>

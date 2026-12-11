@@ -360,7 +360,7 @@ export function HomeMarkdownView() {
     <LazyMarkdownEditor
       className={cn(
         HOME_STAGE_BODY_HEIGHT,
-        'rounded-none border-0 [mask-image:linear-gradient(to_bottom,black_calc(100%-3rem),transparent)] shadow-none [&_[data-editor=true]]:px-[max(1.5rem,calc(50%-24rem))] [&_[data-editor=true]]:pt-5 [&_[data-editor=true]>:first-child]:mt-0 [&_textarea]:px-[max(1.5rem,calc(50%-24rem))]'
+        'min-h-0 rounded-none border-0 shadow-none'
       )}
       value={markdown}
       onChange={setMarkdown}
