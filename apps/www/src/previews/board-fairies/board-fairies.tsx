@@ -8,7 +8,7 @@ import {
   StickyNoteIcon,
   XIcon,
 } from 'lucide-react';
-import type { NodeKey } from 'platejs';
+import { NodeApi, type NodeKey } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import type { BoardPlace } from 'platejs/board';
 import {
@@ -45,6 +45,7 @@ import {
   ensureBoardClusterFrame,
   FAIRY_SUMMARY_BLOCK_ID,
   FAIRY_SUMMARY_CHANGE_ID,
+  FAIRY_SUMMARY_PLACEHOLDER,
   findBoardBlockKey,
   interpolateFairyFlight,
   moveBoardNoteTo,
@@ -103,6 +104,7 @@ type BoardFairiesContextValue = Readonly<{
     React.SetStateAction<BoardFairyDragState | null>
   >;
   statusLane: boolean;
+  summaryBlockId: string;
   surfaceClientToBoard: (clientX: number, clientY: number) => BoardPlace | null;
 }>;
 
@@ -1003,6 +1005,7 @@ export function BoardFairiesProvider({
       registerSurface,
       setDragState,
       statusLane,
+      summaryBlockId,
       surfaceClientToBoard,
     }),
     [
@@ -1017,6 +1020,7 @@ export function BoardFairiesProvider({
       recallFairies,
       registerSurface,
       statusLane,
+      summaryBlockId,
       surfaceClientToBoard,
     ]
   );
@@ -1190,8 +1194,7 @@ function BoardFairiesMiniTools() {
   return (
     <Toolbar
       aria-label="Board tools"
-      className="absolute top-2.5 right-2.5 z-20 flex items-center gap-0.5 rounded-full border bg-background/92 px-1.5 py-1 shadow-sm backdrop-blur-md"
-      data-board-dock="right"
+      className="absolute top-2.5 right-2.5 z-20 flex items-center gap-0.5 rounded-full border bg-background/95 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.08)] backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.35),0_8px_20px_rgba(0,0,0,0.28)]"
     >
       <ToolbarButton
         aria-label="Select tool"
@@ -1318,7 +1321,7 @@ function BoardFairiesDock() {
   return (
     <div
       aria-label="Agent fairies dock"
-      className="absolute inset-x-0 bottom-2.5 z-20 mx-auto flex w-max max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-full border bg-background/95 px-2 py-1.5 shadow-md backdrop-blur-md"
+      className="absolute inset-x-0 bottom-2.5 z-20 mx-auto flex w-max max-w-[calc(100%-1rem)] items-center gap-1 rounded-full border bg-background/95 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.08)] backdrop-blur-md sm:gap-1.5 sm:px-2 sm:py-1.5 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.35),0_8px_20px_rgba(0,0,0,0.28)]"
       data-slot="board-fairies-dock"
       role="group"
     >
@@ -1333,12 +1336,12 @@ function BoardFairiesDock() {
             key={profile.id}
             aria-label={`Drop ${profile.name} (${profile.role}) onto board`}
             className={cn(
-              'group relative flex touch-none items-center gap-1.5 rounded-full border px-2.5 py-1 text-left transition-transform select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              'group relative flex min-w-0 touch-none items-center gap-1 rounded-full border px-1.5 py-1 text-left transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] select-none active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:gap-1.5 sm:px-2.5',
               isBeingDragged
                 ? 'scale-95 border-dashed opacity-40'
                 : isOnBoard
                   ? 'border-border/80 bg-muted/60 hover:bg-muted'
-                  : 'cursor-grab border-border bg-background shadow-xs hover:-translate-y-0.5 hover:shadow-sm active:cursor-grabbing'
+                  : 'cursor-grab border-border bg-background shadow-xs active:cursor-grabbing [@media(hover:hover)_and_(pointer:fine)]:hover:-translate-y-0.5 [@media(hover:hover)_and_(pointer:fine)]:hover:shadow-sm'
             )}
             data-fairy={profile.id}
             data-slot="board-fairy-token"
@@ -1357,11 +1360,12 @@ function BoardFairiesDock() {
             onPointerUp={(event) => handleFairyPointerUp(event, profile)}
           >
             <span
-              className="flex size-7 shrink-0 items-center justify-center rounded-full"
+              className="flex size-6 shrink-0 items-center justify-center rounded-full sm:size-7"
               style={{ backgroundColor: profile.accentSoft }}
             >
               <FairySpriteIcon
                 accent={profile.accent}
+                className="size-5 sm:size-6.5"
                 size={26}
                 wingSpeed={pose.phase === 'flying' ? 2.6 : 1}
               />
@@ -1370,7 +1374,7 @@ function BoardFairiesDock() {
               <span className="text-xs font-semibold text-foreground">
                 {profile.name}
               </span>
-              <span className="mt-0.5 text-xs font-normal text-muted-foreground">
+              <span className="mt-0.5 hidden text-xs font-normal text-muted-foreground sm:block">
                 {pose.phase === 'flying'
                   ? 'flying'
                   : pose.phase === 'done'
@@ -1382,11 +1386,11 @@ function BoardFairiesDock() {
         );
       })}
 
-      <div className="mx-0.5 h-6 w-px bg-border" />
+      <div className="mx-0.5 h-5 w-px shrink-0 bg-border sm:h-6" />
 
       {anyFlying ? (
         <Button
-          className="h-8 rounded-full px-3 text-xs font-medium"
+          className="h-7 shrink-0 rounded-full px-2.5 text-xs font-medium sm:h-8 sm:px-3"
           data-slot="board-fairies-recall"
           size="xs"
           type="button"
@@ -1397,7 +1401,7 @@ function BoardFairiesDock() {
         </Button>
       ) : (
         <Button
-          className="h-8 gap-1.5 rounded-full px-3 text-xs font-medium"
+          className="h-7 shrink-0 gap-1 rounded-full px-2.5 text-xs font-medium sm:h-8 sm:gap-1.5 sm:px-3"
           data-slot="board-fairies-drop-all"
           size="xs"
           type="button"
@@ -1820,7 +1824,7 @@ export function BoardFairiesElement(
         ...props.attributes,
         className: BOARD_SURFACE_CLASS,
       }}
-      height="clamp(350px, 60dvh, 540px)"
+      height="clamp(360px, 66dvh, 620px)"
       messages={FAIRY_BOARD_MESSAGES}
       toolbar={FAIRY_BOARD_TOOLBAR}
     >
@@ -1829,27 +1833,36 @@ export function BoardFairiesElement(
   );
 }
 
-/** Compact header bar paired with the live Plate summary block drafted by Sera. */
+/** Compact status bar paired with the live Plate summary block drafted by Sera. */
 export function BoardFairiesSummaryBar() {
   const editor = useEditor();
-  const { dropFairy, isSummaryStreaming, poses } = useBoardFairiesContext();
-  const hasPendingProposal = useEditorSelector(
+  const { dropFairy, isSummaryStreaming, summaryBlockId } =
+    useBoardFairiesContext();
+  const summaryState = useEditorSelector(
     (current) => {
       const authored = current.plugin(AuthoredPlugin);
 
-      return authored.installed
-        ? Boolean(authored.read.change(FAIRY_SUMMARY_CHANGE_ID))
-        : false;
+      if (authored.installed && authored.read.change(FAIRY_SUMMARY_CHANGE_ID)) {
+        return 'pending' as const;
+      }
+
+      const block = current.read.nodes.byId(summaryBlockId)?.node;
+      const text = block ? NodeApi.string(block).trim() : '';
+
+      if (!text) return 'dismissed' as const;
+      if (text === FAIRY_SUMMARY_PLACEHOLDER) return 'idle' as const;
+
+      return 'accepted' as const;
     },
-    { dependsOn: 'authored' }
+    { dependsOn: ['document', 'authored'] }
   );
 
   const { sera } = FAIRY_BY_ID;
-  const seraPose = poses.sera;
+  const hasPendingProposal = summaryState === 'pending';
 
   return (
     <div
-      className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 rounded-xl border bg-muted/25 px-3.5 py-2"
+      className="flex w-full items-center justify-between gap-2 rounded-xl border bg-muted/25 px-3 py-2 sm:px-3.5"
       data-slot="board-fairies-summary-bar"
     >
       <div className="flex min-w-0 items-center gap-2">
@@ -1865,20 +1878,19 @@ export function BoardFairiesSummaryBar() {
             style={{ backgroundColor: sera.accent }}
           />
         </span>
-        <span className="text-xs font-semibold tracking-tight text-foreground">
-          Sprint Summary
-        </span>
         <span
-          className="truncate rounded-full bg-background/90 px-2 py-0.5 text-xs font-medium text-muted-foreground ring-1 ring-border/70"
+          className="truncate rounded-full bg-background/90 px-2.5 py-0.5 text-xs font-medium text-muted-foreground ring-1 ring-border/70"
           data-slot="board-fairies-summary-status"
         >
           {isSummaryStreaming
-            ? 'Sera is drafting live…'
+            ? 'Sera is drafting…'
             : hasPendingProposal
-              ? 'Drafted by Sera · tracked suggestion'
-              : seraPose.phase === 'done'
+              ? 'Tracked suggestion'
+              : summaryState === 'accepted'
                 ? 'Accepted into doc'
-                : 'Live Plate block'}
+                : summaryState === 'dismissed'
+                  ? 'Dismissed'
+                  : 'Live Plate block'}
         </span>
       </div>
 
@@ -1918,7 +1930,7 @@ export function BoardFairiesSummaryBar() {
             variant="ghost"
             onClick={() => dropFairy('sera', null)}
           >
-            Draft with Sera
+            {summaryState === 'accepted' ? 'Redraft' : 'Draft with Sera'}
           </Button>
         )}
       </div>

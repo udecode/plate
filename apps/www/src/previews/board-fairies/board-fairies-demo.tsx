@@ -262,7 +262,7 @@ function BoardFairiesSession({ onReset }: { onReset: () => void }) {
                   className="mx-auto max-w-5xl px-3 pt-2.5 pb-2 text-base sm:px-6 [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:tracking-tight"
                   variant="none"
                 />
-                <div className="px-3 pb-3 sm:px-6">
+                <div className="mx-auto w-full max-w-5xl px-3 pb-3 sm:px-6">
                   <BoardFairiesSummaryBar />
                 </div>
               </EditorContainer>
