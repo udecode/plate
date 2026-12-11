@@ -90,7 +90,6 @@ type InkCaptureOptions = Readonly<{
   holdPreviewUntilPaint?: boolean;
   layer: HTMLElement;
   onAnchorFlash?: (rects: readonly InkBox[]) => void;
-  onPenDown?: () => void;
   onStrokeEnd?: () => void;
   onStrokePoint?: (x: number, y: number, brush: InkBrush) => void;
   preview: SVGPathElement;

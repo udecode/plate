@@ -102,12 +102,16 @@ export function InkRuler({
   const rulerRef = React.useRef<HTMLDivElement>(null);
   const cancelDragRef = React.useRef<(() => void) | null>(null);
 
-  React.useEffect(() => () => cancelDragRef.current?.(), []);
+  const visible = ruler.visible && Boolean(activeTool) && Boolean(layer);
 
   React.useEffect(() => {
-    if (!ruler.visible || !activeTool) return undefined;
+    if (!visible) {
+      cancelDragRef.current?.();
 
-    return listen(rulerRef.current, [
+      return undefined;
+    }
+
+    const stopWheel = listen(rulerRef.current, [
       [
         'wheel',
         (ev) => {
@@ -126,9 +130,14 @@ export function InkRuler({
         { passive: false },
       ],
     ]);
-  }, [activeTool, ruler.visible, view]);
 
-  if (!ruler.visible || !activeTool || !layer) return null;
+    return () => {
+      cancelDragRef.current?.();
+      stopWheel();
+    };
+  }, [layer, view, visible]);
+
+  if (!visible || !layer) return null;
 
   const begin = (
     event: React.PointerEvent<HTMLElement>,
@@ -162,6 +171,7 @@ export function InkRuler({
       ref={rulerRef}
       style={{
         left: ruler.x - RULER_HALF_W,
+        position: 'absolute',
         top: ruler.y - RULER_HALF_H,
         transform: `rotate(${ruler.angle}deg)`,
       }}

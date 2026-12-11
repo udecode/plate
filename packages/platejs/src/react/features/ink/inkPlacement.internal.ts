@@ -73,6 +73,7 @@ export type InkPlaced = Readonly<{
       localBounds?: InkClipRect;
       mark: InkMark;
       pin?: InkScrollPin;
+      sourceStrokes?: ReadonlyArray<readonly InkSample[]>;
       strokes?: ReadonlyArray<readonly InkSample[]>;
       wrapSplit?: true;
     }>
@@ -308,7 +309,11 @@ const placeInkMarks = (
       if (nextStrokes.length === 0) {
         ink.splice(i, 1);
       } else {
-        ink[i] = { ...item, strokes: nextStrokes };
+        ink[i] = {
+          ...item,
+          sourceStrokes: item.sourceStrokes ?? source,
+          strokes: nextStrokes,
+        };
       }
     }
   }

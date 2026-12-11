@@ -186,7 +186,7 @@ export function InkHoverCard({
         cardHoveredRef.current = false;
         setHovered(null);
       }}
-      style={{ left: hovered.left, top: hovered.top }}
+      style={{ left: hovered.left, position: 'absolute', top: hovered.top }}
     >
       <span style={{ fontWeight: 600 }}>{hovered.author}</span>
       <span style={{ opacity: 0.6 }}>{hovered.timeLabel}</span>

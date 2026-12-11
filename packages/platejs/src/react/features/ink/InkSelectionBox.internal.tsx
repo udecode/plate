@@ -53,13 +53,21 @@ export function InkSelectionBox({
   view: Editor;
 }>) {
   const [preview, setPreview] = React.useState<
-    (InkBox & Readonly<{ angleDeg: number }>) | null
+    (InkBox & Readonly<{ angleDeg: number; session: string }>) | null
   >(null);
   const cancelDragRef = React.useRef<(() => void) | null>(null);
+  const visible =
+    activeTool && !readOnly && Boolean(layer) && picked.length > 0;
+  const session = visible ? picked.join('\0') : '';
 
-  React.useEffect(() => () => cancelDragRef.current?.(), []);
+  React.useEffect(
+    () => () => {
+      cancelDragRef.current?.();
+    },
+    [layer, session, visible]
+  );
 
-  if (!activeTool || readOnly || !layer || picked.length === 0) return null;
+  if (!visible || !layer) return null;
   const pickedSet = new Set(picked);
   const bounds = boundsOfPlacedItems(painted, pickedSet);
 
@@ -149,6 +157,7 @@ export function InkSelectionBox({
                 : spec.ax > 0
                   ? anchorX
                   : bounds.left,
+            session,
             top:
               spec.ay < 0
                 ? anchorY - height
@@ -185,7 +194,7 @@ export function InkSelectionBox({
         deltaDeg = moveEvent.shiftKey
           ? Math.round(raw / 15) * 15
           : Math.round(raw);
-        setPreview({ ...bounds, angleDeg: deltaDeg });
+        setPreview({ ...bounds, angleDeg: deltaDeg, session });
       },
       () => {
         if (Math.abs(deltaDeg) < 1) return null;
@@ -201,7 +210,10 @@ export function InkSelectionBox({
     );
   };
 
-  const box = preview ?? { ...bounds, angleDeg: 0 };
+  const box =
+    preview && preview.session === session
+      ? preview
+      : { ...bounds, angleDeg: 0 };
 
   return (
     <div
@@ -209,6 +221,8 @@ export function InkSelectionBox({
       style={{
         height: box.height + 8,
         left: box.left - 4,
+        pointerEvents: 'none',
+        position: 'absolute',
         top: box.top - 4,
         transform:
           box.angleDeg === 0 ? undefined : `rotate(${box.angleDeg}deg)`,

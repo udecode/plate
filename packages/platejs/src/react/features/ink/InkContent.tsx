@@ -19,9 +19,11 @@ import {
   afterDelay,
   clearActiveInkView,
   consumeInkExitFocus,
+  focusInkView,
   handleInkKeyDown,
   INK_FINGER_TOUCH_ACTION,
   INK_TOUCH_ACTION,
+  isForeignEditableTarget,
   listen,
   markActiveInkView,
   retainSharedInkFreezeStyles,
@@ -67,6 +69,40 @@ const firstElementAfter = (element: Element) => {
   }
 
   return null;
+};
+
+const SVG_LAYER_STYLE: React.CSSProperties = {
+  height: '100%',
+  left: 0,
+  overflow: 'visible',
+  pointerEvents: 'none',
+  position: 'absolute',
+  top: 0,
+  width: '100%',
+};
+
+const HIGHLIGHTS_SVG_STYLE: React.CSSProperties = {
+  ...SVG_LAYER_STYLE,
+  mixBlendMode:
+    'var(--ink-highlight-blend, multiply)' as React.CSSProperties['mixBlendMode'],
+  zIndex: 49,
+};
+
+const STROKES_SVG_STYLE: React.CSSProperties = {
+  ...SVG_LAYER_STYLE,
+  zIndex: 50,
+};
+
+const SR_ONLY_STYLE: React.CSSProperties = {
+  border: 0,
+  clipPath: 'inset(50%)',
+  height: 1,
+  margin: -1,
+  overflow: 'hidden',
+  padding: 0,
+  position: 'absolute',
+  whiteSpace: 'nowrap',
+  width: 1,
 };
 
 const describeTool = (tool: InkTool | null): string => {
@@ -140,7 +176,14 @@ function InkBrushCursorSvg({
       data-size={String(Math.round(size))}
       height={box}
       ref={cursorRef}
-      style={{ left: -c, position: 'absolute', top: -c }}
+      style={{
+        left: -c,
+        opacity: 0,
+        pointerEvents: 'none',
+        position: 'absolute',
+        top: -c,
+        zIndex: 60,
+      }}
       viewBox={`0 0 ${box} ${box}`}
       width={box}
     >
@@ -280,7 +323,26 @@ function InkLayer({
   const editableRef = useEditableRef();
   const view = useEditor();
   const editor = useModelEditor();
-  const [layer, setLayer] = React.useState<HTMLDivElement | null>(null);
+  const [layer, setLayerState] = React.useState<HTMLDivElement | null>(null);
+  const mountedLayerRef = React.useRef<HTMLDivElement | null>(null);
+  const setLayer = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      const previous = mountedLayerRef.current;
+
+      mountedLayerRef.current = node;
+      if (node) {
+        registerInkLayerHost(view, editor, {
+          editable: editableRef.current,
+          layer: node,
+          view,
+        });
+      } else if (previous) {
+        registerInkLayerHost(view, editor, null, previous);
+      }
+      setLayerState(node);
+    },
+    [editableRef, editor, view]
+  );
   const [highlightsGroup, setHighlightsGroup] =
     React.useState<SVGGElement | null>(null);
   const [strokesGroup, setStrokesGroup] = React.useState<SVGGElement | null>(
@@ -307,28 +369,36 @@ function InkLayer({
   const eraserRing = React.useRef<SVGCircleElement>(null);
   const brushCursorRef = React.useRef<SVGSVGElement>(null);
   const wasDrawingRef = React.useRef(false);
+  const wasLassoRef = React.useRef(false);
   const routerCancelRef = React.useRef<(() => void) | null>(null);
 
   React.useLayoutEffect(() => {
-    if (!layer) return undefined;
+    const { current } = mountedLayerRef;
+
+    if (!current) return undefined;
     registerInkLayerHost(view, editor, {
       editable: editableRef.current,
-      layer,
+      layer: current,
       view,
     });
 
     return () => {
-      registerInkLayerHost(view, editor, null, layer);
+      registerInkLayerHost(view, editor, null, current);
     };
   }, [editableRef, editor, layer, view]);
 
-  React.useEffect(() => {
-    const doc =
-      layer?.ownerDocument ??
-      editableRef.current?.ownerDocument ??
-      (typeof document === 'undefined' ? null : document);
+  React.useLayoutEffect(() => {
+    const node = layer ?? editableRef.current;
+    const rawRoot = node?.getRootNode?.();
+    const root: Document | ShadowRoot | null =
+      rawRoot &&
+      (rawRoot.nodeType === 9 ||
+        (typeof ShadowRoot === 'function' && rawRoot instanceof ShadowRoot))
+        ? (rawRoot as Document | ShadowRoot)
+        : (node?.ownerDocument ??
+          (typeof document === 'undefined' ? null : document));
 
-    return doc ? retainSharedInkFreezeStyles(doc) : undefined;
+    return root ? retainSharedInkFreezeStyles(root) : undefined;
   }, [editableRef, layer]);
 
   React.useLayoutEffect(() => {
@@ -338,9 +408,12 @@ function InkLayer({
       editable?.ownerDocument ??
       (typeof document === 'undefined' ? null : document);
     const isDrawing = activeTool !== null;
+    const isLasso = activeTool?.type === 'lasso';
     const wasDrawing = wasDrawingRef.current;
+    const wasLasso = wasLassoRef.current;
 
     wasDrawingRef.current = isDrawing;
+    wasLassoRef.current = isLasso && layer !== null;
     if (!doc) return;
     if (isDrawing) {
       markActiveInkView(doc, view);
@@ -353,6 +426,19 @@ function InkLayer({
         }
         clearEditableDOMSelection(editable, { policy: 'owned' });
       }
+      if (
+        isLasso &&
+        !wasLasso &&
+        layer &&
+        editable &&
+        !isForeignEditableTarget(doc.activeElement, editable) &&
+        !(
+          doc.activeElement instanceof Element &&
+          doc.activeElement.closest('[role="dialog"], [role="alertdialog"]')
+        )
+      ) {
+        focusInkView(view, layer);
+      }
 
       return;
     }
@@ -363,7 +449,7 @@ function InkLayer({
         editable?.isConnected &&
         !editable.contains(doc.activeElement)
       ) {
-        editable.focus({ preventScroll: true });
+        view.api.dom.focus();
       }
     }
   }, [activeTool, editableRef, layer, view]);
@@ -371,14 +457,14 @@ function InkLayer({
   React.useEffect(
     () => () => {
       const doc =
-        layer?.ownerDocument ??
+        mountedLayerRef.current?.ownerDocument ??
         editableRef.current?.ownerDocument ??
         (typeof document === 'undefined' ? null : document);
 
       if (doc) clearActiveInkView(doc, view);
       consumeInkExitFocus(view);
     },
-    [editableRef, layer, view]
+    [editableRef, view]
   );
 
   React.useEffect(() => {
@@ -406,6 +492,7 @@ function InkLayer({
             view,
           });
         },
+        { capture: true },
       ],
     ]);
   }, [activeTool, editableRef, editor, layer, surface, view]);
@@ -739,11 +826,11 @@ function InkLayer({
       }}
       tabIndex={activeTool ? -1 : undefined}
     >
-      <svg aria-hidden data-ink-highlights="">
+      <svg aria-hidden data-ink-highlights="" style={HIGHLIGHTS_SVG_STYLE}>
         <g ref={setHighlightsGroup} />
         <path data-ink-highlight-stroke="" ref={highlightPreview} />
       </svg>
-      <svg aria-hidden data-ink-strokes="">
+      <svg aria-hidden data-ink-strokes="" style={STROKES_SVG_STYLE}>
         <g ref={setStrokesGroup} />
         <g data-ink-remote-live="" ref={setRemoteGroup} />
         <g data-ink-laser-layer="" ref={setLaserGroup} />
@@ -763,6 +850,7 @@ function InkLayer({
         aria-live="polite"
         data-ink-announcer=""
         role="status"
+        style={SR_ONLY_STYLE}
       >
         {announcement || pickedStatus || describeTool(activeTool)}
       </div>

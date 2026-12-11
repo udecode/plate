@@ -47,7 +47,7 @@ const activeInkViews = new WeakMap<Document, Editor>();
 const pendingExitFocus = new WeakSet<Editor>();
 const heldKeys = new WeakMap<object, string>();
 const freezeStyles = new WeakMap<
-  Document,
+  Document | ShadowRoot,
   { count: number; el: HTMLStyleElement }
 >();
 const INK_LAYER_CSS =
@@ -124,6 +124,9 @@ export const trySetPointerCapture = (target: Element, pointerId: number) => {
 };
 
 export const editableOf = (view: Editor): HTMLElement | null => {
+  const mounted = view.api.dom.editable?.();
+
+  if (mounted instanceof HTMLElement) return mounted;
   const key = view.key([]);
   const node = key ? view.api.dom.resolveDOMNode(key) : null;
 
@@ -217,33 +220,43 @@ export const focusInkView = (_view: Editor, layer: HTMLElement) => {
   }
 };
 
-export const retainSharedInkFreezeStyles = (doc: Document): (() => void) => {
-  let entry = freezeStyles.get(doc);
+export const retainSharedInkFreezeStyles = (
+  root: Document | ShadowRoot
+): (() => void) => {
+  let entry = freezeStyles.get(root);
 
   if (!entry) {
+    const doc = root.nodeType === 9 ? (root as Document) : root.ownerDocument;
+
+    if (!doc) return () => {};
     const el = doc.createElement('style');
 
     el.setAttribute('data-ink-freeze-styles', '');
     el.textContent = INK_LAYER_CSS;
-    (doc.head ?? doc.documentElement)?.append(el);
+    const host =
+      root.nodeType === 9
+        ? ((root as Document).head ?? (root as Document).documentElement)
+        : root;
+
+    host?.append(el);
     entry = { count: 0, el };
-    freezeStyles.set(doc, entry);
+    freezeStyles.set(root, entry);
   }
   entry.count += 1;
 
   return () => {
-    const active = freezeStyles.get(doc);
+    const active = freezeStyles.get(root);
 
     if (!active) return;
     active.count -= 1;
     if (active.count <= 0) {
       active.el.remove();
-      freezeStyles.delete(doc);
+      freezeStyles.delete(root);
     }
   };
 };
 
-const isForeignEditableTarget = (
+export const isForeignEditableTarget = (
   target: EventTarget | null,
   editable: HTMLElement
 ): boolean => {
@@ -264,9 +277,14 @@ const isForeignEditableTarget = (
   return val === '' || val === 'true' || val === 'plaintext-only';
 };
 
-export const placedStrokesOf = (
+const placedStrokesOf = (
   item: InkPlacedItem
 ): ReadonlyArray<readonly InkSample[]> => item.strokes ?? [item.mark.samples];
+
+export const sourceStrokesOf = (
+  item: InkPlacedItem
+): ReadonlyArray<readonly InkSample[]> =>
+  item.sourceStrokes ?? placedStrokesOf(item);
 
 export const boundsOfPlacedItems = (
   items: readonly InkPlacedItem[],
@@ -410,16 +428,18 @@ export const reanchorPlacedMarks = ({
   }> = [];
 
   for (const item of items) {
+    const sourceStrokes = sourceStrokesOf(item);
+
     if (
       item.digitized ||
       !readInk.canRemoveMark(item.mark.id) ||
-      (item.strokes && item.strokes.length > 1)
+      (requireAll && sourceStrokes.length > 1)
     ) {
       if (requireAll) return [];
       continue;
     }
     const src =
-      item.strokes?.length === 1 ? item.strokes[0] : item.mark.samples;
+      sourceStrokes.length === 1 ? sourceStrokes[0] : item.mark.samples;
     const res = resolver.anchor({
       at: item.mark.at,
       brush: item.mark.brush,
@@ -498,6 +518,13 @@ export const startPointerDrag = ({
     done = true;
     stopTarget();
     stopWin();
+    try {
+      if (target.hasPointerCapture?.(pointerId)) {
+        target.releasePointerCapture?.(pointerId);
+      }
+    } catch {
+      // Synthetic or ended pointers cannot release capture.
+    }
     onEnd?.(commit);
   };
   const onStop = (commit: boolean) => (e: Event) => {
@@ -560,8 +587,8 @@ export const handleInkKeyDown = ({
   swallowEmptyRemoves?: boolean;
   view: Editor;
 }>): boolean => {
-  if (!event.repeat) heldKeys.delete(view);
   if (event.defaultPrevented || isComposingKeyEvent(event, view)) return false;
+  if (!event.repeat) heldKeys.delete(view);
 
   const isReadOnly =
     view.read.view.isReadOnly() || readShownPreview(view) !== undefined;
@@ -571,6 +598,11 @@ export const handleInkKeyDown = ({
     if (isForeignEditableTarget(event.target, editable)) return false;
     const doc = layer.ownerDocument;
     const { target } = event;
+    const inForeignDialog =
+      target instanceof Element &&
+      Boolean(target.closest('[role="dialog"], [role="alertdialog"]'));
+
+    if (inForeignDialog) return false;
     const container =
       editable.closest('[data-slot="editor-container"]') ??
       editable.parentElement;
@@ -580,13 +612,14 @@ export const handleInkKeyDown = ({
         editable.contains(target) ||
         Boolean(container?.contains(target)));
     const onBody = target === doc.body || target === doc.documentElement;
+    const activeView = isActiveInkView(doc, view);
 
-    if (!inOwn && !(onBody && isActiveInkView(doc, view))) return false;
+    if (!inOwn && !(onBody && activeView)) return false;
     onInkSurface =
       target === layer ||
-      target === editable ||
-      (target instanceof Node && editable.contains(target)) ||
-      (onBody && isActiveInkView(doc, view));
+      (target instanceof Node &&
+        (layer.contains(target) || editable.contains(target))) ||
+      ((inOwn || onBody) && activeView);
 
     const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
     const mod = !event.altKey && event.metaKey !== event.ctrlKey;
@@ -681,7 +714,7 @@ export const handleInkKeyDown = ({
         });
 
         if (reanchored.length > 0) {
-          setPicked(reanchored);
+          setPicked([...new Set([...state.picked, ...reanchored])]);
           onAnnounce?.(
             `Moved ${reanchored.length} ink ${reanchored.length === 1 ? 'mark' : 'marks'}`
           );

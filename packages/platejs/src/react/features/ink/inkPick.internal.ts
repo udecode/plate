@@ -22,7 +22,6 @@ import {
   dispatchInkPassthrough,
   editableOf,
   focusInkView,
-  hitTestPlacedMark,
   inkDraws,
   type InkPlacedItem,
   inkSamplesOf,
@@ -31,8 +30,8 @@ import {
   isStylusTouch,
   listen,
   markActiveInkView,
-  placedStrokesOf,
   reanchorPlacedMarks,
+  sourceStrokesOf,
   trySetPointerCapture,
 } from './inkInput.internal';
 import {
@@ -47,6 +46,7 @@ import type { InkPresenceHandle } from './inkPresence.internal';
 import {
   clipSegmentToRect,
   type InkClipRect,
+  pageGutterBandsOf,
   pointInClipRect,
 } from './inkScrollClip.internal';
 import type { InkLayoutChange } from './inkWatch.internal';
@@ -223,6 +223,8 @@ const applyPartialErase = (
   eraserRadius: number
 ) => {
   if (items.length === 0 || eraserPath.length === 0) return;
+  const editable = editableOf(view);
+  const gutters = editable ? pageGutterBandsOf(editable, origin) : [];
   const resolver = createDocumentAnchorResolver(view, origin);
   const toRemove: string[] = [];
   const toReanchor: Array<{
@@ -237,6 +239,7 @@ const applyPartialErase = (
     const radius = eraserRadius + mark.brush.size / 2;
     const hits = (x: number, y: number) => {
       if (clip && !pointInClipRect(x, y, clip)) return false;
+      if (gutters.some((g) => y >= g.top && y <= g.bottom)) return false;
       if (eraserPath.length === 1) {
         return Math.hypot(x - eraserPath[0].x, y - eraserPath[0].y) <= radius;
       }
@@ -256,36 +259,54 @@ const applyPartialErase = (
 
       return false;
     };
-    const pieces = placedStrokesOf(item).flatMap((stroke) => {
-      if (stroke.length < 2) return [];
+    let erasedAny = false;
+    const pieces = sourceStrokesOf(item).flatMap((stroke) => {
+      if (stroke.length === 0) return [];
       const placed = stroke.map(([x, y, p, t]) =>
         roundSample([x + dx, y + dy, p, t])
       );
+
+      if (placed.length === 1) {
+        if (hits(placed[0][0], placed[0][1])) {
+          erasedAny = true;
+
+          return [];
+        }
+
+        return [placed];
+      }
       const segs: InkSample[][] = [];
       let cur: InkSample[] = [];
+      let strokeHit = false;
 
       for (const sample of densifySamples(placed, Math.max(4, radius * 0.5))) {
         if (hits(sample[0], sample[1])) {
+          strokeHit = true;
           if (cur.length >= 2) segs.push(cur);
           cur = [];
         } else {
           cur.push(sample);
         }
       }
+      if (!strokeHit) return [placed];
+      erasedAny = true;
       if (cur.length >= 2) segs.push(cur);
 
       return segs;
     });
+
+    if (!erasedAny) continue;
+    if (pieces.length === 0) {
+      toRemove.push(mark.id);
+      continue;
+    }
     const anchored = pieces.flatMap((samples) => {
       const res = resolver.anchor({ at: mark.at, brush: mark.brush, samples });
 
       return res ? [res.input] : [];
     });
 
-    if (anchored.length === 0) {
-      toRemove.push(mark.id);
-      continue;
-    }
+    if (anchored.length !== pieces.length) continue;
     toReanchor.push({ id: mark.id, input: anchored[0] });
     for (let i = 1; i < anchored.length; i += 1) toAdd.push(anchored[i]);
   }
@@ -311,12 +332,10 @@ type InkPickOptions = Readonly<{
   onAnchorFlash?: (rects: readonly InkBox[]) => void;
   onDragOffset?: (ids: ReadonlySet<string>, dx: number, dy: number) => void;
   onErasingChange?: (ids: ReadonlySet<string>) => void;
-  onPenDown?: () => void;
   painted: () => InkPlaced['ink'];
   picked?: () => readonly string[];
   preview: SVGPathElement;
   tool: () => InkTool | null;
-  useBrushCursorForErase?: boolean;
   view: Editor;
 }>;
 
@@ -334,12 +353,10 @@ const createInkPickController = ({
   picked = () => view.plugin(InkPlugin).viewStore.get('picked'),
   preview,
   tool,
-  useBrushCursorForErase = false,
   view,
 }: InkPickOptions) => {
   const outlines = new WeakMap<object, Outline>();
   let contact: Dragging | Erasing | Lassoing | null = null;
-  let hoverOrigin: InkLayerOrigin | null = null;
 
   const showRing = (pt: Point, r: number) => {
     if (!eraserRing) return;
@@ -379,26 +396,58 @@ const createInkPickController = ({
     return outline;
   };
 
-  const pointOf = (
-    { clientX, clientY }: PointerEvent,
-    cached = false
-  ): Point => {
-    let origin = cached ? hoverOrigin : null;
-
-    if (!origin) {
-      const resolved = inkLayerOriginOf(layer);
-
-      if (resolved) origin = resolved;
-      else {
+  const pointOf = ({ clientX, clientY }: PointerEvent): Point => {
+    const resolved = inkLayerOriginOf(layer);
+    const origin =
+      resolved ??
+      (() => {
         const { left, top } = layer.getBoundingClientRect();
 
-        origin = { left, top };
-      }
-      if (cached) hoverOrigin = origin;
-    }
+        return { left, top };
+      })();
     const [x, y] = inkPointIn(clientX, clientY, origin);
 
     return { x, y };
+  };
+
+  const tapTargetAt = (point: Point): InkPlacedItem | null => {
+    const items = painted();
+
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      const { clip, dx, dy, mark, strokes } = item;
+
+      if (
+        !(mark.brush.size > 0 && mark.brush.opacity > 0) ||
+        !holds(mark) ||
+        (clip && !pointInClipRect(point.x, point.y, clip))
+      ) {
+        continue;
+      }
+      const box = outlineOf(mark, strokes);
+
+      if (
+        point.x < box.left + dx - 8 ||
+        point.x > box.right + dx + 8 ||
+        point.y < box.top + dy - 8 ||
+        point.y > box.bottom + dy + 8
+      ) {
+        continue;
+      }
+      const local = { x: point.x - dx, y: point.y - dy };
+      const localClip = shiftClip(clip, dx, dy);
+
+      if (
+        box.polygons.some(
+          (pts) =>
+            pts.length >= 3 && touchesPolygon(pts, local, local, 8, localClip)
+        )
+      ) {
+        return item;
+      }
+    }
+
+    return null;
   };
 
   const collectEraseHits = (erasing: Erasing, to: Point) => {
@@ -513,7 +562,6 @@ const createInkPickController = ({
       onDragOffset?.(EMPTY_ERASING, 0, 0);
     }
     contact = null;
-    hoverOrigin = null;
     hideRing();
   };
 
@@ -533,15 +581,9 @@ const createInkPickController = ({
     hasContact: () => contact !== null,
     isStylusErasing: () =>
       Boolean(contact && 'stylusEraser' in contact && contact.stylusEraser),
-    layoutChanged: () => {
-      hoverOrigin = null;
-    },
     onBlur: () => {
       if (contact) end();
-      else {
-        hoverOrigin = null;
-        hideRing();
-      }
+      else hideRing();
     },
     onPointerCancel: (e: PointerEvent) => {
       if (e.pointerId === contact?.pointerId) end();
@@ -636,30 +678,18 @@ const createInkPickController = ({
         stylusEraser,
         tool: current,
       };
-      if (!useBrushCursorForErase || stylusEraser) showRing(point, radius);
+      if (stylusEraser || pointerType === 'touch') showRing(point, radius);
       collectEraseHits(contact, point);
 
       return true;
     },
     onPointerLeave: () => {
-      hoverOrigin = null;
       if (!contact) hideRing();
     },
     onPointerMove: (event: PointerEvent) => {
       const active = contact;
 
-      if (!active) {
-        const current = !useBrushCursorForErase && eraserRing ? tool() : null;
-
-        if (current?.type === 'erase') {
-          showRing(pointOf(event, true), current.size / 2);
-        } else {
-          hideRing();
-        }
-
-        return;
-      }
-      if (event.pointerId !== active.pointerId) return;
+      if (!active || event.pointerId !== active.pointerId) return;
       const mask =
         'buttonMask' in active
           ? active.buttonMask
@@ -704,7 +734,7 @@ const createInkPickController = ({
             rawDy + (snap && live ? snap.dy - live.dy : 0)
           );
         } else {
-          if (!useBrushCursorForErase || current.stylusEraser) {
+          if (current.stylusEraser || current.pointerType === 'touch') {
             showRing(point, current.radius);
           }
           collectEraseHits(current, point);
@@ -772,14 +802,11 @@ const createInkPickController = ({
             (pt) => Math.hypot(pt.x - start.x, pt.y - start.y) < 4
           )
         ) {
-          const hit = hitTestPlacedMark(release.x, release.y, painted(), {
-            filter: ({ mark }) => holds(mark),
-            pad: 8,
-          });
+          const hit = tapTargetAt(release);
 
           if (hit) {
             const cur = picked();
-            const { id } = hit.item.mark;
+            const { id } = hit.mark;
 
             view
               .plugin(InkPlugin)
@@ -815,11 +842,6 @@ const createInkPickController = ({
       const dropOrigin = isPartial ? inkLayerOriginOf(layer) : null;
 
       end();
-      if (!useBrushCursorForErase && event.pointerType === 'mouse') {
-        const active = tool();
-
-        if (active?.type === 'erase') showRing(release, active.size / 2);
-      }
       if (toRemove.length > 0) {
         if (isPartial && dropOrigin) {
           const hitSet = new Set(toRemove);
@@ -950,7 +972,6 @@ export const attachInkRouter = ({
     picked: customPicked ?? (() => tools.get('picked')),
     preview,
     tool,
-    useBrushCursorForErase: true,
     view,
   });
 
@@ -999,9 +1020,8 @@ export const attachInkRouter = ({
   } | null = null;
   let laserRaf: number | null = null;
 
-  const paintLaser = () => {
-    laserRaf = null;
-    if (!laserEls) return;
+  const renderLaser = (): boolean => {
+    if (!laserEls) return false;
     const [glow, core, tip] = laserEls;
     const now = performance.now();
 
@@ -1013,7 +1033,7 @@ export const attachInkRouter = ({
       core.removeAttribute('d');
       tip.setAttribute('display', 'none');
 
-      return;
+      return false;
     }
     const age = Math.max(0, 1 - (now - newest.at) / 1200);
     const color = laserPtr?.color ?? glow.getAttribute('stroke') ?? '#ef4444';
@@ -1037,7 +1057,16 @@ export const attachInkRouter = ({
     tip.setAttribute('stroke', color);
     tip.setAttribute('opacity', String(Math.round(age * 100) / 100));
     tip.removeAttribute('display');
-    if (win) laserRaf = win.requestAnimationFrame(paintLaser);
+
+    return true;
+  };
+
+  const scheduleLaserRaf = () => {
+    if (laserRaf !== null || !win) return;
+    laserRaf = win.requestAnimationFrame(() => {
+      laserRaf = null;
+      if (renderLaser()) scheduleLaserRaf();
+    });
   };
 
   const appendLaser = (cx: number, cy: number) => {
@@ -1053,10 +1082,7 @@ export const attachInkRouter = ({
     if (prev && Math.hypot(rx - prev.x, ry - prev.y) < 1.5) return;
     laserSamples.push({ at: performance.now(), x: rx, y: ry });
     presence?.onLaserPoint(rx, ry, laserPtr.color);
-    paintLaser();
-    if (laserRaf === null && win) {
-      laserRaf = win.requestAnimationFrame(paintLaser);
-    }
+    if (renderLaser()) scheduleLaserRaf();
   };
 
   const cancelLaser = () => {
@@ -1078,13 +1104,14 @@ export const attachInkRouter = ({
     if (!laserPtr || (e && e.pointerId !== laserPtr.id)) return;
     laserPtr = null;
     presence?.onStrokeEnd();
-    if (laserRaf === null && win) {
-      laserRaf = win.requestAnimationFrame(paintLaser);
-    }
+    if (laserSamples.length > 0) scheduleLaserRaf();
     if (focusOnMouse && e?.pointerType === 'mouse') focusInkView(view, layer);
   };
 
   let cursorOrigin = inkLayerOriginOf(layer);
+  let passthroughCache: ReadonlyArray<
+    readonly [HTMLElement, number, number, number, number]
+  > | null = null;
   let lastBarrelTapAt = Number.NEGATIVE_INFINITY;
   let activeTap: {
     cancelled: boolean;
@@ -1093,10 +1120,74 @@ export const attachInkRouter = ({
     startedAt: number;
   } | null = null;
 
+  const invalidateCursor = () => {
+    cursorOrigin = null;
+    passthroughCache = null;
+  };
   const hideCursor = () => {
     const node = brushCursor();
 
     if (node) node.style.opacity = '0';
+  };
+  const isOverPassthrough = (e: PointerEvent) => {
+    if (
+      e.target instanceof Element &&
+      e.target.closest(
+        '[data-ink-passthrough], [data-ink-ruler], [data-ink-selection-box], [data-ink-hover-card]'
+      )
+    ) {
+      return true;
+    }
+    if (capture.hasContact() || pick.hasContact() || laserPtr !== null) {
+      return false;
+    }
+    const ed = editableOf(view);
+    const scope =
+      ed?.closest('[data-slot="editor-container"]') ?? ed?.parentElement ?? ed;
+    const nodes = scope
+      ? scope.querySelectorAll<HTMLElement>('[data-ink-passthrough]')
+      : [];
+
+    if (nodes.length === 0) {
+      passthroughCache = null;
+
+      return false;
+    }
+    const sameNodes =
+      passthroughCache !== null &&
+      passthroughCache.length === nodes.length &&
+      passthroughCache.every(([el], i) => el === nodes[i]);
+
+    if (!sameNodes) {
+      const next: Array<
+        readonly [HTMLElement, number, number, number, number]
+      > = [];
+
+      for (const el of nodes) {
+        if (
+          layer.contains(el) ||
+          ('disabled' in el && Boolean((el as HTMLButtonElement).disabled)) ||
+          el.getAttribute('aria-disabled') === 'true'
+        ) {
+          next.push([el, 0, 0, 0, 0]);
+          continue;
+        }
+        const r = el.getBoundingClientRect();
+
+        next.push([el, r.left, r.top, r.right, r.bottom]);
+      }
+      passthroughCache = next;
+    }
+
+    return (passthroughCache ?? []).some(
+      ([, l, t, r, b]) =>
+        r > l &&
+        b > t &&
+        e.clientX >= l &&
+        e.clientX <= r &&
+        e.clientY >= t &&
+        e.clientY <= b
+    );
   };
   const updateCursor = (e: PointerEvent) => {
     const node = brushCursor();
@@ -1105,7 +1196,8 @@ export const attachInkRouter = ({
     if (
       e.pointerType === 'touch' ||
       pick.isStylusErasing() ||
-      isStylusEraser(e)
+      isStylusEraser(e) ||
+      isOverPassthrough(e)
     ) {
       node.style.opacity = '0';
 
@@ -1259,6 +1351,14 @@ export const attachInkRouter = ({
       (ev) => {
         const e = ev as PointerEvent;
 
+        if (
+          e.target instanceof Element &&
+          e.target.closest('[data-ink-ruler], [data-ink-selection-box]')
+        ) {
+          hideCursor();
+
+          return;
+        }
         if (e.pointerType === 'pen') cancelTouch();
         if (e.defaultPrevented) return;
         const current = tool();
@@ -1289,9 +1389,11 @@ export const attachInkRouter = ({
         if (
           !stylusEraser &&
           !stylusBarrel &&
-          e.button === 0 &&
+          inkDraws(e, false, fingerDraws()) &&
           dispatchInkPassthrough(e, layer)
         ) {
+          hideCursor();
+
           return;
         }
         if (
@@ -1369,9 +1471,15 @@ export const attachInkRouter = ({
       },
     ],
     [
+      'pointerenter',
+      () => {
+        invalidateCursor();
+      },
+    ],
+    [
       'pointerleave',
       () => {
-        cursorOrigin = null;
+        invalidateCursor();
         pick.onPointerLeave();
         hideCursor();
       },
@@ -1381,12 +1489,17 @@ export const attachInkRouter = ({
     [
       'blur',
       () => {
-        cursorOrigin = null;
+        invalidateCursor();
         pick.onBlur();
         finishLaser(undefined, false);
         hideCursor();
       },
     ],
+    ['orientationchange', invalidateCursor],
+  ]);
+  const stopViewport = listen(win?.visualViewport, [
+    ['resize', invalidateCursor],
+    ['scroll', invalidateCursor],
   ]);
 
   return {
@@ -1397,12 +1510,15 @@ export const attachInkRouter = ({
       if (laserEls) for (const el of laserEls) el.remove();
       stopLayer();
       stopWin();
+      stopViewport();
     },
     layoutChanged: (change?: InkLayoutChange) => {
-      cursorOrigin = null;
-      pick.layoutChanged();
+      invalidateCursor();
       if (change) capture.layoutChanged(change);
     },
-    onPainted: capture.onPainted,
+    onPainted: () => {
+      passthroughCache = null;
+      capture.onPainted();
+    },
   };
 };
