@@ -18,14 +18,40 @@ import { toast } from 'sonner';
 const LOCK_REFUSAL_PULSE_MS = 420;
 const LOCK_REFUSAL_TOAST_COOLDOWN_MS = 800;
 
+const LOCKED_BLOCK_ICON_IMAGE =
+  "url(\"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%23b45309'%20stroke-opacity='0.68'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='18'%20height='11'%20x='3'%20y='11'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M7%2011V7a5%205%200%200%201%2010%200v4'/%3E%3C/svg%3E\")";
+
 const LOCK_CONTENT_CLASS = [
-  '[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:rounded-xs',
-  '[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-muted/25',
-  '[&_[data-lock-refused=true]]:rounded-xs',
-  '[&_[data-lock-refused=true]]:bg-muted/45',
+  '[&_[data-editor-node=element][data-locked=true]:not(td,th,blockquote,[data-slot=clause])]:rounded-sm',
+  '[&_[data-editor-node=element][data-locked=true]:not(td,th,blockquote,[data-slot=clause])]:-mx-2',
+  '[&_[data-editor-node=element][data-locked=true]:not(td,th,blockquote,[data-slot=clause])]:px-2',
+  '[&_blockquote[data-editor-node=element][data-locked=true]]:rounded-s-none',
+  '[&_blockquote[data-editor-node=element][data-locked=true]]:rounded-e-sm',
+  '[&_blockquote[data-editor-node=element][data-locked=true]]:-mx-2',
+  '[&_blockquote[data-editor-node=element][data-locked=true]]:ps-6',
+  '[&_blockquote[data-editor-node=element][data-locked=true]]:pe-2',
+  '[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-amber-50/75',
+  'dark:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-amber-950/25',
+  'max-sm:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:pe-7',
+  'max-sm:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-(image:--lock-corner-icon)',
+  'max-sm:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-[length:12px_12px]',
+  'max-sm:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-[position:right_6px_top_6px]',
+  'max-sm:rtl:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-[position:left_6px_top_6px]',
+  'max-sm:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-no-repeat',
+  '[@media(hover:none)]:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:pe-7',
+  '[@media(hover:none)]:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-(image:--lock-corner-icon)',
+  '[@media(hover:none)]:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-[length:12px_12px]',
+  '[@media(hover:none)]:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-[position:right_6px_top_6px]',
+  '[@media(hover:none)]:rtl:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-[position:left_6px_top_6px]',
+  '[@media(hover:none)]:[&_[data-editor-node=element][data-locked=true]:not(td,th,[data-slot=clause])]:bg-no-repeat',
+  '[&_[data-lock-refused=true]:not(blockquote)]:rounded-sm',
+  '[&_blockquote[data-lock-refused=true]]:rounded-s-none',
+  '[&_blockquote[data-lock-refused=true]]:rounded-e-sm',
+  '[&_[data-lock-refused=true]]:bg-amber-100/80',
+  'dark:[&_[data-lock-refused=true]]:bg-amber-900/35',
   '[&_[data-lock-refused=true]]:ring-2',
-  '[&_[data-lock-refused=true]]:ring-ring/45',
-  '[&_[data-lock-refused=true]]:ring-offset-1',
+  '[&_[data-lock-refused=true]]:ring-inset',
+  '[&_[data-lock-refused=true]]:ring-amber-500/50',
   '[&_[data-lock-refused=true]]:transition-[box-shadow,background-color]',
   '[&_[data-lock-refused=true]]:duration-200',
 ].join(' ');
@@ -367,13 +393,27 @@ function LockRefusals({ unlockAction = true }: LockKitOptions) {
       const refusalOwnLockedKeys = rawKeys.filter((key) =>
         lock.read.isOwnLocked(key)
       );
+      const allLockedCells =
+        refusalOwnLockedKeys.length > 0 &&
+        refusalOwnLockedKeys.every((key) => {
+          const entry = editor.read.nodes.get(key);
+
+          return (
+            entry !== undefined &&
+            ElementApi.isElement(entry[0]) &&
+            entry[0].type === 'tableCell'
+          );
+        });
       const inheritedLock =
-        refusalOwnLockedKeys.length > 0
+        !allLockedCells &&
+        (refusalOwnLockedKeys.length > 0
           ? isInheritedSelectionRefusal(editor, refusalOwnLockedKeys)
-          : lock.read.isLocked() && !lock.read.isOwnLocked();
-      const message = inheritedLock
-        ? 'Locked by parent block.'
-        : 'This block is locked.';
+          : lock.read.isLocked() && !lock.read.isOwnLocked());
+      const message = allLockedCells
+        ? 'This cell is locked.'
+        : inheritedLock
+          ? 'Locked by parent block.'
+          : 'This block is locked.';
       const toastKey = `${message}:${refusalOwnLockedKeys.join(',')}`;
       const now = Date.now();
 
@@ -450,6 +490,9 @@ export const createLockKit = (options: LockKitOptions = {}) => {
       render: {
         contentAttributes: {
           className: LOCK_CONTENT_CLASS,
+          style: {
+            '--lock-corner-icon': LOCKED_BLOCK_ICON_IMAGE,
+          } as React.CSSProperties,
         },
       },
       slots: {

@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-polish-lock-demo-and-cues",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-polish-lock-demo-and-cues.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish lock visual cues, refusal feedback, and Block Lock demo",
+  "targets": [
+    {
+      "name": "lock",
+      "files": ["apps/www/src/registry/components/editor/lock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-static",
+      "files": ["apps/www/src/registry/components/editor/table-static.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lock-demo",
+      "files": [
+        "apps/www/src/registry/examples/lock-demo.tsx",
+        "apps/www/src/registry/examples/values/lock-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-polish-lock-demo-and-cues-1",
+      "kind": "behavior",
+      "summary": "Style locked blocks with a calm amber surface, inset refusal rings, mobile/touch top-right corner padlocks, and cell-specific refusal toasts (`This cell is locked.`).",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["lock"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-polish-lock-demo-and-cues",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-polish-lock-demo-and-cues-2",
+      "kind": "behavior",
+      "summary": "Suppress duplicate inner gutter padlocks on inherited-locked children inside locked blockquotes and table cells, and match lock handle icon color to locked surfaces.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd"],
+      "source": {
+        "line": 13,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-polish-lock-demo-and-cues",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-polish-lock-demo-and-cues-3",
+      "kind": "behavior",
+      "summary": "Match locked table cell surface tint and amber corner padlocks to locked blocks, and add trailing padding so narrow-viewport cell text clears the padlock.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table", "table-static"],
+      "source": {
+        "line": 14,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-polish-lock-demo-and-cues",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-polish-lock-demo-and-cues-4",
+      "kind": "behavior",
+      "summary": "Replace tutorial copy with a Master Services Agreement, add the `Mod+Shift+L` toolbar keycap and `Unlock cell` state, and make the fee schedule table fit 390px viewports without clipping.",
+      "details": [],
+      "migrationNotes": [
+        "Replace tutorial copy with a Master Services Agreement, add the `Mod+Shift+L` toolbar keycap and `Unlock cell` state, and make the fee schedule table fit 390px viewports without clipping."
+      ],
+      "targets": ["lock-demo"],
+      "source": {
+        "line": 15,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-polish-lock-demo-and-cues",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

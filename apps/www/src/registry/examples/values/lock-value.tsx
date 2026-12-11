@@ -2,14 +2,14 @@ import type { Value } from 'platejs';
 
 export const lockValue: Value = [
   {
-    children: [{ text: 'Service Agreement' }],
+    children: [{ text: 'Master Services Agreement' }],
     level: 2,
     type: 'heading',
   },
   {
     children: [
       {
-        text: 'Editable intro: update project notes here, or drag this block above or below a locked clause.',
+        text: 'Prepared for Q1 2027 product engineering services. Legal locked §1-§2 and the item and fee cells below. Try typing in §1 to test lock protection, or unlock any clause from the toolbar.',
       },
     ],
     type: 'paragraph',
@@ -17,7 +17,8 @@ export const lockValue: Value = [
   {
     children: [
       {
-        text: 'Locked confidentiality clause: ',
+        bold: true,
+        text: '§1 Confidentiality. ',
       },
       {
         children: [{ text: '' }],
@@ -30,7 +31,7 @@ export const lockValue: Value = [
         type: 'field',
       },
       {
-        text: ' agrees to keep project terms confidential starting ',
+        text: ' agrees to hold all proprietary designs, source code, and pricing terms in strict confidence from ',
       },
       {
         children: [{ text: '' }],
@@ -42,7 +43,7 @@ export const lockValue: Value = [
         type: 'field',
       },
       {
-        text: '. Inline fields stay fillable while the clause text stays protected, selectable, and copyable.',
+        text: ' for thirty-six (36) months.',
       },
     ],
     locked: true,
@@ -53,7 +54,11 @@ export const lockValue: Value = [
       {
         children: [
           {
-            text: 'Locked blockquote: child blocks inherit the lock from their parent container. Unlock the blockquote from its handle or context menu to edit inside.',
+            bold: true,
+            text: '§2 Limitation of Liability. ',
+          },
+          {
+            text: "Neither party's aggregate liability under this Agreement shall exceed the total fees paid during the preceding twelve (12) months.",
           },
         ],
         type: 'paragraph',
@@ -65,7 +70,7 @@ export const lockValue: Value = [
   {
     children: [
       {
-        text: 'Editable notes: try copying text from a locked clause and pasting here, pressing Enter at the start or end of a locked block, or selecting across locked clauses and clicking Ask AI.',
+        text: 'Implementation notes: engineering kickoff begins Monday after signature. Add acceptance criteria here or select any clause to ask AI for revisions.',
       },
     ],
     type: 'paragraph',
@@ -84,7 +89,7 @@ export const lockValue: Value = [
           {
             children: [
               {
-                children: [{ bold: true, text: 'Fee (Locked)' }],
+                children: [{ bold: true, text: 'Fee' }],
                 type: 'paragraph',
               },
             ],
@@ -94,7 +99,7 @@ export const lockValue: Value = [
           {
             children: [
               {
-                children: [{ bold: true, text: 'Delivery Notes' }],
+                children: [{ bold: true, text: 'Scope' }],
                 type: 'paragraph',
               },
             ],
@@ -107,25 +112,43 @@ export const lockValue: Value = [
       {
         children: [
           {
-            children: [
-              { children: [{ text: 'Base retainer' }], type: 'paragraph' },
-            ],
+            children: [{ children: [{ text: 'Retainer' }], type: 'paragraph' }],
             locked: true,
             type: 'tableCell',
           },
           {
-            children: [
-              { children: [{ text: '$12,000 (Net 15)' }], type: 'paragraph' },
-            ],
+            children: [{ children: [{ text: '$12k/mo' }], type: 'paragraph' }],
             locked: true,
             type: 'tableCell',
           },
           {
             children: [
               {
-                children: [
-                  { text: 'Editable delivery summary for AI updates.' },
-                ],
+                children: [{ text: 'Weekly reviews and releases.' }],
+                type: 'paragraph',
+              },
+            ],
+            type: 'tableCell',
+          },
+        ],
+        type: 'tableRow',
+      },
+      {
+        children: [
+          {
+            children: [{ children: [{ text: 'Audit' }], type: 'paragraph' }],
+            locked: true,
+            type: 'tableCell',
+          },
+          {
+            children: [{ children: [{ text: '$4,500' }], type: 'paragraph' }],
+            locked: true,
+            type: 'tableCell',
+          },
+          {
+            children: [
+              {
+                children: [{ text: 'Security sign-off checklist.' }],
                 type: 'paragraph',
               },
             ],
@@ -135,7 +158,6 @@ export const lockValue: Value = [
         type: 'tableRow',
       },
     ],
-    columnWidths: [170, 170, 240],
     type: 'table',
   },
 ];

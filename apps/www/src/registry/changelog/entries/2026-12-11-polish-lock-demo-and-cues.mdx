@@ -1,0 +1,15 @@
+---
+id: 2026-12-11-polish-lock-demo-and-cues
+date: 2026-12-11
+status: draft
+kind: fix
+summary: 'Polish lock visual cues, refusal feedback, and Block Lock demo'
+change: { 'type': 'source', 'date': '2026-12-11', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+- **`lock`**: Style locked blocks with a calm amber surface, inset refusal rings, mobile/touch top-right corner padlocks, and cell-specific refusal toasts (`This cell is locked.`).
+- **`dnd`**: Suppress duplicate inner gutter padlocks on inherited-locked children inside locked blockquotes and table cells, and match lock handle icon color to locked surfaces.
+- **`table`**, **`table-static`**: Match locked table cell surface tint and amber corner padlocks to locked blocks, and add trailing padding so narrow-viewport cell text clears the padlock.
+- **`lock-demo`**: Replace tutorial copy with a Master Services Agreement, add the `Mod+Shift+L` toolbar keycap and `Unlock cell` state, and make the fee schedule table fit 390px viewports without clipping.

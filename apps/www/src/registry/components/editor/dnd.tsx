@@ -1990,7 +1990,8 @@ function DndBlockGutterOverlay({
       className={cn(
         'flex h-6 w-4.5 items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground in-data-dnd-inside-cell:w-3',
         inheritedLocked ? 'cursor-pointer' : 'cursor-grab',
-        showLockHandle && 'text-muted-foreground/70 [&_svg]:size-3.5'
+        showLockHandle &&
+          'text-amber-700/70 dark:text-amber-400/75 [&_svg]:size-3.5'
       )}
       data-editor-prevent-deselect
       data-editor-selectable
@@ -3210,24 +3211,46 @@ function DndAfterEditableActive({
     }
   }
 
-  const inheritedLockedKeys = useEditorSelector(
+  const inheritedLockInfo = useEditorSelector(
     editor,
     (currentEditor) => {
-      if (checkInheritedKeys.length === 0) return [];
+      if (checkInheritedKeys.length === 0) {
+        return { inherited: [] as NodeKey[], suppressed: [] as NodeKey[] };
+      }
 
       const lock = currentEditor.plugin(BaseLockPlugin);
 
-      if (!lock.installed) return [];
+      if (!lock.installed) {
+        return { inherited: [] as NodeKey[], suppressed: [] as NodeKey[] };
+      }
 
-      const matched: NodeKey[] = [];
+      const inherited: NodeKey[] = [];
+      const suppressed: NodeKey[] = [];
 
       for (const key of checkInheritedKeys) {
         if (lock.read.isLocked(key) && !lock.read.isOwnLocked(key)) {
-          matched.push(key);
+          inherited.push(key);
+
+          // Locked blockquotes and table cells already display a lock cue on the
+          // container itself; rendering a second inner gutter handle collides with
+          // the blockquote left rule or cell text.
+          const hasParentVisualCue = Boolean(
+            currentEditor.read.nodes.above({
+              at: key,
+              match: (node) =>
+                ElementApi.isElement(node) &&
+                (node as { locked?: boolean }).locked === true &&
+                (node.type === 'blockquote' || node.type === 'tableCell'),
+            })
+          );
+
+          if (hasParentVisualCue) {
+            suppressed.push(key);
+          }
         }
       }
 
-      return matched;
+      return { inherited, suppressed };
     },
     {
       dependsOn:
@@ -3236,14 +3259,30 @@ function DndAfterEditableActive({
           : (['configuration'] as const),
       equalityFn: (left, right) => {
         if (left === right) return true;
-        if (left.length !== right.length) return false;
+        if (
+          left.inherited.length !== right.inherited.length ||
+          left.suppressed.length !== right.suppressed.length
+        ) {
+          return false;
+        }
 
-        return left.every((key, index) => key === right[index]);
+        return (
+          left.inherited.every(
+            (key, index) => key === right.inherited[index]
+          ) &&
+          left.suppressed.every((key, index) => key === right.suppressed[index])
+        );
       },
     }
   );
   const inheritedLockedSet =
-    inheritedLockedKeys.length > 0 ? new Set(inheritedLockedKeys) : null;
+    inheritedLockInfo.inherited.length > 0
+      ? new Set(inheritedLockInfo.inherited)
+      : null;
+  const suppressedInheritedSet =
+    inheritedLockInfo.suppressed.length > 0
+      ? new Set(inheritedLockInfo.suppressed)
+      : null;
 
   if (
     overlayState &&
@@ -3256,11 +3295,18 @@ function DndAfterEditableActive({
       }
     };
 
-    pushUnique(overlayState.hoveredKey);
+    if (
+      overlayState.hoveredKey &&
+      !suppressedInheritedSet?.has(overlayState.hoveredKey)
+    ) {
+      pushUnique(overlayState.hoveredKey);
+    }
     pushUnique(overlayState.activeMenu?.nodeKey);
 
     for (const key of overlayState.nodeSelectedKeys) {
-      pushUnique(key);
+      if (!suppressedInheritedSet?.has(key)) {
+        pushUnique(key);
+      }
     }
     for (const key of overlayState.lockedKeys) {
       pushUnique(key);

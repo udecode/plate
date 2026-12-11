@@ -214,10 +214,10 @@ export function TableCellElementStatic(
                 ? 'bg-[color-mix(in_oklab,var(--muted)_30%,var(--background))]'
                 : 'bg-muted/30'
               : isLocked
-                ? 'bg-muted/30'
+                ? 'bg-amber-50/75 dark:bg-amber-950/25'
                 : 'bg-background',
         isLocked &&
-          'bg-[length:11px_11px] bg-[position:right_4px_top_4px] rtl:bg-[position:left_4px_top_4px] bg-no-repeat',
+          'bg-[length:12px_12px] bg-[position:right_4px_top_4px] rtl:bg-[position:left_4px_top_4px] bg-no-repeat',
         isHeader && 'text-start font-medium *:m-0',
         verticalAlign === 'top' && 'align-top',
         verticalAlign === 'middle' && 'align-middle',
@@ -235,7 +235,7 @@ export function TableCellElementStatic(
           ...(isLocked
             ? {
                 backgroundImage:
-                  "url(\"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%2371717a'%20stroke-opacity='0.72'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='18'%20height='11'%20x='3'%20y='11'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M7%2011V7a5%205%200%200%201%2010%200v4'/%3E%3C/svg%3E\")",
+                  "url(\"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%23b45309'%20stroke-opacity='0.68'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='18'%20height='11'%20x='3'%20y='11'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M7%2011V7a5%205%200%200%201%2010%200v4'/%3E%3C/svg%3E\")",
               }
             : {}),
         } as React.CSSProperties
@@ -252,6 +252,7 @@ export function TableCellElementStatic(
         className={cn(
           'relative z-20 box-border h-full',
           compact ? 'px-2.5 py-1 text-[13px]' : 'px-3 py-2',
+          isLocked && 'pe-6',
           verticalAlign === 'middle' && 'flex flex-col justify-center',
           verticalAlign === 'bottom' && 'flex flex-col justify-end'
         )}
