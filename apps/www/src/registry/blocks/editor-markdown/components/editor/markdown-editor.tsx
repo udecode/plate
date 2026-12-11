@@ -19,17 +19,12 @@ import {
 import {
   BoldRules,
   CodeRules,
-  type EditorDocumentValue,
   ItalicRules,
   MarkComboRules,
   StrikethroughRules,
   TrailingBlockPlugin,
 } from 'platejs';
-import {
-  MarkdownPlugin,
-  parseMarkdownWithSpans,
-  serializeMarkdownPreservingSpans,
-} from 'platejs/markdown';
+import { createMarkdownSpanSession, MarkdownPlugin } from 'platejs/markdown';
 import { ImageRules } from 'platejs/media';
 import { ImagePlugin } from 'platejs/media/react';
 import {
@@ -51,7 +46,6 @@ import {
   TablePlugin,
   TableRowPlugin,
 } from 'platejs/table/react';
-import { type BlockIdSpanMap, rebindDocumentIds } from 'platejs/workspace/fs';
 import * as React from 'react';
 import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
 import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
@@ -103,15 +97,6 @@ import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-toolbar-button';
 
 const MARKDOWN_SYNC_TAG = 'markdown-editor-sync';
-const EMPTY_DOC: EditorDocumentValue = {
-  children: [{ children: [{ text: '' }], type: 'paragraph' }],
-};
-
-type MarkdownSpanBase = Readonly<{
-  doc: EditorDocumentValue;
-  spans: BlockIdSpanMap;
-  text: string;
-}>;
 
 function MarkdownTableElement(props: EditorElementProps<typeof TablePlugin>) {
   return (
@@ -227,59 +212,6 @@ const MarkdownEditorKit = [
     },
   }),
 ] as const;
-
-function parseMarkdownToSpanBase(
-  source: string,
-  previous?: MarkdownSpanBase | null
-): MarkdownSpanBase {
-  if (!source.trim()) {
-    return { doc: EMPTY_DOC, spans: {}, text: source };
-  }
-
-  const parsed = parseMarkdownWithSpans(source, {
-    lossPolicy: 'allow',
-    plugins: MarkdownEditorKit,
-  });
-
-  if (!parsed.ok) {
-    return { doc: EMPTY_DOC, spans: {}, text: source };
-  }
-
-  const rebound = rebindDocumentIds({
-    baseDoc: previous?.doc ?? EMPTY_DOC,
-    ...(previous?.spans ? { baseSpans: previous.spans } : {}),
-    mintId: (index, _block, occupied) => {
-      let id = `md-${index}`;
-      for (let n = 1; occupied.has(id); n += 1) {
-        id = `md-${index}-${n}`;
-      }
-      return id;
-    },
-    nextDoc: parsed.document,
-    nextSpans: parsed.blockSpans,
-  });
-
-  const listIdMap = new Map<string, string>();
-  const rawChildren =
-    rebound.document.children.length > 0
-      ? rebound.document.children
-      : EMPTY_DOC.children;
-  const children = rawChildren.map((node) => {
-    if (!('listId' in node) || typeof node.listId !== 'string') return node;
-    let stable = listIdMap.get(node.listId);
-    if (!stable) {
-      stable = `md-list-${listIdMap.size}`;
-      listIdMap.set(node.listId, stable);
-    }
-    return { ...node, listId: stable };
-  });
-
-  return {
-    doc: { ...rebound.document, children },
-    spans: rebound.blockIdSpanMap,
-    text: source,
-  };
-}
 
 function MarkdownTableToolbarButton({ disabled }: { disabled?: boolean }) {
   const editor = useEditor();
@@ -469,30 +401,28 @@ export function MarkdownEditor({
   const [uncontrolledValue, setUncontrolledValue] =
     React.useState(defaultValue);
   const currentMarkdown = isControlled ? value : uncontrolledValue;
-  const [initialBase] = React.useState(() =>
-    parseMarkdownToSpanBase(currentMarkdown)
+  const [session] = React.useState(() =>
+    createMarkdownSpanSession({
+      initialSource: currentMarkdown,
+      plugins: MarkdownEditorKit,
+    })
   );
-  const spanBaseRef = React.useRef<MarkdownSpanBase>(initialBase);
   const lastEmittedRef = React.useRef<string>(currentMarkdown);
 
   const editor = useCreateEditor({
-    initialValue: initialBase.doc,
+    initialValue: session.getBase().doc,
     plugins: MarkdownEditorKit,
   });
 
   const syncMarkdownIntoEditor = React.useCallback(
     (nextMarkdown: string) => {
-      const nextBase = parseMarkdownToSpanBase(
-        nextMarkdown,
-        spanBaseRef.current
-      );
-      spanBaseRef.current = nextBase;
+      const nextBase = session.parse(nextMarkdown);
       lastEmittedRef.current = nextMarkdown;
       editor.update({ history: 'skip', tags: MARKDOWN_SYNC_TAG }, (tx) => {
         tx.value.replace({ children: nextBase.doc.children });
       });
     },
-    [editor]
+    [editor, session]
   );
 
   React.useEffect(() => {
@@ -532,14 +462,7 @@ export function MarkdownEditor({
           onValueChange={({ commit }) => {
             if (commit.tags.includes(MARKDOWN_SYNC_TAG)) return;
 
-            const currentDoc = editor.read.value();
-            const spanResult = serializeMarkdownPreservingSpans({
-              baseDoc: spanBaseRef.current.doc,
-              baseSpans: spanBaseRef.current.spans,
-              baseText: spanBaseRef.current.text,
-              nextDoc: currentDoc,
-              options: { lossPolicy: 'allow', plugins: MarkdownEditorKit },
-            });
+            const spanResult = session.serialize(editor.read.value());
 
             let nextMarkdown: string;
 

@@ -307,11 +307,9 @@ function PagedEditorSurface({
   };
 
   const handleExportDocx = async () => {
-    refreshPageChrome(editor, pagination.getPage());
-    const { exportDocx } = await import('platejs/docx/export');
-    const result = await exportDocx(editor, {
-      lossPolicy: 'allow',
-      projection: 'accepted',
+    const { exportPagedDocx } = await import('platejs/docx/export');
+    const result = await exportPagedDocx(editor, {
+      fallbackPage: pagination.getPage(),
       styles: DOCX_EXPORT_STYLES,
     });
     if (!result.ok) return;

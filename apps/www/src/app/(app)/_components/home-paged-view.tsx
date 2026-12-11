@@ -29,12 +29,9 @@ import { homePagedValue } from './home-content';
 type PagedEditorInstance = ReturnType<typeof useEditor>;
 
 const exportDocx = async (editor: PagedEditorInstance) => {
-  refreshPageChrome(editor, editor.plugin(PaginationPlugin).api.getPage());
-
-  const { exportDocx: run } = await import('platejs/docx/export');
-  const result = await run(editor, {
-    lossPolicy: 'allow',
-    projection: 'accepted',
+  const { exportPagedDocx } = await import('platejs/docx/export');
+  const result = await exportPagedDocx(editor, {
+    fallbackPage: editor.plugin(PaginationPlugin).api.getPage(),
     styles: DOCX_EXPORT_STYLES,
   });
 

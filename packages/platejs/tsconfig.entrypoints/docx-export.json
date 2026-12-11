@@ -33,6 +33,9 @@
       "path": "./docx-internal.json"
     },
     {
+      "path": "./page-chrome.json"
+    },
+    {
       "path": "./pagination.json"
     },
     {

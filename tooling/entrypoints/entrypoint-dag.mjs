@@ -373,6 +373,7 @@ export const entrypointDags = {
             'comments',
             'core',
             'docx-internal',
+            'page-chrome',
             'pagination',
             'standard/list',
             'table',
@@ -490,7 +491,7 @@ export const entrypointDags = {
       markdown: headless(
         directory(
           'markdown',
-          ['authored', 'core', 'edge-crypto', 'standard/list'],
+          ['authored', 'core', 'edge-crypto', 'standard/list', 'workspace/fs'],
           [],
           {
             peerDependencies: ['remark-parse', 'remark-stringify', 'unified'],

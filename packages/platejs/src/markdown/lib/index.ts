@@ -5,6 +5,12 @@ export {
   serializeMarkdownPreservingSpans,
 } from './internal/markdownSpans';
 export {
+  createMarkdownSpanSession,
+  type MarkdownSpanBase,
+  type MarkdownSpanSession,
+  type MarkdownSpanSessionOptions,
+} from './markdownSpanSession';
+export {
   decodeMdast,
   encodeMdast,
   type MarkdownApi,
