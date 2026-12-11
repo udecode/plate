@@ -93,8 +93,8 @@ jobs:
                 while IFS=$'\t' read -r run_id run_event run_head_sha; do
                   [[ -n "$run_id" ]] || continue
                   jobs_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" || true)"
-                  candidate="$(jq --raw-output '[.jobs[]? | select(.conclusion == "success") | .name | capture("^Deploy \\((?<sha>[0-9a-f]{40})\\)$") | .sha][0] // empty' <<< "$jobs_json" || true)"
-                  if [[ -z "$candidate" && "$run_event" == push ]] && jq --exit-status '[.jobs[]? | select(.conclusion == "success" and (.name == "deploy" or .name == "Deploy"))] | length > 0' <<< "$jobs_json" > /dev/null 2>&1; then
+                  candidate="$(jq --raw-output '[.jobs[]? | select(.conclusion == "success" and any(.steps[]?; .name == "Publish the current branch deployment" and .conclusion == "success")) | .name | capture("^Deploy \\((?<sha>[0-9a-f]{40})\\)$") | .sha][0] // empty' <<< "$jobs_json" || true)"
+                  if [[ -z "$candidate" && "$run_event" == push ]] && jq --exit-status '[.jobs[]? | select(.conclusion == "success" and (.name == "deploy" or .name == "Deploy") and any(.steps[]?; .name == "Publish the current branch deployment" and .conclusion == "success"))] | length > 0' <<< "$jobs_json" > /dev/null 2>&1; then
                     candidate="$run_head_sha"
                   fi
                   if [[ -n "$candidate" ]]; then
@@ -185,7 +185,7 @@ jobs:
             # older workflow run that could miss a revert behind an active build.
             if [[ -n "$base" ]]; then
               order="$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$TARGET_SHA" --jq .status || true)"
-              if [[ "$order" == behind || "$order" == identical ]]; then
+              if [[ "$order" == identical ]] || [[ "$GITHUB_REF_NAME" == next && "$order" == behind ]]; then
                 build=false
                 skip_reason="https://$domain already serves $base ($order)."
               elif git fetch --no-tags --depth=1 origin "$base"; then
