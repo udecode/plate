@@ -484,15 +484,17 @@ export const SelectionApi = Object.freeze({
         'Grid cell selection endpoints must share one owning grid path.'
       );
     }
-    if (input.root !== undefined) {
-      assertNamedDocumentRootKey(input.root);
+    const { root } = input;
+
+    if (root !== undefined) {
+      assertNamedDocumentRootKey(root);
     }
 
     return mintSelection({
       anchorCellPath: Object.freeze(anchorCellPath),
       focusCellPath: Object.freeze(focusCellPath),
       kind: 'grid',
-      ...(input.root === undefined ? {} : { root: input.root }),
+      ...(root === undefined ? {} : { root }),
     });
   },
   isGrid(value: unknown): value is GridCellSelection {
@@ -747,13 +749,13 @@ export const SelectionApi = Object.freeze({
     paths: readonly [Path, ...Path[]],
     options: NodeSelectionOptions
   ): NodeSelection {
-    const { mode } = options;
+    const { mode, root } = options;
 
     if (mode !== 'block' && mode !== 'object') {
       throw new Error("Node selection mode must be 'block' or 'object'.");
     }
-    if (options.root !== undefined) {
-      assertNamedDocumentRootKey(options.root);
+    if (root !== undefined) {
+      assertNamedDocumentRootKey(root);
     }
 
     const canonicalPaths = canonicalizePaths(paths);
@@ -796,7 +798,7 @@ export const SelectionApi = Object.freeze({
       kind: 'node',
       mode,
       paths: canonicalPaths,
-      ...(options.root === undefined ? {} : { root: options.root }),
+      ...(root === undefined ? {} : { root }),
     } as NodeSelection);
   },
   records(

@@ -651,17 +651,23 @@ function TableSelectionAttributesSync({
     new Map()
   );
   const missingDomRef = React.useRef(false);
+  const activeTableElRef = React.useRef<HTMLElement | null>(null);
+  const pendingPostCommitSyncRef = React.useRef(false);
+  const syncObserverRef = React.useRef<() => void>(() => {});
 
   const clearApplied = React.useCallback(() => {
     const applied = appliedRef.current;
 
     missingDomRef.current = false;
+    activeTableElRef.current = null;
+    pendingPostCommitSyncRef.current = false;
     if (applied.size > 0) {
       for (const [element, prev] of applied) {
         syncAppliedTableAttrs(element, prev, undefined);
       }
       applied.clear();
     }
+    syncObserverRef.current();
   }, []);
 
   const syncSelectionAttributes = React.useCallback((): boolean => {
@@ -757,21 +763,29 @@ function TableSelectionAttributesSync({
 
     const nextApplied = new Map<HTMLElement, AppliedTableSelectionAttrs>();
     let missingDom = false;
-    const { anchors } = tableView;
+    const { anchors, cellKeys } = tableView;
 
     for (let index = 0; index < anchors.length; index += 1) {
       const cellAnchor = anchors[index];
+      const cellKey = cellKeys[index];
       let cellEl: HTMLElement | null = null;
 
       if (tableRows) {
         const tr = tableRows[cellAnchor.row];
 
         if (tr && tr.cells.length === expectedWidth) {
-          cellEl = tr.cells[cellAnchor.col] ?? null;
+          const candidate = tr.cells[cellAnchor.col];
+
+          if (
+            candidate &&
+            candidate.getAttribute('data-editor-node-key') === cellKey
+          ) {
+            cellEl = candidate;
+          }
         }
       }
       if (!cellEl) {
-        cellEl = resolveTableDomNode(view, editable, tableView.cellKeys[index]);
+        cellEl = resolveTableDomNode(view, editable, cellKey);
       }
 
       if (!cellEl) {
@@ -829,17 +843,23 @@ function TableSelectionAttributesSync({
       tableView.bounds.minCol === 0 &&
       tableView.bounds.maxCol === tableView.grid.width - 1
     ) {
-      let rowEl: HTMLElement | null = tableRows
-        ? (tableRows[tableView.bounds.minRow] ?? null)
-        : null;
+      const rowNode = tableView.table.children[tableView.bounds.minRow];
+      const rowKey = rowNode ? view.key(rowNode) : null;
+      let rowEl: HTMLElement | null = null;
 
-      if (!rowEl) {
-        const rowNode = tableView.table.children[tableView.bounds.minRow];
-        const rowKey = rowNode ? view.key(rowNode) : null;
+      if (rowKey && tableRows) {
+        const candidate = tableRows[tableView.bounds.minRow];
 
-        if (rowNode && rowKey) {
-          rowEl = resolveTableDomNode(view, editable, rowKey);
+        if (
+          candidate &&
+          candidate.getAttribute('data-editor-node-key') === rowKey
+        ) {
+          rowEl = candidate;
         }
+      }
+
+      if (!rowEl && rowNode && rowKey) {
+        rowEl = resolveTableDomNode(view, editable, rowKey);
       }
 
       if (rowEl) {
@@ -861,6 +881,8 @@ function TableSelectionAttributesSync({
     }
     appliedRef.current = nextApplied;
     missingDomRef.current = missingDom;
+    activeTableElRef.current = tableEl;
+    syncObserverRef.current();
 
     return missingDom;
   }, [clearApplied, editableRef, view]);
@@ -868,6 +890,10 @@ function TableSelectionAttributesSync({
   useIsomorphicLayoutEffect(() => {
     let disposed = false;
     let pendingResync = false;
+    let domObserver: MutationObserver | null = null;
+    let observedTable: HTMLElement | null = null;
+    let observedParent: HTMLElement | null = null;
+    let observedFallbackRoot: HTMLDivElement | null = null;
 
     const scheduleResync = () => {
       if (pendingResync || disposed) return;
@@ -878,6 +904,74 @@ function TableSelectionAttributesSync({
         syncSelectionAttributes();
       });
     };
+
+    const syncObserver = () => {
+      const editable = editableRef.current;
+      const needsWatch =
+        (appliedRef.current.size > 0 || missingDomRef.current) &&
+        editable !== null;
+
+      if (!needsWatch) {
+        domObserver?.disconnect();
+        observedTable = null;
+        observedParent = null;
+        observedFallbackRoot = null;
+        return;
+      }
+      if (typeof MutationObserver === 'undefined') return;
+
+      const targetTable =
+        activeTableElRef.current && activeTableElRef.current.isConnected
+          ? activeTableElRef.current
+          : null;
+      const targetParent = targetTable?.parentElement ?? null;
+      const fallbackRoot = targetTable ? null : editable;
+
+      if (
+        domObserver &&
+        observedTable === targetTable &&
+        observedParent === targetParent &&
+        observedFallbackRoot === fallbackRoot
+      ) {
+        return;
+      }
+
+      domObserver?.disconnect();
+      domObserver ??= new MutationObserver(() => {
+        if (disposed) return;
+        if (missingDomRef.current || pendingPostCommitSyncRef.current) {
+          pendingPostCommitSyncRef.current = false;
+          syncSelectionAttributes();
+          return;
+        }
+        if (appliedRef.current.size === 0) return;
+        if (activeTableElRef.current && !activeTableElRef.current.isConnected) {
+          syncSelectionAttributes();
+          return;
+        }
+        for (const element of appliedRef.current.keys()) {
+          if (!element.isConnected) {
+            syncSelectionAttributes();
+            return;
+          }
+        }
+      });
+
+      if (targetTable) {
+        domObserver.observe(targetTable, { childList: true, subtree: true });
+        if (targetParent && targetParent !== targetTable) {
+          domObserver.observe(targetParent, { childList: true });
+        }
+      } else if (fallbackRoot) {
+        domObserver.observe(fallbackRoot, { childList: true, subtree: true });
+      }
+
+      observedTable = targetTable;
+      observedParent = targetParent;
+      observedFallbackRoot = fallbackRoot;
+    };
+
+    syncObserverRef.current = syncObserver;
 
     if (syncSelectionAttributes()) {
       scheduleResync();
@@ -896,8 +990,10 @@ function TableSelectionAttributesSync({
 
       if (
         missingDom ||
-        (appliedRef.current.size > 0 && commit.changed.has('structure'))
+        (appliedRef.current.size > 0 &&
+          (commit.changed.has('structure') || commit.changed.has('properties')))
       ) {
+        pendingPostCommitSyncRef.current = true;
         scheduleResync();
       }
     });
@@ -907,21 +1003,25 @@ function TableSelectionAttributesSync({
         missingDomRef.current ||
         view.read.selection() !== null
       ) {
+        pendingPostCommitSyncRef.current = false;
         syncSelectionAttributes();
       }
     });
 
     return () => {
       disposed = true;
+      syncObserverRef.current = () => {};
+      domObserver?.disconnect();
       stopCommit();
       stopScope();
       clearApplied();
       clearTableClipboardSelectionBridge(view);
     };
-  }, [clearApplied, syncSelectionAttributes, view]);
+  }, [clearApplied, editableRef, syncSelectionAttributes, view]);
 
   useIsomorphicLayoutEffect(() => {
-    if (missingDomRef.current) {
+    if (missingDomRef.current || pendingPostCommitSyncRef.current) {
+      pendingPostCommitSyncRef.current = false;
       syncSelectionAttributes();
       return;
     }

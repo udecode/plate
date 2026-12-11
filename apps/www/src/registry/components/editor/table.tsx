@@ -1916,32 +1916,15 @@ function TableFloatingToolbarBase({
     hasToolbarAccess && selected && selectedCellCount === 1;
   const isExpandedSelectionPending = hasToolbarAccess && selectedCellCount > 1;
   const isToolbarOpen = isSingleCellToolbarOpen || isExpandedSelectionPending;
-  const [prevToolbarState, setPrevToolbarState] = React.useState({
-    expanded: isExpandedSelectionPending,
-    open: isToolbarOpen,
-    single: isSingleCellToolbarOpen,
-  });
-  const [retainedDuringExpand, setRetainedDuringExpand] = React.useState(false);
+  const [prevExpandedPending, setPrevExpandedPending] = React.useState(
+    isExpandedSelectionPending
+  );
   const [expandedReady, setExpandedReady] = React.useState(false);
 
-  if (
-    prevToolbarState.open !== isToolbarOpen ||
-    prevToolbarState.single !== isSingleCellToolbarOpen ||
-    prevToolbarState.expanded !== isExpandedSelectionPending
-  ) {
-    const transitionedFromSingleToExpanded =
-      prevToolbarState.single && isExpandedSelectionPending;
-
-    setPrevToolbarState({
-      expanded: isExpandedSelectionPending,
-      open: isToolbarOpen,
-      single: isSingleCellToolbarOpen,
-    });
-    if (!isToolbarOpen || !isExpandedSelectionPending) {
-      if (retainedDuringExpand) setRetainedDuringExpand(false);
-      if (expandedReady) setExpandedReady(false);
-    } else if (transitionedFromSingleToExpanded && !retainedDuringExpand) {
-      setRetainedDuringExpand(true);
+  if (prevExpandedPending !== isExpandedSelectionPending) {
+    setPrevExpandedPending(isExpandedSelectionPending);
+    if (!isExpandedSelectionPending && expandedReady) {
+      setExpandedReady(false);
     }
   }
 
@@ -1958,9 +1941,7 @@ function TableFloatingToolbarBase({
   }, [isExpandedSelectionPending]);
 
   const showToolbarContent =
-    isSingleCellToolbarOpen ||
-    (isExpandedSelectionPending && (expandedReady || retainedDuringExpand));
-  const effectiveSingleCell = isSingleCellToolbarOpen || !expandedReady;
+    isSingleCellToolbarOpen || (isExpandedSelectionPending && expandedReady);
 
   React.useEffect(() => {
     const store = getTableToolbarDismissalStore(editor);
@@ -1997,7 +1978,7 @@ function TableFloatingToolbarBase({
           {...props}
           barRef={barRef}
           onOverlayOpenChange={onOverlayOpenChange}
-          singleCell={effectiveSingleCell}
+          singleCell={isSingleCellToolbarOpen}
           tableNodeKey={tableNodeKey}
         />
       )}
@@ -2236,6 +2217,14 @@ function TableFloatingToolbarContent({
 
   if (!element) return null;
 
+  const runSingleCellAction = (action: () => void) => {
+    if ((editor.plugin(TablePlugin).read.selection()?.cells.length ?? 0) > 1) {
+      return;
+    }
+    action();
+    editor.api.dom.focus();
+  };
+
   return (
     <FloatingPopoverContent
       className="w-auto border-0 bg-transparent p-0 shadow-none ring-0"
@@ -2324,8 +2313,9 @@ function TableFloatingToolbarContent({
             <ToolbarGroup>
               <ToolbarButton
                 onClick={() => {
-                  editor.plugin(TablePlugin).update.remove({ at: element });
-                  editor.api.dom.focus();
+                  runSingleCellAction(() => {
+                    editor.plugin(TablePlugin).update.remove({ at: element });
+                  });
                 }}
                 tooltip="Delete table"
               >
@@ -2341,10 +2331,11 @@ function TableFloatingToolbarContent({
               {canInsertRowBefore && (
                 <ToolbarButton
                   onClick={() => {
-                    editor
-                      .plugin(TablePlugin)
-                      .update.insertRow({ before: true });
-                    editor.api.dom.focus();
+                    runSingleCellAction(() => {
+                      editor
+                        .plugin(TablePlugin)
+                        .update.insertRow({ before: true });
+                    });
                   }}
                   tooltip="Insert row before"
                 >
@@ -2354,8 +2345,9 @@ function TableFloatingToolbarContent({
               {canInsertRowAfter && (
                 <ToolbarButton
                   onClick={() => {
-                    editor.plugin(TablePlugin).update.insertRow();
-                    editor.api.dom.focus();
+                    runSingleCellAction(() => {
+                      editor.plugin(TablePlugin).update.insertRow();
+                    });
                   }}
                   tooltip="Insert row after"
                 >
@@ -2365,8 +2357,9 @@ function TableFloatingToolbarContent({
               {canDeleteRow && (
                 <ToolbarButton
                   onClick={() => {
-                    editor.plugin(TablePlugin).update.removeRow();
-                    editor.api.dom.focus();
+                    runSingleCellAction(() => {
+                      editor.plugin(TablePlugin).update.removeRow();
+                    });
                   }}
                   tooltip="Delete row"
                 >
@@ -2382,10 +2375,11 @@ function TableFloatingToolbarContent({
               {canInsertColBefore && (
                 <ToolbarButton
                   onClick={() => {
-                    editor
-                      .plugin(TablePlugin)
-                      .update.insertColumn({ before: true });
-                    editor.api.dom.focus();
+                    runSingleCellAction(() => {
+                      editor
+                        .plugin(TablePlugin)
+                        .update.insertColumn({ before: true });
+                    });
                   }}
                   tooltip="Insert column before"
                 >
@@ -2395,8 +2389,9 @@ function TableFloatingToolbarContent({
               {canInsertColAfter && (
                 <ToolbarButton
                   onClick={() => {
-                    editor.plugin(TablePlugin).update.insertColumn();
-                    editor.api.dom.focus();
+                    runSingleCellAction(() => {
+                      editor.plugin(TablePlugin).update.insertColumn();
+                    });
                   }}
                   tooltip="Insert column after"
                 >
@@ -2406,8 +2401,9 @@ function TableFloatingToolbarContent({
               {canDeleteCol && (
                 <ToolbarButton
                   onClick={() => {
-                    editor.plugin(TablePlugin).update.removeColumn();
-                    editor.api.dom.focus();
+                    runSingleCellAction(() => {
+                      editor.plugin(TablePlugin).update.removeColumn();
+                    });
                   }}
                   tooltip="Delete column"
                 >
@@ -4658,7 +4654,7 @@ function ActiveTableOverlay() {
         const authoredView = authored.installed ? authored.read.view() : null;
         const nextAuthoredPreview =
           authoredView !== null && 'preview' in authoredView;
-        const sel = innerEditor.read.selection();
+        const sel = innerEditor.read.selection.value();
 
         if (sel === null) {
           return {
@@ -4669,25 +4665,37 @@ function ActiveTableOverlay() {
         }
 
         if (SelectionApi.isText(sel) && RangeApi.isCollapsed(sel)) {
-          const tableEntry = innerEditor.read.nodes.above({
-            at: sel.anchor,
-            type: TablePlugin,
-          });
+          const selRoot = SelectionApi.root(sel);
 
-          if (!tableEntry) {
-            return {
-              authoredPreview: nextAuthoredPreview,
-              selectedCellCount: 0,
-              selectedTableKey: null,
-            };
-          }
+          if (selRoot === innerEditor.read.view.root()) {
+            const cellEntry = innerEditor.read.nodes.above({
+              at: sel.anchor,
+              type: TableCellPlugin,
+            });
 
-          if (sel.anchor.path.length >= tableEntry[1].length + 2) {
-            return {
-              authoredPreview: nextAuthoredPreview,
-              selectedCellCount: 1,
-              selectedTableKey: innerEditor.key(tableEntry[0]) ?? null,
-            };
+            if (!cellEntry) {
+              return {
+                authoredPreview: nextAuthoredPreview,
+                selectedCellCount: 0,
+                selectedTableKey: null,
+              };
+            }
+
+            const tableEntry = innerEditor.read.nodes.above({
+              at:
+                selRoot === undefined
+                  ? cellEntry[1]
+                  : { offset: 0, path: cellEntry[1], root: selRoot },
+              type: TablePlugin,
+            });
+
+            if (tableEntry) {
+              return {
+                authoredPreview: nextAuthoredPreview,
+                selectedCellCount: 1,
+                selectedTableKey: innerEditor.key(tableEntry[0]) ?? null,
+              };
+            }
           }
         }
 

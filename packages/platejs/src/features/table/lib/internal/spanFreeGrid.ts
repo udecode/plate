@@ -16,7 +16,7 @@ type TableRowSpanRange = Readonly<{
   rowSpan: number;
 }>;
 
-export type TableMergedRange = Readonly<{
+type TableMergedRange = Readonly<{
   cellIndex: number;
   colSpan: number;
   row: number;
@@ -44,27 +44,11 @@ export type TableStructureSummary = Readonly<{
   height: number;
   isRectangular: boolean;
   mergedRanges: readonly TableMergedRange[];
-  reusedStructuralEpoch: boolean;
-  structuralEpoch: number;
-  width: number;
-}>;
-
-type StructuralEpochHint = Readonly<{
-  epoch: number;
-  hasAuthored: boolean;
-  hasInvalidSpan: boolean;
-  hasOpKey: boolean;
-  hasSpans: boolean;
-  height: number;
-  isRectangular: boolean;
-  mergedCount: number;
   width: number;
 }>;
 
 const rowSummaryCache = new WeakMap<Element, TableRowSummary>();
 const tableSummaryCache = new WeakMap<Element, TableStructureSummary>();
-const structuralEpochByRow = new WeakMap<Element, StructuralEpochHint>();
-let nextStructuralEpoch = 1;
 
 const isValidPositiveSpan = (value: unknown): value is number =>
   typeof value === 'number' &&
@@ -72,20 +56,27 @@ const isValidPositiveSpan = (value: unknown): value is number =>
   Number.isFinite(value) &&
   value > 0;
 
-const summarizeTableRow = (row: Element): TableRowSummary => {
+const summarizeTableRow = (
+  row: Element
+): Readonly<{ frozen: boolean; summary: TableRowSummary }> => {
   const cells = row.children;
   const cellCount = cells.length;
-  const cached = rowSummaryCache.get(row);
+  const rowFrozen = Object.isFrozen(row) && Object.isFrozen(cells);
 
-  if (
-    cached &&
-    cached.childrenRef === cells &&
-    cached.cellCount === cellCount
-  ) {
-    return cached;
+  if (rowFrozen) {
+    const cached = rowSummaryCache.get(row);
+
+    if (
+      cached &&
+      cached.childrenRef === cells &&
+      cached.cellCount === cellCount
+    ) {
+      return { frozen: true, summary: cached };
+    }
   }
 
   let allValidCells = true;
+  let allCellsFrozen = rowFrozen;
   let hasAuthored = 'authored' in row;
   let hasInvalidSpan = false;
   let hasOpKey = false;
@@ -98,6 +89,10 @@ const summarizeTableRow = (row: Element): TableRowSummary => {
     if (!ElementApi.isElement(cell)) {
       allValidCells = false;
       continue;
+    }
+
+    if (allCellsFrozen && !Object.isFrozen(cell)) {
+      allCellsFrozen = false;
     }
 
     if (!hasAuthored && 'authored' in cell) {
@@ -155,87 +150,29 @@ const summarizeTableRow = (row: Element): TableRowSummary => {
   };
   const finalSummary = IS_PRODUCTION ? summary : Object.freeze(summary);
 
-  rowSummaryCache.set(row, finalSummary);
-
-  return finalSummary;
-};
-
-const readMatchingEpochHint = (
-  rows: readonly unknown[],
-  height: number,
-  width: number,
-  isRectangular: boolean,
-  hasSpans: boolean,
-  hasInvalidSpan: boolean,
-  hasOpKey: boolean,
-  hasAuthored: boolean,
-  mergedCount: number
-): StructuralEpochHint | null => {
-  if (height === 0 || mergedCount > 0) return null;
-
-  const first = rows[0];
-  const last = height > 1 ? rows[height - 1] : undefined;
-  const candidate =
-    (ElementApi.isElement(first)
-      ? structuralEpochByRow.get(first)
-      : undefined) ??
-    (ElementApi.isElement(last) ? structuralEpochByRow.get(last) : undefined);
-
-  if (
-    candidate &&
-    candidate.height === height &&
-    candidate.width === width &&
-    candidate.isRectangular === isRectangular &&
-    candidate.hasSpans === hasSpans &&
-    candidate.hasInvalidSpan === hasInvalidSpan &&
-    candidate.hasOpKey === hasOpKey &&
-    candidate.hasAuthored === hasAuthored &&
-    candidate.mergedCount === mergedCount
-  ) {
-    return candidate;
+  if (allCellsFrozen) {
+    rowSummaryCache.set(row, finalSummary);
   }
 
-  return null;
-};
-
-const recordEpochHint = (
-  rows: readonly unknown[],
-  summary: TableStructureSummary
-) => {
-  if (summary.height === 0 || summary.mergedRanges.length > 0) return;
-
-  const hint: StructuralEpochHint = {
-    epoch: summary.structuralEpoch,
-    hasAuthored: summary.hasAuthored,
-    hasInvalidSpan: summary.hasInvalidSpan,
-    hasOpKey: summary.hasOpKey,
-    hasSpans: summary.hasSpans,
-    height: summary.height,
-    isRectangular: summary.isRectangular,
-    mergedCount: 0,
-    width: summary.width,
-  };
-  const first = rows[0];
-
-  if (ElementApi.isElement(first)) structuralEpochByRow.set(first, hint);
-  if (summary.height > 1) {
-    const last = rows[summary.height - 1];
-
-    if (ElementApi.isElement(last)) structuralEpochByRow.set(last, hint);
-  }
+  return { frozen: allCellsFrozen, summary: finalSummary };
 };
 
 export const summarizeTableStructure = (
   table: Element
 ): TableStructureSummary => {
-  const cached = tableSummaryCache.get(table);
-
-  if (cached) return cached;
-
   const rows = table.children;
+  const tableFrozen = Object.isFrozen(table) && Object.isFrozen(rows);
+
+  if (tableFrozen) {
+    const cached = tableSummaryCache.get(table);
+
+    if (cached) return cached;
+  }
+
   const height = rows.length;
   let allValidRows = true;
   let allValidCells = true;
+  let allRowsFrozen = tableFrozen;
   let hasAuthored = 'authored' in table;
   let hasInvalidSpan = false;
   let hasOpKey = false;
@@ -253,7 +190,9 @@ export const summarizeTableStructure = (
       continue;
     }
 
-    const rowSummary = summarizeTableRow(row);
+    const { frozen: rowFrozen, summary: rowSummary } = summarizeTableRow(row);
+
+    if (!rowFrozen) allRowsFrozen = false;
 
     if (r === 0) {
       width = rowSummary.cellCount;
@@ -294,20 +233,6 @@ export const summarizeTableStructure = (
       ? mergedRanges
       : Object.freeze(mergedRanges)
     : EMPTY_MERGED_RANGES;
-  const matchingHint = readMatchingEpochHint(
-    rows,
-    height,
-    width,
-    isRectangular,
-    hasSpans,
-    hasInvalidSpan,
-    hasOpKey,
-    hasAuthored,
-    finalMergedRanges.length
-  );
-  const structuralEpoch = matchingHint
-    ? matchingHint.epoch
-    : (nextStructuralEpoch += 1);
   const summary: TableStructureSummary = {
     allValidCells,
     allValidRows,
@@ -318,73 +243,15 @@ export const summarizeTableStructure = (
     height,
     isRectangular,
     mergedRanges: finalMergedRanges,
-    reusedStructuralEpoch: matchingHint !== null,
-    structuralEpoch,
     width,
   };
   const finalSummary = IS_PRODUCTION ? summary : Object.freeze(summary);
 
-  tableSummaryCache.set(table, finalSummary);
-  recordEpochHint(rows, finalSummary);
-
-  return finalSummary;
-};
-
-export const stampCleanTableStructure = (table: Element): void => {
-  if (tableSummaryCache.has(table) || 'authored' in table) return;
-
-  const rows = table.children;
-  const height = rows.length;
-
-  if (height === 0) return;
-
-  const firstRow = rows[0];
-
-  if (!ElementApi.isElement(firstRow)) return;
-
-  const width = firstRow.children.length;
-
-  for (let r = 0; r < height; r += 1) {
-    const row = rows[r];
-
-    if (!ElementApi.isElement(row) || row.children.length !== width) return;
-    if (!rowSummaryCache.has(row)) {
-      const rowSummary: TableRowSummary = {
-        allValidCells: true,
-        cellCount: width,
-        childrenRef: row.children,
-        hasAuthored: false,
-        hasInvalidSpan: false,
-        hasOpKey: false,
-        hasSpans: false,
-        mergedSpans: EMPTY_ROW_SPAN_RANGES,
-      };
-
-      rowSummaryCache.set(
-        row,
-        IS_PRODUCTION ? rowSummary : Object.freeze(rowSummary)
-      );
-    }
+  if (allRowsFrozen) {
+    tableSummaryCache.set(table, finalSummary);
   }
 
-  const summary: TableStructureSummary = {
-    allValidCells: true,
-    allValidRows: true,
-    hasAuthored: false,
-    hasInvalidSpan: false,
-    hasOpKey: false,
-    hasSpans: false,
-    height,
-    isRectangular: true,
-    mergedRanges: EMPTY_MERGED_RANGES,
-    reusedStructuralEpoch: false,
-    structuralEpoch: (nextStructuralEpoch += 1),
-    width,
-  };
-  const finalSummary = IS_PRODUCTION ? summary : Object.freeze(summary);
-
-  tableSummaryCache.set(table, finalSummary);
-  recordEpochHint(rows, finalSummary);
+  return finalSummary;
 };
 
 type SpanFreeTableGrid = TableGrid & {
@@ -534,8 +401,7 @@ export const createGridPathMap = (
 export const createSpanFreeTableGrid = (
   table: Element,
   height: number,
-  width: number,
-  structuralEpoch = 0
+  width: number
 ): TableGrid => {
   const rows = table.children;
   const total = height * width;
@@ -664,12 +530,10 @@ export const createSpanFreeTableGrid = (
     byPath: frozenByPath,
     hasSpans: false,
     height,
-    mergedRanges: EMPTY_MERGED_RANGES,
     problems: EMPTY_PROBLEMS,
     get slots() {
       return ensureMaterializedRows();
     },
-    structuralEpoch,
     width,
   };
 

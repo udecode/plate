@@ -90,7 +90,6 @@ import {
   getTableColumnSizes,
   getTableSpanIndex,
   isTableColumnSizes,
-  stampCleanTableStructure,
   summarizeTableStructure,
   type TableGridAnchor,
 } from './internal/grid';
@@ -507,51 +506,6 @@ const initialState: TablePluginState = {
 
 const MAX_IMPORTED_TABLE_CONSTRAINT_WORK = 10_000;
 const TABLE_WIDTH_CONSTRAINT_EPSILON = 0.001;
-
-const isSpanFreeCleanNode = (node: unknown): boolean => {
-  if (!ElementApi.isElement(node)) return true;
-  if ('authored' in node) return false;
-  const cell = node as TableCellElement;
-
-  if (
-    (cell.colSpan !== undefined && cell.colSpan !== 1) ||
-    (cell.rowSpan !== undefined && cell.rowSpan !== 1)
-  ) {
-    return false;
-  }
-
-  for (const child of node.children) {
-    if (ElementApi.isElement(child) && !isSpanFreeCleanNode(child)) {
-      return false;
-    }
-  }
-
-  return true;
-};
-
-const isSpanFreeCleanPlanOperations = (
-  operations: readonly TableOperation[]
-): boolean => {
-  for (const op of operations) {
-    if (op.kind === 'insert-node') {
-      if (!isSpanFreeCleanNode(op.node)) return false;
-    } else if (op.kind === 'set-node') {
-      const props = op.properties as Record<string, unknown>;
-
-      if (
-        'authored' in props ||
-        (props.colSpan !== undefined && props.colSpan !== 1) ||
-        (props.rowSpan !== undefined && props.rowSpan !== 1)
-      ) {
-        return false;
-      }
-    } else if (op.kind !== 'remove-node') {
-      return false;
-    }
-  }
-
-  return true;
-};
 
 const isCleanContentRectangularTable = (
   table: Element,
@@ -2504,35 +2458,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
         }
         if (result.operations.length === 0) return false;
 
-        const beforeSummary = summarizeTableStructure(tableContext.table);
-        const canStampCleanOutput =
-          intent.kind !== 'remove-table' &&
-          !isAuthoredProposeActive(activeEditor) &&
-          tableContext.grid.problems.length === 0 &&
-          !beforeSummary.hasSpans &&
-          !beforeSummary.hasInvalidSpan &&
-          !beforeSummary.hasAuthored &&
-          beforeSummary.isRectangular &&
-          isSpanFreeCleanPlanOperations(result.operations);
-
         applyTableMutationPlan(tx, result, {
           batchCellOps: !isAuthoredProposeActive(activeEditor),
           tablePath: tableContext.tablePath,
         });
-
-        if (canStampCleanOutput) {
-          const nextEntry = tx.nodes.get(tableContext.tablePath);
-          const nextTable = nextEntry?.[0];
-
-          if (
-            nextTable &&
-            ElementApi.isElement(nextTable) &&
-            nextTable.type === tableContext.table.type &&
-            !('authored' in nextTable)
-          ) {
-            stampCleanTableStructure(nextTable);
-          }
-        }
 
         return true;
       };
