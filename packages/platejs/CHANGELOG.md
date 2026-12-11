@@ -1,5 +1,16 @@
 # platejs
 
+## 54.0.0-beta.46
+
+### Patch Changes
+
+- [`23f360c`](https://github.com/udecode/plate/commit/23f360c62b577cd177dfe903539f76e8364aefba) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Unify read-only `groupBy` and `setGroupBy` state inside `useDatabaseView` and add `afterRowId` support to `addNewRow`.
+  - Prune unused internal helper exports from `platejs/database` and remove unused `createMemoryDatabaseListHook` from `platejs/database/react`.
+
+- [`e18028f`](https://github.com/udecode/plate/commit/e18028f246b6c57fa11f9f1ed13e5ae4e8175817) by [@zbeyens](https://github.com/zbeyens) – Strip browser-serialized computed default text colors, white canvas backgrounds, default `medium` font size, UA default serif font family, and `start` text alignment on HTML clipboard paste while preserving intentional author colors, highlights, shaded cells, and direct HTML parsing.
+
 ## 54.0.0-beta.45
 
 ### Patch Changes
