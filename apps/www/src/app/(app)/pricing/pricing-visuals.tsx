@@ -374,7 +374,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
       </div>
 
       <div className="flex-1 border-y border-neutral-800 bg-neutral-950 px-3 py-2.5 font-mono text-xs leading-5 text-neutral-400">
-        <p className="truncate">
+        <p className="break-words">
           <span className="text-neutral-400">$ </span>
           <span className="text-neutral-200">
             npx @platejs/cli@beta verify --format sarif
@@ -388,17 +388,14 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
               <li
                 key={id}
                 className={cn(
-                  '-mx-1.5 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto] items-center gap-x-3 rounded-sm px-1.5',
+                  '-mx-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 rounded-sm px-1.5 py-1 sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto] sm:py-0',
                   leaked && 'bg-rose-500/15'
                 )}
               >
                 <span className="truncate text-neutral-100">{id}</span>
-                <span className="truncate text-neutral-400">
-                  {t.checks[id]}
-                </span>
                 <span
                   className={cn(
-                    'inline-flex items-center gap-1',
+                    'inline-flex shrink-0 items-center gap-1 sm:order-3',
                     leaked ? 'text-rose-400' : 'text-emerald-400'
                   )}
                 >
@@ -409,10 +406,13 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
                   )}
                   {leaked ? t.leaked : t.blocked}
                 </span>
+                <span className="col-span-2 text-neutral-400 sm:order-2 sm:col-span-1 sm:truncate">
+                  {t.checks[id]}
+                </span>
               </li>
             );
           })}
-          <li className="text-neutral-400">
+          <li className="mt-0.5 text-neutral-400 sm:mt-0">
             {t.more(BUSINESS_CANARY_COUNT - VERIFY_CHECK_IDS.length)}
           </li>
         </ul>

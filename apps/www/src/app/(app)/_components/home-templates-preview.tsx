@@ -239,6 +239,8 @@ function TemplateCard({
               alt={`${name} live application preview`}
               className="size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] motion-reduce:transition-none motion-reduce:group-hover:scale-100 dark:hidden"
               height={760}
+              loading="eager"
+              sizes="(min-width: 1024px) 33vw, 100vw"
               src={lightImage}
               width={1200}
             />
@@ -246,6 +248,8 @@ function TemplateCard({
               alt={`${name} live application preview`}
               className="hidden size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] motion-reduce:transition-none motion-reduce:group-hover:scale-100 dark:block"
               height={760}
+              loading="eager"
+              sizes="(min-width: 1024px) 33vw, 100vw"
               src={darkImage}
               width={1200}
             />
