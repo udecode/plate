@@ -583,7 +583,7 @@ export const PaginationPlugin = definePlugin('pagination', {
   }),
 }));
 
-function useResolvedEditableRef(
+export function useResolvedEditableRef(
   editableRef?: React.RefObject<HTMLElement | null>
 ): React.RefObject<HTMLElement | null> {
   const editor = useEditor();

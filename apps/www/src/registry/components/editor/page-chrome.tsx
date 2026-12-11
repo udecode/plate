@@ -45,6 +45,9 @@ import {
   paginationPageField,
 } from 'platejs/pagination';
 import {
+  type PageBox,
+  PageOverlay,
+  type PageOverlayProps,
   type PaginationContentProps,
   type PaginationRenderPageProps,
   PaginationContent,
@@ -1034,6 +1037,33 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
   );
 }
 
+export type PageChromeOverlayProps = Omit<PageOverlayProps, 'dataSlot'>;
+
+/**
+ * Zoom-invariant overlay slot bound to the active page's rendered content box
+ * (or sheet box). Automatically portals out of ancestor CSS zoom/transform
+ * containers and mirrors header/footer story-editing dimming state.
+ */
+export function PageChromeOverlay({
+  className,
+  ...props
+}: PageChromeOverlayProps) {
+  const { active } = usePageChrome();
+
+  return (
+    <PageOverlay
+      {...props}
+      className={cn(
+        'pointer-events-none z-20 print:hidden',
+        active && 'opacity-55 transition-opacity duration-150',
+        className
+      )}
+      data-story-editing={active ? active.area : undefined}
+      dataSlot="page-chrome-overlay"
+    />
+  );
+}
+
 export type PageChromeContentProps = PaginationContentProps &
   Readonly<{
     constrainPagelessWidth?: boolean;
@@ -1042,6 +1072,8 @@ export type PageChromeContentProps = PaginationContentProps &
     pageSurfaceClassName?: string;
     pageSurfaceProps?: React.HTMLAttributes<HTMLDivElement> &
       Readonly<Record<`data-${string}`, string | undefined>>;
+    /** Optional zoom-invariant overlay rendered inside the active page's visible content box. */
+    renderOverlay?: (box: PageBox) => React.ReactNode;
   }>;
 
 /**
@@ -1058,6 +1090,7 @@ export function PageChromeContent({
   pageColor,
   pageSurfaceClassName,
   pageSurfaceProps,
+  renderOverlay,
   ...rest
 }: PageChromeContentProps) {
   const insidePagination = useIsInsidePagination();
@@ -1079,6 +1112,7 @@ export function PageChromeContent({
       pageColor={pageColor}
       pageSurfaceClassName={pageSurfaceClassName}
       pageSurfaceProps={pageSurfaceProps}
+      renderOverlay={renderOverlay}
     >
       {children}
     </PageChromeMainContent>
@@ -1095,6 +1129,7 @@ function PageChromeMainContent({
   pageColor,
   pageSurfaceClassName,
   pageSurfaceProps,
+  renderOverlay,
   ...rest
 }: PageChromeContentProps & { currentRoot: string }) {
   const editor = useEditor();
@@ -1198,6 +1233,9 @@ function PageChromeMainContent({
         {children}
       </PaginationContent>
       <PageNumbersDialog />
+      {renderOverlay ? (
+        <PageChromeOverlay>{renderOverlay}</PageChromeOverlay>
+      ) : null}
     </div>
   );
 }

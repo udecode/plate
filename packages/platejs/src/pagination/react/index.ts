@@ -61,6 +61,14 @@ export {
   type PaginationRenderPageProps,
 } from 'plitejs/pagination/react';
 export {
+  type PageBox,
+  PageOverlay,
+  type PageOverlayAnchor,
+  type PageOverlayProps,
+  usePageBox,
+  type UsePageBoxOptions,
+} from './PageOverlay';
+export {
   PaginationContent,
   type PaginationContentProps,
   PaginationPlugin,

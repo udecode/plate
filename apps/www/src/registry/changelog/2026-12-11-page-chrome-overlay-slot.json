@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-page-chrome-overlay-slot",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-page-chrome-overlay-slot.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add PageChromeOverlay and renderOverlay slot for zoom-invariant page-box overlays",
+  "targets": [
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-page-chrome-pagechromeoverlay-renderoverlay-slot-zoom-76685fb0",
+      "kind": "new",
+      "summary": "Add PageChromeOverlay and renderOverlay slot for zoom-invariant page-box overlays",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-page-chrome-overlay-slot",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
