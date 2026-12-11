@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-book-studio-mobile-and-inline-review",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-book-studio-mobile-and-inline-review.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish Book Studio mobile reader layout, inline rewrite review, and TOC ergonomics",
+  "targets": [
+    {
+      "name": "book-studio",
+      "files": ["apps/www/src/registry/components/editor/book-studio.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-book-studio-polish-mobile-reader-layout-ed2fb967",
+      "kind": "fix",
+      "summary": "Polish Book Studio mobile reader layout, inline rewrite review, and TOC ergonomics",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["book-studio"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-book-studio-mobile-and-inline-review",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

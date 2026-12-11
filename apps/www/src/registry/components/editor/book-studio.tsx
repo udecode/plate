@@ -26,7 +26,12 @@ import {
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
-import type { PageLayoutPage } from 'platejs/pagination';
+import {
+  normalizePageMargins,
+  type PageLayoutPage,
+  pageSettingsCodec,
+  paginationPageField,
+} from 'platejs/pagination';
 import {
   PaginationContent,
   PaginationPlugin,
@@ -82,17 +87,30 @@ export type BookPageGeometry = Readonly<{
   width: number;
 }>;
 
-/** Classic ~2:3 trade-book proportion (5.5" x 8.1" at 1:1 desktop pixels). */
+/** Classic ~2:3 trade-book proportion rendered 1:1 on desktop viewports. */
 export const BOOK_PAGE_GEOMETRY: BookPageGeometry = {
-  height: 590,
+  height: 708,
   margins: {
-    bottom: 48,
-    left: 38,
-    right: 38,
-    top: 48,
+    bottom: 58,
+    left: 46,
+    right: 46,
+    top: 58,
   },
   pageGap: 24,
-  width: 400,
+  width: 480,
+};
+
+/** Full-bleed mobile reader geometry (1:1 CSS pixels on 390px phones at 16px body serif). */
+export const BOOK_MOBILE_PAGE_GEOMETRY: BookPageGeometry = {
+  height: 640,
+  margins: {
+    bottom: 40,
+    left: 26,
+    right: 26,
+    top: 40,
+  },
+  pageGap: 24,
+  width: 352,
 };
 
 export const BOOK_3D_PERSPECTIVE_PX = 1800;
@@ -895,6 +913,7 @@ export const BOOK_INITIAL_EXCERPT: BookDocumentAsset = {
 
 const PAGE_W = BOOK_PAGE_GEOMETRY.width;
 const PAGE_H = BOOK_PAGE_GEOMETRY.height;
+const COMPACT_MAX_WIDTH = 640;
 const SPREAD_MIN_WIDTH = 960;
 const TURN_MS = 340;
 const BOOK_AUTHOR_ID = 'book-studio-ai';
@@ -902,10 +921,20 @@ const BOOK_CHANGE_ID = 'book-studio-rewrite';
 const BOOK_SERIF = 'Georgia, "Iowan Old Style", "Palatino Linotype", serif';
 
 // Shared by the live editable and every cloned page so both set type identically.
-const BOOK_TYPE_CLASS = cn(
-  'whitespace-pre-wrap break-words text-[13.5px] leading-[1.54] text-(--book-ink) [font-family:var(--book-serif)] [font-kerning:normal] [-webkit-line-break:auto] [-webkit-nbsp-mode:normal] [&_strong]:font-bold',
-  '[&_h2+p]:indent-0 [&_h2+p]:first-letter:float-left [&_h2+p]:first-letter:pe-1.5 [&_h2+p]:first-letter:pt-1 [&_h2+p]:first-letter:text-[42px] [&_h2+p]:first-letter:leading-[0.8] [&_h2+p]:first-letter:text-(--book-accent)'
-);
+const BOOK_TYPE_BASE =
+  'whitespace-pre-wrap break-words text-(--book-ink) [font-family:var(--book-serif)] [font-kerning:normal] [-webkit-line-break:auto] [-webkit-nbsp-mode:normal] [&_strong]:font-bold [&_h2+p]:indent-0';
+
+const BOOK_DROPCAP_CLASS =
+  '[&_h2+p]:first-letter:float-left [&_h2+p]:first-letter:pe-1.5 [&_h2+p]:first-letter:pt-1 [&_h2+p]:first-letter:leading-[0.8] [&_h2+p]:first-letter:text-(--book-accent)';
+
+const getBookTypeClass = (compact: boolean) =>
+  cn(
+    BOOK_TYPE_BASE,
+    compact
+      ? 'text-[16px] leading-[1.58] [&_h2+p]:first-letter:text-[46px] [&_p]:text-left'
+      : 'text-[16px] leading-[1.54] [&_h2+p]:first-letter:text-[50px]',
+    BOOK_DROPCAP_CLASS
+  );
 
 // Tailwind only sees literal class strings, so each selector is spelled out.
 const BOOK_DIFF_CLASS = [
@@ -917,6 +946,18 @@ const BOOK_DIFF_CLASS = [
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-(--book-ins-bg)',
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-(--book-ins)',
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:shadow-[inset_0_-1.5px_0_var(--book-ins)]',
+  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=delete])]:first-letter:rounded-xs',
+  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=delete])]:first-letter:bg-(--book-del-bg)',
+  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=delete])]:first-letter:text-(--book-del)',
+  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=delete])]:first-letter:opacity-45',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:block',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:clear-both',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:h-1.5',
+  "[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:content-['']",
+  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=insert])]:first-letter:rounded-xs',
+  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=insert])]:first-letter:bg-(--book-ins-bg)',
+  '[&_h2+p:has(>[data-editor-node=text]:first-child[data-editor-authored-kind~=insert])]:first-letter:text-(--book-ins)',
+  '[&_p:has([data-editor-authored-kind])]:pb-10',
 ].join(' ');
 
 const DIFF_COLORS: Record<BookPaperThemeId, Record<string, string>> = {
@@ -944,7 +985,7 @@ function BookFolio({ pageIndex }: { pageIndex: number }) {
   return (
     <div
       className={cn(
-        'pointer-events-none flex h-full items-end bg-(--book-paper) px-9 pb-4 text-[11px] text-(--book-muted) select-none tabular-nums [font-family:var(--book-serif)]',
+        'pointer-events-none flex h-full items-end bg-(--book-paper) px-(--book-pad-x,36px) pb-(--book-folio-pb,16px) text-[11px] text-(--book-muted) select-none tabular-nums [font-family:var(--book-serif)]',
         pageIndex % 2 === 1 ? 'justify-start' : 'justify-end'
       )}
     >
@@ -1684,16 +1725,20 @@ function MirrorSelectionHighlight({
 }
 
 function PageMirror({
+  compact = false,
   editorFocused = false,
   interactive = false,
+  margins = BOOK_PAGE_GEOMETRY.margins,
   pageIndex,
   pages,
   scale = 1,
   slices,
   version,
 }: {
+  compact?: boolean;
   editorFocused?: boolean;
   interactive?: boolean;
+  margins?: BookPageGeometry['margins'];
   pageIndex: number;
   pages: readonly PageLayoutPage[];
   scale?: number;
@@ -1724,13 +1769,13 @@ function PageMirror({
         aria-hidden
         className={cn(
           'absolute inset-0 select-none',
-          BOOK_TYPE_CLASS,
+          getBookTypeClass(compact),
           BOOK_DIFF_CLASS
         )}
         data-book-mirror-host={interactive ? 'true' : undefined}
         ref={ref}
         style={{
-          clipPath: `inset(${BOOK_PAGE_GEOMETRY.margins.top}px 0 ${BOOK_PAGE_GEOMETRY.margins.bottom}px 0)`,
+          clipPath: `inset(${margins.top}px 0 ${margins.bottom}px 0)`,
         }}
         tabIndex={-1}
       />
@@ -1763,7 +1808,7 @@ function RunningHead({
   return (
     <div
       className={cn(
-        'pointer-events-none absolute inset-x-0 top-0 flex h-[44px] items-start bg-(--book-paper) px-9 pt-5 text-[9.5px] tracking-[0.28em] text-(--book-muted) uppercase [font-family:var(--book-serif)]',
+        'pointer-events-none absolute inset-x-0 top-0 flex h-(--book-band-h,44px) items-start bg-(--book-paper) px-(--book-pad-x,36px) pt-(--book-head-pt,20px) text-[9.5px] tracking-[0.28em] text-(--book-muted) uppercase [font-family:var(--book-serif)]',
         verso ? 'justify-start' : 'justify-end'
       )}
     >
@@ -1790,11 +1835,13 @@ function Bookplate({
   loading,
   onDarcy,
   onRewrite,
+  pending = false,
 }: {
   asset: BookDocumentAsset;
   loading: boolean;
   onDarcy?: () => void;
   onRewrite?: () => void;
+  pending?: boolean;
 }) {
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center bg-(--book-paper) px-12 text-center [font-family:var(--book-serif)] text-(--book-ink)">
@@ -1802,7 +1849,7 @@ function Bookplate({
       <p className="text-[10px] tracking-[0.36em] text-(--book-muted) uppercase">
         Jane Austen · 1813
       </p>
-      <h1 className="mt-5 text-[34px] leading-[1.1] font-normal tracking-tight italic">
+      <h1 className="mt-5 text-[38px] leading-[1.1] font-normal tracking-tight italic">
         {asset.title}
       </h1>
       <div className="my-6 flex items-center gap-2 text-(--book-accent)">
@@ -1824,14 +1871,20 @@ function Bookplate({
       >
         {onRewrite && onDarcy ? (
           <>
-            <Button
-              className="rounded-full bg-(--book-ink) px-4 text-(--book-paper) hover:bg-(--book-ink)/90"
-              size="sm"
-              onClick={onRewrite}
-              onMouseDown={(event) => event.preventDefault()}
-            >
-              <PlateAiIcon /> Rewrite Page 1 & watch reflow
-            </Button>
+            {pending ? (
+              <span className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-(--book-edge) px-4 text-xs font-medium text-(--book-muted)">
+                Review rewrite on Page 1 →
+              </span>
+            ) : (
+              <Button
+                className="rounded-full bg-(--book-ink) px-4 text-(--book-paper) hover:bg-(--book-ink)/90"
+                size="sm"
+                onClick={onRewrite}
+                onMouseDown={(event) => event.preventDefault()}
+              >
+                <PlateAiIcon /> Rewrite Page 1 & watch reflow
+              </Button>
+            )}
             <Button
               className="rounded-full text-(--book-muted) hover:bg-(--book-ink)/8 hover:text-(--book-ink)"
               disabled={loading}
@@ -1844,9 +1897,15 @@ function Bookplate({
           </>
         ) : (
           <>
-            <span className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-(--book-ink) px-4 text-xs font-medium text-(--book-paper) [&_svg]:size-4">
-              <PlateAiIcon /> Rewrite Page 1 & watch reflow
-            </span>
+            {pending ? (
+              <span className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-(--book-edge) px-4 text-xs font-medium text-(--book-muted)">
+                Review rewrite on Page 1 →
+              </span>
+            ) : (
+              <span className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-(--book-ink) px-4 text-xs font-medium text-(--book-paper) [&_svg]:size-4">
+                <PlateAiIcon /> Rewrite Page 1 & watch reflow
+              </span>
+            )}
             <span className="inline-flex h-8 items-center justify-center rounded-full px-3 text-xs font-medium text-(--book-muted)">
               Jump to Darcy’s Letter (Ch. XXXV)
             </span>
@@ -1973,6 +2032,8 @@ function trackDrag(
 function TurnLayer({
   onSettle,
   pageCount,
+  pageHeight = PAGE_H,
+  pageWidth = PAGE_W,
   renderFace,
   scale,
   spread,
@@ -1980,6 +2041,8 @@ function TurnLayer({
 }: {
   onSettle: (committed: boolean) => void;
   pageCount: number;
+  pageHeight?: number;
+  pageWidth?: number;
   renderFace: RenderFace;
   scale: number;
   spread: boolean;
@@ -1992,7 +2055,7 @@ function TurnLayer({
   const backHighlightRef = React.useRef<HTMLDivElement>(null);
 
   const next = turn.direction === 'next';
-  const leafLeft = spread && next ? PAGE_W : 0;
+  const leafLeft = spread && next ? pageWidth : 0;
   const poseDirection = spread ? turn.direction : 'next';
 
   const applyPose = (value: number) => {
@@ -2001,11 +2064,11 @@ function TurnLayer({
       poseDirection
     );
     const { origin } = pose;
-    const shadowWidth = (PAGE_W * pose.castShadowWidthPct) / 100;
+    const shadowWidth = (pageWidth * pose.castShadowWidthPct) / 100;
 
     if (castShadowRef.current) {
       castShadowRef.current.style.background = `linear-gradient(${origin === 'left' ? 'to right' : 'to left'}, rgb(0 0 0 / ${pose.castShadowOpacity}), transparent)`;
-      castShadowRef.current.style.left = `${origin === 'left' ? leafLeft : PAGE_W - shadowWidth}px`;
+      castShadowRef.current.style.left = `${origin === 'left' ? leafLeft : pageWidth - shadowWidth}px`;
       castShadowRef.current.style.width = `${shadowWidth}px`;
     }
     if (leafRef.current) {
@@ -2036,7 +2099,7 @@ function TurnLayer({
     }
 
     const { pointerId, startX } = turn.drag;
-    const span = PAGE_W * scale * (spread ? 1.6 : 1.1);
+    const span = pageWidth * scale * (spread ? 1.6 : 1.1);
     const sign = turn.direction === 'next' ? -1 : 1;
 
     return trackDrag(
@@ -2057,7 +2120,7 @@ function TurnLayer({
     poseDirection
   );
   const { origin } = initialPose;
-  const initialShadowWidth = (PAGE_W * initialPose.castShadowWidthPct) / 100;
+  const initialShadowWidth = (pageWidth * initialPose.castShadowWidthPct) / 100;
 
   let underlay: React.ReactNode;
   let front: React.ReactNode;
@@ -2106,7 +2169,7 @@ function TurnLayer({
         ref={castShadowRef}
         style={{
           background: `linear-gradient(${origin === 'left' ? 'to right' : 'to left'}, rgb(0 0 0 / ${initialPose.castShadowOpacity}), transparent)`,
-          left: origin === 'left' ? leafLeft : PAGE_W - initialShadowWidth,
+          left: origin === 'left' ? leafLeft : pageWidth - initialShadowWidth,
           width: initialShadowWidth,
         }}
       />
@@ -2114,11 +2177,11 @@ function TurnLayer({
         className="absolute top-0 transform-3d"
         ref={leafRef}
         style={{
-          height: PAGE_H,
+          height: pageHeight,
           left: leafLeft,
           transform: `translateZ(${initialPose.liftZPx}px) rotateY(${initialPose.rotateYDeg}deg)`,
           transformOrigin: origin === 'left' ? '0 50%' : '100% 50%',
-          width: PAGE_W,
+          width: pageWidth,
         }}
       >
         <div className="absolute inset-0 overflow-hidden backface-hidden">
@@ -2163,6 +2226,7 @@ function CoverLayer({
   mode,
   onOpenStart,
   onSettle,
+  pageWidth = PAGE_W,
   scale,
   spread,
 }: {
@@ -2172,6 +2236,7 @@ function CoverLayer({
   mode: CoverMode;
   onOpenStart?: () => void;
   onSettle: (open: boolean) => void;
+  pageWidth?: number;
   scale: number;
   spread: boolean;
 }) {
@@ -2191,7 +2256,7 @@ function CoverLayer({
     if (bookRef.current) {
       bookRef.current.style.transform = formatBookTransform(
         scale,
-        spread ? `${(-PAGE_W / 2) * (1 - value)}px` : '0px'
+        spread ? `${(-pageWidth / 2) * (1 - value)}px` : '0px'
       );
     }
     if (castShadowRef.current) {
@@ -2222,7 +2287,8 @@ function CoverLayer({
         draggingRef.current = true;
         dragCleanup.current = trackDrag(
           pointerId,
-          (clientX) => clamp01(1 - (clientX - startX) / (PAGE_W * scale * 1.3)),
+          (clientX) =>
+            clamp01(1 - (clientX - startX) / (pageWidth * scale * 1.3)),
           set,
           (keepOpen) => {
             draggingRef.current = false;
@@ -2247,9 +2313,9 @@ function CoverLayer({
       className="pointer-events-auto absolute inset-y-0 z-40 print:hidden"
       data-slot="book-cover"
       style={{
-        left: spread ? PAGE_W : 0,
+        left: spread ? pageWidth : 0,
         perspective: `${BOOK_3D_PERSPECTIVE_PX}px`,
-        width: PAGE_W,
+        width: pageWidth,
       }}
     >
       <div
@@ -2294,7 +2360,8 @@ function CoverLayer({
 
           dragCleanup.current = trackDrag(
             event.pointerId,
-            (clientX) => clamp01((startX - clientX) / (PAGE_W * scale * 1.3)),
+            (clientX) =>
+              clamp01((startX - clientX) / (pageWidth * scale * 1.3)),
             set,
             (commit) => {
               draggingRef.current = false;
@@ -2502,7 +2569,7 @@ function ForeEdgeScrubber({
         aria-valuemin={1}
         aria-valuenow={activePage + 1}
         className={cn(
-          'group relative h-6 cursor-ew-resize touch-none rounded-[3px] bg-(--book-paper) bg-[repeating-linear-gradient(90deg,var(--book-edge)_0_1px,transparent_1px_3px)] focus-visible:ring-2 focus-visible:ring-(--book-accent) focus-visible:outline-none',
+          'group relative h-7 cursor-ew-resize touch-none rounded-[3px] bg-(--book-paper) bg-[repeating-linear-gradient(90deg,var(--book-edge)_0_1px,transparent_1px_3px)] focus-visible:ring-2 focus-visible:ring-(--book-accent) focus-visible:outline-none sm:h-6',
           dark
             ? 'shadow-[inset_0_1px_2px_rgb(0_0_0/0.45),0_1px_0_rgb(255_255_255/0.06)]'
             : 'shadow-[inset_0_1px_2px_rgb(0_0_0/0.12),0_1px_0_rgb(255_255_255/0.5)]'
@@ -2562,9 +2629,11 @@ function ForeEdgeScrubber({
           />
         ))}
         <span
-          className="absolute -top-1 -bottom-1 w-[3px] -translate-x-1/2 rounded-full bg-(--book-accent) shadow-[0_0_0_2px_var(--book-paper)] transition-[left] duration-150"
+          className="pointer-events-none absolute -top-1.5 -bottom-1.5 flex w-6 -translate-x-1/2 items-center justify-center transition-[left] duration-150"
           style={{ left: `${scrub ? scrub.percent : thumb}%` }}
-        />
+        >
+          <span className="h-full w-1 rounded-full bg-(--book-accent) shadow-[0_0_0_2px_var(--book-paper)]" />
+        </span>
       </div>
       {scrub && preview && (
         <div
@@ -2726,7 +2795,9 @@ function FindResults({
 }
 
 const iconButton =
-  'size-8 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground';
+  'size-11 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground sm:size-8';
+const iconButtonCompact =
+  'size-9 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground sm:size-8';
 
 const EMPTY_PAGES: readonly PageLayoutPage[] = [];
 
@@ -2869,10 +2940,15 @@ function BookReader({
   const [pulse, setPulse] = React.useState<{ from: number; to: number } | null>(
     null
   );
+  const [rewriteSession, setRewriteSession] = React.useState<{
+    basePages: number;
+    blockIndex: number;
+  } | null>(null);
   const [activeOverlay, setActiveOverlay] = React.useState<BookOverlay | null>(
     null
   );
   const [findQuery, setFindQuery] = React.useState('');
+  const inlineReviewRef = React.useRef<HTMLDivElement>(null);
 
   const turn = stage.kind === 'turning' ? stage.turn : null;
   const cover = stage.kind === 'cover' ? stage : null;
@@ -2944,27 +3020,69 @@ function BookReader({
     () => new Set(chapterPageIndices),
     [chapterPageIndices]
   );
+  const compact =
+    !printing && stageSize.width > 0 && stageSize.width < COMPACT_MAX_WIDTH;
+  const pageGeometry = compact ? BOOK_MOBILE_PAGE_GEOMETRY : BOOK_PAGE_GEOMETRY;
+  const pageW = pageGeometry.width;
+  const pageH = pageGeometry.height;
   const spreadState = resolveBookSpread(activePage, pageCount);
   const liveLeft =
-    spread && spreadState.rightPageIndex === activePage ? PAGE_W : 0;
+    spread && spreadState.rightPageIndex === activePage ? pageW : 0;
   const partnerIndex = spread
     ? liveLeft === 0
       ? spreadState.rightPageIndex
       : spreadState.leftPageIndex
     : null;
-  const stacks = getBookStackThickness(activePage, pageCount);
-  const pagesWidth = spread ? PAGE_W * 2 : PAGE_W;
+  const stacksRaw = getBookStackThickness(activePage, pageCount);
+  const stacks = compact
+    ? {
+        leftLayers: Math.min(stacksRaw.leftLayers, 5),
+        leftWidthPx: Math.min(stacksRaw.leftWidthPx, 10),
+        rightLayers: Math.min(stacksRaw.rightLayers, 5),
+        rightWidthPx: Math.min(stacksRaw.rightWidthPx, 10),
+      }
+    : stacksRaw;
+  const pagesWidth = spread ? pageW * 2 : pageW;
   const scale =
     stageSize.width > 0 && stageSize.height > 0
       ? Math.max(
           0.3,
           Math.min(
             1,
-            (stageSize.width - 32) / (pagesWidth + 44),
-            (stageSize.height - 28) / (PAGE_H + 12)
+            compact
+              ? (stageSize.width - 24) / (pagesWidth + 14)
+              : (stageSize.width - 40) / (pagesWidth + 44),
+            compact
+              ? (stageSize.height - 20) / (pageH + 8)
+              : (stageSize.height - 44) / (pageH + 12)
           )
         )
       : 1;
+
+  React.useLayoutEffect(() => {
+    const current = editor.plugin(PaginationPlugin).api.getPage();
+    const margins = normalizePageMargins(current.margins);
+
+    if (
+      current.size?.widthPx === pageGeometry.width &&
+      current.size?.heightPx === pageGeometry.height &&
+      margins.left === pageGeometry.margins.left &&
+      margins.top === pageGeometry.margins.top
+    ) {
+      return;
+    }
+
+    editor.update({ history: 'skip' }, (tx) => {
+      tx.setField(
+        paginationPageField,
+        pageSettingsCodec.decode({
+          margins: { ...pageGeometry.margins },
+          preset: 'letter',
+          size: { heightPx: pageGeometry.height, widthPx: pageGeometry.width },
+        })
+      );
+    });
+  }, [editor, pageGeometry]);
   const chapterTitleFor = (pageIndex: number) =>
     slices[pageIndex]?.chapterTitle ?? 'Chapter I';
 
@@ -3128,6 +3246,80 @@ function BookReader({
   React.useEffect(() => {
     resolvePendingJump();
   }, [introspector, layout]);
+
+  const rewritePageIndex =
+    pending && rewriteSession && slices.length > 0
+      ? findPageIndexForBlock(slices, rewriteSession.blockIndex)
+      : null;
+  const showInlineReview =
+    pending &&
+    paged &&
+    coverMode === null &&
+    !printing &&
+    !turn &&
+    (rewritePageIndex === null || rewritePageIndex === activePage);
+  const rewritePulse =
+    pending &&
+    rewriteSession &&
+    rewriteSession.basePages > 1 &&
+    pageCount !== rewriteSession.basePages
+      ? { from: rewriteSession.basePages, to: pageCount }
+      : null;
+  const activePulse = rewritePulse ?? pulse;
+  const rewritePageDelta = rewritePulse
+    ? rewritePulse.to - rewritePulse.from
+    : 0;
+
+  React.useLayoutEffect(() => {
+    const chip = inlineReviewRef.current;
+
+    if (!chip || !showInlineReview) return;
+    const livePage = livePageRef.current;
+    const editable = editor.api.dom.editable();
+
+    if (!livePage || !editable || scale <= 0) return;
+    const marks = editable.querySelectorAll<HTMLElement>(
+      '[data-editor-authored-kind]'
+    );
+    const liveRect = livePage.getBoundingClientRect();
+    let maxBottom = -1;
+
+    for (const mark of marks) {
+      for (const rect of mark.getClientRects()) {
+        if (rect.width === 0 && rect.height === 0) continue;
+        const relTop = (rect.top - liveRect.top) / scale;
+        const relBottom = (rect.bottom - liveRect.top) / scale;
+
+        if (
+          relBottom >= pageGeometry.margins.top - 4 &&
+          relTop <= pageH - pageGeometry.margins.bottom + 4
+        ) {
+          maxBottom = Math.max(maxBottom, relBottom);
+        }
+      }
+    }
+
+    if (maxBottom < 0) return;
+    const nextTop = Math.max(
+      pageGeometry.margins.top,
+      Math.min(
+        pageH - pageGeometry.margins.bottom - 28,
+        Math.round(maxBottom + 6)
+      )
+    );
+
+    chip.style.top = `${nextTop}px`;
+  }, [
+    activePage,
+    docVersion,
+    editor,
+    layout,
+    liveLeft,
+    pageGeometry,
+    pageH,
+    scale,
+    showInlineReview,
+  ]);
 
   React.useLayoutEffect(() => {
     if (stage.kind !== 'cover' && bookRef.current) {
@@ -3587,6 +3779,10 @@ function BookReader({
     if (blockIndex < 0) return;
 
     decideBookRewrite(editor, 'reject', false);
+    setRewriteSession((prev) => ({
+      basePages: pending && prev ? prev.basePages : pageCount,
+      blockIndex,
+    }));
     const updatedChildren = valueChildren(editor.read.value());
     const before = nodePlainText(updatedChildren[blockIndex]);
     const after =
@@ -3639,7 +3835,7 @@ function BookReader({
   const renderFace: RenderFace = (pageIndex, slot, interactive = false) => {
     if (pageIndex === null) {
       return slot === 'left' ? (
-        <Bookplate asset={asset} loading={loading} />
+        <Bookplate asset={asset} loading={loading} pending={pending} />
       ) : (
         <div className="absolute inset-0 bg-(--book-paper)" />
       );
@@ -3648,9 +3844,11 @@ function BookReader({
     return (
       <div className="absolute inset-0 overflow-hidden bg-(--book-paper)">
         <PageMirror
+          compact={compact}
           editorFocused={editorFocused}
           interactive={interactive}
           key={pageIndex}
+          margins={pageGeometry.margins}
           pageIndex={pageIndex}
           pages={pages}
           scale={scale}
@@ -3662,7 +3860,7 @@ function BookReader({
           hidden={openingPages.has(pageIndex)}
           pageIndex={pageIndex}
         />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[44px]">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-(--book-band-h,44px)">
           <BookFolio pageIndex={pageIndex} />
         </div>
         {spread && <SpineShade pageIndex={pageIndex} />}
@@ -3986,10 +4184,14 @@ function BookReader({
       style={
         {
           '--book-accent': printing ? '#8c3b2b' : theme.accent,
+          '--book-band-h': compact ? '38px' : '54px',
           '--book-desk': printing ? '#ffffff' : theme.deskBg,
           '--book-edge': theme.edgeLine,
+          '--book-folio-pb': compact ? '12px' : '20px',
+          '--book-head-pt': compact ? '14px' : '24px',
           '--book-ink': printing ? '#111111' : theme.inkText,
           '--book-muted': printing ? '#555555' : theme.inkMuted,
+          '--book-pad-x': compact ? '26px' : '46px',
           '--book-paper': printing ? '#ffffff' : theme.paperBg,
           '--book-serif': BOOK_SERIF,
           ...DIFF_COLORS[printing ? 'ivory' : themeId],
@@ -3998,7 +4200,7 @@ function BookReader({
     >
       <div
         className={cn(
-          'flex h-11 shrink-0 items-center gap-1 border-b px-2 sm:px-3 print:hidden',
+          'flex h-12 shrink-0 items-center gap-0.5 border-b px-1.5 sm:h-11 sm:gap-1 sm:px-3 print:hidden',
           dark
             ? 'dark border-[#2d2a26] bg-[#181614] text-[#e8e2d7]'
             : 'bg-background'
@@ -4008,7 +4210,9 @@ function BookReader({
           aria-label={
             coverMode === 'closed' ? 'Open the cover' : 'Close the cover'
           }
-          className={iconButton}
+          className={
+            canUndo && returnTo !== null ? iconButtonCompact : iconButton
+          }
           disabled={
             !paged || coverMode === 'opening' || coverMode === 'closing'
           }
@@ -4107,9 +4311,9 @@ function BookReader({
             </p>
           </PopoverContent>
         </Popover>
-        {pulse && (
+        {activePulse && (
           <span className="hidden shrink-0 animate-in rounded-full bg-(--book-accent)/10 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-(--book-accent) tabular-nums fade-in-0 zoom-in-95 sm:inline-flex">
-            {`${pulse.from} → ${pulse.to} pages`}
+            {`${activePulse.from} → ${activePulse.to} pages`}
           </span>
         )}
         {returnTo !== null && returnTo !== activePage && (
@@ -4130,12 +4334,15 @@ function BookReader({
           </Button>
         )}
         <div className="ms-auto flex shrink-0 items-center gap-0.5">
-          {pending && (
+          {pending && !showInlineReview && (
             <div className="me-1 hidden items-center gap-0.5 rounded-full border bg-background p-0.5 sm:flex">
               <Button
                 className="h-6 rounded-full px-2 text-xs"
                 size="sm"
-                onClick={() => decideBookRewrite(editor, 'accept')}
+                onClick={() => {
+                  decideBookRewrite(editor, 'accept');
+                  setRewriteSession(null);
+                }}
                 onMouseDown={(event) => event.preventDefault()}
               >
                 <CheckIcon /> Accept
@@ -4144,7 +4351,10 @@ function BookReader({
                 className="h-6 rounded-full px-2 text-xs"
                 size="sm"
                 variant="ghost"
-                onClick={() => decideBookRewrite(editor, 'reject')}
+                onClick={() => {
+                  decideBookRewrite(editor, 'reject');
+                  setRewriteSession(null);
+                }}
                 onMouseDown={(event) => event.preventDefault()}
               >
                 <XIcon /> Reject
@@ -4153,7 +4363,10 @@ function BookReader({
           )}
           <Button
             aria-label="Undo"
-            className={iconButton}
+            className={cn(
+              canUndo && returnTo !== null ? iconButtonCompact : iconButton,
+              !canUndo && 'hidden sm:inline-flex'
+            )}
             disabled={!canUndo}
             size="icon"
             variant="ghost"
@@ -4166,13 +4379,19 @@ function BookReader({
             <PopoverTrigger asChild>
               <Button
                 aria-label="Rewrite with AI"
-                className="h-8 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent"
+                className="h-11 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent sm:h-8"
                 size="sm"
                 variant="ghost"
                 onMouseDown={(event) => event.preventDefault()}
               >
                 <PlateAiIcon />
-                <span className="hidden sm:inline">Rewrite</span>
+                <span
+                  className={cn(
+                    returnTo !== null ? 'hidden sm:inline' : 'inline'
+                  )}
+                >
+                  Rewrite
+                </span>
               </Button>
             </PopoverTrigger>
             <PopoverContent
@@ -4205,7 +4424,9 @@ function BookReader({
             <PopoverTrigger asChild>
               <Button
                 aria-label="Find in book"
-                className={iconButton}
+                className={
+                  canUndo && returnTo !== null ? iconButtonCompact : iconButton
+                }
                 size="icon"
                 variant="ghost"
                 onMouseDown={(event) => event.preventDefault()}
@@ -4254,7 +4475,9 @@ function BookReader({
           </Popover>
           <Button
             aria-label="Contents"
-            className={iconButton}
+            className={
+              canUndo && returnTo !== null ? iconButtonCompact : iconButton
+            }
             size="icon"
             variant="ghost"
             onClick={() => setActiveOverlay('toc')}
@@ -4305,7 +4528,7 @@ function BookReader({
                 aria-label={`${option.label} paper`}
                 aria-pressed={option.id === themeId}
                 className={cn(
-                  'size-4 rounded-full border shadow-xs outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring',
+                  'size-4 rounded-full border border-foreground/25 shadow-xs outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring',
                   option.id === themeId &&
                     'ring-2 ring-ring ring-offset-1 ring-offset-background'
                 )}
@@ -4322,7 +4545,9 @@ function BookReader({
             <PopoverTrigger asChild>
               <Button
                 aria-label="Export"
-                className={iconButton}
+                className={
+                  canUndo && returnTo !== null ? iconButtonCompact : iconButton
+                }
                 size="icon"
                 variant="ghost"
                 onMouseDown={(event) => event.preventDefault()}
@@ -4372,7 +4597,7 @@ function BookReader({
                       aria-label={`${option.label} paper`}
                       aria-pressed={option.id === themeId}
                       className={cn(
-                        'size-4 rounded-full border shadow-xs',
+                        'size-4 rounded-full border border-foreground/25 shadow-xs',
                         option.id === themeId &&
                           'ring-2 ring-ring ring-offset-1 ring-offset-background'
                       )}
@@ -4417,7 +4642,7 @@ function BookReader({
           </Popover>
         </div>
       </div>
-      {pending && (
+      {pending && !showInlineReview && (
         <div
           className={cn(
             'flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 sm:hidden print:hidden',
@@ -4433,7 +4658,10 @@ function BookReader({
             <Button
               className="h-6 rounded-full px-2.5 text-xs"
               size="sm"
-              onClick={() => decideBookRewrite(editor, 'accept')}
+              onClick={() => {
+                decideBookRewrite(editor, 'accept');
+                setRewriteSession(null);
+              }}
               onMouseDown={(event) => event.preventDefault()}
             >
               <CheckIcon /> Accept
@@ -4442,7 +4670,10 @@ function BookReader({
               className="h-6 rounded-full px-2.5 text-xs"
               size="sm"
               variant="ghost"
-              onClick={() => decideBookRewrite(editor, 'reject')}
+              onClick={() => {
+                decideBookRewrite(editor, 'reject');
+                setRewriteSession(null);
+              }}
               onMouseDown={(event) => event.preventDefault()}
             >
               <XIcon /> Reject
@@ -4466,7 +4697,7 @@ function BookReader({
           style={
             paged && !printing
               ? {
-                  height: PAGE_H,
+                  height: pageH,
                   transform: formatBookTransform(
                     scale,
                     initialCoverShiftPx(stage, spread)
@@ -4508,7 +4739,7 @@ function BookReader({
                 data-slot="book-shadow"
                 style={
                   isCoverShadowConfined(stage, spread)
-                    ? { left: PAGE_W, width: PAGE_W }
+                    ? { left: pageW, width: pageW }
                     : { insetInline: 0 }
                 }
               />
@@ -4528,8 +4759,8 @@ function BookReader({
             style={
               paged && !printing
                 ? ({
-                    '--page-h': `${PAGE_H}px`,
-                    '--page-w': `${PAGE_W}px`,
+                    '--page-h': `${pageH}px`,
+                    '--page-w': `${pageW}px`,
                     left: liveLeft,
                   } as React.CSSProperties)
                 : undefined
@@ -4546,7 +4777,7 @@ function BookReader({
               ref={frameRef}
               style={
                 paged && !printing
-                  ? { marginInline: -8, width: PAGE_W + 16 }
+                  ? { marginInline: -8, width: pageW + 16 }
                   : undefined
               }
               onScroll={(event) => {
@@ -4591,8 +4822,8 @@ function BookReader({
               <EditorContent
                 aria-label={`${asset.title} by ${asset.author}`}
                 className={cn(
-                  'relative w-full cursor-text select-text overflow-x-hidden selection:bg-(--book-accent)/22 focus-visible:outline-none [print-color-adjust:exact]',
-                  BOOK_TYPE_CLASS,
+                  'relative w-full cursor-text select-text overflow-x-hidden whitespace-pre-wrap break-words selection:bg-(--book-accent)/22 focus-visible:outline-none [print-color-adjust:exact]',
+                  getBookTypeClass(compact),
                   'caret-(--book-accent)'
                 )}
                 disableDefaultStyles
@@ -4612,7 +4843,7 @@ function BookReader({
                 )}
                 ref={partnerRef}
                 role="presentation"
-                style={{ left: PAGE_W - liveLeft, width: PAGE_W }}
+                style={{ left: pageW - liveLeft, width: pageW }}
                 onPointerDown={(event) =>
                   handleSpreadPointerDown(event, 'partner')
                 }
@@ -4621,6 +4852,7 @@ function BookReader({
                   <Bookplate
                     asset={asset}
                     loading={loading}
+                    pending={pending}
                     onDarcy={() =>
                       darcyChapter !== undefined &&
                       jumpToBlock(darcyChapter.blockIndex)
@@ -4653,8 +4885,8 @@ function BookReader({
                   )}
                   style={
                     {
-                      '--page-h': `${PAGE_H}px`,
-                      '--page-w': `${PAGE_W}px`,
+                      '--page-h': `${pageH}px`,
+                      '--page-w': `${pageW}px`,
                       left: liveLeft,
                     } as React.CSSProperties
                   }
@@ -4664,6 +4896,46 @@ function BookReader({
                     hidden={openingPages.has(activePage)}
                     pageIndex={activePage}
                   />
+                  {showInlineReview && (
+                    <div
+                      className="pointer-events-auto absolute z-20 flex items-center gap-0.5 rounded-full border border-border/80 bg-background/95 p-0.5 font-sans shadow-sm backdrop-blur-xs print:hidden"
+                      data-slot="book-inline-review"
+                      ref={inlineReviewRef}
+                      style={{
+                        left: pageGeometry.margins.left,
+                        top: pageGeometry.margins.top,
+                      }}
+                    >
+                      <Button
+                        className="h-6 rounded-full px-2.5 text-xs"
+                        size="sm"
+                        onClick={() => {
+                          decideBookRewrite(editor, 'accept');
+                          setRewriteSession(null);
+                        }}
+                        onMouseDown={(event) => event.preventDefault()}
+                      >
+                        <CheckIcon /> Accept
+                      </Button>
+                      <Button
+                        className="h-6 rounded-full px-2.5 text-xs"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          decideBookRewrite(editor, 'reject');
+                          setRewriteSession(null);
+                        }}
+                        onMouseDown={(event) => event.preventDefault()}
+                      >
+                        <XIcon /> Reject
+                      </Button>
+                      {rewritePageDelta !== 0 && (
+                        <span className="border-s border-border/70 ps-2 pe-2.5 text-[11px] font-medium whitespace-nowrap text-(--book-accent) tabular-nums">
+                          {`${rewritePageDelta > 0 ? '+' : ''}${rewritePageDelta} ${Math.abs(rewritePageDelta) === 1 ? 'page' : 'pages'}`}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {spread && <SpineShade pageIndex={activePage} />}
                 </div>
               )}
@@ -4679,7 +4951,7 @@ function BookReader({
               <>
                 <div
                   className="pointer-events-none absolute inset-y-0 left-0 z-10 *:pointer-events-auto print:hidden"
-                  style={{ width: PAGE_W }}
+                  style={{ width: pageW }}
                 >
                   {edgeStrip('left')}
                 </div>
@@ -4687,7 +4959,7 @@ function BookReader({
                   null && (
                   <div
                     className="pointer-events-none absolute inset-y-0 right-0 z-10 *:pointer-events-auto print:hidden"
-                    style={{ width: PAGE_W }}
+                    style={{ width: pageW }}
                   >
                     {edgeStrip('right')}
                   </div>
@@ -4698,6 +4970,8 @@ function BookReader({
               <TurnLayer
                 key={turn.id}
                 pageCount={pageCount}
+                pageHeight={pageH}
+                pageWidth={pageW}
                 renderFace={renderFace}
                 scale={scale}
                 spread={spread}
@@ -4715,6 +4989,7 @@ function BookReader({
                 drag={cover.drag}
                 key={`${cover.phase}:${cover.drag ? cover.drag.pointerId : 'auto'}`}
                 mode={cover.phase}
+                pageWidth={pageW}
                 scale={scale}
                 spread={spread}
                 onOpenStart={() => dispatchStage({ type: 'reveal-cover' })}
@@ -4726,6 +5001,23 @@ function BookReader({
           </div>
         </div>
       </div>
+
+      {!spread && !coverMode && !pending && !printing && activePage === 0 && (
+        <div className="flex shrink-0 items-center justify-center px-3 pt-0.5 pb-2 print:hidden">
+          <Button
+            className="h-9 rounded-full bg-(--book-ink) px-4 text-xs font-medium text-(--book-paper) shadow-sm hover:bg-(--book-ink)/90"
+            size="sm"
+            onClick={() => {
+              const preset = BOOK_REWRITE_PRESETS[0];
+
+              if (preset) runRewrite(preset);
+            }}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            <PlateAiIcon /> Rewrite Page 1 &amp; watch reflow
+          </Button>
+        </div>
+      )}
 
       <ForeEdgeScrubber
         activePage={activePage}
@@ -4740,10 +5032,11 @@ function BookReader({
 
       <Sheet open={tocOpen} onOpenChange={setOverlayOpen('toc')}>
         <SheetContent
-          className={cn('w-[340px] gap-0 p-0 sm:max-w-[340px]', dark && 'dark')}
+          className={cn('w-[380px] gap-0 p-0 sm:max-w-[380px]', dark && 'dark')}
           data-book-portal="true"
           side="left"
           onCloseAutoFocus={(event) => event.preventDefault()}
+          onOpenAutoFocus={(event) => event.preventDefault()}
         >
           <SheetHeader className="border-b">
             <SheetTitle className="font-serif text-lg font-normal">
@@ -4763,7 +5056,7 @@ function BookReader({
                     aria-current={
                       chapter.number === activeChapter ? 'true' : undefined
                     }
-                    className="flex w-full items-baseline gap-3 rounded-md px-2.5 py-2 text-left hover:bg-accent aria-[current=true]:bg-accent"
+                    className="group flex w-full items-baseline gap-3 rounded-md px-2.5 py-2 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=true]:bg-accent"
                     key={chapter.id}
                     type="button"
                     onClick={() => {
@@ -4773,11 +5066,11 @@ function BookReader({
                       );
                     }}
                   >
-                    <span className="w-12 shrink-0 font-serif text-xs text-muted-foreground">
+                    <span className="w-11 shrink-0 font-serif text-xs text-muted-foreground group-aria-[current=true]:font-medium group-aria-[current=true]:text-(--book-accent)">
                       {chapter.roman}
                     </span>
-                    <span className="min-w-0 flex-1 truncate font-serif text-[13px]">
-                      {chapter.preview}
+                    <span className="line-clamp-2 min-w-0 flex-1 font-serif text-[13px] leading-snug">
+                      {chapter.preview.replace(/\s*(?:\.{3}|…)\s*$/u, '')}
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                       {page + 1}
