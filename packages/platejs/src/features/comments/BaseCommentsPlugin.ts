@@ -957,7 +957,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   let lastNotifiedSnapshot = state.snapshot;
   let savedAnchorTokens = new Map<string, Anchor<Range> | CommentAnchor>();
   let loadIssues: readonly CommentsLoadIssue[] = [];
-  let snapshotOrphanIds: readonly string[] = [];
   let announcedOrphanIds: readonly string[] = [];
 
   const deliver = <TArgs extends unknown[]>(
@@ -1079,23 +1078,31 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     return saved;
   };
 
-  const currentIssues = () => {
-    snapshotOrphanIds = orphanIdsNow();
-    return Object.freeze([
+  const snapshotOrphanIdsOf = (snapshot: CommentsSnapshot): string[] => {
+    const ids: string[] = [];
+    for (const issue of snapshot.issues) {
+      if (issue.code === 'orphan-anchor' && issue.id !== null) {
+        ids.push(issue.id);
+      }
+    }
+    return ids;
+  };
+
+  const currentIssues = () =>
+    Object.freeze([
       ...loadIssues,
-      ...snapshotOrphanIds.map((id) => ({
+      ...orphanIdsNow().map((id) => ({
         code: 'orphan-anchor' as const,
         id,
       })),
     ]);
-  };
   const notifySnapshotIfChanged = () => {
     if (state.destroyed || state.snapshot === lastNotifiedSnapshot) return;
     lastNotifiedSnapshot = state.snapshot;
     deliver(snapshotListeners, 'snapshot-listener');
   };
   const refreshIssues = () => {
-    if (!sameIds(orphanIdsNow(), snapshotOrphanIds)) {
+    if (!sameIds(orphanIdsNow(), snapshotOrphanIdsOf(state.snapshot))) {
       state.snapshot = Object.freeze({
         ...state.snapshot,
         issues: currentIssues(),
@@ -1106,15 +1113,16 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   const announceAnchors = () => {
     if (state.destroyed) return;
     refreshIssues();
+    const currentOrphanIds = snapshotOrphanIdsOf(state.snapshot);
     const next = anchorsToSave();
     if (
-      sameIds(snapshotOrphanIds, announcedOrphanIds) &&
+      sameIds(currentOrphanIds, announcedOrphanIds) &&
       next.size === savedAnchorTokens.size &&
       [...next].every(([id, token]) => savedAnchorTokens.get(id) === token)
     ) {
       return;
     }
-    announcedOrphanIds = snapshotOrphanIds;
+    announcedOrphanIds = currentOrphanIds;
     savedAnchorTokens = next;
     deliver(anchorListeners, 'snapshot-listener');
   };
@@ -1186,23 +1194,16 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     stopTransactionGuard = registerEditorTransactionGuard(
       editor,
       ({ before, commit }) => {
-        if (state.destroyed || (anchors.size === 0 && orphans.size === 0)) {
+        if (state.destroyed) {
           return undefined;
         }
-        const isSnapshot = commit.tags.includes('collaboration-snapshot');
-        let needsNamedRootBefore = false;
-        if (!isSnapshot && commit.changed.hasAny('document')) {
-          for (const anchor of anchors.values()) {
-            if (
-              anchor.root !== undefined &&
-              commit.changed.has('document', anchor.root)
-            ) {
-              needsNamedRootBefore = true;
-              break;
-            }
-          }
-          if (!needsNamedRootBefore) {
-            for (const anchor of orphans.values()) {
+        const onOwnRecordCommitted = storage.observeOwnRecordGuard?.(commit);
+        let captureBefore = false;
+        if (anchors.size > 0 || orphans.size > 0) {
+          const isSnapshot = commit.tags.includes('collaboration-snapshot');
+          let needsNamedRootBefore = false;
+          if (!isSnapshot && commit.changed.hasAny('document')) {
+            for (const anchor of anchors.values()) {
               if (
                 anchor.root !== undefined &&
                 commit.changed.has('document', anchor.root)
@@ -1211,13 +1212,28 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 break;
               }
             }
+            if (!needsNamedRootBefore) {
+              for (const anchor of orphans.values()) {
+                if (
+                  anchor.root !== undefined &&
+                  commit.changed.has('document', anchor.root)
+                ) {
+                  needsNamedRootBefore = true;
+                  break;
+                }
+              }
+            }
           }
+          captureBefore = isSnapshot || needsNamedRootBefore;
         }
-        if (!isSnapshot && !needsNamedRootBefore) {
+        if (!onOwnRecordCommitted && !captureBefore) {
           return undefined;
         }
         return () => {
-          pendingBeforeDocument = { before, version: commit.version };
+          onOwnRecordCommitted?.();
+          if (captureBefore) {
+            pendingBeforeDocument = { before, version: commit.version };
+          }
         };
       }
     );
@@ -2324,7 +2340,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       });
     }
     initialComments = null;
-    announcedOrphanIds = snapshotOrphanIds;
+    announcedOrphanIds = snapshotOrphanIdsOf(state.snapshot);
     lastNotifiedSnapshot = state.snapshot;
     savedAnchorTokens = anchorsToSave();
     ensureCommitSubscription();
@@ -2339,7 +2355,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       state.snapshot.visibleThreadIds,
       threadIds.filter((key) => !threads.get(key)?.resolution)
     );
-    const issuesChanged = !sameIds(orphanIdsNow(), snapshotOrphanIds);
+    const issuesChanged = !sameIds(
+      orphanIdsNow(),
+      snapshotOrphanIdsOf(state.snapshot)
+    );
     const nextIssues = issuesChanged ? currentIssues() : state.snapshot.issues;
     if (
       options.handoff ||

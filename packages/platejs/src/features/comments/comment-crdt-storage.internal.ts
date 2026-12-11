@@ -90,8 +90,8 @@ export const createCrdtCommentStorage = (
 ): CommentStorageAdapter => {
   const { editor, state } = ctx;
 
-  const localWriteToken = Symbol('comments.local-record-write');
-  let suppressNextProposeOnlyCommit = false;
+  const activeWriteAttempts = new Map<symbol, { admitted: boolean }>();
+  let activeProposeOnlyAttempt: { admitted: boolean } | null = null;
   const crdtThreadIds = new Set<string>();
   const threadGenerations = new Map<string, string>();
   const messageThreadIds = new Map<string, string>();
@@ -263,6 +263,7 @@ export const createCrdtCommentStorage = (
       const nextMsgsById = new Map(canonical.messages.map((m) => [m.id, m]));
 
       const threadSet: {
+        anchor?: EditorJsonValue;
         data?: EditorJsonValue;
         excerpt?: string;
         resolution?: EditorJsonValue;
@@ -278,6 +279,14 @@ export const createCrdtCommentStorage = (
       }
       if (previous.excerpt !== canonical.excerpt) {
         threadSet.excerpt = canonical.excerpt;
+      }
+      if (
+        !needsMaterialize &&
+        canonical.target.type === 'range' &&
+        encodedAnchor &&
+        !isEqual(existingRec.anchor, encodedAnchor)
+      ) {
+        threadSet.anchor = encodedAnchor;
       }
 
       const added = buildOrderedMessageWrites(
@@ -391,18 +400,21 @@ export const createCrdtCommentStorage = (
 
       let wroteThroughHistory = false;
       if (historyRecord) {
+        const writeToken = Symbol('comments.local-record-write');
+        const attempt = { admitted: false };
+        activeWriteAttempts.set(writeToken, attempt);
         try {
           const histResult = ctx.recordHistoryStep(
             commandEditor,
             historyRecord,
             (tx) => {
-              tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, localWriteToken);
+              tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, writeToken);
               applyCrdtOps(tx);
             }
           );
           if (histResult !== null) {
             wroteThroughHistory = true;
-            if (histResult.status !== 'recorded') {
+            if (histResult.status !== 'recorded' && !attempt.admitted) {
               return rejectWrite(
                 typeof histResult.reason === 'string'
                   ? histResult.reason
@@ -411,30 +423,53 @@ export const createCrdtCommentStorage = (
             }
           }
         } catch (error) {
-          return rejectWrite(readRefusalCode(error));
+          if (!attempt.admitted) {
+            return rejectWrite(readRefusalCode(error));
+          }
+          wroteThroughHistory = true;
+        } finally {
+          activeWriteAttempts.delete(writeToken);
         }
       }
 
       if (!wroteThroughHistory) {
         const proposeOnlyWrite = isProposeOnlyView(writeEditor);
+        const writeToken = Symbol('comments.local-record-write');
+        const attempt = { admitted: false };
+        if (proposeOnlyWrite) {
+          activeProposeOnlyAttempt = attempt;
+        } else {
+          activeWriteAttempts.set(writeToken, attempt);
+        }
         try {
-          if (proposeOnlyWrite) suppressNextProposeOnlyCommit = true;
           const updateResult = writeEditor.update.result((tx) => {
             tx.tags.add('history-skip');
             if (!proposeOnlyWrite) {
-              tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, localWriteToken);
+              tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, writeToken);
             }
             applyCrdtOps(tx);
           });
-          if (updateResult.status === 'refused') {
+          if (updateResult.status === 'refused' && !attempt.admitted) {
             return rejectWrite(readRefusalCode(updateResult.refusal));
           }
         } catch (error) {
-          return rejectWrite(readRefusalCode(error));
+          if (!attempt.admitted) {
+            return rejectWrite(readRefusalCode(error));
+          }
         } finally {
-          suppressNextProposeOnlyCommit = false;
+          if (proposeOnlyWrite) {
+            if (activeProposeOnlyAttempt === attempt) {
+              activeProposeOnlyAttempt = null;
+            }
+          } else {
+            activeWriteAttempts.delete(writeToken);
+          }
         }
       }
+    }
+
+    if (state.destroyed) {
+      return { status: 'stale' };
     }
 
     if (nextCrdtTracked) {
@@ -465,6 +500,7 @@ export const createCrdtCommentStorage = (
     const affectedThreadIds = new Set<string>();
     const threadRecordChangedIds = new Set<string>();
     if (fullSync) {
+      messageThreadIds.clear();
       for (const id of editor.read.records.ids(commentThreadsRecordSet)) {
         affectedThreadIds.add(id);
         if (isSnapshotCommit) threadRecordChangedIds.add(id);
@@ -515,6 +551,9 @@ export const createCrdtCommentStorage = (
         crdtThreadIds.delete(id);
         threadGenerations.delete(id);
         lastReconciledCrdtAnchors.delete(id);
+        for (const [msgKey, mappedThreadId] of messageThreadIds) {
+          if (mappedThreadId === id) messageThreadIds.delete(msgKey);
+        }
         stageTransitionEntry(ctx, tx, {
           clearOrphan: true,
           id,
@@ -529,8 +568,18 @@ export const createCrdtCommentStorage = (
         messageRecordKeys,
         thread,
       } = materialized;
+      const previousGeneration = threadGenerations.get(id);
       crdtThreadIds.add(id);
       threadGenerations.set(id, generation);
+      if (
+        !fullSync &&
+        previousGeneration !== undefined &&
+        previousGeneration !== generation
+      ) {
+        for (const [msgKey, mappedThreadId] of messageThreadIds) {
+          if (mappedThreadId === id) messageThreadIds.delete(msgKey);
+        }
+      }
       for (const key of messageRecordKeys) messageThreadIds.set(key, id);
 
       const existing = state.threads.get(id);
@@ -687,10 +736,14 @@ export const createCrdtCommentStorage = (
     const appliedPatches: Array<
       Readonly<{ anchor: CommentAnchor; id: string }>
     > = [];
+    const writeToken = Symbol('comments.local-record-write');
+    const attempt = { admitted: false };
+    activeWriteAttempts.set(writeToken, attempt);
+    let committed = false;
     try {
       const updateResult = editor.update.result((tx) => {
         tx.tags.add('history-skip');
-        tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, localWriteToken);
+        tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, writeToken);
         for (const patch of patches) {
           if (editor.read.records.has(commentThreadsRecordSet, patch.id)) {
             tx.records.patch(commentThreadsRecordSet, patch.id, {
@@ -700,14 +753,18 @@ export const createCrdtCommentStorage = (
           }
         }
       });
-      if (updateResult.status === 'committed') {
-        for (const { anchor, id } of appliedPatches) {
-          state.lastEncodedAnchors.set(id, anchor);
-          lastReconciledCrdtAnchors.set(id, anchor);
-        }
-      }
+      committed = updateResult.status === 'committed' || attempt.admitted;
     } catch {
-      // Best-effort anchor refresh; live anchor remains mapped locally.
+      committed = attempt.admitted;
+    } finally {
+      activeWriteAttempts.delete(writeToken);
+    }
+    if (committed && !state.destroyed) {
+      for (const { anchor, id } of appliedPatches) {
+        if (!crdtThreadIds.has(id)) continue;
+        state.lastEncodedAnchors.set(id, anchor);
+        lastReconciledCrdtAnchors.set(id, anchor);
+      }
     }
   };
 
@@ -717,14 +774,24 @@ export const createCrdtCommentStorage = (
     },
     commit: commitMutation,
     consumeOwnRecordWrite: (commit) => {
-      const consumedProposeOnlyWrite = suppressNextProposeOnlyCommit;
-      if (consumedProposeOnlyWrite) suppressNextProposeOnlyCommit = false;
-      return (
-        consumedProposeOnlyWrite ||
-        commit.annotations[LOCAL_COMMENT_RECORD_WRITE.key] === localWriteToken
-      );
+      if (activeProposeOnlyAttempt) {
+        activeProposeOnlyAttempt.admitted = true;
+        activeProposeOnlyAttempt = null;
+        return true;
+      }
+      const token = commit.annotations[LOCAL_COMMENT_RECORD_WRITE.key];
+      if (typeof token === 'symbol') {
+        const attempt = activeWriteAttempts.get(token);
+        if (attempt) {
+          attempt.admitted = true;
+          return true;
+        }
+      }
+      return false;
     },
     destroy: () => {
+      activeWriteAttempts.clear();
+      activeProposeOnlyAttempt = null;
       crdtThreadIds.clear();
       threadGenerations.clear();
       messageThreadIds.clear();
@@ -739,6 +806,24 @@ export const createCrdtCommentStorage = (
       !isOwnRecordWrite &&
       (commit.changed.hasAny('records') || isSnapshotCommit || isReplaceCommit),
     initializeFromRecords,
+    observeOwnRecordGuard: (commit) => {
+      if (activeProposeOnlyAttempt) {
+        const attempt = activeProposeOnlyAttempt;
+        return () => {
+          attempt.admitted = true;
+        };
+      }
+      const token = commit.annotations[LOCAL_COMMENT_RECORD_WRITE.key];
+      if (typeof token === 'symbol') {
+        const attempt = activeWriteAttempts.get(token);
+        if (attempt) {
+          return () => {
+            attempt.admitted = true;
+          };
+        }
+      }
+      return undefined;
+    },
     reconcileCommit,
     refreshAnchorsAfterLocalEdit,
     storedRevision,

@@ -138,6 +138,7 @@ export type CommentStorageAdapter = Readonly<{
     isReplaceCommit: boolean
   ) => boolean;
   initializeFromRecords?: () => boolean;
+  observeOwnRecordGuard?: (commit: EditorCommit) => (() => void) | undefined;
   reconcileCommit?: (
     commit: EditorCommit,
     isReplaceCommit: boolean,
@@ -214,7 +215,9 @@ export type StagedCommentTransition = {
   hasChanges: boolean;
   idsToPrune: Set<string>;
   prevComposer: PendingComposer | null;
+  prevOrphans: Array<readonly [string, Anchor<Range>]> | null;
   prevSnapshot: CommentsSnapshot;
+  prevUnresolved: Array<readonly [string, CommentAnchor]> | null;
   priorById: Map<string, PriorThreadState>;
   visibilityChangedIds: Set<string>;
 };
@@ -453,7 +456,19 @@ export const beginTransition = (
   hasChanges: false,
   idsToPrune: new Set(),
   prevComposer: ctx.state.composer,
+  prevOrphans:
+    ctx.state.orphans.size > 0 ? [...ctx.state.orphans.entries()] : null,
   prevSnapshot: ctx.state.snapshot,
+  prevUnresolved:
+    ctx.state.unresolvedAnchors.size() > 0
+      ? (() => {
+          const entries: Array<readonly [string, CommentAnchor]> = [];
+          ctx.state.unresolvedAnchors.forEach((anchor, id) => {
+            entries.push([id, anchor]);
+          });
+          return entries;
+        })()
+      : null,
   priorById: new Map(),
   visibilityChangedIds: new Set(),
 });
@@ -665,15 +680,50 @@ export const rollbackTransition = (
       state.trackedAnchorIds.delete(anchor);
     }
   }
+  let threadDeleted = false;
   for (const [id, prior] of tx.priorById) {
+    if (prior.thread !== undefined && !state.threads.has(id)) {
+      threadDeleted = true;
+    }
     restoreOptionalMap(state.threads, id, prior.thread);
     restoreOptionalMap(state.anchors, id, prior.anchor);
     if (prior.anchor) state.trackedAnchorIds.set(prior.anchor, id);
-    restoreOptionalMap(state.orphans, id, prior.orphan);
-    if (prior.orphan) state.trackedAnchorIds.set(prior.orphan, id);
-    restoreOptionalMap(state.unresolvedAnchors, id, prior.unresolved);
+    if (tx.prevOrphans === null) {
+      restoreOptionalMap(state.orphans, id, prior.orphan);
+      if (prior.orphan) state.trackedAnchorIds.set(prior.orphan, id);
+    }
+    if (tx.prevUnresolved === null) {
+      restoreOptionalMap(state.unresolvedAnchors, id, prior.unresolved);
+    }
     restoreOptionalMap(state.lastEncodedAnchors, id, prior.lastEncoded);
     restoreOptionalMap(state.lastLiveRanges, id, prior.lastLiveRange);
+  }
+  if (
+    threadDeleted &&
+    tx.prevSnapshot.threadIds.length === state.threads.size
+  ) {
+    const ordered: Array<readonly [string, CommentThread]> = [];
+    for (const id of tx.prevSnapshot.threadIds) {
+      const thread = state.threads.get(id);
+      if (thread) ordered.push([id, thread]);
+    }
+    if (ordered.length === state.threads.size) {
+      state.threads.clear();
+      for (const [id, thread] of ordered) state.threads.set(id, thread);
+    }
+  }
+  if (tx.prevOrphans !== null) {
+    state.orphans.clear();
+    for (const [id, anchor] of tx.prevOrphans) {
+      state.orphans.set(id, anchor);
+      state.trackedAnchorIds.set(anchor, id);
+    }
+  }
+  if (tx.prevUnresolved !== null) {
+    state.unresolvedAnchors.clear();
+    for (const [id, anchor] of tx.prevUnresolved) {
+      state.unresolvedAnchors.set(id, anchor);
+    }
   }
   state.composer = tx.prevComposer;
   state.snapshot = tx.prevSnapshot;
