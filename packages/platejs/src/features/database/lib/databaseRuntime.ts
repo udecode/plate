@@ -54,6 +54,7 @@ import {
   reorderDatabaseSnapshotViews,
   updateDatabaseSnapshotView,
   viewConfigToPatch,
+  viewPatchMergeKey,
 } from './databaseViewConfig';
 
 const UNANSWERED_MESSAGE = 'The save did not answer, so it was not kept.';
@@ -300,9 +301,11 @@ type AbortReconcileState = {
 };
 
 type RuntimeActionInput = {
-  forward?: Promise<boolean>;
+  forward?: Promise<boolean> | (() => Promise<boolean>);
   keys: readonly string[];
   label: string;
+  mergeKey?: string;
+  mergeWindowMs?: number;
   redo: (
     signal: AbortSignal,
     context: DatabaseHistoryActionContext
@@ -313,45 +316,46 @@ type RuntimeActionInput = {
   ) => Promise<DatabaseHistoryActionStatus | undefined> | Promise<void>;
 };
 
+type CoalescedBatch = {
+  actionId: string;
+  inFlight: number;
+  lastAcceptedRedo: RuntimeActionInput['redo'] | null;
+  succeeded: number;
+  tail: Promise<void>;
+};
+
 type CommitSubscriptionEntry = {
   count: number;
   unsubscribe: () => void;
 };
 
-const defaultClassifyError = (error: unknown): DatabaseHistoryError => {
-  if (error instanceof DatabaseModelError) {
-    return { kind: 'blocked', reason: error.message };
-  }
-
-  return { kind: 'unanswered' };
-};
+const defaultClassifyError = (error: unknown): DatabaseHistoryError =>
+  error instanceof DatabaseModelError
+    ? { kind: 'blocked', reason: error.message }
+    : { kind: 'unanswered' };
 
 const deepEqual = (a: unknown, b: unknown): boolean => {
   if (Object.is(a, b)) return true;
-  if (
-    typeof a !== 'object' ||
-    typeof b !== 'object' ||
-    a === null ||
-    b === null
-  ) {
-    return false;
-  }
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-      return false;
-    }
-    return a.every((item, idx) => deepEqual(item, b[idx]));
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, idx) => deepEqual(item, b[idx]))
+    );
   }
   const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  return keysA.every(
-    (key) =>
-      Object.hasOwn(b, key) &&
-      deepEqual(
-        (a as Record<string, unknown>)[key],
-        (b as Record<string, unknown>)[key]
-      )
+  return (
+    keysA.length === Object.keys(b).length &&
+    keysA.every(
+      (key) =>
+        Object.hasOwn(b, key) &&
+        deepEqual(
+          (a as Record<string, unknown>)[key],
+          (b as Record<string, unknown>)[key]
+        )
+    )
   );
 };
 
@@ -383,6 +387,7 @@ export function createDatabaseRuntime(
   const isOnline = options.isOnline ?? (() => true);
   const queues = new Map<string, QueueState>();
   const abortReconciles = new Map<string, AbortReconcileState>();
+  const coalescedBatches = new Map<string, CoalescedBatch>();
   const listeners = new Set<() => void>();
   const registeredEditors = new WeakMap<Editor, () => void>();
   const editorUnregisters = new Set<() => void>();
@@ -544,30 +549,6 @@ export function createDatabaseRuntime(
     if (disposed) return;
     options.patchSnapshot(databaseId, update, { cancelRefetch });
   };
-
-  const runRawRpc = async <T>(
-    databaseId: string,
-    fn: (signal: AbortSignal) => Promise<T>,
-    signal?: AbortSignal
-  ): Promise<T> => {
-    await options.transport.beforeRequest?.(databaseId);
-    const timeout = AbortSignal.timeout(abortMs);
-    const effectiveSignal = signal
-      ? AbortSignal.any([signal, timeout])
-      : timeout;
-    return fn(effectiveSignal);
-  };
-
-  const enqueueRpc = <T>(
-    databaseId: string,
-    fn: (signal: AbortSignal) => Promise<T>
-  ): Promise<T> =>
-    enqueueInternal(databaseId, () => runRawRpc(databaseId, fn)).catch(
-      (error: unknown) => {
-        notifyWriteError(error);
-        throw error;
-      }
-    );
 
   const sendWrite = async (
     request: DatabaseRuntimeWriteInput & {
@@ -819,57 +800,130 @@ export function createDatabaseRuntime(
     const getDb = () => options.getSnapshot(databaseId);
     const patch = (update: (database: DatabaseSnapshot) => DatabaseSnapshot) =>
       patchSnapshot(databaseId, update, true);
-
-    const recordDbAction = (input: RuntimeActionInput): string | null => {
-      if (!options.history) return null;
-      return options.history.record(
-        history.createAction({
-          databaseId,
-          forward: input.forward,
-          keys: input.keys,
-          label: input.label,
-          redo: (signal, actionContext) => input.redo(signal, actionContext),
-          scopeKey: context.scopeKey?.(),
-          undo: (signal, actionContext) => input.undo(signal, actionContext),
-        })
-      );
+    const rpc = async <T>(
+      fn: (signal: AbortSignal) => Promise<T>,
+      signal?: AbortSignal
+    ): Promise<T> => {
+      await options.transport.beforeRequest?.(databaseId);
+      return fn(signal ?? AbortSignal.timeout(abortMs));
     };
+    const enqueue = <T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> =>
+      enqueueInternal(databaseId, () => rpc(fn)).catch((error: unknown) => {
+        notifyWriteError(error);
+        throw error;
+      });
+    const runOnline = async <T>(
+      fallback: T,
+      fn: () => Promise<T>
+    ): Promise<T> => {
+      if (checkOfflineWithNotice()) return fallback;
+      try {
+        return await fn();
+      } catch {
+        return fallback;
+      }
+    };
+    const replayPatch = async (
+      applyLocal: () => void,
+      send: (signal: AbortSignal) => Promise<unknown>,
+      signal: AbortSignal
+    ) => {
+      applyLocal();
+      await rpc(send, signal);
+    };
+
+    const recordDbAction = (input: RuntimeActionInput): string | null =>
+      options.history
+        ? options.history.record(
+            history.createAction({
+              ...input,
+              databaseId,
+              scopeKey: context.scopeKey?.(),
+            })
+          )
+        : null;
 
     const trackOptimistic = (
       run: Promise<unknown>,
       action?: Omit<RuntimeActionInput, 'forward'>
     ) => {
-      let actionId: string | null = null;
-      let failed = false;
-      const forward = run
-        .then(() => true)
-        .catch(() => {
-          failed = true;
-          if (actionId) options.history?.remove(actionId);
-          return false;
-        });
-      if (action && options.history) {
-        actionId = recordDbAction({ ...action, forward });
-        if (failed && actionId) options.history.remove(actionId);
+      if (!action || !options.history) {
+        void run.catch(() => {});
+        return;
       }
+
+      const { mergeKey } = action;
+      const prev = mergeKey ? coalescedBatches.get(mergeKey) : undefined;
+      let batch!: CoalescedBatch;
+      const redoFn = action.redo;
+      const waitForward = async () => {
+        while (batch.inFlight > 0) {
+          await batch.tail;
+        }
+        return batch.succeeded > 0;
+      };
+      const recordedId = recordDbAction({
+        ...action,
+        forward: waitForward,
+        redo: (signal, actionContext) =>
+          batch.lastAcceptedRedo
+            ? batch.lastAcceptedRedo(signal, actionContext)
+            : Promise.resolve('skipped' as const),
+      });
+      if (!recordedId) {
+        void run.catch(() => {});
+        return;
+      }
+
+      if (prev && prev.actionId === recordedId) {
+        batch = prev;
+        batch.inFlight += 1;
+      } else {
+        batch = {
+          actionId: recordedId,
+          inFlight: 1,
+          lastAcceptedRedo: null,
+          succeeded: 0,
+          tail: Promise.resolve(),
+        };
+        if (mergeKey) coalescedBatches.set(mergeKey, batch);
+      }
+
+      const step = run
+        .then(
+          () => {
+            batch.succeeded += 1;
+            batch.lastAcceptedRedo = redoFn;
+          },
+          () => {}
+        )
+        .finally(() => {
+          batch.inFlight -= 1;
+          if (batch.inFlight > 0) return;
+          batch.tail = Promise.resolve();
+          if (batch.succeeded === 0) {
+            if (mergeKey && coalescedBatches.get(mergeKey) === batch) {
+              coalescedBatches.delete(mergeKey);
+            }
+            options.history?.remove(batch.actionId);
+          }
+        });
+      batch.tail = batch.tail.then(
+        () => step,
+        () => step
+      );
     };
 
     const replayArchiveRows = async (
       rowIds: readonly string[],
       signal: AbortSignal
     ): Promise<DatabaseRuntimeArchiveResult | 'blocked' | 'skipped'> => {
-      if (rowIds.length === 0) return 'skipped';
-      if (checkOfflineWithNotice()) return 'blocked';
-      if (signal.aborted) return 'skipped';
+      if (rowIds.length === 0 || signal.aborted) return 'skipped';
 
       patch((db) => archiveDatabaseSnapshotRows(db, rowIds));
-      const result = await runRawRpc(
-        databaseId,
-        (effectiveSignal) =>
-          options.transport.archiveRows(
-            { databaseId, rowIds: [...rowIds] },
-            effectiveSignal
-          ),
+      const result = await rpc(
+        (s) =>
+          options.transport.archiveRows({ databaseId, rowIds: [...rowIds] }, s),
         signal
       );
       markDrainReload(databaseId, {
@@ -884,20 +938,17 @@ export function createDatabaseRuntime(
       batchId: string | null | undefined,
       signal: AbortSignal
     ): Promise<DatabaseHistoryActionStatus> => {
-      if (rowIds.length === 0) return 'skipped';
-      if (checkOfflineWithNotice()) return 'blocked';
-      if (signal.aborted) return 'skipped';
+      if (rowIds.length === 0 || signal.aborted) return 'skipped';
 
-      const restored = await runRawRpc(
-        databaseId,
-        (effectiveSignal) =>
+      const restored = await rpc(
+        (s) =>
           options.transport.restoreRows(
             {
               ...(batchId ? { batchId } : {}),
               databaseId,
               rowIds: [...rowIds],
             },
-            effectiveSignal
+            s
           ),
         signal
       );
@@ -928,6 +979,7 @@ export function createDatabaseRuntime(
       change: SchemaChange,
       recordHistory: boolean
     ) => {
+      if (checkOfflineWithNotice()) return false;
       const current = getDb();
       if (!current) return false;
 
@@ -985,16 +1037,15 @@ export function createDatabaseRuntime(
             savedDeletedCells.length > 0
               ? savedDeletedCells
               : undefined;
-          const res = await runRawRpc(
-            databaseId,
-            (effectiveSignal) =>
+          const res = await rpc(
+            (s) =>
               options.transport.changeSchema(
                 {
                   change: step,
                   databaseId,
                   ...(restoreCells ? { restoreCells } : {}),
                 },
-                effectiveSignal
+                s
               ),
             signal
           );
@@ -1006,8 +1057,8 @@ export function createDatabaseRuntime(
       };
 
       trackOptimistic(
-        enqueueRpc(databaseId, (signal) =>
-          options.transport.changeSchema({ change, databaseId }, signal)
+        enqueue((s) =>
+          options.transport.changeSchema({ change, databaseId }, s)
         ).then((res) => {
           if (res.deletedCells) savedDeletedCells = res.deletedCells;
         }),
@@ -1015,6 +1066,11 @@ export function createDatabaseRuntime(
           ? {
               keys: schemaChangeHistoryKeys(databaseId, change),
               label: labelForSchemaChange(change),
+              ...(change.type === 'moveProperty'
+                ? {
+                    mergeKey: `db:schema:move:${databaseId}\0${change.propertyId}`,
+                  }
+                : {}),
               redo: (signal, actionContext) =>
                 replayChanges([change], false, signal, actionContext),
               undo: (signal, actionContext) =>
@@ -1041,9 +1097,8 @@ export function createDatabaseRuntime(
       configPatch: ViewConfigPatch,
       signal: AbortSignal
     ) =>
-      runRawRpc(
-        databaseId,
-        (effectiveSignal) =>
+      rpc(
+        (s) =>
           options.transport.createView(
             {
               configPatch,
@@ -1053,7 +1108,7 @@ export function createDatabaseRuntime(
               layout: view.layout,
               name: view.name ?? undefined,
             },
-            effectiveSignal
+            s
           ),
         signal
       );
@@ -1064,22 +1119,19 @@ export function createDatabaseRuntime(
     ): Promise<DatabaseHistoryActionStatus | undefined> => {
       const snap = getDb();
       if (!snap || snap.views.length <= 1 || signal.aborted) return 'skipped';
-      patch((db) => removeDatabaseSnapshotView(db, viewId));
-      await runRawRpc(
-        databaseId,
-        (effectiveSignal) =>
-          options.transport.deleteView({ databaseId, viewId }, effectiveSignal),
+      await replayPatch(
+        () => patch((db) => removeDatabaseSnapshotView(db, viewId)),
+        (s) => options.transport.deleteView({ databaseId, viewId }, s),
         signal
       );
       return 'applied';
     };
 
-    const addCreatedView = async (
+    const addCreatedView = (
       label: string,
       create: () => Promise<{ view: DatabaseView }>
-    ) => {
-      if (checkOfflineWithNotice()) return null;
-      try {
+    ) =>
+      runOnline(null, async () => {
         const { view } = await create();
         patch((db) => addDatabaseSnapshotView(db, view));
         const savedConfigPatch = viewConfigToPatch(view.config);
@@ -1097,10 +1149,7 @@ export function createDatabaseRuntime(
           undo: (signal) => removeViewStep(view.id, signal),
         });
         return view;
-      } catch {
-        return null;
-      }
-    };
+      });
 
     const recordWrite = (
       after: DatabaseWriteStep['after'],
@@ -1278,116 +1327,85 @@ export function createDatabaseRuntime(
             }));
           };
 
-          const removeTemplateReplay = async (
-            templateId: string,
-            signal: AbortSignal
+          const runTemplateRpc = async (
+            fn: (
+              signal: AbortSignal
+            ) => Promise<{ template: DatabaseRowTemplate }>,
+            signal?: AbortSignal
           ) => {
-            dropTemplate(templateId);
-            await runRawRpc(
-              databaseId,
-              (effectiveSignal) =>
-                templateTransport.delete(
-                  { databaseId, templateId },
-                  effectiveSignal
-                ),
-              signal
-            );
-          };
-
-          const restoreTemplateReplay = async (
-            templateId: string,
-            isDefault: boolean,
-            signal: AbortSignal
-          ) => {
-            const { template } = await runRawRpc(
-              databaseId,
-              (effectiveSignal) =>
-                templateTransport.restore(
-                  { databaseId, isDefault, templateId },
-                  effectiveSignal
-                ),
-              signal
-            );
+            const { template } = await (signal ? rpc(fn, signal) : enqueue(fn));
             upsertTemplate(template);
             return template;
           };
 
-          const applyTemplateUpdateReplay = async (
+          const removeTemplateReplay = (
             templateId: string,
-            templatePatch: Parameters<
-              NonNullable<DatabaseEdit['updateTemplate']>
-            >[1],
             signal: AbortSignal
-          ) => {
-            const { template } = await runRawRpc(
-              databaseId,
-              (effectiveSignal) =>
-                templateTransport.update(
-                  { databaseId, templateId, ...templatePatch },
-                  effectiveSignal
-                ),
+          ) =>
+            replayPatch(
+              () => dropTemplate(templateId),
+              (s) => templateTransport.delete({ databaseId, templateId }, s),
               signal
             );
-            upsertTemplate(template);
-            return template;
-          };
 
           const restoreDefaultTemplate = async (
             templateId: string | null,
             signal: AbortSignal,
             actionContext: DatabaseHistoryActionContext
           ) => {
-            if (!templateId || actionContext.isTimedOut() || signal.aborted) {
-              return null;
-            }
             if (
+              !templateId ||
+              actionContext.isTimedOut() ||
+              signal.aborted ||
               !(getDb()?.templates ?? []).some((tpl) => tpl.id === templateId)
             ) {
               return null;
             }
-            return applyTemplateUpdateReplay(
-              templateId,
-              { isDefault: true },
+            return runTemplateRpc(
+              (s) =>
+                templateTransport.update(
+                  { databaseId, isDefault: true, templateId },
+                  s
+                ),
               signal
             );
           };
 
           return {
-            createRowFromTemplate: async (templateId, overrides) => {
-              if (checkOfflineWithNotice()) return null;
-              try {
-                const { rowId } = await enqueueRpc(databaseId, (signal) =>
+            createRowFromTemplate: (templateId, overrides) =>
+              runOnline(null, async () => {
+                const { rowId } = await enqueue((s) =>
                   templateTransport.createRow(
                     { databaseId, templateId, ...overrides },
-                    signal
+                    s
                   )
                 );
                 recordCreatedRows('Create row from template', [rowId]);
                 return rowId;
-              } catch {
-                return null;
-              }
-            },
-            createTemplate: async (input) => {
-              if (checkOfflineWithNotice()) return null;
-              const previousDefaultId =
-                (getDb()?.templates ?? []).find((tpl) => tpl.isDefault)?.id ??
-                null;
-
-              try {
-                const { template } = await enqueueRpc(databaseId, (signal) =>
-                  templateTransport.create({ databaseId, ...input }, signal)
+              }),
+            createTemplate: (input) =>
+              runOnline(null, async () => {
+                const previousDefaultId =
+                  (getDb()?.templates ?? []).find((tpl) => tpl.isDefault)?.id ??
+                  null;
+                const template = await runTemplateRpc((s) =>
+                  templateTransport.create({ databaseId, ...input }, s)
                 );
-                upsertTemplate(template);
-
                 const templateId = template.id;
                 recordDbAction({
                   keys: [templateHistoryKey(databaseId, templateId)],
                   label: 'Create template',
                   redo: async (signal) => {
-                    await restoreTemplateReplay(
-                      templateId,
-                      template.isDefault === true,
+                    await runTemplateRpc(
+                      (s) =>
+                        templateTransport.restore(
+                          {
+                            databaseId,
+                            isDefault: template.isDefault === true,
+                            templateId,
+                          },
+                          s
+                        ),
                       signal
                     );
                   },
@@ -1402,23 +1420,17 @@ export function createDatabaseRuntime(
                     }
                   },
                 });
-
                 return template;
-              } catch {
-                return null;
-              }
-            },
-            deleteTemplate: async (templateId) => {
-              if (checkOfflineWithNotice()) return false;
-              const deleted =
-                (getDb()?.templates ?? []).find(
-                  (tpl) => tpl.id === templateId
-                ) ?? null;
-
-              try {
+              }),
+            deleteTemplate: (templateId) =>
+              runOnline(false, async () => {
+                const deleted =
+                  (getDb()?.templates ?? []).find(
+                    (tpl) => tpl.id === templateId
+                  ) ?? null;
                 dropTemplate(templateId);
-                await enqueueRpc(databaseId, (signal) =>
-                  templateTransport.delete({ databaseId, templateId }, signal)
+                await enqueue((s) =>
+                  templateTransport.delete({ databaseId, templateId }, s)
                 );
                 if (deleted) {
                   recordDbAction({
@@ -1426,40 +1438,40 @@ export function createDatabaseRuntime(
                     label: 'Delete template',
                     redo: (signal) => removeTemplateReplay(templateId, signal),
                     undo: async (signal) => {
-                      await restoreTemplateReplay(
-                        templateId,
-                        deleted.isDefault === true,
+                      await runTemplateRpc(
+                        (s) =>
+                          templateTransport.restore(
+                            {
+                              databaseId,
+                              isDefault: deleted.isDefault === true,
+                              templateId,
+                            },
+                            s
+                          ),
                         signal
                       );
                     },
                   });
                 }
                 return true;
-              } catch {
-                return false;
-              }
-            },
-            updateTemplate: async (templateId, templatePatch) => {
-              if (checkOfflineWithNotice()) return null;
-              const existing = getDb()?.templates ?? [];
-              const before =
-                existing.find((tpl) => tpl.id === templateId) ?? null;
-              const previousDefaultId =
-                templatePatch.isDefault === true
-                  ? (existing.find(
-                      (tpl) => tpl.isDefault && tpl.id !== templateId
-                    )?.id ?? null)
-                  : null;
-
-              try {
-                const { template } = await enqueueRpc(databaseId, (signal) =>
+              }),
+            updateTemplate: (templateId, templatePatch) =>
+              runOnline(null, async () => {
+                const existing = getDb()?.templates ?? [];
+                const before =
+                  existing.find((tpl) => tpl.id === templateId) ?? null;
+                const previousDefaultId =
+                  templatePatch.isDefault === true
+                    ? (existing.find(
+                        (tpl) => tpl.isDefault && tpl.id !== templateId
+                      )?.id ?? null)
+                    : null;
+                const template = await runTemplateRpc((s) =>
                   templateTransport.update(
                     { databaseId, templateId, ...templatePatch },
-                    signal
+                    s
                   )
                 );
-                upsertTemplate(template);
-
                 if (before) {
                   const undoPatch = {
                     ...(templatePatch.cells !== undefined
@@ -1496,16 +1508,22 @@ export function createDatabaseRuntime(
                         : 'Unset default template'
                       : 'Update template',
                     redo: async (signal) => {
-                      await applyTemplateUpdateReplay(
-                        templateId,
-                        templatePatch,
+                      await runTemplateRpc(
+                        (s) =>
+                          templateTransport.update(
+                            { databaseId, templateId, ...templatePatch },
+                            s
+                          ),
                         signal
                       );
                     },
                     undo: async (signal, actionContext) => {
-                      await applyTemplateUpdateReplay(
-                        templateId,
-                        undoPatch,
+                      await runTemplateRpc(
+                        (s) =>
+                          templateTransport.update(
+                            { databaseId, templateId, ...undoPatch },
+                            s
+                          ),
                         signal
                       );
                       await restoreDefaultTemplate(
@@ -1516,26 +1534,20 @@ export function createDatabaseRuntime(
                     },
                   });
                 }
-
                 return template;
-              } catch {
-                return null;
-              }
-            },
+              }),
           };
         })()
       : {};
 
     return {
       ...templateActions,
-      archiveRows: async (rowIds) => {
+      archiveRows: (rowIds) => {
         const uniqueIds = [...new Set(rowIds)];
-        if (uniqueIds.length === 0 || checkOfflineWithNotice()) return false;
-
-        patch((db) => archiveDatabaseSnapshotRows(db, uniqueIds));
-
-        try {
-          const result = await enqueueRpc(databaseId, async (signal) => {
+        if (uniqueIds.length === 0) return Promise.resolve(false);
+        return runOnline(false, async () => {
+          patch((db) => archiveDatabaseSnapshotRows(db, uniqueIds));
+          const result = await enqueue(async (signal) => {
             markDrainReload(databaseId, {
               includeTrash: true,
               rowIds: uniqueIds,
@@ -1580,35 +1592,31 @@ export function createDatabaseRuntime(
           }
 
           return true;
-        } catch {
-          return false;
-        }
+        });
       },
       changeSchema: (change) => applySchemaSingle(change, true),
       createView: (input) =>
         addCreatedView('Create view', () =>
-          enqueueRpc(databaseId, (signal) =>
-            options.transport.createView({ databaseId, ...input }, signal)
+          enqueue((s) =>
+            options.transport.createView({ databaseId, ...input }, s)
           )
         ),
-      deleteView: async (viewId) => {
+      deleteView: (viewId) => {
         const current = getDb();
-        if (!current || current.views.length <= 1 || checkOfflineWithNotice()) {
-          return false;
+        if (!current || current.views.length <= 1) {
+          return Promise.resolve(false);
         }
+        return runOnline(false, async () => {
+          const deletedIndex = current.views.findIndex((v) => v.id === viewId);
+          const deletedView =
+            deletedIndex !== -1 ? current.views[deletedIndex] : null;
+          const remainingViewIds = current.views
+            .filter((v) => v.id !== viewId)
+            .map((v) => v.id);
 
-        const deletedIndex = current.views.findIndex((v) => v.id === viewId);
-        const deletedView =
-          deletedIndex !== -1 ? current.views[deletedIndex] : null;
-        const remainingViewIds = current.views
-          .filter((v) => v.id !== viewId)
-          .map((v) => v.id);
-
-        patch((db) => removeDatabaseSnapshotView(db, viewId));
-
-        try {
-          await enqueueRpc(databaseId, (signal) =>
-            options.transport.deleteView({ databaseId, viewId }, signal)
+          patch((db) => removeDatabaseSnapshotView(db, viewId));
+          await enqueue((s) =>
+            options.transport.deleteView({ databaseId, viewId }, s)
           );
           if (deletedView) {
             const savedConfigPatch = viewConfigToPatch(deletedView.config);
@@ -1631,12 +1639,11 @@ export function createDatabaseRuntime(
                   0,
                   created.id
                 );
-                await runRawRpc(
-                  databaseId,
-                  (effectiveSignal) =>
+                await rpc(
+                  (s) =>
                     options.transport.reorderViews(
                       { databaseId, viewIds: targetOrder },
-                      effectiveSignal
+                      s
                     ),
                   signal
                 );
@@ -1645,19 +1652,16 @@ export function createDatabaseRuntime(
             });
           }
           return true;
-        } catch {
-          return false;
-        }
+        });
       },
-      duplicateRows: async (rowIds) => {
+      duplicateRows: (rowIds) => {
         const uniqueIds = [...new Set(rowIds)];
-        if (uniqueIds.length === 0 || checkOfflineWithNotice()) return [];
-
-        try {
-          const result = await enqueueRpc(databaseId, (signal) =>
+        if (uniqueIds.length === 0) return Promise.resolve([]);
+        return runOnline([], async () => {
+          const result = await enqueue((s) =>
             options.transport.duplicateRows(
               { databaseId, rowIds: uniqueIds },
-              signal
+              s
             )
           );
           if (result.createdIds.length > 0) {
@@ -1669,14 +1673,12 @@ export function createDatabaseRuntime(
             );
           }
           return result.createdIds;
-        } catch {
-          return [];
-        }
+        });
       },
       duplicateView: (viewId) =>
         addCreatedView('Duplicate view', () =>
-          enqueueRpc(databaseId, (signal) =>
-            options.transport.duplicateView({ databaseId, viewId }, signal)
+          enqueue((s) =>
+            options.transport.duplicateView({ databaseId, viewId }, s)
           )
         ),
       reorderRows: (rowId, afterRowId) => {
@@ -1686,30 +1688,27 @@ export function createDatabaseRuntime(
         const prevIdx = current?.rows.findIndex((r) => r.id === rowId) ?? -1;
         const beforeAfterRowId =
           prevIdx > 0 ? (current?.rows[prevIdx - 1]?.id ?? null) : null;
-
-        patch((db) => reorderDatabaseSnapshotRows(db, rowId, afterRowId));
-        const replayReorder = async (
+        const replayReorder = (
           targetAfter: string | null,
           signal: AbortSignal
-        ) => {
-          patch((db) => reorderDatabaseSnapshotRows(db, rowId, targetAfter));
-          await runRawRpc(
-            databaseId,
-            (effectiveSignal) =>
+        ) =>
+          replayPatch(
+            () =>
+              patch((db) =>
+                reorderDatabaseSnapshotRows(db, rowId, targetAfter)
+              ),
+            (s) =>
               options.transport.reorderRows(
                 { afterRowId: targetAfter, databaseId, rowId },
-                effectiveSignal
+                s
               ),
             signal
           );
-        };
 
+        patch((db) => reorderDatabaseSnapshotRows(db, rowId, afterRowId));
         trackOptimistic(
-          enqueueRpc(databaseId, (signal) =>
-            options.transport.reorderRows(
-              { afterRowId, databaseId, rowId },
-              signal
-            )
+          enqueue((s) =>
+            options.transport.reorderRows({ afterRowId, databaseId, rowId }, s)
           ),
           prevIdx >= 0 && beforeAfterRowId !== afterRowId
             ? {
@@ -1718,6 +1717,7 @@ export function createDatabaseRuntime(
                   `r:${databaseId}\0${rowId}`,
                 ],
                 label: 'Reorder row',
+                mergeKey: `db:row-order:${databaseId}\0${rowId}`,
                 redo: (signal) => replayReorder(afterRowId, signal),
                 undo: (signal) => replayReorder(beforeAfterRowId, signal),
               }
@@ -1728,26 +1728,20 @@ export function createDatabaseRuntime(
         if (checkOfflineWithNotice()) return;
         const beforeViewIds = getDb()?.views.map((v) => v.id) ?? [];
         const nextViewIds = [...viewIds];
-
-        patch((db) => reorderDatabaseSnapshotViews(db, nextViewIds));
-        const replayOrder = async (order: string[], signal: AbortSignal) => {
-          patch((db) => reorderDatabaseSnapshotViews(db, order));
-          await runRawRpc(
-            databaseId,
-            (effectiveSignal) =>
-              options.transport.reorderViews(
-                { databaseId, viewIds: order },
-                effectiveSignal
-              ),
+        const replayOrder = (order: string[], signal: AbortSignal) =>
+          replayPatch(
+            () => patch((db) => reorderDatabaseSnapshotViews(db, order)),
+            (s) =>
+              options.transport.reorderViews({ databaseId, viewIds: order }, s),
             signal
           );
-        };
 
+        patch((db) => reorderDatabaseSnapshotViews(db, nextViewIds));
         trackOptimistic(
-          enqueueRpc(databaseId, (signal) =>
+          enqueue((s) =>
             options.transport.reorderViews(
               { databaseId, viewIds: nextViewIds },
-              signal
+              s
             )
           ),
           beforeViewIds.length === nextViewIds.length &&
@@ -1755,6 +1749,7 @@ export function createDatabaseRuntime(
             ? {
                 keys: [viewOrderHistoryKey(databaseId)],
                 label: 'Reorder views',
+                mergeKey: `db:view-order:${databaseId}`,
                 redo: (signal) => replayOrder(nextViewIds, signal),
                 undo: (signal) => replayOrder(beforeViewIds, signal),
               }
@@ -1762,33 +1757,33 @@ export function createDatabaseRuntime(
         );
       },
       setView: (viewId, viewPatch) => {
+        if (checkOfflineWithNotice()) return;
         const current = getDb();
         const target = current?.views.find((view) => view.id === viewId);
         if (!current || !target) return;
 
         const beforePatch = invertViewPatch(target, viewPatch);
-        patch((db) => updateDatabaseSnapshotView(db, viewId, viewPatch));
-        const replayView = async (
+        const replayView = (
           nextPatch: DatabaseViewPatch,
           signal: AbortSignal
-        ) => {
-          patch((db) => updateDatabaseSnapshotView(db, viewId, nextPatch));
-          await runRawRpc(
-            databaseId,
-            (effectiveSignal) =>
+        ) =>
+          replayPatch(
+            () =>
+              patch((db) => updateDatabaseSnapshotView(db, viewId, nextPatch)),
+            (s) =>
               options.transport.updateView(
                 { databaseId, viewId, ...nextPatch },
-                effectiveSignal
+                s
               ),
             signal
           );
-        };
 
+        patch((db) => updateDatabaseSnapshotView(db, viewId, viewPatch));
         trackOptimistic(
-          enqueueRpc(databaseId, (signal) =>
+          enqueue((s) =>
             options.transport.updateView(
               { databaseId, viewId, ...viewPatch },
-              signal
+              s
             )
           ),
           deepEqual(beforePatch, viewPatch)
@@ -1796,6 +1791,7 @@ export function createDatabaseRuntime(
             : {
                 keys: viewHistoryKeys(databaseId, viewId),
                 label: labelForViewPatch(viewPatch),
+                mergeKey: viewPatchMergeKey(databaseId, viewId, viewPatch),
                 redo: (signal) => replayView(viewPatch, signal),
                 undo: (signal) => replayView(beforePatch, signal),
               }
@@ -1815,6 +1811,7 @@ export function createDatabaseRuntime(
       disposed = true;
       for (const { timer } of abortReconciles.values()) clearTimeout(timer);
       abortReconciles.clear();
+      coalescedBatches.clear();
       for (const unregister of editorUnregisters) unregister();
       editorUnregisters.clear();
       for (const unsubscribe of commitCleanups) unsubscribe();

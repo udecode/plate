@@ -20,9 +20,11 @@ export type DatabaseHistoryActionContext = Readonly<{
 /** Input for creating a taint-tracked undo/redo database action. */
 export type DatabaseHistoryActionInput = Readonly<{
   databaseId: string;
-  forward?: Promise<boolean>;
+  forward?: Promise<boolean> | (() => Promise<boolean>);
   keys: readonly string[];
   label: string;
+  mergeKey?: string;
+  mergeWindowMs?: number;
   redo: (
     signal: AbortSignal,
     context: DatabaseHistoryActionContext
@@ -161,20 +163,20 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
   const taint = new Map<string, number>();
   const pending = new Map<string, number>();
   const listeners = new Set<() => void>();
-  const skip = (step: Step, cause: string, mark: number, cascade?: false) => {
-    const reason = cause.trim() || 'Could not save the database.';
-    for (const k of stepKeys(step, true)) {
+
+  const markTainted = (keys: readonly string[], mark: number) => {
+    for (const k of keys) {
       if (mark > (taint.get(k) ?? 0)) taint.set(k, mark);
     }
-    const verb = step.target === 'before' ? 'undone' : 'redone';
-    opt.notify(`Skipped a change that can no longer be ${verb}: ${reason}`);
-    const base = { reason, status: 'skipped' as const };
-    return cascade === false ? { ...base, cascade } : base;
   };
-  const precheck = (step: Step, mark: number) => {
-    const hit = Math.max(0, ...stepKeys(step).map((k) => taint.get(k) ?? 0));
-    if (hit && hit >= (step.seq ?? 0)) return skip(step, MSG.overlap, hit);
-    return opt.isOnline() ? null : skip(step, 'offline', mark);
+  const taintHit = (keys: readonly string[], seq: number) => {
+    const hit = Math.max(0, ...keys.map((k) => taint.get(k) ?? 0));
+    return hit && hit >= seq ? hit : 0;
+  };
+  const notifySkip = (verb: 'redone' | 'undone', cause: string) => {
+    const reason = cause.trim() || 'Could not save the database.';
+    opt.notify(`Skipped a change that can no longer be ${verb}: ${reason}`);
+    return reason;
   };
   const bump = (id: string, delta: number) => {
     const n = (pending.get(id) ?? 0) + delta;
@@ -182,169 +184,182 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
     else pending.delete(id);
     for (const fn of listeners) fn();
   };
-  const replayWrite = async (initial: Step, { firstWrite }: Ctx<Step>) => {
-    let step = initial;
-    const mark = nextSeq;
-    const early = precheck(step, mark);
-    if (early) return early;
-    let phase = step.before === null && firstWrite ? 'save' : 'queue';
-    let out: Res<Step> | null = null;
-    let applied: DatabaseReplayRequest | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+  const runGuarded = async <T>(cfg: {
+    databaseId: string;
+    keys: () => readonly string[];
+    onOffline: () => T;
+    onTimeout: () => T;
+    prepare?: () => Promise<T | null>;
+    run: (signal: AbortSignal, isTimedOut: () => boolean) => Promise<T>;
+    seq: number;
+    skip: (cause: string, mark?: number) => T;
+  }): Promise<T> => {
+    const checkReady = () => {
+      const hit = taintHit(cfg.keys(), cfg.seq);
+      if (hit) return cfg.skip(MSG.overlap, hit);
+      return opt.isOnline() ? null : cfg.onOffline();
+    };
+    const early = checkReady();
+    if (early !== null) return early;
+
     const deadline = Date.now() + timeoutMs;
-    const saved = firstWrite?.catch(() => null);
-    void saved?.then(() => void (phase = phase === 'save' ? 'queue' : phase));
-    const giveUp = () => (out ??= skip(step, MSG[phase], mark, false));
-    const runQueued = async (): Promise<Res<Step>> => {
-      if (out || Date.now() >= deadline) return giveUp();
-      if (step.before === null) {
-        const res = await saved;
-        if (res && res.status !== 'applied') {
-          return out ?? { reason: res.reason ?? 'skipped', status: 'skipped' };
-        }
-        const b = res && !res.value.unanswered ? res.value.before : null;
-        if (out || b === null) return out ?? skip(step, MSG.unsaved, mark);
-        step = { ...step, before: b };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let started = false;
+    let timedOutResult: T | null = null;
+    const ac = new AbortController();
+    const isTimedOut = () => timedOutResult !== null || Date.now() >= deadline;
+    const giveUp = () => {
+      if (timedOutResult === null) {
+        if (!started) ac.abort();
+        timedOutResult = cfg.onTimeout();
       }
-      if (out || Date.now() >= deadline) return giveUp();
-      const hit = precheck(step, mark);
-      if (hit) return hit;
-      const req = buildRequest(step);
-      phase = 'send';
-      const ac = new AbortController();
+      return timedOutResult;
+    };
+
+    const runQueued = async (): Promise<T> => {
+      if (isTimedOut()) return giveUp();
+      if (cfg.prepare) {
+        const prepared = await cfg.prepare();
+        const settled = timedOutResult ?? prepared;
+        if (settled !== null) return settled;
+      }
+      if (isTimedOut()) return giveUp();
+      const ready = checkReady();
+      if (ready !== null) return ready;
+
+      started = true;
       const abortTimer = setTimeout(() => ac.abort(), abortMs);
       try {
-        await opt.send(req, ac.signal);
-        applied = req;
+        const result = await cfg.run(ac.signal, isTimedOut);
+        return timedOutResult ?? result;
       } catch (error) {
-        if (out) return out;
+        if (timedOutResult !== null) return timedOutResult;
         const c = opt.classifyError(error);
-        return skip(step, errMsg(c) || MSG[c.kind] || '', mark);
+        return cfg.skip(errMsg(c) || MSG[c.kind] || '');
       } finally {
         clearTimeout(abortTimer);
       }
-      return out ?? { status: 'applied', value: step };
     };
-    const db = step.databaseId;
-    bump(db, 1);
+
+    bump(cfg.databaseId, 1);
     try {
-      const limit = new Promise<Res<Step>>((resolve) => {
+      // Arm timeoutMs ahead of opt.queue so timeout beats abortMs on synchronous queues.
+      const limit = new Promise<T>((resolve) => {
         timer = setTimeout(() => resolve(giveUp()), timeoutMs);
       });
-      const res = await Promise.race([limit, opt.queue(db, runQueued)]);
-      if (!applied || out) return res;
+      return await Promise.race([limit, opt.queue(cfg.databaseId, runQueued)]);
+    } finally {
+      clearTimeout(timer);
+      bump(cfg.databaseId, -1);
+    }
+  };
+
+  const replayWrite = async (initial: Step, { firstWrite }: Ctx<Step>) => {
+    let step = initial;
+    const mark = nextSeq;
+    let phase = step.before === null && firstWrite ? 'save' : 'queue';
+    let applied: DatabaseReplayRequest | null = null;
+    const saved = firstWrite?.catch(() => null);
+    void saved?.then(() => void (phase = phase === 'save' ? 'queue' : phase));
+    const skipStep = (cause: string, taintMark = mark, cascade?: false) => {
+      markTainted(stepKeys(step, true), taintMark);
+      const reason = notifySkip(
+        step.target === 'before' ? 'undone' : 'redone',
+        cause
+      );
+      return cascade === false
+        ? { cascade, reason, status: 'skipped' as const }
+        : { reason, status: 'skipped' as const };
+    };
+
+    const res = await runGuarded<Res<Step>>({
+      databaseId: step.databaseId,
+      keys: () => stepKeys(step),
+      onOffline: () => skipStep('offline'),
+      onTimeout: () => skipStep(MSG[phase], mark, false),
+      prepare:
+        step.before === null
+          ? async () => {
+              const first = await saved;
+              if (first && first.status !== 'applied') {
+                return { reason: first.reason ?? 'skipped', status: 'skipped' };
+              }
+              const b =
+                first && !first.value.unanswered ? first.value.before : null;
+              if (b === null) return skipStep(MSG.unsaved);
+              step = { ...step, before: b };
+              return null;
+            }
+          : undefined,
+      run: async (signal) => {
+        const req = buildRequest(step);
+        phase = 'send';
+        await opt.send(req, signal);
+        applied = req;
+        return { status: 'applied', value: step };
+      },
+      seq: step.seq ?? 0,
+      skip: skipStep,
+    });
+
+    if (applied && res.status === 'applied') {
       try {
         opt.apply(applied);
       } catch {
         // ignore optimistic cache errors
       }
-      return res;
-    } finally {
-      clearTimeout(timer);
-      bump(db, -1);
     }
+    return res;
   };
-  const markTainted = (keys: readonly string[], mark: number) => {
-    for (const k of keys) {
-      if (mark > (taint.get(k) ?? 0)) taint.set(k, mark);
-    }
-  };
+
   const createAction = (input: DatabaseHistoryActionInput) => {
     nextSeq += 1;
     const seq = nextSeq;
-    const runSide = async (
+    const runSide = (
       direction: 'redo' | 'undo',
       run: DatabaseHistoryActionInput['undo']
     ): Promise<DatabaseHistoryActionStatus> => {
       const mark = nextSeq;
       const verb = direction === 'undo' ? 'undone' : 'redone';
       const skipAction = (cause: string, taintMark = mark) => {
-        const reason = cause.trim() || 'Could not save the database.';
         markTainted(input.keys, taintMark);
-        opt.notify(`Skipped a change that can no longer be ${verb}: ${reason}`);
+        notifySkip(verb, cause);
         return 'skipped' as const;
       };
-      const checkTaint = () => {
-        const hit = Math.max(0, ...input.keys.map((k) => taint.get(k) ?? 0));
-        return hit && hit >= seq ? skipAction(MSG.overlap, hit) : null;
-      };
 
-      const early = checkTaint();
-      if (early) return early;
-      if (!opt.isOnline()) {
-        opt.notify(`Skipped a change that can no longer be ${verb}: offline`);
-        return 'blocked';
-      }
-
-      const deadline = Date.now() + timeoutMs;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let timedOut = false;
-      let started = false;
-      let out: DatabaseHistoryActionStatus | null = null;
-      const ac = new AbortController();
-      const giveUp = () => {
-        if (!out) {
-          timedOut = true;
-          if (!started) ac.abort();
-          out = skipAction(MSG.send);
-        }
-        return out;
-      };
-
-      const runQueued = async (): Promise<DatabaseHistoryActionStatus> => {
-        if (timedOut || Date.now() >= deadline) return giveUp();
-        if (input.forward) {
-          const forwardOk = await input.forward.catch(() => false);
-          if (timedOut || Date.now() >= deadline) return giveUp();
-          if (!forwardOk) return 'skipped';
-        }
-        const postForward = checkTaint();
-        if (postForward) return postForward;
-        if (!opt.isOnline()) {
-          opt.notify(`Skipped a change that can no longer be ${verb}: offline`);
+      const { forward } = input;
+      return runGuarded<DatabaseHistoryActionStatus>({
+        databaseId: input.databaseId,
+        keys: () => input.keys,
+        onOffline: () => {
+          notifySkip(verb, 'offline');
           return 'blocked';
-        }
-        if (timedOut || Date.now() >= deadline) return giveUp();
-
-        started = true;
-        const abortTimer = setTimeout(() => ac.abort(), abortMs);
-        try {
-          const raw = await run(ac.signal, {
-            isTimedOut: () => timedOut || Date.now() >= deadline,
-          });
-          const status: DatabaseHistoryActionStatus = timedOut
-            ? 'skipped'
-            : (raw ?? 'applied');
-          if (!timedOut && status === 'skipped') {
+        },
+        onTimeout: () => skipAction(MSG.send),
+        prepare: forward
+          ? async () => {
+              const p = typeof forward === 'function' ? forward() : forward;
+              return (await p.catch(() => false)) ? null : 'skipped';
+            }
+          : undefined,
+        run: async (signal, isTimedOut) => {
+          const status = (await run(signal, { isTimedOut })) ?? 'applied';
+          if (status === 'skipped' && !isTimedOut()) {
             markTainted(input.keys, mark);
           }
           return status;
-        } catch (error) {
-          if (timedOut) return 'skipped';
-          const c = opt.classifyError(error);
-          return skipAction(errMsg(c) || MSG[c.kind] || '');
-        } finally {
-          clearTimeout(abortTimer);
-        }
-      };
-
-      bump(input.databaseId, 1);
-      try {
-        const limit = new Promise<DatabaseHistoryActionStatus>((resolve) => {
-          timer = setTimeout(() => resolve(giveUp()), timeoutMs);
-        });
-        return await Promise.race([
-          limit,
-          opt.queue(input.databaseId, runQueued),
-        ]);
-      } finally {
-        clearTimeout(timer);
-        bump(input.databaseId, -1);
-      }
+        },
+        seq,
+        skip: skipAction,
+      });
     };
 
     return {
       label: input.label,
+      ...(input.mergeKey ? { mergeKey: input.mergeKey } : {}),
+      ...(input.mergeWindowMs !== undefined
+        ? { mergeWindowMs: input.mergeWindowMs }
+        : {}),
       redo: () => runSide('redo', input.redo),
       ...(input.scopeKey ? { scopeKey: input.scopeKey } : {}),
       undo: () => runSide('undo', input.undo),

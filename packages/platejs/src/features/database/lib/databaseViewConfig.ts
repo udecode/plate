@@ -831,13 +831,20 @@ const invertRecordPatch = <V>(
   return inverse;
 };
 
+const VIEW_CONFIG_DEFAULTS = {
+  chartAggregate: 'count',
+  chartGroupBy: null,
+  chartType: 'bar',
+  chartValueBy: null,
+  datePropertyId: null,
+} as const;
+
 /** Compute the inverse `ViewConfigPatch` that restores `beforeConfig` for fields touched by `patch`. */
 function invertViewConfigPatch(
   beforeConfig: ViewConfig,
   patch: ViewConfigPatch
 ): ViewConfigPatch {
   const inverse: ViewConfigPatch = {};
-
   if (patch.calculations !== undefined) {
     inverse.calculations = invertRecordPatch(
       beforeConfig.calculations,
@@ -850,34 +857,25 @@ function invertViewConfigPatch(
       patch.columnWidths
     );
   }
-  if (patch.chartAggregate !== undefined) {
-    inverse.chartAggregate = beforeConfig.chartAggregate ?? 'count';
+  for (const key of [
+    'chartAggregate',
+    'chartGroupBy',
+    'chartType',
+    'chartValueBy',
+    'datePropertyId',
+    'filterMode',
+    'filters',
+    'hiddenProperties',
+    'sorts',
+  ] as const) {
+    if (patch[key] !== undefined) {
+      (inverse as Record<string, unknown>)[key] =
+        beforeConfig[key] ??
+        (key in VIEW_CONFIG_DEFAULTS
+          ? VIEW_CONFIG_DEFAULTS[key as keyof typeof VIEW_CONFIG_DEFAULTS]
+          : undefined);
+    }
   }
-  if (patch.chartGroupBy !== undefined) {
-    inverse.chartGroupBy = beforeConfig.chartGroupBy ?? null;
-  }
-  if (patch.chartType !== undefined) {
-    inverse.chartType = beforeConfig.chartType ?? 'bar';
-  }
-  if (patch.chartValueBy !== undefined) {
-    inverse.chartValueBy = beforeConfig.chartValueBy ?? null;
-  }
-  if (patch.datePropertyId !== undefined) {
-    inverse.datePropertyId = beforeConfig.datePropertyId ?? null;
-  }
-  if (patch.filterMode !== undefined) {
-    inverse.filterMode = beforeConfig.filterMode;
-  }
-  if (patch.filters !== undefined) {
-    inverse.filters = beforeConfig.filters;
-  }
-  if (patch.hiddenProperties !== undefined) {
-    inverse.hiddenProperties = beforeConfig.hiddenProperties;
-  }
-  if (patch.sorts !== undefined) {
-    inverse.sorts = beforeConfig.sorts;
-  }
-
   return inverse;
 }
 
@@ -906,12 +904,53 @@ export function labelForViewPatch(patch: DatabaseViewPatch): string {
   if (patch.layout !== undefined) return 'Change view layout';
   if (patch.name !== undefined) return 'Rename view';
   if (patch.groupBy !== undefined) return 'Change view grouping';
-  if (patch.configPatch?.filters !== undefined) return 'Update view filters';
-  if (patch.configPatch?.sorts !== undefined) return 'Update view sorting';
-  if (patch.configPatch?.hiddenProperties !== undefined) {
-    return 'Toggle visible properties';
+  const cfg = patch.configPatch;
+  if (cfg?.filters !== undefined || cfg?.filterMode !== undefined) {
+    return 'Update view filters';
+  }
+  if (cfg?.sorts !== undefined) return 'Update view sorting';
+  if (cfg?.hiddenProperties !== undefined) return 'Toggle visible properties';
+  if (cfg?.columnWidths !== undefined) return 'Resize column';
+  if (cfg?.calculations !== undefined) return 'Update column calculation';
+  if (cfg?.datePropertyId !== undefined) return 'Change calendar date property';
+  if (
+    cfg?.chartType !== undefined ||
+    cfg?.chartAggregate !== undefined ||
+    cfg?.chartGroupBy !== undefined ||
+    cfg?.chartValueBy !== undefined
+  ) {
+    return 'Update chart settings';
   }
   return 'Update view';
+}
+
+/** Strict single-field coalescing key for `setView`; omits multi-field/multi-column patches. */
+export function viewPatchMergeKey(
+  databaseId: string,
+  viewId: string,
+  patch: DatabaseViewPatch
+): string | undefined {
+  const topKeys = (
+    ['layout', 'name', 'groupBy', 'configPatch'] as const
+  ).filter((k) => patch[k] !== undefined);
+  if (topKeys.length !== 1) return undefined;
+  const [top] = topKeys;
+  if (top !== 'configPatch') return `db:view:${databaseId}\0${viewId}\0${top}`;
+  const cfg = patch.configPatch;
+  const cfgKeys = cfg
+    ? (Object.keys(cfg) as Array<keyof ViewConfigPatch>).filter(
+        (k) => cfg[k] !== undefined
+      )
+    : [];
+  if (cfgKeys.length !== 1) return undefined;
+  const [cfgKey] = cfgKeys;
+  if (cfgKey === 'columnWidths' || cfgKey === 'calculations') {
+    const recKeys = cfg?.[cfgKey] ? Object.keys(cfg[cfgKey]) : [];
+    return recKeys.length === 1
+      ? `db:view:${databaseId}\0${viewId}\0config:${cfgKey}\0${recKeys[0]}`
+      : undefined;
+  }
+  return `db:view:${databaseId}\0${viewId}\0config:${cfgKey}`;
 }
 
 /** Convert a full `ViewConfig` snapshot into a `ViewConfigPatch` for view restoration. */
