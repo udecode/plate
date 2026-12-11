@@ -1,5 +1,12 @@
 # platejs
 
+## 54.0.0-beta.47
+
+### Patch Changes
+
+- [`30cbff7`](https://github.com/udecode/plate/commit/30cbff70c1aa1a1cc9a73313c811b3ac493773b5) by [@felixfeng33](https://github.com/felixfeng33) –
+  - Fix invisible caret when clicking inside a merged table cell
+
 ## 54.0.0-beta.46
 
 ### Patch Changes
