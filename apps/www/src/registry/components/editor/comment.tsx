@@ -1703,16 +1703,21 @@ const commentKindOf = (kind: unknown): CommentKind | undefined =>
     : undefined;
 
 export const formatCommentDate = (date: Date | string) => {
+  const target = typeof date === 'string' ? new Date(date) : date;
   const now = new Date();
-  const diffMinutes = differenceInMinutes(now, date);
-  const diffHours = differenceInHours(now, date);
-  const diffDays = differenceInDays(now, date);
+  const diffMinutes = differenceInMinutes(now, target);
+  const diffHours = differenceInHours(now, target);
+  const diffDays = differenceInDays(now, target);
+  const shortDate =
+    target.getFullYear() === now.getFullYear()
+      ? format(target, 'MMM d')
+      : format(target, 'MMM d, yyyy');
 
-  if (diffMinutes < 0) return format(date, 'MM/dd/yyyy');
+  if (diffMinutes < 0) return shortDate;
   if (diffMinutes === 0) return 'now';
   if (diffMinutes < 60) return `${diffMinutes}m`;
   if (diffHours < 24) return `${diffHours}h`;
   if (diffDays < 2) return `${diffDays}d`;
 
-  return format(date, 'MM/dd/yyyy');
+  return shortDate;
 };

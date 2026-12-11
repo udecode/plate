@@ -114,7 +114,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 ### Overlaps and history
 
-Click "overlapping" to open both conversations. Edit the highlighted text, then undo and redo. Use **All comments** to find published conversations after their quoted text disappears.
+Click "up to 24 hours" to open both conversations. Edit the highlighted text, then undo and redo. Use **All comments** to find published conversations after their quoted text disappears.
 
 <ComponentPreview name="comment-demo" defaultTab="overlap" height="360px" caption="Edit text inside and around overlapping comment ranges to see anchors expand, contract, and survive undo." />
 
@@ -124,9 +124,9 @@ Drag a commented phrase, or cut it and paste it right away in the same editor, a
 
 ### Save, reload, and retry
 
-Save a snapshot, change the document or add a comment, then reload. The fresh editor loads the saved document and its anchors with the threads in the example's in-memory table, and starts an empty local undo stack. A thread created after the snapshot has no saved anchor, so it loads as unavailable. Open **All comments** to review resolved or unavailable conversations. The reply form simulates one failed send: the draft stays in place, and sending again adds the reply.
+Save a snapshot, change the document or add a comment, then reload. The fresh editor loads the saved document and its anchors with the threads in the example's in-memory table, and starts an empty local undo stack. A thread created after the snapshot has no saved anchor, so it loads as unavailable. Open **All comments** to review resolved or unavailable conversations.
 
-Choose **Preview saved version with current comments** to open the saved document with current conversations and that revision's targets. Threads created after the snapshot remain in the panel with unavailable targets.
+After saving, choose **Preview saved** to open the saved document with current conversations and that revision's targets. Threads created after the snapshot remain in the panel with unavailable targets.
 
 <ComponentPreview name="comment-demo" defaultTab="persistence" height="700px" caption="Create or reply to a comment to test async mutation handling, optimistic state, and reload persistence." />
 
@@ -134,7 +134,7 @@ Await the Comments mutation in `CommentComposer`'s `onSubmit` and treat only `st
 
 ### Read-only and static
 
-Open **All comments** or select text and click **Comment** in a read-only view to read, navigate, create threads, and reply. Document read-only prevents text edits and keeps comment creation out of document undo history. Conversation actions still record the editor's `userId`, and `mutate` still authorizes them. The static snapshot paints the same initial anchors without thread controls.
+Open **All comments** or select text and click **Comment** in **Comment-only** mode to read, navigate, create threads, and reply. Document read-only prevents text edits and keeps comment creation out of document undo history. Conversation actions still record the editor's `userId`, and `mutate` still authorizes them. Switch to **Static snapshot** to paint the same initial anchors without thread controls.
 
 <ComponentPreview name="comment-demo" defaultTab="review" height="720px" caption="Inspect and reply to comments in a read-only document without modifying the underlying text." />
 
@@ -207,7 +207,7 @@ The `data` passed to `createThread` belongs to the thread; its first message get
 
 Render `AllCommentsButton` inside a toolbar whenever the editor installs Comments. It opens a lazy, paginated dialog over published records and works without a document selection, in read-only views, and without Suggestions. The **All**, **Open**, **Mine**, and **Resolved** filters show live counts and pair with instant search over quoted excerpts, message text, and author names; target availability does not remove a record from those filters.
 
-Each row labels its target. A target the current view can show reads **Attached to document**, and a range it cannot show reads **Target unavailable in this view**. A thread on a suggestion says what the review did once the suggestion is no longer pending: **Suggestion accepted**, **Suggestion rejected**, **Suggestion accepted and rejected** when it holds both verdicts, or **Suggestion deleted** when it left with no verdict, such as when accepting a struck table took it. These labels read the same after a reload. A pending suggestion reads **Target unavailable in this view** under a preview, because its ranges name places of the stored document.
+Rows whose target cannot be shown in the current view display **Target unavailable in this view**; attached rows enable **Show in document** directly. A thread on a suggestion says what the review did once the suggestion is no longer pending: **Suggestion accepted**, **Suggestion rejected**, **Suggestion accepted and rejected** when it holds both verdicts, or **Suggestion deleted** when it left with no verdict, such as when accepting a struck table took it. These labels read the same after a reload. A pending suggestion reads **Target unavailable in this view** under a preview, because its ranges name places of the stored document.
 
 Only the mounted page resolves targets. **Show in document** works only for an attached target. It reads the target again when clicked and on the next frame, then selects and scrolls the exact current-view range. For a thread in a board note, it selects the note's text, focuses the note and pans the board when part of the note is out of view. Dirty reply or edit input and pending actions keep their page mounted and block dismissal, filtering, paging, navigation, and destructive deletion until the action succeeds or the user cancels.
 

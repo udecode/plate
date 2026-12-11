@@ -200,7 +200,14 @@ export function CommentToolbarButton({
   );
 }
 
-export function AllCommentsButton() {
+/** Opens the all-comments dialog; renders the comments icon when given no children. */
+export function AllCommentsButton({
+  children,
+  className,
+}: {
+  children?: React.ReactNode;
+  className?: string;
+} = {}) {
   const current = useEditor();
   const readsPage = useEditorSelector(
     (viewed) => viewed.read.view.root() === undefined,
@@ -217,10 +224,22 @@ export function AllCommentsButton() {
 
   if (!comments.installed) return null;
 
-  return <AllCommentsButtonImpl editor={editor} />;
+  return (
+    <AllCommentsButtonImpl className={className} editor={editor}>
+      {children}
+    </AllCommentsButtonImpl>
+  );
 }
 
-function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
+function AllCommentsButtonImpl({
+  children,
+  className,
+  editor,
+}: {
+  children?: React.ReactNode;
+  className?: string;
+  editor: Editor;
+}) {
   const pending = usePendingComment();
   const [open, setOpen] = React.useState(false);
   const [blocked, setBlocked] = React.useState(false);
@@ -286,13 +305,14 @@ function AllCommentsButtonImpl({ editor }: { editor: Editor }) {
         <DialogTrigger asChild>
           <ToolbarButton
             aria-label="All comments"
+            className={className}
             disabled={Boolean(pending)}
             data-editor-prevent-overlay
             tooltip={
               pending ? 'Finish or cancel your new comment' : 'All comments'
             }
           >
-            <MessagesSquareIcon />
+            {children ?? <MessagesSquareIcon />}
           </ToolbarButton>
         </DialogTrigger>
         {open && (
@@ -466,7 +486,7 @@ function AllCommentsDialog({
       <DialogHeader className="border-b p-5 pe-12">
         <DialogTitle>All comments</DialogTitle>
         <DialogDescription>
-          Review open, resolved, and unavailable document conversations.
+          Search and manage conversations in this document.
         </DialogDescription>
       </DialogHeader>
 
@@ -642,8 +662,12 @@ function AllCommentsRow({
       <div className="mb-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span>{thread.resolution ? 'Resolved' : 'Open'}</span>
-          <span aria-hidden="true">·</span>
-          <span>{TARGET_LABELS[targetStatus]}</span>
+          {targetStatus !== 'attached' && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{TARGET_LABELS[targetStatus]}</span>
+            </>
+          )}
         </div>
         <Button
           disabled={blocked || targetStatus !== 'attached'}

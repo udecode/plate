@@ -5,25 +5,15 @@ import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
-import {
-  AllCommentsButton,
-  CommentToolbarButton,
-} from '@/registry/components/editor/comment-toolbar-button';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
-import {
-  Editor,
-  EditorContainer,
-  EditorFrame,
-} from '@/registry/components/editor/editor';
-import { LinkKit } from '@/registry/components/editor/link';
-import { Toolbar } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import {
+  CommentDemoShell,
   CommentOverlapTab,
   CommentPersistenceTab,
   CommentReviewTab,
+  commentDocumentKits,
 } from './comment-demo-tabs';
 import { commentUsers, createCommentSnapshot } from './values/comment-value';
 
@@ -41,8 +31,7 @@ const snapshot = createCommentSnapshot();
 function CommentBasicTab() {
   const editor = useCreateEditor({
     plugins: [
-      ...BasicBlocksKit,
-      ...LinkKit,
+      ...commentDocumentKits,
       ...DiscussionKit,
       CommentsPlugin.configure({
         initialState: {
@@ -57,19 +46,7 @@ function CommentBasicTab() {
   return (
     <UserDirectoryProvider initialUsers={commentUsers}>
       <EditorRoot editor={editor}>
-        <EditorFrame>
-          <EditorContainer className="h-[420px]">
-            <Toolbar className="border-b px-3 py-1">
-              <CommentToolbarButton />
-              <AllCommentsButton />
-            </Toolbar>
-            <Editor
-              aria-label="Comments document"
-              className="h-auto min-h-[280px] ps-[clamp(24px,8%,48px)] pe-13 pb-16"
-              variant="demo"
-            />
-          </EditorContainer>
-        </EditorFrame>
+        <CommentDemoShell aria-label="Comments document" />
       </EditorRoot>
     </UserDirectoryProvider>
   );

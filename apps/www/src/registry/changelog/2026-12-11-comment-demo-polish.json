@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-comment-demo-polish",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-comment-demo-polish.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Format comment timestamps with short month names, support custom children in AllCommentsButton, and polish the comments demo",
+  "targets": [
+    {
+      "name": "comment",
+      "files": ["apps/www/src/registry/components/editor/comment.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-demo",
+      "files": [
+        "apps/www/src/registry/examples/comment-demo-tabs.tsx",
+        "apps/www/src/registry/examples/comment-demo.tsx",
+        "apps/www/src/registry/examples/values/comment-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-comment-format-timestamps-short-month-d975b596",
+      "kind": "behavior",
+      "summary": "Format comment timestamps with short month names, support custom children in AllCommentsButton, and polish the comments demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment", "comment-toolbar-button", "comment-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-comment-demo-polish",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
