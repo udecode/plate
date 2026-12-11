@@ -155,7 +155,7 @@ export function HomeTemplatesPreview({
     <>
       <div
         className={cn(
-          'grid gap-4 lg:gap-6',
+          'grid gap-4 lg:gap-x-6 lg:gap-y-0',
           templates.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'
         )}
       >
@@ -222,10 +222,10 @@ function TemplateCard({
 }) {
   return (
     <article
-      className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground"
+      className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground lg:row-span-4 lg:grid lg:grid-rows-subgrid"
       data-slot="template-card"
     >
-      <div className="border-b bg-muted/50 p-3 sm:p-4">
+      <div className="min-w-0 border-b bg-muted/50 p-3 sm:p-4">
         <div className="overflow-hidden rounded-lg border bg-background shadow-xs">
           <div className="flex h-9 items-center gap-2.5 border-b px-3">
             <div className="flex gap-1.5" aria-hidden>
@@ -270,61 +270,57 @@ function TemplateCard({
         </div>
       </div>
 
-      <div className="flex flex-1 flex-col gap-4 p-5 sm:p-6">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-lg font-semibold tracking-tight">{name}</h3>
-            <LabelPill label="Pro" />
-            <span className="text-xs text-muted-foreground">{status}</span>
-          </div>
-          <p className="text-sm text-pretty text-muted-foreground">
-            {subtitle}
-          </p>
+      <div className="flex min-w-0 flex-col gap-1.5 px-5 pt-5 sm:px-6 sm:pt-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-lg font-semibold tracking-tight">{name}</h3>
+          <LabelPill label="Pro" />
+          <span className="text-xs text-muted-foreground">{status}</span>
         </div>
+        <p className="text-sm text-pretty text-muted-foreground">{subtitle}</p>
+      </div>
 
-        <ul className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
-          {features.map((feature) => (
-            <li key={feature} className="flex items-start gap-2">
-              <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-              <span>{feature}</span>
-            </li>
-          ))}
-        </ul>
+      <ul className="grid min-w-0 content-start gap-x-4 gap-y-2 px-5 pt-4 text-sm sm:grid-cols-2 sm:px-6 lg:grid-cols-1 2xl:grid-cols-2">
+        {features.map((feature) => (
+          <li key={feature} className="flex items-start gap-2">
+            <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+            <span>{feature}</span>
+          </li>
+        ))}
+      </ul>
 
-        <div className="mt-auto flex flex-wrap gap-2 pt-1">
-          <Button
-            className="rounded-lg shadow-none pointer-coarse:h-10 pointer-coarse:px-4"
-            onClick={onTryLive}
-            size="sm"
-            type="button"
-          >
-            <PlayIcon className="size-3 fill-current" />
-            {tryLiveLabel}
-          </Button>
-          {actions.map((action) => {
-            const external = ABSOLUTE_HREF_REGEX.test(action.href);
-            const Icon = external ? ArrowUpRightIcon : ArrowRightIcon;
+      <div className="mt-auto flex min-w-0 flex-wrap gap-2 px-5 pt-5 pb-5 sm:px-6 sm:pb-6">
+        <Button
+          className="rounded-lg shadow-none pointer-coarse:h-10 pointer-coarse:px-4"
+          onClick={onTryLive}
+          size="sm"
+          type="button"
+        >
+          <PlayIcon className="size-3 fill-current" />
+          {tryLiveLabel}
+        </Button>
+        {actions.map((action) => {
+          const external = ABSOLUTE_HREF_REGEX.test(action.href);
+          const Icon = external ? ArrowUpRightIcon : ArrowRightIcon;
 
-            return (
-              <Button
-                key={action.href}
-                asChild
-                className="rounded-lg shadow-none pointer-coarse:h-10 pointer-coarse:px-4"
-                size="sm"
-                variant="outline"
+          return (
+            <Button
+              key={action.href}
+              asChild
+              className="rounded-lg shadow-none pointer-coarse:h-10 pointer-coarse:px-4"
+              size="sm"
+              variant="outline"
+            >
+              <Link
+                href={toLinkHref(action.href)}
+                rel={external ? 'noreferrer' : undefined}
+                target={external ? '_blank' : undefined}
               >
-                <Link
-                  href={toLinkHref(action.href)}
-                  rel={external ? 'noreferrer' : undefined}
-                  target={external ? '_blank' : undefined}
-                >
-                  {action.label}
-                  {external ? <Icon className="size-3.5" /> : null}
-                </Link>
-              </Button>
-            );
-          })}
-        </div>
+                {action.label}
+                {external ? <Icon className="size-3.5" /> : null}
+              </Link>
+            </Button>
+          );
+        })}
       </div>
     </article>
   );
