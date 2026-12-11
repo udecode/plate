@@ -20,14 +20,11 @@ export const VERSION_BRANCH = 'changeset-release/next';
 export const GREEN_REF = GREEN_LANE_REFS.packages;
 export { LEGACY_GREEN_REF };
 export const BETA = /^\d+\.\d+\.\d+-beta\.\d+$/u;
-export const AUTO_RELEASE_COOLDOWN_MS = 60 * 60_000;
-export const PUBLISH_TAG_GRACE_MS = 30 * 60_000;
-export const AUTO_RELEASE_MARKER = '<!-- beta-release:auto -->';
-export const MANUAL_RELEASE_MARKER = '<!-- beta-release:manual -->';
-export const BETA_RELEASE_AUTO_RE = /<!--\s*beta-release:auto\s*-->/u;
-export const BETA_RELEASE_MANUAL_RE = /<!--\s*beta-release:manual\s*-->/u;
-export const GREEN_TIP_MARKER_RE =
-  /<!--\s*beta-green-tip:([0-9a-f]{40})\s*-->/u;
+const AUTO_RELEASE_COOLDOWN_MS = 60 * 60_000;
+const PUBLISH_TAG_GRACE_MS = 30 * 60_000;
+const BETA_RELEASE_AUTO_RE = /<!--\s*beta-release:auto\s*-->/u;
+const BETA_RELEASE_MANUAL_RE = /<!--\s*beta-release:manual\s*-->/u;
+const GREEN_TIP_MARKER_RE = /<!--\s*beta-green-tip:([0-9a-f]{40})\s*-->/u;
 
 const WAKE_GAP_MS = 30 * 60_000;
 const SYNC_GAP_MS = 30 * 60_000;
@@ -115,7 +112,7 @@ export const versionAt = (runner, ref) =>
   JSON.parse(runner.git('show', `${ref}:packages/${PACKAGE}/package.json`))
     .version;
 
-export const onNpm = (runner, version) =>
+const onNpm = (runner, version) =>
   runner.sh('npm', ['view', tagOf(version), 'version']).stdout.trim() ===
   version;
 
@@ -195,7 +192,7 @@ export const versionPr = (runner, repo = REPO) => {
   };
 };
 
-export const findLatestBetaRelease = (releases) => {
+const findLatestBetaRelease = (releases) => {
   const betas = (Array.isArray(releases) ? releases : [])
     .filter((release) => {
       if (!release || release.draft || !release.prerelease) return false;
@@ -220,14 +217,14 @@ export const findLatestBetaRelease = (releases) => {
   return betas[0] ?? null;
 };
 
-export const latestBetaRelease = (runner, repo = REPO) => {
+const latestBetaRelease = (runner, repo = REPO) => {
   const releases = JSON.parse(
     runner.out('gh', ['api', `repos/${repo}/releases?per_page=100`])
   );
   return findLatestBetaRelease(releases);
 };
 
-export const resolveLastRelease = (ghRelease, npmBeta) => {
+const resolveLastRelease = (ghRelease, npmBeta) => {
   const ghAt = ghRelease ? Date.parse(ghRelease.at ?? '') : Number.NaN;
   const npmAt = npmBeta ? Date.parse(npmBeta.at ?? '') : Number.NaN;
   if (Number.isFinite(ghAt) && Number.isFinite(npmAt)) {
@@ -242,7 +239,7 @@ export const resolveLastRelease = (ghRelease, npmBeta) => {
   return null;
 };
 
-export const resolveGreenTip = (runner) => fetchGreenRef(runner);
+const resolveGreenTip = (runner) => fetchGreenRef(runner);
 
 const consumedChangesetsAt = (runner, ref) => {
   const result = runner.sh('git', ['show', `${ref}:.changeset/pre.json`]);

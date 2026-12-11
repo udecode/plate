@@ -57,7 +57,7 @@ const setOutputs = (outputs, outputFile = process.env.GITHUB_OUTPUT) => {
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-export function extractChangelogSection(changelog, version) {
+function extractChangelogSection(changelog, version) {
   const versionHeading = new RegExp(
     `^##\\s+${escapeRegExp(version)}(?:\\s|$).*`,
     'm'
@@ -134,7 +134,7 @@ export function buildVersionPrBody({ changedPackages, greenSha, version }) {
   return `${prefix}${truncated}${suffix}`;
 }
 
-export function parsePublishedTags(stdout) {
+function parsePublishedTags(stdout) {
   const packages = [];
   const seen = new Set();
   for (const line of stdout.split('\n')) {
@@ -149,15 +149,12 @@ export function parsePublishedTags(stdout) {
   return packages;
 }
 
-export function parseReleaseModeFromMessage(message) {
+function parseReleaseModeFromMessage(message) {
   const match = BETA_RELEASE_TRAILER_RE.exec(message ?? '');
   return match ? match[1].toLowerCase() : null;
 }
 
-export function resolvePublishTarget(
-  runner,
-  { headSha, repo = REPO, version }
-) {
+function resolvePublishTarget(runner, { headSha, repo = REPO, version }) {
   const secondParent = runner.revParseCommit(`${headSha}^2`);
   if (secondParent && versionAt(runner, secondParent) === version) {
     return secondParent;
@@ -192,7 +189,7 @@ export function resolvePublishTarget(
   return headSha;
 }
 
-export function resolveReleaseMode(runner, { headSha, version }) {
+function resolveReleaseMode(runner, { headSha, version }) {
   const direct = parseReleaseModeFromMessage(
     runner.git('log', '-1', '--format=%B', headSha)
   );
@@ -215,7 +212,7 @@ export function resolveReleaseMode(runner, { headSha, version }) {
   return 'manual';
 }
 
-export function planBetaRelease({
+function planBetaRelease({
   env = process.env,
   now = new Date(),
   runner = makeRunner(),
@@ -451,10 +448,7 @@ const runStreaming = (command, args, { cwd, env }) => {
   return result;
 };
 
-export function runBetaVersion({
-  env = process.env,
-  runner = makeRunner(),
-} = {}) {
+function runBetaVersion({ env = process.env, runner = makeRunner() } = {}) {
   const repo = env.GITHUB_REPOSITORY || REPO;
   const token = env.GH_TOKEN || env.GITHUB_TOKEN || '';
   const targetSha = env.TARGET_SHA || runner.git('rev-parse', 'HEAD');
@@ -675,10 +669,7 @@ const ensureNpmAuth = (env) => {
   writeFileSync(npmrcPath, authLine);
 };
 
-export function runBetaPublish({
-  env = process.env,
-  runner = makeRunner(),
-} = {}) {
+function runBetaPublish({ env = process.env, runner = makeRunner() } = {}) {
   configureBotGitUser(runner);
   ensureNpmAuth(env);
   const result = runStreaming('pnpm', ['ci:release'], {
@@ -698,7 +689,7 @@ export function runBetaPublish({
   return 0;
 }
 
-export function resolveBetaVersionCommit(runner, { repo = REPO, version }) {
+function resolveBetaVersionCommit(runner, { repo = REPO, version }) {
   const versionAtSafe = (ref) => {
     try {
       return versionAt(runner, ref);
@@ -822,7 +813,7 @@ const buildFinalizeReleaseNotes = (
   return `${lines.join('\n')}\n`;
 };
 
-export function finalizeBetaTags({
+function finalizeBetaTags({
   dryRun = false,
   env = process.env,
   now = new Date(),

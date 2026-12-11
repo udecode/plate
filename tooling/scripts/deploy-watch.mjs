@@ -5,14 +5,14 @@ import { join } from 'node:path';
 import { isGitAncestor } from './local-ci-events.mjs';
 
 export const DEPLOY_BETA_STEP = 'deploy-beta';
-export const DEPLOY_WORKFLOW = 'deploy.yml';
-export const DEPLOY_REPO = 'udecode/plate';
+const DEPLOY_WORKFLOW = 'deploy.yml';
+const DEPLOY_REPO = 'udecode/plate';
 const DEPLOY_API_PATH = `repos/${DEPLOY_REPO}/actions/workflows/${DEPLOY_WORKFLOW}/runs?branch=next&per_page=10`;
 const MAX_LOG_LINES = 120;
 const MAX_OUTPUT_LINES = 12;
 const IGNORED_CONCLUSIONS = new Set(['cancelled', 'skipped']);
-export const STARVATION_MIN_CANCELLED = 3;
-export const STARVATION_WINDOW_MS = 30 * 60_000;
+const STARVATION_MIN_CANCELLED = 3;
+const STARVATION_WINDOW_MS = 30 * 60_000;
 
 const latestDeployEvent = (events) => {
   for (let i = events.length - 1; i >= 0; i -= 1) {

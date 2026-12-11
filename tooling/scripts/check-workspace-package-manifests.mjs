@@ -45,7 +45,7 @@ export const parseWorkspacePackagePatterns = (workspaceYaml) => {
   return patterns;
 };
 
-export const readAllWorkspaceManifests = async (root = repoRoot) => {
+const readAllWorkspaceManifests = async (root = repoRoot) => {
   const manifests = [];
   const rootManifestPath = path.join(root, 'package.json');
   manifests.push({
@@ -234,7 +234,7 @@ export const validatePnpmLockfileImporters = (
   return offenders;
 };
 
-export const readWorkspacePackageManifests = async (
+const readWorkspacePackageManifests = async (
   packageDir = workspacePackageDir
 ) => {
   const workspacePackages = [];
@@ -366,7 +366,7 @@ const CHANGESET_ANY_PACKAGE_PATTERN =
   /^\s*(?:['"]([^'"]+)['"]|([^\s:'"]+))\s*:/u;
 const CORE_NO_MINOR_PACKAGES = new Set(['platejs', 'plitejs']);
 
-export const readShippedChangesetIds = async (directory = changesetDir) => {
+const readShippedChangesetIds = async (directory = changesetDir) => {
   try {
     const pre = JSON.parse(
       await readFile(path.join(directory, 'pre.json'), 'utf-8')
@@ -377,7 +377,7 @@ export const readShippedChangesetIds = async (directory = changesetDir) => {
   }
 };
 
-export const readChangesetFiles = async (directory = changesetDir) => {
+const readChangesetFiles = async (directory = changesetDir) => {
   const files = [];
   const entries = await readdir(directory, { withFileTypes: true });
 
@@ -395,26 +395,6 @@ export const readChangesetFiles = async (directory = changesetDir) => {
   }
 
   return files;
-};
-
-export const readChangesetPackageDeclarations = async (
-  directory = changesetDir
-) => {
-  const files = await readChangesetFiles(directory);
-  const declarations = [];
-
-  for (const { changesetPath, content } of files) {
-    const frontmatter = content.match(CHANGESET_FRONTMATTER_PATTERN)?.[1];
-
-    for (const line of frontmatter?.split(/\r?\n/) ?? []) {
-      const match = line.match(CHANGESET_ANY_PACKAGE_PATTERN);
-      const packageName = match?.[1] ?? match?.[2];
-
-      if (packageName) declarations.push({ changesetPath, packageName });
-    }
-  }
-
-  return declarations;
 };
 
 export const validateUnreleasedChangesetContracts = (
