@@ -13,7 +13,6 @@ import {
   LinkIcon,
   ListIcon,
   PaperclipIcon,
-  PlusIcon,
   TagsIcon,
   TextIcon,
   UserIcon,
@@ -25,7 +24,6 @@ import {
   type DatabasePerson,
   type DatabaseRow,
   linkHref,
-  MAX_NAME_LENGTH,
   MAX_TEXT_LENGTH,
   MAX_TITLE_LENGTH,
   type OptionColor,
@@ -50,11 +48,6 @@ import {
 import { createPortal } from 'react-dom';
 
 import { cn } from '@/lib/utils';
-import {
-  FloatingPopover,
-  FloatingPopoverContent,
-  FloatingPopoverTrigger,
-} from '@/registry/components/editor/floating-popover';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
 
@@ -985,330 +978,31 @@ export function isCellEmpty(property: ValueProperty, row: DatabaseRow) {
   return view.value === null || view.value === '';
 }
 
-function moveFocusByArrow(event: KeyboardEvent<HTMLElement>) {
+/** Whether the event target is an active text-editing element. */
+export const isTyping = (target: EventTarget | null) =>
+  target instanceof Element &&
+  (target.closest('input, textarea, select') !== null ||
+    target.closest('[contenteditable]')?.getAttribute('contenteditable') ===
+      'true');
+
+/** Move focus vertically between non-disabled inputs and buttons inside a menu/picker. */
+export function moveMenuFocusByArrow(event: KeyboardEvent<HTMLElement>) {
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+
+  const target = event.target as HTMLElement;
+
+  if (target.closest('textarea, [data-arrow-skip]') !== null) return;
 
   const items = [
     ...event.currentTarget.querySelectorAll<HTMLElement>(
-      'input, button:not(:disabled):not([data-arrow-skip])'
+      'input:not(:disabled):not([data-arrow-skip]), button:not(:disabled):not([data-arrow-skip])'
     ),
   ];
-  const index = items.indexOf(event.target as HTMLElement);
+  const index = items.indexOf(target);
   const next = items[index + (event.key === 'ArrowDown' ? 1 : -1)];
 
   if (index === -1 || !next) return;
 
   event.preventDefault();
   next.focus();
-}
-
-const pickerInputClassName =
-  'w-full min-w-0 border-b border-border bg-transparent px-2 py-1.5 text-sm outline-none select-text placeholder:text-muted-foreground pointer-coarse:text-base';
-
-function cellValues(property: ValueProperty, row: DatabaseRow) {
-  const view = readCell(property, row.cells[property.id], row);
-
-  return view.type === 'person' || view.type === 'files' ? view.value : [];
-}
-
-function PersonPicker({
-  edit,
-  people,
-  property,
-  query: initialQuery,
-  row,
-}: {
-  edit: DatabaseEdit;
-  people: readonly DatabasePerson[];
-  property: ValueProperty;
-  query: string;
-  row: DatabaseRow;
-}) {
-  const [query, setQuery] = useState(initialQuery);
-  const input = useRef<HTMLInputElement>(null);
-  const selected = cellValues(property, row);
-  const search = query.trim().toLowerCase();
-  const matches = people.filter((person) =>
-    person.name.toLowerCase().includes(search)
-  );
-  const exact =
-    people.some((person) => person.name.toLowerCase() === search) ||
-    selected.some((name) => name.toLowerCase() === search);
-
-  const write = (next: readonly string[]) =>
-    edit.write([
-      {
-        cells: { [property.id]: next.length > 0 ? [...next] : null },
-        rowId: row.id,
-      },
-    ]);
-  const toggle = (name: string) =>
-    write(
-      selected.includes(name)
-        ? selected.filter((value) => value !== name)
-        : [...selected, name]
-    );
-
-  useLayoutEffect(() => {
-    input.current?.focus({ preventScroll: true });
-  }, []);
-
-  return (
-    <>
-      {selected.length > 0 && (
-        <div className="flex flex-wrap gap-1 border-b border-border px-2 py-1.5">
-          {selected.map((value) => (
-            <PersonChip
-              key={value}
-              name={resolvePerson(value, people).name}
-              onRemove={() => toggle(value)}
-            />
-          ))}
-        </div>
-      )}
-      <input
-        aria-label="Search or add a person"
-        className={pickerInputClassName}
-        maxLength={MAX_NAME_LENGTH}
-        onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-          if (event.key !== 'Enter' || isComposingKeyEvent(event)) return;
-
-          event.preventDefault();
-
-          const name = query.trim();
-          const match = matches[0];
-
-          if (match && search) toggle(match.name);
-          else if (name && !exact) toggle(name);
-          setQuery('');
-        }}
-        placeholder="Search or add a person"
-        ref={input}
-        value={query}
-      />
-      <div className="max-h-60 overflow-y-auto p-1">
-        {matches.map((person) => (
-          <button
-            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-            key={person.id}
-            onClick={() => toggle(person.name)}
-            type="button"
-          >
-            <PersonChip name={person.name} />
-            {selected.includes(person.name) && (
-              <CheckIcon className="ml-auto size-3.5 text-muted-foreground" />
-            )}
-          </button>
-        ))}
-        {query.trim() && !exact && (
-          <button
-            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-            onClick={() => {
-              toggle(query.trim());
-              setQuery('');
-            }}
-            type="button"
-          >
-            <PlusIcon className="size-3.5" />
-            Add <PersonChip name={query.trim()} />
-          </button>
-        )}
-        {matches.length === 0 && !query.trim() && (
-          <p className="px-2 py-1.5 text-xs text-muted-foreground">
-            Type a name to add someone.
-          </p>
-        )}
-      </div>
-    </>
-  );
-}
-
-const MAX_FILES = 20;
-const NO_PEOPLE: readonly DatabasePerson[] = [];
-
-function FilesPicker({
-  edit,
-  property,
-  query: initialQuery,
-  row,
-}: {
-  edit: DatabaseEdit;
-  property: ValueProperty;
-  query: string;
-  row: DatabaseRow;
-}) {
-  const [draft, setDraft] = useState(initialQuery);
-  const [invalid, setInvalid] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  const files = cellValues(property, row);
-
-  const write = (next: readonly string[]) =>
-    edit.write([
-      {
-        cells: { [property.id]: next.length > 0 ? [...next] : null },
-        rowId: row.id,
-      },
-    ]);
-
-  const add = () => {
-    const value = draft.trim();
-
-    if (!value) return;
-    if (!linkHref(value) && !value.startsWith('data:image/')) {
-      setInvalid(true);
-
-      return;
-    }
-    if (!files.includes(value) && write([...files, value])) setDraft('');
-  };
-
-  useLayoutEffect(() => {
-    input.current?.focus({ preventScroll: true });
-  }, []);
-
-  return (
-    <>
-      {files.length > 0 && (
-        <div className="flex flex-col gap-1 border-b border-border p-1.5">
-          {files.map((file) => (
-            <FileChip
-              key={file}
-              onRemove={() => write(files.filter((value) => value !== file))}
-              value={file}
-            />
-          ))}
-        </div>
-      )}
-      <div className="flex items-center gap-1 p-1.5">
-        <input
-          aria-invalid={invalid || undefined}
-          aria-label="File or image link"
-          className="h-7 w-full min-w-0 rounded border border-input bg-background px-2 text-xs outline-none select-text placeholder:text-muted-foreground focus:ring-2 focus:ring-ring pointer-coarse:text-base"
-          disabled={files.length >= MAX_FILES}
-          maxLength={MAX_TEXT_LENGTH}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            setInvalid(false);
-          }}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-            if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
-              event.preventDefault();
-              add();
-            }
-          }}
-          placeholder="Paste a file or image link"
-          ref={input}
-          type="url"
-          value={draft}
-        />
-        <button
-          className="h-7 shrink-0 rounded bg-primary px-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-          disabled={!draft.trim() || files.length >= MAX_FILES}
-          onClick={add}
-          type="button"
-        >
-          Add
-        </button>
-      </div>
-      {invalid && (
-        <p className="px-2 pb-1.5 text-xs text-destructive">
-          Use an http, https, or mailto link.
-        </p>
-      )}
-    </>
-  );
-}
-
-/** Popover cell editor for `person` and `files` properties. */
-export function ListValueCell({
-  edit,
-  onClose,
-  onOpen,
-  open,
-  people = NO_PEOPLE,
-  property,
-  query,
-  returnFocus,
-  row,
-  stretch = false,
-  triggerTabIndex,
-}: {
-  edit: DatabaseEdit;
-  onClose: (end: EditEnd) => void;
-  onOpen: () => void;
-  open: boolean;
-  property: ValueProperty;
-  query: string;
-  returnFocus: boolean;
-  row: DatabaseRow;
-  people?: readonly DatabasePerson[];
-  stretch?: boolean;
-  triggerTabIndex?: number;
-}) {
-  return (
-    <FloatingPopover
-      onOpenChange={(next) => {
-        if (next) onOpen();
-        else onClose('blur');
-      }}
-      open={open}
-    >
-      <FloatingPopoverTrigger>
-        <button
-          aria-label={`${property.name}, ${row.title || 'Untitled'}`}
-          className={cn(
-            'flex min-h-6 w-full min-w-0 flex-wrap gap-1 text-left',
-            stretch && 'after:absolute after:inset-0'
-          )}
-          onClick={(event) => {
-            if (event.shiftKey) event.preventDefault();
-          }}
-          tabIndex={triggerTabIndex}
-          type="button"
-        >
-          <CellText people={people} property={property} row={row} />
-        </button>
-      </FloatingPopoverTrigger>
-      <FloatingPopoverContent
-        align="start"
-        className="w-64 p-0"
-        onEscapeKeyDown={(event) => {
-          event.preventDefault();
-          onClose('stay');
-        }}
-        onFinalFocus={(event) => {
-          if (!returnFocus) event.preventDefault();
-        }}
-        onInitialFocus={(event) => event.preventDefault()}
-        onKeyDownCapture={(event) => {
-          if (event.key === 'Tab' && !isComposingKeyEvent(event)) {
-            event.preventDefault();
-            onClose(event.shiftKey ? 'left' : 'right');
-          } else {
-            moveFocusByArrow(event);
-          }
-        }}
-      >
-        {property.type === 'person' ? (
-          <PersonPicker
-            edit={edit}
-            people={people}
-            property={property}
-            query={query}
-            row={row}
-          />
-        ) : (
-          <FilesPicker
-            edit={edit}
-            property={property}
-            query={query}
-            row={row}
-          />
-        )}
-      </FloatingPopoverContent>
-    </FloatingPopover>
-  );
 }

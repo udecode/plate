@@ -136,6 +136,12 @@ export function createSheetDatabaseEdit(
         s.write(id, rows, additions);
         return true;
       }) === true,
+    writeAndReorder: (rows, reorder, additions) =>
+      rows.length + (additions?.added?.length ?? 0) > 0 &&
+      apply((s) => {
+        s.write(id, rows, additions, reorder);
+        return true;
+      }) === true,
   };
 }
 

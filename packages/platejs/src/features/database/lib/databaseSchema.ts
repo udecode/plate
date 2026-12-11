@@ -29,7 +29,7 @@ import {
 } from './databaseTypes';
 
 /** Validate and normalize a raw `SelectOption` value without external schema libraries. */
-export function parseSelectOption(
+function parseSelectOption(
   raw: unknown,
   maxNameLength = MAX_NAME_LENGTH
 ): DatabaseParseResult<SelectOption> {
@@ -100,7 +100,7 @@ function parsePropertyAI(
 }
 
 /** Validate and normalize a raw non-title `ValueProperty`, defaulting missing `options` to `[]`. */
-export function parseValueProperty(
+function parseValueProperty(
   raw: unknown,
   limits: Pick<
     DatabaseLimits,

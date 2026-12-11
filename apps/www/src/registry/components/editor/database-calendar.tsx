@@ -6,14 +6,17 @@ import {
   MoreHorizontalIcon,
   PlusIcon,
 } from 'lucide-react';
-import {
-  type DatabaseProperties,
-  type DatabaseRow,
-  type OptionColor,
-  readCell,
-  type ViewConfigPatch,
+import type {
+  DatabaseRow,
+  OptionColor,
+  ViewConfigPatch,
 } from 'platejs/database';
-import { type MouseEvent as ReactMouseEvent, useRef, useState } from 'react';
+import {
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   Popover,
@@ -35,6 +38,7 @@ import {
   NO_MOTION,
   parseDayKey,
   resolveDateProperty,
+  rowAccent,
   RowActionsMenuContent,
   rowDay,
   RowTitle,
@@ -49,24 +53,6 @@ const MONTH_FORMAT = new Intl.DateTimeFormat('en-US', {
   month: 'long',
   year: 'numeric',
 });
-
-/** Dot color from the first status (or select) value on a row. */
-export function rowAccent(
-  properties: DatabaseProperties,
-  row: DatabaseRow
-): OptionColor | null {
-  const property =
-    properties.find((candidate) => candidate.type === 'status') ??
-    properties.find((candidate) => candidate.type === 'select');
-
-  if (!property || property.type === 'title') return null;
-
-  const view = readCell(property, row.cells[property.id], row);
-
-  return (view.type === 'status' || view.type === 'select') && view.value
-    ? view.value.color
-    : null;
-}
 
 type RowMenuAnchor = {
   contextElement?: Element;
@@ -265,6 +251,7 @@ export function DatabaseCalendar({
   const [revealedEditId, setRevealedEditId] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const lastPointerTargetRef = useRef<Element | null>(null);
   const activeMenuRow = rowMenu
     ? (rows.find((row) => row.id === rowMenu.rowId) ?? null)
     : null;
@@ -272,6 +259,24 @@ export function DatabaseCalendar({
     edit && rowMenu && activeMenuRow
       ? { ...rowMenu, row: activeMenuRow }
       : null;
+
+  useEffect(() => {
+    if (openOverflowDay === null) return undefined;
+
+    const recordTarget = (event: PointerEvent) => {
+      lastPointerTargetRef.current =
+        event.target instanceof Element ? event.target : null;
+    };
+
+    document.addEventListener('pointerdown', recordTarget, { capture: true });
+
+    return () => {
+      document.removeEventListener('pointerdown', recordTarget, {
+        capture: true,
+      });
+      lastPointerTargetRef.current = null;
+    };
+  }, [openOverflowDay]);
 
   const duplicateRow = async (rowId: string) => {
     if (!edit) return;
@@ -503,7 +508,7 @@ export function DatabaseCalendar({
                   {canCreateOnDay && dateProperty && onAddRow && (
                     <button
                       aria-label={`New page on ${key}`}
-                      className="inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/day:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
+                      className="inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/day:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                       onClick={() =>
                         onAddRow({ cells: { [dateProperty.id]: key } })
                       }
@@ -532,7 +537,18 @@ export function DatabaseCalendar({
                         setOpenOverflowDay(key);
                         return;
                       }
-                      if (activeRowMenu) return;
+                      if (activeRowMenu) {
+                        const target = lastPointerTargetRef.current;
+                        const insideRowMenu = target
+                          ? target.closest(
+                              '[role="menu"], [data-chip-menu]'
+                            ) !== null
+                          : document.activeElement?.closest('[role="menu"]') !==
+                            null;
+
+                        if (insideRowMenu) return;
+                        setRowMenu(null);
+                      }
                       setOpenOverflowDay((current) =>
                         current === key ? null : current
                       );

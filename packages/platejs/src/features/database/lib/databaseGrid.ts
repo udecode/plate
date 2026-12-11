@@ -53,7 +53,7 @@ export type GridCommand =
   | { to: 'block' | 'next' | 'previous'; type: 'leave' };
 
 /** Default page size for incremental table row rendering. */
-export const TABLE_PAGE_SIZE = 50;
+const TABLE_PAGE_SIZE = 50;
 
 /** Translate a keyboard event on a table grid cell into a structured `GridCommand`. */
 export function gridCommand(

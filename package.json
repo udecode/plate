@@ -55,6 +55,7 @@
     "check:styles-toolbar-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/styles-toolbar-invariants.tsx",
     "check:ui-focus-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/ui-focus-invariants.tsx",
     "check:callout-ui-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/callout-ui-invariants.tsx",
+    "check:database-ui-invariants": "bun apps/www/scripts/check-database-ui-invariants.mts",
     "check:ui-overlay-invariants": "bun apps/www/scripts/check-ui-overlay-invariants.mts",
     "check:mobile-layout-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/mobile-layout-invariants.ts",
     "check:book-studio-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/book-studio-invariants.ts",

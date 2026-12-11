@@ -832,7 +832,7 @@ const invertRecordPatch = <V>(
 };
 
 /** Compute the inverse `ViewConfigPatch` that restores `beforeConfig` for fields touched by `patch`. */
-export function invertViewConfigPatch(
+function invertViewConfigPatch(
   beforeConfig: ViewConfig,
   patch: ViewConfigPatch
 ): ViewConfigPatch {

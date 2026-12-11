@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import {
   type Cell,
+  type OptionColor,
   type DatabaseEdit,
   type DatabaseProperties,
   type DatabaseRow,
@@ -20,13 +21,7 @@ import {
   readCell,
   type ValueProperty,
 } from 'platejs/database';
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
 import {
   Select,
@@ -38,13 +33,24 @@ import {
 import { cn } from '@/lib/utils';
 import { FloatingPopoverContent } from '@/registry/components/editor/floating-popover';
 
-import { CommitInput, OPTION_DOT_CLASSES, OptionTag } from './database-cell';
+import {
+  CommitInput,
+  moveMenuFocusByArrow,
+  OPTION_DOT_CLASSES,
+  OptionTag,
+} from './database-cell';
+
+export { moveMenuFocusByArrow };
 
 /** Strips the shadcn open/close keyframes from popovers and menus. */
 export const NO_MOTION =
   'data-closed:animate-none! data-open:animate-none! data-[state=closed]:animate-none! data-[state=open]:animate-none!';
 
+/** Bleeds a horizontally scrolling database container to the right viewport edge on narrow screens. */
+export const MOBILE_BLEED_CLASS = 'max-sm:mr-[calc(50%-50vw)]';
+
 export type AddRowOptions = {
+  afterRowId?: string;
   cells?: Record<string, Cell | null>;
   templateId?: string;
   title?: string | null;
@@ -170,21 +176,22 @@ export type LayoutProps = {
 export const ROW_MENU_ITEM_CLASS =
   'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-accent [&_svg]:size-4';
 
-export function moveMenuFocusByArrow(event: KeyboardEvent<HTMLElement>) {
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+/** Dot color from the first status (or select) value on a row. */
+export function rowAccent(
+  properties: DatabaseProperties,
+  row: DatabaseRow
+): OptionColor | null {
+  const property =
+    properties.find((candidate) => candidate.type === 'status') ??
+    properties.find((candidate) => candidate.type === 'select');
 
-  const items = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      'input, button:not(:disabled):not([data-arrow-skip])'
-    ),
-  ];
-  const index = items.indexOf(event.target as HTMLElement);
-  const next = items[index + (event.key === 'ArrowDown' ? 1 : -1)];
+  if (!property || property.type === 'title') return null;
 
-  if (index === -1 || !next) return;
+  const view = readCell(property, row.cells[property.id], row);
 
-  event.preventDefault();
-  next.focus();
+  return (view.type === 'status' || view.type === 'select') && view.value
+    ? view.value.color
+    : null;
 }
 
 export function RowActionsMenuContent({

@@ -93,7 +93,7 @@ function GalleryCard({
           />
         </div>
         {shown.length > 0 && (
-          <dl className="relative z-10 flex min-w-0 flex-col gap-1 text-xs">
+          <dl className="flex min-w-0 flex-col gap-1 text-xs">
             {shown.map((property) => (
               <div className="flex min-w-0 items-start gap-2" key={property.id}>
                 <dt className="sr-only">{property.name}</dt>

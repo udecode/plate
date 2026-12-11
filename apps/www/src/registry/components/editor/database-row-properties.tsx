@@ -7,13 +7,14 @@ import {
   type DatabaseRow,
   isReadOnlyPropertyType,
   isSelectProperty,
+  linkHref,
   readCell,
   type ValueProperty,
 } from 'platejs/database';
 import { DatabasePlugin } from 'platejs/database/react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Checkbox } from '@/components/ui/checkbox';
@@ -30,10 +31,10 @@ import {
   CellText,
   canEditAsText,
   type EditEnd,
-  ListValueCell,
+  isTyping,
   PROPERTY_TYPES,
 } from './database-cell';
-import { AddPropertyMenu, isTyping, SelectCell } from './database-table';
+import { AddPropertyMenu, ListValueCell, SelectCell } from './database-pickers';
 
 export function DatabaseRowProperties({
   databaseId,
@@ -107,6 +108,7 @@ export function DatabaseRowProperties({
         if (event.altKey || !(undo || redo)) return;
 
         event.preventDefault();
+        event.stopPropagation();
         if (!edit) return;
         if (editor.read.history.pending() !== null) {
           toast.error('Still saving the last change.');
@@ -224,9 +226,10 @@ function PropertyValue({
   row: DatabaseRow;
   people?: readonly DatabasePerson[];
 }) {
+  const checkboxId = useId();
+
   if (property.type === 'checkbox') {
     const view = readCell(property, row.cells[property.id]);
-    const checkboxId = `row-prop-${row.id}-${property.id}`;
 
     return (
       <label
@@ -299,6 +302,43 @@ function PropertyValue({
         row={row}
         text={null}
       />
+    );
+  }
+
+  if (property.type === 'url') {
+    const view = readCell(property, row.cells[property.id], row);
+    const raw = view.type === 'url' ? view.value : null;
+    const href = linkHref(raw);
+
+    return (
+      <div className="flex min-h-5 w-full items-center gap-1.5">
+        <button
+          aria-label={property.name}
+          className="min-w-0 flex-1 text-left break-words after:absolute after:inset-0"
+          onClick={onEdit}
+          type="button"
+        >
+          {raw ? (
+            <span className="break-all text-foreground underline decoration-muted-foreground/50 underline-offset-2">
+              {raw}
+            </span>
+          ) : (
+            <span className="text-muted-foreground/60">—</span>
+          )}
+        </button>
+        {href && (
+          <a
+            aria-label={`Open ${href}`}
+            className="relative z-10 shrink-0 text-xs text-muted-foreground underline hover:text-foreground"
+            href={href}
+            onClick={(event) => event.stopPropagation()}
+            rel="noreferrer noopener"
+            target="_blank"
+          >
+            Open
+          </a>
+        )}
+      </div>
     );
   }
 

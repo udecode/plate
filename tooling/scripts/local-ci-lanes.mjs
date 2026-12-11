@@ -73,6 +73,7 @@ const WWW_STEPS = new Set([
   'book-studio-invariants',
   'callout-ui-invariants',
   'component-props',
+  'database-ui-invariants',
   'demo-craft',
   'menu-ranking-invariants',
   'mobile-layout-invariants',

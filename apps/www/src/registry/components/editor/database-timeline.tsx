@@ -6,15 +6,16 @@ import { useLayoutEffect, useRef, useState } from 'react';
 
 import { cn } from '@/lib/utils';
 
-import { rowAccent } from './database-calendar';
 import { OPTION_DOT_CLASSES } from './database-cell';
 import {
   dateProperties,
   dayKey,
   EmptyRows,
   type LayoutProps,
+  MOBILE_BLEED_CLASS,
   NewRowButton,
   resolveDateProperty,
+  rowAccent,
   rowDay,
   RowTitle,
   usePendingTitleEdit,
@@ -77,11 +78,21 @@ export function DatabaseTimeline({
     else undated.push(row);
   }
 
-  const days = dated.map((item) => item.day);
-  const firstDay = Math.min(today, ...days) - pad;
+  const MAX_SPAN_DAYS = 730;
+  let minDay = today;
+  let maxDay = today;
+
+  for (const item of dated) {
+    if (item.day < minDay) minDay = item.day;
+    if (item.day > maxDay) maxDay = item.day;
+  }
+
+  const clampedMinDay = Math.max(minDay, today - MAX_SPAN_DAYS);
+  const firstDay = clampedMinDay - pad;
   const startDate = dayFromNumber(firstDay);
   const start = dayNumber(`${startDate.toISOString().slice(0, 7)}-01`);
-  const end = Math.max(today, ...days, start + minDays) + pad;
+  const rawEnd = Math.max(today, maxDay, start + minDays) + pad;
+  const end = Math.min(rawEnd, start + MAX_SPAN_DAYS);
   const total = end - start + 1;
   const width = total * dayWidth;
   const ticks: Array<{ day: number; label: string | null; month: boolean }> =
@@ -199,9 +210,12 @@ export function DatabaseTimeline({
               </div>
             ))}
           </div>
-          <div className="min-w-0 flex-1 overflow-x-auto" ref={scroller}>
+          <div
+            className={cn('min-w-0 flex-1 overflow-x-auto', MOBILE_BLEED_CLASS)}
+            ref={scroller}
+          >
             <div className="relative" style={{ width }}>
-              <div className="sticky top-0 h-12 border-b border-border bg-muted/40">
+              <div className="sticky top-0 z-20 h-12 border-b border-border bg-muted">
                 <div className="relative h-6">
                   {months.map((month, index) => (
                     <div

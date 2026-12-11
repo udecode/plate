@@ -23,7 +23,7 @@ import {
 } from './databaseTypes';
 
 /** Custom clipboard MIME type for copying and pasting typed database cell matrices. */
-export const DATABASE_CELLS_MIME = 'application/x-database-cells';
+const DATABASE_CELLS_MIME = 'application/x-database-cells';
 
 /** Typed value decoded from clipboard HTML, TSV, or custom database cell payloads. */
 export type PasteValue = boolean | number | string | readonly string[] | null;
@@ -88,7 +88,7 @@ function cellValue(row: DatabaseRow, property: Property): PasteValue {
 }
 
 /** Format any database cell value as plain text for copy, export, or search. */
-export function valueText(value: PasteValue): string {
+function valueText(value: PasteValue): string {
   if (value === null) return '';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value === 'number') return String(value);
@@ -190,7 +190,7 @@ function splitTsv(text: string, quotes: boolean): string[][] | null {
 }
 
 /** Parse a tab-separated values string into a 2D array of cell strings. */
-export function parseTsv(text: string): string[][] {
+function parseTsv(text: string): string[][] {
   const normalized = text.replace(/\r\n?/g, '\n');
 
   return splitTsv(normalized, true) ?? splitTsv(normalized, false) ?? [];
@@ -252,7 +252,7 @@ function formatHtmlCell(cell: DefaultTreeAdapterTypes.Element): string {
 }
 
 /** Parse the first HTML table in a string into a 2D cell matrix without browser DOM APIs. */
-export function parseHtmlTable(html: string): string[][] | null {
+function parseHtmlTable(html: string): string[][] | null {
   const document = parse(html);
   const table = findFirstTable(document);
 

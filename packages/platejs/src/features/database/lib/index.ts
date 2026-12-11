@@ -4,18 +4,47 @@ export * from './databaseCalc';
 export {
   appendRows,
   applyRowValues,
-  isDate,
   linkHref,
   parseCell,
   parseStoredCells,
   readCell,
   writeTooBig,
 } from './databaseCells';
-export * from './databaseClipboard';
-export * from './databaseGrid';
+export {
+  type ClipboardSource,
+  copyCells,
+  type PastePlan,
+  type PasteValue,
+  pastePlan,
+  readPaste,
+} from './databaseClipboard';
+export {
+  clearWrites,
+  fillWrites,
+  type GridBounds,
+  type GridCell,
+  type GridColumn,
+  type GridCommand,
+  type GridKey,
+  type GridRange,
+  type GridShape,
+  gridCommand,
+  rangeBounds,
+  repairCell,
+  repairRange,
+  startCell,
+} from './databaseGrid';
 export * from './databaseHistory';
 export * from './databaseQuery';
-export * from './databaseSchema';
+export {
+  applySchemaChange,
+  initialProperties,
+  invertSchemaChange,
+  isSelectProperty,
+  labelForSchemaChange,
+  parseDatabaseProperties,
+  parseSchemaChange,
+} from './databaseSchema';
 export * from './databaseStore';
 export {
   type AddOption,
@@ -93,4 +122,32 @@ export {
   type ViewConfig,
   type ViewConfigPatch,
 } from './databaseTypes';
-export * from './databaseViewConfig';
+export {
+  addDatabaseSnapshotView,
+  archiveDatabaseSnapshotRows,
+  type BoardProperty,
+  boardProperty,
+  clampColumnWidth,
+  columnCalculation,
+  columnWidth,
+  type DatabaseViewPatch,
+  emptyViewConfig,
+  type GroupableProperty,
+  groupableProperty,
+  invertViewPatch,
+  isBoardProperty,
+  isGroupableProperty,
+  labelForViewPatch,
+  mergeViewConfig,
+  moveVisiblePropertyIndex,
+  parseViewConfig,
+  parseViewConfigPatch,
+  parseViewName,
+  removeDatabaseSnapshotView,
+  reorderDatabaseSnapshotRows,
+  reorderDatabaseSnapshotViews,
+  updateDatabaseSnapshotView,
+  viewConfigToPatch,
+  viewDisplayName,
+  visibleProperties,
+} from './databaseViewConfig';

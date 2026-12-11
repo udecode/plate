@@ -8,7 +8,6 @@ import {
   type DatabaseData,
   type DatabaseEdit,
   type DatabaseHistory,
-  type DatabaseSummary,
   databaseWriteEffect,
   type MemoryDatabaseStore,
 } from '../../../features/database';
@@ -228,30 +227,5 @@ export function createMemoryDatabaseHook(
 ): (databaseId: string) => DatabaseData {
   return function useBoundMemoryDatabase(databaseId: string) {
     return useMemoryDatabase(store, databaseId, options);
-  };
-}
-
-/**
- * Create a stable `useDatabaseList` hook for `DatabasePlugin.configure({ initialState: { useDatabaseList } })`.
- */
-export function createMemoryDatabaseListHook(
-  store: MemoryDatabaseStore
-): () => readonly DatabaseSummary[] {
-  let cached: readonly DatabaseSummary[] = store.listSnapshots();
-  let cachedKey = JSON.stringify(cached);
-
-  const getSnapshot = () => {
-    const next = store.listSnapshots();
-    const key = JSON.stringify(next);
-    if (key !== cachedKey) {
-      cached = next;
-      cachedKey = key;
-    }
-
-    return cached;
-  };
-
-  return function useBoundMemoryDatabaseList() {
-    return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
   };
 }

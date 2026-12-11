@@ -399,7 +399,15 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/database-table-parts.tsx',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/database-toolbar.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-toolbar-filters.tsx',
         type: 'registry:component',
       },
       {
@@ -407,7 +415,15 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/database-board-dnd.ts',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/database-cell.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/database-pickers.tsx',
         type: 'registry:component',
       },
       {

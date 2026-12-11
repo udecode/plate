@@ -6,6 +6,7 @@ import {
   type Cell,
   createDatabaseKey,
   type DatabaseData,
+  type DatabaseLayout,
   type DatabaseProperties,
   type DatabaseView,
   defaultRowValuesForFilters,
@@ -21,8 +22,14 @@ import {
 import { getOptionalAuthoredRead } from '../../../internal/authored/optionalAuthored.internal';
 import { useEditor, useEditorReadOnly, usePath } from '../../core';
 
-/** Create a default `FilterRule` with an appropriate starter operator for a database property. */
-export function defaultFilterRuleForProperty(
+const GROUPABLE_LAYOUTS = new Set<DatabaseLayout>([
+  'board',
+  'gallery',
+  'list',
+  'table',
+]);
+
+function defaultFilterRuleForProperty(
   property: DatabaseProperties[number]
 ): FilterRule {
   const op = FILTER_OPERATORS_BY_TYPE[property.type][0];
@@ -61,6 +68,9 @@ export function useDatabaseView({
   const [localViewId, setLocalViewId] = useState<string | null>(null);
   const [localOverrides, setLocalOverrides] = useState<
     Record<string, ViewConfig>
+  >({});
+  const [localGroupBy, setLocalGroupBy] = useState<
+    Readonly<Record<string, string | null>>
   >({});
   const [searchQuery, setSearchQuery] = useState('');
   const [filterBarCollapsed, setFilterBarCollapsed] = useState(false);
@@ -117,15 +127,35 @@ export function useDatabaseView({
     }
   };
 
-  const effectiveView: DatabaseView | null = useMemo(
-    () =>
-      data.status === 'ready' && activeView
-        ? !edit && localOverrides[activeView.id]
-          ? { ...activeView, config: localOverrides[activeView.id] }
-          : activeView
-        : null,
-    [activeView, data.status, edit, localOverrides]
-  );
+  const effectiveView: DatabaseView | null = useMemo(() => {
+    if (data.status !== 'ready' || !activeView) return null;
+    if (edit) return activeView;
+
+    const configOverride = localOverrides[activeView.id];
+    const hasGroupOverride = Object.hasOwn(localGroupBy, activeView.id);
+
+    if (!configOverride && !hasGroupOverride) return activeView;
+
+    return {
+      ...activeView,
+      ...(configOverride ? { config: configOverride } : {}),
+      ...(hasGroupOverride ? { groupBy: localGroupBy[activeView.id] } : {}),
+    };
+  }, [activeView, data.status, edit, localGroupBy, localOverrides]);
+
+  const setGroupBy = (propertyId: string | null) => {
+    if (data.status !== 'ready' || !effectiveView) return;
+    if (edit) {
+      edit.setView(effectiveView.id, { groupBy: propertyId });
+
+      return;
+    }
+
+    setLocalGroupBy((current) => ({
+      ...current,
+      [effectiveView.id]: propertyId,
+    }));
+  };
 
   const patchViewConfig = (patch: ViewConfigPatch) => {
     if (data.status !== 'ready' || !effectiveView) return;
@@ -201,7 +231,9 @@ export function useDatabaseView({
       : null;
 
   const activeGroupBy =
-    data.status === 'ready' && effectiveView
+    data.status === 'ready' &&
+    effectiveView &&
+    GROUPABLE_LAYOUTS.has(effectiveView.layout)
       ? effectiveView.layout === 'board'
         ? groupBy
         : groupableProperty(data.database.properties, effectiveView)
@@ -248,6 +280,7 @@ export function useDatabaseView({
   };
 
   const addNewRow = (options?: {
+    afterRowId?: string;
     cells?: Record<string, Cell | null>;
     templateId?: string;
     title?: string | null;
@@ -291,6 +324,9 @@ export function useDatabaseView({
         })
         .then((createdId) => {
           if (createdId) {
+            if (options?.afterRowId) {
+              edit.reorderRows(createdId, options.afterRowId);
+            }
             pinRows([createdId]);
             setPendingNewRowId(createdId);
           }
@@ -313,6 +349,9 @@ export function useDatabaseView({
         ],
       })
     ) {
+      if (options?.afterRowId) {
+        edit.reorderRows(rowId, options.afterRowId);
+      }
       pinRows([rowId]);
       setPendingNewRowId(rowId);
     }
@@ -344,6 +383,7 @@ export function useDatabaseView({
     selectView,
     setEditingFilterId,
     setFilterBarCollapsed,
+    setGroupBy,
     setPendingNewRowId,
     setSearchQuery,
     sortByProperty,

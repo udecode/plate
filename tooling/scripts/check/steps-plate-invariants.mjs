@@ -404,6 +404,30 @@ export const steps = [
     ),
   },
   {
+    name: 'database-ui-invariants',
+    cores: 1,
+    private: false,
+    land: false,
+    run: 'pnpm check:database-ui-invariants',
+    light: true,
+    invariant:
+      'Database UI keeps table scrollers and non-title cells isolated, avoids w-max and opacity-50 footer dimming, preserves Gallery/List full-card hit targets, enforces an acyclic database-* import DAG with one arrow-focus owner, maps mixed Checkbox state on Base UI without childless SelectValue, bounds Timeline date spans, guards Board link/editing drags, and keeps split modules present across Space and Agent.',
+    fix: 'Fix the reported database UI structural invariant or sync Space/Agent and rerun pnpm check:database-ui-invariants',
+    affected: (files) =>
+      files.some(
+        (file) =>
+          file === 'apps/www/scripts/check-database-ui-invariants.mts' ||
+          file === 'apps/www/scripts/check-database-ui-invariants.test.mts' ||
+          file === 'apps/www/src/registry/bases/base/ui/checkbox.tsx' ||
+          file === 'apps/www/src/registry/registry-features.ts' ||
+          file.startsWith('packages/platejs/src/features/database/') ||
+          file.startsWith('packages/platejs/src/react/features/database/') ||
+          /^(?:apps\/www|private-apps\/(?:space|agent))\/src\/registry\/components\/editor\/database(?:-[^/]+)?\.tsx?$/.test(
+            file
+          )
+      ),
+  },
+  {
     name: 'ui-overlay-invariants',
     cores: 1,
     private: false,

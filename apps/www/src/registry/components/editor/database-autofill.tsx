@@ -366,6 +366,7 @@ export function AutofillRuleEditor({
         <input
           aria-label="Target language"
           className={fieldClassName}
+          data-arrow-skip=""
           maxLength={MAX_NAME_LENGTH}
           onChange={(event) => setLanguage(event.target.value)}
           onKeyDown={(event) => event.stopPropagation()}
@@ -376,6 +377,7 @@ export function AutofillRuleEditor({
       <textarea
         aria-label={action === 'custom' ? 'Prompt' : 'Extra instructions'}
         className={cn(fieldClassName, 'min-h-14 resize-y')}
+        data-arrow-skip=""
         maxLength={MAX_TEXT_LENGTH}
         onChange={(event) => setPrompt(event.target.value)}
         onKeyDown={(event) => event.stopPropagation()}

@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 import {
   EmptyRows,
   type LayoutProps,
+  MOBILE_BLEED_CLASS,
   useElementWidth,
   ViewSelect,
 } from './database-views';
@@ -293,16 +294,21 @@ function CartesianChart({
 }) {
   const plotWidth = width - MARGIN.left - MARGIN.right;
   const plotHeight = HEIGHT - MARGIN.top - MARGIN.bottom;
-  const max = niceMax(Math.max(...buckets.map((bucket) => bucket.value)));
+  const rawMax = Math.max(0, ...buckets.map((bucket) => bucket.value));
+  const rawMin = Math.min(0, ...buckets.map((bucket) => bucket.value));
+  const max = rawMax > 0 ? niceMax(rawMax) : rawMin < 0 ? 0 : 1;
+  const min = rawMin < 0 ? -niceMax(Math.abs(rawMin)) : 0;
+  const span = Math.max(1, max - min);
   const band = plotWidth / buckets.length;
   const barWidth = Math.min(band * 0.62, 56);
   const y = (value: number) =>
-    MARGIN.top + plotHeight - (value / max) * plotHeight;
+    MARGIN.top + plotHeight - ((value - min) / span) * plotHeight;
+  const zeroY = y(0);
   const x = (index: number) => MARGIN.left + band * index + band / 2;
   const ticks =
-    max <= 4 && Number.isInteger(max)
+    min === 0 && max <= 4 && Number.isInteger(max)
       ? Array.from({ length: max + 1 }, (_, index) => index)
-      : [0, 0.25, 0.5, 0.75, 1].map((ratio) => ratio * max);
+      : [0, 0.25, 0.5, 0.75, 1].map((ratio) => min + ratio * span);
   const maxChars = Math.max(3, Math.floor(band / 6.5));
 
   return (
@@ -369,12 +375,12 @@ function CartesianChart({
             {kind === 'bar' ? (
               <rect
                 className={OPTION_FILL[color]}
-                height={Math.max(0, MARGIN.top + plotHeight - y(bucket.value))}
+                height={Math.abs(zeroY - y(bucket.value))}
                 rx={4}
                 strokeWidth={0}
                 width={barWidth}
                 x={x(index) - barWidth / 2}
-                y={y(bucket.value)}
+                y={Math.min(zeroY, y(bucket.value))}
               />
             ) : (
               <circle
@@ -389,7 +395,7 @@ function CartesianChart({
               className="fill-foreground font-medium tabular-nums"
               textAnchor="middle"
               x={x(index)}
-              y={y(bucket.value) - 8}
+              y={bucket.value < 0 ? y(bucket.value) + 14 : y(bucket.value) - 8}
             >
               {NUMBER_FORMAT.format(bucket.value)}
             </text>
@@ -421,7 +427,10 @@ function DonutChart({
   const stroke = 26;
   const size = (radius + stroke) * 2;
   const circumference = 2 * Math.PI * radius;
-  const total = buckets.reduce((sum, bucket) => sum + bucket.value, 0);
+  const total = buckets.reduce(
+    (sum, bucket) => sum + Math.max(0, bucket.value),
+    0
+  );
   const focus = active === null ? null : buckets[active];
   let offset = 0;
 
@@ -446,7 +455,10 @@ function DonutChart({
           />
           {total > 0 &&
             buckets.map((bucket, index) => {
-              const length = (bucket.value / total) * circumference;
+              const positive = Math.max(0, bucket.value);
+              if (positive === 0) return null;
+
+              const length = (positive / total) * circumference;
               const dashOffset = -offset;
 
               offset += length;
@@ -611,7 +623,11 @@ export function DatabaseChart({
               return;
             }
 
-            const [nextAggregate, propertyId] = value.split(':');
+            const separator = value.indexOf(':');
+            const nextAggregate =
+              separator === -1 ? value : value.slice(0, separator);
+            const propertyId =
+              separator === -1 ? '' : value.slice(separator + 1);
 
             onPatchConfig({
               chartAggregate: nextAggregate === 'sum' ? 'sum' : 'average',
@@ -644,7 +660,10 @@ export function DatabaseChart({
         </EmptyRows>
       ) : (
         <div
-          className="overflow-x-auto rounded-lg border border-border p-3"
+          className={cn(
+            'overflow-x-auto rounded-lg border border-border p-3',
+            MOBILE_BLEED_CLASS
+          )}
           ref={container}
         >
           {chartType === 'donut' ? (

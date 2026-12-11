@@ -63,7 +63,7 @@ function ListRow({
         />
       </div>
       {shown.length > 0 && (
-        <div className="relative z-10 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-7 text-xs sm:max-w-[68%] sm:justify-end sm:pl-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-7 text-xs sm:max-w-[68%] sm:justify-end sm:pl-0">
           {shown.map((property) => {
             const isFreeText =
               property.type === 'text' || property.type === 'url';

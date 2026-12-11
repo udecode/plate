@@ -2,10 +2,8 @@
 
 import { ArrowUpRightIcon, DatabaseIcon, SearchIcon } from 'lucide-react';
 import {
-  boardProperty,
   type DatabaseSummary,
   type GridCell,
-  groupableProperty,
   isDatabaseHistoryEntry,
 } from 'platejs/database';
 import { DatabasePlugin, useDatabaseView } from 'platejs/database/react';
@@ -24,19 +22,19 @@ import { toast } from 'sonner';
 
 import { DatabaseBoard } from './database-board';
 import { DatabaseCalendar } from './database-calendar';
+import { isTyping } from './database-cell';
 import { DatabaseChart } from './database-chart';
 import { DatabaseGallery } from './database-gallery';
 import { DatabaseList } from './database-list';
-import { DatabaseTable, isTyping } from './database-table';
+import { DatabaseTable } from './database-table';
 import { DatabaseTimeline } from './database-timeline';
 import {
-  canGroupLayout,
   DatabaseFilterBar,
   DatabaseQueryToolbar,
   DatabaseViewTabs,
   LAYOUTS,
 } from './database-toolbar';
-import type { LayoutProps } from './database-views';
+import { type LayoutProps, MOBILE_BLEED_CLASS } from './database-views';
 
 const TABBABLE =
   'a[href], button:not(:disabled), input:not(:disabled), [tabindex="0"]';
@@ -154,9 +152,6 @@ export function DatabaseElement(
   const data = useDatabase(props.element.databaseId);
   const useDatabaseList = usePluginStore(DatabasePlugin, 'useDatabaseList');
   const databases = useDatabaseList();
-  const [localGroupBy, setLocalGroupBy] = useState<
-    Readonly<Record<string, string | null>>
-  >({});
   const readOnly = useEditorReadOnly();
   const editor = useEditor();
   const path = usePath();
@@ -176,6 +171,7 @@ export function DatabaseElement(
     usePluginStore(DatabasePlugin, 'entering') === editor.key(props.element);
 
   const {
+    activeGroupBy,
     addFilterForProperty,
     addNewRow,
     clearQuery,
@@ -183,6 +179,7 @@ export function DatabaseElement(
     editingFilterId,
     effectiveView,
     filterBarCollapsed,
+    groupBy,
     handleSearchChange,
     hasActiveQuery,
     patchViewConfig,
@@ -192,6 +189,7 @@ export function DatabaseElement(
     selectView,
     setEditingFilterId,
     setFilterBarCollapsed,
+    setGroupBy,
     sortByProperty,
     viewRows,
   } = useDatabaseView({
@@ -279,33 +277,6 @@ export function DatabaseElement(
   })();
   const isLinked =
     data.status === 'ready' && Boolean(data.isLinked || isSecondaryEmbed);
-  const groupView =
-    effectiveView && Object.hasOwn(localGroupBy, effectiveView.id)
-      ? { ...effectiveView, groupBy: localGroupBy[effectiveView.id] }
-      : effectiveView;
-  const boardGroup =
-    data.status === 'ready' && groupView?.layout === 'board'
-      ? boardProperty(data.database.properties, groupView)
-      : null;
-  const activeGroup =
-    data.status === 'ready' && groupView && canGroupLayout(groupView.layout)
-      ? groupView.layout === 'board'
-        ? boardGroup
-        : groupableProperty(data.database.properties, groupView)
-      : null;
-  const setGroupBy = (propertyId: string | null) => {
-    if (!effectiveView) return;
-    if (edit) {
-      edit.setView(effectiveView.id, { groupBy: propertyId });
-
-      return;
-    }
-
-    setLocalGroupBy((current) => ({
-      ...current,
-      [effectiveView.id]: propertyId,
-    }));
-  };
   const linkSource = (database: DatabaseSummary) => {
     if (!path) return;
 
@@ -455,7 +426,9 @@ export function DatabaseElement(
                 )}
               </div>
             )}
-            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-1.5 max-sm:mr-[calc(50%-50vw)] max-sm:flex-col max-sm:items-stretch">
+            <div
+              className={`mb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-1.5 ${MOBILE_BLEED_CLASS} max-sm:flex-col max-sm:items-stretch`}
+            >
               <DatabaseViewTabs
                 activeView={effectiveView}
                 database={data.database}
@@ -474,7 +447,7 @@ export function DatabaseElement(
                 }
                 edit={edit}
                 filterBarOpen={filterBarVisible}
-                groupBy={activeGroup?.id ?? null}
+                groupBy={activeGroupBy?.id ?? null}
                 onAddFilter={addFilterForProperty}
                 onAddRow={edit ? addNewRow : undefined}
                 onGroupByChange={setGroupBy}
@@ -503,7 +476,7 @@ export function DatabaseElement(
               const layoutProps: LayoutProps = {
                 database: data.database,
                 edit,
-                groupBy: activeGroup,
+                groupBy: activeGroupBy,
                 hasActiveQuery,
                 onAddRow: edit ? addNewRow : undefined,
                 onClearQuery: clearQuery,
@@ -516,13 +489,13 @@ export function DatabaseElement(
 
               switch (effectiveView.layout) {
                 case 'board': {
-                  return boardGroup ? (
+                  return groupBy ? (
                     <DatabaseBoard
                       database={data.database}
                       edit={edit}
-                      groupBy={boardGroup}
+                      groupBy={groupBy}
                       hasActiveQuery={hasActiveQuery}
-                      key={`${effectiveView.id}:${boardGroup.id}`}
+                      key={`${effectiveView.id}:${groupBy.id}`}
                       onAddRow={edit ? addNewRow : undefined}
                       onClearQuery={clearQuery}
                       onPinRows={pinRows}
@@ -593,9 +566,10 @@ export function DatabaseElement(
                       autoUpdating={data.autoUpdating}
                       database={data.database}
                       edit={edit}
-                      groupBy={activeGroup}
+                      groupBy={activeGroupBy}
                       hasActiveQuery={hasActiveQuery}
                       memory={memory}
+                      onAddRow={edit ? addNewRow : undefined}
                       onClearQuery={clearQuery}
                       onFilterProperty={addFilterForProperty}
                       onPatchConfig={patchViewConfig}
