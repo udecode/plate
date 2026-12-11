@@ -5,7 +5,7 @@ import {
   type EditorDocumentValue,
   ElementApi,
 } from '../../core';
-import type { RuntimePluginReference } from '../../facade';
+import { deriveDocumentValue, type RuntimePluginReference } from '../../facade';
 import { assertDetachedPlugins } from '../../internal/plugin/conversionLaws';
 import { rebindDocumentIds } from '../../workspace/fs';
 import {
@@ -193,7 +193,7 @@ const parseSourceToSpanBase = (
   );
 
   return Object.freeze({
-    doc: { ...rebound.document, children },
+    doc: deriveDocumentValue(rebound.document, { children }),
     spans: rebound.blockIdSpanMap,
     text: source,
   });
