@@ -141,9 +141,14 @@ export type CommentStorageAdapter = Readonly<{
   observeOwnRecordGuard?: (commit: EditorCommit) => (() => void) | undefined;
   reconcileCommit?: (
     commit: EditorCommit,
-    isReplaceCommit: boolean,
-    isSnapshotCommit: boolean,
-    snapshotDetachedIds: ReadonlySet<string>
+    options: Readonly<{
+      ensureTx: () => StagedCommentTransition;
+      isReplaceCommit: boolean;
+      isSnapshotCommit: boolean;
+      readRevision: () => string;
+      snapshotDetachedIds: ReadonlySet<string>;
+      streamCache: Map<string, CommentRootStream | null>;
+    }>
   ) => void;
   refreshAnchorsAfterLocalEdit?: (
     commit: EditorCommit,
@@ -181,6 +186,7 @@ export type CommentThreadTransition =
       encodedAnchor?: CommentAnchor | null;
       id: string;
       kind: 'anchor';
+      orphan?: Anchor<Range> | null;
       unresolvedAnchor?: CommentAnchor | null;
     }>
   | Readonly<{
@@ -287,6 +293,7 @@ export const resolveIncomingThreadAnchor = (
     checkLiveReanchor?: () => boolean;
     id: string;
     matchingComposerAnchor?: Anchor<Range>;
+    onRawAnchorFailed?: () => void;
     onRawAnchorObserved?: (anchor: CommentAnchor) => void;
     previousAnchor: Anchor<Range> | undefined;
     previousOrphan: Anchor<Range> | undefined;
@@ -302,6 +309,7 @@ export const resolveIncomingThreadAnchor = (
     checkLiveReanchor,
     id,
     matchingComposerAnchor,
+    onRawAnchorFailed,
     onRawAnchorObserved,
     previousAnchor,
     previousOrphan,
@@ -356,8 +364,8 @@ export const resolveIncomingThreadAnchor = (
         currentRevision: readRevision(),
         streamCache,
       });
-      onRawAnchorObserved?.(rawAnchor);
       if (resolved) {
+        onRawAnchorObserved?.(rawAnchor);
         const currentRange = previousAnchor
           ? withStoredAuthoredRead(editor, () =>
               resolveStoredAnchor(previousAnchor)
@@ -368,6 +376,8 @@ export const resolveIncomingThreadAnchor = (
           anchorTouched = true;
         }
         encodedAnchor = resolved.encoded;
+      } else {
+        onRawAnchorFailed?.();
       }
     }
     return {
@@ -507,6 +517,7 @@ export const stageTransitionEntry = (
         state.anchors.set(id, entry.anchor);
         ctx.trackLiveRange(id, entry.anchor);
         tx.addedAnchors.set(entry.anchor, id);
+        tx.clearedAnchorIds.delete(id);
       } else {
         state.anchors.delete(id);
       }
@@ -515,8 +526,17 @@ export const stageTransitionEntry = (
       state.anchors.set(id, live);
       ctx.trackLiveRange(id, live);
       tx.addedAnchors.set(live, id);
+      tx.clearedAnchorIds.delete(id);
     }
-    if (
+    if (entry.kind === 'anchor' && entry.orphan !== undefined) {
+      if (entry.orphan !== null) {
+        state.orphans.set(id, entry.orphan);
+        ctx.trackLiveRange(id, entry.orphan);
+        tx.addedAnchors.set(entry.orphan, id);
+      } else {
+        state.orphans.delete(id);
+      }
+    } else if (
       entry.kind === 'upsert' ? entry.clearOrphan !== false : entry.clearOrphan
     ) {
       state.orphans.delete(id);
@@ -527,12 +547,13 @@ export const stageTransitionEntry = (
       state.lastLiveRanges.delete(id);
     }
     if (
-      (entry.anchor === null ||
+      (entry.anchor === null && prevAnchor !== undefined) ||
+      ((entry.anchor === null ||
         (entry.kind === 'anchor' &&
-          Boolean(entry.clearOrphan) &&
-          !state.anchors.has(id))) &&
-      !state.orphans.has(id) &&
-      !state.unresolvedAnchors.has(id)
+          (Boolean(entry.clearOrphan) || entry.orphan === null))) &&
+        !state.anchors.has(id) &&
+        !state.orphans.has(id) &&
+        !state.unresolvedAnchors.has(id))
     ) {
       tx.clearedAnchorIds.add(id);
     }
@@ -553,18 +574,19 @@ export const stageTransitionEntry = (
     }
 
     const nextAnchor = state.anchors.get(id);
+    const nextOrphan = state.orphans.get(id);
     if (prevAnchor && prevAnchor !== nextAnchor) {
       tx.displacedAnchors.push({ anchor: prevAnchor, id });
     }
-    if (prevOrphan && state.orphans.get(id) !== prevOrphan) {
+    if (prevOrphan && nextOrphan !== prevOrphan) {
       tx.displacedAnchors.push({ anchor: prevOrphan, id });
     }
 
-    const orphanRemoved = prevOrphan !== undefined && !state.orphans.has(id);
+    const orphanChanged = prevOrphan !== nextOrphan;
     const anchorChanged =
       Boolean(entry.anchorTouched) ||
       prevAnchor !== nextAnchor ||
-      orphanRemoved ||
+      orphanChanged ||
       !isEqual(prevUnresolved, state.unresolvedAnchors.get(id));
 
     if (anchorChanged) tx.anchorsChangedIds.add(id);

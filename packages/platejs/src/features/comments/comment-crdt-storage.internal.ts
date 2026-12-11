@@ -41,7 +41,6 @@ import {
   readRefusalCode,
 } from './comment-records.internal';
 import {
-  beginTransition,
   buildStorageMutationTransition,
   type CommentStorageAdapter,
   type CommentStorageCommitInput,
@@ -50,6 +49,7 @@ import {
   readAttachedStoredRange,
   resolveIncomingThreadAnchor,
   rollbackTransition,
+  type StagedCommentTransition,
   stageTransition,
   stageTransitionEntry,
 } from './comment-state-transition.internal';
@@ -492,10 +492,23 @@ export const createCrdtCommentStorage = (
 
   const reconcileCommit = (
     commit: EditorCommit,
-    isReplaceCommit: boolean,
-    isSnapshotCommit: boolean,
-    snapshotDetachedIds: ReadonlySet<string>
+    options: Readonly<{
+      ensureTx: () => StagedCommentTransition;
+      isReplaceCommit: boolean;
+      isSnapshotCommit: boolean;
+      readRevision: () => string;
+      snapshotDetachedIds: ReadonlySet<string>;
+      streamCache: Map<string, CommentRootStream | null>;
+    }>
   ): void => {
+    const {
+      ensureTx,
+      isReplaceCommit,
+      isSnapshotCommit,
+      readRevision,
+      snapshotDetachedIds,
+      streamCache,
+    } = options;
     const fullSync = isSnapshotCommit || isReplaceCommit;
     const affectedThreadIds = new Set<string>();
     const threadRecordChangedIds = new Set<string>();
@@ -535,14 +548,6 @@ export const createCrdtCommentStorage = (
     }
     if (affectedThreadIds.size === 0) return;
 
-    const tx = beginTransition(ctx);
-    const streamCache = new Map<string, CommentRootStream | null>();
-    let cachedRevision: string | undefined;
-    const readRevision = () => {
-      cachedRevision ??= storedRevision();
-      return cachedRevision;
-    };
-
     for (const id of affectedThreadIds) {
       const materialized = materializeThreadFromRecords(editor, id);
       if (!materialized) {
@@ -554,7 +559,7 @@ export const createCrdtCommentStorage = (
         for (const [msgKey, mappedThreadId] of messageThreadIds) {
           if (mappedThreadId === id) messageThreadIds.delete(msgKey);
         }
-        stageTransitionEntry(ctx, tx, {
+        stageTransitionEntry(ctx, ensureTx(), {
           clearOrphan: true,
           id,
           kind: 'delete',
@@ -590,6 +595,7 @@ export const createCrdtCommentStorage = (
           threadRecordChangedIds.has(id) &&
           !isEqual(lastReconciledCrdtAnchors.get(id), rawAnchor),
         id,
+        onRawAnchorFailed: () => lastReconciledCrdtAnchors.delete(id),
         onRawAnchorObserved: (a) => lastReconciledCrdtAnchors.set(id, a),
         previousAnchor: state.anchors.get(id),
         previousOrphan,
@@ -607,7 +613,7 @@ export const createCrdtCommentStorage = (
             state.unresolvedAnchors.has(id)) ||
           anchorUpdate.encodedAnchor !== undefined
         ) {
-          stageTransitionEntry(ctx, tx, {
+          stageTransitionEntry(ctx, ensureTx(), {
             clearOrphan: anchorUpdate.clearOrphan,
             encodedAnchor: anchorUpdate.encodedAnchor,
             id,
@@ -618,7 +624,7 @@ export const createCrdtCommentStorage = (
         continue;
       }
 
-      stageTransitionEntry(ctx, tx, {
+      stageTransitionEntry(ctx, ensureTx(), {
         ...anchorUpdate,
         id,
         kind: 'upsert',
@@ -626,8 +632,6 @@ export const createCrdtCommentStorage = (
         thread,
       });
     }
-
-    commitTransition(ctx, tx);
   };
 
   const refreshAnchorsAfterLocalEdit = (
