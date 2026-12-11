@@ -142,12 +142,12 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
       aria-label={locale === 'cn' ? '文档导航' : 'Docs navigation'}
       data-docs-nav=""
       onScrollCapture={saveDocsNavScroll}
-      className="sticky top-[calc(var(--header-height)+0.6rem)] z-30 hidden h-[calc(100svh-5rem)] overscroll-none border-r border-border/50 bg-transparent [--sidebar-menu-width:--spacing(56)] lg:flex"
+      className="sticky top-[calc(var(--header-height)+0.6rem)] z-30 hidden h-[calc(100svh-5rem)] overscroll-none border-r border-border/50 bg-transparent [--sidebar-menu-width:--spacing(60)] lg:flex"
       collapsible="none"
     >
       <SidebarContent
         data-docs-nav-scroll=""
-        className="no-scrollbar w-(--sidebar-menu-width) gap-0 overflow-x-hidden overflow-y-auto overscroll-contain px-2.5 pt-6 pb-16"
+        className="no-scrollbar w-(--sidebar-menu-width) gap-0 overflow-x-hidden overflow-y-auto overscroll-contain pt-6 pr-3 pb-16 pl-6 3xl:fixed:pl-0"
       >
         {view.backLink ? (
           <div className="mb-5 shrink-0 border-b border-border/60 pb-4">

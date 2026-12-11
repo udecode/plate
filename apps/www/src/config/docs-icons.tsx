@@ -10,6 +10,7 @@ import {
   BoldIcon,
   BookmarkIcon,
   BookOpenIcon,
+  BotIcon,
   BrainIcon,
   CalendarDaysIcon,
   CalendarIcon,
@@ -126,16 +127,15 @@ import {
   WorkflowIcon,
 } from 'lucide-react';
 
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import type { SidebarNavItem } from '@/types/nav';
 
 export const DocIcons = {
   'agent-automations': WorkflowIcon,
   'agent-memory': BrainIcon,
   'agent-trace-drawer': ActivityIcon,
-  ai: PlateAiIcon,
+  ai: BotIcon,
   'ai-menu': CommandIcon,
-  'ai-toolbar-button': PlateAiIcon,
+  'ai-toolbar-button': BotIcon,
   'alert-dialog': SquareStackIcon,
   'align-toolbar-button': AlignCenterIcon,
   autoformat: PercentIcon,
