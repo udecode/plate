@@ -2066,6 +2066,7 @@ const recordSteps = (
       standing: input.standing,
       writer: { ...base, commitWriteId: input.commitWriteId, isOwn },
     });
+  const mintedMoveIds = new Set<string>();
   const composeFrame = (fold: RootFold, change: RootChange) =>
     fold.frameChange ? fold.frameChange.compose(change) : change;
   const foldIn = (
@@ -2548,6 +2549,7 @@ const recordSteps = (
             moveRole: sub.role,
             oneText: input.oneText ?? (() => false),
             origin: step.origin,
+            onMintMoveId: (id) => mintedMoveIds.add(id),
             pairMove: !step.internalMove,
             standing: input.standing,
             commitWriteId: input.commitWriteId,
@@ -2739,6 +2741,94 @@ const recordSteps = (
       };
 
       fits(null, getDefined(folds.get(root)).index.value);
+    }
+  }
+
+  if (mintedMoveIds.size > 0) {
+    const hasDelete = new Set<string>();
+    const hasInsert = new Set<string>();
+
+    for (const [root, fold] of folds) {
+      if (input.deleteRoots.has(root)) continue;
+      for (const token of fold.index.slice(0).tokens) {
+        if (token.kind !== 'open') continue;
+        for (const member of readMembers(token.props)) {
+          if (
+            (member.kind === 'delete' || member.kind === 'insert') &&
+            member.move !== undefined &&
+            mintedMoveIds.has(member.move)
+          ) {
+            if (member.kind === 'delete') hasDelete.add(member.move);
+            else hasInsert.add(member.move);
+          }
+        }
+      }
+    }
+
+    const unpaired = new Set<string>();
+
+    for (const id of mintedMoveIds) {
+      if (!hasDelete.has(id) || !hasInsert.has(id)) unpaired.add(id);
+    }
+
+    if (unpaired.size > 0) {
+      for (const [root, fold] of folds) {
+        if (input.deleteRoots.has(root)) continue;
+        const { offsets, tokens } = fold.index.slice(0);
+        const sections: RootChangeSection[] = [];
+
+        for (let i = 0; i < tokens.length; i += 1) {
+          const token = tokens[i];
+
+          if (token.kind !== 'open') continue;
+          const members = readMembers(token.props);
+
+          if (
+            !members.some(
+              (member) =>
+                (member.kind === 'delete' || member.kind === 'insert') &&
+                member.move !== undefined &&
+                unpaired.has(member.move)
+            )
+          ) {
+            continue;
+          }
+          const nextProps = withMembers(
+            token.props,
+            members.map((member) => {
+              if (
+                (member.kind === 'delete' || member.kind === 'insert') &&
+                member.move !== undefined &&
+                unpaired.has(member.move)
+              ) {
+                const { move: _move, ...rest } = member;
+
+                return rest;
+              }
+
+              return member;
+            })
+          );
+          const modifications = semanticPropertyModifications(
+            token.props,
+            nextProps,
+            isMarksKey
+          );
+
+          if (modifications.length > 0) {
+            sections.push({
+              from: offsets[i],
+              properties: deltaOf(modifications),
+              to: offsets[i] + 1,
+            });
+          }
+        }
+        if (sections.length > 0) {
+          foldIn(fold, RootChange.create(fold.index, sections));
+          recordedStrike = 'invalid';
+          exactPlain = false;
+        }
+      }
     }
   }
 
@@ -2950,6 +3040,7 @@ type RecorderOptions = Readonly<{
   moveRole: 'landing' | 'source' | null;
   oneText: (type: string) => boolean;
   origin: DraftStepOrigin;
+  onMintMoveId?: (id: string) => void;
   pairMove: boolean;
   selectionBefore: number | null;
   source: DraftStepSource;
@@ -3982,25 +4073,31 @@ class RootRecorder {
     const left = stores
       ? []
       : this.struckBlocksTheLandingRefuses(copyFrom, copyTo, landing.before);
-    const ownDeleteIncarnation = incarnationOf(this.options.markOf('delete'));
-    const hasOwnStrikeInSource = this.index
-      .slice(copyFrom, copyTo)
-      .tokens.some(
-        (token) =>
-          token.kind === 'open' &&
-          this.marks(token.props).some(
-            (mark) =>
-              mark.kind === 'delete' &&
-              incarnationOf(mark) === ownDeleteIncarnation
-          )
-      );
+    const ownInsertIncarnation = incarnationOf(this.options.markOf('insert'));
+    const copiedOpenTokens = spansAround(copyFrom, copyTo, left).flatMap(
+      (part) =>
+        this.index
+          .slice(part.from, part.to)
+          .tokens.filter((token) => token.kind === 'open')
+    );
+    const hasOwnBlockingMoveMark = copiedOpenTokens.some((token) =>
+      this.marks(token.props).some(
+        (mark) =>
+          (mark.kind === 'delete' && mark.change === this.options.changeId) ||
+          (mark.kind === 'insert' &&
+            incarnationOf(mark) === ownInsertIncarnation)
+      )
+    );
     const moveId =
       stores ||
       !this.options.pairMove ||
       isEditingChange(this.options.changeId) ||
-      hasOwnStrikeInSource
+      copiedOpenTokens.length === 0 ||
+      hasOwnBlockingMoveMark
         ? undefined
         : this.options.createTagId();
+
+    if (moveId !== undefined) this.options.onMintMoveId?.(moveId);
     const inCopy = (position: number) =>
       left.reduce(
         (at, span) => (span.to <= position ? at - (span.to - span.from) : at),

@@ -80,6 +80,7 @@ import {
   isMovedStanding,
   isTextBlock,
   markInsertsNode,
+  markRemovesNode,
   placementLinksIn,
   slotDecidingInsertions,
   startOccupants,
@@ -548,13 +549,15 @@ const settleNode = (node: Node, pass: Pass, site: Site): Node | null => {
 };
 
 const deletionAccepted = (node: Node, pass: Pass) =>
-  readAuthoredMarks(node).some(
-    (mark) =>
-      (mark.kind === 'delete' && outcomeOf(pass.facts, mark) === 'accept') ||
-      (mark.kind === 'insert' &&
-        mark.move !== undefined &&
-        outcomeOf(pass.facts, mark) === 'reject')
-  );
+  readAuthoredMarks(node).some((mark) => {
+    const outcome = outcomeOf(pass.facts, mark);
+
+    return (
+      (mark.kind === 'delete' ||
+        (mark.kind === 'insert' && mark.move !== undefined)) &&
+      markRemovesNode(node, mark, outcome === 'pending' ? 'keep' : outcome)
+    );
+  });
 
 const keptForPendingJoin = (
   element: Node,
