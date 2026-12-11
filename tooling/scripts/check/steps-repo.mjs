@@ -844,7 +844,12 @@ export const steps = [
     fix: 'Fix api/ or business/ catalog, typecheck, or test failures and rerun pnpm check private-api',
     invariant:
       'api/ and business/ pass Pro catalog, business boundary, typecheck, and unit tests.',
-    affected: touches('api/', 'business/'),
+    affected: touches(
+      'api/',
+      'business/',
+      'apps/www/src/app/(app)/account/account-catalog.ts',
+      'apps/www/src/lib/pricing.ts'
+    ),
     key: [],
     filesOnly: true,
     standaloneLockfiles: true,
