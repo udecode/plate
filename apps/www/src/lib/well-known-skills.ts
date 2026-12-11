@@ -39,7 +39,7 @@ function walkRelativeFiles(baseDir: string, prefix = ''): string[] {
 
     if (entry.isDirectory()) {
       results.push(...walkRelativeFiles(full, rel));
-    } else if (entry.isFile()) {
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
       results.push(rel);
     }
   }

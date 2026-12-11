@@ -82,6 +82,9 @@ export type AccountSessionStatus = 'signed-in' | 'signed-out' | 'unknown';
 
 export type AccountSessionSnapshot = Readonly<{
   authenticated: boolean;
+  providers: AuthProviders;
+  providersVerified: boolean;
+  revision: number;
   status: AccountSessionStatus;
 }>;
 
@@ -106,34 +109,55 @@ const SESSION_CACHE_TTL_MS = 60_000;
 const ERROR_COOLDOWN_MS = 60_000;
 const STORAGE_HINT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-const DEFAULT_AUTH_PROVIDERS: AuthProviders = {
+const DEFAULT_AUTH_PROVIDERS: AuthProviders = Object.freeze({
   github: true,
   google: false,
-};
+});
 
 const UNKNOWN_SNAPSHOT: AccountSessionSnapshot = Object.freeze({
   authenticated: false,
+  providers: DEFAULT_AUTH_PROVIDERS,
+  providersVerified: false,
+  revision: 0,
   status: 'unknown',
 });
 
-const SIGNED_IN_SNAPSHOT: AccountSessionSnapshot = Object.freeze({
-  authenticated: true,
-  status: 'signed-in',
-});
-
-const SIGNED_OUT_SNAPSHOT: AccountSessionSnapshot = Object.freeze({
-  authenticated: false,
-  status: 'signed-out',
-});
+function createSnapshot(
+  status: AccountSessionStatus,
+  revision: number,
+  providers: AuthProviders,
+  providersVerified: boolean
+): AccountSessionSnapshot {
+  return Object.freeze({
+    authenticated: status === 'signed-in',
+    providers,
+    providersVerified,
+    revision,
+    status,
+  });
+}
 
 const listeners = new Set<() => void>();
 let currentSnapshot: AccountSessionSnapshot = UNKNOWN_SNAPSHOT;
+let currentProviders: AuthProviders = DEFAULT_AUTH_PROVIDERS;
+let hasVerifiedProviders = false;
+let currentUserId: string | null = null;
+let cachedAccount: { data: AccountResponse; revision: number } | null = null;
 let lastVerifiedAt = 0;
 let lastErrorAt = 0;
-let inFlightSession: Promise<RawSessionOutcome> | null = null;
+let inFlightSession: {
+  epoch: number;
+  promise: Promise<RawSessionOutcome>;
+} | null = null;
 let sessionEpoch = 0;
 let hasHydratedStorageHint = false;
 let windowListenersAttached = false;
+
+function bumpSessionEpoch() {
+  sessionEpoch += 1;
+  inFlightSession = null;
+  cachedAccount = null;
+}
 
 function isPlateHost(hostname: string): boolean {
   return hostname === 'platejs.org' || hostname.endsWith('.platejs.org');
@@ -250,16 +274,66 @@ function emitChange() {
 }
 
 function setSnapshot(next: AccountSessionSnapshot) {
-  if (currentSnapshot === next) return;
+  if (
+    currentSnapshot.authenticated === next.authenticated &&
+    currentSnapshot.providers.github === next.providers.github &&
+    currentSnapshot.providers.google === next.providers.google &&
+    currentSnapshot.providersVerified === next.providersVerified &&
+    currentSnapshot.revision === next.revision &&
+    currentSnapshot.status === next.status
+  ) {
+    return;
+  }
   currentSnapshot = next;
   emitChange();
 }
 
 function publishSessionState(
   authenticated: boolean,
-  options?: { persist?: boolean; verifiedAt?: number }
+  options?: {
+    accountData?: AccountResponse | null;
+    bumpRevision?: boolean;
+    persist?: boolean;
+    providers?: AuthProviders;
+    userId?: string | null;
+    verifiedAt?: number;
+  }
 ) {
   const now = options?.verifiedAt ?? Date.now();
+  if (options?.providers) {
+    currentProviders = Object.freeze({
+      github: options.providers.github,
+      google: options.providers.google,
+    });
+    hasVerifiedProviders = true;
+  }
+
+  const nextStatus: AccountSessionStatus = authenticated
+    ? 'signed-in'
+    : 'signed-out';
+  const statusFlipped =
+    (currentSnapshot.status === 'signed-in' && !authenticated) ||
+    (currentSnapshot.status === 'signed-out' && authenticated);
+  const userSwitched =
+    authenticated &&
+    options?.userId !== undefined &&
+    currentUserId !== null &&
+    currentUserId !== options.userId;
+
+  currentUserId = authenticated ? (options?.userId ?? currentUserId) : null;
+
+  if (options?.bumpRevision || statusFlipped || userSwitched) {
+    bumpSessionEpoch();
+  }
+
+  if (!authenticated) {
+    cachedAccount = null;
+  } else if (options?.accountData !== undefined) {
+    cachedAccount = options.accountData
+      ? { data: options.accountData, revision: sessionEpoch }
+      : null;
+  }
+
   lastVerifiedAt = now;
   lastErrorAt = 0;
   hasHydratedStorageHint = true;
@@ -268,7 +342,14 @@ function publishSessionState(
     writeStoredSessionHint(authenticated, now);
   }
 
-  setSnapshot(authenticated ? SIGNED_IN_SNAPSHOT : SIGNED_OUT_SNAPSHOT);
+  setSnapshot(
+    createSnapshot(
+      nextStatus,
+      sessionEpoch,
+      currentProviders,
+      hasVerifiedProviders
+    )
+  );
 }
 
 function hydrateFromStorageHint() {
@@ -276,25 +357,55 @@ function hydrateFromStorageHint() {
   hasHydratedStorageHint = true;
   const hint = readStoredSessionHint();
   if (hint?.authenticated) {
-    setSnapshot(SIGNED_IN_SNAPSHOT);
+    setSnapshot(
+      createSnapshot(
+        'signed-in',
+        sessionEpoch,
+        currentProviders,
+        hasVerifiedProviders
+      )
+    );
   }
 }
 
 function handleStorageEvent(event: StorageEvent) {
   if (event.key === null) {
-    sessionEpoch += 1;
     if (currentSnapshot.authenticated) {
-      publishSessionState(false, { persist: false, verifiedAt: Date.now() });
+      publishSessionState(false, {
+        bumpRevision: true,
+        persist: false,
+        userId: null,
+        verifiedAt: Date.now(),
+      });
+    } else {
+      bumpSessionEpoch();
+      setSnapshot(
+        createSnapshot(
+          currentSnapshot.status,
+          sessionEpoch,
+          currentProviders,
+          hasVerifiedProviders
+        )
+      );
     }
     return;
   }
   if (event.key !== ACCOUNT_SESSION_STORAGE_KEY) return;
-  sessionEpoch += 1;
   const hint = parseStoredSessionHint(event.newValue);
   if (hint?.authenticated) {
-    publishSessionState(true, { persist: false, verifiedAt: hint.updatedAt });
+    currentUserId = null;
+    publishSessionState(true, {
+      bumpRevision: true,
+      persist: false,
+      verifiedAt: hint.updatedAt,
+    });
   } else {
-    publishSessionState(false, { persist: false, verifiedAt: Date.now() });
+    publishSessionState(false, {
+      bumpRevision: true,
+      persist: false,
+      userId: null,
+      verifiedAt: Date.now(),
+    });
   }
 }
 
@@ -362,12 +473,13 @@ async function runRawSessionRequest(): Promise<RawSessionOutcome> {
       const payload = (await response.json().catch(() => ({}))) as {
         providers?: unknown;
       };
+      const providers = normalizeAuthProviders(payload.providers);
       if (requestEpoch === sessionEpoch) {
-        publishSessionState(false);
+        publishSessionState(false, { providers, userId: null });
       }
       return {
         kind: 'signed-out',
-        providers: normalizeAuthProviders(payload.providers),
+        providers,
       };
     }
     if (!response.ok) {
@@ -379,17 +491,23 @@ async function runRawSessionRequest(): Promise<RawSessionOutcome> {
 
     const payload = (await response.json()) as AccountSessionResponse;
     if (!payload.authenticated || !payload.user) {
+      const providers = normalizeAuthProviders(payload.providers);
       if (requestEpoch === sessionEpoch) {
-        publishSessionState(false);
+        publishSessionState(false, { providers, userId: null });
       }
       return {
         kind: 'signed-out',
-        providers: normalizeAuthProviders(payload.providers),
+        providers,
       };
     }
 
+    const providers = normalizeAuthProviders(payload.providers);
     if (requestEpoch === sessionEpoch) {
-      publishSessionState(true);
+      publishSessionState(true, {
+        accountData: payload,
+        providers,
+        userId: payload.user.id,
+      });
     }
     return { data: payload, kind: 'signed-in' };
   } catch {
@@ -403,18 +521,19 @@ async function runRawSessionRequest(): Promise<RawSessionOutcome> {
 function requestRawSession(options?: {
   force?: boolean;
 }): Promise<RawSessionOutcome> {
-  if (!options?.force && inFlightSession) {
-    return inFlightSession;
+  if (!options?.force && inFlightSession?.epoch === sessionEpoch) {
+    return inFlightSession.promise;
   }
 
-  const request = runRawSessionRequest().finally(() => {
-    if (inFlightSession === request) {
+  const epoch = sessionEpoch;
+  const promise = runRawSessionRequest().finally(() => {
+    if (inFlightSession?.promise === promise) {
       inFlightSession = null;
     }
   });
-  inFlightSession = request;
+  inFlightSession = { epoch, promise };
 
-  return request;
+  return promise;
 }
 
 export async function fetchAccountSession(
@@ -482,9 +601,20 @@ export async function ensureAccountSession(options?: {
   return currentSnapshot;
 }
 
-export function markAccountSessionSignedOut() {
-  sessionEpoch += 1;
-  publishSessionState(false);
+export function getAccountSessionDataForRevision(
+  revision: number
+): AccountResponse | null {
+  if (!cachedAccount || cachedAccount.revision !== revision) {
+    return null;
+  }
+  return cachedAccount.data;
+}
+
+export function markAccountSessionSignedOut(expectedRevision?: number) {
+  if (expectedRevision !== undefined && expectedRevision !== sessionEpoch) {
+    return;
+  }
+  publishSessionState(false, { bumpRevision: true, userId: null });
 }
 
 export function useAccountSession(): AccountSessionSnapshot {

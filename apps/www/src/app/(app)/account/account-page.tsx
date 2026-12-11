@@ -36,6 +36,7 @@ import {
   type AccountResponse,
   type AuthProviders,
   fetchAccountSession,
+  getAccountSessionDataForRevision,
   markAccountSessionSignedOut,
   PLATE_API_URL,
   type PlanTier,
@@ -288,24 +289,89 @@ export function AccountPageClient({
 }: {
   locale?: AccountLocale;
 }) {
+  const session = useAccountSession();
+  const [initialRevision] = React.useState(session.revision);
+  const [authCallbackError, setAuthCallbackError] = React.useState<
+    string | null
+  >(null);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const errorCode = params.get('error');
+    if (!errorCode) return;
+
+    params.delete('error');
+    params.delete('error_description');
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState(null, '', nextUrl);
+    const formatted = formatAuthCallbackError(errorCode, locale);
+    queueMicrotask(() => {
+      setAuthCallbackError(formatted);
+    });
+  }, [locale]);
+
+  const isPostMountTransition = session.revision !== initialRevision;
+  const cachedTransitionData =
+    isPostMountTransition && session.status === 'signed-in'
+      ? getAccountSessionDataForRevision(session.revision)
+      : null;
+
+  return (
+    <AccountPageContent
+      key={session.revision}
+      authCallbackError={authCallbackError}
+      forceFetch={isPostMountTransition}
+      initialData={cachedTransitionData}
+      locale={locale}
+      onClearAuthCallbackError={() => setAuthCallbackError(null)}
+      providers={session.providers}
+      sessionRevision={session.revision}
+      skipInitialFetch={
+        isPostMountTransition &&
+        ((session.status === 'signed-out' && session.providersVerified) ||
+          cachedTransitionData !== null)
+      }
+    />
+  );
+}
+
+function AccountPageContent({
+  authCallbackError,
+  forceFetch,
+  initialData,
+  locale,
+  onClearAuthCallbackError,
+  providers,
+  sessionRevision,
+  skipInitialFetch,
+}: {
+  authCallbackError: string | null;
+  forceFetch: boolean;
+  initialData: AccountResponse | null;
+  locale: AccountLocale;
+  onClearAuthCallbackError: () => void;
+  providers: AuthProviders;
+  sessionRevision: number;
+  skipInitialFetch: boolean;
+}) {
   const t = COPY[locale];
   const accountPath = locale === 'cn' ? '/cn/account' : '/account';
   const pricingPath = locale === 'cn' ? '/cn/pricing' : '/pricing';
 
-  const [rawState, setState] = React.useState<AccountState>({
-    status: 'loading',
+  const [initialForceFetch] = React.useState(forceFetch);
+  const [initialSkipFetch] = React.useState(skipInitialFetch);
+  const [state, setState] = React.useState<AccountState>(() => {
+    if (initialData) {
+      return { data: initialData, status: 'signed-in' };
+    }
+    if (skipInitialFetch) {
+      return { providers, status: 'signed-out' };
+    }
+    return { status: 'loading' };
   });
-  const session = useAccountSession();
-  const state: AccountState =
-    rawState.status === 'signed-in' && session.status === 'signed-out'
-      ? {
-          providers: rawState.data.providers ?? { github: true, google: false },
-          status: 'signed-out',
-        }
-      : rawState;
-  const [authCallbackError, setAuthCallbackError] = React.useState<
-    string | null
-  >(null);
+  const isMountedRef = React.useRef(true);
+  const sessionFetchIdRef = React.useRef(0);
 
   const [isLinkingGitHub, setIsLinkingGitHub] = React.useState(false);
   const [linkError, setLinkError] = React.useState<string | null>(null);
@@ -334,73 +400,137 @@ export function AccountPageClient({
   const { copyToClipboard: copyToken, isCopied: isTokenCopied } =
     useCopyToClipboard();
 
+  const applyFetchedState = React.useCallback(
+    (
+      nextState: AccountState,
+      options?: { preserveTokenForSameUser?: boolean }
+    ) => {
+      if (nextState.status === 'signed-in') {
+        if (options?.preserveTokenForSameUser) {
+          setCreatedToken((current) =>
+            current && current.userId === nextState.data.user.id
+              ? current
+              : null
+          );
+        } else {
+          setCreatedToken(null);
+        }
+        setState(nextState);
+        return;
+      }
+
+      if (nextState.status === 'signed-out') {
+        setCreatedToken(null);
+        setState(nextState);
+        return;
+      }
+
+      if (!options?.preserveTokenForSameUser) {
+        setState(nextState);
+      }
+    },
+    []
+  );
+
   const loadAccount = React.useCallback(async () => {
+    sessionFetchIdRef.current += 1;
+    const fetchId = sessionFetchIdRef.current;
     setState({ status: 'loading' });
     setCreatedToken(null);
-    setState(await fetchAccountSession(locale, { force: true }));
-  }, [locale]);
+    const nextState = await fetchAccountSession(locale, { force: true });
+    if (!isMountedRef.current || fetchId !== sessionFetchIdRef.current) return;
+    applyFetchedState(nextState);
+  }, [applyFetchedState, locale]);
 
   const refreshAccountInPlace = React.useCallback(async () => {
+    sessionFetchIdRef.current += 1;
+    const fetchId = sessionFetchIdRef.current;
     const nextState = await fetchAccountSession(locale, { force: true });
-    if (nextState.status === 'signed-out') {
-      setCreatedToken(null);
-      setState(nextState);
-    } else if (nextState.status === 'signed-in') {
-      setCreatedToken((current) =>
-        current && current.userId === nextState.data.user.id ? current : null
-      );
-      setState(nextState);
-    }
-  }, [locale]);
+    if (!isMountedRef.current || fetchId !== sessionFetchIdRef.current) return;
+    applyFetchedState(nextState, { preserveTokenForSameUser: true });
+  }, [applyFetchedState, locale]);
 
-  React.useEffect(() => {
-    let active = true;
-    const params = new URLSearchParams(window.location.search);
-    const errorCode = params.get('error');
-    if (errorCode) {
-      params.delete('error');
-      params.delete('error_description');
-      const nextSearch = params.toString();
-      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-      window.history.replaceState(null, '', nextUrl);
-    }
-
-    void fetchAccountSession(locale).then((nextState) => {
-      if (!active) return;
-      if (errorCode) {
-        setAuthCallbackError(formatAuthCallbackError(errorCode, locale));
+  const requestAccountMutation = React.useCallback(
+    async <T extends { error?: string; message?: string }>(
+      path: string,
+      options: {
+        body?: unknown;
+        method: 'DELETE' | 'POST';
       }
-      setState(nextState);
-    });
-    return () => {
-      active = false;
-    };
-  }, [locale]);
+    ): Promise<
+      | { kind: 'network-error' }
+      | { kind: 'response'; ok: boolean; payload: T; status: number }
+      | { kind: 'stale' }
+    > => {
+      try {
+        const response = await fetch(`${PLATE_API_URL}${path}`, {
+          body:
+            options.body === undefined
+              ? undefined
+              : JSON.stringify(options.body),
+          credentials: 'include',
+          headers:
+            options.body === undefined
+              ? undefined
+              : { 'Content-Type': 'application/json' },
+          method: options.method,
+        });
+        if (!isMountedRef.current) {
+          return { kind: 'stale' };
+        }
+        const payload = (await response.json().catch(() => ({}))) as T;
+        if (!isMountedRef.current) {
+          return { kind: 'stale' };
+        }
+        if (response.status === 401) {
+          setCreatedToken(null);
+          markAccountSessionSignedOut(sessionRevision);
+        }
+        return {
+          kind: 'response',
+          ok: response.ok,
+          payload,
+          status: response.status,
+        };
+      } catch {
+        if (!isMountedRef.current) {
+          return { kind: 'stale' };
+        }
+        return { kind: 'network-error' };
+      }
+    },
+    [sessionRevision]
+  );
 
   React.useEffect(() => {
-    if (state.status !== 'signed-out' || session.status !== 'signed-in') {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      sessionFetchIdRef.current += 1;
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (initialSkipFetch) {
       return undefined;
     }
 
-    let active = true;
-    void fetchAccountSession(locale, { force: true }).then((nextState) => {
-      if (!active) return;
-      if (
-        nextState.status === 'signed-in' ||
-        nextState.status === 'signed-out'
-      ) {
-        setCreatedToken(null);
-        setLinkError(null);
-        setKeyError(null);
-        setInviteError(null);
-        setSignOutError(null);
-        setState(nextState);
+    sessionFetchIdRef.current += 1;
+    const fetchId = sessionFetchIdRef.current;
+
+    void fetchAccountSession(
+      locale,
+      initialForceFetch ? { force: true } : undefined
+    ).then((nextState) => {
+      if (!isMountedRef.current || fetchId !== sessionFetchIdRef.current) {
+        return;
       }
+      applyFetchedState(nextState);
     });
     return () => {
-      active = false;
+      sessionFetchIdRef.current += 1;
     };
-  }, [locale, session.status, state.status]);
+  }, [applyFetchedState, initialForceFetch, initialSkipFetch, locale]);
 
   const signedInUserId =
     state.status === 'signed-in' ? state.data.user.id : null;
@@ -415,47 +545,39 @@ export function AccountPageClient({
 
   const handleLinkGitHub = async () => {
     setLinkError(null);
-    setAuthCallbackError(null);
+    onClearAuthCallbackError();
     setIsLinkingGitHub(true);
     try {
       const returnUrl = `${window.location.origin}${accountPath}`;
-      const response = await fetch(`${PLATE_API_URL}/auth/link-social`, {
-        body: JSON.stringify({
+      const result = await requestAccountMutation<{
+        error?: string;
+        message?: string;
+        url?: string;
+      }>('/auth/link-social', {
+        body: {
           callbackURL: returnUrl,
           disableRedirect: true,
           errorCallbackURL: returnUrl,
           provider: 'github',
-        }),
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        },
         method: 'POST',
       });
-      const payload = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        message?: string;
-        url?: string;
-      };
-      if (!response.ok || !payload.url) {
-        if (response.status === 401) {
-          setCreatedToken(null);
-          markAccountSessionSignedOut();
-        }
+      if (result.kind === 'stale') return;
+      if (result.kind === 'network-error') {
+        setLinkError(t.errApiReach);
+        return;
+      }
+      if (!result.ok || !result.payload.url) {
         setLinkError(
-          payload.error ??
-            payload.message ??
+          result.payload.error ??
+            result.payload.message ??
             (locale === 'cn'
               ? '无法开始 GitHub 关联，请重试。'
               : 'Could not start GitHub linking. Please retry.')
         );
         return;
       }
-      window.location.assign(payload.url);
-    } catch {
-      setLinkError(
-        locale === 'cn'
-          ? '无法连接 api.platejs.org，请重试。'
-          : 'Could not reach api.platejs.org. Please retry.'
-      );
+      window.location.assign(result.payload.url);
     } finally {
       setIsLinkingGitHub(false);
     }
@@ -465,13 +587,19 @@ export function AccountPageClient({
     setIsSigningOut(true);
     setSignOutError(null);
     try {
-      const response = await fetch(`${PLATE_API_URL}/sign-out`, {
-        body: '{}',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+      const result = await requestAccountMutation('/sign-out', {
+        body: {},
         method: 'POST',
       });
-      if (!response.ok) {
+      if (result.kind === 'stale') return;
+      if (result.kind === 'network-error') {
+        setSignOutError(t.errApiReach);
+        return;
+      }
+      if (result.status === 401) {
+        return;
+      }
+      if (!result.ok) {
         setSignOutError(
           locale === 'cn'
             ? '退出登录失败，请重试。'
@@ -479,16 +607,7 @@ export function AccountPageClient({
         );
         return;
       }
-      markAccountSessionSignedOut();
-      setCreatedToken(null);
-      setLinkError(null);
-      await loadAccount();
-    } catch {
-      setSignOutError(
-        locale === 'cn'
-          ? '无法连接 api.platejs.org，请重试。'
-          : 'Could not reach api.platejs.org. Please retry.'
-      );
+      markAccountSessionSignedOut(sessionRevision);
     } finally {
       setIsSigningOut(false);
     }
@@ -511,29 +630,25 @@ export function AccountPageClient({
       if (canChooseScopes) {
         bodyPayload.scopes = keyScopePreset;
       }
-      const response = await fetch(`${PLATE_API_URL}/api-keys`, {
-        body: JSON.stringify(bodyPayload),
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        method: 'POST',
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
+      const result = await requestAccountMutation<{
         error?: string;
         token?: string;
-      };
-      if (!response.ok || !payload.token) {
-        if (response.status === 401) {
-          setCreatedToken(null);
-          markAccountSessionSignedOut();
-        }
-        setKeyError(payload.error ?? t.errCreateKey);
+      }>('/api-keys', {
+        body: bodyPayload,
+        method: 'POST',
+      });
+      if (result.kind === 'stale') return;
+      if (result.kind === 'network-error') {
+        setKeyError(t.errApiReach);
         return;
       }
-      setCreatedToken({ token: payload.token, userId: ownerUserId });
+      if (!result.ok || !result.payload.token) {
+        setKeyError(result.payload.error ?? t.errCreateKey);
+        return;
+      }
+      setCreatedToken({ token: result.payload.token, userId: ownerUserId });
       setKeyName('');
       await refreshAccountInPlace();
-    } catch {
-      setKeyError(t.errApiReach);
     } finally {
       setIsCreatingKey(false);
     }
@@ -543,24 +658,19 @@ export function AccountPageClient({
     setKeyError(null);
     setRevokingKeyId(id);
     try {
-      const response = await fetch(`${PLATE_API_URL}/api-keys/${id}`, {
-        credentials: 'include',
+      const result = await requestAccountMutation(`/api-keys/${id}`, {
         method: 'DELETE',
       });
-      if (!response.ok) {
-        if (response.status === 401) {
-          setCreatedToken(null);
-          markAccountSessionSignedOut();
-        }
-        const payload = (await response.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        setKeyError(payload.error ?? t.errRevokeKey);
+      if (result.kind === 'stale') return;
+      if (result.kind === 'network-error') {
+        setKeyError(t.errApiReach);
+        return;
+      }
+      if (!result.ok) {
+        setKeyError(result.payload.error ?? t.errRevokeKey);
         return;
       }
       await refreshAccountInPlace();
-    } catch {
-      setKeyError(t.errApiReach);
     } finally {
       setRevokingKeyId(null);
     }
@@ -578,27 +688,21 @@ export function AccountPageClient({
     }
     setIsInviting(true);
     try {
-      const response = await fetch(`${PLATE_API_URL}/licenses`, {
-        body: JSON.stringify({ githubUsername: username }),
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+      const result = await requestAccountMutation('/licenses', {
+        body: { githubUsername: username },
         method: 'POST',
       });
-      const payload = (await response.json().catch(() => ({}))) as {
-        error?: string;
-      };
-      if (!response.ok) {
-        if (response.status === 401) {
-          setCreatedToken(null);
-          markAccountSessionSignedOut();
-        }
-        setInviteError(payload.error ?? t.errInvite);
+      if (result.kind === 'stale') return;
+      if (result.kind === 'network-error') {
+        setInviteError(t.errApiReach);
+        return;
+      }
+      if (!result.ok) {
+        setInviteError(result.payload.error ?? t.errInvite);
         return;
       }
       setInviteUsername('');
       await refreshAccountInPlace();
-    } catch {
-      setInviteError(t.errApiReach);
     } finally {
       setIsInviting(false);
     }
@@ -608,24 +712,19 @@ export function AccountPageClient({
     setInviteError(null);
     setRevokingLicenseId(id);
     try {
-      const response = await fetch(`${PLATE_API_URL}/licenses/${id}`, {
-        credentials: 'include',
+      const result = await requestAccountMutation(`/licenses/${id}`, {
         method: 'DELETE',
       });
-      if (!response.ok) {
-        if (response.status === 401) {
-          setCreatedToken(null);
-          markAccountSessionSignedOut();
-        }
-        const payload = (await response.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        setInviteError(payload.error ?? t.errRevokeSeat);
+      if (result.kind === 'stale') return;
+      if (result.kind === 'network-error') {
+        setInviteError(t.errApiReach);
+        return;
+      }
+      if (!result.ok) {
+        setInviteError(result.payload.error ?? t.errRevokeSeat);
         return;
       }
       await refreshAccountInPlace();
-    } catch {
-      setInviteError(t.errApiReach);
     } finally {
       setRevokingLicenseId(null);
     }
@@ -668,7 +767,7 @@ export function AccountPageClient({
             <span>{authCallbackError}</span>
             <Button
               className="h-auto px-2 py-0.5 text-xs text-destructive hover:text-destructive"
-              onClick={() => setAuthCallbackError(null)}
+              onClick={onClearAuthCallbackError}
               size="sm"
               type="button"
               variant="ghost"
