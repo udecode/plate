@@ -272,9 +272,6 @@
       "let pluginApis: Pick<Editor<V, TPlugins>, 'api' | 'plugin'> | null = null;",
       "Pick<EditorStateView<V, readonly unknown[]>, 'transaction'>;"
     ],
-    "packages/plitejs/src/history/history-plugin.ts": [
-      "type HistoryTransaction<V extends Value = Value> = Pick<"
-    ],
     "packages/plitejs/src/history/history-selection.ts": [
       "tx: Pick<EditorUpdateTransaction<V>, 'selection'>,"
     ],

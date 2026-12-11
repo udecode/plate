@@ -1,14 +1,35 @@
 import assert from 'node:assert/strict';
 
+import { authored } from '../src/authored/index';
+import {
+  documentChangeBetween,
+  withoutRetainedRecordSets,
+} from '../src/core/change/document-change';
+import { documentAdmissionPoint } from '../src/core/document-admission';
 import {
   hasEditorHistorySessionFlushOwners,
+  registerEditorAdmissionCheck,
+  registerEditorTransactionGuard,
   withPreFlushedEditorHistorySession,
 } from '../src/core/public-state';
-import { History, history } from '../src/history/index';
+import { EditorRefusalError } from '../src/core/refusal';
+import {
+  getEditorHistoryCoordinator,
+  projectEditorView,
+  registerEditorHistoryCoordinator,
+  subscribeEditorHistoryCoordinator,
+} from '../src/editor-runtime-view';
+import { settledParts } from '../src/history/history-batch-prep';
+import {
+  createHistoryCoordinator,
+  History,
+  history,
+} from '../src/history/index';
 import {
   createEditor,
   createEditorView,
   createSensitivityLens,
+  defineEditorSchema,
   defineEffect,
   defineLens,
   definePlugin,
@@ -16,7 +37,10 @@ import {
   type EditorEffectHistoryReplayResult,
   EditorLensError,
   type HistorySettlement,
+  schema,
+  SelectionApi,
 } from '../src/index';
+import { dispatchEditableCoordinatedHistory } from '../src/react/editable/mutation-history';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = process.argv.slice(2);
@@ -591,6 +615,451 @@ const cases: CaseEntry[] = [
     },
   },
   {
+    id: 'view-coordinator-confinement',
+    run: () => {
+      const editor = createEditor({
+        initialValue: {
+          children: [
+            paragraph('Public', {
+              id: 'vc-pub',
+              sensitivity: { level: 'public' },
+            }),
+            paragraph('Secret', {
+              id: 'vc-sec',
+              sensitivity: { level: 'restricted' },
+            }),
+          ],
+          roots: { sidebar: [paragraph('Side')] },
+        },
+        plugins: [history(), authored({ authorId: 'owner' })],
+      });
+      const coordinator = createHistoryCoordinator();
+      const detach = coordinator.attach('doc-vc', editor);
+
+      const primaryView = createEditorView(editor, { authorId: 'owner' });
+      const namedView = createEditorView(editor, { root: 'sidebar' });
+      const sensLens = createEditorView(editor, {
+        lens: createSensitivityLens({ clearance: { level: 'public' } }),
+      });
+      const filterLens = createEditorView(editor, {
+        lens: defineLens({
+          blocks: {
+            where: (block) =>
+              (block as { sensitivity?: { level?: string } }).sensitivity
+                ?.level === 'public',
+          },
+        }),
+      });
+      const proposeOnly = createEditorView(editor, {
+        authorId: 'guest',
+        writePolicy: 'propose-only',
+      });
+      const snapshotView = projectEditorView(editor, {
+        document: editor.read.value(),
+      });
+
+      assert.notEqual(getEditorHistoryCoordinator(editor), null);
+      assert.notEqual(getEditorHistoryCoordinator(primaryView), null);
+
+      const confinedViews = [
+        namedView,
+        sensLens,
+        filterLens,
+        proposeOnly,
+        snapshotView,
+      ];
+
+      for (const view of confinedViews) {
+        const fakeUnregister = registerEditorHistoryCoordinator(view, {
+          canRedo: () => true,
+          canUndo: () => true,
+          redo: () => false,
+          subscribe: () => () => {},
+          undo: () => false,
+        });
+        assert.equal(getEditorHistoryCoordinator(view), null);
+        fakeUnregister();
+        let notified = false;
+        const unsub = subscribeEditorHistoryCoordinator(view, () => {
+          notified = true;
+        });
+        assert.equal(
+          dispatchEditableCoordinatedHistory({
+            direction: 'undo',
+            editor: view as never,
+          }),
+          'unmanaged'
+        );
+        unsub();
+        assert.equal(notified, false);
+      }
+      markReached('coordinator:view-confinement-enforced');
+
+      detach();
+      coordinator.destroy();
+      editor.destroy();
+    },
+  },
+  {
+    id: 'companion-record-update-invariants',
+    run: async () => {
+      const sess = defineEffect<string>({
+        history: 'session',
+        invert: (v) => v,
+        key: 'history-inv.comp-sess',
+      });
+      const pushFx = defineEffect<string>({
+        history: 'push',
+        invert: (v) => v,
+        key: 'history-inv.comp-push',
+      });
+      const pushField = defineStateField<string>({
+        effect: pushFx,
+        history: 'push',
+        initial: () => 'v0',
+        key: 'history-inv.comp-field',
+        reduce: (prev, effect) =>
+          effect.type === pushFx ? (effect.value as string) : prev,
+      });
+      let admissionBlocks = false;
+      let txGuardBlocks = false;
+      let txGuardCalls = 0;
+      const guardPlugin = definePlugin('historyInvCompGuard', {
+        activate({ editor: ed, onCleanup }) {
+          onCleanup(
+            registerEditorAdmissionCheck(ed, ({ commit }) => {
+              if (admissionBlocks && commit.origin === 'history-undo') {
+                throw new EditorRefusalError({ reason: 'admission-locked' });
+              }
+            })
+          );
+          onCleanup(
+            registerEditorTransactionGuard(ed, ({ commit }) => {
+              if (commit.tags.includes('historic')) {
+                txGuardCalls += 1;
+                if (txGuardBlocks) {
+                  throw new EditorRefusalError({ reason: 'guard-locked' });
+                }
+              }
+            })
+          );
+        },
+        stateFields: [pushField],
+      });
+
+      const editor = createEditor({
+        initialValue: [paragraph('Base')],
+        plugins: [guardPlugin, history()],
+      });
+
+      let gate: ReturnType<
+        typeof deferred<EditorEffectHistoryReplayResult<string>>
+      > | null = null;
+      let replayCalls = 0;
+
+      editor.api.history.register(sess, {
+        replay: (value) => {
+          replayCalls += 1;
+          return gate ? gate.promise : { status: 'applied', value };
+        },
+      });
+
+      // INV-B1: firstWrite + update throws synchronously without unhandled rejection.
+      assert.throws(() => {
+        editor.api.history.record(sess, 'bad', {
+          firstWrite: Promise.resolve({ status: 'applied', value: 'bad' }),
+          update: (tx) => {
+            tx.setField(pushField, 'bad');
+          },
+        });
+      }, /cannot combine firstWrite/);
+
+      // INV-B2: Pure admissionCheck blocks preflight before replayOwner (and dry-run never triggers commit-time tx guards).
+      assert.deepEqual(
+        editor.api.history.record(sess, 'step-1', {
+          update: (tx) => {
+            tx.setField(pushField, 'v1');
+            tx.text.insert(' 1', { at: { offset: 4, path: [0, 0] } });
+          },
+        }),
+        { status: 'recorded' }
+      );
+      admissionBlocks = true;
+      assert.deepEqual(editor.api.history.undo(), {
+        reason: 'admission-locked',
+        status: 'blocked',
+      });
+      assert.equal(replayCalls, 0);
+      assert.equal(txGuardCalls, 0);
+      assert.equal(editor.read.getField(pushField), 'v1');
+      admissionBlocks = false;
+
+      // Commit-time tx guard blocks at settlement cleanly without losing the entry.
+      txGuardBlocks = true;
+      assert.deepEqual(editor.api.history.undo(), {
+        reason: 'guard-locked',
+        status: 'blocked',
+      });
+      assert.equal(replayCalls, 1);
+      assert.equal(txGuardCalls, 1);
+      assert.equal(editor.read.getField(pushField), 'v1');
+      txGuardBlocks = false;
+
+      // Subsequent undo -> redo roundtrips cleanly across D0/D1.
+      assert.deepEqual(editor.api.history.undo(), { status: 'applied' });
+      assert.equal(readBlockText(editor, 0), 'Base');
+      assert.equal(editor.read.getField(pushField), 'v0');
+      assert.deepEqual(editor.api.history.redo(), { status: 'applied' });
+      assert.equal(readBlockText(editor, 0), 'Base 1');
+      assert.equal(editor.read.getField(pushField), 'v1');
+      markReached('companion:preflight-and-roundtrip');
+
+      // INV-B3: Dropped async companion replay never mutates doc or push field on late settle.
+      gate = deferred<EditorEffectHistoryReplayResult<string>>();
+      const pending = editor.api.history.undo();
+      assert.equal(pending.status, 'pending');
+      // Drop pending replay via full document replacement while owner is in flight.
+      editor.update({ history: 'skip' }, (tx) => {
+        tx.value.replace({ children: [paragraph('Replaced')] });
+        tx.setField(pushField, 'v2');
+      });
+      gate.resolve({ status: 'applied', value: 'step-1' });
+      const droppedOutcome = await settleResult(pending);
+      assert.deepEqual(droppedOutcome, {
+        reason: 'rebase-failed',
+        status: 'blocked',
+      });
+      assert.equal(readBlockText(editor, 0), 'Replaced');
+      assert.equal(editor.read.getField(pushField), 'v2');
+      markReached('companion:dropped-async-fenced');
+
+      editor.destroy();
+    },
+  },
+  {
+    id: 'coordinator-lifecycle-and-retention',
+    run: async () => {
+      const editorA = createEditor({
+        id: 'inv-coord-a',
+        initialValue: [paragraph('A')],
+        plugins: [history()],
+      });
+      const coordinator = createHistoryCoordinator();
+
+      // INV-D1: Symmetric double-attach refcounting keeps attachment alive until both detach.
+      const d1 = coordinator.attach('doc-a', editorA);
+      const d2 = coordinator.attach('doc-a', editorA);
+      editorA.update({ history: 'new-batch' }, (tx) => {
+        tx.text.insert('1', { at: { offset: 1, path: [0, 0] } });
+      });
+      d1();
+      assert.equal(coordinator.getActiveKey(), 'doc-a');
+      assert.notEqual(getEditorHistoryCoordinator(editorA), null);
+      const undoAfterFirstDetach = await coordinator.undo();
+      assert.equal(undoAfterFirstDetach.status, 'applied');
+      assert.equal(readBlockText(editorA, 0), 'A');
+      d2();
+      assert.equal(coordinator.getActiveKey(), null);
+      assert.equal(getEditorHistoryCoordinator(editorA), null);
+      markReached('coordinator:symmetric-attach-refcount');
+
+      // INV-D2: clear(key) prunes queued and cancels in-flight scopeKey actions while keeping unrelated actions.
+      let releaseScoped!: () => void;
+      const scopedGate = new Promise<void>((resolve) => {
+        releaseScoped = resolve;
+      });
+      coordinator.record({
+        id: 'act-global',
+        label: 'Global',
+        redo: () => 'applied',
+        undo: () => 'applied',
+      });
+      coordinator.record({
+        id: 'act-scoped-queued',
+        label: 'Scoped queued',
+        redo: () => 'applied',
+        scopeKey: 'pane-1',
+        undo: () => 'applied',
+      });
+      coordinator.record({
+        id: 'act-scoped-inflight',
+        label: 'Scoped inflight',
+        redo: () => 'applied',
+        scopeKey: 'pane-1',
+        undo: async () => {
+          await scopedGate;
+          return 'applied';
+        },
+      });
+      const inFlight = coordinator.undo();
+      coordinator.clear('pane-1');
+      releaseScoped();
+      const inFlightRes = await inFlight;
+      assert.equal(inFlightRes.status, 'skipped');
+      assert.deepEqual(
+        coordinator.entries('undo').map((e) => e.id),
+        ['act-global']
+      );
+      assert.deepEqual(coordinator.entries('redo'), []);
+      markReached('coordinator:clear-key-cancels-scoped-actions');
+
+      // INV-D3: ensureMounted 'revealed' pauses repeat presses and clear() cancels hung ensureMounted.
+      let releaseMount!: (value: boolean | 'revealed') => void;
+      const coordMount = createHistoryCoordinator({
+        ensureMounted: () =>
+          new Promise<boolean | 'revealed'>((resolve) => {
+            releaseMount = resolve;
+          }),
+      });
+      const edRet = createEditor({
+        id: 'inv-coord-ret',
+        initialValue: [paragraph('R')],
+        plugins: [history()],
+      });
+      const dRet = coordMount.attach('ret-1', edRet);
+      edRet.update({ history: 'new-batch' }, (tx) => {
+        tx.text.insert('!', { at: { offset: 1, path: [0, 0] } });
+      });
+      dRet();
+      edRet.destroy();
+      const pendingMount = coordMount.undo();
+      coordMount.clear();
+      releaseMount(true);
+      const pendingMountRes = await pendingMount;
+      assert.equal(pendingMountRes.status, 'skipped');
+      assert.equal(coordMount.canUndo(), false);
+      markReached('coordinator:ensureMounted-cancelled-on-clear');
+
+      coordMount.destroy();
+      coordinator.destroy();
+      editorA.destroy();
+    },
+  },
+  {
+    id: 'selective-and-settled-invariants',
+    run: () => {
+      // INV-E1: settledParts filters unsettle through kept even when rest is null.
+      const settlePlugin = definePlugin('historyInvSettle', {
+        contributions: [
+          documentAdmissionPoint.of({
+            commit: () => null,
+            load: () => null,
+            settle: (value) => {
+              const first = value.children[0] as
+                | { align?: string; children: unknown[]; type: string }
+                | undefined;
+
+              if (first?.align !== 'pending') return null;
+
+              const next = {
+                ...value,
+                children: [
+                  { ...first, align: 'settled' },
+                  ...value.children.slice(1),
+                ],
+              };
+
+              return documentChangeBetween(value, next, {
+                isSetValued: () => false,
+              });
+            },
+          }),
+        ],
+      });
+      const edSettle = createEditor({
+        initialValue: [paragraph('Hello')],
+        plugins: [settlePlugin, history()],
+      });
+      edSettle.update((tx) => {
+        tx.nodes.set({ align: 'pending' }, { at: [0] });
+      });
+      const settledCommit = edSettle.read.lastCommit();
+      assert.ok(settledCommit !== null, 'expected settlement commit');
+      let keptCalledOnUnsettle = 0;
+      const parts = settledParts(settledCommit, (change) => {
+        keptCalledOnUnsettle += 1;
+        return withoutRetainedRecordSets(change, new Map());
+      });
+      assert.ok(parts !== null, 'expected settlement commit to carry unsettle');
+      assert.equal(
+        'rest' in parts,
+        false,
+        'expected rest-less settlement path'
+      );
+      assert.equal(
+        keptCalledOnUnsettle,
+        1,
+        'settledParts must pass unsettle through kept even when rest is null'
+      );
+      markReached('settledParts:filters-retained-records');
+      edSettle.destroy();
+
+      // INV-E2: deleteRoots divergence preserves undo head with blocked root-content-diverged.
+      const CardSchema = defineEditorSchema('schema:history-inv-card-reject', {
+        elements: {
+          card: {
+            contentRoots: {
+              body: schema.content.group('block', {
+                default: { type: 'paragraph' },
+                min: 1,
+              }),
+            },
+            void: 'block',
+          },
+          paragraph: { content: schema.content.text() },
+        },
+        root: schema.content.group('block', {
+          default: { type: 'paragraph' },
+          min: 1,
+        }),
+        unknown: 'reject',
+      });
+      const src = createEditor({
+        initialSelection: SelectionApi.nodes([[0]], { mode: 'block' }),
+        initialValue: {
+          children: [
+            {
+              childRoots: { body: 'note' },
+              children: [{ text: '' }],
+              type: 'card',
+            },
+          ],
+          roots: { note: [paragraph('Body')] },
+        } as never,
+        plugins: [CardSchema],
+      });
+      const slice = src.read.slice.export();
+      const edCard = createEditor({
+        initialValue: [paragraph('')] as never,
+        plugins: [CardSchema, history(), authored({ authorId: 'alice' })],
+      });
+      const propView = createEditorView(edCard, {
+        authorId: 'bob',
+        authored: { intent: 'propose' },
+      });
+      propView.update.selection.set({ offset: 0, path: [0, 0] });
+      assert.equal(
+        propView.update((tx) => tx.slice.replace(slice)),
+        true
+      );
+      assert.deepEqual(edCard.api.history.undo(), { status: 'applied' });
+      assert.deepEqual(edCard.api.history.redo(), { status: 'applied' });
+      assert.deepEqual(
+        Object.keys(
+          (
+            edCard.read.value() as unknown as {
+              roots?: Record<string, unknown>;
+            }
+          ).roots ?? {}
+        ),
+        ['note:copy:1']
+      );
+      markReached('selective:suggesting-card-paste-redo-reject-schema');
+      src.destroy();
+      edCard.destroy();
+    },
+  },
+  {
     id: 'calibration',
     run: () => {
       // Prove our oracle catches corrupted observations.
@@ -619,6 +1088,32 @@ const cases: CaseEntry[] = [
 
           if (fakeOutcome.status !== 'applied') {
             throw new Error('INV-4: firstWrite skipped conflated with blocked');
+          }
+        }
+      );
+      assertCalibration(
+        'view-coordinator-confinement-leak-detected',
+        'INV-5',
+        () => {
+          const fakeLensBinding = { canRun: () => 'editor' };
+
+          if (fakeLensBinding !== null) {
+            throw new Error(
+              'INV-5: lens view bound to owner HistoryCoordinator'
+            );
+          }
+        }
+      );
+      assertCalibration(
+        'coordinator-attach-asymmetry-detected',
+        'INV-6',
+        () => {
+          const fakeActiveKeyAfterFirstDetach: string | null = null;
+
+          if (fakeActiveKeyAfterFirstDetach !== 'doc-a') {
+            throw new Error(
+              'INV-6: duplicate attach detached prematurely on first cleanup'
+            );
           }
         }
       );
@@ -653,6 +1148,14 @@ if (!caseArg) {
     'session:cascade-rechecks-matchEntry',
     'firstWrite:skipped-no-cascade',
     'firstWrite:skipped-cascades',
+    'coordinator:view-confinement-enforced',
+    'companion:preflight-and-roundtrip',
+    'companion:dropped-async-fenced',
+    'coordinator:symmetric-attach-refcount',
+    'coordinator:clear-key-cancels-scoped-actions',
+    'coordinator:ensureMounted-cancelled-on-clear',
+    'settledParts:filters-retained-records',
+    'selective:suggesting-card-paste-redo-reject-schema',
     'calibration:all-laws',
   ];
 

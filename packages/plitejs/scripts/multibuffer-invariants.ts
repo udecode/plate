@@ -19,10 +19,8 @@ import {
 } from '../src';
 import { authored } from '../src/authored';
 import { fractionalKeyBetween } from '../src/core/fractional-index';
-import {
-  getEditorHistoryCoordinator,
-  getHistoryTargetShortcutBridge,
-} from '../src/core/public-state';
+import { getHistoryTargetShortcutBridge } from '../src/core/public-state';
+import { getEditorHistoryCoordinator } from '../src/editor-runtime-view';
 import { history } from '../src/history';
 import { SumTree, type SumTreeSummaryMonoid } from '../src/layout/sum-tree';
 import { createWorkspace, type DocId, parseDocId } from '../src/workspace';

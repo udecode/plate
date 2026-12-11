@@ -2,9 +2,11 @@ import { editorCommands } from '../../core/editor-commands';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import { isEditorDryRun, peekOwnerStore } from '../../core/owner-store';
 import { definePlugin } from '../../core/plugin-definition';
-import { registerEditorHistoryCoordinator } from '../../core/public-state';
 import { createEditor } from '../../create-editor';
-import { isProposeOnlyView } from '../../editor-runtime-view';
+import {
+  isProposeOnlyView,
+  registerEditorHistoryCoordinator,
+} from '../../editor-runtime-view';
 import type { Editor, PluginInput } from '../../interfaces/editor';
 import type { Descendant } from '../../interfaces/node';
 import type { Point } from '../../interfaces/point';

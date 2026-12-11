@@ -1250,32 +1250,6 @@ type MountedEditorHistoryBridge = Readonly<{
   settleInput: (editor: Editor) => boolean;
 }>;
 
-type EditorHistoryCoordinatorBinding = Readonly<{
-  canRun: (
-    direction: 'redo' | 'undo',
-    replayOptions?: HistoryReplayOptions
-  ) => 'action' | 'editor' | 'retained' | false;
-  dispatchControl: (
-    direction: 'redo' | 'undo',
-    options: Readonly<{
-      focusPolicy: CoordinatorHistoryFocusPolicy;
-      repeat?: boolean;
-      replayOptions?: HistoryReplayOptions;
-    }>
-  ) => boolean;
-  dispatchFromEditable: (
-    direction: 'redo' | 'undo',
-    options: Readonly<{
-      editorId?: string;
-      focusPolicy: CoordinatorHistoryFocusPolicy;
-      origin: CoordinatorHistoryReplayOrigin;
-      repeat?: boolean;
-    }>
-  ) => boolean;
-  isBusy: () => boolean;
-  subscribe: (listener: () => void) => () => void;
-}>;
-
 type HistoryTargetShortcutBridge = Readonly<{
   runShortcut: (
     direction: 'redo' | 'undo',
@@ -1289,11 +1263,6 @@ type HistoryTargetShortcutBridge = Readonly<{
 }>;
 
 const SINGLE_STEP_HISTORY_REPLAYS = new WeakMap<object, number>();
-const EDITOR_COORDINATOR_BINDINGS = new WeakMap<
-  object,
-  EditorHistoryCoordinatorBinding
->();
-const EDITOR_COORDINATOR_LISTENERS = new WeakMap<object, Set<() => void>>();
 const HISTORY_TARGET_SHORTCUT_BRIDGES = new WeakMap<
   object,
   HistoryTargetShortcutBridge
@@ -1335,58 +1304,6 @@ export const dispatchMountedEditorHistory = (
 
 export const settleMountedEditorHistoryInput = (editor: Editor): boolean =>
   mountedEditorHistoryBridge?.settleInput(editor) ?? false;
-
-const notifyEditorHistoryCoordinatorListeners = (owner: object) => {
-  const listeners = EDITOR_COORDINATOR_LISTENERS.get(owner);
-
-  if (!listeners) return;
-  for (const listener of [...listeners]) {
-    listener();
-  }
-};
-
-export const registerEditorHistoryCoordinator = (
-  editor: Editor,
-  binding: EditorHistoryCoordinatorBinding
-): (() => void) => {
-  const owner = getEditorRuntimeOwner(editor);
-
-  EDITOR_COORDINATOR_BINDINGS.set(owner, binding);
-  notifyEditorHistoryCoordinatorListeners(owner);
-
-  return () => {
-    if (EDITOR_COORDINATOR_BINDINGS.get(owner) === binding) {
-      EDITOR_COORDINATOR_BINDINGS.delete(owner);
-      notifyEditorHistoryCoordinatorListeners(owner);
-    }
-  };
-};
-
-export const getEditorHistoryCoordinator = (
-  editor: Editor
-): EditorHistoryCoordinatorBinding | null =>
-  EDITOR_COORDINATOR_BINDINGS.get(getEditorRuntimeOwner(editor)) ?? null;
-
-export const subscribeEditorHistoryCoordinator = (
-  editor: Editor,
-  listener: () => void
-): (() => void) => {
-  const owner = getEditorRuntimeOwner(editor);
-  let listeners = EDITOR_COORDINATOR_LISTENERS.get(owner);
-
-  if (!listeners) {
-    listeners = new Set();
-    EDITOR_COORDINATOR_LISTENERS.set(owner, listeners);
-  }
-  listeners.add(listener);
-
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      EDITOR_COORDINATOR_LISTENERS.delete(owner);
-    }
-  };
-};
 
 export const registerHistoryTargetShortcutBridge = (
   target: object,

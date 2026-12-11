@@ -7,17 +7,23 @@ import {
   mintEditorCommitHistoryStep,
   readCoordinatorHistoryReplayContext,
   readEditorCommitHistoryEntry,
-  registerEditorHistoryCoordinator,
   registerHistoryTargetShortcutBridge,
   settleMountedEditorHistoryInput,
   withCoordinatorHistoryReplayContext,
 } from '../core/public-state';
+import { registerEditorHistoryCoordinator } from '../editor-runtime-view';
 import type {
   AnyEditor,
   Editor,
   EditorCommit,
   HistoryReplayOptions,
 } from '../interfaces/editor';
+import {
+  clearEditorHistoryForCoordinator,
+  observeCommitProvisionalFirstWrite,
+  readLiveEditorHistoryHeadStepId,
+  readLiveEditorHistoryStepIds,
+} from './history-coordinator-bridge';
 import {
   editorCanRun,
   hasRawHistoryStep,
@@ -42,12 +48,6 @@ import type {
   HistoryCoordinatorResult,
   HistoryCoordinatorStepEvent,
 } from './history-coordinator-types';
-import {
-  clearEditorHistoryForCoordinator,
-  observeCommitProvisionalFirstWrite,
-  readLiveEditorHistoryHeadStepId,
-  readLiveEditorHistoryStepIds,
-} from './history-plugin';
 import { historyStepId } from './history-step-id';
 
 export type {
@@ -77,6 +77,7 @@ type EditorNode = {
 };
 type TimelineNode = ActionNode | EditorNode;
 type Attachment = {
+  attachCount: number;
   editor: AnyEditor;
   key: string;
   label?: string;
@@ -373,7 +374,10 @@ export function createHistoryCoordinator(
     destroyed ||
     clearAllEpoch !== clearAll ||
     (node.kind === 'editor' &&
-      (keyClearEpochs.get(node.key) ?? 0) !== keyClear);
+      (keyClearEpochs.get(node.key) ?? 0) !== keyClear) ||
+    (node.kind === 'action' &&
+      node.action.scopeKey !== undefined &&
+      (keyClearEpochs.get(node.action.scopeKey) ?? 0) !== keyClear);
   const startEditorReplay = (
     target: Attachment,
     direction: 'redo' | 'undo',
@@ -548,10 +552,14 @@ export function createHistoryCoordinator(
           if (next.kind === 'action') {
             notifyStart?.(true);
             if (repeat) return doneTarget('empty');
+            const startKeyClear =
+              next.node.action.scopeKey !== undefined
+                ? (keyClearEpochs.get(next.node.action.scopeKey) ?? 0)
+                : 0;
             return {
               ...next,
               promise: runAction(next.node, direction),
-              startKeyClear: 0,
+              startKeyClear,
             };
           }
           if (next.kind === 'retained') {
@@ -738,15 +746,31 @@ export function createHistoryCoordinator(
       return started;
     });
   };
+  const createDetachHandle = (key: string, item: Attachment) => {
+    let detached = false;
+
+    return () => {
+      if (detached || attached.get(key) !== item) return;
+      detached = true;
+      item.attachCount -= 1;
+      if (item.attachCount > 0) return;
+      detachItem(item, true);
+      attached.delete(key);
+      const idx = focusOrder.indexOf(key);
+      if (idx !== -1) focusOrder.splice(idx, 1);
+      notify();
+    };
+  };
   const coordinator: HistoryCoordinator = Object.freeze<HistoryCoordinator>({
     attach: (key, editor, attachOptions = {}) => {
       if (destroyed) return () => {};
       const existing = attached.get(key);
       if (existing) {
         if (existing.editor === editor) {
+          existing.attachCount += 1;
           touchFocus(key);
           notify();
-          return () => {};
+          return createDetachHandle(key, existing);
         }
         detachItem(existing, true);
         attached.delete(key);
@@ -767,6 +791,7 @@ export function createHistoryCoordinator(
       }
       if (destroyed || attachGenerations.get(key) !== gen) return () => {};
       const item: Attachment = {
+        attachCount: 1,
         editor,
         key,
         label: attachOptions.label,
@@ -817,16 +842,7 @@ export function createHistoryCoordinator(
       attached.set(key, item);
       touchFocus(key);
       notify();
-      let detached = false;
-      return () => {
-        if (detached || attached.get(key) !== item) return;
-        detached = true;
-        detachItem(item, true);
-        attached.delete(key);
-        const idx = focusOrder.indexOf(key);
-        if (idx !== -1) focusOrder.splice(idx, 1);
-        notify();
-      };
+      return createDetachHandle(key, item);
     },
     canRedo: (o) =>
       !destroyed && !busy && resolveTarget('redo', o).kind !== 'done',
@@ -837,9 +853,17 @@ export function createHistoryCoordinator(
       if (key !== undefined) {
         keyClearEpochs.set(key, (keyClearEpochs.get(key) ?? 0) + 1);
         clearProvisionalForKey(key);
-        if (inFlightNode?.kind === 'editor' && inFlightNode.key === key) {
+        if (
+          (inFlightNode?.kind === 'editor' && inFlightNode.key === key) ||
+          (inFlightNode?.kind === 'action' &&
+            inFlightNode.action.scopeKey === key)
+        ) {
           clearRun(activeRunId);
         }
+        const keepAction = (n: TimelineNode) =>
+          n.kind !== 'action' || n.action.scopeKey !== key;
+        undos = undos.filter(keepAction);
+        redos = redos.filter(keepAction);
         retention.drop(key, true);
         const item = attached.get(key);
         if (item) clearEditorHistoryForCoordinator(item.editor, 'all');
@@ -938,10 +962,13 @@ export function createHistoryCoordinator(
       }
       pauseRepeatAfterReveal = false;
       const node = undos[idx] as ActionNode;
-      const [isTop, startEpoch, startClearAll, runId] = [
+      const [isTop, startEpoch, startClearAll, startKeyClear, runId] = [
         idx === undos.length - 1,
         mutationEpoch,
         clearAllEpoch,
+        node.action.scopeKey !== undefined
+          ? (keyClearEpochs.get(node.action.scopeKey) ?? 0)
+          : 0,
         (stepRunId += 1),
       ];
       activeRunId = runId;
@@ -965,7 +992,10 @@ export function createHistoryCoordinator(
           redos.push(n);
           trim(redos);
         },
-        sameClearAll: () => startClearAll === clearAllEpoch,
+        sameClearAll: () =>
+          startClearAll === clearAllEpoch &&
+          (node.action.scopeKey === undefined ||
+            (keyClearEpochs.get(node.action.scopeKey) ?? 0) === startKeyClear),
         sameEpoch: () => startEpoch === mutationEpoch,
         settle: (s, entry) => settle(runId, 'undo', s, entry),
         undos,

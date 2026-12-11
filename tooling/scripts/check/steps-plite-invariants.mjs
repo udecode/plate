@@ -590,6 +590,7 @@ export const steps = [
     fix: "Fix packages/plitejs/src/history/{history-confinement,history-first-write,history-owners,history-plugin,history-state}.ts or react history hooks; debug with pnpm check:history-invariants --case='<id>'",
     affected: runsScript(
       'packages/plitejs/scripts/history-invariants.ts',
+      'packages/plitejs/src/editor-runtime-view.ts',
       'packages/plitejs/src/history/',
       'packages/plitejs/src/interfaces/history.ts',
       'packages/plitejs/src/react/editable/editable-dom-runtime.ts',

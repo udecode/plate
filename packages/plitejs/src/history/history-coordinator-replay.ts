@@ -7,6 +7,7 @@ import {
 } from '../core/public-state';
 import { isProposeOnlyView } from '../editor-runtime-view';
 import type { AnyEditor, HistoryReplayOptions } from '../interfaces/editor';
+import { replayEditorHistorySingleStep } from './history-coordinator-bridge';
 import type {
   HistoryCoordinatorAction,
   HistoryCoordinatorActionResult,
@@ -20,11 +21,8 @@ import {
   hasHistorySessionFlushOwners,
   withPreFlushedHistorySession,
 } from './history-owners';
-import {
-  type HistoryStateApi,
-  replayEditorHistorySingleStep,
-} from './history-plugin';
 import { historyStepId } from './history-step-id';
+import type { HistoryStateApi } from './history-tokens';
 
 export type ReplayContext = Readonly<{
   focusPolicy: 'none' | 'preserve' | 'restore-root';

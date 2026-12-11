@@ -6,7 +6,6 @@ import { toInternalRoot } from '../../core/public-root';
 import {
   type EditorHistoryHeadRoots,
   getEditorDocumentValue,
-  getEditorHistoryCoordinator,
   hasEditorHistoryRuntime,
   readEditorHistoryHeadRoots,
   readEditorHistoryRevertRoots,
@@ -20,7 +19,10 @@ import {
 import type { ViewPresentation } from '../../core/view-presentation';
 import { countCoreWork } from '../../core/work';
 import { closestShadowAware } from '../../dom';
-import { isProposeOnlyView } from '../../editor-runtime-view';
+import {
+  getEditorHistoryCoordinator,
+  isProposeOnlyView,
+} from '../../editor-runtime-view';
 import type {
   Editor,
   EditorDocumentValue,

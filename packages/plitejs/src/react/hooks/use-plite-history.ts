@@ -16,18 +16,18 @@ import type {
   NamedRootKey,
   RootKey,
 } from '../..';
-import { getEditorViewLens } from '../../core/lens-host';
 import {
-  getEditorHistoryCoordinator,
   hasEditorHistorySessionFlushOwners,
   readEditorHistoryHeadRoots,
-  subscribeEditorHistoryCoordinator,
   withPreFlushedEditorHistorySession,
 } from '../../core/public-state';
 import { subscribeRootViewPresentation } from '../../core/root-target';
 import type { ViewPresentation } from '../../core/view-presentation';
 import { isComposingKeyEvent } from '../../dom';
-import { getViewDocument, isProposeOnlyView } from '../../editor-runtime-view';
+import {
+  getEditorHistoryCoordinator,
+  subscribeEditorHistoryCoordinator,
+} from '../../editor-runtime-view';
 import type { EditorHistoryFocusPolicy as EditableEditorHistoryFocusPolicy } from '../editable/editable-dom-runtime';
 import {
   getHistoryDirectionFromNativeEvent,
@@ -44,6 +44,7 @@ import { failInvariant } from '../editable/runtime-editor-api';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import type { Editor } from '../plugin/with-react';
 import { MAIN_ROOT_KEY } from '../root-key';
+import { useOptionalEditorContext } from './use-editor-context';
 import { useEditorSelector } from './use-editor-selector';
 import { useGenericSelector } from './use-generic-selector';
 import { useOptionalPliteRuntimeContext } from './use-plite-runtime';
@@ -212,10 +213,12 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   ]);
 
   const context = useOptionalPliteRuntimeContext();
+  const contextEditor = useOptionalEditorContext();
   const source =
     providedEditor ??
     context?.runtime ??
     failInvariant('useEditorHistory requires an editor or an EditorRoot.');
+  const coordinatorTarget = providedEditor ?? contextEditor ?? source;
   const follows = !providedEditor && !fixedRoot;
   const targetContext = fixedRoot ? context : null;
   const subscribeTarget = useCallback(
@@ -298,28 +301,24 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   const pending = useEditorSelector(source, (current) =>
     current.read(selectHistoryPending)
   );
-  const usesCoordinator =
-    !fixedRoot &&
-    (!providedEditor ||
-      (providedEditor.read.view.root() === undefined &&
-        getEditorViewLens(providedEditor) === undefined &&
-        !isProposeOnlyView(providedEditor) &&
-        getViewDocument(providedEditor) === undefined));
+  const usesCoordinator = !fixedRoot;
   const subscribeCoordinator = useCallback(
     (listener: () => void) =>
-      usesCoordinator ? subscribeEditorCoordinator(source, listener) : () => {},
-    [source, usesCoordinator]
+      usesCoordinator
+        ? subscribeEditorCoordinator(coordinatorTarget, listener)
+        : () => {},
+    [coordinatorTarget, usesCoordinator]
   );
   const readCoordinatorState = useCallback((): string => {
     if (!usesCoordinator) return '';
-    const coord = getEditorHistoryCoordinator(source);
+    const coord = getEditorHistoryCoordinator(coordinatorTarget);
     if (!coord) return '';
     const busy = coord.isBusy() ? '1' : '0';
     const u = coord.canRun('undo', replayOptions) || '0';
     const r = coord.canRun('redo', replayOptions) || '0';
 
     return `${busy}:${u}:${r}`;
-  }, [replayOptions, source, usesCoordinator]);
+  }, [coordinatorTarget, replayOptions, usesCoordinator]);
   const coordinatorState = useSyncExternalStore(
     subscribeCoordinator,
     readCoordinatorState,
@@ -347,7 +346,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
   const applyHistory = useCallback(
     (direction: HistoryDirection, repeat = false) => {
       if (usesCoordinator) {
-        const coord = getEditorHistoryCoordinator(source);
+        const coord = getEditorHistoryCoordinator(coordinatorTarget);
 
         if (coord) {
           return coord.dispatchControl(direction, {
@@ -385,6 +384,7 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
     },
     [
       contextScope,
+      coordinatorTarget,
       fixedRoot,
       focusPolicy,
       follows,

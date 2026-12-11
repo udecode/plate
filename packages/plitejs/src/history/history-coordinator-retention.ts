@@ -9,11 +9,11 @@ import type { AnyEditor, Editor, SnapshotInput } from '../interfaces/editor';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import { History, type HistoryJSON } from './history';
 import {
-  type HistoryStateApi,
   readLiveEditorHistoryStepIds,
   restoreEditorHistoryForCoordinator,
-} from './history-plugin';
+} from './history-coordinator-bridge';
 import { historyBatchStepId } from './history-step-id';
+import type { HistoryStateApi } from './history-tokens';
 
 type RetainedSnapshot = {
   bytes: number;

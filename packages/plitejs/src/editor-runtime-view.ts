@@ -198,6 +198,7 @@ import type {
   EditorStateTextApi,
   EditorStateUniqueApi,
   EditorStateView,
+  HistoryReplayOptions,
   EditorStateViewApi,
   EditorStateViewProvider,
   EditorTransactionSpecBuilder,
@@ -3821,6 +3822,116 @@ const getProposeOnlyViewCapability = (
 
 export const isProposeOnlyView = (editor: object): boolean =>
   getProposeOnlyViewCapability(editor) !== undefined;
+
+export type EditorHistoryCoordinatorBinding = Readonly<{
+  canRun: (
+    direction: 'redo' | 'undo',
+    replayOptions?: HistoryReplayOptions
+  ) => 'action' | 'editor' | 'retained' | false;
+  dispatchControl: (
+    direction: 'redo' | 'undo',
+    options: Readonly<{
+      focusPolicy: 'none' | 'preserve' | 'restore-root';
+      repeat?: boolean;
+      replayOptions?: HistoryReplayOptions;
+    }>
+  ) => boolean;
+  dispatchFromEditable: (
+    direction: 'redo' | 'undo',
+    options: Readonly<{
+      editorId?: string;
+      focusPolicy: 'none' | 'preserve' | 'restore-root';
+      origin: 'control' | 'view';
+      repeat?: boolean;
+    }>
+  ) => boolean;
+  isBusy: () => boolean;
+  subscribe: (listener: () => void) => () => void;
+}>;
+
+const EDITOR_COORDINATOR_BINDINGS = new WeakMap<
+  object,
+  EditorHistoryCoordinatorBinding
+>();
+const EDITOR_COORDINATOR_LISTENERS = new WeakMap<object, Set<() => void>>();
+
+const notifyEditorHistoryCoordinatorListeners = (owner: object) => {
+  const listeners = EDITOR_COORDINATOR_LISTENERS.get(owner);
+
+  if (!listeners) return;
+  for (const listener of [...listeners]) {
+    listener();
+  }
+};
+
+const canBindEditorHistoryCoordinator = (editor: Editor): boolean => {
+  if (
+    !hasEditorRuntime(editor) ||
+    getEditorViewLens(editor) !== undefined ||
+    isProposeOnlyView(editor)
+  ) {
+    return false;
+  }
+
+  const viewState = VIEW_STATES.get(getEditorRuntime(editor));
+
+  if (!viewState) return true;
+
+  return (
+    viewState.root === MAIN_ROOT_KEY &&
+    viewState.lensSession === undefined &&
+    viewState.document === undefined
+  );
+};
+
+export const registerEditorHistoryCoordinator = (
+  editor: Editor,
+  binding: EditorHistoryCoordinatorBinding
+): (() => void) => {
+  if (!canBindEditorHistoryCoordinator(editor)) return () => {};
+
+  const owner = getEditorRuntimeOwner(editor);
+
+  EDITOR_COORDINATOR_BINDINGS.set(owner, binding);
+  notifyEditorHistoryCoordinatorListeners(owner);
+
+  return () => {
+    if (EDITOR_COORDINATOR_BINDINGS.get(owner) === binding) {
+      EDITOR_COORDINATOR_BINDINGS.delete(owner);
+      notifyEditorHistoryCoordinatorListeners(owner);
+    }
+  };
+};
+
+export const getEditorHistoryCoordinator = (
+  editor: Editor
+): EditorHistoryCoordinatorBinding | null =>
+  canBindEditorHistoryCoordinator(editor)
+    ? (EDITOR_COORDINATOR_BINDINGS.get(getEditorRuntimeOwner(editor)) ?? null)
+    : null;
+
+export const subscribeEditorHistoryCoordinator = (
+  editor: Editor,
+  listener: () => void
+): (() => void) => {
+  if (!canBindEditorHistoryCoordinator(editor)) return () => {};
+
+  const owner = getEditorRuntimeOwner(editor);
+  let listeners = EDITOR_COORDINATOR_LISTENERS.get(owner);
+
+  if (!listeners) {
+    listeners = new Set();
+    EDITOR_COORDINATOR_LISTENERS.set(owner, listeners);
+  }
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      EDITOR_COORDINATOR_LISTENERS.delete(owner);
+    }
+  };
+};
 
 export const retainViewPresentation = (editor: Editor) =>
   retainPresentation(getViewPresentation(editor));
