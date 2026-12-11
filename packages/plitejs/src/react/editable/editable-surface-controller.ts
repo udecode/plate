@@ -891,7 +891,6 @@ export const createEditableSurfaceController = ({
 
   const syncLayout = () => {
     props.selectorContext.flushDeferred();
-    runtime.flushPendingNodeRefSyncs();
     syncForwardedRef();
     runtime.importUnreadPressCaret();
     syncRuntimeConfig();

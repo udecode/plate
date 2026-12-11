@@ -10,7 +10,8 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
-import type { Path, NodeKey, Text as TextNode } from '../..';
+import { NodeApi, type Path, type NodeKey, type Text as TextNode } from '../..';
+import { resolveTextZeroWidthDisplay } from '../../core/text-display-segments';
 import { countCoreWork } from '../../core/work';
 import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
 import type { PliteDecorationStore } from '../decoration-context';
@@ -26,7 +27,12 @@ import {
   getDOMTextSyncCapability,
 } from '../dom-text-sync';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
-import { readTextByKey } from '../editable/runtime-live-state';
+import {
+  type Editor,
+  isEditor as editorIsEditor,
+  isInline as editorIsInline,
+} from '../editable/runtime-editor-api';
+import { readRuntimeNode, readTextByKey } from '../editable/runtime-live-state';
 import { useEditableDOMRuntime } from '../hooks/use-claim-editable-dom-commit';
 import type { useEditorContext } from '../hooks/use-editor-context';
 import {
@@ -59,6 +65,52 @@ import { EditorLeaf } from './plite-leaf';
 import type { PlaceholderIntrinsicTag } from './plite-placeholder';
 import { EditorText } from './plite-text';
 import { ZeroWidthString } from './zero-width-string';
+
+export const resolveTextZeroWidth = ({
+  editor,
+  node,
+  path,
+}: {
+  editor: Editor;
+  node: TextNode;
+  path: Path | null;
+}) => {
+  if (!path) {
+    return { isLineBreak: true };
+  }
+
+  const parent = readRuntimeNode(editor, path.slice(0, -1));
+  const parentIsVoid = Boolean(
+    parent && !editorIsEditor(parent) && editor.read.schema.isVoid(parent)
+  );
+  const parentIsBlockElement = Boolean(
+    parent &&
+    !editorIsEditor(parent) &&
+    NodeApi.isElement(parent) &&
+    !editorIsInline(editor, parent)
+  );
+  const isLastChild = Boolean(
+    parent &&
+    NodeApi.isElement(parent) &&
+    path.at(-1) === parent.children.length - 1
+  );
+
+  return resolveTextZeroWidthDisplay({
+    isLastChild,
+    parentIsBlockElement,
+    parentIsEmptyText:
+      !parentIsVoid &&
+      node.text === '' &&
+      parentIsBlockElement &&
+      isLastChild &&
+      parent != null &&
+      NodeApi.string(parent) === '',
+    parentIsVoid,
+    parentVoidTextLength:
+      parentIsVoid && parent ? NodeApi.string(parent).length : 0,
+    text: node.text,
+  });
+};
 
 const clipDecorationsToSpan = (
   decorations: readonly DecorationSlice[],
@@ -478,9 +530,13 @@ class EditableTextContent extends React.Component<{
       return false;
     }
 
-    next.runtime?.restorePrunedLineBeforeUnbind();
-
     return true;
+  }
+
+  getSnapshotBeforeUpdate() {
+    this.props.runtime?.restorePrunedLineBeforeUnbind();
+
+    return null;
   }
 
   componentDidMount() {
@@ -785,20 +841,34 @@ export const EditableText = ({
   let content: ReactNode;
 
   if (resolvedText.length === 0) {
-    const emptyLeaf = renderEmptyTextLeaf({
-      empty: {
-        placeholder,
-        placeholderAs,
-        placeholderDir,
-        placeholderRef,
-        placeholderStyle,
-        zeroWidth,
-      },
-      path,
-      renderLeaf,
-      renderPlaceholder,
-      text: resolvedMarks,
-    });
+    const liveEmpty = nodeKey && editor ? readTextByKey(editor, nodeKey) : null;
+    const resolvedPath = liveEmpty?.path ?? path;
+    const resolvedZeroWidth =
+      nodeKey && editor
+        ? resolveTextZeroWidth({
+            editor,
+            node: liveEmpty?.text ?? { text: resolvedText, ...resolvedMarks },
+            path: resolvedPath ?? null,
+          })
+        : zeroWidth;
+    const emptyLeaf = (
+      <React.Fragment key={JSON.stringify([nodeKey, renderRevision, 'empty'])}>
+        {renderEmptyTextLeaf({
+          empty: {
+            placeholder,
+            placeholderAs,
+            placeholderDir,
+            placeholderRef,
+            placeholderStyle,
+            zeroWidth: resolvedZeroWidth,
+          },
+          path: resolvedPath,
+          renderLeaf,
+          renderPlaceholder,
+          text: resolvedMarks,
+        })}
+      </React.Fragment>
+    );
 
     if (structural.widgets.length > 0) {
       const before = structural.widgets.filter((w) => w.side < 0);

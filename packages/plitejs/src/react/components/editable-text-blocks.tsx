@@ -23,7 +23,6 @@ import {
   getLastDeliveredCommitVersion,
 } from '../../core/public-state';
 import { markRootViewInteraction } from '../../core/root-target';
-import { resolveTextZeroWidthDisplay } from '../../core/text-display-segments';
 import { countCoreWork } from '../../core/work';
 import { isDOMElement, isDOMNode, isDOMText } from '../../dom';
 import {
@@ -89,8 +88,6 @@ import {
 import {
   type Editor,
   getNodeKeyDOMValue,
-  isEditor as editorIsEditor,
-  isInline as editorIsInline,
   toInternalRoot,
 } from '../editable/runtime-editor-api';
 import {
@@ -193,6 +190,7 @@ import {
   type RenderLeafProps,
   type RenderPlaceholderProps,
   type RenderTextProps,
+  resolveTextZeroWidth,
 } from './editable-text';
 import {
   type EditableBlockEnv,
@@ -971,52 +969,6 @@ const EditableRenderedVoid = <TElement extends ElementNode = ElementNode>({
   ) : (
     <VoidShell content={content}>{children}</VoidShell>
   );
-};
-
-const resolveTextZeroWidth = ({
-  editor,
-  node,
-  path,
-}: {
-  editor: Editor;
-  node: TextNode;
-  path: Path | null;
-}) => {
-  if (!path) {
-    return { isLineBreak: true };
-  }
-
-  const parent = readRuntimeNode(editor, path.slice(0, -1));
-  const parentIsVoid = Boolean(
-    parent && !editorIsEditor(parent) && editor.read.schema.isVoid(parent)
-  );
-  const parentIsBlockElement = Boolean(
-    parent &&
-    !editorIsEditor(parent) &&
-    NodeApi.isElement(parent) &&
-    !editorIsInline(editor, parent)
-  );
-  const isLastChild = Boolean(
-    parent &&
-    NodeApi.isElement(parent) &&
-    path.at(-1) === parent.children.length - 1
-  );
-
-  return resolveTextZeroWidthDisplay({
-    isLastChild,
-    parentIsBlockElement,
-    parentIsEmptyText:
-      !parentIsVoid &&
-      node.text === '' &&
-      parentIsBlockElement &&
-      isLastChild &&
-      parent != null &&
-      NodeApi.string(parent) === '',
-    parentIsVoid,
-    parentVoidTextLength:
-      parentIsVoid && parent ? NodeApi.string(parent).length : 0,
-    text: node.text,
-  });
 };
 
 type EditableDOMHandlers<TAttributes> = {
@@ -1982,10 +1934,31 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
   } | null>(null);
   const keepStructuralBridge =
     hasStructuralDecorations || Boolean(structuralState?.pinnedActive);
-  const structural = keepStructuralBridge
-    ? (structuralState?.state ??
-      readBlockStructuralSnapshot(decorationStore, nodeKey, childNodeKeys))
-    : EMPTY_FAST_STRUCTURAL_STATE;
+  let structural: FastStructuralState;
+
+  if (!keepStructuralBridge) {
+    structural = EMPTY_FAST_STRUCTURAL_STATE;
+  } else if (structuralState) {
+    structural = structuralState.state;
+  } else {
+    const raw = readBlockStructuralSnapshot(
+      decorationStore,
+      nodeKey,
+      childNodeKeys
+    );
+    const compositionPinsFlow = Boolean(
+      editableRuntime?.compositionLease?.keepsDrawn(nodeKey) ||
+      editableRuntime?.state.isComposing
+    );
+
+    structural =
+      compositionPinsFlow && raw.hasChildTextStructural
+        ? {
+            containerBlockIndex: raw.containerBlockIndex,
+            hasChildTextStructural: false,
+          }
+        : raw;
+  }
 
   const bindNodeRef = usePliteNodeRefWithEnv(
     editor,

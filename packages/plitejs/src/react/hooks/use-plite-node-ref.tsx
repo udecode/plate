@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react';
+import { useContext, useInsertionEffect, useState } from 'react';
 
 import type {
   Descendant,
@@ -786,6 +786,8 @@ export const hasMountedUnretainedPliteNodeKey = (
  * DOM-to-Plite translation accurate for a known runtime, node, or path.
  */
 const createPliteNodeRefBinding = () => {
+  let committed = false;
+  let bound = false;
   let editor: Editor | null = null;
   let editableRuntime: EditableDOMRuntime | null = null;
   let decorationStore: PliteDecorationStore | null = null;
@@ -801,8 +803,6 @@ const createPliteNodeRefBinding = () => {
   let boundSkipNativeClaim = false;
   let cleanup: (() => void) | null = null;
   let node: Node | null = null;
-  let needsSelectionExport = false;
-  let syncPending = false;
 
   const sameIdentity = () =>
     boundEditor === editor &&
@@ -824,10 +824,22 @@ const createPliteNodeRefBinding = () => {
     }
   };
 
+  const resetBound = () => {
+    cleanup?.();
+    cleanup = null;
+    bound = false;
+    boundEditor = null;
+    boundNodeKey = null;
+    boundEditorNode = null;
+    boundDecorationStore = null;
+    boundEditableRuntime = null;
+    boundSkipNativeClaim = false;
+  };
+
   const bind = (nextNode: Node | null) => {
     cleanup?.();
     cleanup = null;
-    syncPending = false;
+    bound = true;
 
     const curEditor = editor;
     const curKey = nodeKey;
@@ -912,72 +924,22 @@ const createPliteNodeRefBinding = () => {
     curRuntime?.requestSelectionExportAfterDOMCommit();
   };
 
-  const flushSync = () => {
-    if (!syncPending) return;
-    syncPending = false;
-    if (!node) {
-      cleanup?.();
-      cleanup = null;
-      return;
-    }
-    if (!sameIdentity()) {
-      bind(node);
-      return;
-    }
-    if (
-      boundEditorNode !== editorNode &&
-      editor &&
-      nodeKey &&
-      isDOMHTMLElement(node)
-    ) {
-      const livePath = editorNode
-        ? null
-        : (path ?? editorGetPathByNodeKey(editor, nodeKey));
-      const nextNode =
-        editorNode ??
-        (livePath
-          ? (readLiveDescendantAtPath(editor, livePath) ?? null)
-          : null);
-
-      if (nextNode) {
-        applyWeakMaps(node, nextNode);
-      } else {
-        boundEditorNode = editorNode;
-        editableRuntime?.renderContract.noteBind(nodeKey);
-      }
-      needsSelectionExport = false;
-      editableRuntime?.requestSelectionExportAfterDOMCommit();
-    } else if (needsSelectionExport) {
-      needsSelectionExport = false;
-      editableRuntime?.requestSelectionExportAfterDOMCommit();
-    }
-
-    if (!editor || !nodeKey || !isDOMHTMLElement(node)) return;
-    editableRuntime?.externalText.assertNativeProjection(nodeKey);
-    syncPliteElementNodeKey(node, nodeKey);
-    if (
-      decorationStore?.hasSources() &&
-      node.getAttribute('data-editor-node') === 'element'
-    ) {
-      reapplyNodeDecorationsAfterRender(
-        node,
-        decorationStore.getNodeDecorationsSnapshot(nodeKey)
-      );
-    }
-  };
-
   const callback = (nextNode: Node | null) => {
     if (node === nextNode) return;
     node = nextNode;
-    if (!nextNode) editableRuntime?.importUnreadPressBeforeUnmount(null);
-    bind(nextNode);
+    if (!nextNode) {
+      editableRuntime?.importUnreadPressBeforeUnmount(null);
+      resetBound();
+      return;
+    }
+    if (committed) bind(nextNode);
   };
 
   PLITE_NODE_REF_CALLBACKS.add(callback);
 
   return {
     callback,
-    syncRender(
+    commit(
       nextEditor: Editor | null,
       nextEditableRuntime: EditableDOMRuntime | null,
       nextDecorationStore: PliteDecorationStore | null,
@@ -986,6 +948,7 @@ const createPliteNodeRefBinding = () => {
       nextPath: Path | null,
       nextSkipNativeClaim: boolean
     ) {
+      committed = true;
       editor = nextEditor;
       editableRuntime = nextEditableRuntime;
       decorationStore = nextDecorationStore;
@@ -994,26 +957,49 @@ const createPliteNodeRefBinding = () => {
       path = nextPath;
       skipNativeClaim = nextSkipNativeClaim;
 
-      if (node !== null) {
-        if (
-          sameIdentity() &&
-          boundEditorNode !== nextEditorNode &&
-          nextEditor &&
-          nextNodeKey &&
-          isDOMHTMLElement(node) &&
-          nextEditorNode
-        ) {
-          applyWeakMaps(node, nextEditorNode);
-          needsSelectionExport = true;
+      if (!node) {
+        resetBound();
+        return;
+      }
+      if (!bound || !sameIdentity()) {
+        bind(node);
+        return;
+      }
+      if (
+        boundEditorNode !== editorNode &&
+        editor &&
+        nodeKey &&
+        isDOMHTMLElement(node)
+      ) {
+        const livePath = editorNode
+          ? null
+          : (path ?? editorGetPathByNodeKey(editor, nodeKey));
+        const nextNode =
+          editorNode ??
+          (livePath
+            ? (readLiveDescendantAtPath(editor, livePath) ?? null)
+            : null);
+
+        if (nextNode) {
+          applyWeakMaps(node, nextNode);
+        } else {
+          boundEditorNode = editorNode;
+          editableRuntime?.renderContract.noteBind(nodeKey);
         }
-        if (!syncPending) {
-          syncPending = true;
-          if (nextEditableRuntime) {
-            nextEditableRuntime.enqueueNodeRefSync(flushSync);
-          } else {
-            queueMicrotask(flushSync);
-          }
-        }
+        editableRuntime?.requestSelectionExportAfterDOMCommit();
+      }
+
+      if (!editor || !nodeKey || !isDOMHTMLElement(node)) return;
+      editableRuntime?.externalText.assertNativeProjection(nodeKey);
+      syncPliteElementNodeKey(node, nodeKey);
+      if (
+        decorationStore?.hasSources() &&
+        node.getAttribute('data-editor-node') === 'element'
+      ) {
+        reapplyNodeDecorationsAfterRender(
+          node,
+          decorationStore.getNodeDecorationsSnapshot(nodeKey)
+        );
       }
     },
   };
@@ -1030,15 +1016,17 @@ const usePliteNodeRefBindingCore = (
 ) => {
   const [binding] = useState(createPliteNodeRefBinding);
 
-  binding.syncRender(
-    editor,
-    editableRuntime,
-    decorationStore,
-    nodeKey,
-    providedEditorNode,
-    providedPath,
-    skipNativeClaim
-  );
+  useInsertionEffect(() => {
+    binding.commit(
+      editor,
+      editableRuntime,
+      decorationStore,
+      nodeKey,
+      providedEditorNode,
+      providedPath,
+      skipNativeClaim
+    );
+  });
 
   return binding.callback;
 };
