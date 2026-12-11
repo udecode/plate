@@ -528,14 +528,21 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
       echoAnchor: CommentAnchor | undefined,
       baseLocation: Anchor<Range> | undefined,
       baseEncoded: CommentAnchor | null
-    ) => {
+    ): Readonly<{
+      nextAnchorRange?: Range;
+      nextEncoded: CommentAnchor | null;
+      nextLocation: Anchor<Range> | undefined;
+      nextUnresolvedAnchor?: CommentAnchor | null;
+    }> => {
       const existingLive = state.anchors.get(id);
       const existingAttached = ctx.hasAttachedLiveAnchor(existingLive);
-      let nextLocation = baseLocation;
+      const nextLocation = baseLocation;
+      let nextAnchorRange: Range | undefined;
       let nextEncoded =
         !nextLocation && existingAttached
           ? baseEncoded
           : (echoAnchor ?? baseEncoded);
+      let nextUnresolvedAnchor: CommentAnchor | null | undefined;
       if (
         targetType === 'range' &&
         !nextLocation &&
@@ -547,14 +554,19 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
           currentRevision: host.storedRevision(),
         });
         if (resolved) {
-          state.unresolvedAnchors.delete(id);
-          nextLocation = ctx.anchorAt(resolved.range);
+          nextUnresolvedAnchor = null;
+          nextAnchorRange = resolved.range;
           nextEncoded = resolved.encoded;
         } else {
-          state.unresolvedAnchors.set(id, echoAnchor);
+          nextUnresolvedAnchor = echoAnchor;
         }
       }
-      return { nextEncoded, nextLocation };
+      return {
+        nextAnchorRange,
+        nextEncoded,
+        nextLocation,
+        nextUnresolvedAnchor,
+      };
     };
 
     try {
@@ -633,11 +645,17 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
                 location,
                 encodedAnchor
               )
-            : { nextEncoded: undefined, nextLocation: undefined };
+            : {
+                nextAnchorRange: undefined,
+                nextEncoded: undefined,
+                nextLocation: undefined,
+                nextUnresolvedAnchor: undefined,
+              };
         const result = commitStorage({
           activateHandoff: runAfterWrite ? activateHandoff : undefined,
           afterWrite: runAfterWrite ? afterWrite : undefined,
           anchor: anchorInfo.nextLocation,
+          anchorRange: anchorInfo.nextAnchorRange,
           canonical,
           commandEditor,
           createHistoryStep: runAfterWrite ? createHistoryStep : undefined,
@@ -645,6 +663,7 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
           id,
           operation,
           previous,
+          unresolvedAnchor: anchorInfo.nextUnresolvedAnchor,
         });
         if (result.status === 'applied') {
           applyAdmission();
@@ -776,12 +795,18 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
               existingAttached && !location ? undefined : location,
               effectiveEncodedAnchor
             )
-          : { nextEncoded: effectiveEncodedAnchor, nextLocation: undefined };
+          : {
+              nextAnchorRange: undefined,
+              nextEncoded: effectiveEncodedAnchor,
+              nextLocation: undefined,
+              nextUnresolvedAnchor: undefined,
+            };
 
       const result = commitStorage({
         activateHandoff: !abortedAfterCommit ? activateHandoff : undefined,
         afterWrite: !abortedAfterCommit ? afterWrite : undefined,
         anchor: resolvedCommitAnchor.nextLocation,
+        anchorRange: resolvedCommitAnchor.nextAnchorRange,
         canonical,
         commandEditor,
         createHistoryStep: !abortedAfterCommit ? createHistoryStep : undefined,
@@ -789,6 +814,7 @@ export const createExternalCommentSync = (host: ExternalCommentSyncHost) => {
         id,
         operation,
         previous,
+        unresolvedAnchor: resolvedCommitAnchor.nextUnresolvedAnchor,
       });
       if (result.status === 'applied') {
         applyAdmission();

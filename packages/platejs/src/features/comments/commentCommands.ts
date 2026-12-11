@@ -306,6 +306,8 @@ export const parseCommentCommand = (
       return null;
     }
     default: {
+      const _exhaustive: never = operation;
+      void _exhaustive;
       return null;
     }
   }
@@ -532,6 +534,8 @@ export const decideCommentCommand = (
       return { ok: true };
     }
     default: {
+      const _exhaustive: never = command;
+      void _exhaustive;
       return reject('invalid');
     }
   }

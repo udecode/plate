@@ -552,15 +552,19 @@ export const createCrdtCommentStorage = (
       });
 
       if (!threadChanged && !anchorUpdate.anchorTouched) {
-        if (anchorUpdate.clearOrphan && previousOrphan) {
-          state.orphans.delete(id);
-          ctx.releaseIfUnheld(id, previousOrphan);
-        }
-        if (anchorUpdate.unresolvedAnchor === null) {
-          state.unresolvedAnchors.delete(id);
-        }
-        if (anchorUpdate.encodedAnchor) {
-          state.lastEncodedAnchors.set(id, anchorUpdate.encodedAnchor);
+        if (
+          (anchorUpdate.clearOrphan && previousOrphan) ||
+          (anchorUpdate.unresolvedAnchor === null &&
+            state.unresolvedAnchors.has(id)) ||
+          anchorUpdate.encodedAnchor !== undefined
+        ) {
+          stageTransitionEntry(ctx, tx, {
+            clearOrphan: anchorUpdate.clearOrphan,
+            encodedAnchor: anchorUpdate.encodedAnchor,
+            id,
+            kind: 'anchor',
+            unresolvedAnchor: anchorUpdate.unresolvedAnchor,
+          });
         }
         continue;
       }
@@ -676,24 +680,32 @@ export const createCrdtCommentStorage = (
       if (existingAnchor && commentAnchorStillResolves(existingAnchor, fresh)) {
         continue;
       }
-      state.lastEncodedAnchors.set(id, fresh);
-      lastReconciledCrdtAnchors.set(id, fresh);
       patches.push({ anchor: fresh, id });
     }
     if (patches.length === 0) return;
 
+    const appliedPatches: Array<
+      Readonly<{ anchor: CommentAnchor; id: string }>
+    > = [];
     try {
-      editor.update.result((tx) => {
+      const updateResult = editor.update.result((tx) => {
         tx.tags.add('history-skip');
         tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, localWriteToken);
-        for (const { anchor, id } of patches) {
-          if (editor.read.records.has(commentThreadsRecordSet, id)) {
-            tx.records.patch(commentThreadsRecordSet, id, {
-              set: { anchor: anchor as unknown as EditorJsonValue },
+        for (const patch of patches) {
+          if (editor.read.records.has(commentThreadsRecordSet, patch.id)) {
+            tx.records.patch(commentThreadsRecordSet, patch.id, {
+              set: { anchor: patch.anchor as unknown as EditorJsonValue },
             });
+            appliedPatches.push(patch);
           }
         }
       });
+      if (updateResult.status === 'committed') {
+        for (const { anchor, id } of appliedPatches) {
+          state.lastEncodedAnchors.set(id, anchor);
+          lastReconciledCrdtAnchors.set(id, anchor);
+        }
+      }
     } catch {
       // Best-effort anchor refresh; live anchor remains mapped locally.
     }

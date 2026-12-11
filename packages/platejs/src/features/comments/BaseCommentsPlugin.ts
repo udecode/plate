@@ -102,9 +102,11 @@ import {
   type CommentRuntimeState,
   type CommentStorageAdapter,
   type CommentTransitionContext,
+  commitTransition,
   type PendingComposer,
   readAttachedStoredRange,
   type RecordCommentHistoryStep,
+  stageTransition,
 } from './comment-state-transition.internal';
 import {
   type CommentAttachmentChange,
@@ -2355,26 +2357,38 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     }
   };
 
+  const getLiveHistoryApi = (target: RuntimeAnyEditor) => {
+    const history = target.plugin(HistoryPlugin);
+    if (
+      !history.installed ||
+      typeof history.api.register !== 'function' ||
+      typeof history.api.record !== 'function'
+    ) {
+      return null;
+    }
+    return history.api;
+  };
+
   const recordHistoryStep: RecordCommentHistoryStep = (
     commandEditor,
     record,
     update
   ) => {
-    const history = commandEditor.plugin(HistoryPlugin);
-    if (!history.installed) return null;
+    const historyApi = getLiveHistoryApi(commandEditor);
+    if (!historyApi) return null;
     ensureHistoryOwners();
     if (record.kind === 'creation') {
       return update
-        ? history.api.record(commentCreationHistoryEffect, record.step, {
+        ? historyApi.record(commentCreationHistoryEffect, record.step, {
             update,
           })
-        : history.api.record(commentCreationHistoryEffect, record.step);
+        : historyApi.record(commentCreationHistoryEffect, record.step);
     }
     return update
-      ? history.api.record(commentResolutionHistoryEffect, record.step, {
+      ? historyApi.record(commentResolutionHistoryEffect, record.step, {
           update,
         })
-      : history.api.record(commentResolutionHistoryEffect, record.step);
+      : historyApi.record(commentResolutionHistoryEffect, record.step);
   };
 
   const transitionCtx: CommentTransitionContext = {
@@ -2898,8 +2912,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   let registeredHistoryApi: unknown = null;
 
   const ensureHistoryOwners = () => {
-    const history = editor.plugin(HistoryPlugin);
-    if (!history.installed) {
+    const historyApi = getLiveHistoryApi(editor);
+    if (!historyApi) {
       disposeCreationHistory?.();
       disposeCreationHistory = null;
       disposeResolutionHistory?.();
@@ -2907,18 +2921,17 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       registeredHistoryApi = null;
       return;
     }
-    if (registeredHistoryApi === history.api) return;
+    if (registeredHistoryApi === historyApi) return;
     disposeCreationHistory?.();
     disposeResolutionHistory?.();
-    disposeCreationHistory = history.api.register(
-      commentCreationHistoryEffect,
-      { replay: replayCreation }
-    );
-    disposeResolutionHistory = history.api.register(
+    disposeCreationHistory = historyApi.register(commentCreationHistoryEffect, {
+      replay: replayCreation,
+    });
+    disposeResolutionHistory = historyApi.register(
       commentResolutionHistoryEffect,
       { replay: replayResolution }
     );
-    registeredHistoryApi = history.api;
+    registeredHistoryApi = historyApi;
   };
 
   const isChangeTargetInRoot = (
@@ -2962,7 +2975,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     if (historyMode === 'skip' || isProposeOnlyView(commandEditor)) {
       return false;
     }
-    return commandEditor.plugin(HistoryPlugin).installed;
+    return getLiveHistoryApi(commandEditor) !== null;
   };
 
   const mutateThread = (
@@ -3602,17 +3615,21 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             refuseWritePolicy('comments.discardOrphan');
           }
           if (state.destroyed || threads.has(id)) return 'not-orphan';
-          const orphan = orphans.get(id);
-          const hadUnresolved = unresolvedAnchors.has(id);
-          if (!orphan && !hadUnresolved) return 'not-orphan';
-          if (orphan) {
-            orphans.delete(id);
-            lastLiveRanges.delete(id);
-            releaseIfUnheld(id, orphan);
+          if (!orphans.has(id) && !unresolvedAnchors.has(id)) {
+            return 'not-orphan';
           }
-          deleteUnresolvedAnchor(id);
-          lastEncodedAnchors.delete(id);
-          announceAnchors();
+          commitTransition(
+            transitionCtx,
+            stageTransition(transitionCtx, [
+              {
+                clearOrphan: true,
+                encodedAnchor: null,
+                id,
+                kind: 'anchor',
+                unresolvedAnchor: null,
+              },
+            ])
+          );
           return 'discarded';
         },
         /** Edit a message after application authorization and persistence. */

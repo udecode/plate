@@ -115,6 +115,7 @@ export type CommentStorageCommitInput = Readonly<{
   activateHandoff?: () => void;
   afterWrite?: (canonical: CommentThread | null) => void;
   anchor?: Anchor<Range>;
+  anchorRange?: Range;
   canonical: CommentThread | null;
   commandEditor: RuntimeAnyEditor;
   createHistoryStep?: (canonical: CommentThread) => CommentHistoryStep | null;
@@ -122,6 +123,7 @@ export type CommentStorageCommitInput = Readonly<{
   id: string;
   operation: CommentOperation;
   previous: CommentThread | null;
+  unresolvedAnchor?: CommentAnchor | null;
 }>;
 
 export type CommentStorageAdapter = Readonly<{
@@ -160,6 +162,7 @@ export type CommentThreadTransition =
       activateHandoff?: () => void;
       afterWrite?: () => void;
       anchor?: Anchor<Range> | null;
+      anchorRange?: Range;
       anchorTouched?: boolean;
       clearOrphan?: boolean;
       encodedAnchor?: CommentAnchor | null;
@@ -167,6 +170,16 @@ export type CommentThreadTransition =
       kind: 'upsert';
       retireComposer?: boolean;
       thread: CommentThread;
+      unresolvedAnchor?: CommentAnchor | null;
+    }>
+  | Readonly<{
+      anchor?: Anchor<Range> | null;
+      anchorRange?: Range;
+      anchorTouched?: boolean;
+      clearOrphan?: boolean;
+      encodedAnchor?: CommentAnchor | null;
+      id: string;
+      kind: 'anchor';
       unresolvedAnchor?: CommentAnchor | null;
     }>
   | Readonly<{
@@ -246,6 +259,11 @@ export const buildStorageMutationTransition = (
         afterWrite,
         ...(input.anchor
           ? { anchor: input.anchor, unresolvedAnchor: null }
+          : input.anchorRange
+            ? { anchorRange: input.anchorRange, unresolvedAnchor: null }
+            : {}),
+        ...(input.unresolvedAnchor !== undefined
+          ? { unresolvedAnchor: input.unresolvedAnchor }
           : {}),
         ...(input.encodedAnchor ? { encodedAnchor: input.encodedAnchor } : {}),
         id: input.id,
@@ -464,9 +482,10 @@ export const stageTransitionEntry = (
   const prevOrphan = state.orphans.get(id);
   const prevUnresolved = state.unresolvedAnchors.get(id);
 
-  if (entry.kind === 'upsert') {
-    const { thread } = entry;
-    state.threads.set(id, thread);
+  if (entry.kind === 'upsert' || entry.kind === 'anchor') {
+    if (entry.kind === 'upsert') {
+      state.threads.set(id, entry.thread);
+    }
 
     if (entry.anchor !== undefined) {
       if (entry.anchor !== null) {
@@ -476,32 +495,46 @@ export const stageTransitionEntry = (
       } else {
         state.anchors.delete(id);
       }
+    } else if (entry.anchorRange !== undefined) {
+      const live = ctx.anchorAt(entry.anchorRange);
+      state.anchors.set(id, live);
+      ctx.trackLiveRange(id, live);
+      tx.addedAnchors.set(live, id);
     }
-    if (entry.clearOrphan !== false) state.orphans.delete(id);
+    if (
+      entry.kind === 'upsert' ? entry.clearOrphan !== false : entry.clearOrphan
+    ) {
+      state.orphans.delete(id);
+    }
     applyOptionalMap(state.unresolvedAnchors, id, entry.unresolvedAnchor);
     applyOptionalMap(state.lastEncodedAnchors, id, entry.encodedAnchor);
     if (!state.anchors.has(id) && !state.orphans.has(id)) {
       state.lastLiveRanges.delete(id);
     }
     if (
-      entry.anchor === null &&
+      (entry.anchor === null ||
+        (entry.kind === 'anchor' &&
+          Boolean(entry.clearOrphan) &&
+          !state.anchors.has(id))) &&
       !state.orphans.has(id) &&
       !state.unresolvedAnchors.has(id)
     ) {
       tx.clearedAnchorIds.add(id);
     }
 
-    const retiredComposer =
-      entry.retireComposer !== false && state.composer?.id === id
-        ? state.composer
-        : null;
-    if (retiredComposer) {
-      state.composer = null;
-      tx.handoff = true;
-      tx.displacedAnchors.push({ anchor: retiredComposer.anchor, id });
-      const handoffCb =
-        entry.activateHandoff ?? retiredComposer.activateHandoff;
-      if (handoffCb) tx.handoffCallbacks.push({ cb: handoffCb, id });
+    if (entry.kind === 'upsert') {
+      const retiredComposer =
+        entry.retireComposer !== false && state.composer?.id === id
+          ? state.composer
+          : null;
+      if (retiredComposer) {
+        state.composer = null;
+        tx.handoff = true;
+        tx.displacedAnchors.push({ anchor: retiredComposer.anchor, id });
+        const handoffCb =
+          entry.activateHandoff ?? retiredComposer.activateHandoff;
+        if (handoffCb) tx.handoffCallbacks.push({ cb: handoffCb, id });
+      }
     }
 
     const nextAnchor = state.anchors.get(id);
@@ -512,20 +545,27 @@ export const stageTransitionEntry = (
       tx.displacedAnchors.push({ anchor: prevOrphan, id });
     }
 
+    const orphanRemoved = prevOrphan !== undefined && !state.orphans.has(id);
     const anchorChanged =
       Boolean(entry.anchorTouched) ||
       prevAnchor !== nextAnchor ||
+      orphanRemoved ||
       !isEqual(prevUnresolved, state.unresolvedAnchors.get(id));
-    const visibilityChanged =
-      !prevThread ||
-      Boolean(prevThread.resolution) !== Boolean(thread.resolution);
 
-    tx.changedIds.add(id);
     if (anchorChanged) tx.anchorsChangedIds.add(id);
-    if (visibilityChanged) tx.visibilityChangedIds.add(id);
-    if (thread.resolution) tx.idsToPrune.add(id);
-    else tx.idsToPrune.delete(id);
-    if (entry.afterWrite) tx.afterWrites.push(entry.afterWrite);
+
+    if (entry.kind === 'upsert') {
+      const { thread } = entry;
+      const visibilityChanged =
+        !prevThread ||
+        Boolean(prevThread.resolution) !== Boolean(thread.resolution);
+
+      tx.changedIds.add(id);
+      if (visibilityChanged) tx.visibilityChangedIds.add(id);
+      if (thread.resolution) tx.idsToPrune.add(id);
+      else tx.idsToPrune.delete(id);
+      if (entry.afterWrite) tx.afterWrites.push(entry.afterWrite);
+    }
     return;
   }
 
@@ -637,6 +677,12 @@ export const rollbackTransition = (
   }
   state.composer = tx.prevComposer;
   state.snapshot = tx.prevSnapshot;
+  for (const [anchor, id] of tx.addedAnchors) {
+    const prior = tx.priorById.get(id);
+    if (anchor !== prior?.anchor && anchor !== prior?.orphan) {
+      ctx.releaseIfUnheld(id, anchor);
+    }
+  }
   if (tx.anchorsChangedIds.size > 0) {
     ctx.syncSource();
     ctx.refreshViews([...tx.anchorsChangedIds]);
