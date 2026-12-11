@@ -3,6 +3,7 @@ import {
   roundPixel,
   roundSample,
 } from '../../../features/ink/lib/inkCodec.internal';
+import { boundsOfSamples } from '../../../features/ink/lib/inkGeometry.internal';
 
 type Point = readonly [number, number];
 
@@ -98,22 +99,6 @@ export const buildStraightSamples = (
   return next;
 };
 
-const sampleBounds = (samples: readonly InkSample[]) => {
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-
-  for (const [x, y] of samples) {
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-  }
-
-  return { height: maxY - minY, maxX, maxY, minX, minY, width: maxX - minX };
-};
-
 const resamplePolyline = (
   vertices: readonly Point[],
   startTime: number,
@@ -169,7 +154,7 @@ const trySnapClosedShape = (
 ): InkSample[] | null => {
   if (samples.length < 8) return null;
 
-  const bounds = sampleBounds(samples);
+  const bounds = boundsOfSamples(samples);
   const maxDim = Math.max(bounds.width, bounds.height);
   const minDim = Math.min(bounds.width, bounds.height);
 
@@ -380,7 +365,7 @@ export const snapHighlighterSamples = (
 ): InkSample[] | null => {
   if (samples.length < 3 || lines.length === 0) return null;
 
-  const bounds = sampleBounds(samples);
+  const bounds = boundsOfSamples(samples);
 
   if (bounds.width < 18) return null;
 

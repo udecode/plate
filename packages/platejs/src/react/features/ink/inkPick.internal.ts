@@ -1,23 +1,39 @@
+import { readShownPreview } from '../../../facade';
 import {
   BaseInkPlugin,
   type InkBox,
   type InkMark,
+  type InkRulerState,
   type InkSample,
   type InkTool,
 } from '../../../features/ink/lib';
 import { roundSample } from '../../../features/ink/lib/inkCodec.internal';
+import {
+  boundsOfPolylines,
+  densifySamples,
+  type Point2D,
+  pointToSegment,
+} from '../../../features/ink/lib/inkGeometry.internal';
 import { segmentGap, windsAround } from '../../../internal/penStroke.internal';
-import type { Editor } from '../../core';
+import { type Editor, HistoryPlugin } from '../../core';
 import { createDocumentAnchorResolver } from './inkAnchorCapture.internal';
-import { applyPartialErase } from './inkEraseSplit.internal';
+import { createInkCaptureController } from './inkCapture.internal';
 import {
   dispatchInkPassthrough,
+  editableOf,
   focusInkView,
+  hitTestPlacedMark,
   inkDraws,
+  type InkPlacedItem,
   inkSamplesOf,
   isStylusBarrelButton,
   isStylusEraser,
+  isStylusTouch,
+  listen,
   markActiveInkView,
+  placedStrokesOf,
+  reanchorPlacedMarks,
+  trySetPointerCapture,
 } from './inkInput.internal';
 import {
   type InkLayerOrigin,
@@ -27,30 +43,25 @@ import {
 import { inkStrokeOutlinesPoints } from './inkPaint.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 import { InkPlugin } from './InkPlugin';
+import type { InkPresenceHandle } from './inkPresence.internal';
 import {
   clipSegmentToRect,
   type InkClipRect,
   pointInClipRect,
 } from './inkScrollClip.internal';
+import type { InkLayoutChange } from './inkWatch.internal';
 
 type Point = Readonly<{ x: number; y: number }>;
-
-const DEFAULT_STYLUS_ERASER_RADIUS = 8;
-const DRAG_HIT_PAD = 10;
-const DRAG_THRESHOLD_PX = 4;
-const TAP_HIT_PAD = 8;
-const EMPTY_ERASING: ReadonlySet<string> = new Set();
-
-type DragItemSnapshot = Readonly<{
-  dx: number;
-  dy: number;
-  mark: InkMark;
-  strokes?: ReadonlyArray<readonly InkSample[]>;
+type Outline = Readonly<{
+  bottom: number;
+  left: number;
+  polygons: ReadonlyArray<readonly Point[]>;
+  right: number;
+  top: number;
 }>;
-
 type Dragging = {
   readonly ids: ReadonlySet<string>;
-  readonly items: readonly DragItemSnapshot[];
+  readonly items: readonly InkPlacedItem[];
   moved: boolean;
   readonly pointerId: number;
   readonly pointerType: string;
@@ -59,7 +70,6 @@ type Dragging = {
   readonly startScroll: Point;
   readonly tool: InkTool;
 };
-
 type Erasing = {
   readonly buttonMask: 1 | 32;
   last: Point;
@@ -68,9 +78,9 @@ type Erasing = {
   readonly pointerId: number;
   readonly pointerType: string;
   readonly radius: number;
+  readonly stylusEraser: boolean;
   readonly tool: InkTool;
 };
-
 type Lassoing = {
   readonly loop: Point[];
   path: string;
@@ -79,50 +89,31 @@ type Lassoing = {
   readonly tool: InkTool;
 };
 
-type Box = Readonly<{
-  bottom: number;
-  left: number;
-  right: number;
-  top: number;
-}>;
-
-type Outline = Readonly<{
-  box: Box;
-  polygons: ReadonlyArray<readonly Point[]>;
-}>;
-
-const metrics = { boxChecks: 0, sampleTests: 0, segmentTests: 0 };
-
-export const getInkPickMetrics = () => Object.freeze({ ...metrics });
-
-const LOOP = {
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const EMPTY_ERASING: ReadonlySet<string> = new Set();
+const LOOP_ATTRS = {
   fill: 'none',
   opacity: '1',
   stroke: 'currentColor',
   'stroke-dasharray': '4 4',
   'stroke-width': '1',
 };
+const metrics = { boxChecks: 0, sampleTests: 0, segmentTests: 0 };
 
-const boxOf = (points: readonly Point[]): Box => {
-  let left = Infinity;
-  let top = Infinity;
-  let right = -Infinity;
-  let bottom = -Infinity;
+export const getInkPickMetrics = () => Object.freeze({ ...metrics });
 
-  for (const { x, y } of points) {
-    left = Math.min(left, x);
-    right = Math.max(right, x);
-    top = Math.min(top, y);
-    bottom = Math.max(bottom, y);
-  }
-
-  return { bottom, left, right, top };
-};
-
-const clampPointToClip = (point: Point, clip: InkClipRect): Point => ({
-  x: Math.min(clip.right, Math.max(clip.left, point.x)),
-  y: Math.min(clip.bottom, Math.max(clip.top, point.y)),
-});
+const shiftClip = (
+  clip: InkClipRect | undefined,
+  dx: number,
+  dy: number,
+  pad = 0
+): InkClipRect | undefined =>
+  clip && {
+    bottom: clip.bottom - dy + pad,
+    left: clip.left - dx - pad,
+    right: clip.right - dx + pad,
+    top: clip.top - dy - pad,
+  };
 
 const touchesPolygon = (
   points: readonly Point[],
@@ -133,17 +124,16 @@ const touchesPolygon = (
 ) => {
   metrics.segmentTests += 1;
   if (!localClip) {
-    if (windsAround(points, a)) return true;
-
-    return points.some(
-      (corner, at) =>
-        segmentGap(a, b, corner, points[(at + 1) % points.length]) <= radius
+    return (
+      windsAround(points, a) ||
+      points.some(
+        (c, i) => segmentGap(a, b, c, points[(i + 1) % points.length]) <= radius
+      )
     );
   }
   if (localClip.right <= localClip.left || localClip.bottom <= localClip.top) {
     return false;
   }
-
   const inner = clipSegmentToRect(a, b, localClip);
 
   if (
@@ -152,47 +142,29 @@ const touchesPolygon = (
   ) {
     return true;
   }
-
-  for (const probe of [a, b]) {
-    const clamped = clampPointToClip(probe, localClip);
+  for (const p of [a, b]) {
+    const cx = Math.min(localClip.right, Math.max(localClip.left, p.x));
+    const cy = Math.min(localClip.bottom, Math.max(localClip.top, p.y));
 
     if (
-      Math.hypot(probe.x - clamped.x, probe.y - clamped.y) <= radius &&
-      windsAround(points, clamped)
+      Math.hypot(p.x - cx, p.y - cy) <= radius &&
+      windsAround(points, { x: cx, y: cy })
     ) {
       return true;
     }
   }
-
-  for (let at = 0; at < points.length; at += 1) {
-    const clippedEdge = clipSegmentToRect(
-      points[at],
-      points[(at + 1) % points.length],
+  for (let i = 0; i < points.length; i += 1) {
+    const edge = clipSegmentToRect(
+      points[i],
+      points[(i + 1) % points.length],
       localClip
     );
 
-    if (
-      clippedEdge &&
-      segmentGap(a, b, clippedEdge[0], clippedEdge[1]) <= radius
-    ) {
-      return true;
-    }
+    if (edge && segmentGap(a, b, edge[0], edge[1]) <= radius) return true;
   }
 
   return false;
 };
-
-const touches = (
-  { polygons }: Outline,
-  a: Point,
-  b: Point,
-  radius: number,
-  localClip?: InkClipRect
-) =>
-  polygons.some(
-    (points) =>
-      points.length >= 3 && touchesPolygon(points, a, b, radius, localClip)
-  );
 
 const strokesMostlyInside = (
   loop: readonly Point[],
@@ -206,66 +178,130 @@ const strokesMostlyInside = (
 
   for (const stroke of strokes) {
     for (let i = 1; i < stroke.length; i += 1) {
-      const a = stroke[i - 1];
-      const b = stroke[i];
-      const p0: Point = { x: a[0] + dx, y: a[1] + dy };
-      const p1: Point = { x: b[0] + dx, y: b[1] + dy };
-      const clipped = clip
-        ? clipSegmentToRect(p0, p1, clip)
-        : ([p0, p1] as const);
+      const p0 = { x: stroke[i - 1][0] + dx, y: stroke[i - 1][1] + dy };
+      const p1 = { x: stroke[i][0] + dx, y: stroke[i][1] + dy };
+      const seg = clip ? clipSegmentToRect(p0, p1, clip) : ([p0, p1] as const);
 
-      if (!clipped) continue;
-
-      const [c0, c1] = clipped;
-      const len = Math.hypot(c1.x - c0.x, c1.y - c0.y);
+      if (!seg) continue;
+      const len = Math.hypot(seg[1].x - seg[0].x, seg[1].y - seg[0].y);
 
       if (len === 0) continue;
-
-      const mx = (c0.x + c1.x) / 2;
-      const my = (c0.y + c1.y) / 2;
-
       totalLen += len;
       metrics.sampleTests += 1;
-      if (windsAround(loop, { x: mx, y: my })) {
+      if (
+        windsAround(loop, {
+          x: (seg[0].x + seg[1].x) / 2,
+          y: (seg[0].y + seg[1].y) / 2,
+        })
+      ) {
         insideLen += len;
       }
     }
   }
-
   if (totalLen > 0) return insideLen > totalLen / 2;
-
-  const points = strokes
+  const pts = strokes
     .flat()
     .filter(([x, y]) => !clip || pointInClipRect(x + dx, y + dy, clip));
 
-  if (points.length === 0) return false;
+  return (
+    pts.length > 0 &&
+    pts.filter(([x, y]) => {
+      metrics.sampleTests += 1;
 
-  const inside = points.filter(([x, y]) => {
-    metrics.sampleTests += 1;
-
-    return windsAround(loop, { x: x + dx, y: y + dy });
-  });
-
-  return inside.length > points.length / 2;
+      return windsAround(loop, { x: x + dx, y: y + dy });
+    }).length >
+      pts.length / 2
+  );
 };
 
-export const attachInkPick = ({
-  canErase,
-  editor,
-  eraserRing,
-  fingerDraws = () => false,
-  holds,
-  layer,
-  onAnchorFlash,
-  onDragOffset,
-  onErasingChange,
-  onPenDown,
-  painted,
-  picked = () => view.plugin(InkPlugin).viewStore.get('picked'),
-  preview,
-  tool,
-  view,
-}: Readonly<{
+const applyPartialErase = (
+  editor: Editor,
+  view: Editor,
+  origin: InkLayerOrigin,
+  items: readonly InkPlacedItem[],
+  eraserPath: readonly Point[],
+  eraserRadius: number
+) => {
+  if (items.length === 0 || eraserPath.length === 0) return;
+  const resolver = createDocumentAnchorResolver(view, origin);
+  const toRemove: string[] = [];
+  const toReanchor: Array<{
+    id: string;
+    input: NonNullable<ReturnType<typeof resolver.anchor>>['input'];
+  }> = [];
+  const toAdd: Array<NonNullable<ReturnType<typeof resolver.anchor>>['input']> =
+    [];
+
+  for (const item of items) {
+    const { clip, dx, dy, mark } = item;
+    const radius = eraserRadius + mark.brush.size / 2;
+    const hits = (x: number, y: number) => {
+      if (clip && !pointInClipRect(x, y, clip)) return false;
+      if (eraserPath.length === 1) {
+        return Math.hypot(x - eraserPath[0].x, y - eraserPath[0].y) <= radius;
+      }
+      const pt: Point2D = [x, y];
+
+      for (let i = 1; i < eraserPath.length; i += 1) {
+        if (
+          pointToSegment(
+            pt,
+            [eraserPath[i - 1].x, eraserPath[i - 1].y],
+            [eraserPath[i].x, eraserPath[i].y]
+          ) <= radius
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    };
+    const pieces = placedStrokesOf(item).flatMap((stroke) => {
+      if (stroke.length < 2) return [];
+      const placed = stroke.map(([x, y, p, t]) =>
+        roundSample([x + dx, y + dy, p, t])
+      );
+      const segs: InkSample[][] = [];
+      let cur: InkSample[] = [];
+
+      for (const sample of densifySamples(placed, Math.max(4, radius * 0.5))) {
+        if (hits(sample[0], sample[1])) {
+          if (cur.length >= 2) segs.push(cur);
+          cur = [];
+        } else {
+          cur.push(sample);
+        }
+      }
+      if (cur.length >= 2) segs.push(cur);
+
+      return segs;
+    });
+    const anchored = pieces.flatMap((samples) => {
+      const res = resolver.anchor({ at: mark.at, brush: mark.brush, samples });
+
+      return res ? [res.input] : [];
+    });
+
+    if (anchored.length === 0) {
+      toRemove.push(mark.id);
+      continue;
+    }
+    toReanchor.push({ id: mark.id, input: anchored[0] });
+    for (let i = 1; i < anchored.length; i += 1) toAdd.push(anchored[i]);
+  }
+  if (toRemove.length === 0 && toReanchor.length === 0 && toAdd.length === 0) {
+    return;
+  }
+  editor.update((tx) => {
+    const ink = tx.plugin(BaseInkPlugin);
+
+    if (toRemove.length > 0) ink.remove(toRemove);
+    if (toReanchor.length > 0) ink.reanchor(toReanchor);
+    for (const input of toAdd) ink.add(input);
+  });
+};
+
+type InkPickOptions = Readonly<{
   canErase: (mark: InkMark) => boolean;
   editor: Editor;
   eraserRing?: SVGCircleElement;
@@ -280,21 +316,38 @@ export const attachInkPick = ({
   picked?: () => readonly string[];
   preview: SVGPathElement;
   tool: () => InkTool | null;
+  useBrushCursorForErase?: boolean;
   view: Editor;
-}>) => {
+}>;
+
+const createInkPickController = ({
+  canErase,
+  editor,
+  eraserRing,
+  fingerDraws = () => false,
+  holds,
+  layer,
+  onAnchorFlash,
+  onDragOffset,
+  onErasingChange,
+  painted,
+  picked = () => view.plugin(InkPlugin).viewStore.get('picked'),
+  preview,
+  tool,
+  useBrushCursorForErase = false,
+  view,
+}: InkPickOptions) => {
   const outlines = new WeakMap<object, Outline>();
-  const win = layer.ownerDocument.defaultView;
   let contact: Dragging | Erasing | Lassoing | null = null;
   let hoverOrigin: InkLayerOrigin | null = null;
 
-  const showRing = (point: Point, radius: number) => {
+  const showRing = (pt: Point, r: number) => {
     if (!eraserRing) return;
-    eraserRing.setAttribute('cx', String(point.x));
-    eraserRing.setAttribute('cy', String(point.y));
-    eraserRing.setAttribute('r', String(radius));
+    eraserRing.setAttribute('cx', String(pt.x));
+    eraserRing.setAttribute('cy', String(pt.y));
+    eraserRing.setAttribute('r', String(r));
     eraserRing.removeAttribute('display');
   };
-
   const hideRing = () => {
     eraserRing?.setAttribute('display', 'none');
   };
@@ -307,49 +360,43 @@ export const attachInkPick = ({
     let outline = outlines.get(key);
 
     if (!outline) {
-      const rawPolys = inkStrokeOutlinesPoints(
+      const raw = inkStrokeOutlinesPoints(
         mark.brush,
         strokes ?? [mark.samples]
       );
-      const polygons = rawPolys.map((poly) =>
-        poly.map(([x, y]): Point => ({ x, y }))
-      );
+      const b = boundsOfPolylines(raw);
 
-      outline = { box: boxOf(polygons.flat()), polygons };
+      outline = {
+        bottom: b?.maxY ?? -Infinity,
+        left: b?.minX ?? Infinity,
+        polygons: raw.map((poly) => poly.map(([x, y]): Point => ({ x, y }))),
+        right: b?.maxX ?? -Infinity,
+        top: b?.minY ?? Infinity,
+      };
       outlines.set(key, outline);
     }
 
     return outline;
   };
 
-  const pointOf = ({ clientX, clientY }: PointerEvent): Point => {
-    const origin = inkLayerOriginOf(layer);
+  const pointOf = (
+    { clientX, clientY }: PointerEvent,
+    cached = false
+  ): Point => {
+    let origin = cached ? hoverOrigin : null;
 
     if (!origin) {
-      const { left, top } = layer.getBoundingClientRect();
-
-      return { x: clientX - left, y: clientY - top };
-    }
-
-    const [x, y] = inkPointIn(clientX, clientY, origin);
-
-    return { x, y };
-  };
-
-  const hoverPointOf = ({ clientX, clientY }: PointerEvent): Point => {
-    if (!hoverOrigin) {
       const resolved = inkLayerOriginOf(layer);
 
-      if (resolved) {
-        hoverOrigin = resolved;
-      } else {
+      if (resolved) origin = resolved;
+      else {
         const { left, top } = layer.getBoundingClientRect();
 
-        hoverOrigin = { left, top };
+        origin = { left, top };
       }
+      if (cached) hoverOrigin = origin;
     }
-
-    const [x, y] = inkPointIn(clientX, clientY, hoverOrigin);
+    const [x, y] = inkPointIn(clientX, clientY, origin);
 
     return { x, y };
   };
@@ -369,47 +416,29 @@ export const attachInkPick = ({
       ) {
         continue;
       }
+      const inflated = shiftClip(clip, 0, 0, radius);
+      const seg = inflated ? clipSegmentToRect(from, to, inflated) : [from, to];
 
-      const inflatedClip = clip
-        ? {
-            bottom: clip.bottom + radius,
-            left: clip.left - radius,
-            right: clip.right + radius,
-            top: clip.top - radius,
-          }
-        : undefined;
-      const clippedSeg = inflatedClip
-        ? clipSegmentToRect(from, to, inflatedClip)
-        : [from, to];
-
-      if (!clippedSeg) continue;
-
-      const [segFrom, segTo] = clippedSeg;
+      if (!seg) continue;
       const outline = outlineOf(mark, strokes);
-      const { box } = outline;
-      const a = { x: segFrom.x - dx, y: segFrom.y - dy };
-      const b = { x: segTo.x - dx, y: segTo.y - dy };
-      const localClip = clip
-        ? {
-            bottom: clip.bottom - dy,
-            left: clip.left - dx,
-            right: clip.right - dx,
-            top: clip.top - dy,
-          }
-        : undefined;
+      const a = { x: seg[0].x - dx, y: seg[0].y - dy };
+      const b = { x: seg[1].x - dx, y: seg[1].y - dy };
+      const localClip = shiftClip(clip, dx, dy);
 
       if (
-        Math.min(a.x, b.x) <= box.right + radius &&
-        Math.max(a.x, b.x) >= box.left - radius &&
-        Math.min(a.y, b.y) <= box.bottom + radius &&
-        Math.max(a.y, b.y) >= box.top - radius &&
-        touches(outline, a, b, radius, localClip)
+        Math.min(a.x, b.x) <= outline.right + radius &&
+        Math.max(a.x, b.x) >= outline.left - radius &&
+        Math.min(a.y, b.y) <= outline.bottom + radius &&
+        Math.max(a.y, b.y) >= outline.top - radius &&
+        outline.polygons.some(
+          (pts) =>
+            pts.length >= 3 && touchesPolygon(pts, a, b, radius, localClip)
+        )
       ) {
         pendingIds.add(mark.id);
         added = true;
       }
     }
-
     erasing.last = to;
     if (added) onErasingChange?.(new Set(pendingIds));
   };
@@ -424,7 +453,12 @@ export const attachInkPick = ({
   };
 
   const pick = (loop: readonly Point[]) => {
-    const { bottom, left, right, top } = boxOf(loop);
+    const loopBounds = boundsOfPolylines([
+      loop.map(({ x, y }): Point2D => [x, y]),
+    ]);
+
+    if (!loopBounds) return;
+    const { maxX: right, maxY: bottom, minX: left, minY: top } = loopBounds;
     const picks = painted().filter(({ clip, dx, dy, mark, strokes }) => {
       metrics.boxChecks += 1;
       if (!(mark.brush.size > 0 && mark.brush.opacity > 0)) return false;
@@ -437,8 +471,7 @@ export const attachInkPick = ({
       ) {
         return false;
       }
-
-      const { box } = outlineOf(mark, strokes);
+      const box = outlineOf(mark, strokes);
 
       if (
         box.left + dx > right ||
@@ -448,7 +481,6 @@ export const attachInkPick = ({
       ) {
         return false;
       }
-
       if (strokes || clip) {
         return (
           strokesMostlyInside(loop, strokes ?? [mark.samples], dx, dy, clip) &&
@@ -456,94 +488,17 @@ export const attachInkPick = ({
         );
       }
 
-      const inside = mark.samples.filter(([x, y]) => {
-        metrics.sampleTests += 1;
-
-        return windsAround(loop, { x: x + dx, y: y + dy });
-      });
-
-      return inside.length > mark.samples.length / 2 && holds(mark);
-    });
-
-    view.plugin(InkPlugin).api.setPicked(picks.map(({ mark }) => mark.id));
-  };
-
-  const pickedDragTargetsAt = (point: Point) => {
-    const pickedIds = picked();
-
-    if (pickedIds.length === 0) return null;
-
-    const pickedSet = new Set(pickedIds);
-    const items = painted().filter(
-      ({ digitized, mark }) =>
-        !digitized && pickedSet.has(mark.id) && canErase(mark)
-    );
-
-    if (items.length === 0) return null;
-
-    const hit = items.some(({ clip, dx, dy, mark, strokes }) => {
-      if (clip && !pointInClipRect(point.x, point.y, clip)) return false;
-
-      const { box } = outlineOf(mark, strokes);
-
       return (
-        point.x >= box.left + dx - DRAG_HIT_PAD &&
-        point.x <= box.right + dx + DRAG_HIT_PAD &&
-        point.y >= box.top + dy - DRAG_HIT_PAD &&
-        point.y <= box.bottom + dy + DRAG_HIT_PAD
+        mark.samples.filter(([x, y]) => {
+          metrics.sampleTests += 1;
+
+          return windsAround(loop, { x: x + dx, y: y + dy });
+        }).length >
+          mark.samples.length / 2 && holds(mark)
       );
     });
 
-    return hit ? items : null;
-  };
-
-  const tapTargetAt = (point: Point) => {
-    const items = painted();
-
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      const item = items[i];
-      const { clip, dx, dy, mark, strokes } = item;
-
-      if (!holds(mark)) continue;
-      if (clip && !pointInClipRect(point.x, point.y, clip)) continue;
-
-      const { box, polygons } = outlineOf(mark, strokes);
-
-      if (
-        point.x < box.left + dx - TAP_HIT_PAD ||
-        point.x > box.right + dx + TAP_HIT_PAD ||
-        point.y < box.top + dy - TAP_HIT_PAD ||
-        point.y > box.bottom + dy + TAP_HIT_PAD
-      ) {
-        continue;
-      }
-
-      const localPoint = { x: point.x - dx, y: point.y - dy };
-      const localClip = clip
-        ? {
-            bottom: clip.bottom - dy,
-            left: clip.left - dx,
-            right: clip.right - dx,
-            top: clip.top - dy,
-          }
-        : undefined;
-
-      if (
-        polygons.some((polygon) =>
-          touchesPolygon(
-            polygon,
-            localPoint,
-            localPoint,
-            TAP_HIT_PAD,
-            localClip
-          )
-        )
-      ) {
-        return item;
-      }
-    }
-
-    return null;
+    view.plugin(InkPlugin).api.setPicked(picks.map(({ mark }) => mark.id));
   };
 
   const end = () => {
@@ -570,414 +525,884 @@ export const attachInkPick = ({
     return null;
   };
 
-  const onPointerDown = (event: PointerEvent) => {
-    if (event.pointerType === 'pen') {
-      if (contact?.pointerType === 'touch') end();
-      onPenDown?.();
-    }
-    if (event.defaultPrevented) return;
-
-    const current = tool();
-
-    if (!current || contact !== null) return;
-
-    const stylusEraser = isStylusEraser(event);
-    const stylusBarrel = !stylusEraser && isStylusBarrelButton(event);
-
-    if (
-      !stylusEraser &&
-      !stylusBarrel &&
-      (current.type === 'draw' || !inkDraws(event, false, fingerDraws()))
-    ) {
-      return;
-    }
-    if (
-      !stylusEraser &&
-      !stylusBarrel &&
-      dispatchInkPassthrough(event, layer)
-    ) {
-      return;
-    }
-    // native-override: keep active erase, lasso, and stylus-eraser drags from starting browser text selection or drags in the editable
-    event.preventDefault();
-    markActiveInkView(layer.ownerDocument, view);
-    try {
-      layer.setPointerCapture(event.pointerId);
-    } catch {
-      // Synthetic or ended pointers cannot be captured.
-    }
-
-    const point = pointOf(event);
-    const { pointerId, pointerType } = event;
-
-    if (!stylusEraser && (current.type === 'lasso' || stylusBarrel)) {
-      const dragItems = pickedDragTargetsAt(point);
-
-      if (dragItems) {
-        const rootKey = view.key([]);
-        const editableNode = rootKey
-          ? view.api.dom.resolveDOMNode(rootKey)
-          : null;
-        const scrollLeft =
-          editableNode instanceof HTMLElement ? editableNode.scrollLeft : 0;
-        const scrollTop =
-          editableNode instanceof HTMLElement ? editableNode.scrollTop : 0;
-
-        contact = {
-          ids: new Set(dragItems.map(({ mark }) => mark.id)),
-          items: dragItems.map(({ dx, dy, mark, strokes }) => ({
-            dx,
-            dy,
-            mark,
-            ...(strokes ? { strokes } : {}),
-          })),
-          moved: false,
-          pointerId,
-          pointerType,
-          start: point,
-          startOrigin: inkLayerOriginOf(layer),
-          startScroll: { x: scrollLeft, y: scrollTop },
-          tool: current,
-        };
-
-        return;
-      }
-
-      contact = { loop: [], path: '', pointerId, pointerType, tool: current };
-      for (const [name, value] of Object.entries(LOOP)) {
-        preview.setAttribute(name, value);
-      }
-      lasso(contact, point);
-
-      return;
-    }
-
-    const buttonMask: 1 | 32 = stylusEraser
-      ? (event.buttons & 32) !== 0
-        ? 32
-        : (event.buttons & 1) !== 0
-          ? 1
-          : 32
-      : 1;
-    const radius =
-      current.type === 'erase'
-        ? current.size / 2
-        : DEFAULT_STYLUS_ERASER_RADIUS;
-
-    contact = {
-      buttonMask,
-      last: point,
-      path: [point],
-      pendingIds: new Set(),
-      pointerId,
-      pointerType,
-      radius,
-      tool: current,
-    };
-    showRing(point, radius);
-    collectEraseHits(contact, point);
-  };
-  const onPointerMove = (event: PointerEvent) => {
-    const active = contact;
-
-    if (!active) {
-      const current = tool();
-
-      if (current?.type === 'erase' && eraserRing) {
-        showRing(hoverPointOf(event), current.size / 2);
-      } else {
-        hideRing();
-      }
-
-      return;
-    }
-    if (event.pointerId !== active.pointerId) return;
-
-    const mask =
-      'buttonMask' in active
-        ? active.buttonMask
-        : active.pointerType === 'pen' && (event.buttons & 2) !== 0
-          ? 2
-          : 1;
-
-    // A chord reports the active button's lift as a move.
-    if (!(event.buttons & mask)) {
-      onPointerCancel(event);
-
-      return;
-    }
-    for (const sample of inkSamplesOf(event)) {
-      const current = holdOrEnd(event);
-
-      if (!current) return;
-
-      const point = pointOf(sample);
-
-      if ('loop' in current) lasso(current, point);
-      else if ('ids' in current) {
-        const moveOrigin = inkLayerOriginOf(layer);
-        const rawDx = point.x - current.start.x;
-        const rawDy = point.y - current.start.y;
-        const firstSnap = current.items[0];
-        const firstLive = firstSnap
-          ? painted().find((entry) => entry.mark.id === firstSnap.mark.id)
-          : undefined;
-        const itemShiftX =
-          firstSnap && firstLive ? firstSnap.dx - firstLive.dx : 0;
-        const itemShiftY =
-          firstSnap && firstLive ? firstSnap.dy - firstLive.dy : 0;
-        const screenScaleX = moveOrigin?.scaleX ?? 1;
-        const screenScaleY = moveOrigin?.scaleY ?? 1;
-
-        if (
-          !current.moved &&
-          Math.hypot(rawDx * screenScaleX, rawDy * screenScaleY) <
-            DRAG_THRESHOLD_PX
-        ) {
-          continue;
-        }
-        current.moved = true;
-        onDragOffset?.(current.ids, rawDx + itemShiftX, rawDy + itemShiftY);
-      } else {
-        showRing(point, current.radius);
-        collectEraseHits(current, point);
-      }
-    }
-  };
-  const onPointerUp = (event: PointerEvent) => {
-    const current = holdOrEnd(event);
-
-    if (!current) return;
-    if ('ids' in current) {
-      const dropOrigin = inkLayerOriginOf(layer);
-      const dropPoint = pointOf(event);
-      const rootKey = view.key([]);
-      const editableNode = rootKey
-        ? view.api.dom.resolveDOMNode(rootKey)
-        : null;
-      const scrolled =
-        (editableNode instanceof HTMLElement &&
-          (editableNode.scrollLeft !== current.startScroll.x ||
-            editableNode.scrollTop !== current.startScroll.y)) ||
-        (current.startOrigin !== null &&
-          dropOrigin !== null &&
-          (Math.abs(current.startOrigin.left - dropOrigin.left) > 0.5 ||
-            Math.abs(current.startOrigin.top - dropOrigin.top) > 0.5));
-      const deltaX = dropPoint.x - current.start.x;
-      const deltaY = dropPoint.y - current.start.y;
-      const screenScaleX = dropOrigin?.scaleX ?? 1;
-      const screenScaleY = dropOrigin?.scaleY ?? 1;
-      const moved =
-        current.moved ||
-        Math.hypot(deltaX * screenScaleX, deltaY * screenScaleY) >=
-          DRAG_THRESHOLD_PX;
-      const { items } = current;
-
-      end();
-      if (moved) {
-        const paintedById = new Map(
-          painted().map((entry) => [entry.mark.id, entry])
-        );
-        const liveItems = items
-          .filter(({ mark }) => canErase(mark) && holds(mark))
-          .map((snap) => {
-            const live = !scrolled ? paintedById.get(snap.mark.id) : undefined;
-
-            return live ?? snap;
-          });
-
-        if (
-          dropOrigin &&
-          liveItems.length === items.length &&
-          liveItems.length > 0
-        ) {
-          const resolver = createDocumentAnchorResolver(view, dropOrigin);
-          const anchored: Array<
-            Readonly<{
-              flashRects: readonly InkBox[];
-              id: string;
-              input: NonNullable<ReturnType<typeof resolver.anchor>>['input'];
-            }>
-          > = [];
-
-          for (const item of liveItems) {
-            if (item.strokes && item.strokes.length > 1) break;
-
-            const sourceSamples =
-              item.strokes?.length === 1 ? item.strokes[0] : item.mark.samples;
-            const shiftX = item.dx + deltaX;
-            const shiftY = item.dy + deltaY;
-            const shifted = sourceSamples.map(([x, y, p, t]) =>
-              roundSample([x + shiftX, y + shiftY, p, t])
-            );
-            const result = resolver.anchor({
-              at: item.mark.at,
-              brush: item.mark.brush,
-              samples: shifted,
-            });
-
-            if (!result) break;
-            anchored.push({
-              flashRects: result.flashRects,
-              id: item.mark.id,
-              input: result.input,
-            });
-          }
-
-          if (anchored.length === liveItems.length && anchored.length > 0) {
-            let reanchored: string[] = [];
-
-            editor.update((tx) => {
-              reanchored = tx
-                .plugin(BaseInkPlugin)
-                .reanchor(anchored.map(({ id, input }) => ({ id, input })));
-            });
-            if (reanchored.length > 0) {
-              const reanchoredSet = new Set(reanchored);
-              const flashRects = anchored
-                .filter((entry) => reanchoredSet.has(entry.id))
-                .flatMap((entry) => entry.flashRects);
-
-              if (flashRects.length > 0) onAnchorFlash?.(flashRects);
-            }
-          }
-        }
-      }
-      if (event.pointerType === 'mouse') {
-        focusInkView(view, layer);
-      }
-
-      return;
-    }
-    if ('loop' in current) {
-      const releasePoint = pointOf(event);
-
-      lasso(current, releasePoint);
-      end();
-
-      const originPoint = current.loop[0] ?? releasePoint;
-      const isTap = current.loop.every(
-        (pt) =>
-          Math.hypot(pt.x - originPoint.x, pt.y - originPoint.y) <
-          DRAG_THRESHOLD_PX
-      );
-
-      if (isTap) {
-        const hit = tapTargetAt(releasePoint);
-
-        if (hit) {
-          const next = event.shiftKey
-            ? picked().includes(hit.mark.id)
-              ? picked().filter((id) => id !== hit.mark.id)
-              : [...picked(), hit.mark.id]
-            : [hit.mark.id];
-
-          view.plugin(InkPlugin).api.setPicked(next);
-        } else if (!event.shiftKey) {
-          view.plugin(InkPlugin).api.setPicked([]);
-        }
-      } else {
-        pick(current.loop);
-      }
-      if (event.pointerType === 'mouse') {
-        focusInkView(view, layer);
-      }
-
-      return;
-    }
-
-    const releasePoint = pointOf(event);
-
-    collectEraseHits(current, releasePoint);
-
-    const { read } = view.plugin(InkPlugin);
-    const isPartial =
-      current.tool.type === 'erase' && current.tool.mode === 'partial';
-    const erasePath = current.path;
-    const eraseRadius = current.radius;
-    const toRemove = [...current.pendingIds].filter((id) => {
-      const mark = read.mark(id);
-
-      return mark !== undefined && canErase(mark);
-    });
-    const paintedSnapshot = isPartial ? painted() : [];
-    const dropOrigin = isPartial ? inkLayerOriginOf(layer) : null;
-
-    end();
-    if (event.pointerType === 'mouse' && tool()?.type === 'erase') {
-      const activeTool = tool();
-
-      if (activeTool?.type === 'erase') {
-        showRing(releasePoint, activeTool.size / 2);
-      }
-    }
-    if (toRemove.length > 0) {
-      if (isPartial && dropOrigin) {
-        const hitSet = new Set(toRemove);
-        const items = paintedSnapshot.filter((entry) =>
-          hitSet.has(entry.mark.id)
-        );
-
-        applyPartialErase({
-          editor,
-          eraserPath: erasePath,
-          eraserRadius: eraseRadius,
-          items,
-          origin: dropOrigin,
-          view,
-        });
-      } else {
-        editor.update((tx) => {
-          tx.plugin(BaseInkPlugin).remove(toRemove);
-        });
-      }
-    }
-    if (event.pointerType === 'mouse') {
-      focusInkView(view, layer);
-    }
-  };
-  const onPointerCancel = (event: PointerEvent) => {
-    if (event.pointerId === contact?.pointerId) end();
-  };
-  const onPointerLeave = () => {
-    hoverOrigin = null;
-    if (!contact) hideRing();
-  };
-  const onBlur = () => {
-    if (contact) end();
-    else {
-      hoverOrigin = null;
-      hideRing();
-    }
-  };
-  const listeners = [
-    ['pointerdown', onPointerDown],
-    ['pointermove', onPointerMove],
-    ['pointerup', onPointerUp],
-    ['pointercancel', onPointerCancel],
-    ['lostpointercapture', onPointerCancel],
-    ['pointerleave', onPointerLeave],
-  ] as const;
-
-  for (const [type, listener] of listeners) {
-    layer.addEventListener(type, listener);
-  }
-  win?.addEventListener('blur', onBlur);
-
   return {
     cancel: end,
     cancelTouch: () => {
       if (contact?.pointerType === 'touch') end();
     },
-    detach: () => {
-      end();
-      for (const [type, listener] of listeners) {
-        layer.removeEventListener(type, listener);
-      }
-      win?.removeEventListener('blur', onBlur);
-    },
+    hasContact: () => contact !== null,
+    isStylusErasing: () =>
+      Boolean(contact && 'stylusEraser' in contact && contact.stylusEraser),
     layoutChanged: () => {
       hoverOrigin = null;
     },
+    onBlur: () => {
+      if (contact) end();
+      else {
+        hoverOrigin = null;
+        hideRing();
+      }
+    },
+    onPointerCancel: (e: PointerEvent) => {
+      if (e.pointerId === contact?.pointerId) end();
+    },
+    onPointerDown: (event: PointerEvent): boolean => {
+      const current = tool();
+
+      if (!current || contact !== null) return false;
+      const stylusEraser = isStylusEraser(event);
+      const stylusBarrel = !stylusEraser && isStylusBarrelButton(event);
+
+      if (
+        !stylusEraser &&
+        !stylusBarrel &&
+        ((current.type !== 'lasso' && current.type !== 'erase') ||
+          !inkDraws(event, false, fingerDraws()))
+      ) {
+        return false;
+      }
+      // native-override: keep active erase, lasso, and stylus-eraser drags from starting browser text selection or drags in the editable
+      event.preventDefault();
+      markActiveInkView(layer.ownerDocument, view);
+      trySetPointerCapture(layer, event.pointerId);
+
+      const point = pointOf(event);
+      const { pointerId, pointerType } = event;
+
+      if (!stylusEraser && (current.type === 'lasso' || stylusBarrel)) {
+        const pickedIds = picked();
+        const pickedSet = pickedIds.length > 0 ? new Set(pickedIds) : null;
+        const dragItems = pickedSet
+          ? painted().filter(
+              ({ digitized, mark }) =>
+                !digitized && pickedSet.has(mark.id) && canErase(mark)
+            )
+          : [];
+        const hitsDrag = dragItems.some(({ clip, dx, dy, mark, strokes }) => {
+          if (clip && !pointInClipRect(point.x, point.y, clip)) return false;
+          const box = outlineOf(mark, strokes);
+
+          return (
+            point.x >= box.left + dx - 10 &&
+            point.x <= box.right + dx + 10 &&
+            point.y >= box.top + dy - 10 &&
+            point.y <= box.bottom + dy + 10
+          );
+        });
+
+        if (hitsDrag) {
+          const ed = editableOf(view);
+
+          contact = {
+            ids: new Set(dragItems.map(({ mark }) => mark.id)),
+            items: dragItems,
+            moved: false,
+            pointerId,
+            pointerType,
+            start: point,
+            startOrigin: inkLayerOriginOf(layer),
+            startScroll: { x: ed?.scrollLeft ?? 0, y: ed?.scrollTop ?? 0 },
+            tool: current,
+          };
+
+          return true;
+        }
+        contact = { loop: [], path: '', pointerId, pointerType, tool: current };
+        for (const [k, v] of Object.entries(LOOP_ATTRS)) {
+          preview.setAttribute(k, v);
+        }
+        lasso(contact, point);
+
+        return true;
+      }
+
+      const buttonMask: 1 | 32 = stylusEraser
+        ? (event.buttons & 32) !== 0
+          ? 32
+          : (event.buttons & 1) !== 0
+            ? 1
+            : 32
+        : 1;
+      const radius = current.type === 'erase' ? current.size / 2 : 8;
+
+      contact = {
+        buttonMask,
+        last: point,
+        path: [point],
+        pendingIds: new Set(),
+        pointerId,
+        pointerType,
+        radius,
+        stylusEraser,
+        tool: current,
+      };
+      if (!useBrushCursorForErase || stylusEraser) showRing(point, radius);
+      collectEraseHits(contact, point);
+
+      return true;
+    },
+    onPointerLeave: () => {
+      hoverOrigin = null;
+      if (!contact) hideRing();
+    },
+    onPointerMove: (event: PointerEvent) => {
+      const active = contact;
+
+      if (!active) {
+        const current = !useBrushCursorForErase && eraserRing ? tool() : null;
+
+        if (current?.type === 'erase') {
+          showRing(pointOf(event, true), current.size / 2);
+        } else {
+          hideRing();
+        }
+
+        return;
+      }
+      if (event.pointerId !== active.pointerId) return;
+      const mask =
+        'buttonMask' in active
+          ? active.buttonMask
+          : active.pointerType === 'pen' && (event.buttons & 2) !== 0
+            ? 2
+            : 1;
+
+      if (!(event.buttons & mask)) {
+        end();
+
+        return;
+      }
+      for (const sample of inkSamplesOf(event)) {
+        const current = holdOrEnd(event);
+
+        if (!current) return;
+        const point = pointOf(sample);
+
+        if ('loop' in current) lasso(current, point);
+        else if ('ids' in current) {
+          const moveOrigin = inkLayerOriginOf(layer);
+          const rawDx = point.x - current.start.x;
+          const rawDy = point.y - current.start.y;
+          const snap = current.items[0];
+          const live = snap
+            ? painted().find((e) => e.mark.id === snap.mark.id)
+            : undefined;
+
+          if (
+            !current.moved &&
+            Math.hypot(
+              rawDx * (moveOrigin?.scaleX ?? 1),
+              rawDy * (moveOrigin?.scaleY ?? 1)
+            ) < 4
+          ) {
+            continue;
+          }
+          current.moved = true;
+          onDragOffset?.(
+            current.ids,
+            rawDx + (snap && live ? snap.dx - live.dx : 0),
+            rawDy + (snap && live ? snap.dy - live.dy : 0)
+          );
+        } else {
+          if (!useBrushCursorForErase || current.stylusEraser) {
+            showRing(point, current.radius);
+          }
+          collectEraseHits(current, point);
+        }
+      }
+    },
+    onPointerUp: (event: PointerEvent) => {
+      const current = holdOrEnd(event);
+
+      if (!current) return;
+      const release = pointOf(event);
+
+      if ('ids' in current) {
+        const dropOrigin = inkLayerOriginOf(layer);
+        const ed = editableOf(view);
+        const scrolled =
+          (ed !== null &&
+            (ed.scrollLeft !== current.startScroll.x ||
+              ed.scrollTop !== current.startScroll.y)) ||
+          (current.startOrigin !== null &&
+            dropOrigin !== null &&
+            (Math.abs(current.startOrigin.left - dropOrigin.left) > 0.5 ||
+              Math.abs(current.startOrigin.top - dropOrigin.top) > 0.5));
+        const dx = release.x - current.start.x;
+        const dy = release.y - current.start.y;
+        const moved =
+          current.moved ||
+          Math.hypot(
+            dx * (dropOrigin?.scaleX ?? 1),
+            dy * (dropOrigin?.scaleY ?? 1)
+          ) >= 4;
+        const { items } = current;
+
+        end();
+        if (moved && dropOrigin) {
+          const byId = new Map(painted().map((e) => [e.mark.id, e]));
+          const live = items
+            .filter(({ mark }) => canErase(mark) && holds(mark))
+            .map((s) => (!scrolled ? byId.get(s.mark.id) : undefined) ?? s);
+
+          if (live.length === items.length && live.length > 0) {
+            reanchorPlacedMarks({
+              editor,
+              items: live,
+              onAnchorFlash,
+              origin: dropOrigin,
+              requireAll: true,
+              transform: (x, y) => [x + dx, y + dy],
+              view,
+            });
+          }
+        }
+        if (event.pointerType === 'mouse') focusInkView(view, layer);
+
+        return;
+      }
+
+      if ('loop' in current) {
+        lasso(current, release);
+        end();
+        const start = current.loop[0] ?? release;
+
+        if (
+          current.loop.every(
+            (pt) => Math.hypot(pt.x - start.x, pt.y - start.y) < 4
+          )
+        ) {
+          const hit = hitTestPlacedMark(release.x, release.y, painted(), {
+            filter: ({ mark }) => holds(mark),
+            pad: 8,
+          });
+
+          if (hit) {
+            const cur = picked();
+            const { id } = hit.item.mark;
+
+            view
+              .plugin(InkPlugin)
+              .api.setPicked(
+                event.shiftKey
+                  ? cur.includes(id)
+                    ? cur.filter((x) => x !== id)
+                    : [...cur, id]
+                  : [id]
+              );
+          } else if (!event.shiftKey) {
+            view.plugin(InkPlugin).api.setPicked([]);
+          }
+        } else {
+          pick(current.loop);
+        }
+        if (event.pointerType === 'mouse') focusInkView(view, layer);
+
+        return;
+      }
+
+      collectEraseHits(current, release);
+      const { read } = view.plugin(InkPlugin);
+      const isPartial =
+        current.tool.type === 'erase' && current.tool.mode === 'partial';
+      const { path: erasePath, radius: eraseRadius } = current;
+      const toRemove = [...current.pendingIds].filter((id) => {
+        const mark = read.mark(id);
+
+        return mark !== undefined && canErase(mark);
+      });
+      const snap = isPartial ? painted() : [];
+      const dropOrigin = isPartial ? inkLayerOriginOf(layer) : null;
+
+      end();
+      if (!useBrushCursorForErase && event.pointerType === 'mouse') {
+        const active = tool();
+
+        if (active?.type === 'erase') showRing(release, active.size / 2);
+      }
+      if (toRemove.length > 0) {
+        if (isPartial && dropOrigin) {
+          const hitSet = new Set(toRemove);
+
+          applyPartialErase(
+            editor,
+            view,
+            dropOrigin,
+            snap.filter((e) => hitSet.has(e.mark.id)),
+            erasePath,
+            eraseRadius
+          );
+        } else {
+          editor.update((tx) => {
+            tx.plugin(BaseInkPlugin).remove(toRemove);
+          });
+        }
+      }
+      if (event.pointerType === 'mouse') focusInkView(view, layer);
+    },
+  };
+};
+
+/** Single layer pointer/touch/gesture/cursor router for `InkContent`. */
+export const attachInkRouter = ({
+  brushCursor = () => null,
+  canErase: customCanErase,
+  editor,
+  eraserRing,
+  highlightPreview,
+  holds: customHolds,
+  laserGroup = null,
+  layer,
+  onGesture,
+  picked: customPicked,
+  presence,
+  preview,
+  surface,
+  tool: customTool,
+  view,
+}: Readonly<{
+  brushCursor?: () => SVGSVGElement | null;
+  canErase?: (mark: InkMark) => boolean;
+  editor: Editor;
+  eraserRing?: SVGCircleElement;
+  highlightPreview?: SVGPathElement;
+  holds?: (mark: InkMark) => boolean;
+  laserGroup?: SVGGElement | null;
+  layer: HTMLElement;
+  onGesture?: (kind: 'redo' | 'toggle-tool' | 'undo') => void;
+  picked?: () => readonly string[];
+  presence?: InkPresenceHandle;
+  preview: SVGPathElement;
+  surface: Readonly<{
+    flashAnchors?: (rects: readonly InkBox[]) => void;
+    painted: () => InkPlaced['ink'];
+    setDragOffset?: (ids: ReadonlySet<string>, dx: number, dy: number) => void;
+    setErasing?: (ids: ReadonlySet<string>) => void;
+  }>;
+  tool?: () => InkTool | null;
+  view: Editor;
+}>) => {
+  const tools = view.plugin(InkPlugin).viewStore;
+  const readOnly = () =>
+    view.read.view.isReadOnly() || readShownPreview(view) !== undefined;
+  const tool =
+    customTool ??
+    (() => (readOnly() || tools.get('hidden') ? null : tools.get('tool')));
+  const fingerDraws = () => tools.get('fingerDraws');
+  let cachedShownList: ReadonlyArray<{ id: string }> | undefined;
+  let cachedShownSet = new Set<object>();
+  const isShownMark = (mark: { id: string }) => {
+    const list = view.plugin(InkPlugin).read.shownMarks();
+
+    if (list !== cachedShownList) {
+      cachedShownList = list;
+      cachedShownSet = new Set(list);
+    }
+
+    return cachedShownSet.has(mark);
+  };
+  const capture = createInkCaptureController({
+    editor,
+    fingerDraws,
+    highlightPreview,
+    holdPreviewUntilPaint: true,
+    layer,
+    onAnchorFlash: surface.flashAnchors,
+    onStrokeEnd: presence?.onStrokeEnd,
+    onStrokePoint: presence?.onStrokePoint,
+    preview,
+    ruler: (): InkRulerState => tools.get('ruler'),
+    tool,
+    view,
+  });
+  const pick = createInkPickController({
+    canErase:
+      customCanErase ??
+      ((mark) => {
+        if (
+          !isShownMark(mark) ||
+          !view.plugin(InkPlugin).read.canRemoveMark(mark.id)
+        ) {
+          return false;
+        }
+        const active = tool();
+
+        return (
+          active?.type !== 'erase' ||
+          active.only !== 'highlighter' ||
+          mark.brush.opacity < 1
+        );
+      }),
+    editor,
+    eraserRing,
+    fingerDraws,
+    holds:
+      customHolds ??
+      ((mark) =>
+        tools.get('digitizedMode') !== 'hide'
+          ? view.plugin(InkPlugin).read.mark(mark.id) === mark
+          : isShownMark(mark)),
+    layer,
+    onAnchorFlash: surface.flashAnchors,
+    onDragOffset: surface.setDragOffset,
+    onErasingChange: surface.setErasing,
+    painted: surface.painted,
+    picked: customPicked ?? (() => tools.get('picked')),
+    preview,
+    tool,
+    useBrushCursorForErase: true,
+    view,
+  });
+
+  const doc = layer.ownerDocument;
+  const win = doc.defaultView;
+  const mkSvg = (tag: string, attrs: Record<string, string>) => {
+    const el = doc.createElementNS(SVG_NS, tag);
+
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+
+    return el;
+  };
+  const laserEls = laserGroup
+    ? [
+        mkSvg('path', {
+          'data-ink-laser-glow': '',
+          fill: 'none',
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+          'stroke-width': '10',
+        }),
+        mkSvg('path', {
+          'data-ink-laser-core': '',
+          fill: 'none',
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+          'stroke-width': '3.5',
+        }),
+        mkSvg('circle', {
+          'data-ink-laser-tip': '',
+          display: 'none',
+          fill: '#ffffff',
+          r: '4.5',
+          'stroke-width': '2.5',
+        }),
+      ]
+    : null;
+
+  if (laserGroup && laserEls) laserGroup.append(...laserEls);
+  let laserSamples: Array<{ at: number; x: number; y: number }> = [];
+  let laserPtr: {
+    color: string;
+    id: number;
+    origin: InkLayerOrigin | null;
+    type: string;
+  } | null = null;
+  let laserRaf: number | null = null;
+
+  const paintLaser = () => {
+    laserRaf = null;
+    if (!laserEls) return;
+    const [glow, core, tip] = laserEls;
+    const now = performance.now();
+
+    laserSamples = laserSamples.filter((pt) => now - pt.at <= 1200);
+    const newest = laserSamples.at(-1);
+
+    if (!newest) {
+      glow.removeAttribute('d');
+      core.removeAttribute('d');
+      tip.setAttribute('display', 'none');
+
+      return;
+    }
+    const age = Math.max(0, 1 - (now - newest.at) / 1200);
+    const color = laserPtr?.color ?? glow.getAttribute('stroke') ?? '#ef4444';
+    const d =
+      laserSamples.length === 1
+        ? `M${newest.x} ${newest.y}L${newest.x + 0.1} ${newest.y}`
+        : laserSamples
+            .map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x} ${pt.y}`)
+            .join('');
+
+    for (const [el, mult] of [
+      [glow, 32],
+      [core, 95],
+    ] as const) {
+      el.setAttribute('d', d);
+      el.setAttribute('stroke', color);
+      el.setAttribute('stroke-opacity', String(Math.round(age * mult) / 100));
+    }
+    tip.setAttribute('cx', String(newest.x));
+    tip.setAttribute('cy', String(newest.y));
+    tip.setAttribute('stroke', color);
+    tip.setAttribute('opacity', String(Math.round(age * 100) / 100));
+    tip.removeAttribute('display');
+    if (win) laserRaf = win.requestAnimationFrame(paintLaser);
+  };
+
+  const appendLaser = (cx: number, cy: number) => {
+    if (!laserEls || !laserPtr) return;
+    const origin = laserPtr.origin ?? inkLayerOriginOf(layer);
+
+    if (!origin) return;
+    const [x, y] = inkPointIn(cx, cy, origin);
+    const rx = Math.round(x * 10) / 10;
+    const ry = Math.round(y * 10) / 10;
+    const prev = laserSamples.at(-1);
+
+    if (prev && Math.hypot(rx - prev.x, ry - prev.y) < 1.5) return;
+    laserSamples.push({ at: performance.now(), x: rx, y: ry });
+    presence?.onLaserPoint(rx, ry, laserPtr.color);
+    paintLaser();
+    if (laserRaf === null && win) {
+      laserRaf = win.requestAnimationFrame(paintLaser);
+    }
+  };
+
+  const cancelLaser = () => {
+    if (laserPtr) {
+      laserPtr = null;
+      presence?.onStrokeEnd();
+    }
+    if (laserRaf !== null && win) win.cancelAnimationFrame(laserRaf);
+    laserRaf = null;
+    laserSamples = [];
+    if (laserEls) {
+      laserEls[0].removeAttribute('d');
+      laserEls[1].removeAttribute('d');
+      laserEls[2].setAttribute('display', 'none');
+    }
+  };
+
+  const finishLaser = (e?: PointerEvent, focusOnMouse = false) => {
+    if (!laserPtr || (e && e.pointerId !== laserPtr.id)) return;
+    laserPtr = null;
+    presence?.onStrokeEnd();
+    if (laserRaf === null && win) {
+      laserRaf = win.requestAnimationFrame(paintLaser);
+    }
+    if (focusOnMouse && e?.pointerType === 'mouse') focusInkView(view, layer);
+  };
+
+  let cursorOrigin = inkLayerOriginOf(layer);
+  let lastBarrelTapAt = Number.NEGATIVE_INFINITY;
+  let activeTap: {
+    cancelled: boolean;
+    maxFingers: number;
+    origins: Map<number, Point>;
+    startedAt: number;
+  } | null = null;
+
+  const hideCursor = () => {
+    const node = brushCursor();
+
+    if (node) node.style.opacity = '0';
+  };
+  const updateCursor = (e: PointerEvent) => {
+    const node = brushCursor();
+
+    if (!node) return;
+    if (
+      e.pointerType === 'touch' ||
+      pick.isStylusErasing() ||
+      isStylusEraser(e)
+    ) {
+      node.style.opacity = '0';
+
+      return;
+    }
+    cursorOrigin ??= inkLayerOriginOf(layer);
+    if (!cursorOrigin) {
+      node.style.opacity = '0';
+
+      return;
+    }
+    const [x, y] = inkPointIn(e.clientX, e.clientY, cursorOrigin);
+
+    node.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    node.style.opacity = '1';
+  };
+  const cancelTouch = () => {
+    capture.cancelTouch();
+    pick.cancelTouch();
+    if (laserPtr?.type === 'touch') cancelLaser();
+  };
+  const cancel = () => {
+    capture.cancel();
+    pick.cancel();
+    cancelLaser();
+    activeTap = null;
+    hideCursor();
+  };
+  const nonStylus = (list: TouchList) =>
+    Array.from(list).filter((t) => !isStylusTouch(t));
+  const guardTouch = (e: TouchEvent, fingerCount: number) => {
+    const stylus =
+      Array.from(e.changedTouches).some(isStylusTouch) ||
+      Array.from(e.touches).some(isStylusTouch);
+
+    if (
+      !e.defaultPrevented &&
+      e.cancelable &&
+      (stylus || (fingerCount < 2 && fingerDraws()))
+    ) {
+      // native-override: block touch scroll and selection callouts during active stylus or finger-draw ink input
+      e.preventDefault();
+    }
+  };
+
+  const stopLayer = listen(layer, [
+    [
+      'touchstart',
+      (ev) => {
+        const e = ev as TouchEvent;
+
+        if (!tool()) {
+          activeTap = null;
+
+          return;
+        }
+        const fingers = nonStylus(e.touches);
+
+        if (fingers.length >= 2) cancelTouch();
+        guardTouch(e, fingers.length);
+        if (readOnly() || fingers.length === 0) return;
+        const now = performance.now();
+
+        if (!activeTap) {
+          activeTap = {
+            cancelled: false,
+            maxFingers: fingers.length,
+            origins: new Map(
+              fingers.map((t) => [t.identifier, { x: t.clientX, y: t.clientY }])
+            ),
+            startedAt: now,
+          };
+
+          return;
+        }
+        if (now - activeTap.startedAt > 350) {
+          activeTap.cancelled = true;
+
+          return;
+        }
+        for (const t of fingers) {
+          if (!activeTap.origins.has(t.identifier)) {
+            activeTap.origins.set(t.identifier, { x: t.clientX, y: t.clientY });
+          }
+        }
+        activeTap.maxFingers = Math.max(activeTap.maxFingers, fingers.length);
+        if (activeTap.maxFingers > 3) activeTap.cancelled = true;
+      },
+      { passive: false },
+    ],
+    [
+      'touchmove',
+      (ev) => {
+        const e = ev as TouchEvent;
+
+        if (!tool()) return;
+        guardTouch(e, e.touches.length);
+        if (!activeTap || activeTap.cancelled) return;
+        for (const t of nonStylus(e.changedTouches)) {
+          const o = activeTap.origins.get(t.identifier);
+
+          if (o && Math.hypot(t.clientX - o.x, t.clientY - o.y) > 16) {
+            activeTap.cancelled = true;
+
+            return;
+          }
+        }
+      },
+      { passive: false },
+    ],
+    [
+      'touchend',
+      (ev) => {
+        const e = ev as TouchEvent;
+
+        if (!activeTap || nonStylus(e.touches).length > 0) return;
+        const tap = activeTap;
+
+        activeTap = null;
+        if (
+          tap.cancelled ||
+          !tool() ||
+          readOnly() ||
+          performance.now() - tap.startedAt > 350 ||
+          (tap.maxFingers !== 2 && tap.maxFingers !== 3)
+        ) {
+          return;
+        }
+        const history = editor.plugin(HistoryPlugin);
+
+        if (!history.installed) return;
+        if (tap.maxFingers === 2) {
+          history.api.undo();
+          onGesture?.('undo');
+        } else {
+          history.api.redo();
+          onGesture?.('redo');
+        }
+      },
+      { passive: true },
+    ],
+    [
+      'touchcancel',
+      () => {
+        activeTap = null;
+      },
+      { passive: true },
+    ],
+    [
+      'pointerdown',
+      (ev) => {
+        const e = ev as PointerEvent;
+
+        if (e.pointerType === 'pen') cancelTouch();
+        if (e.defaultPrevented) return;
+        const current = tool();
+
+        if (!current) return;
+        const stylusEraser = isStylusEraser(e);
+        const stylusBarrel = !stylusEraser && isStylusBarrelButton(e);
+
+        if (stylusBarrel && !readOnly()) {
+          const now = performance.now();
+
+          if (now - lastBarrelTapAt <= 350) {
+            lastBarrelTapAt = Number.NEGATIVE_INFINITY;
+            // native-override: consume stylus barrel double-tap to switch ink tools without opening browser context menus
+            e.preventDefault();
+            cancel();
+            if (view.plugin(InkPlugin).api.toggleLastTool()) {
+              onGesture?.('toggle-tool');
+            }
+
+            return;
+          }
+          lastBarrelTapAt = now;
+        }
+        if (capture.hasContact() || pick.hasContact() || laserPtr !== null) {
+          return;
+        }
+        if (
+          !stylusEraser &&
+          !stylusBarrel &&
+          e.button === 0 &&
+          dispatchInkPassthrough(e, layer)
+        ) {
+          return;
+        }
+        if (
+          stylusEraser ||
+          stylusBarrel ||
+          current.type === 'lasso' ||
+          current.type === 'erase'
+        ) {
+          pick.onPointerDown(e);
+        } else if (
+          current.type === 'laser' &&
+          laserEls &&
+          inkDraws(e, false, fingerDraws())
+        ) {
+          // native-override: prevent laser pointer drag from starting browser text selection
+          e.preventDefault();
+          markActiveInkView(doc, view);
+          laserPtr = {
+            color: current.color ?? '#ef4444',
+            id: e.pointerId,
+            origin: inkLayerOriginOf(layer),
+            type: e.pointerType,
+          };
+          laserSamples = [];
+          trySetPointerCapture(layer, e.pointerId);
+          appendLaser(e.clientX, e.clientY);
+        } else if (current.type === 'draw') {
+          capture.onPointerDown(e);
+        }
+        updateCursor(e);
+      },
+    ],
+    [
+      'pointermove',
+      (ev) => {
+        const e = ev as PointerEvent;
+
+        if (capture.hasContact()) capture.onPointerMove(e);
+        else if (pick.hasContact()) pick.onPointerMove(e);
+        else if (laserPtr?.id === e.pointerId) {
+          appendLaser(e.clientX, e.clientY);
+        }
+        updateCursor(e);
+      },
+    ],
+    [
+      'pointerup',
+      (ev) => {
+        const e = ev as PointerEvent;
+
+        if (capture.hasContact()) capture.onPointerUp(e);
+        else if (pick.hasContact()) pick.onPointerUp(e);
+        else if (laserPtr) finishLaser(e, true);
+        updateCursor(e);
+      },
+    ],
+    [
+      'pointercancel',
+      (ev) => {
+        const e = ev as PointerEvent;
+
+        capture.onPointerCancel(e);
+        pick.onPointerCancel(e);
+        finishLaser(e, false);
+      },
+    ],
+    [
+      'lostpointercapture',
+      (ev) => {
+        const e = ev as PointerEvent;
+
+        capture.onLostPointerCapture(e);
+        pick.onPointerCancel(e);
+        finishLaser(e, false);
+      },
+    ],
+    [
+      'pointerleave',
+      () => {
+        cursorOrigin = null;
+        pick.onPointerLeave();
+        hideCursor();
+      },
+    ],
+  ]);
+  const stopWin = listen(win, [
+    [
+      'blur',
+      () => {
+        cursorOrigin = null;
+        pick.onBlur();
+        finishLaser(undefined, false);
+        hideCursor();
+      },
+    ],
+  ]);
+
+  return {
+    cancel,
+    detach: () => {
+      cancel();
+      capture.detach();
+      if (laserEls) for (const el of laserEls) el.remove();
+      stopLayer();
+      stopWin();
+    },
+    layoutChanged: (change?: InkLayoutChange) => {
+      cursorOrigin = null;
+      pick.layoutChanged();
+      if (change) capture.layoutChanged(change);
+    },
+    onPainted: capture.onPainted,
   };
 };

@@ -17,7 +17,7 @@ import {
 } from '../../../features/ink/lib/inkClipboard.internal';
 import { isValidInkBrush } from '../../../features/ink/lib/inkCodec.internal';
 import { setInkDrawOverlayActive } from '../../../internal/plugin/domFreeze.internal';
-import { isComposingKeyEvent, toReactPlugin } from '../../core';
+import { toReactPlugin } from '../../core';
 import {
   addAnchoredInkMark,
   type InkAnchoredMarkInput,
@@ -28,7 +28,7 @@ import {
   measureInkAnchor,
 } from './inkAnchor.internal';
 import { renderInkPassageImages } from './inkImages.internal';
-import { requestInkExitFocus } from './inkInput.internal';
+import { handleInkKeyDown } from './inkInput.internal';
 import { normalizeRulerAngle } from './inkMeasure.internal';
 import {
   type InkReplayOptions,
@@ -91,7 +91,6 @@ export type InkPassageImages = Readonly<{
   voids: Readonly<Record<number, string>>;
 }>;
 
-const heldKeys = new WeakMap<object, string>();
 const previousTools = new WeakMap<object, InkTool>();
 const DEFAULT_TOGGLE_PEN: InkTool = {
   brush: { color: 'currentColor', opacity: 1, size: 2.5 },
@@ -357,84 +356,18 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
   },
 }).extend(({ viewStoreOf }) => ({
   on: {
-    keyDown: ({ api, editor, event, read }) => {
-      if (!event.repeat) heldKeys.delete(editor);
-      if (
-        event.defaultPrevented ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        isComposingKeyEvent(event, editor)
-      ) {
-        return undefined;
-      }
-      if (heldKeys.get(editor) === event.key) return true;
-
-      const removes = event.key === 'Backspace' || event.key === 'Delete';
-
-      if (!removes && event.key !== 'Escape') return undefined;
-      if (
-        removes &&
-        (editor.read.view.isReadOnly() ||
-          readShownPreview(editor) !== undefined)
-      ) {
-        return undefined;
-      }
-
-      const { hasActiveTool, picks } = editor.read((state) => {
-        const { digitizedMode, hidden, picked, tool } =
-          viewStoreOf(state).get();
-        const active = tool !== null && !hidden;
-
-        if (tool?.type !== 'lasso' || picked.length === 0) {
-          return { hasActiveTool: active, picks: [] as string[] };
-        }
-
-        const shown = new Set(read.shownMarks().map((mark) => mark.id));
-
-        return {
-          hasActiveTool: active,
-          picks: picked.filter((id) => {
-            const mark = read.mark(id);
-
-            if (!mark) return false;
-            if (removes) return shown.has(id) && read.canRemoveMark(id);
-
-            return shown.has(id) || digitizedMode !== 'hide';
-          }),
-        };
-      });
-
-      if (picks.length === 0) {
-        if (hasActiveTool) {
-          if (!removes) {
-            heldKeys.set(editor, event.key);
-            requestInkExitFocus(editor);
-            api.setTool(null);
-
-            return true;
-          }
-
-          return true;
-        }
-
-        return undefined;
-      }
-      heldKeys.set(editor, event.key);
-      if (!removes) {
-        api.setPicked([]);
-
-        return true;
-      }
-      editor.update((tx) => {
-        tx.plugin(BaseInkPlugin).remove(picks);
-        viewStoreOf(tx).set((draft) => {
-          draft.picked = [];
-        });
-      });
-
-      return true;
-    },
+    keyDown: ({ api, editor, event }) =>
+      handleInkKeyDown({
+        editor,
+        event,
+        getState: () => editor.read((state) => viewStoreOf(state).get()),
+        setPicked: api.setPicked,
+        setTool: api.setTool,
+        swallowEmptyRemoves: true,
+        view: editor,
+      })
+        ? true
+        : undefined,
   },
   commands: ({ around }) => [
     around(domCommands.insertData, ({ input, next, state }) => {

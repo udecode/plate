@@ -1,195 +1,756 @@
-import { simulatedPressure } from '../../../internal/penStroke.internal';
-import type { Editor } from '../../core';
+import type * as React from 'react';
 
-/**
- * The layer's `touch-action`: a finger still pans the page natively while the
- * Draw tool is on unless `fingerDraws` is enabled.
- */
+import { readShownPreview } from '../../../facade';
+import {
+  BaseInkPlugin,
+  type InkBox,
+  type InkDigitizedMode,
+  type InkSample,
+  type InkTool,
+} from '../../../features/ink/lib';
+import { roundSample } from '../../../features/ink/lib/inkCodec.internal';
+import {
+  boundsOfPolylines,
+  pointToSegment,
+} from '../../../features/ink/lib/inkGeometry.internal';
+import { simulatedPressure } from '../../../internal/penStroke.internal';
+import { type Editor, HistoryPlugin, isComposingKeyEvent } from '../../core';
+import { createDocumentAnchorResolver } from './inkAnchorCapture.internal';
+import {
+  type InkLayerOrigin,
+  inkLayerOriginOf,
+  inkPointIn,
+} from './inkMeasure.internal';
+import type { InkPlaced } from './inkPlacement.internal';
+import { clipSegmentToRect, pointInClipRect } from './inkScrollClip.internal';
+
+export type InkPlacedItem = InkPlaced['ink'][number];
+export type InkDragMove = (
+  point: readonly [number, number],
+  moveEvent: PointerEvent,
+  start: readonly [number, number]
+) => void;
+
 export const INK_TOUCH_ACTION = 'pan-x pan-y';
 export const INK_FINGER_TOUCH_ACTION = 'none';
 
-export const isStylusEraser = (event: PointerEvent) =>
-  event.pointerType === 'pen' &&
-  (event.button === 5 || (event.buttons & 32) !== 0);
+const TEXT_INPUT_TYPES = new Set([
+  'email',
+  'number',
+  'password',
+  'search',
+  'tel',
+  'text',
+  'url',
+]);
+const activeInkViews = new WeakMap<Document, Editor>();
+const pendingExitFocus = new WeakSet<Editor>();
+const heldKeys = new WeakMap<object, string>();
+const freezeStyles = new WeakMap<
+  Document,
+  { count: number; el: HTMLStyleElement }
+>();
+const INK_LAYER_CSS =
+  '[data-ink-frozen="true"],[data-ink-frozen="true"] *{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;}' +
+  '@media print{[data-ink-layer][data-ink-print="hide"]{display:none!important;}}' +
+  '[data-ink-highlights],[data-ink-strokes]{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;}' +
+  '[data-ink-highlights]{mix-blend-mode:var(--ink-highlight-blend,multiply);z-index:49;}[data-ink-strokes]{z-index:50;}' +
+  '[data-ink-announcer]{border:0;clip-path:inset(50%);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;white-space:nowrap;width:1px;}' +
+  '[data-ink-brush-cursor]{opacity:0;pointer-events:none;transition:opacity 120ms ease-out;z-index:60;}' +
+  '[data-ink-hover-card]{position:absolute;z-index:65;display:flex;align-items:center;gap:6px;max-width:320px;padding:4px 8px;border:1px solid var(--border,#e5e7eb);border-radius:8px;background:var(--popover,#fff);color:var(--popover-foreground,#111827);box-shadow:0 4px 12px rgba(0,0,0,.08);font-size:12px;line-height:16px;white-space:nowrap;pointer-events:auto;}' +
+  '[data-ink-hover-card] button{background:transparent;border:1px solid var(--border,#d1d5db);border-radius:4px;color:inherit;cursor:pointer;font-size:12px;padding:1px 6px;}' +
+  '[data-ink-hover-card] [data-ink-hover-delete]{color:#dc2626;}' +
+  '[data-ink-selection-box]{position:absolute;z-index:55;box-sizing:border-box;border:1.5px dashed var(--ring,#3b82f6);border-radius:4px;pointer-events:none;transform-origin:center center;}' +
+  '[data-ink-resize-handle]{position:absolute;width:10px;height:10px;border:1.5px solid var(--ring,#3b82f6);border-radius:2px;background:var(--background,#fff);pointer-events:auto;}' +
+  '[data-ink-rotate-stem]{position:absolute;left:50%;top:-16px;width:1.5px;height:16px;background:var(--ring,#3b82f6);pointer-events:none;transform:translateX(-50%);}' +
+  '[data-ink-rotate-handle]{position:absolute;left:50%;top:-26px;width:12px;height:12px;border:1.5px solid var(--ring,#3b82f6);border-radius:999px;background:var(--background,#fff);cursor:grab;pointer-events:auto;transform:translateX(-50%);}' +
+  '[data-ink-angle-pill]{position:absolute;left:50%;top:-48px;padding:1px 6px;border-radius:999px;background:rgba(15,23,42,.85);color:#fff;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;pointer-events:none;transform:translateX(-50%);}' +
+  '[data-ink-ruler]{position:absolute;z-index:54;display:flex;align-items:center;justify-content:space-between;width:440px;height:44px;padding:0 10px;border:1px solid rgba(15,23,42,.22);border-radius:6px;background:rgba(255,255,255,.86);backdrop-filter:blur(6px);box-shadow:0 4px 16px rgba(15,23,42,.14);color:#0f172a;cursor:grab;pointer-events:auto;touch-action:none;user-select:none;transform-origin:center center;}' +
+  '[data-ink-ruler] svg{position:absolute;inset:0;pointer-events:none;}' +
+  '[data-ink-ruler] button{display:flex;align-items:center;justify-content:center;width:24px;height:24px;}' +
+  '[data-ink-ruler-close]{background:transparent;border:none;border-radius:4px;color:#475569;cursor:pointer;font-size:14px;}' +
+  '[data-ink-ruler-angle]{padding:2px 8px;border-radius:999px;background:rgba(15,23,42,.08);font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;}' +
+  '[data-ink-ruler-rotate]{background:#fff;border:1.5px solid #3b82f6;border-radius:999px;color:#2563eb;cursor:grab;font-size:12px;font-weight:700;}';
 
-export const isStylusBarrelButton = (event: PointerEvent) =>
-  event.pointerType === 'pen' &&
-  (event.button === 2 || (event.buttons & 2) !== 0);
-
-export const isStylusTouch = (touch: Touch) =>
-  (touch as Touch & { touchType?: string }).touchType === 'stylus';
-
+export const isStylusEraser = (e: PointerEvent) =>
+  e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0);
+export const isStylusBarrelButton = (e: PointerEvent) =>
+  e.pointerType === 'pen' && (e.button === 2 || (e.buttons & 2) !== 0);
+export const isStylusTouch = (t: Touch) =>
+  (t as Touch & { touchType?: string }).touchType === 'stylus';
 export const inkDraws = (
-  event: PointerEvent,
+  e: PointerEvent,
   drawing: boolean,
   fingerDraws = false
 ) =>
   !drawing &&
-  (fingerDraws || event.pointerType !== 'touch') &&
-  event.button === 0 &&
-  !isStylusEraser(event);
+  (fingerDraws || e.pointerType !== 'touch') &&
+  e.button === 0 &&
+  !isStylusEraser(e);
 
-export const inkSamplesOf = (event: PointerEvent): readonly PointerEvent[] => {
-  const coalesced = event.getCoalescedEvents?.() ?? [];
+export const inkSamplesOf = (e: PointerEvent): readonly PointerEvent[] => {
+  const list = e.getCoalescedEvents?.() ?? [];
 
-  return coalesced.length > 0 ? coalesced : [event];
+  return list.length > 0 ? list : [e];
 };
-
-const PRESS_PRESSURE = 0.5;
 
 export const inkPressure = (
-  event: PointerEvent,
-  previous: Readonly<{ distance: number; pressure: number }> | undefined,
+  e: PointerEvent,
+  prev: Readonly<{ distance: number; pressure: number }> | undefined,
   size: number
 ) => {
-  if (event.pointerType === 'pen') {
-    const base = Math.min(1, Math.max(0, event.pressure));
-    const tiltDeg = Math.hypot(event.tiltX || 0, event.tiltY || 0);
-    const tiltBoost =
-      tiltDeg > 25 ? Math.min(0.25, ((tiltDeg - 25) / 65) * 0.25) : 0;
+  if (e.pointerType === 'pen') {
+    const tilt = Math.hypot(e.tiltX || 0, e.tiltY || 0);
+    const boost = tilt > 25 ? Math.min(0.25, ((tilt - 25) / 65) * 0.25) : 0;
 
-    return Math.min(1, base + tiltBoost);
+    return Math.min(1, Math.min(1, Math.max(0, e.pressure)) + boost);
   }
 
-  return previous
-    ? simulatedPressure(previous.pressure, previous.distance, size)
-    : PRESS_PRESSURE;
+  return prev ? simulatedPressure(prev.pressure, prev.distance, size) : 0.5;
 };
 
-const isDisabledControl = (element: HTMLElement) =>
-  ('disabled' in element && Boolean((element as HTMLButtonElement).disabled)) ||
-  element.getAttribute('aria-disabled') === 'true';
+export const afterDelay = (run: () => void, ms: number) => {
+  const id = setTimeout(run, ms);
 
-const passthroughControlAt = (
-  event: PointerEvent,
-  layer: HTMLElement
-): HTMLElement | null => {
-  const stack =
-    layer.ownerDocument.elementsFromPoint?.(event.clientX, event.clientY) ?? [];
-  const topBehind = stack.find((el) => !layer.contains(el));
-  const control =
-    topBehind?.closest<HTMLElement>('[data-ink-passthrough]') ?? null;
+  return () => clearTimeout(id);
+};
 
-  if (!control || layer.contains(control) || isDisabledControl(control)) {
-    return null;
+export const trySetPointerCapture = (target: Element, pointerId: number) => {
+  try {
+    target.setPointerCapture?.(pointerId);
+  } catch {
+    // Synthetic or ended pointers cannot be captured.
+  }
+};
+
+export const editableOf = (view: Editor): HTMLElement | null => {
+  const key = view.key([]);
+  const node = key ? view.api.dom.resolveDOMNode(key) : null;
+
+  return node instanceof HTMLElement ? node : null;
+};
+
+export const listen = (
+  target: EventTarget | null | undefined,
+  entries: ReadonlyArray<
+    readonly [
+      string,
+      EventListenerOrEventListenerObject,
+      AddEventListenerOptions?,
+    ]
+  >
+): (() => void) => {
+  if (!target) return () => {};
+  for (const [type, fn, opts] of entries) {
+    target.addEventListener(type, fn, opts);
   }
 
-  return control;
+  return () => {
+    for (const [type, fn, opts] of entries) {
+      target.removeEventListener(type, fn, opts?.capture);
+    }
+  };
 };
 
-/**
- * Route a primary pointerdown on `[data-ink-layer]` through to an underlying
- * `[data-ink-passthrough]` review control. Dispatches a bubbling `pointerdown`
- * first so Radix/Base-UI triggers (such as `DropdownMenuTrigger`) open natively,
- * and falls back to `.click()` only when `pointerdown` was not already handled.
- */
 export const dispatchInkPassthrough = (
-  event: PointerEvent,
+  e: PointerEvent,
   layer: HTMLElement
 ): boolean => {
-  const control = passthroughControlAt(event, layer);
+  const stack =
+    layer.ownerDocument.elementsFromPoint?.(e.clientX, e.clientY) ?? [];
+  const control =
+    stack
+      .find((el) => !layer.contains(el))
+      ?.closest<HTMLElement>('[data-ink-passthrough]') ?? null;
 
-  if (!control) return false;
-
+  if (
+    !control ||
+    layer.contains(control) ||
+    ('disabled' in control &&
+      Boolean((control as HTMLButtonElement).disabled)) ||
+    control.getAttribute('aria-disabled') === 'true'
+  ) {
+    return false;
+  }
   // native-override: prevent overlay focus or selection while forwarding primary press to passthrough control
-  event.preventDefault();
-
-  const PointerEventCtor =
+  e.preventDefault();
+  const Ctor =
     layer.ownerDocument.defaultView?.PointerEvent ?? globalThis.PointerEvent;
-  let pointerDownHandled = false;
+  const handled =
+    typeof Ctor === 'function' &&
+    !control.dispatchEvent(
+      new Ctor('pointerdown', {
+        bubbles: true,
+        button: e.button,
+        buttons: e.buttons,
+        cancelable: true,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        ctrlKey: e.ctrlKey,
+        isPrimary: e.isPrimary,
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+      })
+    );
 
-  if (typeof PointerEventCtor === 'function') {
-    const forwarded = new PointerEventCtor('pointerdown', {
-      bubbles: true,
-      button: event.button,
-      buttons: event.buttons,
-      cancelable: true,
-      clientX: event.clientX,
-      clientY: event.clientY,
-      ctrlKey: event.ctrlKey,
-      isPrimary: event.isPrimary,
-      pointerId: event.pointerId,
-      pointerType: event.pointerType,
-    });
-
-    pointerDownHandled = !control.dispatchEvent(forwarded);
-  }
-  if (!pointerDownHandled) {
-    control.click();
-  }
+  if (!handled) control.click();
 
   return true;
 };
 
-const activeInkViews = new WeakMap<Document, Editor>();
-const pendingExitFocus = new WeakSet<Editor>();
-
 export const markActiveInkView = (doc: Document, view: Editor) => {
   activeInkViews.set(doc, view);
 };
-
 export const clearActiveInkView = (doc: Document, view: Editor) => {
-  if (activeInkViews.get(doc) === view) {
-    activeInkViews.delete(doc);
-  }
+  if (activeInkViews.get(doc) === view) activeInkViews.delete(doc);
 };
-
-export const isActiveInkView = (doc: Document, view: Editor) =>
+const isActiveInkView = (doc: Document, view: Editor) =>
   activeInkViews.get(doc) === view;
-
-export const requestInkExitFocus = (view: Editor) => {
+const requestInkExitFocus = (view: Editor) => {
   pendingExitFocus.add(view);
 };
-
 export const consumeInkExitFocus = (view: Editor) =>
   pendingExitFocus.delete(view);
-
-/**
- * Focus the non-editable ink layer after a mouse gesture so keyboard undo,
- * Escape, and lasso delete stay scoped to this view without focusing the
- * editable or triggering mobile virtual keyboards.
- */
 export const focusInkView = (_view: Editor, layer: HTMLElement) => {
   if (!layer.contains(layer.ownerDocument.activeElement)) {
     layer.focus({ preventScroll: true });
   }
 };
 
-const INK_FREEZE_STYLES =
-  '[data-ink-frozen="true"],[data-ink-frozen="true"] *{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;}@media print{[data-ink-layer][data-ink-print="hide"]{display:none!important;}}';
-
-type SharedInkFreezeStyleEntry = {
-  count: number;
-  element: HTMLStyleElement;
-};
-
-const SHARED_INK_FREEZE_STYLES = new WeakMap<
-  Document,
-  SharedInkFreezeStyleEntry
->();
-
 export const retainSharedInkFreezeStyles = (doc: Document): (() => void) => {
-  let entry = SHARED_INK_FREEZE_STYLES.get(doc);
+  let entry = freezeStyles.get(doc);
 
   if (!entry) {
-    const element = doc.createElement('style');
+    const el = doc.createElement('style');
 
-    element.setAttribute('data-ink-freeze-styles', '');
-    element.textContent = INK_FREEZE_STYLES;
-    (doc.head ?? doc.documentElement)?.append(element);
-    entry = { count: 0, element };
-    SHARED_INK_FREEZE_STYLES.set(doc, entry);
+    el.setAttribute('data-ink-freeze-styles', '');
+    el.textContent = INK_LAYER_CSS;
+    (doc.head ?? doc.documentElement)?.append(el);
+    entry = { count: 0, el };
+    freezeStyles.set(doc, entry);
   }
   entry.count += 1;
 
   return () => {
-    const active = SHARED_INK_FREEZE_STYLES.get(doc);
+    const active = freezeStyles.get(doc);
 
     if (!active) return;
     active.count -= 1;
     if (active.count <= 0) {
-      active.element.remove();
-      SHARED_INK_FREEZE_STYLES.delete(doc);
+      active.el.remove();
+      freezeStyles.delete(doc);
     }
   };
+};
+
+const isForeignEditableTarget = (
+  target: EventTarget | null,
+  editable: HTMLElement
+): boolean => {
+  if (!(target instanceof Element)) return false;
+  if (target.localName === 'textarea' || target.localName === 'select') {
+    return true;
+  }
+  if (target.localName === 'input') {
+    const { type } = target as HTMLInputElement;
+
+    return !type || TEXT_INPUT_TYPES.has(type);
+  }
+  if (editable.contains(target)) return false;
+  const val = target
+    .closest('[contenteditable]')
+    ?.getAttribute('contenteditable');
+
+  return val === '' || val === 'true' || val === 'plaintext-only';
+};
+
+export const placedStrokesOf = (
+  item: InkPlacedItem
+): ReadonlyArray<readonly InkSample[]> => item.strokes ?? [item.mark.samples];
+
+export const boundsOfPlacedItems = (
+  items: readonly InkPlacedItem[],
+  ids?: ReadonlySet<string>
+): InkBox | null => {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const item of items) {
+    if (ids && !ids.has(item.mark.id)) continue;
+    const raw = boundsOfPolylines(placedStrokesOf(item));
+
+    if (!raw) continue;
+    const pad = item.mark.brush.size / 2;
+
+    minX = Math.min(minX, raw.minX + item.dx - pad);
+    minY = Math.min(minY, raw.minY + item.dy - pad);
+    maxX = Math.max(maxX, raw.maxX + item.dx + pad);
+    maxY = Math.max(maxY, raw.maxY + item.dy + pad);
+  }
+
+  return Number.isFinite(minX)
+    ? {
+        height: Math.max(12, maxY - minY),
+        left: minX,
+        top: minY,
+        width: Math.max(12, maxX - minX),
+      }
+    : null;
+};
+
+/** Clip-aware top-to-bottom stroke hit test using `pointToSegment` with AABB pre-check. */
+export const hitTestPlacedMark = (
+  x: number,
+  y: number,
+  items: readonly InkPlacedItem[],
+  {
+    filter,
+    pad,
+  }: Readonly<{ filter?: (item: InkPlacedItem) => boolean; pad: number }>
+): Readonly<{ item: InkPlacedItem; left: number; top: number }> | null => {
+  const pt: readonly [number, number] = [x, y];
+
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i];
+    const { brush } = item.mark;
+
+    if (
+      !(brush.size > 0 && brush.opacity > 0) ||
+      (filter && !filter(item)) ||
+      (item.clip && !pointInClipRect(x, y, item.clip))
+    ) {
+      continue;
+    }
+    const strokes = placedStrokesOf(item);
+    const raw = boundsOfPolylines(strokes);
+    const tol = brush.size / 2 + pad;
+
+    if (
+      !raw ||
+      x - item.dx < raw.minX - tol ||
+      x - item.dx > raw.maxX + tol ||
+      y - item.dy < raw.minY - tol ||
+      y - item.dy > raw.maxY + tol
+    ) {
+      continue;
+    }
+    for (const samples of strokes) {
+      if (samples.length === 1) {
+        const ax = samples[0][0] + item.dx;
+        const ay = samples[0][1] + item.dy;
+
+        if (
+          (!item.clip || pointInClipRect(ax, ay, item.clip)) &&
+          Math.hypot(x - ax, y - ay) <= tol
+        ) {
+          return {
+            item,
+            left: raw.minX + item.dx,
+            top: raw.minY + item.dy - brush.size / 2,
+          };
+        }
+        continue;
+      }
+      for (let s = 1; s < samples.length; s += 1) {
+        const p0 = {
+          x: samples[s - 1][0] + item.dx,
+          y: samples[s - 1][1] + item.dy,
+        };
+        const p1 = { x: samples[s][0] + item.dx, y: samples[s][1] + item.dy };
+        const seg = item.clip ? clipSegmentToRect(p0, p1, item.clip) : [p0, p1];
+
+        if (
+          seg &&
+          pointToSegment(pt, [seg[0].x, seg[0].y], [seg[1].x, seg[1].y]) <= tol
+        ) {
+          return {
+            item,
+            left: raw.minX + item.dx,
+            top: raw.minY + item.dy - brush.size / 2,
+          };
+        }
+      }
+    }
+  }
+
+  return null;
+};
+
+/** Shared `createDocumentAnchorResolver` -> `reanchor` -> `onAnchorFlash` pipeline. */
+export const reanchorPlacedMarks = ({
+  editor,
+  items,
+  layer,
+  onAnchorFlash,
+  origin: explicitOrigin,
+  requireAll = false,
+  transform,
+  view,
+}: Readonly<{
+  editor: Editor;
+  items: readonly InkPlacedItem[];
+  layer?: HTMLElement | null;
+  onAnchorFlash?: (rects: readonly InkBox[]) => void;
+  origin?: InkLayerOrigin | null;
+  requireAll?: boolean;
+  transform: (x: number, y: number) => readonly [number, number];
+  view: Editor;
+}>): string[] => {
+  const origin = explicitOrigin ?? (layer ? inkLayerOriginOf(layer) : null);
+
+  if (!origin || items.length === 0) return [];
+  const readInk = view.plugin(BaseInkPlugin).read;
+  const resolver = createDocumentAnchorResolver(view, origin);
+  const anchored: Array<{
+    flashRects: readonly InkBox[];
+    id: string;
+    input: NonNullable<ReturnType<typeof resolver.anchor>>['input'];
+  }> = [];
+
+  for (const item of items) {
+    if (
+      item.digitized ||
+      !readInk.canRemoveMark(item.mark.id) ||
+      (item.strokes && item.strokes.length > 1)
+    ) {
+      if (requireAll) return [];
+      continue;
+    }
+    const src =
+      item.strokes?.length === 1 ? item.strokes[0] : item.mark.samples;
+    const res = resolver.anchor({
+      at: item.mark.at,
+      brush: item.mark.brush,
+      samples: src.map(([x, y, p, t]) => {
+        const [tx, ty] = transform(x + item.dx, y + item.dy);
+
+        return roundSample([tx, ty, p, t]);
+      }),
+    });
+
+    if (!res) {
+      if (requireAll) return [];
+      continue;
+    }
+    anchored.push({
+      flashRects: res.flashRects,
+      id: item.mark.id,
+      input: res.input,
+    });
+  }
+  if (anchored.length === 0) return [];
+
+  let reanchored: string[] = [];
+
+  editor.update((tx) => {
+    reanchored = tx
+      .plugin(BaseInkPlugin)
+      .reanchor(anchored.map(({ id, input }) => ({ id, input })));
+  });
+  if (reanchored.length > 0 && onAnchorFlash) {
+    const ids = new Set(reanchored);
+    const rects = anchored
+      .filter((e) => ids.has(e.id))
+      .flatMap((e) => e.flashRects);
+
+    if (rects.length > 0) onAnchorFlash(rects);
+  }
+
+  return reanchored;
+};
+
+/** Shared pointer-capture drag helper with guaranteed `lostpointercapture` and `blur` cleanup. */
+export const startPointerDrag = ({
+  event,
+  layer,
+  onEnd,
+  onMove,
+}: Readonly<{
+  event: {
+    button: number;
+    clientX: number;
+    clientY: number;
+    currentTarget: HTMLElement;
+    pointerId: number;
+    preventDefault: () => void;
+    stopPropagation: () => void;
+  };
+  layer: HTMLElement;
+  onEnd?: (commit: boolean) => void;
+  onMove: InkDragMove;
+}>): (() => void) | null => {
+  if (event.button !== 0) return null;
+  event.stopPropagation();
+  // native-override: keep handle drag from starting browser text selection or drawing an ink stroke
+  event.preventDefault();
+  const origin = inkLayerOriginOf(layer);
+
+  if (!origin) return null;
+  const { currentTarget: target, pointerId } = event;
+  const start = inkPointIn(event.clientX, event.clientY, origin);
+
+  trySetPointerCapture(target, pointerId);
+  let done = false;
+  const finish = (commit: boolean) => {
+    if (done) return;
+    done = true;
+    stopTarget();
+    stopWin();
+    onEnd?.(commit);
+  };
+  const onStop = (commit: boolean) => (e: Event) => {
+    if ((e as PointerEvent).pointerId === pointerId) finish(commit);
+  };
+  const stopTarget = listen(target, [
+    [
+      'pointermove',
+      (e) => {
+        const pe = e as PointerEvent;
+
+        if (pe.pointerId === pointerId) {
+          onMove(inkPointIn(pe.clientX, pe.clientY, origin), pe, start);
+        }
+      },
+    ],
+    ['pointerup', onStop(true)],
+    ['pointercancel', onStop(false)],
+    ['lostpointercapture', onStop(false)],
+  ]);
+  const stopWin = listen(layer.ownerDocument.defaultView, [
+    ['blur', () => finish(false)],
+  ]);
+
+  return () => finish(false);
+};
+
+/** Unified Ink keyboard handler shared by `InkPlugin.on.keyDown` and `InkContent` doc listener. */
+export const handleInkKeyDown = ({
+  editable,
+  editor,
+  event,
+  getPainted,
+  getState,
+  layer,
+  onAnchorFlash,
+  onAnnounce,
+  onCancelPicker,
+  setPicked,
+  setTool,
+  swallowEmptyRemoves = false,
+  view,
+}: Readonly<{
+  editable?: HTMLElement | null;
+  editor: Editor;
+  event: KeyboardEvent | React.KeyboardEvent;
+  getPainted?: () => readonly InkPlacedItem[];
+  getState: () => Readonly<{
+    digitizedMode: InkDigitizedMode;
+    hidden: boolean;
+    picked: readonly string[];
+    tool: InkTool | null;
+  }>;
+  layer?: HTMLElement | null;
+  onAnchorFlash?: (rects: readonly InkBox[]) => void;
+  onAnnounce?: (message: string) => void;
+  onCancelPicker?: () => void;
+  setPicked: (ids: readonly string[]) => void;
+  setTool: (tool: InkTool | null) => void;
+  swallowEmptyRemoves?: boolean;
+  view: Editor;
+}>): boolean => {
+  if (!event.repeat) heldKeys.delete(view);
+  if (event.defaultPrevented || isComposingKeyEvent(event, view)) return false;
+
+  const isReadOnly =
+    view.read.view.isReadOnly() || readShownPreview(view) !== undefined;
+  let onInkSurface = false;
+
+  if (editable && layer) {
+    if (isForeignEditableTarget(event.target, editable)) return false;
+    const doc = layer.ownerDocument;
+    const { target } = event;
+    const container =
+      editable.closest('[data-slot="editor-container"]') ??
+      editable.parentElement;
+    const inOwn =
+      target instanceof Node &&
+      (layer.contains(target) ||
+        editable.contains(target) ||
+        Boolean(container?.contains(target)));
+    const onBody = target === doc.body || target === doc.documentElement;
+
+    if (!inOwn && !(onBody && isActiveInkView(doc, view))) return false;
+    onInkSurface =
+      target === layer ||
+      target === editable ||
+      (target instanceof Node && editable.contains(target)) ||
+      (onBody && isActiveInkView(doc, view));
+
+    const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
+    const mod = !event.altKey && event.metaKey !== event.ctrlKey;
+    const isUndo = mod && !event.shiftKey && key === 'z';
+    const isRedo =
+      mod &&
+      ((key === 'z' && event.shiftKey) ||
+        (event.ctrlKey && !event.shiftKey && key === 'y'));
+
+    if (isUndo || isRedo) {
+      if (isReadOnly || !editor.plugin(HistoryPlugin).installed) return false;
+      // native-override: route active Draw undo and redo to editor history while the editable is DOM-frozen
+      event.preventDefault();
+      event.stopPropagation();
+      if (isUndo) editor.api.history.undo();
+      else editor.api.history.redo();
+
+      return true;
+    }
+  }
+
+  if (event.altKey || event.ctrlKey || event.metaKey) return false;
+  const state = getState();
+
+  if (
+    onInkSurface &&
+    state.tool?.type === 'lasso' &&
+    !state.hidden &&
+    layer &&
+    getPainted
+  ) {
+    if (event.key === 'Tab') {
+      const originOf = (item: InkPlacedItem) => {
+        const pt = item.strokes?.[0]?.[0] ?? item.mark.samples[0];
+
+        return pt ? [pt[0] + item.dx, pt[1] + item.dy] : [0, 0];
+      };
+      const ordered = [...getPainted()].sort((a, b) => {
+        const [ax, ay] = originOf(a);
+        const [bx, by] = originOf(b);
+
+        return Math.abs(ay - by) > 6 ? ay - by : ax - bx;
+      });
+
+      if (ordered.length === 0) return false;
+      // native-override: cycle selected ink marks with Tab while Lasso mode owns focus
+      event.preventDefault();
+      event.stopPropagation();
+      const idx = state.picked[0]
+        ? ordered.findIndex((item) => item.mark.id === state.picked[0])
+        : -1;
+      const nextIdx =
+        idx < 0
+          ? event.shiftKey
+            ? ordered.length - 1
+            : 0
+          : (idx + (event.shiftKey ? -1 : 1) + ordered.length) % ordered.length;
+      const next = ordered[nextIdx];
+
+      if (!next) return false;
+      setPicked([next.mark.id]);
+      onAnnounce?.(
+        `Ink mark ${nextIdx + 1} of ${ordered.length}${next.mark.author ? ` by ${next.mark.author}` : ''}`
+      );
+
+      return true;
+    }
+
+    if (!isReadOnly && state.picked.length > 0) {
+      const step = event.shiftKey ? 16 : 4;
+      const dx =
+        event.key === 'ArrowLeft'
+          ? -step
+          : event.key === 'ArrowRight'
+            ? step
+            : 0;
+      const dy =
+        event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+
+      if (dx !== 0 || dy !== 0) {
+        // native-override: nudge selected ink marks with arrow keys instead of scrolling the page
+        event.preventDefault();
+        event.stopPropagation();
+        const pickedSet = new Set(state.picked);
+        const reanchored = reanchorPlacedMarks({
+          editor,
+          items: getPainted().filter((item) => pickedSet.has(item.mark.id)),
+          layer,
+          onAnchorFlash,
+          transform: (x, y) => [x + dx, y + dy],
+          view,
+        });
+
+        if (reanchored.length > 0) {
+          setPicked(reanchored);
+          onAnnounce?.(
+            `Moved ${reanchored.length} ink ${reanchored.length === 1 ? 'mark' : 'marks'}`
+          );
+        }
+
+        return true;
+      }
+    }
+  }
+
+  if (heldKeys.get(view) === event.key) {
+    // native-override: ignore repeated Escape or delete keys while an ink shortcut key is held down
+    event.preventDefault();
+    event.stopPropagation();
+
+    return true;
+  }
+  const removes = event.key === 'Backspace' || event.key === 'Delete';
+
+  if (
+    (!removes && event.key !== 'Escape') ||
+    (removes && isReadOnly) ||
+    !state.tool ||
+    state.hidden
+  ) {
+    return false;
+  }
+
+  const readInk = view.plugin(BaseInkPlugin).read;
+  const shown =
+    state.tool.type === 'lasso' && state.picked.length > 0
+      ? new Set(readInk.shownMarks().map((m) => m.id))
+      : null;
+  const picks = shown
+    ? state.picked.filter((id) => {
+        if (!readInk.mark(id)) return false;
+
+        return removes
+          ? shown.has(id) && readInk.canRemoveMark(id)
+          : shown.has(id) || state.digitizedMode !== 'hide';
+      })
+    : [];
+
+  if (picks.length === 0) {
+    if (!removes) {
+      heldKeys.set(view, event.key);
+      // native-override: exit active Draw on Escape and restore editable focus from the frozen ink layer
+      event.preventDefault();
+      event.stopPropagation();
+      requestInkExitFocus(view);
+      setTool(null);
+
+      return true;
+    }
+
+    return swallowEmptyRemoves;
+  }
+
+  heldKeys.set(view, event.key);
+  // native-override: clear or remove lasso-picked ink marks instead of triggering browser navigation
+  event.preventDefault();
+  event.stopPropagation();
+  onCancelPicker?.();
+  if (removes) {
+    editor.update((tx) => {
+      tx.plugin(BaseInkPlugin).remove(picks);
+    });
+  }
+  setPicked([]);
+
+  return true;
 };

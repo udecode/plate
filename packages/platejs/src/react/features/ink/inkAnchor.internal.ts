@@ -26,6 +26,7 @@ import {
   type InkSample,
 } from '../../../features/ink/lib';
 import { roundSample } from '../../../features/ink/lib/inkCodec.internal';
+import { unionBoxes } from '../../../features/ink/lib/inkGeometry.internal';
 import {
   inkTouchedWords,
   inkWords,
@@ -147,27 +148,6 @@ type MeasuredInkAnchorInternal = InkAnchorLayout &
     text: string;
     voids?: string;
   }>;
-
-const unionBoxes = (boxes: readonly InkBox[]): InkBox => {
-  let left = Number.POSITIVE_INFINITY;
-  let top = Number.POSITIVE_INFINITY;
-  let right = Number.NEGATIVE_INFINITY;
-  let bottom = Number.NEGATIVE_INFINITY;
-
-  for (const box of boxes) {
-    left = Math.min(left, box.left);
-    top = Math.min(top, box.top);
-    right = Math.max(right, box.left + box.width);
-    bottom = Math.max(bottom, box.top + box.height);
-  }
-
-  return {
-    height: bottom - top,
-    left,
-    top,
-    width: right - left,
-  };
-};
 
 const blockOffsetsToRange = (
   schema: Editor['read']['schema'],
@@ -668,7 +648,7 @@ const measureInkAnchorInternal = (
     : rawSegmentBoxes;
   const box = unionBoxes(segmentBoxes);
 
-  if (box.width <= 0 || box.height <= 0) return null;
+  if (!box || box.width <= 0 || box.height <= 0) return null;
 
   const wordSpans = inkWords(textBlock.text).flatMap(
     ([wordStart, wordEnd]): Array<readonly [number, number]> => {

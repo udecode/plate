@@ -32,14 +32,13 @@ import {
   readSealBoxes,
 } from './inkAnchorCapture.internal';
 import {
-  dispatchInkPassthrough,
+  editableOf,
   focusInkView,
   inkDraws,
   inkPressure,
   inkSamplesOf,
-  isStylusEraser,
-  isStylusTouch,
   markActiveInkView,
+  trySetPointerCapture,
 } from './inkInput.internal';
 import {
   inkBoxOf,
@@ -74,42 +73,17 @@ import {
 } from './inkShapes.internal';
 import { type InkLayoutChange, keepsLayouts } from './inkWatch.internal';
 
-type Point = InkPoint2D;
-type Entered = EnteredTextBlock;
-type EnteredVoid = EnteredVoidBlock;
-
 type Epoch = {
   readonly at: number;
-  readonly blocks: Entered[];
-  note: Entered | undefined;
+  readonly blocks: EnteredTextBlock[];
+  note: EnteredTextBlock | undefined;
   readonly samples: InkSample[];
   snapped: 'hold' | 'shift' | false;
   readonly start: number;
-  readonly voidBlock?: EnteredVoid;
+  readonly voidBlock?: EnteredVoidBlock;
 };
 
-const heldBy = (epoch: Epoch) =>
-  epoch.blocks.length > 0 || !epoch.note ? epoch.blocks : [epoch.note];
-
-const hasStylusTouch = (event: TouchEvent) =>
-  Array.from(event.changedTouches).some(isStylusTouch) ||
-  Array.from(event.touches).some(isStylusTouch);
-
-export const attachInkCapture = ({
-  editor,
-  fingerDraws = () => false,
-  highlightPreview,
-  holdPreviewUntilPaint = false,
-  layer,
-  onAnchorFlash,
-  onPenDown,
-  onStrokeEnd,
-  onStrokePoint,
-  preview,
-  ruler,
-  tool,
-  view,
-}: Readonly<{
+type InkCaptureOptions = Readonly<{
   editor: Editor;
   fingerDraws?: () => boolean;
   highlightPreview?: SVGPathElement;
@@ -123,7 +97,28 @@ export const attachInkCapture = ({
   ruler?: () => InkRulerState;
   tool: () => InkTool | null;
   view: Editor;
-}>) => {
+}>;
+
+const heldBy = (epoch: Epoch) =>
+  epoch.blocks.length > 0 || !epoch.note ? epoch.blocks : [epoch.note];
+
+const dirOf = (el: Element): 'ltr' | 'rtl' =>
+  getComputedStyle(el).direction === 'rtl' ? 'rtl' : 'ltr';
+
+export const createInkCaptureController = ({
+  editor,
+  fingerDraws = () => false,
+  highlightPreview,
+  holdPreviewUntilPaint = false,
+  layer,
+  onAnchorFlash,
+  onStrokeEnd,
+  onStrokePoint,
+  preview,
+  ruler,
+  tool,
+  view,
+}: InkCaptureOptions) => {
   let contact: {
     brush: InkBrush;
     pointerId: number;
@@ -132,35 +127,33 @@ export const attachInkCapture = ({
     tool: InkTool;
   } | null = null;
   let epoch: Epoch | null = null;
-  let blocks: Array<
-    Readonly<{ block: InkTextBlock; box: ReturnType<typeof inkBoxOf> }>
-  > | null = null;
+  let blocks: Array<Readonly<{ block: InkTextBlock; box: InkBox }>> | null =
+    null;
   let voidTargets: Array<
     Readonly<{
       block: InkVoidBlock;
-      box: ReturnType<typeof inkBoxOf> | undefined;
-      hitBox: ReturnType<typeof inkBoxOf> | undefined;
-      outer: ReturnType<typeof inkBoxOf>;
+      box: InkBox | undefined;
+      hitBox: InkBox | undefined;
+      outer: InkBox;
     }>
   > | null = null;
   let changedSinceCut = new Map<NodeKey, number>();
   let dropBefore = Number.NEGATIVE_INFINITY;
   let savedAt: number | undefined;
   let dwellTimer: ReturnType<typeof setTimeout> | null = null;
-  let dwellPoint: Point | null = null;
+  let dwellPoint: InkPoint2D | null = null;
   let pendingPreview = false;
   let pendingMarkId: string | null = null;
   let predictedSamples: InkSample[] = [];
+  let detached = false;
 
   const clearDwell = () => {
-    if (dwellTimer !== null) {
-      clearTimeout(dwellTimer);
-      dwellTimer = null;
-    }
+    if (dwellTimer !== null) clearTimeout(dwellTimer);
+    dwellTimer = null;
     dwellPoint = null;
   };
 
-  const scheduleDwell = (point: Point) => {
+  const scheduleDwell = (point: InkPoint2D) => {
     if (
       dwellPoint &&
       Math.hypot(point[0] - dwellPoint[0], point[1] - dwellPoint[1]) <=
@@ -173,29 +166,21 @@ export const attachInkCapture = ({
     dwellTimer = setTimeout(() => {
       dwellTimer = null;
       if (!contact || !epoch || epoch.snapped) return;
-
       const snapped = snapHeldStroke(epoch.samples);
 
       if (!snapped) return;
-
       epoch.samples.splice(0, epoch.samples.length, ...snapped);
       epoch.snapped = 'hold';
       draw();
     }, HOLD_SNAP_MS);
   };
 
-  const originOf = (): InkLayerOrigin | null => inkLayerOriginOf(layer);
-  const editableOf = (): HTMLElement | null => {
-    const rootKey = view.key([]);
-    const node = rootKey ? view.api.dom.resolveDOMNode(rootKey) : null;
-
-    return node instanceof HTMLElement ? node : null;
-  };
+  const originOf = () => inkLayerOriginOf(layer);
 
   const blocksAt = (origin: InkLayerOrigin) => {
     if (!blocks) {
-      const editable = editableOf();
-      const clipCache = new Map<Element, InkElementBoxes>();
+      const editable = editableOf(view);
+      const cache = new Map<Element, InkElementBoxes>();
 
       blocks = inkTextBlocks(view).flatMap((block) => {
         const box = clipCandidateBox(
@@ -203,7 +188,7 @@ export const attachInkCapture = ({
           inkBoxOf(block.element, origin),
           origin,
           editable,
-          clipCache
+          cache
         );
 
         return box ? [{ block, box }] : [];
@@ -215,32 +200,24 @@ export const attachInkCapture = ({
 
   const voidTargetsAt = (origin: InkLayerOrigin) => {
     if (!voidTargets) {
-      const editable = editableOf();
-      const clipCache = new Map<Element, InkElementBoxes>();
+      const editable = editableOf(view);
+      const cache = new Map<Element, InkElementBoxes>();
 
       voidTargets = inkVoidBlocks(view).flatMap((block) => {
-        const rawOuter = inkBoxOf(block.element, origin);
         const outer = clipCandidateBox(
           block.element,
-          rawOuter,
+          inkBoxOf(block.element, origin),
           origin,
           editable,
-          clipCache
+          cache
         );
 
         if (!outer) return [];
-
         const rawBox = inkVoidBoxOf(block.element, origin);
-        const hitBox =
-          rawBox &&
-          (clipCandidateBox(
-            block.element,
-            rawBox,
-            origin,
-            editable,
-            clipCache
-          ) ??
-            undefined);
+        const hitBox = rawBox
+          ? (clipCandidateBox(block.element, rawBox, origin, editable, cache) ??
+            undefined)
+          : undefined;
 
         return [{ block, box: rawBox, hitBox, outer }];
       });
@@ -249,13 +226,10 @@ export const attachInkCapture = ({
     return voidTargets;
   };
 
-  const voidTargetAt = (point: Point, origin: InkLayerOrigin) => {
+  const voidTargetAt = (point: InkPoint2D, origin: InkLayerOrigin) => {
     const targets = voidTargetsAt(origin);
     const visual = targets.find(
-      (target) =>
-        target.hitBox !== undefined &&
-        target.box !== undefined &&
-        pointInBox(point, target.hitBox)
+      (t) => t.hitBox && t.box && pointInBox(point, t.hitBox)
     );
 
     if (visual?.box) {
@@ -263,53 +237,39 @@ export const attachInkCapture = ({
         hit: {
           block: visual.block,
           box: visual.box,
-          direction:
-            getComputedStyle(visual.block.element).direction === 'rtl'
-              ? ('rtl' as const)
-              : ('ltr' as const),
+          direction: dirOf(visual.block.element),
         },
         kind: 'void' as const,
       };
     }
-    const outer = targets.find((target) => pointInBox(point, target.outer));
+    const outer = targets.find((t) => pointInBox(point, t.outer));
 
     if (!outer) return undefined;
-    if (outer.hitBox === undefined || outer.box === undefined) {
+    if (!outer.hitBox || !outer.box) {
       return { kind: 'outside-void-box' as const };
     }
-    if (blocksAt(origin).length === 0) {
-      return {
-        hit: {
-          block: outer.block,
-          box: outer.box,
-          direction:
-            getComputedStyle(outer.block.element).direction === 'rtl'
-              ? ('rtl' as const)
-              : ('ltr' as const),
-        },
-        kind: 'void' as const,
-      };
-    }
 
-    return undefined;
+    return blocksAt(origin).length === 0
+      ? {
+          hit: {
+            block: outer.block,
+            box: outer.box,
+            direction: dirOf(outer.block.element),
+          },
+          kind: 'void' as const,
+        }
+      : undefined;
   };
 
   const enter = (
     block: InkTextBlock,
     origin: InkLayerOrigin
-  ): Entered | undefined => {
+  ): EnteredTextBlock | undefined => {
     const live = measureInkBlock(block.element, block.text, origin);
 
     if (live) readSealBoxes(live);
 
-    return (
-      live && {
-        block,
-        direction:
-          getComputedStyle(block.element).direction === 'rtl' ? 'rtl' : 'ltr',
-        live,
-      }
-    );
+    return live && { block, direction: dirOf(block.element), live };
   };
 
   const clearPreview = () => {
@@ -326,64 +286,44 @@ export const attachInkCapture = ({
 
       return;
     }
-
     pendingPreview = false;
     pendingMarkId = null;
-
-    const activePreview =
+    const active =
       isInkHighlighter(contact.brush) && highlightPreview
         ? highlightPreview
         : preview;
-    const inactivePreview =
-      activePreview === preview ? highlightPreview : preview;
-    const previewSamples =
+    const inactive = active === preview ? highlightPreview : preview;
+    const samples =
       predictedSamples.length > 0 && !epoch.snapped
         ? [...epoch.samples, ...predictedSamples]
         : epoch.samples;
 
-    inactivePreview?.setAttribute('d', '');
-    activePreview.setAttribute('fill', contact.brush.color);
-    activePreview.setAttribute(
+    inactive?.setAttribute('d', '');
+    active.setAttribute('fill', contact.brush.color);
+    active.setAttribute(
       'opacity',
       String(effectiveInkBrushOpacity(contact.brush))
     );
-    activePreview.setAttribute(
+    active.setAttribute(
       'd',
-      inkOutline(previewSamples, contact.brush, { last: false })
+      inkOutline(samples, contact.brush, { last: false })
     );
   };
 
-  const nearestTo = (
-    [, y]: Point,
-    origin: InkLayerOrigin
-  ): Entered | undefined => {
-    const [nearest] = blocksAt(origin)
-      .map((candidate) => ({
-        ...candidate,
-        distance: Math.max(
-          candidate.box.top - y,
-          y - candidate.box.top - candidate.box.height,
-          0
-        ),
-      }))
-      .sort((a, b) => a.distance - b.distance);
+  const nearestTo = ([, y]: InkPoint2D, origin: InkLayerOrigin) => {
+    let best: InkTextBlock | undefined;
+    let bestDist = Infinity;
 
-    return nearest && enter(nearest.block, origin);
-  };
+    for (const { block, box } of blocksAt(origin)) {
+      const dist = Math.max(box.top - y, y - box.top - box.height, 0);
 
-  const anchorOf = (done: Epoch, brush: InkBrush) => {
-    const origin = originOf();
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = block;
+      }
+    }
 
-    return buildAnchoredCapture({
-      allowMargin: done.blocks.length === 0,
-      at: done.at,
-      blocksAtOrigin: () => (origin ? blocksAt(origin) : []),
-      brush,
-      enterBlock: (block) => (origin ? enter(block, origin) : undefined),
-      entered: heldBy(done),
-      samples: done.samples,
-      voidBlock: done.voidBlock,
-    });
+    return best && enter(best, origin);
   };
 
   const seal = (): boolean => {
@@ -392,10 +332,8 @@ export const attachInkCapture = ({
     const done = epoch;
 
     epoch = null;
-    if (!done) return false;
-
+    if (!done || !contact) return false;
     if (
-      contact &&
       contact.brush.opacity < 1 &&
       !done.snapped &&
       !done.voidBlock &&
@@ -407,49 +345,49 @@ export const attachInkCapture = ({
         done.blocks[0].live.box.top
       );
 
-      if (snapped) {
-        done.samples.splice(0, done.samples.length, ...snapped);
-      }
+      if (snapped) done.samples.splice(0, done.samples.length, ...snapped);
     }
 
-    if (
-      done.snapped &&
-      !done.voidBlock &&
-      contact &&
-      done.samples.length >= 2
-    ) {
-      const origin = originOf();
+    const origin = originOf();
+
+    if (done.snapped && !done.voidBlock && done.samples.length >= 2 && origin) {
       const radius = contact.brush.size / 2;
-      const points = done.samples.map(([x, y]): Point => [x, y]);
+      const points = done.samples.map(([x, y]): InkPoint2D => [x, y]);
 
-      if (origin) {
-        done.blocks.splice(
-          0,
-          done.blocks.length,
-          ...done.blocks.filter(({ live }) =>
-            footprintEnters(points, radius, live.box)
-          )
-        );
-        for (const { block, box } of blocksAt(origin)) {
-          if (
-            !done.blocks.some((entered) => entered.block.key === block.key) &&
-            footprintEnters(points, radius, box)
-          ) {
-            const entered = enter(block, origin);
+      done.blocks.splice(
+        0,
+        done.blocks.length,
+        ...done.blocks.filter(({ live }) =>
+          footprintEnters(points, radius, live.box)
+        )
+      );
+      for (const { block, box } of blocksAt(origin)) {
+        if (
+          !done.blocks.some((e) => e.block.key === block.key) &&
+          footprintEnters(points, radius, box)
+        ) {
+          const entered = enter(block, origin);
 
-            if (entered) done.blocks.push(entered);
-          }
+          if (entered) done.blocks.push(entered);
         }
-        if (done.blocks.length === 0 && !done.note) {
-          done.note = nearestTo(points[0], origin);
-        }
+      }
+      if (done.blocks.length === 0 && !done.note) {
+        done.note = nearestTo(points[0], origin);
       }
     }
 
-    const anchored = contact && anchorOf(done, contact.brush);
+    const anchored = buildAnchoredCapture({
+      allowMargin: done.blocks.length === 0,
+      at: done.at,
+      blocksAtOrigin: () => (origin ? blocksAt(origin) : []),
+      brush: contact.brush,
+      enterBlock: (block) => (origin ? enter(block, origin) : undefined),
+      entered: heldBy(done),
+      samples: done.samples,
+      voidBlock: done.voidBlock,
+    });
 
-    if (!contact || !anchored) return false;
-
+    if (!anchored) return false;
     const { flashRects, input, isEnclosure } = anchored;
     const by = contact.tool;
 
@@ -458,7 +396,6 @@ export const attachInkCapture = ({
 
       try {
         if (detached || tool() !== by) return;
-
         const tracked = editor.plugin(HistoryPlugin).installed;
         const joins = tracked && savedAt === editor.read.history().revision;
 
@@ -472,14 +409,10 @@ export const attachInkCapture = ({
         if (addedId !== null) {
           savedAt = tracked ? editor.read.history().revision : undefined;
           if (pendingPreview) pendingMarkId = addedId;
-          if (isEnclosure && flashRects.length > 0) {
-            onAnchorFlash?.(flashRects);
-          }
+          if (isEnclosure && flashRects.length > 0) onAnchorFlash?.(flashRects);
         }
       } finally {
-        if (addedId === null && pendingPreview) {
-          clearPreview();
-        }
+        if (addedId === null && pendingPreview) clearPreview();
       }
     });
 
@@ -491,6 +424,15 @@ export const attachInkCapture = ({
     changedSinceCut = new Map(
       [...changedSinceCut].filter(([, at]) => at > dropBefore)
     );
+  };
+
+  const cancel = () => {
+    clearDwell();
+    onStrokeEnd?.();
+    epoch = null;
+    contact = null;
+    changedSinceCut = new Map();
+    clearPreview();
   };
 
   const sealOnChange = () => {
@@ -509,22 +451,21 @@ export const attachInkCapture = ({
     open: Epoch,
     origin: InkLayerOrigin,
     change: InkLayoutChange
-  ) => {
-    if (open.voidBlock) {
-      const now = inkVoidBoxOf(open.voidBlock.block.element, origin);
+  ) =>
+    open.voidBlock
+      ? (() => {
+          const now = inkVoidBoxOf(open.voidBlock.block.element, origin);
 
-      return !now || !sameInkBox(open.voidBlock.box, now);
-    }
-
-    return heldBy(open).some(({ block, live }) =>
-      keepsLayouts(change)
-        ? !sameInkBox(live.box, inkBoxOf(block.element, origin))
-        : !sameInkLayout(
-            live,
-            measureInkBlock(block.element, block.text, origin)
-          )
-    );
-  };
+          return !now || !sameInkBox(open.voidBlock.box, now);
+        })()
+      : heldBy(open).some(({ block, live }) =>
+          keepsLayouts(change)
+            ? !sameInkBox(live.box, inkBoxOf(block.element, origin))
+            : !sameInkLayout(
+                live,
+                measureInkBlock(block.element, block.text, origin)
+              )
+        );
 
   const changedAt = (block: Pick<InkTextBlock, 'path'>) =>
     block.path.flatMap((_, at) => {
@@ -534,16 +475,22 @@ export const attachInkCapture = ({
       return time === undefined ? [] : [time];
     });
 
-  let detached = false;
+  const holdOrEnd = (event: PointerEvent) => {
+    if (event.pointerId !== contact?.pointerId) return false;
+    if (tool() === contact.tool) return true;
+    cancel();
+
+    return false;
+  };
 
   const appendSample = (
     open: Epoch,
     event: PointerEvent,
-    point: Point,
+    point: InkPoint2D,
     brush: InkBrush
   ) => {
-    const [last] = open.samples.slice(-1);
-    const nextPressure = inkPressure(
+    const last = open.samples.at(-1);
+    const nextP = inkPressure(
       event,
       last && {
         distance: Math.hypot(point[0] - last[0], point[1] - last[1]),
@@ -551,7 +498,7 @@ export const attachInkCapture = ({
       },
       brush.size
     );
-    const nextTime = Math.max(last?.[3] ?? 0, event.timeStamp - open.start);
+    const nextT = Math.max(last?.[3] ?? 0, event.timeStamp - open.start);
 
     if (
       open.samples.length > 0 &&
@@ -559,92 +506,88 @@ export const attachInkCapture = ({
     ) {
       clearDwell();
       if (event.shiftKey && open.snapped !== 'hold') open.snapped = 'shift';
-
       const first = open.samples[0];
-      const snappedEnd = snapAxisEndpoint([first[0], first[1]], point);
 
       open.samples.splice(
         0,
         open.samples.length,
-        ...buildStraightSamples(first, snappedEnd, nextPressure, nextTime)
+        ...buildStraightSamples(
+          first,
+          snapAxisEndpoint([first[0], first[1]], point),
+          nextP,
+          nextT
+        )
       );
 
       return;
     }
-    if (open.snapped === 'shift' && !event.shiftKey) {
-      open.snapped = false;
-    }
-    open.samples.push(
-      roundSample([point[0], point[1], nextPressure, nextTime])
-    );
+    if (open.snapped === 'shift' && !event.shiftKey) open.snapped = false;
+    open.samples.push(roundSample([point[0], point[1], nextP, nextT]));
     onStrokePoint?.(point[0], point[1], brush);
     if (!open.snapped) scheduleDwell(point);
+  };
+
+  const projectPoint = (
+    clientX: number,
+    clientY: number,
+    origin: InkLayerOrigin,
+    pickEdge: boolean
+  ): InkPoint2D => {
+    let [x, y] = inkPointIn(clientX, clientY, origin);
+    const r = ruler?.();
+
+    if (r?.visible && contact) {
+      if (pickEdge && contact.rulerEdge === undefined && !epoch) {
+        const hit = snapPointToInkRuler(x, y, r);
+
+        contact.rulerEdge = hit ? hit.edge : null;
+        if (hit) [x, y] = hit.point;
+      } else if (contact.rulerEdge === -1 || contact.rulerEdge === 1) {
+        [x, y] = projectPointToInkRulerEdge(x, y, r, contact.rulerEdge);
+      }
+    }
+
+    return [roundPixel(x), roundPixel(y)];
   };
 
   const take = (
     event: PointerEvent,
     origin: InkLayerOrigin,
-    initialVoid?: EnteredVoid
+    initialVoid?: EnteredVoidBlock
   ) => {
     if (!contact || event.timeStamp < dropBefore) return;
-
-    const [rawX, rawY] = inkPointIn(event.clientX, event.clientY, origin);
-    const rulerState = ruler?.();
-    let snappedX = rawX;
-    let snappedY = rawY;
-
-    if (rulerState?.visible) {
-      if (contact.rulerEdge === undefined && !epoch) {
-        const hit = snapPointToInkRuler(rawX, rawY, rulerState);
-
-        contact.rulerEdge = hit ? hit.edge : null;
-        if (hit) {
-          [snappedX, snappedY] = hit.point;
-        }
-      } else if (contact.rulerEdge === -1 || contact.rulerEdge === 1) {
-        [snappedX, snappedY] = projectPointToInkRulerEdge(
-          rawX,
-          rawY,
-          rulerState,
-          contact.rulerEdge
-        );
-      }
-    }
-    const point: Point = [roundPixel(snappedX), roundPixel(snappedY)];
-    const [previous] = epoch?.samples.slice(-1) ?? [];
-    const { brush } = contact;
-    const radius = brush.size / 2;
+    const point = projectPoint(event.clientX, event.clientY, origin, true);
+    const previous = epoch?.samples.at(-1);
 
     if (previous && previous[0] === point[0] && previous[1] === point[1]) {
       return;
     }
 
+    const { brush } = contact;
     const activeVoid = epoch?.voidBlock ?? initialVoid;
 
     if (activeVoid) {
-      const open = epoch ?? {
+      epoch ??= {
         at: Date.now(),
         blocks: [],
         note: undefined,
         samples: [],
-        snapped: false as const,
+        snapped: false,
         start: event.timeStamp,
         voidBlock: activeVoid,
       };
-
-      epoch = open;
-      appendSample(open, event, point, brush);
+      appendSample(epoch, event, point, brush);
 
       return;
     }
 
-    const entering = (segment: readonly Point[]) =>
+    const radius = brush.size / 2;
+    const entering = (seg: readonly InkPoint2D[]) =>
       blocksAt(origin).filter(
         ({ block, box }) =>
-          !epoch?.blocks.some((entered) => entered.block.key === block.key) &&
-          footprintEnters(segment, radius, box)
+          !epoch?.blocks.some((e) => e.block.key === block.key) &&
+          footprintEnters(seg, radius, box)
       );
-
     const changes = entering(
       previous ? [[previous[0], previous[1]], point] : [point]
     ).flatMap(({ block }) => changedAt(block));
@@ -656,19 +599,22 @@ export const attachInkCapture = ({
       if (event.timeStamp < dropBefore) return;
     }
 
-    const open = epoch ?? {
-      at: Date.now(),
-      blocks: [],
-      note: undefined,
-      samples: [],
-      snapped: false as const,
-      start: event.timeStamp,
-    };
-    const [last] = open.samples.slice(-1);
-    const segment: Point[] = last ? [[last[0], last[1]], point] : [point];
+    if (!epoch) {
+      epoch = {
+        at: Date.now(),
+        blocks: [],
+        note: undefined,
+        samples: [],
+        snapped: false,
+        start: event.timeStamp,
+      };
+    }
+    const open = epoch;
+    const last = open.samples.at(-1);
 
-    epoch = open;
-    for (const { block } of entering(segment)) {
+    for (const { block } of entering(
+      last ? [[last[0], last[1]], point] : [point]
+    )) {
       const entered = enter(block, origin);
 
       if (entered) open.blocks.push(entered);
@@ -676,179 +622,9 @@ export const attachInkCapture = ({
     if (open.samples.length === 0 && open.blocks.length === 0) {
       open.note = nearestTo(point, origin);
     }
-
     appendSample(open, event, point, brush);
   };
 
-  const cancel = () => {
-    clearDwell();
-    onStrokeEnd?.();
-    epoch = null;
-    contact = null;
-    changedSinceCut = new Map();
-    clearPreview();
-  };
-
-  const onTouch = (event: TouchEvent) => {
-    if (event.defaultPrevented || !event.cancelable || !tool()) return;
-    const stylus = hasStylusTouch(event);
-
-    // Let 2+ finger non-stylus gestures pass through for native pinch-zoom and pan.
-    if (!stylus && event.touches.length >= 2) return;
-    if (fingerDraws() || stylus) {
-      // native-override: block touch scroll and selection callouts during active stylus or finger-draw ink input
-      event.preventDefault();
-    }
-  };
-
-  const onPointerDown = (event: PointerEvent) => {
-    if (event.pointerType === 'pen') {
-      if (contact?.pointerType === 'touch') cancel();
-      onPenDown?.();
-    }
-    if (event.defaultPrevented) return;
-
-    const current = tool();
-
-    if (current?.type !== 'draw') return;
-
-    if (!inkDraws(event, contact !== null, fingerDraws())) return;
-
-    if (
-      contact === null &&
-      event.button === 0 &&
-      !isStylusEraser(event) &&
-      dispatchInkPassthrough(event, layer)
-    ) {
-      return;
-    }
-
-    const origin = originOf();
-
-    if (!origin) return;
-
-    voidTargets = null;
-    const voidHit = voidTargetAt(
-      inkPointIn(event.clientX, event.clientY, origin),
-      origin
-    );
-
-    if (voidHit?.kind === 'outside-void-box') {
-      // native-override: block pen or finger-draw scrolling over unloaded zero-size media placeholders
-      event.preventDefault();
-
-      return;
-    }
-
-    // native-override: keep active draw strokes from starting browser text selection, drags, or caret focus in the editable
-    event.preventDefault();
-    markActiveInkView(layer.ownerDocument, view);
-    clearPreview();
-    contact = {
-      brush: current.brush,
-      pointerId: event.pointerId,
-      pointerType: event.pointerType,
-      tool: current,
-    };
-    savedAt = undefined;
-    changedSinceCut = new Map();
-    dropBefore = Number.NEGATIVE_INFINITY;
-    try {
-      layer.setPointerCapture(event.pointerId);
-    } catch {
-      // Synthetic or ended pointers cannot be captured.
-    }
-    take(event, origin, voidHit?.hit);
-    draw();
-  };
-  const holdOrEnd = (event: PointerEvent) => {
-    if (event.pointerId !== contact?.pointerId) return false;
-    if (tool() === contact.tool) return true;
-    cancel();
-
-    return false;
-  };
-  const onPointerMove = (event: PointerEvent) => {
-    if (!holdOrEnd(event)) return;
-
-    predictedSamples = [];
-
-    const origin = originOf();
-
-    if (!origin) return;
-    if (epoch && heldMoved(epoch, origin, 'boxes')) {
-      blocks = null;
-      voidTargets = null;
-      sealOnChange();
-    }
-    for (const sample of inkSamplesOf(event)) {
-      if (!holdOrEnd(event)) return;
-      const sampleOrigin = originOf();
-
-      if (!sampleOrigin) return;
-      take(sample, sampleOrigin);
-    }
-    if (contact && epoch && !epoch.snapped) {
-      const predicted = event.getPredictedEvents?.() ?? [];
-
-      if (predicted.length > 0) {
-        const predOrigin = originOf();
-
-        if (predOrigin) {
-          const rulerState = ruler?.();
-          const base = epoch.samples.at(-1);
-          let prevX = base?.[0];
-          let prevY = base?.[1];
-          let prevP = base?.[2] ?? 0.5;
-          let prevT = base?.[3] ?? 0;
-
-          for (const candidate of predicted.slice(0, 6)) {
-            let [px, py] = inkPointIn(
-              candidate.clientX,
-              candidate.clientY,
-              predOrigin
-            );
-
-            if (
-              rulerState?.visible &&
-              (contact.rulerEdge === -1 || contact.rulerEdge === 1)
-            ) {
-              [px, py] = projectPointToInkRulerEdge(
-                px,
-                py,
-                rulerState,
-                contact.rulerEdge
-              );
-            }
-            const rx = roundPixel(px);
-            const ry = roundPixel(py);
-
-            if (prevX === rx && prevY === ry) continue;
-
-            const dist =
-              prevX === undefined || prevY === undefined
-                ? 0
-                : Math.hypot(rx - prevX, ry - prevY);
-            const nextP = inkPressure(
-              candidate,
-              prevX === undefined
-                ? undefined
-                : { distance: dist, pressure: prevP },
-              contact.brush.size
-            );
-            const nextT = Math.max(prevT, candidate.timeStamp - epoch.start);
-
-            predictedSamples.push(roundSample([rx, ry, nextP, nextT]));
-            prevX = rx;
-            prevY = ry;
-            prevP = nextP;
-            prevT = nextT;
-          }
-        }
-      }
-    }
-    draw();
-  };
   const finishContact = (event: PointerEvent, focusOnMouse: boolean) => {
     if (!holdOrEnd(event)) return;
     let sealed = false;
@@ -861,22 +637,11 @@ export const attachInkCapture = ({
       sealed = seal();
     } finally {
       contact = null;
-      if (!holdPreviewUntilPaint || !sealed) {
-        clearPreview();
-      }
+      if (!holdPreviewUntilPaint || !sealed) clearPreview();
     }
     if (focusOnMouse && event.pointerType === 'mouse') {
       focusInkView(view, layer);
     }
-  };
-  const onPointerUp = (event: PointerEvent) => {
-    finishContact(event, true);
-  };
-  const onLostPointerCapture = (event: PointerEvent) => {
-    finishContact(event, false);
-  };
-  const onPointerCancel = (event: PointerEvent) => {
-    if (event.pointerId === contact?.pointerId) cancel();
   };
 
   const unsubscribe = view.subscribeCommit(({ changed }) => {
@@ -888,7 +653,6 @@ export const attachInkCapture = ({
 
       return;
     }
-
     const paths = changed.paths(view.read.view.root());
 
     if (paths.length === 0) return;
@@ -910,7 +674,6 @@ export const attachInkCapture = ({
 
       return;
     }
-
     const time = performance.now();
 
     for (const path of paths) {
@@ -930,13 +693,6 @@ export const attachInkCapture = ({
       if (contact && readShownPreview(view) !== undefined) cancel();
     }
   );
-  layer.addEventListener('touchstart', onTouch, { passive: false });
-  layer.addEventListener('touchmove', onTouch, { passive: false });
-  layer.addEventListener('pointerdown', onPointerDown);
-  layer.addEventListener('pointermove', onPointerMove);
-  layer.addEventListener('pointerup', onPointerUp);
-  layer.addEventListener('pointercancel', onPointerCancel);
-  layer.addEventListener('lostpointercapture', onLostPointerCapture);
 
   return {
     cancel,
@@ -948,14 +704,8 @@ export const attachInkCapture = ({
       cancel();
       unsubscribe();
       unsubscribeView();
-      layer.removeEventListener('touchstart', onTouch);
-      layer.removeEventListener('touchmove', onTouch);
-      layer.removeEventListener('pointerdown', onPointerDown);
-      layer.removeEventListener('pointermove', onPointerMove);
-      layer.removeEventListener('pointerup', onPointerUp);
-      layer.removeEventListener('pointercancel', onPointerCancel);
-      layer.removeEventListener('lostpointercapture', onLostPointerCapture);
     },
+    hasContact: () => contact !== null,
     layoutChanged: (change: InkLayoutChange) => {
       blocks = null;
       voidTargets = null;
@@ -964,15 +714,107 @@ export const attachInkCapture = ({
 
         return;
       }
-
       const origin = originOf();
 
       if (!origin || heldMoved(epoch, origin, change)) sealOnChange();
     },
+    onLostPointerCapture: (event: PointerEvent) => finishContact(event, false),
     onPainted: () => {
-      if (pendingPreview && pendingMarkId !== null) {
-        clearPreview();
-      }
+      if (pendingPreview && pendingMarkId !== null) clearPreview();
     },
+    onPointerCancel: (event: PointerEvent) => {
+      if (event.pointerId === contact?.pointerId) cancel();
+    },
+    onPointerDown: (event: PointerEvent): boolean => {
+      const current = tool();
+
+      if (
+        current?.type !== 'draw' ||
+        !inkDraws(event, contact !== null, fingerDraws())
+      ) {
+        return false;
+      }
+      const origin = originOf();
+
+      if (!origin) return false;
+      voidTargets = null;
+      const voidHit = voidTargetAt(
+        inkPointIn(event.clientX, event.clientY, origin),
+        origin
+      );
+
+      if (voidHit?.kind === 'outside-void-box') {
+        // native-override: block pen or finger-draw scrolling over unloaded zero-size media placeholders
+        event.preventDefault();
+
+        return true;
+      }
+      // native-override: keep active draw strokes from starting browser text selection, drags, or caret focus in the editable
+      event.preventDefault();
+      markActiveInkView(layer.ownerDocument, view);
+      clearPreview();
+      contact = {
+        brush: current.brush,
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        tool: current,
+      };
+      savedAt = undefined;
+      changedSinceCut = new Map();
+      dropBefore = Number.NEGATIVE_INFINITY;
+      trySetPointerCapture(layer, event.pointerId);
+      take(event, origin, voidHit?.hit);
+      draw();
+
+      return true;
+    },
+    onPointerMove: (event: PointerEvent) => {
+      if (!holdOrEnd(event)) return;
+      predictedSamples = [];
+      const origin = originOf();
+
+      if (!origin) return;
+      if (epoch && heldMoved(epoch, origin, 'boxes')) {
+        blocks = null;
+        voidTargets = null;
+        sealOnChange();
+      }
+      for (const sample of inkSamplesOf(event)) {
+        if (!holdOrEnd(event)) return;
+        take(sample, origin);
+      }
+      if (contact && epoch && !epoch.snapped) {
+        let prev = epoch.samples.at(-1);
+
+        for (const cand of (event.getPredictedEvents?.() ?? []).slice(0, 6)) {
+          const [rx, ry] = projectPoint(
+            cand.clientX,
+            cand.clientY,
+            origin,
+            false
+          );
+
+          if (prev && prev[0] === rx && prev[1] === ry) continue;
+          const next = roundSample([
+            rx,
+            ry,
+            inkPressure(
+              cand,
+              prev && {
+                distance: Math.hypot(rx - prev[0], ry - prev[1]),
+                pressure: prev[2],
+              },
+              contact.brush.size
+            ),
+            Math.max(prev?.[3] ?? 0, cand.timeStamp - epoch.start),
+          ]);
+
+          predictedSamples.push(next);
+          prev = next;
+        }
+      }
+      draw();
+    },
+    onPointerUp: (event: PointerEvent) => finishContact(event, true),
   };
 };
