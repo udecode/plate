@@ -2896,26 +2896,26 @@ export function DiscussionPanelSuggestion({
   };
 
   return (
-    <div
-      className={cn(
-        'px-4 py-3.5 transition-colors hover:bg-accent/40',
-        active &&
-          'bg-accent/55 ring-1 ring-foreground/25 ring-inset hover:bg-accent/55 dark:ring-foreground/30',
-        className
-      )}
-      data-active={active ? 'true' : undefined}
-      onFocusCapture={handleActivate}
-      onPointerDownCapture={handleActivate}
-      ref={containerRef}
-    >
-      <SuggestionDiscussionCard
-        createdAt={createdAt}
-        group={group}
-        onDecisionApplied={() => {
-          if (active) setActiveId(null);
-        }}
-        threadIds={threadIds}
-      />
+    <div className={cn('px-2 py-1.5', className)} ref={containerRef}>
+      <div
+        className={cn(
+          'rounded-lg px-2.5 py-2.5 transition-colors hover:bg-accent/40',
+          active &&
+            'bg-accent/55 ring-1 ring-foreground/25 ring-inset hover:bg-accent/55 dark:ring-foreground/30'
+        )}
+        data-active={active ? 'true' : undefined}
+        onFocusCapture={handleActivate}
+        onPointerDownCapture={handleActivate}
+      >
+        <SuggestionDiscussionCard
+          createdAt={createdAt}
+          group={group}
+          onDecisionApplied={() => {
+            if (active) setActiveId(null);
+          }}
+          threadIds={threadIds}
+        />
+      </div>
     </div>
   );
 }

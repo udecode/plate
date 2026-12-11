@@ -632,31 +632,32 @@ function DiscussionPanelThreadCard({
   };
 
   return (
-    <div
-      className={cn(
-        'px-4 py-3.5 transition-colors hover:bg-accent/40',
-        isActive &&
-          'bg-accent/55 ring-1 ring-foreground/25 ring-inset hover:bg-accent/55 dark:ring-foreground/30',
-        isResolved && 'opacity-75 hover:opacity-100',
-        isPageComment && '[&_[data-comment-excerpt]]:hidden',
-        className
-      )}
-      data-active={isActive ? 'true' : undefined}
-      data-page-comment={isPageComment ? '' : undefined}
-      onFocusCapture={handleActivate}
-      onPointerDownCapture={handleActivate}
-    >
-      {isPageComment && (
-        <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
-          Page comment
-        </div>
-      )}
-      <CommentThreadCard
-        id={id}
-        onThreadAction={(action, threadId) =>
-          announceCommentThreadAction(editor, action, threadId)
-        }
-      />
+    <div className={cn('px-2 py-1.5', className)}>
+      <div
+        className={cn(
+          'rounded-lg px-2.5 py-2.5 transition-colors hover:bg-accent/40',
+          isActive &&
+            'bg-accent/55 ring-1 ring-foreground/25 ring-inset hover:bg-accent/55 dark:ring-foreground/30',
+          isResolved && 'opacity-75 hover:opacity-100',
+          isPageComment && '[&_[data-comment-excerpt]]:hidden'
+        )}
+        data-active={isActive ? 'true' : undefined}
+        data-page-comment={isPageComment ? '' : undefined}
+        onFocusCapture={handleActivate}
+        onPointerDownCapture={handleActivate}
+      >
+        {isPageComment && (
+          <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+            Page comment
+          </div>
+        )}
+        <CommentThreadCard
+          id={id}
+          onThreadAction={(action, threadId) =>
+            announceCommentThreadAction(editor, action, threadId)
+          }
+        />
+      </div>
     </div>
   );
 }

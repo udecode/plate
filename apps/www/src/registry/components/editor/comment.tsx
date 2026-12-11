@@ -1020,7 +1020,7 @@ function CommentBody({ body }: { body: Value }) {
 
   return (
     <EditorView
-      className="min-h-0 w-auto grow px-0 py-1 text-sm"
+      className="min-h-0 w-auto grow px-0 py-0 text-sm"
       document={document}
       editor={getCommentBodyEditor()}
       variant="comment"
@@ -1335,7 +1335,11 @@ function CommentMessageRow({
   };
 
   return (
-    <div aria-busy={saving} data-comment-message={message.id}>
+    <div
+      aria-busy={saving}
+      className={cn(index > 0 && 'mt-2.5')}
+      data-comment-message={message.id}
+    >
       <div className="flex min-h-6 items-center gap-2">
         <Avatar className="size-5 shrink-0">
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
@@ -1519,7 +1523,9 @@ function CommentMessageRow({
         </p>
       )}
 
-      <div className="relative my-1 ps-7">
+      <div
+        className={cn('relative mb-1 ps-7', showExcerpt ? 'mt-1.5' : 'mt-1')}
+      >
         {!isLast && (
           <div className="absolute start-[9px] top-0 h-full w-0.5 shrink-0 bg-muted" />
         )}
