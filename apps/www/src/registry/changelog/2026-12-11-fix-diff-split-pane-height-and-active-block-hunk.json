@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-fix-diff-split-pane-height-and-active-block-hunk",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-fix-diff-split-pane-height-and-active-block-hunk.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix split diff pane stretching and unified active block hunk parity",
+  "targets": [
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-diff-fix-split-pane-stretching-bbfdddcc",
+      "kind": "fix",
+      "summary": "Stretch Split diff panes to match trailing hatched spacers and highlight whole inserted or deleted blocks at the block row in Unified view.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["diff"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-fix-diff-split-pane-height-and-active-block-hunk",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

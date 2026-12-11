@@ -96,12 +96,14 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-editor-insert/50',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-transparent',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:rounded-xs',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:px-1.5',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:bg-editor-delete/10',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:opacity-70',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-editor-delete/50',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-transparent',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:rounded-xs',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-dotted',
@@ -156,8 +158,10 @@ const activeHunkClassName = [
   '[&_[data-diff-kind][data-diff-active-hunk=true]]:px-1',
 ].join(' ');
 
-const diffContentClassName =
-  'min-h-28 rounded-md border p-3 text-sm outline-none [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&>:first-child_h4]:mt-0 [&>:first-child_h5]:mt-0 [&>:first-child_h6]:mt-0';
+const diffEditorBaseClassName =
+  'min-h-28 p-3 text-sm outline-none [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&>:first-child_h4]:mt-0 [&>:first-child_h5]:mt-0 [&>:first-child_h6]:mt-0';
+
+const diffContentClassName = `rounded-md border ${diffEditorBaseClassName}`;
 
 const effectLabels: Record<ComparisonEffect['kind'], string> = {
   delete: 'Deletion',
@@ -970,13 +974,26 @@ const collectInlineHunks = (
   );
   const markedSet = new Set(marked);
   const hasMarkedDescendant = new Set<HTMLElement>();
+  const hasMarkedBlockDescendant = new Set<HTMLElement>();
+  const isBlockElement = (element: HTMLElement) =>
+    element.getAttribute('data-editor-node') === 'element' &&
+    !element.hasAttribute('data-editor-inline');
+  const isWholeBlockChange = (element: HTMLElement) => {
+    const kinds = (element.getAttribute('data-editor-authored-kind') ?? '')
+      .trim()
+      .split(/\s+/u);
+
+    return kinds.includes('insert') || kinds.includes('delete');
+  };
 
   for (const element of marked) {
+    const elementIsBlock = isBlockElement(element);
     let ancestor = element.parentElement;
 
     while (ancestor && ancestor !== container) {
       if (markedSet.has(ancestor)) {
         hasMarkedDescendant.add(ancestor);
+        if (elementIsBlock) hasMarkedBlockDescendant.add(ancestor);
       }
       ancestor = ancestor.parentElement;
     }
@@ -984,11 +1001,12 @@ const collectInlineHunks = (
 
   const leafMarked = new Set(
     marked.filter((element) => {
-      const isBlock =
-        element.getAttribute('data-editor-node') === 'element' &&
-        !element.hasAttribute('data-editor-inline');
+      if (!isBlockElement(element)) return true;
 
-      return !isBlock || !hasMarkedDescendant.has(element);
+      return (
+        !hasMarkedDescendant.has(element) ||
+        (isWholeBlockChange(element) && !hasMarkedBlockDescendant.has(element))
+      );
     })
   );
   const hunks: HTMLElement[][] = [];
@@ -1002,13 +1020,20 @@ const collectInlineHunks = (
     if (ancestor && ancestor !== container) continue;
 
     const current = hunks.at(-1);
-    let sibling = current?.at(-1)?.nextSibling ?? null;
+    const previous = current?.at(-1);
+    let sibling = previous?.nextSibling ?? null;
 
     while (sibling && sibling !== element && isInlineZeroWidth(sibling)) {
       sibling = sibling.nextSibling;
     }
 
-    if (current && sibling === element) {
+    if (
+      current &&
+      previous &&
+      !isBlockElement(previous) &&
+      !isBlockElement(element) &&
+      sibling === element
+    ) {
       current.push(element);
     } else {
       hunks.push([element]);
@@ -2043,7 +2068,7 @@ function SplitDiffView({
     <div
       ref={setContainer}
       className={cn(
-        'grid grid-cols-2 gap-3',
+        'grid grid-cols-2 items-stretch gap-3',
         activeHunkClassName,
         foldClassName
       )}
@@ -2064,15 +2089,15 @@ function SplitDiffView({
               {label}
             </div>
             <div
-              className="relative flex-1"
+              className="relative flex-1 rounded-md border"
               data-slot="document-diff-pane-content"
             >
               <EditorRoot editor={splitViews[pane]} readOnly>
                 <EditorContent
                   aria-label={`${label} document`}
                   className={cn(
-                    'h-full overflow-x-auto',
-                    diffContentClassName,
+                    'overflow-x-auto',
+                    diffEditorBaseClassName,
                     splitDiffClassName,
                     contentClassName
                   )}
