@@ -185,7 +185,7 @@ export function DocsLaneSwitcher({
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-(--radix-popover-trigger-width) p-1"
+        className="w-64 min-w-(--radix-popover-trigger-width) p-1"
         sideOffset={6}
       >
         <nav

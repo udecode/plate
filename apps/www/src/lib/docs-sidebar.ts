@@ -174,6 +174,13 @@ export function selectDocsSidebar(
   };
 }
 
+export function entersNestedRoot(
+  sidebar: DocsSidebar | undefined,
+  href: string
+) {
+  return Boolean(sidebar && findNestedRoot(sidebar, href));
+}
+
 export function isMainDocsHref(sidebar: DocsSidebar | undefined, href: string) {
   if (!sidebar) return false;
 

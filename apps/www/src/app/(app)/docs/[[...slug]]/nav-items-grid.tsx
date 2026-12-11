@@ -1,10 +1,9 @@
 'use client';
 
-import { CircleDashedIcon } from 'lucide-react';
+import { FileTextIcon } from 'lucide-react';
 import Link from 'next/link';
 import { createElement, useMemo, useState } from 'react';
 
-import { DocBreadcrumb } from '@/app/(app)/docs/[[...slug]]/doc-breadcrumb';
 import { Icons } from '@/components/icons';
 import { H3 } from '@/components/typography';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
@@ -14,7 +13,6 @@ import { useDedupeNavItems } from '@/hooks/use-dedupe-nav-items';
 import { useLocale } from '@/hooks/useLocale';
 import {
   getDocsCategoryGroups,
-  getDocSections,
   getDocsNavMeta,
   getLocalizedNavTitle,
   normalizeDocsHref,
@@ -25,6 +23,36 @@ import { hrefWithLocale } from '@/lib/withLocale';
 import type { SidebarNavItem } from '@/types/nav';
 
 import { failInvariant } from '../../../../lib/failInvariant';
+
+const CATEGORY_HEADERS: Record<
+  string,
+  { description: string; descriptionCn: string; title: string; titleCn: string }
+> = {
+  api: {
+    description: 'Browse Plate core, React, and document APIs.',
+    descriptionCn: '浏览 Plate 核心、React 与文档 API。',
+    title: 'API',
+    titleCn: 'API',
+  },
+  component: {
+    description: 'Browse copied Plate UI registry components.',
+    descriptionCn: '浏览可复制的 Plate UI 组件。',
+    title: 'Components',
+    titleCn: '组件',
+  },
+  example: {
+    description: 'Browse runnable Plate integration examples.',
+    descriptionCn: '浏览可运行的 Plate 集成示例。',
+    title: 'Examples',
+    titleCn: '示例',
+  },
+  plugin: {
+    description: 'Browse headless editor plugins and behaviors.',
+    descriptionCn: '浏览无头编辑器功能与行为插件。',
+    title: 'Plugins',
+    titleCn: '插件',
+  },
+};
 
 const CATEGORY_INDEX_HREFS = new Set([
   '/docs/api',
@@ -110,7 +138,7 @@ export function NavItemCard({
   item: SidebarNavItem;
 }) {
   const locale = useLocale();
-  const Icon = getDocIcon(item, category) ?? CircleDashedIcon;
+  const Icon = getDocIcon(item, category) ?? FileTextIcon;
   const title = getLocalizedNavTitle(item, locale);
   const description = getResolvedDescription(item);
 
@@ -182,71 +210,92 @@ export function NavItemsGrid({
       .filter((group) => group.items && flattenItems(group.items).length > 0);
   }, [filter, items, showFilter]);
 
+  const header = CATEGORY_HEADERS[category];
+  const pageTitle = header
+    ? locale === 'cn'
+      ? header.titleCn
+      : header.title
+    : undefined;
+  const pageDescription = header
+    ? locale === 'cn'
+      ? header.descriptionCn
+      : header.description
+    : undefined;
+
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-6 lg:py-8">
-      <div className="mb-8 flex flex-wrap items-center gap-3">
-        <div className="font-bold">
-          <DocBreadcrumb
-            value={category}
-            placeholder="Search"
-            items={getDocSections()}
-          />
-        </div>
+    <div className="flex min-w-0 flex-1 flex-col">
+      <div className="h-(--top-spacing) shrink-0" />
+      <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-6 lg:py-8">
+        {pageTitle ? (
+          <div className="mb-6 flex flex-col gap-2">
+            <h1 className="scroll-m-24 font-semibold text-[28px] leading-tight tracking-[-0.02em] text-balance sm:text-3xl">
+              {pageTitle}
+            </h1>
+            {pageDescription ? (
+              <p className="max-w-[75ch] text-[1.05rem] text-muted-foreground sm:text-balance sm:text-base">
+                {pageDescription}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {showFilter && (
-          <Input
-            className={cn(
-              'h-9 max-w-xs rounded-lg bg-muted/50 px-3 py-1 text-sm text-foreground shadow-none focus-visible:ring-transparent'
-            )}
-            value={filter}
-            onChange={(e) => {
-              setFilter(e.target.value);
-            }}
-            placeholder="Filter..."
-          />
+          <div className="mb-8">
+            <Input
+              className="h-9 w-full rounded-lg bg-muted/50 px-3 py-1 text-sm text-foreground shadow-none focus-visible:ring-transparent sm:max-w-xs"
+              value={filter}
+              onChange={(e) => {
+                setFilter(e.target.value);
+              }}
+              placeholder="Filter..."
+            />
+          </div>
         )}
-      </div>
-      <div className="space-y-12">
-        {filteredItems.map((group) => {
-          const cards = group.items ? flattenItems(group.items) : [];
+        <div className="space-y-12">
+          {filteredItems.map((group, groupIndex) => {
+            const cards = group.items ? flattenItems(group.items) : [];
 
-          if (cards.length === 0) return null;
+            if (cards.length === 0) return null;
 
-          const groupId = group.title?.toLowerCase().replaceAll(' ', '-');
+            const groupTitle = getLocalizedNavTitle(group, locale);
+            const hideDuplicateHeading =
+              groupIndex === 0 && Boolean(pageTitle) && groupTitle === pageTitle;
+            const groupId = group.title?.toLowerCase().replaceAll(' ', '-');
 
-          return (
-            <div key={group.title ?? group.items?.[0]?.href}>
-              {group.title && (
-                <div className="group relative">
-                  <H3 id={groupId} className="mt-0 mb-4 scroll-mt-20">
-                    <a
-                      className={cn(
-                        'opacity-0 hover:opacity-100 [@media(hover:hover)]:[.group:hover_&]:opacity-100'
-                      )}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                      }}
-                      href={`#${groupId}`}
-                    >
-                      <div className="absolute top-1/2 -left-5 -translate-y-1/2 pr-1 leading-none">
-                        <Icons.pragma className="size-4 text-muted-foreground" />
-                      </div>
-                    </a>
-                    {getLocalizedNavTitle(group, locale)}
-                  </H3>
+            return (
+              <div key={group.title ?? group.items?.[0]?.href}>
+                {group.title && !hideDuplicateHeading && (
+                  <div className="group relative">
+                    <H3 id={groupId} className="mt-0 mb-4 scroll-mt-20">
+                      <a
+                        className={cn(
+                          'opacity-0 hover:opacity-100 [@media(hover:hover)]:[.group:hover_&]:opacity-100'
+                        )}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                        }}
+                        href={`#${groupId}`}
+                      >
+                        <div className="absolute top-1/2 -left-5 -translate-y-1/2 pr-1 leading-none">
+                          <Icons.pragma className="size-4 text-muted-foreground" />
+                        </div>
+                      </a>
+                      {groupTitle}
+                    </H3>
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {cards.map((item) => (
+                    <NavItemCard
+                      key={item.href}
+                      category={category}
+                      item={item}
+                    />
+                  ))}
                 </div>
-              )}
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                {cards.map((item) => (
-                  <NavItemCard
-                    key={item.href}
-                    category={category}
-                    item={item}
-                  />
-                ))}
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </div>
   );

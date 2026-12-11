@@ -8,6 +8,8 @@ import {
   Copy,
   FileText,
   Link2,
+  MessageSquareText,
+  MessagesSquare,
   Terminal,
 } from 'lucide-react';
 import * as React from 'react';
@@ -29,9 +31,6 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { cn } from '@/lib/utils';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-
-import { Icons } from './icons';
 
 const DOCS_GITHUB_BRANCH = process.env.NEXT_PUBLIC_DOCS_BRANCH || 'next';
 
@@ -104,13 +103,13 @@ const menuItems = [
   {
     getHref: (context: DocsCopyPageItemContext) =>
       getLLMPromptUrl('https://claude.ai/new', context),
-    icon: PlateAiIcon,
+    icon: MessageSquareText,
     key: 'claude',
     label: 'Ask in Claude',
   },
   {
     getHref: () => DISCORD_URL,
-    icon: Icons.discord,
+    icon: MessagesSquare,
     key: 'discord',
     label: 'Ask in Discord',
   },
@@ -165,7 +164,7 @@ function DocsCopyPageTrigger({
         className
       )}
     >
-      <ChevronDown className="rotate-180 sm:rotate-0" />
+      <ChevronDown />
       <span className="sr-only">Open page options</span>
     </Button>
   );

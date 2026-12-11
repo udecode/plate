@@ -22,32 +22,6 @@ type DocsMetaOverlay = {
   sections?: Record<string, string>;
 };
 
-const DOC_SECTIONS: SidebarNavItem[] = [
-  {
-    items: [
-      { href: '/docs', title: 'Docs', titleCn: '文档', value: 'guide' },
-      {
-        href: '/docs/plugins',
-        title: 'Plugins',
-        titleCn: '插件',
-        value: 'plugin',
-      },
-      {
-        href: '/docs/components',
-        title: 'Components',
-        titleCn: '组件',
-        value: 'component',
-      },
-      {
-        href: '/docs/api',
-        title: 'API Reference',
-        titleCn: 'API 参考',
-        value: 'api',
-      },
-    ],
-  },
-];
-
 const EXAMPLE_FALLBACK_GROUPS: SidebarNavItem[] = [
   {
     items: [
@@ -113,10 +87,6 @@ export function getDocsNavMeta(href: string) {
 
 export function getDocsSectionTitleCn(title: string) {
   return docsOverlay.sections?.[title];
-}
-
-export function getDocSections() {
-  return DOC_SECTIONS;
 }
 
 export function getSidebarSectionCategory(

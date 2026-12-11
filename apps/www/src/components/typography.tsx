@@ -305,8 +305,8 @@ export const Pre = ({
     <Comp
       className={cn(
         'max-h-[650px] w-full min-w-0 max-w-full overflow-x-auto bg-code py-4 leading-5 text-code-foreground *:[code]:border-0 *:[code]:bg-inherit *:[code]:p-0',
-        !showLineNumbers && (__rawString__ ? 'pr-12 pl-4' : 'px-4'),
-        'has-[[data-highlighted-line]]:px-0 has-[[data-line-numbers]]:px-0',
+        __rawString__ ? 'pr-12 pl-4' : 'px-4',
+        'has-[[data-highlighted-line]]:px-0 has-[[data-line-numbers]_[data-line]]:px-0',
         'data-prompt' in props && 'pr-10 pl-3',
         __withMeta__ ? 'mb-0 rounded-none' : 'relative mt-6 mb-4 rounded-lg',
         className

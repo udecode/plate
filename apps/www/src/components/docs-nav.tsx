@@ -31,6 +31,7 @@ import {
 } from '@/lib/docs-nav-scroll';
 import {
   type DocsSidebar,
+  entersNestedRoot,
   isDocsNavItemExpanded,
   selectDocsSidebar,
 } from '@/lib/docs-sidebar';
@@ -175,6 +176,7 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
               key={getSectionKey(section, index)}
               pathname={normalizedPathname}
               section={section}
+              sidebar={view.backLink ? undefined : sidebar}
             />
           ))}
         </div>
@@ -186,9 +188,11 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
 function DocsNavGroup({
   pathname,
   section,
+  sidebar,
 }: {
   pathname: string;
   section: SidebarNavItem;
+  sidebar?: DocsSidebar;
 }) {
   const locale = useLocale();
   const sectionTitle = getLocalizedNavTitle(section, locale);
@@ -204,7 +208,11 @@ function DocsNavGroup({
       ) : null}
 
       <SidebarGroupContent>
-        <DocsNavItems items={section.items} pathname={pathname} />
+        <DocsNavItems
+          items={section.items}
+          pathname={pathname}
+          sidebar={sidebar}
+        />
       </SidebarGroupContent>
     </SidebarGroup>
   );
@@ -214,10 +222,12 @@ function DocsNavItems({
   depth = 0,
   items,
   pathname,
+  sidebar,
 }: {
   items: SidebarNavItem[];
   pathname: string;
   depth?: number;
+  sidebar?: DocsSidebar;
 }) {
   const locale = useLocale();
 
@@ -251,6 +261,7 @@ function DocsNavItems({
                 depth={depth + 1}
                 items={item.items}
                 pathname={pathname}
+                sidebar={sidebar}
               />
             </SidebarMenuItem>
           );
@@ -258,7 +269,15 @@ function DocsNavItems({
 
         return (
           <SidebarMenuItem key={key}>
-            <DocsNavItem current={current} expanded={expanded} item={item} />
+            <DocsNavItem
+              current={current}
+              expanded={expanded}
+              item={item}
+              opensRoot={Boolean(
+                item.opensRoot ||
+                (item.href && entersNestedRoot(sidebar, item.href))
+              )}
+            />
 
             {current && item.href ? (
               <ActivePageInlineToc href={item.href} />
@@ -269,6 +288,7 @@ function DocsNavItems({
                 depth={depth + 1}
                 items={item.items}
                 pathname={pathname}
+                sidebar={sidebar}
               />
             ) : null}
           </SidebarMenuItem>
@@ -305,9 +325,11 @@ function DocsNavItem({
   current,
   expanded,
   item,
+  opensRoot,
 }: {
   current: boolean;
   item: SidebarNavItem;
+  opensRoot: boolean;
   expanded?: boolean;
 }) {
   const locale = useLocale();
@@ -367,7 +389,7 @@ function DocsNavItem({
           labels={labels}
           title={title}
         />
-        {item.opensRoot ? (
+        {opensRoot ? (
           <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
         ) : null}
       </Link>

@@ -156,18 +156,14 @@
     "[DOCX](/docs/docx)",
     "---Components---",
     "[Overview](/docs/components)",
+    "[Agent Trace Drawer](/docs/components/agent-trace-drawer)",
     "[AI](/docs/components/ai)",
     "[AI Menu](/docs/components/ai-menu)",
-    "[Agent Trace Drawer](/docs/components/agent-trace-drawer)",
-    "[Toolbar Buttons](/docs/components/toolbar-buttons)",
     "[Block Context Menu](/docs/components/block-menu)",
-    "[Caption](/docs/components/caption)",
     "[Block Draggable](/docs/components/dnd)",
-    "[Editor](/docs/components/editor)",
-    "[Select Editor](/docs/components/select-editor)",
-    "[Prompt Editor](/docs/components/prompt-editor)",
+    "[Caption](/docs/components/caption)",
     "[Command Bar](/docs/components/command-bar)",
-    "[Procedure Runner](/docs/components/procedure-runner)",
+    "[Editor](/docs/components/editor)",
     "[Fixed Toolbar](/docs/components/fixed-toolbar)",
     "[Floating Toolbar](/docs/components/floating-toolbar)",
     "[Ghost Text](/docs/components/copilot)",
@@ -175,45 +171,49 @@
     "[Link Floating Toolbar](/docs/components/link)",
     "[Media Toolbar](/docs/components/media-toolbar)",
     "[Media Upload Toast](/docs/components/media)",
-    "[Resize Handle](/docs/components/resize-handle)",
+    "[Procedure Runner](/docs/components/procedure-runner)",
+    "[Prompt Editor](/docs/components/prompt-editor)",
     "[Remote Cursor Overlay](/docs/components/remote-cursor-overlay)",
+    "[Resize Handle](/docs/components/resize-handle)",
+    "[Select Editor](/docs/components/select-editor)",
     "[Suggestion Review Bar](/docs/components/suggestion-review-bar)",
     "[Toolbar](/docs/components/toolbar)",
+    "[Toolbar Buttons](/docs/components/toolbar-buttons)",
     "---Node Components---",
-    "[List](/docs/components/block-list)",
     "[Blockquote Element](/docs/components/blockquote)",
     "[Board Element](/docs/components/board)",
-    "[Ink Kit](/docs/components/ink)",
     "[Callout Node](/docs/components/callout)",
     "[Code Block Nodes](/docs/components/code-block)",
     "[Code Leaf](/docs/components/code)",
     "[Column Nodes](/docs/components/column)",
     "[Comments UI](/docs/components/comment)",
-    "[Suggestion UI](/docs/components/suggestion)",
     "[Date Element](/docs/components/date)",
-    "[Equation Element](/docs/components/math)",
+    "[Details Element](/docs/components/details)",
     "[Emoji Input Element](/docs/components/emoji)",
+    "[Equation Element](/docs/components/math)",
+    "[Find](/docs/components/find)",
     "[Footnote Elements](/docs/components/footnote)",
     "[Heading Element](/docs/components/heading)",
     "[Highlight Leaf](/docs/components/highlight)",
     "[Horizontal Rule Element](/docs/components/horizontal-rule)",
     "[Image Element](/docs/components/media-image)",
-    "[Media Preview Dialog](/docs/components/media-preview-dialog)",
+    "[Ink Kit](/docs/components/ink)",
     "[Keyboard Input Leaf](/docs/components/kbd)",
+    "[Lint](/docs/components/lint)",
+    "[List](/docs/components/block-list)",
     "[Media Audio Element](/docs/components/media-audio)",
     "[Media Embed Element](/docs/components/media-embed)",
     "[Media File Element](/docs/components/media-file)",
+    "[Media Preview Dialog](/docs/components/media-preview-dialog)",
     "[Media Video Element](/docs/components/media-video)",
     "[Mention Nodes](/docs/components/mention)",
-    "[Reference](/docs/components/reference)",
     "[Paragraph Element](/docs/components/paragraph)",
-    "[Find](/docs/components/find)",
-    "[Lint](/docs/components/lint)",
-    "[Slash Input Element](/docs/components/slash)",
-    "[Table Element](/docs/components/table)",
     "[Records & Ledger](/docs/components/records)",
+    "[Reference](/docs/components/reference)",
+    "[Slash Input Element](/docs/components/slash)",
+    "[Suggestion UI](/docs/components/suggestion)",
+    "[Table Element](/docs/components/table)",
     "[TOC Element](/docs/components/toc)",
-    "[Details Element](/docs/components/details)",
     "---API---",
     "[Overview](/docs/api)",
     "[Plate](/docs/api/plate)",
@@ -537,7 +537,8 @@
           "ai",
           "chat",
           "prompt input"
-        ]
+        ],
+        "description": "Build chat message inputs with inline @ mention chips, ghost completion, Queue & Steer while streaming, and Quote-to-Composer chips."
       },
       "/docs/comment": {
         "titleCn": "评论",
@@ -551,7 +552,8 @@
         "keywords": [
           "collaboration",
           "review"
-        ]
+        ],
+        "description": "Review each block's comments and suggestions in Floating Discussion."
       },
       "/docs/suggestion": {
         "title": "Suggestion",
@@ -1279,7 +1281,8 @@
       },
       "/docs/pagination": {
         "titleCn": "分页",
-        "experimental": true
+        "experimental": true,
+        "description": "Render a Plate editor on measured pages with zero-remount Pageless and Paged switching."
       },
       "/docs/annotations": {
         "titleCn": "注释"
@@ -1337,6 +1340,27 @@
         "description": "Manage multi-document workspaces, backlink graphs, cross-document indexes, atomic transactions, and Shape partial sync.",
         "title": "Workspace",
         "titleCn": "工作区"
+      },
+      "/docs/format-blocks": {
+        "description": "Add inline status pills, reusable Building Blocks, and Match doc format or Match writing style suggestions with copied Plate UI."
+      },
+      "/docs/agent-automations": {
+        "description": "Author agent skills, schedule recurring agent tasks that write tracked suggestions, and approve risky tool calls with copied Plate UI."
+      },
+      "/docs/deep-research": {
+        "description": "Confirm an editable research plan, stream multi-step source progress with Effort and Persistent budgets, and co-edit reports with snippet-verified web and workspace citations."
+      },
+      "/docs/doc-share": {
+        "description": "Add role-scoped document sharing, suggest-only Commenter locks, comment tasks, named version history, and two-doc compare with copied Plate UI."
+      },
+      "/docs/lock": {
+        "description": "Lock chosen blocks against edits, deletion, and drag while keeping text selectable and inline fields fillable."
+      },
+      "/docs/clear-formatting": {
+        "description": "Remove text and block styles from a selection."
+      },
+      "/docs/format-painter": {
+        "description": "Copy the look of one piece of text onto another."
       }
     },
     "sections": {
