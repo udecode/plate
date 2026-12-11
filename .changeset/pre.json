@@ -11,6 +11,7 @@
   },
   "changesets": [
     "agent-rooms-trace",
+    "ai-draft-trim-trailing-empty-paragraphs",
     "ai-show-changes-diff",
     "authored-plain-v4-steps",
     "basic-blocks-hr-heading-blockquote",
@@ -490,6 +491,7 @@
     "platejs-trailing-paragraph-click",
     "platejs-transactions-correction-and-rules",
     "platejs-transactions-portals",
+    "platejs-unknown-records-option",
     "platejs-update-result-lock-authored-guards",
     "platejs-upload-accept-handler",
     "platejs-upload-admit",
@@ -922,6 +924,7 @@
     "plitejs-unique-holder-views",
     "plitejs-unique-typing",
     "plitejs-unknown-element-attributes-type",
+    "plitejs-unknown-records-tolerance",
     "plitejs-unsync-undo-focus",
     "plitejs-v4-rebase-and-mouseup-selection-import",
     "plitejs-v4-rebase-id-collision-and-records-view",
