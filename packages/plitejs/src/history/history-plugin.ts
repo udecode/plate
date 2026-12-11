@@ -101,6 +101,7 @@ import {
 } from '../core/plugin-registry';
 import { MAIN_ROOT_KEY } from '../core/public-root';
 import {
+  afterActiveTransactionEnds,
   applyDocumentChange,
   documentReplacement,
   emitAnyEditorEffect,
@@ -128,6 +129,7 @@ import {
 import {
   deriveValue,
   getValueRecords,
+  type RecordStore,
   withValueRecords,
 } from '../core/record-store';
 import {
@@ -168,6 +170,7 @@ import {
   isHistoryEntryConfinedToLens,
   readVisiblePendingDirection,
 } from './history-confinement';
+import { reconcileCoordinatorRestoredHistory } from './history-coordinator-restore';
 import {
   dropFrozenRedos,
   endFirstWrite,
@@ -261,7 +264,6 @@ import {
   getStore,
   historyFactsOf,
   historyProgramOf,
-  historySelectiveOps,
   historyStepId,
   type HistoryBranch,
   knownHistoryStepId,
@@ -294,15 +296,12 @@ import {
   matchesHistoryScopeFilter,
   sameHistoryMergeScope,
   stepAttributionOf,
+  stepFirstWriteOf,
   withHistoryCarried,
   withHistoryRest,
   withHistoryUnsettle,
 } from './history-step-id';
-import {
-  type DropSink,
-  getHistoryRuntime,
-  peekHistoryRuntime,
-} from './history-store';
+import { getHistoryRuntime, peekHistoryRuntime } from './history-store';
 
 export type {
   HistoryBatchEntry,
@@ -1003,12 +1002,15 @@ const SKIPPED_NO_CASCADE_HISTORY_RESULT = Object.freeze({
   cascade: false,
   status: 'skipped',
 }) as unknown as HistorySettlement;
-type CoordinatorRestorePayload = Readonly<{
-  history: History;
-  savedDocument: EditorDocumentValue;
-}>;
+type CoordinatorRestorePayload = {
+  applied: boolean;
+  readonly history: History;
+  readonly savedDocument: EditorDocumentValue;
+  readonly savedRecords: RecordStore;
+};
 type HistoryCoordinatorControlAction = 'all' | 'redos' | number;
 const COORDINATOR_RESTORES = new Map<number, CoordinatorRestorePayload>();
+const PENDING_COORDINATOR_CLEARS = new WeakMap<object, 'all' | 'redos'>();
 const historyCoordinatorControl =
   defineUpdateAnnotation<HistoryCoordinatorControlAction>({
     combine: (_previous, next) => next,
@@ -1758,6 +1760,10 @@ const createHistoryPlugin = <
     const restoreTokenId = commit.annotations[historyRestore.key] as
       | number
       | undefined;
+    const coordinatorControl = commit.annotations[
+      historyCoordinatorControl.key
+    ] as HistoryCoordinatorControlAction | undefined;
+    const isCoordinatorRestore = typeof coordinatorControl === 'number';
     const schemaChanged = configureHistoryState(
       editor,
       getHistoryMaxDepth(resolveHistoryOptionsForEditor(options, editor)),
@@ -1767,6 +1773,7 @@ const createHistoryPlugin = <
     if (schemaChanged) dropPendingHistoryReplayEntry(editor);
     if (
       restoreTokenId === undefined &&
+      !isCoordinatorRestore &&
       (schemaChanged || runtime.pendingSchemaActivation !== undefined)
     ) {
       runtime.lastAutomaticGroupTime = undefined;
@@ -1926,11 +1933,7 @@ const createHistoryPlugin = <
       return undefined;
     }
 
-    const coordinatorControl = commit.annotations[
-      historyCoordinatorControl.key
-    ] as HistoryCoordinatorControlAction | undefined;
-
-    if (typeof coordinatorControl === 'number') {
+    if (isCoordinatorRestore) {
       const staged = COORDINATOR_RESTORES.get(coordinatorControl);
 
       if (!staged) {
@@ -1949,27 +1952,23 @@ const createHistoryPlugin = <
       );
 
       replaceHistoryState(editor, normalized, savedDoc);
-      const diff = documentChangeBetween(savedDoc, after, {
-        isSetValued: historyReplaySchemaOf(editor).isSetValued,
-      });
+      const diff = kept(
+        documentChangeBetween(savedDoc, after, {
+          isSetValued: historyReplaySchemaOf(editor).isSetValued,
+        })
+      );
 
       if (!diff.empty) {
-        queueHistoryMapping(editor, diff, after, {
-          before: savedDoc,
-          facts: UNKNOWN_FACTS,
-          otherWriter: true,
-        });
-        const ops = historySelectiveOps();
-        const store = ops.getStore(editor);
-        const drops: DropSink = [];
-        const redos = ops.resolveAll(editor, drops, store.redos);
-        const undos = ops.resolveAll(editor, drops, store.undos);
-
-        ops.publish(editor, ops.withDrops(store, drops), {
-          redos: redos.branch,
-          undos: undos.branch,
+        reconcileCoordinatorRestoredHistory({
+          after,
+          diff,
+          editor,
+          kept,
+          savedDoc,
+          savedRecords: staged.savedRecords,
         });
       }
+      staged.applied = true;
       runtime.lastAutomaticGroupTime = undefined;
       return undefined;
     }
@@ -4858,6 +4857,14 @@ const breakHistoryAutomaticGroup = (editor: Editor): void => {
 };
 
 // Intra-package helpers for history-coordinator.ts; omitted from history/index.ts.
+const flushPendingCoordinatorClear = (owner: Editor): void => {
+  const pendingMode = PENDING_COORDINATOR_CLEARS.get(owner);
+
+  if (!pendingMode) return;
+  PENDING_COORDINATOR_CLEARS.delete(owner);
+  clearEditorHistoryForCoordinator(owner, pendingMode);
+};
+
 export const clearEditorHistoryForCoordinator = (
   editor: Editor,
   mode: 'all' | 'redos'
@@ -4866,6 +4873,25 @@ export const clearEditorHistoryForCoordinator = (
   if (!hasEditorHistoryRuntime(editor)) return;
 
   const owner = getEditorRuntimeOwner(editor);
+
+  if (isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
+    const prev = PENDING_COORDINATOR_CLEARS.get(owner);
+    const merged: 'all' | 'redos' =
+      prev === 'all' || mode === 'all' ? 'all' : 'redos';
+
+    PENDING_COORDINATOR_CLEARS.set(owner, merged);
+    if (prev === undefined) {
+      const scheduled = afterActiveTransactionEnds(owner, () =>
+        flushPendingCoordinatorClear(owner)
+      );
+
+      if (!scheduled) {
+        queueMicrotask(() => flushPendingCoordinatorClear(owner));
+      }
+    }
+    return;
+  }
+
   const store = captureHistoryState(owner);
 
   if (!store) return;
@@ -4880,9 +4906,7 @@ export const clearEditorHistoryForCoordinator = (
         store.redoFreeze !== null ||
         store.pendingReplay !== null;
 
-  if (!hasWork || isInTransaction(owner) || isBuildingTransactionSpec(owner)) {
-    return;
-  }
+  if (!hasWork) return;
 
   getEditorRuntime(owner).update(
     (tx) => {
@@ -4896,10 +4920,12 @@ export const clearEditorHistoryForCoordinator = (
 export const restoreEditorHistoryForCoordinator = (
   editor: Editor,
   json: HistoryJSON,
-  savedDocument: SnapshotInput
+  savedDocument: SnapshotInput,
+  savedRecords?: RecordStore
 ): boolean => {
   breakHistoryAutomaticGroup(editor);
   if (!hasEditorHistoryRuntime(editor)) return false;
+  if (getViewLensSession(editor) || isProposeOnlyView(editor)) return false;
 
   const owner = getEditorRuntimeOwner(editor);
 
@@ -4912,12 +4938,15 @@ export const restoreEditorHistoryForCoordinator = (
     validateAgainst: savedBase,
   });
   const token = nextHistoryToken;
-
-  nextHistoryToken += 1;
-  COORDINATOR_RESTORES.set(token, {
+  const payload: CoordinatorRestorePayload = {
+    applied: false,
     history: decoded,
     savedDocument: savedBase,
-  });
+    savedRecords: savedRecords ?? getValueRecords(savedBase),
+  };
+
+  nextHistoryToken += 1;
+  COORDINATOR_RESTORES.set(token, payload);
 
   try {
     getEditorRuntime(owner).update(
@@ -4932,7 +4961,42 @@ export const restoreEditorHistoryForCoordinator = (
     COORDINATOR_RESTORES.delete(token);
   }
 
-  return true;
+  return payload.applied;
+};
+
+export const readLiveEditorHistoryHeadStepId = (
+  editor: Editor,
+  direction: 'redo' | 'undo'
+): string | null =>
+  withPublishedHistoryState(editor, () => {
+    const entry = peekHistoryEntry(
+      editor,
+      direction === 'undo' ? 'undos' : 'redos'
+    );
+
+    return entry ? historyStepId(entry.identity) : null;
+  });
+
+export const observeCommitProvisionalFirstWrite = (
+  commit: EditorCommit,
+  onEnd: (end: 'confirmed' | 'withdrawn') => void
+): string | null => {
+  const pushed = COMMIT_ENTRIES.get(commit);
+
+  if (pushed?.how !== 'push') return null;
+
+  const write = stepFirstWriteOf(pushed.entry);
+
+  if (write?.state !== 'running') return null;
+
+  const prev = write.onEnd;
+
+  write.onEnd = (end) => {
+    prev?.(end);
+    onEnd(end);
+  };
+
+  return historyStepId(pushed.entry);
 };
 
 export const readLiveEditorHistoryStepIds = (

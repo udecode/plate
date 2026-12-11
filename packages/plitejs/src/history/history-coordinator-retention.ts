@@ -3,6 +3,7 @@ import {
   hasEditorHistoryRuntime,
   hasEditorPendingHistoryReplay,
 } from '../core/public-state';
+import { getValueRecords, type RecordStore } from '../core/record-store';
 import { areEditorSchemaIdentitiesEqual } from '../core/schema-compiler';
 import type { AnyEditor, Editor, SnapshotInput } from '../interfaces/editor';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
@@ -19,6 +20,7 @@ type RetainedSnapshot = {
   docBytes: number;
   document: SnapshotInput;
   json: HistoryJSON;
+  records: RecordStore;
   schema: EditorSchemaIdentity;
 };
 
@@ -89,7 +91,8 @@ export const createHistoryCoordinatorRetention = ({
           return;
         }
         const decoded = History.fromJSON(item.editor as Editor, json);
-        const docJson = JSON.stringify(getEditorDocumentValue(item.editor));
+        const docValue = getEditorDocumentValue(item.editor);
+        const docJson = JSON.stringify(docValue);
         const docBytes = docJson.length * 2;
         const bytes = docBytes + JSON.stringify(json).length * 2;
         reconcileKey(item.key, {
@@ -106,6 +109,7 @@ export const createHistoryCoordinatorRetention = ({
           docBytes,
           document: JSON.parse(docJson) as SnapshotInput,
           json,
+          records: getValueRecords(docValue),
           schema: item.editor.read.schema.identity(),
         });
         retainedBytes += bytes;
@@ -147,12 +151,26 @@ export const createHistoryCoordinatorRetention = ({
     keys: () => Object.freeze([...retained.keys()]),
     restore: (key, editor) => {
       const saved = retained.get(key);
-      if (!saved) return;
+      const hasRuntime = hasEditorHistoryRuntime(editor);
+      if (!saved) {
+        reconcileKey(
+          key,
+          hasRuntime
+            ? readLiveEditorHistoryStepIds(editor as Editor)
+            : undefined
+        );
+        return;
+      }
       drop(key);
-      const h = hasEditorHistoryRuntime(editor)
-        ? readHistoryApi(editor)
-        : undefined;
-      if (!h || h.hasUndo() || h.hasRedo()) return;
+      const h = hasRuntime ? readHistoryApi(editor) : undefined;
+      if (!h) {
+        reconcileKey(key);
+        return;
+      }
+      if (h.hasUndo() || h.hasRedo()) {
+        reconcileKey(key, readLiveEditorHistoryStepIds(editor as Editor));
+        return;
+      }
       if (
         !areEditorSchemaIdentitiesEqual(
           saved.schema,
@@ -166,7 +184,8 @@ export const createHistoryCoordinatorRetention = ({
         const restored = restoreEditorHistoryForCoordinator(
           editor as Editor,
           saved.json,
-          saved.document
+          saved.document,
+          saved.records
         );
         if (!restored) {
           reconcileKey(key);

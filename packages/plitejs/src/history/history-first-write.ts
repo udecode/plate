@@ -47,6 +47,7 @@ export type FirstWriteWithdrawal =
 export type FirstWrite = {
   readonly parsed: Promise<EditorEffectHistoryReplayResult>;
   identity: object | null;
+  onEnd?: ((end: 'confirmed' | 'withdrawn') => void) | null;
   state: FirstWriteState;
   /** The waiting undo of the step, which a withdrawal settles `blocked` or `skipped`. */
   settleUndo: ((settlement: FirstWriteWithdrawal) => void) | null;
@@ -206,9 +207,12 @@ export const endFirstWrite = (
     setStepFirstWrite(write.identity, undefined);
   }
   const waiting = write.settleUndo;
+  const { onEnd } = write;
 
   write.settleUndo = null;
+  write.onEnd = null;
   if (undo) waiting?.(undo);
+  onEnd?.(end);
 };
 
 export const releaseFirstWrite = (identity: object) => {
