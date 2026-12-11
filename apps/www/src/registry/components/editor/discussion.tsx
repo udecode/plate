@@ -17,8 +17,6 @@ import {
   type NamedRootKey,
   type NodeKey,
   PLUGINS,
-  type Point,
-  PointApi,
   type Range,
   RangeApi,
   TextApi,
@@ -35,7 +33,7 @@ import {
   useActiveAuthored,
   useAuthoredGroups,
 } from 'platejs/authored/react';
-import type { CommentAttachment, PendingComment } from 'platejs/comments';
+import type { PendingComment } from 'platejs/comments';
 import {
   CommentsPlugin,
   type CommentThreadIndex,
@@ -74,6 +72,19 @@ import {
   isFocusLostOrOnAncestor,
   setPendingCommentDraft,
 } from '@/registry/components/editor/comment';
+import {
+  announceCommentThreadAction,
+  commentAttachmentStart,
+  compareDiscussionOrder,
+  type DiscussionOrderKey,
+  type DiscussionPanelEntry,
+  DiscussionPanelPendingComposer,
+  DiscussionPanelThread,
+  type DiscussionSortOrder,
+  type DiscussionStatusFilter,
+  useDiscussionPanelEntries,
+  useDiscussionPanelFilter,
+} from '@/registry/components/editor/discussion-panel-model';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -137,29 +148,18 @@ const EMPTY_DISCUSSION_SNAPSHOT: DiscussionSnapshot = Object.freeze({
 const DISCUSSION_PAGE_SIZE = 20;
 const DISCUSSION_DOCUMENT_DEPENDENCIES = ['document', 'authored'] as const;
 
-/** Where a discussion item starts in the document, or `null` when detached. */
-export type DiscussionOrderKey = Readonly<{
-  createdAt: Date;
-  start: Point | null;
-}>;
-
-/**
- * Orders discussion items top to bottom by document position, oldest first
- * at the same position, with detached items after every anchored one.
- */
-export const compareDiscussionOrder = (
-  left: DiscussionOrderKey,
-  right: DiscussionOrderKey
-) => {
-  if (left.start && right.start) {
-    const order = PointApi.compare(left.start, right.start);
-
-    if (order !== 0) return order;
-  } else if (left.start || right.start) {
-    return left.start ? -1 : 1;
-  }
-
-  return left.createdAt.getTime() - right.createdAt.getTime();
+export {
+  announceCommentThreadAction,
+  commentAttachmentStart,
+  compareDiscussionOrder,
+  type DiscussionOrderKey,
+  type DiscussionPanelEntry,
+  DiscussionPanelPendingComposer,
+  DiscussionPanelThread,
+  type DiscussionSortOrder,
+  type DiscussionStatusFilter,
+  useDiscussionPanelEntries,
+  useDiscussionPanelFilter,
 };
 
 type CommentsPanelState = Readonly<{ composer: boolean; open: boolean }>;
@@ -297,21 +297,6 @@ export const useCommentsPanelState = (
     getSnapshot,
     () => EMPTY_COMMENTS_PANEL_STATE
   );
-};
-
-/** The document point a comment thread's live attachment starts at. */
-export const commentAttachmentStart = (
-  attachment: CommentAttachment | null | undefined
-): Point | null => {
-  if (attachment?.type === 'range') {
-    return attachment.status === 'attached'
-      ? RangeApi.start(attachment.range)
-      : null;
-  }
-
-  const range = attachment?.locations[0]?.range ?? attachment?.ranges[0];
-
-  return range ? RangeApi.start(range) : null;
 };
 
 const NO_GROUPS: readonly AuthoredChangeGroup[] = Object.freeze([]);
@@ -2679,6 +2664,76 @@ function Discussion({ editableRef }: EditableSiblingProps) {
     <SuggestionDiscussion editableRef={editableRef} snapshot={snapshot} />
   ) : (
     <CommentDiscussion editableRef={editableRef} snapshot={snapshot} />
+  );
+}
+
+export function DiscussionPanelSuggestion({
+  className,
+  createdAt,
+  group,
+  threadIds,
+}: {
+  className?: string;
+  createdAt: Date;
+  group: AuthoredChangeGroup;
+  threadIds: readonly string[];
+}) {
+  const editor = useEditor();
+  const { activeId, setActiveId } = useActiveAuthored();
+  const active = activeId === group.id;
+  const containerRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!active) return;
+
+    containerRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+
+  const handleActivate = () => {
+    setActiveId(group.id);
+    const authored = editor.plugin(AuthoredPlugin);
+    if (!authored.installed) return;
+
+    const members = authored.read.groupMembers(group.id);
+    let range = authored.read.change(group.id)?.ranges[0] ?? null;
+    if (!range && members) {
+      for (const member of members) {
+        const candidate = authored.read.change(member.id)?.ranges[0];
+        if (candidate) {
+          range = candidate;
+          break;
+        }
+      }
+    }
+    if (range) {
+      editor.api.dom.scrollIntoView(range, {
+        block: 'nearest',
+        scrollMargin: 72,
+        scrollMode: 'if-needed',
+      });
+    }
+  };
+
+  return (
+    <div
+      className={cn(
+        'px-4 py-3.5 transition-colors hover:bg-accent/40',
+        active && 'bg-accent/40 ring-1 ring-ring/40 ring-inset',
+        className
+      )}
+      onFocusCapture={handleActivate}
+      onPointerDownCapture={handleActivate}
+      ref={containerRef}
+    >
+      <SuggestionDiscussionCard
+        createdAt={createdAt}
+        group={group}
+        onDecisionApplied={() => {
+          if (active) setActiveId(null);
+        }}
+        threadIds={threadIds}
+      />
+    </div>
   );
 }
 

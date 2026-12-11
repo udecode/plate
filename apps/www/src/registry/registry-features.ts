@@ -832,6 +832,10 @@ export const registryFeatures: Registry['items'] = [
         path: 'components/editor/discussion.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/discussion-panel-model.tsx',
+        type: 'registry:component',
+      },
     ],
     name: 'discussion',
     description:
@@ -2613,6 +2617,10 @@ export const registryFeatures: Registry['items'] = [
     files: [
       {
         path: 'components/editor/page-ai-menu.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/page-ai-menu-model.ts',
         type: 'registry:component',
       },
     ],

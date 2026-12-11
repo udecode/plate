@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-10-discussion-panel-and-static-page-ai-menu",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-10-discussion-panel-and-static-page-ai-menu.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-10",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add shared discussion panel model and StaticPageAiMenu",
+  "targets": [
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-ai-menu",
+      "files": [
+        "apps/www/src/registry/components/editor/page-ai-menu-model.ts",
+        "apps/www/src/registry/components/editor/page-ai-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-10-discussion-shared-panel-model-staticpageaimenu-bfad450d",
+      "kind": "new",
+      "summary": "Add shared discussion panel model and StaticPageAiMenu",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["discussion", "page-ai-menu"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-10",
+          "entry": "2026-12-10-discussion-panel-and-static-page-ai-menu",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -69,7 +69,10 @@
     },
     {
       "name": "discussion",
-      "files": ["apps/www/src/registry/components/editor/discussion.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

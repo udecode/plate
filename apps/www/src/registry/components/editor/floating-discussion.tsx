@@ -19,17 +19,16 @@ import {
   useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
-import { toast } from 'sonner';
 
 import {
   CommentComposer,
   CommentKit,
-  type CommentThreadAction,
   CommentThreadCard,
   getPendingCommentDraft,
   setPendingCommentDraft,
 } from '@/registry/components/editor/comment';
 import {
+  announceCommentThreadAction,
   compareDiscussionOrder,
   type DiscussionOrderKey,
   DiscussionSlots,
@@ -59,27 +58,7 @@ const PENDING_ID = FLOATING_DISCUSSION_PENDING_ID;
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
-export { useRegisterCommentsPanel };
-
-/** Offers a one-click undo after a thread is resolved. */
-export const announceCommentThreadAction = (
-  editor: RuntimeEditor,
-  action: CommentThreadAction,
-  threadId: string
-) => {
-  if (action !== 'resolve') return;
-
-  toast('Comment resolved', {
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        void editor
-          .plugin(CommentsPlugin)
-          .api.reopen(threadId, { history: 'skip' });
-      },
-    },
-  });
-};
+export { announceCommentThreadAction, useRegisterCommentsPanel };
 
 type PendingComment = NonNullable<ReturnType<typeof usePendingComment>>;
 

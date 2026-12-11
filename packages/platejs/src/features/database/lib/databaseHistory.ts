@@ -7,7 +7,69 @@ import {
   type DatabaseWriteStep as Step,
   databaseWriteEffect,
 } from './BaseDatabasePlugin';
-import type { DatabaseRowValues } from './databaseTypes';
+import type { DatabaseRowValues, SchemaChange } from './databaseTypes';
+
+/** Replay outcome compatible with `HistoryCoordinatorAction` callbacks. */
+export type DatabaseHistoryActionStatus = 'applied' | 'blocked' | 'skipped';
+
+/** Input for creating a taint-tracked undo/redo database action. */
+export type DatabaseHistoryActionInput = Readonly<{
+  databaseId: string;
+  forward?: Promise<boolean>;
+  keys: readonly string[];
+  label: string;
+  redo: (
+    signal: AbortSignal
+  ) => Promise<DatabaseHistoryActionStatus | undefined> | Promise<void>;
+  scopeKey?: string;
+  undo: (
+    signal: AbortSignal
+  ) => Promise<DatabaseHistoryActionStatus | undefined> | Promise<void>;
+}>;
+
+/** Return taint keys covering the schema entities mutated by `change`. */
+export function schemaChangeHistoryKeys(
+  databaseId: string,
+  change: SchemaChange
+): readonly string[] {
+  const propId =
+    change.type === 'addProperty' ? change.property.id : change.propertyId;
+  const keys = [`p:${databaseId}\0${propId}`];
+  if (
+    change.type === 'addProperty' ||
+    change.type === 'deleteProperty' ||
+    change.type === 'moveProperty'
+  ) {
+    keys.push(`po:${databaseId}`);
+  }
+  return keys;
+}
+
+/** Return taint keys covering a database view mutation. */
+export const viewHistoryKeys = (
+  databaseId: string,
+  viewId: string
+): readonly string[] => [`v:${databaseId}\0${viewId}`];
+
+/** Return taint keys covering database row archive/restore mutations. */
+export const rowArchiveHistoryKeys = (
+  databaseId: string,
+  rowIds: readonly string[]
+): readonly string[] => rowIds.map((rowId) => `r:${databaseId}\0${rowId}`);
+
+/** Return taint key covering database row ordering mutations. */
+export const rowOrderHistoryKey = (databaseId: string): string =>
+  `ro:${databaseId}`;
+
+/** Return taint key covering database view ordering mutations. */
+export const viewOrderHistoryKey = (databaseId: string): string =>
+  `vo:${databaseId}`;
+
+/** Return taint key covering a database row template mutation. */
+export const templateHistoryKey = (
+  databaseId: string,
+  templateId: string
+): string => `tpl:${databaseId}\0${templateId}`;
 
 /** Default wait before an unanswered replay skips without cascading. */
 export const REPLAY_TIMEOUT_MS = 10_000;
@@ -175,7 +237,96 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
       bump(db, -1);
     }
   };
+  const markTainted = (keys: readonly string[], mark: number) => {
+    for (const k of keys) {
+      if (mark > (taint.get(k) ?? 0)) taint.set(k, mark);
+    }
+  };
+  const createAction = (input: DatabaseHistoryActionInput) => {
+    nextSeq += 1;
+    const seq = nextSeq;
+    const runSide = async (
+      direction: 'redo' | 'undo',
+      run: DatabaseHistoryActionInput['undo']
+    ): Promise<DatabaseHistoryActionStatus> => {
+      const mark = nextSeq;
+      const verb = direction === 'undo' ? 'undone' : 'redone';
+      const skipAction = (cause: string, taintMark = mark) => {
+        const reason = cause.trim() || 'Could not save the database.';
+        markTainted(input.keys, taintMark);
+        opt.notify(`Skipped a change that can no longer be ${verb}: ${reason}`);
+        return 'skipped' as const;
+      };
+      const checkTaint = () => {
+        const hit = Math.max(0, ...input.keys.map((k) => taint.get(k) ?? 0));
+        return hit && hit >= seq ? skipAction(MSG.overlap, hit) : null;
+      };
+
+      const early = checkTaint();
+      if (early) return early;
+      if (!opt.isOnline()) {
+        opt.notify(`Skipped a change that can no longer be ${verb}: offline`);
+        return 'blocked';
+      }
+
+      bump(input.databaseId, 1);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let abortTimer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      const ac = new AbortController();
+      try {
+        if (input.forward) {
+          const forwardOk = await input.forward.catch(() => false);
+          if (!forwardOk) return 'skipped';
+        }
+        const postForward = checkTaint();
+        if (postForward) return postForward;
+        if (!opt.isOnline()) {
+          opt.notify(`Skipped a change that can no longer be ${verb}: offline`);
+          return 'blocked';
+        }
+
+        abortTimer = setTimeout(() => ac.abort(), abortMs);
+        const limit = new Promise<DatabaseHistoryActionStatus>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            resolve(skipAction(MSG.send));
+          }, timeoutMs);
+        });
+        const work = (async (): Promise<DatabaseHistoryActionStatus> => {
+          try {
+            const raw = await run(ac.signal);
+            const status: DatabaseHistoryActionStatus = timedOut
+              ? 'skipped'
+              : (raw ?? 'applied');
+            if (!timedOut && status === 'skipped') {
+              markTainted(input.keys, mark);
+            }
+            return status;
+          } catch (error) {
+            if (timedOut) return 'skipped';
+            const c = opt.classifyError(error);
+            return skipAction(errMsg(c) || MSG[c.kind] || '');
+          } finally {
+            clearTimeout(abortTimer);
+          }
+        })();
+        return await Promise.race([limit, work]);
+      } finally {
+        clearTimeout(timer);
+        bump(input.databaseId, -1);
+      }
+    };
+
+    return {
+      label: input.label,
+      redo: () => runSide('redo', input.redo),
+      ...(input.scopeKey ? { scopeKey: input.scopeKey } : {}),
+      undo: () => runSide('undo', input.undo),
+    };
+  };
   return {
+    createAction,
     isReplaying: (databaseId: string) => pending.has(databaseId),
     record: (input: {
       editor: Editor;

@@ -498,3 +498,170 @@ export function applySchemaChange(
     }
   }
 }
+
+const hasSelectOptions = (prop: ValueProperty): boolean =>
+  prop.type === 'select' ||
+  prop.type === 'multi-select' ||
+  prop.type === 'status';
+
+/** Compute the inverse `SchemaChange` sequence that reverts `change` against `beforeProperties`. */
+export function invertSchemaChange(
+  beforeProperties: DatabaseProperties,
+  change: SchemaChange
+): readonly SchemaChange[] {
+  const valueProps = beforeProperties.filter(
+    (p): p is ValueProperty => p.type !== 'title'
+  );
+
+  switch (change.type) {
+    case 'addProperty': {
+      return [{ propertyId: change.property.id, type: 'deleteProperty' }];
+    }
+
+    case 'renameProperty': {
+      const prev = beforeProperties.find((p) => p.id === change.propertyId);
+      return prev
+        ? [{ name: prev.name, propertyId: prev.id, type: 'renameProperty' }]
+        : [];
+    }
+
+    case 'deleteProperty': {
+      const idx = valueProps.findIndex((p) => p.id === change.propertyId);
+      const prev = idx !== -1 ? valueProps[idx] : undefined;
+      if (!prev) return [];
+      const restore: SchemaChange[] = [{ property: prev, type: 'addProperty' }];
+      if (idx < valueProps.length - 1) {
+        restore.push({ index: idx, propertyId: prev.id, type: 'moveProperty' });
+      }
+      return restore;
+    }
+
+    case 'changeType': {
+      const prev = valueProps.find((p) => p.id === change.propertyId);
+      if (!prev) return [];
+      const steps: SchemaChange[] = [
+        { propertyId: prev.id, to: prev.type, type: 'changeType' },
+      ];
+      if (hasSelectOptions(prev)) {
+        for (const option of prev.options) {
+          steps.push({ option, propertyId: prev.id, type: 'addOption' });
+        }
+      }
+      return steps;
+    }
+
+    case 'moveProperty': {
+      const idx = valueProps.findIndex((p) => p.id === change.propertyId);
+      return idx !== -1
+        ? [{ index: idx, propertyId: change.propertyId, type: 'moveProperty' }]
+        : [];
+    }
+
+    case 'addOption': {
+      return [
+        {
+          optionId: change.option.id,
+          propertyId: change.propertyId,
+          type: 'deleteOption',
+        },
+      ];
+    }
+
+    case 'updateOption': {
+      const prop = valueProps.find((p) => p.id === change.propertyId);
+      const prevOpt =
+        prop && hasSelectOptions(prop)
+          ? prop.options.find((o) => o.id === change.optionId)
+          : undefined;
+      return prevOpt
+        ? [
+            {
+              color: prevOpt.color,
+              name: prevOpt.name,
+              optionId: prevOpt.id,
+              propertyId: change.propertyId,
+              type: 'updateOption',
+            },
+          ]
+        : [];
+    }
+
+    case 'deleteOption': {
+      const prop = valueProps.find((p) => p.id === change.propertyId);
+      if (!prop || !hasSelectOptions(prop)) return [];
+      const idx = prop.options.findIndex((o) => o.id === change.optionId);
+      if (idx === -1) return [];
+      const trailing = prop.options.slice(idx + 1);
+      return [
+        ...trailing.map((option): SchemaChange => ({
+          optionId: option.id,
+          propertyId: change.propertyId,
+          type: 'deleteOption',
+        })),
+        {
+          option: prop.options[idx],
+          propertyId: change.propertyId,
+          type: 'addOption',
+        },
+        ...trailing.map((option): SchemaChange => ({
+          option,
+          propertyId: change.propertyId,
+          type: 'addOption',
+        })),
+      ];
+    }
+
+    case 'setPropertyAI': {
+      const prev = valueProps.find((p) => p.id === change.propertyId);
+      return prev
+        ? [
+            {
+              ai: prev.ai ?? null,
+              propertyId: prev.id,
+              type: 'setPropertyAI',
+            },
+          ]
+        : [];
+    }
+
+    default: {
+      return [];
+    }
+  }
+}
+
+/** Human-readable undo/redo label describing a `SchemaChange`. */
+export function labelForSchemaChange(change: SchemaChange): string {
+  switch (change.type) {
+    case 'addProperty': {
+      return 'Add property';
+    }
+    case 'renameProperty': {
+      return 'Rename property';
+    }
+    case 'deleteProperty': {
+      return 'Delete property';
+    }
+    case 'changeType': {
+      return 'Change property type';
+    }
+    case 'moveProperty': {
+      return 'Reorder property';
+    }
+    case 'addOption': {
+      return 'Add option';
+    }
+    case 'updateOption': {
+      return 'Update option';
+    }
+    case 'deleteOption': {
+      return 'Delete option';
+    }
+    case 'setPropertyAI': {
+      return 'Update property AI';
+    }
+    default: {
+      return 'Update database';
+    }
+  }
+}

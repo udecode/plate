@@ -61,7 +61,10 @@
     },
     {
       "name": "page-ai-menu",
-      "files": ["apps/www/src/registry/components/editor/page-ai-menu.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/page-ai-menu-model.ts",
+        "apps/www/src/registry/components/editor/page-ai-menu.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

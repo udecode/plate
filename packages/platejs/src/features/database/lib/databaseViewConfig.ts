@@ -818,3 +818,121 @@ export function archiveDatabaseSnapshotRows(
     rows: snapshot.rows.filter((row) => !removing.has(row.id)),
   };
 }
+
+const invertRecordPatch = <V>(
+  before: Readonly<Record<string, V>> | undefined,
+  patch: Readonly<Record<string, V | null>>
+): Record<string, V | null> => {
+  const inverse: Record<string, V | null> = {};
+  for (const key of Object.keys(patch)) {
+    inverse[key] =
+      before && Object.hasOwn(before, key) ? (before[key] ?? null) : null;
+  }
+  return inverse;
+};
+
+/** Compute the inverse `ViewConfigPatch` that restores `beforeConfig` for fields touched by `patch`. */
+export function invertViewConfigPatch(
+  beforeConfig: ViewConfig,
+  patch: ViewConfigPatch
+): ViewConfigPatch {
+  const inverse: ViewConfigPatch = {};
+
+  if (patch.calculations !== undefined) {
+    inverse.calculations = invertRecordPatch(
+      beforeConfig.calculations,
+      patch.calculations
+    );
+  }
+  if (patch.columnWidths !== undefined) {
+    inverse.columnWidths = invertRecordPatch(
+      beforeConfig.columnWidths,
+      patch.columnWidths
+    );
+  }
+  if (patch.chartAggregate !== undefined) {
+    inverse.chartAggregate = beforeConfig.chartAggregate ?? 'count';
+  }
+  if (patch.chartGroupBy !== undefined) {
+    inverse.chartGroupBy = beforeConfig.chartGroupBy ?? null;
+  }
+  if (patch.chartType !== undefined) {
+    inverse.chartType = beforeConfig.chartType ?? 'bar';
+  }
+  if (patch.chartValueBy !== undefined) {
+    inverse.chartValueBy = beforeConfig.chartValueBy ?? null;
+  }
+  if (patch.datePropertyId !== undefined) {
+    inverse.datePropertyId = beforeConfig.datePropertyId ?? null;
+  }
+  if (patch.filterMode !== undefined) {
+    inverse.filterMode = beforeConfig.filterMode;
+  }
+  if (patch.filters !== undefined) {
+    inverse.filters = beforeConfig.filters;
+  }
+  if (patch.hiddenProperties !== undefined) {
+    inverse.hiddenProperties = beforeConfig.hiddenProperties;
+  }
+  if (patch.sorts !== undefined) {
+    inverse.sorts = beforeConfig.sorts;
+  }
+
+  return inverse;
+}
+
+/** Compute the inverse `DatabaseViewPatch` that reverts `patch` against `beforeView`. */
+export function invertViewPatch(
+  beforeView: DatabaseView,
+  patch: DatabaseViewPatch
+): DatabaseViewPatch {
+  return {
+    ...(patch.configPatch !== undefined
+      ? {
+          configPatch: invertViewConfigPatch(
+            beforeView.config,
+            patch.configPatch
+          ),
+        }
+      : {}),
+    ...(patch.groupBy !== undefined ? { groupBy: beforeView.groupBy } : {}),
+    ...(patch.layout !== undefined ? { layout: beforeView.layout } : {}),
+    ...(patch.name !== undefined ? { name: beforeView.name } : {}),
+  };
+}
+
+/** Human-readable undo/redo label describing a `DatabaseViewPatch`. */
+export function labelForViewPatch(patch: DatabaseViewPatch): string {
+  if (patch.layout !== undefined) return 'Change view layout';
+  if (patch.name !== undefined) return 'Rename view';
+  if (patch.groupBy !== undefined) return 'Change view grouping';
+  if (patch.configPatch?.filters !== undefined) return 'Update view filters';
+  if (patch.configPatch?.sorts !== undefined) return 'Update view sorting';
+  if (patch.configPatch?.hiddenProperties !== undefined) {
+    return 'Toggle visible properties';
+  }
+  return 'Update view';
+}
+
+/** Convert a full `ViewConfig` snapshot into a `ViewConfigPatch` for view restoration. */
+export function viewConfigToPatch(config: ViewConfig): ViewConfigPatch {
+  return {
+    ...(config.calculations ? { calculations: config.calculations } : {}),
+    ...(config.chartAggregate ? { chartAggregate: config.chartAggregate } : {}),
+    ...(config.chartGroupBy !== undefined
+      ? { chartGroupBy: config.chartGroupBy }
+      : {}),
+    ...(config.chartType ? { chartType: config.chartType } : {}),
+    ...(config.chartValueBy !== undefined
+      ? { chartValueBy: config.chartValueBy }
+      : {}),
+    ...(config.columnWidths ? { columnWidths: config.columnWidths } : {}),
+    ...(config.datePropertyId !== undefined
+      ? { datePropertyId: config.datePropertyId }
+      : {}),
+    filterMode: config.filterMode,
+    filters: config.filters,
+    hiddenProperties: config.hiddenProperties,
+    sorts: config.sorts,
+  };
+}
