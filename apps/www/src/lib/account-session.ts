@@ -46,6 +46,10 @@ export type AccountResponse = {
     invitationSentAt: string | null;
   }>;
   linkedProviders?: string[];
+  orgSeats?: {
+    active: number;
+    cap: number;
+  };
   providers?: AuthProviders;
   sessionAuthMethod?: string | null;
   stripeEnabled: boolean;

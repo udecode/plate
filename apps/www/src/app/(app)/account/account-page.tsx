@@ -316,7 +316,10 @@ export function AccountPageClient({
   const [keyError, setKeyError] = React.useState<string | null>(null);
   const [isCreatingKey, setIsCreatingKey] = React.useState(false);
   const [revokingKeyId, setRevokingKeyId] = React.useState<string | null>(null);
-  const [createdToken, setCreatedToken] = React.useState<string | null>(null);
+  const [createdToken, setCreatedToken] = React.useState<{
+    token: string;
+    userId: string;
+  } | null>(null);
 
   const [inviteUsername, setInviteUsername] = React.useState('');
   const [inviteError, setInviteError] = React.useState<string | null>(null);
@@ -332,12 +335,19 @@ export function AccountPageClient({
 
   const loadAccount = React.useCallback(async () => {
     setState({ status: 'loading' });
+    setCreatedToken(null);
     setState(await fetchAccountSession(locale, { force: true }));
   }, [locale]);
 
   const refreshAccountInPlace = React.useCallback(async () => {
     const nextState = await fetchAccountSession(locale, { force: true });
-    if (nextState.status === 'signed-in' || nextState.status === 'signed-out') {
+    if (nextState.status === 'signed-out') {
+      setCreatedToken(null);
+      setState(nextState);
+    } else if (nextState.status === 'signed-in') {
+      setCreatedToken((current) =>
+        current && current.userId === nextState.data.user.id ? current : null
+      );
       setState(nextState);
     }
   }, [locale]);
@@ -378,6 +388,11 @@ export function AccountPageClient({
         nextState.status === 'signed-in' ||
         nextState.status === 'signed-out'
       ) {
+        setCreatedToken(null);
+        setLinkError(null);
+        setKeyError(null);
+        setInviteError(null);
+        setSignOutError(null);
         setState(nextState);
       }
     });
@@ -385,6 +400,13 @@ export function AccountPageClient({
       active = false;
     };
   }, [locale, session.status, state.status]);
+
+  const signedInUserId =
+    state.status === 'signed-in' ? state.data.user.id : null;
+  const visibleCreatedToken =
+    signedInUserId && createdToken && createdToken.userId === signedInUserId
+      ? createdToken.token
+      : null;
 
   const githubSignInHref = `${PLATE_API_URL}/sign-in?provider=github&returnTo=${encodeURIComponent(accountPath)}`;
   const googleSignInHref = `${PLATE_API_URL}/sign-in?provider=google&returnTo=${encodeURIComponent(accountPath)}`;
@@ -414,6 +436,7 @@ export function AccountPageClient({
       };
       if (!response.ok || !payload.url) {
         if (response.status === 401) {
+          setCreatedToken(null);
           markAccountSessionSignedOut();
         }
         setLinkError(
@@ -472,6 +495,9 @@ export function AccountPageClient({
 
   const handleCreateKey = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const ownerUserId =
+      state.status === 'signed-in' ? state.data.user.id : null;
+    if (!ownerUserId) return;
     setKeyError(null);
     setCreatedToken(null);
     setIsCreatingKey(true);
@@ -496,12 +522,13 @@ export function AccountPageClient({
       };
       if (!response.ok || !payload.token) {
         if (response.status === 401) {
+          setCreatedToken(null);
           markAccountSessionSignedOut();
         }
         setKeyError(payload.error ?? t.errCreateKey);
         return;
       }
-      setCreatedToken(payload.token);
+      setCreatedToken({ token: payload.token, userId: ownerUserId });
       setKeyName('');
       await refreshAccountInPlace();
     } catch {
@@ -521,6 +548,7 @@ export function AccountPageClient({
       });
       if (!response.ok) {
         if (response.status === 401) {
+          setCreatedToken(null);
           markAccountSessionSignedOut();
         }
         const payload = (await response.json().catch(() => ({}))) as {
@@ -560,6 +588,7 @@ export function AccountPageClient({
       };
       if (!response.ok) {
         if (response.status === 401) {
+          setCreatedToken(null);
           markAccountSessionSignedOut();
         }
         setInviteError(payload.error ?? t.errInvite);
@@ -584,6 +613,7 @@ export function AccountPageClient({
       });
       if (!response.ok) {
         if (response.status === 401) {
+          setCreatedToken(null);
           markAccountSessionSignedOut();
         }
         const payload = (await response.json().catch(() => ({}))) as {
@@ -920,7 +950,9 @@ export function AccountPageClient({
                     {state.data.entitlement.unlimitedOrgDevs ? (
                       <div className="flex flex-wrap items-baseline gap-x-1.5">
                         <span className="tabular-nums">
-                          {state.data.licenses.length} / 25
+                          {state.data.orgSeats?.active ??
+                            state.data.licenses.length}{' '}
+                          / {state.data.orgSeats?.cap ?? 25}
                         </span>
                         <span className="text-xs font-normal text-muted-foreground">
                           {t.unlimitedDevsCap}
@@ -964,7 +996,7 @@ export function AccountPageClient({
                 {t.apiKeysHint}
               </p>
 
-              {createdToken && (
+              {visibleCreatedToken && (
                 <div className="mt-4 rounded-lg border border-foreground/20 bg-muted/40 p-4">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div>
@@ -972,12 +1004,12 @@ export function AccountPageClient({
                         {t.copyOnceNotice}
                       </p>
                       <code className="mt-1 block font-mono text-xs break-all text-foreground">
-                        {createdToken}
+                        {visibleCreatedToken}
                       </code>
                     </div>
                     <Button
                       className="shrink-0"
-                      onClick={() => copyToken(createdToken)}
+                      onClick={() => copyToken(visibleCreatedToken)}
                       size="sm"
                       type="button"
                       variant="outline"
