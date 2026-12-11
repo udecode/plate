@@ -3,6 +3,7 @@
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
+  BadgePercentIcon,
   CheckIcon,
   CloudOffIcon,
   CopyIcon,
@@ -19,7 +20,6 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { Icons } from '@/components/icons';
-import { PlateProIcon } from '@/components/plate-pro-icon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -42,14 +42,12 @@ import {
 } from '@/lib/account-session';
 import { getTierCheckoutHref } from '@/lib/pricing';
 
+import { type AccountLocale, getWhoamiCommand } from './account-catalog';
 import {
-  type AccountLocale,
-  getBusinessSkillSyncCommand,
-  getPlateVerifyCommand,
-  getProSkillSyncCommand,
-  getWhoamiCommand,
-} from './account-catalog';
-import { UnlockedCatalog } from './unlocked-catalog';
+  CodeToken,
+  CopyableCommandBar,
+  UnlockedCatalog,
+} from './unlocked-catalog';
 
 type ApiKeyScopePreset =
   | 'skills:read'
@@ -71,11 +69,6 @@ const PLAN_LABELS: Record<PlanTier, string> = {
   pro: 'Pro',
 };
 
-const BEARER_HEADER_EXAMPLE = [
-  'Authorization: Bearer $',
-  '{PLATE_API_KEY}',
-].join('');
-
 const COPY = {
   cn: {
     active: '已启用',
@@ -89,11 +82,8 @@ const COPY = {
     billingDisabled: '尚未开启在线支付',
     billingEnabled: '已启用 Stripe 账单',
     businessCardLabel: 'Business 安全模块与 CI',
-    businessModulesIntro: `在 components.json 中添加 @plate-business（https://api.platejs.org/r/business/{name}.json，使用 ${BEARER_HEADER_EXAMPLE}）并同步 Business 安全加固技能：`,
-    businessSetupTitle: 'Business 安全模块与 plate verify CI',
-    businessVerifyIntro:
-      '在 CI 中使用带 verify:run 权限的 Business 密钥作为 PLATE_VERIFY_KEY（不会向 Plate 发送任何客户 PII）：',
     buyerNoGithubBadge: '无需 GitHub 账号',
+    catalogJumpLink: '安装与同步命令见上方已解锁资源目录 ↑',
     checkingSession: '正在检查 api.platejs.org 会话...',
     configureTitle: '配置项目',
     continueGitHub: '使用 GitHub 登录',
@@ -145,7 +135,6 @@ const COPY = {
     perpetualNote:
       '即使订阅结束，已安装的 MIT 与复制式代码仍会在你的仓库中永久可用。',
     proCardLabel: 'Pro 模板与技能',
-    proSetupIntro: `在 .env.local 中设置 PLATE_API_KEY，在 components.json 中添加 @plate-pro（https://api.platejs.org/r/{name}.json，使用 ${BEARER_HEADER_EXAMPLE}），然后同步 Pro 技能：`,
     retry: '重试',
     revoke: '撤销',
     signInBuyerNote:
@@ -154,16 +143,16 @@ const COPY = {
     signInLead:
       '已有 Plate Plus 终身买家将自动保留 Founding Plus 终身 Pro 权限（Personal 为 1 个开发者席位，Teams 自动升级为不限组织开发者）。',
     signOut: '退出登录',
+    signedInSubtitle: '管理组织方案、团队 GitHub 席位、账单门户与 API 密钥。',
     signingOut: '正在退出...',
     soloDev: '1 个开发者席位',
     subtitle:
       '使用 GitHub 或 Google 登录，管理组织方案、团队 GitHub 席位、账单门户与 API 密钥。',
-    unlimitedDevs: '不限组织开发者',
+    unlimitedDevsCap: '可免费提高上限',
     upgradeBusinessLoyalty: '升级到 Business（享 8 折）',
     upgradeProCredit: '升级到 Pro 组织版（首年减 $299）',
     upgradeProOrg: '升级到 Pro 组织版',
     viewPricing: '查看定价',
-    whoamiIntro: '使用 /whoami 验证密钥与当前权限：',
   },
   en: {
     active: 'Active',
@@ -177,17 +166,14 @@ const COPY = {
     billingDisabled: 'Paid checkout not enabled yet',
     billingEnabled: 'Stripe billing enabled',
     businessCardLabel: 'Business security & CI',
-    businessModulesIntro: `Add @plate-business to components.json (https://api.platejs.org/r/business/{name}.json with ${BEARER_HEADER_EXAMPLE}) and sync the Business hardening skill:`,
-    businessSetupTitle: 'Business security modules & plate verify CI',
-    businessVerifyIntro:
-      'Pass a Business key with verify:run scope as PLATE_VERIFY_KEY in CI (zero customer PII leaves your runner):',
     buyerNoGithubBadge: 'No GitHub required',
+    catalogJumpLink: 'Install commands are in Unlocked catalog ↑',
     checkingSession: 'Checking your session on api.platejs.org...',
     configureTitle: 'Configure your project',
     continueGitHub: 'Continue with GitHub',
     continueGoogle: 'Continue with Google',
     copiedKey: 'Copied',
-    copyCommand: 'Copy command',
+    copyCommand: 'Copy',
     copyKey: 'Copy key',
     copyOnceNotice: 'Copy this API key now. It will not be shown again.',
     createKey: 'Create API key',
@@ -234,7 +220,6 @@ const COPY = {
     perpetualNote:
       'Installed MIT and copied code keeps running in your repo forever even if a subscription ends.',
     proCardLabel: 'Pro templates & skills',
-    proSetupIntro: `Set PLATE_API_KEY in .env.local, add @plate-pro to components.json (https://api.platejs.org/r/{name}.json with ${BEARER_HEADER_EXAMPLE}), and sync Pro skills:`,
     retry: 'Retry',
     revoke: 'Revoke',
     signInBuyerNote:
@@ -243,16 +228,17 @@ const COPY = {
     signInLead:
       'Existing Plate Plus buyers automatically retain lifetime Founding Plus Pro access (1 developer seat for Personal, unlimited org developers for Teams).',
     signOut: 'Sign out',
+    signedInSubtitle:
+      'Manage your org plan, team GitHub seats, billing, and API keys.',
     signingOut: 'Signing out...',
     soloDev: '1 developer seat',
     subtitle:
       'Sign in with GitHub or Google to manage your org plan, team GitHub seats, billing, and API keys.',
-    unlimitedDevs: 'Unlimited org devs',
+    unlimitedDevsCap: 'Cap raisable on request',
     upgradeBusinessLoyalty: 'Upgrade to Business (20% off)',
     upgradeProCredit: 'Upgrade to Pro org ($299 off Year 1)',
     upgradeProOrg: 'Upgrade to Pro org',
     viewPricing: 'View pricing',
-    whoamiIntro: 'Verify your key and active tier with /whoami:',
   },
 } as const;
 
@@ -294,40 +280,6 @@ function formatDate(value: string | null, locale: AccountLocale): string {
     month: 'short',
     year: 'numeric',
   });
-}
-
-function CopyableCommand({
-  command,
-  copiedLabel,
-  copyLabel,
-}: {
-  command: string;
-  copiedLabel: string;
-  copyLabel: string;
-}) {
-  const { copyToClipboard, isCopied } = useCopyToClipboard();
-
-  return (
-    <div className="mt-2 flex items-center gap-1 rounded bg-background py-1 pr-1 pl-2.5">
-      <code className="min-w-0 flex-1 overflow-x-auto pr-2 font-mono text-[11px] whitespace-nowrap text-foreground">
-        {command}
-      </code>
-      <Button
-        aria-label={isCopied ? copiedLabel : copyLabel}
-        className="extend-touch-target size-7 shrink-0"
-        onClick={() => copyToClipboard(command)}
-        size="icon"
-        type="button"
-        variant="ghost"
-      >
-        {isCopied ? (
-          <CheckIcon className="size-3" />
-        ) : (
-          <CopyIcon className="size-3" />
-        )}
-      </Button>
-    </div>
-  );
 }
 
 export function AccountPageClient({
@@ -660,7 +612,7 @@ export function AccountPageClient({
               {t.heading}
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-              {t.subtitle}
+              {state.status === 'signed-in' ? t.signedInSubtitle : t.subtitle}
             </p>
           </div>
           <Button
@@ -759,19 +711,19 @@ export function AccountPageClient({
                   </p>
                 )}
 
-                <p className="text-center text-xs leading-relaxed text-muted-foreground">
+                <p className="text-center text-xs leading-relaxed text-balance text-muted-foreground">
                   {locale === 'cn' ? (
                     <>
                       登录即表示你同意{' '}
                       <Link
-                        className="underline underline-offset-4 hover:text-foreground"
+                        className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
                         href="/terms"
                       >
                         服务条款
                       </Link>{' '}
                       和{' '}
                       <Link
-                        className="underline underline-offset-4 hover:text-foreground"
+                        className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
                         href="/privacy"
                       >
                         隐私政策
@@ -782,14 +734,14 @@ export function AccountPageClient({
                     <>
                       By signing in, you agree to our{' '}
                       <Link
-                        className="underline underline-offset-4 hover:text-foreground"
+                        className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
                         href="/terms"
                       >
                         Terms
                       </Link>{' '}
                       and{' '}
                       <Link
-                        className="underline underline-offset-4 hover:text-foreground"
+                        className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
                         href="/privacy"
                       >
                         Privacy Policy
@@ -844,7 +796,7 @@ export function AccountPageClient({
 
         {state.status === 'signed-in' && (
           <div className="mt-8 flex flex-col gap-6">
-            <section className="rounded-xl border bg-card p-6">
+            <section className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -859,7 +811,7 @@ export function AccountPageClient({
                     )}
                     {state.data.entitlement.isFoundingPlus && (
                       <Badge variant="outline">
-                        <PlateProIcon className="mr-1 size-3" />
+                        <BadgePercentIcon className="mr-1 size-3.5" />
                         {t.foundingDiscountBadge}
                       </Badge>
                     )}
@@ -938,8 +890,8 @@ export function AccountPageClient({
                 </p>
               )}
 
-              <div className="mt-5 grid grid-cols-2 gap-2.5 border-t pt-5 sm:gap-3 lg:grid-cols-4">
-                <div className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
+              <div className="mt-4 grid grid-cols-2 gap-2.5 sm:mt-5 sm:gap-3 sm:border-t sm:pt-5 lg:grid-cols-4">
+                <div className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
                   <div className="text-xs text-muted-foreground">
                     {t.proCardLabel}
                   </div>
@@ -949,7 +901,7 @@ export function AccountPageClient({
                       : t.notActive}
                   </div>
                 </div>
-                <div className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
+                <div className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
                   <div className="text-xs text-muted-foreground">
                     {t.businessCardLabel}
                   </div>
@@ -960,19 +912,28 @@ export function AccountPageClient({
                       : t.notActive}
                   </div>
                 </div>
-                <div className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
+                <div className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
                   <div className="text-xs text-muted-foreground">
                     {t.orgSeatsCardLabel}
                   </div>
                   <div className="text-sm font-medium">
-                    {state.data.entitlement.unlimitedOrgDevs
-                      ? t.unlimitedDevs
-                      : state.data.entitlement.hasProBlueprints
-                        ? t.soloDev
-                        : t.freeTier}
+                    {state.data.entitlement.unlimitedOrgDevs ? (
+                      <div className="flex flex-wrap items-baseline gap-x-1.5">
+                        <span className="tabular-nums">
+                          {state.data.licenses.length} / 25
+                        </span>
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {t.unlimitedDevsCap}
+                        </span>
+                      </div>
+                    ) : state.data.entitlement.hasProBlueprints ? (
+                      t.soloDev
+                    ) : (
+                      t.freeTier
+                    )}
                   </div>
                 </div>
-                <div className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
+                <div className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
                   <div className="text-xs text-muted-foreground">
                     {t.billingCardLabel}
                   </div>
@@ -992,7 +953,7 @@ export function AccountPageClient({
               pricingPath={pricingPath}
             />
 
-            <section className="rounded-xl border bg-card p-6">
+            <section className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:border-t max-sm:bg-transparent max-sm:px-0 max-sm:pt-6 max-sm:pb-0 max-sm:shadow-none">
               <div className="flex items-center gap-2">
                 <KeyRoundIcon className="size-4 text-muted-foreground" />
                 <h2 className="text-base font-semibold tracking-tight">
@@ -1034,65 +995,6 @@ export function AccountPageClient({
 
               {state.data.entitlement.hasProBlueprints ? (
                 <>
-                  <div className="mt-4 space-y-3 rounded-lg border bg-muted/30 p-3.5 text-xs">
-                    <div>
-                      <p className="font-medium text-foreground">
-                        {t.configureTitle}
-                      </p>
-                      <p className="mt-1 text-muted-foreground">
-                        {t.proSetupIntro}
-                      </p>
-                      <CopyableCommand
-                        command={getProSkillSyncCommand(PLATE_API_URL)}
-                        copiedLabel={t.copiedKey}
-                        copyLabel={t.copyCommand}
-                      />
-                      <p className="mt-2.5 text-muted-foreground">
-                        {t.whoamiIntro}
-                      </p>
-                      <CopyableCommand
-                        command={getWhoamiCommand(PLATE_API_URL)}
-                        copiedLabel={t.copiedKey}
-                        copyLabel={t.copyCommand}
-                      />
-                    </div>
-
-                    {(state.data.entitlement.hasBusinessModules ||
-                      state.data.entitlement.hasPlateVerifyCi) && (
-                      <div className="border-t pt-3">
-                        <p className="font-medium text-foreground">
-                          {t.businessSetupTitle}
-                        </p>
-                        {state.data.entitlement.hasBusinessModules && (
-                          <>
-                            <p className="mt-1 text-muted-foreground">
-                              {t.businessModulesIntro}
-                            </p>
-                            <CopyableCommand
-                              command={getBusinessSkillSyncCommand(
-                                PLATE_API_URL
-                              )}
-                              copiedLabel={t.copiedKey}
-                              copyLabel={t.copyCommand}
-                            />
-                          </>
-                        )}
-                        {state.data.entitlement.hasPlateVerifyCi && (
-                          <>
-                            <p className="mt-2 text-muted-foreground">
-                              {t.businessVerifyIntro}
-                            </p>
-                            <CopyableCommand
-                              command={getPlateVerifyCommand()}
-                              copiedLabel={t.copiedKey}
-                              copyLabel={t.copyCommand}
-                            />
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
                   <form
                     className="mt-4 flex flex-col gap-2 sm:flex-row"
                     onSubmit={(event) => void handleCreateKey(event)}
@@ -1188,6 +1090,41 @@ export function AccountPageClient({
                       ))
                     )}
                   </div>
+
+                  <div className="mt-4 rounded-lg border bg-muted/30 p-3.5 text-xs">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                      <p className="font-medium text-foreground">
+                        {t.configureTitle}
+                      </p>
+                      <a
+                        className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                        href="#unlocked-catalog"
+                      >
+                        {t.catalogJumpLink}
+                      </a>
+                    </div>
+                    <p className="mt-1 leading-relaxed text-muted-foreground">
+                      {locale === 'cn' ? (
+                        <>
+                          在 <CodeToken>.env.local</CodeToken> 中设置{' '}
+                          <CodeToken>PLATE_API_KEY</CodeToken>，然后使用{' '}
+                          <CodeToken>/whoami</CodeToken> 验证密钥与当前权限：
+                        </>
+                      ) : (
+                        <>
+                          Set <CodeToken>PLATE_API_KEY</CodeToken> in{' '}
+                          <CodeToken>.env.local</CodeToken> and verify your key
+                          and active tier with <CodeToken>/whoami</CodeToken>:
+                        </>
+                      )}
+                    </p>
+                    <CopyableCommandBar
+                      className="mt-2 bg-background hover:bg-muted/40"
+                      command={getWhoamiCommand(PLATE_API_URL)}
+                      copiedLabel={t.copiedKey}
+                      copyLabel={t.copyCommand}
+                    />
+                  </div>
                 </>
               ) : (
                 <div className="mt-4 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
@@ -1196,7 +1133,7 @@ export function AccountPageClient({
               )}
             </section>
 
-            <section className="rounded-xl border bg-card p-6">
+            <section className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:border-t max-sm:bg-transparent max-sm:px-0 max-sm:pt-6 max-sm:pb-0 max-sm:shadow-none">
               <div className="flex items-center gap-2">
                 <UserPlusIcon className="size-4 text-muted-foreground" />
                 <h2 className="text-base font-semibold tracking-tight">

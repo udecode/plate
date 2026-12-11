@@ -88,7 +88,7 @@ const COPY = {
     demo: '演示',
     depsLabel: '依赖',
     docs: '文档',
-    filterPlaceholder: `筛选 ${PRO_SLICES.length} 个 @plate-pro/* 模块（例如 collab-do、deck）...`,
+    filterPlaceholder: `筛选 ${PRO_SLICES.length} 个模块（如 collab-do、deck）...`,
     flagshipHeading: '旗舰模板',
     freeCatalogHint: `当前为免费方案。升级至 Pro 或 Business 后，可在此一键复制全部 ${PRO_SLICES.length} 个 @plate-pro/* 模块、${PRO_SKILLS.length} 项部署/升级技能与服务端安全模块的安装命令。`,
     github: 'GitHub',
@@ -100,9 +100,7 @@ const COPY = {
     proDocs: 'Pro 文档',
     proSkillsTab: 'Pro 技能',
     proSlicesTab: '模板与 @plate-pro/* 模块',
-    slicesHeading: '@plate-pro/* 模块',
-    subtitle:
-      '先在下方生成组织 API 密钥并写入 .env.local 的 PLATE_API_KEY，然后点击任意模块或技能一键复制安装命令。',
+    slicesHeading: 'Pro 模块',
     syncCommandLabel: '3-way 增量同步命令',
     templateAvailable: '已可用',
     unlockedCountSuffix: '项已解锁',
@@ -127,7 +125,7 @@ const COPY = {
     demo: 'Demo',
     depsLabel: 'Deps',
     docs: 'Docs',
-    filterPlaceholder: `Filter ${PRO_SLICES.length} @plate-pro/* modules (e.g. collab-do, deck)...`,
+    filterPlaceholder: `Filter ${PRO_SLICES.length} modules (e.g. collab-do, deck)...`,
     flagshipHeading: 'Flagship templates',
     freeCatalogHint: `Your account is on the Free (MIT) tier. Upgrade to Pro or Business to unlock 1-click install commands for all ${PRO_SLICES.length} @plate-pro/* modules, ${PRO_SKILLS.length} Pro skills, and Business security modules.`,
     github: 'GitHub',
@@ -139,9 +137,7 @@ const COPY = {
     proDocs: 'Pro docs',
     proSkillsTab: 'Pro skills',
     proSlicesTab: 'Templates & modules',
-    slicesHeading: '@plate-pro/* modules',
-    subtitle:
-      'Set PLATE_API_KEY in .env.local from Org API keys below, add the registry config to components.json, and click any unlocked item to copy its install command.',
+    slicesHeading: 'Pro modules',
     syncCommandLabel: '3-way upgrade sync',
     templateAvailable: 'Available now',
     unlockedCountSuffix: 'unlocked',
@@ -187,7 +183,16 @@ function CopyButton({
   );
 }
 
-function CopyableCommandBar({
+export function CodeToken({ children }: { children: React.ReactNode }) {
+  return (
+    <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
+      {children}
+    </code>
+  );
+}
+
+export function CopyableCommandBar({
+  className,
   command,
   copiedLabel,
   copyLabel,
@@ -195,36 +200,49 @@ function CopyableCommandBar({
   command: string;
   copiedLabel: string;
   copyLabel: string;
+  className?: string;
 }) {
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
   return (
-    <button
-      className="group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-left transition-colors outline-none hover:border-foreground/25 hover:bg-muted/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:min-h-9"
-      onClick={(event) => {
-        event.stopPropagation();
-        copyToClipboard(command);
-      }}
-      title={command}
-      type="button"
+    <div
+      className={cn(
+        'flex w-full min-w-0 items-center rounded-md border bg-muted/40 transition-colors hover:border-foreground/25',
+        className
+      )}
     >
-      <code className="min-w-0 flex-1 truncate pr-2 font-mono text-xs text-foreground">
+      <code
+        className="min-w-0 flex-1 overflow-x-auto mask-r-from-[calc(100%-2.5rem)] mask-r-to-transparent py-2 pr-8 pl-3 font-mono text-xs leading-relaxed whitespace-pre text-foreground [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        title={command}
+      >
         {command}
       </code>
-      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground group-hover:text-foreground">
-        {isCopied ? (
-          <>
-            <CheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
-            {copiedLabel}
-          </>
-        ) : (
-          <>
-            <CopyIcon className="size-3" />
-            {copyLabel}
-          </>
-        )}
-      </span>
-    </button>
+      <div className="shrink-0 border-l px-1 py-1">
+        <Button
+          aria-label={isCopied ? copiedLabel : copyLabel}
+          className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground pointer-coarse:h-8"
+          onClick={(event) => {
+            event.stopPropagation();
+            copyToClipboard(command);
+          }}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          {isCopied ? (
+            <>
+              <CheckIcon className="size-3.5 text-emerald-600 sm:size-3 dark:text-emerald-400" />
+              <span className="max-sm:sr-only">{copiedLabel}</span>
+            </>
+          ) : (
+            <>
+              <CopyIcon className="size-3.5 sm:size-3" />
+              <span className="max-sm:sr-only">{copyLabel}</span>
+            </>
+          )}
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -284,7 +302,7 @@ export function UnlockedCatalog({
   if (!access.hasPro && !access.hasBusiness && !access.hasVerifyCi) {
     return (
       <section
-        className="rounded-xl border bg-card p-6"
+        className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:border-t max-sm:bg-transparent max-sm:px-0 max-sm:pt-6 max-sm:pb-0 max-sm:shadow-none"
         data-slot="unlocked-catalog"
       >
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -312,22 +330,63 @@ export function UnlockedCatalog({
 
   return (
     <section
-      className="rounded-xl border bg-card p-6"
+      className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:border-t max-sm:bg-transparent max-sm:px-0 max-sm:pt-6 max-sm:pb-0 max-sm:shadow-none"
       data-slot="unlocked-catalog"
+      id="unlocked-catalog"
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <PackageIcon className="size-4 text-muted-foreground" />
-            <h2 className="text-base font-semibold tracking-tight">
-              {t.heading}
-            </h2>
-            <Badge variant="secondary">
-              {access.unlockedCount} {t.unlockedCountSuffix}
-            </Badge>
-          </div>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            {t.subtitle}
+      <div className="grid gap-y-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-x-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <PackageIcon className="size-4 text-muted-foreground" />
+          <h2 className="text-base font-semibold tracking-tight">
+            {t.heading}
+          </h2>
+          <Badge variant="secondary">
+            {access.unlockedCount} {t.unlockedCountSuffix}
+          </Badge>
+        </div>
+
+        <div className="order-3 flex shrink-0 flex-wrap items-center gap-2 sm:order-2">
+          <Button
+            className="px-2.5"
+            onClick={() => setShowComponentsJson((prev) => !prev)}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <ChevronDownIcon
+              className={cn(
+                'size-3.5 transition-transform',
+                showComponentsJson && 'rotate-180'
+              )}
+            />
+            {showComponentsJson ? t.componentsJsonHide : t.componentsJsonShow}
+          </Button>
+          <CopyButton
+            className="px-2.5"
+            copiedLabel={t.copied}
+            label={t.copyConfig}
+            text={componentsJsonSnippet}
+          />
+        </div>
+
+        <div className="order-2 sm:order-3 sm:col-span-2">
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {locale === 'cn' ? (
+              <>
+                先在下方生成组织 API 密钥并写入{' '}
+                <CodeToken>.env.local</CodeToken> 的{' '}
+                <CodeToken>PLATE_API_KEY</CodeToken>，将注册表配置添加到{' '}
+                <CodeToken>components.json</CodeToken>
+                ，然后点击任意已解锁项目一键复制安装命令。
+              </>
+            ) : (
+              <>
+                Set <CodeToken>PLATE_API_KEY</CodeToken> in{' '}
+                <CodeToken>.env.local</CodeToken> from Org API keys below, add
+                the registry config to <CodeToken>components.json</CodeToken>,
+                and click any unlocked item to copy its install command.
+              </>
+            )}
           </p>
           <div
             className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
@@ -349,28 +408,6 @@ export function UnlockedCatalog({
             </Link>
           </div>
         </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button
-            onClick={() => setShowComponentsJson((prev) => !prev)}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            <ChevronDownIcon
-              className={cn(
-                'size-3.5 transition-transform',
-                showComponentsJson && 'rotate-180'
-              )}
-            />
-            {showComponentsJson ? t.componentsJsonHide : t.componentsJsonShow}
-          </Button>
-          <CopyButton
-            copiedLabel={t.copied}
-            label={t.copyConfig}
-            text={componentsJsonSnippet}
-          />
-        </div>
       </div>
 
       {showComponentsJson && (
@@ -380,26 +417,35 @@ export function UnlockedCatalog({
       )}
 
       <Tabs className="mt-5" defaultValue="pro-slices">
-        <TabsList className="h-auto flex-wrap justify-start gap-1 bg-muted/60 p-1">
-          <TabsTrigger className="gap-1.5 text-xs" value="pro-slices">
-            <PackageIcon className="size-3.5" />
+        <TabsList className="w-full max-w-full flex-nowrap justify-between gap-0.5 overflow-x-auto bg-muted/60 p-1 [scrollbar-width:none] sm:w-fit sm:justify-start sm:gap-1 [&::-webkit-scrollbar]:hidden">
+          <TabsTrigger
+            className="flex-none shrink-0 gap-1 px-1.5 text-xs tracking-tight sm:gap-1.5 sm:px-2 sm:tracking-normal"
+            value="pro-slices"
+          >
+            <PackageIcon className="hidden size-3.5 sm:block" />
             <span>{t.proSlicesTab}</span>
             <span className="text-muted-foreground tabular-nums">
               {PRO_TEMPLATES.length + PRO_SLICES.length}
             </span>
           </TabsTrigger>
-          <TabsTrigger className="gap-1.5 text-xs" value="pro-skills">
-            <WrenchIcon className="size-3.5" />
+          <TabsTrigger
+            className="flex-none shrink-0 gap-1 px-1.5 text-xs tracking-tight sm:gap-1.5 sm:px-2 sm:tracking-normal"
+            value="pro-skills"
+          >
+            <WrenchIcon className="hidden size-3.5 sm:block" />
             <span>{t.proSkillsTab}</span>
             <span className="text-muted-foreground tabular-nums">
               {PRO_SKILLS.length}
             </span>
           </TabsTrigger>
-          <TabsTrigger className="gap-1.5 text-xs" value="business">
+          <TabsTrigger
+            className="flex-none shrink-0 gap-1 px-1.5 text-xs tracking-tight sm:gap-1.5 sm:px-2 sm:tracking-normal"
+            value="business"
+          >
             {access.hasBusiness || access.hasVerifyCi ? (
-              <ShieldCheckIcon className="size-3.5" />
+              <ShieldCheckIcon className="hidden size-3.5 sm:block" />
             ) : (
-              <LockIcon className="size-3.5 text-muted-foreground" />
+              <LockIcon className="size-3 text-muted-foreground sm:size-3.5" />
             )}
             <span>{t.businessTab}</span>
             <span className="text-muted-foreground tabular-nums">
@@ -420,37 +466,32 @@ export function UnlockedCatalog({
             >
               {t.flagshipHeading}
             </h3>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="divide-y rounded-lg border">
               {PRO_TEMPLATES.map((template) => (
                 <div
                   key={template.name}
-                  className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-4"
+                  className="flex flex-col gap-2.5 p-3.5"
                   data-slot="catalog-template-card"
                   data-state={template.availability}
                 >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-foreground">
-                        {template.title}
-                      </span>
-                      <Badge
-                        className="h-5 px-1.5 text-xs font-normal"
-                        variant="secondary"
-                      >
-                        {t.templateAvailable}
-                      </Badge>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-foreground">
+                          {template.title}
+                        </span>
+                        <Badge
+                          className="h-5 px-1.5 text-xs font-normal"
+                          variant="secondary"
+                        >
+                          {t.templateAvailable}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                        {template.description}
+                      </p>
                     </div>
-                    <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                      {template.description}
-                    </p>
-                  </div>
-                  <div className="mt-auto flex flex-col gap-2">
-                    <CopyableCommandBar
-                      command={template.cloneCommand}
-                      copiedLabel={t.copied}
-                      copyLabel={t.copyCommand}
-                    />
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:pt-0.5">
                       {template.demoHref && (
                         <a
                           className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
@@ -482,6 +523,11 @@ export function UnlockedCatalog({
                       </Link>
                     </div>
                   </div>
+                  <CopyableCommandBar
+                    command={template.cloneCommand}
+                    copiedLabel={t.copied}
+                    copyLabel={t.copyCommand}
+                  />
                 </div>
               ))}
             </div>
@@ -502,7 +548,7 @@ export function UnlockedCatalog({
                 value={query}
               />
             </div>
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex flex-nowrap items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {(
                 [
                   'all',
@@ -515,7 +561,7 @@ export function UnlockedCatalog({
                 <Button
                   key={category}
                   aria-pressed={selectedCategory === category}
-                  className="h-7 px-2.5 text-xs pointer-coarse:h-9"
+                  className="h-7 shrink-0 px-2.5 text-xs pointer-coarse:h-9"
                   onClick={() => setSelectedCategory(category)}
                   size="sm"
                   type="button"
@@ -551,45 +597,51 @@ export function UnlockedCatalog({
                 return (
                   <div
                     key={slice.name}
-                    className="p-3.5 transition-colors hover:bg-muted/20"
+                    className="p-3.5 transition-colors hover:bg-muted/20 data-[state=open]:bg-muted/30 data-[state=open]:hover:bg-muted/35"
                     data-slot="catalog-slice-row"
                     data-state={isExpanded ? 'open' : 'closed'}
                   >
-                    <div className="flex flex-col gap-2.5 lg:flex-row lg:items-start lg:justify-between">
-                      <button
-                        aria-expanded={isExpanded}
-                        className="min-w-0 flex-1 cursor-pointer text-left"
-                        onClick={() =>
-                          setExpandedSlice(isExpanded ? null : slice.name)
-                        }
-                        type="button"
-                      >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
-                            @plate-pro/{slice.name}
-                          </code>
-                          <span className="text-sm font-medium text-foreground">
-                            {title}
-                          </span>
-                          <Badge
-                            className="h-5 px-1.5 text-xs font-normal"
-                            variant="outline"
-                          >
-                            {categoryLabels[slice.category]}
-                          </Badge>
-                        </div>
-                        <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                          {description}
-                        </p>
-                      </button>
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                        <button
+                          aria-expanded={isExpanded}
+                          className="flex min-w-0 flex-1 cursor-pointer items-start justify-between gap-2 text-left"
+                          onClick={() =>
+                            setExpandedSlice(isExpanded ? null : slice.name)
+                          }
+                          type="button"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-col items-start gap-0.5">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="text-sm font-semibold text-foreground">
+                                  {title}
+                                </span>
+                                <Badge
+                                  className="h-5 px-1.5 text-xs font-normal"
+                                  variant="outline"
+                                >
+                                  {categoryLabels[slice.category]}
+                                </Badge>
+                              </div>
+                              <code className="font-mono text-xs text-muted-foreground">
+                                @plate-pro/{slice.name}
+                              </code>
+                            </div>
+                            <p className="mt-1.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                              {description}
+                            </p>
+                          </div>
+                          <ChevronDownIcon
+                            aria-hidden
+                            className={cn(
+                              'mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform sm:hidden',
+                              isExpanded && 'rotate-180 text-foreground'
+                            )}
+                          />
+                        </button>
 
-                      <div className="flex shrink-0 flex-col gap-1.5 lg:w-80">
-                        <CopyableCommandBar
-                          command={installCmd}
-                          copiedLabel={t.copied}
-                          copyLabel={t.copyCommand}
-                        />
-                        <div className="flex justify-end gap-3">
+                        <div className="flex shrink-0 items-center gap-3 sm:pt-0.5">
                           {'demoHref' in slice && slice.demoHref && (
                             <Link
                               className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
@@ -608,8 +660,31 @@ export function UnlockedCatalog({
                             {t.docs}
                             <ArrowUpRightIcon className="size-3" />
                           </Link>
+                          <button
+                            aria-expanded={isExpanded}
+                            aria-label={title}
+                            className="hidden cursor-pointer text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
+                            onClick={() =>
+                              setExpandedSlice(isExpanded ? null : slice.name)
+                            }
+                            type="button"
+                          >
+                            <ChevronDownIcon
+                              aria-hidden
+                              className={cn(
+                                'size-4 transition-transform',
+                                isExpanded && 'rotate-180 text-foreground'
+                              )}
+                            />
+                          </button>
                         </div>
                       </div>
+
+                      <CopyableCommandBar
+                        command={installCmd}
+                        copiedLabel={t.copied}
+                        copyLabel={t.copyCommand}
+                      />
                     </div>
 
                     {isExpanded && (
@@ -627,8 +702,8 @@ export function UnlockedCatalog({
                             ))}
                           </div>
                         )}
-                        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
-                          <span className="shrink-0 text-muted-foreground">
+                        <div className="flex flex-col gap-1.5">
+                          <span className="text-muted-foreground">
                             {t.syncCommandLabel}:
                           </span>
                           <CopyableCommandBar
@@ -647,20 +722,16 @@ export function UnlockedCatalog({
         </TabsContent>
 
         <TabsContent className="mt-4 space-y-3" value="pro-skills">
-          <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <TerminalIcon className="size-3.5 text-muted-foreground" />
-                <span>{t.copyAllSkills}</span>
-              </div>
-              <code className="mt-1 block truncate font-mono text-xs text-muted-foreground">
-                {getProSkillSyncCommand(apiUrl)}
-              </code>
+          <div className="rounded-lg border bg-muted/30 p-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <TerminalIcon className="size-3.5 text-muted-foreground" />
+              <span>{t.copyAllSkills}</span>
             </div>
-            <CopyButton
+            <CopyableCommandBar
+              className="mt-2 bg-background"
+              command={getProSkillSyncCommand(apiUrl)}
               copiedLabel={t.copied}
-              label={t.copyCommand}
-              text={getProSkillSyncCommand(apiUrl)}
+              copyLabel={t.copyCommand}
             />
           </div>
 
@@ -671,45 +742,41 @@ export function UnlockedCatalog({
               return (
                 <div
                   key={skill.name}
-                  className="flex flex-col gap-2.5 p-3.5 lg:flex-row lg:items-center lg:justify-between"
+                  className="flex flex-col gap-2.5 p-3.5"
                   data-slot="catalog-skill-row"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
-                        {skill.name}
-                      </code>
-                      <span className="text-sm font-medium text-foreground">
+                  <div className="min-w-0">
+                    <div className="flex flex-col items-start gap-0.5">
+                      <span className="text-sm font-semibold text-foreground">
                         {skill.title}
                       </span>
+                      <code className="font-mono text-xs text-muted-foreground">
+                        {skill.name}
+                      </code>
                     </div>
-                    <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                    <p className="mt-1.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                       {locale === 'cn'
                         ? PRO_SKILL_DESC_CN[skill.name]
                         : skill.description}
                     </p>
                   </div>
-                  <div className="shrink-0 lg:w-80">
-                    <CopyableCommandBar
-                      command={skillCmd}
-                      copiedLabel={t.copied}
-                      copyLabel={t.copyCommand}
-                    />
-                  </div>
+                  <CopyableCommandBar
+                    command={skillCmd}
+                    copiedLabel={t.copied}
+                    copyLabel={t.copyCommand}
+                  />
                 </div>
               );
             })}
           </div>
 
-          <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
             <span>{t.githubMirrorNote}</span>
-            <div className="sm:w-72">
-              <CopyableCommandBar
-                command="npx skills add plate-plus/pro-skills -y"
-                copiedLabel={t.copied}
-                copyLabel={t.copyCommand}
-              />
-            </div>
+            <CopyableCommandBar
+              command="npx skills add plate-plus/pro-skills -y"
+              copiedLabel={t.copied}
+              copyLabel={t.copyCommand}
+            />
           </div>
         </TabsContent>
 
@@ -717,20 +784,16 @@ export function UnlockedCatalog({
           {access.hasBusiness || access.hasVerifyCi ? (
             <>
               {access.hasBusiness && (
-                <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                      <ShieldCheckIcon className="size-3.5 text-muted-foreground" />
-                      <span>{t.copyAllBusiness}</span>
-                    </div>
-                    <code className="mt-1 block truncate font-mono text-xs text-muted-foreground">
-                      {getBusinessAllModulesInstallCommand()}
-                    </code>
+                <div className="rounded-lg border bg-muted/30 p-3.5">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <ShieldCheckIcon className="size-3.5 text-muted-foreground" />
+                    <span>{t.copyAllBusiness}</span>
                   </div>
-                  <CopyButton
+                  <CopyableCommandBar
+                    className="mt-2 bg-background"
+                    command={getBusinessAllModulesInstallCommand()}
                     copiedLabel={t.copied}
-                    label={t.copyCommand}
-                    text={getBusinessAllModulesInstallCommand()}
+                    copyLabel={t.copyCommand}
                   />
                 </div>
               )}
@@ -740,29 +803,27 @@ export function UnlockedCatalog({
                   BUSINESS_MODULES.map((mod) => (
                     <div
                       key={mod.name}
-                      className="flex flex-col gap-2.5 p-3.5 lg:flex-row lg:items-center lg:justify-between"
+                      className="flex flex-col gap-2.5 p-3.5"
                       data-slot="catalog-business-row"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
-                            @plate-business/{mod.name}
-                          </code>
-                          <span className="text-sm font-medium text-foreground">
+                      <div className="min-w-0">
+                        <div className="flex flex-col items-start gap-0.5">
+                          <span className="text-sm font-semibold text-foreground">
                             {mod.title}
                           </span>
+                          <code className="font-mono text-xs text-muted-foreground">
+                            @plate-business/{mod.name}
+                          </code>
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                        <p className="mt-1.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                           {mod.description}
                         </p>
                       </div>
-                      <div className="shrink-0 lg:w-80">
-                        <CopyableCommandBar
-                          command={getBusinessModuleInstallCommand(mod.name)}
-                          copiedLabel={t.copied}
-                          copyLabel={t.copyCommand}
-                        />
-                      </div>
+                      <CopyableCommandBar
+                        command={getBusinessModuleInstallCommand(mod.name)}
+                        copiedLabel={t.copied}
+                        copyLabel={t.copyCommand}
+                      />
                     </div>
                   ))}
 
@@ -770,69 +831,69 @@ export function UnlockedCatalog({
                   BUSINESS_SKILLS.map((skill) => (
                     <div
                       key={skill.name}
-                      className="flex flex-col gap-2.5 p-3.5 lg:flex-row lg:items-center lg:justify-between"
+                      className="flex flex-col gap-2.5 p-3.5"
                       data-slot="catalog-business-row"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
+                      <div className="min-w-0">
+                        <div className="flex flex-col items-start gap-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-foreground">
+                              {skill.title}
+                            </span>
+                            <Badge
+                              className="h-5 px-1.5 text-xs font-normal"
+                              variant="outline"
+                            >
+                              Skill
+                            </Badge>
+                          </div>
+                          <code className="font-mono text-xs text-muted-foreground">
                             {skill.name}
                           </code>
-                          <span className="text-sm font-medium text-foreground">
-                            {skill.title}
-                          </span>
-                          <Badge
-                            className="h-5 px-1.5 text-xs font-normal"
-                            variant="outline"
-                          >
-                            Skill
-                          </Badge>
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                        <p className="mt-1.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                           {skill.description}
                         </p>
                       </div>
-                      <div className="shrink-0 lg:w-80">
-                        <CopyableCommandBar
-                          command={getBusinessSkillSyncCommand(apiUrl)}
-                          copiedLabel={t.copied}
-                          copyLabel={t.copyCommand}
-                        />
-                      </div>
+                      <CopyableCommandBar
+                        command={getBusinessSkillSyncCommand(apiUrl)}
+                        copiedLabel={t.copied}
+                        copyLabel={t.copyCommand}
+                      />
                     </div>
                   ))}
 
                 {access.hasVerifyCi && (
                   <div
-                    className="flex flex-col gap-2.5 p-3.5 lg:flex-row lg:items-center lg:justify-between"
+                    className="flex flex-col gap-2.5 p-3.5"
                     data-slot="catalog-business-row"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
+                    <div className="min-w-0">
+                      <div className="flex flex-col items-start gap-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-foreground">
+                            {t.businessVerifyTitle}
+                          </span>
+                          <Badge
+                            className="h-5 px-1.5 text-xs font-normal"
+                            variant="outline"
+                          >
+                            CI
+                          </Badge>
+                        </div>
+                        <code className="font-mono text-xs text-muted-foreground">
                           plate verify
                         </code>
-                        <span className="text-sm font-medium text-foreground">
-                          {t.businessVerifyTitle}
-                        </span>
-                        <Badge
-                          className="h-5 px-1.5 text-xs font-normal"
-                          variant="outline"
-                        >
-                          CI
-                        </Badge>
                       </div>
-                      <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                      <p className="mt-1.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                         {t.businessVerifyDescription}
                       </p>
                     </div>
-                    <div className="shrink-0 lg:w-80">
-                      <CopyableCommandBar
-                        command={getPlateVerifyCommand()}
-                        copiedLabel={t.copied}
-                        copyLabel={t.copyCommand}
-                      />
-                    </div>
+                    <CopyableCommandBar
+                      command={getPlateVerifyCommand()}
+                      copiedLabel={t.copied}
+                      copyLabel={t.copyCommand}
+                    />
                   </div>
                 )}
               </div>
@@ -870,13 +931,13 @@ export function UnlockedCatalog({
                     className="flex flex-col gap-2 p-3.5 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground/85">
-                          @plate-business/{mod.name}
-                        </code>
-                        <span className="text-sm font-medium text-foreground">
+                      <div className="flex flex-col items-start gap-0.5">
+                        <span className="text-sm font-semibold text-foreground">
                           {mod.title}
                         </span>
+                        <code className="font-mono text-xs text-muted-foreground">
+                          @plate-business/{mod.name}
+                        </code>
                       </div>
                       <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
                         {mod.description}

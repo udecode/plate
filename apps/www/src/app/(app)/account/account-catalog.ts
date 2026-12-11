@@ -1235,9 +1235,9 @@ export function getProSkillSyncCommand(
   apiUrl: string,
   skillName?: string
 ): string {
-  const base = `${PLATE_CLI_COMMAND} skills sync --registry ${apiUrl}/skills/pro --token-env PLATE_API_KEY`;
+  const skillFlag = skillName ? ` --skills ${skillName}` : '';
 
-  return skillName ? `${base} --skills ${skillName}` : base;
+  return `${PLATE_CLI_COMMAND} skills sync${skillFlag} --registry ${apiUrl}/skills/pro --token-env PLATE_API_KEY`;
 }
 
 export function getBusinessModuleInstallCommand(slug: string): string {
