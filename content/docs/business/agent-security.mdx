@@ -1,0 +1,42 @@
+---
+title: Agent Security
+description: Compose withAgentSecurity(policy) onto Security Kernel to enforce AI agent sandboxes, memory anti-poisoning, automation pauses, deep research egress firewalls, Live Blocks, and MCP Apps isolation.
+---
+
+<BusinessModuleInfo name="agent-security" />
+
+`@plate-business/agent-security` installs into `src/server/plate-security/agent-security/` and extends `@plate-business/security-kernel` via `withAgentSecurity(policy)`. **Plate Agent** vendors Core plus this pack.
+
+## Included policy modules
+
+- **Starter and topology (`agent-starter`, `starter-topology`):** Cross-tenant thread, artifact, and sync isolation, server-derived questionnaire and WebMCP suggest-only guards, zero-echo prompt and attachment DLP, deploy topology allowlists, and signed handoff seals.
+- **Workspaces and artifacts (`agent-workspace`, `agent-artifact-workspace`):** Fail-closed Managed Workspace Policy; agent-scoped write caps and token replay checks; server section locks across edits, reorders, heading splits, nested roots, and rewind; design-token locks; zero-oracle Share and Remix forks; child-agent non-escalation and signed checkpoint receipts.
+- **Composer and context chips (`agent-composer`, `context-chips`):** Reserved-skill denial on raw context expansion, server tool allowlist intersection, zero-echo full-egress DLP across slots and voice cleanup, AST redaction before text extraction, traversal refusal, XML framing guards, and signed steer receipts.
+- **Memory and automations (`agent-memory`, `agent-automations`):** Taint-tracked anti-poisoning requiring single-use human confirmation for untrusted tool/web/document memory writes, strict Project and Tenant isolation, zero-persistence Incognito proofs, salted two-phase GDPR forget, mandatory server Always Ask automation pauses with signed resume tokens, fire-time creator ACL rechecks, and skill instruction-drift locks.
+- **Deep research egress (`deep-research`):** Two-channel provider and web-fetch egress allowlists, per-hop SSRF and DNS-rebinding guards, secret-taint POST-body and URL DLP, CSPRNG spotlighting, snippet-verified citations, and suggest-only admission.
+- **Interactive UI blocks and widgets (`live-blocks`, `mcp-apps`):** Fail-closed server catalog, post-resolution URL and formula admission across main and nested roots, zero-oracle live block and record-meta redaction, organization no-loosening MCP Apps CSP headers, SHA-256 `ui://` template pinning, app-visibility and cross-server tool-call firewalls, and safe link opening.
+
+## Quickstart
+
+```ts
+import { withAgentSecurity } from '@/server/plate-security/agent-security';
+import { createPlateSecurity } from '@/server/plate-security/security-kernel';
+
+export const kernel = createPlateSecurity(
+  corePolicy,
+  withAgentSecurity(agentPolicy)
+);
+```
+
+## Pairing Pro packs
+
+Use alongside `@plate-pro/agent-starter`, `@plate-pro/agent-runtime`, `@plate-pro/workspace-ai`, `@plate-pro/deep-research`, `@plate-pro/live-blocks`, and `@plate-pro/mcp-apps`.
+
+## Related
+
+- [Plate Business](/docs/business)
+- [Security Kernel](/docs/business/security-kernel)
+- [Records Security](/docs/business/records-security)
+- [Vertical Security](/docs/business/vertical-security)
+- [Security Proof](/docs/business/security-proof)
+- [Pricing](/pricing)

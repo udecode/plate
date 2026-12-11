@@ -1,0 +1,24 @@
+---
+title: 文档语音与会议纪要
+description: 通过无机器人音频采集生成追踪修订会议纪要（零留存音频销毁），并合成按受众隔离的文档朗读与双人音频概览。
+---
+
+<ProSliceInfo name="doc-voice" />
+
+## 包含模块
+
+- **会议纪要与零留存音频：** 浏览器/Electron 音频与 VAD 采集、D1 会话存储、临时 R2 音频零留存销毁与 EmailPress/Deck 后续包。
+- **文档音频概览：** 按受众隔离的朗读、摘要与双人音频概览、段落同步 WebVTT 字幕、Bearer Range 流式播放与 BYOK TTS。
+
+## 安装与部署
+
+```bash
+npx shadcn@latest add @plate-pro/doc-voice
+npx @platejs/cli@beta sync @plate-pro/doc-voice
+```
+
+使用 `plate-deploy-cloudflare` 技能中的 `deploy-doc-voice-worker.mjs` 部署。
+
+## 配套 Business 安全包
+
+- [`@plate-business/vertical-security`](/cn/docs/business/vertical-security)（`voice-compliance`、`doc-audio`）

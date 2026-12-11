@@ -1,0 +1,37 @@
+---
+title: Agent Runtime
+description: Self-host live agent artifact workspaces with turn checkpoints, searchable project memory with Incognito mode and thread branching, and scheduled agent automations with Always Ask approvals.
+---
+
+<ProSliceInfo name="agent-runtime" />
+
+## What it includes
+
+- **Artifact workspace & checkpoints:** Cloudflare Worker and D1 store for live Plate agent artifacts, immutable per-turn checkpoints, safe history rewind, and versioned read-only share links.
+- **Projects, memory & thread branching:** D1 or Postgres persistence for project instructions and pinned files, FTS5 searchable memory with source provenance citations, memory import, Incognito zero-persistence sessions, and thread branch checkpoints.
+- **Skills, scheduled tasks & tool approvals:** Cloudflare Worker, D1 store, and Cron runtime for user-authored agent skills, recurring tasks that emit tracked artifact diffs, persistent Always Ask pause and resume tokens, and an encrypted connector vault for GitHub, Slack, and MCP HTTP endpoints.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/agent-runtime
+npx @platejs/cli@beta sync @plate-pro/agent-runtime
+```
+
+Deploy on Cloudflare Workers with `deploy-agent-runtime-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/agent-runtime/README.md` with D1/Postgres schemas, Cron trigger configuration, approval resume endpoints, and connector secret encryption details.
+
+## Pairing Business pack
+
+- [`@plate-business/agent-security`](/docs/business/agent-security): `agent-workspace`, `agent-artifact-workspace`, `agent-memory` anti-poisoning and GDPR forget receipts, and `agent-automations` Always Ask pause firewall.
+
+## Related
+
+- [Agent Automations](/docs/agent-automations)
+- [Agent Memory](/docs/agent-memory)
+- [AI](/docs/ai)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

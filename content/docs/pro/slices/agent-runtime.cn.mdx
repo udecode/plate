@@ -1,0 +1,25 @@
+---
+title: 智能体运行时
+description: 自托管实时智能体产物工作区与检查点回退、基于 D1/Postgres 的项目记忆与线程分支，以及带 Always Ask 审批的定时智能体自动化。
+---
+
+<ProSliceInfo name="agent-runtime" />
+
+## 包含模块
+
+- **产物工作区与检查点：** 实时智能体文档产物、按轮次不可变检查点、安全回退与版本化只读分享链接。
+- **项目空间、记忆与线程分支：** D1/Postgres 持久化、项目指令与文件、FTS5 可溯源记忆、无痕零持久化模式与线程分支。
+- **技能、定时任务与审批：** 自定义智能体技能、Cron 定时任务、Always Ask 审批恢复令牌与加密连接器密钥库。
+
+## 安装与部署
+
+```bash
+npx shadcn@latest add @plate-pro/agent-runtime
+npx @platejs/cli@beta sync @plate-pro/agent-runtime
+```
+
+使用 `plate-deploy-cloudflare` 技能中的 `deploy-agent-runtime-worker.mjs` 部署。
+
+## 配套 Business 安全包
+
+- [`@plate-business/agent-security`](/cn/docs/business/agent-security)

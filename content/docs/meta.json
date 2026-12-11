@@ -259,7 +259,7 @@
         "title": "Plate Pro",
         "titleCn": "Plate Pro",
         "label": "Pro",
-        "description": "Ship production workspaces with Space, Paper, Plate Agent, 41 copy-owned @plate-pro/* modules, and deploy skills.",
+        "description": "Ship production workspaces with Space, Paper, Plate Agent, 20 copy-owned @plate-pro/* modules, and deploy skills.",
         "keywords": [
           "pro",
           "space",
@@ -284,13 +284,13 @@
       "/docs/pro/templates": {
         "title": "Templates",
         "titleCn": "模板",
-        "description": "Clone and deploy the Space, Paper, Space Mobile, and Plate Agent production editor blueprints.",
+        "description": "Clone and deploy the 3 standalone Space, Paper, and Plate Agent production web templates.",
         "keywords": [
           "space",
           "paper",
-          "space mobile",
+          "agent",
           "templates",
-          "expo"
+          "mobile-sync"
         ]
       },
       "/docs/business": {

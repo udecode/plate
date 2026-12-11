@@ -1,0 +1,40 @@
+---
+title: Governance
+description: Run lock-invariant CODEOWNERS quorum approvals, revision-pinned stop-step procedures, compliance guardrails, and freeze-time locked templates with CSV mail-merge.
+---
+
+<ProSliceInfo name="governance" />
+
+## What it includes
+
+- **Formal approvals & verified freshness:** Revision-pinned approvals that preserve locked AST blocks, CODEOWNERS quorum sign-offs, scheduled Cron freshness verification, and a D1 Worker handler.
+- **Procedures & stop-step runner:** SHA-256 revision-pinned procedure template compiler, Stop-Step DAG enforcement, conditional field branching, and human-plus-agent execution helpers.
+- **Compliance guardrails:** Evasion-resistant rulepack engine, Vale rule importer, LanguageTool and grounded LLM adapters with pre-egress DLP scrubbing, and a check Worker.
+- **Locked templates & mail-merge:** Freeze-time template compiler with `if`/`else` clauses, repeating rows, and CSV batch mail-merge, plus D1 Workers for intake forms and sequential signing.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/governance
+npx @platejs/cli@beta sync @plate-pro/governance
+```
+
+Deploy on Cloudflare Workers with `deploy-governance-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/governance/README.md` with D1 schemas, CODEOWNERS syntax, Cron freshness intervals, Vale rule import usage, and template signing APIs.
+
+## Pairing Business packs
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core): `approvals`, `governance` (CODEOWNERS quorums and 21 CFR Part 11 audit chains), and `guardrails`.
+- [`@plate-business/vertical-security`](/docs/business/vertical-security): `procedures` Stop-Step enforcement and `templates` boilerplate lock firewall, clause pruning, and sealed signing packets.
+
+## Related
+
+- [Block Lock](/docs/lock)
+- [Callout](/docs/callout)
+- [Linting](/docs/lint)
+- [Field](/docs/field)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

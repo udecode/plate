@@ -1,0 +1,24 @@
+---
+title: 连接器与工作区迁移器
+description: 接入 GitHub、Linear、HubSpot 与 Salesforce 实时智能卡片 OAuth 连接器，并批量导入 Notion、Confluence、GitBook 与 Mintlify 工作区。
+---
+
+<ProSliceInfo name="connectors" />
+
+## 包含模块
+
+- **实时外部智能卡片：** GitHub、Linear、HubSpot 与 Salesforce 按查看者隔离 OAuth 连接器、受控写回与原始字节 HMAC Webhook 验签。
+- **批量工作区迁移器：** 支持 Notion、Confluence v2、GitBook、Mintlify、Obsidian、Logseq、`.enex` 与 `.docx` 的 D1/R2 批量导入与防 SSRF 资源转存。
+
+## 安装与部署
+
+```bash
+npx shadcn@latest add @plate-pro/connectors
+npx @platejs/cli@beta sync @plate-pro/connectors
+```
+
+使用 `plate-deploy-cloudflare` 技能中的 `deploy-connectors-worker.mjs` 部署。
+
+## 配套 Business 安全包
+
+- [`@plate-business/vertical-security`](/cn/docs/business/vertical-security)（`smart-chips`、`workspace-migration`）

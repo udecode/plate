@@ -617,7 +617,7 @@ function InlineChip({
 const SLICE_VISUALS: Partial<
   Record<ProSliceName, (locale: VisualLocale) => React.ReactNode>
 > = {
-  approvals: (locale) => {
+  governance: (locale) => {
     const cnMode = locale === 'cn';
 
     return (
@@ -696,127 +696,6 @@ const SLICE_VISUALS: Partial<
       </div>
     );
   },
-  'branch-review': (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet>
-        <SheetHeader
-          meta={<Pill tone="violet">MCP</Pill>}
-          title={cnMode ? '审阅收件箱 · 3 个分支' : 'Review inbox · 3 branches'}
-        />
-        <ul className="mt-2 flex flex-col gap-1.5">
-          {(cnMode
-            ? ([
-                ['agent/pricing-faq', '3 篇文档', '可合并', 'emerald'],
-                ['maya/q3-plan', '1 篇文档', '2 条评论', 'amber'],
-                ['agent/rfc-12', '2 篇文档', '需修改', 'rose'],
-              ] as const)
-            : ([
-                ['agent/pricing-faq', '3 docs', 'Ready', 'emerald'],
-                ['maya/q3-plan', '1 doc', '2 comments', 'amber'],
-                ['agent/rfc-12', '2 docs', 'Changes', 'rose'],
-              ] as const)
-          ).map(([branch, docs, status, tone]) => (
-            <li key={branch} className="flex min-w-0 items-center gap-1.5">
-              <GitBranchIcon
-                aria-hidden
-                className="size-3 shrink-0 text-muted-foreground"
-              />
-              <span className="min-w-0 truncate font-mono">{branch}</span>
-              <span className="shrink-0 text-muted-foreground">{docs}</span>
-              <Pill className="ml-auto" tone={tone}>
-                {status}
-              </Pill>
-            </li>
-          ))}
-        </ul>
-      </Sheet>
-    );
-  },
-  'change-requests': (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet>
-        <SheetHeader
-          meta={
-            <Pill tone="sky">{cnMode ? '.docx 红线' : '.docx redline'}</Pill>
-          }
-          title={cnMode ? 'CR-118 · 付款条款' : 'CR-118 · Payment terms'}
-        />
-        <p className="mt-2 text-muted-foreground">
-          {cnMode ? (
-            <>
-              发票须在收到后 <Del>30</Del> <Ins>45</Ins> 天内付清。
-            </>
-          ) : (
-            <>
-              Invoices are due within <Del>30</Del> <Ins>45</Ins> days of
-              receipt.
-            </>
-          )}
-        </p>
-        <div className="mt-2 flex gap-1">
-          <span className="inline-flex h-5 items-center rounded bg-foreground px-1.5 text-xs font-medium text-background">
-            {cnMode ? '接受' : 'Accept'}
-          </span>
-          <span className="inline-flex h-5 items-center rounded border px-1.5 text-xs font-medium text-muted-foreground">
-            {cnMode ? '拒绝' : 'Reject'}
-          </span>
-        </div>
-      </Sheet>
-    );
-  },
-  citations: (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet>
-        <p>
-          {cnMode ? (
-            <>
-              AI 审阅将法务周转时间缩短 38%
-              <sup className="font-medium text-sky-600 dark:text-sky-400">
-                [1]
-              </sup>
-              ，覆盖多个法务团队
-              <sup className="font-medium text-sky-600 dark:text-sky-400">
-                [2]
-              </sup>
-              。
-            </>
-          ) : (
-            <>
-              AI review cut turnaround by 38%
-              <sup className="font-medium text-sky-600 dark:text-sky-400">
-                [1]
-              </sup>{' '}
-              across legal teams
-              <sup className="font-medium text-sky-600 dark:text-sky-400">
-                [2]
-              </sup>
-              .
-            </>
-          )}
-        </p>
-        <ol className="mt-2 flex flex-col gap-0.5 border-t pt-1.5 text-xs text-muted-foreground">
-          <li>
-            [1] Chen et al. 2025. <i>Proc. CHI</i>, pp. 112-124.
-          </li>
-          <li>
-            {cnMode
-              ? '[2] 内部审计报告，2026 Q2。'
-              : '[2] Internal audit, Q2 2026.'}
-          </li>
-        </ol>
-        <div className="mt-1.5 flex gap-1">
-          <Pill>BibTeX</Pill>
-          <Pill>CSL</Pill>
-        </div>
-      </Sheet>
-    );
-  },
   'collab-do': (locale) => {
     const cnMode = locale === 'cn';
 
@@ -850,7 +729,7 @@ const SLICE_VISUALS: Partial<
       </Sheet>
     );
   },
-  'context-chips': (locale) => {
+  'workspace-ai': (locale) => {
     const cnMode = locale === 'cn';
 
     return (
@@ -971,43 +850,6 @@ const SLICE_VISUALS: Partial<
       </Sheet>
     );
   },
-  disclosure: (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet>
-        <div className="inline-flex rounded border p-px text-xs">
-          {(cnMode
-            ? (['内部', '董事会', '公开'] as const)
-            : (['Internal', 'Board', 'Public'] as const)
-          ).map((audience, index) => (
-            <span
-              key={audience}
-              className={cn(
-                'rounded-[3px] px-1.5',
-                index === 2
-                  ? 'bg-foreground text-background'
-                  : 'text-muted-foreground'
-              )}
-            >
-              {audience}
-            </span>
-          ))}
-        </div>
-        <p className="mt-2">
-          {cnMode
-            ? '年度营收同比增长 41%。'
-            : 'Revenue grew 41% year over year.'}
-        </p>
-        <p className="mt-1 flex items-center gap-1.5 text-muted-foreground/60">
-          <span className="line-through">
-            {cnMode ? 'EMEA 区域流失率升至 6.2%。' : 'EMEA churn rose to 6.2%.'}
-          </span>
-          <Pill tone="amber">{cnMode ? '仅董事会' : 'Board only'}</Pill>
-        </p>
-      </Sheet>
-    );
-  },
   'docs-press': (locale) => {
     const cnMode = locale === 'cn';
 
@@ -1043,115 +885,7 @@ const SLICE_VISUALS: Partial<
       </div>
     );
   },
-  'document-tabs': (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet className="flex gap-2.5 px-0">
-        <ul className="flex w-[40%] shrink-0 flex-col gap-0.5 border-r px-1.5 text-xs">
-          <li className="px-1 text-muted-foreground">
-            {cnMode ? '概览' : 'Overview'}
-          </li>
-          <li className="px-1 font-medium">{cnMode ? '条款' : 'Terms'}</li>
-          <li className="rounded bg-muted px-1 pl-3 font-medium">
-            {cnMode ? '付款' : 'Payment'}
-          </li>
-          <li className="px-1 pl-3 text-muted-foreground">
-            {cnMode ? '责任' : 'Liability'}
-          </li>
-          <li className="px-1 text-muted-foreground">
-            {cnMode ? '附录 A' : 'Appendix A'}
-          </li>
-        </ul>
-        <div className="min-w-0 pr-2.5">
-          <p className="font-semibold">{cnMode ? '付款' : 'Payment'}</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {cnMode
-              ? '开票日起 45 天内付款，逾期按月计收 1% 滞纳金。'
-              : 'Net 45 from invoice date. Late fees accrue at 1% monthly.'}
-          </p>
-        </div>
-      </Sheet>
-    );
-  },
-  emailpress: (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet>
-        <SheetHeader
-          meta={
-            <span className="inline-flex rounded border p-px text-xs">
-              <span className="px-1 text-muted-foreground">
-                {cnMode ? '网页' : 'Web'}
-              </span>
-              <span className="rounded-[2px] bg-foreground px-1 text-background">
-                {cnMode ? '邮件' : 'Email'}
-              </span>
-            </span>
-          }
-          title={cnMode ? '第 42 期：上线实时同步' : 'Issue 42: Shipping sync'}
-        />
-        <p className="mt-1 text-xs text-muted-foreground">
-          {cnMode
-            ? '来自 Plate 周刊 · 18,204 位订阅者'
-            : 'From Plate Weekly · 18,204 subscribers'}
-        </p>
-        <p className="mt-1.5 text-xs text-muted-foreground">
-          {cnMode
-            ? '本周我们从底层重构了离线同步队列。'
-            : 'This week we rebuilt offline sync from the ground up.'}
-        </p>
-        <span className="mt-1.5 inline-flex h-5 items-center rounded bg-foreground px-2 text-xs font-medium text-background">
-          {cnMode ? '在线阅读' : 'Read online'}
-        </span>
-      </Sheet>
-    );
-  },
-  'floating-discussion': (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet className="relative">
-        <p className="text-muted-foreground">
-          {cnMode ? (
-            <>
-              当我们把
-              <span className="rounded-[2px] bg-amber-200/70 text-foreground dark:bg-amber-400/25">
-                新手引导移入编辑器内
-              </span>
-              后，留存率明显提升。
-            </>
-          ) : (
-            <>
-              Retention improved after we{' '}
-              <span className="rounded-[2px] bg-amber-200/70 text-foreground dark:bg-amber-400/25">
-                moved onboarding into the editor
-              </span>
-              .
-            </>
-          )}
-        </p>
-        <div className="absolute right-2.5 bottom-0 left-8 rounded-t-md border border-b-0 bg-background px-2 pt-1.5 shadow-sm">
-          <div className="flex items-center gap-1.5">
-            <span className="inline-flex size-3.5 items-center justify-center rounded-full bg-sky-700 text-white">
-              <UserIcon aria-hidden className="size-2" />
-            </span>
-            <span className="text-xs font-medium">Mia K.</span>
-            <span className="ml-auto text-xs text-muted-foreground">
-              {cnMode ? '2 条回复' : '2 replies'}
-            </span>
-          </div>
-          <p className="mt-1 text-xs">
-            {cnMode
-              ? '这里可以引用 2025 年留存队列数据吗？'
-              : 'Can we cite the 2025 cohort data here?'}
-          </p>
-        </div>
-      </Sheet>
-    );
-  },
-  gitsync: (locale) => {
+  'vault-git': (locale) => {
     const cnMode = locale === 'cn';
 
     return (
@@ -1176,114 +910,7 @@ const SLICE_VISUALS: Partial<
       </Sheet>
     );
   },
-  guardrails: (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet>
-        <p className="text-muted-foreground">
-          {cnMode ? (
-            <>
-              本基金提供年化 8% 的
-              <span className="text-foreground underline decoration-rose-500 decoration-wavy underline-offset-[3px]">
-                保本保收益
-              </span>
-              。
-            </>
-          ) : (
-            <>
-              The fund offers{' '}
-              <span className="text-foreground underline decoration-rose-500 decoration-wavy underline-offset-[3px]">
-                guaranteed returns
-              </span>{' '}
-              of 8% a year.
-            </>
-          )}
-        </p>
-        <div className="mt-2 rounded-md border bg-background px-2 py-1.5 shadow-sm">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium">
-              {cnMode ? '承诺性措辞' : 'Promissory language'}
-            </span>
-            <Pill tone="rose">{cnMode ? '阻止发布' : 'Blocks publish'}</Pill>
-          </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {cnMode ? '建议：' : 'Suggest: '}
-            <span className="text-foreground">
-              {cnMode ? '目标收益' : 'target returns'}
-            </span>
-          </p>
-        </div>
-      </Sheet>
-    );
-  },
-  'ink-loop': (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet>
-        <SheetHeader
-          title={cnMode ? '手写审阅 · 2 处标注' : 'Ink review · 2 marks'}
-        />
-        <p className="mt-5 leading-6 text-muted-foreground">
-          {cnMode ? (
-            <>
-              委员会将在第二季度后
-              <span className="relative text-foreground">
-                重新评估
-                <svg
-                  aria-hidden
-                  className="pointer-events-none absolute -top-1 -left-2 h-[calc(100%+0.5rem)] w-[calc(100%+1rem)] overflow-visible text-sky-600 dark:text-sky-400"
-                  fill="none"
-                  preserveAspectRatio="none"
-                  viewBox="0 0 100 30"
-                >
-                  <path
-                    d="M6 16 C 8 2, 92 0, 95 14 C 98 28, 10 31, 4 18"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeWidth="1.5"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                </svg>
-                <span className="absolute -top-5 left-full ml-1 font-serif text-xs whitespace-nowrap text-sky-700 italic dark:text-sky-300">
-                  收紧措辞
-                </span>
-              </span>
-              该提案。
-            </>
-          ) : (
-            <>
-              The committee will{' '}
-              <span className="relative text-foreground">
-                reconsider
-                <svg
-                  aria-hidden
-                  className="pointer-events-none absolute -top-1 -left-2 h-[calc(100%+0.5rem)] w-[calc(100%+1rem)] overflow-visible text-sky-600 dark:text-sky-400"
-                  fill="none"
-                  preserveAspectRatio="none"
-                  viewBox="0 0 100 30"
-                >
-                  <path
-                    d="M6 16 C 8 2, 92 0, 95 14 C 98 28, 10 31, 4 18"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeWidth="1.5"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                </svg>
-                <span className="absolute -top-5 left-full ml-1 font-serif text-xs whitespace-nowrap text-sky-700 italic dark:text-sky-300">
-                  tighten
-                </span>
-              </span>{' '}
-              the proposal after the second quarter.
-            </>
-          )}
-        </p>
-      </Sheet>
-    );
-  },
-  'meeting-docs': (locale) => {
+  'doc-voice': (locale) => {
     const cnMode = locale === 'cn';
 
     return (
@@ -1318,7 +945,7 @@ const SLICE_VISUALS: Partial<
       </Sheet>
     );
   },
-  playbooks: (locale) => {
+  'legal-redlines': (locale) => {
     const cnMode = locale === 'cn';
 
     return (
@@ -1382,23 +1009,18 @@ const SLICE_VISUALS: Partial<
       </Sheet>
     );
   },
-  'space-mobile': (locale) => {
+  'mobile-sync': (locale) => {
     const cnMode = locale === 'cn';
 
     return (
-      <div className="flex h-full items-start justify-center gap-3">
-        <div className="h-full w-32 rounded-t-[14px] border border-b-0 bg-background px-2 pt-2 shadow-xs">
-          <div className="mx-auto h-1 w-6 rounded-full bg-muted" />
-          <p className="mt-2 text-xs font-semibold">
-            {cnMode ? '会议纪要' : 'Meeting notes'}
-          </p>
-          <p className="mt-1 text-xs leading-snug text-muted-foreground">
-            {cnMode
-              ? '三月测试版前上线离线发件箱。'
-              : 'Ship the offline outbox before the March beta.'}
-          </p>
-        </div>
-        <div className="flex flex-col items-start gap-1.5 pt-4">
+      <Sheet className="font-mono text-xs">
+        <SheetHeader
+          meta={
+            <Pill tone="emerald">{cnMode ? '无头 SDK' : 'Headless SDK'}</Pill>
+          }
+          title="offline-sqlite-store"
+        />
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
           <Pill tone="amber">
             {cnMode ? '离线 · 3 条待发' : 'Offline · 3 queued'}
           </Pill>
@@ -1406,58 +1028,15 @@ const SLICE_VISUALS: Partial<
             {cnMode ? '2 分钟前已同步' : 'Synced 2m ago'}
           </Pill>
         </div>
-      </div>
-    );
-  },
-  procedures: (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet>
-        <SheetHeader
-          meta={<span className="text-xs text-muted-foreground">2 / 4</span>}
-          title={cnMode ? '供应商准入' : 'Vendor onboarding'}
-        />
-        <ol className="mt-2 flex flex-col gap-1">
-          {(cnMode
-            ? ([
-                ['收集 W-9 表格', 'done'],
-                ['安全评审', 'current'],
-                ['签署 MSA', 'todo'],
-              ] as const)
-            : ([
-                ['Collect W-9', 'done'],
-                ['Security review', 'current'],
-                ['Sign MSA', 'todo'],
-              ] as const)
-          ).map(([step, state]) => (
-            <li key={step} className="flex items-center gap-1.5">
-              {state === 'current' ? (
-                <span className="inline-flex size-3 shrink-0 items-center justify-center rounded-full border-2 border-sky-500" />
-              ) : (
-                <Tick done={state === 'done'} />
-              )}
-              <span
-                className={cn(
-                  state === 'done' && 'text-muted-foreground line-through',
-                  state === 'current' && 'font-medium',
-                  state === 'todo' && 'text-muted-foreground'
-                )}
-              >
-                {step}
-              </span>
-              {state === 'current' && (
-                <span className="ml-auto text-xs text-sky-700 dark:text-sky-400">
-                  {cnMode ? '进行中' : 'In progress'}
-                </span>
-              )}
-            </li>
-          ))}
-        </ol>
+        <p className="mt-2 text-muted-foreground">
+          {cnMode
+            ? 'Expo + WebView 离线发件箱与 DO 网关'
+            : 'Expo + WebView outbox & DO gateway'}
+        </p>
       </Sheet>
     );
   },
-  'smart-chips': (locale) => {
+  connectors: (locale) => {
     const cnMode = locale === 'cn';
 
     return (
@@ -1500,40 +1079,7 @@ const SLICE_VISUALS: Partial<
       </Sheet>
     );
   },
-  sources: (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet>
-        <SheetHeader
-          meta={
-            <Pill tone="violet">
-              {cnMode ? '被 3 篇文档引用' : 'Embedded in 3 docs'}
-            </Pill>
-          }
-          title={cnMode ? '退款政策' : 'Refund policy'}
-        />
-        <ul className="mt-2 flex flex-col gap-1 text-xs">
-          {(cnMode
-            ? (['定价 FAQ', '销售手册', '客服回复模板'] as const)
-            : (['Pricing FAQ', 'Sales playbook', 'Support macros'] as const)
-          ).map((doc) => (
-            <li
-              key={doc}
-              className="flex items-center gap-1.5 text-muted-foreground"
-            >
-              <LinkIcon aria-hidden className="size-2.5 shrink-0" />
-              <span className="text-foreground">{doc}</span>
-              <span className="ml-auto">
-                {cnMode ? '反向链接' : 'backlink'}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </Sheet>
-    );
-  },
-  'synced-block': (locale) => {
+  'workspace-graph': (locale) => {
     const cnMode = locale === 'cn';
 
     return (
@@ -1558,35 +1104,6 @@ const SLICE_VISUALS: Partial<
           </Sheet>
         ))}
       </div>
-    );
-  },
-  templates: (locale) => {
-    const cnMode = locale === 'cn';
-
-    return (
-      <Sheet>
-        <SheetHeader
-          meta={<Pill>{cnMode ? '240 封信函' : '240 letters'}</Pill>}
-          title={cnMode ? '邮件合并' : 'Mail merge'}
-        />
-        <p className="mt-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-muted-foreground">
-            {cnMode ? '您好，' : 'Dear'}
-          </span>
-          <span className="rounded border border-dashed border-sky-500/50 bg-sky-500/8 px-1 font-mono text-xs text-sky-700 dark:text-sky-400">
-            {'{{first_name}}'}
-          </span>
-          <ArrowRightIcon
-            aria-hidden
-            className="size-3 text-muted-foreground"
-          />
-          <span>{cnMode ? '您好，Ana：' : 'Dear Ana,'}</span>
-        </p>
-        <p className="mt-1.5 inline-flex items-center gap-1 text-xs text-muted-foreground">
-          <LockIcon aria-hidden className="size-2.5" />
-          {cnMode ? '第 4 条已由法务锁定' : 'Clause 4 locked by Legal'}
-        </p>
-      </Sheet>
     );
   },
 };

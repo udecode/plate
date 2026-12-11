@@ -1,0 +1,44 @@
+---
+title: Mobile Sync SDK
+description: Embed Plate offline sync inside your own Expo and react-native-webview app with a headless Bearer auth bridge, SQLite cache and outbox, Durable Object WebSocket gateway, and shell controller helpers.
+---
+
+<ProSliceInfo name="mobile-sync" />
+
+`@plate-pro/mobile-sync` is a **headless TypeScript SDK**, not a standalone finished mobile app. Bring your own Expo Router screens, navigation chrome, and styling, and wire these modules on top of MIT `@plate/mobile-webview-bridge` (see [Mobile WebView](/docs/mobile)).
+
+## What it includes
+
+- **Auth bridge (`mobile-auth.ts`):** Better Auth Bearer session lifecycle, SecureStore persistence (avoiding WebView `file://` cookie limits), short-lived document room token minting, and optional biometric lock helpers.
+- **Offline SQLite store (`offline-sqlite-store.ts`):** Local `expo-sqlite` document cache, full-text search index, and coalesced offline mutation outbox with conflict handling.
+- **Durable Object WebSocket gateway (`mobile-sync-gateway.ts`):** Self-hosted Cloudflare Worker gateway enforcing mobile WebSocket upgrade auth and origin checks (`Origin: null` handling for bundled WebViews) in front of `@plate-pro/collab-do`.
+- **Shell controller helpers (`mobile-sync-shell.ts`):** Reusable `react-native-webview` bridge controller coordinating auth refresh, offline queue replay, and recovery after iOS `WKWebView` or Android renderer termination.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/mobile-sync
+npx @platejs/cli@beta sync @plate-pro/mobile-sync
+```
+
+Sync the `plate-deploy-expo` Pro skill to wire the SDK into your Expo project, validate the bridge, and run EAS builds:
+
+```bash
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
+```
+
+## Private reference included
+
+Installing or syncing copies `@lib/mobile/README.md` with exported controller APIs, SQLite schema setup, Cloudflare Worker gateway routes, WebView bridge options, and Expo EAS deployment notes.
+
+## Pairing Business pack
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core): enforce wire and scoped-lens redaction, token scoping, and audit trails inside the synced Durable Object room.
+
+## Related
+
+- [Mobile WebView](/docs/mobile)
+- [Cloudflare DO Collab](/docs/pro/slices/collab-do)
+- [Pro Templates](/docs/pro/templates)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

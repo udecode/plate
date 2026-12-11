@@ -16,7 +16,7 @@ import {
 
 const TEMPLATE_SHARED_PATHS = [
   'private-apps/shared/edge-guard/',
-  'api/pro/registry/floating-discussion/',
+  'api/pro/registry/collab-do/',
   'api/pro/registry/doc-share/',
   'business/src/registry/security-kernel/',
 ];
@@ -812,10 +812,29 @@ export const steps = [
       'private-apps/shared/edge-guard/',
       'api/pro/registry/agent-starter/',
       'api/pro/registry/collab-do/',
+      'api/pro/registry/doc-share/',
       'api/pro/registry/live-blocks/',
       'api/pro/registry/mcp-apps/',
-      'api/pro/registry/agent-workspace/',
-      'business/src/registry/security-kernel/'
+      'api/pro/registry/agent-runtime/',
+      'api/pro/registry/deep-research/',
+      'business/src/registry/security-kernel/',
+      'business/src/registry/agent-security/'
+    ),
+    key: [],
+    filesOnly: true,
+  },
+  {
+    name: 'private-pro-workbench',
+    holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
+    private: true,
+    run: 'pnpm turbo run build --filter=plitejs --filter=platejs && pnpm --dir private-apps/pro-workbench run check',
+    fix: 'Fix private-apps/pro-workbench worker, SQLite/D1, Playwright E2E, or plate-verify errors and rerun pnpm check private-pro-workbench',
+    invariant:
+      'All 12 non-template @plate-pro/* domain packs pass typecheck, SQLite/D1 Worker integration tests, live Chromium E2E, and plate-verify against the composed 4-pack @plate-business/* security kernel in private-apps/pro-workbench.',
+    affected: touches(
+      'private-apps/pro-workbench/',
+      'api/pro/registry/',
+      'business/src/registry/'
     ),
     key: [],
     filesOnly: true,

@@ -2714,7 +2714,7 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [
         {
-          route: '/docs/pro/slices/workspace-types',
+          route: '/docs/pro/slices/database-block',
           title: 'Workspace Supertags',
         },
       ],
@@ -2740,7 +2740,7 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [
         {
-          route: '/docs/pro/slices/workspace-types',
+          route: '/docs/pro/slices/database-block',
           title: 'Workspace Supertags',
         },
       ],
@@ -2817,7 +2817,7 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [
         {
-          route: '/docs/pro/slices/workspace-migrator',
+          route: '/docs/pro/slices/connectors',
           title: 'Workspace Migrator',
         },
       ],
@@ -2839,7 +2839,7 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [
         {
-          route: '/docs/pro/slices/workspace-migrator',
+          route: '/docs/pro/slices/connectors',
           title: 'Workspace Migrator',
         },
       ],

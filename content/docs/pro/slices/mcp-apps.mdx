@@ -42,6 +42,10 @@ export default {
 
 Running `npx shadcn@latest add @plate-pro/mcp-apps` or `npx @platejs/cli@beta sync @plate-pro/mcp-apps` also copies `@lib/mcp-apps/README.md` into your repository with full route documentation, signed launch-token flow, and Business security wiring notes.
 
+## Deploy and Business pack
+
+Deploy on Cloudflare Workers (`sandbox.<domain>`) with `deploy-mcp-apps-sandbox-worker.mjs` from `plate-deploy-cloudflare`. For CSP pinning and tool-call firewalling, compose [`@plate-business/agent-security`](/docs/business/agent-security) (`mcp-apps`) onto [`@plate-business/security-kernel`](/docs/business/security-kernel).
+
 ## Related
 
 - [AI](/docs/ai)

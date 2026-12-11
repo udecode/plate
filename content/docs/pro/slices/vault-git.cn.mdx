@@ -1,0 +1,27 @@
+---
+title: 知识库与 GitSync
+description: 自托管 16 工具多知识库 MCP 服务器与 ACP 桥接、最小 diff 的 GitHub/GitLab MDX 同步、多文档分支审阅收件箱与零知识 E2EE 备份 Worker。
+---
+
+<ProSliceInfo name="vault-git" />
+
+## 包含模块
+
+- **多知识库 MCP/ACP 与记忆路由。**
+- **Git/MDX 双向同步：** 按源码位置最小 diff 补丁、GitHub App / GitLab 适配器与三方冲突检测。
+- **分支审阅收件箱：** D1 多文档分支审阅收件箱、跨文档评论分流与 MCP 闭环。
+- **主权 E2EE 加密备份与离线 CLI：** `.platevault.enc` 盲态备份、SAS/QR 配对信箱与 M-of-N 受托人恢复。
+
+## 安装与部署
+
+```bash
+npx shadcn@latest add @plate-pro/vault-git
+npx @platejs/cli@beta sync @plate-pro/vault-git
+```
+
+使用 `plate-deploy-cloudflare` 技能中的 `deploy-vault-git-worker.mjs` 部署。
+
+## 配套 Business 安全包
+
+- [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（`workspace-sync`）
+- [`@plate-business/vertical-security`](/cn/docs/business/vertical-security)（`markdown-vault`、`gitsync`、`e2ee-recovery`）

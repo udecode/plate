@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
   BUSINESS_CANARY_COUNT,
+  BUSINESS_MODULE_COUNT,
   BUY_VS_BUILD_AGENT_PROMPT,
   ENTERPRISE_AGENT_INTAKE_PROMPT,
   FOUNDING_PLUS_SUMMARY,
@@ -102,7 +103,7 @@ const COPY = {
         question: '我之前买过 Plate Plus 终身版，这次有什么变化？',
       },
       {
-        answer: `本页与 /pricing.md 中的全部交付物均已可用：Plate Space、Paper、Plate Agent、Space Mobile、全部 ${PRO_SLICE_COUNT} 个 @plate-pro/* 模块、${PRO_SKILL_COUNT} 个部署与升级技能、全部 Business 服务端安全模块，以及包含 ${BUSINESS_CANARY_COUNT} 项安全测试的 plate verify CI。后续如调整续费价格或条款，将至少提前 30 天通知，你可在续费前无违约金取消。`,
+        answer: `本页与 /pricing.md 中的全部交付物均已可用：3 个独立旗舰 Web 模板（Plate Space、Paper、Plate Agent）、全部 ${PRO_SLICE_COUNT} 个 @plate-pro/* 模块（含 @plate-pro/mobile-sync 无头 Expo 离线同步 SDK）、${PRO_SKILL_COUNT} 个部署与升级技能、全部 ${BUSINESS_MODULE_COUNT} 个可组合 @plate-business/* 服务端安全模块，以及包含 ${BUSINESS_CANARY_COUNT} 项安全测试的 plate verify CI。后续如调整续费价格或条款，将至少提前 30 天通知，你可在续费前无违约金取消。`,
         question: '目前交付哪些内容？价格或目录变更如何处理？',
       },
     ],
@@ -158,7 +159,7 @@ const COPY = {
         badge: '零 PII',
         cardDescription: '部署在你基础设施中的服务端安全与形式化验证 CI。',
         cardHighlights: [
-          '安全内核与字段级 ACL',
+          '4 个可组合安全包与字段 ACL',
           '零网络合规 PDF 导出',
           '沙箱化 AI 智能体写入',
           '只追加审计链与修订审批',
@@ -196,11 +197,11 @@ const COPY = {
       },
       pro: {
         badge: '推荐',
-        cardDescription: '全栈应用模板、自有源码模块与部署技能。',
+        cardDescription: '3 个旗舰模板、20 个领域源码包与部署技能。',
         cardHighlights: [
           'Plate Space、Paper 与 Agent',
-          'Space Mobile（Expo）应用',
           `${PRO_SLICE_COUNT} 个 @plate-pro/* 模块`,
+          '无头 Expo 离线同步 SDK',
           '模块专属私有 README',
           `${PRO_SKILL_COUNT} 个部署与升级技能`,
           'Playwright UI 与 IME 测试套件',

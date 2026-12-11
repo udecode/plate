@@ -31,6 +31,7 @@ const STEP_ROOTS = {
   'private-agent': 'private-apps/agent',
   'private-api': 'api',
   'private-paper': 'private-apps/paper',
+  'private-pro-workbench': 'private-apps/pro-workbench',
   'private-space': 'private-apps/space',
   www: 'apps/www',
 };

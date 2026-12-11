@@ -1,0 +1,25 @@
+---
+title: 工作区图谱
+description: 运行带 Durable Object 扇出的双向同步区块、仅存位置的 D1 反向链接索引与环路受限嵌入、引用漂移扫描，以及 3 层嵌套文档标签页。
+---
+
+<ProSliceInfo name="workspace-graph" />
+
+## 包含模块
+
+- **同步区块与 Loop 组件：** 共享根双向同步引擎、带乐观锁修订版的 D1 枢纽、投票与 DO 扇出。
+- **反向链接与嵌入：** 带世代防重放的 D1 反向链接索引、环路受限跨文档嵌入解析器与引用漂移扫描器。
+- **嵌套文档标签页：** 3 层嵌套文档标签页引擎及多标签 Markdown / `/llms.txt` 编译器。
+
+## 安装与部署
+
+```bash
+npx shadcn@latest add @plate-pro/workspace-graph
+npx @platejs/cli@beta sync @plate-pro/workspace-graph
+```
+
+使用 `plate-deploy-cloudflare` 技能中的 `deploy-workspace-graph-worker.mjs` 部署。
+
+## 配套 Business 安全包
+
+- [`@plate-business/vertical-security`](/cn/docs/business/vertical-security)（`synced-components`、`sources`、`tabs`）

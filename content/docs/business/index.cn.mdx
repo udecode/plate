@@ -1,20 +1,21 @@
 ---
 title: Plate Business
-description: 在自有基础设施中强制执行服务端安全边界，运行 62 项必拦安全金丝雀测试，并在 PR 中接入 plate verify CI。
+description: 在自有基础设施中强制执行服务端安全边界，运行 63 项必拦安全金丝雀测试，并在 PR 中接入 plate verify CI。
 ---
 
-Plate Business（按年 `$4,990/年`，折合 `$416/月`，Beta 优惠价，不含税，不设月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容，外加自有源码 TypeScript 服务端安全模块、63 项确定性必拦安全金丝雀测试，以及运行在你自己基础设施中的 `plate verify` CI。
+Plate Business（按年 `$4,990/年`，折合 `$416/月`，不含税，无月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容，外加 6 个可组合自有源码 TypeScript 服务端安全模块、63 项确定性必拦安全金丝雀测试，以及运行在你自己基础设施中的 `plate verify` CI。
 
 - **零客户 PII：** Plate 不托管生产同步房间，不接触终端用户文档，也不在运行时向外发送遥测或联网校验。
+- **按需组合安全包：** `Space` 与 `Paper` 仅需核心 `@plate-business/security-kernel`；`Plate Agent` 引入核心 + `@plate-business/agent-security`；通过 `createPlateSecurity(policy, ...extensions)` 按需接入 `@plate-business/records-security` 与 `@plate-business/vertical-security`。
 - **自有源码 TypeScript：** 安全模块通过 `@platejs/cli sync` 配合 Bearer 鉴权安装到 `src/server/plate-security/`，无需私有 `.npmrc` 包。
 - **不续费也保留已安装代码：** 复制到你代码库中的每个安全模块在订阅结束后仍享有永久使用授权。详见[商业许可](/docs/license)。
 
 ## 安装 Business 模块与技能
 
-先按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-business` 并设置环境变量 `PLATE_API_KEY`，然后同步全部三个安全模块与安全加固技能：
+先按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-business` 并设置环境变量 `PLATE_API_KEY`，然后按需同步或一次性同步全部 6 个模块：
 
 ```bash
-npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/compliance-pdf @plate-business/security-proof
+npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/agent-security @plate-business/records-security @plate-business/vertical-security @plate-business/compliance-pdf @plate-business/security-proof
 ```
 
 接着同步 `plate-security-hardening` 编程智能体技能：
@@ -23,11 +24,14 @@ npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/compl
 npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
 ```
 
-| 模块 | 安装路径 | 强制保障内容 | 文档 |
+| 模块 | 依赖 | 强制保障内容 | 文档 |
 | --- | --- | --- | --- |
-| `@plate-business/security-kernel` | `src/server/plate-security/security-kernel/*` | 统一的 `createPlateSecurity(policy)` 内核：线上级 `projectRead` 脱敏、多根文档标签页与同步区块 ACL、仅建议式 AI 智能体沙箱、修改额度限制、修订版锁定审批、签名对比回执、WORM SHA-256 审计链以及 `PlateSecurityProfile` 导出。 | [安全内核](/cn/docs/business/security-kernel) |
-| `@plate-business/compliance-pdf` | `src/server/plate-security/compliance-pdf/*` | 零网络 `renderCompliancePdf` 导出服务：在 HTML/Typst 渲染前执行不可逆 AST 与字节级光栅图像区域脱敏、EXIF/元数据剥离、防 SSRF 媒体内联、禁用 JS 的离线 Chromium/Playwright 或 Typst PDF/A-2b 渲染、取证水印、`/Info` 与 `/ID` 元数据清理以及 SHA-256 签名证明。 | [合规 PDF](/cn/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | `src/server/plate-security/security-proof/*` | 全部 63 项确定性必拦安全金丝雀测试（`runPlateSecurityCanaries`）以及对接 `plate verify --suite sync-security,ai-sandbox,agent-workspace,live-blocks,mcp-apps,artifact-share,workspace-sync,markdown-vault,workspace-query,workspace-blobs,voice-compliance,workspace-schemas,e2ee-recovery,workspace-migration,workspace-ai,ai-blocks,doc-share,scoped-lens,print-chrome,format-transfer,doc-audio,agent-memory,agent-automations,deep-research` 的 `assertSecurityProfileReady` 校验器。 | [安全验证包](/cn/docs/business/security-proof) |
+| `@plate-business/security-kernel` | 无（核心） | 可组合 `createPlateSecurity(policy, ...extensions)` 核心内核：覆盖 `redaction`、`scoped-lens`、`raster-redaction`、`doc-share`、`comments`、`approvals`、`governance`、`workspace-query`、`workspace-blobs`、`workspace-sync`、`docs-feed`、`print-chrome`、`deck`、`guardrails` 以及共享 `stores`、`ssrf`、`webhooks` 与 `canonical`。Space 与 Paper 仅引入核心。 | [安全内核](/cn/docs/business/security-kernel) |
+| `@plate-business/agent-security` | `security-kernel` | `withAgentSecurity(policy)` 扩展：覆盖 `agent-starter`、`starter-topology`、`agent-workspace`、`agent-artifact-workspace`、`agent-composer`、`context-chips`、`agent-memory`、`agent-automations`、`deep-research`、`live-blocks` 与 `mcp-apps`。Plate Agent 引入核心 + Agent。 | [智能体安全包](/cn/docs/business/agent-security) |
+| `@plate-business/records-security` | `security-kernel` | `withRecordsSecurity(policy)` 扩展：覆盖 `records`、`relations`、`portals`、`row-automations`、`tableio`、`enrichment` 与 `workspace-schemas`。 | [记录安全包](/cn/docs/business/records-security) |
+| `@plate-business/vertical-security` | `security-kernel` | `withVerticalSecurity(policy)` 扩展：覆盖 `playbooks`、`procedures`、`templates`、`markdown-vault`、`gitsync`、`e2ee-recovery`、`doc-audio`、`citations`、`emailpress`、`format-transfer`、`board-canvas`、`smart-chips`、`voice-compliance`、`workspace-migration`、`synced-components`、`sources`、`tabs`、`agent-access-grant`、`ai-blocks` 与 `ink-loop`。 | [垂直场景安全包](/cn/docs/business/vertical-security) |
+| `@plate-business/compliance-pdf` | `security-kernel` | 零网络 `renderCompliancePdf` 导出服务：不可逆 AST 与字节级光栅图像区域脱敏、EXIF/元数据剥离、防 SSRF 媒体内联、离线 Chromium/Playwright 或 Typst PDF/A-2b 渲染、取证水印、`/Info` 与 `/ID` 元数据清理以及 SHA-256 签名证明。 | [合规 PDF](/cn/docs/business/compliance-pdf) |
+| `@plate-business/security-proof` | 全部 4 个安全包 + `compliance-pdf` | 全部 63 项确定性必拦安全金丝雀测试（`runPlateSecurityCanaries`）以及对接全部 26 个 `plate verify` CI 套件的 `assertSecurityProfileReady` 校验器。 | [安全验证包](/cn/docs/business/security-proof) |
 
 ### 诚实的线上脱敏适用范围
 

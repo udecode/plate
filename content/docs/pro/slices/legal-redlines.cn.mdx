@@ -1,0 +1,26 @@
+---
+title: 法务红线与分级披露
+description: 运行受众分级文档投影、PII 检测与交易对手子房间、版本化法务条款手册重锚定，以及 Word .docx 修订导入与审阅助手。
+---
+
+<ProSliceInfo name="legal-redlines" />
+
+## 包含模块
+
+- **受众分级披露与 PII 检测：** 按标题/标签页投影、确定性与可插拔 AI PII 检测、洁净导出与交易对手子房间对账。
+- **条款手册与红线往返：** 版本化法务条款评估、无标记 `.docx` 重锚定与带 SHA-256 回执的红线导出。
+- **变更请求与 Word 修订：** 支持建议模式与直接红线模式的 `.docx` 修订导入与多作者审阅。
+
+## 安装与部署
+
+```bash
+npx shadcn@latest add @plate-pro/legal-redlines
+npx @platejs/cli@beta sync @plate-pro/legal-redlines
+```
+
+使用 `plate-deploy-cloudflare` 技能中的 `deploy-legal-redlines-worker.mjs` 部署。
+
+## 配套 Business 安全包
+
+- [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（`redaction`、`scoped-lens`、`approvals`）
+- [`@plate-business/vertical-security`](/cn/docs/business/vertical-security)（`playbooks`）

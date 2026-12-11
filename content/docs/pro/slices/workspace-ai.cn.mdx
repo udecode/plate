@@ -1,64 +1,25 @@
 ---
-title: 工作区伴随 AI 对话
-description: 在自托管 Cloudflare Workers、D1 与 Cron 上运行伴随式工作区 AI 对话、页面级指令、工作区技能、共享弹窗智能体访问控制与定时 AI 任务。
+title: 工作区 AI
+description: 运行伴随式工作区 AI 对话、定时 AI 任务与 AI Block 刷新提案、多数据源 @ 上下文标签展开与参数化命令栏 Worker。
 ---
-
-<ComponentPreview
-  name="agent-starter-demo"
-  defaultTab="workspace-ai"
-  caption="在实时 Plate 文档旁停靠 WorkspaceAiDrawer，支持可移除的当前页上下文标签、三级审批模式、可编辑的页面指令与工作区技能页、定时 AI 任务差异预览、统一搜索/提问以及共享弹窗智能体访问设置。"
-/>
 
 <ProSliceInfo name="workspace-ai" />
 
-## 解决的问题
+## 包含模块
 
-- 运行无需编辑器运行时的 Cloudflare Worker（`createWorkspaceAiWorker`），在租户隔离的 D1 表（`createD1WorkspaceAiStore`、`WORKSPACE_AI_D1_SCHEMA_SQL`）上同时提供 `fetch` 与 `scheduled` 处理器，支持乐观 `expectedRevision` 比较交换更新与请求体哈希幂等校验。
-- 通过边缘安全单源入口 `platejs/ai/workspace` 编译当前页上下文、页面级指令与工作区技能，在读取内容前执行默认拒绝的页面可读性与智能体访问检查、零存在性泄露省略计数、代理对安全截断与 XML 转义 Spotlighting 封装。
-- 在 Cloudflare Cron 触发器内执行纯 UTC 五字段 Vixie Cron 定时 AI 任务，提供单批次原子日配额预留、`leaseToken` 租约围栏、漏触发单次合并以及固定指令/技能修订哈希防漂移门禁。
-- 提供通用的 Space 就绪 Worker 客户端适配器（`createWorkspaceAiClient`）以及面向 `<PageAiMenu>` 的 `createSpacePageAiActions`，并内置仅服务端防 SSRF 自带密钥 LLM 出站（`validateByokEndpointUrl`、`allowedByokHosts`）、严格 `Origin` 白名单、`?token=` 拒绝（`400`）与流式请求字节上限（`413`）。
-- 新增增量定时 `AI Block` 刷新、提示词审批与提案投递能力，由 `platejs/ai/blocks` 提供提示词注入防护提案与修订版本锁定审批。
-- 与 `@plate-business/security-kernel` 直接对接，强制执行共享弹窗设置更新与授权 ACL、服务端同步准入页面级授权门禁、WORM 优先签名回执以及 `plate verify --suite workspace-ai` CI。
+- **伴随 AI 与定时任务：** D1 原子日配额、租约围栏 Cron 任务、AI Block 刷新提案与审批、页面级指令与工作区技能编译、共享弹窗按页授权及防 SSRF BYOK LLM 出站。
+- **上下文标签与命令栏：** 多数据源 `@` 注册表、带非信任数据封装的服务端提及展开器与参数化命令运行器。
 
-## 快速开始
+## 安装与部署
 
-```ts
-import { createD1WorkspaceAiStore } from '@/lib/workspace-ai/workspace-ai-store';
-import { createWorkspaceAiWorker } from '@/lib/workspace-ai/workspace-ai-worker';
-
-function buildWorker(env: { DB: D1Database }) {
-  return createWorkspaceAiWorker({
-    allowedByokHosts: ['api.openai.com'],
-    allowedOrigins: ['https://app.example.com'],
-    authenticate: async (req) => verifySession(req),
-    businessGuard: securityKernel.createBusinessWorkspaceAiGuard(),
-    requireBusinessGuard: true,
-    store: createD1WorkspaceAiStore(env.DB),
-  });
-}
-
-export default {
-  fetch(request: Request, env: { DB: D1Database }, ctx: ExecutionContext) {
-    return buildWorker(env).fetch(request, env, ctx);
-  },
-  scheduled(
-    controller: ScheduledController,
-    env: { DB: D1Database },
-    ctx: ExecutionContext
-  ) {
-    return buildWorker(env).scheduled(controller, env, ctx);
-  },
-};
+```bash
+npx shadcn@latest add @plate-pro/workspace-ai
+npx @platejs/cli@beta sync @plate-pro/workspace-ai
 ```
 
-## 随附私有参考手册
+使用 `plate-deploy-cloudflare` 技能中的 `deploy-workspace-ai-worker.mjs` 部署。
 
-运行 `npx shadcn@latest add @plate-pro/workspace-ai` 或 `npx @platejs/cli@beta sync @plate-pro/workspace-ai` 时，会同步将 `@lib/workspace-ai/README.md` 复制到你的代码库，包含 D1 Schema SQL、Wrangler Cron 触发器配置、`plate-deploy-cloudflare`（`v1.37.0+`）部署与冒烟命令以及 Business 安全守卫接线说明。
+## 配套 Business 安全包
 
-## 相关文档
-
-- [AI](/cn/docs/ai)
-- [安全内核](/cn/docs/business/security-kernel)
-- [Plate Verify CI](/cn/docs/business/verify)
-- [Pro 安装指南](/cn/docs/pro/installation)
-- [定价](/cn/pricing)
+- [`@plate-business/agent-security`](/cn/docs/business/agent-security)（`agent-composer`、`context-chips`）
+- [`@plate-business/vertical-security`](/cn/docs/business/vertical-security)（`agent-access-grant`、`ai-blocks`）

@@ -1,49 +1,41 @@
 ---
 title: Docs Press
-description: Publish agent-ready llms.txt and Markdown endpoints alongside self-hosted CSS @page and Typst PDF exports from one Plate workspace.
+description: Publish workspaces as /llms.txt, Markdown, print HTML, Typst, and PDF with BibTeX/CSL citations, org Building Blocks and style transfer, and EmailPress dual web and email output.
 ---
 
 <ProSliceInfo name="docs-press" />
 
-## What it solves
+## What it includes
 
-- Compiles a multi-page Plate workspace into `/llms.txt`, `/llms-full.txt`, per-page `.md`, and optional HTML using one consistent document snapshot and authored projection.
-- Negotiates `Accept: text/markdown` requests and exposes alternate Markdown discovery headers so coding agents fetch clean text without scraping rendered HTML.
-- Generates print-ready PDFs inside your own infrastructure via offline Cloudflare Browser Rendering with `@page` margin boxes and repeating table headers, a hardened Gotenberg v9 Docker sidecar, or zero-browser Typst with SHA-256 font pinning for PDF/A and PDF/UA.
-- Adds `/press/page-chrome/{html,typst,index,pdf}` print routes with pre-compiled HTML and Typst handoff, cover-URL SSRF checks, and optional print-chrome receipt headers for multi-section headers, footers, captions, and cross-references.
-- Pairs with `@plate-pro/playwright-suite` and `plate-deploy-cloudflare` to deploy and smoke-test press routes end to end.
-- Keeps every workspace document, bearer credential, and rendered PDF inside your own infrastructure with zero outbound network access during PDF rendering.
+- **Docs publisher & PDF press:** Publishes `/llms.txt` and Markdown with `Accept` content negotiation, CSS `@page` print styles, multi-section Page Chrome routes with captions, cross-references, and line numbers, and PDF export via Cloudflare Browser Rendering, self-hosted Gotenberg v9 Docker, or Typst WASM/CLI.
+- **Multi-target citations:** BibTeX and CSL-JSON parser, cross-reference indexer, and compiler targeting Typst, CSP-locked Tufte HTML, and Word OOXML `SEQ`/`REF` fields.
+- **Org Building Blocks & style transfer:** D1-backed organization Building Blocks with two-person approval, shared dropdown status presets, structure-only `StyleBlueprint` extraction, and leak-scanned format and writing-style transfer using your own AI key.
+- **Dual web & email newsletter publisher:** Compiles web HTML alongside Outlook, Gmail, and dark-mode email HTML with Resend Batch/Broadcast adapters, subscriber gating, and RFC 8058 unsubscribe handling.
 
-## Quickstart
+## Install and deploy
 
-```ts
-import type { EditorDocumentValue } from 'platejs';
-import {
-  compileDocsPressWorkspace,
-  createDocsPressHandler,
-  type CompileDocsPressOptions,
-} from '@/lib/press/llms-compiler';
-
-export async function buildDocsHandler(
-  document: EditorDocumentValue,
-  plugins: CompileDocsPressOptions['plugins']
-) {
-  const compiled = await compileDocsPressWorkspace(
-    { baseUrl: 'https://docs.example.com', pages: [{ document, slug: 'intro' }], title: 'Docs' },
-    { includeHtml: true, plugins, projection: 'accepted' }
-  );
-  return createDocsPressHandler(compiled);
-}
+```bash
+npx shadcn@latest add @plate-pro/docs-press
+npx @platejs/cli@beta sync @plate-pro/docs-press
 ```
+
+Deploy on Cloudflare Workers with `deploy-docs-press-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
 
 ## Private reference included
 
-Installing this module with `npx shadcn@latest add @plate-pro/docs-press` or `npx @platejs/cli@beta sync @plate-pro/docs-press` also copies `@lib/press/README.md` into your repository. That private reference documents every exported symbol, Page Chrome HTML/Typst/PDF route contracts, Cloudflare Browser Rendering or Typst binding setup, and coding-agent integration notes.
+Installing or syncing copies `@lib/press/README.md` with Page Chrome routes, Gotenberg container hardening, Typst font packaging, citation endpoints, Building Block approval APIs, and Resend configuration.
+
+## Pairing Business packs
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core): `docs-feed` zero-oracle `/llms.txt` feeds and `print-chrome` classification headers, line-number locks, and viewer watermarks.
+- [`@plate-business/vertical-security`](/docs/business/vertical-security): `citations` corpus grounding, `format-transfer` canary-bleed refusal and org block locks, and `emailpress` paywall and broadcast isolation.
+- [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf): zero-network redacted PDF/A-2b exports with signed attestations.
 
 ## Related
 
-- [Pagination](/docs/pagination)
 - [Static Rendering](/docs/static)
-- [Compliance PDF](/docs/business/compliance-pdf)
+- [Format Blocks](/docs/format-blocks)
+- [Footnote](/docs/footnote)
+- [Import & Export](/docs/serializing)
 - [Pro Installation](/docs/pro/installation)
 - [Pricing](/pricing)

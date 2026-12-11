@@ -1,9 +1,11 @@
 ---
 title: Pro Templates
-description: Clone and deploy the Plate Space, Paper, and Plate Agent full-stack templates and the Space Mobile Expo companion.
+description: Clone and deploy the 3 standalone Plate Space, Paper, and Plate Agent full-stack web templates on your own infrastructure.
 ---
 
-Plate Pro includes three full-stack web templates (Plate Space, Paper, and Plate Agent) and the Space Mobile Expo companion module. All four run on public MIT `platejs` APIs and your own infrastructure; see [Pricing](/pricing) for plan availability. Invite your developers to the `plate-plus` GitHub organization from [/account](/account) before cloning template repositories.
+Plate Pro includes 3 standalone full-stack web templates: **Plate Space**, **Paper**, and **Plate Agent**. All three run on public MIT `platejs` APIs inside your own infrastructure; see [Pricing](/pricing) for plan details. Invite your developers to the `plate-plus` GitHub organization from [/account](/account) before cloning template repositories.
+
+Need offline sync inside an Expo mobile app? Plate ships that as a headless TypeScript SDK (`@plate-pro/mobile-sync`), not as a standalone finished mobile app. See [Mobile Sync SDK](/docs/pro/slices/mobile-sync).
 
 ## Plate Space
 
@@ -22,7 +24,7 @@ git clone https://github.com/plate-plus/space.git
 cd space
 ```
 
-Pair with the `plate-deploy-cloudflare` skill to provision Workers, Durable Objects, D1, R2, and live smoke checks in one pass.
+Pair with `plate-deploy-cloudflare` to provision Workers, Durable Objects, D1, R2, and live smoke checks. When pairing with Plate Business, Space vendors `@plate-business/security-kernel` (Core) alone.
 
 ## Paper
 
@@ -33,7 +35,7 @@ Pair with the `plate-deploy-cloudflare` skill to provision Workers, Durable Obje
 Paper is a paginated document and review workspace built on Plate for long-form drafting, redlining, and print-accurate export.
 
 - **Stack:** Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.
-- **Included workflows:** Continuous page breaks (`PaginationPlugin`), wide-screen margin comments and authored suggestions (`@plate-pro/floating-discussion`), Word `.docx` import/export and tracked-change redlines (`@plate-pro/change-requests`), and print/PDF export.
+- **Included workflows:** Continuous page breaks (`PaginationPlugin`), wide-screen margin comments and authored suggestions (paired with `@plate-pro/collab-do` realtime comment sync), Word `.docx` import/export and tracked-change redlines (`@plate-pro/legal-redlines`), and print/PDF export (`@plate-pro/docs-press`).
 - **Clone and deploy:**
 
 ```bash
@@ -41,23 +43,7 @@ git clone https://github.com/plate-plus/paper.git
 cd paper
 ```
 
-Deploy to Cloudflare with `plate-deploy-cloudflare` or adapt the frontend to Vercel with `plate-deploy-vercel`.
-
-## Space Mobile
-
-**Availability:** Available now
-
-Space Mobile is a self-hosted Expo + `react-native-webview` companion delivered as the `@plate-pro/space-mobile` module layered on MIT `@plate/mobile-webview-bridge`. See [Mobile WebView](/docs/mobile) for the underlying bridge contract.
-
-- **Stack:** Expo Router native tabs, `react-native-webview`, `@better-auth/expo` Bearer + SecureStore sessions (no `file://` cookies), `expo-sqlite` offline document cache and mutation outbox with full-text search, Cloudflare DO `Origin: null` sync gateway, biometric lock, and iOS `WKWebView` `onContentProcessDidTerminate` reload recovery.
-- **Install and deploy:**
-
-```bash
-npx shadcn@latest add @plate-pro/space-mobile
-npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
-```
-
-Use `plate-deploy-expo` to build, validate, and submit iOS and Android binaries through Expo EAS.
+Deploy to Cloudflare with `plate-deploy-cloudflare` or adapt the frontend to Vercel with `plate-deploy-vercel`. When pairing with Plate Business, Paper vendors `@plate-business/security-kernel` (Core) alone.
 
 ## Plate Agent
 
@@ -83,8 +69,17 @@ npx shadcn@latest add @plate/agent-starter @plate-pro/agent-starter
 npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare,plate-deploy-vercel,plate-upgrade
 ```
 
-Deploy to Cloudflare Workers with `plate-deploy-cloudflare` or Vercel with a companion sync Worker via `plate-deploy-vercel`.
+Deploy to Cloudflare Workers with `plate-deploy-cloudflare` or Vercel with a companion sync Worker via `plate-deploy-vercel`. When pairing with Plate Business, Plate Agent vendors `@plate-business/security-kernel` (Core) plus `@plate-business/agent-security`.
+
+## Mobile offline sync SDK (not a standalone app)
+
+If you want to connect your own Expo + `react-native-webview` app to Plate Durable Object rooms with local SQLite caching and an offline mutation outbox, install the headless `@plate-pro/mobile-sync` SDK layered on MIT `@plate/mobile-webview-bridge`. You supply your own Expo Router screens, navigation shell, and app branding. See [Mobile Sync SDK](/docs/pro/slices/mobile-sync) and [Mobile WebView](/docs/mobile).
+
+```bash
+npx shadcn@latest add @plate-pro/mobile-sync
+npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
+```
 
 ## Keeping templates up to date
 
-The three web templates and the Space Mobile module copy source code directly into your repository so you can modify every component, schema, and route. Run the `plate-upgrade` skill and 3-way `npx @platejs/cli@beta sync` to pull new Plate releases without clobbering local customizations. If your subscription ends, you keep perpetual rights to run and ship every template already installed per [License](/docs/license).
+All 3 web templates copy source code directly into your repository so you can modify every component, schema, and route. Run `plate-upgrade` and 3-way `npx @platejs/cli@beta sync` to pull new Plate releases without clobbering local customizations. If your subscription ends, you keep perpetual rights to run and ship every template already installed per [License](/docs/license).

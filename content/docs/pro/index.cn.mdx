@@ -1,96 +1,77 @@
 ---
 title: Plate Pro
-description: 使用 Space、Paper、Plate Agent、41 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
+description: 使用 Plate Space、Paper、Plate Agent、20 个自有源码 @plate-pro/* 模块与 4 个部署升级技能快速交付生产级工作区。
 ---
 
-Plate Pro（按年 `$1,490/年`，折合 `$124/月`，Beta 优惠价，不含税，不设月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）提供自有源码的全栈模板、41 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
+Plate Pro 提供 3 个独立旗舰 Web 模板、20 个按领域整合的自有源码 `@plate-pro/*` 模块，以及 4 个用于自托管部署与升级的编程智能体技能。定价为按年 `$1,490/年`（折合 `$124/月`，不含税，无月付方案），覆盖单一法人组织下的不限内部开发者与自有应用。
 
-- **零厂商托管：** 每个模板与 Worker 模块均运行在你自己的 Cloudflare、Vercel、Expo 或 VPC 基础设施中。
-- **零私有 `.npmrc` 锁定：** 模块通过 shadcn 与 Plate CLI 配合 Bearer `PLATE_API_KEY` 直接安装为归你所有的 TypeScript 源码文件。
-- **不续费也保留已安装代码：** 已复制到仓库中的每个模板与模块在取消订阅后仍享有永久使用授权。详见[商业许可](/docs/license)。
+- **零厂商托管：** 每个模板与 Worker 模块都运行在你自己的 Cloudflare、Vercel、Expo 或 VPC 基础设施中。
+- **无私有 `.npmrc` 锁定：** 模块通过 shadcn 与 Plate CLI 配合 Bearer `PLATE_API_KEY` 直接复制为归你所有的 TypeScript 源码文件。
+- **取消后保留已安装代码：** 复制到代码库中的模板与模块在订阅结束后仍享有永久许可。详见[商业许可](/docs/license)。
 
 ## 旗舰模板
 
-Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/cn/docs/pro/templates)：
+Plate Pro 包含 3 个独立全栈 Web 模板，详见 [Pro 模板](/cn/docs/pro/templates)。移动端离线同步以无头 SDK（`@plate-pro/mobile-sync`）形式交付，供接入你自己的 Expo 应用，而非独立成品应用。
 
-| 模板 | 定位 | 交付方式 | 当前状态 |
+| 模板 | 定位 | 交付方式 | 状态 |
 | --- | --- | --- | --- |
-| **Plate Space** | 基于 Plate beta + TanStack Start + Cloudflare Workers/D1/DO 实时同步的 Notion 风格协作工作区 | `plate-plus/space` GitHub 仓库 + `plate-deploy-cloudflare` | 现已可用（[在线演示](https://space.platejs.org)） |
-| **Paper** | 支持分页排版、追踪修订、页边评论与 DOCX 往返的长文档审阅工作区 | `plate-plus/paper` GitHub 仓库 + `plate-deploy-cloudflare` | 早期访问（[在线演示](https://paper.platejs.org)） |
-| **Space Mobile** | 自托管 Expo + `react-native-webview` 移动端伴侣应用，支持 Better Auth Bearer 会话、SQLite 离线发件箱与 DO 同步 | `@plate-pro/space-mobile` + `plate-deploy-expo` | 早期访问 |
-| **Plate Agent** | Next.js 16 + AI SDK v7 智能体工作区，内置富文本 `PromptEditor`、实时 Docs/Board/Ink/Table 产物、Better Auth、D1/Postgres 持久化与升级套件 | `plate-plus/agent` GitHub 仓库 + `@plate-pro/agent-starter` + `plate-deploy-{cloudflare,vercel}` | 早期访问（[在线演示](https://agent.platejs.org)） |
+| **Plate Space** | 基于 Plate、TanStack Start、Cloudflare Workers、D1 与 Durable Object 同步的协作工作区 | `plate-plus/space` 仓库 + `plate-deploy-cloudflare` | 已可用（[在线演示](https://space.platejs.org/templates/product-spec)） |
+| **Paper** | 支持分页排版、追踪修订、页边评论与 DOCX 往返的长文档审阅工作区 | `plate-plus/paper` 仓库 + `plate-deploy-cloudflare` | 已可用（[在线演示](https://paper.platejs.org/templates/project-proposal)） |
+| **Plate Agent** | 基于 Next.js 16 + AI SDK v7 的智能体工作区，含 `PromptEditor`、实时 Docs/Board/Ink/Table 产物、Better Auth、D1（`@plate-pro/agent-starter` 另支持 Postgres）与升级套件 | `plate-plus/agent` 仓库 + `@plate-pro/agent-starter` + `plate-deploy-cloudflare` / `plate-deploy-vercel` | 已可用（[在线演示](https://agent.platejs.org)） |
 
-## 自有源码 `@plate-pro/*` 模块
+## 自有源码 `@plate-pro/*` 模块（20 个领域包）
 
-按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-pro` 后，即可将任意 41 个模块直接安装到你的代码库。
+按 [Pro 安装指南](/cn/docs/pro/installation) 配置 `components.json` 中的 `@plate-pro` 后，即可安装或同步任意模块：
 
-| 模块 | 包含能力 | 文档与演示 | 安装命令 |
-| --- | --- | --- | --- |
-| `@plate-pro/agent-automations` | 自托管 Cloudflare Worker、D1 状态存储与 Cron 触发器，支持用户自定义技能、定时任务、Always Ask 恢复令牌与 AES-256-GCM 连接器密钥库 | [文档](/docs/pro/slices/agent-automations)、[演示](/blocks/agent-skills-tasks-demo) | `npx shadcn@latest add @plate-pro/agent-automations` |
-| `@plate-pro/deep-research` | 自托管 Cloudflare Worker 与 D1/Cron 深度研究引擎，支持可编辑研究计划、Effort/Persistent 预算上限、BYO Tavily/Exa/Brave/Firecrawl/MCP 适配器与片段校验 Plate 引用 | [文档](/docs/pro/slices/deep-research)、[演示](/blocks/deep-research-demo) | `npx shadcn@latest add @plate-pro/deep-research` |
-| `@plate-pro/agent-memory` | 无 `platejs` 依赖的 Cloudflare Worker 与 D1/Postgres 存储，支持项目指令与文件、FTS5 长期记忆检索与溯源引用、无痕零持久化会话与线程分支检查点 | [文档](/docs/pro/slices/agent-memory)、[演示](/blocks/agent-skills-tasks-demo) | `npx shadcn@latest add @plate-pro/agent-memory` |
-| `@plate-pro/agent-starter` | 全栈 Next.js 16 + AI SDK v7 智能体工作区入门套件，含 D1/Postgres 持久化、Better Auth、`collab-do` 同步及部署升级套件 | [文档](/cn/docs/pro/slices/agent-starter)、[演示](/blocks/agent-starter-demo) | `npx shadcn@latest add @plate-pro/agent-starter` |
-| `@plate-pro/agent-workspace` | 无 `platejs` 依赖的 Cloudflare Worker 与 D1 原子持久化层，支持实时智能体产物、轮次检查点、历史回退与版本化分享链接 | [文档](/cn/docs/pro/slices/agent-workspace)、[演示](/blocks/agent-starter-demo) | `npx shadcn@latest add @plate-pro/agent-workspace` |
-| `@plate-pro/mcp-apps` | 面向 SEP-1865 MCP Apps 微件的自托管跨源 Cloudflare Worker 沙箱代理，提供签名启动令牌与 HTTP CSP 强制校验 | [文档](/cn/docs/pro/slices/mcp-apps)、[演示](/blocks/mcp-app-artifact-demo) | `npx shadcn@latest add @plate-pro/mcp-apps` |
-| `@plate-pro/approvals` | 锁不变式审批、CODEOWNERS 法定人数签核、已验证有效期定时巡检与 D1 Worker | [文档](/cn/docs/pro/slices/approvals)、[演示](/blocks/approvals-demo) | `npx shadcn@latest add @plate-pro/approvals` |
-| `@plate-pro/board-workspace` | 基于 `BaseBoardPlugin` 与 7 种图形插件的可视化白板，含受限空间智能体工具与叠层同步 | [文档](/cn/docs/pro/slices/board-workspace)、[演示](/blocks/board-demo) | `npx shadcn@latest add @plate-pro/board-workspace` |
-| `@plate-pro/branch-review` | 无 `platejs` 依赖的多文档智能体分支审阅与工作区原子重构 Cloudflare Worker、D1 持久化存储与 MCP 审阅工具 | [文档](/cn/docs/pro/slices/branch-review)、[演示](/blocks/branch-review-inbox-demo) | `npx shadcn@latest add @plate-pro/branch-review` |
-| `@plate-pro/change-requests` | Word `.docx` 修订记录导入（建议与直接红线模式）与多作者变更审阅助手 | [文档](/cn/docs/pro/slices/change-requests)、[演示](/blocks/mobile-diff-demo) | `npx shadcn@latest add @plate-pro/change-requests` |
-| `@plate-pro/citations` | BibTeX/CSL-JSON 解析器、交叉引用索引器与 Typst/Tufte HTML/Word OOXML 引文编译 Worker | [文档](/cn/docs/pro/slices/citations)、[演示](/blocks/citations-demo) | `npx shadcn@latest add @plate-pro/citations` |
-| `@plate-pro/collab-do` | 支持休眠的 Cloudflare Durable Object 房间，内置 SQLite 存储、D1 投影、签名令牌与 MCP 端点 | [文档](/cn/docs/pro/slices/collab-do) | `npx shadcn@latest add @plate-pro/collab-do` |
-| `@plate-pro/context-chips` | 多数据源 `@` 上下文注册表、带 XML 边界封装的服务端提及展开器与参数化命令运行器 | [文档](/cn/docs/pro/slices/context-chips)、[演示](/blocks/context-chips-demo) | `npx shadcn@latest add @plate-pro/context-chips` |
-| `@plate-pro/database-block` | 表格/看板/卡片契约、精确小数台账计算引擎、frontmatter 查询与 D1/Postgres 处理器 | [文档](/cn/docs/pro/slices/database-block)、[演示](/blocks/records-demo) | `npx shadcn@latest add @plate-pro/database-block` |
-| `@plate-pro/deck` | 幻灯片投影器、4 套主题、独立 CSP HTML 演示文稿、16:9 Chromium PDF/讲义、原生 `.pptx` 导出与 DO 演讲者房间 | [文档](/cn/docs/pro/slices/deck)、[演示](/blocks/deck-demo) | `npx shadcn@latest add @plate-pro/deck` |
-| `@plate-pro/disclosure` | 跨标题与标签页的受众文档投影、洁净 DOCX/HTML/MD 导出与交易对手子房间 | [文档](/cn/docs/pro/slices/disclosure) | `npx shadcn@latest add @plate-pro/disclosure` |
-| `@plate-pro/doc-audio` | 自托管 Cloudflare D1 与 R2 语音合成 Worker，支持按查看者受众分键缓存、双人播客音频概览、WebVTT 区块字幕同步与 Range 流式播放 | [文档](/docs/pro/slices/doc-audio)、[演示](/blocks/doc-audio-demo) | `npx shadcn@latest add @plate-pro/doc-audio` |
-| `@plate-pro/docs-press` | 面向智能体的 `/llms.txt` 与 `.md` 发布器，支持 `Accept` 协商、CSS `@page` 样式与 Typst/Chromium PDF Worker | [文档](/cn/docs/pro/slices/docs-press) | `npx shadcn@latest add @plate-pro/docs-press` |
-| `@plate-pro/document-tabs` | 3 层嵌套文档标签页引擎、多标签 `/llms.txt`/`.md` 编译器、分页/无分页混合包与 Worker/D1 | [文档](/cn/docs/pro/slices/document-tabs)、[演示](/blocks/document-tabs-demo) | `npx shadcn@latest add @plate-pro/document-tabs` |
-| `@plate-pro/e2ee-vault` | 零知识 Cloudflare D1/R2 `.platevault.enc` 备份 Worker、SAS/QR 配对盲投信箱、M-of-N 受托人托管与离线恢复 CLI | [文档](/cn/docs/pro/slices/e2ee-vault)、[演示](/blocks/local-sync-demo) | `npx shadcn@latest add @plate-pro/e2ee-vault` |
-| `@plate-pro/emailpress` | Web 与 Outlook/Gmail/深色模式双端邮件 HTML 编译器、Resend 批量/广播、D1 权限控制与 RFC 8058 退订 | [文档](/cn/docs/pro/slices/emailpress)、[演示](/blocks/emailpress-demo) | `npx shadcn@latest add @plate-pro/emailpress` |
-| `@plate-pro/floating-discussion` | 宽屏页边评论与作者修订密度控制器，配套实时评论同步桥接 | [文档](/cn/docs/pro/slices/floating-discussion)、[演示](/blocks/discussion-demo) | `npx shadcn@latest add @plate-pro/floating-discussion` |
-| `@plate-pro/format-blocks` | 无 `platejs` 依赖的 Cloudflare Worker 与 D1 持久化存储，提供组织积木块与职责分离审批、组织下拉状态预设、仅结构样式提取、带范例金丝雀外泄扫描的 BYOK 版式与风格迁移及 Paper 就绪客户端 | [文档](/cn/docs/pro/slices/format-blocks)、[演示](/blocks/template-demo) | `npx shadcn@latest add @plate-pro/format-blocks` |
-| `@plate-pro/gitsync` | 按源码位置最小化 diff 的 `.md`/`.mdx` 补丁器、GitHub App/GitLab 适配器、Webhook 验签与三方冲突 Worker | [文档](/cn/docs/pro/slices/gitsync)、[演示](/blocks/gitsync-demo) | `npx shadcn@latest add @plate-pro/gitsync` |
-| `@plate-pro/guardrails` | 抗绕过规则包引擎、Vale 导入器、带 DLP 脱敏的 LanguageTool 与可溯源 LLM 适配器以及检查 Worker | [文档](/cn/docs/pro/slices/guardrails)、[演示](/blocks/guardrails-demo) | `npx shadcn@latest add @plate-pro/guardrails` |
-| `@plate-pro/ink-loop` | 结合 `BaseInkPlugin`、同步服务器智能体与 DO/MCP Worker 的手写批注与服务端 AI 审阅房间 | [文档](/cn/docs/pro/slices/ink-loop)、[演示](/blocks/ink-demo) | `npx shadcn@latest add @plate-pro/ink-loop` |
-| `@plate-pro/live-blocks` | 47 个 Plate 风格垂直组件、零 JS RSC 静态渲染器、无 `platejs` 依赖的 SpecStream 与视觉 Worker、`If-Match` CAS 操作及 `Records`/智能卡片绑定 | [文档](/cn/docs/pro/slices/live-blocks)、[演示](/blocks/live-explainer-demo) | `npx shadcn@latest add @plate-pro/live-blocks` |
-| `@plate-pro/meeting-docs` | 无机器人浏览器/Electron 音频与 VAD 适配器、D1/内存 CAS 会话存储、防崩溃零留存 R2 音频销毁 Worker 及可溯源 EmailPress/Deck 后续包 | [文档](/cn/docs/pro/slices/meeting-docs)、[演示](/blocks/meeting-to-spec-demo) | `npx shadcn@latest add @plate-pro/meeting-docs` |
-| `@plate-pro/playbooks` | 版本化法务条款手册评估、无标记 DOCX 重锚定、带 SHA-256 回执的红线导出与 Worker API | [文档](/cn/docs/pro/slices/playbooks)、[演示](/blocks/playbook-demo) | `npx shadcn@latest add @plate-pro/playbooks` |
-| `@plate-pro/playwright-suite` | 可直接运行的 Playwright 浏览器测试套件，覆盖输入、IME 组合输入、斜杠命令、表格、双标签同步、Ink 与移动端 | [文档](/cn/docs/pro/slices/playwright-suite) | `npx shadcn@latest add @plate-pro/playwright-suite` |
-| `@plate-pro/space-mobile` | Expo + `react-native-webview` 伴侣应用，含 Better Auth Bearer 会话、SQLite 离线发件箱、DO 同步与原生标签栏 | [文档](/cn/docs/pro/slices/space-mobile) | `npx shadcn@latest add @plate-pro/space-mobile` |
-| `@plate-pro/procedures` | 支持 SHA-256 修订锁定的流程模板编译器、Stop-Step DAG 强制执行、字段分支与人机协作工具 | [文档](/cn/docs/pro/slices/procedures)、[演示](/blocks/procedure-demo) | `npx shadcn@latest add @plate-pro/procedures` |
-| `@plate-pro/smart-chips` | 同构智能卡片 URL/字段引擎、GitHub/Linear/HubSpot/Salesforce OAuth 连接器、受控写回、Webhook HMAC 验签与 Worker 处理器 | [文档](/cn/docs/pro/slices/smart-chips)、[演示](/blocks/smart-chip-demo) | `npx shadcn@latest add @plate-pro/smart-chips` |
-| `@plate-pro/sources` | 仅存位置的 D1 反向链接索引（带世代守卫）、环路受限跨文档嵌入解析器与工作区引用漂移扫描器 | [文档](/cn/docs/pro/slices/sources)、[演示](/blocks/reference-demo) | `npx shadcn@latest add @plate-pro/sources` |
-| `@plate-pro/synced-block` | 双向同步区块与 Loop 组件引擎、共享根插件、带 CAS 修订版的 D1 枢纽、投票与 DO 扇出 | [文档](/cn/docs/pro/slices/synced-block)、[演示](/blocks/synced-block-demo) | `npx shadcn@latest add @plate-pro/synced-block` |
-| `@plate-pro/templates` | 冻结态模板编译器（`if`/`else` 条款、重复行、CSV 批量套打）以及表单与签署 D1 Workers | [文档](/cn/docs/pro/slices/templates)、[演示](/blocks/template-demo) | `npx shadcn@latest add @plate-pro/templates` |
-| `@plate-pro/vault-mcp` | 16 工具多库 MCP 服务端、ACP 客户端桥、CloudSafe FTS5/BM25 跨库记忆路由、Node/OPFS 适配器、AutoGit 与 D1 Worker | [文档](/cn/docs/pro/slices/vault-mcp)、[演示](/blocks/vault-bridge-workbench-demo) | `npx shadcn@latest add @plate-pro/vault-mcp` |
-| `@plate-pro/workspace-ai` | 自托管 Cloudflare D1 与 Cron Worker，支持伴随式工作区 AI 对话、页面级指令、工作区技能、共享弹窗页面级智能体访问控制、定时 AI 任务与通用 Space 就绪客户端 | [文档](/cn/docs/pro/slices/workspace-ai)、[演示](/blocks/agent-starter-demo) | `npx shadcn@latest add @plate-pro/workspace-ai` |
-| `@plate-pro/workspace-migrator` | 无 `platejs` 依赖的批量工作区迁移器，支持 Notion（`2025-09-03` API 与 ZIP）、Obsidian、Logseq、Evernote `.enex`、Confluence、GitBook、Mintlify 与 `.docx`，含 `[[wikilink]]` 重写、`.base` 记录提取、R2 资源转存与 `CloudSafe` 隔离 | [文档](/cn/docs/pro/slices/workspace-migrator)、[演示](/blocks/workspace-migrator-demo) | `npx shadcn@latest add @plate-pro/workspace-migrator` |
-| `@plate-pro/doc-share` | 自托管 Cloudflare D1 与 Durable Object 房间令牌 Worker，支持按角色划分的过期访客分享链接、原子兑换计数、服务端导出拦截、评论任务、命名版本历史与双文档对比 | [文档](/docs/pro/slices/doc-share)、[演示](/blocks/doc-share-demo) | `npx shadcn@latest add @plate-pro/doc-share` |
-| `@plate-pro/workspace-types` | 超级标签模式继承、基于 Cloudflare Workers 与 D1 的实时 `.base` 表格与看板查询、行内公式与操作按钮 | [文档](/cn/docs/pro/slices/workspace-types)、[演示](/blocks/supertags-demo) | `npx shadcn@latest add @plate-pro/workspace-types` |
+```bash
+npx shadcn@latest add @plate-pro/<module>
+npx @platejs/cli@beta sync @plate-pro/<module>
+```
 
-## Pro 编程智能体技能
+| 模块 | 包含能力 | 文档与演示 |
+| --- | --- | --- |
+| `@plate-pro/collab-do` | 支持休眠的 Cloudflare DO 协作房间、SQLite 存储、D1 投影、签名令牌、MCP 端点、E2EE 盲中继、Workspace Shape 同步、Ink 手写 AI 审阅闭环与实时评论同步桥接 | [文档](/cn/docs/pro/slices/collab-do) |
+| `@plate-pro/doc-share` | 查看/批注/编辑角色权限、过期访客分享链接、服务端禁止导出门禁、评论任务、命名版本历史与双文档对比 Worker | [文档](/cn/docs/pro/slices/doc-share)，[演示](/cn/blocks/doc-share-demo) |
+| `@plate-pro/workspace-graph` | 带 DO 扇出的双向同步区块与 Loop 组件、D1 反向链接索引与环路受限嵌入、引用漂移扫描与 3 层嵌套文档标签页 | [文档](/cn/docs/pro/slices/workspace-graph)，[演示](/cn/blocks/synced-block-demo) |
+| `@plate-pro/agent-starter` | 全栈 Next.js 16 + AI SDK v7 智能体工作区套件（D1/Postgres、Better Auth、Upstash 限流、`collab-do` 令牌、人工确认与升级生成器） | [文档](/cn/docs/pro/slices/agent-starter)，[演示](/cn/blocks/agent-starter-demo) |
+| `@plate-pro/agent-runtime` | 实时智能体产物工作区与检查点回退、项目指令与可溯源记忆（D1/Postgres、无痕模式、线程分支）、自定义技能、定时任务、Always Ask 审批与加密连接器密钥库 | [文档](/cn/docs/pro/slices/agent-runtime)，[演示](/cn/blocks/agent-skills-tasks-demo) |
+| `@plate-pro/workspace-ai` | 伴随对话抽屉、定时 AI 任务与 AI Block 刷新提案（含共享弹窗按页授权）、多数据源 `@` 上下文注册表、服务端提及展开器与参数化命令栏 | [文档](/cn/docs/pro/slices/workspace-ai)，[演示](/cn/blocks/context-chips-demo) |
+| `@plate-pro/deep-research` | 基于 D1/Cron 的可恢复深度研究 Worker（可编辑计划、预算上限、BYO 搜索适配器、SSRF 校验与可核验引用） | [文档](/cn/docs/pro/slices/deep-research)，[演示](/cn/blocks/deep-research-demo) |
+| `@plate-pro/live-blocks` | 47 个 Plate 风格组件、零 JS 服务端渲染器、流式/视觉/解说包 Worker、冲突安全操作与 Records/Board/MCP 绑定 | [文档](/cn/docs/pro/slices/live-blocks)，[演示](/cn/blocks/live-explainer-demo) |
+| `@plate-pro/mcp-apps` | 独立源站 Cloudflare Worker 跨源沙箱代理（`sandbox.<domain>`），含签名启动令牌、HTTP CSP 编译与主题同步 | [文档](/cn/docs/pro/slices/mcp-apps)，[演示](/cn/blocks/mcp-app-artifact-demo) |
+| `@plate-pro/database-block` | 表格/看板/时间线/日历/画廊/透视/图表/仪表盘/动态/地图视图、精确小数公式、AI 自动填充、关联视图、CSV/XLSX 导入导出与超级标签 `.base` D1/JSON1 查询 | [文档](/cn/docs/pro/slices/database-block)，[演示](/cn/blocks/records-demo) |
+| `@plate-pro/board-workspace` | 内置 7 种图形的可视化白板工作区、受限空间智能体工具、按查看者隔离叠层同步与对话画布 D1 Worker | [文档](/cn/docs/pro/slices/board-workspace)，[演示](/cn/blocks/board-demo) |
+| `@plate-pro/docs-press` | `/llms.txt`、Markdown、打印 HTML/Typst/Gotenberg/Browser Rendering PDF 排版、BibTeX/CSL-JSON 多目标引文、组织构建块与风格迁移，以及 EmailPress 网页/邮件双端发布器 | [文档](/cn/docs/pro/slices/docs-press)，[演示](/cn/blocks/emailpress-demo) |
+| `@plate-pro/deck` | 4 套主题幻灯片编译器、独立 CSP HTML、多比例 PDF、原生 `.pptx` 导出、品牌规范提取与 DO 演讲者同步房间 | [文档](/cn/docs/pro/slices/deck)，[演示](/cn/blocks/deck-demo) |
+| `@plate-pro/doc-voice` | 无机器人浏览器/Electron 会议采集（零留存 R2 音频 Worker）与按受众隔离文档朗读、双人音频概览、同步字幕及 BYOK TTS 流式播放 | [文档](/cn/docs/pro/slices/doc-voice)，[演示](/cn/blocks/doc-audio-demo) |
+| `@plate-pro/governance` | 锁不变式 CODEOWNERS 审批与时效巡检、修订版锁定停顿步骤流程、抗绕过合规护栏（Vale/LanguageTool/LLM）与冻结态锁定模板/CSV 套打 | [文档](/cn/docs/pro/slices/governance)，[演示](/cn/blocks/approvals-demo) |
+| `@plate-pro/legal-redlines` | 受众分级披露与 PII 检测、交易对手子房间、版本化法务条款手册与无标记 DOCX 重锚定，以及 Word `.docx` 修订红线导入与审阅 | [文档](/cn/docs/pro/slices/legal-redlines)，[演示](/cn/blocks/playbook-demo) |
+| `@plate-pro/vault-git` | 16 工具多知识库 MCP/ACP 服务器与 CloudSafe 记忆路由、源码位置最小 diff 的 GitHub/GitLab 同步、分支审阅收件箱与零知识 E2EE 备份/离线恢复 CLI | [文档](/cn/docs/pro/slices/vault-git)，[演示](/cn/blocks/vault-bridge-workbench-demo) |
+| `@plate-pro/connectors` | GitHub/Linear/HubSpot/Salesforce 实时智能卡片 OAuth 连接器（受控写回与 Webhook 验签）与 Notion/Confluence/GitBook/Mintlify 批量工作区迁移器 | [文档](/cn/docs/pro/slices/connectors)，[演示](/cn/blocks/smart-chip-demo) |
+| `@plate-pro/mobile-sync` | 无头 Expo + `react-native-webview` 离线同步 SDK：认证桥接、SQLite 缓存与发件箱、DO WebSocket 网关与壳层控制助手（需集成到你自己的 Expo 应用，非独立成品应用） | [文档](/cn/docs/pro/slices/mobile-sync) |
+| `@plate-pro/playwright-suite` | 16 套可直接运行的 Playwright 浏览器验证套件（共 17 个交付文件，含指南） | [文档](/cn/docs/pro/slices/playwright-suite) |
 
-使用 `PLATE_API_KEY` 将全部 4 个 Pro 技能同步到你的智能体工作区：
+## 4 个 Pro 编程智能体技能
 
 ```bash
 npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY
 ```
 
-`plate-plus` GitHub 组织成员也可以直接从私有 GitHub 镜像同步：
+`plate-plus` GitHub 组织成员也可从私有镜像同步：
 
 ```bash
 npx skills add plate-plus/pro-skills -y
 ```
 
-| 技能 | 自动化内容 |
+| 技能 | 自动化范围 |
 | --- | --- |
-| `plate-deploy-cloudflare` | 一键部署 Cloudflare Workers、Durable Objects、D1、R2 与 Browser Rendering 拓扑，并执行在线冒烟验证。 |
-| `plate-deploy-expo` | 通过 EAS 构建、校验并提交自托管的 Expo + `react-native-webview` Space Mobile 应用。 |
+| `plate-deploy-cloudflare` | 提供 18 个与功能包对应的 Cloudflare Workers、Durable Objects、D1、R2、Cron 与 Browser Rendering 部署脚本及在线冒烟检查。 |
+| `plate-deploy-expo` | 将 `@plate-pro/mobile-sync` 无头离线同步 SDK 接入你的 Expo + `react-native-webview` 应用并通过 EAS 构建提交。 |
 | `plate-deploy-vercel` | 将 Next.js Plate 应用部署到 Vercel，并配套 Cloudflare DO 或 Postgres WebSocket 同步旁路服务。 |
-| `plate-upgrade` | 使用 `plate deps`、三方 `plate sync`、codemod、迁移脚本与 Playwright 验证，跨版本升级定制后的 Plate 应用。 |
+| `plate-upgrade` | 结合 `plate deps`、三方 `plate sync`、codemod、迁移脚本与 Playwright 验证升级定制应用。 |
 
 ## 下一步
 
-- 前往 [Pro 安装指南](/cn/docs/pro/installation) 配置 API 密钥、`components.json` 与三方升级流程。
-- 前往 [Pro 模板](/cn/docs/pro/templates) 查看各旗舰模板的部署架构。
-- 需要服务端强制线上脱敏、AI 智能体沙箱、合规 PDF 与 `plate verify` CI？请查看 [Plate Business](/cn/docs/business) 与[定价](/cn/pricing)。
+- 在 [Pro 安装指南](/cn/docs/pro/installation) 配置 API 密钥与 `components.json`。
+- 在 [Pro 模板](/cn/docs/pro/templates) 查看 3 个独立旗舰模板仓库。
+- 需要可组合的服务端线上脱敏、AI 智能体沙箱、合规 PDF 与 `plate verify` CI？查看 [Plate Business](/cn/docs/business) 与[定价](/cn/pricing)。

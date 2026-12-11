@@ -1,6 +1,7 @@
 import {
   BUSINESS_CANARY_COUNT,
   BUSINESS_CANARY_GROUPS,
+  BUSINESS_MODULE_COUNT,
   BUSINESS_MODULES,
   BUSINESS_SKILLS,
   type BusinessCanaryGroupId,
@@ -13,14 +14,17 @@ import {
   PRO_SKILLS,
   PRO_SLICE_COUNT,
   PRO_SLICES,
+  type ProSliceOutcome,
 } from '@/app/(app)/account/account-catalog';
 
 export {
   BUSINESS_CANARY_COUNT,
   BUSINESS_CANARY_GROUPS,
+  BUSINESS_MODULE_COUNT,
   type BusinessCanaryGroupId,
   PRO_SKILL_COUNT,
   PRO_SLICE_COUNT,
+  type ProSliceOutcome,
 };
 
 export type DeliverableAvailability = 'available';
@@ -159,11 +163,12 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 1490,
     badge: 'Popular',
-    cardDescription: 'Full-stack apps, source modules, and deploy skills.',
+    cardDescription:
+      'Three flagship templates, 20 domain packs, and deploy skills.',
     cardHighlights: [
       'Plate Space, Paper & Agent',
-      'Space Mobile (Expo) app',
-      `${PRO_SLICE_COUNT} @plate-pro/* modules`,
+      `${PRO_SLICE_COUNT} @plate-pro/* domain packs`,
+      'Headless Expo offline sync SDK',
       'Private module READMEs',
       `${PRO_SKILL_COUNT} deploy & upgrade skills`,
       'Playwright UI & IME suites',
@@ -179,24 +184,26 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Plate Space full-stack template (Plate + Cloudflare SSR/DO sync)',
+          'Three standalone flagship templates: Plate Space, Paper, and Plate Agent (clone and own)',
       },
       {
         availability: 'available',
-        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (${PRO_SLICES.map((slice) => slice.name).join(', ')})`,
+        label: `${PRO_SLICE_COUNT} copy-owned @plate-pro/* modules grouped by domain (${PRO_SLICES.map((slice) => slice.name).join(', ')})`,
       },
       {
         availability: 'available',
         label:
-          '1-command self-host deploy skills (Cloudflare DO/D1, Expo EAS, Vercel)',
+          'Headless Expo and react-native-webview offline sync SDK (@plate-pro/mobile-sync) to wire into your own mobile app',
       },
       {
         availability: 'available',
-        label: 'Continuous Plate upgrade & migration coding-agent skills',
+        label:
+          'Self-host deploy and upgrade skills (18 pack-aligned Cloudflare scripts, Expo EAS, Vercel, and 3-way plate sync)',
       },
       {
         availability: 'available',
-        label: 'Playwright cross-browser UI & IME proof suites',
+        label:
+          '16 runnable Playwright cross-browser UI & IME proof suites (17 shipped files including guide)',
       },
       {
         availability: 'available',
@@ -205,7 +212,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
     ],
     description:
-      'Full-stack templates, 1-command self-host deploy skills, and continuous upgrade skills for teams shipping fast.',
+      'Three flagship web templates, 20 domain-merged source packs, and deploy and upgrade skills for teams shipping fast.',
     id: 'pro',
     name: 'Pro',
     priceLabel: '$1,490/yr',
@@ -216,7 +223,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     cardDescription:
       'Server trust boundaries and formal proof CI on your infra.',
     cardHighlights: [
-      'Security Kernel & field ACLs',
+      '4 composable security packs',
       'Zero-network Compliance PDF',
       'Sandboxed AI agent writes',
       'Audit chain & approvals',
@@ -240,8 +247,12 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
+        label: `${BUSINESS_MODULE_COUNT} composable @plate-business/* TypeScript modules: security-kernel (Core), agent-security, records-security, vertical-security, compliance-pdf, and security-proof`,
+      },
+      {
+        availability: 'available',
         label:
-          'Wire-level, section/tab, press, and deck read redaction plus records field ACL TypeScript modules',
+          'Wire-level, scoped-lens, section/tab, press, and deck read redaction plus records field ACL extensions',
       },
       {
         availability: 'available',
@@ -318,6 +329,56 @@ export const PRO_SLICE_GROUPS = (
 ).map((category) => ({
   category,
   slices: PRO_SLICES.filter((slice) => slice.category === category),
+}));
+
+export const PRO_SLICE_OUTCOMES: ReadonlyArray<{
+  id: ProSliceOutcome;
+  label: PricingLocalizedText;
+  tabLabel: PricingLocalizedText;
+}> = [
+  {
+    id: 'collab',
+    label: { cn: '实时协作与分享', en: 'Realtime collab & sharing' },
+    tabLabel: { cn: '协作与分享', en: 'Collab & sharing' },
+  },
+  {
+    id: 'agents',
+    label: { cn: 'AI 智能体与自动化', en: 'AI agents & automation' },
+    tabLabel: { cn: 'AI 智能体', en: 'AI agents' },
+  },
+  {
+    id: 'data',
+    label: { cn: '数据库与白板', en: 'Databases & boards' },
+    tabLabel: { cn: '数据库与白板', en: 'Databases & boards' },
+  },
+  {
+    id: 'publishing',
+    label: { cn: '发布与语音', en: 'Publishing & voice' },
+    tabLabel: { cn: '发布与语音', en: 'Publishing & voice' },
+  },
+  {
+    id: 'governance',
+    label: { cn: '治理与法务红线', en: 'Governance & legal redlines' },
+    tabLabel: { cn: '治理与法务', en: 'Governance & legal' },
+  },
+  {
+    id: 'platform',
+    label: {
+      cn: '本地优先知识库、连接器与移动同步 SDK',
+      en: 'Local-first vault, connectors & mobile sync SDK',
+    },
+    tabLabel: { cn: '知识库与移动 SDK', en: 'Vault & mobile SDK' },
+  },
+  {
+    id: 'verification',
+    label: { cn: '验证', en: 'Verification' },
+    tabLabel: { cn: '验证', en: 'Verification' },
+  },
+];
+
+export const PRO_SLICE_OUTCOME_GROUPS = PRO_SLICE_OUTCOMES.map((outcome) => ({
+  ...outcome,
+  slices: PRO_SLICES.filter((slice) => slice.outcome === outcome.id),
 }));
 
 const MATRIX_NO: PricingMatrixCell = { tone: 'no' };
@@ -605,7 +666,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
       'I already bought a Plate Plus lifetime license. What changes for me?',
   },
   {
-    answer: `Every deliverable on this page and in /pricing.md is available now: Plate Space, Paper, Plate Agent, Space Mobile, all ${PRO_SLICE_COUNT} @plate-pro/* modules, ${PRO_SKILLS.length} deploy and upgrade skills, all Business server security modules, and plate verify CI with ${BUSINESS_CANARY_COUNT} security checks. Any future renewal price or Terms change carries at least 30 days advance notice so you can cancel penalty-free before renewal.`,
+    answer: `Every deliverable on this page and in /pricing.md is available now: 3 standalone flagship templates (Plate Space, Paper, and Plate Agent), all ${PRO_SLICE_COUNT} @plate-pro/* modules (including the @plate-pro/mobile-sync headless Expo offline sync SDK), ${PRO_SKILLS.length} deploy and upgrade skills, all ${BUSINESS_MODULE_COUNT} composable @plate-business/* modules, and plate verify CI with ${BUSINESS_CANARY_COUNT} security checks. Any future renewal price or Terms change carries at least 30 days advance notice so you can cancel penalty-free before renewal.`,
     question: 'What ships today, and how do pricing or catalog updates work?',
   },
 ];
@@ -684,6 +745,16 @@ export function renderPricingMarkdown(): string {
       lines.push(
         `- [${formatAvailabilityTag(item.availability)}] ${item.label}`
       );
+    }
+    if (tier.id === 'pro') {
+      lines.push(
+        `  - ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules by buyer outcome:`
+      );
+      for (const group of PRO_SLICE_OUTCOME_GROUPS) {
+        lines.push(
+          `    - **${group.label.en}:** ${group.slices.map((slice) => `\`${slice.name}\``).join(', ')}`
+        );
+      }
     }
     lines.push('');
   }

@@ -53,26 +53,17 @@ export const BLOCK_TAB_LABELS: Record<BlockTab, { cn: string; en: string }> = {
 };
 
 const BUSINESS_SLICE_NAMES = new Set([
-  'agent-automations',
-  'agent-memory',
-  'approvals',
-  'branch-review',
-  'context-chips',
-  'doc-audio',
+  'agent-runtime',
+  'collab-do',
+  'connectors',
+  'database-block',
   'doc-share',
-  'document-tabs',
-  'gitsync',
-  'guardrails',
-  'ink-loop',
-  'meeting-docs',
-  'playbooks',
-  'procedures',
-  'smart-chips',
-  'sources',
-  'synced-block',
-  'templates',
-  'workspace-migrator',
-  'workspace-types',
+  'doc-voice',
+  'governance',
+  'legal-redlines',
+  'vault-git',
+  'workspace-ai',
+  'workspace-graph',
 ]);
 
 // Free MIT `registry:block` editor starters (also customizable in `/create`).
@@ -434,7 +425,7 @@ const CONCEPT_DEMOS: readonly Block[] = [
     category: 'demos',
     description:
       'Drag a marker to redact an offer letter, then verify the client copy.',
-    docHref: '/docs/pro/slices/disclosure',
+    docHref: '/docs/pro/slices/legal-redlines',
     slug: 'blackout-redaction-demo',
     tier: 'Pro',
     title: 'Blackout marker redaction',
@@ -443,7 +434,7 @@ const CONCEPT_DEMOS: readonly Block[] = [
     category: 'demos',
     description:
       'Turn shorthand call notes into a tracked spec: bold anchors stay, and wikilinks and backlinks appear.',
-    docHref: '/docs/pro/slices/meeting-docs',
+    docHref: '/docs/pro/slices/doc-voice',
     slug: 'meeting-to-spec-demo',
     tier: 'Business',
     title: 'Meeting to spec',
@@ -452,7 +443,7 @@ const CONCEPT_DEMOS: readonly Block[] = [
     category: 'demos',
     description:
       'Review tracked suggestions on mobile: swipe right to accept, left to reject.',
-    docHref: '/docs/pro/slices/change-requests',
+    docHref: '/docs/pro/slices/legal-redlines',
     slug: 'mobile-diff-demo',
     tier: 'Pro',
     title: 'Swipe-to-accept diff',

@@ -1,0 +1,19 @@
+---
+title: 深度研究 Worker
+description: 自托管基于 Cloudflare Workers、D1 与 Cron 的可恢复深度研究引擎，支持可编辑计划、预算上限、BYO 搜索适配器与可核验 Plate 引用。
+---
+
+<ProSliceInfo name="deep-research" />
+
+## 安装与部署
+
+```bash
+npx shadcn@latest add @plate-pro/deep-research
+npx @platejs/cli@beta sync @plate-pro/deep-research
+```
+
+使用 `plate-deploy-cloudflare` 技能中的 `deploy-deep-research-worker.mjs` 部署。
+
+## 配套 Business 安全包
+
+- [`@plate-business/agent-security`](/cn/docs/business/agent-security)（`deep-research`）

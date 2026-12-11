@@ -68,11 +68,15 @@ export default {
 
 Running `npx shadcn@latest add @plate-pro/deep-research` or `npx @platejs/cli@beta sync @plate-pro/deep-research` copies `@lib/deep-research/README.md` into your repository with the file map, `DEEP_RESEARCH_D1_SCHEMA_SQL` constant reference, Cron Trigger config, BYO provider list, and `plate-deploy-cloudflare` deploy and smoke commands.
 
+## Deploy and Business pack
+
+Deploy on Cloudflare Workers with `deploy-deep-research-worker.mjs` from `plate-deploy-cloudflare`. For egress allowlists, SSRF guards, secret-taint DLP, and spotlighting, compose [`@plate-business/agent-security`](/docs/business/agent-security) (`deep-research`) onto [`@plate-business/security-kernel`](/docs/business/security-kernel).
+
 ## Related
 
 - [Deep Research](/docs/deep-research)
 - [Plate Agent Starter](/docs/pro/slices/agent-starter)
-- [Citations](/docs/pro/slices/citations)
+- [Docs Press](/docs/pro/slices/docs-press)
 - [Security Kernel](/docs/business/security-kernel)
 - [Plate Verify CI](/docs/business/verify)
 - [Pro Installation](/docs/pro/installation)

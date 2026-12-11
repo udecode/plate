@@ -1,0 +1,38 @@
+---
+title: 记录与数据库安全包
+description: 通过 withRecordsSecurity(policy) 扩展安全内核，覆盖记录字段 ACL、关联汇总、门户、行自动化、隔离表格导入导出、AI 自动填充防火墙与超级标签模式锁。
+---
+
+<BusinessModuleInfo name="records-security" />
+
+`@plate-business/records-security` 安装到 `src/server/plate-security/records-security/`，通过 `withRecordsSecurity(policy)` 组合到 `@plate-business/security-kernel`。
+
+## 包含的策略模块
+
+- `records`：先行后列字段级 ACL、零泄露筛选/排序/分组、公式污点防御、台账校验与聚合查询小分桶抑制。
+- `relations`：双世界关联汇总无干扰、拒绝无权列汇总与多工作表工作簿签名证明。
+- `portals`：按角色隔离门户、行所有者隔离、单元格条件流转、强 Schema 锁与仅管理员 View As 围栏。
+- `row-automations`：职责分离行审批锁、循环跳数上限、更新请求字段防火墙与防 SSRF 签名 Webhook。
+- `tableio`：隔离 `.csv`/`.xlsx`/Airtable 导入（防 ZIP 炸弹/XXE/DLP）与脱敏多表 `.xlsx` 导出（公式/DDE 中和）。
+- `enrichment`：AI 自动填充列 ACL 作用域、出站前 PII 脱敏、`CloudSafe` 拦截、原子费用/行数上限与关联视图无干扰。
+- `workspace-schemas`：超级标签模式准入锁、文档/`.base`/FTS5 双世界字段脱敏、有界 `/=` 公式沙箱与 `/button` 签名回执。
+
+## 快速接入
+
+```ts
+import { withRecordsSecurity } from '@/server/plate-security/records-security';
+import { createPlateSecurity } from '@/server/plate-security/security-kernel';
+
+export const kernel = createPlateSecurity(
+  corePolicy,
+  withRecordsSecurity(recordsPolicy)
+);
+```
+
+## 相关文档
+
+- [Plate Business](/cn/docs/business)
+- [安全内核](/cn/docs/business/security-kernel)
+- [智能体安全包](/cn/docs/business/agent-security)
+- [垂直场景安全包](/cn/docs/business/vertical-security)
+- [安全验证包](/cn/docs/business/security-proof)

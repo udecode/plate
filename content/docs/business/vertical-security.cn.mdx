@@ -1,0 +1,36 @@
+---
+title: 垂直场景安全包
+description: 通过 withVerticalSecurity(policy) 扩展安全内核，覆盖条款手册、流程、模板、知识库、GitSync、E2EE 恢复、语音与音频、发布、白板、智能卡片、迁移、图谱 ACL、按页 AI 授权、AI 区块与 Ink-Loop。
+---
+
+<BusinessModuleInfo name="vertical-security" />
+
+`@plate-business/vertical-security` 安装到 `src/server/plate-security/vertical-security/`，通过 `withVerticalSecurity(policy)` 组合到 `@plate-business/security-kernel`。
+
+## 包含的策略模块
+
+- **治理与法务：** `playbooks`、`procedures`、`templates`（案件隔离墙、条款锁、Stop-Step 流程、固定条款保护与顺序签署封签）。
+- **本地优先知识库与 Git：** `markdown-vault`、`gitsync`、`e2ee-recovery`（`CloudSafe` Frontmatter 门禁、目录权威锁、Git 合并前密钥扫描与 M-of-N 受托人恢复）。
+- **语音、音频与发布：** `doc-audio`、`voice-compliance`、`citations`、`emailpress`、`format-transfer`（TTS 前脱敏与缓存重投影、双端同意与零音频销毁、引文语料溯源、付费墙隔离与风格迁移防金丝雀泄漏）。
+- **画布、连接器与迁移：** `board-canvas`、`smart-chips`、`workspace-migration`（白板叠层隔离、按查看者隔离 OAuth 密钥库与写回 ACL、批量迁移隔离与自动 DLP 标记）。
+- **工作区图谱、AI 区块与手写：** `synced-components`、`sources`、`tabs`、`agent-access-grant`、`ai-blocks`、`ink-loop`（多根同步组件与标签页 ACL、按页智能体授权、AI Block 注入防护与修订锁定手写审阅门禁）。
+
+## 快速接入
+
+```ts
+import { createPlateSecurity } from '@/server/plate-security/security-kernel';
+import { withVerticalSecurity } from '@/server/plate-security/vertical-security';
+
+export const kernel = createPlateSecurity(
+  corePolicy,
+  withVerticalSecurity(verticalPolicy)
+);
+```
+
+## 相关文档
+
+- [Plate Business](/cn/docs/business)
+- [安全内核](/cn/docs/business/security-kernel)
+- [智能体安全包](/cn/docs/business/agent-security)
+- [记录安全包](/cn/docs/business/records-security)
+- [安全验证包](/cn/docs/business/security-proof)

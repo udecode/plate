@@ -613,8 +613,8 @@ async function checkChineseRoutes(sourceRoutes: {
     'Expected /cn/docs/plugin-input-rules to resolve from translated MDX'
   );
   assert(
-    sourceRoutes.cn.has('/cn/docs/pro/slices/floating-discussion'),
-    'Expected /cn/docs/pro/slices/floating-discussion to resolve from translated MDX'
+    sourceRoutes.cn.has('/cn/docs/pro/slices/collab-do'),
+    'Expected /cn/docs/pro/slices/collab-do to resolve from translated MDX'
   );
   assert(
     sourceRoutes.en.has('/docs/plite/api/transforms'),

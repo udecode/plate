@@ -1,0 +1,36 @@
+---
+title: Connectors & Migrator
+description: Connect live GitHub, Linear, HubSpot, and Salesforce smart chips over OAuth with guarded write-back, and batch-import Notion, Confluence, GitBook, and Mintlify workspaces with R2 asset re-hosting.
+---
+
+<ProSliceInfo name="connectors" />
+
+## What it includes
+
+- **Live external smart chips:** Isomorphic smart-chip URL and field resolver, per-viewer OAuth connectors for GitHub, Linear, HubSpot, and Salesforce (with guarded write-back), raw-body HMAC webhook verification, and Cloudflare Worker handlers backed by D1/KV.
+- **Batch workspace migrator:** Lease-fenced Cloudflare Worker with D1 job state and R2 artifact storage that imports workspaces from Notion (`2025-09-03` API and ZIP), Confluence v2, GitBook, and Mintlify alongside Obsidian, Logseq, `.enex`, and `.docx`, re-hosting remote media into R2 with SSRF checks.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/connectors
+npx @platejs/cli@beta sync @plate-pro/connectors
+```
+
+Deploy on Cloudflare Workers with `deploy-connectors-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/connectors/README.md` with OAuth callback setup, Salesforce hostname rules, webhook secret binding, D1/R2 migrator tables, and retry behavior.
+
+## Pairing Business pack
+
+- [`@plate-business/vertical-security`](/docs/business/vertical-security): `smart-chips` per-viewer OAuth isolation, Salesforce My Domain pinning, and write-back ACLs, plus `workspace-migration` upload quarantine and DLP-to-`CloudSafe` auto-tagging.
+
+## Related
+
+- [Link](/docs/link)
+- [Markdown](/docs/markdown)
+- [Workspace](/docs/workspace)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

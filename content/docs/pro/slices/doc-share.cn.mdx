@@ -1,0 +1,19 @@
+---
+title: 文档分享与版本对比
+description: 自托管 Cloudflare D1 与 Durable Object 房间令牌 Worker，支持角色权限分享链接、服务端禁止导出门禁、评论任务、命名版本历史与双文档对比。
+---
+
+<ProSliceInfo name="doc-share" />
+
+## 安装与部署
+
+```bash
+npx shadcn@latest add @plate-pro/doc-share
+npx @platejs/cli@beta sync @plate-pro/doc-share
+```
+
+使用 `plate-deploy-cloudflare` 技能中的 `deploy-doc-share-worker.mjs` 部署。
+
+## 配套 Business 安全包
+
+- [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（核心，`doc-share`）

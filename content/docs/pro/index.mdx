@@ -1,9 +1,9 @@
 ---
 title: Plate Pro
-description: Ship production workspaces with Space, Paper, Plate Agent, 41 copy-owned @plate-pro/* modules, and deploy skills.
+description: Ship production workspaces with Plate Space, Paper, Plate Agent, 20 copy-owned @plate-pro/* modules, and 4 deploy and upgrade skills.
 ---
 
-Plate Pro delivers copy-owned full-stack templates, 41 `@plate-pro/*` modules, and 4 coding-agent skills for self-hosted deployment and upgrades. Pricing is `$1,490/yr` annual (`$124/mo` equiv, excl. VAT, no monthly plan) for one legal entity with unlimited internal developers and own apps.
+Plate Pro delivers 3 standalone flagship templates, 20 copy-owned `@plate-pro/*` modules grouped into cohesive domain packs, and 4 coding-agent skills for self-hosted deployment and upgrades. Pricing is `$1,490/yr` annual (`$124/mo` equiv, excl. VAT, no monthly plan) for one legal entity with unlimited internal developers and own apps.
 
 - **Zero vendor hosting:** Every template and Worker module runs inside your own Cloudflare, Vercel, Expo, or VPC infrastructure.
 - **Zero private `.npmrc` lock-in:** Modules install directly as owned TypeScript files via the shadcn and Plate CLIs using a Bearer `PLATE_API_KEY`.
@@ -11,66 +11,77 @@ Plate Pro delivers copy-owned full-stack templates, 41 `@plate-pro/*` modules, a
 
 ## Flagship templates
 
-Plate Pro includes three full-stack web templates (Plate Space, Paper, and Plate Agent) plus the Space Mobile Expo companion module, documented in [Pro Templates](/docs/pro/templates):
+Plate Pro includes 3 standalone full-stack web templates documented in [Pro Templates](/docs/pro/templates). Mobile offline sync ships separately as the headless `@plate-pro/mobile-sync` Expo and `react-native-webview` SDK rather than a standalone app.
 
 | Template | Focus | Delivery | Availability |
 | --- | --- | --- | --- |
 | **Plate Space** | Notion-style collaborative workspace on Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object sync | `plate-plus/space` GitHub repo + `plate-deploy-cloudflare` | Available now ([Live demo](https://space.platejs.org/templates/product-spec)) |
 | **Paper** | Paginated document and review workspace with tracked suggestions, margin comments, and DOCX round-trip | `plate-plus/paper` GitHub repo + `plate-deploy-cloudflare` | Available now ([Live demo](https://paper.platejs.org/templates/project-proposal)) |
-| **Plate Agent** | Next.js 16 + AI SDK v7 agent workspace with rich `PromptEditor`, live Docs/Board/Ink/Table artifacts, Better Auth, D1 persistence (plus Postgres in `@plate-pro/agent-starter`), and upgrade kit | `plate-plus/agent` GitHub repo + `@plate-pro/agent-starter` + `plate-deploy-{cloudflare,vercel}` | Available now ([Live demo](https://agent.platejs.org)) |
-| **Space Mobile** | Self-hosted Expo + `react-native-webview` companion with Better Auth Bearer sessions, SQLite offline outbox, and DO sync | `@plate-pro/space-mobile` + `plate-deploy-expo` | Available now |
+| **Plate Agent** | Next.js 16 + AI SDK v7 agent workspace with rich `PromptEditor`, live Docs/Board/Ink/Table artifacts, Better Auth, D1 persistence (plus Postgres in `@plate-pro/agent-starter`), and upgrade kit | `plate-plus/agent` GitHub repo + `@plate-pro/agent-starter` + `plate-deploy-cloudflare` / `plate-deploy-vercel` | Available now ([Live demo](https://agent.platejs.org)) |
 
-## Copy-owned `@plate-pro/*` modules
+## Copy-owned `@plate-pro/*` modules (20 domain packs)
 
-Configure `@plate-pro` in `components.json` per [Pro Installation](/docs/pro/installation), then install any of the 41 modules into your codebase:
+Configure `@plate-pro` in `components.json` per [Pro Installation](/docs/pro/installation), then install or sync any of the 20 modules into your codebase:
 
 ```bash
 npx shadcn@latest add @plate-pro/<module>
+npx @platejs/cli@beta sync @plate-pro/<module>
 ```
+
+### Realtime collab & sharing
 
 | Module | What it ships | Docs & Demo |
 | --- | --- | --- |
-| `@plate-pro/agent-automations` | Self-hosted Cloudflare Worker for user-authored agent skills, scheduled tasks, Always Ask approvals, and an encrypted connector vault | [Docs](/docs/pro/slices/agent-automations), [Demo](/blocks/agent-skills-tasks-demo) |
-| `@plate-pro/deep-research` | Self-hosted Cloudflare Worker + D1/Cron Deep Research engine with editable plans, Effort/Persistent budgets, BYO Tavily/Exa/Brave/Firecrawl/MCP adapters, and verified Plate citations | [Docs](/docs/pro/slices/deep-research), [Demo](/blocks/deep-research-demo) |
-| `@plate-pro/agent-memory` | Self-hosted Cloudflare Worker with D1 or Postgres for project instructions and files, searchable memory with source citations, Incognito chats, and thread branches | [Docs](/docs/pro/slices/agent-memory), [Demo](/blocks/agent-skills-tasks-demo) |
-| `@plate-pro/agent-starter` | Full-stack Next.js 16 + AI SDK v7 agent workspace starter with D1/Postgres persistence, Better Auth, `collab-do` sync, deploy and upgrade kits | [Docs](/docs/pro/slices/agent-starter), [Demo](/blocks/agent-starter-demo) |
-| `@plate-pro/agent-workspace` | Standalone Cloudflare Worker and D1 store for live agent artifacts, turn checkpoints, history rewind, and versioned share links | [Docs](/docs/pro/slices/agent-workspace), [Demo](/blocks/agent-starter-demo) |
-| `@plate-pro/mcp-apps` | Self-hosted cross-origin Cloudflare Worker Sandbox Proxy for SEP-1865 MCP Apps widgets with signed launch tokens and HTTP CSP enforcement | [Docs](/docs/pro/slices/mcp-apps), [Demo](/blocks/mcp-app-artifact-demo) |
-| `@plate-pro/approvals` | Lock-invariant approvals, CODEOWNERS quorum sign-offs, Verified freshness Cron, D1 Worker | [Docs](/docs/pro/slices/approvals), [Demo](/blocks/approvals-demo) |
-| `@plate-pro/board-workspace` | Visual canvas with `BaseBoardPlugin`, 7 shape plugins, confined spatial agent tools, overlay sync | [Docs](/docs/pro/slices/board-workspace), [Demo](/blocks/board-demo) |
-| `@plate-pro/branch-review` | Multi-doc branch review inbox Worker with D1 storage, cross-doc comment triage, and MCP coding-agent hooks | [Docs](/docs/pro/slices/branch-review), [Demo](/blocks/branch-review-inbox-demo) |
-| `@plate-pro/change-requests` | Word `.docx` tracked-change intake (propose and direct redline modes) and multi-author review helpers | [Docs](/docs/pro/slices/change-requests), [Demo](/blocks/mobile-diff-demo) |
-| `@plate-pro/citations` | BibTeX/CSL-JSON parser, cross-reference indexer, Typst/Tufte HTML/Word OOXML citation Worker | [Docs](/docs/pro/slices/citations), [Demo](/blocks/citations-demo) |
-| `@plate-pro/collab-do` | Hibernatable Cloudflare Durable Object room with SQLite storage, D1 projection, signed tokens, MCP endpoint | [Docs](/docs/pro/slices/collab-do) |
-| `@plate-pro/context-chips` | Multi-source `@` context registry, server-side mention expander with XML framing, parameterized command runner | [Docs](/docs/pro/slices/context-chips), [Demo](/blocks/context-chips-demo) |
-| `@plate-pro/database-block` | Table/board/cards/dashboard/feed/map contracts, exact-decimal ledger engine, reactive AI Autofill & Linked Views, frontmatter queries, D1/Postgres handler | [Docs](/docs/pro/slices/database-block), [Demo](/blocks/records-demo) |
-| `@plate-pro/deck` | Slide projector, 4 themes, standalone CSP HTML decks, multi-aspect PDFs, native `.pptx` export, brand-kit extraction, DO presenter room | [Docs](/docs/pro/slices/deck), [Demo](/blocks/deck-demo) |
-| `@plate-pro/disclosure` | Audience document projection across headings and tabs, clean DOCX/HTML/MD export, counterparty sub-rooms | [Docs](/docs/pro/slices/disclosure), [Demo](/blocks/blackout-redaction-demo) |
-| `@plate-pro/doc-audio` | Self-hosted Cloudflare Worker with D1 and private R2 for per-audience read-aloud, Audio Summaries, 2-Speaker Overviews, and synced captions | [Docs](/docs/pro/slices/doc-audio), [Demo](/blocks/doc-audio-demo) |
-| `@plate-pro/doc-share` | Self-hosted Cloudflare D1 and Durable Object room-token Worker for role-scoped share links, Commenter suggest-only ACLs, server-enforced export blocks, comment tasks, named versions, and two-doc compare | [Docs](/docs/pro/slices/doc-share), [Demo](/blocks/doc-share-demo) |
-| `@plate-pro/docs-press` | Agent-ready `/llms.txt` and `.md` publisher with `Accept` negotiation, CSS `@page` styles, Typst/Chromium PDF Worker | [Docs](/docs/pro/slices/docs-press) |
-| `@plate-pro/document-tabs` | 3-level nested document tabs engine, multi-tab `/llms.txt`/`.md` compiler, mixed Paged/Pageless bundles, Worker/D1 | [Docs](/docs/pro/slices/document-tabs), [Demo](/blocks/document-tabs-demo) |
-| `@plate-pro/e2ee-vault` | Zero-knowledge Cloudflare D1/R2 `.platevault.enc` backup Worker, blinded SAS/QR pairing mailboxes, M-of-N trustee escrow, offline recovery CLI | [Docs](/docs/pro/slices/e2ee-vault), [Demo](/blocks/local-sync-demo) |
-| `@plate-pro/emailpress` | Dual web and Outlook/Gmail/dark-mode email HTML compiler, Resend Batch/Broadcast, D1 gating, RFC 8058 unsubscribe | [Docs](/docs/pro/slices/emailpress), [Demo](/blocks/emailpress-demo) |
-| `@plate-pro/floating-discussion` | Wide-screen margin comment and authored-suggestion density controller with realtime comment sync bridge | [Docs](/docs/pro/slices/floating-discussion), [Demo](/blocks/discussion-demo) |
-| `@plate-pro/format-blocks` | Self-hosted Cloudflare Worker for org Building Blocks with two-person approval, Dropdown status presets, and Match doc format or Match writing style that never copies example text | [Docs](/docs/pro/slices/format-blocks), [Demo](/blocks/template-demo) |
-| `@plate-pro/gitsync` | Source-span `.md`/`.mdx` diff-minimal patcher, GitHub App/GitLab adapters, webhook verifiers, 3-way conflict Worker | [Docs](/docs/pro/slices/gitsync), [Demo](/blocks/gitsync-demo) |
-| `@plate-pro/guardrails` | Evasion-resistant rulepack engine, Vale importer, LanguageTool and grounded LLM adapters with DLP scrubbing, Check Worker | [Docs](/docs/pro/slices/guardrails), [Demo](/blocks/guardrails-demo) |
-| `@plate-pro/ink-loop` | Handwriting annotation and server-side AI review room combining `BaseInkPlugin`, sync server agents, and DO/MCP Worker | [Docs](/docs/pro/slices/ink-loop), [Demo](/blocks/ink-demo) |
-| `@plate-pro/live-blocks` | 47 Plate-styled components, a zero-JS server renderer, a streaming and vision Worker, conflict-safe actions, and Records and smart-chip bindings | [Docs](/docs/pro/slices/live-blocks), [Demo](/blocks/live-explainer-demo) |
-| `@plate-pro/meeting-docs` | Botless browser and Electron audio capture, a D1 session store, a Worker that never retains audio, and grounded EmailPress and Deck follow-ups | [Docs](/docs/pro/slices/meeting-docs), [Demo](/blocks/meeting-to-spec-demo) |
-| `@plate-pro/playbooks` | Versioned legal clause playbook evaluation, stripped-DOCX re-anchoring, redline export with SHA-256 receipts, Worker API | [Docs](/docs/pro/slices/playbooks), [Demo](/blocks/playbook-demo) |
-| `@plate-pro/playwright-suite` | 16 runnable Playwright browser suites covering typing, IME composition, slash commands, tables, two-tab sync, Ink, document sharing, Page Chrome, Format Blocks, document audio, agent project memory, agent automations, deep research, and mobile | [Docs](/docs/pro/slices/playwright-suite) |
-| `@plate-pro/space-mobile` | Expo + `react-native-webview` companion with Better Auth Bearer sessions, SQLite offline outbox, DO sync, native tabs | [Docs](/docs/pro/slices/space-mobile) |
-| `@plate-pro/procedures` | Procedure template compiler with SHA-256 revision pinning, Stop-Step DAG enforcement, field branching, human+agent run tools | [Docs](/docs/pro/slices/procedures), [Demo](/blocks/procedure-demo) |
-| `@plate-pro/smart-chips` | Isomorphic smart-chip URL/field engine, GitHub/Linear/HubSpot/Salesforce OAuth connectors, guarded write-back, webhook HMAC verification, Worker handlers | [Docs](/docs/pro/slices/smart-chips), [Demo](/blocks/smart-chip-demo) |
-| `@plate-pro/sources` | Location-only D1 backlink index with epoch guards, cycle-bounded transclusion resolver, workspace citation drift scanner | [Docs](/docs/pro/slices/sources), [Demo](/blocks/reference-demo) |
-| `@plate-pro/synced-block` | Two-way synced-block and Loop component engine, shared-root plugin, D1 hub with conflict-safe revisions, voting, and Durable Object fan-out | [Docs](/docs/pro/slices/synced-block), [Demo](/blocks/synced-block-demo) |
-| `@plate-pro/templates` | Freeze-time template compiler (`if`/`else` clauses, repeating rows, CSV mail-merge) plus D1 Workers for forms and signing | [Docs](/docs/pro/slices/templates), [Demo](/blocks/template-demo) |
-| `@plate-pro/vault-mcp` | 16-tool multi-vault MCP server, ACP client bridge, CloudSafe FTS5/BM25 memory router, Node/OPFS FS adapters, AutoGit, D1 Worker | [Docs](/docs/pro/slices/vault-mcp), [Demo](/blocks/vault-bridge-workbench-demo) |
-| `@plate-pro/workspace-ai` | Self-hosted Cloudflare D1 and Cron Worker for docked workspace AI chat, scheduled AI Block refreshes, Page-as-Instructions, Workspace Skills, Share-modal agent access ACLs, and Space-ready client helpers | [Docs](/docs/pro/slices/workspace-ai), [Demo](/blocks/agent-starter-demo) |
-| `@plate-pro/workspace-migrator` | Batch workspace migrator for Notion (`2025-09-03` API & ZIP), Obsidian, Logseq, `.enex`, Confluence, GitBook, Mintlify, and `.docx` with R2 asset re-hosting and CloudSafe quarantine | [Docs](/docs/pro/slices/workspace-migrator), [Demo](/blocks/workspace-migrator-demo) |
-| `@plate-pro/workspace-types` | Supertag schema inheritance, live `.base` table and board queries on Cloudflare Workers and D1, inline formulas, and action buttons | [Docs](/docs/pro/slices/workspace-types), [Demo](/blocks/supertags-demo) |
+| `@plate-pro/collab-do` | Hibernatable Cloudflare Durable Object room with SQLite storage, D1 projection, signed tokens, MCP endpoint, E2EE blind relay, Workspace Shape sync, Ink handwriting AI review loop, and realtime comment sync bridge | [Docs](/docs/pro/slices/collab-do) |
+| `@plate-pro/doc-share` | Cloudflare D1 and DO room-token Worker for Viewer/Commenter/Editor roles, expiring guest links, export blocks, comment tasks, named version history, and two-doc compare | [Docs](/docs/pro/slices/doc-share), [Demo](/blocks/doc-share-demo) |
+| `@plate-pro/workspace-graph` | Two-way synced blocks and Loop components with DO fan-out, location-only D1 backlink index with cycle-bounded transclusion and citation drift scanning, and 3-level nested document tabs | [Docs](/docs/pro/slices/workspace-graph), [Demo](/blocks/synced-block-demo) |
+
+### AI agents & automation
+
+| Module | What it ships | Docs & Demo |
+| --- | --- | --- |
+| `@plate-pro/agent-starter` | Full-stack Next.js 16 + AI SDK v7 agent workspace starter with D1/Postgres persistence, Better Auth, Upstash rate limiting, `collab-do` sync tokens, human approvals, and upgrade generator | [Docs](/docs/pro/slices/agent-starter), [Demo](/blocks/agent-starter-demo) |
+| `@plate-pro/agent-runtime` | Unified Cloudflare Worker pack for live agent artifact workspaces with turn checkpoints and rewind, project instructions and searchable memory (D1 or Postgres, Incognito mode, thread branching), and agent skills, scheduled tasks, Always Ask approvals, and encrypted connector vault | [Docs](/docs/pro/slices/agent-runtime), [Demo](/blocks/agent-skills-tasks-demo) |
+| `@plate-pro/workspace-ai` | Docked companion AI chat Worker, scheduled AI tasks and AI Block refreshes with Share-modal per-page agent access, multi-source `@` context chip registry, mention expander with untrusted-data framing, and parameterized command runner | [Docs](/docs/pro/slices/workspace-ai), [Demo](/blocks/context-chips-demo) |
+| `@plate-pro/deep-research` | Resumable Cloudflare Worker with D1 and Cron for editable plans, Effort/Persistent budget caps, BYO Tavily/Exa/Brave/Firecrawl/MCP adapters, SSRF-checked fetches, and verified Plate citations | [Docs](/docs/pro/slices/deep-research), [Demo](/blocks/deep-research-demo) |
+| `@plate-pro/live-blocks` | 47 Plate-styled components, zero-JS server renderer, streaming spec/vision/explainer Worker, conflict-safe actions, and Records, Board, and MCP bindings | [Docs](/docs/pro/slices/live-blocks), [Demo](/blocks/live-explainer-demo) |
+| `@plate-pro/mcp-apps` | Separate-origin Cloudflare Worker sandbox proxy (`sandbox.<domain>`) for MCP Apps widgets with signed launch tokens, compiled HTTP CSP headers, and theme sync | [Docs](/docs/pro/slices/mcp-apps), [Demo](/blocks/mcp-app-artifact-demo) |
+
+### Databases & boards
+
+| Module | What it ships | Docs & Demo |
+| --- | --- | --- |
+| `@plate-pro/database-block` | Table, board, timeline, calendar, gallery, pivot, chart, dashboard, feed, and map views, exact-decimal formula engine, AI Autofill, linked views, CSV/XLSX table I/O, and supertag `.base` D1/JSON1 queries with cursor pagination | [Docs](/docs/pro/slices/database-block), [Demo](/blocks/records-demo) |
+| `@plate-pro/board-workspace` | Visual canvas with 7 shape types, bounded spatial agent tools, per-viewer overlay sync, and chat-to-canvas D1 Worker | [Docs](/docs/pro/slices/board-workspace), [Demo](/blocks/board-demo) |
+
+### Publishing & voice
+
+| Module | What it ships | Docs & Demo |
+| --- | --- | --- |
+| `@plate-pro/docs-press` | Agent-ready `/llms.txt`, Markdown, print HTML, Typst, and Browser Rendering or Gotenberg PDF Worker, BibTeX/CSL-JSON multi-target citations, org Building Blocks with dropdown presets and style transfer, and EmailPress dual web/email newsletter publishing | [Docs](/docs/pro/slices/docs-press), [Demo](/blocks/emailpress-demo) |
+| `@plate-pro/deck` | Slide projector with 4 themes, standalone CSP HTML decks, multi-aspect PDFs, native `.pptx` export, brand-kit extraction, and DO presenter sync room | [Docs](/docs/pro/slices/deck), [Demo](/blocks/deck-demo) |
+| `@plate-pro/doc-voice` | Botless browser and Electron meeting audio capture with zero-retention R2 Worker and grounded follow-ups, plus per-audience narrated audio, 2-speaker Audio Overviews, paragraph-synced captions, and BYOK TTS streaming | [Docs](/docs/pro/slices/doc-voice), [Demo](/blocks/doc-audio-demo) |
+
+### Governance & legal redlines
+
+| Module | What it ships | Docs & Demo |
+| --- | --- | --- |
+| `@plate-pro/governance` | Lock-invariant CODEOWNERS quorum approvals and freshness checks, revision-pinned stop-step procedures, evasion-resistant compliance guardrails (Vale, LanguageTool, grounded LLM), and freeze-time locked templates with CSV mail-merge | [Docs](/docs/pro/slices/governance), [Demo](/blocks/approvals-demo) |
+| `@plate-pro/legal-redlines` | Audience document projection across headings and tabs, PII detection, counterparty sub-rooms, versioned legal clause playbooks with stripped-DOCX re-anchoring and SHA-256 receipts, and Word `.docx` tracked-change intake | [Docs](/docs/pro/slices/legal-redlines), [Demo](/blocks/playbook-demo) |
+
+### Local-first vault, connectors & mobile sync SDK
+
+| Module | What it ships | Docs & Demo |
+| --- | --- | --- |
+| `@plate-pro/vault-git` | 16-tool multi-vault MCP server and ACP bridge with CloudSafe memory router, source-span `.md`/`.mdx` GitHub/GitLab sync, multi-doc branch review inbox with MCP hooks, and zero-knowledge E2EE vault backup Worker and recovery CLI | [Docs](/docs/pro/slices/vault-git), [Demo](/blocks/vault-bridge-workbench-demo) |
+| `@plate-pro/connectors` | Live external smart-chip OAuth connectors (GitHub, Linear, HubSpot, Salesforce with guarded write-back and verified webhooks) plus batch workspace migrator for Notion, Confluence, GitBook, and Mintlify with R2 asset re-hosting | [Docs](/docs/pro/slices/connectors), [Demo](/blocks/smart-chip-demo) |
+| `@plate-pro/mobile-sync` | Headless Expo + `react-native-webview` offline sync SDK: auth bridge, SQLite cache and mutation outbox, Durable Object WebSocket gateway, and shell controller helpers (embed inside your own Expo app; not a standalone finished app) | [Docs](/docs/pro/slices/mobile-sync) |
+
+### Verification
+
+| Module | What it ships | Docs & Demo |
+| --- | --- | --- |
+| `@plate-pro/playwright-suite` | 16 runnable Playwright browser proof suites (17 shipped files including guide) covering typing, IME, slash commands, tables, sync, Ink, sharing, Page Chrome, Format Blocks, audio, agent memory, automations, deep research, local sync, supertags, migrator, and mobile viewports | [Docs](/docs/pro/slices/playwright-suite) |
 
 ## Pro coding-agent skills
 
@@ -88,13 +99,13 @@ npx skills add plate-plus/pro-skills -y
 
 | Skill | What it automates |
 | --- | --- |
-| `plate-deploy-cloudflare` | Deploys Cloudflare Workers, Durable Objects, D1, R2, and Browser Rendering topologies with live smoke checks. |
-| `plate-deploy-expo` | Builds, validates, and submits a self-hosted Expo + `react-native-webview` Space Mobile app with EAS. |
+| `plate-deploy-cloudflare` | Ships 18 pack-aligned deploy scripts for Cloudflare Workers, Durable Objects, D1, R2, Cron Triggers, and Browser Rendering with live smoke checks. |
+| `plate-deploy-expo` | Wires the `@plate-pro/mobile-sync` headless offline sync SDK into your Expo + `react-native-webview` app, validates the bridge, and builds or submits with EAS. |
 | `plate-deploy-vercel` | Deploys a Next.js Plate app to Vercel paired with a Cloudflare DO or Postgres WebSocket sync sidecar. |
 | `plate-upgrade` | Upgrades customized Plate apps across releases using `plate deps`, 3-way `plate sync`, codemods, migrations, and Playwright proof. |
 
 ## Next steps
 
 - Set up your API key, `components.json`, and 3-way upgrades in [Pro Installation](/docs/pro/installation).
-- Inspect deployment architectures in [Pro Templates](/docs/pro/templates).
-- Need server-enforced wire redaction, AI agent sandboxes, compliance PDFs, and `plate verify` CI? See [Plate Business](/docs/business) and [Pricing](/pricing).
+- Inspect the 3 standalone template repositories in [Pro Templates](/docs/pro/templates).
+- Need composable server-enforced wire redaction, AI agent sandboxes, compliance PDFs, and `plate verify` CI? See [Plate Business](/docs/business) and [Pricing](/pricing).

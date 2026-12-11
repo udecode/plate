@@ -1,0 +1,37 @@
+---
+title: 智能体安全包
+description: 通过 withAgentSecurity(policy) 扩展安全内核，提供 AI 智能体沙箱、记忆防投毒、自动化人工暂停、深度研究出站防火墙、Live Blocks 与 MCP Apps 隔离。
+---
+
+<BusinessModuleInfo name="agent-security" />
+
+`@plate-business/agent-security` 安装到 `src/server/plate-security/agent-security/`，通过 `withAgentSecurity(policy)` 组合到 `@plate-business/security-kernel`。**Plate Agent** 引入核心包与本扩展包。
+
+## 包含的策略模块
+
+- `agent-starter`、`starter-topology`：跨租户线程/产物/同步隔离、问卷与 WebMCP 仅建议执行、零回显 DLP 与部署拓扑白名单。
+- `agent-workspace`、`agent-artifact-workspace`：默认拒绝托管工作区策略、章节锁、设计令牌锁、零泄露分享与二创分叉及子智能体不可提权。
+- `agent-composer`、`context-chips`：技能与命令工具白名单交集、全出站 DLP、AST 先脱敏后提取与 XML 封装守卫。
+- `agent-memory`、`agent-automations`：记忆污点防投毒、项目/租户隔离、无痕零持久化与 GDPR 遗忘回执；自动化强制 Always Ask 暂停与一次性恢复令牌、触发时 ACL 重检与技能漂移锁。
+- `deep-research`：域名白名单、逐跳 SSRF/DNS 重绑定拦截、机密污点 DLP、Spotlighting 与片段校验引用。
+- `live-blocks`、`mcp-apps`：默认拒绝组件目录、解析后 URL/公式准入、不可放松 CSP、SHA-256 `ui://` 模板固定与跨服务器工具调用防火墙。
+
+## 快速接入
+
+```ts
+import { withAgentSecurity } from '@/server/plate-security/agent-security';
+import { createPlateSecurity } from '@/server/plate-security/security-kernel';
+
+export const kernel = createPlateSecurity(
+  corePolicy,
+  withAgentSecurity(agentPolicy)
+);
+```
+
+## 相关文档
+
+- [Plate Business](/cn/docs/business)
+- [安全内核](/cn/docs/business/security-kernel)
+- [记录安全包](/cn/docs/business/records-security)
+- [垂直场景安全包](/cn/docs/business/vertical-security)
+- [安全验证包](/cn/docs/business/security-proof)

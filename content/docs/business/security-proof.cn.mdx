@@ -5,7 +5,7 @@ description: 在发布变更前于 CI 中运行 63 项确定性必拦安全金�
 
 <BusinessModuleInfo name="security-proof" />
 
-`@plate-business/security-proof` 将自有源码的验证套件安装到 `src/server/plate-security/security-proof/`。它会检查你的实时 `PlateSecurityKernel` 配置是否已开启核心防护，并针对真实策略与 PDF 渲染器运行全部 63 项必拦安全金丝雀测试。
+`@plate-business/security-proof` 将自有源码的验证套件安装到 `src/server/plate-security/security-proof/`。它依赖全部 4 个可组合安全包（`@plate-business/security-kernel`、`@plate-business/agent-security`、`@plate-business/records-security`、`@plate-business/vertical-security`）与 `@plate-business/compliance-pdf`，检查你的实时 `PlateSecurityKernel` 是否已开启核心防护，并针对真实策略与 PDF 渲染器运行全部 63 项必拦安全金丝雀测试。
 
 ## 强制保障内容
 

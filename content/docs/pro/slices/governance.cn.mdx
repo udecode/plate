@@ -1,0 +1,27 @@
+---
+title: 文档治理
+description: 运行锁不变式 CODEOWNERS 法定人数审批、修订版锁定停顿步骤流程、合规护栏检查与冻结态锁定模板/CSV 批量套打。
+---
+
+<ProSliceInfo name="governance" />
+
+## 包含模块
+
+- **正式审批与时效验证：** 保护锁定区块的修订版审批、CODEOWNERS 法定人数与 Cron 定时巡检。
+- **流程模板与运行引擎：** SHA-256 修订锁定、Stop-Step DAG 强制执行与条件分支。
+- **合规护栏：** 抗绕过规则包、Vale 导入、LanguageTool 与带 DLP 脱敏的可溯源 LLM 适配器。
+- **锁定模板与邮件合并：** 冻结态条件条款、重复行、CSV 批量套打与顺序签署 Worker。
+
+## 安装与部署
+
+```bash
+npx shadcn@latest add @plate-pro/governance
+npx @platejs/cli@beta sync @plate-pro/governance
+```
+
+使用 `plate-deploy-cloudflare` 技能中的 `deploy-governance-worker.mjs` 部署。
+
+## 配套 Business 安全包
+
+- [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（`approvals`、`governance`、`guardrails`）
+- [`@plate-business/vertical-security`](/cn/docs/business/vertical-security)（`procedures`、`templates`）

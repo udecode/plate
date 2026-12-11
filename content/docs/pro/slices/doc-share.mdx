@@ -46,6 +46,10 @@ export default {
 
 Running `npx shadcn@latest add @plate-pro/doc-share` or `npx @platejs/cli@beta sync @plate-pro/doc-share` copies `@lib/doc-share/README.md` into your repository with the file map, `DOC_SHARE_D1_SCHEMA_SQL` constant reference, room-token verification helpers, `plate-deploy-cloudflare` deploy and smoke commands, and Business guard wiring.
 
+## Deploy and Business pack
+
+Deploy on Cloudflare Workers with `deploy-doc-share-worker.mjs` from `plate-deploy-cloudflare`. For share-link ACL enforcement and export gating, pair with [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core, `doc-share`).
+
 ## Related
 
 - [Document Share & Review](/docs/doc-share)

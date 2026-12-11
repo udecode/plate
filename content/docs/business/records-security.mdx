@@ -1,0 +1,43 @@
+---
+title: Records Security
+description: Compose withRecordsSecurity(policy) onto Security Kernel for records field ACLs, relational rollups, portals, row automations, quarantined table I/O, AI Autofill enrichment, and supertag schemas.
+---
+
+<BusinessModuleInfo name="records-security" />
+
+`@plate-business/records-security` installs into `src/server/plate-security/records-security/` and extends `@plate-business/security-kernel` via `withRecordsSecurity(policy)`.
+
+## Included policy modules
+
+- **Records and aggregate privacy (`records`):** Row-before-column field ACL redaction, zero-oracle filter, sort, and group denial, formula taint defense, ledger baseline verification, OWASP CSV neutralization, and `AggregateOracleGuard` small-bucket and complementary pivot suppression.
+- **Relations and workbooks (`relations`):** Two-world relational join and rollup non-interference, denied-column rollup refusal, server-side multi-sheet workbook verification, and signed attestation receipts.
+- **Portals and Row Owners (`portals`):** Role-scoped database portals, two-world Row Owner wire non-interference, cell-condition transitions, transition-level approval separation of duties, hard schema lock, admin-only View As fencing, and conditional intake anti-spoofing.
+- **Row automations (`row-automations`):** Separation-of-duties row-approval locks (blocking self-approval, agent approval, and admin overrides), loop and hop caps, Update Request field firewall and projection redaction, SSRF-fenced signed webhooks, and append-only audit receipts.
+- **Table import and export (`tableio`):** Quarantined `.csv`, `.xlsx`, and Airtable imports (ZIP-bomb, XXE, external-rel, zero-echo DLP, column/PK/replace/schema-evolution ACLs) and two-world byte-identical redacted multi-sheet `.xlsx` exports with formula and DDE neutralization.
+- **AI Autofill enrichment (`enrichment`):** Column-ACL and transitive derived-column prompt scoping, pre-egress PII scrubbing, `CloudSafe` external LLM refusal, durable atomic spend and row caps, and redact-first Linked View, conditional-color, Map, and Dashboard non-interference.
+- **Supertag schemas (`workspace-schemas`):** Server-authoritative supertag schema admission locks across sync and workspace hooks, two-world byte-identical document/`.base`/FTS5 field redaction, `CloudSafe` exclusion, bounded `/=` formula sandboxing, and signed `/button` execution receipts.
+
+## Quickstart
+
+```ts
+import { withRecordsSecurity } from '@/server/plate-security/records-security';
+import { createPlateSecurity } from '@/server/plate-security/security-kernel';
+
+export const kernel = createPlateSecurity(
+  corePolicy,
+  withRecordsSecurity(recordsPolicy)
+);
+```
+
+## Pairing Pro pack
+
+Use alongside `@plate-pro/database-block`.
+
+## Related
+
+- [Plate Business](/docs/business)
+- [Security Kernel](/docs/business/security-kernel)
+- [Agent Security](/docs/business/agent-security)
+- [Vertical Security](/docs/business/vertical-security)
+- [Security Proof](/docs/business/security-proof)
+- [Pricing](/pricing)

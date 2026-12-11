@@ -189,7 +189,7 @@ npx shadcn@latest add @plate/e2ee-room-console @plate/recovery-kit-sheet @plate/
 
 ## Pro 与 Business
 
-Plate Pro 提供 [`@plate-pro/e2ee-vault`](/cn/docs/pro/slices/e2ee-vault)，交付零 `platejs` 依赖的 Cloudflare D1/R2 盲态快照备份 Worker、单次使用 SAS/QR 配对盲投信箱、M-of-N 受托人托管槽位与零依赖离线 `.platevault.enc` 恢复 CLI。Plate Business 在此基础上增加 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（`policy.e2eeRecovery`），强制执行托管释放与设备吊销的职责分离（禁止自批）、WORM 优先的 `per1.` 审计回执以及 `plate verify --suite e2ee-recovery` CI。详见[定价](/cn/pricing)。
+Plate Pro 提供 [`@plate-pro/vault-git`](/cn/docs/pro/slices/vault-git)，交付零 `platejs` 依赖的 Cloudflare D1/R2 盲态快照备份 Worker、单次使用 SAS/QR 配对盲投信箱、M-of-N 受托人托管槽位与零依赖离线 `.platevault.enc` 恢复 CLI。Plate Business 在此基础上增加 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)（`policy.e2eeRecovery`），强制执行托管释放与设备吊销的职责分离（禁止自批）、WORM 优先的 `per1.` 审计回执以及 `plate verify --suite e2ee-recovery` CI。详见[定价](/cn/pricing)。
 
 ## API 参考
 

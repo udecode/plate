@@ -1,0 +1,40 @@
+---
+title: Vault & GitSync
+description: Self-host a 16-tool multi-vault MCP server and ACP bridge, diff-minimal Git/MDX sync for GitHub and GitLab, a multi-doc branch review inbox, and zero-knowledge E2EE vault backups.
+---
+
+<ProSliceInfo name="vault-git" />
+
+## What it includes
+
+- **Multi-vault MCP, ACP & memory router:** 16-tool MCP server, ACP client bridge, `CloudSafe`-aware FTS5/BM25 cross-vault memory search, hardened Node and browser OPFS filesystem adapters, automatic Git snapshots, and a D1 Worker.
+- **Git/MDX bidirectional sync:** Source-span `.md` and `.mdx` diff-minimal patcher, GitHub App and GitLab provider adapters, raw-body webhook verification, 3-way conflict detection, and Worker/D1 sync handler.
+- **Branch review inbox & MCP hooks:** D1-persisted multi-document branch review inbox, cross-document comment triage, an MCP coding-agent review loop, and hook snippets for coding agents.
+- **Sovereign E2EE vault backup & CLI:** Zero-knowledge Cloudflare D1/R2 backup Worker for encrypted `.platevault.enc` archives, blinded SAS/QR device pairing mailboxes, M-of-N trustee recovery escrow slots, and a zero-dependency offline recovery CLI.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/vault-git
+npx @platejs/cli@beta sync @plate-pro/vault-git
+```
+
+Deploy on Cloudflare Workers with `deploy-vault-git-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/vault-git/README.md` with MCP tool schemas, GitHub App and GitLab webhook setup, branch review endpoints, D1/R2 backup configuration, and offline CLI commands.
+
+## Pairing Business packs
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core): `workspace-sync` branch refactor locks and E2EE key-epoch admission.
+- [`@plate-business/vertical-security`](/docs/business/vertical-security): `markdown-vault` `CloudSafe` frontmatter and folder authority locks, `gitsync` pre-merge gates, and `e2ee-recovery` trustee escrow and archive opacity.
+
+## Related
+
+- [Workspace](/docs/workspace)
+- [Local Sync](/docs/local-sync)
+- [Markdown](/docs/markdown)
+- [Diff & Merge](/docs/diff)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

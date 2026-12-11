@@ -1,66 +1,36 @@
 ---
 title: Workspace AI
-description: Run a self-hosted Cloudflare Worker with D1 and Cron for docked workspace AI chat, Page-as-Instructions, Workspace Skills, Share-modal agent access grants, and scheduled AI tasks.
+description: Run docked workspace AI companion chat, scheduled AI tasks and AI Block refresh proposals, multi-source @ context chip expansion, and a parameterized command bar Worker.
 ---
-
-<ComponentPreview
-  name="agent-starter-demo"
-  defaultTab="workspace-ai"
-  caption="Dock WorkspaceAiDrawer beside a live Plate document, toggle approval modes, edit instructions and skills pages, preview scheduled task diffs, and adjust Share-modal Agent Access."
-/>
 
 <ProSliceInfo name="workspace-ai" />
 
-## What it solves
+## What it includes
 
-- Runs a standalone Cloudflare Worker with `fetch` and `scheduled` handlers over tenant-scoped D1 storage, conflict-safe revision checks, and idempotent retries.
-- Compiles active-page context, Page-as-Instructions pages, and Workspace Skills pages through `platejs/ai/workspace` with fail-closed per-page access checks, zero-oracle omitted counts, and untrusted-data framing.
-- Pairs with MIT `WorkspaceAiDrawer` persistence hooks so saved memories, skills, tool rules, and scheduled tasks survive reloads.
-- Runs UTC 5-field Cron scheduled AI tasks inside Cloudflare Cron Triggers with atomic daily caps, single-run missed-slot coalescing, and pinned instruction revision checks that block or clamp on drift.
-- Ships a Space-ready Worker client adapter for `<PageAiMenu>`, SSRF-hardened server-only BYOK LLM egress, strict origin allowlists, query-token rejection, and streaming byte caps.
-- Runs scheduled `AI Block` refresh, prompt-approval, and proposal-delivery endpoints backed by `platejs/ai/blocks` for prompt-injection-guarded proposals and revision-pinned approvals.
-- Pairs with `@plate-business/security-kernel` for Share-modal settings-update and grantor ACL enforcement, server-side sync admission per-page grant checks, signed append-only receipts, and `plate verify --suite workspace-ai,ai-blocks` CI.
+- **Companion AI & scheduled tasks:** Standalone Cloudflare Worker with D1 atomic daily quotas and lease-fenced Cron runs, scheduled AI Block refresh proposals and approval flows, Page-as-Instructions and Workspace Skills context compilation, Share-modal per-page agent access settings, and SSRF-checked BYOK LLM egress.
+- **Context chips & command runner:** Multi-source `@` context registry, server-side mention expander with untrusted-data framing, workspace policy presets, and a parameterized command runner paired with `@plate/prompt-editor` and `@plate/command-bar`.
 
-## Quickstart
+## Install and deploy
 
-```ts
-import { createD1WorkspaceAiStore } from '@/lib/workspace-ai/workspace-ai-store';
-import { createWorkspaceAiWorker } from '@/lib/workspace-ai/workspace-ai-worker';
-
-function buildWorker(env: { DB: D1Database }) {
-  return createWorkspaceAiWorker({
-    allowedByokHosts: ['api.openai.com'],
-    allowedOrigins: ['https://app.example.com'],
-    authenticate: async (req) => verifySession(req),
-    businessGuard: securityKernel.createBusinessWorkspaceAiGuard(),
-    requireBusinessGuard: true,
-    store: createD1WorkspaceAiStore(env.DB),
-  });
-}
-
-export default {
-  fetch(request: Request, env: { DB: D1Database }, ctx: ExecutionContext) {
-    return buildWorker(env).fetch(request, env, ctx);
-  },
-  scheduled(
-    controller: ScheduledController,
-    env: { DB: D1Database },
-    ctx: ExecutionContext
-  ) {
-    return buildWorker(env).scheduled(controller, env, ctx);
-  },
-};
+```bash
+npx shadcn@latest add @plate-pro/workspace-ai
+npx @platejs/cli@beta sync @plate-pro/workspace-ai
 ```
+
+Deploy on Cloudflare Workers with `deploy-workspace-ai-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
 
 ## Private reference included
 
-Running `npx shadcn@latest add @plate-pro/workspace-ai` or `npx @platejs/cli@beta sync @plate-pro/workspace-ai` copies `@lib/workspace-ai/README.md` into your repository with the file map, `WORKSPACE_AI_D1_SCHEMA_SQL` constant reference, Wrangler Cron trigger setup, `plate-deploy-cloudflare` deploy and smoke commands, and Business guard wiring.
+Installing or syncing copies `@lib/workspace-ai/README.md` with D1 tables, Cron trigger bindings, Space page AI helper wiring, and context source adapter contracts.
+
+## Pairing Business packs
+
+- [`@plate-business/agent-security`](/docs/business/agent-security): `agent-composer` and `context-chips` ACLs, tool allowlists, and zero-echo DLP.
+- [`@plate-business/vertical-security`](/docs/business/vertical-security): `agent-access-grant` per-page Share-modal ACLs and `ai-blocks` prompt-injection and `CloudSafe` egress guards.
 
 ## Related
 
 - [AI](/docs/ai)
-- [Inline Tabs & AI Block Demo](/blocks/inline-tabs-ai-block-demo)
-- [Security Kernel](/docs/business/security-kernel)
-- [Plate Verify CI](/docs/business/verify)
+- [Prompt Editor](/docs/prompt-editor)
 - [Pro Installation](/docs/pro/installation)
 - [Pricing](/pricing)

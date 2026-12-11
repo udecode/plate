@@ -1,59 +1,52 @@
 ---
-title: 安全内核
-description: 通过统一策略强制执行服务端脱敏、仅建议式 AI 智能体沙箱、修改额度限制、修订版锁定审批与 WORM 审计链。
+title: 安全内核（核心）
+description: 运行 Plate Business 核心可组合安全内核，提供线上脱敏、作用域镜头同步、文档分享、审批、护栏、工作区 ACL 与审计链。
 ---
 
 <BusinessModuleInfo name="security-kernel" />
 
-`@plate-business/security-kernel` 将自有源码的服务端安全策略内核安装到 `src/server/plate-security/security-kernel/`。只需实例化一个 `createPlateSecurity(policy)` 内核并接入你的 `SyncServer`、服务端 AI 智能体、文档导出与治理路由，即可让所有入口遵守同一套安全策略。
+`@plate-business/security-kernel` 是 Plate Business 的核心包，安装到 `src/server/plate-security/security-kernel/`。通过 `createPlateSecurity(policy, ...extensions)` 初始化一次，并按需组合扩展包（`@plate-business/agent-security`、`@plate-business/records-security`、`@plate-business/vertical-security`）。**Plate Space** 与 **Paper** 仅引入核心包。
 
-## 强制保障内容
+## 包含的核心模块
 
-- **线上级读取脱敏与 ACL：** 在字节离开服务器前剥离受限区块、章节、文档标签页、评论、同步组件与记录字段，同时在聚合图表与透视表上拦截小分桶推断。
-- **Workspace Shape ACL 与本地 E2EE 密钥纪元策略：** 剥离受限文档摘要与反向链接并保持被拒与不存在文档字节级一致，原子校验多文档智能体分支写集合交集，强制执行 `KeyEpochRecord` 链/吊销/防回滚与过期纪元拦截，并以签名 WORM 审计回执验证静态零明文加密信封。
-- **主权 E2EE 恢复与托管策略：** 强制执行 M-of-N 独立密钥受托人托管、托管释放与设备吊销的职责分离（禁止自批）、`.platevault.enc` 归档零明文不透明性与单调防回滚校验，并封存签名 WORM 审计回执。
-- **Markdown 知识库 CloudSafe 与 FolderAuthorityLock 策略：** 在云同步与 AI 上下文出站时默认拒绝 `private: true`、`cloudSafe: false`、`ai: false` 及畸形/歧义 YAML/TOML Frontmatter（对私密路径零存在性泄露），强制执行 `FolderAuthorityLock` 租约围栏与外部同步双覆盖拒绝，并以签名 WORM 审计回执实现被拒与不存在目标字节级一致的 `[[wikilink]]`/`![[embed]]` ACL 脱敏。
-- **Workspace Query FTS5/JSON1 ACL 与游标隔离策略：** 强制执行默认拒绝的按查看者与租户隔离的 FTS5/JSON1 查询授权及双世界字节级一致搜索命中投影（剥离受限片段、BM25 IDF 偏移与原始计数），校验租户/授权/纪元绑定的签名键集游标并在权限吊销后拒绝过期纪元缓存，并以贡献者 `k`-匿名、主导度检查及签名 WORM 审计回执保护聚合查询。
-- **语音合规同意门禁、出站前 PII 脱敏与零音频策略：** 在采集与同步房间准入阶段强制执行默认拒绝的双端/HIPAA 录制同意门禁，在出站前校验目标端 BAA 证明，以双世界字节级一致脱敏清理 PII 与发言人标识，验证权威零音频 TTL 销毁，并封存签名 WORM 溯源回执。
-- **批量工作区迁移隔离与 `CloudSafe` 策略：** 对 ZIP、`.enex` 与 `.docx` 导入执行压缩包炸弹、路径穿越、XXE 与 VBA 宏隔离；运行零回显 DLP 自动打标 `private: true` Frontmatter，将隐私属性传播至派生记录与资源，对远程媒体转存实施防 SSRF 围栏，并封存签名 WORM 迁移回执。
-- **仅建议式 AI 智能体沙箱：** 将智能体授权限制在可审阅的修改建议范围内，并由服务端强制执行技能与工具白名单、上下文标签 ACL、零回显 DLP 与子智能体不可提权。
-- **修改额度与帧大小限制：** 限制单次提交的操作数、变更字节数、删除比例、触及区块数、单操作者速率，并在 JSON 解析前拦截超长原始 WebSocket 帧。
-- **修订版锁定审批与签名回执：** 为正式审批、文档对比、投票法定人数、签署包、手写审阅门禁、工作区检查点与 Git/MDX 同步门禁签发并校验一次性域隔离回执。
-- **防篡改 WORM 审计链：** 将已接纳的提交、拒绝记录、治理签核与导出事件封存进基于 PostgreSQL 或 Cloudflare D1 的 SHA-256 哈希链，支持崩溃恢复与归档前压缩否决。
-- **诚实的线上脱敏适用范围：** `SyncServerOptions.projectRead` 隔离 `access: 'read'` WebSocket 客户端、`server.getDocument`、服务端 `createSyncServerAgent` 与文档导出。共享同一主房间的实时 `access: 'suggest'` 协作者会收到主房间状态，外部交易对手需要隔离协同编辑时请使用 `kernel.createSubRoomConfig(...)`。
+- **脱敏与作用域镜头同步（`redaction`、`scoped-lens`、`raster-redaction`）：** 覆盖只读/建议/编辑 WebSocket 协作者的线上级部分树与子块文本脱敏、授权令牌切换围栏、光标屏蔽、写入约束与纯 TypeScript PNG 像素级烧毁。
+- **分享与评论治理（`doc-share`、`comments`）：** 角色权限分享链接、批注者仅建议围栏、链接撤销踢出、服务端禁止导出门禁、零泄露命名版本历史、评论引用过滤与内部伦理隔离墙。
+- **审批、治理与锁定（`approvals`、`governance`）：** 修订版锁定审批与签名回执、CODEOWNERS 法定人数、职责分离、内容时效验证、服务端锁权限门禁与 21 CFR Part 11 追加写审计链。
+- **工作区查询、文件与同步（`workspace-query`、`workspace-blobs`、`workspace-sync`）：** FTS5/JSON1 查询 ACL 与签名游标、`blob:<sha256>` 上传隔离与零去重探测、Workspace Shape ACL、分支重构锁与本地 E2EE 密钥纪元校验。
+- **发布源、打印、幻灯片与护栏（`docs-feed`、`print-chrome`、`deck`、`guardrails`）：** 零泄露 `/llms.txt` 与 `.md` 源、Print Chrome 密级页眉页脚与行号锁、查看者水印、幻灯片脱敏及抗绕过合规护栏。
+- **共享基础层（`stores`、`ssrf`、`webhooks`、`canonical`）：** PostgreSQL / Cloudflare D1 WORM SHA-256 审计存储、防 SSRF/3xx 跳转守卫、Standard Webhooks 验签助手与规范化 JSON 编码。
 
-## 快速开始
+## 组合扩展示例
 
 ```ts
 import { createSyncServer } from 'platejs/sync/server';
+import { withAgentSecurity } from '@/server/plate-security/agent-security';
 import {
   createPlateSecurity,
   createPostgresWormAuditStore,
 } from '@/server/plate-security/security-kernel';
 
-export const kernel = createPlateSecurity({
-  agent: { proposeOnly: true },
-  audit: { storage, store: createPostgresWormAuditStore(query) },
-  budgets: { maxChangeBytes: 65_536, maxOpsPerCommit: 100 },
-  policyVersion: '2026-01',
-  redaction: {
-    canReadBlock: ({ block, grant }) =>
-      block.visibility !== 'internal' || grant.meta?.internal === true,
+export const kernel = createPlateSecurity(
+  {
+    agent: { proposeOnly: true },
+    audit: { storage, store: createPostgresWormAuditStore(query) },
+    budgets: { maxChangeBytes: 65_536, maxOpsPerCommit: 100 },
+    policyVersion: '2026-01',
   },
+  withAgentSecurity(agentPolicy)
+);
+
+export const syncServer = createSyncServer({
+  ...kernel.syncServerHooks(),
+  storage,
 });
-
-export const syncServer = createSyncServer({ ...kernel.syncServerHooks(), storage });
 ```
-
-## 随附私有参考手册
-
-运行 `npx @platejs/cli@beta sync @plate-business/security-kernel` 时，会同步将 `src/server/plate-security/security-kernel/README.md` 复制到你的代码库。这份私有手册详述了每个 `PlateSecurityPolicy` 配置项、PostgreSQL 与 Cloudflare D1 WORM 存储适配器、子房间与帧限制器接线方式，以及 `plate-security-hardening` 技能说明。
 
 ## 相关文档
 
 - [Plate Business](/cn/docs/business)
+- [智能体安全包](/cn/docs/business/agent-security)
+- [记录安全包](/cn/docs/business/records-security)
+- [垂直场景安全包](/cn/docs/business/vertical-security)
 - [合规 PDF](/cn/docs/business/compliance-pdf)
 - [安全验证包](/cn/docs/business/security-proof)
-- [Plate Verify CI](/cn/docs/business/verify)
-- [Pro 安装指南](/cn/docs/pro/installation)
-- [定价](/cn/pricing)

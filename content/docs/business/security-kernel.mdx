@@ -1,68 +1,69 @@
 ---
 title: Security Kernel
-description: Enforce server-side redaction, propose-only AI agent sandboxes, mutation budgets, revision-pinned approvals, and tamper-evident audit chains from one policy.
+description: Run the core composable Plate Business security kernel for wire redaction, scoped-lens sync, doc share, approvals, guardrails, workspace ACLs, and audit chains.
 ---
 
 <BusinessModuleInfo name="security-kernel" />
 
-`@plate-business/security-kernel` installs a copy-owned server security policy kernel into `src/server/plate-security/security-kernel/`. You instantiate one `createPlateSecurity(policy)` kernel and wire it into your `SyncServer`, server-side AI agents, document exports, and governance routes so every entry point obeys the same rules.
+`@plate-business/security-kernel` is the Core pack of Plate Business, installed into `src/server/plate-security/security-kernel/`. Instantiate `createPlateSecurity(policy, ...extensions)` once and compose optional extension packs (`@plate-business/agent-security`, `@plate-business/records-security`, and `@plate-business/vertical-security`) only for the features your app runs. **Plate Space** and **Paper** vendor Core alone.
 
-## What it enforces
+## Included Core modules
 
-- **Wire-level read redaction & ACLs:** Strips restricted blocks, sections, document tabs, comments, synced components, and record fields before bytes leave the server. Blocks small-bucket inference on aggregate charts and pivots.
-- **Compliance guardrails & pre-export DLP gates:** Refuses banned claims and secret leaks at live sync admission against Unicode confusable and cross-leaf evasions, enforces comment guardrails, and blocks secrets before clean exports, feeds, slide decks, and Compliance PDFs.
-- **Workspace Shape ACLs & Local E2EE key-epoch policy:** Strips denied document summaries and backlinks with zero existence oracles, enforces multi-doc agent branch write bounds, checks key-epoch rotation and revocation, and verifies encrypted envelopes.
-- **Sovereign E2EE recovery & escrow policy:** Enforces M-of-N distinct-key trustee escrow with separation of duties on release and device revocation, archive opacity, anti-rollback checks, and signed audit receipts.
-- **Markdown vault CloudSafe & MCP capability policy:** Blocks private or malformed frontmatter on cloud sync, AI context, and MCP egress with zero existence oracles. Enforces folder authority leases, wikilink ACL stripping, signed per-vault MCP grants, and path containment.
-- **Workspace Query FTS5/JSON1 ACL & cursor-isolation policy:** Enforces per-viewer and per-tenant search ACLs with identical denied and absent results, signed epoch-pinned cursors, and `k`-anonymity aggregate guards.
-- **Workspace Blobs ACL, quarantine, E2EE opacity & audit-safe cleanup:** Enforces tenant and document ACLs on `blob:<sha256>` handles with zero dedup oracles, quarantines risky uploads, verifies E2EE opacity, and blocks legal-hold deletion.
-- **Voice compliance consent, pre-egress PII & zero-audio policy:** Enforces two-party and HIPAA recording consent and destination BAA checks before egress, scrubs PII and speaker IDs before export, and proves zero-audio TTL purge.
-- **Batch workspace migration quarantine & `CloudSafe` policy:** Quarantines ZIP, `.enex`, and `.docx` imports against bombs, traversal, XXE, and VBA macros, auto-tags DLP hits as private, and fences remote media against SSRF.
-- **Workspace AI agent access governance:** Enforces Share-modal agent access ACLs with org non-loosening and live per-page sync checks, blocks scheduled-task privilege or instruction-drift escalation, and compiles zero-oracle context.
-- **Propose-only AI agent sandboxes:** Confines agent grants to reviewable suggestions with server-enforced skill and tool allowlists, context-chip ACLs, zero-echo DLP, and child-agent non-escalation.
-- **Mutation budgets & frame limits:** Caps ops per commit, change bytes, delete ratios, touched blocks, per-actor rates, and raw WebSocket frame sizes before JSON parsing.
-- **Revision-pinned approvals & signed receipts:** Mints and verifies single-use signed receipts for formal approvals, comparisons, voting quorums, signing packets, ink review gates, workspace checkpoints, and Git/MDX sync gates.
-- **Server-enforced block and clause lock authority:** Pairs with MIT `BaseLockPlugin` (which emits `'policy'` / `'block-locked'` refusals for locked-block writes during `'sync-admit'`) by adding `SyncServerOptions.onAdmit` checks for per-actor lock and unlock authority (`'lock-authority'`), playbook clause locks (`'clause-locked'`), template boilerplate protection (`'template-boilerplate-tampered'`), and approved-section immutability (`'approved-section-locked'`).
-- **Deep Research egress firewall:** Enforces domain allowlists, per-hop SSRF and DNS-rebinding refusal, secret-taint credential DLP, untrusted-web spotlighting, snippet-verified citations, and suggest-only admission.
-- **Tamper-evident audit chains:** Seals admitted commits, refusals, governance sign-offs, and exports into SHA-256 hash chains backed by PostgreSQL or Cloudflare D1, with crash recovery and compaction vetoes before archival.
-- **Scoped-writer single-room lens redaction:** Wires grant-bound single-room lens redaction for live `read`, `suggest`, and `edit` peers with partial-tree and text masking, silent hidden commits, presence masking, and write confinement. Use separate sub-rooms when counterparties require strict isolation.
-- **Format & Style Transfer and locked presets:** Isolates structure-only style profiles, gates `CloudSafe` exemplars by permission, blocks exemplar text leaks, and enforces separation of duties on org Building Blocks and Dropdown Presets.
-- **Document Audio pre-TTS redaction & cache isolation:** Enforces `CloudSafe` checks, tab ACLs, and accepted-only text extraction before TTS, re-projects cached audio and VTT reads on ACL changes, and locks inline audio buttons.
-- **Agent Memory Firewall & anti-poisoning:** Quarantines untrusted tool or web memory writes until human confirmation, isolates projects and sync rooms by tenant, proves Incognito stores zero records, and seals GDPR forget receipts.
+- **Redaction & scoped-lens sync (`redaction`, `scoped-lens`, `raster-redaction`):** Wire-level `projectRead` and single-room `lens` partial-tree and sub-block text masking for live `read`, `suggest`, and `edit` WebSocket peers, grant-transition token fencing, presence coordinate masking, write confinement, and pure-TypeScript PNG pixel burning with metadata chunk stripping.
+- **Sharing & comment governance (`doc-share`, `comments`):** Role-scoped share link ACLs, suggest-only Commenter admission fencing, active peer eviction on link revocation, server-enforced export blocks, zero-oracle Named Version History, redacted comment quote filtering, and internal ethical walls.
+- **Approvals, governance & locks (`approvals`, `governance`):** Revision-pinned approvals with single-use signed receipts, CODEOWNERS quorum checks, separation of duties, Verified freshness TTLs, lock and unlock authority checks on `SyncServerOptions.onAdmit`, and 21 CFR Part 11 append-only chains.
+- **Workspace query, blobs & sync (`workspace-query`, `workspace-blobs`, `workspace-sync`):** Per-viewer and per-tenant FTS5/JSON1 query ACLs with signed epoch-pinned cursors and `k`-anonymity guards, `blob:<sha256>` ACLs and upload quarantine with zero cross-tenant dedup oracles and legal-hold GC protection, Workspace Shape ACL filtering, branch review inbox refactor locks, and local E2EE `KeyEpochRecord` enforcement.
+- **Feeds, print, decks & guardrails (`docs-feed` / `print-chrome` / `deck` / `guardrails`):** Zero-oracle `/llms.txt` and `.md` feeds, Print Chrome classification header/footer and legal line-number locks, viewer watermarks, redacted slide deck projection, and evasion-resistant compliance guardrails.
+- **Shared primitives (`stores`, `ssrf`, `webhooks`, `canonical`):** PostgreSQL and Cloudflare D1 append-only SHA-256 audit stores with compaction vetoes and crash reconciliation, DNS-pinned SSRF/3xx redirect guards, Standard Webhooks signature helpers, and canonical JSON encoding.
 
-## Quickstart
+## Composing extensions
 
 ```ts
 import { createSyncServer } from 'platejs/sync/server';
+import { withAgentSecurity } from '@/server/plate-security/agent-security';
 import {
   createPlateSecurity,
   createPostgresWormAuditStore,
 } from '@/server/plate-security/security-kernel';
 
-export const kernel = createPlateSecurity({
-  agent: { proposeOnly: true },
-  audit: { storage, store: createPostgresWormAuditStore(query) },
-  budgets: { maxChangeBytes: 65_536, maxOpsPerCommit: 100 },
-  policyVersion: '2026-01',
-  redaction: {
-    canReadBlock: ({ block, grant }) =>
-      block.visibility !== 'internal' || grant.meta?.internal === true,
+export const kernel = createPlateSecurity(
+  {
+    agent: { proposeOnly: true },
+    audit: { storage, store: createPostgresWormAuditStore(query) },
+    budgets: { maxChangeBytes: 65_536, maxOpsPerCommit: 100 },
+    policyVersion: '2026-01',
+    redaction: {
+      canReadBlock: ({ block, grant }) =>
+        block.visibility !== 'internal' || grant.meta?.internal === true,
+    },
   },
-});
+  withAgentSecurity(agentPolicy)
+);
 
-export const syncServer = createSyncServer({ ...kernel.syncServerHooks(), storage });
+export const syncServer = createSyncServer({
+  ...kernel.syncServerHooks(),
+  storage,
+});
 ```
+
+Omit `withAgentSecurity(...)` (and any other extension arguments) when running Core alone, as in Space and Paper.
+
+## Extension packs
+
+- [Agent Security (`@plate-business/agent-security`)](/docs/business/agent-security): `withAgentSecurity(policy)` for agent starter, workspace artifacts, composer, context chips, memory, automations, deep research, live blocks, and MCP Apps.
+- [Records Security (`@plate-business/records-security`)](/docs/business/records-security): `withRecordsSecurity(policy)` for records field ACLs, relations, portals, row automations, table I/O, enrichment firewall, and supertag schemas.
+- [Vertical Security (`@plate-business/vertical-security`)](/docs/business/vertical-security): `withVerticalSecurity(policy)` for legal playbooks/procedures/templates, vaults/GitSync/E2EE recovery, voice and audio, publishing (`citations`/`emailpress`/`format-transfer`), boards and smart chips, migration, synced graph/tabs, and page AI grants/Ink-Loop.
 
 ## Private reference included
 
-Running `npx @platejs/cli@beta sync @plate-business/security-kernel` also copies `src/server/plate-security/security-kernel/README.md` into your repository. That private manual documents the core `PlateSecurityPolicy` sections (see `PlateSecurityPolicy` in `src/server/plate-security/security-kernel/index.ts` for every policy option), PostgreSQL and Cloudflare D1 append-only storage adapters, sub-room and frame-limiter wiring, and `plate-security-hardening` skill notes.
+Running `npx @platejs/cli@beta sync @plate-business/security-kernel` copies `src/server/plate-security/security-kernel/README.md` into your repository with Core `PlateSecurityPolicy` options, PostgreSQL and D1 append-only store adapters, sub-room and frame-limiter wiring, and extension composition notes.
 
 ## Related
 
-- [Block Lock](/docs/lock)
 - [Plate Business](/docs/business)
 - [Compliance PDF](/docs/business/compliance-pdf)
 - [Security Proof](/docs/business/security-proof)
 - [Plate Verify CI](/docs/business/verify)
+- [Block Lock](/docs/lock)
 - [Pro Installation](/docs/pro/installation)
 - [Pricing](/pricing)

@@ -1,0 +1,41 @@
+---
+title: Vertical Security
+description: Compose withVerticalSecurity(policy) onto Security Kernel for legal playbooks, procedures, templates, vaults, GitSync, E2EE recovery, voice and audio, publishing, boards, smart chips, migration, graph ACLs, page AI grants, AI blocks, and Ink-Loop.
+---
+
+<BusinessModuleInfo name="vertical-security" />
+
+`@plate-business/vertical-security` installs into `src/server/plate-security/vertical-security/` and extends `@plate-business/security-kernel` via `withVerticalSecurity(policy)`.
+
+## Included policy modules
+
+- **Governance and legal (`playbooks` / `procedures` / `templates`):** Matter isolation with zero existence oracles, clause-tag lock refusal, deviation ledgers, revision-pinned Stop-Step DAG enforcement, boilerplate lock protection, zero-oracle clause pruning, isolated mail-merge, and sequential signing seals.
+- **Local-first vaults and Git (`markdown-vault`, `gitsync`, `e2ee-recovery`):** Fail-closed `CloudSafe` YAML/TOML frontmatter egress gates, `FolderAuthorityLock` lease fencing, denied-vs-absent `[[wikilink]]`/`![[embed]]` redaction, Git/MDX pre-merge secret/DLP and protected-branch gates, M-of-N distinct-key trustee escrow with separation-of-duties revocation, and Ed25519 `.platevault.enc` opacity and anti-rollback checks.
+- **Voice, audio and publishing (`doc-audio` / `voice-compliance` / `citations` / `emailpress` / `format-transfer`):** Pre-TTS document redaction and live cache re-projection; two-party/HIPAA recording consent and zero-audio TTL purge proofs; citation corpus grounding; EmailPress paywall and HMAC unsubscribe isolation; structure-only style transfer with canary-bleed refusal.
+- **Canvas, connectors and migration (`board-canvas` / `smart-chips` / `workspace-migration`):** Per-viewer board overlay isolation and frame write locks; AES-256-GCM AAD per-viewer smart-chip OAuth vaults with domain pinning and write-back ACLs; batch migration quarantine blocking ZIP bombs, traversal, XXE, and macros with SSRF-fenced media re-hosting.
+- **Workspace graph, AI blocks and Ink (`synced-components` / `sources` / `tabs` / `agent-access-grant` / `ai-blocks` / `ink-loop`):** Multi-root synced component ACLs and signed vote quorums; zero-oracle backlinks and cycle-halted transclusion; nested tab ACL cascades; per-page agent access grants; AI Block firewalls and revision-pinned Ink-Loop gates.
+
+## Quickstart
+
+```ts
+import { createPlateSecurity } from '@/server/plate-security/security-kernel';
+import { withVerticalSecurity } from '@/server/plate-security/vertical-security';
+
+export const kernel = createPlateSecurity(
+  corePolicy,
+  withVerticalSecurity(verticalPolicy)
+);
+```
+
+## Pairing Pro packs
+
+Use alongside `@plate-pro/governance`, `@plate-pro/legal-redlines`, `@plate-pro/vault-git`, `@plate-pro/doc-voice`, `@plate-pro/docs-press`, `@plate-pro/board-workspace`, `@plate-pro/connectors`, `@plate-pro/workspace-graph`, `@plate-pro/workspace-ai`, and `@plate-pro/collab-do`.
+
+## Related
+
+- [Plate Business](/docs/business)
+- [Security Kernel](/docs/business/security-kernel)
+- [Agent Security](/docs/business/agent-security)
+- [Records Security](/docs/business/records-security)
+- [Security Proof](/docs/business/security-proof)
+- [Pricing](/pricing)

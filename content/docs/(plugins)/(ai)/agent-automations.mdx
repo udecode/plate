@@ -199,5 +199,5 @@ export function AutomationsSummary(props: {
 
 ## Pro and Business
 
-- **Plate Pro (`@plate-pro/agent-automations`):** A self-hosted Cloudflare Worker with a D1 store and Cron Triggers that fires scheduled tasks, plus one OAuth and MCP connector registry with pinned hosts and server-held credentials.
+- **Plate Pro (`@plate-pro/agent-runtime`):** A self-hosted Cloudflare Worker with a D1 store and Cron Triggers that fires scheduled tasks, plus one OAuth and MCP connector registry with pinned hosts and server-held credentials.
 - **Plate Business (`policy.agentAutomations`):** An unattended task firewall. A paused run resumes only with a signed `pat1.` human resume token. Each fire rechecks ACLs, scopes, and connector manifests, applies the non-loosening Org Managed Policy and the skill drift lock, and writes a WORM audit record. `plate verify --suite agent-automations` runs these checks in CI. See [Security Kernel](/docs/business/security-kernel), [Plate Verify CI](/docs/business/verify), and [Pricing](/pricing).

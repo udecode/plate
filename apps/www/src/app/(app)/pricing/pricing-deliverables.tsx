@@ -7,7 +7,6 @@ import {
   ChevronDownIcon,
   ServerIcon,
   ShieldCheckIcon,
-  SmartphoneIcon,
   XIcon,
 } from 'lucide-react';
 import type { Route } from 'next';
@@ -21,10 +20,11 @@ import {
   PRO_SKILLS,
   PRO_SLICES,
   PRO_TEMPLATES,
-  type ProSliceCategory,
+  type ProSliceOutcome,
 } from '@/app/(app)/account/account-catalog';
 import {
   BUSINESS_CANARY_TITLES_CN,
+  BUSINESS_MODULE_COPY_CN,
   PRO_SKILL_DESC_CN,
   PRO_SLICE_COPY_CN,
 } from '@/app/(app)/account/account-catalog-cn';
@@ -39,9 +39,10 @@ import {
   BUSINESS_CANARY_GROUPS,
   PRICING_TIERS,
   PRO_SLICE_COUNT,
+  PRO_SLICE_OUTCOMES,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
-import { hrefWithLocale, toLinkHref } from '@/lib/withLocale';
+import { hrefWithLocale } from '@/lib/withLocale';
 
 import {
   AgentGateFlow,
@@ -51,39 +52,19 @@ import {
 } from './pricing-visuals';
 
 type DeliverablesLocale = 'cn' | 'en';
-type SliceTab = ProSliceCategory | 'all';
+type SliceTab = ProSliceOutcome | 'all';
 type ArtifactCopy = { description: string; infra?: string; title: string };
 
 const SLICE_TABS: readonly SliceTab[] = [
-  'governance',
-  'collaboration',
-  'workspace',
-  'publishing',
   'all',
+  ...PRO_SLICE_OUTCOMES.map((outcome) => outcome.id),
 ];
 
 const COPY = {
   cn: {
     business: {
       artifacts: {
-        'compliance-pdf': {
-          description:
-            '零网络 PDF 导出：不可逆脱敏、防 SSRF 的媒体内联、取证水印、元数据清理与 SHA-256 签名证明。',
-          infra: '自托管 Cloudflare Worker / Playwright / Typst（零外网出站）',
-          title: '合规 PDF 导出服务',
-        },
-        'security-kernel': {
-          description:
-            '统一的服务端策略层：线上级脱敏、标签页与同步区块 ACL、仅建议式智能体沙箱、修改额度、锁定修订版的审批，以及 SHA-256 审计链。',
-          infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
-          title: '安全内核',
-        },
-        'security-proof': {
-          description:
-            '自动化安全防泄漏测试套件与面向 CI 的 PlateSecurityProfile 校验器。',
-          infra: '本地运行器或 GitHub Actions / CI',
-          title: '安全验证包',
-        },
+        ...BUSINESS_MODULE_COPY_CN,
         verify: {
           description:
             '在你自己的 CI 中运行 26 个验证套件（默认 3 个：editor、sync-security、ai-sandbox，另加 23 个按需套件），把 SARIF 上传到 GitHub Code Scanning，并附带 `plate-security-hardening` 智能体技能。',
@@ -150,8 +131,7 @@ const COPY = {
           title: '基于过期文本的审批',
         },
       ],
-      subtitle:
-        '包含 Pro 全部内容，另加自托管服务端安全模块与运行在你 CI 中的 plate verify。',
+      subtitle: `包含 Pro 全部内容，另加 ${BUSINESS_MODULES.length} 个可组合自托管服务端安全模块与运行在你 CI 中的 plate verify。`,
       trustBadge: '为受监管与多租户应用而建',
       trustHeading: '生产环境承受不起的三类文档泄露',
       verifyInfra: 'GitHub Actions 或本地运行器',
@@ -199,28 +179,16 @@ const COPY = {
       runsOn: '运行环境',
     },
     pro: {
-      blueprintsDescription: '可直接克隆并完全拥有的完整应用。',
+      blueprintsDescription: '3 个可直接克隆并完全拥有的独立 Web 应用。',
       blueprintsTitle: '旗舰模板',
       docsLink: '浏览 Pro 文档',
       heading: 'Plate Pro 包含什么',
-      mobile: {
-        description:
-          'Space 的 Expo + react-native-webview 移动端应用，支持 Bearer 会话、SQLite 离线发件箱与 DO 同步。',
-        docs: '模块文档',
-        status: 'Expo 伴侣应用',
-      },
       templateDocsAction: '模板文档',
       skillsDescription: '用组织密钥同步的部署与升级智能体手册。',
       skillsLink: '在 Pro 安装指南中配置',
       skillsTitle: '编程智能体技能',
-      sliceGroups: {
-        collaboration: '协作',
-        governance: '治理',
-        publishing: '发布',
-        workspace: '工作区',
-      },
       slicesDescription:
-        '每个模块都会把 TypeScript 源码与私有 README 复制到你的仓库，可直接修改。',
+        '每个领域包都会把 TypeScript 源码与私有 README 复制到你的仓库，可直接修改。移动端离线同步作为无头 SDK 提供（`@plate-pro/mobile-sync`）。',
       slicesTitle: '自有源码生产模块',
       subtitle: `${PRO_TEMPLATES.length} 个旗舰 Web 模板、${PRO_SLICE_COUNT} 个附带私有 README 的自有源码模块，以及 ${PRO_SKILLS.length} 个编程智能体技能。`,
     },
@@ -228,20 +196,35 @@ const COPY = {
   en: {
     business: {
       artifacts: {
+        'agent-security': {
+          description:
+            'Composable `withAgentSecurity(policy)` extension on Core for agent starter, workspace artifacts, composer, context chips, memory, automations, deep research, live blocks, and MCP Apps. Plate Agent vendors Core plus Agent.',
+          title: 'Agent Security Pack',
+        },
         'compliance-pdf': {
           description:
             'Zero-network PDF export with irreversible redaction, SSRF-safe media inlining, forensic watermarks, metadata scrub, and a signed SHA-256 attestation.',
           title: 'Compliance PDF Worker',
         },
+        'records-security': {
+          description:
+            'Composable `withRecordsSecurity(policy)` extension on Core for records field ACLs, relational rollups, portals, Row Owners, row automations, quarantined CSV/XLSX I/O, AI Autofill enrichment, and supertag schemas.',
+          title: 'Records Security Pack',
+        },
         'security-kernel': {
           description:
-            'One server policy layer for wire-level redaction, tab and synced-block ACLs, propose-only agent sandboxes, edit budgets, revision-pinned approvals, and a SHA-256 audit chain.',
-          title: 'Security Kernel',
+            'Core `createPlateSecurity(policy, ...extensions)` kernel for wire and scoped-lens redaction, raster redaction, doc-share, comments, approvals, governance, workspace query/blobs/sync, docs-feed, print-chrome, deck, and guardrails. Space and Paper vendor Core alone.',
+          title: 'Security Kernel (Core)',
         },
         'security-proof': {
           description:
-            'The automated breach suite and PlateSecurityProfile verifier for CI.',
+            'The automated 63-canary breach suite covering all 4 composable security packs and Compliance PDF, plus the PlateSecurityProfile verifier for CI.',
           title: 'Security Proof Pack',
+        },
+        'vertical-security': {
+          description:
+            'Composable `withVerticalSecurity(policy)` extension on Core for playbooks, procedures, templates, markdown vaults, GitSync, E2EE recovery, doc audio, citations, EmailPress, format transfer, boards, smart chips, voice compliance, migration, synced components, sources, tabs, AI blocks, and Ink-Loop.',
+          title: 'Vertical Security Pack',
         },
         verify: {
           description:
@@ -313,8 +296,7 @@ const COPY = {
           title: 'Approvals on stale text',
         },
       ],
-      subtitle:
-        'Everything in Pro, plus self-hosted server security modules and plate verify in your CI.',
+      subtitle: `Everything in Pro, plus ${BUSINESS_MODULES.length} composable self-hosted server security modules and plate verify in your CI.`,
       trustBadge: 'Built for regulated & multi-tenant apps',
       trustHeading: "Three document leaks you can't afford in production",
       verifyInfra: 'GitHub Actions or local runner',
@@ -363,28 +345,17 @@ const COPY = {
     },
     pro: {
       blueprintsDescription:
-        'Three full-stack web apps you clone and own, plus the Space Mobile Expo companion.',
+        'Three standalone full-stack web apps you clone and own.',
       blueprintsTitle: 'Flagship templates',
       docsLink: 'Explore Pro docs',
       heading: 'What ships with Plate Pro',
-      mobile: {
-        description: `Expo + react-native-webview companion for Plate Space (one of the ${PRO_SLICE_COUNT} @plate-pro/* modules) with Bearer sessions, an offline SQLite outbox, and Durable Object sync.`,
-        docs: 'Module docs',
-        status: 'Expo companion',
-      },
       skillsDescription:
         'Agent playbooks for deploys and upgrades, synced with your org key.',
       skillsLink: 'Set up in Pro Installation',
       skillsTitle: 'Coding-agent skills',
-      sliceGroups: {
-        collaboration: 'Collaboration',
-        governance: 'Governance',
-        publishing: 'Publishing',
-        workspace: 'Workspace',
-      },
       slicesDescription:
-        'Each module copies TypeScript source and a private README into your repo, ready to edit.',
-      slicesTitle: 'Production modules you own',
+        'Each domain pack copies TypeScript source and a private README into your repo, ready to edit. Mobile offline sync ships as a headless Expo/WebView SDK (`@plate-pro/mobile-sync`).',
+      slicesTitle: 'Production modules by outcome',
       subtitle: `${PRO_TEMPLATES.length} flagship web templates, ${PRO_SLICE_COUNT} copy-owned modules with private READMEs, and ${PRO_SKILLS.length} coding-agent skills.`,
       templateDocsAction: 'Docs',
     },
@@ -654,89 +625,18 @@ export function DeliveryStepsStrip({ locale }: { locale: DeliverablesLocale }) {
   );
 }
 
-function FlagshipCard({
-  actions,
-  codes,
-  description,
-  icon: Icon,
-  slot,
-  status,
-  title,
-}: {
-  actions: ReadonlyArray<{ href: string; label: string; external?: boolean }>;
-  codes: readonly string[];
-  description: string;
-  icon: React.ComponentType<{ className?: string }>;
-  slot: string;
-  status: string;
-  title: string;
-}) {
-  return (
-    <article
-      className="flex h-full min-w-0 flex-col rounded-xl border bg-card p-4"
-      data-slot={slot}
-    >
-      <div className="flex min-w-0 flex-1 items-start gap-3">
-        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/50">
-          <Icon aria-hidden className="size-4" />
-        </span>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h4 className="text-sm font-semibold">{title}</h4>
-            <LabelPill label="Pro" />
-            <span className="text-xs text-muted-foreground">{status}</span>
-          </div>
-          <p className="mt-1 text-sm text-pretty text-muted-foreground">
-            {description}
-          </p>
-          <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs">
-            {codes.map((code) => (
-              <code key={code} className="break-words text-foreground">
-                <BreakablePath text={code} />
-              </code>
-            ))}
-          </p>
-        </div>
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3 text-sm">
-        {actions.map((action) =>
-          action.external ? (
-            <a
-              key={action.label}
-              className={QUIET_LINK}
-              href={action.href}
-              rel="noreferrer"
-              target="_blank"
-            >
-              {action.label}
-              <ArrowUpRightIcon aria-hidden className="size-3.5" />
-            </a>
-          ) : (
-            <Link
-              key={action.label}
-              className={QUIET_LINK}
-              href={toLinkHref(action.href)}
-            >
-              {action.label}
-              <ArrowRightIcon aria-hidden className="size-3.5" />
-            </Link>
-          )
-        )}
-      </div>
-    </article>
-  );
-}
-
 export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
   const t = COPY[locale].pro;
   const { labels } = COPY[locale];
-  const [tab, setTab] = React.useState<SliceTab>('governance');
+  const [tab, setTab] = React.useState<SliceTab>('all');
   const templatesHref = hrefWithLocale('/docs/pro/templates', locale);
-  const mobileSlice = PRO_SLICES.find((slice) => slice.name === 'space-mobile');
   const visibleSlices =
     tab === 'all'
       ? PRO_SLICES
-      : PRO_SLICES.filter((slice) => slice.category === tab);
+      : PRO_SLICES.filter((slice) => slice.outcome === tab);
+  const outcomeLabels = Object.fromEntries(
+    PRO_SLICE_OUTCOMES.map((outcome) => [outcome.id, outcome.tabLabel[locale]])
+  ) as Record<ProSliceOutcome, string>;
 
   return (
     <section
@@ -771,25 +671,6 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
             templates={['space', 'paper', 'agent']}
           />
         </div>
-
-        <div className="mt-4">
-          {mobileSlice && (
-            <FlagshipCard
-              actions={[
-                {
-                  href: hrefWithLocale(mobileSlice.docHref, locale),
-                  label: t.mobile.docs,
-                },
-              ]}
-              codes={[`@plate-pro/${mobileSlice.name}`, 'plate-deploy-expo']}
-              description={t.mobile.description}
-              icon={SmartphoneIcon}
-              slot="space-mobile-card"
-              status={t.mobile.status}
-              title="Space Mobile"
-            />
-          )}
-        </div>
       </div>
 
       <div className="mt-12">
@@ -805,9 +686,9 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
               count:
                 id === 'all'
                   ? PRO_SLICES.length
-                  : PRO_SLICES.filter((slice) => slice.category === id).length,
+                  : PRO_SLICES.filter((slice) => slice.outcome === id).length,
               id,
-              label: id === 'all' ? labels.all : t.sliceGroups[id],
+              label: id === 'all' ? labels.all : outcomeLabels[id],
             }))}
             value={tab}
             onChange={setTab}

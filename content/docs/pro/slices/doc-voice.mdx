@@ -1,0 +1,35 @@
+---
+title: Document Voice
+description: Capture botless meeting audio into tracked Plate documents with zero-retention audio cleanup, and generate per-audience narrated audio and 2-speaker Audio Overviews.
+---
+
+<ProSliceInfo name="doc-voice" />
+
+## What it includes
+
+- **Meeting-to-tracked-doc capture:** Botless browser and Electron audio and VAD capture adapters, D1 or in-memory optimistic-concurrency session storage, a Cloudflare Worker that purges temporary R2 audio with zero retention, BYOK ASR/LLM routing, and grounded EmailPress and Deck follow-up bundles.
+- **Document audio & Audio Overviews:** Self-hosted Cloudflare Worker with D1 and private R2 that synthesizes per-audience read-aloud tracks, Audio Summaries, and 2-speaker Audio Overviews with paragraph-synced escaped WebVTT captions, Bearer Range streaming, and BYOK TTS credentials.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/doc-voice
+npx @platejs/cli@beta sync @plate-pro/doc-voice
+```
+
+Deploy on Cloudflare Workers with `deploy-doc-voice-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/doc-voice/README.md` with R2 bucket lifecycle policies, BYOK ASR/TTS adapter wiring, WebVTT synchronization routes, and live smoke checks.
+
+## Pairing Business pack
+
+- [`@plate-business/vertical-security`](/docs/business/vertical-security): `voice-compliance` two-party/HIPAA consent, BAA, PII scrubbing, and zero-audio TTL purge proofs, plus `doc-audio` pre-TTS redaction and live cache re-projection.
+
+## Related
+
+- [Media](/docs/media)
+- [Suggestion](/docs/suggestion)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

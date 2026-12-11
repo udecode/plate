@@ -5,7 +5,7 @@ description: Run 63 deterministic must-fail security canaries and validate your 
 
 <BusinessModuleInfo name="security-proof" />
 
-`@plate-business/security-proof` installs a copy-owned verification suite into `src/server/plate-security/security-proof/`. It checks that your live `PlateSecurityKernel` configuration has core protections enabled and executes all 63 must-fail security canaries against your real policy and PDF renderer.
+`@plate-business/security-proof` installs a copy-owned verification suite into `src/server/plate-security/security-proof/`. It depends on all 4 composable security packs (`@plate-business/security-kernel`, `@plate-business/agent-security`, `@plate-business/records-security`, and `@plate-business/vertical-security`) plus `@plate-business/compliance-pdf`, checks that your live `PlateSecurityKernel` has core protections enabled, and executes all 63 must-fail security canaries against your real policy and PDF renderer.
 
 ## What it enforces
 
@@ -62,6 +62,9 @@ Running `npx @platejs/cli@beta sync @plate-business/security-proof` also copies 
 
 - [Plate Business](/docs/business)
 - [Security Kernel](/docs/business/security-kernel)
+- [Agent Security](/docs/business/agent-security)
+- [Records Security](/docs/business/records-security)
+- [Vertical Security](/docs/business/vertical-security)
 - [Compliance PDF](/docs/business/compliance-pdf)
 - [Plate Verify CI](/docs/business/verify)
 - [Pro Installation](/docs/pro/installation)

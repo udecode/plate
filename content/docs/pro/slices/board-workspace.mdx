@@ -44,6 +44,10 @@ export async function readSprintBoard() {
 
 Running `npx shadcn@latest add @plate-pro/board-workspace` or `npx @platejs/cli@beta sync @plate-pro/board-workspace` also copies `@lib/board/README.md` into your repository. That private reference documents every exported helper and type, sync server overlay wiring, tool limits, and coding-agent integration notes.
 
+## Deploy and Business pack
+
+Deploy on Cloudflare Workers with `deploy-board-workspace-worker.mjs` from `plate-deploy-cloudflare`. For server overlay isolation and frame write locks, compose [`@plate-business/vertical-security`](/docs/business/vertical-security) (`board-canvas`) onto [`@plate-business/security-kernel`](/docs/business/security-kernel).
+
 ## Related
 
 - [Board](/docs/board)

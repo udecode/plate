@@ -1,0 +1,38 @@
+---
+title: Legal Redlines
+description: Run audience document disclosure projection, PII detection, counterparty sub-rooms, versioned legal clause playbooks, and Word .docx tracked-change intake and review.
+---
+
+<ProSliceInfo name="legal-redlines" />
+
+## What it includes
+
+- **Audience disclosure & PII detection:** Projects documents per audience across headings and tabs, runs deterministic and pluggable AI detection for PII and privileged clauses, outputs clean DOCX/HTML/Markdown exports, and reconciles edits from compartmentalized counterparty sub-rooms.
+- **Clause playbooks & redline round-trip:** Evaluates contracts against versioned legal clause playbooks, re-anchors markup against stripped `.docx` returns, exports redlines with SHA-256 receipts, and serves a D1/KV Worker API.
+- **Change requests & Word redlines:** Imports Word `.docx` tracked changes in propose or direct redline modes with multi-author review helpers.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/legal-redlines
+npx @platejs/cli@beta sync @plate-pro/legal-redlines
+```
+
+Deploy on Cloudflare Workers with `deploy-legal-redlines-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/legal-redlines/README.md` with audience projection options, detector adapters, playbook schemas, re-anchoring tolerances, and receipt verification steps.
+
+## Pairing Business packs
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core): wire `redaction`, `scoped-lens`, and signed comparison receipts (`approvals`).
+- [`@plate-business/vertical-security`](/docs/business/vertical-security): `playbooks` ethical walls, clause locks, and append-only deviation ledgers.
+
+## Related
+
+- [Diff & Merge](/docs/diff)
+- [DOCX](/docs/docx)
+- [Block Lock](/docs/lock)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

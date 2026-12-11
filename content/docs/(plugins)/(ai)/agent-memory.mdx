@@ -6,7 +6,7 @@ docs:
     title: AI
   - route: /docs/prompt-editor
     title: Prompt Editor
-  - route: /docs/pro/slices/agent-memory
+  - route: /docs/pro/slices/agent-runtime
     title: Pro Agent Memory Worker
 ---
 
@@ -42,7 +42,7 @@ npx shadcn@latest add @plate/agent-memory @plate/agent-memory-static
 
 ### Render `<ProjectWorkspaceShell>` and `<MemoryPanelSheet>`
 
-Connect your local state (or the `@plate-pro/agent-memory` Worker client) to `ProjectWorkspaceShell`, `MemoryPanelSheet`, and `ThreadBranchTree`:
+Connect your local state (or the `@plate-pro/agent-runtime` Worker client) to `ProjectWorkspaceShell`, `MemoryPanelSheet`, and `ThreadBranchTree`:
 
 ```tsx title="components/editor/project-agent-workspace.tsx" showLineNumbers
 'use client';
@@ -141,5 +141,5 @@ export function ProjectMemorySummary(props: {
 
 ## Pro and Business
 
-- **Plate Pro ([`@plate-pro/agent-memory`](/docs/pro/slices/agent-memory)):** Adds the zero-`platejs` Cloudflare Worker, standalone active-only FTS5 D1 store, Postgres `'simple'` `tsvector` GIN store, `createAgentMemoryClient`, `deploy-agent-memory-worker.mjs` (`plate-deploy-cloudflare` `v1.42.0+`), and `agent-memory-proof-suite.ts` in `@plate-pro/playwright-suite`.
+- **Plate Pro ([`@plate-pro/agent-runtime`](/docs/pro/slices/agent-runtime)):** Adds the zero-`platejs` Cloudflare Worker, standalone active-only FTS5 D1 store, Postgres `'simple'` `tsvector` GIN store, `createAgentMemoryClient`, `deploy-agent-memory-worker.mjs` (`plate-deploy-cloudflare` `v1.42.0+`), and `agent-memory-proof-suite.ts` in `@plate-pro/playwright-suite`.
 - **Plate Business ([Security Kernel](/docs/business/security-kernel) & [Plate Verify CI](/docs/business/verify)):** Adds server-derived write channels, single-use human confirmation tokens for untrusted memory writes, strict project and tenant sync room isolation, Incognito zero-persistence proofs, salted two-phase GDPR forget with signed append-only receipts, and `plate verify --suite agent-memory`. See [Pricing](/pricing).

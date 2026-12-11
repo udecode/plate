@@ -3,18 +3,19 @@ title: Plate Business
 description: Enforce self-hosted server security boundaries, run 63 must-fail security canaries, and gate PRs with plate verify CI.
 ---
 
-Plate Business includes everything in [Plate Pro](/docs/pro), plus copy-owned TypeScript server security modules, 63 deterministic must-fail security canaries, and `plate verify` CI running inside your own infrastructure. Pricing is `$4,990/yr` annual (`$416/mo` equiv, excl. VAT, no monthly plan) for one legal entity with unlimited internal developers and own apps.
+Plate Business includes everything in [Plate Pro](/docs/pro), plus 6 composable copy-owned TypeScript server security modules, 63 deterministic must-fail security canaries, and `plate verify` CI running inside your own infrastructure. Pricing is `$4,990/yr` annual (`$416/mo` equiv, excl. VAT, no monthly plan) for one legal entity with unlimited internal developers and own apps.
 
 - **Zero customer PII:** Plate never hosts production sync rooms, never inspects end-user documents, and never phones home at runtime.
+- **Composable packs:** Install only the Core `@plate-business/security-kernel` (`Space` and `Paper`), add `@plate-business/agent-security` (`Plate Agent`), or compose `@plate-business/records-security` and `@plate-business/vertical-security` as your workspace grows via `createPlateSecurity(policy, ...extensions)`.
 - **Copy-owned TypeScript:** Security modules install into `src/server/plate-security/` via `@platejs/cli sync` with Bearer auth and zero private `.npmrc` packages.
 - **Keep installed code on cancel:** Every security module copied into your codebase remains perpetually licensed if your subscription ends. See [License](/docs/license).
 
 ## Install Business modules and skill
 
-Configure `@plate-business` in `components.json` per [Pro Installation](/docs/pro/installation), set `PLATE_API_KEY` in your environment, and sync all three modules into `src/server/plate-security/<module>/*` plus the hardening skill:
+Configure `@plate-business` in `components.json` per [Pro Installation](/docs/pro/installation), set `PLATE_API_KEY` in your environment, and sync either Core plus the extensions your app uses or all 6 modules into `src/server/plate-security/<module>/*`:
 
 ```bash
-npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/compliance-pdf @plate-business/security-proof
+npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/agent-security @plate-business/records-security @plate-business/vertical-security @plate-business/compliance-pdf @plate-business/security-proof
 ```
 
 Then sync the `plate-security-hardening` coding-agent skill:
@@ -23,11 +24,14 @@ Then sync the `plate-security-hardening` coding-agent skill:
 npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
 ```
 
-| Module | What it enforces | Docs |
-| --- | --- | --- |
-| `@plate-business/security-kernel` | Unified `createPlateSecurity(policy)` kernel: wire-level `lens` and `projectRead` redaction, multi-root document tab and synced-block ACLs, propose-only AI agent sandboxes, mutation budgets, revision-pinned approvals, signed comparison receipts, append-only SHA-256 audit chains, and `PlateSecurityProfile` export. | [Security Kernel](/docs/business/security-kernel) |
-| `@plate-business/compliance-pdf` | Zero-network `renderCompliancePdf` worker: irreversible AST and byte-level raster image-region redaction, EXIF/metadata stripping before HTML/Typst render, SSRF-hardened media inlining, JS-disabled offline Chromium/Playwright or Typst PDF/A-2b rendering, forensic watermarks, `/Info` and `/ID` metadata scrubbing, and signed SHA-256 attestations. | [Compliance PDF](/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | All 63 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired into all 26 `plate verify` CI suites. | [Security Proof](/docs/business/security-proof) |
+| Module | Depends on | What it enforces | Docs |
+| --- | --- | --- | --- |
+| `@plate-business/security-kernel` | None (Core) | Composable `createPlateSecurity(policy, ...extensions)` kernel: `redaction`, `scoped-lens`, `raster-redaction`, `doc-share`, `comments`, `approvals`, `governance`, `workspace-query`, `workspace-blobs`, `workspace-sync`, `docs-feed`, `print-chrome`, `deck`, `guardrails`, plus shared `stores`, `ssrf`, `webhooks`, and `canonical`. Space and Paper vendor Core alone. | [Security Kernel](/docs/business/security-kernel) |
+| `@plate-business/agent-security` | `security-kernel` | `withAgentSecurity(policy)` extension covering `agent-starter`, `starter-topology`, `agent-workspace`, `agent-artifact-workspace`, `agent-composer`, `context-chips`, `agent-memory`, `agent-automations`, `deep-research`, `live-blocks`, and `mcp-apps`. Plate Agent vendors Core plus Agent. | [Agent Security](/docs/business/agent-security) |
+| `@plate-business/records-security` | `security-kernel` | `withRecordsSecurity(policy)` extension covering `records`, `relations`, `portals`, `row-automations`, `tableio`, `enrichment`, and `workspace-schemas`. | [Records Security](/docs/business/records-security) |
+| `@plate-business/vertical-security` | `security-kernel` | `withVerticalSecurity(policy)` extension covering `playbooks`, `procedures`, `templates`, `markdown-vault`, `gitsync`, `e2ee-recovery`, `doc-audio`, `citations`, `emailpress`, `format-transfer`, `board-canvas`, `smart-chips`, `voice-compliance`, `workspace-migration`, `synced-components`, `sources`, `tabs`, `agent-access-grant`, `ai-blocks`, and `ink-loop`. | [Vertical Security](/docs/business/vertical-security) |
+| `@plate-business/compliance-pdf` | `security-kernel` | Zero-network `renderCompliancePdf` worker: irreversible AST and byte-level raster image-region redaction, EXIF/metadata stripping before HTML/Typst render, SSRF-hardened media inlining, JS-disabled offline Chromium/Playwright or Typst PDF/A-2b rendering, forensic watermarks, `/Info` and `/ID` metadata scrubbing, and signed SHA-256 attestations. | [Compliance PDF](/docs/business/compliance-pdf) |
+| `@plate-business/security-proof` | All 4 security packs + `compliance-pdf` | All 63 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired into all 26 `plate verify` CI suites. | [Security Proof](/docs/business/security-proof) |
 
 ### Wire-redaction scope
 

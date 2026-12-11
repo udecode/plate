@@ -1,0 +1,37 @@
+---
+title: Workspace Graph
+description: Run two-way synced blocks with Durable Object fan-out, a location-only D1 backlink index with cycle-bounded transclusion, citation drift scanning, and 3-level nested document tabs.
+---
+
+<ProSliceInfo name="workspace-graph" />
+
+## What it includes
+
+- **Synced blocks and Loop components:** Shared-root two-way synced component engine with a conflict-safe D1 revision hub, voting, and Durable Object fan-out.
+- **Backlinks, transclusion, and drift checks:** Location-only D1 backlink index with epoch guards against replay, cycle-bounded cross-document embed resolution, and a workspace citation drift scanner.
+- **Nested document tabs:** 3-level nested document tabs engine and multi-tab Markdown and `/llms.txt` compiler with cross-tab links, backed by Cloudflare Workers and D1.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/workspace-graph
+npx @platejs/cli@beta sync @plate-pro/workspace-graph
+```
+
+Deploy on Cloudflare Workers with `deploy-workspace-graph-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/workspace-graph/README.md` with D1 schema migrations, Durable Object fan-out wiring, cycle limits, and multi-tab feed routes.
+
+## Pairing Business pack
+
+- [`@plate-business/vertical-security`](/docs/business/vertical-security): `synced-components` ACL and signed vote quorums, `sources` zero-oracle backlinks and transclusion, and `tabs` multi-root manifest ACL cascades.
+
+## Related
+
+- [Reference](/docs/reference)
+- [Roots](/docs/roots)
+- [Table of Contents](/docs/toc)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)
