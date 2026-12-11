@@ -21,6 +21,7 @@ import {
   type WorkspaceContextPage,
   type WorkspaceContextPageKind,
 } from 'platejs/ai/workspace';
+import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -54,7 +55,6 @@ import {
   type WorkspaceAiMember,
   allowAll,
   buildConnector,
-  matchesShortcut,
   originOf,
   sanitizePlainSnippet,
   slugify,
@@ -100,7 +100,14 @@ export function WorkspaceSearchOrAsk({
 
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!matchesShortcut(event, shortcut)) return;
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        isComposingKeyEvent(event) ||
+        !isHotkey(shortcut, event)
+      ) {
+        return;
+      }
       event.preventDefault();
       openFromShortcut();
     };

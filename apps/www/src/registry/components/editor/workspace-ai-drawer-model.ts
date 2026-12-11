@@ -882,23 +882,6 @@ export function applyWorkspaceAiEdits(
   return receipt.ok ? receipt.affectedBlockIds.length : 0;
 }
 
-export function matchesShortcut(event: KeyboardEvent, shortcut: string) {
-  const parts = shortcut.toLowerCase().split('+');
-  const rawKey = parts.at(-1) ?? '';
-  const key =
-    rawKey.startsWith('key') && rawKey.length === 4 ? rawKey.slice(3) : rawKey;
-  const keyMatches =
-    event.key.toLowerCase() === key ||
-    (key.length === 1 && event.code.toLowerCase() === `key${key}`);
-
-  return (
-    keyMatches &&
-    (event.metaKey || event.ctrlKey) === parts.includes('mod') &&
-    event.shiftKey === parts.includes('shift') &&
-    event.altKey === parts.includes('alt')
-  );
-}
-
 export async function planTask(
   task: ScheduledAiTask,
   input: {

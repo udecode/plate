@@ -11,13 +11,14 @@ import {
   HandIcon,
   PipetteIcon,
   RotateCcw,
+  SlidersHorizontalIcon,
   X,
   ZapIcon,
 } from 'lucide-react';
 import { type Editor, getEditorRuntimeOwner } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
-import type { InkBrush, InkDigitizedMode } from 'platejs/ink';
+import type { InkBrush, InkDigitizedMode, InkTool } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
 import {
   useEditableRef,
@@ -901,6 +902,872 @@ function CustomColorTrigger({
   );
 }
 
+type EraseTool = Extract<InkTool, { type: 'erase' }>;
+
+const patchEraserTool = (
+  editor: Editor,
+  patch: Partial<Omit<EraseTool, 'type'>>
+) => {
+  const ink = editor.plugin(InkPlugin);
+  const current = ink.viewStore.get('tool');
+
+  if (current?.type !== 'erase') return;
+  ink.api.setTool({
+    mode: patch.mode ?? current.mode,
+    only: patch.only ?? current.only,
+    size: patch.size ?? current.size,
+    type: 'erase',
+  });
+};
+
+type PickedMarkKind = 'highlighter' | 'mixed' | 'pen';
+
+type InkDockMarksSnapshot = Readonly<{
+  hasDigitized: boolean;
+  ownLiveCount: number;
+  pickedCommonColor: string | null;
+  pickedCommonSizeIndex: number | null;
+  pickedDeletable: readonly string[];
+  pickedDigitized: readonly string[];
+  pickedHighlighterIds: readonly string[];
+  pickedKind: PickedMarkKind;
+  pickedLive: readonly string[];
+  pickedPenIds: readonly string[];
+  pickedShown: readonly string[];
+}>;
+
+const sameIds = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+
+const sameInkDockMarks = (a: InkDockMarksSnapshot, b: InkDockMarksSnapshot) =>
+  a.hasDigitized === b.hasDigitized &&
+  a.ownLiveCount === b.ownLiveCount &&
+  a.pickedCommonColor === b.pickedCommonColor &&
+  a.pickedCommonSizeIndex === b.pickedCommonSizeIndex &&
+  a.pickedKind === b.pickedKind &&
+  sameIds(a.pickedDeletable, b.pickedDeletable) &&
+  sameIds(a.pickedDigitized, b.pickedDigitized) &&
+  sameIds(a.pickedHighlighterIds, b.pickedHighlighterIds) &&
+  sameIds(a.pickedLive, b.pickedLive) &&
+  sameIds(a.pickedPenIds, b.pickedPenIds) &&
+  sameIds(a.pickedShown, b.pickedShown);
+
+function InkFlyoutSwitchRow({
+  checked,
+  className,
+  dataSlot,
+  icon,
+  label,
+  title,
+  onToggle,
+}: {
+  checked: boolean;
+  className?: string;
+  dataSlot: string;
+  icon: React.ReactNode;
+  label: string;
+  title: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      aria-pressed={checked}
+      className={cn(
+        'flex h-8 items-center justify-between gap-3 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:text-accent-foreground',
+        className
+      )}
+      data-slot={dataSlot}
+      onClick={onToggle}
+      onMouseDown={keepFocus}
+      title={title}
+      type="button"
+    >
+      <span className="flex items-center gap-1.5">
+        {icon}
+        {label}
+      </span>
+      <span
+        aria-hidden
+        className={cn(
+          'flex h-4 w-7 shrink-0 items-center rounded-full bg-input p-0.5 transition-colors',
+          checked && 'bg-primary'
+        )}
+      >
+        <span
+          className={cn(
+            'size-3 rounded-full bg-background shadow-sm transition-transform',
+            checked && 'translate-x-3'
+          )}
+        />
+      </span>
+    </button>
+  );
+}
+
+function InkLassoBar({
+  canEdit,
+  hasSendHandler,
+  marks,
+  sentFlash,
+  onSendLive,
+}: {
+  canEdit: boolean;
+  hasSendHandler: boolean;
+  marks: InkDockMarksSnapshot;
+  sentFlash: boolean;
+  onSendLive: () => void;
+}) {
+  const editor = useEditor();
+  const palette =
+    marks.pickedKind === 'highlighter' ? INK_HIGHLIGHT_COLORS : INK_PEN_COLORS;
+  const presetSizes =
+    marks.pickedKind === 'highlighter' ? INK_HIGHLIGHT_SIZES : INK_PEN_SIZES;
+
+  const recolor = (color: string) => {
+    if (!canEdit || marks.pickedDeletable.length === 0) return;
+    editor.update((tx) => {
+      tx.plugin(InkPlugin).updateMarks(marks.pickedDeletable, {
+        brush: { color },
+      });
+    });
+  };
+
+  const resize = (index: 0 | 1 | 2) => {
+    if (!canEdit || marks.pickedDeletable.length === 0) return;
+    editor.update((tx) => {
+      const ink = tx.plugin(InkPlugin);
+
+      if (marks.pickedPenIds.length > 0) {
+        ink.updateMarks(marks.pickedPenIds, {
+          brush: { size: INK_PEN_SIZES[index] },
+        });
+      }
+      if (marks.pickedHighlighterIds.length > 0) {
+        ink.updateMarks(marks.pickedHighlighterIds, {
+          brush: { size: INK_HIGHLIGHT_SIZES[index] },
+        });
+      }
+    });
+  };
+
+  const duplicate = () => {
+    if (!canEdit || marks.pickedDeletable.length === 0) return;
+
+    let created: string[] = [];
+
+    editor.update((tx) => {
+      created = tx.plugin(InkPlugin).duplicateMarks(marks.pickedDeletable);
+    });
+    if (created.length > 0) editor.plugin(InkPlugin).api.setPicked(created);
+  };
+
+  const remove = () => {
+    if (!canEdit) return;
+
+    const ink = editor.plugin(InkPlugin);
+    const shown = new Set(ink.read.shownMarks().map((mark) => mark.id));
+    const ids = ink.viewStore
+      .get('picked')
+      .filter((id) => shown.has(id) && ink.read.canRemoveMark(id));
+
+    if (ids.length === 0) return;
+    editor.update((tx) => {
+      tx.plugin(InkPlugin).remove(ids);
+      ink.api.setPicked([]);
+    });
+  };
+
+  const bringBack = () => {
+    if (marks.pickedDigitized.length === 0 || !canEdit) return;
+    editor.update((tx) => {
+      tx.plugin(InkPlugin).setDigitized(marks.pickedDigitized, false);
+    });
+    editor.plugin(InkPlugin).api.setPicked([]);
+  };
+
+  return (
+    <div
+      className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl border bg-background/95 p-1 ps-2.5 shadow-md backdrop-blur-md"
+      data-ink-lasso-actions=""
+    >
+      <span
+        aria-live="polite"
+        className="pe-1 text-xs font-medium text-muted-foreground tabular-nums"
+      >
+        {marks.pickedShown.length + marks.pickedDigitized.length} selected
+      </span>
+      {marks.pickedShown.length > 0 && (
+        <>
+          {hasSendHandler && marks.pickedLive.length > 0 && (
+            <Button
+              disabled={!canEdit}
+              onClick={onSendLive}
+              onMouseDown={keepFocus}
+              size="sm"
+            >
+              {sentFlash ? (
+                <CheckIcon className="me-1.5 size-3.5" />
+              ) : (
+                <PlateAiIcon className="me-1.5 size-3.5" />
+              )}
+              {sentFlash ? 'Sent' : 'Send'}
+            </Button>
+          )}
+          {marks.pickedDeletable.length > 0 && (
+            <>
+              <div
+                aria-label="Recolor selected ink"
+                className="flex items-center gap-1 px-1"
+                role="group"
+              >
+                {palette.map((swatch) => (
+                  <button
+                    aria-label={`Color ${swatch.label}`}
+                    aria-pressed={marks.pickedCommonColor === swatch.value}
+                    className="extend-touch-target size-4 rounded-full border border-border/80 transition-transform outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:ring-2 aria-pressed:ring-foreground/80 aria-pressed:ring-offset-1 aria-pressed:ring-offset-background [@media(hover:hover)_and_(pointer:fine)]:hover:scale-110"
+                    disabled={!canEdit}
+                    key={swatch.value}
+                    onClick={() => recolor(swatch.value)}
+                    onMouseDown={keepFocus}
+                    style={{ background: swatch.value }}
+                    title={`Recolor ${swatch.label}`}
+                    type="button"
+                  />
+                ))}
+              </div>
+              <div
+                aria-label="Width of selected ink"
+                className="flex items-center gap-0.5"
+                role="group"
+              >
+                {([0, 1, 2] as const).map((idx) => (
+                  <button
+                    aria-label={`Set width ${SIZE_NAMES[idx][0]}`}
+                    aria-pressed={marks.pickedCommonSizeIndex === idx}
+                    className="extend-touch-target h-6 rounded px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                    disabled={!canEdit}
+                    key={presetSizes[idx]}
+                    onClick={() => resize(idx)}
+                    onMouseDown={keepFocus}
+                    title={`Width ${SIZE_NAMES[idx][0]}`}
+                    type="button"
+                  >
+                    {SIZE_NAMES[idx][1]}
+                  </button>
+                ))}
+              </div>
+              <Button
+                aria-label="Duplicate selected ink"
+                disabled={!canEdit}
+                onClick={duplicate}
+                onMouseDown={keepFocus}
+                size="icon-sm"
+                title="Duplicate selected ink"
+                variant="ghost"
+              >
+                <CopyIcon className="size-3.5" />
+              </Button>
+              <Button
+                className="group"
+                disabled={!canEdit}
+                onClick={remove}
+                onMouseDown={keepFocus}
+                size="sm"
+                variant="ghost"
+              >
+                <InkTrashIcon className="me-1.5 size-3.5" />
+                Delete
+              </Button>
+            </>
+          )}
+        </>
+      )}
+      {marks.pickedDigitized.length > 0 && (
+        <Button
+          disabled={!canEdit}
+          onClick={bringBack}
+          onMouseDown={keepFocus}
+          size="sm"
+          variant="outline"
+        >
+          <RotateCcw className="me-1.5 size-3.5" />
+          Bring back
+        </Button>
+      )}
+      <Button
+        aria-label="Clear pick"
+        onClick={() => editor.plugin(InkPlugin).api.setPicked([])}
+        onMouseDown={keepFocus}
+        size="icon-sm"
+        title="Clear pick"
+        variant="ghost"
+      >
+        <X className="size-3.5" />
+      </Button>
+    </div>
+  );
+}
+
+const patchDrawBrush = (editor: Editor, patch: Partial<InkBrush>) => {
+  const ink = editor.plugin(InkPlugin);
+  const current = ink.viewStore.get('tool');
+
+  if (current?.type !== 'draw') return;
+  ink.api.setTool({ brush: { ...current.brush, ...patch }, type: 'draw' });
+};
+
+function InkBrushFlyout({
+  activeKind,
+  anchor,
+  editableRef,
+  flyoutByKeyboardRef,
+  flyoutCloseRef,
+  flyoutRef,
+  open,
+  pill,
+  tool,
+  onClose,
+  onOpenChange,
+  onPickLaser,
+}: {
+  activeKind: InkToolKind | null;
+  anchor: HTMLElement | null;
+  editableRef: React.RefObject<HTMLElement | null>;
+  flyoutByKeyboardRef: React.RefObject<boolean>;
+  flyoutCloseRef: React.RefObject<FlyoutClose | null>;
+  flyoutRef: React.RefObject<HTMLDivElement | null>;
+  open: boolean;
+  pill: HTMLDivElement | null;
+  tool: InkTool | null;
+  onClose: (reason: FlyoutClose) => void;
+  onOpenChange: (open: boolean) => void;
+  onPickLaser: () => void;
+}) {
+  const editor = useEditor();
+  const fingerDraws = useViewStore(InkPlugin, (state) => state.fingerDraws);
+  const rulerVisible = useViewStore(InkPlugin, (state) => state.ruler.visible);
+  const activeBrush = tool?.type === 'draw' ? tool.brush : null;
+  const hasBrushOptions =
+    activeKind === 'pen' ||
+    activeKind === 'highlighter' ||
+    activeKind === 'eraser';
+  const colors =
+    activeKind === 'highlighter' ? INK_HIGHLIGHT_COLORS : INK_PEN_COLORS;
+  const sizes =
+    activeKind === 'eraser'
+      ? INK_ERASER_SIZES
+      : activeKind === 'highlighter'
+        ? INK_HIGHLIGHT_SIZES
+        : INK_PEN_SIZES;
+  const currentSize = tool?.type === 'erase' ? tool.size : activeBrush?.size;
+  const setSize = (size: number) => {
+    if (tool?.type === 'erase') patchEraserTool(editor, { size });
+    else patchDrawBrush(editor, { size });
+  };
+
+  return (
+    <FloatingPopover
+      insideElement={pill}
+      onOpenChange={onOpenChange}
+      open={open}
+    >
+      <FloatingPopoverAnchor element={anchor} />
+      <FloatingPopoverContent
+        className="w-52 rounded-2xl p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_2px_6px_rgba(0,0,0,0.08),0_10px_24px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_12px_rgba(0,0,0,0.45),0_12px_28px_rgba(0,0,0,0.35)]"
+        data-ink-brush-flyout=""
+        onFinalFocus={(event) => {
+          event.preventDefault();
+
+          const reason = flyoutCloseRef.current;
+
+          flyoutCloseRef.current = null;
+          if (reason === 'escape') {
+            const layer = editorContainerOf(
+              editableRef.current
+            )?.querySelector<HTMLElement>('[data-ink-layer]');
+
+            layer?.focus({ preventScroll: true });
+          }
+        }}
+        onInitialFocus={(event) => {
+          if (!flyoutByKeyboardRef.current) event.preventDefault();
+        }}
+        ref={flyoutRef}
+        side="top"
+        sideOffset={10}
+      >
+        {activeKind && (
+          <div className="flex flex-col gap-2">
+            {hasBrushOptions && (
+              <>
+                <InkSizeSlider
+                  color={activeBrush?.color ?? 'currentColor'}
+                  label={activeKind === 'eraser' ? 'Eraser size' : 'Size'}
+                  max={SIZE_RANGES[activeKind].max}
+                  min={SIZE_RANGES[activeKind].min}
+                  step={SIZE_RANGES[activeKind].step}
+                  value={currentSize ?? sizes[1]}
+                  onChange={setSize}
+                />
+                <div
+                  aria-label={activeKind === 'eraser' ? 'Eraser size' : 'Width'}
+                  className="grid grid-cols-3 gap-1"
+                  role="group"
+                >
+                  {sizes.map((size, index) => (
+                    <button
+                      aria-label={SIZE_NAMES[index][0]}
+                      aria-pressed={currentSize === size}
+                      className="flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:size-3.5"
+                      key={size}
+                      onClick={() => {
+                        setSize(size);
+                        onClose('pick');
+                      }}
+                      onMouseDown={keepFocus}
+                      title={`${SIZE_NAMES[index][0]} (${size}px)`}
+                      type="button"
+                    >
+                      <BrushSizeDot
+                        color={activeBrush?.color ?? 'currentColor'}
+                        kind={activeKind}
+                        size={size}
+                      />
+                      {SIZE_NAMES[index][1]}
+                    </button>
+                  ))}
+                </div>
+                {activeKind === 'pen' && activeBrush && (
+                  <div
+                    aria-label="Pen style"
+                    className="grid grid-cols-3 gap-1"
+                    data-slot="ink-pen-style-toggle"
+                    role="group"
+                  >
+                    {INK_PEN_STYLES.map((item) => (
+                      <button
+                        aria-pressed={
+                          (activeBrush.style ?? 'solid') === item.value
+                        }
+                        className="flex h-7 items-center justify-center rounded-md px-1 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                        key={item.value}
+                        onClick={() =>
+                          patchDrawBrush(editor, { style: item.value })
+                        }
+                        onMouseDown={keepFocus}
+                        type="button"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {activeKind === 'eraser' && tool?.type === 'erase' && (
+                  <>
+                    <div
+                      aria-label="Eraser mode"
+                      className="grid grid-cols-2 gap-1"
+                      data-slot="ink-eraser-mode-toggle"
+                      role="group"
+                    >
+                      {(
+                        [
+                          ['stroke', 'Whole'],
+                          ['partial', 'Partial'],
+                        ] as const
+                      ).map(([mode, label]) => (
+                        <button
+                          aria-pressed={(tool.mode ?? 'stroke') === mode}
+                          className="flex h-7 items-center justify-center rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                          key={mode}
+                          onClick={() => patchEraserTool(editor, { mode })}
+                          onMouseDown={keepFocus}
+                          type="button"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      aria-pressed={tool.only === 'highlighter'}
+                      className="flex h-7 items-center justify-between rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                      data-slot="ink-eraser-highlighter-only"
+                      onClick={() =>
+                        patchEraserTool(editor, {
+                          only:
+                            tool.only === 'highlighter' ? 'all' : 'highlighter',
+                        })
+                      }
+                      onMouseDown={keepFocus}
+                      type="button"
+                    >
+                      <span>Highlights only</span>
+                      <span>{tool.only === 'highlighter' ? 'On' : 'Off'}</span>
+                    </button>
+                  </>
+                )}
+                {activeBrush && (
+                  <>
+                    <div
+                      aria-label="Colors"
+                      className="flex items-center gap-2 px-0.5 pt-0.5 sm:hidden"
+                      role="group"
+                    >
+                      <SwatchRow
+                        brush={activeBrush}
+                        className="size-6"
+                        colors={colors}
+                        onPick={(color) => patchDrawBrush(editor, { color })}
+                      />
+                    </div>
+                    <InkHexField
+                      color={activeBrush.color}
+                      onPick={(color) => patchDrawBrush(editor, { color })}
+                    />
+                  </>
+                )}
+              </>
+            )}
+            <InkFlyoutSwitchRow
+              checked={rulerVisible}
+              className="sm:hidden"
+              dataSlot="ink-ruler-toggle-mobile"
+              icon={<RulerGlyph className="size-4" />}
+              label="Ruler"
+              title="Ruler (R)"
+              onToggle={() =>
+                editor
+                  .plugin(InkPlugin)
+                  .api.setRuler({ visible: !rulerVisible })
+              }
+            />
+            <button
+              aria-pressed={activeKind === 'laser'}
+              className="flex h-8 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground sm:hidden"
+              data-slot="ink-laser-tool-mobile"
+              onClick={onPickLaser}
+              onMouseDown={keepFocus}
+              title="Laser (K)"
+              type="button"
+            >
+              <ZapIcon className="size-4" />
+              Laser pointer
+            </button>
+            <InkFlyoutSwitchRow
+              checked={fingerDraws}
+              dataSlot="ink-finger-draws-toggle"
+              icon={<HandIcon className="size-4" />}
+              label="Finger draws"
+              title="Let finger touches draw instead of scrolling"
+              onToggle={() =>
+                editor.plugin(InkPlugin).api.setFingerDraws(!fingerDraws)
+              }
+            />
+          </div>
+        )}
+      </FloatingPopoverContent>
+    </FloatingPopover>
+  );
+}
+
+function InkToolPill({
+  activeKind,
+  canEdit,
+  collapsed,
+  digitizedMode,
+  expandedRowRef,
+  hasApproveHandler,
+  hasDigitized,
+  hasSendHandler,
+  ownLiveCount,
+  sentFlash,
+  setOptionsEl,
+  setPill,
+  showFlyout,
+  tool,
+  onApprove,
+  onCollapse,
+  onCycleDigitizedMode,
+  onDoneClick,
+  onDonePointerDown,
+  onExpand,
+  onOpenCustomColor,
+  onSelectTool,
+  onSendOwn,
+  onToggleFlyout,
+}: {
+  activeKind: InkToolKind;
+  canEdit: boolean;
+  collapsed: boolean;
+  digitizedMode: InkDigitizedMode;
+  expandedRowRef: React.RefObject<HTMLDivElement | null>;
+  hasApproveHandler: boolean;
+  hasDigitized: boolean;
+  hasSendHandler: boolean;
+  ownLiveCount: number;
+  sentFlash: boolean;
+  setOptionsEl: React.Dispatch<React.SetStateAction<HTMLButtonElement | null>>;
+  setPill: React.Dispatch<React.SetStateAction<HTMLDivElement | null>>;
+  showFlyout: boolean;
+  tool: InkTool;
+  onApprove: () => void;
+  onCollapse: () => void;
+  onCycleDigitizedMode: () => void;
+  onDoneClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onDonePointerDown: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  onExpand: () => void;
+  onOpenCustomColor: () => void;
+  onSelectTool: (
+    kind: InkToolKind,
+    byKeyboard: boolean,
+    anchor: HTMLElement | null
+  ) => void;
+  onSendOwn: () => void;
+  onToggleFlyout: (byKeyboard: boolean, anchor: HTMLElement | null) => void;
+}) {
+  const editor = useEditor();
+  const prefs = useInkBrushPrefs();
+  const rulerVisible = useViewStore(InkPlugin, (state) => state.ruler.visible);
+  const activeBrush = tool.type === 'draw' ? tool.brush : null;
+  const hasBrushOptions = activeKind !== 'lasso' && activeKind !== 'laser';
+  const colors =
+    activeKind === 'highlighter' ? INK_HIGHLIGHT_COLORS : INK_PEN_COLORS;
+  const sizes =
+    activeKind === 'eraser'
+      ? INK_ERASER_SIZES
+      : activeKind === 'highlighter'
+        ? INK_HIGHLIGHT_SIZES
+        : INK_PEN_SIZES;
+  const currentSize = tool.type === 'erase' ? tool.size : activeBrush?.size;
+  const tools = [
+    {
+      icon: <PenNib color={prefs.pen.color} />,
+      kind: 'pen',
+      label: 'Pen',
+      shortcut: 'P',
+    },
+    {
+      icon: <HighlighterNib color={prefs.highlighter.color} />,
+      kind: 'highlighter',
+      label: 'Highlighter',
+      shortcut: 'H',
+    },
+    { icon: <EraserNib />, kind: 'eraser', label: 'Eraser', shortcut: 'E' },
+    { icon: <LassoNib />, kind: 'lasso', label: 'Lasso', shortcut: 'L' },
+    { icon: <ZapIcon />, kind: 'laser', label: 'Laser', shortcut: 'K' },
+  ] as const;
+  const activeIcon = tools.find((item) => item.kind === activeKind)?.icon;
+
+  return (
+    <Toolbar
+      aria-label="Ink tools"
+      className={cn(
+        'pointer-events-auto relative h-11 max-w-full min-w-0 items-center overflow-x-auto overflow-y-hidden rounded-full border border-border/80 bg-background bg-linear-to-b from-background to-muted/40 p-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.09)] transition-[width] duration-[440ms] ease-[cubic-bezier(0.22,0.9,0.16,1)] [scrollbar-width:none] motion-reduce:transition-none [&::-webkit-scrollbar]:hidden dark:bg-card dark:from-card dark:to-background/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_2px_8px_rgba(0,0,0,0.4),0_8px_20px_rgba(0,0,0,0.3)]',
+        '[--ink-barrel-1:#d4d2ce] [--ink-barrel-2:#f4f3f0] [--ink-barrel-3:#ffffff] [--ink-barrel-4:#dedcd8] [--ink-barrel-5:#c5c3be] dark:[--ink-barrel-1:#323238] dark:[--ink-barrel-2:#4a4a52] dark:[--ink-barrel-3:#5a5a64] dark:[--ink-barrel-4:#3b3b42] dark:[--ink-barrel-5:#28282d]',
+        collapsed && 'justify-center'
+      )}
+      data-ink-dock=""
+      data-state={collapsed ? 'collapsed' : 'expanded'}
+      ref={setPill}
+    >
+      <div
+        aria-hidden={!collapsed || undefined}
+        className={cn(
+          'absolute inset-0 z-10 flex items-center justify-center transition-[opacity,filter] duration-200 ease-out motion-reduce:transition-none',
+          collapsed
+            ? 'pointer-events-auto opacity-100 blur-0'
+            : 'pointer-events-none opacity-0 blur-[6px]'
+        )}
+        inert={!collapsed || undefined}
+      >
+        <ToolbarButton
+          aria-label="Expand ink tools"
+          className={cn(
+            'size-11 rounded-full p-0 hover:bg-transparent',
+            activeKind === 'lasso' || activeKind === 'laser'
+              ? 'items-center justify-center [&_svg]:size-5!'
+              : 'items-end justify-center overflow-hidden [&_svg]:h-10! [&_svg]:w-6! [&_svg]:translate-y-1.5 [&_svg]:transition-transform [&_svg]:duration-200 hover:[&_svg]:translate-y-0.5'
+          )}
+          onClick={onExpand}
+          tooltip="Expand ink tools"
+        >
+          {activeIcon}
+        </ToolbarButton>
+      </div>
+
+      <div
+        aria-hidden={collapsed || undefined}
+        className={cn(
+          'flex h-full w-max shrink-0 items-center gap-0.5 px-1.5 transition-[opacity,filter,transform] ease-[cubic-bezier(0.22,0.9,0.16,1)] motion-reduce:transition-none sm:gap-1 sm:px-2.5',
+          collapsed
+            ? 'pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 scale-[0.92] opacity-0 blur-[6px] duration-200'
+            : 'relative scale-100 opacity-100 blur-0 delay-75 duration-[340ms]'
+        )}
+        inert={collapsed || undefined}
+        ref={expandedRowRef}
+      >
+        <div className="flex h-full items-end gap-0.5 overflow-hidden px-0.5">
+          {tools.map((item) => (
+            <ToolbarButton
+              aria-label={item.label}
+              className={cn(
+                item.kind === 'lasso' || item.kind === 'laser'
+                  ? 'my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 [&_svg]:size-4.5!'
+                  : 'h-11 w-8 items-end justify-center overflow-hidden rounded-none bg-transparent p-0 hover:bg-transparent aria-pressed:bg-transparent [&_svg]:h-11! [&_svg]:w-6.5! [&_svg]:translate-y-2.5 [&_svg]:drop-shadow-[0_1px_1px_rgba(0,0,0,0.14)] [&_svg]:transition-[transform,filter] [&_svg]:duration-300 [&_svg]:ease-[cubic-bezier(0.175,0.885,0.32,1.1)] hover:[&_svg]:translate-y-1 aria-pressed:[&_svg]:translate-y-0 aria-pressed:[&_svg]:drop-shadow-[0_4px_6px_rgba(0,0,0,0.22)] motion-reduce:[&_svg]:transition-none',
+                item.kind === 'laser' &&
+                  activeKind !== 'laser' &&
+                  'max-sm:hidden'
+              )}
+              key={item.kind}
+              onClick={(event) =>
+                onSelectTool(item.kind, event.detail === 0, event.currentTarget)
+              }
+              pressed={activeKind === item.kind}
+              tooltip={`${item.label} (${item.shortcut})`}
+            >
+              {item.icon}
+            </ToolbarButton>
+          ))}
+          <ToolbarButton
+            aria-label="Ruler"
+            className="my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 max-sm:hidden [&_svg]:size-4.5!"
+            data-slot="ink-ruler-toggle"
+            onClick={() =>
+              editor.plugin(InkPlugin).api.setRuler({ visible: !rulerVisible })
+            }
+            pressed={rulerVisible}
+            tooltip="Ruler (R)"
+          >
+            <RulerGlyph />
+          </ToolbarButton>
+        </div>
+
+        <div aria-hidden className="h-5 w-px shrink-0 bg-border/80 sm:mx-0.5" />
+        <div className="flex items-center justify-between gap-1.5 sm:w-[13.5rem]">
+          {activeBrush ? (
+            <div className="hidden items-center gap-1.5 px-1 sm:flex">
+              <div
+                aria-label="Colors"
+                className="flex items-center gap-1.5"
+                role="group"
+              >
+                <SwatchRow
+                  brush={activeBrush}
+                  colors={colors}
+                  onPick={(color) => patchDrawBrush(editor, { color })}
+                />
+              </div>
+              <CustomColorTrigger
+                brush={activeBrush}
+                colors={colors}
+                onOpen={onOpenCustomColor}
+              />
+            </div>
+          ) : (
+            <span className="hidden px-1.5 text-xs text-muted-foreground sm:inline">
+              {activeKind === 'eraser'
+                ? 'Drag over ink to erase'
+                : activeKind === 'laser'
+                  ? 'Drag to point (fades)'
+                  : 'Circle ink to select'}
+            </span>
+          )}
+          <ToolbarButton
+            aria-expanded={showFlyout}
+            aria-label={hasBrushOptions ? 'Brush options' : 'Ink options'}
+            className="size-8 rounded-full p-0 [&_svg]:size-5!"
+            onClick={(event) =>
+              onToggleFlyout(event.detail === 0, event.currentTarget)
+            }
+            pressed={showFlyout}
+            ref={setOptionsEl}
+            tooltip={hasBrushOptions ? 'Brush options ([ / ])' : 'Ink options'}
+          >
+            {hasBrushOptions ? (
+              <BrushSizeDot
+                color={activeBrush?.color ?? 'currentColor'}
+                kind={activeKind}
+                size={currentSize ?? sizes[1]}
+              />
+            ) : (
+              <SlidersHorizontalIcon className="size-4!" />
+            )}
+          </ToolbarButton>
+        </div>
+
+        <div aria-hidden className="h-5 w-px shrink-0 bg-border/80 sm:mx-0.5" />
+        {hasDigitized && (
+          <ToolbarButton
+            aria-label={`Addressed ink: ${DIGITIZED_MODE_LABELS[digitizedMode]}`}
+            className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+            data-digitized-mode={digitizedMode}
+            data-slot="ink-dim-toggle"
+            onClick={onCycleDigitizedMode}
+            pressed={digitizedMode !== 'hide'}
+            tooltip={DIGITIZED_MODE_TOOLTIPS[digitizedMode]}
+          >
+            {digitizedMode === 'hide' ? (
+              <EyeOffIcon />
+            ) : (
+              <EyeIcon
+                className={cn(digitizedMode === 'dim' && 'opacity-50')}
+              />
+            )}
+            <span className="text-xs font-medium max-sm:sr-only">
+              {DIGITIZED_MODE_LABELS[digitizedMode]}
+            </span>
+          </ToolbarButton>
+        )}
+        {hasApproveHandler && (
+          <ToolbarButton
+            aria-label="Approve answers"
+            className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+            data-slot="ink-approve-button"
+            disabled={!canEdit}
+            onClick={onApprove}
+            tooltip="Approve answers"
+          >
+            <CheckCheckIcon />
+            <span className="text-xs font-medium max-sm:sr-only">Approve</span>
+          </ToolbarButton>
+        )}
+        {hasSendHandler && (
+          <ToolbarButton
+            aria-label={sentFlash ? 'Ink sent to agent' : 'Send ink to agent'}
+            className="h-8 gap-1 rounded-full bg-primary px-2.5 text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground disabled:bg-transparent disabled:text-muted-foreground max-[359px]:size-8 max-[359px]:gap-0 max-[359px]:p-0"
+            data-slot="ink-send-button"
+            data-state={sentFlash ? 'sent' : undefined}
+            disabled={!canEdit || ownLiveCount === 0}
+            onClick={onSendOwn}
+            tooltip="Send your ink to agent"
+          >
+            {sentFlash ? <CheckIcon /> : <PlateAiIcon />}
+            <span className="text-xs font-medium max-[359px]:sr-only">
+              {sentFlash ? 'Sent' : 'Send'}
+            </span>
+          </ToolbarButton>
+        )}
+        <ToolbarButton
+          className="size-8 rounded-full p-0"
+          onClick={onCollapse}
+          tooltip="Collapse ink tools"
+        >
+          <ChevronDownIcon />
+        </ToolbarButton>
+        <ToolbarButton
+          className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+          onClick={onDoneClick}
+          onPointerDown={onDonePointerDown}
+          tooltip="Done"
+        >
+          <CheckIcon />
+          <span className="text-xs font-medium max-sm:sr-only">Done</span>
+        </ToolbarButton>
+      </div>
+    </Toolbar>
+  );
+}
+
 /**
  * The floating ink dock at the bottom of a view: Pen, Highlighter, Eraser and
  * Lasso with remembered brushes, color swatches, a width flyout, lasso actions,
@@ -913,13 +1780,10 @@ export function InkDock() {
   const owner = React.useMemo(() => resolveOwner(editor), [editor]);
   const hasSendHandler = useHasHandler(inkSendSlots, owner);
   const hasApproveHandler = useHasHandler(inkApproveSlots, owner);
-  const prefs = useInkBrushPrefs();
   const tool = useViewStore(InkPlugin, (state) => state.tool);
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);
   const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
-  const fingerDraws = useViewStore(InkPlugin, (state) => state.fingerDraws);
   const picked = useViewStore(InkPlugin, (state) => state.picked);
-  const rulerVisible = useViewStore(InkPlugin, (state) => state.ruler.visible);
   const canEdit = useEditorSelector(
     (current) => {
       if (current.read.view.isReadOnly()) return false;
@@ -931,45 +1795,89 @@ export function InkDock() {
     { dependsOn: ['readOnly', 'authored'] }
   );
 
-  const {
-    hasDigitized,
-    ownLiveCount,
-    pickedDeletable,
-    pickedDigitized,
-    pickedLive,
-    pickedShown,
-  } = useEditorSelector((current) => {
-    const ink = current.plugin(InkPlugin);
-    const allMarks = ink.read.marks();
-    const shownMarks = ink.read.shownMarks();
-    const liveMarks = ink.read.liveMarks();
-    const shown = new Set(shownMarks.map((mark) => mark.id));
-    const live = new Set(liveMarks.map((mark) => mark.id));
-    const shownIds: string[] = [];
-    const liveIds: string[] = [];
-    const deletableIds: string[] = [];
-    const digitizedIds: string[] = [];
+  const marks = useEditorSelector(
+    (current): InkDockMarksSnapshot => {
+      const ink = current.plugin(InkPlugin);
+      const allMarks = ink.read.marks();
+      const shownMarks = ink.read.shownMarks();
+      const liveMarks = ink.read.liveMarks();
+      const shownById = new Map(shownMarks.map((mark) => [mark.id, mark]));
+      const live = new Set(liveMarks.map((mark) => mark.id));
+      const shownIds: string[] = [];
+      const liveIds: string[] = [];
+      const deletableIds: string[] = [];
+      const digitizedIds: string[] = [];
+      const highlighterIds: string[] = [];
+      const penIds: string[] = [];
+      let commonColor: string | null = null;
+      let colorSeen = false;
+      let commonSizeIndex: number | null = null;
+      let sizeSeen = false;
 
-    for (const id of picked) {
-      if (shown.has(id)) {
-        shownIds.push(id);
-        if (live.has(id)) liveIds.push(id);
-        if (ink.read.canRemoveMark(id)) deletableIds.push(id);
-      } else if (ink.read.mark(id)) {
-        digitizedIds.push(id);
+      for (const id of picked) {
+        const shownMark = shownById.get(id);
+
+        if (shownMark) {
+          shownIds.push(id);
+          if (live.has(id)) liveIds.push(id);
+          if (ink.read.canRemoveMark(id)) {
+            deletableIds.push(id);
+            const isHighlighter = shownMark.brush.opacity < 1;
+
+            if (isHighlighter) highlighterIds.push(id);
+            else penIds.push(id);
+
+            if (!colorSeen) {
+              colorSeen = true;
+              commonColor = shownMark.brush.color;
+            } else if (commonColor !== shownMark.brush.color) {
+              commonColor = null;
+            }
+
+            const tiers: readonly number[] = isHighlighter
+              ? INK_HIGHLIGHT_SIZES
+              : INK_PEN_SIZES;
+            const sizeIdx = tiers.indexOf(shownMark.brush.size);
+
+            if (!sizeSeen) {
+              sizeSeen = true;
+              commonSizeIndex = sizeIdx === -1 ? null : sizeIdx;
+            } else if (commonSizeIndex !== sizeIdx) {
+              commonSizeIndex = null;
+            }
+          }
+        } else if (ink.read.mark(id)) {
+          digitizedIds.push(id);
+        }
       }
-    }
 
-    return {
-      hasDigitized: allMarks.length > shownMarks.length,
-      ownLiveCount: liveMarks.filter((mark) => mark.author === current.userId)
-        .length,
-      pickedDeletable: deletableIds,
-      pickedDigitized: digitizedIds,
-      pickedLive: liveIds,
-      pickedShown: shownIds,
-    };
-  });
+      const pickedKind: PickedMarkKind =
+        highlighterIds.length > 0 && penIds.length > 0
+          ? 'mixed'
+          : highlighterIds.length > 0
+            ? 'highlighter'
+            : 'pen';
+
+      return {
+        hasDigitized: allMarks.length > shownMarks.length,
+        ownLiveCount: liveMarks.filter((mark) => mark.author === current.userId)
+          .length,
+        pickedCommonColor: commonColor,
+        pickedCommonSizeIndex: commonSizeIndex,
+        pickedDeletable: deletableIds,
+        pickedDigitized: digitizedIds,
+        pickedHighlighterIds: highlighterIds,
+        pickedKind,
+        pickedLive: liveIds,
+        pickedPenIds: penIds,
+        pickedShown: shownIds,
+      };
+    },
+    {
+      dependsOn: ['document', 'records', 'authored'],
+      equalityFn: sameInkDockMarks,
+    }
+  );
 
   const [collapsed, setCollapsed] = React.useState(false);
   const expandedRowRef = React.useRef<HTMLDivElement | null>(null);
@@ -997,11 +1905,8 @@ export function InkDock() {
 
   const activeTool = tool && canEdit && !hidden ? tool : null;
   const activeKind = activeTool ? classifyInkToolKind(activeTool) : null;
-  const activeBrush = activeTool?.type === 'draw' ? activeTool.brush : null;
   const showTools = activeKind !== null;
-  const flyoutAllowed =
-    showTools && !collapsed && activeKind !== 'lasso' && activeKind !== 'laser';
-  const showFlyout = flyoutOpen && flyoutAllowed;
+  const showFlyout = flyoutOpen && showTools && !collapsed;
 
   useYieldFloatingToolbar(showTools, { mode: 'all' });
 
@@ -1083,17 +1988,12 @@ export function InkDock() {
     []
   );
 
-  // Forget an open flyout when Draw turns off, hides or switches to the lasso
-  // from anywhere, so it does not pop back open when a brush returns.
+  // Forget an open flyout when Draw turns off or hides from anywhere, so it
+  // does not pop back open when Draw returns.
   React.useEffect(
     () =>
       editor.plugin(InkPlugin).viewStore.subscribe((state) => {
-        if (
-          !state.tool ||
-          state.hidden ||
-          state.tool.type === 'lasso' ||
-          state.tool.type === 'laser'
-        ) {
+        if (!state.tool || state.hidden) {
           setFlyoutOpen(false);
         }
       }),
@@ -1223,17 +2123,9 @@ export function InkDock() {
         event.preventDefault();
         if (nextSize !== sizeNow) {
           if (current.type === 'erase') {
-            ink.api.setTool({
-              mode: current.mode,
-              only: current.only,
-              size: nextSize,
-              type: 'erase',
-            });
+            patchEraserTool(editor, { size: nextSize });
           } else {
-            ink.api.setTool({
-              brush: { ...current.brush, size: nextSize },
-              type: 'draw',
-            });
+            patchDrawBrush(editor, { size: nextSize });
           }
         }
       }
@@ -1245,15 +2137,6 @@ export function InkDock() {
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [editableRef, editor, pill, showFlyout, showTools]);
-
-  const flashSent = () => {
-    if (sentFlashTimerRef.current) clearTimeout(sentFlashTimerRef.current);
-    setSentFlash(true);
-    sentFlashTimerRef.current = setTimeout(() => {
-      sentFlashTimerRef.current = null;
-      setSentFlash(false);
-    }, SENT_FLASH_MS);
-  };
 
   const sendToAgent = (markIds: readonly string[]) => {
     if (!canEdit || markIds.length === 0) return;
@@ -1269,7 +2152,12 @@ export function InkDock() {
       tx.plugin(InkPlugin).submitRound(markIds, { status: 'pending' })
     );
 
-    flashSent();
+    if (sentFlashTimerRef.current) clearTimeout(sentFlashTimerRef.current);
+    setSentFlash(true);
+    sentFlashTimerRef.current = setTimeout(() => {
+      sentFlashTimerRef.current = null;
+      setSentFlash(false);
+    }, SENT_FLASH_MS);
     void handler({ markIds, ...(round ? { roundId: round.id } : {}) });
   };
 
@@ -1305,56 +2193,12 @@ export function InkDock() {
     editor.plugin(InkPlugin).api.setDigitizedMode(next);
   };
 
-  const handleBringBack = () => {
-    if (pickedDigitized.length === 0 || !canEdit) return;
-    editor.update((tx) => {
-      tx.plugin(InkPlugin).setDigitized(pickedDigitized, false);
-    });
-    editor.plugin(InkPlugin).api.setPicked([]);
-  };
-
-  const handleDelete = () => {
-    if (!canEdit) return;
-
-    const ink = editor.plugin(InkPlugin);
-    const shown = new Set(ink.read.shownMarks().map((mark) => mark.id));
-    const ids = ink.viewStore
-      .get('picked')
-      .filter((id) => shown.has(id) && ink.read.canRemoveMark(id));
-
-    if (ids.length === 0) return;
-    editor.update((tx) => {
-      tx.plugin(InkPlugin).remove(ids);
-      ink.api.setPicked([]);
-    });
-  };
-
-  const handleDuplicate = () => {
-    if (!canEdit || pickedDeletable.length === 0) return;
-
-    let created: string[] = [];
-
-    editor.update((tx) => {
-      created = tx.plugin(InkPlugin).duplicateMarks(pickedDeletable);
-    });
-    if (created.length > 0) {
-      editor.plugin(InkPlugin).api.setPicked(created);
-    }
-  };
-
-  const handleRecolorPicked = (patch: Partial<InkBrush>) => {
-    if (!canEdit || pickedDeletable.length === 0) return;
-    editor.update((tx) => {
-      tx.plugin(InkPlugin).updateMarks(pickedDeletable, { brush: patch });
-    });
-  };
-
   const setKind = (
     kind: InkToolKind,
     byKeyboard: boolean,
     anchor?: HTMLElement | null
   ) => {
-    if (kind === activeKind && kind !== 'lasso' && kind !== 'laser') {
+    if (kind === activeKind) {
       if (showFlyout) closeFlyout('pick');
       else openFlyout(byKeyboard, anchor);
 
@@ -1368,57 +2212,8 @@ export function InkDock() {
     }
   };
 
-  const setBrush = (patch: Partial<InkBrush>) => {
-    const ink = editor.plugin(InkPlugin);
-    const current = ink.viewStore.get('tool');
-
-    if (current?.type !== 'draw') return;
-    ink.api.setTool({ brush: { ...current.brush, ...patch }, type: 'draw' });
-  };
-
-  const setSize = (size: number) => {
-    const ink = editor.plugin(InkPlugin);
-    const current = ink.viewStore.get('tool');
-
-    if (current?.type === 'erase') {
-      ink.api.setTool({
-        mode: current.mode,
-        only: current.only,
-        size,
-        type: 'erase',
-      });
-    } else setBrush({ size });
-  };
-
-  const setEraserMode = (mode: 'partial' | 'stroke') => {
-    const ink = editor.plugin(InkPlugin);
-    const current = ink.viewStore.get('tool');
-
-    if (current?.type === 'erase') {
-      ink.api.setTool({
-        mode,
-        only: current.only,
-        size: current.size,
-        type: 'erase',
-      });
-    }
-  };
-
-  const setEraserOnly = (only: 'all' | 'highlighter') => {
-    const ink = editor.plugin(InkPlugin);
-    const current = ink.viewStore.get('tool');
-
-    if (current?.type === 'erase') {
-      ink.api.setTool({
-        mode: current.mode,
-        only,
-        size: current.size,
-        type: 'erase',
-      });
-    }
-  };
-
-  const showLasso = pickedShown.length > 0 || pickedDigitized.length > 0;
+  const showLasso =
+    marks.pickedShown.length > 0 || marks.pickedDigitized.length > 0;
   const dockVisible = showTools || showLasso;
 
   React.useLayoutEffect(() => {
@@ -1472,40 +2267,6 @@ export function InkDock() {
 
   if (!dockVisible) return null;
 
-  const colors =
-    activeKind === 'highlighter' ? INK_HIGHLIGHT_COLORS : INK_PEN_COLORS;
-  const sizes =
-    activeKind === 'eraser'
-      ? INK_ERASER_SIZES
-      : activeKind === 'highlighter'
-        ? INK_HIGHLIGHT_SIZES
-        : INK_PEN_SIZES;
-  const currentSize =
-    activeTool?.type === 'erase' ? activeTool.size : activeBrush?.size;
-  const tools = [
-    {
-      icon: <PenNib color={prefs.pen.color} />,
-      kind: 'pen',
-      label: 'Pen',
-      shortcut: 'P',
-    },
-    {
-      icon: <HighlighterNib color={prefs.highlighter.color} />,
-      kind: 'highlighter',
-      label: 'Highlighter',
-      shortcut: 'H',
-    },
-    { icon: <EraserNib />, kind: 'eraser', label: 'Eraser', shortcut: 'E' },
-    { icon: <LassoNib />, kind: 'lasso', label: 'Lasso', shortcut: 'L' },
-    {
-      icon: <ZapIcon />,
-      kind: 'laser',
-      label: 'Laser',
-      shortcut: 'K',
-    },
-  ] as const;
-  const activeIcon = tools.find((item) => item.kind === activeKind)?.icon;
-
   return (
     <div
       className="pointer-events-none absolute inset-x-0 bottom-0 z-50 flex justify-center bg-linear-to-t from-background from-65% via-background/90 to-transparent px-2 pt-6 pb-[max(1rem,env(safe-area-inset-bottom))] data-[ink-dock-mode=sticky]:sticky data-[ink-dock-mode=sticky]:inset-x-auto data-[ink-dock-mode=sticky]:mt-[var(--ink-dock-pull,0px)] sm:px-4"
@@ -1514,623 +2275,87 @@ export function InkDock() {
     >
       <div className="relative flex max-w-full min-w-0 flex-col items-center gap-2">
         {showLasso && (
-          <div
-            className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl border bg-background/95 p-1 ps-2.5 shadow-md backdrop-blur-md"
-            data-ink-lasso-actions=""
-          >
-            <span
-              aria-live="polite"
-              className="pe-1 text-xs font-medium text-muted-foreground tabular-nums"
-            >
-              {pickedShown.length + pickedDigitized.length} selected
-            </span>
-            {pickedShown.length > 0 && (
-              <>
-                {hasSendHandler && pickedLive.length > 0 && (
-                  <Button
-                    disabled={!canEdit}
-                    onClick={() => sendToAgent(pickedLive)}
-                    onMouseDown={keepFocus}
-                    size="sm"
-                  >
-                    {sentFlash ? (
-                      <CheckIcon className="me-1.5 size-3.5" />
-                    ) : (
-                      <PlateAiIcon className="me-1.5 size-3.5" />
-                    )}
-                    {sentFlash ? 'Sent' : 'Send'}
-                  </Button>
-                )}
-                {pickedDeletable.length > 0 && (
-                  <>
-                    <div
-                      aria-label="Recolor selected ink"
-                      className="flex items-center gap-1 px-1"
-                      role="group"
-                    >
-                      {INK_PEN_COLORS.map((swatch) => (
-                        <button
-                          aria-label={`Color ${swatch.label}`}
-                          className="size-4 rounded-full border border-border/80 transition-transform hover:scale-110"
-                          disabled={!canEdit}
-                          key={swatch.value}
-                          onClick={() =>
-                            handleRecolorPicked({ color: swatch.value })
-                          }
-                          onMouseDown={keepFocus}
-                          style={{ background: swatch.value }}
-                          title={`Recolor ${swatch.label}`}
-                          type="button"
-                        />
-                      ))}
-                    </div>
-                    <div
-                      aria-label="Width of selected ink"
-                      className="flex items-center gap-0.5"
-                      role="group"
-                    >
-                      {INK_PEN_SIZES.map((size, idx) => (
-                        <button
-                          aria-label={`Set width ${SIZE_NAMES[idx][0]}`}
-                          className="h-6 rounded px-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                          disabled={!canEdit}
-                          key={size}
-                          onClick={() => handleRecolorPicked({ size })}
-                          onMouseDown={keepFocus}
-                          title={`Width ${SIZE_NAMES[idx][0]}`}
-                          type="button"
-                        >
-                          {SIZE_NAMES[idx][1]}
-                        </button>
-                      ))}
-                    </div>
-                    <Button
-                      aria-label="Duplicate selected ink"
-                      disabled={!canEdit}
-                      onClick={handleDuplicate}
-                      onMouseDown={keepFocus}
-                      size="icon-sm"
-                      title="Duplicate selected ink"
-                      variant="ghost"
-                    >
-                      <CopyIcon className="size-3.5" />
-                    </Button>
-                    <Button
-                      className="group"
-                      disabled={!canEdit}
-                      onClick={handleDelete}
-                      onMouseDown={keepFocus}
-                      size="sm"
-                      variant="ghost"
-                    >
-                      <InkTrashIcon className="me-1.5 size-3.5" />
-                      Delete
-                    </Button>
-                  </>
-                )}
-              </>
-            )}
-            {pickedDigitized.length > 0 && (
-              <Button
-                disabled={!canEdit}
-                onClick={handleBringBack}
-                onMouseDown={keepFocus}
-                size="sm"
-                variant="outline"
-              >
-                <RotateCcw className="me-1.5 size-3.5" />
-                Bring back
-              </Button>
-            )}
-            <Button
-              aria-label="Clear pick"
-              onClick={() => editor.plugin(InkPlugin).api.setPicked([])}
-              onMouseDown={keepFocus}
-              size="icon-sm"
-              title="Clear pick"
-              variant="ghost"
-            >
-              <X className="size-3.5" />
-            </Button>
-          </div>
+          <InkLassoBar
+            canEdit={canEdit}
+            hasSendHandler={hasSendHandler}
+            marks={marks}
+            sentFlash={sentFlash}
+            onSendLive={() => sendToAgent(marks.pickedLive)}
+          />
         )}
 
-        {showTools && (
-          <Toolbar
-            aria-label="Ink tools"
-            className={cn(
-              'pointer-events-auto relative h-11 max-w-full min-w-0 items-center overflow-x-auto overflow-y-hidden rounded-full border border-border/80 bg-background bg-linear-to-b from-background to-muted/40 p-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.09)] transition-[width] duration-[440ms] ease-[cubic-bezier(0.22,0.9,0.16,1)] [scrollbar-width:none] motion-reduce:transition-none [&::-webkit-scrollbar]:hidden dark:bg-card dark:from-card dark:to-background/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_2px_8px_rgba(0,0,0,0.4),0_8px_20px_rgba(0,0,0,0.3)]',
-              '[--ink-barrel-1:#d4d2ce] [--ink-barrel-2:#f4f3f0] [--ink-barrel-3:#ffffff] [--ink-barrel-4:#dedcd8] [--ink-barrel-5:#c5c3be] dark:[--ink-barrel-1:#323238] dark:[--ink-barrel-2:#4a4a52] dark:[--ink-barrel-3:#5a5a64] dark:[--ink-barrel-4:#3b3b42] dark:[--ink-barrel-5:#28282d]',
-              collapsed && 'justify-center'
-            )}
-            data-ink-dock=""
-            data-state={collapsed ? 'collapsed' : 'expanded'}
-            ref={setPill}
-          >
-            <div
-              aria-hidden={!collapsed || undefined}
-              className={cn(
-                'absolute inset-0 z-10 flex items-center justify-center transition-[opacity,filter] duration-200 ease-out motion-reduce:transition-none',
-                collapsed
-                  ? 'pointer-events-auto opacity-100 blur-0'
-                  : 'pointer-events-none opacity-0 blur-[6px]'
-              )}
-              inert={!collapsed || undefined}
-            >
-              <ToolbarButton
-                aria-label="Expand ink tools"
-                className={cn(
-                  'size-11 rounded-full p-0 hover:bg-transparent',
-                  activeKind === 'lasso' || activeKind === 'laser'
-                    ? 'items-center justify-center [&_svg]:size-5!'
-                    : 'items-end justify-center overflow-hidden [&_svg]:h-10! [&_svg]:w-6! [&_svg]:translate-y-1.5 [&_svg]:transition-transform [&_svg]:duration-200 hover:[&_svg]:translate-y-0.5'
-                )}
-                onClick={() => setCollapsed(false)}
-                tooltip="Expand ink tools"
-              >
-                {activeIcon}
-              </ToolbarButton>
-            </div>
+        {showTools && activeTool && (
+          <InkToolPill
+            activeKind={activeKind}
+            canEdit={canEdit}
+            collapsed={collapsed}
+            digitizedMode={digitizedMode}
+            expandedRowRef={expandedRowRef}
+            hasApproveHandler={hasApproveHandler}
+            hasDigitized={marks.hasDigitized}
+            hasSendHandler={hasSendHandler}
+            ownLiveCount={marks.ownLiveCount}
+            sentFlash={sentFlash}
+            setOptionsEl={setOptionsEl}
+            setPill={setPill}
+            showFlyout={showFlyout}
+            tool={activeTool}
+            onApprove={handleApprove}
+            onCollapse={() => {
+              setFlyoutOpen(false);
+              setCollapsed(true);
+            }}
+            onCycleDigitizedMode={handleCycleDigitizedMode}
+            onDoneClick={(event) => {
+              const pointerType = donePointerTypeRef.current;
 
-            <div
-              aria-hidden={collapsed || undefined}
-              className={cn(
-                'flex h-full w-max shrink-0 items-center gap-0.5 px-1.5 transition-[opacity,filter,transform] ease-[cubic-bezier(0.22,0.9,0.16,1)] motion-reduce:transition-none sm:gap-1 sm:px-2.5',
-                collapsed
-                  ? 'pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 scale-[0.92] opacity-0 blur-[6px] duration-200'
-                  : 'relative scale-100 opacity-100 blur-0 delay-75 duration-[340ms]'
-              )}
-              inert={collapsed || undefined}
-              ref={expandedRowRef}
-            >
-              <div className="flex h-full items-end gap-0.5 overflow-hidden px-0.5">
-                {tools.map((item) => (
-                  <ToolbarButton
-                    aria-label={item.label}
-                    className={cn(
-                      item.kind === 'lasso' || item.kind === 'laser'
-                        ? 'my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 [&_svg]:size-4.5!'
-                        : 'h-11 w-8 items-end justify-center overflow-hidden rounded-none bg-transparent p-0 hover:bg-transparent aria-pressed:bg-transparent [&_svg]:h-11! [&_svg]:w-6.5! [&_svg]:translate-y-2.5 [&_svg]:drop-shadow-[0_1px_1px_rgba(0,0,0,0.14)] [&_svg]:transition-[transform,filter] [&_svg]:duration-300 [&_svg]:ease-[cubic-bezier(0.175,0.885,0.32,1.1)] hover:[&_svg]:translate-y-1 aria-pressed:[&_svg]:translate-y-0 aria-pressed:[&_svg]:drop-shadow-[0_4px_6px_rgba(0,0,0,0.22)] motion-reduce:[&_svg]:transition-none',
-                      item.kind === 'laser' &&
-                        activeKind !== 'laser' &&
-                        'max-sm:hidden'
-                    )}
-                    key={item.kind}
-                    onClick={(event) =>
-                      setKind(
-                        item.kind,
-                        event.detail === 0,
-                        event.currentTarget
-                      )
-                    }
-                    pressed={activeKind === item.kind}
-                    tooltip={`${item.label} (${item.shortcut})`}
-                  >
-                    {item.icon}
-                  </ToolbarButton>
-                ))}
-                <ToolbarButton
-                  aria-label="Ruler"
-                  className="my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 max-sm:hidden [&_svg]:size-4.5!"
-                  data-slot="ink-ruler-toggle"
-                  onClick={() =>
-                    editor
-                      .plugin(InkPlugin)
-                      .api.setRuler({ visible: !rulerVisible })
-                  }
-                  pressed={rulerVisible}
-                  tooltip="Ruler (R)"
-                >
-                  <RulerGlyph />
-                </ToolbarButton>
-              </div>
+              donePointerTypeRef.current = '';
+              const isTouchOrPen =
+                pointerType === 'touch' || pointerType === 'pen';
+              const active = document.activeElement;
+              const focusFromDock =
+                !isTouchOrPen &&
+                (event.detail === 0 ||
+                  active === null ||
+                  active === document.body ||
+                  !!pill?.contains(active) ||
+                  !!editorContainerOf(editableRef.current)?.contains(active));
 
-              <div
-                aria-hidden
-                className={cn(
-                  'h-5 w-px shrink-0 bg-border/80 sm:mx-0.5',
-                  (activeKind === 'lasso' || activeKind === 'laser') &&
-                    'hidden sm:block'
-                )}
-              />
-              <div
-                className={cn(
-                  'flex items-center justify-between gap-1.5 sm:w-[13.5rem]',
-                  (activeKind === 'lasso' || activeKind === 'laser') &&
-                    'hidden sm:flex'
-                )}
-              >
-                {activeBrush ? (
-                  <div className="hidden items-center gap-1.5 px-1 sm:flex">
-                    <div
-                      aria-label="Colors"
-                      className="flex items-center gap-1.5"
-                      role="group"
-                    >
-                      <SwatchRow
-                        brush={activeBrush}
-                        colors={colors}
-                        onPick={(color) => setBrush({ color })}
-                      />
-                    </div>
-                    <CustomColorTrigger
-                      brush={activeBrush}
-                      colors={colors}
-                      onOpen={() => openFlyout(true, optionsEl)}
-                    />
-                  </div>
-                ) : (
-                  <span className="hidden px-1.5 text-xs text-muted-foreground sm:inline">
-                    {activeKind === 'eraser'
-                      ? 'Drag over ink to erase'
-                      : activeKind === 'laser'
-                        ? 'Drag to point (fades)'
-                        : 'Circle ink to select'}
-                  </span>
-                )}
-                {activeKind !== 'lasso' && activeKind !== 'laser' && (
-                  <ToolbarButton
-                    aria-expanded={showFlyout}
-                    aria-label="Brush options"
-                    className="size-8 rounded-full p-0 [&_svg]:size-5!"
-                    onClick={(event) => {
-                      if (showFlyout) closeFlyout('pick');
-                      else {
-                        openFlyout(event.detail === 0, event.currentTarget);
-                      }
-                    }}
-                    pressed={showFlyout}
-                    ref={setOptionsEl}
-                    tooltip="Brush options ([ / ])"
-                  >
-                    <BrushSizeDot
-                      color={activeBrush?.color ?? 'currentColor'}
-                      kind={activeKind}
-                      size={currentSize ?? sizes[1]}
-                    />
-                  </ToolbarButton>
-                )}
-              </div>
-
-              <div
-                aria-hidden
-                className="h-5 w-px shrink-0 bg-border/80 sm:mx-0.5"
-              />
-              {hasDigitized && (
-                <ToolbarButton
-                  aria-label={`Addressed ink: ${DIGITIZED_MODE_LABELS[digitizedMode]}`}
-                  className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-                  data-digitized-mode={digitizedMode}
-                  data-slot="ink-dim-toggle"
-                  onClick={handleCycleDigitizedMode}
-                  pressed={digitizedMode !== 'hide'}
-                  tooltip={DIGITIZED_MODE_TOOLTIPS[digitizedMode]}
-                >
-                  {digitizedMode === 'hide' ? (
-                    <EyeOffIcon />
-                  ) : (
-                    <EyeIcon
-                      className={cn(digitizedMode === 'dim' && 'opacity-50')}
-                    />
-                  )}
-                  <span className="text-xs font-medium max-sm:sr-only">
-                    {DIGITIZED_MODE_LABELS[digitizedMode]}
-                  </span>
-                </ToolbarButton>
-              )}
-              {hasApproveHandler && (
-                <ToolbarButton
-                  aria-label="Approve answers"
-                  className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-                  data-slot="ink-approve-button"
-                  disabled={!canEdit}
-                  onClick={handleApprove}
-                  tooltip="Approve answers"
-                >
-                  <CheckCheckIcon />
-                  <span className="text-xs font-medium max-sm:sr-only">
-                    Approve
-                  </span>
-                </ToolbarButton>
-              )}
-              {hasSendHandler && (
-                <ToolbarButton
-                  aria-label={
-                    sentFlash ? 'Ink sent to agent' : 'Send ink to agent'
-                  }
-                  className="h-8 gap-1 rounded-full bg-primary px-2.5 text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground disabled:bg-transparent disabled:text-muted-foreground max-[359px]:size-8 max-[359px]:gap-0 max-[359px]:p-0"
-                  data-slot="ink-send-button"
-                  data-state={sentFlash ? 'sent' : undefined}
-                  disabled={!canEdit || ownLiveCount === 0}
-                  onClick={handleSendOwn}
-                  tooltip="Send your ink to agent"
-                >
-                  {sentFlash ? <CheckIcon /> : <PlateAiIcon />}
-                  <span className="text-xs font-medium max-[359px]:sr-only">
-                    {sentFlash ? 'Sent' : 'Send'}
-                  </span>
-                </ToolbarButton>
-              )}
-              <ToolbarButton
-                className="size-8 rounded-full p-0"
-                onClick={() => {
-                  setFlyoutOpen(false);
-                  setCollapsed(true);
-                }}
-                tooltip="Collapse ink tools"
-              >
-                <ChevronDownIcon />
-              </ToolbarButton>
-              <ToolbarButton
-                className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-                onClick={(event) => {
-                  const pointerType = donePointerTypeRef.current;
-
-                  donePointerTypeRef.current = '';
-                  const isTouchOrPen =
-                    pointerType === 'touch' || pointerType === 'pen';
-                  const active = document.activeElement;
-                  const focusFromDock =
-                    !isTouchOrPen &&
-                    (event.detail === 0 ||
-                      active === null ||
-                      active === document.body ||
-                      !!pill?.contains(active) ||
-                      !!editorContainerOf(editableRef.current)?.contains(
-                        active
-                      ));
-
-                  if (focusFromDock) {
-                    pendingExitFocusRef.current = true;
-                  }
-                  editor.plugin(InkPlugin).api.setTool(null);
-                }}
-                onPointerDown={(event) => {
-                  donePointerTypeRef.current = event.pointerType;
-                }}
-                tooltip="Done"
-              >
-                <CheckIcon />
-                <span className="text-xs font-medium max-sm:sr-only">Done</span>
-              </ToolbarButton>
-            </div>
-          </Toolbar>
+              if (focusFromDock) {
+                pendingExitFocusRef.current = true;
+              }
+              editor.plugin(InkPlugin).api.setTool(null);
+            }}
+            onDonePointerDown={(event) => {
+              donePointerTypeRef.current = event.pointerType;
+            }}
+            onExpand={() => setCollapsed(false)}
+            onOpenCustomColor={() => openFlyout(true, optionsEl)}
+            onSelectTool={setKind}
+            onSendOwn={handleSendOwn}
+            onToggleFlyout={(byKeyboard, anchor) => {
+              if (showFlyout) closeFlyout('pick');
+              else openFlyout(byKeyboard, anchor);
+            }}
+          />
         )}
 
-        <FloatingPopover
-          insideElement={pill}
+        <InkBrushFlyout
+          activeKind={activeKind}
+          anchor={flyoutAnchor ?? optionsEl ?? pill}
+          editableRef={editableRef}
+          flyoutByKeyboardRef={flyoutByKeyboardRef}
+          flyoutCloseRef={flyoutCloseRef}
+          flyoutRef={flyoutRef}
+          open={showFlyout}
+          pill={pill}
+          tool={activeTool}
+          onClose={closeFlyout}
           onOpenChange={(open) => {
             if (!open) setFlyoutOpen(false);
           }}
-          open={showFlyout}
-        >
-          <FloatingPopoverAnchor element={flyoutAnchor ?? optionsEl ?? pill} />
-          <FloatingPopoverContent
-            className="w-52 rounded-2xl p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_2px_6px_rgba(0,0,0,0.08),0_10px_24px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_12px_rgba(0,0,0,0.45),0_12px_28px_rgba(0,0,0,0.35)]"
-            data-ink-brush-flyout=""
-            onFinalFocus={(event) => {
-              event.preventDefault();
-
-              const reason = flyoutCloseRef.current;
-
-              flyoutCloseRef.current = null;
-              if (reason === 'escape') {
-                const layer = editorContainerOf(
-                  editableRef.current
-                )?.querySelector<HTMLElement>('[data-ink-layer]');
-
-                layer?.focus({ preventScroll: true });
-              }
-            }}
-            onInitialFocus={(event) => {
-              if (!flyoutByKeyboardRef.current) event.preventDefault();
-            }}
-            ref={flyoutRef}
-            side="top"
-            sideOffset={10}
-          >
-            {activeKind && activeKind !== 'lasso' && activeKind !== 'laser' && (
-              <div className="flex flex-col gap-2">
-                <InkSizeSlider
-                  color={activeBrush?.color ?? 'currentColor'}
-                  label={activeKind === 'eraser' ? 'Eraser size' : 'Size'}
-                  max={SIZE_RANGES[activeKind].max}
-                  min={SIZE_RANGES[activeKind].min}
-                  step={SIZE_RANGES[activeKind].step}
-                  value={currentSize ?? sizes[1]}
-                  onChange={setSize}
-                />
-                <div
-                  aria-label={activeKind === 'eraser' ? 'Eraser size' : 'Width'}
-                  className="grid grid-cols-3 gap-1"
-                  role="group"
-                >
-                  {sizes.map((size, index) => (
-                    <button
-                      aria-label={SIZE_NAMES[index][0]}
-                      aria-pressed={currentSize === size}
-                      className="flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:size-3.5"
-                      key={size}
-                      onClick={() => {
-                        setSize(size);
-                        closeFlyout('pick');
-                      }}
-                      onMouseDown={keepFocus}
-                      title={`${SIZE_NAMES[index][0]} (${size}px)`}
-                      type="button"
-                    >
-                      <BrushSizeDot
-                        color={activeBrush?.color ?? 'currentColor'}
-                        kind={activeKind}
-                        size={size}
-                      />
-                      {SIZE_NAMES[index][1]}
-                    </button>
-                  ))}
-                </div>
-                {activeKind === 'pen' && activeBrush && (
-                  <div
-                    aria-label="Pen style"
-                    className="grid grid-cols-3 gap-1"
-                    data-slot="ink-pen-style-toggle"
-                    role="group"
-                  >
-                    {INK_PEN_STYLES.map((item) => (
-                      <button
-                        aria-pressed={
-                          (activeBrush.style ?? 'solid') === item.value
-                        }
-                        className="flex h-7 items-center justify-center rounded-md px-1 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-                        key={item.value}
-                        onClick={() => setBrush({ style: item.value })}
-                        onMouseDown={keepFocus}
-                        type="button"
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {activeKind === 'eraser' && tool?.type === 'erase' && (
-                  <>
-                    <div
-                      aria-label="Eraser mode"
-                      className="grid grid-cols-2 gap-1"
-                      data-slot="ink-eraser-mode-toggle"
-                      role="group"
-                    >
-                      {(
-                        [
-                          ['stroke', 'Whole'],
-                          ['partial', 'Partial'],
-                        ] as const
-                      ).map(([mode, label]) => (
-                        <button
-                          aria-pressed={(tool.mode ?? 'stroke') === mode}
-                          className="flex h-7 items-center justify-center rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-                          key={mode}
-                          onClick={() => setEraserMode(mode)}
-                          onMouseDown={keepFocus}
-                          type="button"
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      aria-pressed={tool.only === 'highlighter'}
-                      className="flex h-7 items-center justify-between rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-                      data-slot="ink-eraser-highlighter-only"
-                      onClick={() =>
-                        setEraserOnly(
-                          tool.only === 'highlighter' ? 'all' : 'highlighter'
-                        )
-                      }
-                      onMouseDown={keepFocus}
-                      type="button"
-                    >
-                      <span>Highlights only</span>
-                      <span>{tool.only === 'highlighter' ? 'On' : 'Off'}</span>
-                    </button>
-                  </>
-                )}
-                {activeBrush && (
-                  <>
-                    <div
-                      aria-label="Colors"
-                      className="flex items-center gap-2 px-0.5 pt-0.5 sm:hidden"
-                      role="group"
-                    >
-                      <SwatchRow
-                        brush={activeBrush}
-                        className="size-6"
-                        colors={colors}
-                        onPick={(color) => setBrush({ color })}
-                      />
-                    </div>
-                    <InkHexField
-                      color={activeBrush.color}
-                      onPick={(color) => setBrush({ color })}
-                    />
-                  </>
-                )}
-                <button
-                  aria-pressed={rulerVisible}
-                  className="flex h-8 items-center justify-between gap-3 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:text-accent-foreground sm:hidden"
-                  data-slot="ink-ruler-toggle-mobile"
-                  onClick={() =>
-                    editor
-                      .plugin(InkPlugin)
-                      .api.setRuler({ visible: !rulerVisible })
-                  }
-                  onMouseDown={keepFocus}
-                  title="Ruler (R)"
-                  type="button"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <RulerGlyph className="size-4" />
-                    Ruler
-                  </span>
-                  <span
-                    aria-hidden
-                    className={cn(
-                      'flex h-4 w-7 shrink-0 items-center rounded-full bg-input p-0.5 transition-colors',
-                      rulerVisible && 'bg-primary'
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        'size-3 rounded-full bg-background shadow-sm transition-transform',
-                        rulerVisible && 'translate-x-3'
-                      )}
-                    />
-                  </span>
-                </button>
-                <button
-                  className="flex h-8 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:hidden"
-                  data-slot="ink-laser-tool-mobile"
-                  onClick={() => setKind('laser', false)}
-                  onMouseDown={keepFocus}
-                  title="Laser (K)"
-                  type="button"
-                >
-                  <ZapIcon className="size-4" />
-                  Laser pointer
-                </button>
-                <button
-                  aria-pressed={fingerDraws}
-                  className="flex h-8 items-center justify-between gap-3 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:text-accent-foreground"
-                  data-slot="ink-finger-draws-toggle"
-                  onClick={() =>
-                    editor.plugin(InkPlugin).api.setFingerDraws(!fingerDraws)
-                  }
-                  onMouseDown={keepFocus}
-                  title="Let finger touches draw instead of scrolling"
-                  type="button"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <HandIcon className="size-4" />
-                    Finger draws
-                  </span>
-                  <span
-                    aria-hidden
-                    className={cn(
-                      'flex h-4 w-7 shrink-0 items-center rounded-full bg-input p-0.5 transition-colors',
-                      fingerDraws && 'bg-primary'
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        'size-3 rounded-full bg-background shadow-sm transition-transform',
-                        fingerDraws && 'translate-x-3'
-                      )}
-                    />
-                  </span>
-                </button>
-              </div>
-            )}
-          </FloatingPopoverContent>
-        </FloatingPopover>
+          onPickLaser={() => setKind('laser', false)}
+        />
       </div>
     </div>
   );

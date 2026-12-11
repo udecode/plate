@@ -413,15 +413,33 @@ const getRefusedItems = (editor: Editor) => {
   );
 };
 
-export function InsertBlockSheet({
+type MobileBottomSheetClose = (options?: { focusEditor?: boolean }) => void;
+
+const MobileBottomSheetCloseContext =
+  React.createContext<MobileBottomSheetClose>(() => {});
+
+export function useMobileBottomSheetClose() {
+  return React.useContext(MobileBottomSheetCloseContext);
+}
+
+export function MobileBottomSheet({
+  children,
+  dataSlot,
+  description,
   open,
+  subtitle,
+  title,
   onOpenChange,
 }: {
+  children?: React.ReactNode;
+  dataSlot: string;
+  description: string;
   open: boolean;
+  subtitle?: React.ReactNode;
+  title: string;
   onOpenChange: (open: boolean) => void;
 }) {
   const editor = useEditor();
-  const readOnly = useEditorReadOnly();
   const pendingFocusRef = React.useRef(false);
   useToolbarOverlayHold(open);
 
@@ -434,25 +452,23 @@ export function InsertBlockSheet({
     }
   }, [editor, open]);
 
-  const mediaUrlInstalled = editor.plugin(MediaUrlPlugin).installed;
-  const localUrlDialog = useLocalMediaUrlDialog();
-  const groups = getGroups(editor, (plugin) => {
-    const mediaUrl = editor.plugin(MediaUrlPlugin);
-
-    if (mediaUrl.installed) {
-      mediaUrl.api.open(plugin, { select: true });
-    } else {
-      localUrlDialog.open(plugin, { select: true });
-    }
-  });
-  const refused = useEditorSelector(open ? getRefusedItems : getNoRefusedItems);
+  const close: MobileBottomSheetClose = React.useCallback(
+    ({ focusEditor = false } = {}) => {
+      if (focusEditor) pendingFocusRef.current = true;
+      onOpenChange(false);
+      if (focusEditor && !editor.read.view.isReadOnly()) {
+        editor.api.dom.focus();
+      }
+    },
+    [editor, onOpenChange]
+  );
 
   return (
-    <>
-      <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      {open ? (
         <SheetContent
           className="ignore-click-outside/toolbar z-60 flex max-h-[75dvh] flex-col gap-0 rounded-t-2xl p-0 pb-[env(safe-area-inset-bottom)]"
-          data-slot="insert-block-sheet"
+          data-slot={dataSlot}
           showCloseButton={false}
           side="bottom"
         >
@@ -461,11 +477,16 @@ export function InsertBlockSheet({
             className="mx-auto mt-2 mb-1 h-1 w-9 shrink-0 rounded-full bg-muted-foreground/30"
           />
           <div className="flex items-center justify-between border-b border-border/60 px-4 py-2">
-            <SheetTitle className="text-sm font-semibold">
-              Insert block
-            </SheetTitle>
+            <div className="min-w-0">
+              <SheetTitle className="text-sm font-semibold">{title}</SheetTitle>
+              {subtitle ? (
+                <p className="truncate text-xs text-muted-foreground">
+                  {subtitle}
+                </p>
+              ) : null}
+            </div>
             <SheetDescription className="sr-only">
-              Choose a block or element to insert into the document
+              {description}
             </SheetDescription>
             <button
               className="rounded-md px-2 py-1 text-sm font-medium text-muted-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-accent active:text-foreground"
@@ -475,64 +496,116 @@ export function InsertBlockSheet({
               Cancel
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
-            {groups.map(({ group, items }) => (
-              <section key={group} className="pt-3">
-                <div className="px-1 pb-1.5 text-xs font-medium text-muted-foreground">
-                  {group}
-                </div>
-                <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card">
-                  {items.map(
-                    ({
-                      focusEditor = true,
-                      icon,
-                      insert,
-                      label,
-                      value,
-                      onSelect,
-                    }) => {
-                      const disabled = readOnly || refused.includes(value);
-
-                      return (
-                        <button
-                          key={value}
-                          className="flex min-h-11 w-full items-center gap-3 px-3.5 text-left text-sm text-foreground transition-colors active:bg-accent disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
-                          disabled={disabled}
-                          type="button"
-                          onClick={() => {
-                            if (editor.read.view.isReadOnly()) return;
-
-                            if (insert) {
-                              if (focusEditor) pendingFocusRef.current = true;
-                              onOpenChange(false);
-                              editor.update((tx) => {
-                                insert(tx);
-                              });
-                              if (focusEditor) {
-                                editor.api.dom.focus();
-                              }
-                            } else {
-                              onOpenChange(false);
-                              onSelect?.();
-                            }
-                          }}
-                        >
-                          {icon}
-                          <span className="truncate">{label}</span>
-                        </button>
-                      );
-                    }
-                  )}
-                </div>
-              </section>
-            ))}
-          </div>
+          <MobileBottomSheetCloseContext value={close}>
+            {children}
+          </MobileBottomSheetCloseContext>
         </SheetContent>
-      </Sheet>
+      ) : null}
+    </Sheet>
+  );
+}
 
-      {mediaUrlInstalled ? null : (
+function InsertBlockSheetBody({
+  onOpenMediaUrl,
+}: {
+  onOpenMediaUrl: (plugin: MediaUrlTarget) => void;
+}) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const close = useMobileBottomSheetClose();
+  const groups = getGroups(editor, onOpenMediaUrl);
+  const refused = useEditorSelector(getRefusedItems);
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+      {groups.map(({ group, items }) => (
+        <section key={group} className="pt-3">
+          <div className="px-1 pb-1.5 text-xs font-medium text-muted-foreground">
+            {group}
+          </div>
+          <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card">
+            {items.map(
+              ({
+                focusEditor = true,
+                icon,
+                insert,
+                label,
+                value,
+                onSelect,
+              }) => {
+                const disabled = readOnly || refused.includes(value);
+
+                return (
+                  <button
+                    key={value}
+                    className="flex min-h-11 w-full items-center gap-3 px-3.5 text-left text-sm text-foreground transition-colors active:bg-accent disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+                    disabled={disabled}
+                    type="button"
+                    onClick={() => {
+                      if (editor.read.view.isReadOnly()) return;
+
+                      if (insert) {
+                        close({ focusEditor });
+                        editor.update((tx) => {
+                          insert(tx);
+                        });
+                        if (focusEditor) {
+                          editor.api.dom.focus();
+                        }
+                      } else {
+                        close();
+                        onSelect?.();
+                      }
+                    }}
+                  >
+                    {icon}
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              }
+            )}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+export function InsertBlockSheet({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const editor = useEditor();
+  const mediaUrlInstalled = editor.plugin(MediaUrlPlugin).installed;
+  const localUrlDialog = useLocalMediaUrlDialog();
+  const openMediaUrl = (plugin: MediaUrlTarget) => {
+    const mediaUrl = editor.plugin(MediaUrlPlugin);
+
+    if (mediaUrl.installed) {
+      mediaUrl.api.open(plugin, { select: true });
+    } else {
+      localUrlDialog.open(plugin, { select: true });
+    }
+  };
+
+  return (
+    <>
+      <MobileBottomSheet
+        dataSlot="insert-block-sheet"
+        description="Choose a block or element to insert into the document"
+        open={open}
+        title="Insert block"
+        onOpenChange={onOpenChange}
+      >
+        <InsertBlockSheetBody onOpenMediaUrl={openMediaUrl} />
+      </MobileBottomSheet>
+
+      {!mediaUrlInstalled && (open || localUrlDialog.props.open) ? (
         <MediaUrlAlertDialog {...localUrlDialog.props} />
-      )}
+      ) : null}
     </>
   );
 }

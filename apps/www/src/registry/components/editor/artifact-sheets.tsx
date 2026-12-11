@@ -1,14 +1,6 @@
 'use client';
 
-import {
-  BracesIcon,
-  Loader2Icon,
-  QuoteIcon,
-  RefreshCwIcon,
-  TableIcon,
-  Trash2Icon,
-  TriangleAlertIcon,
-} from 'lucide-react';
+import { BracesIcon, QuoteIcon, TableIcon, Trash2Icon } from 'lucide-react';
 import type { EditorApplicationSchema, PluginReference, Value } from 'platejs';
 import {
   createMemoryDatabaseStore,
@@ -21,13 +13,11 @@ import {
 } from 'platejs/database';
 import { DatabasePlugin } from 'platejs/database/react';
 import {
-  EditorContent,
   EditorRoot,
   useCreateEditor,
   useEditor,
   useEditorSelector,
 } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
@@ -63,6 +53,8 @@ import { canAutofill, useDatabaseAutofill } from './database-autofill';
 import { DatabaseRowProperties } from './database-row-properties';
 import { PlateAiIcon } from './plate-ai-icon';
 import { LedgerTableKit } from './records';
+import { SyncCanvasViewport } from './sync-status-indicator';
+import { renderUnknownElement } from './unknown-element';
 
 const SheetsContext = React.createContext<{
   openPage: (databaseId: string, rowId: string) => void;
@@ -535,9 +527,6 @@ function SheetsCanvasViewport({
   syncEnabled,
   title,
 }: Readonly<{ syncEnabled: boolean; title: string }>) {
-  const editor = useEditor();
-  const syncApi = useSyncApi(editor);
-  const status = useSyncStatus(syncApi ? editor : null);
   const hasSheetContent = useEditorSelector(
     (current) =>
       current.read
@@ -549,98 +538,20 @@ function SheetsCanvasViewport({
         ),
     { dependsOn: 'document' }
   );
-  const [recovering, setRecovering] = React.useState(false);
-
-  const isStopped = Boolean(
-    syncEnabled && syncApi && status.connection === 'stopped'
-  );
-  const isWaitingForSheet = Boolean(
-    syncEnabled && syncApi && !isStopped && !hasSheetContent
-  );
-
-  const handleRecover = async () => {
-    if (!syncApi || recovering) return;
-    setRecovering(true);
-    try {
-      await syncApi.recover();
-    } finally {
-      setRecovering(false);
-    }
-  };
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-      {isStopped ? (
-        <div
-          className="m-4 flex min-h-[360px] flex-1 items-center justify-center rounded-xl border border-dashed bg-muted/15 p-6 sm:m-5"
-          data-slot="sheets-recovery-state"
-          role="status"
-        >
-          <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-xl border bg-card p-6 text-center shadow-xs">
-            <div className="flex size-10 items-center justify-center rounded-full border bg-muted text-foreground">
-              <TriangleAlertIcon className="size-4" />
-            </div>
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-foreground">
-                Sheet sync paused
-              </p>
-              <p className="text-xs text-pretty text-muted-foreground">
-                {SHEET_STOP_MESSAGES[status.stoppedReason ?? ''] ??
-                  'Live sync stopped unexpectedly. Recover to reconnect.'}
-              </p>
-            </div>
-            {status.stoppedReason === 'protocol' ? (
-              <Button
-                className="extend-touch-target gap-1.5"
-                data-sync-action="canvas-refresh"
-                onClick={() => {
-                  if (typeof window !== 'undefined') {
-                    window.location.reload();
-                  }
-                }}
-                size="sm"
-                type="button"
-              >
-                <RefreshCwIcon className="size-3.5" />
-                Refresh
-              </Button>
-            ) : status.stoppedReason === 'unservable' ? null : (
-              <Button
-                className="extend-touch-target gap-1.5"
-                data-sync-action="canvas-recover"
-                disabled={recovering}
-                onClick={() => {
-                  void handleRecover();
-                }}
-                size="sm"
-                type="button"
-              >
-                <RefreshCwIcon className="size-3.5" />
-                {recovering ? 'Recovering…' : 'Recover'}
-              </Button>
-            )}
-          </div>
-        </div>
-      ) : isWaitingForSheet ? (
-        <div
-          className="m-4 flex min-h-[360px] flex-1 items-center justify-center rounded-xl border bg-muted/15 p-6 text-xs text-muted-foreground sm:m-5"
-          data-slot="sheets-connecting-state"
-          role="status"
-        >
-          <div className="inline-flex items-center gap-2">
-            <Loader2Icon className="size-4 animate-spin" />
-            <span>Connecting sheet…</span>
-          </div>
-        </div>
-      ) : null}
-      <EditorContent
-        aria-label={title}
-        className={cn(
-          'mx-auto min-h-full w-full max-w-5xl min-w-0 px-5 py-5 ps-11 text-[15px] leading-7 outline-none sm:px-10 sm:py-8 sm:ps-14 [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground',
-          (isStopped || isWaitingForSheet) && 'sr-only'
-        )}
-      />
-    </div>
+    <SyncCanvasViewport
+      ariaLabel={title}
+      cardClassName="m-4 sm:m-5"
+      connectingLabel="Connecting sheet…"
+      connectingSlot="sheets-connecting-state"
+      contentClassName="mx-auto min-h-full w-full max-w-5xl min-w-0 px-5 py-5 ps-11 text-[15px] leading-7 outline-none sm:px-10 sm:py-8 sm:ps-14 [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground"
+      hasContent={hasSheetContent}
+      messages={SHEET_STOP_MESSAGES}
+      pausedTitle="Sheet sync paused"
+      recoverySlot="sheets-recovery-state"
+      syncEnabled={syncEnabled}
+    />
   );
 }
 
@@ -717,7 +628,7 @@ export function ArtifactSheetsWorkspace({
 
   return (
     <SheetsContext value={context}>
-      <EditorRoot editor={editor}>
+      <EditorRoot editor={editor} renderUnknownElement={renderUnknownElement}>
         <div
           className={cn(
             'flex h-full min-h-0 flex-col bg-background',

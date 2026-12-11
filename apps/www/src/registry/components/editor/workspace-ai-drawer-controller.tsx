@@ -25,6 +25,7 @@ import {
   type WorkspaceAiApprovalMode,
   type WorkspaceContextPage,
 } from 'platejs/ai/workspace';
+import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { type Editor, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -91,7 +92,6 @@ import {
   dedupe,
   groupThreads,
   listPageBlocks,
-  matchesShortcut,
   mentionRefs,
   newId,
   pageItem,
@@ -351,7 +351,12 @@ export function useWorkspaceAiDrawerController({
     if (embedded || openShortcut === false) return undefined;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !matchesShortcut(event, openShortcut)) {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        isComposingKeyEvent(event) ||
+        !isHotkey(openShortcut, event)
+      ) {
         return;
       }
       event.preventDefault();

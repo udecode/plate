@@ -20,6 +20,7 @@ import {
   LockOpenIcon,
   MessageSquareTextIcon,
   MoreHorizontalIcon,
+  OutdentIcon,
   PlusIcon,
   RemoveFormattingIcon,
   ScissorsIcon,
@@ -64,12 +65,6 @@ import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from '@/components/ui/sheet';
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -83,20 +78,28 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
-import { useToolbarOverlayHold } from '@/registry/components/editor/toolbar-overlay';
+import { hasTableCellSelection } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
 import { AIToolbarButton } from './ai-toolbar-button';
+import {
+  BlockMenuFooter,
+  copyBlockLink,
+  formatBlockTypeLabel,
+  readMenuBlocks,
+} from './block-meta';
 import { createCommentValue } from './comment';
 import { CommentToolbarButton } from './comment-toolbar-button';
-import { BlockMenuFooter, copyBlockLink, formatBlockTypeLabel } from './dnd';
 import { useEditorActionGuard } from './editor';
 import { InlineEquationToolbarButton } from './equation-toolbar-button';
 import { FloatingToolbar, useIsKeyboardToolbar } from './floating-toolbar';
 import { TextColorToolbarButton } from './font-color-toolbar-button';
 import { RedoToolbarButton, UndoToolbarButton } from './history-toolbar-button';
-import { OutdentToolbarButton } from './indent-toolbar-button';
-import { InsertBlockSheet } from './insert-toolbar-button';
+import {
+  InsertBlockSheet,
+  MobileBottomSheet,
+  useMobileBottomSheetClose,
+} from './insert-toolbar-button';
 import { LinkToolbarButton } from './link-toolbar-button';
 import { MarkToolbarButton } from './mark-toolbar-button';
 import { SuggestionToolbarButton } from './suggestion-toolbar-button';
@@ -114,31 +117,28 @@ const ALIGNMENTS = [
   { icon: <AlignJustifyIcon />, label: 'Justify', value: 'justify' },
 ] as const;
 
-const readTargetBlocks = (editor: Editor) => {
-  const dnd = editor.plugin(BaseDndPlugin);
-
-  if (dnd.installed) return dnd.read.menuBlocks();
-  if (editor.read.selection.nodeMode()) return editor.read.selection.nodes();
-  if (!editor.read.selection()) return [];
-
-  return editor.read.nodes.blocks({ mode: 'highest' });
-};
-
 const readPrimaryBlock = (editor: Editor): Element | null => {
-  const node = readTargetBlocks(editor)[0]?.[0];
+  const node = readMenuBlocks(editor)[0]?.[0];
 
   return ElementApi.isElement(node) ? node : null;
 };
 
-const blockSelectionOf = (
-  editor: Editor,
-  keys: readonly NodeKey[]
-): NodeSelection | null => {
-  const [first, ...rest] = keys.flatMap((key) => {
-    const path = editor.read.nodes.path(key);
+const readBlockSelection = (editor: Editor): NodeSelection | null => {
+  const primary = readPrimaryBlock(editor);
 
-    return path ? [path] : [];
-  });
+  if (!primary) return null;
+
+  const dnd = editor.plugin(BaseDndPlugin);
+
+  if (dnd.installed) return dnd.read.blockSelection(primary);
+
+  const [first, ...rest] = editor.read.transfer
+    .nodes({ node: primary })
+    .flatMap((key) => {
+      const path = editor.read.nodes.path(key);
+
+      return path ? [path] : [];
+    });
 
   return first ? SelectionApi.nodes([first, ...rest], { mode: 'block' }) : null;
 };
@@ -156,10 +156,11 @@ type MobileBlockActionsSnapshot = Readonly<{
   selection: NodeSelection | null;
 }>;
 
+// Call on demand when the block-actions sheet opens, never inside render selectors.
 const readMobileBlockActions = (
   editor: Editor
 ): MobileBlockActionsSnapshot | null => {
-  const blocks = readTargetBlocks(editor);
+  const blocks = readMenuBlocks(editor);
   const primary = blocks[0]?.[0];
 
   if (!ElementApi.isElement(primary)) return null;
@@ -189,39 +190,25 @@ const readMobileBlockActions = (
   }
 
   const keys = editor.read.transfer.nodes({ node: primary });
-  const selection = blockSelectionOf(editor, keys);
+  const selection = readBlockSelection(editor);
   const locked = lock.installed && lock.read.containsLocked(keys);
-  const admits = (to: 'next' | 'previous') =>
-    !locked &&
-    keys.length > 0 &&
-    editor.read.transfer.check({ nodes: keys, to }).admitted;
 
   return {
-    canDuplicate:
-      Boolean(selection) &&
-      editor.can((tx) => {
-        if (selection) tx.blocks.duplicate({ at: selection });
-      }),
-    canMoveDown: admits('next'),
-    canMoveUp: admits('previous'),
-    canRemove:
+    canDuplicate: Boolean(selection),
+    canMoveDown:
       !locked &&
-      Boolean(selection) &&
-      editor.can((tx) => {
-        if (selection) tx.nodes.remove({ at: selection });
-      }),
+      keys.length > 0 &&
+      editor.read.transfer.check({ nodes: keys, to: 'next' }).admitted,
+    canMoveUp:
+      !locked &&
+      keys.length > 0 &&
+      editor.read.transfer.check({ nodes: keys, to: 'previous' }).admitted,
+    canRemove: !locked && Boolean(selection),
     element: primary,
     keys,
     label,
     lockInstalled: lock.installed,
-    lockState:
-      !lock.installed || keys.length === 0
-        ? 'none'
-        : keys.every((key) => lock.read.isLocked(key))
-          ? keys.some((key) => lock.read.isOwnLocked(key))
-            ? 'own'
-            : 'inherited'
-          : 'none',
+    lockState: locked ? 'own' : 'none',
     selection,
   };
 };
@@ -234,10 +221,7 @@ const moveCurrentBlock = (
   if (editor.read.view.isReadOnly()) return;
 
   const primary = readPrimaryBlock(editor);
-
-  if (!primary) return;
-
-  const keys = editor.read.transfer.nodes({ node: primary });
+  const keys = primary ? editor.read.transfer.nodes({ node: primary }) : [];
 
   if (keys.length === 0) return;
 
@@ -314,54 +298,44 @@ function CollaborationToolbarGroup() {
   );
 }
 
-function MobileIndentButton() {
+function MobileIndentToolbarButton({ direction }: { direction: 'in' | 'out' }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const indent = editor.plugin(IndentPlugin);
 
   if (!indent.installed) return null;
 
+  const label = direction === 'in' ? 'Indent' : 'Outdent';
+
   return (
     <ToolbarButton
-      aria-label="Indent"
+      aria-label={label}
       disabled={readOnly}
-      tooltip="Indent"
+      tooltip={label}
       onClick={() => {
         if (editor.read.view.isReadOnly()) return;
 
-        indent.update.increase();
+        if (direction === 'in') indent.update.increase();
+        else indent.update.decrease();
         editor.api.dom.focus();
       }}
     >
-      <IndentIcon className="[&:dir(rtl)]:-scale-x-100" />
+      {direction === 'in' ? (
+        <IndentIcon className="[&:dir(rtl)]:-scale-x-100" />
+      ) : (
+        <OutdentIcon className="[&:dir(rtl)]:-scale-x-100" />
+      )}
     </ToolbarButton>
   );
 }
 
-function MobileBlockActionsSheet({
-  open,
-  onOpenChange,
+function MobileBlockActionsSheetBody({
+  snapshot,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  snapshot: MobileBlockActionsSnapshot;
 }) {
   const editor = useEditor();
-  const pendingFocusRef = React.useRef(false);
-  useToolbarOverlayHold(open);
-
-  React.useEffect(() => {
-    if (open || !pendingFocusRef.current) return;
-
-    pendingFocusRef.current = false;
-    if (!editor.read.view.isReadOnly()) {
-      editor.api.dom.focus();
-    }
-  }, [editor, open]);
-
-  const snapshot = useEditorSelector(
-    (current) => (open ? readMobileBlockActions(current) : null),
-    { dependsOn: ['document', 'selection'] }
-  );
+  const close = useMobileBottomSheetClose();
 
   const runAndClose = (
     action: () => void,
@@ -369,8 +343,7 @@ function MobileBlockActionsSheet({
   ) => {
     if (editor.read.view.isReadOnly()) return;
 
-    if (focusEditor) pendingFocusRef.current = true;
-    onOpenChange(false);
+    close({ focusEditor });
     action();
     if (focusEditor) {
       editor.api.dom.focus();
@@ -378,8 +351,6 @@ function MobileBlockActionsSheet({
   };
 
   const setLocked = (locked: boolean) => {
-    if (!snapshot) return;
-
     runAndClose(() => {
       editor.update((tx) => {
         const lock = tx.plugin(BaseLockPlugin);
@@ -396,185 +367,194 @@ function MobileBlockActionsSheet({
     'flex min-h-11 w-full items-center gap-3 px-3.5 text-left text-sm text-foreground transition-colors active:bg-accent disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground';
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        className="ignore-click-outside/toolbar z-60 flex max-h-[75dvh] flex-col gap-0 rounded-t-2xl p-0 pb-[env(safe-area-inset-bottom)]"
-        data-slot="mobile-block-actions-sheet"
-        showCloseButton={false}
-        side="bottom"
-      >
-        <div
-          aria-hidden
-          className="mx-auto mt-2 mb-1 h-1 w-9 shrink-0 rounded-full bg-muted-foreground/30"
-        />
-        <div className="flex items-center justify-between border-b border-border/60 px-4 py-2">
-          <div className="min-w-0">
-            <SheetTitle className="text-sm font-semibold">Actions</SheetTitle>
-            {snapshot && (
-              <p className="truncate text-xs text-muted-foreground">
-                {snapshot.label}
-              </p>
-            )}
-          </div>
-          <SheetDescription className="sr-only">
-            Actions for the selected block
-          </SheetDescription>
-          <button
-            className="rounded-md px-2 py-1 text-sm font-medium text-muted-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-accent active:text-foreground"
-            type="button"
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </button>
-        </div>
+    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
+      <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card">
+        <button
+          className={rowClass}
+          type="button"
+          onClick={() =>
+            runAndClose(
+              () => insertBlockAfterElement(editor, snapshot.element),
+              { focusEditor: true }
+            )
+          }
+        >
+          <PlusIcon />
+          <span>Insert below</span>
+        </button>
+        <button
+          className={rowClass}
+          disabled={!snapshot.canMoveUp}
+          type="button"
+          onClick={() =>
+            runAndClose(() =>
+              editor.api.transfer.move({
+                announce: 'Moved up',
+                nodes: snapshot.keys,
+                to: 'previous',
+              })
+            )
+          }
+        >
+          <ArrowUpIcon />
+          <span>Move up</span>
+        </button>
+        <button
+          className={rowClass}
+          disabled={!snapshot.canMoveDown}
+          type="button"
+          onClick={() =>
+            runAndClose(() =>
+              editor.api.transfer.move({
+                announce: 'Moved down',
+                nodes: snapshot.keys,
+                to: 'next',
+              })
+            )
+          }
+        >
+          <ArrowDownIcon />
+          <span>Move down</span>
+        </button>
+      </div>
 
-        {snapshot && (
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
-            <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card">
-              <button
-                className={rowClass}
-                type="button"
-                onClick={() =>
-                  runAndClose(
-                    () => insertBlockAfterElement(editor, snapshot.element),
-                    { focusEditor: true }
-                  )
-                }
-              >
-                <PlusIcon />
-                <span>Insert below</span>
-              </button>
-              <button
-                className={rowClass}
-                disabled={!snapshot.canMoveUp}
-                type="button"
-                onClick={() =>
-                  runAndClose(() =>
-                    editor.api.transfer.move({
-                      announce: 'Moved up',
-                      nodes: snapshot.keys,
-                      to: 'previous',
-                    })
-                  )
-                }
-              >
-                <ArrowUpIcon />
-                <span>Move up</span>
-              </button>
-              <button
-                className={rowClass}
-                disabled={!snapshot.canMoveDown}
-                type="button"
-                onClick={() =>
-                  runAndClose(() =>
-                    editor.api.transfer.move({
-                      announce: 'Moved down',
-                      nodes: snapshot.keys,
-                      to: 'next',
-                    })
-                  )
-                }
-              >
-                <ArrowDownIcon />
-                <span>Move down</span>
-              </button>
-            </div>
+      <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card">
+        <button
+          className={rowClass}
+          type="button"
+          onClick={() =>
+            runAndClose(() => {
+              void copyBlockLink(editor, snapshot.element);
+            })
+          }
+        >
+          <Link2Icon />
+          <span>Copy link to block</span>
+        </button>
+        <button
+          className={rowClass}
+          disabled={!snapshot.canDuplicate}
+          type="button"
+          onClick={() =>
+            runAndClose(() => {
+              const at = snapshot.selection;
 
-            <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card">
-              <button
-                className={rowClass}
-                type="button"
-                onClick={() =>
-                  runAndClose(() => {
-                    void copyBlockLink(editor, snapshot.element);
-                  })
-                }
-              >
-                <Link2Icon />
-                <span>Copy link to block</span>
-              </button>
-              <button
-                className={rowClass}
-                disabled={!snapshot.canDuplicate}
-                type="button"
-                onClick={() =>
-                  runAndClose(() => {
-                    const at = snapshot.selection;
+              if (at) {
+                editor.update((tx) => {
+                  tx.blocks.duplicate({ at });
+                });
+              }
+            })
+          }
+        >
+          <CopyIcon />
+          <span>Duplicate</span>
+        </button>
+        <button
+          className={rowClass}
+          disabled={!snapshot.canRemove}
+          type="button"
+          onClick={() =>
+            runAndClose(() => {
+              void editor.api.dom.clipboard.cut({ at: snapshot.keys });
+            })
+          }
+        >
+          <ScissorsIcon />
+          <span>Cut</span>
+        </button>
+        {snapshot.lockInstalled &&
+          (snapshot.lockState === 'own' ? (
+            <button
+              className={rowClass}
+              type="button"
+              onClick={() => setLocked(false)}
+            >
+              <LockOpenIcon />
+              <span>Unlock block</span>
+            </button>
+          ) : snapshot.lockState === 'inherited' ? (
+            <button className={rowClass} disabled type="button">
+              <LockIcon />
+              <span>Locked by parent</span>
+            </button>
+          ) : (
+            <button
+              className={rowClass}
+              type="button"
+              onClick={() => setLocked(true)}
+            >
+              <LockIcon />
+              <span>Lock block</span>
+            </button>
+          ))}
+        <button
+          className="flex min-h-11 w-full items-center gap-3 px-3.5 text-left text-sm text-destructive transition-colors active:bg-destructive/10 disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0"
+          disabled={!snapshot.canRemove}
+          type="button"
+          onClick={() =>
+            runAndClose(() => {
+              if (snapshot.selection) {
+                editor.update.nodes.remove({ at: snapshot.selection });
+              }
+            })
+          }
+        >
+          <Trash2Icon />
+          <span>Delete</span>
+        </button>
+      </div>
 
-                    if (at) {
-                      editor.update((tx) => {
-                        tx.blocks.duplicate({ at });
-                      });
-                    }
-                  })
-                }
-              >
-                <CopyIcon />
-                <span>Duplicate</span>
-              </button>
-              <button
-                className={rowClass}
-                disabled={!snapshot.canRemove}
-                type="button"
-                onClick={() =>
-                  runAndClose(() => {
-                    void editor.api.dom.clipboard.cut({ at: snapshot.keys });
-                  })
-                }
-              >
-                <ScissorsIcon />
-                <span>Cut</span>
-              </button>
-              {snapshot.lockInstalled &&
-                (snapshot.lockState === 'own' ? (
-                  <button
-                    className={rowClass}
-                    type="button"
-                    onClick={() => setLocked(false)}
-                  >
-                    <LockOpenIcon />
-                    <span>Unlock block</span>
-                  </button>
-                ) : snapshot.lockState === 'inherited' ? (
-                  <button className={rowClass} disabled type="button">
-                    <LockIcon />
-                    <span>Locked by parent</span>
-                  </button>
-                ) : (
-                  <button
-                    className={rowClass}
-                    type="button"
-                    onClick={() => setLocked(true)}
-                  >
-                    <LockIcon />
-                    <span>Lock block</span>
-                  </button>
-                ))}
-              <button
-                className="flex min-h-11 w-full items-center gap-3 px-3.5 text-left text-sm text-destructive transition-colors active:bg-destructive/10 disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0"
-                disabled={!snapshot.canRemove}
-                type="button"
-                onClick={() =>
-                  runAndClose(() => {
-                    if (snapshot.selection) {
-                      editor.update.nodes.remove({ at: snapshot.selection });
-                    }
-                  })
-                }
-              >
-                <Trash2Icon />
-                <span>Delete</span>
-              </button>
-            </div>
-
-            <div className="overflow-hidden rounded-xl border border-border/60 bg-card px-1 py-1 [&_[data-slot=block-menu-footer]]:mx-0 [&_[data-slot=block-menu-footer]]:mt-0 [&_[data-slot=block-menu-footer]]:border-t-0">
-              <BlockMenuFooter />
-            </div>
-          </div>
-        )}
-      </SheetContent>
-    </Sheet>
+      <div className="overflow-hidden rounded-xl border border-border/60 bg-card px-1 py-1 [&_[data-slot=block-menu-footer]]:mx-0 [&_[data-slot=block-menu-footer]]:mt-0 [&_[data-slot=block-menu-footer]]:border-t-0">
+        <BlockMenuFooter />
+      </div>
+    </div>
   );
+}
+
+function MobileBlockActionsSheetOpen({
+  onOpenChange,
+}: {
+  onOpenChange: (open: boolean) => void;
+}) {
+  const snapshot = useEditorSelector(readMobileBlockActions, {
+    dependsOn: ['structure', 'selection', 'properties'],
+  });
+
+  return (
+    <MobileBottomSheet
+      dataSlot="mobile-block-actions-sheet"
+      description="Actions for the selected block"
+      open
+      subtitle={snapshot?.label}
+      title="Actions"
+      onOpenChange={onOpenChange}
+    >
+      {snapshot ? <MobileBlockActionsSheetBody snapshot={snapshot} /> : null}
+    </MobileBottomSheet>
+  );
+}
+
+function MobileBlockActionsSheet({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  if (!open) {
+    return (
+      <MobileBottomSheet
+        dataSlot="mobile-block-actions-sheet"
+        description="Actions for the selected block"
+        open={false}
+        title="Actions"
+        onOpenChange={onOpenChange}
+      />
+    );
+  }
+
+  return <MobileBlockActionsSheetOpen onOpenChange={onOpenChange} />;
 }
 
 function MobileKeyboardToolbarButtons() {
@@ -586,25 +566,60 @@ function MobileKeyboardToolbarButtons() {
     (current) => current.plugin(AIPlugin).installed,
     { dependsOn: 'configuration' }
   );
-  const selectionMode = useEditorSelector(
+  const selectionState = useEditorSelector(
     (current) => {
-      if (current.read.selection.nodes().length > 0) return 'node' as const;
+      const nodes = current.read.selection.nodes();
+
+      if (nodes.length > 0 && !hasTableCellSelection(current)) {
+        const first = nodes[0]?.[0];
+        const primaryKey = ElementApi.isElement(first)
+          ? current.key(first)
+          : null;
+
+        return {
+          hasBlock: primaryKey !== null,
+          mode: 'node' as const,
+          primaryKey,
+          selectionKey: nodes.map(([node]) => current.key(node)).join(','),
+        };
+      }
 
       const selection = current.read.selection();
+      const primary = readPrimaryBlock(current);
+      const primaryKey = primary ? current.key(primary) : null;
 
-      return selection && RangeApi.isExpanded(selection)
-        ? ('format' as const)
-        : ('block' as const);
+      return {
+        hasBlock: primaryKey !== null,
+        mode:
+          selection && RangeApi.isExpanded(selection)
+            ? ('format' as const)
+            : ('block' as const),
+        primaryKey,
+        selectionKey: primaryKey ?? '',
+      };
     },
-    { dependsOn: 'selection' }
+    {
+      dependsOn: 'selection',
+      equalityFn: (a, b) =>
+        a.hasBlock === b.hasBlock &&
+        a.mode === b.mode &&
+        a.primaryKey === b.primaryKey &&
+        a.selectionKey === b.selectionKey,
+    }
   );
+  const {
+    hasBlock,
+    mode: selectionMode,
+    primaryKey,
+    selectionKey,
+  } = selectionState;
   const blockControls = useEditorSelector(
     (current) => {
-      if (current.read.view.isReadOnly()) {
+      if (readOnly || !primaryKey || !selectionKey) {
         return {
           canMoveDown: false,
           canMoveUp: false,
-          hasBlock: false,
+          isLocked: false,
         };
       }
 
@@ -614,50 +629,33 @@ function MobileKeyboardToolbarButtons() {
         return {
           canMoveDown: false,
           canMoveUp: false,
-          hasBlock: false,
+          isLocked: false,
         };
       }
 
       const keys = current.read.transfer.nodes({ node: primary });
       const lock = current.plugin(BaseLockPlugin);
-      const locked =
+      const isLocked =
         keys.length > 0 && lock.installed && lock.read.containsLocked(keys);
 
       return {
         canMoveDown:
-          !locked &&
+          !isLocked &&
           keys.length > 0 &&
           current.read.transfer.check({ nodes: keys, to: 'next' }).admitted,
         canMoveUp:
-          !locked &&
+          !isLocked &&
           keys.length > 0 &&
           current.read.transfer.check({ nodes: keys, to: 'previous' }).admitted,
-        hasBlock: true,
+        isLocked,
       };
     },
     {
-      dependsOn: ['document', 'selection'],
+      dependsOn: ['structure', 'properties'],
       equalityFn: (a, b) =>
         a.canMoveDown === b.canMoveDown &&
         a.canMoveUp === b.canMoveUp &&
-        a.hasBlock === b.hasBlock,
-    }
-  );
-  const nodeActions = useEditorSelector(
-    (current) => {
-      if (selectionMode !== 'node' || current.read.view.isReadOnly()) {
-        return null;
-      }
-
-      return readMobileBlockActions(current);
-    },
-    {
-      dependsOn: ['document', 'selection'],
-      equalityFn: (a, b) =>
-        a?.canDuplicate === b?.canDuplicate &&
-        a?.canRemove === b?.canRemove &&
-        a?.canMoveUp === b?.canMoveUp &&
-        a?.canMoveDown === b?.canMoveDown,
+        a.isLocked === b.isLocked,
     }
   );
 
@@ -706,10 +704,10 @@ function MobileKeyboardToolbarButtons() {
               </ToolbarButton>
               <ToolbarButton
                 aria-label="Duplicate block"
-                disabled={!nodeActions?.canDuplicate}
+                disabled={!hasBlock}
                 tooltip="Duplicate block"
                 onClick={() => {
-                  const at = readMobileBlockActions(editor)?.selection;
+                  const at = readBlockSelection(editor);
 
                   if (at) {
                     editor.update((tx) => {
@@ -723,13 +721,13 @@ function MobileKeyboardToolbarButtons() {
               <ToolbarButton
                 aria-label="Delete block"
                 className="text-destructive hover:text-destructive"
-                disabled={!nodeActions?.canRemove}
+                disabled={!hasBlock || blockControls.isLocked}
                 tooltip="Delete block"
                 onClick={() => {
-                  const actions = readMobileBlockActions(editor);
+                  const at = readBlockSelection(editor);
 
-                  if (actions?.selection) {
-                    editor.update.nodes.remove({ at: actions.selection });
+                  if (at) {
+                    editor.update.nodes.remove({ at });
                   }
                 }}
               >
@@ -798,8 +796,8 @@ function MobileKeyboardToolbarButtons() {
               </ToolbarGroup>
 
               <ToolbarGroup>
-                <OutdentToolbarButton />
-                <MobileIndentButton />
+                <MobileIndentToolbarButton direction="out" />
+                <MobileIndentToolbarButton direction="in" />
               </ToolbarGroup>
 
               <ToolbarGroup>
@@ -821,7 +819,7 @@ function MobileKeyboardToolbarButtons() {
             aria-expanded={actionsOpen}
             aria-haspopup="dialog"
             aria-label="Block actions"
-            disabled={!blockControls.hasBlock}
+            disabled={!hasBlock}
             tooltip="Block actions"
             onClick={() => setActionsOpen(true)}
           >

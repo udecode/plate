@@ -16,7 +16,7 @@ export type UnknownElementProps = RenderUnknownElementProps &
 const hasAttachedChildRoots = (
   element: RenderUnknownElementProps['element']
 ): boolean => {
-  const { childRoots } = element as Readonly<{ childRoots?: unknown }>;
+  const childRoots = 'childRoots' in element ? element.childRoots : undefined;
 
   return (
     typeof childRoots === 'object' &&
@@ -46,10 +46,7 @@ export function UnknownElement({
   const hasChildRoots = hasAttachedChildRoots(element);
   const actionHint = hasChildRoots ? 'Refresh to delete' : 'Refresh to edit';
   const handleRefresh = onRefresh ?? reloadPage;
-  const { className: attrClassName, ...restAttributes } = attributes as Record<
-    string,
-    unknown
-  > & { className?: string };
+  const { className: attrClassName, ...restAttributes } = attributes;
 
   if (inline) {
     return (

@@ -43,6 +43,9 @@ const DIGITIZED_MODES = [
   { label: 'Show', value: 'show' },
 ] as const satisfies ReadonlyArray<{ label: string; value: InkDigitizedMode }>;
 
+const sameStringArray = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+
 export function InkSwitchToolbarButton() {
   const editor = useEditor();
 
@@ -64,17 +67,27 @@ function InkSwitchToolbarButtonInner() {
   const printInk = useViewStore(InkPlugin, (state) => state.printInk);
   const replaying = useViewStore(InkPlugin, (state) => state.replaying);
   const hasVisibleMarks = useEditorSelector(
-    (current) => current.plugin(BaseInkPlugin).read.marks().length > 0
+    (current) => {
+      const ink = current.plugin(BaseInkPlugin);
+      const raw =
+        digitizedMode === 'hide' ? ink.read.shownMarks() : ink.read.marks();
+
+      return raw.some((mark) => !hiddenAuthors.includes(mark.author));
+    },
+    { dependsOn: ['records', 'authored'] }
   );
-  const authors = useEditorSelector((current) => {
-    const names = new Set<string>();
+  const authors = useEditorSelector(
+    (current) => {
+      const names = new Set<string>();
 
-    for (const mark of current.plugin(BaseInkPlugin).read.marks()) {
-      if (mark.author) names.add(mark.author);
-    }
+      for (const mark of current.plugin(BaseInkPlugin).read.marks()) {
+        if (mark.author) names.add(mark.author);
+      }
 
-    return [...names].sort();
-  });
+      return [...names].sort();
+    },
+    { dependsOn: ['records', 'authored'], equalityFn: sameStringArray }
+  );
   const readOnly = useEditorSelector(
     (current) => {
       if (current.read.view.isReadOnly()) return true;
@@ -85,14 +98,17 @@ function InkSwitchToolbarButtonInner() {
     },
     { dependsOn: ['readOnly', 'authored'] }
   );
-  const hasRemovableDigitized = useEditorSelector((current) => {
-    const ink = current.plugin(BaseInkPlugin);
-    const shown = new Set(ink.read.shownMarks().map((mark) => mark.id));
+  const hasRemovableDigitized = useEditorSelector(
+    (current) => {
+      const ink = current.plugin(BaseInkPlugin);
+      const shown = new Set(ink.read.shownMarks().map((mark) => mark.id));
 
-    return ink.read
-      .marks()
-      .some((mark) => !shown.has(mark.id) && ink.read.canRemoveMark(mark.id));
-  });
+      return ink.read
+        .marks()
+        .some((mark) => !shown.has(mark.id) && ink.read.canRemoveMark(mark.id));
+    },
+    { dependsOn: ['records', 'authored'] }
+  );
   const [open, setOpen] = React.useState(false);
   const [confirmDropOpen, setConfirmDropOpen] = React.useState(false);
 
@@ -183,7 +199,7 @@ function InkSwitchToolbarButtonInner() {
           )}
 
           <DropdownMenuItem
-            disabled={hidden || !hasVisibleMarks}
+            disabled={!replaying && (hidden || !hasVisibleMarks)}
             onSelect={() => {
               const ink = editor.plugin(InkPlugin).api;
 

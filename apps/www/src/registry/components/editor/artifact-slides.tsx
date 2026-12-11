@@ -211,32 +211,49 @@ function SlideFrame({
   className,
   counter,
   subtitle,
+  thumbnail = false,
 }: {
   readonly children: React.ReactNode;
   readonly className?: string;
   readonly counter: string;
   readonly subtitle: string;
+  readonly thumbnail?: boolean;
 }) {
+  const Tag = thumbnail ? 'span' : 'div';
+
   return (
-    <div
+    <Tag
+      aria-hidden={thumbnail || undefined}
       className={cn(
-        'relative aspect-video w-full min-w-0 shrink-0 overflow-hidden rounded-xl border bg-card @container',
+        'relative aspect-video w-full min-w-0 overflow-hidden border bg-card @container',
+        thumbnail
+          ? 'block rounded-md shadow-xs transition-colors'
+          : 'shrink-0 rounded-xl',
         className
       )}
-      data-slot="slide-frame"
+      data-slot={thumbnail ? undefined : 'slide-frame'}
     >
-      <div className="absolute inset-0 flex flex-col p-[5.5cqw]">
-        <div className="mb-[2.4cqw] flex shrink-0 items-center justify-between gap-[2cqw] text-[length:max(0.5625rem,1.8cqw)] leading-[1.25] text-muted-foreground">
+      <Tag className="absolute inset-0 flex flex-col p-[5.5cqw]">
+        <Tag
+          className={cn(
+            'mb-[2.4cqw] flex shrink-0 items-center justify-between gap-[2cqw] leading-[1.25] text-muted-foreground',
+            thumbnail ? 'text-[1.8cqw]' : 'text-[length:max(0.5625rem,1.8cqw)]'
+          )}
+        >
           <span className="min-w-0 truncate font-medium tracking-wider uppercase">
             {subtitle}
           </span>
           <span className="shrink-0 font-mono tabular-nums">{counter}</span>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          {children}
-        </div>
-      </div>
-    </div>
+        </Tag>
+        {thumbnail ? (
+          children
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {children}
+          </div>
+        )}
+      </Tag>
+    </Tag>
   );
 }
 
@@ -252,39 +269,30 @@ function SlideThumbnail({
   readonly total: number;
 }) {
   return (
-    <span
-      aria-hidden
-      className={cn(
-        'relative block aspect-video w-full min-w-0 overflow-hidden rounded-md border bg-card shadow-xs transition-colors @container',
+    <SlideFrame
+      className={
         selected
           ? 'border-primary/70 ring-2 ring-primary/40'
           : 'group-hover:border-foreground/25'
-      )}
+      }
+      counter={`${number} / ${total}`}
+      subtitle={slide.subtitle}
+      thumbnail
     >
-      <span className="absolute inset-0 flex flex-col p-[5.5cqw]">
-        <span className="mb-[2.4cqw] flex shrink-0 items-center justify-between gap-[2cqw] text-[1.8cqw] leading-[1.25] text-muted-foreground">
-          <span className="min-w-0 truncate font-medium tracking-wider uppercase">
-            {slide.subtitle}
-          </span>
-          <span className="shrink-0 font-mono tabular-nums">
-            {number} / {total}
-          </span>
+      {previewBlocks(slide.id, slide.document).map((block) => (
+        <span
+          className={cn(
+            'block py-[0.5cqw] break-words',
+            block.heading
+              ? 'mb-[1.6cqw] text-[5cqw] leading-[1.15] font-semibold tracking-tight text-foreground'
+              : 'text-[2.6cqw] leading-[1.45] text-foreground/90'
+          )}
+          key={block.key}
+        >
+          {block.text}
         </span>
-        {previewBlocks(slide.id, slide.document).map((block) => (
-          <span
-            className={cn(
-              'block py-[0.5cqw] break-words',
-              block.heading
-                ? 'mb-[1.6cqw] text-[5cqw] leading-[1.15] font-semibold tracking-tight text-foreground'
-                : 'text-[2.6cqw] leading-[1.45] text-foreground/90'
-            )}
-            key={block.key}
-          >
-            {block.text}
-          </span>
-        ))}
-      </span>
-    </span>
+      ))}
+    </SlideFrame>
   );
 }
 

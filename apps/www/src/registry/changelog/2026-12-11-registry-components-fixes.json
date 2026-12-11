@@ -1,0 +1,200 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-registry-components-fixes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-registry-components-fixes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Decouple floating toolbar mobile sheets, fix InkDock mobile flyout and highlighter lasso, fix sync unservable visibility, board mobile actions, and workspace AI shortcut matching",
+  "targets": [
+    {
+      "name": "block-meta",
+      "files": ["apps/www/src/registry/components/editor/block-meta.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "insert-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/insert-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-dock",
+      "files": ["apps/www/src/registry/components/editor/ink-dock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-switch-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ink-switch-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "sync-status-indicator",
+      "files": [
+        "apps/www/src/registry/components/editor/sync-status-indicator.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-sheets",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sheets-plugin.ts",
+        "apps/www/src/registry/components/editor/artifact-sheets.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-whiteboard",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-whiteboard.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "unknown-element",
+      "files": ["apps/www/src/registry/components/editor/unknown-element.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board",
+      "files": [
+        "apps/www/src/registry/components/editor/board-static.tsx",
+        "apps/www/src/registry/components/editor/board-styles.tsx",
+        "apps/www/src/registry/components/editor/board.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-composer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-controls.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-controller.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-model.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-header.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-panels.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-tools-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-slides",
+      "files": ["apps/www/src/registry/components/editor/artifact-slides.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-floating-toolbar-sheets-a1b2c3d4",
+      "kind": "fix",
+      "summary": "Extract `block-meta` to drop the `./dnd` and `./indent-toolbar-button` dependency from `floating-toolbar-buttons`, unify mobile bottom sheets on a lazy `MobileBottomSheet`, compute `blockActions` only when the sheet opens, skip `transfer.check` on mobile keystrokes, and guard `KeyboardToolbar` node mode against multi-cell table selections.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "block-meta",
+        "dnd",
+        "floating-toolbar",
+        "floating-toolbar-buttons",
+        "insert-toolbar-button"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-registry-components-fixes",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-ink-dock-mobile-lasso-e5f6a7b8",
+      "kind": "fix",
+      "summary": "Keep mobile Ruler, Laser pointer, and Finger draws reachable in Lasso and Laser modes, preserve highlighter palette and sizes in lasso actions with `extend-touch-target` and `aria-pressed`, disable Replay ink when all marks are hidden or author-filtered, and scope ink selectors with `dependsOn`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-dock", "ink-switch-toolbar-button"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-registry-components-fixes",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-11-sync-board-workspace-fixes-c9d0e1f2",
+      "kind": "fix",
+      "summary": "Keep `'unservable'` canvases visible and read-only via shared `SyncCanvasViewport`, wire `renderUnknownElement` in Sheets and Whiteboard, style `'protocol'` stops non-destructively, restore Image upload and PNG/SVG export in `BoardMoreMenu` on narrow viewports, replace hand-rolled shortcut matching with `platejs/dom` `isHotkey` + `isComposingKeyEvent`, and dedupe `SlideFrame` / `SlideThumbnail` chrome.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "sync-status-indicator",
+        "artifact-sheets",
+        "artifact-whiteboard",
+        "unknown-element",
+        "board",
+        "workspace-ai-drawer",
+        "artifact-slides"
+      ],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-registry-components-fixes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

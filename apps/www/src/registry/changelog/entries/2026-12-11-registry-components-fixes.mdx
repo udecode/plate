@@ -1,0 +1,22 @@
+---
+id: 2026-12-11-registry-components-fixes
+date: 2026-12-11
+status: draft
+kind: fix
+summary: 'Decouple floating toolbar mobile sheets, fix InkDock mobile flyout and highlighter lasso, fix sync unservable visibility, board mobile actions, and workspace AI shortcut matching'
+change: { 'type': 'source', 'date': '2026-12-11', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-11-floating-toolbar-sheets-a1b2c3d4","kind":"fix","migrationNotes":[]} -->
+
+- **`block-meta`**, **`dnd`**, **`floating-toolbar`**, **`floating-toolbar-buttons`**, **`insert-toolbar-button`**: Extract `block-meta` to drop the `./dnd` and `./indent-toolbar-button` dependency from `floating-toolbar-buttons`, unify mobile bottom sheets on a lazy `MobileBottomSheet`, compute `blockActions` only when the sheet opens, skip `transfer.check` on mobile keystrokes, and guard `KeyboardToolbar` node mode against multi-cell table selections.
+
+<!-- entry: {"id":"2026-12-11-ink-dock-mobile-lasso-e5f6a7b8","kind":"fix","migrationNotes":[]} -->
+
+- **`ink-dock`**, **`ink-switch-toolbar-button`**: Keep mobile Ruler, Laser pointer, and Finger draws reachable in Lasso and Laser modes, preserve highlighter palette and sizes in lasso actions with `extend-touch-target` and `aria-pressed`, disable Replay ink when all marks are hidden or author-filtered, and scope ink selectors with `dependsOn`.
+
+<!-- entry: {"id":"2026-12-11-sync-board-workspace-fixes-c9d0e1f2","kind":"fix","migrationNotes":[]} -->
+
+- **`sync-status-indicator`**, **`artifact-sheets`**, **`artifact-whiteboard`**, **`unknown-element`**, **`board`**, **`workspace-ai-drawer`**, **`artifact-slides`**: Keep `'unservable'` canvases visible and read-only via shared `SyncCanvasViewport`, wire `renderUnknownElement` in Sheets and Whiteboard, style `'protocol'` stops non-destructively, restore Image upload and PNG/SVG export in `BoardMoreMenu` on narrow viewports, replace hand-rolled shortcut matching with `platejs/dom` `isHotkey` + `isComposingKeyEvent`, and dedupe `SlideFrame` / `SlideThumbnail` chrome.

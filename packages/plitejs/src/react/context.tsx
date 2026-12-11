@@ -1,4 +1,9 @@
-import { createContext, type ReactNode } from 'react';
+import {
+  createContext,
+  type HTMLAttributes,
+  type ReactNode,
+  type RefCallback,
+} from 'react';
 
 import type { Editor, Element as ElementNode, NodeKey, RootKey } from '..';
 import type { PliteViewBoundaryOwner } from './view-boundary-graph-core';
@@ -9,7 +14,17 @@ export { ElementContext, ElementNodeKeyContext } from './hooks/use-element';
 export type RenderUnknownElementProps<
   TElement extends ElementNode = ElementNode,
 > = Readonly<{
-  attributes: Readonly<Record<string, unknown>>;
+  attributes: Readonly<
+    HTMLAttributes<HTMLElement> & {
+      contentEditable?: false;
+      'data-editor-inline'?: true;
+      'data-editor-node'?: 'element';
+      'data-editor-node-key'?: string;
+      'data-editor-void'?: true;
+      'data-unknown-element'?: string;
+      ref?: RefCallback<HTMLElement>;
+    }
+  >;
   element: TElement;
   inline: boolean;
 }>;

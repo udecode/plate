@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom';
 
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
+  hasTableCellSelection,
   resolveOverlayPortalContainer,
   useCoarsePointer,
   useFloatingToolbarYielded,
@@ -41,9 +42,21 @@ export function FloatingToolbar({
   const editableRef = useEditableRef();
   const [editableElement, setEditableElement] =
     React.useState<HTMLElement | null>(null);
-  const hasNodeSelection = useEditorSelector(
-    (editor) => editor.read.selection.nodes().length > 0,
-    { dependsOn: 'selection' }
+  const selectionState = useEditorSelector(
+    (editor) => {
+      const hasNodes = editor.read.selection.nodes().length > 0;
+
+      return {
+        hasBlockNodeSelection: hasNodes && !hasTableCellSelection(editor),
+        hasNodeSelection: hasNodes,
+      };
+    },
+    {
+      dependsOn: 'selection',
+      equalityFn: (a, b) =>
+        a.hasBlockNodeSelection === b.hasBlockNodeSelection &&
+        a.hasNodeSelection === b.hasNodeSelection,
+    }
   );
 
   useIsomorphicLayoutEffect(() => {
@@ -54,12 +67,12 @@ export function FloatingToolbar({
 
   const touch = useCoarsePointer(editableElement?.ownerDocument);
 
-  if (hasNodeSelection && !touch) return null;
+  if (selectionState.hasNodeSelection && !touch) return null;
 
   return touch ? (
     <KeyboardToolbar
       editableElement={editableElement}
-      hasNodeSelection={hasNodeSelection}
+      hasNodeSelection={selectionState.hasBlockNodeSelection}
       showInReadOnly={showInReadOnly}
     >
       {children}

@@ -362,7 +362,7 @@ function BoardShapeMenu({ pressed }: { pressed: boolean }) {
   );
 }
 
-function BoardPictureButton() {
+function useBoardPictureUpload() {
   const takesPictureFiles = useBoardView((view) => view.takesPictureFiles);
   const writable = useBoardView((view) => view.writable);
   const { upload } = useBoardActions();
@@ -372,6 +372,15 @@ function BoardPictureButton() {
     readFilesContent: false,
     onFilesSelected: ({ plainFiles }) => upload(plainFiles),
   });
+  const reason = writable
+    ? 'Image (add UploadPlugin to upload images)'
+    : 'Image (board is read-only)';
+
+  return { openFilePicker, reason, takesPictureFiles };
+}
+
+function BoardPictureButton() {
+  const { openFilePicker, reason, takesPictureFiles } = useBoardPictureUpload();
 
   if (takesPictureFiles) {
     return (
@@ -384,10 +393,6 @@ function BoardPictureButton() {
       </ToolbarButton>
     );
   }
-
-  const reason = writable
-    ? 'Image (add UploadPlugin to upload images)'
-    : 'Image (board is read-only)';
 
   return (
     <Tooltip>
@@ -438,7 +443,7 @@ const warnAbout = ({ warnings }: BoardPicture) => {
   );
 };
 
-function BoardExportMenu() {
+function useBoardExportActions() {
   const { exportPicture } = useBoardActions();
   const mounted = React.useRef(false);
 
@@ -509,6 +514,12 @@ function BoardExportMenu() {
       toast.error('The board could not be copied.');
     }
   };
+
+  return { copy, save };
+}
+
+function BoardExportMenu() {
+  const { copy, save } = useBoardExportActions();
 
   return (
     <DropdownMenu modal={false}>
@@ -593,6 +604,8 @@ function BoardMoreMenu({
   const locked = useBoardView((view) => view.toolLocked);
   const percent = useBoardView((view) => Math.round(view.camera.zoom * 100));
   const { resetZoom, setToolLocked } = useBoardActions();
+  const { openFilePicker, reason, takesPictureFiles } = useBoardPictureUpload();
+  const { copy, save } = useBoardExportActions();
 
   return (
     <DropdownMenu modal={false}>
@@ -627,6 +640,31 @@ function BoardMoreMenu({
         <DropdownMenuItem onSelect={() => setToolLocked(!locked)}>
           {locked ? <LockIcon /> : <LockOpenIcon />}
           {locked ? 'Unlock tool' : 'Lock tool'}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={!takesPictureFiles}
+          title={takesPictureFiles ? 'Upload image' : reason}
+          onSelect={() => {
+            if (takesPictureFiles) openFilePicker();
+          }}
+        >
+          <ImageIcon />
+          Image
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => save('png')}>
+          <ArrowDownToLineIcon />
+          Export as PNG
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => save('svg')}>
+          <ArrowDownToLineIcon />
+          Export as SVG
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => copy('png')}>
+          Copy as PNG
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => copy('svg')}>
+          Copy as SVG
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={onZoomIn}>

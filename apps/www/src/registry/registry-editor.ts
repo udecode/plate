@@ -1111,6 +1111,19 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Shared block type labels, block link copy, and metadata footer for block menus and mobile action sheets.',
+    files: [
+      {
+        path: 'components/editor/block-meta.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'block-meta',
+    title: 'Block Meta',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Keeps a toolbar open while one of its overlays, such as a menu, is open or closing.',
     files: [
       {
