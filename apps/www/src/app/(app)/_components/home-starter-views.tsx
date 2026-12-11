@@ -2,30 +2,22 @@
 
 import {
   CheckIcon,
-  DownloadIcon,
-  FileSpreadsheetIcon,
   FileTextIcon,
-  MessageSquareIcon,
-  PencilIcon,
   QuoteIcon,
   RotateCcwIcon,
-  SmilePlusIcon,
-  TrashIcon,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import type { Value } from 'platejs';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import type { CommentSubmitPayload } from '@/registry/blocks/editor-comment/components/editor/comment-editor';
+import {
+  CommentThread,
+  type CommentThreadMessage,
+} from '@/registry/components/editor/comment-thread';
 import type { MentionContextSource } from '@/registry/components/editor/mention';
-import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import type {
   PromptCommand,
@@ -44,8 +36,6 @@ import {
   HOME_PROMPT_DIFF,
   HOME_PROMPT_DRAFT,
   HOME_PROMPT_MESSAGES,
-  type HomeReaction,
-  type HomeThreadMessage,
 } from './home-content';
 
 function EditorSkeleton() {
@@ -380,14 +370,6 @@ export function HomeMarkdownView() {
 
 type Redline = 'accepted' | 'dismissed' | 'pending';
 
-type ThreadAttachment = HomeThreadMessage['attachments'][number] &
-  Readonly<{ url?: string }>;
-
-type ThreadMessage = Omit<HomeThreadMessage, 'attachments'> &
-  Readonly<{ attachments: readonly ThreadAttachment[]; kind: 'message' }>;
-
-type ThreadItem = Readonly<{ id: string; kind: 'redline' }> | ThreadMessage;
-
 const ME = { author: 'Maya Chen', initials: 'MC', role: 'General Counsel' };
 
 const AVATAR_TONE: Readonly<Record<string, string>> = {
@@ -395,9 +377,6 @@ const AVATAR_TONE: Readonly<Record<string, string>> = {
   'Devon Brooks': 'bg-sky-700',
   'Maya Chen': 'bg-violet-600',
 };
-
-const QUICK_REACTIONS = ['👍', '✅', '👀', '🔥'] as const;
-const MORE_REACTIONS = ['👍', '❤️', '👀', '🎉', '😂', '🚀', '✅', '🔥'];
 
 const THREAD_MENTIONS: readonly MentionContextSource[] = [
   {
@@ -410,382 +389,6 @@ const THREAD_MENTIONS: readonly MentionContextSource[] = [
     label: 'People',
   },
 ];
-
-const INITIAL_THREAD: readonly ThreadItem[] = [
-  ...HOME_COMMENT_THREAD.map((message): ThreadMessage => ({
-    ...message,
-    kind: 'message',
-  })),
-  { id: 'ai-redline', kind: 'redline' },
-];
-
-const ACTION =
-  'flex size-7 cursor-pointer items-center justify-center rounded-md text-sm leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none';
-
-const toggleReaction = (
-  reactions: readonly HomeReaction[],
-  emoji: string
-): readonly HomeReaction[] => {
-  const current = reactions.find((reaction) => reaction.emoji === emoji);
-
-  if (!current) return [...reactions, { count: 1, emoji, mine: true }];
-
-  const count = current.count + (current.mine ? -1 : 1);
-
-  if (count === 0) {
-    return reactions.filter((reaction) => reaction.emoji !== emoji);
-  }
-
-  return reactions.map((reaction) =>
-    reaction.emoji === emoji ? { count, emoji, mine: !current.mine } : reaction
-  );
-};
-
-const formatSize = (bytes: number) =>
-  `${Math.max(1, Math.round(bytes / 1024))} KB`;
-
-function MessageText({ text }: { text: string }) {
-  return text.split(/(@[A-Z][a-z]+)/).map((part, index) =>
-    index % 2 === 1 ? (
-      <span
-        // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Split parts of one immutable string.
-        key={index}
-        className="rounded-[4px] bg-sky-500/15 px-0.5 font-medium text-sky-700 dark:text-sky-300"
-      >
-        {part}
-      </span>
-    ) : (
-      part
-    )
-  );
-}
-
-function MessageActions({
-  mine,
-  onDelete,
-  onEdit,
-  onReact,
-}: {
-  mine: boolean;
-  onDelete: () => void;
-  onEdit: () => void;
-  onReact: (emoji: string) => void;
-}) {
-  const [pickerOpen, setPickerOpen] = React.useState(false);
-
-  return (
-    <div
-      aria-label="Message actions"
-      className={cn(
-        'absolute top-1 right-2 z-10 flex items-center gap-px rounded-lg border bg-background p-0.5 opacity-0 shadow-sm transition-opacity duration-100 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-none [@media(hover:none)]:group-focus-within/msg:pointer-events-auto',
-        pickerOpen && 'pointer-events-auto opacity-100'
-      )}
-      data-slot="home-comment-actions"
-      role="toolbar"
-    >
-      {QUICK_REACTIONS.map((emoji) => (
-        <button
-          key={emoji}
-          aria-label={`React with ${emoji}`}
-          className={ACTION}
-          type="button"
-          onClick={() => onReact(emoji)}
-        >
-          {emoji}
-        </button>
-      ))}
-      <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-        <PopoverTrigger asChild>
-          <button aria-label="Add reaction" className={ACTION} type="button">
-            <SmilePlusIcon className="size-4" />
-          </button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="end"
-          className="flex w-auto gap-px p-1"
-          sideOffset={6}
-        >
-          {MORE_REACTIONS.map((emoji) => (
-            <button
-              key={emoji}
-              aria-label={`React with ${emoji}`}
-              className={ACTION}
-              type="button"
-              onClick={() => {
-                onReact(emoji);
-                setPickerOpen(false);
-              }}
-            >
-              {emoji}
-            </button>
-          ))}
-        </PopoverContent>
-      </Popover>
-      {mine && (
-        <>
-          <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
-          <button
-            aria-label="Edit message"
-            className={ACTION}
-            type="button"
-            onClick={onEdit}
-          >
-            <PencilIcon className="size-3.5" />
-          </button>
-          <button
-            aria-label="Delete message"
-            className={cn(ACTION, 'hover:text-destructive')}
-            type="button"
-            onClick={onDelete}
-          >
-            <TrashIcon className="size-3.5" />
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
-
-function ReactionPills({
-  reactions,
-  onReact,
-}: {
-  reactions: readonly HomeReaction[];
-  onReact: (emoji: string) => void;
-}) {
-  if (reactions.length === 0) return null;
-
-  return (
-    <div
-      className="mt-1 flex flex-wrap items-center gap-1"
-      data-slot="home-comment-reactions"
-    >
-      {reactions.map((reaction) => (
-        <button
-          key={reaction.emoji}
-          aria-label={`${reaction.emoji} ${reaction.count}`}
-          aria-pressed={reaction.mine}
-          className={cn(
-            'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-xs leading-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-            reaction.mine
-              ? 'border-sky-500/50 bg-sky-500/10 text-sky-800 dark:border-sky-400/50 dark:bg-sky-400/15 dark:text-sky-200'
-              : 'border-transparent bg-muted text-muted-foreground hover:border-border hover:bg-background'
-          )}
-          type="button"
-          onClick={() => onReact(reaction.emoji)}
-        >
-          <span className="text-[13px]">{reaction.emoji}</span>
-          <span className="font-medium tabular-nums">{reaction.count}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function AttachmentChip({ attachment }: { attachment: ThreadAttachment }) {
-  const sheet = /\.(csv|xlsx?)$/i.test(attachment.name);
-  const content = (
-    <>
-      <span
-        className={cn(
-          'flex size-8 shrink-0 items-center justify-center rounded-md text-white',
-          sheet ? 'bg-emerald-600' : 'bg-zinc-600'
-        )}
-      >
-        {sheet ? (
-          <FileSpreadsheetIcon className="size-4" />
-        ) : (
-          <FileTextIcon className="size-4" />
-        )}
-      </span>
-      <span className="flex min-w-0 flex-col">
-        <span className="min-w-0 text-xs font-medium text-foreground">
-          <MiddleTruncate>{attachment.name}</MiddleTruncate>
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {attachment.size} · {sheet ? 'Spreadsheet' : 'File'}
-        </span>
-      </span>
-      {attachment.url && (
-        <DownloadIcon className="ms-1 size-3.5 shrink-0 text-muted-foreground" />
-      )}
-    </>
-  );
-  const chip =
-    'mt-1.5 flex w-fit max-w-64 items-center gap-2 rounded-lg border bg-background py-1 ps-1 pe-3';
-
-  return attachment.url ? (
-    <a
-      className={cn(chip, 'transition-colors hover:bg-muted/50')}
-      download={attachment.name}
-      href={attachment.url}
-    >
-      {content}
-    </a>
-  ) : (
-    <span className={chip}>{content}</span>
-  );
-}
-
-function EditComposer({
-  initial,
-  onCancel,
-  onSave,
-}: {
-  initial: string;
-  onCancel: () => void;
-  onSave: (text: string) => void;
-}) {
-  const [value, setValue] = React.useState(initial);
-  const ref = React.useRef<HTMLTextAreaElement>(null);
-
-  React.useEffect(() => {
-    const textarea = ref.current;
-
-    if (!textarea) return;
-
-    textarea.focus();
-    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-  }, []);
-
-  const save = () => {
-    const text = value.trim();
-
-    if (text) onSave(text);
-  };
-
-  return (
-    <div className="mt-1 overflow-hidden rounded-lg border bg-background focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/20">
-      <textarea
-        ref={ref}
-        aria-label="Edit message"
-        className="block [field-sizing:content] max-h-32 min-h-9 w-full resize-none bg-transparent px-2.5 py-2 text-sm outline-none"
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            onCancel();
-          } else if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault();
-            save();
-          }
-        }}
-      />
-      <div className="flex items-center gap-1.5 border-t bg-muted/30 px-2 py-1.5">
-        <span className="me-auto text-xs text-muted-foreground">
-          Esc to cancel · Enter to save
-        </span>
-        <Button className="h-7" size="sm" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button
-          className="h-7"
-          disabled={!value.trim()}
-          size="sm"
-          onClick={save}
-        >
-          Save
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function MessageRow({
-  editing,
-  grouped,
-  message,
-  onDelete,
-  onEdit,
-  onReact,
-  onSave,
-}: {
-  editing: boolean;
-  grouped: boolean;
-  message: ThreadMessage;
-  onDelete: () => void;
-  onEdit: (editing: boolean) => void;
-  onReact: (emoji: string) => void;
-  onSave: (text: string) => void;
-}) {
-  const mentionsMe = message.text.includes('@Maya');
-
-  return (
-    <li
-      className={cn(
-        'group/msg relative flex gap-2.5 rounded-lg px-2 transition-colors hover:bg-muted/50 focus-within:bg-muted/50',
-        grouped ? 'py-0.5' : 'pt-1.5 pb-1',
-        mentionsMe &&
-          'bg-amber-400/10 before:absolute before:inset-y-1 before:start-0 before:w-0.5 before:rounded-full before:bg-amber-500 hover:bg-amber-400/15 dark:bg-amber-400/[0.07]'
-      )}
-      data-mine={message.mine ? 'true' : undefined}
-      data-slot="home-comment-message"
-    >
-      {grouped ? (
-        <span aria-hidden className="w-8 shrink-0" />
-      ) : (
-        <span
-          className={cn(
-            'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md text-xs font-semibold text-white',
-            AVATAR_TONE[message.author] ?? 'bg-zinc-700'
-          )}
-        >
-          {message.initials}
-        </span>
-      )}
-      <div className="min-w-0 flex-1 text-sm">
-        {!grouped && (
-          <div className="flex min-w-0 items-baseline gap-1.5">
-            <span className="shrink-0 font-semibold text-foreground">
-              {message.author}
-            </span>
-            <span className="truncate rounded-[4px] bg-muted px-1 py-px text-xs leading-4 font-medium text-muted-foreground">
-              {message.role}
-            </span>
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              {message.timestamp}
-            </span>
-          </div>
-        )}
-        {editing ? (
-          <EditComposer
-            initial={message.text}
-            onCancel={() => onEdit(false)}
-            onSave={onSave}
-          />
-        ) : (
-          message.text && (
-            <p className="leading-5 whitespace-pre-wrap text-foreground">
-              <MessageText text={message.text} />
-              {message.edited && (
-                <span className="ms-1 text-xs text-muted-foreground">
-                  (edited)
-                </span>
-              )}
-            </p>
-          )
-        )}
-        {message.attachments.map((attachment) => (
-          <AttachmentChip
-            key={attachment.url ?? attachment.name}
-            attachment={attachment}
-          />
-        ))}
-        <ReactionPills reactions={message.reactions} onReact={onReact} />
-      </div>
-      {!editing && (
-        <MessageActions
-          mine={Boolean(message.mine)}
-          onDelete={onDelete}
-          onEdit={() => onEdit(true)}
-          onReact={onReact}
-        />
-      )}
-    </li>
-  );
-}
 
 const REDLINE_STATUS: Readonly<
   Record<Redline, Readonly<{ className: string; label: string }>>
@@ -934,16 +537,26 @@ function RedlineMessage({
 const CLAUSE = cn('text-[13px] leading-6 text-pretty', LEGAL_SERIF);
 
 function MsaDocument({
+  className,
+  id,
   redline,
   resolved,
 }: {
+  className?: string;
+  id?: string;
   redline: Redline;
   resolved: boolean;
 }) {
   const pending = redline === 'pending';
 
   return (
-    <section className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden rounded-xl border bg-background">
+    <section
+      className={cn(
+        'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-background',
+        className
+      )}
+      id={id}
+    >
       <header className="flex items-center justify-between gap-3 border-b px-5 py-3">
         <div className="min-w-0">
           <p className={cn('truncate text-[15px] font-semibold', LEGAL_SERIF)}>
@@ -957,7 +570,7 @@ function MsaDocument({
           v4 · redline
         </span>
       </header>
-      <div className="max-h-52 min-h-0 flex-1 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-5 pt-4 pb-8 lg:max-h-none">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)] px-5 pt-4 pb-8">
         {HOME_MSA_EXCERPT.map((section, sectionIndex) => (
           <div key={section.heading} className="flex flex-col gap-2.5 pb-5">
             <p className="text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase">
@@ -1009,42 +622,28 @@ function MsaDocument({
 }
 
 export function HomeCommentView() {
-  const [items, setItems] =
-    React.useState<readonly ThreadItem[]>(INITIAL_THREAD);
-  const [editingId, setEditingId] = React.useState<string | null>(null);
+  const [messages, setMessages] =
+    React.useState<readonly CommentThreadMessage[]>(HOME_COMMENT_THREAD);
   const [redline, setRedline] = React.useState<Redline>('pending');
   const [resolved, setResolved] = React.useState(false);
-  const listRef = React.useRef<HTMLOListElement>(null);
-
-  // A thread reads from its latest reply, like any chat.
-  React.useEffect(() => {
-    const list = listRef.current;
-
-    if (list) list.scrollTop = list.scrollHeight;
-  }, [items.length]);
-
-  const updateMessage = (
-    id: string,
-    update: (message: ThreadMessage) => ThreadMessage
-  ) =>
-    setItems((current) =>
-      current.map((item) =>
-        item.kind === 'message' && item.id === id ? update(item) : item
-      )
-    );
+  const [tab, setTab] = React.useState<'clause' | 'thread'>('thread');
+  const nextId = React.useRef(HOME_COMMENT_THREAD.length);
+  const clauseId = React.useId();
+  const threadId = React.useId();
 
   const handleSubmit = (payload: CommentSubmitPayload) => {
-    setItems((current) => [
+    nextId.current += 1;
+
+    setMessages((current) => [
       ...current,
       {
         ...ME,
         attachments: payload.attachments.map((file) => ({
           name: file.name,
-          size: formatSize(file.size),
+          size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
           url: URL.createObjectURL(file),
         })),
-        id: `c-${Date.now()}`,
-        kind: 'message',
+        id: `c-${nextId.current}`,
         mine: true,
         reactions: [],
         text: payload.text,
@@ -1053,133 +652,71 @@ export function HomeCommentView() {
     ]);
   };
 
-  const replies = items.filter((item) => item.kind === 'message').length;
-
   return (
     <div
       className={cn(
         HOME_STAGE_BODY_HEIGHT,
-        'flex flex-col gap-4 overflow-y-auto overscroll-contain p-3 sm:p-6 lg:grid lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:overflow-hidden lg:p-8',
+        'grid grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden p-3 sm:gap-4 sm:p-6 lg:h-[max(30rem,calc(100dvh-var(--header-height)-16.875rem))] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-6 lg:p-8',
         CANVAS
       )}
     >
-      <MsaDocument redline={redline} resolved={resolved} />
-
-      <section
-        className="flex min-h-[28rem] min-w-0 shrink-0 flex-col overflow-hidden rounded-xl border bg-background lg:min-h-0"
-        data-slot="home-comment-thread"
+      <div
+        aria-label="Comment view"
+        className="flex gap-1 rounded-lg border border-border/80 bg-muted/90 p-1 lg:hidden"
+        role="tablist"
       >
-        <header className="flex items-center gap-2 border-b px-4 py-2.5">
-          <MessageSquareIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-sm font-semibold">
-            8.2 Liability cap
-          </span>
-          <span className="hidden shrink-0 text-xs text-muted-foreground tabular-nums sm:inline">
-            {replies} {replies === 1 ? 'reply' : 'replies'}
-          </span>
-          <span aria-hidden className="ms-auto hidden -space-x-1 sm:flex">
-            {['Maya Chen', 'Devon Brooks', 'Ana Ruiz'].map((name) => (
-              <span
-                key={name}
-                className={cn(
-                  'flex size-6 items-center justify-center rounded-full text-xs font-semibold text-white ring-2 ring-background',
-                  AVATAR_TONE[name]
-                )}
-              >
-                {name[0]}
-              </span>
-            ))}
-          </span>
-          <span
-            className={cn(
-              'ms-auto shrink-0 rounded-full px-2 py-0.5 text-xs font-medium sm:ms-1',
-              resolved
-                ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'
-                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-            )}
-            data-slot="home-comment-thread-status"
-          >
-            {resolved ? 'Resolved' : 'Open'}
-          </span>
-          <Button
-            aria-pressed={resolved}
-            className="h-7 gap-1 px-2 text-xs"
-            size="sm"
-            variant="outline"
-            onClick={() => setResolved((current) => !current)}
-          >
-            {resolved ? (
-              <RotateCcwIcon className="size-3.5" />
-            ) : (
-              <CheckIcon className="size-3.5" />
-            )}
-            {resolved ? 'Reopen' : 'Resolve'}
-          </Button>
-        </header>
-        <ol
-          ref={listRef}
-          className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,black_1rem)] px-2 pt-2.5 pb-2"
+        <ViewTab
+          active={tab === 'thread'}
+          controls={threadId}
+          onSelect={() => setTab('thread')}
         >
-          <li aria-hidden className="mt-auto" />
-          {items.map((item, index) => {
-            if (item.kind === 'redline') {
-              return (
-                <RedlineMessage
-                  key={item.id}
-                  status={redline}
-                  onChange={setRedline}
-                />
-              );
-            }
+          Thread
+        </ViewTab>
+        <ViewTab
+          active={tab === 'clause'}
+          controls={clauseId}
+          onSelect={() => setTab('clause')}
+        >
+          Clause
+        </ViewTab>
+      </div>
 
-            const previous = items[index - 1];
+      <MsaDocument
+        className={cn(tab === 'thread' && 'hidden lg:flex')}
+        id={clauseId}
+        redline={redline}
+        resolved={resolved}
+      />
 
-            return (
-              <MessageRow
-                key={item.id}
-                editing={editingId === item.id}
-                grouped={
-                  previous?.kind === 'message' &&
-                  previous.author === item.author
-                }
-                message={item}
-                onDelete={() =>
-                  setItems((current) =>
-                    current.filter((entry) => entry.id !== item.id)
-                  )
-                }
-                onEdit={(editing) => setEditingId(editing ? item.id : null)}
-                onReact={(emoji) =>
-                  updateMessage(item.id, (message) => ({
-                    ...message,
-                    reactions: toggleReaction(message.reactions, emoji),
-                  }))
-                }
-                onSave={(text) => {
-                  updateMessage(item.id, (message) => ({
-                    ...message,
-                    edited: message.edited || text !== message.text,
-                    text,
-                  }));
-                  setEditingId(null);
-                }}
-              />
-            );
-          })}
-        </ol>
-        <div className="shrink-0 border-t bg-muted/20 p-3">
+      <CommentThread
+        afterMessages={
+          <RedlineMessage status={redline} onChange={setRedline} />
+        }
+        avatarTones={AVATAR_TONE}
+        className={cn(tab === 'clause' && 'hidden lg:flex')}
+        composer={
           <LazyCommentEditor
             className="[&_[aria-label=Comment]]:min-h-11"
             mentionSources={THREAD_MENTIONS}
-            placeholder="Reply… (@ mention, : emoji)"
+            mobilePlaceholder="Reply..."
+            placeholder="Reply... (@ to mention, : for emoji)"
             submitLabel="Reply"
             onSubmit={handleSubmit}
           />
-        </div>
-      </section>
+        }
+        id={threadId}
+        mentionHandle="@Maya"
+        messages={messages}
+        participants={['Maya Chen', 'Devon Brooks', 'Ana Ruiz']}
+        resolved={resolved}
+        title="8.2 Liability cap"
+        onMessagesChange={setMessages}
+        onResolvedChange={setResolved}
+      />
     </div>
   );
 }
+
 const INTAKE_FIELDS = [
   ['Client', 'Halcyon Bank, N.A.'],
   ['Matter type', 'Commercial contract'],
@@ -1187,7 +724,7 @@ const INTAKE_FIELDS = [
   ['Effective date', 'Jan 15, 2027'],
 ] as const;
 
-function BasicViewTab({
+function ViewTab({
   active,
   children,
   controls,
@@ -1236,20 +773,20 @@ export function HomeBasicView() {
         className="flex gap-1 rounded-lg border border-border/80 bg-muted/90 p-1 lg:hidden"
         role="tablist"
       >
-        <BasicViewTab
+        <ViewTab
           active={tab === 'form'}
           controls={formId}
           onSelect={() => setTab('form')}
         >
           Form
-        </BasicViewTab>
-        <BasicViewTab
+        </ViewTab>
+        <ViewTab
           active={tab === 'json'}
           controls={jsonId}
           onSelect={() => setTab('json')}
         >
           JSON
-        </BasicViewTab>
+        </ViewTab>
       </div>
 
       <section

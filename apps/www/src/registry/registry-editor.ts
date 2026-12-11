@@ -285,6 +285,19 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Single embeddable comment thread with resolve status, reactions, inline edit and delete, mention highlights, attachment chips, and a composer slot.',
+    files: [
+      {
+        path: 'components/editor/comment-thread.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'comment-thread',
+    title: 'Comment Thread',
+    type: 'registry:component',
+  },
+  {
     dependencies: ['fzf@0.5.2'],
     description: 'An editor to select tags.',
     files: [

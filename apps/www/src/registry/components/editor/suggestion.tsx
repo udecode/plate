@@ -102,6 +102,9 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
       (_, slot) =>
         `${scope} [data-editor-authored-color="${slot}"]{${restingDeclarations(slot)}}`
     ),
+    // The `ai` author hashes to the rust slot, which reads as an error beside a
+    // strikethrough; its edits take the indigo slot.
+    `${scope} [data-editor-authored-author="ai"]{--editor-suggestion-5:var(--editor-suggestion-7);}`,
     activeCard
       ? `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escapeCssString(
           activeCard.id

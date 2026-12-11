@@ -2,12 +2,15 @@
 
 import { cn } from 'cn';
 import {
+  ArrowUpIcon,
   AtSignIcon,
   BoldIcon,
+  CheckIcon,
   Code2Icon,
   CornerDownLeftIcon,
   FileTextIcon,
   ItalicIcon,
+  MoreHorizontalIcon,
   PaperclipIcon,
   StrikethroughIcon,
   XIcon,
@@ -38,6 +41,12 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { CodeLeaf } from '@/registry/components/editor/code';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import {
   Editor,
   EditorContainer,
@@ -80,6 +89,18 @@ const DEFAULT_MENTION_SOURCES: readonly MentionContextSource[] = [
 const EMPTY_COMMENT_VALUE: Value = [
   { children: [{ text: '' }], type: 'paragraph' },
 ];
+
+const NARROW_QUERY = '(max-width: 639px)';
+
+const subscribeNarrow = (onChange: () => void) => {
+  const query = window.matchMedia(NARROW_QUERY);
+  query.addEventListener('change', onChange);
+
+  return () => query.removeEventListener('change', onChange);
+};
+
+const TOOL = 'size-7 min-w-7 px-0';
+const COMPACT_HIDDEN = '@max-[19rem]/comment-footer:hidden';
 
 const MentionSourcesContext = React.createContext<
   readonly MentionContextSource[]
@@ -127,6 +148,7 @@ function MentionTriggerButton() {
 
   return (
     <ToolbarButton
+      className={cn(TOOL, COMPACT_HIDDEN)}
       size="sm"
       tooltip="Mention (@)"
       onClick={() => {
@@ -138,6 +160,77 @@ function MentionTriggerButton() {
     >
       <AtSignIcon />
     </ToolbarButton>
+  );
+}
+
+const OVERFLOW_MARKS = [
+  {
+    icon: <StrikethroughIcon />,
+    label: 'Strikethrough',
+    plugin: StrikethroughPlugin,
+  },
+  { icon: <Code2Icon />, label: 'Inline code', plugin: CodePlugin },
+] as const;
+
+/** Holds the tools that `COMPACT_HIDDEN` drops from narrow footers. */
+function CommentOverflowMenu({ onAttach }: { onAttach: () => void }) {
+  const editor = useEditor();
+  const activeLabels = useEditorSelector(
+    (current) =>
+      OVERFLOW_MARKS.filter(({ plugin }) =>
+        current.plugin(plugin).read.isActive()
+      )
+        .map(({ label }) => label)
+        .join('|'),
+    { dependsOn: ['document', 'selection', 'marks'] }
+  );
+
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger>
+        <ToolbarButton
+          className={cn(TOOL, 'hidden @max-[19rem]/comment-footer:inline-flex')}
+          size="sm"
+          tooltip="More"
+        >
+          <MoreHorizontalIcon />
+        </ToolbarButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        onFinalFocus={(event) => {
+          event.preventDefault();
+          editor.api.dom.focus();
+        }}
+      >
+        {OVERFLOW_MARKS.map(({ icon, label, plugin }) => (
+          <DropdownMenuItem
+            key={label}
+            onSelect={() => editor.plugin(plugin).update.toggle()}
+          >
+            {icon}
+            {label}
+            {activeLabels.split('|').includes(label) && (
+              <CheckIcon className="ms-auto" />
+            )}
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuItem
+          onSelect={() =>
+            editor.update((tx) => {
+              tx.text.insert('@');
+            })
+          }
+        >
+          <AtSignIcon />
+          Mention
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onAttach}>
+          <PaperclipIcon />
+          Attach files
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -160,13 +253,15 @@ function CommentSubmitButton({
 
   return (
     <Button
-      className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+      aria-label={submitLabel}
+      className="size-7 shrink-0 gap-1.5 rounded-full p-0 text-xs sm:h-7 sm:w-auto sm:rounded-md sm:px-2.5"
       disabled={!hasText && !hasAttachments}
       size="sm"
       type="button"
       onClick={onSubmit}
     >
-      {submitLabel}
+      <ArrowUpIcon className="size-4 sm:hidden" />
+      <span className="max-sm:sr-only">{submitLabel}</span>
       <kbd className="hidden items-center gap-0.5 rounded-xs bg-primary-foreground/15 px-1 py-0.5 font-sans text-[10px] leading-none sm:inline-flex">
         ⌘
         <CornerDownLeftIcon className="size-2.5" />
@@ -178,16 +273,23 @@ function CommentSubmitButton({
 export function CommentEditor({
   className,
   mentionSources = DEFAULT_MENTION_SOURCES,
+  mobilePlaceholder = 'Reply...',
   onSubmit,
   placeholder = 'Leave a comment... (@ to mention, : for emoji)',
   submitLabel = 'Comment',
 }: {
   className?: string;
   mentionSources?: readonly MentionContextSource[];
+  mobilePlaceholder?: string;
   onSubmit?: (payload: CommentSubmitPayload) => void;
   placeholder?: string;
   submitLabel?: string;
 }) {
+  const narrow = React.useSyncExternalStore(
+    subscribeNarrow,
+    () => window.matchMedia(NARROW_QUERY).matches,
+    () => false
+  );
   const [attachments, setAttachments] = React.useState<File[]>([]);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -257,8 +359,8 @@ export function CommentEditor({
               <EditorContainer className="h-auto" variant="comment">
                 <Editor
                   aria-label="Comment"
-                  className="min-h-20 px-3.5 py-2.5 text-sm"
-                  placeholder={placeholder}
+                  className="min-h-20 px-3.5 py-2.5 text-base sm:text-sm"
+                  placeholder={narrow ? mobilePlaceholder : placeholder}
                   variant="comment"
                   onKeyDown={(event) => {
                     if (isComposingKeyEvent(event.nativeEvent)) return;
@@ -310,9 +412,10 @@ export function CommentEditor({
               </div>
             ) : null}
 
-            <div className="flex items-center justify-between gap-2 border-t bg-muted/25 px-2 py-1.5">
-              <Toolbar className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+            <div className="@container/comment-footer flex items-center justify-between gap-2 border-t bg-muted/25 px-2 py-1.5">
+              <Toolbar className="flex min-w-0 flex-1 items-center gap-0.5">
                 <MarkToolbarButton
+                  className={TOOL}
                   plugin={BoldPlugin}
                   size="sm"
                   tooltip="Bold (⌘+B)"
@@ -320,6 +423,7 @@ export function CommentEditor({
                   <BoldIcon />
                 </MarkToolbarButton>
                 <MarkToolbarButton
+                  className={TOOL}
                   plugin={ItalicPlugin}
                   size="sm"
                   tooltip="Italic (⌘+I)"
@@ -327,6 +431,7 @@ export function CommentEditor({
                   <ItalicIcon />
                 </MarkToolbarButton>
                 <MarkToolbarButton
+                  className={cn(TOOL, COMPACT_HIDDEN)}
                   plugin={StrikethroughPlugin}
                   size="sm"
                   tooltip="Strikethrough"
@@ -334,22 +439,31 @@ export function CommentEditor({
                   <StrikethroughIcon />
                 </MarkToolbarButton>
                 <MarkToolbarButton
+                  className={cn(TOOL, COMPACT_HIDDEN)}
                   plugin={CodePlugin}
                   size="sm"
                   tooltip="Inline code (⌘+E)"
                 >
                   <Code2Icon />
                 </MarkToolbarButton>
-                <LinkToolbarButton size="sm" />
+                <LinkToolbarButton className={TOOL} size="sm" />
                 <MentionTriggerButton />
-                <EmojiToolbarButton size="sm" />
+                <EmojiToolbarButton
+                  className={TOOL}
+                  isDropdown={false}
+                  size="sm"
+                />
                 <ToolbarButton
+                  className={cn(TOOL, COMPACT_HIDDEN)}
                   size="sm"
                   tooltip="Attach files"
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <PaperclipIcon />
                 </ToolbarButton>
+                <CommentOverflowMenu
+                  onAttach={() => fileInputRef.current?.click()}
+                />
               </Toolbar>
 
               <CommentSubmitButton

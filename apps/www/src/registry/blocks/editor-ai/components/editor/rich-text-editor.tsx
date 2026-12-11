@@ -174,13 +174,9 @@ export function RichTextEditor({
             {...frameProps}
             className={cn(
               'group/docs-frame @container',
-              floatingDiscussion && [
+              floatingDiscussion &&
                 // Accept, Reject and Resolve stay on screen instead of on hover.
                 '[&_.editor-comment-actions]:pointer-events-auto [&_.editor-comment-actions]:opacity-100',
-                // The `ai` author hashes to the rust slot, which reads as an
-                // error beside a strikethrough; its edits take the indigo slot.
-                '[&_[data-editor-authored-author=ai]]:[--editor-suggestion-5:var(--editor-suggestion-7)]',
-              ],
               frameClassName
             )}
             data-has-margin-cards={hasMarginCards ? 'true' : 'false'}

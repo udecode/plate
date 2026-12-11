@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-comment-starter-mobile-and-thread-kit",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-comment-starter-mobile-and-thread-kit.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Fix mobile CommentEditor footer collision, raise composer font size to 16px on mobile, and extract shared CommentThread MIT component into editor-comment",
+  "targets": [
+    {
+      "name": "comment-thread",
+      "files": ["apps/www/src/registry/components/editor/comment-thread.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-comment",
+      "files": [
+        "apps/www/src/registry/blocks/editor-comment/components/editor/comment-editor.tsx",
+        "apps/www/src/registry/blocks/editor-comment/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-comment-thread-fix-mobile-commenteditor-footer-c166b1eb",
+      "kind": "new",
+      "summary": "Fix mobile CommentEditor footer collision, raise composer font size to 16px on mobile, and extract shared CommentThread MIT component into editor-comment",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment-thread", "editor-comment"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-comment-starter-mobile-and-thread-kit",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
