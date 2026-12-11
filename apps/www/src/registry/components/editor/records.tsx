@@ -1304,7 +1304,7 @@ function LedgerViewsPanel({
     <div
       {...viewsSurfaceProps}
       ref={attachViewsSurface}
-      className="select-none"
+      className="@container select-none"
       data-ledger-sheet={sheetName ?? undefined}
       data-ledger-views={view}
     >
@@ -1316,14 +1316,14 @@ function LedgerViewsPanel({
         )}
         role="group"
       >
-        <div className="flex flex-nowrap items-center gap-1">
+        <div className="flex min-w-0 flex-nowrap items-center gap-1">
           {availableViews.map(({ icon, label, value }) => (
             <button
               key={value}
               aria-label={label}
               aria-pressed={view === value}
               className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:px-2.5 [&_svg]:size-3.5',
+                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground @[460px]:px-2.5 [&_svg]:size-3.5',
                 view === value && 'bg-secondary text-foreground'
               )}
               data-ledger-view-option={value}
@@ -1332,14 +1332,14 @@ function LedgerViewsPanel({
               onClick={() => setView(value)}
             >
               {icon}
-              <span className={cn(view !== value && 'hidden sm:inline')}>
+              <span className={cn(view !== value && 'hidden @[460px]:inline')}>
                 {label}
               </span>
             </button>
           ))}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <span className="hidden text-xs whitespace-nowrap text-muted-foreground tabular-nums sm:inline">
+          <span className="hidden text-xs whitespace-nowrap text-muted-foreground tabular-nums @[520px]:inline">
             {rows.length} {rows.length === 1 ? 'row' : 'rows'} · live
           </span>
           {showToolbarMeta && onExportCsv && (
@@ -1357,7 +1357,7 @@ function LedgerViewsPanel({
               }}
             >
               <DownloadIcon className="size-3" />
-              <span className="hidden sm:inline">
+              <span className="hidden @[460px]:inline">
                 {copiedCsv ? 'Copied CSV' : 'CSV'}
               </span>
             </Button>
@@ -1509,7 +1509,7 @@ export function LedgerTableElement(
       <TableElement
         {...props}
         className={cn(
-          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:pe-0 [&>[data-editor-root-chrome-ignore]]:ps-0 [&_[data-table-scroll-frame]]:after:top-3.5 [&_[data-table-scroll-frame]]:after:bottom-0 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll]]:pt-3.5 [&_[data-table-scroll]]:pb-0 [&_[data-table-wrapper]]:min-w-full [&_[data-table-wrapper]]:ps-5 [&_[data-table-row-handle-slot]]:start-0.5 [&_[data-table-extend-bar]]:hidden [&_table]:min-w-full [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground [&_tr:last-child_:is(th,td)]:before:border-b-0 [&_:is(th,td):last-child]:before:border-e-0',
+          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:pe-0 [&>[data-editor-root-chrome-ignore]]:ps-0 [&_[data-table-scroll-frame]]:before:top-3.5 [&_[data-table-scroll-frame]]:before:bottom-0 [&_[data-table-scroll-frame]]:before:from-card [&_[data-table-scroll-frame]]:before:via-card/85 [&_[data-table-scroll-frame]]:after:top-3.5 [&_[data-table-scroll-frame]]:after:bottom-0 [&_[data-table-scroll-frame]]:after:from-card [&_[data-table-scroll-frame]]:after:via-card/85 [&_[data-table-scroll]]:pt-3.5 [&_[data-table-scroll]]:pb-0 [&_[data-table-wrapper]]:min-w-full [&_[data-table-wrapper]]:ps-5 [&_[data-table-row-handle-slot]]:start-0.5 [&_[data-table-extend-bar]]:hidden [&_table]:min-w-full [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-2.5 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground [&_tr:last-child_:is(th,td)]:before:border-b-0 [&_:is(th,td):last-child]:before:border-e-0',
           evaluation.colCount <= 4 && 'max-sm:[&_:is(td,th)]:px-1.5'
         )}
         tableMinWidth={
