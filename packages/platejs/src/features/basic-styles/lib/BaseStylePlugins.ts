@@ -24,6 +24,13 @@ import type { AnyBasePlugin } from '../../../lib/plugin/BasePlugin';
 import { isSafeStyleValue } from '../../../lib/plugins/html/cssSafety.internal';
 import { isHtmlBlockElement } from '../../../lib/plugins/html/htmlDom';
 import { formatting } from './BaseFormattingPlugin';
+import {
+  isBrowserComputedStyleElement,
+  isBrowserDefaultBackgroundColor,
+  isBrowserDefaultFontFamily,
+  isBrowserDefaultFontSize,
+  isBrowserDefaultTextColor,
+} from './browserClipboardStyle.internal';
 
 const lineHeightRegex =
   /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:e([+-]?\d+))?(%|em)?$/i;
@@ -272,6 +279,10 @@ const hasBackground = (element: HTMLElement | null) =>
   !!element?.style.backgroundColor &&
   !isDocsDefault(element.style.backgroundColor, docsNormal.backgroundColor);
 
+const hasBrowserBackground = (element: HTMLElement | null) =>
+  !!element?.style.backgroundColor &&
+  !isBrowserDefaultBackgroundColor(element.style.backgroundColor);
+
 const CSS_STYLE_NAMES: Record<keyof typeof docsNormal, string> = {
   backgroundColor: 'background-color',
   color: 'color',
@@ -304,6 +315,33 @@ const decodeTextStyle = (
     return undefined;
   }
   if (docsPastes.get(element.ownerDocument) !== true) {
+    if (!isBrowserComputedStyleElement(element)) return value;
+
+    if (key === 'backgroundColor') {
+      return isBrowserDefaultBackgroundColor(value) ? undefined : value;
+    }
+    if (key === 'color') {
+      if (
+        (registry.has(PLUGINS.backgroundColor) &&
+          hasBrowserBackground(element)) ||
+        (registry.has(PLUGINS.paragraphShading) &&
+          isHtmlBlockElement(element) &&
+          hasBrowserBackground(element)) ||
+        (registry.has(PLUGINS.tableCell) &&
+          hasBrowserBackground(element.closest('td, th')))
+      ) {
+        return value;
+      }
+
+      return isBrowserDefaultTextColor(value) ? undefined : value;
+    }
+    if (key === 'fontSize') {
+      return isBrowserDefaultFontSize(value) ? undefined : value;
+    }
+    if (key === 'fontFamily') {
+      return isBrowserDefaultFontFamily(element, value) ? undefined : value;
+    }
+
     return value;
   }
   if (element.tagName !== 'SPAN') return undefined;
@@ -814,6 +852,10 @@ export const BaseTextAlignPlugin = definePlugin(PLUGINS.textAlign, {
               message: `HTML text alignment "${raw}" is not supported; it was omitted.`,
             });
 
+            return undefined;
+          }
+
+          if (parsed === 'start' && isBrowserComputedStyleElement(element)) {
             return undefined;
           }
 

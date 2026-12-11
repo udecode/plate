@@ -6038,6 +6038,7 @@
     "test:partition:standard-basic-styles": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:callout",
         "source-hash:partition:date",
         "source-hash:partition:docx-export",
         "source-hash:partition:docx-import",

@@ -23,6 +23,10 @@ import type { AnyBasePlugin } from '../../../lib/plugin/BasePlugin';
 import { isSafeStyleValue } from '../../../lib/plugins/html/cssSafety.internal';
 import { formatting } from './BaseFormattingPlugin';
 import {
+  isBrowserComputedStyleElement,
+  isBrowserDefaultBackgroundColor,
+} from './browserClipboardStyle.internal';
+import {
   areParagraphBordersEqual,
   buildBorderRenderStyle,
   DATA_HTML_BETWEEN,
@@ -320,6 +324,13 @@ export const BaseParagraphShadingPlugin = definePlugin(
                   'HTML style "background-color" has an unsupported value; it was omitted.',
               });
 
+              return undefined;
+            }
+
+            if (
+              isBrowserComputedStyleElement(element) &&
+              isBrowserDefaultBackgroundColor(raw)
+            ) {
               return undefined;
             }
 
