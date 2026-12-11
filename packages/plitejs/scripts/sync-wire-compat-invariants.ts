@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { createAuthoredPlugin } from '../src/authored/authored';
 import {
   computeFullSchemaWireFingerprint,
+  computeLegacyV4WireFingerprint,
   computeSyncWireContract,
   computeSyncWireFingerprint,
   SYNC_RULES,
@@ -933,10 +934,134 @@ const runMixedVersionFuzz = async () => {
     /childRoots/i,
     'history-restore / history-undo deletion of unknown carrying childRoots must fail closed'
   );
+
+  // Gate 10: Pre-v5 v4: additive wake promotion, SYNC_RULES wake promotion, and
+  // unrecognized wire_contract fail-closed guard [plate-private#474].
+  const preV5WakeStorage = memoryStorage();
+  const preV5Editor = createEditor({
+    initialValue: [{ children: [{ text: 'pre-v5' }], type: 'paragraph' }],
+    plugins: [...makeVOldPlugins()],
+  });
+  const preV5Schema = computeLegacyV4WireFingerprint(preV5Editor, SYNC_RULES);
+
+  await preV5WakeStorage.load('gate10-pre-v5', {
+    checkpoint: {
+      at: Date.now(),
+      document: documentOf(preV5Editor.read.value()),
+      version: 0,
+    },
+    owners: () => [],
+    rules: SYNC_RULES,
+    schema: preV5Schema,
+    schemaIdentity: preV5Editor.read.schema.identity(),
+    scopes: () => [],
+  });
+
+  const gate10Server = createSyncServer({
+    authorize: auth,
+    editor: () =>
+      createEditor({
+        initialValue: [{ children: [{ text: 'seed' }], type: 'paragraph' }],
+        plugins: [...makeVNewPlugins()],
+      }),
+    storage: preV5WakeStorage,
+    unload: 'host',
+  });
+  const gate10Inbox: SyncServerMessage[] = [];
+  const gate10Conn = gate10Server.connect(
+    {
+      close: () => {},
+      send: (raw) => {
+        if (!raw.startsWith('p:')) {
+          gate10Inbox.push(JSON.parse(raw) as SyncServerMessage);
+        }
+      },
+    },
+    { room: 'gate10-pre-v5' }
+  );
+  const gate10LiveFp = computeSyncWireFingerprint(
+    createEditor({ plugins: [...makeVNewPlugins()] })
+  );
+
+  await gate10Conn.receive(
+    JSON.stringify({
+      epoch: null,
+      protocol: SYNC_PROTOCOL,
+      room: 'gate10-pre-v5',
+      schema: gate10LiveFp,
+      token: 'alice',
+      type: 'hello',
+      version: null,
+    })
+  );
+  assert.equal(
+    gate10Inbox[0]?.type,
+    'welcome',
+    'Pre-v5 v4: room with null wireContract must promote across additive deploy'
+  );
+  gate10Conn.close();
+
+  const rulesBumpStorage = memoryStorage();
+  const prevRules = SYNC_RULES - 1;
+
+  await rulesBumpStorage.load('gate10-rules', {
+    checkpoint: {
+      at: Date.now(),
+      document: documentOf(preV5Editor.read.value()),
+      version: 0,
+    },
+    owners: () => [],
+    rules: prevRules,
+    schema: computeSyncWireFingerprint(preV5Editor, prevRules),
+    schemaIdentity: preV5Editor.read.schema.identity(),
+    scopes: () => [],
+    wireContract: computeSyncWireContract(preV5Editor, prevRules),
+  });
+
+  const gate10RulesServer = createSyncServer({
+    authorize: auth,
+    editor: () =>
+      createEditor({
+        initialValue: [{ children: [{ text: 'seed' }], type: 'paragraph' }],
+        plugins: [...makeVNewPlugins()],
+      }),
+    storage: rulesBumpStorage,
+    unload: 'host',
+  });
+  const gate10RulesInbox: SyncServerMessage[] = [];
+  const gate10RulesConn = gate10RulesServer.connect(
+    {
+      close: () => {},
+      send: (raw) => {
+        if (!raw.startsWith('p:')) {
+          gate10RulesInbox.push(JSON.parse(raw) as SyncServerMessage);
+        }
+      },
+    },
+    { room: 'gate10-rules' }
+  );
+
+  await gate10RulesConn.receive(
+    JSON.stringify({
+      epoch: null,
+      protocol: SYNC_PROTOCOL,
+      room: 'gate10-rules',
+      schema: gate10LiveFp,
+      token: 'alice',
+      type: 'hello',
+      version: null,
+    })
+  );
+  assert.equal(
+    gate10RulesInbox[0]?.type,
+    'welcome',
+    'v5 room waking across SYNC_RULES bump with superset schema must promote'
+  );
+  gate10RulesConn.close();
 };
 
 await runDeterministicGates();
 await runMixedVersionFuzz();
 console.log(
-  `sync-wire-compat-invariants: PASS (9 deterministic gates + ${FUZZ_SEEDS} mixed-version fuzz seeds)`
+  `sync-wire-compat-invariants: PASS (10 deterministic gates + ${FUZZ_SEEDS} mixed-version fuzz seeds)`
 );

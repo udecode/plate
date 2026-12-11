@@ -587,6 +587,12 @@ export type StoredRoom = Readonly<{
   upgradeVersion: number;
   /** Persisted live-sync wire contract for directional same-version wake promotion. */
   wireContract?: SyncWireContract | null;
+  /**
+   * Non-current wire contract state persisted in storage:
+   * - `'legacy-v5'`: verified pre-compaction v5 wire contract normalized into `wireContract`.
+   * - `'unrecognized'`: non-null persisted `wire_contract` that failed validation (fail closed).
+   */
+  wireContractState?: 'legacy-v5' | 'unrecognized';
 }>;
 
 /** Consistent room header, checkpoint, bounded contiguous log, and logged bytes read in one transaction. */

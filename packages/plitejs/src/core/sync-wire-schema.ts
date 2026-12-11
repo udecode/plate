@@ -171,7 +171,7 @@ type WireCanonicalPool<T> = Readonly<{
   values: readonly T[];
 }>;
 
-const buildCanonicalPool = <T>(
+export const buildCanonicalPool = <T>(
   rawValues: readonly T[]
 ): WireCanonicalPool<T> => {
   const byKey = new Map<string, T>();

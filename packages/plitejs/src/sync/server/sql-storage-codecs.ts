@@ -1,4 +1,5 @@
 import { cloneValue } from '../../core/clone';
+import { upgradeLegacyV5WireContract } from '../../core/sync-wire-legacy-v5';
 import type { SyncWireContract } from '../../core/sync-wire-schema';
 import { validateSyncWireContractShape } from '../../core/sync-wire-superset';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
@@ -448,13 +449,27 @@ export const roomFromRow = (row: SqlRow, head: number | null): StoredRoom => {
       return true;
     }
   })();
+  const schema = toStr(row.schema, 'schema');
   const rawWireContract = toNullableStr(row.wire_contract, 'wire_contract');
-  const wireContract: SyncWireContract | null = (() => {
-    if (rawWireContract === null) return null;
+  const decodedWireContract: Readonly<{
+    wireContract?: SyncWireContract;
+    wireContractState?: 'legacy-v5' | 'unrecognized';
+  }> = (() => {
+    if (rawWireContract === null) return {};
     try {
-      return validateSyncWireContractShape(JSON.parse(rawWireContract));
+      const parsed: unknown = JSON.parse(rawWireContract);
+      const current = validateSyncWireContractShape(parsed);
+
+      if (current !== null) return { wireContract: current };
+      const legacy = upgradeLegacyV5WireContract(parsed, schema);
+
+      if (legacy !== null) {
+        return { wireContract: legacy, wireContractState: 'legacy-v5' };
+      }
+
+      return { wireContractState: 'unrecognized' };
     } catch {
-      return null;
+      return { wireContractState: 'unrecognized' };
     }
   })();
 
@@ -465,10 +480,10 @@ export const roomFromRow = (row: SqlRow, head: number | null): StoredRoom => {
     head: head ?? floor,
     revision: toNullableInt(row.revision, 'revision') ?? 0,
     rules: toNullableInt(row.rules, 'rules') ?? 0,
-    schema: toStr(row.schema, 'schema'),
+    schema,
     schemaIdentity,
     upgradeVersion: toNullableInt(row.upgrade_version, 'upgrade_version') ?? 0,
-    ...(wireContract !== null ? { wireContract } : {}),
+    ...decodedWireContract,
   };
 };
 

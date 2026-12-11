@@ -1316,19 +1316,25 @@ export const createSqlSyncStorage = (driver: SqlStorageDriver): SyncStorage => {
 
           const nextUpgrade = Math.max(current.upgradeVersion, upgradeVersion);
           const nextRevision = current.revision + 1;
-          const nextWireContractJson =
-            wireContract === undefined
-              ? current.wireContract
-                ? JSON.stringify(current.wireContract)
-                : null
-              : wireContract
-                ? JSON.stringify(wireContract)
-                : null;
           const uq = makeQ(d);
+          const setClauses = [
+            `schema = ${uq.add(schema)}`,
+            `schema_identity = ${uq.add(JSON.stringify(schemaIdentity))}`,
+            ...(wireContract === undefined
+              ? []
+              : [
+                  `wire_contract = ${uq.add(
+                    wireContract ? JSON.stringify(wireContract) : null
+                  )}`,
+                ]),
+            `rules = ${uq.add(rules)}`,
+            `upgrade_version = ${uq.add(nextUpgrade)}`,
+            `revision = ${uq.add(nextRevision)}`,
+          ];
 
           yield* qExec(
             d,
-            `UPDATE ${d.table('room')} SET schema = ${uq.add(schema)}, schema_identity = ${uq.add(JSON.stringify(schemaIdentity))}, wire_contract = ${uq.add(nextWireContractJson)}, rules = ${uq.add(rules)}, upgrade_version = ${uq.add(nextUpgrade)}, revision = ${uq.add(nextRevision)}${uq.roomWhere(name)}`,
+            `UPDATE ${d.table('room')} SET ${setClauses.join(', ')}${uq.roomWhere(name)}`,
             uq.params
           );
 

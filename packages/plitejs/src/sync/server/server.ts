@@ -32,11 +32,14 @@ import {
   registerSyncActorElementMint,
   registerSyncWriterScope,
 } from '../../core/shared-room';
+import { upgradeLegacyV5WireContract } from '../../core/sync-wire-legacy-v5';
 import {
+  computeFullSchemaWireFingerprint,
   computeLegacyV4WireFingerprints,
   computeSyncWireContract,
   computeSyncWireFingerprintFromContract,
   SYNC_WIRE_PREFIX,
+  type SyncWireContract,
 } from '../../core/sync-wire-schema';
 import {
   isPreserveSyncWireContract,
@@ -518,6 +521,41 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return failUnservable('legacy-schema-boundaries');
       }
 
+      if (stored.wireContractState === 'unrecognized') {
+        return failUnservable('unrecognized-wire-contract');
+      }
+
+      let resolvedStoredContract: SyncWireContract | null = null;
+
+      if (stored.wireContract != null) {
+        try {
+          const parsed = validateSyncWireContractShape(stored.wireContract);
+
+          if (parsed !== null) {
+            if (
+              stored.wireContractState === 'legacy-v5' ||
+              computeSyncWireFingerprintFromContract(parsed) === stored.schema
+            ) {
+              resolvedStoredContract = parsed;
+            }
+          } else {
+            resolvedStoredContract = upgradeLegacyV5WireContract(
+              stored.wireContract,
+              stored.schema
+            );
+          }
+        } catch {
+          resolvedStoredContract = null;
+        }
+
+        if (
+          resolvedStoredContract === null ||
+          resolvedStoredContract.rules !== stored.rules
+        ) {
+          return failUnservable('unrecognized-wire-contract');
+        }
+      }
+
       // Exact schema match: backfill legacy rooms lacking schemaIdentity or wireContract.
       if (stored.schema === schema) {
         if (stored.schemaIdentity == null || stored.wireContract == null) {
@@ -578,19 +616,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         from.id === schemaIdentity.id &&
         from.version < schemaIdentity.version;
 
+      const lineageCompatible =
+        from === null ||
+        (from.kind === 'derived' && schemaIdentity.kind === 'derived') ||
+        (from.kind === 'named' &&
+          schemaIdentity.kind === 'named' &&
+          from.id === schemaIdentity.id &&
+          from.version <= schemaIdentity.version);
+
       // Coordinated v3 -> v4 wake promotion: promotes pre-v4 rooms (including
       // pre-Lane-2 rooms with schemaIdentity === null, derived schemas, or
       // same-version named lineages) once zero-rewrite validation succeeds,
       // preserving stored.upgradeVersion when stored.rules === SYNC_RULES.
       if (isLegacyV3 && !needsAscendingMigration) {
-        const lineageCompatible =
-          from === null ||
-          (from.kind === 'derived' && schemaIdentity.kind === 'derived') ||
-          (from.kind === 'named' &&
-            schemaIdentity.kind === 'named' &&
-            from.id === schemaIdentity.id &&
-            from.version <= schemaIdentity.version);
-
         if (!lineageCompatible || stored.rules > SYNC_RULES) {
           return failUnservable('v3-lineage-or-rules-mismatch');
         }
@@ -638,10 +676,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
 
       // Directional same-version / derived v4+ wake promotion:
-      // 1) When stored.wireContract is persisted, promote iff live >= stored
-      //    (prevents rolling-deploy downgrade) and head validates with zero rewrite.
-      // 2) One-time pre-v5 rollout path when stored.wireContract is null and
-      //    stored.schema matches the exact legacy v4 contract of the live schema.
+      // 1) When stored.wireContract is persisted (current or pre-compaction v5),
+      //    promote iff live >= stored (prevents rolling-deploy downgrade) and
+      //    head validates with zero rewrite.
+      // 2) One-time pre-v5 rollout path when stored.wireContract is null:
+      //    preserve-mode schemas promote compatible lineages once zero-rewrite
+      //    passes; strict/open-local schemas require an exact legacy v4 match.
       if (
         !isLegacyV3 &&
         !needsAscendingMigration &&
@@ -649,25 +689,46 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       ) {
         let canSupersetPromote = false;
 
-        if (stored.wireContract != null) {
+        if (resolvedStoredContract !== null) {
           try {
-            const validStoredContract = validateSyncWireContractShape(
-              stored.wireContract
-            );
-
-            canSupersetPromote =
-              validStoredContract !== null &&
-              computeSyncWireFingerprintFromContract(validStoredContract) ===
-                stored.schema &&
-              isWireContractSuperset(wireContract, validStoredContract);
+            if (isPreserveSyncWireContract(resolvedStoredContract)) {
+              canSupersetPromote =
+                isPreserveSyncWireContract(wireContract) &&
+                isWireContractSuperset(
+                  wireContract,
+                  resolvedStoredContract.rules === SYNC_RULES
+                    ? resolvedStoredContract
+                    : { ...resolvedStoredContract, rules: SYNC_RULES }
+                );
+            } else if (
+              resolvedStoredContract.rules === SYNC_RULES &&
+              !isPreserveSyncWireContract(wireContract)
+            ) {
+              canSupersetPromote = isWireContractSuperset(
+                wireContract,
+                resolvedStoredContract
+              );
+            } else {
+              canSupersetPromote =
+                (resolvedStoredContract.unknown === wireContract.unknown ||
+                  (resolvedStoredContract.unknown === 'reject' &&
+                    isPreserveSyncWireContract(wireContract))) &&
+                resolvedStoredContract.fullFingerprint ===
+                  computeFullSchemaWireFingerprint(editor, stored.rules, {
+                    overrideUnknown: resolvedStoredContract.unknown,
+                  });
+            }
           } catch {
             canSupersetPromote = false;
           }
+        } else if (isPreserveSyncWireContract(wireContract)) {
+          canSupersetPromote = lineageCompatible;
         } else {
-          canSupersetPromote = computeLegacyV4WireFingerprints(
-            editor,
-            stored.rules
-          ).includes(stored.schema);
+          canSupersetPromote =
+            lineageCompatible &&
+            computeLegacyV4WireFingerprints(editor, stored.rules).includes(
+              stored.schema
+            );
         }
 
         if (canSupersetPromote) {
@@ -881,8 +942,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return promotedRoom;
       }
 
-      // Same named version: allow rules-only promotion only when fingerprint is identical.
+      // Same named version: allow rules-only promotion only when no persisted
+      // wireContract rejected promotion and fingerprint is identical.
       if (
+        resolvedStoredContract === null &&
         from.fingerprint === schemaIdentity.fingerprint &&
         stored.rules < SYNC_RULES &&
         validateZeroRewrite(baseValue, isSetValued)

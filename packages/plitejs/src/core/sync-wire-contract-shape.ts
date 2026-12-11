@@ -68,12 +68,12 @@ export const isPlainRecord = (
   return proto === Object.prototype || proto === null;
 };
 
-const isSafeInt = (value: unknown): value is number =>
+export const isSafeInt = (value: unknown): value is number =>
   typeof value === 'number' &&
   Number.isSafeInteger(value) &&
   !Object.is(value, -0);
 
-const isSafeJsonValue = (
+export const isSafeJsonValue = (
   value: unknown,
   depth = 0,
   budget: { remaining: number } = { remaining: MAX_JSON_NODES }
@@ -229,11 +229,15 @@ const isValidWireDescriptor = (value: unknown, depth = 0): boolean => {
   return true;
 };
 
-const isValidWirePropertyKey = (value: unknown): boolean =>
+export const isValidWirePropertyKey = (
+  value: unknown
+): value is string | Readonly<{ kind: 'prefix'; prefix: string }> =>
   typeof value === 'string' ||
   (isPlainRecord(value) &&
+    value.kind === 'prefix' &&
     typeof value.prefix === 'string' &&
-    Object.keys(value).length === 1);
+    value.prefix.length > 0 &&
+    Object.keys(value).length === 2);
 
 const isValidWirePropertyFlags = (value: unknown): boolean => {
   if (!isPlainRecord(value)) return false;
@@ -259,7 +263,7 @@ const isValidWirePropertyFlags = (value: unknown): boolean => {
   return true;
 };
 
-const isValidGridContract = (value: unknown): boolean => {
+export const isValidGridContract = (value: unknown): boolean => {
   if (value === null) return true;
   if (!isPlainRecord(value)) return false;
   if (
