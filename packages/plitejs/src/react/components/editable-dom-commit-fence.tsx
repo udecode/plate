@@ -12,6 +12,7 @@ import {
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
 import { getLastDeliveredCommitVersion } from '../../core/public-state';
+import { clearDOMNodeMapDirty } from '../../dom/internal';
 import { useDecorationManager } from '../decoration-context';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import { subscribeEditorViewState } from '../editable/runtime-editor-api';
@@ -104,7 +105,13 @@ export const EditableDOMCommitFence = ({
         recordFenceTime(
           requiresReactCommit ? 'commit-fence-render' : 'commit-fence-skip'
         );
-        if (!requiresReactCommit) return;
+        if (!requiresReactCommit) {
+          if (!skipRootImperativeCommit) {
+            clearDOMNodeMapDirty(runtime.editor);
+          }
+
+          return;
+        }
 
         commitVersionRef.current += 1;
         listener();

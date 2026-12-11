@@ -38,9 +38,11 @@ const findDOMSyncMutationOwner = (
       continue;
     }
 
-    const rootNode = element.getRootNode();
+    const rootNode =
+      typeof element.getRootNode === 'function' ? element.getRootNode() : null;
 
-    element = 'host' in rootNode ? (rootNode.host as Element) : null;
+    element =
+      rootNode && 'host' in rootNode ? (rootNode.host as Element) : null;
   }
 
   return null;

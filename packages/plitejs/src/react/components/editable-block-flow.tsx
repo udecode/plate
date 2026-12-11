@@ -8,7 +8,7 @@ import { getCommitReboundNodeKeys } from '../../core/commit';
 import { getReadProjection } from '../../core/owner-store';
 import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
 import {
-  IS_NODE_MAP_DIRTY,
+  clearDOMNodeMapDirty,
   markDOMSyncMutationTarget,
 } from '../../dom/internal';
 import { useDecorationManager } from '../decoration-context';
@@ -825,7 +825,7 @@ export const EditableBlockFlow = ({
           }
 
           if (!rootOrderChanged && !docChanged) {
-            IS_NODE_MAP_DIRTY.set(editor, false);
+            clearDOMNodeMapDirty(editor);
 
             return true;
           }

@@ -160,6 +160,7 @@ import {
   documentOf,
   findDOMRootRuntime,
   findEditorDOMRootRuntime,
+  findFocusedDOMBlurTarget,
   findFocusedNodeSelectionTarget,
   focusedElementOnPage,
   hasMountedDOMRoot,
@@ -1720,20 +1721,42 @@ const DOMEditorImpl: DOMEditorInterface = {
     setEditorFocused(editor, false, { sync: false });
 
     const el = DOMEditorImpl.editable(editor);
-    clearPageFocusRequestOwner(editor, el);
-    const root = DOMEditorImpl.resolveDocumentOrShadowRoot(editor);
+    const focused = findFocusedDOMBlurTarget(editor, el);
+    const pageTarget = focused?.editable ?? el;
 
-    if (el && root) {
-      const focusElement =
-        findFocusedNodeSelectionTarget(el) ??
-        findDOMRootRuntime(el)?.nodeSelectionFocus() ??
-        null;
+    clearPageFocusRequestOwner(editor, pageTarget);
 
-      if (focusElement && isElementFocused(focusElement)) {
-        focusElement.blur();
-      } else if (isElementFocused(el)) {
-        el.blur();
+    if (focused && focused.view !== editor) {
+      supersedeFocusRequest(focused.view);
+      setEditorFocused(focused.view, false, { sync: false });
+      clearPageFocusRequestOwner(focused.view, pageTarget);
+    }
+
+    if (focused) {
+      focused.blurTarget.blur();
+    } else {
+      const root = DOMEditorImpl.resolveDocumentOrShadowRoot(editor);
+
+      if (el && root) {
+        const focusElement =
+          findFocusedNodeSelectionTarget(el) ??
+          findDOMRootRuntime(el)?.nodeSelectionFocus() ??
+          null;
+
+        if (focusElement && isElementFocused(focusElement)) {
+          focusElement.blur();
+        } else if (isElementFocused(el)) {
+          el.blur();
+        }
       }
+    }
+
+    if (
+      focused &&
+      focused.view !== editor &&
+      !focused.view.read.view.isFocused()
+    ) {
+      setEditorFocused(focused.view, false);
     }
 
     if (!editor.read.view.isFocused()) {
@@ -1886,8 +1909,14 @@ const DOMEditorImpl: DOMEditorInterface = {
 
     claimFocusRequest(editor, el);
     const superseded = watchFocusSuperseded(editor, el);
+    const dirtyTarget = findDOMRootRuntime(el)?.editor;
 
-    if (IS_NODE_MAP_DIRTY.get(editor)) {
+    if (
+      IS_NODE_MAP_DIRTY.get(editor) ||
+      (dirtyTarget &&
+        dirtyTarget !== editor &&
+        IS_NODE_MAP_DIRTY.get(dirtyTarget))
+    ) {
       const generation = getPlacementGeneration(editor);
       let cancelRetry = () => {};
       const cancelSchedule = scheduleEditorDOMPhase(

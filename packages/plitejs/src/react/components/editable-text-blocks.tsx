@@ -32,7 +32,6 @@ import {
   type DOMCoverageSession,
   createDOMGeometryKernel,
   EDITOR_TO_PLACEHOLDER_ELEMENT,
-  IS_NODE_MAP_DIRTY,
   setEditableRootReveal,
 } from '../../dom/internal';
 import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
@@ -1344,10 +1343,6 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>(
     return null;
   }
 
-  if (path) {
-    IS_NODE_MAP_DIRTY.set(editor, false);
-  }
-
   const renderTextElement = (
     textKey: NodeKey,
     textNode: TextNode,
@@ -1425,8 +1420,6 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>(
   const childPathAt = (childNodeKey: NodeKey, index: number) =>
     (held ? readPathByNodeKey(editor, childNodeKey) : null) ??
     ([...path, index] as Path);
-  const isModelChildAt = (child: Descendant, index: number) =>
-    node.children[index] === child;
   const renderDirectTextChild = (
     childNodeKey: NodeKey,
     child: Descendant | undefined,
@@ -1437,10 +1430,6 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>(
     }
 
     const childPath = childPathAt(childNodeKey, index);
-
-    if (isModelChildAt(child, index)) {
-      IS_NODE_MAP_DIRTY.set(editor, false);
-    }
 
     return renderTextElement(
       childNodeKey,
@@ -1578,7 +1567,6 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>(
         });
         index += 1;
       }
-      IS_NODE_MAP_DIRTY.set(editor, false);
       const lastEntry = entries.at(-1);
 
       children.push(

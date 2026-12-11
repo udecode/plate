@@ -1109,7 +1109,7 @@ export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => ({
       ELEMENT_TO_RENDER_BIND.set(element, { node: editorNode });
     }
     ELEMENT_TO_EDITOR.set(element, editor);
-    element.setAttribute('data-editor-node-key', nodeKey);
+    syncPliteElementNodeKey(element, nodeKey);
     registerRuntimeNodeElement(editor, nodeKey, element);
     if (!isTextNode(editorNode)) {
       syncMountedElementSelectionAttribute(
@@ -1138,6 +1138,10 @@ export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => ({
     }
     ELEMENT_TO_RENDER_BIND.delete(element);
     unregisterRuntimeNodeElement(editor, nodeKey, element);
+    if (element.getAttribute('data-editor-node-key') === nodeKey) {
+      markDOMSyncMutationTarget(element, 'attributes', 'data-editor-node-key');
+      element.removeAttribute('data-editor-node-key');
+    }
   },
   update(element, prevNode, nextNode) {
     if (prevNode !== nextNode) {

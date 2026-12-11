@@ -1,10 +1,15 @@
 import {
+  type DocumentChange,
+  hasInternalDocumentChangeRoot,
+} from '../../core/change/document-change';
+import { isDocumentView } from '../../core/document-view-read';
+import {
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
   hasEditorRuntime,
   type ViewPolicyTarget,
 } from '../../core/editor-runtime';
-import { toInternalRoot } from '../../core/public-root';
+import { toInternalRoot, toPublicRoot } from '../../core/public-root';
 import {
   getBaseCallRoot,
   setEditorFocused,
@@ -15,8 +20,15 @@ import type { ViewPresentation } from '../../core/view-presentation';
 import {
   getOwnViewPresentation,
   getViewFollowTarget,
+  projectLiveEditorViewCommit,
 } from '../../editor-runtime-view';
-import type { AnyEditor, Editor, RootKey } from '../../interfaces/editor';
+import type {
+  AnyEditor,
+  Editor,
+  EditorCommit,
+  EditorTransactionChanged,
+  RootKey,
+} from '../../interfaces/editor';
 import type { Range } from '../../interfaces/range';
 import {
   asShadowElement,
@@ -52,7 +64,10 @@ import {
   readsSelectionAsHost,
   sameDOMSelectionPoints,
 } from '../utils/selection-writes';
-import { EDITOR_TO_DOM_SCOPE_LISTENERS } from '../utils/weak-maps';
+import {
+  EDITOR_TO_DOM_SCOPE_LISTENERS,
+  IS_NODE_MAP_DIRTY,
+} from '../utils/weak-maps';
 import {
   createDOMCoverageSession,
   type DOMCoverageBoundary,
@@ -378,6 +393,149 @@ export const findFocusedNodeSelectionTarget = (
   }
 
   return null;
+};
+
+export const findFocusedDOMBlurTarget = (
+  editor: object,
+  resolvedEditable?: HTMLElement | null
+): Readonly<{
+  blurTarget: HTMLElement;
+  editable: HTMLElement | null;
+  view: AnyEditor;
+}> | null => {
+  const checked = new Set<DOMRootRuntime>();
+  const inspect = (runtime: DOMRootRuntime | null | undefined) => {
+    if (!runtime || !runtime.connected || checked.has(runtime)) return null;
+    checked.add(runtime);
+
+    const rootEl = runtime.rootRef.current;
+    const focusEl =
+      (rootEl ? findFocusedNodeSelectionTarget(rootEl) : null) ??
+      runtime.nodeSelectionFocus();
+
+    if (focusEl && isElementFocused(focusEl)) {
+      return { blurTarget: focusEl, editable: rootEl, view: runtime.editor };
+    }
+    if (rootEl && isElementFocused(rootEl)) {
+      return { blurTarget: rootEl, editable: rootEl, view: runtime.editor };
+    }
+
+    return null;
+  };
+
+  if (resolvedEditable) {
+    const resolved = inspect(findDOMRootRuntime(resolvedEditable));
+
+    if (resolved) return resolved;
+  }
+
+  for (const runtime of DOM_ROOT_RUNTIMES_BY_EDITOR.get(editor) ?? []) {
+    const found = inspect(runtime);
+
+    if (found) return found;
+  }
+
+  if (editor === documentOf(editor) && !hasMountedDOMRoot(editor)) {
+    const mounted = MOUNTED_VIEWS_BY_DOCUMENT.get(editor);
+
+    if (mounted) {
+      for (const runtimes of mounted.topDocuments.values()) {
+        for (const runtime of runtimes) {
+          const found = inspect(runtime);
+
+          if (found) return found;
+        }
+      }
+    }
+  }
+
+  return null;
+};
+
+const hasDOMNodeMapChangeInRoot = (
+  changed: EditorTransactionChanged,
+  root: RootKey
+) => {
+  const publicRoot = toPublicRoot(root);
+
+  return (
+    changed.has('structure', publicRoot) || changed.has('text', publicRoot)
+  );
+};
+
+export const markDOMNodeMapDirty = (
+  editor: AnyEditor,
+  change?: DocumentChange,
+  changed?: EditorTransactionChanged
+) => {
+  const mounted = MOUNTED_VIEWS_BY_DOCUMENT.get(documentOf(editor));
+  let markedAnyView = false;
+
+  if (mounted) {
+    for (const view of mounted.views) {
+      if (view === editor || isDocumentView(view)) continue;
+      const viewRoot = getEditorRuntimeRoot(view);
+      const viewChanged = changed
+        ? hasDOMNodeMapChangeInRoot(changed, viewRoot)
+        : !change ||
+          hasInternalDocumentChangeRoot(change, viewRoot) ||
+          change.createRoots.has(viewRoot) ||
+          change.deleteRoots.has(viewRoot);
+
+      if (viewChanged) {
+        IS_NODE_MAP_DIRTY.set(view, true);
+        markedAnyView = true;
+      }
+    }
+  }
+
+  if (
+    markedAnyView ||
+    !changed ||
+    hasDOMNodeMapChangeInRoot(changed, getEditorRuntimeRoot(editor)) ||
+    Boolean(
+      change && (change.createRoots.size > 0 || change.deleteRoots.size > 0)
+    )
+  ) {
+    IS_NODE_MAP_DIRTY.set(editor, true);
+  }
+};
+
+export const clearDOMNodeMapDirty = (editor: AnyEditor) => {
+  IS_NODE_MAP_DIRTY.set(editor, false);
+
+  const owner = documentOf(editor);
+
+  if (owner === editor || !IS_NODE_MAP_DIRTY.get(owner as AnyEditor)) return;
+
+  const mounted = MOUNTED_VIEWS_BY_DOCUMENT.get(owner);
+
+  if (mounted) {
+    for (const view of mounted.views) {
+      if (!isDocumentView(view) && IS_NODE_MAP_DIRTY.get(view)) return;
+    }
+  }
+
+  IS_NODE_MAP_DIRTY.set(owner as AnyEditor, false);
+};
+
+export const clearUnprojectedDirtyNodeMaps = (
+  editor: AnyEditor,
+  commit: EditorCommit
+) => {
+  const mounted = MOUNTED_VIEWS_BY_DOCUMENT.get(documentOf(editor));
+
+  if (!mounted) return;
+
+  for (const view of mounted.views) {
+    if (!IS_NODE_MAP_DIRTY.get(view)) continue;
+    if (
+      isDocumentView(view) ||
+      projectLiveEditorViewCommit(view, commit) === null
+    ) {
+      clearDOMNodeMapDirty(view);
+    }
+  }
 };
 
 export const isNodeSelectionFocusTarget = (
@@ -2684,6 +2842,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       if (mounted?.views.size === 0) {
         MOUNTED_VIEWS_BY_DOCUMENT.delete(documentEditor);
       }
+      clearDOMNodeMapDirty(this.editor);
     }
     if (!otherFocusedView && (wasActive || editorRuntimes?.size === 0)) {
       setEditorFocused(this.editor, false);

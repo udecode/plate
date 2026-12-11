@@ -49,6 +49,7 @@ import {
   getSelection,
 } from '../../dom';
 import {
+  clearDOMNodeMapDirty,
   closestShadowAware,
   DOMRootRuntime,
   type DOMRootRuntimeOptions,
@@ -60,7 +61,6 @@ import {
   findEditorDOMRootRuntime,
   findExternalTextSurface,
   hasComposingForeignSurfaceForRoot,
-  IS_NODE_MAP_DIRTY,
   isCanonicalDOMTextHostDisplay,
   observeDataTransferInsertion,
   observeRootBoundaryEvent,
@@ -1895,7 +1895,7 @@ export class EditableDOMRuntime {
   completeReactCommit(surfaceOnly = false) {
     if (!surfaceOnly) this.compositionLease.completeRender();
     this.rootRuntime.completeHostCommit();
-    if (!surfaceOnly) IS_NODE_MAP_DIRTY.set(this.editorValue, false);
+    if (!surfaceOnly) clearDOMNodeMapDirty(this.editorValue);
   }
 
   prepareImperativeRootCommit() {
@@ -1907,7 +1907,7 @@ export class EditableDOMRuntime {
     this.rootRuntime.completeHostCommit();
     if (handledWithoutReact) {
       this.compositionLease.completeRender();
-      IS_NODE_MAP_DIRTY.set(this.editorValue, false);
+      clearDOMNodeMapDirty(this.editorValue);
     }
   }
 

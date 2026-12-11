@@ -62,11 +62,19 @@ const { act } = React;
 const { createRoot } = await import('react-dom/client');
 const { renderToStaticMarkup } = await import('react-dom/server');
 
-const { createEditor, createEditorView, definePlugin, TextApi } =
-  await import('../src/index');
+const {
+  createEditor,
+  createEditorView,
+  defineLens,
+  definePlugin,
+  schema,
+  TextApi,
+} = await import('../src/index');
 const { setEditorFocused, setEditorReadOnly } =
   await import('../src/core/public-state');
-const { IS_NODE_MAP_DIRTY } = await import('../src/dom/internal');
+const { IS_NODE_MAP_DIRTY, isDOMSyncMutation } =
+  await import('../src/dom/internal');
+const { dom } = await import('../src/dom/index');
 const {
   claimFocusRequest,
   DOMEditor,
@@ -75,6 +83,7 @@ const {
   watchFocusSuperseded,
 } = await import('../src/dom/plugin/dom-editor');
 const {
+  createEditor: createReactEditor,
   EditorContent,
   EditorRoot,
   useEditorContext,
@@ -91,8 +100,12 @@ const { focusPliteEditableAfterEventFrame } =
   await import('../src/react/hooks/focus-plite-editable');
 const { useRequiredEditorSelectorContext } =
   await import('../src/react/hooks/use-editor-selector');
-const { bumpDOMTextRenderRevision } =
-  await import('../src/react/hooks/use-plite-node-ref');
+const {
+  bumpDOMTextRenderRevision,
+  createNativeNodeBinder,
+  findDirectRootChildForNodeKey,
+  getPliteNodeElementByKey,
+} = await import('../src/react/hooks/use-plite-node-ref');
 const { createEditableViewportPlan } =
   await import('../src/react/viewport-plan');
 
@@ -266,6 +279,66 @@ const assertBlockFlowCompositionPin = (
   );
 };
 
+const assertNodeMapDirtyViewSync = (
+  viewDirtyDuringUpdate: boolean,
+  untouchedDirtyDuringUpdate: boolean,
+  ownerCleanAfterCommit: boolean,
+  viewCleanAfterCommit: boolean,
+  label: string
+) => {
+  assert.equal(
+    viewDirtyDuringUpdate,
+    true,
+    `${label}: changed mounted view was not marked IS_NODE_MAP_DIRTY during transaction`
+  );
+  assert.equal(
+    untouchedDirtyDuringUpdate,
+    false,
+    `${label}: untouched sibling view was spuriously marked IS_NODE_MAP_DIRTY`
+  );
+  assert.equal(
+    ownerCleanAfterCommit,
+    true,
+    `${label}: owner IS_NODE_MAP_DIRTY stayed true after mounted view committed`
+  );
+  assert.equal(
+    viewCleanAfterCommit,
+    true,
+    `${label}: changed view IS_NODE_MAP_DIRTY stayed true after commit`
+  );
+};
+
+const assertNativeBinderOwnership = (
+  markedOnBind: boolean,
+  clearedKeyOnUnbind: boolean,
+  detachedLookupResult: unknown,
+  label: string
+) => {
+  assert.equal(
+    markedOnBind,
+    true,
+    `${label}: createNativeNodeBinder.bind did not mark data-editor-node-key for DOMIntegrityObserver`
+  );
+  assert.equal(
+    clearedKeyOnUnbind,
+    true,
+    `${label}: createNativeNodeBinder.unbind left stale data-editor-node-key attribute`
+  );
+  assert.equal(
+    detachedLookupResult,
+    null,
+    `${label}: node-key lookup returned a detached DOM element`
+  );
+};
+
+const assertMultiCopyBlur = (stillFocused: boolean, label: string) => {
+  assert.equal(
+    stillFocused,
+    false,
+    `${label}: DOMEditor.blur(editor) left focus on a second mounted copy's focus element`
+  );
+};
+
 const mountIntoContainer = (element: React.ReactNode) => {
   const container = document.createElement('div');
 
@@ -296,6 +369,9 @@ const witnesses = {
   focusRerenderVerified: false,
   focusRequestOwnerVerified: false,
   inlineVoidCheckedModes: 0,
+  multiCopyBlurVerified: false,
+  nativeBinderOwnershipVerified: false,
+  nodeMapDirtyViewSyncVerified: false,
   providerDepthCount: -1,
   ssrNestedDepthVerified: 0,
   uncontrolledTransitionsVerified: 0,
@@ -1848,6 +1924,400 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
       }
     },
   },
+  {
+    id: 'node-map-dirty-view-propagation-and-focus-retry',
+    run: async () => {
+      const observed = {
+        boardDirtyDuringTx: false,
+        focusDeferredWhileDirty: false,
+        mainDirtyDuringTx: false,
+      };
+      const views = {
+        board: null as ReturnType<typeof useEditorContext> | null,
+        main: null as ReturnType<typeof useEditorContext> | null,
+      };
+      const probePlugin = definePlugin('dirty-probe', {
+        dependencies: [dom()],
+        on: {
+          transactionChange() {
+            if (!views.board || !views.main) return;
+            observed.boardDirtyDuringTx = Boolean(
+              IS_NODE_MAP_DIRTY.get(views.board)
+            );
+            observed.mainDirtyDuringTx = Boolean(
+              IS_NODE_MAP_DIRTY.get(views.main)
+            );
+            const boardEl = DOMEditor.editable(views.board);
+
+            if (boardEl) {
+              DOMEditor.focus(views.board);
+              observed.focusDeferredWhileDirty =
+                document.activeElement !== boardEl;
+            }
+          },
+        },
+      });
+      const editor = createReactEditor({
+        initialValue: {
+          children: [{ children: [{ text: 'main' }], type: 'paragraph' }],
+          roots: {
+            board: [{ children: [{ text: 'card-1' }], type: 'paragraph' }],
+          },
+        },
+        plugins: [probePlugin],
+      });
+      const CaptureView = ({ slot }: { slot: 'board' | 'main' }) => {
+        const view = useEditorContext();
+
+        React.useLayoutEffect(() => {
+          views[slot] = view;
+        }, [slot, view]);
+
+        return null;
+      };
+      const mounted = mountIntoContainer(
+        React.createElement(
+          EditorRoot,
+          { editor },
+          React.createElement(CaptureView, { slot: 'main' }),
+          React.createElement(EditorContent, { 'aria-label': 'Main root' }),
+          React.createElement(
+            EditorRoot,
+            { editor, root: 'board' },
+            React.createElement(CaptureView, { slot: 'board' }),
+            React.createElement(EditorContent, { 'aria-label': 'Board root' })
+          )
+        )
+      );
+
+      try {
+        const boardView = views.board;
+
+        assert.ok(views.main && boardView, 'Expected main and board views');
+        const boardEl = DOMEditor.editable(boardView);
+
+        assert.ok(boardEl, 'Expected mounted board editable');
+        const outsideBtn = document.createElement('button');
+
+        document.body.append(outsideBtn);
+        outsideBtn.focus();
+
+        try {
+          await act(async () => {
+            boardView.update((tx) => {
+              tx.nodes.insert(
+                { children: [{ text: 'card-2' }], type: 'paragraph' },
+                { at: [1] }
+              );
+            });
+            await new Promise<void>((resolve) => {
+              domWindow.setTimeout(resolve, 40);
+            });
+          });
+
+          assertNodeMapDirtyViewSync(
+            observed.boardDirtyDuringTx,
+            observed.mainDirtyDuringTx,
+            !IS_NODE_MAP_DIRTY.get(editor),
+            !IS_NODE_MAP_DIRTY.get(boardView),
+            'real-board-insert'
+          );
+          assert.equal(
+            observed.focusDeferredWhileDirty,
+            true,
+            'Expected DOMEditor.focus(boardView) during dirty transaction to defer instead of focusing synchronously'
+          );
+          assert.equal(
+            document.activeElement,
+            boardEl,
+            'Expected deferred dirty-view focus retry to focus board editable after commit'
+          );
+
+          // Frozen snapshot document views and lens-filtered views must never
+          // stay stuck IS_NODE_MAP_DIRTY or poison the owner after live edits.
+          const frozenView = createEditorView(editor, {
+            document: {
+              children: [{ children: [{ text: 'frozen' }], type: 'paragraph' }],
+            },
+          });
+          const lensView = createEditorView(editor, {
+            lens: defineLens({
+              blocks: {
+                where: (block) => block.type !== 'secret',
+              },
+              name: 'react-inv-non-secret',
+            }),
+          });
+          const auxViews = {
+            frozen: null as ReturnType<typeof useEditorContext> | null,
+            lens: null as ReturnType<typeof useEditorContext> | null,
+          };
+          const CaptureAux = ({ slot }: { slot: 'frozen' | 'lens' }) => {
+            const view = useEditorContext();
+
+            React.useLayoutEffect(() => {
+              auxViews[slot] = view;
+            }, [slot, view]);
+
+            return null;
+          };
+          const auxMounted = mountIntoContainer(
+            React.createElement(
+              React.Fragment,
+              null,
+              React.createElement(
+                EditorRoot,
+                { editor: frozenView },
+                React.createElement(CaptureAux, { slot: 'frozen' }),
+                React.createElement(EditorContent, {
+                  'aria-label': 'Frozen view',
+                })
+              ),
+              React.createElement(
+                EditorRoot,
+                { editor: lensView },
+                React.createElement(CaptureAux, { slot: 'lens' }),
+                React.createElement(EditorContent, {
+                  'aria-label': 'Lens view',
+                })
+              )
+            )
+          );
+
+          try {
+            assert.ok(
+              auxViews.frozen && auxViews.lens,
+              'Expected mounted frozen and lens views'
+            );
+            await act(async () => {
+              editor.update((tx) => {
+                tx.nodes.insert(
+                  { children: [{ text: 'hidden-secret' }], type: 'secret' },
+                  { at: [1] }
+                );
+              });
+              await new Promise<void>((resolve) => {
+                domWindow.setTimeout(resolve, 40);
+              });
+            });
+            assert.equal(
+              Boolean(IS_NODE_MAP_DIRTY.get(auxViews.frozen)),
+              false,
+              'Expected frozen snapshot view not to stick IS_NODE_MAP_DIRTY after live edit'
+            );
+            assert.equal(
+              Boolean(IS_NODE_MAP_DIRTY.get(auxViews.lens)),
+              false,
+              'Expected lens view not to stick IS_NODE_MAP_DIRTY after lens-hidden edit'
+            );
+            assert.equal(
+              Boolean(IS_NODE_MAP_DIRTY.get(editor)),
+              false,
+              'Expected owner IS_NODE_MAP_DIRTY to clear with frozen and lens views mounted'
+            );
+          } finally {
+            auxMounted.unmount();
+          }
+          witnesses.nodeMapDirtyViewSyncVerified = true;
+        } finally {
+          outsideBtn.remove();
+        }
+      } finally {
+        mounted.unmount();
+      }
+    },
+  },
+  {
+    id: 'native-node-binder-sync-ownership-and-connected-lookup',
+    run: () => {
+      const editor = createEditor({
+        initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
+      });
+      const state = {
+        mountedView: null as ReturnType<typeof useEditorContext> | null,
+      };
+      const Capture = () => {
+        const view = useEditorContext();
+
+        React.useLayoutEffect(() => {
+          state.mountedView = view;
+        }, [view]);
+
+        return null;
+      };
+      const mounted = mountIntoContainer(
+        React.createElement(
+          EditorRoot,
+          { editor },
+          React.createElement(Capture, null),
+          React.createElement(EditorContent, { 'aria-label': 'Binder probe' })
+        )
+      );
+
+      try {
+        const view = state.mountedView;
+
+        assert.ok(view, 'Expected mounted view');
+        const editable = DOMEditor.editable(view);
+
+        assert.ok(editable, 'Expected mounted editable');
+        // Focus wakes the cold editable runtime and connects DOMSyncMutationOwnership.
+        act(() => {
+          editable.focus();
+        });
+
+        const snapshot = editor.read((s) => s.runtime.snapshot());
+        const node = snapshot.children[0];
+        const syntheticKey = 'synthetic-binder-probe-key' as NodeKey;
+        const binder = createNativeNodeBinder(view);
+        const probeEl = document.createElement('div');
+
+        editable.append(probeEl);
+        binder.bind(probeEl, node, syntheticKey);
+        const markedOnBind = isDOMSyncMutation({
+          attributeName: 'data-editor-node-key',
+          target: probeEl,
+          type: 'attributes',
+        } as MutationRecord);
+
+        // Detaching without unbinding must not let getPliteNodeElementByKey or
+        // findDirectRootChildForNodeKey return the disconnected node.
+        probeEl.remove();
+        const detachedByKey = getPliteNodeElementByKey(
+          view,
+          syntheticKey,
+          editable
+        );
+        const detachedDirectChild = findDirectRootChildForNodeKey(
+          view,
+          editable,
+          syntheticKey
+        );
+
+        binder.unbind(probeEl, node, syntheticKey);
+        const clearedKeyOnUnbind = !probeEl.hasAttribute(
+          'data-editor-node-key'
+        );
+
+        assertNativeBinderOwnership(
+          markedOnBind,
+          clearedKeyOnUnbind,
+          detachedByKey ?? detachedDirectChild,
+          'native-node-binder'
+        );
+        witnesses.nativeBinderOwnershipVerified = true;
+      } finally {
+        mounted.unmount();
+      }
+    },
+  },
+  {
+    id: 'multi-copy-board-dom-blur',
+    run: () => {
+      const boardSchema = definePlugin('schema:react-invariants-board-blur', {
+        schema: {
+          elements: {
+            board: {
+              content: schema.content.text({ default: 'text', min: 1 }),
+              contentRoots: {
+                shapes: {
+                  content: schema.content.openBlocks(),
+                  ownership: 'shared',
+                },
+              },
+            },
+          },
+          root: schema.content.not(schema.content.text()),
+          unknown: 'preserve',
+        },
+      });
+      const editor = createReactEditor({
+        initialValue: {
+          children: [
+            { children: [{ text: 'above' }], type: 'paragraph' },
+            {
+              childRoots: { shapes: 'board:shapes' },
+              children: [{ text: '' }],
+              type: 'board',
+            },
+          ],
+          roots: {
+            'board:shapes': [
+              { children: [{ text: 'shape 0' }], type: 'paragraph' },
+            ],
+          },
+        },
+        plugins: [boardSchema],
+      });
+      const focusRefs = [
+        React.createRef<HTMLDivElement>(),
+        React.createRef<HTMLDivElement>(),
+      ];
+      const renderBoardPane = (paneIndex: 0 | 1) =>
+        React.createElement(
+          EditorRoot,
+          { editor },
+          React.createElement(EditorContent, {
+            'aria-label': `Board pane ${paneIndex}`,
+            renderElement: (props: any) => {
+              if (props.element.type === 'board') {
+                return React.createElement(
+                  'section',
+                  props.attributes,
+                  props.slots.contentRoot('shapes', {
+                    ariaLabel: `shapes-${paneIndex}`,
+                    nodeSelectionFocus: focusRefs[paneIndex],
+                  }),
+                  props.children
+                );
+              }
+
+              return React.createElement('p', props.attributes, props.children);
+            },
+          }),
+          React.createElement('div', {
+            'aria-label': `Board focus host ${paneIndex}`,
+            ref: focusRefs[paneIndex],
+            tabIndex: -1,
+          })
+        );
+
+      const mounted = mountIntoContainer(
+        React.createElement(
+          React.Fragment,
+          null,
+          renderBoardPane(0),
+          renderBoardPane(1)
+        )
+      );
+
+      try {
+        const copy1 = focusRefs[0].current;
+        const copy2 = focusRefs[1].current;
+
+        assert.ok(copy1 && copy2, 'Expected both board copy focus elements');
+        act(() => {
+          copy2.focus();
+        });
+        assert.equal(
+          document.activeElement,
+          copy2,
+          'Expected second board copy focus element to hold focus before blur'
+        );
+
+        act(() => {
+          editor.api.dom.blur();
+        });
+        assertMultiCopyBlur(
+          document.activeElement === copy2,
+          'double-mounted-board'
+        );
+        witnesses.multiCopyBlurVerified = true;
+      } finally {
+        mounted.unmount();
+      }
+    },
+  },
 ];
 
 // Non-vacuous calibration: prove every invariant assertion fails on a violation.
@@ -1905,6 +2375,27 @@ assertCalibration(
     assertBlockFlowCompositionPin(true, false, 'calibration');
   }
 );
+assertCalibration(
+  'node-map-dirty-view-sync',
+  'was not marked IS_NODE_MAP_DIRTY',
+  () => {
+    assertNodeMapDirtyViewSync(false, false, true, true, 'calibration');
+  }
+);
+assertCalibration(
+  'native-node-binder-ownership',
+  'left stale data-editor-node-key attribute',
+  () => {
+    assertNativeBinderOwnership(true, false, null, 'calibration');
+  }
+);
+assertCalibration(
+  'multi-copy-board-blur',
+  'left focus on a second mounted copy',
+  () => {
+    assertMultiCopyBlur(true, 'calibration');
+  }
+);
 
 let casesRun = 0;
 
@@ -1915,7 +2406,7 @@ for (const entry of cases) {
 }
 
 if (!selectedCase) {
-  assertReached('casesRun', casesRun >= 10, `casesRun=${casesRun}`);
+  assertReached('casesRun', casesRun >= 13, `casesRun=${casesRun}`);
   assertReached(
     'ssrNestedDepthVerified',
     witnesses.ssrNestedDepthVerified >= 16,
@@ -1962,6 +2453,15 @@ if (!selectedCase) {
     'virtualizedBlockFlowVerified',
     witnesses.virtualizedBlockFlowVerified
   );
+  assertReached(
+    'nodeMapDirtyViewSyncVerified',
+    witnesses.nodeMapDirtyViewSyncVerified
+  );
+  assertReached(
+    'nativeBinderOwnershipVerified',
+    witnesses.nativeBinderOwnershipVerified
+  );
+  assertReached('multiCopyBlurVerified', witnesses.multiCopyBlurVerified);
 }
 
 console.log(

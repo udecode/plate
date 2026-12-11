@@ -4,7 +4,7 @@ import type { Descendant, EditorSnapshot, NodeKey } from '../..';
 import { lazyRootOf } from '../../core/change/lazy-root';
 import { getCommitReboundNodeKeys } from '../../core/commit';
 import { getEditorRuntime } from '../../core/editor-runtime';
-import { DOMEditor, IS_NODE_MAP_DIRTY } from '../../dom/internal';
+import { clearDOMNodeMapDirty, DOMEditor } from '../../dom/internal';
 import { getNativeRendererTemplateResolver } from '../../internal/dom-text-sync';
 import type { useDecorationManager } from '../decoration-context';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
@@ -435,7 +435,7 @@ export const createBlockFlowHostController = ({
     exportSelection = true,
     forceSelectionExport = false
   ) => {
-    IS_NODE_MAP_DIRTY.set(editor, false);
+    clearDOMNodeMapDirty(editor);
     editableRuntime?.claimReactCommit();
     if (exportSelection) {
       if (reconciler.consumeNeedsSelectionExport() || forceSelectionExport) {
@@ -509,7 +509,7 @@ export const createBlockFlowHostController = ({
     for (const tf of touchedFlows) {
       scheduleImperativeTextFlowReconcile(tf.host, false, true);
     }
-    IS_NODE_MAP_DIRTY.set(editor, false);
+    clearDOMNodeMapDirty(editor);
 
     return true;
   };
@@ -549,7 +549,7 @@ export const createBlockFlowHostController = ({
           !rootOrderChanged &&
           !commit.changed.has('document', publicRoot)
         ) {
-          IS_NODE_MAP_DIRTY.set(editor, false);
+          clearDOMNodeMapDirty(editor);
 
           return;
         }

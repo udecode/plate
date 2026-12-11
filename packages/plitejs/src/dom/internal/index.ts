@@ -78,6 +78,7 @@ export {
 } from '../plugin/dom-input-runtime';
 export {
   canWriteEditableDOMSelection,
+  clearDOMNodeMapDirty,
   clearEditableDOMSelection,
   documentOf,
   DOMRootRuntime,

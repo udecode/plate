@@ -1,6 +1,7 @@
 import {
   definePlugin,
   type EditorCommit,
+  type EditorTransactionChangeContext,
   type Plugin,
   type PluginApiFactoryContext,
   type Editor as EditorType,
@@ -10,7 +11,6 @@ import { DEFAULT_CLIPBOARD_FORMAT_KEY } from '../../internal/clipboard-format-ke
 import {
   EDITOR_TO_USER_MARKS,
   EDITOR_TO_USER_SELECTION,
-  IS_NODE_MAP_DIRTY,
 } from '../utils/weak-maps';
 import {
   clearDOMClipboardFormatKey,
@@ -24,6 +24,10 @@ import {
   type DOMClipboardApi,
 } from './dom-editor';
 import { destroyEditorDOMPhaseSchedulerFallback } from './dom-phase-scheduler';
+import {
+  clearUnprojectedDirtyNodeMaps,
+  markDOMNodeMapDirty,
+} from './dom-root-runtime';
 
 const DOM_ACTIVATION = new WeakMap<EditorType, object>();
 
@@ -37,6 +41,8 @@ const clearUserMarks = (editor: EditorType) => {
 };
 
 const handleDOMCommit = (editor: EditorType, commit: EditorCommit) => {
+  clearUnprojectedDirtyNodeMaps(editor, commit);
+
   if (commit.changed.hasAny('marks')) {
     clearUserMarks(editor);
     readMountedRootViewEditors(editor).forEach(clearUserMarks);
@@ -48,8 +54,10 @@ const handleDOMCommit = (editor: EditorType, commit: EditorCommit) => {
   readMountedRootViewEditors(editor).forEach(clearUserSelectionRef);
 };
 
-const handleDOMTransactionChange = (editor: EditorType) => {
-  IS_NODE_MAP_DIRTY.set(editor, true);
+const handleDOMTransactionChange = (
+  context: EditorTransactionChangeContext
+) => {
+  markDOMNodeMapDirty(context.editor, context.change, context.changed);
 };
 
 export interface DOMEditorOptions {
@@ -145,7 +153,7 @@ function createDomPlugin(options: DOMEditorOptions): DOMPlugin {
         handleDOMCommit(editor, commit);
       },
       transactionChange(context) {
-        handleDOMTransactionChange(context.editor);
+        handleDOMTransactionChange(context);
       },
     },
   });
