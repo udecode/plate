@@ -109,7 +109,7 @@ const isDocId = (pageId: string): pageId is WorkspaceDocId =>
 function AgentCanvasPanel() {
   return (
     <div
-      className="h-full min-h-0 w-full overflow-auto rounded-xl border bg-background p-2 sm:p-4"
+      className="h-full min-h-0 w-full overflow-auto rounded-xl border bg-background p-2 in-data-[block-preview]:rounded-none in-data-[block-preview]:border-0 sm:p-4"
       data-slot="agent-canvas-demo"
     >
       <AgentCanvasWorkspace thread={AGENT_CANVAS_THREAD} />
@@ -121,7 +121,7 @@ function AgentArtifactPanel() {
   return (
     <AgentArtifactWorkspace
       artifacts={CHAT_DOC_ARTIFACTS}
-      className="h-full min-h-0 rounded-xl border shadow-xs"
+      className="h-full min-h-0 rounded-xl border shadow-xs in-data-[block-preview]:rounded-none in-data-[block-preview]:border-0 in-data-[block-preview]:shadow-none"
       defaultTier="supervised"
       initialComposer={CHAT_DOC_STARTER}
       initialMessages={CHAT_DOC_MESSAGES}
@@ -168,7 +168,7 @@ function WorkspaceAiChatPanel() {
   return (
     <UserDirectoryProvider initialUsers={WORKSPACE_USERS}>
       <div
-        className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background"
+        className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background in-data-[block-preview]:rounded-none in-data-[block-preview]:border-0"
         data-slot="workspace-ai-chat-demo"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
@@ -306,7 +306,7 @@ export default function AgentStarterHost({
   }, [open]);
 
   return (
-    <div className="flex h-full min-h-[560px] w-full flex-col gap-1.5 p-2 in-data-[block-preview]:min-h-0 in-data-[block-preview]:gap-0 in-data-[block-preview]:p-0 sm:p-3">
+    <div className="flex h-full min-h-[560px] w-full flex-col gap-1.5 p-2 in-data-[block-preview]:min-h-0 in-data-[block-preview]:gap-0 in-data-[block-preview]:p-0 sm:p-3 in-data-[block-preview]:sm:p-0">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-muted/20 px-2.5 py-1.5">
         <div className="relative" ref={menuRef}>
           <Button
@@ -372,7 +372,7 @@ export default function AgentStarterHost({
 
       <div className="flex min-h-0 flex-1 flex-col">
         {tab === 'starter' ? (
-          <div className="flex min-h-0 flex-1 flex-col *:min-h-0! *:p-0!">
+          <div className="flex min-h-0 flex-1 flex-col *:min-h-0! *:p-0! in-data-[block-preview]:**:data-[slot=agent-starter]:rounded-none in-data-[block-preview]:**:data-[slot=agent-starter]:border-0">
             <AgentStarterDemo />
           </div>
         ) : tab === 'canvas' ? (

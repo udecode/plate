@@ -335,8 +335,8 @@ function BlocksGalleryContent({
   }, [hashTarget]);
 
   return (
-    <div className="container-wrapper flex-1" data-slot="blocks-gallery">
-      <div className="container mx-auto flex max-w-screen-xl flex-col px-4 md:px-6">
+    <div className="container-wrapper flex-1 px-0" data-slot="blocks-gallery">
+      <div className="container mx-auto flex max-w-screen-xl flex-col px-4 sm:px-6">
         <header className="flex max-w-2xl flex-col gap-2 pt-5 pb-3 md:gap-3 md:pt-10 md:pb-7">
           <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
             {copy.heading}
@@ -373,15 +373,15 @@ function BlocksGalleryContent({
         <nav
           ref={navRef}
           aria-label={copy.tabs}
-          className="sticky top-(--header-height) z-20 -mx-6 flex min-w-0 flex-col border-b bg-background/95 px-6 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:mx-0 md:flex-row md:items-center md:gap-3 md:px-0"
+          className="sticky top-(--header-height) z-20 -mx-4 flex min-w-0 flex-col border-b bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:-mx-6 sm:px-6 md:mx-0 md:flex-row md:items-center md:gap-3 md:px-0"
         >
           <div
             ref={railRef}
-            className="-mx-6 no-scrollbar min-w-0 scroll-px-6 overflow-x-auto data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem,black_calc(100%-2.5rem),transparent)] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent,black_2.5rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:mx-0 md:flex-1 md:scroll-px-0"
+            className="-mx-4 no-scrollbar min-w-0 snap-x snap-proximity scroll-px-4 overflow-x-auto data-[overflow=both]:[mask-image:linear-gradient(to_right,transparent_0.5rem,rgb(0_0_0/0.25)_1.75rem,black_3.75rem,black_calc(100%-3.75rem),rgb(0_0_0/0.25)_calc(100%-1.75rem),transparent_calc(100%-0.5rem))] data-[overflow=left]:[mask-image:linear-gradient(to_right,transparent_0.5rem,rgb(0_0_0/0.25)_1.75rem,black_3.75rem)] data-[overflow=right]:[mask-image:linear-gradient(to_right,black_calc(100%-3.75rem),rgb(0_0_0/0.25)_calc(100%-1.75rem),transparent_calc(100%-0.5rem))] sm:-mx-6 sm:scroll-px-6 md:mx-0 md:flex-1 md:scroll-px-0"
             data-overflow={railOverflow}
           >
             <div
-              className="flex w-max items-center gap-5 px-6 md:px-0"
+              className="flex w-max items-center gap-5 px-4 sm:px-6 md:px-0"
               role="tablist"
             >
               {BLOCK_TABS.map((value) => {
@@ -392,7 +392,7 @@ function BlocksGalleryContent({
                     key={value}
                     aria-selected={active}
                     className={cn(
-                      'group -mb-px inline-flex h-10 items-center gap-1.5 border-b-2 text-sm whitespace-nowrap transition-colors',
+                      'group -mb-px inline-flex h-10 snap-start items-center gap-1.5 border-b-2 text-sm whitespace-nowrap transition-colors',
                       active
                         ? 'border-foreground font-medium text-foreground'
                         : 'border-transparent text-muted-foreground hover:text-foreground'
