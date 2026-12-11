@@ -18,7 +18,6 @@ import {
   type RecordSetVersion,
   readEditorSyncAccess,
   readRecord,
-  readShownDocument,
   readShownElementById,
   readShownRecords,
   type RuntimeAnyEditor,
@@ -32,6 +31,7 @@ import {
 } from './inkAnchor.internal';
 import {
   buildInkClipboardPayloadFromBlocks,
+  clearTransientDuplicateInk,
   collectLowestInkBlocks,
   collectSelectedInkBlocks,
   consumeStagedDuplicateInk,
@@ -47,7 +47,6 @@ import {
 } from './inkClipboard.internal';
 import { clusterPassageMarks } from './inkCluster.internal';
 import {
-  cached,
   canRemoveMarkAuthor,
   COPIES,
   copiesOf,
@@ -55,8 +54,6 @@ import {
   DIGITIZED,
   encodeMark,
   encodeSamples,
-  hasChangeLinkedDigitized,
-  isLiveVoidBlock,
   isVoidOrObjectBlock,
   MARKS,
   markIn,
@@ -73,8 +70,10 @@ import {
 } from './inkCodec.internal';
 import {
   hasPendingInkLifecycle,
+  type LifecycleTx,
   reconcileInkLifecycle,
   recordInkTransactionChange,
+  scheduleConvergedInkReconcile,
 } from './inkLifecycle.internal';
 import {
   INK_VOID,
@@ -88,14 +87,13 @@ import {
   advanceInkPlaces,
   byMark,
   isInkMarkShown,
+  readInkIndexedMark,
   readInkLiveMarks,
+  readInkMarks,
   readInkPlace,
+  readInkShownMarks,
 } from './inkPlaces.internal';
 import { classifyInkMark } from './inkReflow.internal';
-import {
-  type LifecycleTx,
-  reconcileConvergedSplitMarks,
-} from './inkSplitReconcile.internal';
 import {
   encodeInkStrokePayload,
   type InkPlaybackStroke,
@@ -478,27 +476,6 @@ const canMutateLiveMark = (
   canRemoveMarkAuthor(editor, record.author) &&
   readEffectiveDigitized(editor, digitized, id) === undefined;
 
-const pendingSplitReconcile = new WeakSet<object>();
-
-const scheduleConvergedSplitReconcile = (editor: Editor) => {
-  const owner = getInternalEditorRuntimeOwner(editor);
-
-  if (pendingSplitReconcile.has(owner)) return;
-  pendingSplitReconcile.add(owner);
-  queueMicrotask(() => {
-    pendingSplitReconcile.delete(owner);
-    if (isInkWriteBlocked(editor)) return;
-    try {
-      editor.update.result((tx) => {
-        tx.tags.add('history-skip');
-        reconcileConvergedSplitMarks(editor, tx);
-      });
-    } catch {
-      // Editor may have been destroyed before the microtask ran.
-    }
-  });
-};
-
 const inkRecords = defineRuntimePlugin('inkRecords', {
   activate: ({ afterPublish, editor }) => {
     afterPublish(() => {
@@ -554,71 +531,35 @@ const inkRecords = defineRuntimePlugin('inkRecords', {
       reconcileInkLifecycle(editor, tx);
 
       const owner = getInternalEditorRuntimeOwner(editor);
-      const duplicates = takePendingDuplicateInk(owner);
+      const updateId = getActiveEditorUpdateId(editor);
+      const duplicate = takePendingDuplicateInk(owner, updateId);
 
-      if (duplicates.length > 0) {
+      if (duplicate) {
         const afterBlocks = collectLowestInkBlocks(
           tx.nodes.children(),
           tx.schema
         );
-        const addDuplicateMark = (input: InkMarkInput) =>
-          addTxMark(tx, editor, input);
+        const insertedCount = afterBlocks.filter(
+          (block) => !duplicate.beforeIds.has(block.id)
+        ).length;
 
-        for (const entry of duplicates) {
-          const insertedCount = afterBlocks.filter(
-            (block) => !entry.beforeIds.has(block.id)
-          ).length;
-
-          if (insertedCount === 0) {
-            queuePendingDuplicateInk(owner, entry);
-            continue;
-          }
-
+        if (insertedCount === 0) {
+          queuePendingDuplicateInk(owner, duplicate);
+        } else {
           const targetIds = resolveClipboardTargetBlocks(
-            entry.payload,
+            duplicate.payload,
             afterBlocks,
-            entry.beforeIds
+            duplicate.beforeIds
           );
 
-          rebindInkClipboardMarks(entry.payload, targetIds, addDuplicateMark);
+          rebindInkClipboardMarks(duplicate.payload, targetIds, (input) =>
+            addTxMark(tx, editor, input)
+          );
         }
       }
     }),
   }),
 });
-
-const markLists = new WeakMap<object, WeakMap<object, readonly InkMark[]>>();
-const shownMarkLists = new WeakMap<
-  object,
-  WeakMap<object, WeakMap<object, readonly InkMark[]>>
->();
-const derivedShownMarksCache = new WeakMap<
-  object,
-  Readonly<{
-    copies: object;
-    digitized: RecordSetVersion;
-    list: readonly InkMark[];
-    saved: object;
-    version: number;
-  }>
->();
-const EMPTY_SET_VERSION = {};
-
-const collectDecodedMarks = (
-  saved: RecordSetVersion,
-  copies: RecordSetVersion,
-  include?: (id: string) => boolean
-): readonly InkMark[] =>
-  Object.freeze(
-    recordSetIds(saved)
-      .flatMap((id) => {
-        if (include && !include(id)) return [];
-        const record = readRecord(saved, id);
-
-        return (record && markIn(id, record, copies)) ?? [];
-      })
-      .sort(byMark)
-  );
 
 const decodeRoundRecord = (
   id: string,
@@ -685,6 +626,122 @@ const mergeIntervalGroups = <T extends Readonly<{ hi: number; lo: number }>>(
   return groups;
 };
 
+const liveWindow = (
+  text: string,
+  rawLo: number,
+  rawHi: number
+): readonly [number, number] => {
+  if (text.length <= 400) return [0, text.length];
+
+  let lo = Math.max(0, rawLo - 160);
+  let hi = Math.min(text.length, rawHi + 160);
+
+  while (lo > 0 && !/\s/u.test(text[lo - 1])) lo -= 1;
+  while (hi < text.length && !/\s/u.test(text[hi])) hi += 1;
+
+  return [lo, hi];
+};
+
+type PassageEntry = Readonly<{
+  block: InkMarkBlock;
+  copy: InkCopy;
+  hi: number;
+  lo: number;
+  mark: InkMark;
+  run: Readonly<{ end: number; start: number }> | null;
+}>;
+
+const buildPassage = (
+  editor: RuntimeAnyEditor,
+  digitizedSet: RecordSetVersion | undefined,
+  markById: ReadonlyMap<string, InkMark>,
+  copy: (id: string) => InkCopy | undefined,
+  blockId: string,
+  copyId: string,
+  start: number,
+  text: string,
+  entries: ReadonlyArray<Omit<PassageEntry, 'hi' | 'lo'>>
+): InkPassage => {
+  const words = text.length > 0 ? inkPassageWords(text, start) : [];
+  const byId = new Map<
+    string,
+    {
+      block: InkMarkBlock;
+      copy: InkCopy;
+      gaps: Set<number>;
+      mark: InkMark;
+      words: Set<number>;
+    }
+  >();
+
+  for (const { block, copy: savedCopy, mark, run } of entries) {
+    let item = byId.get(mark.id);
+
+    if (!item) {
+      item = {
+        block,
+        copy: savedCopy,
+        gaps: new Set(),
+        mark,
+        words: new Set(),
+      };
+      byId.set(mark.id, item);
+    }
+    if (!run) continue;
+
+    let touched = false;
+
+    if (run.end > run.start) {
+      for (const [index, word] of words.entries()) {
+        if (word.start < run.end && word.end > run.start) {
+          item.words.add(index);
+          touched = true;
+        }
+      }
+    }
+    if (!touched) {
+      const gap = words.findIndex((word) => run.start < word.end);
+
+      item.gaps.add(gap === -1 ? words.length : gap);
+    }
+  }
+
+  const passageMarks = [...byId.values()]
+    .sort((a, b) => byMark(a.mark, b.mark))
+    .map(
+      ({
+        block,
+        copy: savedCopy,
+        gaps,
+        mark,
+        words: markWords,
+      }): InkPassageMark => {
+        const meta = readEffectiveDigitized(editor, digitizedSet, mark.id);
+
+        return {
+          author: mark.author,
+          gaps: [...gaps].sort((a, b) => a - b),
+          id: mark.id,
+          kind: mark.brush.opacity < 1 ? 'highlighter' : 'pen',
+          ...(mark.margin ? { margin: mark.margin.side } : {}),
+          ...(meta?.roundId ? { roundId: meta.roundId } : {}),
+          shape: classifyInkMark(mark, savedCopy, block),
+          words: [...markWords].sort((a, b) => a - b),
+        };
+      }
+    );
+
+  return {
+    block: blockId,
+    clusters: clusterPassageMarks(passageMarks, markById, blockId, copy),
+    copy: copyId,
+    marks: passageMarks,
+    start,
+    text,
+    words,
+  };
+};
+
 const cleanupInkRoot = ({
   editor,
   tx,
@@ -694,7 +751,10 @@ const cleanupInkRoot = ({
 }>) => {
   if (
     hasPendingInkLifecycle(editor) ||
-    hasPendingDuplicateInk(getInternalEditorRuntimeOwner(editor))
+    hasPendingDuplicateInk(
+      getInternalEditorRuntimeOwner(editor),
+      getActiveEditorUpdateId(editor)
+    )
   ) {
     tx.inkRecords.cleanup();
   }
@@ -723,10 +783,8 @@ export const BaseInkPlugin = definePlugin('ink', {
 
         if (!marks) return null;
 
-        const shown = collectDecodedMarks(
-          marks,
-          copies,
-          (id) => readRecord(digitized, id) === undefined
+        const shown = readInkMarks(marks, copies).filter((mark) =>
+          isInkMarkShown(digitized, mark.id)
         );
         const copiedBlocks = collectSelectedInkBlocks(state, slice.content);
 
@@ -757,12 +815,12 @@ export const BaseInkPlugin = definePlugin('ink', {
   on: {
     commit: ({ commit, editor }) => {
       advanceInkPlaces(editor, commit);
+      clearTransientDuplicateInk(getInternalEditorRuntimeOwner(editor));
       if (
-        (commit.tags.includes('collaboration') ||
-          commit.tags.includes('history-isolate')) &&
-        getRecordSetVersion(readShownRecords(editor), MARKS) !== undefined
+        commit.tags.includes('collaboration') ||
+        commit.tags.includes('history-isolate')
       ) {
-        scheduleConvergedSplitReconcile(editor);
+        scheduleConvergedInkReconcile(editor, commit, isInkWriteBlocked);
       }
     },
     transactionChange: ({ after, before, change, changed, editor, tx }) => {
@@ -776,10 +834,15 @@ export const BaseInkPlugin = definePlugin('ink', {
       });
 
       const owner = getInternalEditorRuntimeOwner(editor);
-      const staged = consumeStagedDuplicateInk(owner);
+      const updateId = getActiveEditorUpdateId(editor);
+      const staged = consumeStagedDuplicateInk(
+        owner,
+        getSnapshotVersion(owner)
+      );
 
       if (
         staged &&
+        updateId &&
         !tx.tags.has('collaboration') &&
         !tx.tags.has('historic') &&
         !isEditorDraftView(editor)
@@ -789,11 +852,12 @@ export const BaseInkPlugin = definePlugin('ink', {
         queuePendingDuplicateInk(owner, {
           beforeIds: new Set(beforeBlocks.map((block) => block.id)),
           payload: staged,
+          updateId,
         });
       }
       if (
         (change.deleteRoots.size > 0 && hasPendingInkLifecycle(editor)) ||
-        hasPendingDuplicateInk(owner)
+        hasPendingDuplicateInk(owner, updateId)
       ) {
         tx.inkRecords.cleanup();
       }
@@ -803,6 +867,7 @@ export const BaseInkPlugin = definePlugin('ink', {
     const version = (set: string) =>
       getRecordSetVersion(readShownRecords(editor), set);
     const copy = (id: string) => copyIn(version(COPIES), id);
+    const placeRead = { copy, editor, state };
 
     const read = {
       /**
@@ -827,7 +892,7 @@ export const BaseInkPlugin = definePlugin('ink', {
        * text, oldest first, frozen.
        */
       liveMarks: () =>
-        readInkLiveMarks({ copy, editor, marks: read.shownMarks, state }),
+        readInkLiveMarks({ ...placeRead, marks: read.shownMarks }),
       /** The mark saved under `id`, or `undefined`. */
       mark: (id: string) => {
         const record = readRecord(version(MARKS), id);
@@ -839,19 +904,7 @@ export const BaseInkPlugin = definePlugin('ink', {
        * saved marks and copies stay the same. Each mark stays the same object
        * while its record and the copies it names stay the same.
        */
-      marks: () => {
-        const saved = version(MARKS);
-        const copies = version(COPIES);
-        const byCopies = cached(
-          markLists,
-          saved ?? EMPTY_SET_VERSION,
-          () => new WeakMap()
-        );
-
-        return cached(byCopies, copies ?? EMPTY_SET_VERSION, () =>
-          collectDecodedMarks(saved, copies)
-        );
-      },
+      marks: () => readInkMarks(version(MARKS), version(COPIES)),
       /**
        * One passage per run of marked lines for the marks `ids` names, in
        * document order. On an unchanged single-copy block each run covers the
@@ -860,80 +913,26 @@ export const BaseInkPlugin = definePlugin('ink', {
        * marks are grouped into live-block passages (`block` set).
        */
       passages: (ids: readonly string[]): readonly InkPassage[] => {
-        const LIVE_CONTEXT_CHARS = 160;
-        const LIVE_WHOLE_BLOCK_MAX = 400;
-
-        const liveWindow = (
-          text: string,
-          rawLo: number,
-          rawHi: number
-        ): readonly [number, number] => {
-          if (text.length <= LIVE_WHOLE_BLOCK_MAX) return [0, text.length];
-
-          let lo = Math.max(0, rawLo - LIVE_CONTEXT_CHARS);
-          let hi = Math.min(text.length, rawHi + LIVE_CONTEXT_CHARS);
-
-          while (lo > 0 && !/\s/u.test(text[lo - 1])) lo -= 1;
-          while (hi < text.length && !/\s/u.test(text[hi])) hi += 1;
-
-          return [lo, hi];
-        };
-
-        const matchedByBlock = new WeakMap<
-          InkMarkBlock,
-          ReturnType<typeof matchMarkBlock>
-        >();
-        const markList = [...new Set(ids)]
-          .map((id) => read.mark(id))
-          .filter((mark): mark is InkMark => {
-            if (!mark) return false;
-
-            return mark.blocks.every((block) => {
-              const saved = copy(block.copy);
-              const holder = saved && readShownElementById(editor, saved.block);
-
-              if (!saved || !holder) return false;
-              if (mark.margin) return true;
-              if (saved.lines.length === 0) {
-                return isLiveVoidBlock(
-                  state.schema,
-                  holder.node,
-                  saved.voids,
-                  () => inkText(state.schema, holder.node).voids
-                );
-              }
-
-              const matched = matchMarkBlock(
-                saved,
-                block,
-                inkText(state.schema, holder.node)
-              );
-
-              matchedByBlock.set(block, matched);
-
-              return matched.kind !== 'changed';
-            });
-          });
-
+        const markById = new Map<string, InkMark>();
         const byBlock = new Map<
           string,
-          Array<{
-            block: InkMarkBlock;
-            copy: InkCopy;
-            mark: InkMark;
-          }>
+          Array<{ block: InkMarkBlock; copy: InkCopy; mark: InkMark }>
         >();
 
-        for (const mark of markList) {
-          for (const block of mark.blocks) {
-            const saved = copy(block.copy);
+        for (const id of new Set(ids)) {
+          const mark = read.mark(id);
+          const indexed = mark && readInkIndexedMark(placeRead, mark);
+
+          if (!mark || !indexed?.aligned) continue;
+          markById.set(mark.id, mark);
+          for (let i = 0; i < mark.blocks.length; i += 1) {
+            const saved = indexed.copies[i];
 
             if (!saved) continue;
+            let bucket = byBlock.get(saved.block);
 
-            const bucket = byBlock.get(saved.block) ?? [];
-
-            bucket.push({ block, copy: saved, mark });
-            byBlock.set(saved.block, bucket);
+            if (!bucket) byBlock.set(saved.block, (bucket = []));
+            bucket.push({ block: mark.blocks[i], copy: saved, mark });
           }
         }
 
@@ -942,112 +941,6 @@ export const BaseInkPlugin = definePlugin('ink', {
           passage: InkPassage;
         }> = [];
         const digitizedSet = version(DIGITIZED);
-        const markById = new Map(markList.map((mark) => [mark.id, mark]));
-
-        const pushPassage = (
-          blockId: string,
-          path: readonly number[] | undefined,
-          copyId: string,
-          start: number,
-          text: string,
-          words: readonly InkPassageWord[],
-          entries: ReadonlyArray<{
-            block: InkMarkBlock;
-            copy: InkCopy;
-            mark: InkMark;
-            run: Readonly<{ end: number; start: number }> | null;
-          }>
-        ) => {
-          const byId = new Map<
-            string,
-            {
-              block: InkMarkBlock;
-              copy: InkCopy;
-              gaps: Set<number>;
-              mark: InkMark;
-              words: Set<number>;
-            }
-          >();
-
-          for (const { block, copy: savedCopy, mark, run } of entries) {
-            let item = byId.get(mark.id);
-
-            if (!item) {
-              item = {
-                block,
-                copy: savedCopy,
-                gaps: new Set(),
-                mark,
-                words: new Set(),
-              };
-              byId.set(mark.id, item);
-            }
-            if (!run) continue;
-
-            let touched = false;
-
-            if (run.end > run.start) {
-              for (const [index, word] of words.entries()) {
-                if (word.start < run.end && word.end > run.start) {
-                  item.words.add(index);
-                  touched = true;
-                }
-              }
-            }
-            if (!touched) {
-              const gap = words.findIndex((word) => run.start < word.end);
-
-              item.gaps.add(gap === -1 ? words.length : gap);
-            }
-          }
-
-          const passageMarks = [...byId.values()]
-            .sort((a, b) => byMark(a.mark, b.mark))
-            .map(
-              ({
-                block,
-                copy: savedCopy,
-                gaps,
-                mark,
-                words: markWords,
-              }): InkPassageMark => {
-                const meta = readEffectiveDigitized(
-                  editor,
-                  digitizedSet,
-                  mark.id
-                );
-
-                return {
-                  author: mark.author,
-                  gaps: [...gaps].sort((a, b) => a - b),
-                  id: mark.id,
-                  kind: mark.brush.opacity < 1 ? 'highlighter' : 'pen',
-                  ...(mark.margin ? { margin: mark.margin.side } : {}),
-                  ...(meta?.roundId ? { roundId: meta.roundId } : {}),
-                  shape: classifyInkMark(mark, savedCopy, block),
-                  words: [...markWords].sort((a, b) => a - b),
-                };
-              }
-            );
-
-          out.push({
-            passage: {
-              block: blockId,
-              clusters: clusterPassageMarks(
-                passageMarks,
-                markById,
-                blockId,
-                copy
-              ),
-              copy: copyId,
-              marks: passageMarks,
-              start,
-              text,
-              words,
-            },
-            path,
-          });
-        };
 
         for (const [blockId, items] of byBlock) {
           const holder = readShownElementById(editor, blockId);
@@ -1060,97 +953,68 @@ export const BaseInkPlugin = definePlugin('ink', {
             items.every((item) => item.copy.lines.length === 0) &&
             isVoidOrObjectBlock(state.schema, holder.node)
           ) {
-            pushPassage(
-              blockId,
+            out.push({
+              passage: buildPassage(
+                editor,
+                digitizedSet,
+                markById,
+                copy,
+                blockId,
+                items[0].copy.id,
+                0,
+                '',
+                items.map((item) => ({ ...item, run: null }))
+              ),
               path,
-              items[0].copy.id,
-              0,
-              '',
-              [],
-              items.map((item) => ({ ...item, run: null }))
-            );
+            });
             continue;
           }
 
           const now = inkText(state.schema, holder.node);
-          const allExactSingleCopy =
+          const exactSingleCopy =
             new Set(items.map((item) => item.copy.id)).size === 1 &&
             inkHolds(items[0].copy, now);
+          const entries: PassageEntry[] = [];
 
-          if (allExactSingleCopy) {
-            const saved = items[0].copy;
-            const entries: Array<{
-              block: InkMarkBlock;
-              copy: InkCopy;
-              hi: number;
-              lo: number;
-              mark: InkMark;
-              run: InkRun | null;
-            }> = [];
+          for (const { block, copy: saved, mark } of items) {
+            if (exactSingleCopy) {
+              const lastLine = saved.lines.length - 1;
+              const spans =
+                block.runs.length === 0
+                  ? [
+                      {
+                        run: null,
+                        span: marginLineSpanOf(saved.lines, mark, block.top),
+                      },
+                    ]
+                  : block.runs.map((run) => {
+                      const from = lineOf(saved.lines, run.start);
 
-            for (const { block, mark } of items) {
-              if (block.runs.length === 0) {
-                const [from, to] = marginLineSpanOf(
-                  saved.lines,
-                  mark,
-                  block.top
-                );
+                      return {
+                        run,
+                        span: [
+                          from,
+                          run.end > run.start
+                            ? lineOf(saved.lines, run.end - 1)
+                            : from,
+                        ] as const,
+                      };
+                    });
 
+              for (const {
+                run,
+                span: [from, to],
+              } of spans) {
                 entries.push({
                   block,
                   copy: saved,
-                  hi: Math.min(saved.lines.length - 1, to + 1),
-                  lo: Math.max(0, from - 1),
-                  mark,
-                  run: null,
-                });
-                continue;
-              }
-              for (const run of block.runs) {
-                const from = lineOf(saved.lines, run.start);
-                const to =
-                  run.end > run.start ? lineOf(saved.lines, run.end - 1) : from;
-
-                entries.push({
-                  block,
-                  copy: saved,
-                  hi: Math.min(saved.lines.length - 1, to + 1),
+                  hi: Math.min(lastLine, to + 1),
                   lo: Math.max(0, from - 1),
                   mark,
                   run,
                 });
               }
-            }
-
-            for (const group of mergeIntervalGroups(entries)) {
-              const start = lineStart(saved.lines, group.lo);
-              const { end } = saved.lines[group.hi];
-              const text = saved.text.slice(start, end);
-
-              pushPassage(
-                blockId,
-                path,
-                saved.id,
-                start,
-                text,
-                inkPassageWords(text, start),
-                group.entries
-              );
-            }
-            continue;
-          }
-
-          const liveEntries: Array<{
-            block: InkMarkBlock;
-            copy: InkCopy;
-            hi: number;
-            lo: number;
-            mark: InkMark;
-            run: Readonly<{ end: number; start: number }> | null;
-          }> = [];
-
-          for (const { block, copy: saved, mark } of items) {
-            if (mark.margin) {
+            } else if (mark.margin) {
               const anchor = matchMarginBlock(saved, block, mark, now);
               const [lo, hi] = liveWindow(
                 now.text,
@@ -1158,40 +1022,52 @@ export const BaseInkPlugin = definePlugin('ink', {
                 anchor.liveEnd ?? now.text.length
               );
 
-              liveEntries.push({ block, copy: saved, hi, lo, mark, run: null });
-              continue;
-            }
+              entries.push({ block, copy: saved, hi, lo, mark, run: null });
+            } else {
+              const matched = matchMarkBlock(saved, block, now);
 
-            const matched =
-              matchedByBlock.get(block) ?? matchMarkBlock(saved, block, now);
+              if (matched.kind === 'changed') continue;
+              for (const run of matched.runs) {
+                const [lo, hi] = liveWindow(now.text, run.start, run.end);
 
-            if (matched.kind === 'changed') continue;
-            for (const run of matched.runs) {
-              const [lo, hi] = liveWindow(now.text, run.start, run.end);
-
-              liveEntries.push({
-                block,
-                copy: saved,
-                hi,
-                lo,
-                mark,
-                run: { end: run.end, start: run.start },
-              });
+                entries.push({
+                  block,
+                  copy: saved,
+                  hi,
+                  lo,
+                  mark,
+                  run: { end: run.end, start: run.start },
+                });
+              }
             }
           }
 
-          for (const group of mergeIntervalGroups(liveEntries)) {
-            const text = now.text.slice(group.lo, group.hi);
+          const saved = items[0].copy;
 
-            pushPassage(
-              blockId,
-              path,
-              group.entries[0].copy.id,
-              group.lo,
-              text,
-              inkPassageWords(text, group.lo),
-              group.entries
+          for (const group of mergeIntervalGroups(entries)) {
+            const start = exactSingleCopy
+              ? lineStart(saved.lines, group.lo)
+              : group.lo;
+            const end = exactSingleCopy ? saved.lines[group.hi].end : group.hi;
+            const text = (exactSingleCopy ? saved.text : now.text).slice(
+              start,
+              end
             );
+
+            out.push({
+              passage: buildPassage(
+                editor,
+                digitizedSet,
+                markById,
+                copy,
+                blockId,
+                exactSingleCopy ? saved.id : group.entries[0].copy.id,
+                start,
+                text,
+                group.entries
+              ),
+              path,
+            });
           }
         }
 
@@ -1203,15 +1079,15 @@ export const BaseInkPlugin = definePlugin('ink', {
           } else if (a.path || b.path) {
             return a.path ? -1 : 1;
           }
-          if (a.passage.start !== b.passage.start) {
-            return a.passage.start - b.passage.start;
-          }
 
-          return a.passage.copy < b.passage.copy
-            ? -1
-            : a.passage.copy > b.passage.copy
-              ? 1
-              : 0;
+          return (
+            a.passage.start - b.passage.start ||
+            (a.passage.copy < b.passage.copy
+              ? -1
+              : a.passage.copy > b.passage.copy
+                ? 1
+                : 0)
+          );
         });
 
         return out.map(({ passage }) => passage);
@@ -1221,72 +1097,15 @@ export const BaseInkPlugin = definePlugin('ink', {
        * `undefined` for a copy that is not saved or whose block was deleted.
        */
       place: (copyId: string): InkCopyPlace | undefined =>
-        readInkPlace({ copy, editor, state }, copyId),
+        readInkPlace(placeRead, copyId),
       /** Every saved mark with no effective digitized record, oldest first, frozen. */
-      shownMarks: () => {
-        const digitized = version(DIGITIZED);
-        if (!digitized) return read.marks();
-        const saved = version(MARKS);
-        const copies = version(COPIES);
-
-        if (hasChangeLinkedDigitized(digitized)) {
-          const savedKey = saved ?? EMPTY_SET_VERSION;
-          const copiesKey = copies ?? EMPTY_SET_VERSION;
-          const build = () =>
-            collectDecodedMarks(
-              saved,
-              copies,
-              (id) =>
-                readEffectiveDigitized(editor, digitized, id) === undefined
-            );
-
-          if (readShownDocument(editor) || getActiveEditorUpdateId(editor)) {
-            return build();
-          }
-
-          const owner = getInternalEditorRuntimeOwner(editor);
-          const snapshotVersion = getSnapshotVersion(owner);
-          const hit = derivedShownMarksCache.get(owner);
-
-          if (
-            hit &&
-            hit.version === snapshotVersion &&
-            hit.saved === savedKey &&
-            hit.copies === copiesKey &&
-            hit.digitized === digitized
-          ) {
-            return hit.list;
-          }
-
-          const list = build();
-
-          derivedShownMarksCache.set(owner, {
-            copies: copiesKey,
-            digitized,
-            list,
-            saved: savedKey,
-            version: snapshotVersion,
-          });
-
-          return list;
-        }
-
-        const byCopies = cached(
-          shownMarkLists,
-          saved ?? EMPTY_SET_VERSION,
-          () => new WeakMap()
-        );
-        const byDigitized = cached(
-          byCopies,
-          copies ?? EMPTY_SET_VERSION,
-          () => new WeakMap()
-        );
-        return cached(byDigitized, digitized, () =>
-          collectDecodedMarks(saved, copies, (id) =>
-            isInkMarkShown(digitized, id)
-          )
-        );
-      },
+      shownMarks: () =>
+        readInkShownMarks(
+          placeRead,
+          version(MARKS),
+          version(COPIES),
+          version(DIGITIZED)
+        ),
       /** One saved ink review round by id, with `'answered'` derived once all its surviving marks are digitized. */
       round: (id: string) => {
         const digitized = version(DIGITIZED);
@@ -1748,7 +1567,9 @@ export const BaseInkPlugin = definePlugin('ink', {
     }),
     around(editorReads.slice.landing, ({ input, next }) => {
       if (input.intent === 'copy' && input.target.kind === 'beside') {
-        promoteExportedDuplicateInk(getInternalEditorRuntimeOwner(editor));
+        const owner = getInternalEditorRuntimeOwner(editor);
+
+        promoteExportedDuplicateInk(owner, getSnapshotVersion(owner));
       }
 
       return next();

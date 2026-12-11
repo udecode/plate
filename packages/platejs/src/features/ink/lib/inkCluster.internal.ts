@@ -20,32 +20,24 @@ import { placedPolylinesOf } from './inkMatch.internal';
 import { byMark } from './inkPlaces.internal';
 import { classifyInkMark } from './inkReflow.internal';
 
-/** Max gap (px) between two touching/overlapping same-author strokes in passage clustering. */
 const OVERLAP_GAP_PX = 20;
-/** Temporal burst window (ms) uniting sequential strokes of one annotation gesture. */
 const CLUSTER_BURST_MS = 4000;
-/** Vertical line-height multiplier for sequential margin strokes on the same side. */
 const MARGIN_BURST_LINE_GAP = 0.65;
-/** Horizontal line-height multiplier for multi-word margin notes on the same side. */
 const MARGIN_BURST_X_GAP = 3.5;
-/** Horizontal/vertical line-height multipliers for multi-stroke inline glyphs/arrows. */
 const INLINE_BURST_X_GAP = 0.85;
 const INLINE_BURST_Y_GAP = 0.65;
-/** Horizontal/vertical line-height multipliers bridging an inline leader to a margin note. */
 const MIXED_BURST_X_GAP = 1.75;
 const MIXED_BURST_Y_GAP = 0.9;
 
-type Box = Readonly<{
-  maxX: number;
-  maxY: number;
-  minX: number;
-  minY: number;
-}>;
+type Bounds2D = Pick<
+  ReturnType<typeof boundsOfSamples>,
+  'maxX' | 'maxY' | 'minX' | 'minY'
+>;
 
 type BlockProjection = Readonly<{
   avgLh: number;
   block: InkMarkBlock;
-  box: Box;
+  box: Bounds2D;
   is1DFlow: boolean;
   runs: readonly InkRun[];
 }>;
@@ -71,7 +63,6 @@ export type InkClusterPlacedItem = Readonly<{
   wrapSplit?: true;
 }>;
 
-/** Memoize immutable `(mark, copy)` projections keyed by object identity. */
 const projectionCache = new WeakMap<
   InkMark,
   WeakMap<InkCopy, BlockProjection | null>
@@ -79,45 +70,33 @@ const projectionCache = new WeakMap<
 
 const sampleBounds = (
   samples: readonly InkSample[],
-  offsetX: number,
-  offsetY: number,
+  ox: number,
+  oy: number,
   radius: number
-): Box | null => {
+): Bounds2D | null => {
   if (samples.length === 0) return null;
-
   const b = boundsOfSamples(samples);
 
   return {
-    maxX: b.maxX - offsetX + radius,
-    maxY: b.maxY - offsetY + radius,
-    minX: b.minX - offsetX - radius,
-    minY: b.minY - offsetY - radius,
+    maxX: b.maxX - ox + radius,
+    maxY: b.maxY - oy + radius,
+    minX: b.minX - ox - radius,
+    minY: b.minY - oy - radius,
   };
 };
 
-const avgLineHeightOf = (copy: InkCopy): number =>
-  copy.lines.length > 0 ? linesAvgHeight(copy.lines) : 24;
-
-const runsOverlap = (a: readonly InkRun[], b: readonly InkRun[]): boolean => {
-  for (const ra of a) {
-    for (const rb of b) {
-      const aEmpty = ra.start === ra.end;
-      const bEmpty = rb.start === rb.end;
-
-      if (aEmpty && bEmpty) {
-        if (ra.start === rb.start) return true;
-      } else if (aEmpty) {
-        if (ra.start >= rb.start && ra.start <= rb.end) return true;
-      } else if (bEmpty) {
-        if (rb.start >= ra.start && rb.start <= ra.end) return true;
-      } else if (ra.start < rb.end && rb.start < ra.end) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-};
+const runsOverlap = (a: readonly InkRun[], b: readonly InkRun[]): boolean =>
+  a.some((ra) =>
+    b.some((rb) =>
+      ra.start === ra.end
+        ? rb.start === rb.end
+          ? ra.start === rb.start
+          : ra.start >= rb.start && ra.start <= rb.end
+        : rb.start === rb.end
+          ? rb.start >= ra.start && rb.start <= ra.end
+          : ra.start < rb.end && rb.start < ra.end
+    )
+  );
 
 const hasOwnTextRuns = (mark: InkMark): boolean =>
   mark.blocks.some((b) => b.runs.length > 0);
@@ -128,11 +107,9 @@ const projectSingle = (
   block: InkMarkBlock
 ): BlockProjection | null => {
   let byCopy = projectionCache.get(mark);
-  const cached = byCopy?.get(copy);
+  const hit = byCopy?.get(copy);
 
-  if (cached !== undefined && (cached === null || cached.block === block)) {
-    return cached;
-  }
+  if (hit !== undefined && (hit === null || hit.block === block)) return hit;
   inkWorkMetrics.projectionsComputed += 1;
 
   const box = sampleBounds(
@@ -143,7 +120,7 @@ const projectSingle = (
   );
   const computed: BlockProjection | null = box
     ? {
-        avgLh: avgLineHeightOf(copy),
+        avgLh: copy.lines.length > 0 ? linesAvgHeight(copy.lines) : 24,
         block,
         box,
         is1DFlow:
@@ -155,35 +132,10 @@ const projectSingle = (
       }
     : null;
 
-  if (!byCopy) {
-    byCopy = new WeakMap();
-    projectionCache.set(mark, byCopy);
-  }
+  if (!byCopy) projectionCache.set(mark, (byCopy = new WeakMap()));
   byCopy.set(copy, computed);
 
   return computed;
-};
-
-const projectOnBlock = (
-  member: InkClusterMember,
-  targetBlockId?: string
-): ReadonlyArray<readonly [blockId: string, proj: BlockProjection]> => {
-  const out: Array<readonly [string, BlockProjection]> = [];
-  const { copies, mark } = member;
-
-  for (let i = 0; i < mark.blocks.length; i += 1) {
-    const copy = copies[i];
-    const block = mark.blocks[i];
-
-    if (!copy || !block) continue;
-    if (targetBlockId !== undefined && copy.block !== targetBlockId) continue;
-
-    const proj = projectSingle(mark, copy, block);
-
-    if (proj) out.push([copy.block, proj]);
-  }
-
-  return out;
 };
 
 const pairCompatible = (
@@ -193,17 +145,15 @@ const pairCompatible = (
   b: BlockProjection,
   mode: ClusterMode
 ): boolean => {
-  const marginA = markA.margin;
-  const marginB = markB.margin;
-
-  if (marginA && marginB && marginA.side !== marginB.side) return false;
+  if (markA.margin && markB.margin && markA.margin.side !== markB.margin.side) {
+    return false;
+  }
   if (a.is1DFlow && b.is1DFlow && !runsOverlap(a.runs, b.runs)) return false;
-
   if (mode === 'placement') {
     if (a.block.copy !== b.block.copy) return false;
     if (
-      !marginA &&
-      !marginB &&
+      !markA.margin &&
+      !markB.margin &&
       a.runs.length > 0 &&
       b.runs.length > 0 &&
       !runsOverlap(a.runs, b.runs)
@@ -227,26 +177,22 @@ const shouldClusterPair = (
   const gapX = Math.max(0, a.box.minX - b.box.maxX, b.box.minX - a.box.maxX);
   const gapY = Math.max(0, a.box.minY - b.box.maxY, b.box.minY - a.box.maxY);
 
-  // Any-time spatial overlap applies only to semantic passage clustering; live
-  // placement always requires the temporal burst window so unrelated strokes
-  // drawn >4s apart never hijack each other's anchors.
+  // Any-time spatial overlap applies only to passage clustering; placement
+  // always requires the temporal burst window so later strokes never hijack anchors.
   if (mode === 'passage' && gapX <= OVERLAP_GAP_PX && gapY <= OVERLAP_GAP_PX) {
     return true;
   }
-
   if (Math.abs(markA.at - markB.at) > CLUSTER_BURST_MS) return false;
 
   const avgLh = (a.avgLh + b.avgLh) / 2;
-  const marginA = markA.margin;
-  const marginB = markB.margin;
 
-  if (marginA && marginB) {
+  if (markA.margin && markB.margin) {
     return (
       gapY <= MARGIN_BURST_LINE_GAP * avgLh &&
       gapX <= MARGIN_BURST_X_GAP * avgLh
     );
   }
-  if (marginA || marginB) {
+  if (markA.margin || markB.margin) {
     return (
       gapX <= MIXED_BURST_X_GAP * avgLh && gapY <= MIXED_BURST_Y_GAP * avgLh
     );
@@ -257,10 +203,6 @@ const shouldClusterPair = (
   );
 };
 
-/**
- * Partition ink marks into unified temporal+spatial stroke clusters across
- * inline and margin marks while preserving strict per-author isolation.
- */
 const clusterInkMarks = (
   members: readonly InkClusterMember[],
   mode: ClusterMode,
@@ -271,6 +213,7 @@ const clusterInkMarks = (
   if (count === 0) return Object.freeze([]);
 
   const parent = Array.from({ length: count }, (_, i) => i);
+  const compMembers = Array.from({ length: count }, (_, i) => [i]);
   const find = (i: number): number => {
     let cur = i;
 
@@ -281,6 +224,18 @@ const clusterInkMarks = (
 
     return cur;
   };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+
+    if (ra === rb) return;
+    const keep = Math.min(ra, rb);
+    const drop = Math.max(ra, rb);
+
+    parent[drop] = keep;
+    compMembers[keep].push(...compMembers[drop]);
+    compMembers[drop] = [];
+  };
 
   // Bucket strictly by (blockId, author) so different authors never unite.
   const buckets = new Map<
@@ -289,43 +244,32 @@ const clusterInkMarks = (
   >();
 
   for (let i = 0; i < count; i += 1) {
-    const member = members[i];
+    const { copies, mark } = members[i];
 
-    for (const [bid, proj] of projectOnBlock(member, blockId)) {
-      const key = `${bid}\u0000${member.mark.author}`;
+    for (let b = 0; b < mark.blocks.length; b += 1) {
+      const copy = copies[b];
+      const block = mark.blocks[b];
+
+      if (
+        !copy ||
+        !block ||
+        (blockId !== undefined && copy.block !== blockId)
+      ) {
+        continue;
+      }
+      const proj = projectSingle(mark, copy, block);
+
+      if (!proj) continue;
+      const key = `${copy.block}\u0000${mark.author}`;
       let list = buckets.get(key);
 
-      if (!list) {
-        list = [];
-        buckets.set(key, list);
-      }
+      if (!list) buckets.set(key, (list = []));
       list.push({ index: i, proj });
     }
   }
 
-  // Track component members per bucket so transitive merges cannot unite
-  // incompatible marks (e.g. a bridging dot between two disjoint 1D flows).
-  const compMembers = Array.from({ length: count }, (_, i) => [i]);
-  const union = (a: number, b: number) => {
-    const ra = find(a);
-    const rb = find(b);
-
-    if (ra === rb) return;
-
-    const keep = Math.min(ra, rb);
-    const drop = Math.max(ra, rb);
-
-    parent[drop] = keep;
-    for (const memberIdx of compMembers[drop]) {
-      compMembers[keep].push(memberIdx);
-    }
-    compMembers[drop] = [];
-  };
-
   for (const entries of buckets.values()) {
     if (entries.length < 2) continue;
-
-    // Sort by minY so the inner loop breaks once gapY exceeds the bucket max.
     entries.sort((a, b) => a.proj.box.minY - b.proj.box.minY);
 
     let maxAvgLh = 24;
@@ -337,13 +281,7 @@ const clusterInkMarks = (
     }
 
     const maxReachY = Math.max(OVERLAP_GAP_PX, MIXED_BURST_Y_GAP * maxAvgLh);
-
-    const canMergeComponents = (idxA: number, idxB: number): boolean => {
-      const ra = find(idxA);
-      const rb = find(idxB);
-
-      if (ra === rb) return false;
-
+    const canMerge = (ra: number, rb: number): boolean => {
       for (const ma of compMembers[ra]) {
         const markA = members[ma].mark;
         const pa = projByIndex.get(ma);
@@ -360,8 +298,7 @@ const clusterInkMarks = (
           }
           const pb = projByIndex.get(mb);
 
-          if (!pa || !pb) continue;
-          if (!pairCompatible(markA, pa, markB, pb, mode)) {
+          if (pa && pb && !pairCompatible(markA, pa, markB, pb, mode)) {
             return false;
           }
         }
@@ -378,7 +315,10 @@ const clusterInkMarks = (
         const ej = entries[j];
 
         if (ej.proj.box.minY - ei.proj.box.maxY > maxReachY) break;
-        if (find(ei.index) === find(ej.index)) continue;
+        const ra = find(ei.index);
+        const rb = find(ej.index);
+
+        if (ra === rb) continue;
         inkWorkMetrics.pairChecks += 1;
         if (
           shouldClusterPair(
@@ -388,39 +328,21 @@ const clusterInkMarks = (
             ej.proj,
             mode
           ) &&
-          canMergeComponents(ei.index, ej.index)
+          canMerge(ra, rb)
         ) {
-          union(ei.index, ej.index);
+          union(ra, rb);
         }
       }
     }
   }
 
-  const groups = new Map<number, number[]>();
-
-  for (let i = 0; i < count; i += 1) {
-    const root = find(i);
-    let list = groups.get(root);
-
-    if (!list) {
-      list = [];
-      groups.set(root, list);
-    }
-    list.push(i);
-  }
-
   const clusters: InkStrokeCluster[] = [];
 
-  for (const indices of groups.values()) {
+  for (const indices of compMembers) {
+    if (indices.length === 0) continue;
     indices.sort((a, b) => byMark(members[a].mark, members[b].mark));
-
-    let hasInline = false;
-    let hasMargin = false;
-
-    for (const idx of indices) {
-      if (members[idx].mark.margin) hasMargin = true;
-      else hasInline = true;
-    }
+    const hasMargin = indices.some((idx) => Boolean(members[idx].mark.margin));
+    const hasInline = indices.some((idx) => !members[idx].mark.margin);
 
     clusters.push(
       Object.freeze({
@@ -443,8 +365,7 @@ const sharedBlockOrigins = (
     const ca = a.copies[i];
     const ba = a.mark.blocks[i];
 
-    if (!ca || !ba) continue;
-    if (blockId !== undefined && ca.block !== blockId) continue;
+    if (!ca || !ba || (blockId !== undefined && ca.block !== blockId)) continue;
     for (let j = 0; j < b.copies.length; j += 1) {
       const cb = b.copies[j];
       const bb = b.mark.blocks[j];
@@ -467,23 +388,11 @@ const extremePointOf = (
     return [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2];
   }
 
-  let best = points[0];
-
-  for (let i = 1; i < points.length; i += 1) {
-    if (mode === 'right' ? points[i][0] > best[0] : points[i][0] < best[0]) {
-      best = points[i];
-    }
-  }
-
-  return best;
+  return points.reduce((best, p) =>
+    (mode === 'right' ? p[0] > best[0] : p[0] < best[0]) ? p : best
+  );
 };
 
-/**
- * For wrapped 1D flow leaders, map the follower's attachment point by
- * source-sample timestamp (or arc-length fallback) onto the split flow
- * polylines so an arrowhead on line 1 stays on line 1 instead of snapping
- * back to the spatial maxX on line 0.
- */
 const flowLeaderDelta = (
   leader: InkClusterPlacedItem,
   leaderBlock: InkMarkBlock,
@@ -543,9 +452,10 @@ const flowLeaderDelta = (
     for (let s = 0; s < strokes.length && closestT > 0; s += 1) {
       const src = strokes[s];
       const dst = placedPolys[s];
+      const len = Math.min(src.length, dst.length);
 
-      for (let i = 0; i < src.length && i < dst.length; i += 1) {
-        if (i + 1 < src.length && i + 1 < dst.length) {
+      for (let i = 0; i < len; i += 1) {
+        if (i + 1 < len) {
           const tA = src[i][3];
           const tB = src[i + 1][3];
 
@@ -573,12 +483,9 @@ const flowLeaderDelta = (
   }
 
   if (!placedRef) {
-    const placedTotal = placedPolys.reduce(
-      (sum, poly) => sum + pathLengthOf(poly),
-      0
-    );
-
-    const targetArc = (origTotal > 0 ? bestArc / origTotal : 0) * placedTotal;
+    const targetArc =
+      (origTotal > 0 ? bestArc / origTotal : 0) *
+      placedPolys.reduce((sum, poly) => sum + pathLengthOf(poly), 0);
     let acc = 0;
 
     for (const poly of placedPolys) {
@@ -596,7 +503,6 @@ const flowLeaderDelta = (
       }
       if (placedRef) break;
     }
-
     placedRef ??= placedPolys.at(-1)?.at(-1) ?? placedPolys[0][0];
   }
 
@@ -613,9 +519,7 @@ const resynthesizedLeaderDelta = (
   followerMark: InkMark,
   followerBlock: InkMarkBlock
 ): readonly [dx: number, dy: number] | null => {
-  const leaderProj = projectSingle(leader.mark, leaderCopy, leaderBlock);
-
-  if (leaderProj?.is1DFlow) {
+  if (projectSingle(leader.mark, leaderCopy, leaderBlock)?.is1DFlow) {
     return flowLeaderDelta(leader, leaderBlock, followerMark, followerBlock);
   }
 
@@ -631,13 +535,9 @@ const resynthesizedLeaderDelta = (
   const origPts = leader.mark.samples.map(
     ([x, y]) => [x - leaderBlock.left, y - leaderBlock.top] as const
   );
-  let mode: 'center' | 'left' | 'right' = 'center';
+  let mode: 'center' | 'left' | 'right' = followerMark.margin?.side ?? 'center';
 
-  if (followerMark.margin?.side === 'right') {
-    mode = 'right';
-  } else if (followerMark.margin?.side === 'left') {
-    mode = 'left';
-  } else {
+  if (!followerMark.margin) {
     const origCenter = extremePointOf(origPts, 'center');
     const fBox = sampleBounds(
       followerMark.samples,
@@ -657,12 +557,12 @@ const resynthesizedLeaderDelta = (
   const origRef = extremePointOf(origPts, mode);
   const placedRef = extremePointOf(placedPts, mode);
 
-  if (!origRef || !placedRef) return null;
-
-  return [
-    placedRef[0] - (origRef[0] + followerBlock.left),
-    placedRef[1] - (origRef[1] + followerBlock.top),
-  ];
+  return origRef && placedRef
+    ? [
+        placedRef[0] - (origRef[0] + followerBlock.left),
+        placedRef[1] - (origRef[1] + followerBlock.top),
+      ]
+    : null;
 };
 
 const pickClusterLeaderIndex = <T extends InkClusterPlacedItem>(
@@ -675,6 +575,7 @@ const pickClusterLeaderIndex = <T extends InkClusterPlacedItem>(
       : cluster.kind === 'mixed'
         ? cluster.indices.filter((i) => !items[i].mark.margin)
         : cluster.indices;
+
   if (cluster.kind !== 'margin') {
     const withRuns = pool.filter((i) => hasOwnTextRuns(items[i].mark));
 
@@ -683,17 +584,9 @@ const pickClusterLeaderIndex = <T extends InkClusterPlacedItem>(
     }
   }
 
-  const nonDrifted = pool.filter((i) => !items[i].drifted);
-  const candidates = nonDrifted.length > 0 ? nonDrifted : pool;
-
-  return candidates[0] ?? cluster.indices[0];
+  return pool.find((i) => !items[i].drifted) ?? pool[0] ?? cluster.indices[0];
 };
 
-/**
- * Clamp a shared margin `targetDx` so a sibling stroke whose individual
- * placement sat at or right of `LAYER_CLAMP_INSET` is never pushed past
- * `LAYER_CLAMP_INSET` into negative X.
- */
 const boundMarginDx = (
   mark: InkMark,
   indivDx: number,
@@ -701,15 +594,9 @@ const boundMarginDx = (
 ): number => {
   const rawBox = sampleBounds(mark.samples, 0, 0, mark.brush.size / 2);
 
-  if (!rawBox) return targetDx;
-
-  const indivMinX = rawBox.minX + indivDx;
-
-  if (indivMinX >= LAYER_CLAMP_INSET) {
-    return Math.max(targetDx, LAYER_CLAMP_INSET - rawBox.minX);
-  }
-
-  return targetDx;
+  return rawBox && rawBox.minX + indivDx >= LAYER_CLAMP_INSET
+    ? Math.max(targetDx, LAYER_CLAMP_INSET - rawBox.minX)
+    : targetDx;
 };
 
 const applyAligned = <T extends InkClusterPlacedItem>(
@@ -720,8 +607,6 @@ const applyAligned = <T extends InkClusterPlacedItem>(
   leaderDrifted: true | undefined
 ): void => {
   const item = items[idx];
-  // Only clear drift on unanchored helper strokes (no text runs) or single-block
-  // line-wrap splits; never mask real text-anchor drift on word-anchored marks.
   const clearDrifted =
     item.drifted === true &&
     leaderDrifted === undefined &&
@@ -735,16 +620,6 @@ const applyAligned = <T extends InkClusterPlacedItem>(
   }
 };
 
-const combineMarginDx = (
-  side: 'left' | 'right' | undefined,
-  dxs: readonly number[]
-): number => (side === 'right' ? Math.min(...dxs) : Math.max(...dxs));
-
-/**
- * Align placed stroke items in-place so every temporal+spatial cluster moves
- * coherently across live DOM placement, headless AI SVG, and offscreen VLM PNG
- * without clobbering resynthesized Bubble Sets contours (`strokes !== undefined`).
- */
 export const alignClusterPlacements = <T extends InkClusterPlacedItem>(
   items: T[],
   copiesOf: (mark: InkMark) => readonly InkCopy[],
@@ -756,135 +631,91 @@ export const alignClusterPlacements = <T extends InkClusterPlacedItem>(
     copies: copiesOf(item.mark),
     mark: item.mark,
   }));
-  const clusters = clusterInkMarks(members, 'placement', blockId);
 
-  for (const cluster of clusters) {
+  for (const cluster of clusterInkMarks(members, 'placement', blockId)) {
     if (cluster.indices.length < 2) continue;
-
-    if (cluster.kind === 'margin') {
-      const rigidIndices = cluster.indices.filter(
-        (i) => items[i].strokes === undefined
-      );
-
-      if (rigidIndices.length < 2) continue;
-
-      const leaderIdx = pickClusterLeaderIndex(items, cluster);
-      const leader = items[leaderIdx];
-      const leaderMember = members[leaderIdx];
-      const side = leader.mark.margin?.side;
-      const aligned = rigidIndices.flatMap((idx) => {
-        const origins = sharedBlockOrigins(leaderMember, members[idx], blockId);
-
-        if (!origins) return [];
-
-        const [leaderBlock, , itemBlock] = origins;
-
-        if (
-          leader.mark.blocks.length > 1 &&
-          leaderBlock !== leader.mark.blocks[0]
-        ) {
-          return [];
-        }
-
-        return [
-          {
-            dxInLeader: items[idx].dx - (leaderBlock.left - itemBlock.left),
-            idx,
-            itemBlock,
-            leaderBlock,
-          },
-        ];
-      });
-
-      if (aligned.length < 2) continue;
-
-      const clusterDx = combineMarginDx(
-        side,
-        aligned.map((e) => e.dxInLeader)
-      );
-
-      for (const { idx, itemBlock, leaderBlock } of aligned) {
-        const targetDx = boundMarginDx(
-          items[idx].mark,
-          items[idx].dx,
-          clusterDx + (leaderBlock.left - itemBlock.left)
-        );
-
-        applyAligned(
-          items,
-          idx,
-          targetDx,
-          leader.dy + (leaderBlock.top - itemBlock.top),
-          leader.drifted
-        );
-      }
-      continue;
-    }
 
     const leaderIdx = pickClusterLeaderIndex(items, cluster);
     const leader = items[leaderIdx];
     const leaderMember = members[leaderIdx];
+    const isMarginCluster = cluster.kind === 'margin';
+
+    if (isMarginCluster && leader.strokes !== undefined) continue;
+
+    const originsFor = (idx: number) => {
+      const origins = sharedBlockOrigins(leaderMember, members[idx], blockId);
+
+      return origins &&
+        (leader.strokes !== undefined ||
+          leader.mark.blocks.length <= 1 ||
+          origins[0] === leader.mark.blocks[0])
+        ? origins
+        : null;
+    };
+
     const marginDxForSide = new Map<'left' | 'right', number>();
 
-    if (cluster.kind === 'mixed') {
-      for (const side of ['left', 'right'] as const) {
+    if (cluster.kind !== 'inline') {
+      const sides = isMarginCluster
+        ? leader.mark.margin
+          ? ([leader.mark.margin.side] as const)
+          : ([] as const)
+        : (['left', 'right'] as const);
+
+      for (const side of sides) {
         const dxs: number[] = [];
 
-        for (const i of cluster.indices) {
+        for (const idx of cluster.indices) {
+          const item = items[idx];
+
           if (
-            i === leaderIdx ||
-            items[i].strokes !== undefined ||
-            items[i].mark.margin?.side !== side ||
-            (leader.drifted === true && items[i].drifted === undefined)
+            (!isMarginCluster && idx === leaderIdx) ||
+            item.strokes !== undefined ||
+            item.mark.margin?.side !== side ||
+            (!isMarginCluster &&
+              leader.drifted === true &&
+              item.drifted === undefined)
           ) {
             continue;
           }
+          const origins = originsFor(idx);
 
-          const origins = sharedBlockOrigins(leaderMember, members[i], blockId);
-
-          if (!origins) continue;
-          dxs.push(items[i].dx - (origins[0].left - origins[2].left));
+          if (origins) dxs.push(item.dx - (origins[0].left - origins[2].left));
         }
-
         if (dxs.length >= 2) {
-          marginDxForSide.set(side, combineMarginDx(side, dxs));
+          marginDxForSide.set(
+            side,
+            side === 'right' ? Math.min(...dxs) : Math.max(...dxs)
+          );
         }
       }
+      if (isMarginCluster && marginDxForSide.size === 0) continue;
     }
 
     for (const idx of cluster.indices) {
-      if (idx === leaderIdx) continue;
+      if (!isMarginCluster && idx === leaderIdx) continue;
+      const item = items[idx];
 
-      const follower = items[idx];
-
-      if (follower.strokes !== undefined) continue;
       if (
-        follower.mark.margin &&
-        follower.drifted === undefined &&
-        leader.drifted === true
+        item.strokes !== undefined ||
+        (!isMarginCluster &&
+          item.mark.margin &&
+          item.drifted === undefined &&
+          leader.drifted === true)
       ) {
         continue;
       }
-
-      const origins = sharedBlockOrigins(leaderMember, members[idx], blockId);
+      const origins = originsFor(idx);
 
       if (!origins) continue;
 
-      const [leaderBlock, leaderCopy, followerBlock] = origins;
+      const [leaderBlock, leaderCopy, itemBlock] = origins;
 
       if (
-        leader.strokes === undefined &&
-        leader.mark.blocks.length > 1 &&
-        leaderBlock !== leader.mark.blocks[0]
-      ) {
-        continue;
-      }
-
-      if (
-        !follower.mark.margin &&
+        !item.mark.margin &&
         leaderBlock.runs.length > 0 &&
-        followerBlock.runs.length > 0 &&
-        !runsOverlap(leaderBlock.runs, followerBlock.runs)
+        itemBlock.runs.length > 0 &&
+        !runsOverlap(leaderBlock.runs, itemBlock.runs)
       ) {
         continue;
       }
@@ -895,26 +726,26 @@ export const alignClusterPlacements = <T extends InkClusterPlacedItem>(
               leader,
               leaderBlock,
               leaderCopy,
-              follower.mark,
-              followerBlock
+              item.mark,
+              itemBlock
             )
           : ([
-              leader.dx + (leaderBlock.left - followerBlock.left),
-              leader.dy + (leaderBlock.top - followerBlock.top),
+              leader.dx + (leaderBlock.left - itemBlock.left),
+              leader.dy + (leaderBlock.top - itemBlock.top),
             ] as const);
 
       if (!delta) continue;
 
-      const side = follower.mark.margin?.side;
+      const side = item.mark.margin?.side;
       const sharedMarginDx = side ? marginDxForSide.get(side) : undefined;
       const nextDx = side
         ? sharedMarginDx !== undefined
           ? boundMarginDx(
-              follower.mark,
-              follower.dx,
-              sharedMarginDx + (leaderBlock.left - followerBlock.left)
+              item.mark,
+              item.dx,
+              sharedMarginDx + (leaderBlock.left - itemBlock.left)
             )
-          : follower.dx
+          : item.dx
         : delta[0];
 
       applyAligned(items, idx, nextDx, delta[1], leader.drifted);
@@ -922,10 +753,6 @@ export const alignClusterPlacements = <T extends InkClusterPlacedItem>(
   }
 };
 
-/**
- * Group passage marks into `InkPassageCluster`s using the unified
- * temporal+spatial cluster engine.
- */
 export const clusterPassageMarks = (
   passageMarks: readonly InkPassageMark[],
   markById: ReadonlyMap<string, InkMark>,
@@ -939,38 +766,32 @@ export const clusterPassageMarks = (
 
   for (let i = 0; i < passageMarks.length; i += 1) {
     const mark = markById.get(passageMarks[i].id);
+    const copies = mark?.blocks.map((b) => copyOf(b.copy));
 
-    if (!mark) continue;
-
-    const copies = mark.blocks.map((b) => copyOf(b.copy));
-
-    if (!copies.some((c) => c?.block === blockId)) continue;
+    if (!mark || !copies?.some((c) => c?.block === blockId)) continue;
     members.push({ copies, mark });
     validIndices.push(i);
   }
 
-  const clusters = clusterInkMarks(members, 'passage', blockId);
-  let clusterIndex = 0;
-
   return Object.freeze(
-    clusters.map((cluster): InkPassageCluster => {
-      clusterIndex += 1;
-      const words = new Set<number>();
-      const markIds: string[] = [];
+    clusterInkMarks(members, 'passage', blockId).map(
+      (cluster, idx): InkPassageCluster => {
+        const words = new Set<number>();
+        const markIds = cluster.indices.map((memberIdx) => {
+          const pm = passageMarks[validIndices[memberIdx]];
 
-      for (const memberIdx of cluster.indices) {
-        const pm = passageMarks[validIndices[memberIdx]];
+          for (const w of pm.words) words.add(w);
 
-        markIds.push(pm.id);
-        for (const w of pm.words) words.add(w);
+          return pm.id;
+        });
+
+        return Object.freeze({
+          id: `c${idx + 1}`,
+          markIds: Object.freeze(markIds),
+          position: cluster.kind === 'margin' ? 'margin' : 'text',
+          words: Object.freeze([...words].sort((a, b) => a - b)),
+        });
       }
-
-      return Object.freeze({
-        id: `c${clusterIndex}`,
-        markIds: Object.freeze(markIds),
-        position: cluster.kind === 'margin' ? 'margin' : 'text',
-        words: Object.freeze([...words].sort((a, b) => a - b)),
-      });
-    })
+    )
   );
 };

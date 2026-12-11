@@ -12,14 +12,8 @@ export type StepEdit = Readonly<{
   delStart: number;
   insLen: number;
 }>;
-type EditOp = Readonly<{
-  beforeText: InkText;
-  blockId: string;
-  delEnd: number;
-  delStart: number;
-  insLen: number;
-  kind: 'edit';
-}>;
+type EditOp = StepEdit &
+  Readonly<{ beforeText: InkText; blockId: string; kind: 'edit' }>;
 export type SplitOp = Readonly<{
   beforeFirstText: InkText;
   firstId: string;
@@ -37,9 +31,8 @@ export type MergeOp = Readonly<{
   mergeRightTrim: number;
   secondId: string;
 }>;
-type RemoveOp = Readonly<{ blockId: string; kind: 'remove' }>;
-type EmptyOp = Readonly<{ blockId: string; kind: 'empty' }>;
-export type LifecycleOp = EditOp | EmptyOp | MergeOp | RemoveOp | SplitOp;
+type BlockOp = Readonly<{ blockId: string; kind: 'empty' | 'remove' }>;
+export type LifecycleOp = BlockOp | EditOp | MergeOp | SplitOp;
 
 export type WorkingBlock = {
   block: string;
@@ -56,18 +49,12 @@ export type WorkingBlock = {
 };
 
 export type WorkingMark = {
-  at: number;
-  author: string;
   blocks: WorkingBlock[];
-  brush: InkMark['brush'];
   changed: boolean;
-  direction: InkMark['direction'];
   dropped: boolean;
-  id: string;
   isDigitized: boolean;
-  margin?: InkMark['margin'];
+  mark: InkMark;
   points: string;
-  samples: InkMark['samples'];
 };
 
 const savedRunOf = (r: InkMatchedRun): InkRun => ({
@@ -102,10 +89,8 @@ const shiftRuns = (
     start: r.start + dOffset,
   }));
 
-export const asCopy = (b: WorkingBlock): InkCopy => {
-  if (b.sourceCopy) return b.sourceCopy;
-
-  const built: InkCopy = {
+export const asCopy = (b: WorkingBlock): InkCopy =>
+  (b.sourceCopy ??= {
     block: b.block,
     height: b.height,
     id: '',
@@ -113,29 +98,13 @@ export const asCopy = (b: WorkingBlock): InkCopy => {
     text: b.text,
     ...(b.voids === undefined ? {} : { voids: b.voids }),
     width: b.width,
-  };
-
-  b.sourceCopy = built;
-
-  return built;
-};
+  });
 
 export const asMarkBlock = (b: WorkingBlock) => ({
   copy: '',
   left: b.left,
   runs: b.runs,
   top: b.top,
-});
-
-const asMark = (m: WorkingMark): InkMark => ({
-  at: m.at,
-  author: m.author,
-  blocks: m.blocks.map(asMarkBlock),
-  brush: m.brush,
-  direction: m.direction,
-  id: m.id,
-  ...(m.margin ? { margin: m.margin } : {}),
-  samples: m.samples,
 });
 
 const voidsMatchBefore = (block: WorkingBlock, beforeText: InkText): boolean =>
@@ -151,18 +120,18 @@ const clipRun = (
   direction: InkMark['direction']
 ): InkRun => {
   const origLen = Math.max(1, run.copyEnd - run.copyStart);
-  const w = run.width * ((copyEnd - copyStart) / origLen);
-  const skipFrac = (copyStart - run.copyStart) / origLen;
-  const endFrac = (run.copyEnd - copyEnd) / origLen;
 
   return {
     end: copyEnd,
     left:
-      direction === 'rtl'
-        ? run.left + run.width * endFrac
-        : run.left + run.width * skipFrac,
+      run.left +
+      run.width *
+        ((direction === 'rtl'
+          ? run.copyEnd - copyEnd
+          : copyStart - run.copyStart) /
+          origLen),
     start: copyStart,
-    width: w,
+    width: run.width * ((copyEnd - copyStart) / origLen),
   };
 };
 
@@ -194,18 +163,73 @@ const copyOffsetFor = (
   return Math.min(best, maxCopy, copy.text.length);
 };
 
-const averageCharWidthOf = (
-  lines: readonly InkLine[],
-  textLength: number,
-  fallbackHeight: number
-): number => {
-  let totalW = 0;
+const clampedCopyCut = (
+  block: WorkingBlock,
+  beforeText: InkText,
+  liveOffset: number,
+  run: InkMatchedRun
+) =>
+  Math.max(
+    run.copyStart,
+    Math.min(
+      run.copyEnd,
+      copyOffsetFor(block, beforeText, liveOffset, run.copyEnd)
+    )
+  );
 
-  for (const l of lines) totalW += l.width;
+/** Partition a block's matched runs around a removed/split span `[cutStart, cutEnd)`. */
+const partitionRunsByCut = (
+  block: WorkingBlock,
+  beforeText: InkText,
+  cutStart: number,
+  cutEnd: number,
+  direction: InkMark['direction']
+): { deleted: number; left: InkRun[]; matched: boolean; right: InkRun[] } => {
+  const matched = matchMarkBlock(asCopy(block), asMarkBlock(block), beforeText);
 
-  return textLength > 0 && totalW > 0
-    ? Math.max(4, Math.min(24, totalW / textLength))
-    : Math.max(4, Math.min(24, fallbackHeight * 0.52));
+  if (matched.kind === 'changed' || matched.runs.length === 0) {
+    return { deleted: 0, left: [], matched: false, right: [] };
+  }
+
+  const left: InkRun[] = [];
+  const right: InkRun[] = [];
+  let deleted = 0;
+
+  for (const run of matched.runs) {
+    const zeroCaretAtZero =
+      cutStart === 0 && cutEnd === 0 && run.start === 0 && run.end === 0;
+
+    if (!zeroCaretAtZero && run.end <= cutStart) {
+      left.push(savedRunOf(run));
+    } else if (run.start >= cutEnd) {
+      right.push(savedRunOf(run));
+    } else if (
+      cutEnd > cutStart &&
+      run.start >= cutStart &&
+      run.end <= cutEnd
+    ) {
+      deleted += 1;
+    } else {
+      const copyL = clampedCopyCut(block, beforeText, cutStart, run);
+      const copyR = Math.max(
+        copyL,
+        clampedCopyCut(block, beforeText, cutEnd, run)
+      );
+      let keptAny = false;
+
+      if (run.start < cutStart && copyL > run.copyStart) {
+        left.push(clipRun(run, run.copyStart, copyL, direction));
+        keptAny = true;
+      }
+      if (run.end > cutEnd && run.copyEnd > copyR) {
+        right.push(clipRun(run, copyR, run.copyEnd, direction));
+        keptAny = true;
+      }
+      if (!keptAny) deleted += 1;
+    }
+  }
+
+  return { deleted, left, matched: true, right };
 };
 
 const estimateLeftTrim = (
@@ -217,7 +241,6 @@ const estimateLeftTrim = (
 ): number => {
   if (sliceStart <= firstStart || direction === 'rtl') return 0;
 
-  const origLen = Math.max(1, firstLine.end - firstStart);
   const lineRuns = runs.filter(
     (r) => r.start >= firstStart && r.end <= firstLine.end
   );
@@ -239,10 +262,13 @@ const estimateLeftTrim = (
     }
   }
 
-  return (firstLine.width * (sliceStart - firstStart)) / origLen;
+  return (
+    (firstLine.width * (sliceStart - firstStart)) /
+    Math.max(1, firstLine.end - firstStart)
+  );
 };
 
-const sliceWorkingBlock = (
+export const sliceWorkingBlock = (
   source: WorkingBlock,
   destId: string,
   sliceStart: number,
@@ -358,27 +384,33 @@ const sliceWorkingBlock = (
       : Math.max(maxLineBottom, source.height - topShift);
   const fullText = prefix + text;
   const nextVoids = fullText.includes(INK_VOID) ? source.voids : undefined;
+  const base: WorkingBlock = {
+    block: destId,
+    height: baseH,
+    left: source.left + (shiftOriginX ? leftTrim : 0),
+    lines: baseLines,
+    liveVoids,
+    runs: shiftedRuns,
+    text: fullText,
+    top: source.top + topShift,
+    ...(nextVoids === undefined ? {} : { voids: nextVoids }),
+    width: source.width,
+  };
 
-  if (prefix.length === 0) {
-    return {
-      block: destId,
-      height: baseH,
-      left: source.left + (shiftOriginX ? leftTrim : 0),
-      lines: baseLines,
-      liveVoids,
-      runs: shiftedRuns,
-      text,
-      top: source.top + topShift,
-      ...(nextVoids === undefined ? {} : { voids: nextVoids }),
-      width: source.width,
-    };
-  }
+  if (prefix.length === 0) return base;
 
   const prefixH = baseLines[0]?.height ?? 24;
-  const avgCharW = averageCharWidthOf(
-    baseLines.length > 0 ? baseLines : source.lines,
-    text.length > 0 ? text.length : source.text.length,
-    prefixH
+  const totalW = (baseLines.length > 0 ? baseLines : source.lines).reduce(
+    (s, l) => s + l.width,
+    0
+  );
+  const sampleLen = text.length > 0 ? text.length : source.text.length;
+  const avgCharW = Math.max(
+    4,
+    Math.min(
+      24,
+      sampleLen > 0 && totalW > 0 ? totalW / sampleLen : prefixH * 0.52
+    )
   );
   const prefixW = Math.min(
     Math.max(source.width, 1),
@@ -395,9 +427,8 @@ const sliceWorkingBlock = (
     prefixW + firstBase.width <= source.width
   ) {
     return {
-      block: destId,
-      height: baseH,
-      left: source.left + (shiftOriginX ? leftTrim : 0) - prefixW,
+      ...base,
+      left: base.left - prefixW,
       lines: [
         {
           ...firstBase,
@@ -405,29 +436,20 @@ const sliceWorkingBlock = (
           width: prefixW + firstBase.width,
         },
       ],
-      liveVoids,
       runs: shiftRuns(shiftedRuns, prefix.length, prefixW),
-      text: fullText,
-      top: source.top + topShift,
-      ...(nextVoids === undefined ? {} : { voids: nextVoids }),
-      width: source.width,
     };
   }
 
   return {
-    block: destId,
+    ...base,
     height: baseH + prefixH,
     left: source.left,
     lines: [
       { end: prefix.length, height: prefixH, left: 0, top: 0, width: prefixW },
       ...shiftLines(baseLines, prefix.length, prefixH),
     ],
-    liveVoids,
     runs: shiftRuns(shiftedRuns, prefix.length),
-    text: fullText,
-    top: source.top + topShift - prefixH,
-    ...(nextVoids === undefined ? {} : { voids: nextVoids }),
-    width: source.width,
+    top: base.top - prefixH,
   };
 };
 
@@ -440,7 +462,15 @@ const combineMergedBlocks = (
   const nextVoids = fullText.includes(INK_VOID)
     ? (a.voids ?? b.voids)
     : undefined;
-  const liveVoids = a.liveVoids || b.liveVoids;
+  const shared = {
+    block: a.block,
+    left: a.left,
+    liveVoids: a.liveVoids || b.liveVoids,
+    runs: [...a.runs, ...shiftRuns(b.runs, a.text.length, dx)],
+    text: fullText,
+    top: a.top,
+    ...(nextVoids === undefined ? {} : { voids: nextVoids }),
+  };
 
   if (
     a.lines.length === 1 &&
@@ -456,9 +486,8 @@ const combineMergedBlocks = (
     );
 
     return {
-      block: a.block,
+      ...shared,
       height: Math.max(a.height, b.height),
-      left: a.left,
       lines: [
         {
           end: fullText.length,
@@ -468,11 +497,6 @@ const combineMergedBlocks = (
           width,
         },
       ],
-      liveVoids,
-      runs: [...a.runs, ...shiftRuns(b.runs, a.text.length, dx)],
-      text: fullText,
-      top: a.top,
-      ...(nextVoids === undefined ? {} : { voids: nextVoids }),
       width: Math.max(a.width, b.width, a.lines[0].left + width),
     };
   }
@@ -481,38 +505,44 @@ const combineMergedBlocks = (
   const shiftedB = shiftLines(b.lines, a.text.length, gap, dx);
 
   return {
-    block: a.block,
+    ...shared,
     height: Math.max(a.height, gap + b.height),
-    left: a.left,
     lines: [...a.lines, ...shiftedB],
-    liveVoids,
-    runs: [...a.runs, ...shiftRuns(b.runs, a.text.length, dx)],
-    text: fullText,
-    top: a.top,
-    ...(nextVoids === undefined ? {} : { voids: nextVoids }),
     width: Math.max(a.width, b.width, ...shiftedB.map((l) => l.left + l.width)),
   };
 };
 
+const dropWorkingMark = (wm: WorkingMark): true => {
+  wm.dropped = true;
+  wm.changed = true;
+
+  return true;
+};
+
 export const applySplitToWorkingMark = (
-  mark: WorkingMark,
+  wm: WorkingMark,
   split: SplitOp
 ): boolean => {
-  if (mark.dropped) return false;
+  if (wm.dropped) return false;
+  const idx = wm.blocks.findIndex((b) => b.block === split.firstId);
+  const block = idx === -1 ? undefined : wm.blocks[idx];
 
-  const idx = mark.blocks.findIndex((b) => b.block === split.firstId);
-
-  if (idx === -1) return false;
-  const block = mark.blocks[idx];
-
-  if (block.lines.length === 0) return false;
+  if (!block || block.lines.length === 0) return false;
 
   const voidsMatched = voidsMatchBefore(block, split.beforeFirstText);
+  const { direction } = wm.mark;
+  const slice = (
+    destId: string,
+    start: number,
+    end: number,
+    runs: readonly InkRun[]
+  ) =>
+    sliceWorkingBlock(block, destId, start, end, runs, direction, voidsMatched);
 
-  if (mark.margin) {
+  if (wm.mark.margin) {
     const [fromLine, toLine] = marginLineSpanOf(
       block.lines,
-      asMark(mark),
+      wm.mark,
       block.top
     );
     const copySplitStart = copyOffsetFor(
@@ -529,26 +559,18 @@ export const applySplitToWorkingMark = (
     );
     const fromStart = lineStart(block.lines, fromLine);
     const toEnd = block.lines[toLine]?.end ?? block.text.length;
-    const secondNonEmpty = split.beforeFirstText.text.length > split.splitEnd;
 
     if (
       fromStart < copySplitEnd &&
-      (toEnd <= copySplitEnd || !secondNonEmpty)
+      (toEnd <= copySplitEnd ||
+        split.beforeFirstText.text.length <= split.splitEnd)
     ) {
       if (copySplitStart > 0 && copySplitStart < block.text.length) {
-        const truncated = sliceWorkingBlock(
-          block,
-          split.firstId,
-          0,
-          copySplitStart,
-          [],
-          mark.direction,
-          voidsMatched
-        );
+        const truncated = slice(split.firstId, 0, copySplitStart, []);
 
         if (truncated) {
-          mark.blocks.splice(idx, 1, truncated);
-          mark.changed = true;
+          wm.blocks.splice(idx, 1, truncated);
+          wm.changed = true;
 
           return true;
         }
@@ -557,121 +579,45 @@ export const applySplitToWorkingMark = (
       return false;
     }
 
-    const migratedRight = sliceWorkingBlock(
-      block,
+    const migratedRight = slice(
       split.secondId,
       copySplitEnd,
       block.text.length,
-      [],
-      mark.direction,
-      voidsMatched
+      []
     );
 
     if (!migratedRight) return false;
-    if (fromStart >= copySplitEnd) {
-      mark.blocks.splice(idx, 1, migratedRight);
-    } else {
-      const truncatedLeft = sliceWorkingBlock(
-        block,
-        split.firstId,
-        0,
-        copySplitStart,
-        [],
-        mark.direction,
-        voidsMatched
-      );
+    const truncatedLeft =
+      fromStart < copySplitEnd
+        ? slice(split.firstId, 0, copySplitStart, [])
+        : null;
 
-      mark.blocks.splice(
-        idx,
-        1,
-        ...(truncatedLeft ? [truncatedLeft, migratedRight] : [migratedRight])
-      );
-    }
-    mark.changed = true;
+    wm.blocks.splice(
+      idx,
+      1,
+      ...(truncatedLeft ? [truncatedLeft, migratedRight] : [migratedRight])
+    );
+    wm.changed = true;
 
     return true;
   }
 
-  const matched = matchMarkBlock(
-    asCopy(block),
-    asMarkBlock(block),
-    split.beforeFirstText
+  const { deleted, left, matched, right } = partitionRunsByCut(
+    block,
+    split.beforeFirstText,
+    split.splitStart,
+    split.splitEnd,
+    direction
   );
 
-  if (matched.kind === 'changed' || matched.runs.length === 0) return false;
-
-  const left: InkRun[] = [];
-  const right: InkRun[] = [];
-  let deleted = 0;
-
-  for (const run of matched.runs) {
-    const offset0CaretSplit0 =
-      split.splitStart === 0 &&
-      split.splitEnd === 0 &&
-      run.start === 0 &&
-      run.end === 0;
-
-    if (!offset0CaretSplit0 && run.end <= split.splitStart) {
-      left.push(savedRunOf(run));
-    } else if (run.start >= split.splitEnd) {
-      right.push(savedRunOf(run));
-    } else if (
-      split.splitEnd > split.splitStart &&
-      run.start >= split.splitStart &&
-      run.end <= split.splitEnd
-    ) {
-      deleted += 1;
-    } else {
-      const copyL = Math.max(
-        run.copyStart,
-        Math.min(
-          run.copyEnd,
-          copyOffsetFor(
-            block,
-            split.beforeFirstText,
-            split.splitStart,
-            run.copyEnd
-          )
-        )
-      );
-      const copyR = Math.max(
-        copyL,
-        Math.min(
-          run.copyEnd,
-          copyOffsetFor(
-            block,
-            split.beforeFirstText,
-            split.splitEnd,
-            run.copyEnd
-          )
-        )
-      );
-      let keptAny = false;
-
-      if (run.start < split.splitStart && copyL > run.copyStart) {
-        left.push(clipRun(run, run.copyStart, copyL, mark.direction));
-        keptAny = true;
-      }
-      if (run.end > split.splitEnd && run.copyEnd > copyR) {
-        right.push(clipRun(run, copyR, run.copyEnd, mark.direction));
-        keptAny = true;
-      }
-      if (!keptAny) deleted += 1;
-    }
-  }
-
+  if (!matched) return false;
   if (left.length === 0 && right.length === 0 && deleted > 0) {
-    if (!mark.isDigitized) {
-      mark.dropped = true;
-      mark.changed = true;
-    }
-
-    return true;
+    return wm.isDigitized ? true : dropWorkingMark(wm);
   }
-  if (right.length === 0) {
-    if (deleted === 0) return false;
+
+  const sliceLeft = () => {
     const copyLeftEnd = Math.max(
-      Math.max(...left.map((r) => r.end)),
+      left.length > 0 ? Math.max(...left.map((r) => r.end)) : 0,
       copyOffsetFor(
         block,
         split.beforeFirstText,
@@ -679,19 +625,17 @@ export const applySplitToWorkingMark = (
         block.text.length
       )
     );
-    const truncatedLeft = sliceWorkingBlock(
-      block,
-      split.firstId,
-      0,
-      copyLeftEnd,
-      left,
-      mark.direction,
-      voidsMatched
-    );
+
+    return slice(split.firstId, 0, copyLeftEnd, left);
+  };
+
+  if (right.length === 0) {
+    if (deleted === 0) return false;
+    const truncatedLeft = sliceLeft();
 
     if (!truncatedLeft) return false;
-    mark.blocks.splice(idx, 1, truncatedLeft);
-    mark.changed = true;
+    wm.blocks.splice(idx, 1, truncatedLeft);
+    wm.changed = true;
 
     return true;
   }
@@ -702,70 +646,42 @@ export const applySplitToWorkingMark = (
     split.splitEnd,
     Math.min(...right.map((r) => r.start))
   );
-  const migratedRight = sliceWorkingBlock(
-    block,
+  const migratedRight = slice(
     split.secondId,
     copyRightSplit,
     block.text.length,
-    right,
-    mark.direction,
-    voidsMatched
+    right
   );
 
   if (!migratedRight) return false;
-  if (left.length > 0) {
-    const copyLeftEnd = Math.max(
-      Math.max(...left.map((r) => r.end)),
-      copyOffsetFor(
-        block,
-        split.beforeFirstText,
-        split.splitStart,
-        block.text.length
-      )
-    );
-    const truncatedLeft = sliceWorkingBlock(
-      block,
-      split.firstId,
-      0,
-      copyLeftEnd,
-      left,
-      mark.direction,
-      voidsMatched
-    );
+  const truncatedLeft = left.length > 0 ? sliceLeft() : null;
 
-    mark.blocks.splice(
-      idx,
-      1,
-      ...(truncatedLeft ? [truncatedLeft, migratedRight] : [migratedRight])
-    );
-  } else {
-    mark.blocks.splice(idx, 1, migratedRight);
-  }
-  mark.changed = true;
+  wm.blocks.splice(
+    idx,
+    1,
+    ...(truncatedLeft ? [truncatedLeft, migratedRight] : [migratedRight])
+  );
+  wm.changed = true;
 
   return true;
 };
 
 export const applyMergeToWorkingMark = (
-  mark: WorkingMark,
+  wm: WorkingMark,
   merge: MergeOp
 ): boolean => {
-  if (mark.dropped) return false;
+  if (wm.dropped) return false;
 
-  const firstIdx = mark.blocks.findIndex((b) => b.block === merge.firstId);
-  const secondIdx = mark.blocks.findIndex((b) => b.block === merge.secondId);
+  const firstIdx = wm.blocks.findIndex((b) => b.block === merge.firstId);
+  const secondIdx = wm.blocks.findIndex((b) => b.block === merge.secondId);
 
   if (secondIdx === -1) return false;
-  const secondBlock = mark.blocks[secondIdx];
+  const secondBlock = wm.blocks[secondIdx];
 
-  if (secondBlock.lines.length === 0) {
-    mark.dropped = true;
-    mark.changed = true;
-
-    return true;
-  }
+  if (secondBlock.lines.length === 0) return dropWorkingMark(wm);
 
   const hasFirst = firstIdx !== -1;
+  const { direction, margin } = wm.mark;
   const prefix = hasFirst
     ? ''
     : merge.beforeFirstText.text.slice(0, merge.mergeLeftOffset);
@@ -776,71 +692,45 @@ export const applyMergeToWorkingMark = (
   let copyTrim = 0;
   let keptSecondRuns: readonly InkRun[] = [];
 
-  if (!mark.margin) {
-    const matched = matchMarkBlock(
-      asCopy(secondBlock),
-      asMarkBlock(secondBlock),
-      merge.beforeSecondText
-    );
-
-    if (matched.kind === 'changed' || matched.runs.length === 0) {
-      keptSecondRuns = secondBlock.runs;
-    } else {
-      const kept: InkRun[] = [];
-      let deleted = 0;
-
-      for (const run of matched.runs) {
-        if (merge.mergeRightTrim > 0 && run.end <= merge.mergeRightTrim) {
-          deleted += 1;
-        } else if (
-          merge.mergeRightTrim > 0 &&
-          run.start < merge.mergeRightTrim
-        ) {
-          const cut = Math.max(
-            run.copyStart,
-            Math.min(
-              run.copyEnd,
-              copyOffsetFor(
-                secondBlock,
-                merge.beforeSecondText,
-                merge.mergeRightTrim,
-                run.copyEnd
-              )
-            )
-          );
-
-          if (run.copyEnd > cut) {
-            kept.push(clipRun(run, cut, run.copyEnd, mark.direction));
-          } else deleted += 1;
-        } else {
-          kept.push(savedRunOf(run));
-        }
-      }
-      if (kept.length === 0 && deleted > 0 && !mark.isDigitized && !hasFirst) {
-        mark.dropped = true;
-        mark.changed = true;
-
-        return true;
-      }
-      keptSecondRuns = kept;
-      if (merge.mergeRightTrim > 0) {
-        copyTrim = copyOffsetFor(
-          secondBlock,
-          merge.beforeSecondText,
-          merge.mergeRightTrim,
-          kept.length > 0
-            ? Math.min(...kept.map((r) => r.start))
-            : secondBlock.text.length
-        );
-      }
-    }
-  } else {
+  if (margin) {
     copyTrim = copyOffsetFor(
       secondBlock,
       merge.beforeSecondText,
       merge.mergeRightTrim,
       secondBlock.text.length
     );
+  } else {
+    const part = partitionRunsByCut(
+      secondBlock,
+      merge.beforeSecondText,
+      merge.mergeRightTrim > 0 ? -1 : 0,
+      merge.mergeRightTrim,
+      direction
+    );
+
+    if (!part.matched) {
+      keptSecondRuns = secondBlock.runs;
+    } else {
+      if (
+        part.right.length === 0 &&
+        part.deleted > 0 &&
+        !wm.isDigitized &&
+        !hasFirst
+      ) {
+        return dropWorkingMark(wm);
+      }
+      keptSecondRuns = part.right;
+      if (merge.mergeRightTrim > 0) {
+        copyTrim = copyOffsetFor(
+          secondBlock,
+          merge.beforeSecondText,
+          merge.mergeRightTrim,
+          part.right.length > 0
+            ? Math.min(...part.right.map((r) => r.start))
+            : secondBlock.text.length
+        );
+      }
+    }
   }
 
   const migratedSecond = sliceWorkingBlock(
@@ -849,25 +739,20 @@ export const applyMergeToWorkingMark = (
     copyTrim,
     secondBlock.text.length,
     keptSecondRuns,
-    mark.direction,
+    direction,
     secondVoidsMatched,
     prefix
   );
 
-  if (!migratedSecond) {
-    mark.dropped = true;
-    mark.changed = true;
-
-    return true;
-  }
+  if (!migratedSecond) return dropWorkingMark(wm);
   if (!hasFirst) {
-    mark.blocks.splice(secondIdx, 1, migratedSecond);
-    mark.changed = true;
+    wm.blocks.splice(secondIdx, 1, migratedSecond);
+    wm.changed = true;
 
     return true;
   }
 
-  const firstBlock = mark.blocks[firstIdx];
+  const firstBlock = wm.blocks[firstIdx];
   const firstVoidsMatched = voidsMatchBefore(firstBlock, merge.beforeFirstText);
   let firstEnd = copyOffsetFor(
     firstBlock,
@@ -877,42 +762,18 @@ export const applyMergeToWorkingMark = (
   );
   let keptFirstRuns: readonly InkRun[] = [];
 
-  if (!mark.margin) {
-    const matchedFirst = matchMarkBlock(
-      asCopy(firstBlock),
-      asMarkBlock(firstBlock),
-      merge.beforeFirstText
+  if (!margin) {
+    const part = partitionRunsByCut(
+      firstBlock,
+      merge.beforeFirstText,
+      merge.mergeLeftOffset,
+      Number.POSITIVE_INFINITY,
+      direction
     );
 
-    if (matchedFirst.kind === 'changed' || matchedFirst.runs.length === 0) {
-      keptFirstRuns = firstBlock.runs.filter((r) => r.end <= firstEnd);
-    } else {
-      const kept: InkRun[] = [];
-
-      for (const run of matchedFirst.runs) {
-        if (run.end <= merge.mergeLeftOffset) {
-          kept.push(savedRunOf(run));
-        } else if (run.start < merge.mergeLeftOffset) {
-          const cut = Math.max(
-            run.copyStart,
-            Math.min(
-              run.copyEnd,
-              copyOffsetFor(
-                firstBlock,
-                merge.beforeFirstText,
-                merge.mergeLeftOffset,
-                run.copyEnd
-              )
-            )
-          );
-
-          if (cut > run.copyStart) {
-            kept.push(clipRun(run, run.copyStart, cut, mark.direction));
-          }
-        }
-      }
-      keptFirstRuns = kept;
-    }
+    keptFirstRuns = part.matched
+      ? part.left
+      : firstBlock.runs.filter((r) => r.end <= firstEnd);
     if (keptFirstRuns.length > 0) {
       firstEnd = Math.max(firstEnd, ...keptFirstRuns.map((r) => r.end));
     }
@@ -926,17 +787,16 @@ export const applyMergeToWorkingMark = (
           0,
           firstEnd,
           keptFirstRuns,
-          mark.direction,
+          direction,
           firstVoidsMatched
         )
       : null;
-  const combined = slicedFirst
+
+  wm.blocks[Math.min(firstIdx, secondIdx)] = slicedFirst
     ? combineMergedBlocks(slicedFirst, migratedSecond)
     : migratedSecond;
-
-  mark.blocks[Math.min(firstIdx, secondIdx)] = combined;
-  mark.blocks.splice(Math.max(firstIdx, secondIdx), 1);
-  mark.changed = true;
+  wm.blocks.splice(Math.max(firstIdx, secondIdx), 1);
+  wm.changed = true;
 
   return true;
 };

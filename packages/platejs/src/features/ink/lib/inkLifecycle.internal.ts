@@ -1,9 +1,13 @@
 import {
   type DocumentChange,
+  type Editor,
+  type EditorCommit,
   type EditorCoreStateView,
   type EditorDocumentValue,
   ElementApi,
   getActiveEditorUpdateId,
+  getEditorCommitValue,
+  getInternalEditorRuntimeOwner,
   getRecordSetVersion,
   getValueRecords,
   isEditorDraftView,
@@ -13,43 +17,54 @@ import {
   type RuntimeAnyEditor,
   readCommitRootIndex,
   readRecord,
+  recordSetChanges,
   TextApi,
   visitDocumentChangeSections,
 } from '../../../facade';
+import type { InkMark, InkMarkInput } from './BaseInkPlugin';
+import { matchMarkBlock } from './inkAnchor.internal';
 import {
   canRemoveMarkAuthor,
   COPIES,
   copiesOf,
+  copyIn,
   DIGITIZED,
+  encodeMark,
+  type InkRecordTx,
+  isInkRefusal,
   isTextBlock,
   MARKS,
   markIn,
   pruneUnreferencedCopies,
   readEffectiveDigitized,
-  recordSetIds,
+  writeEncodedMark,
 } from './inkCodec.internal';
-import { type InkText, inkWorkMetrics } from './inkDiff.internal';
+import { INK_VOID, type InkText, inkWorkMetrics } from './inkDiff.internal';
 import {
   applyMergeToWorkingMark,
   applySplitToWorkingMark,
+  asCopy,
+  asMarkBlock,
   type LifecycleOp,
   type StepEdit,
+  type WorkingBlock,
   type WorkingMark,
 } from './inkLifecycleGeometry.internal';
 import { inkText } from './inkMatch.internal';
-import { idOf } from './inkPlaces.internal';
-import {
-  encodeAndWriteWorkingMark,
-  isWorkingMarkPurelyDeleted,
-  type LifecycleTx,
-  toWorkingMark,
-} from './inkSplitReconcile.internal';
+import { idOf, readInkBlockIndex } from './inkPlaces.internal';
 
 type Schema = EditorCoreStateView['schema'];
 
-type PendingLifecycle = {
-  ops: LifecycleOp[];
-};
+export type LifecycleTx = InkRecordTx &
+  Readonly<{
+    nodes: Readonly<{
+      byId: (
+        id: string
+      ) => Readonly<{ node: Node; path: Path; root?: string }> | null;
+    }>;
+    schema: Schema;
+    tags: Readonly<{ has: (tag: string) => boolean }>;
+  }>;
 
 type IndexedBlock = Readonly<{
   from: number;
@@ -58,71 +73,11 @@ type IndexedBlock = Readonly<{
   to: number;
 }>;
 
-type MarkBlockIndex = Readonly<{
-  byBlock: ReadonlyMap<string, readonly string[]>;
-}>;
+const pendingLifecycles = new WeakMap<object, LifecycleOp[]>();
+const pendingRemoteCandidates = new WeakMap<object, Set<string>>();
 
-const EMPTY_SET_KEY = {};
-const pendingLifecycles = new WeakMap<object, PendingLifecycle>();
-const markBlockIndexes = new WeakMap<object, WeakMap<object, MarkBlockIndex>>();
 const asNode = (n: unknown): Node | undefined =>
   ElementApi.isElement(n) || TextApi.isText(n) ? n : undefined;
-
-const getMarkBlockIndex = (
-  marks: RecordSetVersion | undefined,
-  copies: RecordSetVersion | undefined
-): MarkBlockIndex => {
-  const marksKey = marks ?? EMPTY_SET_KEY;
-  const copiesKey = copies ?? EMPTY_SET_KEY;
-  let byCopies = markBlockIndexes.get(marksKey);
-
-  if (!byCopies) {
-    byCopies = new WeakMap();
-    markBlockIndexes.set(marksKey, byCopies);
-  }
-
-  const cached = byCopies.get(copiesKey);
-
-  if (cached) return cached;
-
-  inkWorkMetrics.indexBuilds += 1;
-
-  const byBlock = new Map<string, string[]>();
-
-  if (marks && copies) {
-    for (const id of recordSetIds(marks)) {
-      const rec = readRecord(marks, id);
-
-      if (!rec) continue;
-      const seenBlocks = new Set<string>();
-
-      for (const copyId of copiesOf(rec) ?? []) {
-        const copyRec = readRecord(copies, copyId);
-
-        if (
-          copyRec &&
-          typeof copyRec.block === 'string' &&
-          !seenBlocks.has(copyRec.block)
-        ) {
-          seenBlocks.add(copyRec.block);
-          let list = byBlock.get(copyRec.block);
-
-          if (!list) {
-            list = [];
-            byBlock.set(copyRec.block, list);
-          }
-          list.push(id);
-        }
-      }
-    }
-  }
-
-  const built: MarkBlockIndex = { byBlock };
-
-  byCopies.set(copiesKey, built);
-
-  return built;
-};
 
 const lowestBlockAt = (
   index: NonNullable<ReturnType<typeof readCommitRootIndex>>,
@@ -163,6 +118,7 @@ const findOpenedTextBlockId = (
   let openedId: string | undefined;
 
   index.elementsOpeningIn(from, to, (raw) => {
+    if (openedId !== undefined) return;
     const n = asNode(raw);
     const id = idOf(n);
 
@@ -224,6 +180,174 @@ const tokenToInkOffset = (
   return ink;
 };
 
+const isSpanPurelyDeleted = (
+  start: number,
+  end: number,
+  edits: readonly StepEdit[]
+): boolean => {
+  const isPoint = start === end;
+  let s = start;
+  let e = end;
+  let collapsed = false;
+
+  for (const { delEnd, delStart, insLen } of edits) {
+    const hit =
+      collapsed || isPoint
+        ? delStart <= s && delEnd >= s
+        : delStart <= e && delEnd >= s;
+
+    if (insLen > 0 && hit) return false;
+
+    const delta = insLen - (delEnd - delStart);
+
+    if (
+      (isPoint && delStart < s && s < delEnd) ||
+      (!isPoint && delStart <= s && e <= delEnd && delEnd > delStart)
+    ) {
+      s = delStart;
+      e = delStart;
+      collapsed = true;
+    } else if (delEnd <= s) {
+      s += delta;
+      e += delta;
+    } else if (!isPoint && delStart < e) {
+      s = delStart <= s ? delStart + insLen : s;
+      e = delEnd >= e && delStart > s ? delStart : e + delta;
+      if (e <= s) {
+        e = s;
+        collapsed = true;
+      }
+    }
+  }
+
+  return collapsed;
+};
+
+const isWorkingMarkPurelyDeleted = (
+  wm: WorkingMark,
+  tracks: ReadonlyMap<
+    string,
+    Readonly<{ beforeText: InkText; edits: readonly StepEdit[] }>
+  >
+): boolean => {
+  if (wm.dropped || wm.mark.margin || wm.isDigitized) return false;
+
+  let sawAny = false;
+
+  for (const block of wm.blocks) {
+    const track =
+      block.lines.length > 0 && block.runs.length > 0
+        ? tracks.get(block.block)
+        : undefined;
+
+    if (!track) return false;
+    const matched = matchMarkBlock(
+      asCopy(block),
+      asMarkBlock(block),
+      track.beforeText
+    );
+
+    if (matched.kind === 'changed' || matched.runs.length === 0) return false;
+    for (const run of matched.runs) {
+      sawAny = true;
+      if (!isSpanPurelyDeleted(run.start, run.end, track.edits)) return false;
+    }
+  }
+
+  return sawAny;
+};
+
+const toWorkingMark = (
+  mark: InkMark,
+  points: string,
+  copies: RecordSetVersion,
+  isDigitized: boolean
+): WorkingMark | null => {
+  const blocks: WorkingBlock[] = [];
+
+  for (const block of mark.blocks) {
+    const copy = copyIn(copies, block.copy);
+
+    if (!copy) return null;
+    blocks.push({
+      block: copy.block,
+      height: copy.height,
+      left: block.left,
+      lines: copy.lines,
+      liveVoids: false,
+      runs: block.runs,
+      sourceCopy: copy,
+      text: copy.text,
+      top: block.top,
+      ...(copy.voids === undefined ? {} : { voids: copy.voids }),
+      width: copy.width,
+    });
+  }
+
+  return { blocks, changed: false, dropped: false, isDigitized, mark, points };
+};
+
+const encodeAndWriteWorkingMark = (
+  tx: LifecycleTx,
+  wm: WorkingMark
+): boolean => {
+  const liveVoids = new Map<string, string | undefined>();
+  const readVoids = (blockId: string) => {
+    if (!liveVoids.has(blockId)) {
+      const holder = tx.nodes.byId(blockId);
+
+      liveVoids.set(
+        blockId,
+        holder ? inkText(tx.schema, holder.node).voids : undefined
+      );
+    }
+
+    return liveVoids.get(blockId);
+  };
+  const blocksInput: InkMarkInput['blocks'] = wm.blocks.map((b) => {
+    const voids = b.text.includes(INK_VOID)
+      ? b.liveVoids
+        ? (readVoids(b.block) ?? b.voids)
+        : b.voids
+      : undefined;
+
+    return {
+      block: b.block,
+      height: b.height,
+      left: b.left,
+      lines: b.lines,
+      runs: b.runs,
+      text: b.text,
+      top: b.top,
+      ...(voids === undefined ? {} : { voids }),
+      width: b.width,
+    };
+  });
+
+  try {
+    const encoded = encodeMark(
+      {
+        at: wm.mark.at,
+        blocks: blocksInput,
+        brush: wm.mark.brush,
+        direction: wm.mark.direction,
+        ...(wm.mark.margin ? { margin: wm.mark.margin } : {}),
+        samples: wm.mark.samples,
+      },
+      wm.mark.author,
+      (blockId, text) =>
+        text.includes(INK_VOID) ? readVoids(blockId) : undefined
+    );
+
+    writeEncodedMark(tx, wm.mark.id, encoded, wm.points, true);
+
+    return true;
+  } catch (error) {
+    if (isInkRefusal(error)) return false;
+    throw error;
+  }
+};
+
 export const hasPendingInkLifecycle = (editor: RuntimeAnyEditor): boolean => {
   const updateId = getActiveEditorUpdateId(editor);
 
@@ -262,23 +386,27 @@ export const recordInkTransactionChange = ({
 
   if (!updateId) return;
 
-  let pending = pendingLifecycles.get(updateId);
+  let ops = pendingLifecycles.get(updateId);
 
-  if (!pending) {
-    pending = { ops: [] };
-    pendingLifecycles.set(updateId, pending);
-  }
+  if (!ops) pendingLifecycles.set(updateId, (ops = []));
 
   const inkAt = (b: IndexedBlock, p: number) =>
     tokenToInkOffset(b, p, tx.schema);
   const deltaByBlock = new Map<string, number>();
   const mergedSecondIds = new Set<string>();
   const emittedRemoves = new Set<string>();
-  const emitRemove = (id: string) => {
-    if (!emittedRemoves.has(id) && !tx.nodes.byId(id)) {
+  const emitRemove = (id: string | undefined) => {
+    if (id && !emittedRemoves.has(id) && !tx.nodes.byId(id)) {
       emittedRemoves.add(id);
-      pending.ops.push({ blockId: id, kind: 'remove' });
+      ops.push({ blockId: id, kind: 'remove' });
     }
+  };
+  const emitOpeningRemoves = (
+    idx: NonNullable<ReturnType<typeof readCommitRootIndex>>,
+    from: number,
+    to: number
+  ) => {
+    idx.elementsOpeningIn(from, to, (raw) => emitRemove(idOf(asNode(raw))));
   };
 
   visitDocumentChangeSections(change, (s) => {
@@ -286,9 +414,9 @@ export const recordInkTransactionChange = ({
     const aIdx = readCommitRootIndex(after, s.root);
 
     if (s.kind === 'properties') {
-      if (!bIdx || !aIdx) return;
-      if (!s.modifications.some((m) => m.key === 'id')) return;
-
+      if (!bIdx || !aIdx || !s.modifications.some((m) => m.key === 'id')) {
+        return;
+      }
       const bOpen = lowestBlockAt(bIdx, s.fromA, tx.schema);
       const aOpen = lowestBlockAt(aIdx, s.fromB, tx.schema);
 
@@ -312,11 +440,7 @@ export const recordInkTransactionChange = ({
 
     if (!bIdx) return;
     if (!aIdx) {
-      bIdx.elementsOpeningIn(0, bIdx.length, (raw) => {
-        const id = idOf(asNode(raw));
-
-        if (id) emitRemove(id);
-      });
+      emitOpeningRemoves(bIdx, 0, bIdx.length);
 
       return;
     }
@@ -331,11 +455,7 @@ export const recordInkTransactionChange = ({
       !isTextBlock(tx.schema, b0.node) ||
       !isTextBlock(tx.schema, a0.node)
     ) {
-      bIdx.elementsOpeningIn(s.fromA, s.toA, (raw) => {
-        const id = idOf(asNode(raw));
-
-        if (id) emitRemove(id);
-      });
+      emitOpeningRemoves(bIdx, s.fromA, s.toA);
 
       return;
     }
@@ -356,7 +476,7 @@ export const recordInkTransactionChange = ({
       const rawEnd = inkAt(b0, s.toA);
       const insLen = Math.max(0, inkAt(a0, s.toB) - inkAt(a0, s.fromB));
 
-      pending.ops.push({
+      ops.push({
         beforeText: beforeFirstText,
         blockId: b0.id,
         delEnd: rawEnd + shift,
@@ -365,7 +485,7 @@ export const recordInkTransactionChange = ({
         kind: 'edit',
       });
       deltaByBlock.set(b0.id, shift + insLen - (rawEnd - rawStart));
-      if (becameEmpty) pending.ops.push({ blockId: b0.id, kind: 'empty' });
+      if (becameEmpty) ops.push({ blockId: b0.id, kind: 'empty' });
 
       return;
     }
@@ -378,8 +498,9 @@ export const recordInkTransactionChange = ({
         b0.id,
         tx.schema
       );
+
       if (openedId) {
-        pending.ops.push({
+        ops.push({
           beforeFirstText,
           firstId: b0.id,
           kind: 'split',
@@ -388,13 +509,12 @@ export const recordInkTransactionChange = ({
           splitStart: inkAt(b0, s.fromA),
         });
       }
-      if (becameEmpty) pending.ops.push({ blockId: b0.id, kind: 'empty' });
+      if (becameEmpty) ops.push({ blockId: b0.id, kind: 'empty' });
 
       return;
     }
 
     let merged: IndexedBlock | undefined;
-    const completelyRemoved: string[] = [];
 
     bIdx.elementsOpeningIn(s.fromA, s.toA, (raw, at) => {
       const n = asNode(raw);
@@ -406,76 +526,74 @@ export const recordInkTransactionChange = ({
       if (isTextBlock(tx.schema, n) && s.toA < end) {
         merged = { from: at, id, node: n, to: end };
       } else if (end <= s.toA) {
-        completelyRemoved.push(id);
+        emitRemove(id);
       }
     });
 
-    for (const id of completelyRemoved) emitRemove(id);
+    if (!merged) return;
 
-    if (merged) {
-      const leftOff = inkAt(b0, s.fromA);
-      const rightTrim = inkAt(merged, s.toA);
-      const beforeSecondText = inkText(tx.schema, merged.node);
-      const insLen = sameA
-        ? Math.max(0, inkAt(a0, s.toB) - inkAt(a0, s.fromB))
-        : 0;
+    const leftOff = inkAt(b0, s.fromA);
+    const rightTrim = inkAt(merged, s.toA);
+    const beforeSecondText = inkText(tx.schema, merged.node);
+    const insLen = sameA
+      ? Math.max(0, inkAt(a0, s.toB) - inkAt(a0, s.fromB))
+      : 0;
 
-      mergedSecondIds.add(merged.id);
-      if (leftOff < beforeFirstText.text.length) {
-        pending.ops.push({
-          beforeText: beforeFirstText,
-          blockId: b0.id,
-          delEnd: beforeFirstText.text.length,
-          delStart: leftOff,
-          insLen,
-          kind: 'edit',
-        });
-      }
-      if (rightTrim > 0) {
-        pending.ops.push({
-          beforeText: beforeSecondText,
-          blockId: merged.id,
-          delEnd: rightTrim,
-          delStart: 0,
-          insLen,
-          kind: 'edit',
-        });
-      }
-      pending.ops.push({
-        beforeFirstText,
-        beforeSecondText,
-        firstId: b0.id,
-        kind: 'merge',
-        mergeLeftOffset: leftOff,
-        mergeRightTrim: rightTrim,
-        secondId: merged.id,
+    mergedSecondIds.add(merged.id);
+    if (leftOff < beforeFirstText.text.length) {
+      ops.push({
+        beforeText: beforeFirstText,
+        blockId: b0.id,
+        delEnd: beforeFirstText.text.length,
+        delStart: leftOff,
+        insLen,
+        kind: 'edit',
       });
-
-      if (!sameA) {
-        const openedId = findOpenedTextBlockId(
-          aIdx,
-          s.fromB,
-          s.toB,
-          b0.id,
-          tx.schema
-        );
-        if (openedId) {
-          const combinedText =
-            beforeFirstText.text.slice(0, leftOff) +
-            beforeSecondText.text.slice(rightTrim);
-
-          pending.ops.push({
-            beforeFirstText: { text: combinedText },
-            firstId: b0.id,
-            kind: 'split',
-            secondId: openedId,
-            splitEnd: leftOff,
-            splitStart: leftOff,
-          });
-        }
-      }
-      if (becameEmpty) pending.ops.push({ blockId: b0.id, kind: 'empty' });
     }
+    if (rightTrim > 0) {
+      ops.push({
+        beforeText: beforeSecondText,
+        blockId: merged.id,
+        delEnd: rightTrim,
+        delStart: 0,
+        insLen,
+        kind: 'edit',
+      });
+    }
+    ops.push({
+      beforeFirstText,
+      beforeSecondText,
+      firstId: b0.id,
+      kind: 'merge',
+      mergeLeftOffset: leftOff,
+      mergeRightTrim: rightTrim,
+      secondId: merged.id,
+    });
+    if (!sameA) {
+      const openedId = findOpenedTextBlockId(
+        aIdx,
+        s.fromB,
+        s.toB,
+        b0.id,
+        tx.schema
+      );
+
+      if (openedId) {
+        ops.push({
+          beforeFirstText: {
+            text:
+              beforeFirstText.text.slice(0, leftOff) +
+              beforeSecondText.text.slice(rightTrim),
+          },
+          firstId: b0.id,
+          kind: 'split',
+          secondId: openedId,
+          splitEnd: leftOff,
+          splitStart: leftOff,
+        });
+      }
+    }
+    if (becameEmpty) ops.push({ blockId: b0.id, kind: 'empty' });
   });
 
   if (changed.has('structure')) {
@@ -485,33 +603,6 @@ export const recordInkTransactionChange = ({
       if (id && !mergedSecondIds.has(id)) emitRemove(id);
     }
   }
-};
-
-const collectTouchedBlocks = (ops: readonly LifecycleOp[]): Set<string> => {
-  const touched = new Set<string>();
-
-  for (const op of ops) {
-    switch (op.kind) {
-      case 'edit':
-      case 'empty':
-      case 'remove': {
-        touched.add(op.blockId);
-        break;
-      }
-      case 'merge': {
-        touched.add(op.firstId);
-        touched.add(op.secondId);
-        break;
-      }
-      case 'split': {
-        touched.add(op.firstId);
-        touched.add(op.secondId);
-        break;
-      }
-    }
-  }
-
-  return touched;
 };
 
 export const reconcileInkLifecycle = (
@@ -527,11 +618,11 @@ export const reconcileInkLifecycle = (
   }
 
   const updateId = getActiveEditorUpdateId(editor);
-  const pending = updateId ? pendingLifecycles.get(updateId) : undefined;
+  const ops = updateId ? pendingLifecycles.get(updateId) : undefined;
 
-  if (!updateId || !pending) return;
+  if (!updateId || !ops) return;
   pendingLifecycles.delete(updateId);
-  if (pending.ops.length === 0) return;
+  if (ops.length === 0) return;
 
   const store = getValueRecords(tx.value());
   const marks = getRecordSetVersion(store, MARKS);
@@ -539,13 +630,18 @@ export const reconcileInkLifecycle = (
 
   if (!marks || !copies) return;
 
-  const touched = collectTouchedBlocks(pending.ops);
-  const blockIndex = getMarkBlockIndex(marks, copies);
+  const byBlock = readInkBlockIndex(marks, copies);
   const candidateIdSet = new Set<string>();
+  const addBlock = (id: string) => {
+    for (const markId of byBlock.get(id) ?? []) candidateIdSet.add(markId);
+  };
 
-  for (const blockId of touched) {
-    for (const markId of blockIndex.byBlock.get(blockId) ?? []) {
-      candidateIdSet.add(markId);
+  for (const op of ops) {
+    if (op.kind === 'merge' || op.kind === 'split') {
+      addBlock(op.firstId);
+      addBlock(op.secondId);
+    } else {
+      addBlock(op.blockId);
     }
   }
   inkWorkMetrics.candidateMarks += candidateIdSet.size;
@@ -568,16 +664,14 @@ export const reconcileInkLifecycle = (
 
     inkWorkMetrics.marksDecoded += 1;
     const decoded = markIn(id, rec, copies);
-
-    if (!decoded) continue;
-
-    const wm = toWorkingMark(
-      id,
-      decoded,
-      rec.points,
-      copies,
-      readEffectiveDigitized(editor, digitized, id) !== undefined
-    );
+    const wm =
+      decoded &&
+      toWorkingMark(
+        decoded,
+        rec.points,
+        copies,
+        readEffectiveDigitized(editor, digitized, id) !== undefined
+      );
 
     if (!wm) continue;
     working.push(wm);
@@ -590,11 +684,9 @@ export const reconcileInkLifecycle = (
     string,
     { beforeText: InkText; edits: StepEdit[]; hasDeletion: boolean }
   >();
-
   const flushPendingEdits = (blockIds?: readonly string[]) => {
     if (pendingEdits.size === 0) return;
-
-    const activeTracks = new Map<
+    const active = new Map<
       string,
       Readonly<{ beforeText: InkText; edits: readonly StepEdit[] }>
     >();
@@ -602,64 +694,50 @@ export const reconcileInkLifecycle = (
     for (const bid of blockIds ?? [...pendingEdits.keys()]) {
       const track = pendingEdits.get(bid);
 
-      if (track?.hasDeletion) activeTracks.set(bid, track);
+      if (track?.hasDeletion) active.set(bid, track);
       pendingEdits.delete(bid);
     }
-
-    if (activeTracks.size === 0) return;
-
+    if (active.size === 0) return;
     for (const wm of working) {
-      if (isWorkingMarkPurelyDeleted(wm, activeTracks)) {
+      if (isWorkingMarkPurelyDeleted(wm, active)) {
         wm.dropped = true;
         wm.changed = true;
       }
     }
   };
 
-  for (const op of pending.ops) {
-    switch (op.kind) {
-      case 'edit': {
-        let track = pendingEdits.get(op.blockId);
+  for (const op of ops) {
+    if (op.kind === 'edit') {
+      let track = pendingEdits.get(op.blockId);
 
-        if (!track) {
-          track = { beforeText: op.beforeText, edits: [], hasDeletion: false };
-          pendingEdits.set(op.blockId, track);
+      if (!track) {
+        track = { beforeText: op.beforeText, edits: [], hasDeletion: false };
+        pendingEdits.set(op.blockId, track);
+      }
+      track.edits.push({
+        delEnd: op.delEnd,
+        delStart: op.delStart,
+        insLen: op.insLen,
+      });
+      if (op.delEnd > op.delStart) track.hasDeletion = true;
+    } else if (op.kind === 'empty') {
+      emptiedBlocks.add(op.blockId);
+    } else if (op.kind === 'merge') {
+      flushPendingEdits([op.firstId, op.secondId]);
+      for (const wm of working) applyMergeToWorkingMark(wm, op);
+    } else if (op.kind === 'remove') {
+      flushPendingEdits([op.blockId]);
+      for (const wm of working) {
+        if (!wm.dropped && wm.blocks.some((b) => b.block === op.blockId)) {
+          wm.dropped = true;
+          wm.changed = true;
         }
-        track.edits.push({
-          delEnd: op.delEnd,
-          delStart: op.delStart,
-          insLen: op.insLen,
-        });
-        if (op.delEnd > op.delStart) track.hasDeletion = true;
-        break;
       }
-      case 'empty': {
-        emptiedBlocks.add(op.blockId);
-        break;
-      }
-      case 'merge': {
-        flushPendingEdits([op.firstId, op.secondId]);
-        for (const wm of working) applyMergeToWorkingMark(wm, op);
-        break;
-      }
-      case 'remove': {
-        flushPendingEdits([op.blockId]);
-        for (const wm of working) {
-          if (!wm.dropped && wm.blocks.some((b) => b.block === op.blockId)) {
-            wm.dropped = true;
-            wm.changed = true;
-          }
-        }
-        break;
-      }
-      case 'split': {
-        flushPendingEdits([op.firstId]);
-        for (const wm of working) applySplitToWorkingMark(wm, op);
-        break;
-      }
+    } else if (op.kind === 'split') {
+      flushPendingEdits([op.firstId]);
+      for (const wm of working) applySplitToWorkingMark(wm, op);
     }
   }
-
   flushPendingEdits();
 
   const finalEmptied = new Set<string>();
@@ -677,41 +755,376 @@ export const reconcileInkLifecycle = (
   }
 
   const supersededCopies = new Set<string>();
-  const dropMark = (id: string) => {
-    tx.records.drop(MARKS, id);
-    if (readRecord(digitized, id)) tx.records.drop(DIGITIZED, id);
-    for (const cid of originalCopyIds.get(id) ?? []) supersededCopies.add(cid);
-  };
 
   for (const wm of working) {
-    if (!wm.dropped) {
-      const missingOrEmptied = wm.blocks.some(
+    if (
+      !wm.dropped &&
+      wm.blocks.some(
         (b) =>
           !tx.nodes.byId(b.block) ||
-          (!wm.margin &&
+          (!wm.mark.margin &&
             !wm.isDigitized &&
             b.lines.length > 0 &&
             finalEmptied.has(b.block))
-      );
-
-      if (missingOrEmptied) {
-        wm.dropped = true;
-        wm.changed = true;
-      }
+      )
+    ) {
+      wm.dropped = true;
+      wm.changed = true;
     }
 
     if (wm.dropped) {
-      dropMark(wm.id);
-      continue;
-    }
-    if (!wm.changed || wm.blocks.length === 0) continue;
-    if (!encodeAndWriteWorkingMark(tx, wm)) continue;
-    for (const cid of originalCopyIds.get(wm.id) ?? []) {
-      supersededCopies.add(cid);
+      tx.records.drop(MARKS, wm.mark.id);
+      if (readRecord(digitized, wm.mark.id)) {
+        tx.records.drop(DIGITIZED, wm.mark.id);
+      }
+      for (const cid of originalCopyIds.get(wm.mark.id) ?? []) {
+        supersededCopies.add(cid);
+      }
+    } else if (
+      wm.changed &&
+      wm.blocks.length > 0 &&
+      encodeAndWriteWorkingMark(tx, wm)
+    ) {
+      for (const cid of originalCopyIds.get(wm.mark.id) ?? []) {
+        supersededCopies.add(cid);
+      }
     }
   }
 
   if (tx.tags.has('history-skip') && supersededCopies.size > 0) {
     pruneUnreferencedCopies(tx, supersededCopies);
   }
+};
+
+const childrenAtParent = (
+  doc: EditorDocumentValue,
+  path: Path,
+  root?: string
+): readonly Node[] | undefined => {
+  let children: readonly Node[] | undefined =
+    root && root !== 'main'
+      ? doc.roots && Object.hasOwn(doc.roots, root)
+        ? doc.roots[root]
+        : undefined
+      : doc.children;
+
+  for (let i = 0; i < path.length - 1; i += 1) {
+    const child = children?.[path[i]];
+
+    if (!child || !ElementApi.isElement(child)) return undefined;
+    ({ children } = child);
+  }
+
+  return children;
+};
+
+const collectConvergedSplitOps = (
+  doc: EditorDocumentValue,
+  byId: LifecycleTx['nodes']['byId'],
+  schema: Schema,
+  copies: RecordSetVersion,
+  decoded: InkMark
+) => {
+  const ops: Array<{
+    before: string;
+    firstId: string;
+    secondId: string;
+    splitAt: number;
+  }> = [];
+
+  for (const block of decoded.blocks) {
+    const copy = copyIn(copies, block.copy);
+    const holder = copy && copy.lines.length > 0 ? byId(copy.block) : null;
+
+    if (!copy || !holder || !isTextBlock(schema, holder.node)) continue;
+
+    const headText = inkText(schema, holder.node).text;
+
+    if (
+      headText.length >= copy.text.length ||
+      !copy.text.startsWith(headText)
+    ) {
+      continue;
+    }
+    const parentChildren = childrenAtParent(doc, holder.path, holder.root);
+
+    if (!parentChildren) continue;
+
+    const siblings = [{ id: copy.block, text: headText }];
+    let combined = headText;
+    const startIndex = holder.path.at(-1) ?? 0;
+
+    for (
+      let step = 1;
+      step <= 8 && combined.length < copy.text.length;
+      step += 1
+    ) {
+      const nextNode = parentChildren[startIndex + step];
+      const nextId =
+        nextNode && isTextBlock(schema, nextNode) ? idOf(nextNode) : undefined;
+
+      if (!nextNode || !nextId) break;
+      const nextText = inkText(schema, nextNode).text;
+
+      if (!copy.text.startsWith(combined + nextText)) break;
+      combined += nextText;
+      siblings.push({ id: nextId, text: nextText });
+    }
+    if (siblings.length < 2 || combined !== copy.text) continue;
+
+    let remaining = copy.text;
+
+    for (let i = 0; i < siblings.length - 1; i += 1) {
+      const splitAt = siblings[i].text.length;
+
+      ops.push({
+        before: remaining,
+        firstId: siblings[i].id,
+        secondId: siblings[i + 1].id,
+        splitAt,
+      });
+      remaining = remaining.slice(splitAt);
+    }
+  }
+
+  return ops;
+};
+
+const isStrictSubsequence = (needle: string, haystack: string): boolean => {
+  if (needle.length >= haystack.length) return false;
+  let i = 0;
+
+  for (let j = 0; j < haystack.length && i < needle.length; j += 1) {
+    if (needle[i] === haystack[j]) i += 1;
+  }
+
+  return i === needle.length;
+};
+
+const shouldPruneRemotelyDeletedMark = (
+  byId: LifecycleTx['nodes']['byId'],
+  schema: Schema,
+  copies: RecordSetVersion,
+  decoded: InkMark
+): boolean => {
+  if (decoded.margin) return false;
+
+  for (const block of decoded.blocks) {
+    const copy = copyIn(copies, block.copy);
+    const holder = copy && copy.lines.length > 0 ? byId(copy.block) : null;
+
+    // Keep zero remote write-back on deleted blocks so concurrent block delete +
+    // mark add restores both cleanly on undo.
+    if (!copy || !holder) continue;
+
+    const now = inkText(schema, holder.node);
+
+    if (copy.text.length > 0 && now.text.length === 0) return true;
+    if (
+      block.runs.length > 0 &&
+      matchMarkBlock(copy, block, now).kind === 'changed' &&
+      isStrictSubsequence(now.text, copy.text) &&
+      block.runs.every((run) => {
+        const snippet = copy.text.slice(run.start, run.end).trim();
+
+        return snippet.length > 0 && !now.text.includes(snippet);
+      })
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const reconcileRemoteCandidates = (
+  editor: RuntimeAnyEditor,
+  doc: EditorDocumentValue,
+  byId: LifecycleTx['nodes']['byId'],
+  schema: Schema,
+  candidateIds: Iterable<string>,
+  tx?: LifecycleTx
+): boolean => {
+  const store = getValueRecords(doc);
+  const marks = getRecordSetVersion(store, MARKS);
+  const copies = getRecordSetVersion(store, COPIES);
+
+  if (!marks || !copies) return false;
+
+  const digitized = getRecordSetVersion(store, DIGITIZED);
+  const supersededCopies = new Set<string>();
+
+  for (const id of candidateIds) {
+    const rec = readRecord(marks, id);
+
+    if (
+      !rec ||
+      typeof rec.points !== 'string' ||
+      !canRemoveMarkAuthor(editor, rec.author)
+    ) {
+      continue;
+    }
+
+    const decoded = markIn(id, rec, copies);
+
+    if (!decoded) continue;
+
+    const ops = collectConvergedSplitOps(doc, byId, schema, copies, decoded);
+    const isDigitized =
+      readEffectiveDigitized(editor, digitized, id) !== undefined;
+
+    if (ops.length > 0) {
+      if (!tx) return true;
+      const wm = toWorkingMark(decoded, rec.points, copies, isDigitized);
+
+      if (!wm) continue;
+      for (const s of ops) {
+        applySplitToWorkingMark(wm, {
+          beforeFirstText: { text: s.before },
+          firstId: s.firstId,
+          kind: 'split',
+          secondId: s.secondId,
+          splitEnd: s.splitAt,
+          splitStart: s.splitAt,
+        });
+      }
+      if (
+        wm.changed &&
+        !wm.dropped &&
+        wm.blocks.length > 0 &&
+        encodeAndWriteWorkingMark(tx, wm)
+      ) {
+        for (const cid of copiesOf(rec) ?? []) supersededCopies.add(cid);
+      }
+    } else if (
+      !isDigitized &&
+      shouldPruneRemotelyDeletedMark(byId, schema, copies, decoded)
+    ) {
+      if (!tx) return true;
+      tx.records.drop(MARKS, id);
+      if (readRecord(digitized, id) !== undefined) {
+        tx.records.drop(DIGITIZED, id);
+      }
+      for (const cid of copiesOf(rec) ?? []) supersededCopies.add(cid);
+    }
+  }
+
+  if (tx && supersededCopies.size > 0) {
+    pruneUnreferencedCopies(tx, supersededCopies);
+  }
+
+  return supersededCopies.size > 0;
+};
+
+export const scheduleConvergedInkReconcile = (
+  editor: Editor,
+  commit: EditorCommit,
+  isWriteBlocked: (editor: RuntimeAnyEditor) => boolean
+): void => {
+  const afterDoc = getEditorCommitValue(commit);
+  const afterStore = getValueRecords(afterDoc);
+  const marks = getRecordSetVersion(afterStore, MARKS);
+  const copies = getRecordSetVersion(afterStore, COPIES);
+
+  if (!marks || !copies) return;
+
+  const byBlock = readInkBlockIndex(marks, copies);
+
+  if (byBlock.size === 0) return;
+
+  const candidates = new Set<string>();
+  const addBlock = (id: string | undefined) => {
+    if (!id) return;
+    for (const markId of byBlock.get(id) ?? []) candidates.add(markId);
+  };
+  const beforeDoc = getEditorCommitValue(commit, 'before');
+  const beforeStore = getValueRecords(beforeDoc);
+
+  if (commit.changed.hasAny('replace')) {
+    for (const list of byBlock.values()) {
+      for (const markId of list) candidates.add(markId);
+    }
+  } else if (
+    commit.changed.hasAny('text') ||
+    commit.changed.hasAny('structure')
+  ) {
+    const { schema } = editor.read;
+    const collectIdx = (
+      idx: ReturnType<typeof readCommitRootIndex>,
+      from: number,
+      to: number
+    ) => {
+      if (!idx) return;
+      addBlock(lowestBlockAt(idx, from, schema)?.id);
+      if (to > from) addBlock(lowestBlockAt(idx, to - 1, schema)?.id);
+      idx.elementsOpeningIn(from, to, (raw) => addBlock(idOf(asNode(raw))));
+    };
+
+    visitDocumentChangeSections(commit.changes, (s) => {
+      if (s.kind === 'properties') return;
+      collectIdx(readCommitRootIndex(beforeDoc, s.root), s.fromA, s.toA);
+      collectIdx(readCommitRootIndex(afterDoc, s.root), s.fromB, s.toB);
+    });
+  }
+
+  for (const id of recordSetChanges(
+    getRecordSetVersion(beforeStore, MARKS),
+    marks
+  )) {
+    if (readRecord(marks, id)) candidates.add(id);
+  }
+  for (const cid of recordSetChanges(
+    getRecordSetVersion(beforeStore, COPIES),
+    copies
+  )) {
+    const copyRec = readRecord(copies, cid);
+
+    if (copyRec && typeof copyRec.block === 'string') addBlock(copyRec.block);
+  }
+
+  if (candidates.size === 0) return;
+
+  const owner = getInternalEditorRuntimeOwner(editor);
+  const existing = pendingRemoteCandidates.get(owner);
+
+  if (existing) {
+    for (const id of candidates) existing.add(id);
+
+    return;
+  }
+
+  pendingRemoteCandidates.set(owner, candidates);
+  queueMicrotask(() => {
+    const batch = pendingRemoteCandidates.get(owner);
+
+    pendingRemoteCandidates.delete(owner);
+    if (!batch || batch.size === 0 || isWriteBlocked(editor)) return;
+
+    try {
+      const hasWork = editor.read((state) =>
+        reconcileRemoteCandidates(
+          editor,
+          state.value(),
+          state.nodes.byId,
+          state.schema,
+          batch
+        )
+      );
+
+      if (!hasWork) return;
+      editor.update.result((tx) => {
+        tx.tags.add('history-skip');
+        reconcileRemoteCandidates(
+          editor,
+          tx.value(),
+          tx.nodes.byId,
+          tx.schema,
+          batch,
+          tx
+        );
+      });
+    } catch {
+      // Editor may have been destroyed before the microtask ran.
+    }
+  });
 };

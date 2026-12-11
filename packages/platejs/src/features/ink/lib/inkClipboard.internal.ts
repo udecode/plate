@@ -2,10 +2,10 @@ import {
   ElementApi,
   type Node,
   type Path,
+  PathApi,
   type Range,
   RangeApi,
   SelectionApi,
-  TextApi,
 } from '../../../facade';
 import type {
   InkBrush,
@@ -19,15 +19,16 @@ import type {
   InkSample,
 } from './BaseInkPlugin';
 import {
-  encodeMark,
   encodeSamples,
+  isLeafInkBlock,
   isVoidOrObjectBlock,
   readSaved,
   refuse,
-  validateInkBrush,
+  validateInkMarkInput,
 } from './inkCodec.internal';
-import { INK_VOID } from './inkDiff.internal';
-import { inkText } from './inkMatch.internal';
+import { diffInkCopy, INK_VOID } from './inkDiff.internal';
+import { sliceWorkingBlock } from './inkLifecycleGeometry.internal';
+import { inkText, pointOffsetInBlock } from './inkMatch.internal';
 
 export const INK_CLIPBOARD_MIME = 'application/x-editor-ink';
 
@@ -53,6 +54,8 @@ export type InkClipboardBlockRef = Readonly<{
 
 type InkSelectedClipboardBlock = InkClipboardBlockRef &
   Readonly<{
+    sliceRange?: readonly [start: number, end: number];
+    sourceText?: string;
     sourceVoids?: string;
   }>;
 
@@ -83,14 +86,6 @@ export type InkClipboardPayload = Readonly<{
   version: 1;
 }>;
 
-const isLeafInkBlock = (schema: InkClipboardSchema, node: Node): boolean =>
-  ElementApi.isElement(node) &&
-  !schema.isInline(node) &&
-  (isVoidOrObjectBlock(schema, node) ||
-    node.children.every(
-      (child) => TextApi.isText(child) || schema.isInline(child)
-    ));
-
 const collectLeafInkNodes = (
   nodes: readonly Node[],
   schema: InkClipboardSchema,
@@ -103,7 +98,6 @@ const collectLeafInkNodes = (
       if (!ElementApi.isElement(node)) continue;
       if (isLeafInkBlock(schema, node)) {
         if (requireId && typeof node.id !== 'string') continue;
-
         const read = inkText(schema, node);
 
         out.push({
@@ -128,17 +122,74 @@ export const collectLowestInkBlocks = (
 ): InkClipboardBlockRef[] =>
   collectLeafInkNodes(nodes, schema, true) as InkClipboardBlockRef[];
 
+const resolvePartialSliceRange = (
+  copy: InkCopy,
+  runs: readonly InkRun[],
+  copied: InkSelectedClipboardBlock,
+  liveSourceVoids: string | undefined
+): readonly [number, number] | null => {
+  if (copied.sliceRange) {
+    const [rawStart, rawEnd] = copied.sliceRange;
+
+    if (copy.text.slice(rawStart, rawEnd) === copied.text) {
+      return [rawStart, rawEnd];
+    }
+    if (copied.sourceText !== undefined) {
+      const alignment = diffInkCopy(copy, {
+        text: copied.sourceText,
+        ...(liveSourceVoids === undefined ? {} : { voids: liveSourceVoids }),
+      });
+      const mapAt = (off: number) => {
+        const s = alignment?.stretches.find(
+          (x) => off >= x.bStart && off <= x.bStart + x.length
+        );
+
+        return s ? s.aStart + (off - s.bStart) : null;
+      };
+      const start = mapAt(rawStart);
+      const end = mapAt(rawEnd);
+
+      if (
+        start !== null &&
+        end !== null &&
+        end >= start &&
+        copy.text.slice(start, end) === copied.text
+      ) {
+        return [start, end];
+      }
+    }
+
+    return null;
+  }
+
+  for (let from = 0; from <= copy.text.length - copied.text.length;) {
+    const offset = copy.text.indexOf(copied.text, from);
+
+    if (offset === -1) return null;
+    const endOffset = offset + copied.text.length;
+
+    if (runs.every((run) => run.start >= offset && run.end <= endOffset)) {
+      return [offset, endOffset];
+    }
+    from = offset + 1;
+  }
+
+  return null;
+};
+
 const adaptBlockForCopiedSlice = (
   copy: InkCopy,
   block: InkMark['blocks'][number],
   copied: InkSelectedClipboardBlock,
-  blockIndex: number
+  blockIndex: number,
+  direction: InkDirection
 ): InkClipboardMarkBlock | null => {
   const liveSourceVoids =
     'sourceVoids' in copied ? copied.sourceVoids : copied.voids;
 
-  if (copy.lines.length === 0) {
+  if (copy.lines.length === 0 || copied.text === copy.text) {
     if (
+      copy.lines.length === 0 &&
       copy.voids !== undefined &&
       liveSourceVoids !== undefined &&
       copy.voids !== liveSourceVoids
@@ -146,20 +197,6 @@ const adaptBlockForCopiedSlice = (
       return null;
     }
 
-    return {
-      blockIndex,
-      height: copy.height,
-      left: block.left,
-      lines: [],
-      runs: [],
-      text: '',
-      top: block.top,
-      ...(copy.voids !== undefined ? { voids: copy.voids } : {}),
-      width: copy.width,
-    };
-  }
-
-  if (copied.text === copy.text) {
     return {
       blockIndex,
       height: copy.height,
@@ -173,24 +210,19 @@ const adaptBlockForCopiedSlice = (
     };
   }
 
-  // Partial inline copy: carry the mark if its anchored runs lie within the copied substring.
   if (copied.text.length === 0 || block.runs.length === 0) return null;
+  const range = resolvePartialSliceRange(
+    copy,
+    block.runs,
+    copied,
+    liveSourceVoids
+  );
 
-  const offset = copy.text.indexOf(copied.text);
-
-  if (offset === -1) return null;
-
-  const endOffset = offset + copied.text.length;
-  const shiftedRuns: InkRun[] = [];
-
-  for (const run of block.runs) {
-    if (run.start < offset || run.end > endOffset) return null;
-    shiftedRuns.push({
-      end: run.end - offset,
-      left: run.left,
-      start: run.start - offset,
-      width: run.width,
-    });
+  if (
+    !range ||
+    !block.runs.every((r) => r.start >= range[0] && r.end <= range[1])
+  ) {
+    return null;
   }
 
   const hasInlineVoid = copied.text.includes(INK_VOID);
@@ -203,29 +235,41 @@ const adaptBlockForCopiedSlice = (
     return null;
   }
 
-  const firstLine = copy.lines[0];
-  const minLeft = Math.min(...shiftedRuns.map((run) => run.left));
-  const maxRight = Math.max(...shiftedRuns.map((run) => run.left + run.width));
+  const sliced = sliceWorkingBlock(
+    {
+      block: copy.block,
+      height: copy.height,
+      left: block.left,
+      lines: copy.lines,
+      liveVoids: false,
+      runs: block.runs,
+      sourceCopy: copy,
+      text: copy.text,
+      top: block.top,
+      ...(copy.voids === undefined ? {} : { voids: copy.voids }),
+      width: copy.width,
+    },
+    copy.block,
+    range[0],
+    range[1],
+    block.runs,
+    direction,
+    false
+  );
+
+  if (!sliced) return null;
   const voids = hasInlineVoid ? copied.voids : undefined;
 
   return {
     blockIndex,
-    height: firstLine?.height ?? copy.height,
-    left: block.left,
-    lines: [
-      {
-        end: copied.text.length,
-        height: firstLine?.height ?? copy.height,
-        left: minLeft,
-        top: firstLine?.top ?? 0,
-        width: Math.max(1, maxRight - minLeft),
-      },
-    ],
-    runs: shiftedRuns,
-    text: copied.text,
-    top: block.top,
+    height: sliced.height,
+    left: sliced.left,
+    lines: sliced.lines,
+    runs: sliced.runs,
+    text: sliced.text,
+    top: sliced.top,
     ...(voids !== undefined ? { voids } : {}),
-    width: Math.max(copy.width, maxRight),
+    width: sliced.width,
   };
 };
 
@@ -246,57 +290,95 @@ export const collectSelectedInkBlocks = (
   sliceContent: readonly Node[],
   explicitAt?: unknown
 ): InkSelectedClipboardBlock[] => {
+  const at = explicitAt ?? state.selection();
+  const rangeMetaById = new Map<
+    string,
+    Readonly<{
+      sliceRange?: readonly [number, number];
+      sourceText: string;
+      sourceVoids?: string;
+    }>
+  >();
+  const rangedNodes: Node[] = [];
+
+  if (at && RangeApi.isRange(at)) {
+    const [edgeStart, edgeEnd] = RangeApi.edges(at);
+
+    for (const [node, path] of state.nodes.blocks({ at, mode: 'lowest' })) {
+      rangedNodes.push(node);
+      if (
+        !ElementApi.isElement(node) ||
+        typeof node.id !== 'string' ||
+        !isLeafInkBlock(state.schema, node)
+      ) {
+        continue;
+      }
+      const full = inkText(state.schema, node);
+      const start = isVoidOrObjectBlock(state.schema, node)
+        ? null
+        : PathApi.equals(path, edgeStart.path) ||
+            PathApi.isAncestor(path, edgeStart.path)
+          ? pointOffsetInBlock(state.schema, node, path, edgeStart)
+          : 0;
+      const end = isVoidOrObjectBlock(state.schema, node)
+        ? null
+        : PathApi.equals(path, edgeEnd.path) ||
+            PathApi.isAncestor(path, edgeEnd.path)
+          ? pointOffsetInBlock(state.schema, node, path, edgeEnd)
+          : full.text.length;
+      const sliceRange =
+        start !== null && end !== null ? ([start, end] as const) : undefined;
+
+      rangeMetaById.set(node.id, {
+        ...(sliceRange ? { sliceRange } : {}),
+        sourceText: full.text,
+        ...(full.voids !== undefined ? { sourceVoids: full.voids } : {}),
+      });
+    }
+  }
+
+  const withMeta = (block: InkClipboardBlockRef): InkSelectedClipboardBlock => {
+    const ranged = rangeMetaById.get(block.id);
+
+    if (ranged) return { ...block, ...ranged };
+    const liveNode = state.nodes.byId?.(block.id)?.node;
+
+    if (!liveNode) return block;
+    const full = inkText(state.schema, liveNode);
+
+    return {
+      ...block,
+      sourceText: full.text,
+      ...(full.voids !== undefined ? { sourceVoids: full.voids } : {}),
+    };
+  };
+
   const fromSlice = collectLowestInkBlocks(sliceContent, state.schema);
 
-  if (fromSlice.length > 0) {
-    return fromSlice.map((block) => {
-      const liveNode = state.nodes.byId?.(block.id)?.node;
-
-      return liveNode
-        ? { ...block, sourceVoids: inkText(state.schema, liveNode).voids }
-        : block;
-    });
-  }
-
-  const at = explicitAt ?? state.selection();
-
+  if (fromSlice.length > 0) return fromSlice.map(withMeta);
   if (!at) return [];
 
-  const sourceNodes: Node[] = [];
+  const sourceNodes = SelectionApi.isNode(at)
+    ? at.paths.flatMap((path) => {
+        const entry = state.nodes.get(path);
 
-  if (SelectionApi.isNode(at)) {
-    for (const path of at.paths) {
-      const entry = state.nodes.get(path);
-
-      if (entry) sourceNodes.push(entry[0]);
-    }
-  } else if (RangeApi.isRange(at)) {
-    for (const [node] of state.nodes.blocks({ at, mode: 'lowest' })) {
-      sourceNodes.push(node);
-    }
-  }
-
+        return entry ? [entry[0]] : [];
+      })
+    : rangedNodes;
   const sourceBlocks = collectLowestInkBlocks(sourceNodes, state.schema);
 
   if (sourceBlocks.length === 0) return [];
-
   const sliceFragments = collectLeafInkNodes(sliceContent, state.schema, false);
 
-  if (sliceFragments.length === sourceBlocks.length) {
-    return sourceBlocks.map((block, index) => ({
-      id: block.id,
-      sourceVoids: block.voids,
-      text: sliceFragments[index].text,
-      ...(sliceFragments[index].voids !== undefined
-        ? { voids: sliceFragments[index].voids }
-        : {}),
-    }));
-  }
-
-  return sourceBlocks.map((block) => ({
-    ...block,
-    sourceVoids: block.voids,
-  }));
+  return sliceFragments.length === sourceBlocks.length
+    ? sourceBlocks.map((block, index) => ({
+        ...withMeta(block),
+        text: sliceFragments[index].text,
+        ...(sliceFragments[index].voids !== undefined
+          ? { voids: sliceFragments[index].voids }
+          : {}),
+      }))
+    : sourceBlocks.map(withMeta);
 };
 
 export const buildInkClipboardPayloadFromBlocks = (
@@ -328,25 +410,17 @@ export const buildInkClipboardPayloadFromBlocks = (
 
     for (const block of mark.blocks) {
       const copy = copyOf(block.copy);
-
-      if (!copy) {
-        ok = false;
-        break;
-      }
-
-      const blockIndex = indexById.get(copy.block);
-
-      if (blockIndex === undefined) {
-        ok = false;
-        break;
-      }
-
-      const adapted = adaptBlockForCopiedSlice(
-        copy,
-        block,
-        copiedBlocks[blockIndex],
-        blockIndex
-      );
+      const blockIndex = copy ? indexById.get(copy.block) : undefined;
+      const adapted =
+        copy && blockIndex !== undefined
+          ? adaptBlockForCopiedSlice(
+              copy,
+              block,
+              copiedBlocks[blockIndex],
+              blockIndex,
+              mark.direction
+            )
+          : null;
 
       if (!adapted) {
         ok = false;
@@ -384,7 +458,6 @@ export const serializeInkClipboardPayload = (
   payload: InkClipboardPayload | null
 ): string | null => {
   if (!payload) return null;
-
   const text = JSON.stringify(payload);
 
   return text.length <= MAX_CLIPBOARD_BYTES ? text : null;
@@ -443,97 +516,41 @@ export const parseInkClipboardPayload = (
         return refuse('clipboard mark must be an object with blocks');
       }
 
-      const markBlocks: InkClipboardMarkBlock[] = rawMark.blocks.map(
-        (rawBlock: unknown) => {
-          if (
-            !isRecord(rawBlock) ||
-            typeof rawBlock.blockIndex !== 'number' ||
-            !Number.isInteger(rawBlock.blockIndex) ||
-            rawBlock.blockIndex < 0 ||
-            rawBlock.blockIndex >= blocks.length
-          ) {
-            return refuse('clipboard block reference is invalid');
-          }
-
-          return {
-            blockIndex: rawBlock.blockIndex,
-            height: rawBlock.height as number,
-            left: rawBlock.left as number,
-            lines: Array.isArray(rawBlock.lines)
-              ? rawBlock.lines.map((line: unknown) => {
-                  if (!isRecord(line)) {
-                    return refuse('clipboard line must be an object');
-                  }
-
-                  return {
-                    end: line.end as number,
-                    height: line.height as number,
-                    left: line.left as number,
-                    top: line.top as number,
-                    width: line.width as number,
-                  };
-                })
-              : (rawBlock.lines as InkLine[]),
-            runs: Array.isArray(rawBlock.runs)
-              ? rawBlock.runs.map((run: unknown) => {
-                  if (!isRecord(run)) {
-                    return refuse('clipboard run must be an object');
-                  }
-
-                  return {
-                    end: run.end as number,
-                    left: run.left as number,
-                    start: run.start as number,
-                    width: run.width as number,
-                  };
-                })
-              : (rawBlock.runs as InkRun[]),
-            text: rawBlock.text as string,
-            top: rawBlock.top as number,
-            ...(rawBlock.voids !== undefined
-              ? { voids: rawBlock.voids as string }
-              : {}),
-            width: rawBlock.width as number,
-          };
-        }
+      const rawBlocks = rawMark.blocks as unknown[];
+      const blockIndices = rawBlocks.map((b) =>
+        isRecord(b) &&
+        typeof b.blockIndex === 'number' &&
+        Number.isInteger(b.blockIndex) &&
+        b.blockIndex >= 0 &&
+        b.blockIndex < blocks.length
+          ? b.blockIndex
+          : refuse('clipboard block reference is invalid')
       );
-
-      const brush = validateInkBrush(rawMark.brush);
-      const margin =
-        rawMark.margin === undefined
-          ? undefined
-          : isRecord(rawMark.margin)
-            ? {
-                reach: rawMark.margin.reach as number,
-                side: rawMark.margin.side as InkMargin['side'],
-              }
-            : refuse('clipboard margin must be an object');
-      const samples = rawMark.samples as InkSample[];
-
-      encodeMark(
+      const clean = validateInkMarkInput(
         {
-          at: rawMark.at as number,
-          blocks: markBlocks.map(({ blockIndex, ...rest }) => ({
-            ...rest,
-            block: String(blockIndex),
+          ...rawMark,
+          blocks: rawBlocks.map((b, i) => ({
+            ...(b as Record<string, unknown>),
+            block: String(blockIndices[i]),
           })),
-          brush,
-          direction: rawMark.direction as InkDirection,
-          ...(margin ? { margin } : {}),
-          samples,
         },
-        '',
         () => undefined
       );
-      encodeSamples(samples);
+
+      encodeSamples(rawMark.samples);
 
       return {
-        at: rawMark.at as number,
-        blocks: markBlocks,
-        brush,
-        direction: rawMark.direction as InkDirection,
-        ...(margin ? { margin } : {}),
-        samples: samples.map(([x, y, p, t]): InkSample => [x, y, p, t]),
+        at: clean.at,
+        blocks: clean.blocks.map(({ block: _, flatLines: __, ...rest }, i) => ({
+          ...rest,
+          blockIndex: blockIndices[i],
+        })),
+        brush: clean.brush,
+        direction: clean.direction,
+        ...(clean.margin ? { margin: clean.margin } : {}),
+        samples: (rawMark.samples as InkSample[]).map(
+          ([x, y, p, t]): InkSample => [x, y, p, t]
+        ),
       };
     })
   );
@@ -542,18 +559,15 @@ export const parseInkClipboardPayload = (
 };
 
 const shareClipboardWords = (srcText: string, candText: string): boolean => {
-  if (!srcText || !candText) return false;
-  const words = srcText.split(/\s+/).filter((word) => word.length >= 3);
+  const words =
+    srcText && candText
+      ? srcText.split(/\s+/).filter((w) => w.length >= 3)
+      : [];
 
-  if (words.length === 0) return false;
-
-  let hits = 0;
-
-  for (const word of words) {
-    if (candText.includes(word)) hits += 1;
-  }
-
-  return hits * 2 >= words.length;
+  return (
+    words.length > 0 &&
+    words.filter((w) => candText.includes(w)).length * 2 >= words.length
+  );
 };
 
 export const resolveClipboardTargetBlocks = (
@@ -565,33 +579,29 @@ export const resolveClipboardTargetBlocks = (
   const candidates = Array.isArray(beforeBlocks)
     ? (() => {
         const beforeById = new Map(
-          beforeBlocks.map((block: InkClipboardBlockRef) => [block.id, block])
+          beforeBlocks.map((b: InkClipboardBlockRef) => [b.id, b])
         );
 
-        return afterBlocks.filter((block) => {
-          const prev = beforeById.get(block.id);
+        return afterBlocks.filter((b) => {
+          const prev = beforeById.get(b.id);
 
-          return (
-            !prev || prev.text !== block.text || prev.voids !== block.voids
-          );
+          return !prev || prev.text !== b.text || prev.voids !== b.voids;
         });
       })()
     : afterBlocks.filter(
-        (block) => !(beforeBlocks as ReadonlySet<string>).has(block.id)
+        (b) => !(beforeBlocks as ReadonlySet<string>).has(b.id)
       );
-  const afterById = new Map(afterBlocks.map((block) => [block.id, block]));
+  const afterById = new Map(afterBlocks.map((b) => [b.id, b]));
   const used = new Set<string>();
   const findCandidate = (predicate: (cand: InkClipboardBlockRef) => boolean) =>
     candidates.find((cand) => !used.has(cand.id) && predicate(cand));
 
   return payload.blocks.map((src) => {
     let matched =
-      findCandidate(
-        (cand) => cand.text === src.text && cand.voids === src.voids
-      ) ??
+      findCandidate((c) => c.text === src.text && c.voids === src.voids) ??
       (src.text.length > 0
-        ? (findCandidate((cand) => cand.text.includes(src.text)) ??
-          findCandidate((cand) => shareClipboardWords(src.text, cand.text)))
+        ? (findCandidate((c) => c.text.includes(src.text)) ??
+          findCandidate((c) => shareClipboardWords(src.text, c.text)))
         : undefined);
 
     if (!matched && payload.blocks.length === 1 && fallbackTargetBlockId) {
@@ -606,7 +616,6 @@ export const resolveClipboardTargetBlocks = (
         matched = target;
       }
     }
-
     if (matched) used.add(matched.id);
 
     return matched?.id;
@@ -625,27 +634,16 @@ export const rebindInkClipboardMarks = (
     const seen = new Set<string>();
     let ok = true;
 
-    for (const block of mark.blocks) {
-      const nextId = targetBlockIds[block.blockIndex];
+    for (const { blockIndex, ...rest } of mark.blocks) {
+      const nextId = targetBlockIds[blockIndex];
 
       if (!nextId || seen.has(nextId)) {
         ok = false;
         break;
       }
       seen.add(nextId);
-      remappedBlocks.push({
-        block: nextId,
-        height: block.height,
-        left: block.left,
-        lines: block.lines,
-        runs: block.runs,
-        text: block.text,
-        top: block.top,
-        ...(block.voids !== undefined ? { voids: block.voids } : {}),
-        width: block.width,
-      });
+      remappedBlocks.push({ ...rest, block: nextId });
     }
-
     if (!ok || remappedBlocks.length === 0) continue;
 
     const id = readSaved(() =>
@@ -668,56 +666,90 @@ export const rebindInkClipboardMarks = (
 type PendingDuplicate = Readonly<{
   beforeIds: ReadonlySet<string>;
   payload: InkClipboardPayload;
+  updateId: object;
 }>;
 
-const exportedDuplicates = new WeakMap<object, InkClipboardPayload>();
-const stagedDuplicates = new WeakMap<object, InkClipboardPayload>();
-const pendingDuplicates = new WeakMap<object, PendingDuplicate[]>();
+type DuplicateCarrier = {
+  exported?: InkClipboardPayload;
+  pending?: PendingDuplicate;
+  staged?: Readonly<{ payload: InkClipboardPayload; version: number }>;
+};
+
+const duplicateCarriers = new WeakMap<object, DuplicateCarrier>();
+const carrierOf = (editor: object): DuplicateCarrier => {
+  let c = duplicateCarriers.get(editor);
+
+  if (!c) duplicateCarriers.set(editor, (c = {}));
+
+  return c;
+};
 
 export const recordExportedInkPayload = (
   editor: object,
   payload: InkClipboardPayload | null
 ) => {
-  if (payload) exportedDuplicates.set(editor, payload);
-  else exportedDuplicates.delete(editor);
+  const c = carrierOf(editor);
+
+  c.exported = payload ?? undefined;
+  c.staged = undefined;
 };
 
-export const promoteExportedDuplicateInk = (editor: object) => {
-  const payload = exportedDuplicates.get(editor);
+export const promoteExportedDuplicateInk = (
+  editor: object,
+  version: number
+) => {
+  const c = duplicateCarriers.get(editor);
 
-  if (payload) {
-    exportedDuplicates.delete(editor);
-    stagedDuplicates.set(editor, payload);
-  }
+  if (!c?.exported) return;
+  c.staged = { payload: c.exported, version };
+  c.exported = undefined;
 };
 
 export const consumeStagedDuplicateInk = (
-  editor: object
+  editor: object,
+  version: number
 ): InkClipboardPayload | undefined => {
-  const staged = stagedDuplicates.get(editor);
+  const c = duplicateCarriers.get(editor);
+  const staged = c?.staged;
 
-  if (staged) stagedDuplicates.delete(editor);
+  if (c) c.staged = undefined;
 
-  return staged;
+  return staged?.version === version ? staged.payload : undefined;
 };
 
 export const queuePendingDuplicateInk = (
   editor: object,
   entry: PendingDuplicate
 ) => {
-  const list = pendingDuplicates.get(editor);
-
-  if (list) list.push(entry);
-  else pendingDuplicates.set(editor, [entry]);
+  carrierOf(editor).pending = entry;
 };
 
-export const hasPendingDuplicateInk = (editor: object): boolean =>
-  (pendingDuplicates.get(editor)?.length ?? 0) > 0;
+export const hasPendingDuplicateInk = (
+  editor: object,
+  updateId: object | null
+): boolean =>
+  updateId !== null &&
+  duplicateCarriers.get(editor)?.pending?.updateId === updateId;
 
-export const takePendingDuplicateInk = (editor: object): PendingDuplicate[] => {
-  const list = pendingDuplicates.get(editor) ?? [];
+export const takePendingDuplicateInk = (
+  editor: object,
+  updateId: object | null
+): PendingDuplicate | undefined => {
+  const c = duplicateCarriers.get(editor);
+  const pending = c?.pending;
 
-  pendingDuplicates.delete(editor);
+  if (!c || !pending) return undefined;
+  c.pending = undefined;
 
-  return list;
+  return updateId !== null && pending.updateId === updateId
+    ? pending
+    : undefined;
+};
+
+export const clearTransientDuplicateInk = (editor: object) => {
+  const c = duplicateCarriers.get(editor);
+
+  if (!c) return;
+  c.pending = undefined;
+  c.staged = undefined;
 };
