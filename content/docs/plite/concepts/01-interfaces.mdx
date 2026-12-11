@@ -33,6 +33,7 @@ Elements contain child nodes and any product fields your schema needs.
 ```ts
 interface Element {
   readonly children: readonly Descendant[];
+  readonly id?: string;
   readonly type: string;
   readonly [key: string]: unknown;
 }
@@ -52,10 +53,25 @@ const link = {
 ```
 
 Plite requires a `type` string on every element and uses it to resolve schema
-behavior. Your app defines the element types and custom fields such as `url`.
+behavior. `id` is reserved for stored element identity: it is optional on
+input, and elements returned by editor readers carry a required `id: string`
+(`ReadElement`). Your app defines the element types and custom fields such as
+`url`.
 
 ```tsx
-const LinkElement = ({ attributes, children, element }) => {
+import type { Element } from "plitejs";
+import type { RenderElementProps } from "plitejs/react";
+
+type LinkElement = Element & {
+  type: "link";
+  url: string;
+};
+
+const LinkElement = ({
+  attributes,
+  children,
+  element,
+}: RenderElementProps<LinkElement>) => {
   return (
     <a {...attributes} href={element.url}>
       {children}
@@ -67,8 +83,8 @@ const LinkElement = ({ attributes, children, element }) => {
 ## Helper namespaces
 
 Runtime values use plain objects. Static helper functions live on `*Api`
-namespaces such as `NodeApi`, `ElementApi`, `TextApi`, `PathApi`, `PointApi`,
-`RangeApi`, and `SelectionApi`.
+namespaces: `NodeApi`, `ElementApi`, `TextApi`, `LocationApi`, `PathApi`,
+`PointApi`, `RangeApi`, and `SelectionApi`.
 
 ```ts
 import { ElementApi, NodeApi, RangeApi } from "plitejs";
@@ -86,16 +102,17 @@ helpers because they understand the current root, schema, and transaction.
 
 ```ts
 const linkEntry = editor.read((state) =>
-  state.nodes.above({
-    match: (node) => ElementApi.isElement(node) && node.type === "link",
-  })
+  state.nodes.above({ type: "link" })
 );
 ```
 
+Pass `type` to select by element type, or pass `match` when you need a custom
+predicate.
+
 ## Domain helpers
 
-Keep domain helpers as normal functions or expose them from an plugin when
-they need editor state.
+Keep domain helpers as normal functions or expose them from a plugin when they
+need editor state.
 
 ```ts
 import { ElementApi, type Element } from "plitejs";
@@ -111,5 +128,5 @@ const isImageElement = (value: unknown): value is ImageElement =>
   typeof value.url === "string";
 ```
 
-Use [Plugins](08-plugins) when a helper should become a typed `state`,
-`tx`, or `api` namespace installed on the editor.
+Use [Plugins](08-plugins) when a helper should become a typed `read`,
+`update`, or `api` namespace installed on the editor.

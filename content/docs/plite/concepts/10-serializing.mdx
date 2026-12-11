@@ -15,8 +15,21 @@ const document = editor.read.value();
 const json = JSON.stringify(document);
 ```
 
-`editor.read.value()` includes primary children, named roots, and persistent
-metadata. Saving only `editor.read.children()` drops roots and metadata.
+`editor.read.value()` returns an `EditorDocumentValue` containing primary
+`children`, named `roots`, keyed `records`, and persistent `meta`. Saving only
+`editor.read.children()` drops roots, records, and metadata.
+
+When documents move between schema deployments, read the full
+`PersistedDocument` envelope (`{ document, schema, selection? }`):
+
+```ts
+const persisted = editor.read.persisted();
+const json = JSON.stringify(persisted);
+```
+
+Pass `{ selection: true }` to include the current selection in the envelope.
+Both `initialValue` and `editor.update.value.replace(...)` accept either
+`EditorDocumentValue` or `PersistedDocument`.
 
 Load untrusted JSON through the application's schema and migration boundary
 before publishing it. Persistence must reject malformed, unknown-version, or
@@ -25,7 +38,8 @@ future-version data without mutating the current editor.
 ## Define value persistence
 
 `EditorValuePersistence<TValue, TEncoded>` maps one live value to its current
-canonical JSON representation and owns the stored envelope version.
+canonical JSON representation and owns the stored positive-integer envelope
+version.
 
 ```ts
 import type { EditorValuePersistence } from "plitejs";
@@ -67,12 +81,13 @@ Legacy entries are decode-only. After decoding one, encode the live value with
 the current declaration to produce canonical current JSON. Never substitute current
 defaults for an unknown or malformed version.
 
-State fields and effect descriptors use `persist` for this contract. A state
-field without `persist` is runtime-only.
+State fields and effect descriptors use `persist` for this contract. A local
+state field without `persist` is runtime-only; a `collab: "shared"` state field
+requires `persist`.
 
 ## External formats
 
-Plite does not infer HTML or Markdown from arbitrary custom nodes. A format
+Plite core does not infer HTML or Markdown from arbitrary custom nodes. A format
 owner must:
 
 1. parse its source,
@@ -81,10 +96,15 @@ owner must:
 4. report every expected recovery or loss, and
 5. reject invalid canonical model data.
 
-A complete file parse produces `EditorDocumentValue`. An insertion parser
-produces `ContentSlice`. Direct syntax slices should be closed and rootless;
-only a native fragment transport can grant authority for open edges or detached
-roots.
+For explicit schema-aware HTML conversion, `plitejs/interchange` provides
+`createInterchangePipeline`, `parseInterchangeHtml`,
+`serializeInterchangeHtml`, and `createStandardHtmlConverters` with
+sanitization and structured loss diagnostics.
+
+A complete file parse produces `EditorDocumentValue` or `PersistedDocument`. An
+insertion parser produces `ContentSlice`. Direct syntax slices should be closed
+and rootless; only a native fragment transport can grant authority for open
+edges or detached roots.
 
 ```ts
 const result = parseExternalSlice(source);
@@ -113,12 +133,17 @@ const ProductTransferPlugin = dataTransferFormats("product", [
 ]);
 ```
 
-`decode` returns a `ContentSlice` and `encode` returns a string. `accept`
-returning `false`, or `decode` or `encode` returning `null`, lets the next
-format try. The DOM adapter fits a decoded slice at the actual insertion
-destination; a slice that does not fit also falls through to the next format,
-and the paste reports the loss when that format inserts.
-An empty decoded slice ends the paste without inserting anything.
+Decode callbacks receive `{ data, mimeType, report, snapshot, state }` and
+return a `ContentSlice` or `null`. Encode callbacks receive
+`{ mimeType, slice, state }` and return a string or `null`. `accept` returning
+`false`, or `decode` or `encode` returning `null`, lets the next format try.
+The DOM adapter fits a decoded slice at the actual insertion destination; a
+non-empty slice that does not fit also falls through to the next format, and
+mounted paste reports the loss through `EditorContent.onPasteResult` (or
+`EditorContent.onDropResult` for external drops) when a later format inserts.
+An empty decoded slice, such as `ContentSlice.empty`, claims the payload, keeps
+the selection, and ends the paste without inserting anything.
 
-See [Clipboard And Paste](17-clipboard-and-paste) for the complete negotiation
-and insertion pipeline.
+See [DOM](../libraries/plite-dom#datatransfer-formats) for schema ownership
+claims and [Clipboard and Paste](17-clipboard-and-paste) for the complete
+negotiation and insertion pipeline.

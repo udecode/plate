@@ -12,6 +12,8 @@ items, cards, and embeds.
 Start from the editor from the previous walkthrough:
 
 ```tsx
+import { EditorContent, EditorRoot, useCreateEditor } from "plitejs/react";
+
 const initialValue = [
   {
     type: "paragraph",
@@ -25,12 +27,13 @@ const App = () => {
   return (
     <EditorRoot editor={editor}>
       <EditorContent
-        onKeyDown={(event) => {
+        onKeyDown={(event, { editor }) => {
           if (event.key === "&") {
             event.preventDefault();
             editor.update((tx) => {
               tx.text.insert("and");
             });
+            return true;
           }
         }}
       />
@@ -42,10 +45,12 @@ const App = () => {
 ## Render elements
 
 Element renderers are normal React functions. Always spread `attributes` on the
-top-level DOM element and render `children`.
+top-level DOM element and render `children` (or `slots.children()`). For void
+elements such as images or embeds, use `renderVoid` instead; see
+[`EditorContent`](../libraries/plite-react/editable#rendervoid).
 
 ```tsx
-import { type RenderElementProps } from "plitejs/react";
+import type { RenderElementProps } from "plitejs/react";
 
 const CodeElement = ({ attributes, children }: RenderElementProps) => {
   return (
@@ -79,12 +84,13 @@ const App = () => {
     <EditorRoot editor={editor}>
       <EditorContent
         renderElement={renderElement}
-        onKeyDown={(event) => {
+        onKeyDown={(event, { editor }) => {
           if (event.key === "&") {
             event.preventDefault();
             editor.update((tx) => {
               tx.text.insert("and");
             });
+            return true;
           }
         }}
       />
@@ -101,8 +107,6 @@ them once.
 Use `editor.update(...)` and `tx.blocks.set(...)` to change the selected block.
 
 ```tsx
-import { ElementApi } from "plitejs";
-
 const App = () => {
   const editor = useCreateEditor({ initialValue });
 
@@ -110,13 +114,14 @@ const App = () => {
     <EditorRoot editor={editor}>
       <EditorContent
         renderElement={renderElement}
-        onKeyDown={(event) => {
+        onKeyDown={(event, { editor }) => {
           if (event.key === "`" && event.ctrlKey) {
             event.preventDefault();
 
             editor.update((tx) => {
               tx.blocks.set({ type: "code" });
             });
+            return true;
           }
         }}
       />
@@ -125,11 +130,10 @@ const App = () => {
 };
 ```
 
-To make the shortcut toggle, read first, then write:
+To make the shortcut toggle, check the current block inside the same update
+with `tx.nodes.find({ type: "code" })`:
 
 ```tsx
-import { ElementApi } from "plitejs";
-
 const App = () => {
   const editor = useCreateEditor({ initialValue });
 
@@ -137,20 +141,16 @@ const App = () => {
     <EditorRoot editor={editor}>
       <EditorContent
         renderElement={renderElement}
-        onKeyDown={(event) => {
+        onKeyDown={(event, { editor }) => {
           if (event.key === "`" && event.ctrlKey) {
             event.preventDefault();
 
-            const match = editor.read((state) =>
-              state.nodes.find({
-                match: (node) =>
-                  ElementApi.isElement(node) && node.type === "code",
-              })
-            );
-
             editor.update((tx) => {
+              const match = tx.nodes.find({ type: "code" });
+
               tx.blocks.set({ type: match ? "paragraph" : "code" });
             });
+            return true;
           }
         }}
       />
@@ -160,4 +160,5 @@ const App = () => {
 ```
 
 The renderer controls how a node looks. The transaction controls the document
-shape.
+shape. Next, add inline text marks in
+[Applying Custom Formatting](04-applying-custom-formatting).

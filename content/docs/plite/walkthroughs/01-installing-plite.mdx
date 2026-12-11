@@ -7,9 +7,9 @@ Plite ships its editor runtime and optional subpaths in one package. Install it 
 
 ## Installation
 
-Install the React editor path first.
+Install `plitejs` with React 19.2 or newer.
 
-```text
+```bash
 npm install plitejs react react-dom
 ```
 
@@ -18,7 +18,7 @@ npm install plitejs react react-dom
 | `plitejs` | editor runtime, document model, transactions, helper APIs |
 | `plitejs/dom` | DOM conversion, clipboard helpers, browser environment helpers |
 | `plitejs/react` | `<EditorRoot>`, `<EditorContent>`, React hooks, editor setup |
-| `react`, `react-dom` | React peer packages |
+| `react`, `react-dom` | React peer packages (`>=19.2.0`) |
 
 ## Usage
 
@@ -33,7 +33,7 @@ import {
 } from "plitejs/react";
 ```
 
-Before we render anything, let's define the document shape for this editor.
+Define the document shape before rendering the editor.
 
 ```tsx
 type CustomText = { text: string };
@@ -73,13 +73,16 @@ const App = () => {
 provides that existing editor to everything underneath it, and `<EditorContent>`
 renders the editable document surface.
 
-This is the smallest useful Plite editor. If you render `App`, you should see a paragraph with the text `A line of text in a paragraph.` When you type, Plite updates the document through the editor runtime.
+This is the smallest useful Plite editor. Rendering `App` displays a paragraph
+with the text `A line of text in a paragraph.`, and typing updates the document
+through the editor runtime.
 
 ## Listening for changes
 
 Most applications save the document value somewhere. Use `onValueChange` to
-receive the full serializable `EditorDocumentValue` after each document or
-persisted-state commit.
+receive the full serializable `EditorDocumentValue` after each document, root,
+record, or persisted state-field commit. Ephemeral runtime state writes do not
+trigger `onValueChange`.
 
 ```tsx
 const App = () => {
@@ -100,10 +103,12 @@ const App = () => {
 ```
 
 Use `initialValue` as the one-shot initial document passed to `useCreateEditor`.
-If your app needs to replace the whole document after the
-editor exists, use an explicit editor update instead of treating `<EditorRoot>` like
-a controlled `<textarea>`.
+To replace the whole document after the editor exists, call
+`editor.update.value.replace(...)` (or create a new editor when switching saved
+documents) instead of treating `<EditorRoot>` like a controlled `<textarea>`.
+See [Saving to a Database](06-saving-to-a-database#replace-saved-content).
 
 ## Next steps
 
-The editor is rendering plain text. Next, add [event handlers](02-adding-event-handlers) so the editor can respond to keyboard shortcuts.
+Next, add [event handlers](02-adding-event-handlers) so the editor responds to
+keyboard shortcuts.

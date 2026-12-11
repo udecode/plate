@@ -33,7 +33,9 @@ const App = () => {
 
 ## Read the native event
 
-Pass `onKeyDown` when you only need to observe the browser event.
+Pass `onKeyDown` when you only need to observe the browser event. Every DOM
+event handler on `EditorContent` receives the event plus an
+`EditableHandlerContext` (`{ editor }`) for the view whose editable runs it.
 
 ```tsx
 const App = () => {
@@ -53,8 +55,8 @@ const App = () => {
 
 ## Write through the editor
 
-Prevent the browser default when Plite should own the edit, then write inside
-`editor.update(...)`.
+Prevent the browser default when Plite should own the edit, write inside
+`editor.update(...)`, and return `true` to skip Plite's default handler.
 
 ```tsx
 const App = () => {
@@ -63,14 +65,16 @@ const App = () => {
   return (
     <EditorRoot editor={editor}>
       <EditorContent
-        onKeyDown={(event) => {
-          if (event.key !== "&") return;
+        onKeyDown={(event, { editor }) => {
+          if (event.key !== "&") return false;
 
           event.preventDefault();
 
           editor.update((tx) => {
             tx.text.insert("and");
           });
+
+          return true;
         }}
       />
     </EditorRoot>
@@ -78,8 +82,15 @@ const App = () => {
 };
 ```
 
-Typing `&` now inserts `and` instead.
+Typing `&` inserts `and` instead. Return `true` to mark the event handled,
+return `false` to let Plite's default handler run, or return nothing to let
+Plite continue unless the event is default-prevented or propagation-stopped.
+See [Event Handling](../libraries/plite-react/event-handling) for the full
+handler contract.
 
 Keep reusable behavior in commands or plugins once it is shared by keyboard
 shortcuts, toolbar buttons, menus, tests, or programmatic calls. See
 [Executing Commands](05-executing-commands).
+
+Next, render custom blocks in
+[Defining Custom Elements](03-defining-custom-elements).

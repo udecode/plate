@@ -36,8 +36,6 @@ const renderElement = (props: RenderElementProps) => {
 Use `editor.update.marks.toggle(...)` for a single formatting command.
 
 ```tsx
-import { ElementApi } from "plitejs";
-
 const App = () => {
   const editor = useCreateEditor({ initialValue });
 
@@ -45,30 +43,26 @@ const App = () => {
     <EditorRoot editor={editor}>
       <EditorContent
         renderElement={renderElement}
-        onKeyDown={(event) => {
+        onKeyDown={(event, { editor }) => {
           if (!event.ctrlKey) {
-            return;
+            return false;
           }
 
           switch (event.key) {
             case "`": {
               event.preventDefault();
-              const match = editor.read((state) =>
-                state.nodes.find({
-                  match: (node) =>
-                    ElementApi.isElement(node) && node.type === "code",
-                })
-              );
               editor.update((tx) => {
+                const match = tx.nodes.find({ type: "code" });
+
                 tx.blocks.set({ type: match ? "paragraph" : "code" });
               });
-              break;
+              return true;
             }
 
             case "b": {
               event.preventDefault();
               editor.update.marks.toggle("bold");
-              break;
+              return true;
             }
           }
         }}
@@ -78,7 +72,7 @@ const App = () => {
 };
 ```
 
-`editor.update.marks.toggle('bold')` applies the mark to the selected range.
+`editor.update.marks.toggle("bold")` applies the mark to the selected range.
 When the selection is collapsed, it changes the active mark for text typed next.
 
 Declare mutually exclusive marks in the schema:
@@ -100,9 +94,14 @@ const formattingProperties = [
 const FormattingPlugin = definePlugin("formatting", {
   schema: { properties: formattingProperties },
 });
+```
 
-// Inside the component that owns this editor:
+Install `FormattingPlugin` when creating the editor inside the owning
+component, then toggle either mark:
+
+```tsx
 const editor = useCreateEditor({ plugins: [FormattingPlugin], initialValue });
+
 editor.update.marks.toggle("subscript");
 ```
 
@@ -110,10 +109,12 @@ Enabling one group member removes the active peer automatically.
 
 ## Render marks
 
-Add `renderLeaf` to decide how marked text appears.
+Add `renderLeaf` to decide how marked text appears. `leaf` holds the text
+node's mark properties without `text`, and decoration attributes are already
+applied inside `children`.
 
 ```tsx
-import { type RenderLeafProps } from "plitejs/react";
+import type { RenderLeafProps } from "plitejs/react";
 
 const renderLeaf = ({ attributes, children, leaf }: RenderLeafProps) => {
   return (
@@ -140,30 +141,26 @@ const App = () => {
       <EditorContent
         renderElement={renderElement}
         renderLeaf={renderLeaf}
-        onKeyDown={(event) => {
+        onKeyDown={(event, { editor }) => {
           if (!event.ctrlKey) {
-            return;
+            return false;
           }
 
           switch (event.key) {
             case "`": {
               event.preventDefault();
-              const match = editor.read((state) =>
-                state.nodes.find({
-                  match: (node) =>
-                    ElementApi.isElement(node) && node.type === "code",
-                })
-              );
               editor.update((tx) => {
+                const match = tx.nodes.find({ type: "code" });
+
                 tx.blocks.set({ type: match ? "paragraph" : "code" });
               });
-              break;
+              return true;
             }
 
             case "b": {
               event.preventDefault();
               editor.update.marks.toggle("bold");
-              break;
+              return true;
             }
           }
         }}
@@ -176,4 +173,5 @@ const App = () => {
 Hotkeys like `Ctrl+B` belong in `onKeyDown` because they are UI shortcuts.
 Reusable editing behavior such as deleting, inserting breaks, or inserting text
 belongs in plugin `commands` so keyboard input, native input, toolbars,
-programmatic calls, and tests use the same behavior.
+programmatic calls, and tests use the same behavior. Next, extract reusable
+commands in [Executing Commands](05-executing-commands).
