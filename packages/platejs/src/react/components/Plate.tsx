@@ -20,7 +20,6 @@ import {
   projectEditorViewCommit,
   runEditorObserver,
   SelectionApi,
-  setEditorReadOnly,
   subscribeEditorNodeChange,
   subscribeEditorTextChange,
   subscribePublishedCommits,
@@ -30,9 +29,10 @@ import { getPlateDecorationSources } from '../../internal/plugin/getPlateDecorat
 import type { Editor, EditorReference } from '../editor/Editor';
 import { getPlateEditorInstanceKey } from '../internal/getPlateEditorInstanceKey';
 import {
-  createPlateRootStore,
   PlateCaretScope,
-  type PlateRootStore,
+  PlateModelContext,
+  PlateModelRevisionContext,
+  PlateReadOnlyContext,
 } from '../internal/plate-context';
 import { EditorRoot as RuntimeEditorRoot } from '../internal/plite-components';
 import { usePlateInstancesWarn } from '../internal/usePlateInstancesWarn';
@@ -322,7 +322,6 @@ function PlateInner({
   primary,
   readOnly,
   renderUnknownElement,
-  rootStoreRef,
   onCommit,
   onNodeChange,
   onSelectionChange,
@@ -331,7 +330,6 @@ function PlateInner({
 }: Omit<EditorRootProps, 'authored'> & {
   authored?: EditorViewOptions['authored'];
   containerRef: React.RefObject<HTMLDivElement | null>;
-  rootStoreRef: React.RefObject<PlateRootStore | null>;
 }) {
   const rawEditor = editor ?? failInvariant('Expected value to be defined');
   const currentEditor = React.useMemo(
@@ -356,38 +354,10 @@ function PlateInner({
     { dependsOn: 'readOnly' }
   );
   const plateReadOnly = readOnly ?? editorReadOnly;
-  const [rootGeneration, setRootGeneration] = React.useState(0);
-  const retireOuterRoot = React.useCallback(() => {
-    setRootGeneration((current) => current + 1);
-  }, []);
   const model = React.useMemo(
     () => ({ editor: currentEditor, containerRef }),
     [containerRef, currentEditor]
   );
-  const rootStore = React.useMemo(
-    () =>
-      createPlateRootStore(
-        model,
-        plateReadOnly,
-        modelRevision,
-        retireOuterRoot
-      ),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Read-only and model revision sync through prepare/commit so rootStore keeps one stable identity.
-    [model, retireOuterRoot]
-  );
-
-  rootStore.prepare(plateReadOnly, modelRevision);
-  React.useInsertionEffect(() => {
-    rootStoreRef.current = rootStore;
-  }, [rootStore, rootStoreRef]);
-  useIsomorphicLayoutEffect(() => {
-    const deferredView = rootStore.consumeDeferredOuterLock();
-
-    if (deferredView) {
-      setEditorReadOnly(deferredView, plateReadOnly);
-    }
-    rootStore.commit(plateReadOnly, modelRevision);
-  }, [modelRevision, plateReadOnly, rootStore]);
 
   const hasObservers = Boolean(
     onCommit ||
@@ -410,7 +380,6 @@ function PlateInner({
         />
       ) : null}
       <RuntimeEditorRoot
-        key={rootGeneration}
         authored={authored}
         decorations={decorations}
         editor={currentEditor}
@@ -418,58 +387,42 @@ function PlateInner({
         readOnly={plateReadOnly}
         renderUnknownElement={renderUnknownElement}
       >
-        <PlateCaretScope primary={primary ?? true} rootStore={rootStore}>
-          {children}
-        </PlateCaretScope>
+        <PlateReadOnlyContext value={plateReadOnly}>
+          <PlateModelContext value={model}>
+            <PlateModelRevisionContext value={modelRevision}>
+              <PlateCaretScope primary={primary ?? true}>
+                {children}
+              </PlateCaretScope>
+            </PlateModelRevisionContext>
+          </PlateModelContext>
+        </PlateReadOnlyContext>
       </RuntimeEditorRoot>
     </>
   );
 }
 
-// oxlint-disable-next-line react/prefer-function-component -- [P0 React lifecycle] getSnapshotBeforeUpdate runs after child ViewReadOnlyLock and before unmount layout cleanups.
-class EditorRootComponent extends React.Component<EditorRootProps<any>> {
-  private readonly containerRef = React.createRef<HTMLDivElement>();
-  private readonly rootStoreRef: React.RefObject<PlateRootStore | null> = {
-    current: null,
-  };
-
-  getSnapshotBeforeUpdate() {
-    const deferredView = this.rootStoreRef.current?.peekDeferredOuterLock();
-
-    if (deferredView) {
-      setEditorReadOnly(deferredView, false);
-    }
-
-    return null;
-  }
-
-  componentDidUpdate() {}
-
-  render() {
-    if (!this.props.editor) return null;
-
-    return (
-      <>
-        {!this.props.suppressInstanceWarning &&
-        (globalThis.__PLATE_INSTANCES__ ?? 0) > 1 ? (
-          <PlateInstancesWarn />
-        ) : null}
-        <PlateInner
-          key={getPlateEditorInstanceKey(this.props.editor)}
-          containerRef={this.containerRef}
-          rootStoreRef={this.rootStoreRef}
-          {...this.props}
-        />
-      </>
-    );
-  }
-}
-
-export const EditorRoot = EditorRootComponent as unknown as <
-  E extends EditorReference = Editor,
->(
+export function EditorRoot<E extends EditorReference = Editor>(
   props: EditorRootProps<E>
-) => React.ReactElement | null;
+): React.ReactElement | null;
+export function EditorRoot(props: EditorRootProps<any>) {
+  const containerRef = React.useRef<HTMLDivElement>(null);
+
+  if (!props.editor) return null;
+
+  return (
+    <>
+      {!props.suppressInstanceWarning &&
+      (globalThis.__PLATE_INSTANCES__ ?? 0) > 1 ? (
+        <PlateInstancesWarn />
+      ) : null}
+      <PlateInner
+        key={getPlateEditorInstanceKey(props.editor)}
+        containerRef={containerRef}
+        {...props}
+      />
+    </>
+  );
+}
 
 function PlateInstancesWarn() {
   usePlateInstancesWarn(false);

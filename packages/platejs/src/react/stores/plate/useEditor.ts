@@ -20,6 +20,7 @@ import {
 import type { Editor } from '../../editor';
 import {
   outsideEveryProvider,
+  PlateModelContext,
   PlatePickedContext,
   PlateScopeContext,
   underController,
@@ -108,9 +109,8 @@ export function useEditor(): Editor {
 
 /** Get the complete document editor owned by the nearest EditorRoot. */
 export function useModelEditor(): Editor {
-  const editor = (
-    usePickedRoot()?.model ?? React.use(PlateScopeContext).rootStore?.model
-  )?.editor;
+  const editor = (usePickedRoot()?.model ?? React.use(PlateModelContext))
+    ?.editor;
   if (!editor) {
     throw new Error('useModelEditor() requires an active EditorRoot.');
   }

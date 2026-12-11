@@ -47,6 +47,8 @@ const subscribersByOwner = new WeakMap<
 >();
 const EMPTY_ENTRIES: readonly ViewElementAttributeEntry[] = Object.freeze([]);
 let activeFeedbackCount = 0;
+const useIsomorphicLayoutEffect =
+  typeof document === 'undefined' ? React.useEffect : React.useLayoutEffect;
 
 const isModelEditor = (editor: EditorRuntimeCarrier) =>
   getInternalEditorRuntimeOwner(editor) === editor;
@@ -189,36 +191,47 @@ export const NavigationFeedbackPlugin = definePlugin('navigation', {
   }),
   render: {
     useViewElementAttributes({ view }) {
-      const subscribe = React.useCallback(
-        (listener: () => void) => {
-          const owner = getInternalEditorRuntimeOwner(view);
-          let subscribers = subscribersByOwner.get(owner);
+      const listenerRef = React.useRef<(() => void) | null>(null);
 
-          if (!subscribers) {
-            subscribers = new Set();
-            subscribersByOwner.set(owner, subscribers);
+      useIsomorphicLayoutEffect(() => {
+        const owner = getInternalEditorRuntimeOwner(view);
+        let subscribers = subscribersByOwner.get(owner);
+
+        if (!subscribers) {
+          subscribers = new Set();
+          subscribersByOwner.set(owner, subscribers);
+        }
+
+        const subscriber: MountedFeedbackSubscriber = {
+          activeState: null,
+          listener: () => {
+            listenerRef.current?.();
+          },
+          view: view as Editor,
+        };
+
+        subscribers.add(subscriber);
+
+        return () => {
+          subscribers.delete(subscriber);
+          if (subscribers.size === 0) {
+            subscribersByOwner.delete(owner);
           }
+          if (subscriber.activeState) {
+            clear(subscriber.activeState, true);
+          }
+        };
+      }, [view]);
 
-          const subscriber: MountedFeedbackSubscriber = {
-            activeState: null,
-            listener,
-            view: view as Editor,
-          };
+      const subscribe = React.useCallback((listener: () => void) => {
+        listenerRef.current = listener;
 
-          subscribers.add(subscriber);
-
-          return () => {
-            subscribers.delete(subscriber);
-            if (subscribers.size === 0) {
-              subscribersByOwner.delete(owner);
-            }
-            if (subscriber.activeState) {
-              clear(subscriber.activeState, true);
-            }
-          };
-        },
-        [view]
-      );
+        return () => {
+          if (listenerRef.current === listener) {
+            listenerRef.current = null;
+          }
+        };
+      }, []);
       const getSnapshot = React.useCallback(() => {
         if (activeFeedbackCount === 0) return null;
         const root = view.api.dom.root();

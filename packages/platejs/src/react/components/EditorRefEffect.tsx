@@ -6,7 +6,7 @@ import {
 } from '../../internal/plugin/compilePlateModel';
 import {
   NO_PLATE_MODEL_REVISION,
-  usePlateRootModelRevision,
+  PlateModelRevisionContext,
 } from '../internal/plate-context';
 import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
@@ -46,7 +46,7 @@ function StandaloneEditorRefEffect() {
 }
 
 export function EditorRefEffect() {
-  const modelRevision = usePlateRootModelRevision();
+  const modelRevision = React.use(PlateModelRevisionContext);
 
   if (modelRevision === NO_PLATE_MODEL_REVISION) {
     return <StandaloneEditorRefEffect />;

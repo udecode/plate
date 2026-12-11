@@ -13,7 +13,7 @@ import {
 import type { DefinitionOf } from '../../lib/plugin/PluginDefinition';
 import { PLUGINS } from '../../utils';
 import type { Editor } from '../editor/Editor';
-import { usePlateEditorPlaceholder } from '../internal/plate-context';
+import { PlateEditorPlaceholderContext } from '../internal/plate-context';
 import type { PliteReactEditor } from '../internal/plite-types';
 import { useEditorFocused } from '../plite-react';
 import { definePlugin } from '../plugin/definePlugin';
@@ -153,7 +153,7 @@ export const BlockPlaceholderPlugin = definePlugin(PLUGINS.blockPlaceholder, {
           { dependsOn: 'composing' }
         ),
         focused: useEditorFocused(),
-        hasEditorPlaceholder: usePlateEditorPlaceholder(),
+        hasEditorPlaceholder: React.use(PlateEditorPlaceholderContext),
       };
       const target = useEditorSelector(
         viewEditor,
