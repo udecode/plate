@@ -1,5 +1,15 @@
 # @platejs/cli
 
+## 54.0.0-beta.41
+
+### Patch Changes
+
+- [`5ed15cd`](https://github.com/udecode/plate/commit/5ed15cda257f0d58b333a3b2ab46fcd814775622) by [@zbeyens](https://github.com/zbeyens) – Fix `v53-to-v54` codemod manual guidance to reference `@plate/inline-combobox` and `@plate/slash` instead of nonexistent registry items.
+
+- [`16372a7`](https://github.com/udecode/plate/commit/16372a7b5ee5f54edfa8c3b0a4c03303af29e247) by [@zbeyens](https://github.com/zbeyens) – Fix `plate generate` preserving exact generated element unions under `unknown: 'preserve'` schemas and recognizing `unknown` on exported application schemas.
+
+- [`82cc779`](https://github.com/udecode/plate/commit/82cc77919af756c98150b8d6fd572593f6dee14e) by [@zbeyens](https://github.com/zbeyens) – Bootstrap, Ed25519-verify, and cache the signed `plate-verify` release bundle in `plate verify` when `PLATE_VERIFY_KEY` is set, and expose `@platejs/cli`'s bundled `esbuild` via `NODE_PATH` for TypeScript entrypoints.
+
 ## 54.0.0-beta.40
 
 ## 54.0.0-beta.39

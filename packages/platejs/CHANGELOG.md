@@ -1,5 +1,87 @@
 # platejs
 
+## 54.0.0-beta.41
+
+### Patch Changes
+
+- [`4ca9c07`](https://github.com/udecode/plate/commit/4ca9c0729ee1913791e72046e3ac9b05248c915f) by [@zbeyens](https://github.com/zbeyens) – Fix `useEditorReadOnly()` hydration mismatches under `EditorRoot` when server-rendered HTML hydrates in the browser
+
+- [`8d3e7fc`](https://github.com/udecode/plate/commit/8d3e7fcbf182712795b5da37b319991a681429b6) by [@zbeyens](https://github.com/zbeyens) – Route adjacent-line ink contour joins directly between overlapping or facing corners so wrapped loops stay off unmarked words
+
+- [`ea49a53`](https://github.com/udecode/plate/commit/ea49a53b237378e1a82d43dafbc44d71527d263e) by [@zbeyens](https://github.com/zbeyens) – Resync ink geometry on `visualViewport` zoom and orientation changes, and anchor single strokes that span both text paragraphs and adjacent media void blocks.
+
+- [`7c4a09c`](https://github.com/udecode/plate/commit/7c4a09c5ef2b3e1fecc5ca389b200ff13faa48f2) by [@zbeyens](https://github.com/zbeyens) – Unify `platejs/page-chrome` on edge-safe `plitejs/pagination` settings, section projection, metrics, and Word/OOXML page numbering, and align `platejs/pagination` exports with the simplified pagination surface.
+
+  **Migration:** Import `DEFAULT_PAGE_SETTINGS`, `pageSettingsCodec`, `PageSettings`, `PageSectionSettings`, `PageMargins`, `PageNumbering`, `PageNumberPosition`, `PageOrientation`, `PagePreset`, `PageSizePx`, `PageStoryRoots`, and `PageColumns` from `platejs/pagination` instead of the removed `DEFAULT_PAGE_CHROME_SETTINGS`, `decodePageChromeSettings`, and `PageChrome*` duplicates on `platejs/page-chrome`. Replace `PaginationRenderFloatProps` and `createPaginationLineBreakDecorations` usages (uncalled surfaces removed).
+
+- [`4fda58b`](https://github.com/udecode/plate/commit/4fda58b2e42fc6c9ae4d1bf524250938839c5017) by [@zbeyens](https://github.com/zbeyens) – Support `setData` comment commands (`setMessageData` and `setThreadData`) in `parseCommentCommand` and `decideCommentCommand`, allowing reaction toggles and metadata updates with authorship and stale-state checks
+
+- [`c155683`](https://github.com/udecode/plate/commit/c1556835051b8ef9ce4a146f7013612fd6c137cd) by [@zbeyens](https://github.com/zbeyens) – Add database schema/view inversion helpers and unified tainted undo action creation (`createAction`) to `platejs/database`
+
+- [`7b9ed79`](https://github.com/udecode/plate/commit/7b9ed79a445d69e265be0bbcb0b44bdc4c8e95aa) by [@natamox](https://github.com/natamox) – Include optional `contentEditable?: false` on `RenderElementProps['attributes']` to reflect Plite's non-editable default for inline-void elements.
+
+- [`805131a`](https://github.com/udecode/plate/commit/805131aedbf0bfcd0d966882d1bde4f45c33b432) by [@zbeyens](https://github.com/zbeyens) – Remove remaining `lodash` runtime imports from table and AI modules
+
+- [`e34babf`](https://github.com/udecode/plate/commit/e34babfa07ff2886496c8265a523e611e56d341f) by [@zbeyens](https://github.com/zbeyens) – Resolve `HtmlPlugin` and `platejs/html` to a native inert `DOMParser` / `<template>` backend under the `"browser"` export condition (keeping CSS style inlining, full-tree sanitization, `[data-editor="true"]` root rules, and byte/node/depth limits while dropping `parse5` and `entities` from browser bundles; `workerd`, `worker`, `node`, and `default` stay on `parse5`). In browser builds, `parseHtml` and `editor.api.html.parse` omit `html-parser-recovery` diagnostics and report tree-path locations for `html-unsafe-content`; import `platejs/html/parse5` when you need `parse5` recovery diagnostics and UTF-16 code-unit source locations in the browser.
+
+- [`bd4ea7f`](https://github.com/udecode/plate/commit/bd4ea7fa51fab277cb38cc7d7f078b0e8f0554a5) by [@zbeyens](https://github.com/zbeyens) – Re-export `createHistoryCoordinator`, `HistoryCoordinatorEnsureMountedInfo`, `HistoryCoordinatorEnsureMountedResult`, `GlobalHistoryTarget`, and updated `useGlobalHistoryShortcuts` and `useEditorHistory` coordinator support from `platejs/history`.
+
+- [`0461a26`](https://github.com/udecode/plate/commit/0461a263a2c13299d680f2d894dc125d78e35e0e) by [@zbeyens](https://github.com/zbeyens) – Add pen brush styles (`solid`, `fountain`, `calligraphy`, `pencil`, `dashed`, `dotted`), highlighter-only eraser filtering (`only: 'highlighter'`), an ephemeral synced laser pointer tool (`{ type: 'laser' }`), and chronological freehand stroke replay (`InkPlugin.api.replayMarks` / `stopReplay`).
+
+- [`b394752`](https://github.com/udecode/plate/commit/b394752f55273cea3a929311b9a49a5dc154ddbb) by [@zbeyens](https://github.com/zbeyens) – Preserve ink marks across Copy, Cut, Paste, partial-span Paste, and block Duplicate with single-step undo
+
+- [`b651022`](https://github.com/udecode/plate/commit/b651022a7b8b5302f2a1c695cd7ad5166e31f72c) by [@zbeyens](https://github.com/zbeyens) – Fix ink clipboard and stroke-text validation: preserve `brush.style` and partial inline `voids` across copy/paste, ignore malformed `application/x-editor-ink` clipboard payloads without throwing, and reject invalid brush styles, non-positive sizes or opacities, and inverted timings in `decodeInkStrokePayload`.
+
+- [`71f62ca`](https://github.com/udecode/plate/commit/71f62cad0e643d0c8121480651a74858499779a8) by [@zbeyens](https://github.com/zbeyens) – Add remote deletion convergence for synced ink marks, live collaborative pen presence over `SyncPlugin` pointers, per-author ink visibility filtering (`hiddenAuthors`, `setHiddenAuthors`, `toggleAuthor`), and a normal-mode hover attribution card with `Alt+click` mark selection.
+
+- [`37d2779`](https://github.com/udecode/plate/commit/37d27797cb476bab4efa22e0a491effe711830e1) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Clip cross-page ink strokes cleanly across page headers, footers, footnotes, and top/bottom page margin bands in `PaginationSurface`.
+  - Overlay ink SVGs directly onto matching rendered HTML blocks in `renderStaticHtml(..., { includeInk: true })` (with a standalone section fallback only for unmatched blocks).
+  - Support `exportDocx(..., { includeInk: true })` by embedding passive PNG ink drawings right after their anchored paragraphs.
+
+- [`8477166`](https://github.com/udecode/plate/commit/847716624d4ad66308e51dca3827b9aee4eeb75d) by [@zbeyens](https://github.com/zbeyens) – Fix ink placement on hidden text blocks, CSS-scaled lasso drag and brush cursor alignment, margin clipping inside scroll and column containers, stale void ink after media source or crop changes, and 1-tap mark selection in Lasso
+
+- [`75ccea0`](https://github.com/udecode/plate/commit/75ccea043df637b9405f396a3f0ac9d0d5e7c284) by [@zbeyens](https://github.com/zbeyens) – Add print visibility toggle (`printInk` / `InkPlugin.api.setPrintInk`), pure-JS static HTML ink SVG export (`renderInkDocumentSvg` and `renderStaticHtml(..., { includeInk: true })`), and pagination page-break gutter splitting for strokes crossing `[data-editor-page-gutter]` bands.
+
+- [`c01f11c`](https://github.com/udecode/plate/commit/c01f11cc5024e0431fe211a2f982d8f478a752d8) by [@zbeyens](https://github.com/zbeyens) – Add an interactive draggable and rotatable on-screen straightedge ruler (`InkRulerState` and `InkPlugin.api.setRuler`) with magnetic edge snapping while drawing, plus full 8-handle resize and top rotation handles on lassoed ink selections.
+
+- [`9a59062`](https://github.com/udecode/plate/commit/9a59062f4719db64336066ac0e8429cb1c521cbc) by [@zbeyens](https://github.com/zbeyens) – Add hold-to-snap Smart Shapes (circles, ellipses, rectangles, arrows), baseline-snapping Smart Highlighter, stylus tilt pressure modulation and barrel-button quick lasso, headless `updateMarks` and `duplicateMarks` edits, lasso bounding-box corner resize handle, and `mode: 'partial'` segment-splitting eraser.
+
+- [`cd8ae9a`](https://github.com/udecode/plate/commit/cd8ae9a946845dc65068b96621a52d68e026b2a3) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add predictive stylus ink preview (`getPredictedEvents()`), 2-finger tap undo, 3-finger tap redo, pinch-zoom cancel passthrough, `InkPlugin.api.toggleLastTool()`, keyboard mark traversal (`Tab` / arrow-key nudge with `aria-live` announcements), and vertical writing-mode plus mixed-bidi layout measurement.
+
+- [`442b59c`](https://github.com/udecode/plate/commit/442b59c9037c989bb92239b835aabb07c1b6197d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove internal-only `platejs/interchange` mirror exports to match `plitejs/interchange`.
+
+- [`716c3da`](https://github.com/udecode/plate/commit/716c3da3f6e159f6efc65d5342388f31471ea96b) by [@zbeyens](https://github.com/zbeyens) – Scope inline AI edits to the selected substring within a block instead of rewriting the entire block
+
+- [`98b836a`](https://github.com/udecode/plate/commit/98b836aeea162e015364d94f476787f505762398) by [@zbeyens](https://github.com/zbeyens) – Adopt capability-subset live sync (`SYNC_PROTOCOL = 5`), default `unknown: 'preserve'` on named schemas, and opaque unknown rendering:
+
+  - Remove the `schema-lens` re-exports, `SyncSchemaBoundary`, `SyncServerOptions.schemaLenses`, `LocalOplogOptions.schemaLenses`, and `SchemaLens` steps from `DocumentMigrationStep`.
+  - Add `unknown?: EditorSchemaUnknownPolicy` to `EditorApplicationSchema` (defaulting named schemas with `id` and `version` to `unknown: 'preserve'`) and mark default block content rules `open: true`.
+  - Forward `renderUnknownElement` on `EditorRoot` and `EditorContent` and re-export `RenderUnknownElementProps` and `RenderUnknownElementRenderer` from `platejs/react`.
+  - Replace `'schema'` with `'protocol'` and `'unservable'` in `SyncStoppedReason` and `RefusedReason`.
+
+- [`48ac95d`](https://github.com/udecode/plate/commit/48ac95db97d117f093457f9710d8aad80f4ddac5) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Avoid inserting an empty trailing paragraph when clicking below the last block in `AuthoredPlugin` suggesting mode (`focusOrAppendTrailingBlock` places the caret at the end of the last block instead of creating an empty suggestion).
+  - Extract leading emoji icons from `<aside>🔥 Text</aside>` and `<aside><p>🔥 Text</p></aside>` callout HTML during paste without requiring a `<br>` separator.
+
+- [`a89a52f`](https://github.com/udecode/plate/commit/a89a52f90c3fe73a4de0b06faf47d7eb4fda0bd3) by [@zbeyens](https://github.com/zbeyens) – Mirror `plitejs/workspace/query` hardening and API removal in `platejs/workspace/query`:
+
+  - Remove re-exports for Worker RPC (`createWorkspaceQueryWorkerHost`, `createWorkspaceQueryWorkerClient`), multi-tab query proxies (`mountMultiTabQueryStore`, `coordinatedWorkspaceQueryStore`), `fuseReciprocalRank`, `hybridSearchDocs`, `VectorIndexAdapter`, `storeBlocks`, and `LiveQuerySpec` `pivot` / `schedule` / `groupedTopK` / `interval` stages
+  - Require atomic `SqliteQueryDriver.batch` and expose v4 sensitivity confinement, `aggregateRecords` `orderBy[].nulls`, and `LiveQueryAggregateSpec.maxGroups`
+
+- [`69e44a5`](https://github.com/udecode/plate/commit/69e44a52e2dc13d73f00e52bfaf1d532421c66f3) by [@zbeyens](https://github.com/zbeyens) – Mirror the `plitejs/workspace` domain subpath split and runtime detachment across `platejs/workspace/*` and `platejs/sync/server`.
+
+  - Add `platejs/workspace/{context,diagnostics,fs,history,local,multibuffer,search,skeleton,transclusion}` identity mirrors and move federated external-mount re-exports to `platejs/sync/server`, keeping `createWorkspace`, `createPlateDocProjection`, `extractPlateDocProjection`, core graph/index/shape/transport primitives, and CloudSafe frontmatter evaluators on `platejs/workspace`.
+  - Follow the `plitejs/workspace` standalone factory and teardown contract: `createWorkspaceBranch(workspace)`, `openDocumentSkeleton(workspace, idOrUrl, options?)`, `attachWorkspaceCoordinator(workspace, coordinator, options?)`, positional `openWorkspaceFilesystemBridge(workspace, options)`, and `destroy()` on `MultiBuffer`, `WorkspaceTransclusionController`, and `WorkspaceDiagnosticsConnection`.
+
+- [`f210f06`](https://github.com/udecode/plate/commit/f210f06649af959ab4777c35e2ffd4ae5a9c2855) by [@zbeyens](https://github.com/zbeyens) – Preserve column widths when splitting a 1x1 table cell into columns on tables without explicit `columnWidths`
+
 ## 54.0.0-beta.40
 
 ### Patch Changes
