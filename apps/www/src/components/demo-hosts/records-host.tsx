@@ -8,12 +8,21 @@ import {
   RotateCcwIcon,
   TableIcon,
 } from 'lucide-react';
+import { NodeApi } from 'platejs';
 import type {
   DataSourceDefinition,
   PortalAccessRule,
   PortalDefinition,
 } from 'platejs/database/records';
-import { EditorRoot, useCreateEditor } from 'platejs/react';
+import {
+  type EditorElementProps,
+  EditorRoot,
+  useCreateEditor,
+  useEditor,
+  useEditorReadOnly,
+  useForeignSurface,
+} from 'platejs/react';
+import { TableCellPlugin } from 'platejs/table/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -39,7 +48,9 @@ import {
 } from '@/registry/components/editor/records-portal';
 import { TableIoWorkbench } from '@/registry/components/editor/records-tableio';
 import { RowAutomationsWorkbench } from '@/registry/components/editor/row-automations';
+import { ROW_STATUS_TONE } from '@/registry/components/editor/row-automations-static';
 import {
+  TableCellElement,
   TableDataToolsContext,
   TableKit,
 } from '@/registry/components/editor/table';
@@ -89,7 +100,7 @@ const AI_VIEWS_INITIAL_VALUE = [
   {
     children: [
       {
-        text: 'Both linked views below read the same workspace data sources. Run AI Autofill, edit any note cell to trigger staleness, add a monotonic auto-ID row, or switch to the Multi-Source Feed and Global Map.',
+        text: 'Both linked views below read the same workspace data sources. Run AI Autofill, edit any note cell to trigger staleness, add a new row, or switch to the Multi-Source Feed and Global Map.',
       },
     ],
     type: 'paragraph',
@@ -339,6 +350,83 @@ const ACTOR_NAMES = Object.fromEntries(
   ROW_AUTOMATIONS_PEOPLE.map((person) => [person.actorId, person.printedName])
 );
 
+function AutomationStatusPill({
+  element,
+  label,
+  tone,
+}: {
+  element: EditorElementProps<typeof TableCellPlugin>['element'];
+  label: string;
+  tone: string;
+}) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const { attach, surfaceProps } = useForeignSurface({
+    at: element,
+    exitOnEscape: false,
+  });
+
+  const focusCell = () => {
+    if (readOnly) return;
+    const path = editor.read.nodes.path(element);
+    const point = path ? editor.read.points.end(path) : null;
+    if (point) editor.update.selection.set(point);
+  };
+
+  return (
+    <div
+      {...surfaceProps}
+      ref={attach}
+      className={cn(
+        'inline-flex items-center py-0.5 select-none group-focus-within/status-cell:hidden',
+        !readOnly && 'cursor-text'
+      )}
+      data-automation-status="true"
+      role="button"
+      tabIndex={readOnly ? -1 : 0}
+      onClick={focusCell}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          focusCell();
+        }
+      }}
+    >
+      <span
+        className={cn(
+          'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
+          tone
+        )}
+      >
+        {label}
+      </span>
+    </div>
+  );
+}
+
+function AutomationTableCellElement(
+  props: EditorElementProps<typeof TableCellPlugin>
+) {
+  const text = !props.element.header
+    ? NodeApi.string(props.element).trim()
+    : '';
+  const tone = text ? ROW_STATUS_TONE[text] : undefined;
+
+  if (!tone) {
+    return <TableCellElement {...props} />;
+  }
+
+  return (
+    <TableCellElement
+      {...props}
+      className="group/status-cell [&:not(:focus-within)>div:not([data-automation-status])]:sr-only"
+    >
+      {props.children}
+      <AutomationStatusPill element={props.element} label={text} tone={tone} />
+    </TableCellElement>
+  );
+}
+
 function RowAutomationsDemoWorkbench({
   onPresetChange,
   preset,
@@ -353,19 +441,31 @@ function RowAutomationsDemoWorkbench({
 
   const editor = useCreateEditor({
     initialValue: preset.value,
-    plugins: [...BasicNodesKit, ...TableKit, ...LockKit],
+    plugins: [
+      ...BasicNodesKit,
+      ...TableKit,
+      TableCellPlugin.configure({ component: AutomationTableCellElement }),
+      ...LockKit,
+    ],
   });
+
+  const currencyColumnIdx = preset.columns.findIndex(
+    (column) => column.kind === 'currency'
+  );
+  const ownerColumnIdx = preset.columns.findIndex(
+    (column) => column.key === 'owner'
+  );
 
   return (
     <EditorRoot editor={editor}>
       <div
-        className="flex min-h-0 flex-col gap-3 p-3"
+        className="flex min-h-0 flex-1 flex-col"
         data-slot="row-automations-demo"
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5">
           <div
             aria-label="View as"
-            className="flex flex-wrap items-center gap-0.5 rounded-full border bg-muted/40 p-0.5"
+            className="flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full border border-border/60 bg-muted/40 p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             role="radiogroup"
           >
             {ROW_AUTOMATIONS_PEOPLE.map((person) => {
@@ -376,7 +476,7 @@ function RowAutomationsDemoWorkbench({
                   key={person.actorId}
                   aria-checked={selected}
                   className={cn(
-                    'flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                    'flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors',
                     selected
                       ? 'bg-background text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
@@ -408,25 +508,40 @@ function RowAutomationsDemoWorkbench({
           </div>
 
           <SectorPresetPicker
+            className="max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             options={ROW_AUTOMATIONS_SECTOR_PRESETS}
             value={preset.id}
             onValueChange={onPresetChange}
           />
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-stretch">
-          <TableDataToolsContext.Provider value={TABLE_DATA_TOOLS}>
-            <EditorFrame className="min-h-[300px] min-w-0 flex-1 lg:min-h-[480px]">
-              <EditorContainer>
-                <Editor className="px-6 sm:px-8" variant="demo" />
-              </EditorContainer>
-            </EditorFrame>
-          </TableDataToolsContext.Provider>
+        <div className="grid min-h-0 flex-1 @5xl:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0">
+            <TableDataToolsContext.Provider value={TABLE_DATA_TOOLS}>
+              <EditorFrame>
+                <EditorContainer variant="default">
+                  <Editor
+                    className={cn(
+                      'px-4 pt-3 pb-6 sm:px-6 sm:pb-8 [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:overflow-hidden [&_table]:rounded-lg [&_table]:border [&_table]:border-border [&_:is(td,th)]:px-2.5 [&_:is(td,th)]:py-2 [&_td]:align-top [&_td]:text-xs [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground [&_tr:first-child_:is(th,td)]:before:border-t-0 [&_tr:last-child_:is(th,td)]:before:border-b-0 [&_:is(th,td):first-child]:before:border-s-0 [&_:is(th,td):last-child]:before:border-e-0',
+                      currencyColumnIdx === 1 &&
+                        '[&_:is(th,td):nth-child(2)]:text-right [&_:is(th,td):nth-child(2)]:whitespace-nowrap [&_td:nth-child(2)]:tabular-nums',
+                      currencyColumnIdx === 2 &&
+                        '[&_:is(th,td):nth-child(3)]:text-right [&_:is(th,td):nth-child(3)]:whitespace-nowrap [&_td:nth-child(3)]:tabular-nums',
+                      ownerColumnIdx === 3 &&
+                        '[&_td:nth-child(4)]:whitespace-nowrap'
+                    )}
+                    variant="none"
+                  />
+                </EditorContainer>
+              </EditorFrame>
+            </TableDataToolsContext.Provider>
+          </div>
 
           <RowAutomationsWorkbench
             actor={actor}
             actorNames={ACTOR_NAMES}
             buttons={preset.buttons}
+            className="rounded-none border-0 border-t border-border bg-muted/15 lg:w-auto @5xl:border-t-0 @5xl:border-l"
             columns={preset.columns}
             initialRows={preset.rows}
             rules={preset.rules}
@@ -459,9 +574,10 @@ function RecordsAutomationsPanel() {
 
 function RecordsTableIoPanel() {
   return (
-    <div className="p-3" data-slot="table-io-demo">
+    <div data-slot="table-io-demo">
       <TableIoWorkbench
         baseline={TABLEIO_WORKSPACE}
+        className="rounded-none border-0"
         columnFormats={TABLEIO_COLUMN_FORMATS}
         sources={TABLEIO_SOURCES}
         title={TABLEIO_WORKBOOK_NAME}
@@ -481,10 +597,10 @@ export default function RecordsHost({
     <div className="@container w-full" data-slot="records-demo">
       <div className="mx-auto w-full max-w-6xl p-4">
         <div className="overflow-hidden rounded-lg border border-border bg-background">
-          <div className="flex flex-wrap items-center gap-1 border-b bg-muted/40 px-3 py-1.5">
+          <div className="flex items-center gap-1 overflow-x-auto border-b bg-muted/40 px-3 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <div
               aria-label="Records capabilities"
-              className="flex flex-wrap items-center gap-1"
+              className="flex flex-nowrap items-center gap-1"
               role="tablist"
             >
               {TABS.map((tab) => {
@@ -493,7 +609,7 @@ export default function RecordsHost({
                   <Button
                     key={tab.id}
                     aria-selected={selected}
-                    className="h-7 px-2.5 text-xs"
+                    className="h-7 shrink-0 px-2.5 text-xs whitespace-nowrap"
                     role="tab"
                     size="sm"
                     type="button"

@@ -72,7 +72,16 @@ const parseCell = (
 const findTable = (children: readonly Descendant[]) =>
   children.find((node) => ElementApi.isElement(node) && node.type === 'table');
 
-// Reads the table's rows by their durable `tr.id`, one value per column.
+const isHeaderRow = (tr: Descendant): boolean =>
+  ElementApi.isElement(tr) &&
+  tr.children.length > 0 &&
+  tr.children.every(
+    (cell) =>
+      ElementApi.isElement(cell) &&
+      (cell.type === 'th' || Boolean((cell as { header?: boolean }).header))
+  );
+
+// Reads the table's data rows by their durable `tr.id`, one value per column.
 const readTableValues = (
   table: Descendant | undefined,
   columns: readonly RowAutomationColumnDef[]
@@ -83,6 +92,7 @@ const readTableValues = (
 
   for (const tr of table.children) {
     if (!ElementApi.isElement(tr) || typeof tr.id !== 'string') continue;
+    if (isHeaderRow(tr)) continue;
 
     const row: Record<string, RowScalarValue> = {};
 
@@ -469,6 +479,7 @@ export function RowAutomationsWorkbench({
   actor,
   actorNames,
   buttons,
+  className,
   columns,
   initialRows,
   onRowsChange,
@@ -479,6 +490,7 @@ export function RowAutomationsWorkbench({
   actor: RowAutomationActor;
   actorNames?: Readonly<Record<string, string>>;
   buttons: readonly RowButtonDefinition[];
+  className?: string;
   columns: readonly RowAutomationColumnDef[];
   initialRows: readonly RowAutomationRow[];
   onRowsChange?: (rows: readonly RowAutomationRow[]) => void;
@@ -838,7 +850,10 @@ export function RowAutomationsWorkbench({
   return (
     <aside
       aria-label="Row automations"
-      className="flex min-h-0 w-full flex-col overflow-hidden rounded-lg border border-border bg-background text-sm text-foreground lg:h-full lg:w-[340px] lg:shrink-0"
+      className={cn(
+        'flex min-h-0 w-full flex-col overflow-hidden rounded-lg border border-border bg-background text-sm text-foreground lg:h-full lg:w-[340px] lg:shrink-0',
+        className
+      )}
       data-slot="row-automations"
     >
       <div className="flex flex-col gap-1.5 border-b border-border bg-muted/40 px-3 py-2">

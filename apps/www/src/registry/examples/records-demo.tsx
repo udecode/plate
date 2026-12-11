@@ -95,8 +95,9 @@ function RecordsWorkbench({
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <SectorPresetPicker
+            className="max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             options={RECORDS_SECTOR_PRESETS}
             value={preset.id}
             onValueChange={onPresetChange}
@@ -107,7 +108,7 @@ function RecordsWorkbench({
         </div>
         <Button
           aria-expanded={showSourceNotes}
-          className="h-7 gap-1.5 px-2.5 text-xs"
+          className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
           size="sm"
           type="button"
           variant={showSourceNotes ? 'secondary' : 'ghost'}
@@ -130,7 +131,11 @@ function RecordsWorkbench({
             <EditorFrame>
               <EditorContainer variant="default">
                 <Editor
-                  className="px-8 pt-3 pb-8"
+                  className={
+                    showSourceNotes
+                      ? 'px-4 pt-3 pb-4 sm:px-5 sm:pb-4'
+                      : 'px-4 pt-3 pb-4 sm:px-8 sm:pb-4'
+                  }
                   placeholder="Type a ledger formula like =qty * rate..."
                   variant="none"
                 />
@@ -139,10 +144,10 @@ function RecordsWorkbench({
           </EditorRoot>
           <section
             aria-label="Accounts and deals"
-            className="px-8 pb-8"
+            className="px-4 pb-6 sm:px-8 sm:pb-8"
             data-slot="records-relations"
           >
-            <h3 className="mb-2 text-sm font-semibold text-foreground">
+            <h3 className="mb-3 font-heading text-xl font-semibold tracking-tight text-foreground">
               Accounts &amp; Deals
             </h3>
             <RelationalWorkspaceView

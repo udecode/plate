@@ -4,7 +4,6 @@ import { cn } from 'cn';
 import {
   ArrowDownIcon,
   ArrowUpIcon,
-  Calendar,
   CalendarDaysIcon,
   ChartColumnIcon,
   ChartGanttIcon,
@@ -16,13 +15,11 @@ import {
   Grid2X2,
   Grid3x3Icon,
   GripVerticalIcon,
-  ImageIcon,
   LayoutGridIcon,
   Link2Icon,
   ListIcon,
   Radical,
   SearchIcon,
-  SlidersHorizontalIcon,
   TableIcon,
   TriangleAlertIcon,
   XIcon,
@@ -1170,8 +1167,38 @@ export const writeLedgerTableCell = (
   return { cellPath, ok: true };
 };
 
-const CURRENCY_COLUMN_RE = /\(\$\)|\b(?:arr|mrr|usd|price)\b/iu;
+const CURRENCY_COLUMN_RE =
+  /\(\$\)|\b(?:arr|mrr|usd|price|budget|spent|remaining|amount|commission|cost|salary|subtotal|line total|monthly|value|rate)\b/iu;
 const RATE_COLUMN_RE = /(?:\/|\bper\b|\brate\b|\bprice\b)/iu;
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/u;
+const WHOLE_CURRENCY_FORMAT = new Intl.NumberFormat('en-US', {
+  currency: 'USD',
+  maximumFractionDigits: 0,
+  style: 'currency',
+});
+const CENTS_CURRENCY_FORMAT = new Intl.NumberFormat('en-US', {
+  currency: 'USD',
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 2,
+  style: 'currency',
+});
+const GROUPED_NUMBER_FORMAT = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 2,
+});
 
 const isCurrencyLedgerColumn = (header?: string) =>
   typeof header === 'string' && CURRENCY_COLUMN_RE.test(header);
@@ -1179,25 +1206,33 @@ const isCurrencyLedgerColumn = (header?: string) =>
 const isRateLedgerColumn = (header?: string) =>
   typeof header === 'string' && RATE_COLUMN_RE.test(header);
 
+const formatShortIsoDate = (raw: string): string | null => {
+  const match = ISO_DATE_ONLY_RE.exec(raw.trim());
+  if (!match) return null;
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const month = SHORT_MONTHS[monthIdx];
+  if (!month || !Number.isFinite(day) || day < 1 || day > 31) return null;
+  return `${month} ${day}`;
+};
+
 const formatLedgerDisplayValue = (raw: string, currency: boolean): string => {
-  if (!currency) return raw;
   const trimmed = raw.trim();
   if (!/^-?\d+(?:\.\d+)?$/u.test(trimmed)) return raw;
-  const [intPart, fracPart] = trimmed.startsWith('-')
-    ? [trimmed.slice(1).split('.')[0], trimmed.slice(1).split('.')[1]]
-    : [trimmed.split('.')[0], trimmed.split('.')[1]];
-  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/gu, ',');
-  const sign = trimmed.startsWith('-') ? '-' : '';
-  return fracPart !== undefined
-    ? `${sign}$${grouped}.${fracPart}`
-    : `${sign}$${grouped}`;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) return raw;
+  if (!currency) return GROUPED_NUMBER_FORMAT.format(num);
+  if (Math.abs(num) >= 1000 || Number.isInteger(num)) {
+    return WHOLE_CURRENCY_FORMAT.format(num);
+  }
+  return CENTS_CURRENCY_FORMAT.format(num);
 };
 
 const LEDGER_VIEWS = [
   { icon: <TableIcon />, label: 'Table', value: 'table' },
-  { icon: <LayoutGridIcon />, label: 'Gallery', value: 'gallery' },
-  { icon: <CalendarDaysIcon />, label: 'Calendar', value: 'calendar' },
   { icon: <ChartGanttIcon />, label: 'Timeline', value: 'timeline' },
+  { icon: <CalendarDaysIcon />, label: 'Calendar', value: 'calendar' },
+  { icon: <LayoutGridIcon />, label: 'Gallery', value: 'gallery' },
   { icon: <Grid3x3Icon />, label: 'Pivot', value: 'pivot' },
   { icon: <ChartColumnIcon />, label: 'Chart', value: 'chart' },
 ] as const;
@@ -1269,61 +1304,65 @@ function LedgerViewsPanel({
     <div
       {...viewsSurfaceProps}
       ref={attachViewsSurface}
-      className="mb-2 select-none"
+      className="select-none"
       data-ledger-sheet={sheetName ?? undefined}
       data-ledger-views={view}
     >
       <div
         aria-label="Ledger views"
-        className="flex flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-border px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         role="group"
       >
-        {availableViews.map(({ icon, label, value }) => (
-          <button
-            key={value}
-            aria-label={label}
-            aria-pressed={view === value}
-            className={cn(
-              'inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:px-1.5 [&_svg]:size-3.5',
-              view === value && 'bg-accent/80 font-medium text-foreground'
-            )}
-            data-ledger-view-option={value}
-            title={label}
-            type="button"
-            onClick={() => setView(value)}
-          >
-            {icon}
-            <span className={cn(view !== value && 'hidden sm:inline')}>
-              {label}
-            </span>
-          </button>
-        ))}
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 pr-0.5 pl-2">
-          {showToolbarMeta && onExportCsv && (
+        <div className="flex flex-nowrap items-center gap-1">
+          {availableViews.map(({ icon, label, value }) => (
             <button
-              aria-label="Copy formula-safe CSV"
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              data-ledger-export-csv="true"
+              key={value}
+              aria-label={label}
+              aria-pressed={view === value}
+              className={cn(
+                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:px-2.5 [&_svg]:size-3.5',
+                view === value && 'bg-secondary text-foreground'
+              )}
+              data-ledger-view-option={value}
+              title={label}
               type="button"
+              onClick={() => setView(value)}
+            >
+              {icon}
+              <span className={cn(view !== value && 'hidden sm:inline')}>
+                {label}
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="hidden text-xs whitespace-nowrap text-muted-foreground tabular-nums sm:inline">
+            {rows.length} {rows.length === 1 ? 'row' : 'rows'} · live
+          </span>
+          {showToolbarMeta && onExportCsv && (
+            <Button
+              aria-label="Copy formula-safe CSV"
+              className="h-7 gap-1 px-2 text-xs"
+              data-ledger-export-csv="true"
+              size="sm"
+              type="button"
+              variant="outline"
               onClick={onExportCsv}
               onMouseDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
               }}
             >
-              <DownloadIcon className="size-3.5" />
+              <DownloadIcon className="size-3" />
               <span className="hidden sm:inline">
-                {copiedCsv ? 'Copied' : 'CSV'}
+                {copiedCsv ? 'Copied CSV' : 'CSV'}
               </span>
-            </button>
+            </Button>
           )}
-          <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-            {rows.length} {rows.length === 1 ? 'row' : 'rows'} · live
-          </span>
         </div>
       </div>
       {view !== 'table' && (
-        <div className="mt-2 overflow-hidden rounded-lg border border-border bg-card text-card-foreground">
+        <div className="overflow-hidden border-b border-border bg-card text-card-foreground">
           {view === 'timeline' && (
             <RecordsTimelineView readOnly={readOnly} rows={rows} />
           )}
@@ -1467,13 +1506,12 @@ export function LedgerTableElement(
       <TableElement
         {...props}
         className={cn(
-          'pt-2 pb-2 md:pe-0 [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:overflow-hidden [&_table]:rounded-lg [&_table]:border [&_table]:border-border [&_:is(td,th)]:py-1.5 [&_td]:text-sm [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground sm:[&_th]:text-[13px] [&_tr:first-child_:is(th,td)]:before:border-t-0 [&_tr:last-child_:is(th,td)]:before:border-b-0 [&_:is(th,td):first-child]:before:border-s-0 [&_:is(th,td):last-child]:before:border-e-0',
-          evaluation.colCount <= 4 &&
-            'max-sm:[&_table]:table-auto max-sm:[&_:is(td,th)]:px-1.5'
+          'mt-3 mb-6 ms-0 overflow-hidden rounded-lg border border-border bg-card pt-0 pb-0 shadow-xs md:pe-0 [&>[data-editor-root-chrome-ignore]]:ps-0 [&_[data-table-wrapper]]:overflow-x-auto [&_[data-table-wrapper]]:ps-0 [&_table]:table-auto [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:border-0 [&_:is(td,th)]:px-2.5 [&_:is(td,th)]:py-1.5 sm:[&_:is(td,th)]:px-3 [&_td]:align-middle [&_td]:text-xs [&_td_p]:py-1 [&_td_p]:leading-4 [&_th]:bg-muted/40 [&_th]:text-xs [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted-foreground [&_tr:first-child_:is(th,td)]:before:border-t-0 [&_tr:last-child_:is(th,td)]:before:border-b-0 [&_:is(th,td):first-child]:before:border-s-0 [&_:is(th,td):last-child]:before:border-e-0',
+          evaluation.colCount <= 4 && 'max-sm:[&_:is(td,th)]:px-1.5'
         )}
         tableMinWidth={
           evaluation.colCount > 4
-            ? Math.max(520, evaluation.colCount * 108)
+            ? Math.max(480, evaluation.colCount * 68)
             : undefined
         }
         beforeTable={
@@ -1504,8 +1542,17 @@ export function LedgerTableElement(
               {evaluation.summaries.map((summary, idx) => {
                 const header = evaluation.columnHeaders[summary.col];
                 const footerRows = evaluation.footerRowIndices;
+                const hasExplicitFooterFormula =
+                  Boolean(footerRows && footerRows.size > 0) &&
+                  [...(footerRows ?? [])].some((rowIdx) => {
+                    const footerCell = evaluation.cellByCoord.get(
+                      `${rowIdx}:${summary.col}`
+                    );
+                    return Boolean(footerCell?.isFormula);
+                  });
                 const skipSum =
                   isRateLedgerColumn(header) ||
+                  hasExplicitFooterFormula ||
                   (Boolean(footerRows && footerRows.size > 0) &&
                     [...(footerRows ?? [])].every((rowIdx) => {
                       const footerCell = evaluation.cellByCoord.get(
@@ -1554,12 +1601,12 @@ export function LedgerTableElement(
                           title={`AVG ${avgLabel} · N=${summary.count}`}
                         >
                           {skipSum ? (
-                            <span className="truncate text-[11px] font-medium text-foreground tabular-nums sm:text-[13px]">
+                            <span className="truncate text-xs font-medium text-foreground tabular-nums">
                               AVG {avgLabel}
                             </span>
                           ) : (
                             <>
-                              <span className="truncate text-[11px] font-medium text-foreground tabular-nums sm:text-[13px]">
+                              <span className="truncate text-xs font-medium text-foreground tabular-nums">
                                 SUM {sumLabel}
                               </span>
                               <span className="hidden truncate text-xs text-muted-foreground tabular-nums sm:inline">
@@ -1570,7 +1617,7 @@ export function LedgerTableElement(
                         </div>
                       )}
                       {idx === 0 && (
-                        <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-foreground sm:text-[13px]">
+                        <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
                           <Radical className="size-3 shrink-0 sm:size-3.5" />
                           <span className="truncate">
                             Ledger ({evaluation.formulaCount} fx)
@@ -1715,10 +1762,50 @@ function LedgerCurrencyDisplay({
       {...surfaceProps}
       ref={attach}
       className={cn(
-        'inline-flex items-center py-1 text-sm tabular-nums select-none group-focus-within/formula-cell:hidden',
-        !readOnly && 'cursor-text'
+        '-mx-1 inline-flex items-center rounded px-1 py-1 text-xs leading-4 whitespace-nowrap tabular-nums select-none group-focus-within/formula-cell:hidden',
+        !readOnly && 'cursor-text transition-colors hover:bg-accent/60'
       )}
       data-ledger-currency="true"
+      role="button"
+      tabIndex={readOnly ? -1 : 0}
+      onClick={focusCell}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          focusCell();
+        }
+      }}
+    >
+      {display}
+    </div>
+  );
+}
+
+function LedgerDateDisplay({
+  display,
+  element,
+}: {
+  display: string;
+  element: EditorElementProps<typeof TableCellPlugin>['element'];
+}) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const { attach, surfaceProps } = useForeignSurface({
+    at: element,
+    exitOnEscape: false,
+  });
+
+  const focusCell = () => selectLedgerCellEnd(editor, element, readOnly);
+
+  return (
+    <div
+      {...surfaceProps}
+      ref={attach}
+      className={cn(
+        '-mx-1 inline-flex items-center rounded px-1 py-1 text-xs leading-4 whitespace-nowrap tabular-nums select-none group-focus-within/formula-cell:hidden',
+        !readOnly && 'cursor-text transition-colors hover:bg-accent/60'
+      )}
+      data-ledger-date="true"
       role="button"
       tabIndex={readOnly ? -1 : 0}
       onClick={focusCell}
@@ -1761,13 +1848,13 @@ function LedgerFormulaResultBadge({
       {...surfaceProps}
       ref={attach}
       className={cn(
-        'inline-flex items-center py-1 whitespace-nowrap tabular-nums select-none',
-        'text-sm font-medium',
+        '-mx-1 inline-flex items-center rounded px-1 py-1 whitespace-nowrap tabular-nums select-none',
+        'text-xs leading-4 font-medium',
         'group-focus-within/formula-cell:mt-1 group-focus-within/formula-cell:rounded group-focus-within/formula-cell:px-1.5 group-focus-within/formula-cell:py-0.5 group-focus-within/formula-cell:font-mono group-focus-within/formula-cell:text-xs',
         cellResult.error
           ? 'text-destructive group-focus-within/formula-cell:bg-destructive/15'
           : 'text-foreground group-focus-within/formula-cell:bg-primary/15',
-        !readOnly && 'cursor-text'
+        !readOnly && 'cursor-text transition-colors hover:bg-accent/60'
       )}
       data-ledger-error={cellResult.error ?? undefined}
       data-ledger-result={cellResult.display}
@@ -1834,6 +1921,10 @@ export function LedgerTableCellElement(
     !element.header &&
     currencyCol &&
     /^-?\d+(?:\.\d+)?$/u.test(cellResult?.display.trim() ?? '');
+  const formattedShortDate =
+    Boolean(cellResult) && !cellResult?.isFormula && !element.header
+      ? formatShortIsoDate(cellResult?.display ?? '')
+      : null;
 
   if (statusStyle && cellResult) {
     return (
@@ -1862,6 +1953,18 @@ export function LedgerTableCellElement(
           display={formatLedgerDisplayValue(cellResult.display, true)}
           element={element}
         />
+      </TableCellElement>
+    );
+  }
+
+  if (formattedShortDate && cellResult) {
+    return (
+      <TableCellElement
+        {...props}
+        className="group/formula-cell overflow-hidden whitespace-nowrap tabular-nums [&:not(:focus-within)>div:not([data-ledger-date])]:sr-only"
+      >
+        {props.children}
+        <LedgerDateDisplay display={formattedShortDate} element={element} />
       </TableCellElement>
     );
   }
@@ -1919,14 +2022,14 @@ export const RecordsQueryPlugin = toReactPlugin(BaseRecordsQueryPlugin);
 
 const VIEW_TYPE_ICON: Record<BasesViewType, React.ReactNode> = {
   board: <Columns3Icon className="size-3.5" />,
-  calendar: <Calendar className="size-3.5" />,
+  calendar: <CalendarDaysIcon className="size-3.5" />,
   cards: <Grid2X2 className="size-3.5" />,
   chart: <ChartColumnIcon className="size-3.5" />,
-  gallery: <ImageIcon className="size-3.5" />,
+  gallery: <LayoutGridIcon className="size-3.5" />,
   list: <ListIcon className="size-3.5" />,
   pivot: <Grid3x3Icon className="size-3.5" />,
   table: <TableIcon className="size-3.5" />,
-  timeline: <SlidersHorizontalIcon className="size-3.5" />,
+  timeline: <ChartGanttIcon className="size-3.5" />,
 };
 
 const SUMMARY_OPTIONS = ['None', 'Count', 'Sum', 'Avg', 'Min', 'Max'] as const;
@@ -1947,11 +2050,68 @@ function formatSummaryLabel(summaryRef: string): string {
   return summaryRef.trim();
 }
 
-function formatSummaryDisplay(value: FormulaScalar): string {
+const BOARD_WORKFLOW_STAGE_ORDER: Readonly<Record<string, number>> = {
+  backlog: 0,
+  discovery: 0,
+  draft: 0,
+  intake: 0,
+  planned: 0,
+  screen: 0,
+  todo: 0,
+  active: 1,
+  'in progress': 1,
+  onsite: 1,
+  proposal: 1,
+  'pending review': 2,
+  pending: 2,
+  review: 2,
+  approved: 3,
+  'closed won': 3,
+  completed: 3,
+  done: 3,
+  offer: 3,
+  won: 3,
+};
+
+const boardWorkflowRank = (label: string): number =>
+  BOARD_WORKFLOW_STAGE_ORDER[label.trim().toLowerCase()] ?? 99;
+
+function formatSummaryDisplay(value: FormulaScalar, currency = false): string {
   const formatted = isDecimalValue(value)
     ? formatRoundedDecimal(value.value, 2)
     : formatFormulaScalar(value);
-  return formatted || '-';
+  if (!formatted) return '-';
+  return formatLedgerDisplayValue(formatted, currency);
+}
+
+const RECORDS_STATUS_COLUMN_RE = /\b(?:status|stage)\b/iu;
+
+function getRecordsStatusTone(value: string): string {
+  const lower = value.trim().toLowerCase();
+  if (/^(?:done|won|approved|offer|completed|closed won)$/u.test(lower)) {
+    return 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300';
+  }
+  if (/^(?:in progress|proposal|onsite|active)$/u.test(lower)) {
+    return 'bg-sky-500/12 text-sky-700 dark:text-sky-300';
+  }
+  if (/^(?:review|screen|pending)$/u.test(lower)) {
+    return 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
+  }
+  return 'bg-muted text-muted-foreground';
+}
+
+function formatRecordsQueryCell(
+  value: FormulaScalar,
+  colLabel: string
+): string {
+  const raw = isDecimalValue(value)
+    ? formatRoundedDecimal(value.value, 2)
+    : formatFormulaScalar(value);
+  if (!raw) return '';
+  if (typeof value === 'number' || isDecimalValue(value)) {
+    return formatLedgerDisplayValue(raw, isCurrencyLedgerColumn(colLabel));
+  }
+  return formatShortIsoDate(raw) ?? raw;
 }
 
 function normalizeSummaryOption(summaryRef: string | undefined): SummaryOption {
@@ -2331,15 +2491,28 @@ export function RecordsQueryElement(
       ? (knownBoardColumns[effectiveViewName] ?? [])
       : [];
     const orderedLabels = [...existing];
-    for (const group of result.groups) {
-      if (!orderedLabels.includes(group.label)) {
-        orderedLabels.push(group.label);
+    const incoming = result.groups.map((group) => group.label);
+    if (RECORDS_STATUS_COLUMN_RE.test(boardGroupProp)) {
+      incoming.sort((a, b) => {
+        const diff = boardWorkflowRank(a) - boardWorkflowRank(b);
+        return diff !== 0 ? diff : a.localeCompare(b);
+      });
+    }
+    for (const label of incoming) {
+      if (!orderedLabels.includes(label)) {
+        orderedLabels.push(label);
       }
     }
     return orderedLabels.map(
       (label) => byLabel.get(label) ?? { key: label, label, rows: [] }
     );
-  }, [effectiveViewName, knownBoardColumns, result.groups, result.view.type]);
+  }, [
+    boardGroupProp,
+    effectiveViewName,
+    knownBoardColumns,
+    result.groups,
+    result.view.type,
+  ]);
 
   const moveBoardCard = React.useCallback(
     (cardId: string, targetColumn: string) => {
@@ -2451,7 +2624,7 @@ export function RecordsQueryElement(
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
           <div
             aria-label="Query views"
-            className="flex flex-wrap items-center gap-1"
+            className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             role="tablist"
           >
             {parsed.spec.views.map((view, idx) => {
@@ -2460,19 +2633,26 @@ export function RecordsQueryElement(
                 <Button
                   key={view.name}
                   aria-controls={`${tabsId}-panel`}
+                  aria-label={view.name}
                   aria-selected={selected}
-                  className="h-7 gap-1.5 px-2.5 text-xs"
+                  className={cn(
+                    'h-7 shrink-0 gap-1.5 px-2 text-xs sm:px-2.5',
+                    !selected && 'text-muted-foreground hover:text-foreground'
+                  )}
                   id={`${tabsId}-tab-${idx}`}
                   role="tab"
                   size="sm"
                   tabIndex={selected ? 0 : -1}
+                  title={view.name}
                   type="button"
                   variant={selected ? 'secondary' : 'ghost'}
                   onClick={() => selectView(view.name)}
                   onKeyDown={handleTabKeyDown}
                 >
                   {VIEW_TYPE_ICON[view.type]}
-                  {view.name}
+                  <span className={cn(!selected && 'hidden sm:inline')}>
+                    {view.name}
+                  </span>
                 </Button>
               );
             })}
@@ -2516,7 +2696,7 @@ export function RecordsQueryElement(
                 </button>
               )}
             </div>
-            <span className="text-xs whitespace-nowrap text-muted-foreground">
+            <span className="hidden text-xs whitespace-nowrap text-muted-foreground tabular-nums sm:inline">
               {result.rows.length} / {result.totalMatched}
             </span>
             <Button
@@ -2529,11 +2709,14 @@ export function RecordsQueryElement(
               onClick={handleExportCsv}
             >
               <DownloadIcon className="size-3" />
-              {copiedCsv ? 'Copied CSV' : 'CSV'}
+              <span className="hidden sm:inline">
+                {copiedCsv ? 'Copied CSV' : 'CSV'}
+              </span>
             </Button>
             {!readOnly && (
               <Button
                 aria-expanded={editingSource}
+                aria-label=".base query source"
                 className="h-7 gap-1 px-2 text-xs"
                 size="sm"
                 type="button"
@@ -2541,7 +2724,7 @@ export function RecordsQueryElement(
                 onClick={() => setEditingSource((open) => !open)}
               >
                 <Code2Icon className="size-3.5" />
-                .base
+                <span className="hidden sm:inline">.base</span>
               </Button>
             )}
           </div>
@@ -2711,7 +2894,7 @@ export function RecordsQueryElement(
                             <div
                               key={row.id}
                               className={cn(
-                                'group/card min-w-0 rounded border border-border bg-background p-2 text-xs shadow-2xs transition-[border-color,opacity]',
+                                'group/card relative min-w-0 rounded border border-border bg-background p-2 text-xs shadow-2xs transition-[border-color,opacity]',
                                 canMoveBoardCards &&
                                   'cursor-grab hover:border-foreground/25 active:cursor-grabbing',
                                 draggedCardId === row.id && 'opacity-50'
@@ -2737,85 +2920,83 @@ export function RecordsQueryElement(
                                 e.dataTransfer.effectAllowed = 'move';
                               }}
                             >
-                              <div className="flex items-start justify-between gap-1.5">
-                                <div className="flex min-w-0 items-start gap-1">
-                                  {canMoveBoardCards && (
-                                    <GripVerticalIcon
-                                      aria-hidden
-                                      className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/50 transition-colors group-hover/card:text-muted-foreground"
-                                    />
-                                  )}
-                                  <div className="font-medium break-words text-foreground">
-                                    {cardTitle}
-                                  </div>
+                              <div className="flex min-w-0 items-start gap-1">
+                                {canMoveBoardCards && (
+                                  <GripVerticalIcon
+                                    aria-hidden
+                                    className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/50 transition-colors group-hover/card:text-muted-foreground"
+                                  />
+                                )}
+                                <div className="min-w-0 font-medium break-words text-foreground">
+                                  {cardTitle}
                                 </div>
-                                {canMoveBoardCards &&
-                                  boardGroups.length > 1 && (
-                                    <DropdownMenu modal={false}>
-                                      <DropdownMenuTrigger>
-                                        <button
-                                          aria-label={`Move ${cardTitle} to column`}
-                                          className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/card:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
-                                          data-records-board-move={row.id}
-                                          type="button"
-                                        >
-                                          <ChevronDownIcon className="size-3.5" />
-                                        </button>
-                                      </DropdownMenuTrigger>
-                                      <DropdownMenuPortal>
-                                        <DropdownMenuContent align="end">
-                                          <DropdownMenuLabel>
-                                            Move to{' '}
-                                            {readColumnLabel(
-                                              result.columnLabels,
-                                              boardGroupProp
-                                            )}
-                                          </DropdownMenuLabel>
-                                          <DropdownMenuRadioGroup
-                                            value={group.label}
-                                            onValueChange={(nextCol) => {
-                                              if (
-                                                typeof nextCol === 'string' &&
-                                                nextCol &&
-                                                nextCol !== group.label
-                                              ) {
-                                                moveBoardCard(row.id, nextCol);
-                                              }
-                                            }}
-                                          >
-                                            {boardGroups.map((colOption) => (
-                                              <DropdownMenuRadioItem
-                                                key={colOption.key}
-                                                data-records-board-move-option={
-                                                  colOption.label
-                                                }
-                                                value={colOption.label}
-                                              >
-                                                {colOption.label}
-                                              </DropdownMenuRadioItem>
-                                            ))}
-                                          </DropdownMenuRadioGroup>
-                                        </DropdownMenuContent>
-                                      </DropdownMenuPortal>
-                                    </DropdownMenu>
-                                  )}
                               </div>
+                              {canMoveBoardCards && boardGroups.length > 1 && (
+                                <DropdownMenu modal={false}>
+                                  <DropdownMenuTrigger>
+                                    <button
+                                      aria-label={`Move ${cardTitle} to column`}
+                                      className="absolute top-1.5 right-1.5 rounded bg-background/90 p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/card:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100"
+                                      data-records-board-move={row.id}
+                                      type="button"
+                                    >
+                                      <ChevronDownIcon className="size-3.5" />
+                                    </button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuPortal>
+                                    <DropdownMenuContent align="end">
+                                      <DropdownMenuLabel>
+                                        Move to{' '}
+                                        {readColumnLabel(
+                                          result.columnLabels,
+                                          boardGroupProp
+                                        )}
+                                      </DropdownMenuLabel>
+                                      <DropdownMenuRadioGroup
+                                        value={group.label}
+                                        onValueChange={(nextCol) => {
+                                          if (
+                                            typeof nextCol === 'string' &&
+                                            nextCol &&
+                                            nextCol !== group.label
+                                          ) {
+                                            moveBoardCard(row.id, nextCol);
+                                          }
+                                        }}
+                                      >
+                                        {boardGroups.map((colOption) => (
+                                          <DropdownMenuRadioItem
+                                            key={colOption.key}
+                                            data-records-board-move-option={
+                                              colOption.label
+                                            }
+                                            value={colOption.label}
+                                          >
+                                            {colOption.label}
+                                          </DropdownMenuRadioItem>
+                                        ))}
+                                      </DropdownMenuRadioGroup>
+                                    </DropdownMenuContent>
+                                  </DropdownMenuPortal>
+                                </DropdownMenu>
+                              )}
                               <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
                                 {result.columns.slice(1).map((col) => {
-                                  const display = formatFormulaScalar(
-                                    readRecordValue(row.values, col)
+                                  const colLabel = readColumnLabel(
+                                    result.columnLabels,
+                                    col
+                                  );
+                                  const display = formatRecordsQueryCell(
+                                    readRecordValue(row.values, col),
+                                    colLabel
                                   );
                                   if (!display) return null;
                                   return (
                                     <span
                                       key={col}
-                                      className="max-w-full truncate rounded bg-muted px-1.5 py-0.5"
+                                      className="max-w-full truncate rounded bg-muted px-1.5 py-0.5 tabular-nums"
                                     >
-                                      {readColumnLabel(
-                                        result.columnLabels,
-                                        col
-                                      )}
-                                      : {display}
+                                      {colLabel}: {display}
                                     </span>
                                   );
                                 })}
@@ -2853,18 +3034,25 @@ export function RecordsQueryElement(
                       )}
                     </div>
                     <dl className="grid grid-cols-2 gap-x-2 gap-y-1">
-                      {result.columns.slice(1).map((col) => (
-                        <React.Fragment key={col}>
-                          <dt className="truncate text-muted-foreground">
-                            {readColumnLabel(result.columnLabels, col)}
-                          </dt>
-                          <dd className="truncate text-right font-mono text-foreground">
-                            {formatFormulaScalar(
-                              readRecordValue(row.values, col)
-                            ) || '-'}
-                          </dd>
-                        </React.Fragment>
-                      ))}
+                      {result.columns.slice(1).map((col) => {
+                        const colLabel = readColumnLabel(
+                          result.columnLabels,
+                          col
+                        );
+                        return (
+                          <React.Fragment key={col}>
+                            <dt className="truncate text-muted-foreground">
+                              {colLabel}
+                            </dt>
+                            <dd className="truncate text-right text-foreground tabular-nums">
+                              {formatRecordsQueryCell(
+                                readRecordValue(row.values, col),
+                                colLabel
+                              ) || '-'}
+                            </dd>
+                          </React.Fragment>
+                        );
+                      })}
                     </dl>
                   </div>
                 ))}
@@ -2898,16 +3086,20 @@ export function RecordsQueryElement(
                         ) ?? row.file.name
                       )}
                     </span>
-                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
                       {result.columns.slice(1).map((col) => {
-                        const display = formatFormulaScalar(
-                          readRecordValue(row.values, col)
+                        const colLabel = readColumnLabel(
+                          result.columnLabels,
+                          col
+                        );
+                        const display = formatRecordsQueryCell(
+                          readRecordValue(row.values, col),
+                          colLabel
                         );
                         if (!display) return null;
                         return (
                           <span key={col}>
-                            {readColumnLabel(result.columnLabels, col)}:{' '}
-                            {display}
+                            {colLabel}: {display}
                           </span>
                         );
                       })}
@@ -2922,6 +3114,16 @@ export function RecordsQueryElement(
                 <thead>
                   <tr className="border-b border-border bg-muted/40">
                     {result.columns.map((col) => {
+                      const colLabel = readColumnLabel(
+                        result.columnLabels,
+                        col
+                      );
+                      const isNumericColumn =
+                        isCurrencyLedgerColumn(colLabel) ||
+                        result.rows.some((row) => {
+                          const v = readRecordValue(row.values, col);
+                          return typeof v === 'number' || isDecimalValue(v);
+                        });
                       const isSorted = activeSort?.property === col;
                       const direction = isSorted ? activeSort.direction : null;
                       return (
@@ -2934,11 +3136,15 @@ export function RecordsQueryElement(
                                 ? 'descending'
                                 : 'none'
                           }
-                          className="px-3 py-2 font-medium"
+                          className={cn(
+                            'px-3 py-2 font-medium whitespace-nowrap',
+                            isNumericColumn && 'text-right'
+                          )}
                         >
                           <button
                             className={cn(
                               'inline-flex items-center gap-1 hover:text-foreground',
+                              isNumericColumn && 'justify-end',
                               isSorted
                                 ? 'text-foreground'
                                 : 'text-muted-foreground'
@@ -2946,7 +3152,7 @@ export function RecordsQueryElement(
                             type="button"
                             onClick={() => toggleSort(col)}
                           >
-                            {readColumnLabel(result.columnLabels, col)}
+                            {colLabel}
                             {direction === 'asc' ? (
                               <ArrowUpIcon className="size-3" />
                             ) : direction === 'desc' ? (
@@ -2981,19 +3187,42 @@ export function RecordsQueryElement(
                         className="border-b border-border last:border-b-0 hover:bg-muted/20"
                       >
                         {result.columns.map((col, idx) => {
+                          const colLabel = readColumnLabel(
+                            result.columnLabels,
+                            col
+                          );
                           const value = readRecordValue(row.values, col);
+                          const isNumeric =
+                            typeof value === 'number' || isDecimalValue(value);
+                          const formatted = formatRecordsQueryCell(
+                            value,
+                            colLabel
+                          );
+                          const isStatus =
+                            RECORDS_STATUS_COLUMN_RE.test(colLabel) &&
+                            typeof value === 'string' &&
+                            formatted.length > 0;
                           return (
                             <td
                               key={col}
                               className={cn(
-                                'px-3 py-2',
+                                'px-3 py-2 whitespace-nowrap',
                                 idx === 0 && 'font-medium text-foreground',
-                                (typeof value === 'number' ||
-                                  isDecimalValue(value)) &&
-                                  'font-mono tabular-nums'
+                                isNumeric && 'text-right tabular-nums'
                               )}
                             >
-                              {formatFormulaScalar(value)}
+                              {isStatus ? (
+                                <span
+                                  className={cn(
+                                    'inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap',
+                                    getRecordsStatusTone(formatted)
+                                  )}
+                                >
+                                  {formatted}
+                                </span>
+                              ) : (
+                                formatted
+                              )}
                             </td>
                           );
                         })}
@@ -3012,6 +3241,13 @@ export function RecordsQueryElement(
                           result.columnLabels,
                           col
                         );
+                        const isCurrency = isCurrencyLedgerColumn(colLabel);
+                        const isNumericColumn =
+                          isCurrency ||
+                          result.rows.some((row) => {
+                            const v = readRecordValue(row.values, col);
+                            return typeof v === 'number' || isDecimalValue(v);
+                          });
                         const hasSummary = Object.hasOwn(result.summaries, col);
                         const summaryRef = Object.hasOwn(activeSummaries, col)
                           ? activeSummaries[col]
@@ -3020,14 +3256,21 @@ export function RecordsQueryElement(
                           ? formatSummaryLabel(summaryRef)
                           : null;
                         const summaryValue = hasSummary
-                          ? formatSummaryDisplay(result.summaries[col] ?? null)
+                          ? formatSummaryDisplay(
+                              result.summaries[col] ?? null,
+                              isCurrency &&
+                                summaryLabel?.toUpperCase() !== 'COUNT'
+                            )
                           : null;
                         const activeOption = normalizeSummaryOption(summaryRef);
                         return (
                           <td
                             key={col}
                             aria-label={`${colLabel} summary`}
-                            className="px-2 py-1"
+                            className={cn(
+                              'group/summary relative h-8 px-2 py-1',
+                              isNumericColumn && 'text-right'
+                            )}
                           >
                             <DropdownMenu modal={false}>
                               <DropdownMenuTrigger>
@@ -3037,7 +3280,7 @@ export function RecordsQueryElement(
                                     'group inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-colors hover:bg-accent',
                                     hasSummary
                                       ? 'text-foreground'
-                                      : 'text-muted-foreground/70 hover:text-foreground'
+                                      : 'absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground/70 opacity-0 transition-opacity group-hover/summary:opacity-100 hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100'
                                   )}
                                   data-records-summary-trigger={col}
                                   type="button"
@@ -3049,7 +3292,7 @@ export function RecordsQueryElement(
                                           {summaryLabel}
                                         </span>
                                       )}
-                                      <span className="font-mono font-medium tabular-nums">
+                                      <span className="font-medium tabular-nums">
                                         {summaryValue}
                                       </span>
                                     </>
@@ -3127,11 +3370,22 @@ function readRelationalRowLabels(evaluation: RelationalEvaluation): RowLabels {
   return labels;
 }
 
-function formatRelationalValue(value: FormulaScalar): string {
-  if (isDecimalValue(value) && value.value.includes('.')) {
-    return formatRoundedDecimal(value.value, 2);
+function formatRelationalValue(
+  value: FormulaScalar,
+  colName?: string,
+  agg?: string
+): string {
+  const raw =
+    isDecimalValue(value) && value.value.includes('.')
+      ? formatRoundedDecimal(value.value, 2)
+      : formatFormulaScalar(value);
+  if (!raw) return '';
+  if (typeof value === 'number' || isDecimalValue(value)) {
+    const currency =
+      agg !== 'count' && Boolean(colName && isCurrencyLedgerColumn(colName));
+    return formatLedgerDisplayValue(raw, currency);
   }
-  return formatFormulaScalar(value);
+  return formatShortIsoDate(raw) ?? raw;
 }
 
 function setRelationLinks(
@@ -3395,11 +3649,15 @@ export function RelationalWorkspaceView({
       );
     }
     const value = readRecordValue(row.values, col.id);
-    const display = formatRelationalValue(value);
+    const display = formatRelationalValue(
+      value,
+      col.name,
+      col.kind === 'rollup' ? col.agg : undefined
+    );
     if (col.kind === 'rollup') {
       return (
         <span className="inline-flex items-center gap-1.5">
-          <span className="font-mono tabular-nums">{display || '—'}</span>
+          <span className="tabular-nums">{display || '—'}</span>
           <span
             className="rounded bg-muted px-1 py-px text-[9px] font-semibold tracking-wide text-muted-foreground uppercase"
             data-rollup-agg={col.agg}
@@ -3413,7 +3671,7 @@ export function RelationalWorkspaceView({
       return (
         <span
           className={cn(
-            'font-mono tabular-nums',
+            'tabular-nums',
             isFormulaError(value)
               ? 'text-destructive'
               : 'font-medium text-foreground'
@@ -3427,8 +3685,7 @@ export function RelationalWorkspaceView({
     return (
       <span
         className={cn(
-          (typeof value === 'number' || isDecimalValue(value)) &&
-            'font-mono tabular-nums'
+          (typeof value === 'number' || isDecimalValue(value)) && 'tabular-nums'
         )}
       >
         {display}
@@ -3516,11 +3773,26 @@ export function RelationalWorkspaceView({
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-border bg-muted/40 text-muted-foreground">
-                {table.columns.map((col) => (
-                  <th key={col.id} className="px-3 py-2 font-medium">
-                    {col.name}
-                  </th>
-                ))}
+                {table.columns.map((col) => {
+                  const isNumericCol =
+                    col.kind === 'number' ||
+                    col.kind === 'formula' ||
+                    (col.kind === 'rollup' &&
+                      (col.agg === 'sum' ||
+                        col.agg === 'count' ||
+                        col.agg === 'avg'));
+                  return (
+                    <th
+                      key={col.id}
+                      className={cn(
+                        'px-3 py-2 font-medium whitespace-nowrap',
+                        isNumericCol && 'text-right'
+                      )}
+                    >
+                      {col.name}
+                    </th>
+                  );
+                })}
                 {backlinkColumns.map((backlink) => (
                   <th key={backlink.columnId} className="px-3 py-2 font-medium">
                     <span className="inline-flex items-center gap-1">
@@ -3539,18 +3811,28 @@ export function RelationalWorkspaceView({
                   className="border-b border-border last:border-b-0 hover:bg-muted/20"
                   data-relational-row={row.id}
                 >
-                  {table.columns.map((col, idx) => (
-                    <td
-                      key={col.id}
-                      className={cn(
-                        'px-3 py-2 align-middle',
-                        idx === 0 && 'font-medium text-foreground'
-                      )}
-                      data-relational-cell={col.id}
-                    >
-                      {renderCell(col, row)}
-                    </td>
-                  ))}
+                  {table.columns.map((col, idx) => {
+                    const isNumericCol =
+                      col.kind === 'number' ||
+                      col.kind === 'formula' ||
+                      (col.kind === 'rollup' &&
+                        (col.agg === 'sum' ||
+                          col.agg === 'count' ||
+                          col.agg === 'avg'));
+                    return (
+                      <td
+                        key={col.id}
+                        className={cn(
+                          'px-3 py-2 align-middle whitespace-nowrap',
+                          idx === 0 && 'font-medium text-foreground',
+                          isNumericCol && 'text-right'
+                        )}
+                        data-relational-cell={col.id}
+                      >
+                        {renderCell(col, row)}
+                      </td>
+                    );
+                  })}
                   {backlinkColumns.map((backlink) => (
                     <td
                       key={backlink.columnId}

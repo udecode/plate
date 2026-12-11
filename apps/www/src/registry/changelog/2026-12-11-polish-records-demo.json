@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-polish-records-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-polish-records-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Unify Records currency/date formatting, view toolbars, board ordering, and Automations row filtering",
+  "targets": [
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-portal",
+      "files": ["apps/www/src/registry/components/editor/records-portal.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-autofill-views",
+      "files": [
+        "apps/www/src/registry/components/editor/records-autofill-views-plugin.ts",
+        "apps/www/src/registry/components/editor/records-autofill-views-static.tsx",
+        "apps/www/src/registry/components/editor/records-autofill-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-tableio",
+      "files": [
+        "apps/www/src/registry/components/editor/records-tableio-static.tsx",
+        "apps/www/src/registry/components/editor/records-tableio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-tableio-static",
+      "files": [
+        "apps/www/src/registry/components/editor/records-tableio-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "row-automations",
+      "files": [
+        "apps/www/src/registry/components/editor/row-automations-static.tsx",
+        "apps/www/src/registry/components/editor/row-automations.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-demo",
+      "files": [
+        "apps/www/src/registry/examples/records-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/records-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-records-unify-currency-date-formatting-d235a556",
+      "kind": "fix",
+      "summary": "Unify Records currency/date formatting, view toolbars, board ordering, dry-run singular/plural counters, and Automations row filtering.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "records",
+        "records-portal",
+        "records-autofill-views",
+        "records-tableio",
+        "records-tableio-static",
+        "row-automations",
+        "records-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-polish-records-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

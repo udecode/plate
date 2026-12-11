@@ -391,107 +391,118 @@ function ColumnMapper({
     );
 
   return (
-    <div className="max-h-[26rem] overflow-auto">
-      <table className="w-full min-w-[36rem] border-collapse text-left text-xs">
-        <thead className="sticky top-0 z-10 bg-muted/60 backdrop-blur">
-          <tr className="text-muted-foreground">
-            <th className="px-4 py-2 font-medium">Source header</th>
-            <th className="px-2 py-2 font-medium">Inferred</th>
-            <th className="px-2 py-2 font-medium">Target column</th>
-            <th className="px-2 py-2 font-medium">Kind</th>
-            <th className="px-4 py-2 text-right font-medium">Skip</th>
-          </tr>
-        </thead>
-        <tbody>
-          {draft.mappings.map((mapping, index) => {
-            const inferred = source.inferredColumns.find(
-              (column) => column.header === mapping.sourceHeader
-            );
-            const target = existing.get(mapping.targetColumnId);
-            const isFormula = draft.formulaHeaders.has(mapping.sourceHeader);
-            return (
-              <tr
-                key={mapping.sourceHeader}
-                className={cn(
-                  'border-t border-border align-top',
-                  mapping.skip && 'opacity-55'
-                )}
-                data-mapping={mapping.sourceHeader}
-              >
-                <td className="px-4 py-2.5">
-                  <div className="flex items-center gap-1.5 font-medium text-foreground">
-                    {mapping.sourceHeader}
-                    {(isFormula || inferred?.readOnly) && (
-                      <RadicalIcon
-                        aria-label="Computed in source"
-                        className="size-3.5 text-muted-foreground"
-                      />
-                    )}
-                  </div>
-                  <div className="mt-0.5 max-w-48 truncate text-muted-foreground">
-                    {inferred?.sampleValues.join(' · ') || 'No values'}
-                  </div>
-                </td>
-                <td className="px-2 py-2.5">
-                  <div className="flex flex-wrap gap-1">
-                    <Chip className="bg-primary/15 text-foreground">
-                      {inferred?.kind ?? mapping.targetKind}
-                    </Chip>
-                    {inferred && inferred.formatHint !== 'plain' && (
-                      <Chip>{inferred.formatHint}</Chip>
-                    )}
-                  </div>
-                </td>
-                <td className="px-2 py-2">
-                  <Input
-                    aria-label={`Target column for ${mapping.sourceHeader}`}
-                    className="h-8 font-mono text-xs md:text-xs"
-                    disabled={mapping.skip}
-                    spellCheck={false}
-                    value={mapping.targetColumnId}
-                    onChange={(event) =>
-                      update(index, { targetColumnId: event.target.value })
-                    }
-                  />
-                  <div className="mt-1 text-[11px] text-muted-foreground">
-                    {target ? `→ ${target.name}` : 'Creates a new column'}
-                  </div>
-                </td>
-                <td className="px-2 py-2">
-                  <select
-                    aria-label={`Kind for ${mapping.sourceHeader}`}
-                    className={selectClassName}
-                    disabled={mapping.skip || target !== undefined}
-                    value={target?.kind ?? mapping.targetKind}
-                    onChange={(event) =>
-                      update(index, {
-                        targetKind: event.target.value as ScalarKind,
-                      })
-                    }
-                  >
-                    {SCALAR_KINDS.map((kind) => (
-                      <option key={kind} value={kind}>
-                        {kind}
-                      </option>
-                    ))}
-                  </select>
-                </td>
-                <td className="px-4 py-2.5 text-right">
-                  <input
-                    aria-label={`Skip ${mapping.sourceHeader}`}
-                    checked={mapping.skip === true}
-                    className="size-4 accent-primary"
-                    type="checkbox"
-                    onChange={(event) =>
-                      update(index, { skip: event.target.checked })
-                    }
-                  />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="relative">
+      <div className="max-h-[26rem] overflow-auto pb-2">
+        <table className="w-full min-w-[36rem] border-collapse text-left text-xs">
+          <thead className="sticky top-0 z-10 bg-muted/60 backdrop-blur">
+            <tr className="text-muted-foreground">
+              <th className="px-4 py-2 font-medium">Source header</th>
+              <th className="px-2 py-2 font-medium">Inferred</th>
+              <th className="px-2 py-2 font-medium">Target column</th>
+              <th className="px-2 py-2 font-medium">Kind</th>
+              <th className="px-4 py-2 text-right font-medium">Skip</th>
+            </tr>
+          </thead>
+          <tbody>
+            {draft.mappings.map((mapping, index) => {
+              const inferred = source.inferredColumns.find(
+                (column) => column.header === mapping.sourceHeader
+              );
+              const target = existing.get(mapping.targetColumnId);
+              const isFormula = draft.formulaHeaders.has(mapping.sourceHeader);
+              return (
+                <tr
+                  key={mapping.sourceHeader}
+                  className={cn(
+                    'border-t border-border align-top',
+                    mapping.skip && 'opacity-55'
+                  )}
+                  data-mapping={mapping.sourceHeader}
+                >
+                  <td className="px-4 py-2.5">
+                    <div className="flex items-center gap-1.5 font-medium text-foreground">
+                      {mapping.sourceHeader}
+                      {(isFormula || inferred?.readOnly) && (
+                        <RadicalIcon
+                          aria-label="Computed in source"
+                          className="size-3.5 text-muted-foreground"
+                        />
+                      )}
+                    </div>
+                    <div className="mt-0.5 max-w-48 truncate text-muted-foreground">
+                      {inferred?.sampleValues.join(' · ') || 'No values'}
+                    </div>
+                  </td>
+                  <td className="px-2 py-2.5">
+                    <div className="flex flex-wrap gap-1">
+                      <Chip className="bg-primary/15 text-foreground">
+                        {inferred?.kind ?? mapping.targetKind}
+                      </Chip>
+                      {inferred &&
+                        inferred.formatHint !== 'plain' &&
+                        inferred.formatHint !==
+                          (inferred.kind ?? mapping.targetKind) && (
+                          <Chip>{inferred.formatHint}</Chip>
+                        )}
+                    </div>
+                  </td>
+                  <td className="px-2 py-2">
+                    <Input
+                      aria-label={`Target column for ${mapping.sourceHeader}`}
+                      className="h-8 font-mono text-xs md:text-xs"
+                      disabled={mapping.skip}
+                      spellCheck={false}
+                      value={mapping.targetColumnId}
+                      onChange={(event) =>
+                        update(index, { targetColumnId: event.target.value })
+                      }
+                    />
+                    <div className="mt-1 text-[11px] text-muted-foreground">
+                      {target ? `→ ${target.name}` : 'Creates a new column'}
+                    </div>
+                  </td>
+                  <td className="px-2 py-2">
+                    <select
+                      aria-label={`Kind for ${mapping.sourceHeader}`}
+                      className={selectClassName}
+                      disabled={mapping.skip || target !== undefined}
+                      value={target?.kind ?? mapping.targetKind}
+                      onChange={(event) =>
+                        update(index, {
+                          targetKind: event.target.value as ScalarKind,
+                        })
+                      }
+                    >
+                      {SCALAR_KINDS.map((kind) => (
+                        <option key={kind} value={kind}>
+                          {kind}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <input
+                      aria-label={`Skip ${mapping.sourceHeader}`}
+                      checked={mapping.skip === true}
+                      className="size-4 accent-primary"
+                      type="checkbox"
+                      onChange={(event) =>
+                        update(index, { skip: event.target.checked })
+                      }
+                    />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {draft.mappings.length > 5 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-linear-to-t from-background via-background/80 to-transparent"
+        />
+      )}
     </div>
   );
 }
@@ -744,7 +755,10 @@ function ImportPanel({
                   <span className="inline-flex min-w-0 items-center gap-1">
                     <MiddleTruncate>{draft.fileName}</MiddleTruncate>
                     <span className="shrink-0">
-                      · {source.rows.length} rows
+                      · {draft.mappings.length}{' '}
+                      {draft.mappings.length === 1 ? 'column' : 'columns'} ·{' '}
+                      {source.rows.length}{' '}
+                      {source.rows.length === 1 ? 'row' : 'rows'}
                     </span>
                   </span>
                   {draft.parse.tables.length > 1 && (
@@ -1186,7 +1200,7 @@ export function TableIoWorkbench({
       )}
       data-slot="table-io-workbench"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <h3 className="text-sm font-semibold text-foreground">{title}</h3>
           <ul aria-label="Workspace tables" className="flex flex-wrap gap-1.5">

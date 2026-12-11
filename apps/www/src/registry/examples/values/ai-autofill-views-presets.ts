@@ -19,7 +19,7 @@ export const INITIAL_AUTOFILL_SOURCES: readonly DataSourceDefinition[] = [
         name: 'Stage',
         options: ['At Risk', 'Negotiation', 'Closed Won'],
       },
-      { id: 'arr', kind: 'number', name: 'ARR ($)' },
+      { id: 'arr', kind: 'number', name: 'ARR' },
       { id: 'notes', kind: 'text', name: 'Notes' },
       { id: 'hq', kind: 'place', name: 'Place' },
       {
@@ -132,7 +132,7 @@ export const INITIAL_AUTOFILL_SOURCES: readonly DataSourceDefinition[] = [
         name: 'Status',
         options: ['At Risk', 'In Flight', 'Live'],
       },
-      { id: 'arr', kind: 'number', name: 'Budget ($)' },
+      { id: 'arr', kind: 'number', name: 'Budget' },
       { id: 'notes', kind: 'text', name: 'Notes' },
       { id: 'hq', kind: 'place', name: 'Place' },
       { id: 'updated', kind: 'date', name: 'Updated' },
@@ -296,7 +296,7 @@ export const EXECUTIVE_DASHBOARD_VIEW_SPEC: LinkedViewSpec = {
             id: 'kpi-arr',
             kind: 'kpi',
             sourceId: 'deals',
-            title: 'Total Pipeline ARR ($)',
+            title: 'Total Pipeline ARR',
             valueField: 'arr',
           },
           {
@@ -313,7 +313,7 @@ export const EXECUTIVE_DASHBOARD_VIEW_SPEC: LinkedViewSpec = {
             id: 'kpi-budget',
             kind: 'kpi',
             sourceId: 'launches',
-            title: 'Launch Budget ($)',
+            title: 'Launch Budget',
             valueField: 'arr',
           },
           {

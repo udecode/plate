@@ -40,6 +40,43 @@ import {
 } from './records-autofill-views-plugin';
 import { LinkedViewMapSvgStatic } from './records-autofill-views-static';
 
+const LINKED_CURRENCY_RE =
+  /\(\$\)|\b(?:arr|mrr|usd|price|budget|amount|revenue|cost)\b/iu;
+const LINKED_CURRENCY_FORMAT = new Intl.NumberFormat('en-US', {
+  currency: 'USD',
+  maximumFractionDigits: 0,
+  style: 'currency',
+});
+const LINKED_NUMBER_FORMAT = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 2,
+});
+
+function formatLinkedNumeric(value: number, label: string): string {
+  return LINKED_CURRENCY_RE.test(label)
+    ? LINKED_CURRENCY_FORMAT.format(value)
+    : LINKED_NUMBER_FORMAT.format(value);
+}
+
+function formatLinkedKpiValue(formattedValue: string, title: string): string {
+  const num = Number(formattedValue.replaceAll(',', ''));
+  if (!Number.isFinite(num)) return formattedValue;
+  return formatLinkedNumeric(num, title);
+}
+
+function getLinkedStageTone(value: string): string {
+  const lower = value.trim().toLowerCase();
+  if (/^(?:closed won|done|won|approved|completed)$/u.test(lower)) {
+    return 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200';
+  }
+  if (/^(?:at risk|blocked|declined|overdue)$/u.test(lower)) {
+    return 'bg-rose-500/15 text-rose-800 dark:text-rose-200';
+  }
+  if (/^(?:negotiation|in progress|proposal|active)$/u.test(lower)) {
+    return 'bg-sky-500/15 text-sky-800 dark:text-sky-200';
+  }
+  return 'bg-muted text-muted-foreground';
+}
+
 export const LinkedViewPlugin = toReactPlugin(BaseLinkedViewPlugin);
 
 const EMPTY_DATA_SOURCES: readonly DataSourceDefinition[] = [];
@@ -360,37 +397,46 @@ export function LinkedViewElement(
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-foreground">{spec.title}</span>
-            <div
-              aria-label="Linked view tabs"
-              className="flex flex-wrap items-center gap-1"
-              role="tablist"
-            >
-              {spec.tabs.map((tab) => {
-                const isSelected = tab.id === resolved.activeTab.id;
-                return (
-                  <button
-                    aria-selected={isSelected}
-                    className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
-                      isSelected
-                        ? 'bg-background text-foreground shadow-xs ring-1 ring-border'
-                        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                    }`}
-                    data-state={isSelected ? 'active' : 'inactive'}
-                    data-tab-id={tab.id}
-                    key={tab.id}
-                    role="tab"
-                    type="button"
-                    onClick={() => {
-                      setActiveTabId(tab.id);
-                      setSelectedPin(null);
-                    }}
-                  >
-                    <ViewIcon type={tab.viewType} />
-                    {tab.name}
-                  </button>
-                );
-              })}
-            </div>
+            {spec.tabs.length > 1 ? (
+              <div
+                aria-label="Linked view tabs"
+                className="flex flex-wrap items-center gap-1"
+                role="tablist"
+              >
+                {spec.tabs.map((tab) => {
+                  const isSelected = tab.id === resolved.activeTab.id;
+                  return (
+                    <button
+                      aria-selected={isSelected}
+                      className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors ${
+                        isSelected
+                          ? 'bg-secondary text-foreground'
+                          : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                      }`}
+                      data-state={isSelected ? 'active' : 'inactive'}
+                      data-tab-id={tab.id}
+                      key={tab.id}
+                      role="tab"
+                      type="button"
+                      onClick={() => {
+                        setActiveTabId(tab.id);
+                        setSelectedPin(null);
+                      }}
+                    >
+                      <ViewIcon type={tab.viewType} />
+                      {tab.name}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              spec.tabs[0] && (
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                  <ViewIcon type={spec.tabs[0].viewType} />
+                  {spec.tabs[0].name}
+                </span>
+              )
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -477,8 +523,11 @@ export function LinkedViewElement(
 
                   {widget.kind === 'kpi' && (
                     <div className="mt-2 flex items-baseline gap-2">
-                      <span className="text-2xl font-semibold tracking-tight text-foreground">
-                        {widget.formattedValue}
+                      <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                        {formatLinkedKpiValue(
+                          widget.formattedValue,
+                          widget.title
+                        )}
                       </span>
                       <span className="text-xs text-muted-foreground">
                         {widget.agg} · {widget.count} rows
@@ -504,8 +553,8 @@ export function LinkedViewElement(
                               }}
                             />
                           </div>
-                          <span className="w-14 text-right font-mono text-foreground">
-                            {bucket.value}
+                          <span className="w-20 text-right font-medium text-foreground tabular-nums">
+                            {formatLinkedNumeric(bucket.value, widget.title)}
                           </span>
                         </div>
                       ))}
@@ -661,8 +710,13 @@ export function LinkedViewElement(
                       <th className="px-2 py-1.5 font-medium">Source</th>
                     )}
                     {resolved.columns.map((col) => (
-                      <th className="px-2 py-1.5 font-medium" key={col.id}>
-                        <span className="inline-flex items-center gap-1">
+                      <th
+                        className={`px-2 py-1.5 font-medium whitespace-nowrap ${col.kind === 'number' ? 'text-right' : ''}`}
+                        key={col.id}
+                      >
+                        <span
+                          className={`inline-flex items-center gap-1 ${col.kind === 'number' ? 'justify-end' : ''}`}
+                        >
                           {col.kind === 'ai-autofill' && (
                             <PlateAiIcon className="size-3 text-foreground" />
                           )}
@@ -689,7 +743,10 @@ export function LinkedViewElement(
                       )}
                       {resolved.columns.map((col) => {
                         const rawVal = row.cells[col.id];
-                        const display = formatCellDisplay(rawVal);
+                        const display =
+                          typeof rawVal === 'number'
+                            ? formatLinkedNumeric(rawVal, col.name)
+                            : formatCellDisplay(rawVal);
                         const cellColor = row.color.cellColors[col.id];
                         const autofillState =
                           col.kind === 'ai-autofill' && col.autofill
@@ -716,21 +773,21 @@ export function LinkedViewElement(
                         if (col.kind === 'ai-autofill') {
                           return (
                             <td
-                              className="max-w-xs px-2 py-1.5"
+                              className="max-w-xs px-2 py-1.5 align-top"
                               data-autofill-state={autofillState ?? undefined}
                               key={col.id}
                             >
                               <div className="flex items-start justify-between gap-1.5">
                                 <span className="text-foreground">
                                   {display || (
-                                    <span className="text-muted-foreground italic">
-                                      Pending autofill
+                                    <span className="text-muted-foreground/60">
+                                      —
                                     </span>
                                   )}
                                 </span>
-                                {autofillState && autofillState !== 'fresh' && (
+                                {autofillState === 'stale' && (
                                   <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200">
-                                    {autofillState}
+                                    stale
                                   </span>
                                 )}
                               </div>
@@ -745,10 +802,11 @@ export function LinkedViewElement(
                           col.id === 'notes'
                         ) {
                           return (
-                            <td className="px-2 py-1.5" key={col.id}>
-                              <input
+                            <td className="px-2 py-1.5 align-top" key={col.id}>
+                              <textarea
                                 aria-label={`${col.name} for ${row.rowId}`}
-                                className="w-full min-w-40 rounded border border-transparent bg-transparent px-1 py-0.5 text-xs text-foreground hover:border-border focus:border-ring focus:bg-background focus:outline-none"
+                                className="block [field-sizing:content] w-full min-w-44 resize-none overflow-hidden rounded border border-transparent bg-transparent px-1 py-0.5 text-xs leading-snug text-foreground hover:border-border focus:border-ring focus:bg-background focus:outline-none"
+                                rows={1}
                                 value={display}
                                 onChange={(e) =>
                                   ctx.onCellChange?.(
@@ -763,8 +821,26 @@ export function LinkedViewElement(
                           );
                         }
 
+                        if (col.kind === 'select' && display) {
+                          return (
+                            <td
+                              className="px-2 py-1.5 whitespace-nowrap"
+                              key={col.id}
+                            >
+                              <span
+                                className={`inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap ${cellColor ? CELL_BADGE[cellColor] : getLinkedStageTone(display)}`}
+                              >
+                                {display}
+                              </span>
+                            </td>
+                          );
+                        }
+
                         return (
-                          <td className="px-2 py-1.5" key={col.id}>
+                          <td
+                            className={`px-2 py-1.5 whitespace-nowrap ${col.kind === 'number' ? 'text-right tabular-nums' : ''}`}
+                            key={col.id}
+                          >
                             {cellColor ? (
                               <span
                                 className={`inline-block rounded px-1.5 py-0.5 font-medium whitespace-nowrap ${CELL_BADGE[cellColor]}`}

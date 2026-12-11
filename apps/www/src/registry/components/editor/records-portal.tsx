@@ -48,15 +48,48 @@ type PortalFeedback = Readonly<{ message: string; tone: 'error' | 'success' }>;
 const NUMBER_FORMAT = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,
 });
+const WHOLE_CURRENCY_FORMAT = new Intl.NumberFormat('en-US', {
+  currency: 'USD',
+  maximumFractionDigits: 0,
+  style: 'currency',
+});
+const CENTS_CURRENCY_FORMAT = new Intl.NumberFormat('en-US', {
+  currency: 'USD',
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 2,
+  style: 'currency',
+});
+const PORTAL_CURRENCY_COLUMN_RE =
+  /\(\$\)|\b(?:amount|tax|cost|price|budget|arr|mrr|usd|total)\b/iu;
 
 const COMPUTED_KINDS = new Set(['formula', 'lookup', 'rollup']);
 
-function formatPortalValue(value: FormulaScalar | undefined): string {
+const isPortalCurrencyColumn = (column: PortalProjectedColumn) =>
+  (column.kind === 'number' || COMPUTED_KINDS.has(column.kind)) &&
+  PORTAL_CURRENCY_COLUMN_RE.test(column.name);
+
+const isPortalNumericColumn = (column: PortalProjectedColumn) =>
+  column.kind === 'number' || COMPUTED_KINDS.has(column.kind);
+
+function formatPortalNumber(num: number, currency: boolean): string {
+  if (!currency) return NUMBER_FORMAT.format(num);
+  if (Math.abs(num) >= 1000 || Number.isInteger(num)) {
+    return WHOLE_CURRENCY_FORMAT.format(num);
+  }
+  return CENTS_CURRENCY_FORMAT.format(num);
+}
+
+function formatPortalValue(
+  value: FormulaScalar | undefined,
+  currency = false
+): string {
   if (value === undefined || value === null) return '';
-  if (typeof value === 'number') return NUMBER_FORMAT.format(value);
+  if (typeof value === 'number') return formatPortalNumber(value, currency);
   if (isDecimalValue(value)) {
     const num = Number(value.value);
-    return Number.isFinite(num) ? NUMBER_FORMAT.format(num) : value.value;
+    return Number.isFinite(num)
+      ? formatPortalNumber(num, currency)
+      : value.value;
   }
   return formatFormulaScalar(value);
 }
@@ -116,7 +149,7 @@ function commitRow(
 function toDraftValue(raw: string, numeric: boolean): unknown {
   const trimmed = raw.trim();
   if (!numeric) return raw;
-  const num = Number(trimmed.replaceAll(',', ''));
+  const num = Number(trimmed.replaceAll(/[$,\s]/gu, ''));
   return trimmed && Number.isFinite(num) ? num : raw;
 }
 
@@ -207,15 +240,16 @@ function PortalCell({
   }
   const computed = COMPUTED_KINDS.has(column.kind);
   const numeric = typeof value === 'number' || isDecimalValue(value);
+  const currency = isPortalCurrencyColumn(column);
   return (
     <span
       className={cn(
-        (numeric || computed) && 'font-mono tabular-nums',
+        (numeric || computed) && 'whitespace-nowrap tabular-nums',
         computed && 'font-medium text-foreground',
         isFormulaError(value) && 'text-destructive'
       )}
     >
-      {formatPortalValue(value) || (
+      {formatPortalValue(value, currency) || (
         <span className="text-muted-foreground">—</span>
       )}
     </span>
@@ -231,26 +265,61 @@ function EditableCell({
   onCommit: (raw: string) => void;
   row: PortalProjectedRow;
 }) {
-  const initial = formatFormulaScalar(readCell(row, column.id).value);
+  const rawValue = readCell(row, column.id).value;
+  const initial = formatFormulaScalar(rawValue);
   const [draft, setDraft] = React.useState(initial);
+  const [focused, setFocused] = React.useState(false);
   const numeric = column.kind === 'number';
+  const currency = isPortalCurrencyColumn(column);
+  const formattedDisplay = numeric
+    ? formatPortalValue(rawValue, currency)
+    : draft;
+  if (!numeric) {
+    return (
+      <textarea
+        aria-label={`${column.name} for ${row.id}`}
+        className="-mx-1.5 block [field-sizing:content] w-full min-w-28 resize-none overflow-hidden rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs leading-snug transition-colors outline-none hover:border-border focus:border-ring focus:bg-background focus:ring-2 focus:ring-ring/30"
+        data-slot="database-portal-editable-cell"
+        rows={1}
+        value={draft}
+        onBlur={() => {
+          setFocused(false);
+          if (draft !== initial) onCommit(draft);
+        }}
+        onChange={(event) => setDraft(event.target.value)}
+        onFocus={() => setFocused(true)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+          if (event.key === 'Escape') {
+            setDraft(initial);
+            event.currentTarget.blur();
+          }
+        }}
+      />
+    );
+  }
   return (
     <input
       aria-label={`${column.name} for ${row.id}`}
-      className={cn(
-        '-mx-1.5 h-7 rounded-md border border-transparent bg-transparent px-1.5 text-xs outline-none transition-colors hover:border-border focus:border-ring focus:bg-background focus:ring-2 focus:ring-ring/30',
-        numeric ? 'w-20 font-mono tabular-nums' : 'w-full min-w-36'
-      )}
+      className="-mx-1.5 h-7 w-20 rounded-md border border-transparent bg-transparent px-1.5 text-right text-xs tabular-nums transition-colors outline-none hover:border-border focus:border-ring focus:bg-background focus:ring-2 focus:ring-ring/30"
       data-slot="database-portal-editable-cell"
-      inputMode={numeric ? 'decimal' : undefined}
-      value={draft}
+      inputMode="decimal"
+      value={focused ? draft : formattedDisplay}
       onBlur={() => {
+        setFocused(false);
         if (draft !== initial) onCommit(draft);
       }}
       onChange={(event) => setDraft(event.target.value)}
+      onFocus={() => setFocused(true)}
       onKeyDown={(event) => {
         if (event.key === 'Enter') event.currentTarget.blur();
-        if (event.key === 'Escape') setDraft(initial);
+        if (event.key === 'Escape') {
+          setDraft(initial);
+          event.currentTarget.blur();
+        }
       }}
     />
   );
@@ -319,6 +388,7 @@ function RecordPortalTable({
   const hasActions = projection.rows.some(
     (row) => row.availableActionIds.length > 0
   );
+  const hasLockedRows = projection.rows.some((row) => !row.canUpdate);
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-left text-xs">
@@ -327,9 +397,17 @@ function RecordPortalTable({
             {projection.columns.map((column) => (
               <th
                 key={column.id}
-                className="px-3 py-2 font-medium whitespace-nowrap"
+                className={cn(
+                  'px-3 py-2 font-medium whitespace-nowrap',
+                  isPortalNumericColumn(column) && 'text-right'
+                )}
               >
-                <span className="inline-flex items-center gap-1">
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1',
+                    isPortalNumericColumn(column) && 'justify-end'
+                  )}
+                >
                   {COMPUTED_KINDS.has(column.kind) && (
                     <RadicalIcon className="size-3" />
                   )}
@@ -356,35 +434,50 @@ function RecordPortalTable({
               data-portal-row={row.id}
               data-portal-row-locked={row.canUpdate ? undefined : 'true'}
             >
-              {projection.columns.map((column, idx) => (
-                <td
-                  key={column.id}
-                  className={cn(
-                    'px-3 py-1.5 align-middle',
-                    idx === 0 && 'font-medium'
-                  )}
-                  data-portal-cell={column.id}
-                >
-                  <span className="flex items-center gap-1.5">
-                    {idx === 0 && !row.canUpdate && (
-                      <LockIcon
-                        aria-label="Read-only row"
-                        className="size-3 shrink-0 text-muted-foreground"
-                      />
+              {projection.columns.map((column, idx) => {
+                const numericCol = isPortalNumericColumn(column);
+                return (
+                  <td
+                    key={column.id}
+                    className={cn(
+                      'px-3 py-1.5 align-middle',
+                      idx === 0 && 'font-medium',
+                      numericCol && 'text-right'
                     )}
-                    {row.editableColumns.includes(column.id) ? (
-                      <EditableCell
-                        key={`${revision}:${formatFormulaScalar(readCell(row, column.id).value)}`}
-                        column={column}
-                        row={row}
-                        onCommit={(raw) => onEdit(row, column, raw)}
-                      />
-                    ) : (
-                      <PortalCell column={column} row={row} />
-                    )}
-                  </span>
-                </td>
-              ))}
+                    data-portal-cell={column.id}
+                  >
+                    <span
+                      className={cn(
+                        'flex items-center gap-1.5',
+                        numericCol && 'justify-end'
+                      )}
+                    >
+                      {idx === 0 &&
+                        (!row.canUpdate ? (
+                          <LockIcon
+                            aria-label="Read-only row"
+                            className="size-3 shrink-0 text-muted-foreground"
+                          />
+                        ) : hasLockedRows ? (
+                          <span
+                            aria-hidden="true"
+                            className="size-3 shrink-0"
+                          />
+                        ) : null)}
+                      {row.editableColumns.includes(column.id) ? (
+                        <EditableCell
+                          key={`${revision}:${formatFormulaScalar(readCell(row, column.id).value)}`}
+                          column={column}
+                          row={row}
+                          onCommit={(raw) => onEdit(row, column, raw)}
+                        />
+                      ) : (
+                        <PortalCell column={column} row={row} />
+                      )}
+                    </span>
+                  </td>
+                );
+              })}
               {hasActions && (
                 <td className="px-3 py-1.5">
                   <RowActions

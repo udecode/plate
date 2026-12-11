@@ -26,11 +26,11 @@ const ACTION_TONE: Record<TableMergeRowAction, string> = {
 };
 
 const SUMMARY_PILLS = [
-  ['creates', 'Creates', 'create'],
-  ['updates', 'Updates', 'update'],
-  ['skips', 'Skips', 'skip'],
-  ['conflicts', 'Conflicts', 'conflict'],
-  ['deletes', 'Deletes', 'delete'],
+  ['creates', 'Create', 'Creates', 'create'],
+  ['updates', 'Update', 'Updates', 'update'],
+  ['skips', 'Skip', 'Skips', 'skip'],
+  ['conflicts', 'Conflict', 'Conflicts', 'conflict'],
+  ['deletes', 'Delete', 'Deletes', 'delete'],
 ] as const;
 
 /** Formats an imported or stored cell value for display. */
@@ -58,7 +58,7 @@ export function TableMergeSummaryPills({
       className="flex flex-wrap gap-1.5"
       data-slot="table-merge-summary"
     >
-      {SUMMARY_PILLS.map(([key, label, action]) => {
+      {SUMMARY_PILLS.map(([key, singular, plural, action]) => {
         const count =
           key === 'conflicts'
             ? summary.conflicts + summary.errors
@@ -75,7 +75,7 @@ export function TableMergeSummaryPills({
             data-merge-summary={key}
           >
             <span className="tabular-nums">{count}</span>
-            {label}
+            {count === 1 ? singular : plural}
           </li>
         );
       })}

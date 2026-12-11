@@ -84,7 +84,7 @@ const SERIES_CLASSES = [
   'bg-emerald-500',
   'bg-amber-500',
   'bg-rose-500',
-  'bg-cyan-500',
+  'bg-slate-600',
 ] as const;
 const AGG_OPTIONS: ReadonlyArray<readonly [LedgerSummaryKind, string]> = [
   ['sum', 'Sum'],
@@ -356,9 +356,11 @@ export function RecordsTimelineView({
     Math.min(
       ...placed.map((entry) => Math.min(entry.start, entry.item.startDay))
     ) - padDays;
-  const rangeEnd =
+  const dataEnd =
     Math.max(...placed.map((entry) => Math.max(entry.end, entry.item.endDay))) +
     padDays;
+  const minSpanDays = Math.ceil(920 / pxPerDay);
+  const rangeEnd = Math.max(dataEnd, rangeStart + minSpanDays - 1);
   const width = (rangeEnd - rangeStart + 1) * pxPerDay;
   const height = placed.length * TIMELINE_ROW_H;
   const xOf = (day: number) => (day - rangeStart) * pxPerDay;
@@ -429,7 +431,8 @@ export function RecordsTimelineView({
             data-timeline-critical-badge="true"
           >
             <Flag className="size-3" />
-            Critical path · {critical.size} tasks
+            Critical path · {critical.size}{' '}
+            {critical.size === 1 ? 'task' : 'tasks'}
           </span>
         )}
         {(projection.violations.length > 0 || projection.cycles.length > 0) && (
@@ -513,7 +516,10 @@ export function RecordsTimelineView({
       <div className="overflow-x-auto">
         <div
           className="grid"
-          style={{ gridTemplateColumns: `11rem ${width}px`, minWidth: '100%' }}
+          style={{
+            gridTemplateColumns: `11rem minmax(${width}px, 1fr)`,
+            minWidth: '100%',
+          }}
         >
           <div className="sticky left-0 z-20 border-r border-border bg-card">
             <div
@@ -530,9 +536,9 @@ export function RecordsTimelineView({
                 title={item.label}
               >
                 {critical.has(item.id) && (
-                  <span
+                  <Flag
                     aria-hidden
-                    className="size-1.5 shrink-0 rounded-full bg-amber-500"
+                    className="size-3 shrink-0 text-amber-600 dark:text-amber-400"
                   />
                 )}
                 <span className="truncate">{item.label}</span>
@@ -545,15 +551,28 @@ export function RecordsTimelineView({
               className="relative border-b border-border text-xs text-muted-foreground"
               style={{ height: TIMELINE_HEAD_H }}
             >
-              {ticks.map((tick) => (
+              {ticks.map((tick) => {
+                const left = xOf(tick.day);
+                const hideLabel = left > width - 48;
+                return (
+                  <span
+                    key={tick.day}
+                    className="absolute top-0 border-l border-border pl-1 leading-7 whitespace-nowrap tabular-nums"
+                    style={{ left }}
+                  >
+                    {hideLabel ? '' : tick.text}
+                  </span>
+                );
+              })}
+              {showToday && (
                 <span
-                  key={tick.day}
-                  className="absolute top-0 border-l border-border pl-1 leading-7 whitespace-nowrap tabular-nums"
-                  style={{ left: xOf(tick.day) }}
+                  className="absolute top-1 z-10 -translate-x-1/2 rounded bg-rose-500 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-white shadow-2xs"
+                  data-timeline-today={formatIsoDate(todayDay)}
+                  style={{ left: xOf(todayDay) + pxPerDay / 2 }}
                 >
-                  {tick.text}
+                  Today
                 </span>
-              ))}
+              )}
             </div>
             <div className="relative" style={{ height }}>
               {ticks.map((tick) => (
@@ -566,14 +585,10 @@ export function RecordsTimelineView({
               ))}
               {showToday && (
                 <div
-                  className="absolute inset-y-0 z-10 w-px bg-rose-500"
-                  data-timeline-today={formatIsoDate(todayDay)}
+                  aria-hidden
+                  className="pointer-events-none absolute inset-y-0 z-10 w-px bg-rose-500"
                   style={{ left: xOf(todayDay) + pxPerDay / 2 }}
-                >
-                  <span className="absolute -top-0.5 left-1 rounded bg-rose-500 px-1 text-xs leading-4 font-medium text-white">
-                    Today
-                  </span>
-                </div>
+                />
               )}
               <svg
                 aria-hidden
@@ -2046,6 +2061,7 @@ export function RecordsChartView({
     {}
   );
   const [activeIndex, setActiveIndex] = React.useState<number | null>(null);
+  const [showDataTable, setShowDataTable] = React.useState(false);
   const base = React.useMemo(
     () =>
       config ??
@@ -2149,42 +2165,55 @@ export function RecordsChartView({
           />
         )}
       </ViewToolbar>
-      <div className="relative px-3 pt-3 pb-1">
-        <div
-          aria-live="polite"
-          className={cn(
-            'mb-2 flex min-h-6 flex-wrap items-baseline gap-x-2 text-xs',
-            !active && 'text-muted-foreground'
-          )}
-          data-records-chart-tooltip={active ? active.key : undefined}
-          role="status"
-        >
-          {active ? (
-            <>
-              <span className="font-medium text-foreground">
-                {active.label}
-              </span>
-              <span className="font-mono text-foreground tabular-nums">
-                {active.display}
-              </span>
-              {active.sharePercent !== null && (
-                <span className="text-muted-foreground tabular-nums">
-                  {active.sharePercent}% of total
+      <div className="relative px-3 pt-3 pb-3">
+        <div className="mb-2 flex min-h-6 flex-wrap items-center justify-between gap-2 text-xs">
+          <div
+            aria-live="polite"
+            className={cn(
+              'flex flex-wrap items-baseline gap-x-2',
+              !active && 'text-muted-foreground'
+            )}
+            data-records-chart-tooltip={active ? active.key : undefined}
+            role="status"
+          >
+            {active ? (
+              <>
+                <span className="font-medium text-foreground">
+                  {active.label}
                 </span>
-              )}
-              <span className="text-muted-foreground">
-                {active.count} {active.count === 1 ? 'record' : 'records'}
+                <span className="font-medium text-foreground tabular-nums">
+                  {active.display}
+                </span>
+                {active.sharePercent !== null && (
+                  <span className="text-muted-foreground tabular-nums">
+                    {active.sharePercent}% of total
+                  </span>
+                )}
+                <span className="text-muted-foreground">
+                  {active.count} {active.count === 1 ? 'record' : 'records'}
+                </span>
+              </>
+            ) : (
+              <span>
+                {effective.yField
+                  ? `${formatRecordsAggLabel(effective.agg)} of ${readRecordsFieldLabel(columnLabels, effective.yField)}`
+                  : 'Count of rows'}{' '}
+                by {readRecordsFieldLabel(columnLabels, effective.xField)} ·
+                hover or focus a mark
               </span>
-            </>
-          ) : (
-            <span>
-              {effective.yField
-                ? `${formatRecordsAggLabel(effective.agg)} of ${readRecordsFieldLabel(columnLabels, effective.yField)}`
-                : 'Count of rows'}{' '}
-              by {readRecordsFieldLabel(columnLabels, effective.xField)} · hover
-              or focus a mark
-            </span>
-          )}
+            )}
+          </div>
+          <button
+            aria-expanded={showDataTable}
+            className={cn(
+              'inline-flex h-6 shrink-0 items-center rounded px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+              showDataTable && 'bg-secondary text-foreground'
+            )}
+            type="button"
+            onClick={() => setShowDataTable((open) => !open)}
+          >
+            Chart data
+          </button>
         </div>
         <RecordsChartSvg
           activeIndex={activeIndex}
@@ -2192,15 +2221,18 @@ export function RecordsChartView({
           projection={projection}
           onSelectIndex={setActiveIndex}
         />
+        {showDataTable && (
+          <div className="mt-3 overflow-hidden rounded-md border border-border">
+            <RecordsDataTable
+              table={chartProjectionToTable(
+                projection,
+                columnLabels,
+                'Chart data'
+              )}
+            />
+          </div>
+        )}
       </div>
-      <details className="border-t border-border text-xs">
-        <summary className="cursor-pointer px-3 py-1.5 text-muted-foreground hover:text-foreground">
-          Data table
-        </summary>
-        <RecordsDataTable
-          table={chartProjectionToTable(projection, columnLabels, 'Chart data')}
-        />
-      </details>
     </div>
   );
 }
