@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.43
+
+### Patch Changes
+
+- [`e76b633`](https://github.com/udecode/plate/commit/e76b633dca235988ef7d5532783666be4ef1db9f) by [@zbeyens](https://github.com/zbeyens) – Publish `non-writable` refusal payloads on refused native Cut, non-writable IME cancellations, and blocked non-writable moves
+
 ## 54.0.0-beta.42
 
 ### Patch Changes
