@@ -213,3 +213,48 @@ const undoManager = createWorkspaceUndoManager(workspace, {
 await undoManager.undo();
 await undoManager.revert({ author: "agent-b", kind: "author" });
 ```
+
+### 应用级工作区历史与跨挂载保留 [#app-level-workspace-history-and-cross-mount-retention]
+
+若需在已挂载的编辑器与应用级工作区操作（例如侧边栏移动、重命名或移入回收站）之间按时间顺序协调撤销/重做，并在路由切换时保留已卸载编辑器的历史栈，请从 `platejs/history` 创建 `HistoryCoordinator` 并绑定到 `useGlobalHistoryShortcuts({ scope, target })`：
+
+```tsx
+import { createHistoryCoordinator } from "platejs/history";
+import { useGlobalHistoryShortcuts } from "platejs/react";
+
+const historyCoordinator = createHistoryCoordinator({
+  ensureMounted: async (key) => {
+    await navigateToDocument(key);
+    return "revealed";
+  },
+  maxRetainedEditors: 24,
+  onStep: ({ direction, entry, status }) => {
+    if (status === "applied" && entry.kind === "action" && entry.label) {
+      toast.message(
+        direction === "undo" ? `Undid: ${entry.label}` : `Redid: ${entry.label}`
+      );
+    }
+  },
+});
+
+const detach = historyCoordinator.attach(documentId, editor, {
+  preserve: true,
+});
+
+historyCoordinator.record({
+  label: "Move page to Trash",
+  redo: () => archivePage(pageId),
+  undo: () => restorePage(pageId),
+});
+
+useGlobalHistoryShortcuts({
+  scope: shellRef,
+  target: historyCoordinator,
+});
+```
+
+`target` 接受任意 `GlobalHistoryTarget`（`{ canUndo?, canRedo?, id?, matchesEditorId?, undo, redo }`），包括 `HistoryCoordinator` 与 `WorkspaceUndoManager`。
+
+已卸载的编辑器以相同 schema 重新挂载时，其可序列化的文档历史会通过 `History.toJSON`/`History.fromJSON` 恢复（仅限会话的效果仍绑定在存活的编辑器实例上）。如果文档在卸载期间因远端编辑发生变化，协调器会基于文档差异对保留的撤销和重做步骤执行变基（rebase），仅丢弃与远端变更冲突或无法解析的步骤，而不会清空整个历史栈；若 schema 不匹配，则会安全丢弃快照。
+
+配置 `ensureMounted(key, { direction, entry })` 后，全局撤销和重做可以触及未挂载文档上保留的历史步骤：导航并重新挂载 `key` 后返回 `true` 会立即重放该步骤；返回 `"revealed"` 会导航到目标文档并以 `{ status: "revealed", entry }` 结束（同时暂停按键连发，直到下一次按键再重放）；返回 `false` 会以 `"blocked"` 结束并保留快照。
