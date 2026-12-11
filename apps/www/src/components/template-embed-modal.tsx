@@ -188,25 +188,12 @@ function TemplateEmbedAttempt({
                 alt=""
                 aria-hidden
                 className={cn(
-                  'absolute inset-0 size-full scale-105 object-cover object-left-top blur-xl transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none dark:hidden',
+                  'absolute inset-0 size-full scale-105 object-cover object-left-top blur-xl transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
                   posterLoaded ? 'opacity-100' : 'opacity-0'
                 )}
                 height={760}
                 priority
-                src={poster.light}
-                width={1200}
-                onLoad={() => setPosterLoaded(true)}
-              />
-              <Image
-                alt=""
-                aria-hidden
-                className={cn(
-                  'absolute inset-0 hidden size-full scale-105 object-cover object-left-top blur-xl transition-opacity duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none dark:block',
-                  posterLoaded ? 'opacity-100' : 'opacity-0'
-                )}
-                height={760}
-                priority
-                src={poster.dark}
+                src={activeTheme === 'dark' ? poster.dark : poster.light}
                 width={1200}
                 onLoad={() => setPosterLoaded(true)}
               />

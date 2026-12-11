@@ -71,10 +71,10 @@ const VISUAL_COPY = {
       alertsBad: '1 个告警 · 阻止合并',
       alertsOk: '0 个告警',
       checks: {
-        'AGENT-SANDBOX-ESCAPE': '智能体写入锁定区块',
-        'CSV-FORMULA-INJECTION': '导出单元格中的 =HYPERLINK()',
-        'STALE-APPROVAL-BYPASS': '编辑后复用旧审批',
-        'SYNC-READ-LEAK': '受限条款进入同步帧',
+        'AI-LOCKED-BLOCK-BYPASS': '智能体写入锁定区块',
+        'RECORDS-CSV-INJECTION': '导出单元格中的 =HYPERLINK()',
+        'SYNC-APPROVAL-TOCTOU-BYPASS': '编辑后复用旧审批',
+        'SYNC-READ-CANARY-LEAK': '受限条款进入同步帧',
       },
       blocked: '已拦截',
       leaked: '已泄露',
@@ -134,10 +134,10 @@ const VISUAL_COPY = {
       alertsBad: '1 alert · merge blocked',
       alertsOk: '0 alerts',
       checks: {
-        'AGENT-SANDBOX-ESCAPE': 'Agent writes to a locked block',
-        'CSV-FORMULA-INJECTION': '=HYPERLINK() in an exported cell',
-        'STALE-APPROVAL-BYPASS': 'Approval reused after an edit',
-        'SYNC-READ-LEAK': 'Restricted clause in a sync frame',
+        'AI-LOCKED-BLOCK-BYPASS': 'Agent writes to a locked block',
+        'RECORDS-CSV-INJECTION': '=HYPERLINK() in an exported cell',
+        'SYNC-APPROVAL-TOCTOU-BYPASS': 'Approval reused after an edit',
+        'SYNC-READ-CANARY-LEAK': 'Restricted clause in a sync frame',
       },
       blocked: 'blocked',
       leaked: 'leaked',
@@ -151,10 +151,10 @@ const VISUAL_COPY = {
 } as const;
 
 const VERIFY_CHECK_IDS = [
-  'SYNC-READ-LEAK',
-  'AGENT-SANDBOX-ESCAPE',
-  'STALE-APPROVAL-BYPASS',
-  'CSV-FORMULA-INJECTION',
+  'SYNC-READ-CANARY-LEAK',
+  'AI-LOCKED-BLOCK-BYPASS',
+  'SYNC-APPROVAL-TOCTOU-BYPASS',
+  'RECORDS-CSV-INJECTION',
 ] as const;
 
 const TONE: Record<Tone, string> = {
@@ -382,7 +382,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
         </p>
         <ul className="mt-1.5">
           {VERIFY_CHECK_IDS.map((id) => {
-            const leaked = regression && id === 'STALE-APPROVAL-BYPASS';
+            const leaked = regression && id === 'SYNC-APPROVAL-TOCTOU-BYPASS';
 
             return (
               <li

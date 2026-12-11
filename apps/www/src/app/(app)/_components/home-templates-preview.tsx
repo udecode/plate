@@ -6,6 +6,7 @@ import {
   CheckIcon,
   PlayIcon,
 } from 'lucide-react';
+import { useTheme } from 'next-themes';
 import Image from 'next/image';
 import Link from 'next/link';
 import * as React from 'react';
@@ -131,6 +132,11 @@ export function HomeTemplatesPreview({
   templates?: readonly TemplateAppId[];
 }) {
   const copy = COPY[locale];
+  const { resolvedTheme } = useTheme();
+  const activeTheme =
+    resolvedTheme === 'dark' || resolvedTheme === 'light'
+      ? resolvedTheme
+      : undefined;
   const [activeApp, setActiveApp] = React.useState<TemplateAppId | null>(null);
 
   const launchLive = (app: TemplateAppId) => {
@@ -161,6 +167,7 @@ export function HomeTemplatesPreview({
             <TemplateCard
               key={app}
               actions={actions?.[app] ?? appCopy.actions}
+              activeTheme={activeTheme}
               darkImage={meta.darkImage}
               features={appCopy.features}
               lightImage={meta.lightImage}
@@ -190,6 +197,7 @@ export function HomeTemplatesPreview({
 
 function TemplateCard({
   actions,
+  activeTheme,
   darkImage,
   features,
   lightImage,
@@ -201,6 +209,7 @@ function TemplateCard({
   windowTitle,
 }: {
   actions: ReadonlyArray<{ href: string; label: string }>;
+  activeTheme?: 'dark' | 'light';
   darkImage: string;
   features: readonly string[];
   lightImage: string;
@@ -239,8 +248,7 @@ function TemplateCard({
               alt={`${name} live application preview`}
               className="size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] motion-reduce:transition-none motion-reduce:group-hover:scale-100 dark:hidden"
               height={760}
-              loading="eager"
-              sizes="(min-width: 1024px) 33vw, 100vw"
+              loading={activeTheme === 'light' ? 'eager' : 'lazy'}
               src={lightImage}
               width={1200}
             />
@@ -248,8 +256,7 @@ function TemplateCard({
               alt={`${name} live application preview`}
               className="hidden size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] motion-reduce:transition-none motion-reduce:group-hover:scale-100 dark:block"
               height={760}
-              loading="eager"
-              sizes="(min-width: 1024px) 33vw, 100vw"
+              loading={activeTheme === 'dark' ? 'eager' : 'lazy'}
               src={darkImage}
               width={1200}
             />
