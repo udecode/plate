@@ -22,9 +22,12 @@ import {
   editorCanRun,
   hasRawHistoryStep,
   isWritable,
+  popCoordinatorEditorNode,
+  recordCoordinatorAction,
   type ReplayContext,
   runCoordinatorAction,
   runCoordinatorEnsureMounted,
+  runTargetedActionUndo,
   startEditorHistoryReplay,
   type StepOutcome,
   withPreFlush,
@@ -80,20 +83,6 @@ type Attachment = {
   preserve: boolean;
   unregister: () => void;
   unsubscribe: () => void;
-};
-const popEditorNode = (
-  stack: TimelineNode[],
-  key: string,
-  stepId?: string
-): EditorNode | null => {
-  for (const exact of stepId !== undefined ? [true, false] : [false]) {
-    const idx = stack.findLastIndex(
-      (n) =>
-        n.kind === 'editor' && n.key === key && (!exact || n.stepId === stepId)
-    );
-    if (idx !== -1) return stack.splice(idx, 1)[0] as EditorNode;
-  }
-  return null;
 };
 
 /** Create a chronological coordinator across attached editors and app-level workspace actions. */
@@ -232,11 +221,11 @@ export function createHistoryCoordinator(
     const commitEntry = readEditorCommitHistoryEntry(item.editor, commit);
     const commitStep = mintEditorCommitHistoryStep(item.editor, commit);
     if (commitStep?.how === 'undo' || commitStep?.how === 'redo') {
-      const moved = popEditorNode(
+      const moved = popCoordinatorEditorNode(
         commitStep.how === 'undo' ? undos : redos,
         item.key,
         commitStep.id
-      );
+      ) as EditorNode | null;
       if (moved) {
         moved.stepId = commitStep.id;
         const dst = commitStep.how === 'undo' ? redos : undos;
@@ -257,7 +246,11 @@ export function createHistoryCoordinator(
     const stepId = commitStep?.id ?? historyStepId(commitEntry.entry);
     const reused =
       commitEntry.how === 'merge'
-        ? popEditorNode(undos, item.key, stepId)
+        ? (popCoordinatorEditorNode(
+            undos,
+            item.key,
+            stepId
+          ) as EditorNode | null)
         : null;
     undos.push(
       reused
@@ -403,18 +396,6 @@ export function createHistoryCoordinator(
     });
   const runAction = (node: ActionNode, direction: 'redo' | 'undo') =>
     runCoordinatorAction(node.action, direction, notify);
-  const runEnsureMounted = (
-    key: string,
-    direction: 'redo' | 'undo',
-    entry: HistoryCoordinatorEntry
-  ) =>
-    runCoordinatorEnsureMounted(
-      options.ensureMounted,
-      key,
-      direction,
-      entry,
-      notify
-    );
   const settle = (
     runId: number,
     direction: 'redo' | 'undo',
@@ -496,7 +477,11 @@ export function createHistoryCoordinator(
           !picked.node.stepId ||
           movedStepId === picked.node.stepId)
           ? picked.node
-          : (popEditorNode(src, picked.target.key, movedStepId) ??
+          : ((popCoordinatorEditorNode(
+              src,
+              picked.target.key,
+              movedStepId
+            ) as EditorNode | null) ??
             makeEditorNode(picked.target, movedStepId));
       if (movedStepId) edNode.stepId = movedStepId;
       settledNode = edNode;
@@ -575,7 +560,13 @@ export function createHistoryCoordinator(
             const startKeyClear = keyClearEpochs.get(next.key) ?? 0;
             return {
               ...next,
-              promise: runEnsureMounted(next.key, direction, next.node.entry),
+              promise: runCoordinatorEnsureMounted(
+                options.ensureMounted,
+                next.key,
+                direction,
+                next.node.entry,
+                notify
+              ),
               startKeyClear,
             };
           }
@@ -892,38 +883,18 @@ export function createHistoryCoordinator(
       pauseRepeatAfterReveal = false;
       provisionalFirstWrites.clear();
       clearOtherRedos();
-      const now = Date.now();
-      const prev = undos.at(-1);
-      const canMerge =
-        action.mergeKey !== undefined &&
-        redos.length === 0 &&
-        prev !== inFlightNode &&
-        prev?.kind === 'action' &&
-        prev.action.mergeKey === action.mergeKey &&
-        prev.action.scopeKey === action.scopeKey &&
-        now - prev.entry.timestamp <= (action.mergeWindowMs ?? 500);
-      const id = canMerge
-        ? prev.entry.id
-        : (action.id ?? `action:${(nextSeq += 1)}`);
-      const label = action.label ?? (canMerge ? prev.entry.label : undefined);
-      const entry = Object.freeze({
-        id,
-        kind: 'action' as const,
-        ...(label ? { label } : {}),
-        timestamp: now,
+      const { clearRedos, id } = recordCoordinatorAction<
+        ActionNode,
+        TimelineNode
+      >({
+        action,
+        inFlightNode,
+        nextId: () => `action:${(nextSeq += 1)}`,
+        redosEmpty: redos.length === 0,
+        trim,
+        undos,
       });
-      if (canMerge) {
-        const nextAction = {
-          ...action,
-          ...(label ? { label } : {}),
-          undo: prev.action.undo,
-        };
-        undos[undos.length - 1] = { action: nextAction, entry, kind: 'action' };
-      } else {
-        undos.push({ action, entry, kind: 'action' });
-        trim(undos);
-        redos = [];
-      }
+      if (clearRedos) redos = [];
       mutationEpoch += 1;
       notify();
       return id;
@@ -953,6 +924,53 @@ export function createHistoryCoordinator(
     },
     subscribe: subscribeListener,
     undo: (replayOptions) => step('undo', replayOptions),
+    undoAction: (id) => {
+      if (destroyed || busy) {
+        return Promise.resolve(
+          Object.freeze({ status: destroyed ? 'empty' : 'busy' })
+        );
+      }
+      const idx = undos.findIndex(
+        (n) => n.kind === 'action' && n.entry.id === id
+      );
+      if (idx === -1) {
+        return Promise.resolve(Object.freeze({ status: 'empty' }));
+      }
+      pauseRepeatAfterReveal = false;
+      const node = undos[idx] as ActionNode;
+      const [isTop, startEpoch, startClearAll, runId] = [
+        idx === undos.length - 1,
+        mutationEpoch,
+        clearAllEpoch,
+        (stepRunId += 1),
+      ];
+      activeRunId = runId;
+      busy = true;
+      inFlightNode = node;
+      inFlightRemoved = false;
+      return runTargetedActionUndo({
+        isActiveRun: () => activeRunId === runId,
+        isDestroyed: () => destroyed,
+        isRemoved: () => inFlightRemoved,
+        isTop,
+        node,
+        notify,
+        onFinally: () => {
+          if (activeRunId === runId) {
+            clearRun(runId);
+            notify();
+          }
+        },
+        pushRedo: (n) => {
+          redos.push(n);
+          trim(redos);
+        },
+        sameClearAll: () => startClearAll === clearAllEpoch,
+        sameEpoch: () => startEpoch === mutationEpoch,
+        settle: (s, entry) => settle(runId, 'undo', s, entry),
+        undos,
+      });
+    },
   });
 
   registerHistoryTargetShortcutBridge(coordinator, {

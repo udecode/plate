@@ -14,6 +14,7 @@ import type {
   HistoryCoordinatorEnsureMountedResult,
   HistoryCoordinatorEntry,
   HistoryCoordinatorResult,
+  HistoryCoordinatorStepEvent,
 } from './history-coordinator-types';
 import {
   hasHistorySessionFlushOwners,
@@ -228,5 +229,135 @@ export const runCoordinatorEnsureMounted = async (
     return { kind: 'result', value: value ?? false };
   } catch {
     return { kind: 'failed' };
+  }
+};
+
+export const popCoordinatorEditorNode = <
+  TNode extends { kind: string; key?: string; stepId?: string },
+>(
+  stack: TNode[],
+  key: string,
+  stepId?: string
+): TNode | null => {
+  for (const exact of stepId !== undefined ? [true, false] : [false]) {
+    const idx = stack.findLastIndex(
+      (n) =>
+        n.kind === 'editor' && n.key === key && (!exact || n.stepId === stepId)
+    );
+    if (idx !== -1) return stack.splice(idx, 1)[0] ?? null;
+  }
+  return null;
+};
+
+export const recordCoordinatorAction = <
+  TActionNode extends Readonly<{
+    action: HistoryCoordinatorAction;
+    entry: HistoryCoordinatorEntry;
+    kind: 'action';
+  }>,
+  TStackNode extends { kind: string },
+>(
+  input: Readonly<{
+    action: HistoryCoordinatorAction;
+    inFlightNode: TStackNode | null;
+    nextId: () => string;
+    redosEmpty: boolean;
+    trim: (stack: TStackNode[]) => void;
+    undos: TStackNode[];
+  }>
+): Readonly<{ clearRedos: boolean; id: string }> => {
+  const { action, inFlightNode, nextId, redosEmpty, trim, undos } = input;
+  const now = Date.now();
+  const prev = undos.at(-1);
+  const prevAction =
+    prev?.kind === 'action' ? (prev as unknown as TActionNode) : null;
+  const canMerge =
+    action.mergeKey !== undefined &&
+    redosEmpty &&
+    prev !== inFlightNode &&
+    prevAction !== null &&
+    prevAction.action.mergeKey === action.mergeKey &&
+    prevAction.action.scopeKey === action.scopeKey &&
+    now - prevAction.entry.timestamp <= (action.mergeWindowMs ?? 500);
+  const id = canMerge ? prevAction.entry.id : (action.id ?? nextId());
+  const label = action.label ?? (canMerge ? prevAction.entry.label : undefined);
+  const entry = Object.freeze({
+    id,
+    kind: 'action' as const,
+    ...(label ? { label } : {}),
+    timestamp: now,
+  });
+  if (canMerge) {
+    const nextAction = {
+      ...action,
+      ...(label ? { label } : {}),
+      undo: prevAction.action.undo,
+    };
+    undos[undos.length - 1] = {
+      action: nextAction,
+      entry,
+      kind: 'action',
+    } as unknown as TStackNode;
+    return { clearRedos: false, id };
+  }
+  undos.push({ action, entry, kind: 'action' } as unknown as TStackNode);
+  trim(undos);
+  return { clearRedos: true, id };
+};
+
+export const runTargetedActionUndo = async <
+  TStackNode,
+  TNode extends TStackNode & {
+    action: HistoryCoordinatorAction;
+    entry: HistoryCoordinatorEntry;
+  },
+>(
+  input: Readonly<{
+    isActiveRun: () => boolean;
+    isDestroyed: () => boolean;
+    isRemoved: () => boolean;
+    isTop: boolean;
+    node: TNode;
+    notify: () => void;
+    onFinally: () => void;
+    pushRedo: (node: TNode) => void;
+    sameClearAll: () => boolean;
+    sameEpoch: () => boolean;
+    settle: (
+      status: HistoryCoordinatorStepEvent['status'],
+      entry: HistoryCoordinatorEntry
+    ) => HistoryCoordinatorResult;
+    undos: TStackNode[];
+  }>
+): Promise<HistoryCoordinatorResult> => {
+  try {
+    const { status } = await runCoordinatorAction(
+      input.node.action,
+      'undo',
+      input.notify
+    );
+    if (input.isDestroyed()) return Object.freeze({ status: 'empty' });
+    if (!input.isActiveRun()) {
+      return Object.freeze({ entry: input.node.entry, status: 'skipped' });
+    }
+    if (status === 'blocked' || status === 'failed') {
+      return input.settle(status, input.node.entry);
+    }
+    const curIdx = input.undos.indexOf(input.node);
+    if (curIdx !== -1) input.undos.splice(curIdx, 1);
+    if (status === 'skipped') {
+      return input.settle('skipped', input.node.entry);
+    }
+    if (
+      !input.isRemoved() &&
+      input.sameClearAll() &&
+      input.isTop &&
+      input.sameEpoch()
+    ) {
+      input.pushRedo(input.node);
+    }
+    return input.settle('applied', input.node.entry);
+  } finally {
+    input.onFinally();
   }
 };

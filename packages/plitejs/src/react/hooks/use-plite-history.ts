@@ -27,6 +27,7 @@ import {
 import { subscribeRootViewPresentation } from '../../core/root-target';
 import type { ViewPresentation } from '../../core/view-presentation';
 import { isComposingKeyEvent } from '../../dom';
+import { getViewDocument, isProposeOnlyView } from '../../editor-runtime-view';
 import type { EditorHistoryFocusPolicy as EditableEditorHistoryFocusPolicy } from '../editable/editable-dom-runtime';
 import {
   getHistoryDirectionFromNativeEvent,
@@ -301,7 +302,9 @@ export function useEditorHistory<const TRoot extends RootKey = RootKey>({
     !fixedRoot &&
     (!providedEditor ||
       (providedEditor.read.view.root() === undefined &&
-        getEditorViewLens(providedEditor) === undefined));
+        getEditorViewLens(providedEditor) === undefined &&
+        !isProposeOnlyView(providedEditor) &&
+        getViewDocument(providedEditor) === undefined));
   const subscribeCoordinator = useCallback(
     (listener: () => void) =>
       usesCoordinator ? subscribeEditorCoordinator(source, listener) : () => {},

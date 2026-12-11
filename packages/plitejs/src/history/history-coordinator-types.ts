@@ -104,4 +104,5 @@ export interface HistoryCoordinator {
   readonly undo: (
     options?: HistoryCoordinatorReplayOptions
   ) => Promise<HistoryCoordinatorResult>;
+  readonly undoAction: (id: string) => Promise<HistoryCoordinatorResult>;
 }
