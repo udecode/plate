@@ -1,5 +1,16 @@
 # plite
 
+## 54.0.0-beta.42
+
+### Patch Changes
+
+- [`8cc5d9b`](https://github.com/udecode/plate/commit/8cc5d9b4bb49838eeafcdfef35b9a8439e71742d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `useRangeGeometry` hook to `plitejs/react` for custom reactive range geometry backed by the shared range geometry owner.
+  - Fix `measureRangeAnchors` and `useRangeAnchorGeometry` so collapsed zero-width carets with non-zero line height report `visible: true` inside bounded viewports.
+
+- [`6a51754`](https://github.com/udecode/plate/commit/6a517546afe0b0ab0ff4538358b6ba6bf4b6fb32) by [@zbeyens](https://github.com/zbeyens) – Fix `SyncServer` room wake promotion for pre-v5 `v4:` rooms across additive deploys, pre-compaction v5 `wireContract` rows, and `SYNC_RULES` upgrades while failing closed on unrecognized `wire_contract` payloads
+
 ## 54.0.0-beta.41
 
 ### Patch Changes
