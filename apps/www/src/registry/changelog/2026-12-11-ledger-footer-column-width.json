@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-ledger-footer-column-width",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-ledger-footer-column-width.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Prevent ledger footer aggregate clipping in narrow numeric columns",
+  "targets": [
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-sheets",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sheets-plugin.ts",
+        "apps/www/src/registry/components/editor/artifact-sheets.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-records-prevent-ledger-footer-aggregate-1184ca81",
+      "kind": "fix",
+      "summary": "Prevent ledger footer aggregate clipping in narrow numeric columns",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records", "artifact-sheets"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-ledger-footer-column-width",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

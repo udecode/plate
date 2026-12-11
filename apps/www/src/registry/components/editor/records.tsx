@@ -1586,7 +1586,8 @@ export function LedgerTableElement(
                     key={summary.col}
                     className={cn(
                       'overflow-hidden border-t border-e border-border bg-muted/40 px-1.5 py-2 align-middle last:border-e-0 sm:px-3',
-                      isNumericSummary && 'text-right'
+                      isNumericSummary &&
+                        'min-w-24 text-right whitespace-nowrap'
                     )}
                   >
                     <div
@@ -1597,19 +1598,19 @@ export function LedgerTableElement(
                     >
                       {sumLabel && (
                         <div
-                          className="flex min-w-0 flex-col items-end gap-0.5"
+                          className="flex w-full min-w-0 flex-col items-end gap-0.5"
                           title={`AVG ${avgLabel} · N=${summary.count}`}
                         >
                           {skipSum ? (
-                            <span className="truncate text-xs font-medium text-foreground tabular-nums">
+                            <span className="max-w-full truncate text-xs font-medium text-foreground tabular-nums">
                               AVG {avgLabel}
                             </span>
                           ) : (
                             <>
-                              <span className="truncate text-xs font-medium text-foreground tabular-nums">
+                              <span className="max-w-full truncate text-xs font-medium text-foreground tabular-nums">
                                 SUM {sumLabel}
                               </span>
-                              <span className="hidden truncate text-xs text-muted-foreground tabular-nums sm:inline">
+                              <span className="hidden max-w-full truncate text-xs text-muted-foreground tabular-nums sm:inline">
                                 AVG {avgLabel}
                               </span>
                             </>
