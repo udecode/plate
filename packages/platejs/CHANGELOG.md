@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.45
+
+### Patch Changes
+
+- [`53fe7fc`](https://github.com/udecode/plate/commit/53fe7fc63b865e6558edd41ddc4ae542ed5043f5) by [@zbeyens](https://github.com/zbeyens) – Add headless table lock-state (`read.lockState`), leading header-row count (`countTableLeadingHeaderRows`), and React table view-controller hooks (`useHasTables`, `useTableActiveOverlay`, `bindPassiveTableElement`, `schedulePassiveTableSync`, `useTableSurface`, `useTableToolbarDismissal`, `useTableFloatingToolbar`, `useTableToolbarState`, `useTableSplitCell`), and default `useTableControls` axis lock checks to installed `BaseLockPlugin`.
+
 ## 54.0.0-beta.44
 
 ### Patch Changes
