@@ -74,7 +74,10 @@ export const interpolateExplainerLatex = (
         rejectedReason = `Formula parameter "${rawKey}" contains disallowed LaTeX characters.`;
         return '';
       }
-      return formatted.replaceAll('%', '\\%').replaceAll('$', '\\$');
+      return formatted
+        .replaceAll('%', '\\%')
+        .replaceAll('$', '\\$')
+        .replaceAll(/(?<=\d),(?=\d)/gu, '{,}');
     }
   );
 

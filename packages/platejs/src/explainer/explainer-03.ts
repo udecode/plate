@@ -589,7 +589,7 @@ export const renderMermaidFlowchartSvg = (
     const isHighlighted =
       highlightedIds !== null &&
       (highlightedIds.has(edge.from) || highlightedIds.has(edge.to));
-    const opacity = highlightedIds === null || isHighlighted ? '1' : '0.32';
+    const opacity = highlightedIds === null || isHighlighted ? '1' : '0.65';
     const stroke = isHighlighted ? activeEdgeColor : edgeColor;
     const marker = isHighlighted ? 'url(#exp-arrow-active)' : 'url(#exp-arrow)';
     const strokeWidth =
@@ -646,7 +646,7 @@ export const renderMermaidFlowchartSvg = (
     const colors = palette[tone];
     const isHighlighted =
       highlightedIds !== null && highlightedIds.has(node.id);
-    const opacity = highlightedIds === null || isHighlighted ? '1' : '0.38';
+    const opacity = highlightedIds === null || isHighlighted ? '1' : '0.78';
     const stroke = isHighlighted ? activeEdgeColor : colors.stroke;
     const strokeWidth = isHighlighted ? '2.5' : '1.5';
     const rx =

@@ -492,7 +492,9 @@ export const liveBlockCatalog = defineCatalog(liveBlockSchema, {
             value: z.number(),
           })
         ),
+        format: z.enum(['currency', 'number']).optional(),
         height: z.number().int().min(120).max(520).optional(),
+        highlightLabel: z.string().optional(),
         title: z.string().optional(),
       }),
       slots: [],
@@ -1541,63 +1543,16 @@ export const createPricingLiveBlockSpec = (
   const currency = seed?.currency ?? 'USD';
 
   const elements: Record<string, UIElement> = {
-    'billing-annual': {
-      children: [],
-      on: {
-        press: {
-          action: 'setState',
-          params: { statePath: '/billing', value: 'annual' },
-        },
-      },
-      props: {
-        active: {
-          $cond: { $state: '/billing', eq: 'annual' },
-          $else: false,
-          $then: true,
-        },
-        label: `Annual (-${annualDiscountPct}%)`,
-        size: 'sm',
-        variant: {
-          $cond: { $state: '/billing', eq: 'annual' },
-          $else: 'outline',
-          $then: 'default',
-        },
-      },
-      type: 'Button',
-    },
-    'billing-monthly': {
-      children: [],
-      on: {
-        press: {
-          action: 'setState',
-          params: { statePath: '/billing', value: 'monthly' },
-        },
-      },
-      props: {
-        active: {
-          $cond: { $state: '/billing', eq: 'monthly' },
-          $else: false,
-          $then: true,
-        },
-        label: 'Monthly',
-        size: 'sm',
-        variant: {
-          $cond: { $state: '/billing', eq: 'monthly' },
-          $else: 'outline',
-          $then: 'default',
-        },
-      },
-      type: 'Button',
-    },
     'billing-row': {
-      children: ['billing-monthly', 'billing-annual'],
+      children: [],
       props: {
-        align: 'center',
-        direction: 'horizontal',
-        gap: 'xs',
-        wrap: true,
+        options: [
+          { label: 'Monthly', value: 'monthly' },
+          { label: `Annual (-${annualDiscountPct}%)`, value: 'annual' },
+        ],
+        value: { $bindState: '/billing' },
       },
-      type: 'Stack',
+      type: 'Tabs',
     },
     'controls-row': {
       children: ['billing-row', 'seats-row'],
@@ -1611,7 +1566,7 @@ export const createPricingLiveBlockSpec = (
       type: 'Stack',
     },
     root: {
-      children: ['controls-row', 'tiers-grid', 'separator', 'total-metric'],
+      children: ['controls-row', 'total-metric', 'separator', 'tiers-grid'],
       props: { direction: 'vertical', gap: 'md' },
       type: 'Stack',
     },
@@ -1965,9 +1920,9 @@ export const createTrackerLiveBlockSpec = (
               $else: 'outline',
               $then: 'destructive',
             },
-            $then: 'secondary',
+            $then: 'default',
           },
-          $then: 'default',
+          $then: 'secondary',
         },
       },
       type: 'Button',

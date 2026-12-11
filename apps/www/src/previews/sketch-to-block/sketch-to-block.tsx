@@ -1173,7 +1173,17 @@ export function SketchBoardElement(
       node && ElementApi.isElement(node)
         ? sanitizeLiveBlockSpec(node.spec)
         : null;
-    const annualLabel = spec?.elements['billing-annual']?.props.label;
+    const billingOptions = spec?.elements['billing-row']?.props.options;
+    const annualOptionLabel = Array.isArray(billingOptions)
+      ? billingOptions.find(
+          (option): option is { label?: unknown; value?: unknown } =>
+            typeof option === 'object' &&
+            option !== null &&
+            (option as { value?: unknown }).value === 'annual'
+        )?.label
+      : undefined;
+    const annualLabel =
+      annualOptionLabel ?? spec?.elements['billing-annual']?.props.label;
     const next = pulseFor(
       previous.state,
       liveState.state,

@@ -1,17 +1,7 @@
 'use client';
 
-import {
-  ListTodoIcon,
-  PlusIcon,
-  SlidersHorizontalIcon,
-  Undo2Icon,
-} from 'lucide-react';
-import {
-  EditorRoot,
-  useCreateEditor,
-  useEditor,
-  useEditorHistory,
-} from 'platejs/react';
+import { ListTodoIcon, PlusIcon, SlidersHorizontalIcon } from 'lucide-react';
+import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -39,13 +29,24 @@ import {
   type LiveBlockSpec,
 } from '@/registry/components/editor/live-block-engine';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-import { DataExplainerPanel } from '@/registry/examples/live-explainer-demo';
+import {
+  DataExplainerPanel,
+  ExplainerToolbar,
+} from '@/registry/examples/live-explainer-demo';
 
 type LiveExplainerTab = 'blocks' | 'explainer';
 
-const TABS: ReadonlyArray<{ id: LiveExplainerTab; label: string }> = [
-  { id: 'explainer', label: 'Data Explainer' },
-  { id: 'blocks', label: 'Calculator & Checklist' },
+const TABS: ReadonlyArray<{
+  id: LiveExplainerTab;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: 'explainer', label: 'Data Explainer', shortLabel: 'Explainer' },
+  {
+    id: 'blocks',
+    label: 'Calculator & Checklist',
+    shortLabel: 'Calc & List',
+  },
 ];
 
 const STREAM_DRAFT: LiveBlockSpec = {
@@ -83,6 +84,47 @@ const STREAM_LINES = [
 
 const STREAM_STEP_MS = 320;
 
+const SHARED_PRICING_SEED = {
+  seats: 25,
+  selectedTier: 'team',
+  tiers: [
+    {
+      description: 'For small docs teams',
+      features: [
+        'Unlimited documents',
+        'Markdown & HTML export',
+        'Basic themes',
+      ],
+      id: 'starter',
+      monthlyPrice: 12,
+      name: 'Starter',
+    },
+    {
+      description: 'Real-time collab & AI',
+      features: [
+        'Multiplayer CRDT sync',
+        'Live generative blocks',
+        'Priority support',
+      ],
+      highlighted: true,
+      id: 'team',
+      monthlyPrice: 29,
+      name: 'Team',
+    },
+    {
+      description: 'Audit & custom SSO',
+      features: [
+        'Signed WORM audit log',
+        'Role-based policies',
+        'Dedicated SLA',
+      ],
+      id: 'enterprise',
+      monthlyPrice: 79,
+      name: 'Enterprise',
+    },
+  ],
+} as const;
+
 const LIVE_BLOCKS_INITIAL_VALUE = [
   {
     children: [{ text: 'Q4 Pricing & Launch Brief' }],
@@ -93,7 +135,7 @@ const LIVE_BLOCKS_INITIAL_VALUE = [
   {
     children: [
       {
-        text: 'Pro moves to seat-based billing on November 18. Pressure-test a few quotes with the calculator, then work the checklist down before we announce. Every change here syncs to the team.',
+        text: 'Team moves to seat-based billing on November 18. Pressure-test a few quotes with the calculator, then work the checklist down before we announce. Every change here syncs to the team.',
       },
     ],
     id: 'brief-intro',
@@ -102,7 +144,7 @@ const LIVE_BLOCKS_INITIAL_VALUE = [
   {
     children: [{ text: '' }],
     id: 'pricing',
-    spec: createPricingLiveBlockSpec(),
+    spec: createPricingLiveBlockSpec(SHARED_PRICING_SEED),
     stateMode: 'document',
     stateVersion: 1,
     title: 'Pricing calculator',
@@ -132,12 +174,12 @@ const LIVE_BLOCK_PRESETS: ReadonlyArray<{
   label: string;
 }> = [
   {
-    create: createPricingLiveBlockSpec,
+    create: () => createPricingLiveBlockSpec(SHARED_PRICING_SEED),
     description: 'Tiers, billing toggle and seat math',
     icon: (
       <SlidersHorizontalIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
     ),
-    label: 'Pricing Calculator',
+    label: 'Pricing calculator',
   },
   {
     create: createTrackerLiveBlockSpec,
@@ -145,13 +187,12 @@ const LIVE_BLOCK_PRESETS: ReadonlyArray<{
     icon: (
       <ListTodoIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
     ),
-    label: 'Launch Checklist',
+    label: 'Launch checklist',
   },
 ];
 
-function BriefToolbar({ switcher }: { switcher: React.ReactNode }) {
+function InsertBlockPopover() {
   const editor = useEditor();
-  const { canUndo } = useEditorHistory({ editor });
   const [open, setOpen] = React.useState(false);
   const [streaming, setStreaming] = React.useState(false);
   const mountedRef = React.useRef(true);
@@ -197,73 +238,65 @@ function BriefToolbar({ switcher }: { switcher: React.ReactNode }) {
   };
 
   return (
-    <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-background/95 px-3 py-1.5 backdrop-blur-xs sm:px-4">
-      {switcher}
-      <div className="flex shrink-0 items-center gap-1">
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         <Button
-          aria-label="Undo"
-          className="h-7 gap-1 rounded-full px-2.5 text-xs text-muted-foreground"
-          disabled={!canUndo}
+          aria-label="Insert block"
+          className="size-7 gap-1 rounded-full p-0 text-xs sm:w-auto sm:px-3"
           size="xs"
           type="button"
-          variant="ghost"
-          onClick={() => editor.api.history.undo()}
         >
-          <Undo2Icon className="size-3.5" />
-          <span className="hidden sm:inline">Undo</span>
+          <PlusIcon className="size-3.5" />
+          <span className="hidden sm:inline">Insert block</span>
         </Button>
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              className="h-7 gap-1 rounded-full px-3 text-xs"
-              size="xs"
-              type="button"
-            >
-              <PlusIcon className="size-3.5" />
-              Insert block
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-72 p-1.5">
-            {LIVE_BLOCK_PRESETS.map((preset) => (
-              <button
-                key={preset.label}
-                aria-label={`Insert ${preset.label}`}
-                className="flex w-full items-start gap-3 rounded-md p-2.5 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-                type="button"
-                onClick={() => insert(preset.create())}
-              >
-                {preset.icon}
-                <span className="flex flex-col gap-0.5">
-                  <span className="text-sm font-medium">{preset.label}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {preset.description}
-                  </span>
-                </span>
-              </button>
-            ))}
-            <div className="mx-1 my-1.5 border-t" />
-            <button
-              className="flex w-full items-start gap-3 rounded-md p-2.5 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:opacity-50"
-              disabled={streaming}
-              type="button"
-              onClick={() => void stream()}
-            >
-              <PlateAiIcon className="mt-0.5 size-4 shrink-0 text-primary" />
-              <span className="flex flex-col gap-0.5">
-                <span className="text-sm font-medium">Stream AI Spec</span>
-                <span className="text-xs text-muted-foreground">
-                  Watch a launch budget block assemble patch by patch
-                </span>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 p-1.5" sideOffset={8}>
+        {LIVE_BLOCK_PRESETS.map((preset) => (
+          <button
+            key={preset.label}
+            aria-label={`Insert ${preset.label}`}
+            className="flex w-full items-start gap-3 rounded-md p-2.5 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            type="button"
+            onClick={() => insert(preset.create())}
+          >
+            {preset.icon}
+            <span className="flex flex-col gap-0.5">
+              <span className="text-sm font-medium">{preset.label}</span>
+              <span className="text-xs text-muted-foreground">
+                {preset.description}
               </span>
-            </button>
-          </PopoverContent>
-        </Popover>
-      </div>
-    </header>
+            </span>
+          </button>
+        ))}
+        <div className="mx-1 my-1.5 border-t" />
+        <button
+          className="flex w-full items-start gap-3 rounded-md p-2.5 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:opacity-50"
+          disabled={streaming}
+          type="button"
+          onClick={() => void stream()}
+        >
+          <PlateAiIcon className="mt-0.5 size-4 shrink-0 text-primary" still />
+          <span className="flex flex-col gap-0.5">
+            <span className="text-sm font-medium">Stream AI spec</span>
+            <span className="text-xs text-muted-foreground">
+              Watch a budget block stream live
+            </span>
+          </span>
+        </button>
+      </PopoverContent>
+    </Popover>
   );
 }
 
-function LiveBlocksPanel({ switcher }: { switcher: React.ReactNode }) {
+function LiveBlocksPanel({
+  onReaderChange,
+  reader,
+  switcher,
+}: {
+  onReaderChange: (reader: boolean) => void;
+  reader: boolean;
+  switcher: React.ReactNode;
+}) {
   const editor = useCreateEditor({
     initialValue: LIVE_BLOCKS_INITIAL_VALUE,
     plugins: [...BasicBlocksKit, ...BasicMarksKit, ...LiveBlockKit],
@@ -271,12 +304,18 @@ function LiveBlocksPanel({ switcher }: { switcher: React.ReactNode }) {
 
   return (
     <EditorRoot editor={editor}>
-      <BriefToolbar switcher={switcher} />
+      <ExplainerToolbar
+        extraActions={<InsertBlockPopover />}
+        reader={reader}
+        switcher={switcher}
+        onReaderChange={onReaderChange}
+      />
       <EditorFrame className="min-h-0 flex-1" data-slot="live-block-demo">
         <EditorContainer className="h-full overflow-y-auto overscroll-contain bg-background">
           <Editor
             aria-label="Launch brief"
-            className="mx-auto max-w-3xl px-4 pt-4 pb-16 text-base sm:px-8 sm:pt-6"
+            className="mx-auto max-w-3xl px-4 pt-4 pb-16 text-base sm:px-8 sm:pt-7 [&_h1]:text-2xl [&_h1]:leading-tight sm:[&_h1]:text-3xl [&>h1:first-child]:mt-0"
+            readOnly={reader}
             variant="none"
           />
         </EditorContainer>
@@ -292,25 +331,31 @@ export default function LiveExplainerHost({
 } = {}) {
   const [activeTab, setActiveTab] =
     React.useState<LiveExplainerTab>(defaultTab);
+  const [reader, setReader] = React.useState(false);
 
   const switcher = (
     <div
       aria-label="Live block views"
-      className="flex flex-wrap items-center gap-0.5 rounded-full border bg-muted/40 p-0.5"
+      className="flex shrink-0 flex-nowrap items-center gap-0.5 rounded-full bg-muted p-0.5"
       role="tablist"
     >
       {TABS.map((tab) => (
         <Button
           key={tab.id}
           aria-selected={activeTab === tab.id}
-          className="h-6 rounded-full px-2.5 text-xs"
+          className={
+            activeTab === tab.id
+              ? 'h-6 rounded-full bg-background px-2 text-xs text-foreground shadow-xs hover:bg-background sm:px-2.5'
+              : 'h-6 rounded-full px-2 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground sm:px-2.5'
+          }
           role="tab"
           size="xs"
           type="button"
-          variant={activeTab === tab.id ? 'secondary' : 'ghost'}
+          variant="ghost"
           onClick={() => setActiveTab(tab.id)}
         >
-          {tab.label}
+          <span className="sm:hidden">{tab.shortLabel}</span>
+          <span className="hidden sm:inline">{tab.label}</span>
         </Button>
       ))}
     </div>
@@ -322,9 +367,18 @@ export default function LiveExplainerHost({
       data-slot="live-explainer-demo"
     >
       {activeTab === 'explainer' ? (
-        <DataExplainerPanel switcher={switcher} />
+        <DataExplainerPanel
+          extraActions={<InsertBlockPopover />}
+          reader={reader}
+          switcher={switcher}
+          onReaderChange={setReader}
+        />
       ) : (
-        <LiveBlocksPanel switcher={switcher} />
+        <LiveBlocksPanel
+          reader={reader}
+          switcher={switcher}
+          onReaderChange={setReader}
+        />
       )}
     </div>
   );

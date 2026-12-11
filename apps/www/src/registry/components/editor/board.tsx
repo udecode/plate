@@ -1503,7 +1503,13 @@ export function BoardGeoElement(
       </div>
       <div
         className={cn('relative', SHAPE_HEADINGS)}
-        style={{ opacity: element.opacity }}
+        style={{
+          color:
+            element.strokeColor && element.strokeColor !== 'currentColor'
+              ? `color-mix(in oklab, ${paint(element.strokeColor)} 72%, var(--foreground))`
+              : undefined,
+          opacity: element.opacity,
+        }}
       >
         {props.children}
       </div>

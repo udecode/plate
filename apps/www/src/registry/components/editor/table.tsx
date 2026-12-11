@@ -3381,6 +3381,7 @@ export function TableElement(
   props: EditorElementProps<typeof TablePlugin> & {
     afterTable?: React.ReactNode;
     beforeTable?: React.ReactNode;
+    className?: string;
     /** Minimum table width in px so narrow viewports scroll instead of crushing columns. */
     tableMinWidth?: number;
   }
@@ -3505,11 +3506,11 @@ export function TableElement(
         'data-table-sticky-header': stickyHeader === true ? 'true' : undefined,
         'data-table-striped': striped === true ? 'true' : undefined,
       }}
-      className={
-        layoutClass
-          ? `${TABLE_PASSIVE_CONTAINER_BASE_CLASS} ${layoutClass}`
-          : TABLE_PASSIVE_CONTAINER_BASE_CLASS
-      }
+      className={cn(
+        TABLE_PASSIVE_CONTAINER_BASE_CLASS,
+        layoutClass,
+        props.className
+      )}
       style={marginLeft ? { paddingInlineStart: marginLeft } : undefined}
     >
       {props.beforeTable || props.afterTable ? (

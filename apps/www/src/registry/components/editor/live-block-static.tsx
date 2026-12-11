@@ -412,7 +412,17 @@ const renderStaticNode = (
           {projection.buckets.length > 0 ? (
             <RecordsChartSvg
               className="h-auto w-full"
+              format={
+                props.format === 'currency' || props.format === 'number'
+                  ? props.format
+                  : undefined
+              }
               height={typeof props.height === 'number' ? props.height : 220}
+              highlightLabel={
+                typeof props.highlightLabel === 'string'
+                  ? props.highlightLabel
+                  : undefined
+              }
               projection={projection}
               title={title}
             />

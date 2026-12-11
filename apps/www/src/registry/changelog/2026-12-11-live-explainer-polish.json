@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-live-explainer-polish",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-live-explainer-polish.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish live explainer, live block, ledger, and board UI",
+  "targets": [
+    {
+      "name": "live-explainer-demo",
+      "files": ["apps/www/src/registry/examples/live-explainer-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-block",
+      "files": [
+        "apps/www/src/registry/components/editor/live-block-engine.ts",
+        "apps/www/src/registry/components/editor/live-block-static.tsx",
+        "apps/www/src/registry/components/editor/live-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records-static",
+      "files": [
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board",
+      "files": [
+        "apps/www/src/registry/components/editor/board-static.tsx",
+        "apps/www/src/registry/components/editor/board-styles.tsx",
+        "apps/www/src/registry/components/editor/board.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-live-explainer-polish-block-ledger-board-7b777eb4",
+      "kind": "fix",
+      "summary": "Move the interactive sliders, formula, and highlighted ARR chart above the fold in the live explainer demo, pre-populate the synced board with matching rounded tinted nodes, render status chips and currency-formatted formula/numeric columns in ledger tables, hide date-only views when no date column exists, unify segmented control and status pill styles, and collapse pricing tier cards and request diagrams cleanly on mobile.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "live-explainer-demo",
+        "live-block",
+        "records",
+        "records-static",
+        "board",
+        "table"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-live-explainer-polish",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

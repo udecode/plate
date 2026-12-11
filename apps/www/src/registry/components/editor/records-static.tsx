@@ -183,6 +183,7 @@ export const RECORDS_CHART_PALETTE = [
 ] as const;
 
 const MICRO = BigInt(1_000_000);
+const DECIMAL_SCALE = 1_000_000_000_000;
 
 // Exact BigInt ratio so values like 10^25 and 10^25 + 1 never collapse.
 const ratioOf = (numerator: bigint, denominator: bigint) =>
@@ -192,6 +193,79 @@ const ratioOf = (numerator: bigint, denominator: bigint) =>
 
 const coord = (n: number) => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
 
+const niceCeiling = (value: number): number => {
+  if (!Number.isFinite(value) || value <= 0) return 1;
+  const base = 10 ** Math.floor(Math.log10(value));
+  const norm = value / base;
+  const niceNorm =
+    norm <= 1
+      ? 1
+      : norm <= 2
+        ? 2
+        : norm <= 2.5
+          ? 2.5
+          : norm <= 4
+            ? 4
+            : norm <= 5
+              ? 5
+              : 10;
+  const ceiling = niceNorm * base;
+  if (value > ceiling * 0.96) {
+    const nextNorm =
+      niceNorm === 1
+        ? 1.2
+        : niceNorm === 2
+          ? 2.5
+          : niceNorm === 2.5
+            ? 3
+            : niceNorm === 4
+              ? 5
+              : niceNorm === 5
+                ? 6
+                : 12;
+    return nextNorm * base;
+  }
+  return ceiling;
+};
+
+const trimDecimals = (value: number) => Number(value.toFixed(1)).toString();
+
+const formatAxisTick = (
+  scaled: bigint,
+  format?: 'currency' | 'number'
+): string => {
+  const prefix = format === 'currency' ? '$' : '';
+  const decimal = formatScaledDecimal(scaled);
+  const num = Number(decimal);
+  if (Number.isFinite(num)) {
+    const sign = num < 0 ? '-' : '';
+    const abs = Math.abs(num);
+    if (abs >= 1_000_000) return `${sign}${prefix}${trimDecimals(abs / 1e6)}M`;
+    if (abs >= 1000) return `${sign}${prefix}${trimDecimals(abs / 1e3)}k`;
+  }
+  const rounded = formatRoundedDecimal(decimal, 2);
+  if (!prefix) return rounded;
+  return rounded.startsWith('-')
+    ? `-${prefix}${rounded.slice(1)}`
+    : `${prefix}${rounded}`;
+};
+
+const formatCalloutValue = (
+  scaled: bigint,
+  format?: 'currency' | 'number'
+): string => {
+  const rounded = formatRoundedDecimal(formatScaledDecimal(scaled), 2);
+  if (format !== 'currency') return rounded;
+  const neg = rounded.startsWith('-');
+  const raw = neg ? rounded.slice(1) : rounded;
+  const [intPart, fracPart] = raw.split('.');
+  const grouped = intPart.replaceAll(/\B(?=(\d{3})+(?!\d))/gu, ',');
+  const sign = neg ? '-' : '';
+  return fracPart !== undefined
+    ? `${sign}$${grouped}.${fracPart}`
+    : `${sign}$${grouped}`;
+};
+
 /**
  * Declarative, server-safe SVG for a chart projection. Pass `onSelectIndex`
  * to make each mark focusable and report hover or focus.
@@ -199,7 +273,9 @@ const coord = (n: number) => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
 export function RecordsChartSvg({
   activeIndex,
   className,
+  format,
   height = 260,
+  highlightLabel,
   onSelectIndex,
   projection,
   title,
@@ -208,7 +284,9 @@ export function RecordsChartSvg({
   projection: ChartProjection;
   activeIndex?: number | null;
   className?: string;
+  format?: 'currency' | 'number';
   height?: number;
+  highlightLabel?: string;
   title?: string;
   width?: number;
   onSelectIndex?: (index: number | null) => void;
@@ -473,7 +551,7 @@ export function RecordsChartSvg({
       </>
     );
   } else {
-    const padLeft = 64;
+    const padLeft = 52;
     const padRight = 16;
     const padTop = 16;
     const padBottom = 36;
@@ -486,7 +564,19 @@ export function RecordsChartSvg({
       if (entry.scaled > max) max = entry.scaled;
     }
     // All-zero data still gets a 0..1 domain instead of dividing by zero.
-    if (max === min) max = min + BigInt(1_000_000_000_000);
+    if (max === min) max = min + BigInt(DECIMAL_SCALE);
+    const maxNum = Number(max) / DECIMAL_SCALE;
+    const minNum = Number(min) / DECIMAL_SCALE;
+    if (max > BigInt(0) && Number.isFinite(maxNum) && maxNum <= 1e14) {
+      max = BigInt(Math.round(niceCeiling(maxNum) * DECIMAL_SCALE));
+    }
+    if (
+      min < BigInt(0) &&
+      Number.isFinite(minNum) &&
+      Math.abs(minNum) <= 1e14
+    ) {
+      min = -BigInt(Math.round(niceCeiling(Math.abs(minNum)) * DECIMAL_SCALE));
+    }
     const span = max - min;
     const yOf = (scaled: bigint) =>
       padTop + ratioOf(max - scaled, span) * plotH;
@@ -494,44 +584,46 @@ export function RecordsChartSvg({
     const step = plotW / entries.length;
     const xOf = (i: number) => coord(padLeft + step * i + step / 2);
     const barW = coord(Math.max(6, Math.min(44, step * 0.62)));
-    const axisLabels = [
-      { scaled: max, y: padTop },
-      ...(min < BigInt(0) && max > BigInt(0)
-        ? [{ scaled: BigInt(0), y: zeroY }]
-        : []),
-      { scaled: min, y: padTop + plotH },
-    ];
+    const tickCount = 4;
+    const axisLabels =
+      min === BigInt(0) && max > BigInt(0)
+        ? Array.from({ length: tickCount + 1 }, (_, i) => {
+            const scaled = (max * BigInt(tickCount - i)) / BigInt(tickCount);
+            return { scaled, y: coord(yOf(scaled)) };
+          })
+        : [
+            { scaled: max, y: padTop },
+            ...(min < BigInt(0) && max > BigInt(0)
+              ? [{ scaled: BigInt(0), y: zeroY }]
+              : []),
+            { scaled: min, y: padTop + plotH },
+          ];
     body = (
       <>
+        {axisLabels.map((tick) => (
+          <line
+            key={`grid-${tick.y}`}
+            stroke="currentColor"
+            strokeOpacity={tick.scaled === BigInt(0) ? 0.3 : 0.1}
+            x1={padLeft}
+            x2={padLeft + plotW}
+            y1={tick.y}
+            y2={tick.y}
+          />
+        ))}
         <g fill="currentColor" fontSize={11} textAnchor="end">
           {axisLabels.map((tick) => (
             <text
-              key={`${tick.y}`}
+              key={`tick-${tick.y}`}
               className="tabular-nums"
               opacity={0.7}
               x={padLeft - 8}
               y={coord(tick.y + 4)}
             >
-              {formatRoundedDecimal(formatScaledDecimal(tick.scaled), 2)}
+              {formatAxisTick(tick.scaled, format)}
             </text>
           ))}
         </g>
-        <line
-          stroke="currentColor"
-          strokeOpacity={0.12}
-          x1={padLeft}
-          x2={padLeft + plotW}
-          y1={padTop}
-          y2={padTop}
-        />
-        <line
-          stroke="currentColor"
-          strokeOpacity={0.35}
-          x1={padLeft}
-          x2={padLeft + plotW}
-          y1={zeroY}
-          y2={zeroY}
-        />
         {projection.chartType === 'line' ? (
           <>
             <polyline
@@ -562,31 +654,64 @@ export function RecordsChartSvg({
         ) : (
           entries.map((entry, i) => {
             const valueY = coord(yOf(entry.scaled));
+            const isHighlightedBar =
+              !highlightLabel || entry.bucket.label === highlightLabel;
+            const showCallout =
+              Boolean(highlightLabel) && entry.bucket.label === highlightLabel;
             return (
-              <rect
-                key={entry.bucket.key}
-                fill={RECORDS_CHART_PALETTE[0]}
-                height={Math.max(1, coord(Math.abs(valueY - zeroY)))}
-                rx={3}
-                width={barW}
-                x={coord(xOf(i) - barW / 2)}
-                y={Math.min(valueY, zeroY)}
-                {...markProps(
-                  entry.index,
-                  `${entry.bucket.label}: ${entry.bucket.display}`
+              <React.Fragment key={entry.bucket.key}>
+                <rect
+                  fill={
+                    isHighlightedBar ? RECORDS_CHART_PALETTE[0] : 'currentColor'
+                  }
+                  fillOpacity={isHighlightedBar ? 1 : 0.16}
+                  height={Math.max(1, coord(Math.abs(valueY - zeroY)))}
+                  rx={3}
+                  width={barW}
+                  x={coord(xOf(i) - barW / 2)}
+                  y={Math.min(valueY, zeroY)}
+                  {...markProps(
+                    entry.index,
+                    `${entry.bucket.label}: ${entry.bucket.display}`
+                  )}
+                />
+                {showCallout && (
+                  <text
+                    className="tabular-nums"
+                    fill="currentColor"
+                    fontSize={11}
+                    fontWeight={600}
+                    textAnchor="middle"
+                    x={xOf(i)}
+                    y={coord(
+                      Math.max(padTop + 10, Math.min(valueY, zeroY) - 6)
+                    )}
+                  >
+                    {formatCalloutValue(entry.scaled, format)}
+                  </text>
                 )}
-              />
+              </React.Fragment>
             );
           })
         )}
-        <g fill="currentColor" fontSize={11} opacity={0.75} textAnchor="middle">
-          {entries.map((entry, i) => (
-            <text key={entry.bucket.key} x={xOf(i)} y={height - 12}>
-              {entry.bucket.label.length > 14
-                ? `${entry.bucket.label.slice(0, 13)}…`
-                : entry.bucket.label}
-            </text>
-          ))}
+        <g fill="currentColor" fontSize={11} textAnchor="middle">
+          {entries.map((entry, i) => {
+            const isHighlightedLabel =
+              Boolean(highlightLabel) && entry.bucket.label === highlightLabel;
+            return (
+              <text
+                key={entry.bucket.key}
+                fontWeight={isHighlightedLabel ? 600 : undefined}
+                opacity={isHighlightedLabel ? 1 : 0.72}
+                x={xOf(i)}
+                y={height - 12}
+              >
+                {entry.bucket.label.length > 14
+                  ? `${entry.bucket.label.slice(0, 13)}…`
+                  : entry.bucket.label}
+              </text>
+            );
+          })}
         </g>
       </>
     );

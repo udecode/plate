@@ -1170,6 +1170,29 @@ export const writeLedgerTableCell = (
   return { cellPath, ok: true };
 };
 
+const CURRENCY_COLUMN_RE = /\(\$\)|\b(?:arr|mrr|usd|price)\b/iu;
+const RATE_COLUMN_RE = /(?:\/|\bper\b|\brate\b|\bprice\b)/iu;
+
+const isCurrencyLedgerColumn = (header?: string) =>
+  typeof header === 'string' && CURRENCY_COLUMN_RE.test(header);
+
+const isRateLedgerColumn = (header?: string) =>
+  typeof header === 'string' && RATE_COLUMN_RE.test(header);
+
+const formatLedgerDisplayValue = (raw: string, currency: boolean): string => {
+  if (!currency) return raw;
+  const trimmed = raw.trim();
+  if (!/^-?\d+(?:\.\d+)?$/u.test(trimmed)) return raw;
+  const [intPart, fracPart] = trimmed.startsWith('-')
+    ? [trimmed.slice(1).split('.')[0], trimmed.slice(1).split('.')[1]]
+    : [trimmed.split('.')[0], trimmed.split('.')[1]];
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/gu, ',');
+  const sign = trimmed.startsWith('-') ? '-' : '';
+  return fracPart !== undefined
+    ? `${sign}$${grouped}.${fracPart}`
+    : `${sign}$${grouped}`;
+};
+
 const LEDGER_VIEWS = [
   { icon: <TableIcon />, label: 'Table', value: 'table' },
   { icon: <LayoutGridIcon />, label: 'Gallery', value: 'gallery' },
@@ -1185,13 +1208,21 @@ type LedgerView = (typeof LEDGER_VIEWS)[number]['value'];
  * editable; every edit re-projects its formula-evaluated rows here.
  */
 function LedgerViewsPanel({
+  copiedCsv,
   element,
   evaluation,
+  onExportCsv,
   readOnly,
+  sheetName,
+  showToolbarMeta,
 }: {
+  copiedCsv?: boolean;
   element: EditorElementProps<typeof TablePlugin>['element'];
   evaluation: LedgerEvaluation;
+  onExportCsv?: (event: React.MouseEvent) => void;
   readOnly: boolean;
+  sheetName?: string | null;
+  showToolbarMeta?: boolean;
 }) {
   const [view, setView] = React.useState<LedgerView>('table');
   const { attach: attachViewsSurface, surfaceProps: viewsSurfaceProps } =
@@ -1214,6 +1245,24 @@ function LedgerViewsPanel({
       })),
     [projected]
   );
+  const hasDateColumn = React.useMemo(() => {
+    const dateHeaderRe = /\b(?:date|due|deadline|start|end|scheduled)\b/iu;
+    if (evaluation.columnHeaders.some((h) => dateHeaderRe.test(h))) return true;
+    const isoDateRe = /^\d{4}-\d{2}-\d{2}(?:[T\s].*)?$/u;
+    for (const cell of evaluation.cellByCoord.values()) {
+      if (isoDateRe.test(cell.display.trim())) return true;
+    }
+    return false;
+  }, [evaluation]);
+  const availableViews = React.useMemo(
+    () =>
+      hasDateColumn
+        ? LEDGER_VIEWS
+        : LEDGER_VIEWS.filter(
+            ({ value }) => value !== 'calendar' && value !== 'timeline'
+          ),
+    [hasDateColumn]
+  );
   if (rows.length === 0) return null;
 
   return (
@@ -1221,32 +1270,57 @@ function LedgerViewsPanel({
       {...viewsSurfaceProps}
       ref={attachViewsSurface}
       className="mb-2 select-none"
+      data-ledger-sheet={sheetName ?? undefined}
       data-ledger-views={view}
     >
       <div
         aria-label="Ledger views"
-        className="flex flex-wrap items-center gap-0.5"
+        className="flex flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         role="group"
       >
-        {LEDGER_VIEWS.map(({ icon, label, value }) => (
+        {availableViews.map(({ icon, label, value }) => (
           <button
             key={value}
+            aria-label={label}
             aria-pressed={view === value}
             className={cn(
-              'inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-1.5 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-3.5',
+              'inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:px-1.5 [&_svg]:size-3.5',
               view === value && 'bg-accent/80 font-medium text-foreground'
             )}
             data-ledger-view-option={value}
+            title={label}
             type="button"
             onClick={() => setView(value)}
           >
             {icon}
-            {label}
+            <span className={cn(view !== value && 'hidden sm:inline')}>
+              {label}
+            </span>
           </button>
         ))}
-        <span className="ml-auto pr-1 text-xs text-muted-foreground tabular-nums">
-          {rows.length} {rows.length === 1 ? 'row' : 'rows'} · live
-        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 pr-0.5 pl-2">
+          {showToolbarMeta && onExportCsv && (
+            <button
+              aria-label="Copy formula-safe CSV"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              data-ledger-export-csv="true"
+              type="button"
+              onClick={onExportCsv}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            >
+              <DownloadIcon className="size-3.5" />
+              <span className="hidden sm:inline">
+                {copiedCsv ? 'Copied' : 'CSV'}
+              </span>
+            </button>
+          )}
+          <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+            {rows.length} {rows.length === 1 ? 'row' : 'rows'} · live
+          </span>
+        </div>
       </div>
       {view !== 'table' && (
         <div className="mt-2 overflow-hidden rounded-lg border border-border bg-card text-card-foreground">
@@ -1392,19 +1466,32 @@ export function LedgerTableElement(
     <LedgerTableContext value={evaluation}>
       <TableElement
         {...props}
-        tableMinWidth={Math.max(520, evaluation.colCount * 108)}
+        className={cn(
+          'pt-2 pb-2 md:pe-0 [&_table]:border-separate [&_table]:border-spacing-0 [&_table]:overflow-hidden [&_table]:rounded-lg [&_table]:border [&_table]:border-border [&_:is(td,th)]:py-1.5 [&_td]:text-sm [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted-foreground sm:[&_th]:text-[13px] [&_tr:first-child_:is(th,td)]:before:border-t-0 [&_tr:last-child_:is(th,td)]:before:border-b-0 [&_:is(th,td):first-child]:before:border-s-0 [&_:is(th,td):last-child]:before:border-e-0',
+          evaluation.colCount <= 4 &&
+            'max-sm:[&_table]:table-auto max-sm:[&_:is(td,th)]:px-1.5'
+        )}
+        tableMinWidth={
+          evaluation.colCount > 4
+            ? Math.max(520, evaluation.colCount * 108)
+            : undefined
+        }
         beforeTable={
           evaluation.colCount > 0 ? (
             <LedgerViewsPanel
+              copiedCsv={copiedCsv}
               element={props.element}
               evaluation={evaluation}
               readOnly={!hasControls}
+              sheetName={sheetName}
+              showToolbarMeta
+              onExportCsv={handleExportCsv}
             />
           ) : null
         }
       >
         {props.children}
-        {(hasSummaries || sheetName) &&
+        {hasSummaries &&
           evaluation.colCount > 0 && (
             // Table row measurement and pagination filter non-content <tr> via chrome-ignore.
             <tr
@@ -1415,44 +1502,67 @@ export function LedgerTableElement(
               data-ledger-summary-row="true"
             >
               {evaluation.summaries.map((summary, idx) => {
+                const header = evaluation.columnHeaders[summary.col];
                 const footerRows = evaluation.footerRowIndices;
                 const skipSum =
-                  Boolean(footerRows && footerRows.size > 0) &&
-                  [...(footerRows ?? [])].every((rowIdx) => {
-                    const footerCell = evaluation.cellByCoord.get(
-                      `${rowIdx}:${summary.col}`
-                    );
-                    return (
-                      !footerCell ||
-                      (!footerCell.isFormula &&
-                        (footerCell.value === null || footerCell.value === ''))
-                    );
-                  });
+                  isRateLedgerColumn(header) ||
+                  (Boolean(footerRows && footerRows.size > 0) &&
+                    [...(footerRows ?? [])].every((rowIdx) => {
+                      const footerCell = evaluation.cellByCoord.get(
+                        `${rowIdx}:${summary.col}`
+                      );
+                      return (
+                        !footerCell ||
+                        (!footerCell.isFormula &&
+                          (footerCell.value === null ||
+                            footerCell.value === ''))
+                      );
+                    }));
+                const currencyCol = isCurrencyLedgerColumn(header);
                 const avgLabel = summary.avg
-                  ? formatRoundedDecimal(summary.avg.value, 2)
+                  ? formatLedgerDisplayValue(
+                      formatRoundedDecimal(summary.avg.value, 2),
+                      currencyCol
+                    )
                   : '-';
+                const sumLabel = summary.sum
+                  ? formatLedgerDisplayValue(
+                      formatRoundedDecimal(summary.sum.value, 2),
+                      currencyCol
+                    )
+                  : null;
+
+                const isNumericSummary = summary.sum !== null;
 
                 return (
                   <td
                     key={summary.col}
-                    className="overflow-hidden border-e border-t border-border bg-muted/40 px-2 py-1.5 align-middle last:border-e-0"
+                    className={cn(
+                      'overflow-hidden border-t border-e border-border bg-muted/40 px-1.5 py-2 align-middle last:border-e-0 sm:px-3',
+                      isNumericSummary && 'text-right'
+                    )}
                   >
-                    <div className="flex min-w-0 flex-col gap-1">
-                      {summary.sum && (
+                    <div
+                      className={cn(
+                        'flex min-w-0 flex-col gap-0.5',
+                        isNumericSummary && 'items-end'
+                      )}
+                    >
+                      {sumLabel && (
                         <div
-                          className="flex min-w-0 flex-col gap-0.5"
+                          className="flex min-w-0 flex-col items-end gap-0.5"
                           title={`AVG ${avgLabel} · N=${summary.count}`}
                         >
                           {skipSum ? (
-                            <span className="truncate font-mono font-medium text-foreground tabular-nums">
+                            <span className="truncate text-[11px] font-medium text-foreground tabular-nums sm:text-[13px]">
                               AVG {avgLabel}
                             </span>
                           ) : (
                             <>
-                              <span className="truncate font-mono font-medium text-foreground tabular-nums">
-                                SUM {formatRoundedDecimal(summary.sum.value, 2)}
+                              <span className="truncate text-[11px] font-medium text-foreground tabular-nums sm:text-[13px]">
+                                SUM {sumLabel}
                               </span>
-                              <span className="truncate text-[10px] text-muted-foreground tabular-nums">
+                              <span className="hidden truncate text-xs text-muted-foreground tabular-nums sm:inline">
                                 AVG {avgLabel}
                               </span>
                             </>
@@ -1460,35 +1570,12 @@ export function LedgerTableElement(
                         </div>
                       )}
                       {idx === 0 && (
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-foreground">
-                            <Radical className="size-3.5 shrink-0" />
+                        <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-foreground sm:text-[13px]">
+                          <Radical className="size-3 shrink-0 sm:size-3.5" />
+                          <span className="truncate">
                             Ledger ({evaluation.formulaCount} fx)
                           </span>
-                          {sheetName && (
-                            <span
-                              className="rounded bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground ring-1 ring-border"
-                              data-ledger-sheet={sheetName}
-                              title={`Reference as ${sheetName}!A1`}
-                            >
-                              {sheetName}
-                            </span>
-                          )}
-                          <button
-                            aria-label="Copy formula-safe CSV"
-                            className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
-                            data-ledger-export-csv="true"
-                            type="button"
-                            onClick={handleExportCsv}
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                            }}
-                          >
-                            <DownloadIcon className="size-3" />
-                            {copiedCsv ? 'Copied CSV' : 'CSV'}
-                          </button>
-                        </div>
+                        </span>
                       )}
                     </div>
                   </td>
@@ -1501,33 +1588,202 @@ export function LedgerTableElement(
   );
 }
 
-function LedgerFormulaResultBadge({
-  cellResult,
+const LEDGER_STATUS_COLUMN_RE = /\bstatus\b/iu;
+
+const LEDGER_STATUS_CHIP_STYLES: Readonly<
+  Record<string, { badge: string; dot: string }>
+> = {
+  degraded: {
+    badge:
+      'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+    dot: 'bg-amber-500',
+  },
+  down: {
+    badge:
+      'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300',
+    dot: 'bg-red-500',
+  },
+  error: {
+    badge:
+      'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300',
+    dot: 'bg-red-500',
+  },
+  healthy: {
+    badge:
+      'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300',
+    dot: 'bg-emerald-500',
+  },
+  ok: {
+    badge:
+      'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300',
+    dot: 'bg-emerald-500',
+  },
+  outage: {
+    badge:
+      'border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300',
+    dot: 'bg-red-500',
+  },
+  warning: {
+    badge:
+      'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+    dot: 'bg-amber-500',
+  },
+};
+
+function selectLedgerCellEnd(
+  editor: Editor,
+  element: EditorElementProps<typeof TableCellPlugin>['element'],
+  readOnly: boolean
+) {
+  if (readOnly) return;
+  const path = editor.read.nodes.path(element);
+  const point = path ? editor.read.points.end(path) : null;
+  if (point) editor.update.selection.set(point);
+}
+
+function LedgerStatusChipDisplay({
+  display,
   element,
+  style,
 }: {
-  cellResult: LedgerCellResult;
+  display: string;
   element: EditorElementProps<typeof TableCellPlugin>['element'];
+  style: { badge: string; dot: string };
 }) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
   const { attach, surfaceProps } = useForeignSurface({
     at: element,
     exitOnEscape: false,
   });
+
+  const focusCell = () => selectLedgerCellEnd(editor, element, readOnly);
 
   return (
     <div
       {...surfaceProps}
       ref={attach}
       className={cn(
-        'mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs font-medium whitespace-nowrap tabular-nums select-none',
+        'inline-flex items-center py-0.5 select-none group-focus-within/formula-cell:hidden',
+        !readOnly && 'cursor-text'
+      )}
+      data-ledger-status="true"
+      role="button"
+      tabIndex={readOnly ? -1 : 0}
+      onClick={focusCell}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          focusCell();
+        }
+      }}
+    >
+      <span
+        className={cn(
+          'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium',
+          style.badge
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className={cn('size-1.5 shrink-0 rounded-full', style.dot)}
+        />
+        {display}
+      </span>
+    </div>
+  );
+}
+
+function LedgerCurrencyDisplay({
+  display,
+  element,
+}: {
+  display: string;
+  element: EditorElementProps<typeof TableCellPlugin>['element'];
+}) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const { attach, surfaceProps } = useForeignSurface({
+    at: element,
+    exitOnEscape: false,
+  });
+
+  const focusCell = () => selectLedgerCellEnd(editor, element, readOnly);
+
+  return (
+    <div
+      {...surfaceProps}
+      ref={attach}
+      className={cn(
+        'inline-flex items-center py-1 text-sm tabular-nums select-none group-focus-within/formula-cell:hidden',
+        !readOnly && 'cursor-text'
+      )}
+      data-ledger-currency="true"
+      role="button"
+      tabIndex={readOnly ? -1 : 0}
+      onClick={focusCell}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          focusCell();
+        }
+      }}
+    >
+      {display}
+    </div>
+  );
+}
+
+function LedgerFormulaResultBadge({
+  cellResult,
+  currency,
+  element,
+}: {
+  cellResult: LedgerCellResult;
+  currency?: boolean;
+  element: EditorElementProps<typeof TableCellPlugin>['element'];
+}) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const { attach, surfaceProps } = useForeignSurface({
+    at: element,
+    exitOnEscape: false,
+  });
+
+  const display = cellResult.error
+    ? cellResult.display
+    : formatLedgerDisplayValue(cellResult.display, Boolean(currency));
+
+  const focusCell = () => selectLedgerCellEnd(editor, element, readOnly);
+
+  return (
+    <div
+      {...surfaceProps}
+      ref={attach}
+      className={cn(
+        'inline-flex items-center py-1 whitespace-nowrap tabular-nums select-none',
+        'text-sm font-medium',
+        'group-focus-within/formula-cell:mt-1 group-focus-within/formula-cell:rounded group-focus-within/formula-cell:px-1.5 group-focus-within/formula-cell:py-0.5 group-focus-within/formula-cell:font-mono group-focus-within/formula-cell:text-xs',
         cellResult.error
-          ? 'bg-destructive/15 text-destructive'
-          : 'bg-primary/15 text-foreground'
+          ? 'text-destructive group-focus-within/formula-cell:bg-destructive/15'
+          : 'text-foreground group-focus-within/formula-cell:bg-primary/15',
+        !readOnly && 'cursor-text'
       )}
       data-ledger-error={cellResult.error ?? undefined}
       data-ledger-result={cellResult.display}
+      role="button"
+      tabIndex={readOnly ? -1 : 0}
       title={cellResult.formula}
+      onClick={focusCell}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          focusCell();
+        }
+      }}
     >
-      <span>= {cellResult.display}</span>
+      <span className="hidden group-focus-within/formula-cell:inline">= </span>
+      <span>{display}</span>
     </div>
   );
 }
@@ -1553,8 +1809,70 @@ export function LedgerTableCellElement(
       ? evaluation.cellByCoord.get(`${cellCoords.row}:${cellCoords.col}`)
       : undefined;
 
+  const isNumericCol = Boolean(
+    evaluation &&
+    cellCoords &&
+    evaluation.summaries[cellCoords.col]?.sum !== null &&
+    evaluation.summaries[cellCoords.col]?.sum !== undefined
+  );
+  const header =
+    evaluation && cellCoords
+      ? evaluation.columnHeaders[cellCoords.col]
+      : undefined;
+  const currencyCol = isCurrencyLedgerColumn(header);
+  const statusStyle =
+    !element.header &&
+    !cellResult?.isFormula &&
+    header &&
+    LEDGER_STATUS_COLUMN_RE.test(header) &&
+    cellResult?.display
+      ? LEDGER_STATUS_CHIP_STYLES[cellResult.display.trim().toLowerCase()]
+      : undefined;
+  const isCurrencyPlainNumber =
+    Boolean(cellResult) &&
+    !cellResult?.isFormula &&
+    !element.header &&
+    currencyCol &&
+    /^-?\d+(?:\.\d+)?$/u.test(cellResult?.display.trim() ?? '');
+
+  if (statusStyle && cellResult) {
+    return (
+      <TableCellElement
+        {...props}
+        className="group/formula-cell overflow-hidden [&:not(:focus-within)>div:not([data-ledger-status])]:sr-only"
+      >
+        {props.children}
+        <LedgerStatusChipDisplay
+          display={cellResult.display.trim()}
+          element={element}
+          style={statusStyle}
+        />
+      </TableCellElement>
+    );
+  }
+
+  if (isCurrencyPlainNumber && cellResult) {
+    return (
+      <TableCellElement
+        {...props}
+        className="group/formula-cell overflow-hidden text-right tabular-nums [&:not(:focus-within)>div:not([data-ledger-currency])]:sr-only"
+      >
+        {props.children}
+        <LedgerCurrencyDisplay
+          display={formatLedgerDisplayValue(cellResult.display, true)}
+          element={element}
+        />
+      </TableCellElement>
+    );
+  }
+
   if (!cellResult?.isFormula) {
-    return <TableCellElement {...props} />;
+    return (
+      <TableCellElement
+        {...props}
+        className={isNumericCol ? 'text-right tabular-nums' : undefined}
+      />
+    );
   }
 
   return (
@@ -1564,10 +1882,17 @@ export function LedgerTableCellElement(
         ...props.attributes,
         title: cellResult.formula,
       }}
-      className="overflow-hidden [&>div:not([data-ledger-result])]:truncate [&>div:not([data-ledger-result])]:font-mono [&>div:not([data-ledger-result])]:text-xs [&>div:not([data-ledger-result])]:text-muted-foreground"
+      className={cn(
+        'group/formula-cell overflow-hidden [&>div:not([data-ledger-result])]:truncate [&>div:not([data-ledger-result])]:font-mono [&>div:not([data-ledger-result])]:text-[11px] [&>div:not([data-ledger-result])]:text-muted-foreground sm:[&>div:not([data-ledger-result])]:text-xs [&:not(:focus-within)>div:not([data-ledger-result])]:sr-only',
+        isNumericCol && 'text-right'
+      )}
     >
       {props.children}
-      <LedgerFormulaResultBadge cellResult={cellResult} element={element} />
+      <LedgerFormulaResultBadge
+        cellResult={cellResult}
+        currency={currencyCol}
+        element={element}
+      />
     </TableCellElement>
   );
 }

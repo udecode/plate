@@ -24,6 +24,7 @@ import {
   ChevronRightIcon,
   LockIcon,
   MinusIcon,
+  MoreHorizontalIcon,
   PlusIcon,
   RotateCcwIcon,
   ShieldCheckIcon,
@@ -159,6 +160,15 @@ const GRID_COL_CLASSES: Readonly<Record<number, string>> = {
   2: 'grid-cols-1 sm:grid-cols-2',
   3: 'grid-cols-1 sm:grid-cols-3',
   4: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4',
+};
+
+const STATUS_PILL_CLASSES: Readonly<Record<string, string>> = {
+  Blocked:
+    'border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300',
+  Done: 'border border-transparent bg-muted text-muted-foreground hover:bg-muted/80',
+  'In progress':
+    'border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300',
+  'To do': 'border border-border bg-background text-foreground hover:bg-accent',
 };
 
 const BUTTON_SIZES = {
@@ -719,10 +729,31 @@ function LiveBlockChart({
         value: number;
       }>
     >;
+    format?: 'currency' | 'number';
     height?: number;
+    highlightLabel?: string;
     title?: string;
   }>;
 }) {
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const [measuredWidth, setMeasuredWidth] = React.useState<number | null>(null);
+
+  React.useEffect(() => {
+    const node = containerRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+
+    const update = () => {
+      const next = Math.round(node.clientWidth);
+      if (next > 0) setMeasuredWidth(next);
+    };
+
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+
+    return () => observer.disconnect();
+  }, []);
+
   const projection = React.useMemo(
     () =>
       explainerChartPointsToProjection(
@@ -737,6 +768,12 @@ function LiveBlockChart({
     [props.chartType, props.data, props.title]
   );
 
+  const chartWidth = measuredWidth ? Math.max(260, measuredWidth) : 640;
+  const chartHeight =
+    measuredWidth !== null && measuredWidth < 480
+      ? Math.min(props.height ?? 180, 180)
+      : (props.height ?? 220);
+
   return (
     <figure className="flex flex-col gap-1.5" data-slot="live-block-chart">
       {props.title ? (
@@ -744,18 +781,23 @@ function LiveBlockChart({
           {props.title}
         </figcaption>
       ) : null}
-      {projection.buckets.length > 0 ? (
-        <RecordsChartSvg
-          className="h-auto w-full"
-          height={props.height ?? 220}
-          projection={projection}
-          title={props.title}
-        />
-      ) : (
-        <div className="flex h-24 items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
-          No data yet
-        </div>
-      )}
+      <div ref={containerRef} className="w-full">
+        {projection.buckets.length > 0 ? (
+          <RecordsChartSvg
+            className="block h-auto w-full"
+            format={props.format}
+            height={chartHeight}
+            highlightLabel={props.highlightLabel}
+            projection={projection}
+            title={props.title}
+            width={chartWidth}
+          />
+        ) : (
+          <div className="flex h-24 items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
+            No data yet
+          </div>
+        )}
+      </div>
     </figure>
   );
 }
@@ -840,6 +882,7 @@ function DiagramBoardActions({
   return (
     <div className="flex shrink-0 items-center gap-0.5">
       <Button
+        aria-label="Sync to Board"
         className="h-6 gap-1 rounded-full px-2 text-xs text-muted-foreground"
         size="xs"
         title="Draw this flowchart on the board; synced shapes update in place"
@@ -850,10 +893,13 @@ function DiagramBoardActions({
         }
       >
         <ArrowDownToLineIcon className="size-3" />
-        Sync to Board
+        <span>
+          Sync<span className="hidden sm:inline"> to Board</span>
+        </span>
       </Button>
       {sourcePath && store ? (
         <Button
+          aria-label="Pull from Board"
           className="h-6 gap-1 rounded-full px-2 text-xs text-muted-foreground"
           size="xs"
           title="Rewrite this flowchart from the board's shapes and arrows"
@@ -866,7 +912,9 @@ function DiagramBoardActions({
           }}
         >
           <ArrowUpToLineIcon className="size-3" />
-          Pull from Board
+          <span>
+            Pull<span className="hidden sm:inline"> from Board</span>
+          </span>
         </Button>
       ) : null}
     </div>
@@ -904,6 +952,26 @@ function LiveBlockDiagram({
     return () => observer.disconnect();
   }, []);
 
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const [measuredWidth, setMeasuredWidth] = React.useState<number | null>(null);
+
+  React.useEffect(() => {
+    const node = containerRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+
+    const update = () => {
+      const next = Math.round(node.clientWidth);
+      if (next > 0) setMeasuredWidth(next);
+    };
+
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+
+    return () => observer.disconnect();
+  }, []);
+
+  const isNarrow = measuredWidth !== null && measuredWidth < 480;
   const isDark = resolvedTheme === 'dark' || domDark;
   const [boundStep, setBoundStep] = useBoundProp(
     props.activeStep,
@@ -914,31 +982,35 @@ function LiveBlockDiagram({
   const setStep = bindings?.activeStep ? setBoundStep : setLocalStep;
   const source = props.source ?? '';
   const isSvg = SVG_SOURCE_RE.test(source);
+  const displaySource =
+    !isSvg && isNarrow
+      ? source.replace(/^(\s*(?:flowchart|graph)\s+)LR\b/iu, '$1TD')
+      : source;
   const picture = React.useMemo(() => {
     // Validate against the live state every render: the source may come from state.
-    const checked = validateExplainerDiagramSource(source);
+    const checked = validateExplainerDiagramSource(displaySource);
 
     if (!checked.ok) return checked;
     if (isSvg) {
-      const svg = svgToSafeDataUrl(source);
+      const svg = svgToSafeDataUrl(displaySource);
 
       return svg.ok ? { ...svg, activeStepInfo: null, steps: [] } : svg;
     }
 
-    const rendered = renderMermaidFlowchartSvg(source, {
+    const rendered = renderMermaidFlowchartSvg(displaySource, {
       activeStep,
       nodeStatuses: props.nodeStatuses,
       theme: isDark ? 'dark' : 'light',
     });
 
     return rendered.ok ? { ...rendered, steps: rendered.ast.steps } : rendered;
-  }, [activeStep, isDark, isSvg, props.nodeStatuses, source]);
+  }, [activeStep, displaySource, isDark, isSvg, props.nodeStatuses]);
   const title = props.title ?? 'Interactive diagram';
 
   return (
     <figure className="flex flex-col gap-2" data-slot="live-block-diagram">
-      <div className="flex items-center justify-between gap-2">
-        <figcaption className="text-xs font-medium text-muted-foreground">
+      <div className="flex min-h-6 items-center justify-between gap-2">
+        <figcaption className="min-w-0 truncate text-xs font-medium text-muted-foreground">
           {title}
         </figcaption>
         {props.boardId && editor && !isSvg ? (
@@ -953,14 +1025,21 @@ function LiveBlockDiagram({
         ) : null}
       </div>
       {picture.ok ? (
-        <div className="flex justify-center overflow-hidden rounded-lg border bg-muted/20 p-3">
+        <div
+          ref={containerRef}
+          className="flex justify-center overflow-x-auto rounded-lg border bg-background p-1 sm:p-2"
+        >
           {/* oxlint-disable-next-line nextjs/no-img-element -- Sanitized SVG travels only as a data: URL in <img>, never inline markup. */}
           <img
             alt={title}
             className="h-auto max-w-full"
             draggable={false}
             src={picture.url}
-            style={{ maxHeight: props.height ?? 360 }}
+            style={{
+              maxHeight: isNarrow
+                ? Math.max(props.height ?? 360, 420)
+                : (props.height ?? 360),
+            }}
           />
         </div>
       ) : (
@@ -982,7 +1061,7 @@ function LiveBlockDiagram({
             >
               <ChevronLeftIcon className="size-3.5" />
             </Button>
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
               {picture.steps.map((step) => (
                 <button
                   key={step.index}
@@ -1118,22 +1197,48 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
       const isMinus = props.label === '-';
       const isPlus = props.label === '+';
       const isStepIcon = isMinus || isPlus;
+      const statusPillClass =
+        typeof props.label === 'string'
+          ? STATUS_PILL_CLASSES[props.label]
+          : undefined;
+      const isSelectTier =
+        typeof props.label === 'string' && props.label.startsWith('Select ');
 
       return (
         <Button
-          aria-label={isStepIcon ? props.label : undefined}
+          aria-label={isStepIcon || isSelectTier ? props.label : undefined}
           aria-pressed={props.active}
-          className={cn('shadow-none', isStepIcon && 'size-6 p-0')}
+          className={cn(
+            'shadow-none',
+            isStepIcon
+              ? 'size-8 p-0 sm:size-7'
+              : statusPillClass
+                ? cn('h-7 rounded-full px-2.5 text-xs', statusPillClass)
+                : (props.size ?? 'sm') === 'sm' && 'h-8 sm:h-7'
+          )}
           disabled={inert || props.disabled}
-          size={isStepIcon ? 'icon-xs' : BUTTON_SIZES[props.size ?? 'sm']}
+          size={isStepIcon ? 'icon-sm' : BUTTON_SIZES[props.size ?? 'sm']}
           type="button"
-          variant={props.variant ?? (props.active ? 'default' : 'outline')}
+          variant={
+            statusPillClass
+              ? 'ghost'
+              : (props.variant ?? (props.active ? 'default' : 'outline'))
+          }
           onClick={() => emit('press')}
         >
           {isMinus ? (
             <MinusIcon className="size-3" />
           ) : isPlus ? (
             <PlusIcon className="size-3" />
+          ) : isSelectTier ? (
+            <>
+              <span className="max-sm:group-data-[compact-cards=true]/tier-grid:hidden">
+                {props.label}
+              </span>
+              <span className="hidden max-sm:group-data-[compact-cards=true]/tier-grid:inline">
+                Select
+              </span>
+            </>
           ) : (
             props.label
           )}
@@ -1144,24 +1249,25 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
       <Card
         className={cn(
           'flex h-full flex-col gap-2 py-3.5 shadow-xs transition-colors',
+          'max-sm:group-data-[compact-cards=true]/tier-grid:h-auto max-sm:group-data-[compact-cards=true]/tier-grid:flex-row max-sm:group-data-[compact-cards=true]/tier-grid:items-center max-sm:group-data-[compact-cards=true]/tier-grid:justify-between max-sm:group-data-[compact-cards=true]/tier-grid:gap-2 max-sm:group-data-[compact-cards=true]/tier-grid:px-3 max-sm:group-data-[compact-cards=true]/tier-grid:py-2.5',
           props.active && 'border-primary ring-1 ring-primary/30',
           props.highlighted && !props.active && 'border-foreground/30'
         )}
         data-state={props.active ? 'active' : 'idle'}
       >
         {props.title || props.description ? (
-          <CardHeader className="gap-0.5 px-3.5">
+          <CardHeader className="gap-0.5 px-3.5 max-sm:group-data-[compact-cards=true]/tier-grid:min-w-0 max-sm:group-data-[compact-cards=true]/tier-grid:flex-1 max-sm:group-data-[compact-cards=true]/tier-grid:p-0">
             {props.title ? (
               <CardTitle className="text-sm">{props.title}</CardTitle>
             ) : null}
             {props.description ? (
-              <CardDescription className="text-xs">
+              <CardDescription className="text-xs max-sm:group-data-[compact-cards=true]/tier-grid:truncate">
                 {props.description}
               </CardDescription>
             ) : null}
           </CardHeader>
         ) : null}
-        <CardContent className="flex flex-1 flex-col gap-2 px-3.5 [&>button:last-child]:mt-auto [&>button:last-child]:w-full">
+        <CardContent className="flex flex-1 flex-col gap-2 px-3.5 max-sm:group-data-[compact-cards=true]/tier-grid:flex-none max-sm:group-data-[compact-cards=true]/tier-grid:flex-row max-sm:group-data-[compact-cards=true]/tier-grid:items-center max-sm:group-data-[compact-cards=true]/tier-grid:gap-2.5 max-sm:group-data-[compact-cards=true]/tier-grid:p-0 [&>button:last-child]:mt-auto [&>button:last-child]:w-full max-sm:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:mt-0 max-sm:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:w-auto max-sm:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:min-w-[84px] max-sm:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:px-3 max-sm:group-data-[compact-cards=true]/tier-grid:[&>p[data-bullet=true]]:hidden">
           {children}
         </CardContent>
       </Card>
@@ -1197,9 +1303,11 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
       <div
         className={cn(
           'grid',
+          props.columns === 3 && 'group/tier-grid',
           GRID_COL_CLASSES[props.columns ?? 2],
           GAP_CLASSES[props.gap ?? 'sm']
         )}
+        data-compact-cards={props.columns === 3 ? 'true' : undefined}
       >
         {children}
       </div>
@@ -1288,12 +1396,12 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
         {props.label ? (
           <span className="text-xs text-muted-foreground">{props.label}</span>
         ) : null}
-        <div className="flex flex-wrap items-baseline gap-x-1.5">
-          <span className="text-xl font-semibold tracking-tight tabular-nums">
+        <div className="flex flex-wrap items-baseline gap-x-1.5 max-sm:group-data-[compact-cards=true]/tier-grid:flex-col max-sm:group-data-[compact-cards=true]/tier-grid:items-end max-sm:group-data-[compact-cards=true]/tier-grid:leading-tight">
+          <span className="text-xl font-semibold tracking-tight tabular-nums max-sm:group-data-[compact-cards=true]/tier-grid:text-base">
             {props.value}
           </span>
           {props.caption ? (
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground max-sm:group-data-[compact-cards=true]/tier-grid:text-[10px]">
               {props.caption}
             </span>
           ) : null}
@@ -1405,11 +1513,11 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
             emit('change');
           }}
         >
-          <TabsList className="h-8">
+          <TabsList className="rounded-full bg-muted p-0.5 group-data-[orientation=horizontal]/tabs:h-8 sm:group-data-[orientation=horizontal]/tabs:h-7">
             {props.options.map((option) => (
               <TabsTrigger
                 key={option.value}
-                className="px-2.5 text-xs"
+                className="h-7 rounded-full px-2.5 text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs sm:h-6"
                 disabled={inert}
                 value={option.value}
               >
@@ -1427,10 +1535,13 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
         <p
           className={cn(
             'm-0! text-sm',
-            props.tone === 'muted' && 'text-xs text-muted-foreground',
+            isBullet && 'text-xs',
+            props.tone === 'muted' && 'text-muted-foreground',
+            props.tone === 'muted' && !isBullet && 'line-through',
             props.tone === 'strong' && 'leading-none font-medium tabular-nums',
             isBullet && 'flex items-start gap-1.5 leading-snug'
           )}
+          data-bullet={isBullet ? 'true' : undefined}
         >
           {isBullet ? (
             <>
@@ -1625,110 +1736,170 @@ export function LiveBlockElement(
         data-slot="live-block"
         data-state={pending ? 'pending' : mode}
       >
-        <div className="flex items-start justify-between gap-2 border-b px-3 py-2.5 sm:px-4">
-          <div className="min-w-0">
-            <div className="truncate text-sm font-semibold">{title}</div>
-            {spec?.subtitle ? (
-              <div className="truncate text-xs text-muted-foreground">
-                {spec.subtitle}
-              </div>
-            ) : null}
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5">
-            {hasWhatIf ? (
-              <Button
-                className="h-6 gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 text-xs text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-                size="xs"
-                title="These values are a local what-if scenario. The document is unchanged."
-                type="button"
-                variant="ghost"
-                onClick={store.resetWhatIf}
-              >
-                <RotateCcwIcon className="size-3" />
-                Reset scenario
-              </Button>
-            ) : null}
-            {pending ? (
-              <span className={pillClass}>Pending suggestion</span>
-            ) : locked ? (
-              <span className={pillClass}>
-                <LockIcon className="size-3" />
-                Locked · Personal
-              </span>
-            ) : canEdit ? (
-              <Button
-                className="h-6 gap-1 rounded-full px-2 text-[11px] text-muted-foreground"
-                size="xs"
-                title={
-                  stateMode === 'document'
-                    ? 'Everyone sees the same values. Switch to keep changes on this device.'
-                    : 'Changes stay on this device. Switch to share them.'
-                }
-                type="button"
-                variant="ghost"
-                onClick={() =>
-                  editor.update((tx) =>
-                    tx.nodes.set(
-                      {
-                        stateMode:
-                          stateMode === 'document' ? 'local' : 'document',
-                      },
-                      { at: element }
-                    )
-                  )
-                }
-              >
-                {stateMode === 'document' ? (
-                  <UsersIcon className="size-3" />
-                ) : (
-                  <UserIcon className="size-3" />
-                )}
-                {stateMode === 'document' ? 'Collaborative' : 'Personal'}
-              </Button>
-            ) : (
-              <span className={pillClass}>
-                {stateMode === 'document' ? 'Collaborative' : 'Personal'}
-              </span>
-            )}
-            <Popover>
-              <PopoverTrigger asChild>
+        <div className="flex flex-col gap-0.5 border-b px-3 py-2.5 sm:px-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 truncate text-sm font-semibold">
+              {title}
+            </div>
+            <div className="flex shrink-0 items-center gap-0.5">
+              {hasWhatIf ? (
                 <Button
-                  aria-label="How this block stays safe"
-                  className="size-6 rounded-full text-muted-foreground"
-                  size="icon-xs"
+                  className="h-6 gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 text-xs text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                  size="xs"
+                  title="These values are a local what-if scenario. The document is unchanged."
                   type="button"
                   variant="ghost"
+                  onClick={store.resetWhatIf}
                 >
-                  <ShieldCheckIcon className="size-3.5" />
+                  <RotateCcwIcon className="size-3" />
+                  Reset scenario
                 </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-64 p-3 text-xs">
-                <div className="mb-1 flex items-center gap-1.5 font-semibold">
-                  <ShieldCheckIcon className="size-3.5 text-foreground" />
-                  CSP-safe
-                </div>
-                <p className="text-muted-foreground">
-                  Rendered from a sanitized JSON spec: allowlisted components,
-                  checked URLs, and no scripts or eval. Values save to the
-                  document, so undo and collaboration just work.
-                </p>
-              </PopoverContent>
-            </Popover>
-            {canEdit && !locked ? (
-              <Button
-                aria-label="Remove block"
-                className="hidden size-6 rounded-full text-muted-foreground group-focus-within/live-block:inline-flex group-hover/live-block:inline-flex focus-visible:inline-flex max-sm:inline-flex pointer-coarse:inline-flex"
-                size="icon-xs"
-                type="button"
-                variant="ghost"
-                onClick={() =>
-                  editor.update((tx) => tx.nodes.remove({ at: element }))
-                }
-              >
-                <Trash2Icon className="size-3.5" />
-              </Button>
-            ) : null}
+              ) : null}
+              {pending ? (
+                <span className={pillClass}>Pending suggestion</span>
+              ) : locked ? (
+                <span className={pillClass}>
+                  <LockIcon className="size-3" />
+                  Locked · Personal
+                </span>
+              ) : canEdit ? (
+                <Button
+                  aria-label={
+                    stateMode === 'document' ? 'Collaborative' : 'Personal'
+                  }
+                  className="h-6 gap-1 rounded-full px-2 text-[11px] text-muted-foreground"
+                  size="xs"
+                  title={
+                    stateMode === 'document'
+                      ? 'Everyone sees the same values. Switch to keep changes on this device.'
+                      : 'Changes stay on this device. Switch to share them.'
+                  }
+                  type="button"
+                  variant="ghost"
+                  onClick={() =>
+                    editor.update((tx) =>
+                      tx.nodes.set(
+                        {
+                          stateMode:
+                            stateMode === 'document' ? 'local' : 'document',
+                        },
+                        { at: element }
+                      )
+                    )
+                  }
+                >
+                  {stateMode === 'document' ? (
+                    <UsersIcon className="size-3" />
+                  ) : (
+                    <UserIcon className="size-3" />
+                  )}
+                  {stateMode === 'document' ? (
+                    <span>
+                      Collab<span className="hidden sm:inline">orative</span>
+                    </span>
+                  ) : (
+                    <span>Personal</span>
+                  )}
+                </Button>
+              ) : (
+                <span
+                  aria-label={
+                    readOnly && mode === 'local'
+                      ? 'What-if'
+                      : stateMode === 'document'
+                        ? 'Collaborative'
+                        : 'Personal'
+                  }
+                  className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground"
+                  title={
+                    readOnly && mode === 'local'
+                      ? 'What-if mode: changes stay local and leave the document unchanged.'
+                      : undefined
+                  }
+                >
+                  {readOnly && mode === 'local' ? (
+                    <>
+                      <UserIcon className="size-3" />
+                      <span>What-if</span>
+                    </>
+                  ) : (
+                    <>
+                      {stateMode === 'document' ? (
+                        <UsersIcon className="size-3" />
+                      ) : (
+                        <UserIcon className="size-3" />
+                      )}
+                      {stateMode === 'document' ? (
+                        <span>
+                          Collab
+                          <span className="hidden sm:inline">orative</span>
+                        </span>
+                      ) : (
+                        <span>Personal</span>
+                      )}
+                    </>
+                  )}
+                </span>
+              )}
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    aria-label="How this block stays safe"
+                    className="size-6 rounded-full text-muted-foreground"
+                    size="icon-xs"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <ShieldCheckIcon className="size-3.5" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-64 p-3 text-xs">
+                  <div className="mb-1 flex items-center gap-1.5 font-semibold">
+                    <ShieldCheckIcon className="size-3.5 text-foreground" />
+                    CSP-safe
+                  </div>
+                  <p className="text-muted-foreground">
+                    Rendered from a sanitized JSON spec: allowlisted components,
+                    checked URLs, and no scripts or eval. Values save to the
+                    document, so undo and collaboration just work.
+                  </p>
+                </PopoverContent>
+              </Popover>
+              {canEdit && !locked ? (
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button
+                      aria-label="Block actions"
+                      className="size-6 rounded-full text-muted-foreground"
+                      size="icon-xs"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <MoreHorizontalIcon className="size-3.5" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-40 p-1">
+                    <button
+                      aria-label="Remove block"
+                      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-xs text-destructive transition-colors hover:bg-accent"
+                      type="button"
+                      onClick={() =>
+                        editor.update((tx) => tx.nodes.remove({ at: element }))
+                      }
+                    >
+                      <Trash2Icon className="size-3.5" />
+                      Remove block
+                    </button>
+                  </PopoverContent>
+                </Popover>
+              ) : null}
+            </div>
           </div>
+          {spec?.subtitle ? (
+            <div className="text-xs text-pretty text-muted-foreground">
+              {spec.subtitle}
+            </div>
+          ) : null}
         </div>
         <div className="p-3 sm:p-4">
           {spec ? (

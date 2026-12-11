@@ -58,7 +58,9 @@ export const geoOutline = (
   }>
 ) => {
   if (geo === 'rectangle') {
-    return <rect height={height} vectorEffect={vectorEffect} width={width} />;
+    return (
+      <rect height={height} rx={8} vectorEffect={vectorEffect} width={width} />
+    );
   }
   if (geo === 'ellipse') {
     return (
