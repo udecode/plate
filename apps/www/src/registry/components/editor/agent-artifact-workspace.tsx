@@ -83,7 +83,11 @@ import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { parseHtml } from 'platejs/html';
-import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
+import {
+  MarkdownPlugin,
+  parseMarkdown,
+  serializeMarkdown,
+} from 'platejs/markdown';
 import {
   type Editor,
   EditorContent,
@@ -92,6 +96,10 @@ import {
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import * as React from 'react';
+import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
+import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -413,7 +421,21 @@ const DIFF_PLUGINS = [
   ArtifactDesignPlugin,
 ];
 
-const CHAT_MARKDOWN_PLUGINS = [...BaseEditorKit, InertRemoteMediaPlugin];
+// Disable single-dollar inline math so currency values ($18, $432) never parse as LaTeX.
+const CHAT_MARKDOWN_PLUGINS = [
+  ...BaseEditorKit,
+  MarkdownPlugin.configure({
+    initialState: {
+      remarkPlugins: [
+        [remarkMath, { singleDollarTextMath: false }],
+        remarkGfm,
+        remarkCjkFriendly,
+        remarkCjkFriendlyGfmStrikethrough,
+      ],
+    },
+  }),
+  InertRemoteMediaPlugin,
+];
 
 // The design inspector styles one frame around the artifact content.
 const FRAME_ID = 'artifact-frame';
