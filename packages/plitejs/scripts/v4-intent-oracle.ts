@@ -3,12 +3,19 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { ChangeDraft } from '../src/core/change/builder';
 import {
+  attachHeuristicV4Steps,
+  attachV4Steps,
   bindV4DocumentChange,
+  createLazyInverseDocumentChange,
+  createRegisterDocumentChange,
   createV4DocumentChange,
   DocumentChange,
+  filterDocumentChangeRegisterKeys,
   getAuthoritativeV4Steps,
   getDocumentChangeLazyBefore,
+  getV4RecordSteps,
   getV4Steps,
+  hasAuthoritativeV4Source,
   withDocumentChangeRecords,
 } from '../src/core/change/document-change';
 import {
@@ -22,6 +29,11 @@ import {
   elementStreamLength,
   isTextBearingElement,
 } from '../src/core/change/v4/apply';
+import {
+  type DeferredV4Op,
+  replayDeferredV4Ops,
+} from '../src/core/change/v4/builder-recorder';
+import { extractV4Between } from '../src/core/change/v4/extract';
 import { invertV4Steps } from '../src/core/change/v4/invert';
 import { registerRootSourceIdLookup } from '../src/core/change/v4/lower';
 import {
@@ -37,7 +49,10 @@ import {
   applyPropDeltaToRecord,
   assertV4Step,
   invertPropDelta,
+  readV4BuilderFallbackDiffs,
+  resetV4BuilderFallbackDiffs,
   V4_REGISTER_SET,
+  type V4Place,
   type V4PropDelta,
   type V4RecordPropDelta,
   type V4Step,
@@ -3297,10 +3312,975 @@ const checkRelapseInvariants = () => {
       'draft-track must invalidate when resume(checkpoint) rewrites draft history'
     );
   }
+
+  // 13. Cut 1 regression guards: V4Carrier, RegisterCarrier, 5 live cracks.
+  {
+    // Crack #1: recordSetNode filling pending ID (id-only, id+props, nested).
+    resetV4BuilderFallbackDiffs();
+    const guardBase: JsonEditorValue = { children: [p('p1', 'hello')] };
+    const draft = new ChangeDraft(guardBase, { preparationAuthority: {} });
+
+    draft.insertNode('main', [1], { children: [{ text: 'world' }], type: 'p' });
+    draft.setNode('main', [1], { id: 'p2' }, {});
+    draft.insertNode('main', [2], { children: [{ text: 'two' }], type: 'p' });
+    draft.setNode('main', [2], { align: 'center', id: 'p3' }, {});
+    draft.insertNode('main', [3], {
+      children: [{ children: [{ text: 'nested' }], type: 'p' }],
+      type: 'blockquote',
+    });
+    draft.setNode('main', [3], { id: 'bq1' }, {});
+    draft.setNode('main', [3, 0], { id: 'p4' }, {});
+
+    const steps = getAuthoritativeV4Steps(draft.change);
+
+    assert.ok(
+      steps !== null,
+      'pending-ID setNode fills must stay authoritative'
+    );
+    assert.equal(readV4BuilderFallbackDiffs(), 0);
+    assert.deepEqual(applyV4Steps(guardBase, steps), draft.value);
+
+    // Crack #3: ensureMaterializedState must preserve RegisterCarrier override.
+    const lazyForward = createRegisterDocumentChange([
+      {
+        action: 'put',
+        id: 'k1',
+        op: 'patch_record',
+        record: { value: 'v1' },
+        recordSet: V4_REGISTER_SET,
+        writeId: 'w1',
+      },
+      {
+        action: 'put',
+        id: 'k2',
+        op: 'patch_record',
+        record: { value: 'v2' },
+        recordSet: V4_REGISTER_SET,
+        writeId: 'w2',
+      },
+    ]);
+    const lazyInv = createLazyInverseDocumentChange({
+      after: guardBase,
+      before: guardBase,
+      forward: lazyForward,
+      materialize: () => {
+        const d = new ChangeDraft(guardBase);
+
+        d.insertText('main', [0, 0], 0, 'Z');
+        const withRegs = d.change.compose(lazyForward, guardBase);
+
+        return filterDocumentChangeRegisterKeys(
+          withRegs,
+          (key) => key === 'k1'
+        );
+      },
+    });
+    // Force ensureMaterializedState on the lazy inverse, then verify the
+    // RegisterCarrier override survives materialization and subsequent compose.
+    const materializedAfter = lazyInv.apply(guardBase);
+    const regSteps = getV4RecordSteps(lazyInv);
+
+    assert.equal(regSteps.length, 1);
+    assert.equal(regSteps[0]?.id, 'k1');
+    const composedSteps = getV4Steps(
+      lazyInv.compose(
+        createV4DocumentChange([
+          { offset: 0, op: 'insert_text', target: 'p1', text: '!' },
+        ]),
+        materializedAfter
+      )
+    );
+
+    assert.ok(composedSteps !== null);
+    assert.deepEqual(
+      composedSteps.filter((s) => s.op === 'patch_record').map((s) => s.id),
+      ['k1']
+    );
+
+    // Crack #4: attachHeuristicV4Steps must never stamp authoritative.
+    const heurTarget = DocumentChange.between(guardBase, {
+      children: [p('p1', 'hello!')],
+    });
+    const extracted = extractV4Between(guardBase, {
+      children: [p('p1', 'hello!')],
+    });
+
+    attachHeuristicV4Steps(heurTarget, extracted);
+    assert.equal(hasAuthoritativeV4Source(heurTarget), false);
+    assert.equal(getAuthoritativeV4Steps(heurTarget), null);
+    assert.deepEqual(getV4Steps(heurTarget), extracted);
+
+    // Crack #5a: >256-unit paragraph must not align existing text onto authored:insert.
+    const repeated = 'abcd '.repeat(64);
+    const longBefore: JsonEditorValue = {
+      children: [{ children: [{ text: repeated }], id: 'lp1', type: 'p' }],
+    };
+    const authoredIns = [{ id: 'sug1', kind: 'insert' }];
+    const longAfter: JsonEditorValue = {
+      children: [
+        {
+          children: [
+            { authored: authoredIns, text: 'abcd '.repeat(30) },
+            { text: repeated },
+          ],
+          id: 'lp1',
+          type: 'p',
+        },
+      ],
+    };
+    const longSteps = extractV4Between(longBefore, longAfter);
+
+    assert.deepEqual(applyV4Steps(longBefore, longSteps), longAfter);
+    assert.equal(
+      longSteps.some(
+        (step) =>
+          step.op === 'format_text' &&
+          (step.set?.authored !== undefined || step.add?.authored !== undefined)
+      ),
+      false,
+      '>256-unit extract must not align existing text onto authored:insert via format_text'
+    );
+
+    // Crack #5b: D > 1024 edit on >256-unit paragraph must preserve format_text.
+    const bigPre = 'alpha beta gamma '.repeat(40);
+    const bigSpan = 'delta epsilon zeta '.repeat(20);
+    const bigSuf = 'theta iota kappa '.repeat(40);
+    const hugePaste = 'INSERTED_PAYLOAD_'.repeat(90);
+    const bigBefore: JsonEditorValue = {
+      children: [
+        {
+          children: [{ text: bigPre + bigSpan + bigSuf }],
+          id: 'bp1',
+          type: 'p',
+        },
+      ],
+    };
+    const bigAfter: JsonEditorValue = {
+      children: [
+        {
+          children: [
+            { text: bigPre + hugePaste },
+            { bold: true, text: bigSpan },
+            { text: bigSuf },
+          ],
+          id: 'bp1',
+          type: 'p',
+        },
+      ],
+    };
+    const bigSteps = extractV4Between(bigBefore, bigAfter);
+
+    assert.deepEqual(applyV4Steps(bigBefore, bigSteps), bigAfter);
+    assert.equal(
+      bigSteps.some(
+        (step) => step.op === 'format_text' && step.set?.bold === true
+      ),
+      true,
+      'D > 1024 edit must still emit format_text on surviving formatted span'
+    );
+
+    // Defect #2 regression: reordered nested ID fills inside an identified
+    // container must patch each child's original insertion payload, never swap.
+    {
+      resetV4BuilderFallbackDiffs();
+      const nestedBase: JsonEditorValue = { children: [p('root0', 'base')] };
+      const nestedDraft = new ChangeDraft(nestedBase, {
+        preparationAuthority: {},
+      });
+
+      nestedDraft.insertNode('main', [1], {
+        children: [
+          { children: [{ text: 'first-pending' }], type: 'p' },
+          { children: [{ text: 'second-pending' }], type: 'p' },
+          { children: [{ text: 'anchor-sibling' }], id: 'sib1', type: 'p' },
+        ],
+        id: 'bq_nest',
+        type: 'blockquote',
+      });
+      // Insert a sibling before the pending children and move sib1 to index 0,
+      // shifting live paths of both pending children before filling their IDs.
+      nestedDraft.insertNode('main', [1, 0], p('sib0', 'inserted-before'));
+      nestedDraft.moveNode('main', [1, 3], [1, 0]);
+      // Live children of bq_nest are now: [sib1, sib0, first-pending, second-pending].
+      nestedDraft.setNode('main', [1, 2], { id: 'child_first' }, {});
+      nestedDraft.setNode('main', [1, 3], { id: 'child_second' }, {});
+
+      const nestedSteps = getAuthoritativeV4Steps(nestedDraft.change);
+
+      assert.ok(
+        nestedSteps !== null,
+        'reordered nested ID fills must stay authoritative'
+      );
+      assert.equal(readV4BuilderFallbackDiffs(), 0);
+      assert.equal(nestedSteps.some(stepHasUnresolvedPendingId), false);
+      assert.deepEqual(
+        applyV4Steps(nestedBase, nestedSteps),
+        nestedDraft.value,
+        'reordered nested ID fills must not swap child identities'
+      );
+    }
+
+    // Defect #3 regression: cross-step ID-fill slices, empty [k, k) slices,
+    // and thrown-op cache invalidation in replayDeferredV4Ops.
+    {
+      const sliceBase: JsonEditorValue = { children: [p('sp0', 'hello')] };
+      const sliceDraft = new ChangeDraft(sliceBase, {
+        preparationAuthority: {},
+      });
+
+      sliceDraft.insertNode('main', [1], {
+        children: [{ text: 'new' }],
+        type: 'p',
+      });
+      sliceDraft.setNode('main', [1], { align: 'center', id: 'sp1' }, {});
+      sliceDraft.insertText('main', [1, 0], 3, '!');
+
+      const sliceStepValues: Array<{
+        after: JsonEditorValue;
+        before: JsonEditorValue;
+        change: DocumentChange;
+      }> = [];
+      let sliceCursor = sliceBase;
+
+      for (const stepChange of sliceDraft.steps) {
+        const nextVal = stepChange.apply(sliceCursor);
+
+        sliceStepValues.push({
+          after: nextVal,
+          before: sliceCursor,
+          change: stepChange,
+        });
+        sliceCursor = nextVal;
+      }
+
+      // Read in reverse order to exercise cache warming + toOp < cache.nextOp.
+      const step2V4 = getAuthoritativeV4Steps(sliceStepValues[2].change);
+
+      assert.ok(step2V4 !== null);
+      assert.deepEqual(
+        applyV4Steps(sliceStepValues[2].before, step2V4),
+        sliceStepValues[2].after
+      );
+      // Step 1 mutated step 0 via resolvePendingIdAt: it must not return an
+      // authoritative set_props targeting an ID absent from step 1's before-state.
+      assert.equal(
+        getAuthoritativeV4Steps(sliceStepValues[1].change),
+        null,
+        'cross-step ID-fill slice must return null instead of dangling set_props'
+      );
+      assert.equal(getAuthoritativeV4Steps(sliceStepValues[0].change), null);
+      const fullSliceV4 = getAuthoritativeV4Steps(sliceDraft.change);
+
+      assert.ok(fullSliceV4 !== null);
+      assert.deepEqual(applyV4Steps(sliceBase, fullSliceV4), sliceDraft.value);
+
+      // Empty [k, k) slices must always return [] even after cache.nextOp > k.
+      const ops: DeferredV4Op[] = [
+        (r) =>
+          r.appendRaw([
+            { offset: 0, op: 'insert_text', target: 'sp0', text: 'A' },
+          ]),
+        (r) =>
+          r.appendRaw([
+            { offset: 1, op: 'insert_text', target: 'sp0', text: 'B' },
+          ]),
+      ];
+
+      assert.deepEqual(replayDeferredV4Ops(ops, 0, 0), []);
+      assert.deepEqual(replayDeferredV4Ops(ops, 0, 2)?.length, 2);
+      assert.deepEqual(replayDeferredV4Ops(ops, 1, 1), []);
+      assert.deepEqual(replayDeferredV4Ops(ops, 2, 2), []);
+
+      // Throwing op must invalidate cache without retaining half-applied steps.
+      let shouldThrow = true;
+      const throwingOps: DeferredV4Op[] = [
+        (r) =>
+          r.appendRaw([
+            { offset: 0, op: 'insert_text', target: 'sp0', text: 'X' },
+          ]),
+        (r) => {
+          r.appendRaw([
+            { offset: 1, op: 'insert_text', target: 'sp0', text: 'Y' },
+          ]);
+          if (shouldThrow) throw new Error('boom');
+        },
+      ];
+
+      assert.throws(() => replayDeferredV4Ops(throwingOps, 0, 2), /boom/);
+      shouldThrow = false;
+      const recovered = replayDeferredV4Ops(throwingOps, 0, 2);
+
+      assert.equal(
+        recovered?.length,
+        2,
+        'thrown op must not leave duplicate half-applied steps in cache'
+      );
+    }
+
+    // Defect #4 regression: >256 single exact char across a 300-char shift must
+    // preserve surviving chars under rebaseV4Changes, and <=256 sub-gaps inside
+    // >256 paragraphs must not align existing text onto authored:insert.
+    {
+      const shiftBody = 'abc'.repeat(100);
+      const shiftBefore: JsonEditorValue = {
+        children: [p('sh1', `Z${shiftBody}`)],
+      };
+      const shiftAfterA: JsonEditorValue = {
+        children: [
+          {
+            children: [{ bold: true, text: shiftBody }, { text: 'Z' }],
+            id: 'sh1',
+            type: 'p',
+          },
+        ],
+      };
+      const stepsA = extractV4Between(shiftBefore, shiftAfterA);
+
+      assert.deepEqual(applyV4Steps(shiftBefore, stepsA), shiftAfterA);
+      const stepsB: readonly V4Step[] = [
+        { offset: 151, op: 'insert_text', target: 'sh1', text: 'WORLD' },
+      ];
+      const rebased = rebaseV4Changes(shiftBefore, stepsA, stepsB);
+
+      assert.equal(rebased.ok, true);
+      if (!rebased.ok) throw new Error('expected ok rebase');
+      const converged = applyV4Steps(shiftAfterA, rebased.bPrime);
+      const convergedText = (converged.children[0] as JsonElementNode).children
+        .map((c) => ('text' in c ? c.text : ''))
+        .join('');
+
+      assert.equal(
+        convergedText.includes('WORLD'),
+        true,
+        '>256 exact-anchor shift must preserve concurrent edit under rebaseV4Changes'
+      );
+
+      // Short gap (<=256) inside a >256 paragraph with newly gained authored:insert.
+      const subGapBefore: JsonEditorValue = {
+        children: [p('sg1', `${'A'.repeat(200)}foo${'B'.repeat(200)}`)],
+      };
+      const subGapAfter: JsonEditorValue = {
+        children: [
+          {
+            children: [
+              { text: `X${'A'.repeat(200)}` },
+              { authored: [{ id: 's2', kind: 'insert' }], text: 'foo' },
+              { text: `${'B'.repeat(200)}Y` },
+            ],
+            id: 'sg1',
+            type: 'p',
+          },
+        ],
+      };
+      const subGapSteps = extractV4Between(subGapBefore, subGapAfter);
+
+      assert.deepEqual(applyV4Steps(subGapBefore, subGapSteps), subGapAfter);
+      assert.equal(
+        subGapSteps.some(
+          (step) =>
+            step.op === 'format_text' &&
+            (step.set?.authored !== undefined ||
+              step.add?.authored !== undefined)
+        ),
+        false,
+        '<=256 sub-gap inside >256 paragraph must not align existing text onto authored:insert'
+      );
+    }
+
+    // Defect #5 regression: attachV4Steps / attachHeuristicV4Steps without
+    // mergeRegisters must synchronize state.registers so getV4RecordSteps matches.
+    {
+      const regChange = createRegisterDocumentChange([
+        {
+          action: 'put',
+          id: 'stale_key',
+          op: 'patch_record',
+          record: { value: 1 },
+          recordSet: V4_REGISTER_SET,
+          writeId: 'w_stale',
+        },
+      ]);
+      const baseDraft = new ChangeDraft(guardBase);
+
+      baseDraft.insertText('main', [0, 0], 0, '!');
+      const withReg = baseDraft.change.compose(regChange, guardBase);
+
+      assert.equal(getV4RecordSteps(withReg).length, 1);
+      attachV4Steps(withReg, [
+        { offset: 0, op: 'insert_text', target: 'p1', text: '!' },
+      ]);
+      assert.deepEqual(
+        getV4RecordSteps(withReg),
+        [],
+        'attachV4Steps overwrite without mergeRegisters must clear stale registers'
+      );
+      attachHeuristicV4Steps(withReg, [
+        { offset: 0, op: 'insert_text', target: 'p1', text: '!' },
+        {
+          action: 'put',
+          id: 'fresh_key',
+          op: 'patch_record',
+          record: { value: 2 },
+          recordSet: V4_REGISTER_SET,
+          writeId: 'w_fresh',
+        },
+      ]);
+      assert.deepEqual(
+        getV4RecordSteps(withReg).map((s) => s.id),
+        ['fresh_key'],
+        'attachHeuristicV4Steps overwrite without mergeRegisters must sync new registers'
+      );
+    }
+  }
+};
+
+const allElementsHaveIds = (nodes: readonly JsonNode[]): boolean =>
+  nodes.every(
+    (node) =>
+      !isElementNode(node) ||
+      (typeof node.id === 'string' &&
+        node.id.length > 0 &&
+        allElementsHaveIds(node.children))
+  );
+
+const coalesceAdjacentTextLeaves = (
+  nodes: readonly JsonNode[]
+): readonly JsonNode[] => {
+  const out: JsonNode[] = [];
+
+  for (const node of nodes) {
+    if (isElementNode(node)) {
+      out.push({
+        ...node,
+        children: coalesceAdjacentTextLeaves(node.children),
+      });
+      continue;
+    }
+    const prev = out.at(-1);
+
+    if (prev && !isElementNode(prev)) {
+      const { text: prevText, ...prevMarks } = prev;
+      const { text: curText, ...curMarks } = node;
+
+      if (isDeepStrictEqual(prevMarks, curMarks)) {
+        out[out.length - 1] = { ...prevMarks, text: prevText + curText };
+        continue;
+      }
+    }
+    out.push(node);
+  }
+
+  return out;
+};
+
+const isPendingOrEmptyId = (id: unknown): boolean =>
+  typeof id !== 'string' || id.length === 0 || id.startsWith('\0v4-pending:');
+
+const nodeHasUnresolvedPendingId = (node: JsonNode): boolean => {
+  if (!isElementNode(node)) return false;
+  if (isPendingOrEmptyId(node.id)) return true;
+
+  return node.children.some(nodeHasUnresolvedPendingId);
+};
+
+const placeHasUnresolvedPendingId = (place: V4Place): boolean =>
+  'id' in place && isPendingOrEmptyId(place.id);
+
+const stepHasUnresolvedPendingId = (step: V4Step): boolean => {
+  switch (step.op) {
+    case 'insert_text':
+    case 'delete_text':
+    case 'format_text': {
+      return isPendingOrEmptyId(step.target);
+    }
+    case 'insert_node': {
+      return (
+        nodeHasUnresolvedPendingId(step.node) ||
+        placeHasUnresolvedPendingId(step.to)
+      );
+    }
+    case 'remove_node':
+    case 'set_props': {
+      return isPendingOrEmptyId(step.id);
+    }
+    case 'move_node': {
+      return (
+        isPendingOrEmptyId(step.id) || placeHasUnresolvedPendingId(step.to)
+      );
+    }
+    case 'split_node': {
+      return isPendingOrEmptyId(step.id) || isPendingOrEmptyId(step.newId);
+    }
+    case 'join_nodes': {
+      return isPendingOrEmptyId(step.source) || isPendingOrEmptyId(step.target);
+    }
+    case 'wrap_inline': {
+      return (
+        isPendingOrEmptyId(step.target) || nodeHasUnresolvedPendingId(step.node)
+      );
+    }
+    case 'unwrap_inline': {
+      return isPendingOrEmptyId(step.id) || isPendingOrEmptyId(step.parent);
+    }
+    case 'create_root':
+    case 'delete_root':
+    case 'patch_record': {
+      return false;
+    }
+    default: {
+      const exhaustive: never = step;
+
+      return Boolean(exhaustive);
+    }
+  }
+};
+
+const runChangeDraftV4ParityFuzz = (
+  seeds: number
+): Readonly<{ checked: number; opsApplied: number }> => {
+  let opsApplied = 0;
+
+  for (let seed = 1; seed <= seeds; seed += 1) {
+    let rng = (seed * 0x9e_37_79_b9) >>> 0;
+    const nextInt = (max: number) => {
+      rng = (Math.imul(rng, 1_664_525) + 1_013_904_223) >>> 0;
+      return rng % max;
+    };
+
+    let idCounter = 0;
+    const mintId = (prefix: string) => `${prefix}_${seed}_${(idCounter += 1)}`;
+    const base: JsonEditorValue = {
+      children: [
+        p(mintId('p'), 'alpha beta'),
+        p(mintId('p'), 'gamma delta'),
+        p(mintId('p'), 'epsilon'),
+      ],
+    };
+    let draft = new ChangeDraft(base, { preparationAuthority: {} });
+    const totalOps = 6 + nextInt(9);
+
+    const mergeAdjacentIdenticalLeaves = (
+      targetDraft: ChangeDraft,
+      blockIdx: number
+    ) => {
+      for (;;) {
+        const block = targetDraft.value.children[blockIdx];
+
+        if (!block || !isElementNode(block)) return;
+        let merged = false;
+
+        for (let i = 1; i < block.children.length; i += 1) {
+          const prev = block.children[i - 1] as Record<string, unknown>;
+          const cur = block.children[i] as Record<string, unknown>;
+
+          if (
+            typeof prev.text === 'string' &&
+            typeof cur.text === 'string' &&
+            Boolean(prev.bold) === Boolean(cur.bold) &&
+            Boolean(prev.italic) === Boolean(cur.italic)
+          ) {
+            targetDraft.mergeNode('main', [blockIdx, i]);
+            merged = true;
+            break;
+          }
+        }
+        if (!merged) return;
+      }
+    };
+
+    const applyRandomOp = (targetDraft: ChangeDraft) => {
+      const blocks = targetDraft.value.children;
+      const topParagraphs: number[] = [];
+      const topContainers: number[] = [];
+
+      for (let i = 0; i < blocks.length; i += 1) {
+        const block = blocks[i];
+
+        if (!isElementNode(block)) continue;
+        if (block.type === 'paragraph') topParagraphs.push(i);
+        else if (block.type === 'blockquote') topContainers.push(i);
+      }
+
+      const choice = nextInt(11);
+
+      if (choice === 0 && topParagraphs.length > 0) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+        const block = blocks[idx] as JsonElementNode;
+        const leafIdx = nextInt(block.children.length);
+        const leaf = block.children[leafIdx] as { text: string };
+        const offset = nextInt(leaf.text.length + 1);
+
+        targetDraft.insertText('main', [idx, leafIdx], offset, 'xy');
+        return;
+      }
+      if (choice === 1 && topParagraphs.length > 0) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+        const block = blocks[idx] as JsonElementNode;
+        const leafIdx = nextInt(block.children.length);
+        const leaf = block.children[leafIdx] as { text: string };
+
+        if (leaf.text.length > 0) {
+          const start = nextInt(leaf.text.length);
+          const len = 1 + nextInt(Math.min(3, leaf.text.length - start));
+
+          if (block.children.length > 1 && len === leaf.text.length) {
+            targetDraft.removeNode('main', [idx, leafIdx]);
+            mergeAdjacentIdenticalLeaves(targetDraft, idx);
+          } else {
+            targetDraft.removeText(
+              'main',
+              [idx, leafIdx],
+              start,
+              leaf.text.slice(start, start + len)
+            );
+          }
+          return;
+        }
+      }
+      if (choice === 2 && topParagraphs.length > 0) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+        const block = blocks[idx] as JsonElementNode;
+        const leafIdx = nextInt(block.children.length);
+        const leaf = block.children[leafIdx] as {
+          bold?: boolean;
+          italic?: boolean;
+          text: string;
+        };
+
+        if (leaf.text.length > 0) {
+          const start = nextInt(leaf.text.length);
+          const end = start + 1 + nextInt(leaf.text.length - start);
+          const markKey = nextInt(2) === 0 ? 'bold' : 'italic';
+          const prevVal = leaf[markKey];
+
+          targetDraft.splitAndSetTextMarks(
+            'main',
+            [idx, leafIdx],
+            start,
+            end,
+            prevVal ? { [markKey]: undefined } : { [markKey]: true },
+            prevVal ? { [markKey]: prevVal } : {}
+          );
+          mergeAdjacentIdenticalLeaves(targetDraft, idx);
+          return;
+        }
+      }
+      if (choice === 3) {
+        // Pending-ID insert + setNode ID fill (both id-only and id+prop).
+        const at = nextInt(blocks.length + 1);
+        const nested = nextInt(3) === 0;
+
+        if (nested) {
+          targetDraft.insertNode('main', [at], {
+            children: [{ children: [{ text: 'nest' }], type: 'paragraph' }],
+            type: 'blockquote',
+          });
+          targetDraft.setNode('main', [at], { id: mintId('bq') }, {});
+          targetDraft.setNode(
+            'main',
+            [at, 0],
+            { align: 'right', id: mintId('np') },
+            {}
+          );
+        } else {
+          targetDraft.insertNode('main', [at], {
+            children: [{ text: 'pend' }],
+            type: 'paragraph',
+          });
+          const fillProps =
+            nextInt(2) === 0
+              ? { id: mintId('pp') }
+              : { align: 'center', id: mintId('pp') };
+
+          targetDraft.setNode('main', [at], fillProps, {});
+        }
+        return;
+      }
+      if (choice === 4 && topParagraphs.length > 0) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+        const block = blocks[idx] as JsonElementNode;
+        const leafIdx = nextInt(block.children.length);
+        const leaf = block.children[leafIdx] as { text: string };
+        const minOff = leafIdx > 0 ? 1 : 0;
+        const maxOff =
+          leafIdx < block.children.length - 1
+            ? leaf.text.length - 1
+            : leaf.text.length;
+
+        if (minOff <= maxOff) {
+          const splitOffset = minOff + nextInt(maxOff - minOff + 1);
+          const pendingSplit = nextInt(2) === 0;
+          const { text: _leafText, ...leafMarks } = leaf as Record<
+            string,
+            unknown
+          >;
+
+          targetDraft.splitChain('main', [
+            {
+              path: [idx, leafIdx],
+              position: splitOffset,
+              properties: leafMarks,
+            },
+            {
+              path: [idx],
+              position: leafIdx + 1,
+              properties: pendingSplit ? {} : { id: mintId('sp') },
+            },
+          ]);
+          if (pendingSplit) {
+            targetDraft.setNode('main', [idx + 1], { id: mintId('sp') }, {});
+          }
+          return;
+        }
+      }
+      if (choice === 5 && blocks.length >= 2) {
+        for (let i = 1; i < blocks.length; i += 1) {
+          const prev = blocks[i - 1];
+          const cur = blocks[i];
+
+          if (
+            isElementNode(prev) &&
+            isElementNode(cur) &&
+            prev.type === 'paragraph' &&
+            cur.type === 'paragraph'
+          ) {
+            const prevLast = prev.children.at(-1) as
+              | { bold?: boolean; italic?: boolean; text: string }
+              | undefined;
+            const curFirst = cur.children[0] as
+              | { bold?: boolean; italic?: boolean; text: string }
+              | undefined;
+
+            if (
+              prevLast &&
+              curFirst &&
+              prevLast.text.length > 0 &&
+              curFirst.text.length > 0 &&
+              Boolean(prevLast.bold) === Boolean(curFirst.bold) &&
+              Boolean(prevLast.italic) === Boolean(curFirst.italic)
+            ) {
+              continue;
+            }
+            if (
+              prevLast &&
+              curFirst &&
+              prevLast.text.length > 0 &&
+              curFirst.text.length > 0
+            ) {
+              targetDraft.mergeNode('main', [i]);
+              return;
+            }
+          }
+        }
+      }
+      if (choice === 6 && blocks.length >= 2) {
+        const from = nextInt(blocks.length);
+        let to = nextInt(blocks.length);
+
+        if (to === from) to = (from + 1) % blocks.length;
+        targetDraft.moveNode('main', [from], [to]);
+        return;
+      }
+      if (choice === 7 && topParagraphs.length > 0 && blocks.length < 10) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+
+        targetDraft.wrapChildren('main', [], idx, 1, {
+          id: mintId('w'),
+          type: 'blockquote',
+        });
+        return;
+      }
+      if (choice === 8 && topContainers.length > 0) {
+        const idx = topContainers[nextInt(topContainers.length)];
+
+        targetDraft.unwrapNode('main', [idx]);
+        return;
+      }
+      if (choice === 9 && blocks.length > 2) {
+        const idx = nextInt(blocks.length);
+
+        targetDraft.removeNode('main', [idx]);
+        return;
+      }
+      if (topParagraphs.length > 0) {
+        const idx = topParagraphs[nextInt(topParagraphs.length)];
+        const block = blocks[idx] as JsonElementNode;
+        const prevAlign = block.align;
+
+        targetDraft.setNode(
+          'main',
+          [idx],
+          prevAlign === 'left' ? { align: 'center' } : { align: 'left' },
+          prevAlign !== undefined ? { align: prevAlign } : {}
+        );
+        return;
+      }
+      targetDraft.insertNode('main', [blocks.length], p(mintId('fb'), 'ok'));
+    };
+
+    for (let stepIdx = 0; stepIdx < totalOps; stepIdx += 1) {
+      if (stepIdx === 3 && seed % 3 === 0) {
+        const cp = draft.checkpoint();
+        const resumed = new ChangeDraft(base, { preparationAuthority: {} });
+
+        resumed.resume(cp);
+        draft = resumed;
+      } else if (stepIdx === 4 && seed % 4 === 0) {
+        const forked = draft.fork();
+
+        applyRandomOp(forked);
+        applyRandomOp(forked);
+        forked.finalize();
+        if (!forked.change.empty) {
+          assert.ok(
+            draft.adopt(forked.prepare()) !== null,
+            `ChangeDraft parity seed=${seed}: adopt(forked.prepare()) failed`
+          );
+          opsApplied += 2;
+        }
+        continue;
+      }
+      applyRandomOp(draft);
+      opsApplied += 1;
+    }
+
+    // Verify step slices in both forward and reverse order across seeds to
+    // exercise incremental cache warming and toOp < cache.nextOp replay.
+    const stepTuples: Array<{
+      after: JsonEditorValue;
+      before: JsonEditorValue;
+      stepChange: DocumentChange;
+    }> = [];
+    let stepCursor = base;
+
+    for (const stepChange of draft.steps) {
+      const stepAfter = stepChange.empty
+        ? stepCursor
+        : stepChange.apply(stepCursor);
+
+      stepTuples.push({ after: stepAfter, before: stepCursor, stepChange });
+      stepCursor = stepAfter;
+    }
+
+    const checkStepTuples = (reverse: boolean) => {
+      const indices = reverse
+        ? Array.from(
+            { length: stepTuples.length },
+            (_, k) => stepTuples.length - 1 - k
+          )
+        : Array.from({ length: stepTuples.length }, (_, k) => k);
+
+      for (const idx of indices) {
+        const {
+          after: stepAfter,
+          before: stepBefore,
+          stepChange,
+        } = stepTuples[idx];
+
+        if (stepChange.empty) continue;
+        const bothHaveIds =
+          allElementsHaveIds(stepBefore.children) &&
+          allElementsHaveIds(stepAfter.children);
+
+        if (bothHaveIds) {
+          resetV4BuilderFallbackDiffs();
+          const stepV4 = getAuthoritativeV4Steps(stepChange);
+
+          assert.ok(
+            stepV4 !== null,
+            `ChangeDraft parity seed=${seed} step=${idx} reverse=${reverse}: step missing authoritative V4 steps`
+          );
+          assert.equal(
+            readV4BuilderFallbackDiffs(),
+            0,
+            `ChangeDraft parity seed=${seed} step=${idx} reverse=${reverse}: unexpected step slice fallback diff`
+          );
+          assert.equal(
+            stepV4.some(stepHasUnresolvedPendingId),
+            false,
+            `ChangeDraft parity seed=${seed} step=${idx} reverse=${reverse}: step slice leaked unresolved pending ID`
+          );
+          const appliedStep = applyV4Steps(stepBefore, stepV4);
+
+          assert.deepEqual(
+            {
+              ...appliedStep,
+              children: coalesceAdjacentTextLeaves(appliedStep.children),
+            },
+            {
+              ...stepAfter,
+              children: coalesceAdjacentTextLeaves(stepAfter.children),
+            },
+            `ChangeDraft parity seed=${seed} step=${idx} reverse=${reverse}: step slice V4 parity mismatch`
+          );
+        } else {
+          const stepV4 = getV4Steps(stepChange);
+
+          assert.equal(
+            stepV4?.some(stepHasUnresolvedPendingId) ?? false,
+            false,
+            `ChangeDraft parity seed=${seed} step=${idx} reverse=${reverse}: pending step leaked unresolved placeholder`
+          );
+        }
+      }
+    };
+
+    const checkFullDraft = () => {
+      resetV4BuilderFallbackDiffs();
+      const { change } = draft;
+      const after = draft.value;
+
+      if (change.empty) {
+        assert.deepEqual(after, base);
+        return;
+      }
+
+      const steps = getAuthoritativeV4Steps(change);
+
+      assert.ok(
+        steps !== null,
+        `ChangeDraft parity seed=${seed}: expected authoritative V4 steps`
+      );
+      assert.equal(
+        readV4BuilderFallbackDiffs(),
+        0,
+        `ChangeDraft parity seed=${seed}: unexpected snapshot-diff fallback`
+      );
+      assert.equal(
+        steps.some(stepHasUnresolvedPendingId),
+        false,
+        `ChangeDraft parity seed=${seed}: leaked unresolved pending ID`
+      );
+      assert.deepEqual(
+        applyV4Steps(base, steps),
+        after,
+        `ChangeDraft parity seed=${seed}: applyV4Steps(base, steps) !== after`
+      );
+      assert.deepEqual(
+        applyV4Steps(after, invertV4Steps(base, steps)),
+        base,
+        `ChangeDraft parity seed=${seed}: invertV4Steps roundtrip mismatch`
+      );
+    };
+
+    if (seed % 3 === 0) {
+      checkStepTuples(false);
+      checkFullDraft();
+    } else if (seed % 3 === 1) {
+      checkStepTuples(true);
+      checkFullDraft();
+    } else {
+      checkFullDraft();
+      checkStepTuples(true);
+    }
+  }
+
+  return { checked: seeds, opsApplied };
 };
 
 const roomFuzzCount = light ? 20 : 60;
 const editorFuzzCount = light ? 50 : 200;
+const draftFuzzCount = light ? 80 : 250;
 
 const t0 = performance.now();
 
@@ -3308,10 +4288,11 @@ checkPinnedInvariants();
 checkRelapseInvariants();
 const matrix = checkExhaustive14x14Matrix();
 const fuzz = runFuzz(seedCount);
+const draftParity = runChangeDraftV4ParityFuzz(draftFuzzCount);
 const roomTakeBack = runShippedRoomTakeBackOracle(roomFuzzCount);
 const editorUndo = runShippedEditorUndoOracle(editorFuzzCount);
 const elapsedMs = Math.round(performance.now() - t0);
 
 console.log(
-  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=25 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
+  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=25 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | draftParity=${draftParity.checked} (${draftParity.opsApplied} ops) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
 );

@@ -29,6 +29,7 @@ import { isEmptyPropDelta, type V4Place, type V4Step } from './types';
 type PendingNodeId = Readonly<{
   kind: 'insert_node' | 'split_node' | 'wrap_inline';
   path: readonly number[];
+  relPath?: readonly number[];
   root: string;
   stepIndex: number;
 }>;
@@ -72,74 +73,37 @@ const hasMissingOrDuplicateElementId = (
   return visit(nodes);
 };
 
-const hasMissingElementId = (node: JsonNode): boolean => {
-  if (!isElementNode(node)) return false;
-  if (!idOf(node)) return true;
-
-  for (const child of node.children) {
-    if (hasMissingElementId(child)) return true;
-  }
-
-  return false;
-};
-
-const hydrateMissingIds = (
-  recorded: JsonElementNode,
-  live: JsonNode,
-  root: string,
-  path: readonly number[],
-  resolved: ResolvedPendingId[]
+const setNodeIdAtRelPath = (
+  node: JsonElementNode,
+  relPath: readonly number[],
+  resolvedId: string,
+  expectedType?: unknown
 ): JsonElementNode | null => {
-  if (!isElementNode(live)) return null;
-  if (recorded.type !== live.type) return null;
-  const existingId = idOf(recorded);
-  const liveId = idOf(live);
-
-  if (!existingId && !liveId) return null;
-
-  let changed = false;
-  const nextId = existingId ?? getDefined(liveId);
-
-  if (!existingId) {
-    changed = true;
-    resolved.push({ id: nextId, path, root });
+  if (relPath.length === 0) {
+    if (idOf(node)) return null;
+    if (expectedType !== undefined && node.type !== expectedType) return null;
+    return { ...node, id: resolvedId };
   }
+  const idx = getDefined(relPath[0]);
+  const child = node.children[idx];
 
-  let nextChildren: JsonNode[] | null = null;
+  if (!child || !isElementNode(child)) return null;
+  const next = setNodeIdAtRelPath(
+    child,
+    relPath.slice(1),
+    resolvedId,
+    expectedType
+  );
 
-  for (let i = 0; i < recorded.children.length; i += 1) {
-    const child = getDefined(recorded.children[i]);
+  if (!next) return null;
+  const children = node.children.slice();
 
-    if (!isElementNode(child) || !hasMissingElementId(child)) {
-      if (nextChildren) nextChildren.push(child);
-      continue;
-    }
-
-    const liveChild = live.children[i];
-
-    if (!liveChild) return null;
-    const hydrated = hydrateMissingIds(
-      child,
-      liveChild,
-      root,
-      [...path, i],
-      resolved
-    );
-
-    if (!hydrated) return null;
-    if (!nextChildren) nextChildren = recorded.children.slice(0, i);
-    nextChildren.push(hydrated);
-    changed = true;
-  }
-
-  if (!changed) return recorded;
-
-  return {
-    ...recorded,
-    ...(nextChildren ? { children: nextChildren } : {}),
-    id: nextId,
-  };
+  children[idx] = next;
+  return { ...node, children };
 };
+
+const pathsEqual = (a: readonly number[], b: readonly number[]) =>
+  a.length === b.length && a.every((seg, i) => seg === b[i]);
 
 const replacePlaceholderInNode = (
   node: JsonNode,
@@ -464,6 +428,7 @@ const placeForPath = (
 type V4RecorderSnapshot = Readonly<{
   deletedRoots: readonly string[];
   nextPlaceholder: number;
+  pastMutationCount: number;
   pending: readonly PendingNodeId[];
   pendingPlaceholders: readonly PendingPlaceholderId[];
   steps: readonly V4Step[] | null;
@@ -475,9 +440,18 @@ class V4BuilderRecorder {
   private pendingPlaceholders: PendingPlaceholderId[] = [];
   private nextPlaceholder = 0;
   private deletedRoots = new Set<string>();
+  private pastMutationCount = 0;
 
   get active(): boolean {
     return this.steps !== null;
+  }
+
+  get hasPastMutation(): boolean {
+    return this.pastMutationCount > 0;
+  }
+
+  get pastMutationCounter(): number {
+    return this.pastMutationCount;
   }
 
   get stepCount(): number {
@@ -494,22 +468,30 @@ class V4BuilderRecorder {
     return [...this.steps];
   }
 
-  sliceRecorded(from: number): readonly V4Step[] | null {
+  sliceRecorded(
+    from: number,
+    to = this.steps?.length ?? 0
+  ): readonly V4Step[] | null {
     if (
       this.steps === null ||
       this.pendingPlaceholders.length > 0 ||
-      this.pending.some((entry) => entry.stepIndex >= from)
+      this.pending.some(
+        (entry) => entry.stepIndex >= from && entry.stepIndex < to
+      )
     ) {
       return null;
     }
 
-    return from <= this.steps.length ? this.steps.slice(from) : null;
+    return from <= to && to <= this.steps.length
+      ? this.steps.slice(from, to)
+      : null;
   }
 
   snapshot(): V4RecorderSnapshot {
     return {
       deletedRoots: [...this.deletedRoots],
       nextPlaceholder: this.nextPlaceholder,
+      pastMutationCount: this.pastMutationCount,
       pending: [...this.pending],
       pendingPlaceholders: [...this.pendingPlaceholders],
       steps: this.steps ? [...this.steps] : null,
@@ -522,6 +504,7 @@ class V4BuilderRecorder {
     this.pendingPlaceholders = [...snap.pendingPlaceholders];
     this.nextPlaceholder = snap.nextPlaceholder;
     this.deletedRoots = new Set(snap.deletedRoots);
+    this.pastMutationCount = snap.pastMutationCount;
   }
 
   invalidate() {
@@ -536,17 +519,102 @@ class V4BuilderRecorder {
     this.pending = [];
     this.pendingPlaceholders = [];
     this.deletedRoots.clear();
+    this.pastMutationCount += 1;
   }
 
-  private hasPendingAt(root: string, path: readonly number[]): boolean {
-    const matches = (
-      entry: Readonly<{ path: readonly number[]; root: string }>
-    ) =>
-      entry.root === root &&
-      entry.path.length === path.length &&
-      path.every((seg, i) => seg === entry.path[i]);
+  private pushPendingInsertIds(
+    root: string,
+    basePath: readonly number[],
+    stepIndex: number,
+    node: JsonNode,
+    relPath: readonly number[] = []
+  ) {
+    if (!isElementNode(node)) return;
+    if (!idOf(node)) {
+      this.pending.push({
+        kind: 'insert_node',
+        path: [...basePath, ...relPath],
+        relPath,
+        root,
+        stepIndex,
+      });
+    }
+    for (let i = 0; i < node.children.length; i += 1) {
+      const child = node.children[i];
 
-    return this.pending.some(matches) || this.pendingPlaceholders.some(matches);
+      if (child && isElementNode(child)) {
+        this.pushPendingInsertIds(root, basePath, stepIndex, child, [
+          ...relPath,
+          i,
+        ]);
+      }
+    }
+  }
+
+  private resolvePendingIdAt(
+    root: string,
+    path: readonly number[],
+    resolvedId: string
+  ): boolean {
+    if (this.steps === null || !this.hasPending) return false;
+    const { steps } = this;
+    let resolved = false;
+
+    this.pending = this.pending.filter((entry) => {
+      if (entry.root !== root || !pathsEqual(entry.path, path)) return true;
+      const step = steps[entry.stepIndex];
+
+      if (!step) return true;
+      if (entry.kind === 'split_node' && step.op === 'split_node') {
+        steps[entry.stepIndex] = { ...step, newId: resolvedId };
+        resolved = true;
+        return false;
+      }
+      if (entry.kind === 'wrap_inline' && step.op === 'wrap_inline') {
+        steps[entry.stepIndex] = {
+          ...step,
+          node: { ...step.node, id: resolvedId },
+        };
+        resolved = true;
+        return false;
+      }
+      if (entry.kind === 'insert_node' && step.op === 'insert_node') {
+        const nextNode = setNodeIdAtRelPath(
+          step.node,
+          entry.relPath ?? [],
+          resolvedId
+        );
+
+        if (nextNode) {
+          steps[entry.stepIndex] = { ...step, node: nextNode };
+          resolved = true;
+          return false;
+        }
+      }
+      return true;
+    });
+
+    if (this.pendingPlaceholders.length > 0) {
+      const placeholderMap = new Map<string, string>();
+
+      this.pendingPlaceholders = this.pendingPlaceholders.filter((entry) => {
+        if (entry.root !== root || !pathsEqual(entry.path, path)) return true;
+        placeholderMap.set(entry.placeholderId, resolvedId);
+        resolved = true;
+        return false;
+      });
+      if (placeholderMap.size > 0) {
+        for (let i = 0; i < this.steps.length; i += 1) {
+          this.steps[i] = replacePlaceholderInStep(
+            getDefined(this.steps[i]),
+            placeholderMap
+          );
+        }
+      }
+    }
+
+    if (resolved) this.pastMutationCount += 1;
+    return resolved;
   }
 
   private allocatePlaceholder(root: string, path: readonly number[]): string {
@@ -921,14 +989,7 @@ class V4BuilderRecorder {
         op: 'insert_node',
         to: { index, root },
       });
-      if (hasMissingElementId(cloned)) {
-        this.pending.push({
-          kind: 'insert_node',
-          path: [index],
-          root,
-          stepIndex,
-        });
-      }
+      this.pushPendingInsertIds(root, [index], stepIndex, cloned);
     }
   }
 
@@ -984,6 +1045,7 @@ class V4BuilderRecorder {
 
           if (deletedNode && jsonEqual(deletedNode, step.node)) {
             this.steps[i] = { id: insertedId, op: 'move_node', to: step.to };
+            this.pastMutationCount += 1;
           } else {
             this.invalidate();
             return;
@@ -1046,6 +1108,25 @@ class V4BuilderRecorder {
       op: 'delete_text',
       target: info.parentId,
     });
+    const leaf = document.node(path);
+
+    if (
+      info.parent.children.length === 1 &&
+      isTextNode(leaf) &&
+      text.length === leaf.text.length
+    ) {
+      const marks = nodeProps(leaf);
+
+      if (Object.keys(marks).length > 0) {
+        this.steps.push({
+          length: 0,
+          offset: 0,
+          op: 'format_text',
+          set: cloneJson(marks),
+          target: info.parentId,
+        });
+      }
+    }
   }
 
   recordInsertNode(
@@ -1104,14 +1185,7 @@ class V4BuilderRecorder {
     const stepIndex = this.steps.length;
 
     this.steps.push({ node: cloned, op: 'insert_node', to });
-    if (hasMissingElementId(cloned)) {
-      this.pending.push({
-        kind: 'insert_node',
-        path: [...path],
-        root,
-        stepIndex,
-      });
-    }
+    this.pushPendingInsertIds(root, path, stepIndex, cloned);
   }
 
   recordRemoveNode(
@@ -1276,7 +1350,12 @@ class V4BuilderRecorder {
     position: number,
     properties: JsonRecord,
     isSetValued: DocumentSetPropertyResolver,
-    textSplit?: Readonly<{ leafIndex: number; offset: number }>
+    textSplit?: Readonly<{
+      leafIndex: number;
+      leftMarks: JsonRecord;
+      offset: number;
+      rightMarks: JsonRecord;
+    }>
   ) {
     if (this.steps === null) return;
     const node = document.node(path);
@@ -1319,28 +1398,65 @@ class V4BuilderRecorder {
       return;
     }
 
-    const at = isTextBearingElement(node)
+    const textBearing = isTextBearingElement(node);
+    const stream = textBearing ? toV4TextStream(node.children) : null;
+    const at = textBearing
       ? textSplit
         ? textOffsetAtChildPath(node, textSplit.leafIndex) + textSplit.offset
         : textOffsetAtChildPath(node, position)
       : position;
     const baseProps = nodeProps(node);
     const propsDiff: JsonRecord = {};
+    const droppedKeys: string[] = [];
 
+    for (const key of Object.keys(baseProps)) {
+      if (key === 'id' || key === 'children' || key === 'type') continue;
+      if (properties[key] === undefined) droppedKeys.push(key);
+    }
     for (const [key, value] of Object.entries(properties)) {
-      if (key === 'id' || key === 'children') continue;
+      if (key === 'id' || key === 'children' || value === undefined) continue;
       if (!jsonEqual(baseProps[key], value)) {
         propsDiff[key] = cloneJson(value);
       }
     }
 
+    const leftEmptyFormatDelta =
+      stream && textSplit && at === 0
+        ? propDeltaBetween(
+            stream.units.length === 0 ? (stream.emptyLeafMarks ?? {}) : {},
+            textSplit.leftMarks,
+            () => false
+          )
+        : null;
+    const rightEmptyFormatDelta =
+      stream && textSplit && at === stream.units.length
+        ? propDeltaBetween(
+            stream.units.length === 0 ? (stream.emptyLeafMarks ?? {}) : {},
+            textSplit.rightMarks,
+            () => false
+          )
+        : null;
+    const needsRightEmptyFormat =
+      rightEmptyFormatDelta !== null &&
+      !isEmptyPropDelta(rightEmptyFormatDelta);
+    const needsLeftEmptyFormat =
+      leftEmptyFormatDelta !== null && !isEmptyPropDelta(leftEmptyFormatDelta);
+
     this.shiftPendingForSplit(root, path, position);
     if (this.steps === null) return;
 
-    const newId =
+    const explicitNewId =
       typeof properties.id === 'string' && properties.id.length > 0
         ? properties.id
         : '';
+    const siblingPath = [...path.slice(0, -1), getDefined(path.at(-1)) + 1];
+    const needsNewIdRef = droppedKeys.length > 0 || needsRightEmptyFormat;
+    const newId =
+      explicitNewId.length > 0
+        ? explicitNewId
+        : needsNewIdRef
+          ? this.allocatePlaceholder(root, siblingPath)
+          : '';
     const stepIndex = this.steps.length;
 
     this.steps.push({
@@ -1351,9 +1467,28 @@ class V4BuilderRecorder {
       ...(Object.keys(propsDiff).length > 0 ? { props: propsDiff } : {}),
     });
 
-    if (newId.length === 0) {
-      const siblingPath = [...path.slice(0, -1), getDefined(path.at(-1)) + 1];
-
+    if (droppedKeys.length > 0) {
+      this.steps.push({ id: newId, op: 'set_props', unset: droppedKeys });
+    }
+    if (needsLeftEmptyFormat && leftEmptyFormatDelta) {
+      this.steps.push({
+        ...leftEmptyFormatDelta,
+        length: 0,
+        offset: 0,
+        op: 'format_text',
+        target: nodeId,
+      });
+    }
+    if (needsRightEmptyFormat && rightEmptyFormatDelta) {
+      this.steps.push({
+        ...rightEmptyFormatDelta,
+        length: 0,
+        offset: 0,
+        op: 'format_text',
+        target: newId,
+      });
+    }
+    if (!needsNewIdRef && newId.length === 0) {
       this.pending.push({
         kind: 'split_node',
         path: siblingPath,
@@ -1375,7 +1510,14 @@ class V4BuilderRecorder {
     >,
     isSetValued: DocumentSetPropertyResolver
   ) {
-    let textSplit: Readonly<{ leafIndex: number; offset: number }> | undefined;
+    let textSplit:
+      | Readonly<{
+          leafIndex: number;
+          leftMarks: JsonRecord;
+          offset: number;
+          rightMarks: JsonRecord;
+        }>
+      | undefined;
 
     for (let i = 0; i < splits.length; i += 1) {
       if (this.steps === null) return;
@@ -1383,18 +1525,23 @@ class V4BuilderRecorder {
       const targetNode = document.node(path);
 
       if (i === 0 && isTextNode(targetNode)) {
+        const leftMarks = nodeProps(targetNode);
+        const rightMarks = nodeProps({ ...properties, text: '' });
+
         if (
           splits.length >= 2 &&
           position === 0 &&
-          !jsonEqual(
-            nodeProps(targetNode),
-            nodeProps({ ...properties, text: '' })
-          )
+          !jsonEqual(leftMarks, rightMarks)
         ) {
           this.invalidate();
           return;
         }
-        textSplit = { leafIndex: getDefined(path.at(-1)), offset: position };
+        textSplit = {
+          leafIndex: getDefined(path.at(-1)),
+          leftMarks,
+          offset: position,
+          rightMarks,
+        };
       }
       this.recordSplitNode(
         document,
@@ -1485,7 +1632,7 @@ class V4BuilderRecorder {
       return;
     }
 
-    const beforeProps = nodeProps(node);
+    let beforeProps = nodeProps(node);
     const afterProps = mergeNodeProps(node, properties, newProperties, false);
 
     const context = getDocumentPropertyContext(
@@ -1493,26 +1640,31 @@ class V4BuilderRecorder {
       path,
       root === 'main' ? null : root
     );
-    const delta = propDeltaBetween(beforeProps, afterProps, (key) =>
-      isSetValued(node, key, context)
-    );
 
     if (isElementNode(node)) {
+      let targetId = idOf(node);
+
       if (!jsonEqual(beforeProps.id, afterProps.id)) {
-        const fillsPendingId =
+        const filledId =
           beforeProps.id === undefined &&
           typeof afterProps.id === 'string' &&
-          afterProps.id.length > 0 &&
-          this.hasPendingAt(root, path);
+          afterProps.id.length > 0
+            ? afterProps.id
+            : null;
 
-        if (!fillsPendingId) {
+        if (!filledId || !this.resolvePendingIdAt(root, path, filledId)) {
           this.invalidate();
           return;
         }
+        targetId = filledId;
+        beforeProps = { ...beforeProps, id: filledId };
       }
-      if (isEmptyPropDelta(delta)) return;
-      const targetId = idOf(node);
 
+      const delta = propDeltaBetween(beforeProps, afterProps, (key) =>
+        isSetValued(node, key, context)
+      );
+
+      if (isEmptyPropDelta(delta)) return;
       if (!targetId) {
         this.invalidate();
         return;
@@ -1520,6 +1672,10 @@ class V4BuilderRecorder {
       this.steps.push({ ...delta, id: targetId, op: 'set_props' });
       return;
     }
+
+    const delta = propDeltaBetween(beforeProps, afterProps, (key) =>
+      isSetValued(node, key, context)
+    );
 
     const info = parentElementOf(document, path);
 
@@ -1741,14 +1897,7 @@ class V4BuilderRecorder {
       const stepIndex = this.steps.length;
 
       this.steps.push({ node: cloneJson(child), op: 'insert_node', to });
-      if (hasMissingElementId(child)) {
-        this.pending.push({
-          kind: 'insert_node',
-          path: [...path, index + k],
-          root,
-          stepIndex,
-        });
-      }
+      this.pushPendingInsertIds(root, [...path, index + k], stepIndex, child);
     }
   }
 
@@ -2313,19 +2462,21 @@ class V4BuilderRecorder {
         this.steps[entry.stepIndex] = { ...step, newId: resolvedId };
         resolved.push({ id: resolvedId, path: entry.path, root: entry.root });
       } else if (entry.kind === 'insert_node' && step.op === 'insert_node') {
-        const hydrated = hydrateMissingIds(
-          step.node,
-          liveNode,
-          entry.root,
-          entry.path,
-          resolved
-        );
+        const hydrated = isElementNode(liveNode)
+          ? setNodeIdAtRelPath(
+              step.node,
+              entry.relPath ?? [],
+              resolvedId,
+              liveNode.type
+            )
+          : null;
 
         if (!hydrated) {
           this.invalidate();
           return null;
         }
         this.steps[entry.stepIndex] = { ...step, node: hydrated };
+        resolved.push({ id: resolvedId, path: entry.path, root: entry.root });
       } else if (entry.kind === 'wrap_inline' && step.op === 'wrap_inline') {
         this.steps[entry.stepIndex] = {
           ...step,
@@ -2365,6 +2516,7 @@ class V4BuilderRecorder {
 
     this.pending = [];
     this.pendingPlaceholders = [];
+    if (resolved.length > 0) this.pastMutationCount += 1;
     return resolved;
   }
 
@@ -2380,19 +2532,116 @@ class V4BuilderRecorder {
 export type { V4BuilderRecorder };
 export type DeferredV4Op = (recorder: V4BuilderRecorder) => void;
 
+type ReplaySliceCache = {
+  invalidated: boolean;
+  nextOp: number;
+  pastMutationCounts: number[];
+  recorder: V4BuilderRecorder;
+  stepOffsets: number[];
+};
+
+const REPLAY_SLICE_CACHE = new WeakMap<
+  readonly DeferredV4Op[],
+  ReplaySliceCache
+>();
+
 export const replayDeferredV4Ops = (
   ops: readonly DeferredV4Op[],
   fromOp = 0,
-  toOp = ops.length
+  toOp = ops.length,
+  getIndex?: (root: string) => DocumentIndex
 ): readonly V4Step[] | null => {
-  const recorder = new V4BuilderRecorder();
-  let fromSteps = 0;
+  if (fromOp < 0 || fromOp > toOp || toOp > ops.length) return null;
+  if (fromOp === toOp) return [];
 
-  for (let i = 0; i < toOp; i += 1) {
-    if (i === fromOp) fromSteps = recorder.stepCount;
-    getDefined(ops[i])(recorder);
-    if (!recorder.active) return null;
+  let cache = REPLAY_SLICE_CACHE.get(ops);
+
+  if (!cache) {
+    cache = {
+      invalidated: false,
+      nextOp: 0,
+      pastMutationCounts: [0],
+      recorder: new V4BuilderRecorder(),
+      stepOffsets: [0],
+    };
+    REPLAY_SLICE_CACHE.set(ops, cache);
   }
 
-  return fromOp === 0 ? recorder.recorded : recorder.sliceRecorded(fromSteps);
+  let recorder: V4BuilderRecorder;
+  let fromSteps: number;
+  let toSteps: number;
+
+  if (
+    (cache.invalidated && toOp < cache.nextOp) ||
+    (toOp < cache.nextOp &&
+      (cache.recorder.hasPastMutation || cache.recorder.hasPending))
+  ) {
+    recorder = new V4BuilderRecorder();
+    fromSteps = 0;
+    let pastMutationsAtFrom = 0;
+
+    for (let i = 0; i < toOp; i += 1) {
+      if (i === fromOp) {
+        fromSteps = recorder.stepCount;
+        pastMutationsAtFrom = recorder.pastMutationCounter;
+      }
+      getDefined(ops[i])(recorder);
+      if (!recorder.active) return null;
+    }
+    if (fromOp > 0 && recorder.pastMutationCounter !== pastMutationsAtFrom) {
+      return null;
+    }
+    toSteps = recorder.stepCount;
+  } else {
+    if (cache.invalidated) return null;
+    while (cache.nextOp < toOp) {
+      try {
+        getDefined(ops[cache.nextOp])(cache.recorder);
+      } catch (error) {
+        cache.invalidated = true;
+        cache.recorder.invalidate();
+        REPLAY_SLICE_CACHE.delete(ops);
+        throw error;
+      }
+      cache.nextOp += 1;
+      if (!cache.recorder.active) {
+        cache.invalidated = true;
+        return null;
+      }
+      cache.stepOffsets[cache.nextOp] = cache.recorder.stepCount;
+      cache.pastMutationCounts[cache.nextOp] =
+        cache.recorder.pastMutationCounter;
+    }
+    if (
+      fromOp > 0 &&
+      cache.pastMutationCounts[toOp] !== cache.pastMutationCounts[fromOp]
+    ) {
+      return null;
+    }
+    fromSteps = cache.stepOffsets[fromOp] ?? 0;
+    toSteps = cache.stepOffsets[toOp] ?? cache.recorder.stepCount;
+    if (cache.recorder.hasPending) {
+      recorder = new V4BuilderRecorder();
+      recorder.restore(cache.recorder.snapshot());
+    } else {
+      ({ recorder } = cache);
+    }
+  }
+
+  const readSlice = () =>
+    fromOp === 0 && toSteps === recorder.stepCount
+      ? recorder.recorded
+      : recorder.sliceRecorded(fromSteps, toSteps);
+  const direct = readSlice();
+
+  if (direct !== null) return direct;
+  if (
+    !recorder.hasPending ||
+    !getIndex ||
+    !recorder.resolvePendingIds(getIndex)
+  ) {
+    return null;
+  }
+
+  return readSlice();
 };

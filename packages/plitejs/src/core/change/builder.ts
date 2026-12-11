@@ -574,10 +574,12 @@ const attachDeferredOrFallbackV4 = (
   defer = false
 ) => {
   if (ops !== null) {
+    const getIndex = (root: string) => valueRootIndex(after, root);
+
     if (defer || fromOp > 0 || toOp <= 4) {
       attachLazyV4Compute(
         change,
-        () => replayDeferredV4Ops(ops, fromOp, toOp),
+        () => replayDeferredV4Ops(ops, fromOp, toOp, getIndex),
         {
           after,
           before,
@@ -589,7 +591,7 @@ const attachDeferredOrFallbackV4 = (
       return;
     }
 
-    const computed = replayDeferredV4Ops(ops, fromOp, toOp);
+    const computed = replayDeferredV4Ops(ops, fromOp, toOp, getIndex);
 
     if (computed !== null) {
       attachV4Steps(change, computed, { mergeRegisters: true });
@@ -1528,9 +1530,16 @@ export class ChangeDraft {
         this.v4Ops.push((r) => r.appendRaw(materializedSteps));
       } else if (payload.v4Ops !== null) {
         const forkedOps = payload.v4Ops;
+        const getForkedIndex = (root: string) =>
+          payload.indexedAfter.get(root) ?? valueRootIndex(payload.after, root);
 
         this.v4Ops.push((r) => {
-          const steps = replayDeferredV4Ops(forkedOps);
+          const steps = replayDeferredV4Ops(
+            forkedOps,
+            0,
+            forkedOps.length,
+            getForkedIndex
+          );
 
           if (steps) {
             r.appendRaw(steps);
