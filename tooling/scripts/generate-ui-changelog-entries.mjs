@@ -32,7 +32,6 @@ export {
   checkRegistryChangelogArtifacts,
   createRegistryChangelogEntrySource,
   inferRegistryHints,
-  listFiles,
   materializeRegistryChangelogAggregatesFromDir,
   parseRegistryChangelogEntryFiles,
   writeRegistryChangelogEvents,

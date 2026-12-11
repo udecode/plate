@@ -55,7 +55,7 @@ export const compareStrings = (left, right) => {
 
 export const toPosixPath = (filePath) => filePath.split(sep).join('/');
 
-export const getLineNumber = (source, offset) =>
+const getLineNumber = (source, offset) =>
   source.slice(0, offset).split('\n').length;
 
 export const createIssue = (file, fence, node, reason) => ({
@@ -160,7 +160,7 @@ export const getPropertyName = (node) => {
   return undefined;
 };
 
-export const getMemberPropertyName = (member) =>
+const getMemberPropertyName = (member) =>
   member.computed
     ? member.property?.type === 'StringLiteral'
       ? member.property.value

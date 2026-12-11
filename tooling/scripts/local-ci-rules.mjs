@@ -4,7 +4,7 @@ import { readLocalCiEvents, readLocalCiState } from './local-ci-store.mjs';
 
 export const FULL_RUN_HOUR = 4;
 export const PERF_STEP = 'cross-editor-perf-gate';
-export const PERF_RUN_HOUR = 3;
+const PERF_RUN_HOUR = 3;
 export const ATTRIBUTION_BUDGET_MS = 5 * 60_000;
 export const MAX_ATTRIBUTED_STEPS = 3;
 
@@ -47,7 +47,7 @@ export const classifyLocalCiChanges = (files) => {
 };
 
 // A step outside check.mjs (Worker deploys and post-beta template syncs).
-export const isDeployStep = (step) =>
+const isDeployStep = (step) =>
   typeof step === 'string' &&
   (step.startsWith('deploy-') || step.startsWith('sync-template-'));
 

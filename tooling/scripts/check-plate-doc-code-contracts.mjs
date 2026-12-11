@@ -129,7 +129,7 @@ const collectCurrentDocs = () => [
     .filter(existsSync),
 ];
 
-export function auditPlateDocCodeContracts() {
+function auditPlateDocCodeContracts() {
   const files = collectCurrentDocs();
   const uncheckedMakerCalls = [];
   const issues = files.flatMap((filePath) => {
