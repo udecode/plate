@@ -733,6 +733,7 @@
     "plitejs-hanging-range-block-void",
     "plitejs-heightmap-virtualizer-fixes",
     "plitejs-history-coordinator-confinement-and-lifecycle",
+    "plitejs-history-coordinator-reveal",
     "plitejs-history-grouping-empty-quote-unwrap-undo",
     "plitejs-history-merge-read",
     "plitejs-history-peer-replay-v4",
