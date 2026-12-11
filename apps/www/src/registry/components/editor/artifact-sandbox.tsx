@@ -130,20 +130,20 @@ const DIFF_PLUGINS = [
 
 const HOST_PALETTE: Record<McpUiTheme, Readonly<Record<string, string>>> = {
   dark: {
-    '--color-accent': '#a5b4fc',
-    '--color-background-primary': '#0c0e13',
-    '--color-background-secondary': '#151821',
-    '--color-border-primary': '#262a36',
-    '--color-text-primary': '#f3f4f7',
-    '--color-text-secondary': '#9ba1b0',
+    '--color-accent': '#fafafa',
+    '--color-background-primary': '#0a0a0a',
+    '--color-background-secondary': '#171717',
+    '--color-border-primary': '#262626',
+    '--color-text-primary': '#fafafa',
+    '--color-text-secondary': '#a3a3a3',
   },
   light: {
-    '--color-accent': '#4f46e5',
+    '--color-accent': '#171717',
     '--color-background-primary': '#ffffff',
-    '--color-background-secondary': '#f5f6f8',
-    '--color-border-primary': '#e3e5ea',
-    '--color-text-primary': '#0d0f14',
-    '--color-text-secondary': '#5c6271',
+    '--color-background-secondary': '#f5f5f5',
+    '--color-border-primary': '#e5e5e5',
+    '--color-text-primary': '#0a0a0a',
+    '--color-text-secondary': '#525252',
   },
 };
 
@@ -894,6 +894,7 @@ export function ArtifactSandboxPane({
               className="bg-background p-3"
               defaultView="unified"
               identity="authoritative"
+              onBackToEdit={() => setTab('code')}
               plugins={DIFF_PLUGINS}
             />
           )

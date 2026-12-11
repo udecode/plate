@@ -20,7 +20,8 @@ const PRICING_STYLES = `<style>
   .tier strong { display: block; font-size: 13px; }
   .tier span { font-size: 20px; font-weight: 600; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  input[type="range"] { width: 100%; accent-color: var(--color-accent); }
+  input[type="checkbox"], input[type="range"] { accent-color: var(--color-accent); }
+  input[type="range"] { width: 100%; }
   .totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .stat { padding: 10px 12px; border-radius: 10px; background: var(--color-background-secondary); }
   .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }

@@ -422,6 +422,9 @@ const DIFF_PLUGINS = [
   ArtifactDesignPlugin,
 ];
 
+const isLiveSyncPlugin = (plugin: PluginReference) =>
+  plugin.name === 'sync' || plugin.name === 'localSync';
+
 // Disable single-dollar inline math so currency values ($18, $432) never parse as LaTeX.
 const CHAT_MARKDOWN_PLUGINS = [
   ...BaseEditorKit,
@@ -1023,8 +1026,14 @@ export function AgentArtifactWorkspace({
     [activeId, extraPlugins, extraPluginsForArtifact]
   );
   const diffPlugins = React.useMemo(
-    () => (extraPlugins ? [...DIFF_PLUGINS, ...extraPlugins] : DIFF_PLUGINS),
-    [extraPlugins]
+    () => [
+      ...DIFF_PLUGINS,
+      ...(extraPlugins ?? []),
+      ...(extraPluginsForArtifact?.(activeId) ?? []).filter(
+        (plugin) => !isLiveSyncPlugin(plugin)
+      ),
+    ],
+    [activeId, extraPlugins, extraPluginsForArtifact]
   );
   const turnRef = React.useRef<TurnHandle | null>(null);
   const seqRef = React.useRef(0);
@@ -2882,6 +2891,7 @@ export function AgentArtifactWorkspace({
                         <TurnDiff
                           after={docs[active.id] ?? active.document}
                           before={baselines[active.id] ?? active.document}
+                          onBackToEdit={() => setPaneMode('edit')}
                           plugins={diffPlugins}
                         />
                       </div>
@@ -3251,10 +3261,12 @@ function ArtifactContent({
 function TurnDiff({
   after,
   before,
+  onBackToEdit,
   plugins,
 }: {
   after: EditorDocumentValue;
   before: EditorDocumentValue;
+  onBackToEdit?: () => void;
   plugins: readonly PluginReference[];
 }) {
   // Pending suggestions count as part of the turn, so diff their proposed state.
@@ -3271,6 +3283,7 @@ function TurnDiff({
       beforeLabel="Before this turn"
       defaultView="unified"
       identity="authoritative"
+      onBackToEdit={onBackToEdit}
       plugins={plugins}
     />
   );
@@ -3390,6 +3403,7 @@ function VersionPreviewPane({
               beforeLabel={`v${checkpoint.version}`}
               defaultView="unified"
               identity="authoritative"
+              onBackToEdit={onExit}
               plugins={plugins}
             />
           </div>

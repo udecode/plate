@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-diff-plugins-alert-and-sandbox-neutral-accent",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-diff-plugins-alert-and-sandbox-neutral-accent.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Include per-artifact plugins in workspace diffs, use destructive Alert for diff errors, and align sandbox host palette to neutral primary",
+  "targets": [
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-sandbox",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
+        "apps/www/src/registry/components/editor/artifact-sandbox.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-agent-artifact-workspace-include-per-plugins-diffs-2011f7c4",
+      "kind": "fix",
+      "summary": "Include per-artifact plugins in workspace diffs, use destructive Alert for diff errors, and align sandbox host palette to neutral primary",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-artifact-workspace", "diff", "artifact-sandbox"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-diff-plugins-alert-and-sandbox-neutral-accent",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { RotateCcwIcon, TriangleAlertIcon } from 'lucide-react';
 import {
   createEditorView,
   type Decoration,
@@ -29,6 +30,7 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Select,
@@ -2048,7 +2050,11 @@ type DocumentDiffProps = (
     /** Initial `Changes only` mode when uncontrolled. Defaults to `false`. */
     defaultCollapseUnchanged?: boolean;
     defaultView?: 'split' | 'unified';
+    /** Called when the user clicks Back to Edit from a comparison error state. */
+    onBackToEdit?: () => void;
     onCollapseUnchangedChange?: (collapsed: boolean) => void;
+    /** Called when the user retries a failed comparison. */
+    onRetry?: () => void;
     onSelectionChange?: (
       changeIds: readonly string[],
       comparison: Comparison
@@ -2101,7 +2107,9 @@ export function DocumentDiff({
   defaultCollapseUnchanged = false,
   defaultView = 'unified',
   identity,
+  onBackToEdit,
   onCollapseUnchangedChange,
+  onRetry,
   onSelectionChange,
   onViewChange,
   plugins = emptyPlugins,
@@ -2146,6 +2154,7 @@ export function DocumentDiff({
         : [...stablePlugins, AuthoredPlugin],
     [stablePlugins]
   );
+  const [retryCount, setRetryCount] = React.useState(0);
   const [result, setResult] = React.useState<Readonly<{
     comparison: Comparison | null;
     editor: Editor | null;
@@ -2162,9 +2171,17 @@ export function DocumentDiff({
     comparison: Comparison | undefined;
     identity: 'authoritative' | 'reconcile' | undefined;
     resolvedPlugins: readonly PluginReference[];
+    retryCount: number;
     schema: CreateEditorOptions['schema'];
     userId: string;
   }> | null>(null);
+
+  const handleRetry = () => {
+    completedInputsRef.current = null;
+    setResult(null);
+    setRetryCount((count) => count + 1);
+    onRetry?.();
+  };
 
   React.useEffect(() => {
     const prev = completedInputsRef.current;
@@ -2176,6 +2193,7 @@ export function DocumentDiff({
       prev.comparison === providedComparison &&
       prev.identity === identity &&
       prev.resolvedPlugins === resolvedPlugins &&
+      prev.retryCount === retryCount &&
       prev.schema === schema &&
       prev.userId === userId
     ) {
@@ -2283,6 +2301,7 @@ export function DocumentDiff({
           comparison: providedComparison,
           identity,
           resolvedPlugins,
+          retryCount,
           schema,
           userId,
         };
@@ -2322,6 +2341,7 @@ export function DocumentDiff({
     identity,
     providedComparison,
     resolvedPlugins,
+    retryCount,
     schema,
     userId,
   ]);
@@ -2753,9 +2773,48 @@ export function DocumentDiff({
       </div>
 
       {result?.error ? (
-        <p className="min-h-28 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-foreground">
-          {result.error}
-        </p>
+        <Alert
+          className="border-destructive/30"
+          data-slot="document-diff-error"
+          variant="destructive"
+        >
+          <TriangleAlertIcon />
+          <AlertTitle>Couldn&apos;t compare document versions</AlertTitle>
+          <AlertDescription className="gap-3">
+            <p
+              className="line-clamp-2 text-muted-foreground"
+              title={result.error}
+            >
+              This version couldn&apos;t be compared right now. Retry or return
+              to Edit.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                className="text-foreground"
+                data-slot="document-diff-retry"
+                onClick={handleRetry}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <RotateCcwIcon className="size-3.5" />
+                Retry
+              </Button>
+              {onBackToEdit ? (
+                <Button
+                  className="text-foreground"
+                  data-slot="document-diff-back"
+                  onClick={onBackToEdit}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  Back to Edit
+                </Button>
+              ) : null}
+            </div>
+          </AlertDescription>
+        </Alert>
       ) : comparison && committedEditor && isSplit ? (
         <SplitDiffView
           afterLabel={afterLabel}
