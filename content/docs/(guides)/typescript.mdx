@@ -1,16 +1,17 @@
 ---
 title: TypeScript
-description: Resolve Plate public entrypoints in bundled apps and Node.js projects.
+description: Configure TypeScript module resolution and public imports for Plate in bundled apps and Node.js.
 ---
 
-Plate publishes ESM entrypoints with an `exports` map. Configure TypeScript
-to read that map so imports such as `platejs/react` resolve to the matching
-declarations and runtime files.
+Plate publishes ESM entrypoints through a package `exports` map. Configure
+TypeScript to read that map so subpaths such as `platejs/react`,
+`platejs/static`, and `platejs/table/react` resolve to their matching
+declarations and runtime modules.
 
 ## Bundled apps
 
 For Vite, Next.js, and other bundlers, use `moduleResolution: "bundler"`
-with an ESM module target:
+with an ESM `module` setting:
 
 ```jsonc title="tsconfig.json"
 {
@@ -24,13 +25,13 @@ with an ESM module target:
 }
 ```
 
-Keep the other settings supplied by your framework. The `bundler` resolution
-mode requires TypeScript 5.0 or later.
+Keep the other compiler options supplied by your framework. The `bundler`
+resolution mode requires TypeScript 5.0 or later.
 
 ## Node.js projects
 
 For code executed directly by Node.js, pair `NodeNext` module resolution
-with the same module setting:
+with the matching `module` setting:
 
 ```jsonc title="tsconfig.json"
 {
@@ -48,31 +49,42 @@ for server-safe Plate imports.
 
 ## Public imports
 
-Import from the published entrypoint:
+Import from the published entrypoint that matches your runtime:
+
+| Runtime | Entrypoints | Use for |
+| --- | --- | --- |
+| Headless editor and base plugins | `platejs`, `platejs/<feature>` | Document reads, updates, schemas, and server-safe plugins. |
+| Editable React editor | `platejs/react`, `platejs/<feature>/react` | React hooks, `EditorRoot`, `EditorContent`, and React plugins. |
+| Static React rendering | `platejs/static`, `platejs`, `platejs/<feature>` | Server Components and non-editable HTML output. |
+| Converters and tooling | `platejs/markdown`, `platejs/html`, `platejs/html/server`, `platejs/migrations`, `platejs/compiler` | Standalone serialization, v54 migration, and schema compilation. |
 
 ```ts
 import { createEditor } from 'platejs';
 ```
 
-Use `platejs/react` for editable React APIs and `platejs/static` for
-static React rendering. Import feature subpaths only when the installed
-package exports them.
+Keep application path aliases such as `@/*` in your framework configuration.
+Do not alias Plate imports to `node_modules/platejs/dist`. The `exports` map
+owns the mapping between each public subpath and its compiled files, and
+subpaths do not share one uniform directory layout.
 
-Keep application aliases such as `@/*` in your framework configuration.
-Do not alias Plate imports to `node_modules/platejs/dist`: the export map
-owns the relationship between a public subpath and its files, and those
-paths do not all share the same directory layout.
+Raw plugin tuples infer plugin APIs, reads, updates, and store types at the
+call site. When an application also needs one exact recursive `Value` type
+across its full plugin graph, use `plate generate` as described in
+[Exact generated editor types](/docs/editor#exact-generated-editor-types).
 
 ## Diagnose resolution errors
 
-- **Package not found:** confirm that `platejs` is installed in the
-  workspace that imports it and that TypeScript uses the intended config.
-- **Subpath not found:** check the installed package's `exports` map and
-  use `bundler` or `NodeNext` resolution.
-- **No exported member:** check the identifier, entrypoint, and installed
-  version. A path alias cannot add a missing export.
-- **Only tests fail:** configure the test runner for ESM and package exports
-  as well as TypeScript. Avoid a second set of aliases into package internals.
+- **Package not found.** Confirm that `platejs` is installed in the workspace
+  that imports it and that TypeScript loads the expected `tsconfig.json`.
+- **Subpath not found.** Check the `exports` map in
+  `node_modules/platejs/package.json` and confirm `moduleResolution` is set to
+  `"bundler"` or `"NodeNext"`.
+- **No exported member.** Check the symbol name, entrypoint (for example
+  `platejs` versus `platejs/react`), and installed version. A path alias cannot
+  add a missing export.
+- **Only tests fail.** Configure the test runner to resolve ESM and package
+  `exports` the same way TypeScript does. Avoid a second set of path aliases
+  into package internals.
 
 Use the [troubleshooting guide](/docs/troubleshooting) to inspect installed
 versions and runtime duplication.

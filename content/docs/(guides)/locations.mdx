@@ -1,39 +1,41 @@
 ---
-title: "Locations"
-description: "Use paths, points, ranges, selections, and anchors in a Plate root."
+title: Locations
+description: Use paths, points, ranges, node targets, selections, and anchors in a Plate root.
 ---
 
 Locations tell Plate where to read or write inside an editor root. The core
 location types are `Path`, `Point`, and `Range`. Public read and update methods
-with an `at` option also accept a live text or element node.
+with an `at` option also accept a live node, a runtime `NodeKey`, or a stored
+element ID target (`{ id }`).
 
 ## Root resolution
 
 Rootless locations resolve against the current editor or view root. The base
-editor uses the primary document; root-bound views use their own root.
-Locations in extra roots carry the root key on their points.
+editor uses the primary document, and root-bound views use their own root.
+Locations in named roots carry that root key on their points.
 
 ## Path
 
-A path is an array of indexes from a root to a node.
+A path is an array of numeric indexes from a root to a node.
 
 ```ts
 type Path = number[];
 ```
 
-In this root value, the paragraph has path `[0]` and the text node has path
+In this root value, the paragraph has path `[0]` and its text node has path
 `[0, 0]`.
 
 ```ts
 const children = [
   {
-    type: "paragraph",
-    children: [{ text: "A line of text!" }],
+    type: 'paragraph',
+    children: [{ text: 'A line of text!' }],
   },
 ];
 ```
 
-Use `[]` for the root itself. For example, this selects the current root.
+Use `[]` for the root itself. Passing `[]` to `tx.selection.set` selects the
+entire current root.
 
 ```ts
 editor.update((tx) => {
@@ -44,7 +46,7 @@ editor.update((tx) => {
 Use `PathApi` for path math.
 
 ```ts
-import { PathApi } from "platejs";
+import { PathApi } from 'platejs';
 
 const parent = PathApi.parent([0, 0]);
 const common = PathApi.common([0, 0], [0, 2]);
@@ -52,45 +54,59 @@ const common = PathApi.common([0, 0], [0, 2]);
 
 ## Node targets
 
-A node target is either a location or a descendant from the current editor.
+A `NodeTarget` is a `Location`, a live descendant node, a runtime `NodeKey`,
+or an `ElementIdTarget` (`{ id: string }`) for elements that carry a stored
+`id`.
 
 ```ts
-type NodeTarget<N extends Descendant = Descendant> = Location | N;
+type ElementIdTarget = Readonly<{ id: string }>;
+type TextTarget<N extends Descendant = Descendant> = Location | N | NodeKey;
+type NodeTarget<N extends Descendant = Descendant> =
+  | TextTarget<N>
+  | ([Extract<N, Element>] extends [never] ? never : ElementIdTarget);
 ```
 
-Pass a node directly when component code already owns that element. Plate
-resolves its current path before running the read or update.
+Pass a live node when component code already owns that element, a `NodeKey`
+from `editor.key(node)` when tracking a node across renders, or `{ id }` when
+addressing an element by its persisted ID. Plate resolves the current path
+before running the read or update.
 
 ```ts
-editor.update.nodes.set({ icon: "🔥" }, { at: calloutElement });
+editor.update.nodes.set({ icon: 'info' }, { at: calloutElement });
+editor.update.nodes.set({ icon: 'info' }, { at: calloutKey });
+editor.update.nodes.set({ icon: 'info' }, { at: { id: 'callout-1' } });
 ```
 
-The target follows the same logical node through property updates and moves.
-It resolves only while that node belongs to the current editor root. A removed,
-detached, foreign-editor, or different-root node does not resolve, so writes do
-nothing.
+An object is treated as an `ElementIdTarget` only when `id` is its sole key,
+so a live element that carries an `id` stays a live node target.
 
-Use `editor.read.nodes.path(...)` when the path itself is the result you need.
-It returns `undefined` when the target does not resolve.
+A live node or `NodeKey` follows the same logical node through property updates
+and moves. It resolves only while that node belongs to the current editor root.
+A removed, detached, foreign-editor, or different-root target does not resolve,
+so writes do nothing.
+
+Use `editor.read.nodes.path(...)` when you need the resolved path itself. It
+returns `undefined` when the target does not resolve.
 
 ```ts
 const path = editor.read.nodes.path(calloutElement);
 ```
 
-`Location` remains `Path | Point | Range`. A node is accepted at the public
-editor lifecycle boundary; pure location utilities still operate on structural
-locations. Destination fields such as `tx.nodes.move({ to })` remain explicit
-paths.
+`Location` remains `Path | Point | Range`. Live nodes, node keys, and element
+ID targets are accepted at the public editor read and update boundary, while
+pure location utilities such as `PathApi`, `PointApi`, and `RangeApi` operate
+on structural locations. Destination fields such as `tx.nodes.move({ to })`
+require explicit paths.
 
 ## Point
 
-A point targets an offset inside a text node.
+A point targets a character offset inside a text node.
 
 ```ts
 interface Point {
-  path: Path;
-  offset: number;
-  root?: string;
+  readonly offset: number;
+  readonly path: Path;
+  readonly root?: string;
 }
 ```
 
@@ -109,7 +125,7 @@ A point in a named root carries that root key.
 const headerStart = {
   path: [0, 0],
   offset: 0,
-  root: "header",
+  root: 'header',
 };
 ```
 
@@ -121,19 +137,18 @@ A range spans between two points.
 
 ```ts
 interface Range {
-  anchor: Point;
-  focus: Point;
+  readonly anchor: Point;
+  readonly focus: Point;
 }
 ```
 
-The anchor is where the user started the selection. The focus is where the user
-ended it. A backward range can have an anchor that appears after the focus in
-document order.
+The anchor is where the selection starts, and the focus is where it ends. A
+backward range has an anchor after its focus in document order.
 
 Use `RangeApi` when you need ordered edges or direction checks.
 
 ```ts
-import { RangeApi } from "platejs";
+import { RangeApi } from 'platejs';
 
 const [start, end] = RangeApi.edges(range);
 const collapsed = RangeApi.isCollapsed(range);
@@ -145,19 +160,24 @@ the same `root` on both points.
 
 ```ts
 const headerRange = {
-  anchor: { path: [0, 0], offset: 0, root: "header" },
-  focus: { path: [0, 0], offset: 6, root: "header" },
+  anchor: { path: [0, 0], offset: 0, root: 'header' },
+  focus: { path: [0, 0], offset: 6, root: 'header' },
 };
 ```
 
 ## Selection
 
-The editor selection is `EditorSelection | null`: one text selection or one
-directional exact node selection. Core owns mapping, serialization, and DOM
-projection.
+The complete editor selection is `EditorSelection | null`, which represents
+one of five semantic selection kinds: `TextSelection`, `MultiRangeSelection`,
+`NodeSelection`, `GridCellSelection`, or `RecordSelection`. Core owns mapping,
+serialization, and DOM projection.
+
+`state.selection()` returns the active representative `Range | null`. Use
+`state.selection.value()` when you need the full `EditorSelection | null`.
 
 ```ts
-const selection = editor.read((state) => state.selection());
+const range = editor.read((state) => state.selection());
+const fullSelection = editor.read((state) => state.selection.value());
 ```
 
 ```ts
@@ -189,8 +209,10 @@ const unhung = editor.read((state) => {
 });
 ```
 
-Use [Path API](/docs/api/path), [Point API](/docs/api/point),
-and [Range API](/docs/api/range) for the full helper list.
+See [Selection](/docs/selection) for selection kinds and focus behavior, and
+use [Path API](/docs/api/path), [Point API](/docs/api/point),
+[Range API](/docs/api/range), and [Selection API](/docs/api/selection) for the
+full helper lists.
 
 ## Anchors
 
@@ -204,7 +226,7 @@ const anchor = editor.anchor(
     anchor: { path: [0, 0], offset: 2 },
     focus: { path: [0, 0], offset: 8 },
   },
-  { association: "inward", deletion: "drop" }
+  { association: 'inward', deletion: 'drop' }
 );
 
 const range = anchor.resolve();
@@ -218,8 +240,8 @@ callback ends.
 ```ts
 editor.update((tx) => {
   const target = tx.anchor(range, {
-    association: "inward",
-    deletion: "nearest",
+    association: 'inward',
+    deletion: 'nearest',
   });
 
   tx.nodes.unwrap();

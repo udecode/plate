@@ -3,22 +3,25 @@ title: Feature Kits
 description: Use registry kits to add groups of Plate plugins and UI wiring.
 ---
 
-Feature kits are app-owned registry files that group related Plate plugins, components, shortcuts, input rules, and helper UI.
-Use them to start from working Plate UI wiring, then edit the installed kit when your app needs different behavior.
+Feature kits are app-owned registry files that group related Plate plugins,
+components, shortcuts, input rules, and helper UI. Use them to start from
+working Plate UI wiring, then edit the installed kit when your app needs
+different behavior.
 
 ## Kit types
 
 | Kit type | Example | Use for |
 | --- | --- | --- |
-| Client/UI kit | `basic-nodes`, `table`, `media` | Editable React editors with Plate UI components. |
+| Client UI kit | `basic-nodes`, `table`, `media` | Editable React editors with Plate UI components. |
 | Base kit | `basic-blocks-static`, `table-static` | Static rendering and server-safe editor setup. |
-| Full editor kit | `editor-plugins` | A complete client editor feature stack. |
-| Full base kit | `editor-plugins-static` | A broad static/base plugin stack. |
+| Full editor kit | `editor-plugins` | A complete client editor feature stack (`EditorKit`). |
+| Full base kit | `editor-plugins-static` | A broad static and base plugin stack (`BaseEditorKit`). |
 
-Feature kits live directly under `components/editor` after installation. The
+Feature kits install directly under `components/editor` (with provider helpers
+such as `components/editor/upload/browser.ts` grouped in a subfolder). The
 file and registry item use the feature name, while the exported value keeps the
-`Kit` suffix: `link.tsx` exports `LinkKit`. They are normal TypeScript files in
-your app, not package exports locked inside `node_modules`.
+`Kit` suffix, such as `LinkKit` from `link.tsx`. They are ordinary TypeScript
+files in your app, not package exports locked inside `node_modules`.
 
 ## Use a kit
 
@@ -28,8 +31,8 @@ Install the kit through the Plate registry, then import it from your app.
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicNodesKit } from '@/components/editor/basic-nodes';
-import { TableKit } from '@/components/editor/table';
 import { Editor, EditorContainer } from '@/components/editor/editor';
+import { TableKit } from '@/components/editor/table';
 
 export function MyEditor() {
   const editor = useCreateEditor({
@@ -46,35 +49,37 @@ export function MyEditor() {
 }
 ```
 
-`BasicNodesKit` composes `BasicBlocksKit` and `BasicMarksKit`. For example,
-`BasicBlocksKit` wires paragraph, headings, blockquote, and horizontal rule
-plugins to their Plate UI components; `BasicMarksKit` wires marks, input rules,
-shortcuts, and mark leaf components.
+`BasicNodesKit` composes `BasicBlocksKit` and `BasicMarksKit`. `BasicBlocksKit`
+wires paragraph, heading, blockquote, and horizontal rule plugins to their
+Plate UI components, input rules, and shortcuts. `BasicMarksKit` wires marks,
+input rules, shortcuts, and mark leaf components.
 
 ## Choose the right kit
 
 | Need | Start with |
 | --- | --- |
-| Paragraphs, headings, blockquotes, marks. | `basic-nodes` |
-| Tables with table UI components. | `table` |
-| Completed images, video, audio, files, embeds, captions. | `media` |
+| Paragraphs, headings, blockquotes, and marks. | `basic-nodes` |
+| Tables with table UI components and floating toolbar. | `table` |
+| Completed images, video, audio, files, embeds, and captions. | `media` |
 | Local file uploads and draft slots. | One `upload-*` provider with `media` |
-| Comments and discussions. | `comment` plus `discussion` |
-| AI menu, AI nodes, cursor overlay, and Markdown support. | `ai` |
+| Inline comment highlights and thread cards. | `comment` |
+| Full discussion sidebar and inline popovers (includes `CommentKit`). | `discussion` |
+| Streaming inline AI edits, draft previews, and command menu. | `ai` |
 | Full editable editor stack. | `editor-plugins` |
 | Static or server-rendered output. | `editor-plugins-static` or focused `*-static` files |
 
-Plugin pages show the recommended kit in their installation section. Use the kit
-source when you need the exact plugin list, imported UI components, shortcuts,
-or registry dependencies.
+Plugin pages show the recommended kit in their installation section. Read the
+installed kit source when you need its exact plugin list, imported UI
+components, shortcuts, or registry dependencies.
 
 ## Base kits
 
 Base kits use base plugins and static components. They are the right starting
 point for [Static Rendering](/docs/static) and other non-editable pipelines
-that a bundler builds. `BaseEditorKit` includes `math-static`, which imports the
-KaTeX stylesheet. Plain Node throws on that import, so a
-[Node.js](/docs/installation/node) process passes base plugins instead.
+built by a bundler. `BaseEditorKit` includes `BaseMathKit` from `math-static`,
+which imports `katex/dist/katex.min.css`. Plain Node.js throws on CSS imports,
+so a [Node.js](/docs/installation/node) process should pass headless base
+plugins instead.
 
 ```ts title="editor.ts"
 import { createEditor } from 'platejs';
@@ -86,18 +91,17 @@ const editor = createEditor({
 });
 ```
 
-Use client kits in editable React editors. Use base kits when React editor hooks,
-editable components, floating UI, or browser-only behavior should stay out of
-the runtime.
+Use client kits in editable React editors. Use base kits when React editor
+hooks, editable components, floating UI, or browser-only behavior must stay out
+of the runtime.
 
 ## Customize a kit
 
-Because kits are copied into your app, the cleanest customization is usually to
-edit the installed kit file.
+Because kits are copied into your app, the cleanest customization is to edit
+the installed kit file directly.
 
 ```tsx title="components/editor/my-basic.tsx"
-import { HeadingPlugin } from 'platejs/react';
-import { ParagraphPlugin } from 'platejs/react';
+import { HeadingPlugin, ParagraphPlugin } from 'platejs/react';
 
 import { HeadingElement } from '@/components/editor/heading';
 import { ParagraphElement } from '@/components/editor/paragraph';
@@ -110,27 +114,28 @@ export const MyBasicKit = [
 ];
 ```
 
-Use manual plugin setup when you only need a small part of a kit, when the app
-does not use Plate UI components, or when a feature needs a different dependency
-boundary.
+Use manual plugin setup when you need only a small part of a kit, when the app
+does not use Plate UI components, or when a feature needs a different
+dependency boundary.
 
 ## Registry names
 
 Kits are exported composition values. Registry items and files use feature
-names and install directly into `components/editor`.
+names and install under `components/editor` (or `app/api` and `lib` for server
+routes and shared helpers).
 
 | Registry item | Installs |
 | --- | --- |
-| `basic-nodes` | `BasicNodesKit`, `BasicBlocksKit`, and `BasicMarksKit` dependencies. |
+| `basic-nodes` | `BasicNodesKit`, `BasicBlocksKit`, and `BasicMarksKit`. |
 | `table` | `TableKit` and table UI components. |
 | `media` | `MediaKit` and completed-media UI. |
-| `upload` | `UploadKit` and the draft upload UI; compose it with `MediaKit`. |
-| `upload-browser` | Browser-local upload configuration for demos and disposable editors. |
-| `upload-r2` | `UploadKit`, the shared Files gateway, and a Cloudflare R2 route. |
-| `upload-s3` | `UploadKit`, the shared Files gateway, and an Amazon S3 route. |
-| `files-api` | Provider-neutral Files SDK gateway policy for custom provider recipes. |
-| `editor-plugins` | The full editable editor kit. |
-| `editor-plugins-static` | The full static/base kit. |
+| `upload` | `UploadKit` and draft upload slot UI; compose it with `MediaKit`. |
+| `upload-browser` | `UploadKit` and `createBrowserUploadKit` (`upload/browser.ts`) for demos and disposable editors. |
+| `upload-r2` | `UploadKit` and a Cloudflare R2 `/api/files` route using `files-sdk`. |
+| `upload-s3` | `UploadKit` and an Amazon S3 `/api/files` route using `files-sdk`. |
+| `files-api` | Shared `lib/files.ts` Files SDK gateway policy for upload routes and custom providers. |
+| `editor-plugins` | `plugins.ts`, exporting the full editable `EditorKit`. |
+| `editor-plugins-static` | `plugins-static.ts`, exporting the full static `BaseEditorKit`. |
 
 `editor-plugins` installs the authored `EditorKit` source only. When an app
 needs exact generated `Editor` or `Value` contracts, generate them from its

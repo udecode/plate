@@ -1,15 +1,18 @@
 ---
 title: Debugging
-description: Debugging in Plate.
+description: Diagnose Plate editors with DebugPlugin, commit listeners, validation errors, and value scrubbers.
 ---
 
 ## Using the DebugPlugin
 
-The `DebugPlugin` is automatically included when you create a Plate editor. You can access its methods through the editor's API:
+Plate includes `DebugPlugin` automatically when you create an editor. Access its
+logging methods through `editor.api.debug` or `editor.plugin(DebugPlugin).api`:
 
 ```ts
+import { createEditor } from 'platejs';
+
 const editor = createEditor({
-  plugins: [/* your plugins */],
+  plugins: [],
 });
 
 editor.api.debug.log('This is a log message');
@@ -20,21 +23,23 @@ editor.api.debug.error('This is an error');
 
 ### Log levels
 
-The `DebugPlugin` supports four log levels:
+`DebugPlugin` supports four log levels in order from quietest to most verbose:
 
-1. `log`: For general logging
-2. `info`: For informational messages
-3. `warn`: For warnings
-4. `error`: For errors
+1. `error`: errors only (default)
+2. `warn`: warnings and errors
+3. `info`: informational messages, warnings, and errors
+4. `log`: all messages
 
-You can set the minimum log level to control which messages are displayed:
+Configure `logLevel` in `initialState` to raise or lower verbosity:
 
 ```ts
+import { createEditor, DebugPlugin } from 'platejs';
+
 const editor = createEditor({
   plugins: [
     DebugPlugin.configure({
       initialState: {
-        logLevel: 'warn', // Only show warnings and errors
+        logLevel: 'warn',
       },
     }),
   ],
@@ -45,13 +50,20 @@ const editor = createEditor({
 
 Seed the `DebugPlugin` store with these fields:
 
-- `logLevel`: Set the minimum log level (`'error'`, `'warn'`, `'info'`, or `'log'`; default: `'error'`).
-- `logger`: Provide custom logging functions for each log level.
-- `throwErrors`: Set to `true` to throw errors instead of logging them (default: `true`).
+- `logLevel`: minimum log level (`'error'`, `'warn'`, `'info'`, or `'log'`;
+  default `'error'`).
+- `logger`: custom logging functions keyed by level
+  (`Partial<Record<LogLevel, (message: string, type?: DebugErrorType, details?: unknown) => void>>`).
+- `throwErrors`: throw an `EditorError` instead of logging when `error` is
+  called (default `true`).
 
-Example configuration:
+Plugin `initialState` merges shallowly at its top level, so setting `logger`
+replaces the entire default `logger` object. Include handlers for every level
+you want emitted when you pass a custom `logger`:
 
-```ts
+```ts showLineNumbers
+import { createEditor, DebugPlugin } from 'platejs';
+
 const editor = createEditor({
   plugins: [
     DebugPlugin.configure({
@@ -59,10 +71,14 @@ const editor = createEditor({
         logLevel: 'info',
         logger: {
           error: (message, type, details) => {
-            // Custom error logging
             console.error(`Custom Error: ${message}`, type, details);
           },
-          // ... custom loggers for other levels
+          warn: (message, type, details) => {
+            console.warn(`Custom Warn: ${message}`, type, details);
+          },
+          info: (message, type, details) => {
+            console.info(`Custom Info: ${message}`, type, details);
+          },
         },
         throwErrors: false,
       },
@@ -73,38 +89,39 @@ const editor = createEditor({
 
 ### Error handling
 
-By default, the `DebugPlugin` throws errors when `error` is called. You can catch these errors and handle them as needed:
+By default, `editor.api.debug.error(...)` throws an `EditorError` whose message
+is formatted as `[<type>] <message>`:
 
 ```ts
+import { EditorError } from 'platejs';
+
 try {
-  editor.api.debug.error('An error occurred', 'CUSTOM_ERROR', { details: 'Additional information' });
+  editor.api.debug.error('An error occurred', 'CUSTOM_ERROR', {
+    details: 'Additional information',
+  });
 } catch (error) {
   if (error instanceof EditorError) {
-    console.debug(error.type); // 'CUSTOM_ERROR'
-    console.debug(error.message); // '[CUSTOM_ERROR] An error occurred'
+    console.debug(error.type);
+    console.debug(error.message);
   }
 }
 ```
 
-To log errors instead of throwing them, set `throwErrors` to `false` in the configuration.
-
-### Best practices
-
-1. Use appropriate log levels for different types of messages.
-2. Keep `logLevel: 'error'` in production to suppress non-error logging.
-3. Use custom loggers to integrate with your preferred logging service.
-4. Include relevant details when logging to make debugging easier.
-5. Use error types to categorize and handle different error scenarios.
+Set `throwErrors: false` in `DebugPlugin.configure({ initialState })` to route
+errors to `logger.error` instead of throwing. Keep `logLevel: 'error'` in
+production to suppress non-error logging.
 
 ## Additional debugging strategies
 
-Besides using the DebugPlugin, there are other effective ways to debug your Plate editor:
-
 ### 1. Inspect committed changes
 
-Subscribe to commits when you need to inspect editor writes. Each commit exposes the canonical `DocumentChange`, tags, version, and changed-state queries without patching editor methods:
+Subscribe to commits when you need to inspect editor writes. Each commit
+exposes the canonical `DocumentChange`, tags, version, and changed-state
+queries without patching editor methods:
 
-```ts
+```ts showLineNumbers
+import { createEditor } from 'platejs';
+
 const editor = createEditor({
   plugins: [],
 });
@@ -118,83 +135,64 @@ const unsubscribe = editor.subscribeCommit((commit) => {
   });
 });
 
-// Call this when the debugging session ends.
 unsubscribe();
 ```
 
-The listener's second argument is the snapshot published with the commit. For a
-reusable editing policy, contribute a Plate command handler or correction
-through the constructor's root `commands` or `corrections` field and test that
-behavior directly.
+Call `unsubscribe()` when the debugging session ends. The listener's second
+argument is the `EditorSnapshot` published with the commit. For reusable
+editing policy, contribute a command handler or correction through `commands`
+or `corrections` in `definePlugin` and test that behavior directly.
 
-### 2. Remove suspected plugins
+### 2. Isolate suspected plugins
 
-If you're experiencing issues, try removing plugins one by one to isolate the problem:
+When a problem depends on plugin composition, bisect the `plugins` array passed
+to `createEditor` or `useCreateEditor`. Start with the smallest plugin list
+that reproduces the document schema, then add plugins back in halves until the
+failing plugin or interaction reappears.
 
-```ts
-const editor = createEditor({
-  plugins: [
-    // Comment out or remove suspected plugins
-    // HeadingPlugin,
-    // BoldPlugin,
-    // ...other plugins
-  ],
-});
-```
+### 3. Inspect React state and DOM hooks
 
-Gradually add plugins back until you identify the one causing the issue.
+Use React DevTools to inspect rendered node components, element props, and
+plugin store subscriptions under `<EditorRoot>`. In the browser Elements panel,
+inspect Plate's `data-editor*` attributes and inactive selection markers to
+check whether an issue is in document state or DOM presentation.
 
-### 3. Use React DevTools
+### 4. Create minimal reproducible examples
 
-React DevTools can be invaluable for debugging Plate components:
-
-1. Install the React DevTools browser extension.
-2. Open your app and the DevTools.
-3. Navigate to the Components tab.
-4. Inspect Plate components, their props, and state.
-
-### 4. Use browser DevTools breakpoints
-
-Set breakpoints in your code using browser DevTools:
-
-1. Open your app in the browser and open DevTools.
-2. Navigate to the Sources tab.
-3. Find your source file and click on the line number where you want to set a breakpoint.
-4. Interact with your editor to trigger the breakpoint.
-5. Inspect variables and step through the code.
-
-### 5. Create minimal reproducible examples
-
-If you're facing a complex issue:
-
-1. Pick a [template](/docs/installation).
-2. Add only the essential plugins and components to reproduce the issue.
-3. If the issue persists, [open an issue on GitHub](https://github.com/udecode/plate/issues/new?template=bug.yml) or share your example on [Discord](https://discord.gg/mAZRuBzGM3).
+For complex issues, start from a minimal [installation](/docs/installation)
+with only the plugins and initial value needed to trigger the bug. Check the
+[troubleshooting guide](/docs/troubleshooting) for version skew and runtime
+boundary errors first. If the bug persists,
+[open an issue on GitHub](https://github.com/udecode/plate/issues/new?template=bug.yml)
+or share the minimal reproduction on [Discord](https://discord.gg/mAZRuBzGM3).
 
 ## Debug error types
 
-`editor.api.debug.error(message, type, details)` uses the supplied type (`DebugErrorType`: `'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`) as
-a log prefix. When `throwErrors` is `true` (default), it throws an `EditorError`;
-the default type is `DEFAULT`. You can supply an application-specific
-string for your own diagnostics.
+`editor.api.debug.error(message, type, details)` uses the supplied `type`
+(`DebugErrorType`: `'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`) as a log
+prefix. When `throwErrors` is `true` (default), it throws an `EditorError` with
+default type `'DEFAULT'`. You can pass an application-specific string for your
+own diagnostics.
 
-Plugin setup also validates descriptors, dependencies, and schema ownership:
+Plugin setup validates descriptors, dependencies, and schema ownership:
 
 | Message | Check |
 | --- | --- |
-| `INVALID_PLUGIN` | Create plugins with `definePlugin` from the appropriate entrypoint. |
-| `Pass a plugin descriptor, not its name.` | Put descriptors in `dependencies`, not strings. |
+| `INVALID_PLUGIN` | Create plugins with `definePlugin` from the matching entrypoint (`platejs` or `platejs/react`). |
+| `Pass a plugin descriptor, not its name.` | Put plugin descriptors in `dependencies`, not strings. |
 | `requires disabled plugin` | Keep required dependencies enabled. |
-| `Circular plugin dependency` | Remove the dependency cycle shown in the error. |
-| `cannot declare both schema.element and schema.mark` | Give each plugin one schema role. |
+| `Circular plugin dependency` | Remove the dependency cycle reported in the error. |
+| `cannot declare both schema.element and schema.mark.` | Give each plugin one schema role. |
 
-Dependencies are installed from their descriptors. A required dependency does
-not need a duplicate entry in the application's plugin list.
+Dependencies are installed from their descriptors automatically. A required
+dependency does not need a duplicate entry in the application's plugin list.
 
 ## Scrubbing values
 
-Plate redacts text in formatted error details. Install a value scrubber when
-other document fields also need redaction:
+Plate redacts string values at key `'text'` to `[text length <n>]` in
+formatted diagnostic output and replaces circular references with
+`'[Circular]'`. Install a custom `DebugValueScrubber` when other document
+fields also need redaction:
 
 ```ts
 import { setDebugValueScrubber } from 'platejs';
@@ -205,6 +203,7 @@ setDebugValueScrubber((key, value) => {
 });
 ```
 
-The callback has type `(key: string, value: unknown) => unknown` and runs before
-default text redaction. Returning the original value preserves that default
-processing. Pass `null` or `undefined` to restore the default scrubber.
+The callback has type `(key: string, value: unknown) => unknown` and runs
+before default text redaction. Returning the exact original `value` preserves
+that default processing. Pass `null` or `undefined` to restore the default
+scrubber.
