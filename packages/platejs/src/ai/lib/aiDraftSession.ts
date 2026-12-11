@@ -316,8 +316,82 @@ const extractTextMarks = (
   return marks;
 };
 
+const BLANK_DRAFT_TEXT_RE = /^[\s\u00A0\u200B\uFEFF]*$/;
+const TRAILING_LINE_BREAK_RE = /[\r\n]+$/;
+
 const toElementValue = (nodes: readonly Descendant[]): Value =>
   nodes.filter((node): node is Element => ElementApi.isElement(node));
+
+const trimTrailingEmptyParagraphs = (editor: Editor, nodes: Value): Value => {
+  if (nodes.length === 0) return nodes;
+
+  const paragraphType = editor.plugin(BaseParagraphPlugin).installed
+    ? editor.plugin(BaseParagraphPlugin).schema.type
+    : 'p';
+
+  const isPlainParagraph = (node: Element): boolean =>
+    node.type === paragraphType &&
+    !isListItem(node) &&
+    !editor.read.schema.isVoid(node);
+
+  const isBlankPlainParagraph = (node: Element): boolean =>
+    isPlainParagraph(node) &&
+    node.children.every(
+      (child) => TextApi.isText(child) && BLANK_DRAFT_TEXT_RE.test(child.text)
+    );
+
+  let end = nodes.length;
+
+  while (end > 0) {
+    const candidate = nodes[end - 1];
+
+    if (!candidate || !isBlankPlainParagraph(candidate)) break;
+    end -= 1;
+  }
+
+  if (end === 0) return [];
+
+  const result = end === nodes.length ? [...nodes] : nodes.slice(0, end);
+  const last = result.at(-1);
+
+  if (!last || !isPlainParagraph(last) || last.children.length === 0) {
+    return result;
+  }
+
+  let childrenChanged = false;
+  const nextChildren = [...last.children];
+
+  for (let index = nextChildren.length - 1; index >= 0; index -= 1) {
+    const child = nextChildren[index];
+
+    if (!child || !TextApi.isText(child)) break;
+
+    const stripped = child.text.replace(TRAILING_LINE_BREAK_RE, '');
+
+    if (stripped === child.text) break;
+
+    childrenChanged = true;
+
+    if (stripped.length === 0 && nextChildren.length > 1) {
+      nextChildren.pop();
+    } else {
+      nextChildren[index] = { ...child, text: stripped };
+      break;
+    }
+  }
+
+  if (!childrenChanged) return result;
+
+  const trimmedLast: Element = { ...last, children: nextChildren };
+
+  if (isBlankPlainParagraph(trimmedLast)) {
+    return trimTrailingEmptyParagraphs(editor, result.slice(0, -1));
+  }
+
+  result[result.length - 1] = trimmedLast;
+
+  return result;
+};
 
 /**
  * Create a headless inline AI draft session bound to the invoking editor root,
@@ -646,7 +720,10 @@ export const createAIDraftSession = (
     );
 
     return {
-      nodes: toElementValue(sanitized.nodes),
+      nodes: trimTrailingEmptyParagraphs(
+        editor,
+        toElementValue(sanitized.nodes)
+      ),
       removedUrls: sanitized.removedUrls,
     };
   };
