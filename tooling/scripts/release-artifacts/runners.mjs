@@ -1,0 +1,494 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+
+import { DOCS_DIR, PLATE_SKILL_DIR } from '../build-package-docs.mjs';
+import { materializeResolvedDependencyClosure } from './peer-proofs.mjs';
+import {
+  cloneDirectory,
+  ensureDirectory,
+  getOptionalPeerNames,
+  javascriptExtensionPattern,
+  repoRoot,
+  runCommandAsync,
+  spawnAsync,
+  truncateOutput,
+  typescriptCompiler,
+  walkFiles,
+  writeJson,
+} from './release-utils.mjs';
+
+const diagnosticStartPattern = /^(?:(.+?)\(\d+,\d+\): )?error TS\d+:/;
+
+function filterTypeScriptConsumerDiagnostics(
+  output,
+  consumerDirectory,
+  packageNames
+) {
+  const kept = [];
+  let keepCurrent = false;
+  const packagePaths = packageNames?.map((packageName) =>
+    join('node_modules', ...packageName.split('/'))
+  );
+
+  for (const line of output.split('\n')) {
+    const match = line.match(diagnosticStartPattern);
+
+    if (match) {
+      const filePath = match[1];
+
+      if (!filePath) {
+        keepCurrent = true;
+      } else {
+        const relativePath = relative(
+          consumerDirectory,
+          resolve(consumerDirectory, filePath)
+        );
+        const isConsumerPath =
+          relativePath !== '..' &&
+          !relativePath.startsWith(`..${sep}`) &&
+          !relativePath.startsWith(sep);
+        keepCurrent =
+          isConsumerPath &&
+          (!packagePaths ||
+            relativePath === 'consumer.ts' ||
+            packagePaths.some(
+              (packagePath) =>
+                relativePath === packagePath ||
+                relativePath.startsWith(`${packagePath}${sep}`)
+            ));
+      }
+    }
+
+    if (keepCurrent) kept.push(line);
+  }
+
+  return kept.join('\n').trim();
+}
+
+export function writeTypeScriptConfigs(consumerDirectory) {
+  const common = {
+    compilerOptions: {
+      allowSyntheticDefaultImports: true,
+      esModuleInterop: true,
+      jsx: 'react-jsx',
+      lib: ['ESNext', 'DOM', 'DOM.Iterable'],
+      noEmit: true,
+      resolveJsonModule: true,
+      skipLibCheck: false,
+      strict: true,
+      target: 'ES2022',
+      types: ['node'],
+    },
+    files: ['./consumer.ts'],
+  };
+
+  writeJson(join(consumerDirectory, 'tsconfig.nodenext.json'), {
+    ...common,
+    compilerOptions: {
+      ...common.compilerOptions,
+      module: 'NodeNext',
+      moduleResolution: 'NodeNext',
+    },
+  });
+  writeJson(join(consumerDirectory, 'tsconfig.bundler.json'), {
+    ...common,
+    compilerOptions: {
+      ...common.compilerOptions,
+      module: 'ESNext',
+      moduleResolution: 'Bundler',
+    },
+  });
+}
+
+function handleTypeScriptConsumerResult({
+  args,
+  command,
+  consumerDirectory,
+  packageNames,
+  result,
+}) {
+  if (result.error) throw result.error;
+  if (result.status === 0) return;
+
+  const output = [result.stdout.trim(), result.stderr.trim()]
+    .filter(Boolean)
+    .join('\n');
+
+  if (!output.split('\n').some((line) => diagnosticStartPattern.test(line))) {
+    throw new Error(
+      `${command} ${args.join(' ')} exited with ${result.status ?? result.signal} before printing a diagnostic\n${truncateOutput(output)}`
+    );
+  }
+
+  const ownedDiagnostics = filterTypeScriptConsumerDiagnostics(
+    output,
+    consumerDirectory,
+    packageNames
+  );
+
+  if (!ownedDiagnostics) return;
+
+  throw new Error(
+    `${command} ${args.join(' ')} exited with ${result.status}\n${truncateOutput(ownedDiagnostics)}`
+  );
+}
+
+export function runTypeScriptConsumer(
+  consumerDirectory,
+  configName,
+  { command = typescriptCompiler, packageNames } = {}
+) {
+  const args = ['-p', configName, '--pretty', 'false', '--noErrorTruncation'];
+  const result = spawnSync(command, args, {
+    cwd: consumerDirectory,
+    encoding: 'utf-8',
+    env: { ...process.env, CI: 'true' },
+    stdio: 'pipe',
+  });
+
+  handleTypeScriptConsumerResult({
+    args,
+    command,
+    consumerDirectory,
+    packageNames,
+    result,
+  });
+}
+
+export async function runTypeScriptConsumerAsync(
+  consumerDirectory,
+  configName,
+  { command = typescriptCompiler, packageNames } = {}
+) {
+  const args = ['-p', configName, '--pretty', 'false', '--noErrorTruncation'];
+  const result = await spawnAsync(command, args, {
+    cwd: consumerDirectory,
+    env: { ...process.env, CI: 'true' },
+  });
+
+  handleTypeScriptConsumerResult({
+    args,
+    command,
+    consumerDirectory,
+    packageNames,
+    result,
+  });
+}
+
+export async function verifyIsolatedPackedConsumerAsync({
+  declarationPackageNames,
+  directory,
+  forbiddenPackages,
+  omittedPackages,
+  packageNames,
+  packedPackages,
+  requiredOptionalPackages,
+  runtime,
+  runtimeProofPeers = [],
+  runtimeProofs = [],
+  specifiers,
+  typecheck = true,
+  typePackages,
+}) {
+  ensureDirectory(join(directory, 'node_modules'));
+  writeJson(join(directory, 'package.json'), {
+    name: 'plite-isolated-release-consumer',
+    private: true,
+    type: 'module',
+  });
+
+  const packedByName = new Map(
+    packedPackages.map((packedPackage) => [
+      packedPackage.packageJson.name,
+      packedPackage,
+    ])
+  );
+  const requiredOptional = new Set(requiredOptionalPackages);
+  const queue = [...packageNames];
+  const installed = new Set();
+  const dependencyRequests = typePackages.map((name) => ({
+    fromDirectory: repoRoot,
+    name,
+  }));
+
+  while (queue.length > 0) {
+    const packageName = queue.shift();
+    if (installed.has(packageName)) continue;
+
+    const packedPackage = packedByName.get(packageName);
+    if (!packedPackage) {
+      throw new Error(`Missing packed package ${packageName}.`);
+    }
+
+    const destination = join(
+      directory,
+      'node_modules',
+      ...packageName.split('/')
+    );
+    ensureDirectory(dirname(destination));
+    cloneDirectory(packedPackage.packageDirectory, destination, {
+      skipRelativePaths: new Set([DOCS_DIR, PLATE_SKILL_DIR]),
+    });
+    installed.add(packageName);
+
+    const optionalPeers = getOptionalPeerNames(packedPackage.packageJson);
+    const requiredDependencies = new Set([
+      ...Object.keys(packedPackage.packageJson.dependencies ?? {}),
+      ...Object.keys(packedPackage.packageJson.peerDependencies ?? {}).filter(
+        (name) => !optionalPeers.has(name) || requiredOptional.has(name)
+      ),
+    ]);
+
+    for (const dependencyName of requiredDependencies) {
+      if (packedByName.has(dependencyName)) {
+        queue.push(dependencyName);
+        continue;
+      }
+
+      dependencyRequests.push({
+        allowForbiddenTransitives:
+          optionalPeers.has(dependencyName) &&
+          requiredOptional.has(dependencyName),
+        fromDirectory: join(repoRoot, packedPackage.packageContract.directory),
+        name: dependencyName,
+      });
+    }
+  }
+
+  const dependencyClosure = materializeResolvedDependencyClosure({
+    destinationNodeModules: join(directory, 'node_modules'),
+    forbiddenPackages,
+    omittedPackages,
+    requests: dependencyRequests,
+    requiredOptionalPackages,
+  });
+
+  const source = [
+    ...(runtime === 'headless'
+      ? [
+          "import { equal as runtimeEqual } from 'node:assert/strict';",
+          ...(runtimeProofs.includes('plate-plugin')
+            ? [
+                "import { createEditor as createPlateProofEditor } from 'platejs';",
+                "import { isNominalPluginDescriptor as isPlateProofPlugin } from 'platejs/compiler';",
+              ]
+            : []),
+          "runtimeEqual(typeof globalThis.document, 'undefined');",
+          "runtimeEqual(typeof globalThis.window, 'undefined');",
+        ]
+      : []),
+    ...specifiers.flatMap((specifier, index) => [
+      `import * as packageExport${index} from ${JSON.stringify(specifier)};`,
+      `Object.values(packageExport${index}).forEach((value) => void value);`,
+      ...(runtimeProofs[index] === 'plate-plugin'
+        ? [
+            ...(runtimeProofPeers[index] ?? []).map(
+              (peer, peerIndex) =>
+                `import * as packageExport${index}Peer${peerIndex} from ${JSON.stringify(peer)};`
+            ),
+            `const platePlugins${index} = Object.values(packageExport${index}).filter(isPlateProofPlugin);`,
+            `runtimeEqual(platePlugins${index}.length > 0, true);`,
+            `createPlateProofEditor({ plugins: [...platePlugins${index}, ${(
+              runtimeProofPeers[index] ?? []
+            )
+              .map(
+                (_, peerIndex) =>
+                  `...Object.values(packageExport${index}Peer${peerIndex}).filter(isPlateProofPlugin)`
+              )
+              .join(', ')}] });`,
+          ]
+        : []),
+    ]),
+  ].join('\n');
+
+  writeFileSync(join(directory, 'consumer.ts'), `${source}\n`);
+  writeFileSync(join(directory, 'runtime.mjs'), `${source}\n`);
+  writeTypeScriptConfigs(directory);
+  await Promise.all([
+    ...(typecheck
+      ? [
+          runTypeScriptConsumerAsync(directory, 'tsconfig.nodenext.json', {
+            packageNames: declarationPackageNames,
+          }),
+          runTypeScriptConsumerAsync(directory, 'tsconfig.bundler.json', {
+            packageNames: declarationPackageNames,
+          }),
+        ]
+      : []),
+    runCommandAsync(process.execPath, ['runtime.mjs'], { cwd: directory }),
+  ]);
+
+  return dependencyClosure;
+}
+
+export async function verifyPackedCliGenerateAsync({
+  cliBinPath,
+  consumerDirectory,
+  module,
+  moduleResolution,
+  name,
+}) {
+  const projectDirectory = join(consumerDirectory, name);
+  const entryPath = join(projectDirectory, 'editor.ts');
+  const typesPath = join(projectDirectory, 'editor.generated.ts');
+  const schemaPath = join(projectDirectory, 'editor.schema.json');
+
+  ensureDirectory(projectDirectory);
+  writeJson(join(projectDirectory, 'package.json'), {
+    name: `plite-release-${name}`,
+    private: true,
+    type: 'module',
+  });
+  writeJson(join(projectDirectory, 'tsconfig.json'), {
+    compilerOptions: {
+      jsx: 'react-jsx',
+      module,
+      moduleResolution,
+      noEmit: true,
+      skipLibCheck: true,
+      strict: true,
+      target: 'ES2022',
+    },
+    include: ['./**/*'],
+  });
+  writeFileSync(
+    entryPath,
+    [
+      "import { definePlugin, property, schema as s } from 'platejs';",
+      '',
+      "const ParagraphPlugin = definePlugin('paragraph', {",
+      '  schema: {',
+      '    element: {',
+      "      content: s.content.text({ default: 'text', min: 1 }),",
+      '      properties: {',
+      '        meta: property.json({',
+      '          validate: (value: unknown): value is { tag: string } =>',
+      "            typeof value === 'object' && value !== null && 'tag' in value,",
+      '          validationVersion: 1,',
+      '        }),',
+      '      },',
+      "      type: 'paragraph',",
+      '    },',
+      '  },',
+      '});',
+      '',
+      'export const EditorKit = [ParagraphPlugin] as const;',
+      '',
+    ].join('\n')
+  );
+
+  await runCommandAsync(
+    process.execPath,
+    [cliBinPath, 'generate', 'editor.ts'],
+    { cwd: projectDirectory }
+  );
+
+  if (!existsSync(typesPath) || !existsSync(schemaPath)) {
+    throw new Error(
+      `${name}: packed @platejs/cli generate did not write editor.generated.ts and editor.schema.json.`
+    );
+  }
+
+  const generatedTypes = readFileSync(typesPath, 'utf-8');
+  const generatedSchema = readFileSync(schemaPath, 'utf-8');
+
+  if (!generatedTypes.includes('readonly meta?: { readonly tag: string; };')) {
+    throw new Error(
+      `${name}: generated types did not materialize the JSON property shape.`
+    );
+  }
+
+  const typesMtime = statSync(typesPath).mtimeMs;
+  const schemaMtime = statSync(schemaPath).mtimeMs;
+
+  await runCommandAsync(
+    process.execPath,
+    [cliBinPath, 'generate', '--check', 'editor.ts'],
+    { cwd: projectDirectory }
+  );
+
+  if (
+    statSync(typesPath).mtimeMs !== typesMtime ||
+    statSync(schemaPath).mtimeMs !== schemaMtime ||
+    readFileSync(typesPath, 'utf-8') !== generatedTypes ||
+    readFileSync(schemaPath, 'utf-8') !== generatedSchema
+  ) {
+    throw new Error(
+      `${name}: packed @platejs/cli generate --check rewrote clean artifacts.`
+    );
+  }
+
+  const staleTypes = `${generatedTypes}\n// stale-release-check\n`;
+  writeFileSync(typesPath, staleTypes);
+
+  const staleResult = await spawnAsync(
+    process.execPath,
+    [cliBinPath, 'generate', '--check', 'editor.ts'],
+    {
+      cwd: projectDirectory,
+      env: { ...process.env, CI: 'true' },
+    }
+  );
+
+  if (staleResult.error) throw staleResult.error;
+  if (staleResult.status !== 1) {
+    throw new Error(
+      `${name}: expected generate --check on stale artifact to exit 1, received ${staleResult.status ?? staleResult.signal}.`
+    );
+  }
+  if (readFileSync(typesPath, 'utf-8') !== staleTypes) {
+    throw new Error(
+      `${name}: packed @platejs/cli generate --check rewrote a stale artifact.`
+    );
+  }
+}
+
+export async function bundleConsumerEntryAsync(
+  consumerDirectory,
+  entryName,
+  externals
+) {
+  const outputDirectory = join(
+    consumerDirectory,
+    `bundle-${entryName.replace(/\W+/g, '-')}`
+  );
+
+  const externalArguments = externals.flatMap((specifier) => [
+    '--external',
+    specifier,
+  ]);
+
+  await runCommandAsync(
+    join(repoRoot, 'node_modules', '.bin', 'tsdown'),
+    [
+      entryName,
+      '--no-config',
+      '--format',
+      'esm',
+      '--platform',
+      'node',
+      '--out-dir',
+      outputDirectory,
+      '--tsconfig',
+      'tsconfig.bundler.json',
+      '--minify',
+      '--logLevel',
+      'error',
+      ...externalArguments,
+    ],
+    { cwd: consumerDirectory }
+  );
+
+  const outputs = walkFiles(outputDirectory).filter((file) =>
+    javascriptExtensionPattern.test(file)
+  );
+
+  if (outputs.length !== 1) {
+    throw new Error(
+      `${entryName}: expected one bundled JavaScript output, found ${outputs.length}`
+    );
+  }
+
+  return readFileSync(outputs[0], 'utf-8');
+}

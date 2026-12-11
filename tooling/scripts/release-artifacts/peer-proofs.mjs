@@ -1,0 +1,638 @@
+import { existsSync, readdirSync, realpathSync, symlinkSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+
+import {
+  cloneDirectory,
+  collectSubpathImportRuntimeTargets,
+  compareStrings,
+  ensureDirectory,
+  getDependencyName,
+  getOptionalPeerNames,
+  isExternalSpecifier,
+  isFile,
+  javascriptExtensionPattern,
+  readJson,
+  readPublicTypesTarget,
+  repoRoot,
+  resolvePackageSubpathImport,
+  resolvePackageTarget,
+  walkFiles,
+} from './release-utils.mjs';
+import { readFileImportSpecifiers } from './specifiers.mjs';
+
+export function collectPublicExportOptionalPeers({
+  kinds = ['runtime', 'types'],
+  packageExport,
+  packedPackage,
+  packedPackages,
+  specifierCache,
+}) {
+  const packedByName = new Map(
+    packedPackages.map((item) => [item.packageJson.name, item])
+  );
+  const requiredPeers = new Set();
+  const seen = new Set();
+  const queue = [];
+
+  const enqueueTarget = (owner, target, kind) => {
+    if (!target) return;
+
+    queue.push({
+      filePath: resolvePackageTarget(owner.packageDirectory, target),
+      kind,
+      owner,
+    });
+  };
+
+  if (kinds.includes('runtime')) {
+    enqueueTarget(packedPackage, packageExport.importTarget, 'runtime');
+  }
+  if (kinds.includes('types')) {
+    enqueueTarget(packedPackage, packageExport.typesTarget, 'types');
+  }
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    const seenKey = `${current.owner.packageJson.name}:${current.kind}:${current.filePath}`;
+
+    if (seen.has(seenKey)) continue;
+    seen.add(seenKey);
+
+    const specifiers = readFileImportSpecifiers(
+      current.filePath,
+      current.kind,
+      specifierCache
+    );
+
+    for (const specifier of specifiers) {
+      if (specifier.startsWith('.')) {
+        const absoluteTarget = resolve(dirname(current.filePath), specifier);
+        const declarationTarget = absoluteTarget.replace(
+          javascriptExtensionPattern,
+          '.d.ts'
+        );
+        const candidates =
+          current.kind === 'types'
+            ? [
+                declarationTarget,
+                `${absoluteTarget}.d.ts`,
+                join(absoluteTarget, 'index.d.ts'),
+              ]
+            : [
+                absoluteTarget,
+                `${absoluteTarget}.js`,
+                join(absoluteTarget, 'index.js'),
+              ];
+        const target = candidates.find(isFile);
+
+        if (target) {
+          queue.push({ ...current, filePath: target });
+        }
+        continue;
+      }
+      if (specifier.startsWith('#')) {
+        const resolved = resolvePackageSubpathImport(
+          current.owner.packageJson,
+          specifier
+        );
+
+        if (resolved) {
+          const targets =
+            current.kind === 'types'
+              ? [readPublicTypesTarget(resolved.value)]
+                  .filter(Boolean)
+                  .map((target) =>
+                    resolved.substitution === null
+                      ? target
+                      : target.replaceAll('*', resolved.substitution)
+                  )
+              : collectSubpathImportRuntimeTargets(
+                  resolved.value,
+                  resolved.substitution
+                );
+
+          for (const target of targets) {
+            if (target.startsWith('.')) {
+              enqueueTarget(current.owner, target, current.kind);
+              continue;
+            }
+            if (!isExternalSpecifier(target)) continue;
+            const dependencyName = getDependencyName(target);
+            const optionalPeers = getOptionalPeerNames(
+              current.owner.packageJson
+            );
+
+            if (optionalPeers.has(dependencyName)) {
+              requiredPeers.add(dependencyName);
+            }
+          }
+        }
+        continue;
+      }
+      if (specifier.startsWith('/') || specifier.includes(':')) continue;
+
+      const dependencyName = getDependencyName(specifier);
+      const optionalPeers = getOptionalPeerNames(current.owner.packageJson);
+
+      if (optionalPeers.has(dependencyName)) {
+        requiredPeers.add(dependencyName);
+      }
+
+      const packedDependency = packedByName.get(dependencyName);
+
+      if (packedDependency) {
+        const dependencyExport = packedDependency.publicExports.find(
+          (item) => item.specifier === specifier
+        );
+
+        if (!dependencyExport) {
+          throw new Error(
+            `${current.owner.packageJson.name} imports unexported packed entrypoint ${specifier}.`
+          );
+        }
+
+        enqueueTarget(
+          packedDependency,
+          current.kind === 'types'
+            ? dependencyExport.typesTarget
+            : dependencyExport.importTarget,
+          current.kind
+        );
+        continue;
+      }
+
+      const typePackage = dependencyName.startsWith('@')
+        ? `@types/${dependencyName.slice(1).replace('/', '__')}`
+        : `@types/${dependencyName}`;
+
+      if (optionalPeers.has(typePackage)) {
+        requiredPeers.add(typePackage);
+      }
+    }
+  }
+
+  return [...requiredPeers].sort(compareStrings);
+}
+
+function collectAllowedProofPackages({
+  packedPackage,
+  packedPackages,
+  requiredOptionalPackages,
+}) {
+  const packedByName = new Map(
+    packedPackages.map((item) => [item.packageJson.name, item])
+  );
+  const requiredOptional = new Set(requiredOptionalPackages);
+  const allowed = new Set(requiredOptional);
+  const queue = [packedPackage.packageJson.name];
+  const visited = new Set();
+
+  while (queue.length > 0) {
+    const packageName = queue.shift();
+
+    if (visited.has(packageName)) continue;
+    visited.add(packageName);
+    allowed.add(packageName);
+
+    const current = packedByName.get(packageName);
+    if (!current) continue;
+
+    const optionalPeers = getOptionalPeerNames(current.packageJson);
+    const requiredDependencies = [
+      ...Object.keys(current.packageJson.dependencies ?? {}),
+      ...Object.keys(current.packageJson.peerDependencies ?? {}).filter(
+        (name) => !optionalPeers.has(name) || requiredOptional.has(name)
+      ),
+    ];
+
+    for (const dependencyName of requiredDependencies) {
+      allowed.add(dependencyName);
+      if (packedByName.has(dependencyName)) {
+        queue.push(dependencyName);
+      }
+    }
+  }
+
+  return allowed;
+}
+
+function buildPeerProofGroups(
+  packedPackages,
+  { headlessOnly = false, specifierCache = new Map() }
+) {
+  const allOptionalPeers = new Set(
+    packedPackages.flatMap(({ packageJson }) => [
+      ...getOptionalPeerNames(packageJson),
+    ])
+  );
+  const declarationPackageNames = packedPackages.map(
+    ({ packageJson }) => packageJson.name
+  );
+  const groups = new Map();
+
+  for (const packedPackage of packedPackages) {
+    for (const packageExport of packedPackage.publicExports) {
+      if (!javascriptExtensionPattern.test(packageExport.importTarget ?? '')) {
+        continue;
+      }
+      if (headlessOnly) {
+        if (packageExport.runtime !== 'headless') continue;
+      } else if (packageExport.subpath === './package.json') {
+        continue;
+      }
+
+      const requiredOptionalPackages = collectPublicExportOptionalPeers({
+        ...(headlessOnly ? { kinds: ['runtime'] } : {}),
+        packageExport,
+        packedPackage,
+        packedPackages,
+        specifierCache,
+      });
+      const key = headlessOnly
+        ? `${packedPackage.packageJson.name}:${requiredOptionalPackages.join(',')}`
+        : `${packedPackage.packageJson.name}:${packageExport.runtime}:${requiredOptionalPackages.join(',')}`;
+      const existing = groups.get(key);
+
+      if (existing) {
+        existing.specifiers.push(packageExport.specifier);
+        if (headlessOnly) {
+          existing.runtimeProofs.push(packageExport.runtimeProof ?? null);
+          existing.runtimeProofPeers.push(
+            packageExport.runtimeProofPeers ?? []
+          );
+        }
+        continue;
+      }
+
+      const allowedPackages = collectAllowedProofPackages({
+        packedPackage,
+        packedPackages,
+        requiredOptionalPackages,
+      });
+      const baseGroup = {
+        declarationPackageNames,
+        forbiddenPackages: [...allOptionalPeers]
+          .filter((name) => !allowedPackages.has(name))
+          .sort(compareStrings),
+        packageNames: [packedPackage.packageJson.name],
+        requiredOptionalPackages,
+        specifiers: [packageExport.specifier],
+      };
+
+      if (headlessOnly) {
+        groups.set(key, {
+          ...baseGroup,
+          runtime: 'headless',
+          runtimeProofPeers: [packageExport.runtimeProofPeers ?? []],
+          runtimeProofs: [packageExport.runtimeProof ?? null],
+          typecheck: false,
+          typePackages: [],
+        });
+      } else {
+        const typePackages = ['@types/node'];
+        if (allowedPackages.has('react')) typePackages.push('@types/react');
+        if (allowedPackages.has('react-dom')) {
+          typePackages.push('@types/react-dom');
+        }
+        groups.set(key, {
+          ...baseGroup,
+          runtime: packageExport.runtime,
+          typePackages,
+        });
+      }
+    }
+  }
+
+  return [...groups.values()].sort((left, right) =>
+    compareStrings(left.specifiers[0], right.specifiers[0])
+  );
+}
+
+export function createPackedPublicExportPeerProofs(
+  packedPackages,
+  { specifierCache = new Map() } = {}
+) {
+  return buildPeerProofGroups(packedPackages, {
+    headlessOnly: false,
+    specifierCache,
+  });
+}
+
+export function createPackedHeadlessRuntimeProofs(
+  packedPackages,
+  { specifierCache = new Map() } = {}
+) {
+  return buildPeerProofGroups(packedPackages, {
+    headlessOnly: true,
+    specifierCache,
+  });
+}
+
+function resolveInstalledDependencyDirectory(packageName, fromDirectory) {
+  let directory = resolve(fromDirectory);
+
+  while (true) {
+    const candidate = join(
+      directory,
+      'node_modules',
+      ...packageName.split('/')
+    );
+
+    if (existsSync(candidate)) return realpathSync(candidate);
+
+    const parent = dirname(directory);
+    if (parent === directory) return undefined;
+    directory = parent;
+  }
+}
+
+function assertPhysicalDependencyTree(directory, forbiddenPackages) {
+  const queue = [directory];
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const absolutePath = join(current, entry.name);
+
+      if (entry.isSymbolicLink()) {
+        throw new Error(
+          `${relative(directory, absolutePath)} links outside the isolated dependency tree.`
+        );
+      }
+
+      if (entry.isDirectory()) {
+        queue.push(absolutePath);
+        continue;
+      }
+
+      if (!entry.isFile() || entry.name !== 'package.json') continue;
+
+      const packageName = readJson(absolutePath).name;
+
+      if (forbiddenPackages.has(packageName)) {
+        throw new Error(
+          `${packageName} is present in the isolated dependency tree.`
+        );
+      }
+    }
+  }
+}
+
+export function materializeResolvedDependencyClosure({
+  destinationNodeModules,
+  forbiddenPackages,
+  omittedPackages = [],
+  requests,
+  requiredOptionalPackages = [],
+}) {
+  const forbidden = new Set(forbiddenPackages);
+  const allowedForbiddenTransitives = new Set();
+  const omitted = new Set(omittedPackages);
+  const packageNodes = new Map();
+  const requiredOptional = new Set(requiredOptionalPackages);
+  const rootSources = new Map();
+  const transitiveSources = new Map();
+  const queue = requests.map((request) => ({
+    ...request,
+    root: true,
+    via: [request.name],
+  }));
+  const copyResolvedPackage = (source, destination) => {
+    cloneDirectory(source, destination, { skipNodeModules: true });
+  };
+
+  while (queue.length > 0) {
+    const request = queue.shift();
+
+    if (omitted.has(request.name)) continue;
+
+    const source = resolveInstalledDependencyDirectory(
+      request.name,
+      request.fromDirectory
+    );
+
+    if (!source) {
+      if (request.optional) continue;
+
+      throw new Error(
+        `${request.name} is unavailable for isolated dependency proof.`
+      );
+    }
+
+    if (forbidden.has(request.name)) {
+      if (!request.allowForbiddenTransitives) {
+        throw new Error(
+          `${request.name} is reachable through the isolated dependency closure via ${request.via.join(' -> ')}.`
+        );
+      }
+
+      allowedForbiddenTransitives.add(request.name);
+    }
+
+    if (request.root) {
+      const existingSource = rootSources.get(request.name);
+
+      if (existingSource && existingSource !== source) {
+        throw new Error(
+          `${request.name} resolves to multiple versions in the isolated dependency closure.`
+        );
+      }
+
+      rootSources.set(request.name, source);
+    } else if (!transitiveSources.has(request.name)) {
+      transitiveSources.set(request.name, source);
+    }
+
+    if (request.parentSource) {
+      packageNodes
+        .get(request.parentSource)
+        .dependencies.set(request.name, source);
+    }
+
+    if (packageNodes.has(source)) continue;
+
+    const packageJson = readJson(join(source, 'package.json'));
+    const optionalPeers = getOptionalPeerNames(packageJson);
+    packageNodes.set(source, {
+      dependencies: new Map(),
+      source,
+    });
+
+    for (const name of new Set([
+      ...Object.keys(packageJson.dependencies ?? {}),
+      ...Object.keys(packageJson.peerDependencies ?? {}).filter(
+        (peerName) =>
+          !optionalPeers.has(peerName) || requiredOptional.has(peerName)
+      ),
+    ])) {
+      queue.push({
+        allowForbiddenTransitives: request.allowForbiddenTransitives,
+        fromDirectory: source,
+        name,
+        parentSource: source,
+        via: [...request.via, name],
+      });
+    }
+
+    for (const name of Object.keys(packageJson.optionalDependencies ?? {})) {
+      queue.push({
+        allowForbiddenTransitives: request.allowForbiddenTransitives,
+        fromDirectory: source,
+        name,
+        optional: true,
+        parentSource: source,
+        via: [...request.via, name],
+      });
+    }
+  }
+
+  const hoistedSources = new Map(rootSources);
+  for (const [name, source] of transitiveSources) {
+    if (
+      !hoistedSources.has(name) &&
+      !forbidden.has(name) &&
+      !existsSync(join(destinationNodeModules, ...name.split('/')))
+    ) {
+      hoistedSources.set(name, source);
+    }
+  }
+
+  for (const [name, source] of hoistedSources) {
+    const destination = join(destinationNodeModules, ...name.split('/'));
+    ensureDirectory(dirname(destination));
+    copyResolvedPackage(source, destination);
+  }
+
+  const installNestedOverrides = (source, destination, availableSources) => {
+    const packageNode = packageNodes.get(source);
+    if (!packageNode) return;
+
+    for (const [name, dependencySource] of packageNode.dependencies) {
+      if (availableSources.get(name) === dependencySource) continue;
+
+      const dependencyDestination = join(
+        destination,
+        'node_modules',
+        ...name.split('/')
+      );
+      ensureDirectory(dirname(dependencyDestination));
+      copyResolvedPackage(dependencySource, dependencyDestination);
+
+      const nestedSources = new Map(availableSources);
+      nestedSources.set(name, dependencySource);
+      installNestedOverrides(
+        dependencySource,
+        dependencyDestination,
+        nestedSources
+      );
+    }
+  };
+
+  for (const [name, source] of hoistedSources) {
+    installNestedOverrides(
+      source,
+      join(destinationNodeModules, ...name.split('/')),
+      hoistedSources
+    );
+  }
+
+  assertPhysicalDependencyTree(
+    destinationNodeModules,
+    new Set(
+      [...forbidden].filter(
+        (packageName) => !allowedForbiddenTransitives.has(packageName)
+      )
+    )
+  );
+
+  return {
+    transitivePeerOverlaps: [...allowedForbiddenTransitives].sort(
+      compareStrings
+    ),
+  };
+}
+
+export function printTransitivePeerOverlaps(overlaps) {
+  if (overlaps.size === 0) return;
+
+  console.log(
+    `Required optional peers bring these sibling peers transitively: ${[...overlaps].sort(compareStrings).join(', ')}.`
+  );
+}
+
+export function linkConsumerDependencies({
+  consumerDirectory,
+  packedPackages,
+}) {
+  const installedPackageNames = new Set(
+    packedPackages.map(({ packageJson }) => packageJson.name)
+  );
+
+  for (const packedPackage of packedPackages) {
+    const dependencies = new Set([
+      ...Object.keys(packedPackage.packageJson.dependencies ?? {}),
+      ...Object.keys(packedPackage.packageJson.optionalDependencies ?? {}),
+      ...Object.keys(packedPackage.packageJson.peerDependencies ?? {}),
+    ]);
+
+    for (const dependencyName of dependencies) {
+      if (installedPackageNames.has(dependencyName)) continue;
+
+      const sourcePackageDirectory = join(
+        repoRoot,
+        packedPackage.packageContract.directory
+      );
+      const candidates = [
+        join(
+          sourcePackageDirectory,
+          'node_modules',
+          ...dependencyName.split('/')
+        ),
+        join(repoRoot, 'node_modules', ...dependencyName.split('/')),
+      ];
+      const source = candidates.find(existsSync);
+
+      if (!source) continue;
+
+      const destination = join(
+        consumerDirectory,
+        'node_modules',
+        ...dependencyName.split('/')
+      );
+
+      if (existsSync(destination)) continue;
+
+      ensureDirectory(dirname(destination));
+      symlinkSync(realpathSync(source), destination, 'junction');
+    }
+  }
+}
+
+export function getConsumerBundleExternals(packedPackages, specifierCache) {
+  const packedPackageNames = new Set(
+    packedPackages.map(({ packageJson }) => packageJson.name)
+  );
+  const externals = new Set();
+
+  for (const packedPackage of packedPackages) {
+    for (const file of walkFiles(packedPackage.packageDirectory)) {
+      if (!file.endsWith('.js')) continue;
+
+      for (const specifier of readFileImportSpecifiers(
+        file,
+        'runtime',
+        specifierCache
+      )) {
+        if (
+          isExternalSpecifier(specifier) &&
+          !packedPackageNames.has(getDependencyName(specifier))
+        ) {
+          externals.add(specifier);
+        }
+      }
+    }
+  }
+
+  return [...externals].sort(compareStrings);
+}

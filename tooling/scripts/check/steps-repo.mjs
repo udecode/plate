@@ -187,6 +187,7 @@ export const steps = [
         'tooling/entrypoints/',
         'tooling/scripts/build-package-docs.mjs',
         'tooling/scripts/check-plite-release-artifacts.mjs',
+        'tooling/scripts/release-artifacts/',
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/measure-browser-handle.mjs',
         'tooling/scripts/plate-facade-diffs.mjs'
@@ -964,6 +965,7 @@ export const steps = [
       'Live checkout passes GA cutover preflight, dry-run Step 1/Step 4 transforms, Gate 8 trade-dress clearance, active-channel starter checks, and Gate 9 bill protection.',
     affected: touches(
       'tooling/scripts/ga-cutover.mjs',
+      'tooling/scripts/ga-cutover/',
       'tooling/scripts/ga-cutover.live.mjs',
       'tooling/scripts/ga-cutover.test.mjs'
     ),
