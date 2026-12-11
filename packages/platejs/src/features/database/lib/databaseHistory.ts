@@ -12,6 +12,11 @@ import type { DatabaseRowValues, SchemaChange } from './databaseTypes';
 /** Replay outcome compatible with `HistoryCoordinatorAction` callbacks. */
 export type DatabaseHistoryActionStatus = 'applied' | 'blocked' | 'skipped';
 
+/** Deadline state exposed to `createAction` undo and redo callbacks. */
+export type DatabaseHistoryActionContext = Readonly<{
+  isTimedOut: () => boolean;
+}>;
+
 /** Input for creating a taint-tracked undo/redo database action. */
 export type DatabaseHistoryActionInput = Readonly<{
   databaseId: string;
@@ -19,11 +24,13 @@ export type DatabaseHistoryActionInput = Readonly<{
   keys: readonly string[];
   label: string;
   redo: (
-    signal: AbortSignal
+    signal: AbortSignal,
+    context: DatabaseHistoryActionContext
   ) => Promise<DatabaseHistoryActionStatus | undefined> | Promise<void>;
   scopeKey?: string;
   undo: (
-    signal: AbortSignal
+    signal: AbortSignal,
+    context: DatabaseHistoryActionContext
   ) => Promise<DatabaseHistoryActionStatus | undefined> | Promise<void>;
 }>;
 
@@ -269,14 +276,26 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
         return 'blocked';
       }
 
-      bump(input.databaseId, 1);
+      const deadline = Date.now() + timeoutMs;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      let abortTimer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
+      let started = false;
+      let out: DatabaseHistoryActionStatus | null = null;
       const ac = new AbortController();
-      try {
+      const giveUp = () => {
+        if (!out) {
+          timedOut = true;
+          if (!started) ac.abort();
+          out = skipAction(MSG.send);
+        }
+        return out;
+      };
+
+      const runQueued = async (): Promise<DatabaseHistoryActionStatus> => {
+        if (timedOut || Date.now() >= deadline) return giveUp();
         if (input.forward) {
           const forwardOk = await input.forward.catch(() => false);
+          if (timedOut || Date.now() >= deadline) return giveUp();
           if (!forwardOk) return 'skipped';
         }
         const postForward = checkTaint();
@@ -285,33 +304,39 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
           opt.notify(`Skipped a change that can no longer be ${verb}: offline`);
           return 'blocked';
         }
+        if (timedOut || Date.now() >= deadline) return giveUp();
 
-        abortTimer = setTimeout(() => ac.abort(), abortMs);
-        const limit = new Promise<DatabaseHistoryActionStatus>((resolve) => {
-          timer = setTimeout(() => {
-            timedOut = true;
-            resolve(skipAction(MSG.send));
-          }, timeoutMs);
-        });
-        const work = (async (): Promise<DatabaseHistoryActionStatus> => {
-          try {
-            const raw = await run(ac.signal);
-            const status: DatabaseHistoryActionStatus = timedOut
-              ? 'skipped'
-              : (raw ?? 'applied');
-            if (!timedOut && status === 'skipped') {
-              markTainted(input.keys, mark);
-            }
-            return status;
-          } catch (error) {
-            if (timedOut) return 'skipped';
-            const c = opt.classifyError(error);
-            return skipAction(errMsg(c) || MSG[c.kind] || '');
-          } finally {
-            clearTimeout(abortTimer);
+        started = true;
+        const abortTimer = setTimeout(() => ac.abort(), abortMs);
+        try {
+          const raw = await run(ac.signal, {
+            isTimedOut: () => timedOut || Date.now() >= deadline,
+          });
+          const status: DatabaseHistoryActionStatus = timedOut
+            ? 'skipped'
+            : (raw ?? 'applied');
+          if (!timedOut && status === 'skipped') {
+            markTainted(input.keys, mark);
           }
-        })();
-        return await Promise.race([limit, work]);
+          return status;
+        } catch (error) {
+          if (timedOut) return 'skipped';
+          const c = opt.classifyError(error);
+          return skipAction(errMsg(c) || MSG[c.kind] || '');
+        } finally {
+          clearTimeout(abortTimer);
+        }
+      };
+
+      bump(input.databaseId, 1);
+      try {
+        const limit = new Promise<DatabaseHistoryActionStatus>((resolve) => {
+          timer = setTimeout(() => resolve(giveUp()), timeoutMs);
+        });
+        return await Promise.race([
+          limit,
+          opt.queue(input.databaseId, runQueued),
+        ]);
       } finally {
         clearTimeout(timer);
         bump(input.databaseId, -1);

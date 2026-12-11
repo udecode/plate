@@ -36,6 +36,7 @@ export {
 } from './databaseGrid';
 export * from './databaseHistory';
 export * from './databaseQuery';
+export * from './databaseRuntime';
 export {
   applySchemaChange,
   initialProperties,

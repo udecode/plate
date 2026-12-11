@@ -17,13 +17,23 @@ const MAX_AUTO_UPDATE_BATCH_ROWS = 30;
 const EMPTY_RUNNING: Readonly<Record<string, readonly string[]>> =
   Object.freeze({});
 
+/** Additional options and queue-head revalidation passed to `DatabaseAutoUpdateOptions.commit`. */
+export type DatabaseAutoUpdateCommitAdditions = {
+  options: AddOption[];
+  revalidate?: () => {
+    options: AddOption[];
+    rows: DatabaseRowValues[];
+  } | null;
+  source: 'autofill';
+};
+
 /** Configuration for `createDatabaseAutoUpdateController`. */
 export type DatabaseAutoUpdateOptions = {
   adapter: DatabaseAutofillAdapter;
   commit: (
     databaseId: string,
     rows: DatabaseRowValues[],
-    additions: { options: AddOption[]; source: 'autofill' }
+    additions: DatabaseAutoUpdateCommitAdditions
   ) => boolean | Promise<boolean>;
   getSnapshot: (databaseId: string) => DatabaseSnapshot | null;
   debounceMs?: number;
@@ -281,26 +291,37 @@ export function createDatabaseAutoUpdateController(
 
       if (disposed || controller.signal.aborted) return;
 
-      const currentSnapshot = options.getSnapshot(lane.databaseId);
+      const revalidate = () => {
+        if (disposed || controller.signal.aborted) return null;
 
-      if (!currentSnapshot || currentSnapshot.role === 'reader') return;
+        const currentSnapshot = options.getSnapshot(lane.databaseId);
 
-      const currentProperty = currentSnapshot.properties.find(
-        (candidate): candidate is ValueProperty =>
-          candidate.type !== 'title' && candidate.id === lane.propertyId
-      );
+        if (!currentSnapshot || currentSnapshot.role === 'reader') return null;
 
-      if (!currentProperty?.ai?.autoUpdate) return;
+        const currentProperty = currentSnapshot.properties.find(
+          (candidate): candidate is ValueProperty =>
+            candidate.type !== 'title' && candidate.id === lane.propertyId
+        );
 
-      const applied = applyDatabaseAutofillResult(
-        currentSnapshot,
-        input,
-        result
-      );
+        if (!currentProperty?.ai?.autoUpdate) return null;
 
-      if (applied.rows.length > 0) {
+        const fresh = applyDatabaseAutofillResult(
+          currentSnapshot,
+          input,
+          result
+        );
+
+        return fresh.rows.length > 0
+          ? { options: fresh.options, rows: fresh.rows }
+          : null;
+      };
+
+      const applied = revalidate();
+
+      if (applied) {
         await options.commit(lane.databaseId, applied.rows, {
           options: applied.options,
+          revalidate,
           source: 'autofill',
         });
       }
