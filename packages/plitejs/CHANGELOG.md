@@ -1,5 +1,17 @@
 # plite
 
+## 54.0.0-beta.45
+
+### Patch Changes
+
+- [`0b77287`](https://github.com/udecode/plate/commit/0b77287d1b89bc061707f8c1db4159ad4588bfdb) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix mounted-view focus retries after real updates and document-editor `blur()` across multi-copy boards
+
+- [`68a0ed5`](https://github.com/udecode/plate/commit/68a0ed568736272c181bfaaae613a5fe43dcb828) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix range lifting on views combining an authored preview with an `EditorLens` so lifted ranges project against the preview document instead of the stored document
+  - Fix `decide()` outcome recording when a whole-removed node also carries an Editing-moved standing insertion
+
 ## 54.0.0-beta.44
 
 ### Patch Changes
